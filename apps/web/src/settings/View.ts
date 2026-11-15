@@ -23,7 +23,6 @@ import { Array, Option } from "effect";
 import { Submodel } from "foldkit";
 import * as AsyncData from "foldkit/asyncData";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { ChevronRight } from "lucide";
 
 import { DIFF_PANEL_ENABLED } from "../diff/Panel.ts";
 import { keyboardRowsOf } from "../shell/Keys.ts";
@@ -41,6 +40,7 @@ import { classNames } from "../ui/ClassNames.ts";
 import { glyph } from "../ui/Glyph.ts";
 import type { StatusMark } from "../ui/Glyph.ts";
 import { kbd } from "../ui/Kbd.ts";
+import { ChevronRight } from "../ui/Phosphor.ts";
 import { statusChip } from "../ui/StatusChip.ts";
 import type { Tone } from "../ui/Tone.ts";
 import type {

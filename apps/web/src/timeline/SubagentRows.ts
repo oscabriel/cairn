@@ -27,6 +27,12 @@ import {
 import { formatDuration } from "@cairn/client-logic/Time";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
+
+import { icon } from "../composer/Icon.ts";
+import type { IconNode } from "../composer/Icon.ts";
+import { threadRouter } from "../Route.ts";
+import { classNames } from "../ui/ClassNames.ts";
+import type { StatusMark } from "../ui/Glyph.ts";
 import {
   Bot,
   ChevronRight,
@@ -39,13 +45,7 @@ import {
   Info,
   LoaderCircle,
   TriangleAlert,
-} from "lucide";
-
-import { icon } from "../composer/Icon.ts";
-import type { IconNode } from "../composer/Icon.ts";
-import { threadRouter } from "../Route.ts";
-import { classNames } from "../ui/ClassNames.ts";
-import type { StatusMark } from "../ui/Glyph.ts";
+} from "../ui/Phosphor.ts";
 import type { Tone } from "../ui/Tone.ts";
 import { toneOfThreadTone } from "../ui/Tone.ts";
 import type { Message } from "./Message.ts";

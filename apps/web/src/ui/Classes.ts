@@ -25,6 +25,12 @@ export const TYPE: Readonly<Record<TypeStep, string>> = {
 /** The interface font, for a primitive that may sit inside text set in another. */
 export const FONT_UI = "font-(family-name:--font-ui)";
 
+/**
+ * A measured value (a time, a duration, a count, a cost): the code face with tabular figures, so
+ * a column of them lines up and a value that ticks does not shift. Never a label (the look brief).
+ */
+export const MEASURED = "font-(family-name:--font-code) tabular-nums";
+
 /** The medium weight, for labels and titles. */
 export const WEIGHT_MEDIUM = "font-(--weight-medium)";
 

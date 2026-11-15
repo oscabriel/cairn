@@ -39,6 +39,7 @@ import { Equal, Option } from "effect";
 
 import type { TurnDiffFile } from "./DiffTree.ts";
 import type { FoldTallyPart } from "./FoldTally.ts";
+import type { FoldTraceSegment } from "./FoldTrace.ts";
 import type {
   Timeline,
   TimelineEntry,
@@ -123,6 +124,8 @@ type RowContent =
       readonly label: string;
       /** The hidden work's tally ("4 edits · 9 reads"), drawn by the fold line. */
       readonly tally: ReadonlyArray<FoldTallyPart>;
+      /** The hidden calls in order with their lengths, drawn as the trace bar; empty for none. */
+      readonly trace: ReadonlyArray<FoldTraceSegment>;
       readonly expanded: boolean;
     }
   | {
@@ -591,6 +594,7 @@ const foldRow = (context: RowContext, fold: TurnFold): Row => ({
   turnId: fold.turnId,
   label: fold.label,
   tally: fold.tally,
+  trace: fold.trace,
   expanded: context.input.expandedTurnIds.has(fold.turnId),
 });
 

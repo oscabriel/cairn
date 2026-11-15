@@ -4,11 +4,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import * as Scene from "foldkit/scene";
-import { Settings } from "lucide";
 
 import { button, buttonDefaults } from "./Button.ts";
 import { glyph } from "./Glyph.ts";
 import { iconButton } from "./IconButton.ts";
+import { Settings } from "./Phosphor.ts";
 import { appOf, expectSent, given, sent } from "./SceneFixture.ts";
 import type { Message } from "./SceneFixture.ts";
 
@@ -179,7 +179,7 @@ describe("the next icon button", () => {
       Scene.inside(
         Scene.testId("icon-busy"),
         Scene.expect(Scene.selector('[data-glyph="busy"]')).toExist(),
-        Scene.expect(Scene.selector(".lucide-settings")).not.toExist()
+        Scene.expect(Scene.selector(".icon-settings")).not.toExist()
       ),
       Scene.expect(Scene.testId("icon-busy")).toHaveAccessibleName("Saving"),
       Scene.tap(({ commands }) => {

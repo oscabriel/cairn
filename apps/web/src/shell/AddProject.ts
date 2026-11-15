@@ -10,7 +10,6 @@ import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import type { BrowseResult } from "@cairn/protocol/Projects";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { ArrowUp, Folder, GitBranch } from "lucide";
 
 import { buttonDefaults, button } from "../ui/Button.ts";
 import {
@@ -22,6 +21,7 @@ import {
 } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { glyph } from "../ui/Glyph.ts";
+import { ArrowUp, Folder, GitBranch } from "../ui/Phosphor.ts";
 import { row, rowDefaults } from "../ui/Row.ts";
 import { placedSheet, sheetDefaults } from "../ui/Sheet.ts";
 import type { SheetPlacement } from "../ui/Sheet.ts";

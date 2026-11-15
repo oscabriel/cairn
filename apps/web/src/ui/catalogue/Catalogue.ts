@@ -15,7 +15,6 @@ import { Option, Schema } from "effect";
 import { Update } from "foldkit";
 import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
 import { defineMessageUnion } from "foldkit/message";
-import { Copy, Ellipsis, Plus, Search, Settings, X } from "lucide";
 
 import { banner } from "../Banner.ts";
 import { BUTTON_VARIANTS, button, buttonDefaults } from "../Button.ts";
@@ -34,6 +33,7 @@ import { kbd, shortcut } from "../Kbd.ts";
 import { menuPanel } from "../Menu.ts";
 import type { MenuItemLook, PanelItem } from "../Menu.ts";
 import { meter, progress } from "../Meter.ts";
+import { Copy, Ellipsis, Plus, Search, Settings, X } from "../Phosphor.ts";
 import { row, rowDefaults } from "../Row.ts";
 import type { RowConfig, RowContent } from "../Row.ts";
 import { sheet, sheetDefaults, sheetToView } from "../Sheet.ts";

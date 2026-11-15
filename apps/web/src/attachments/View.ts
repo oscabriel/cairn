@@ -33,9 +33,9 @@ import {
 import { Array, Option } from "effect";
 import { Mount, Submodel } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { File as FileIcon, Paperclip, RefreshCw, X } from "lucide";
 
 import { icon } from "../composer/Icon.ts";
+import { File as FileIcon, Paperclip, RefreshCw, X } from "../ui/Phosphor.ts";
 import { Message } from "./Message.ts";
 import { AttachmentStatus } from "./Model.ts";
 import type { Item, Model } from "./Model.ts";

@@ -30,6 +30,8 @@ import { Option } from "effect";
 
 import { foldTally } from "./FoldTally.ts";
 import type { FoldTallyPart } from "./FoldTally.ts";
+import { foldTrace } from "./FoldTrace.ts";
+import type { FoldTraceSegment } from "./FoldTrace.ts";
 import { formatDuration } from "./Time.ts";
 import type {
   TimelineEntry,
@@ -107,6 +109,8 @@ export interface TurnFold {
   readonly label: string;
   /** What the hidden work was, counted by kind (`FoldTally.ts`); the fold line shows it. */
   readonly tally: ReadonlyArray<FoldTallyPart>;
+  /** The hidden calls in order, each with how long it ran (`FoldTrace.ts`); the trace bar. */
+  readonly trace: ReadonlyArray<FoldTraceSegment>;
 }
 
 interface TurnGroup {
@@ -284,17 +288,18 @@ export const deriveTurnFolds = (
       continue;
     }
 
+    const hiddenWork = group.entries.flatMap((entry) =>
+      entry.kind === "work" && hidden.has(entry.id) ? [entry.entry] : []
+    );
+
     folds.set(group.anchorEntryId, {
       turnId,
       anchorEntryId: group.anchorEntryId,
       createdAt: Option.getOrElse(group.startBoundary, () => first.createdAt),
       hiddenEntryIds: hidden,
       label: foldLabel(Option.some(turn)),
-      tally: foldTally(
-        group.entries.flatMap((entry) =>
-          entry.kind === "work" && hidden.has(entry.id) ? [entry.entry] : []
-        )
-      ),
+      tally: foldTally(hiddenWork),
+      trace: foldTrace(hiddenWork),
     });
   }
 

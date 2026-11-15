@@ -12,7 +12,6 @@
 
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { MessageSquareDashed, Trash2 } from "lucide";
 
 import { EDITOR_TEST_ID } from "../composer/Editor.ts";
 import { buttonDefaults, button } from "../ui/Button.ts";
@@ -20,6 +19,7 @@ import { TYPE } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { glyph } from "../ui/Glyph.ts";
 import { shortcut } from "../ui/Kbd.ts";
+import { MessageSquareDashed, Trash2 } from "../ui/Phosphor.ts";
 import { sheetDefaults } from "../ui/Sheet.ts";
 import type { SheetConfig } from "../ui/Sheet.ts";
 import { Message } from "./Message.ts";

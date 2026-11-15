@@ -11,16 +11,19 @@ import { build } from "vite";
 import type { Rolldown } from "vite";
 
 /**
- * Entry JS ceiling, gzip bytes (315.5 KiB): 316,724 B measured on 2026-11-10, once the views a cold
- * load never draws became chunks of their own (`page/Chunks.ts`, finding W-8), with about 2%
- * headroom. ADR 0021 states the same number.
+ * Entry JS ceiling, gzip bytes (323 KiB): 324,272 B measured on 2026-11-14 with about 2% headroom.
+ * Raised by the user that day for Paper and ink (ADR 0056): Phosphor's filled outlines (689 B over
+ * the last ceiling) and Ink's composer, sidebar and transcript views (511 B more), every one drawn
+ * on a thread's first page. The ceiling before was 315.5 KiB (323,072 B), over 316,724 B measured
+ * on 2026-11-10 once the views a cold load never draws became chunks of their own
+ * (`page/Chunks.ts`, finding W-8). ADR 0021 states the same number.
  *
  * What earns a raise: a named feature drawn on a thread list or a thread's first page, which
  * therefore cannot load later, with its measured cost in gzip bytes, approved in the commit that
  * raises the number. Anything a cold load does not draw goes into a chunk instead (`DEFERRED`). The
  * binding bar is still round trips and time to interactive, which `judges/load.ts` judges.
  */
-export const ENTRY_JS_BUDGET = 323_072;
+export const ENTRY_JS_BUDGET = 330_752;
 
 /**
  * The plan's entry target (D46: 200 KB gzip). Not met: effect, foldkit and its UI package alone are

@@ -76,7 +76,12 @@ const childLink = <Message>(
     ]
   );
 
-/** The banner, or nothing; a sibling of the request card in the composer's lane. */
+/**
+ * The banner, or nothing; a sibling of the request card in the composer's lane. It sits on the
+ * docked composer as one box with it (Ink, the user, 2026-11-14): the composer's width, a hairline
+ * round it and its tone's bar at its edge, its lower corners square, and the box under it gives up
+ * its upper corners and the gap between them (`data-composer-join`, styles.css).
+ */
 export const parentBanner = <Message>(
   model: Pick<Model, "route" | "shell">,
   h: HtmlBuilder<Message>
@@ -89,73 +94,92 @@ export const parentBanner = <Message>(
           h.DataAttribute("testid", "parent-banner"),
           h.DataAttribute("request", banner.request),
           h.Class(
-            "mx-auto w-full max-w-(--lane-width) px-(--space-3) pt-(--space-2)"
+            "chat-composer-lane relative z-20 w-full shrink-0 px-(--space-2) pt-(--space-2) sm:px-(--space-5)"
           ),
         ],
         [
           h.div(
             [
-              h.DataAttribute("slot", "banner"),
-              h.DataAttribute("tone", "waiting"),
-              h.Role("status"),
-              h.Class(bannerClass("waiting")),
+              h.Class(
+                "mx-auto w-full max-w-(--chat-content-max-width) @4xl/chat:ps-18"
+              ),
             ],
             [
               h.div(
                 [
+                  h.DataAttribute("slot", "banner"),
+                  h.DataAttribute("tone", "waiting"),
+                  h.DataAttribute("composer-join", "true"),
+                  h.Role("status"),
                   h.Class(
-                    "flex min-w-0 flex-[1_1_16rem] items-start gap-(--space-2)"
+                    classNames(
+                      bannerClass("waiting"),
+                      "rounded-(--radius-large) rounded-b-none border border-stroke-2 border-b-0 border-l-3"
+                    )
                   ),
                 ],
                 [
-                  h.span(
-                    [h.Class(classNames("mt-0.5", TONE_TEXT.waiting))],
+                  h.div(
                     [
-                      statusGlyph(
-                        h,
-                        askingLabelOf(banner.first).mark,
-                        "regular"
+                      h.Class(
+                        "flex min-w-0 flex-[1_1_16rem] items-start gap-(--space-2)"
                       ),
-                    ]
-                  ),
-                  h.p(
-                    [h.Class("min-w-0 break-words")],
-                    [
-                      h.span(
-                        [
-                          h.DataAttribute("slot", "parent-banner-title"),
-                          h.Class(WEIGHT_MEDIUM),
-                        ],
-                        [banner.title]
-                      ),
-                      " ",
-                      h.span(
-                        [h.Class(classNames("text-ink-2", TYPE.ui))],
-                        banner.children.flatMap((child, index) => [
-                          index > 0 ? " " : "",
-                          childLink(
-                            h,
-                            child,
-                            index === banner.children.length - 1,
-                            Option.isNone(banner.label)
-                          ),
-                        ])
-                      ),
-                    ]
-                  ),
-                ]
-              ),
-              h.div(
-                [h.Class("ms-auto flex shrink-0 flex-wrap gap-(--space-2)")],
-                [
-                  h.a(
-                    [
-                      h.DataAttribute("testid", "parent-banner-open"),
-                      h.Href(threadRouter({ threadId: banner.first.id })),
-                      h.AriaLabel(`Open ${banner.first.title}`),
-                      h.Class(buttonClass("secondary", "small")),
                     ],
-                    ["Open"]
+                    [
+                      h.span(
+                        [h.Class(classNames("mt-0.5", TONE_TEXT.waiting))],
+                        [
+                          statusGlyph(
+                            h,
+                            askingLabelOf(banner.first).mark,
+                            "regular"
+                          ),
+                        ]
+                      ),
+                      h.p(
+                        [h.Class("min-w-0 break-words")],
+                        [
+                          h.span(
+                            [
+                              h.DataAttribute("slot", "parent-banner-title"),
+                              h.Class(WEIGHT_MEDIUM),
+                            ],
+                            [banner.title]
+                          ),
+                          " ",
+                          h.span(
+                            [h.Class(classNames("text-ink-2", TYPE.ui))],
+                            banner.children.flatMap((child, index) => [
+                              index > 0 ? " " : "",
+                              childLink(
+                                h,
+                                child,
+                                index === banner.children.length - 1,
+                                Option.isNone(banner.label)
+                              ),
+                            ])
+                          ),
+                        ]
+                      ),
+                    ]
+                  ),
+                  h.div(
+                    [
+                      h.Class(
+                        "ms-auto flex shrink-0 flex-wrap gap-(--space-2)"
+                      ),
+                    ],
+                    [
+                      h.a(
+                        [
+                          h.DataAttribute("testid", "parent-banner-open"),
+                          h.Href(threadRouter({ threadId: banner.first.id })),
+                          h.AriaLabel(`Open ${banner.first.title}`),
+                          h.Class(buttonClass("secondary", "small")),
+                        ],
+                        ["Open"]
+                      ),
+                    ]
                   ),
                 ]
               ),

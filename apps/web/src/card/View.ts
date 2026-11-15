@@ -69,7 +69,6 @@ import type {
 import { Array, Option, Result } from "effect";
 import { Submodel } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Circle, CircleDot, Square, SquareCheck } from "lucide";
 
 import type { IconNode } from "../composer/Icon.ts";
 import { threadRouter } from "../Route.ts";
@@ -90,6 +89,7 @@ import { classNames } from "../ui/ClassNames.ts";
 import { fieldDefaults, inputField, textareaField } from "../ui/Field.ts";
 import { glyph } from "../ui/Glyph.ts";
 import { kbd } from "../ui/Kbd.ts";
+import { Circle, CircleDot, Square, SquareCheck } from "../ui/Phosphor.ts";
 import { statusChip } from "../ui/StatusChip.ts";
 import { Message } from "./Message.ts";
 import { ModelCheckState } from "./Model.ts";
@@ -1449,7 +1449,11 @@ export const view = Submodel.defineView<Model, Message>((model, h) => {
             ],
             [
               h.div(
-                [h.Class("mx-auto w-full max-w-(--chat-content-max-width)")],
+                [
+                  h.Class(
+                    "mx-auto w-full max-w-(--chat-content-max-width) @4xl/chat:ps-18"
+                  ),
+                ],
                 [content]
               ),
             ]

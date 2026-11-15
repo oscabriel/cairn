@@ -23,7 +23,7 @@ export interface Status {
 /** The class string of a status chip in `tone`. */
 export const statusChipClass = (tone: Tone): string =>
   classNames(
-    "inline-flex shrink-0 items-center gap-(--space-1) whitespace-nowrap rounded-(--radius-round) py-(--space-0-5) ps-(--space-1-5) pe-(--space-2)",
+    "inline-flex shrink-0 items-center gap-(--space-1) whitespace-nowrap rounded-(--radius-small) py-(--space-0-5) ps-(--space-1-5) pe-(--space-2)",
     TYPE.small,
     WEIGHT_MEDIUM,
     TONE_WASH[tone],

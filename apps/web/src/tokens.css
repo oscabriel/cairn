@@ -4,16 +4,21 @@
  * here; views use only these names (judges/contrast.test.ts fails on a palette utility or a colour
  * literal anywhere else in `next/`).
  *
- * The look is Stone revised (the user, 2026-10-29): Stone chosen from round 0, then made less
- * brown and more black and white. The surfaces are near-neutral layers (in dark, rail, sunken,
- * ground, sidebar, raised and overlay step up from near-black; in light, they step down from
- * white), the one action is the main ink as a fill, and colour is left to the four status tones.
- * Round 1 draws it: ~/Developer/agent-artifacts/cairn/v2/look/round-1/.
+ * The look is Paper and ink (the user, 2026-11-13), after Stone revised (2026-10-29): one sheet of
+ * paper, off-white by day and a neutral off-black by night, with ink the other of the two. Every
+ * surface is the paper but `--surface-sunken`, the wash, which is the one fill (code, the user's
+ * own message, a well). Nothing is raised: there is no shadow, gradient or blur, regions are
+ * parted by a hairline or by space, and a menu or dialog is paper with a hairline around it. The
+ * one action is the ink as a fill. Colour is left to the four status tones, which are the rubric:
+ * they colour a glyph and its word and never fill a ground, so their washes are clear. The brief:
+ * ~/Developer/agent-artifacts/cairn/v2/look/paper-and-ink/.
  *
- * Sources (ideas and values only, no text carried): MonoCode, `hardbeat920/monocode` `26465c62`
- * (MIT), `src/styles/index.css`: one ink at fixed strengths as the accent, the five-step selection
- * ladder, and the 120 and 160 ms durations. HumanLayer, `humanlayer/humanlayer` `f16f286`
- * (Apache-2.0): the named surface set, names only.
+ * Sources (ideas and values only, no text carried): the user's own oscargabriel.dev (DESIGN.md,
+ * "The Commonplace Book"): paper and ink trading places at night, the hairline, the 2 px corner,
+ * and the rubric hues the tones take (iron-gall blue, sepia, red, green). MonoCode,
+ * `hardbeat920/monocode` `26465c62` (MIT), `src/styles/index.css`: the five-step selection ladder
+ * and the 120 and 160 ms durations. HumanLayer, `humanlayer/humanlayer` `f16f286` (Apache-2.0):
+ * the named surface set, names only.
  *
  * Scope. Everything sits under `[data-ui="next"]`, which marks two elements: <html>, where
  * index.html sets it, and #root, where the frame's layout sets it.
@@ -36,7 +41,7 @@
  *                       asks 3:1 only of what identifies the control).
  *   --stroke-focus      the focus ring: 3:1 on every surface, every ladder step and every wash.
  *   --accent-fill       the one action fill; --accent-ink is text on it (4.5:1), and the fill
- *                       itself holds 3:1 on every surface. In Stone revised it is the main ink,
+ *                       itself holds 3:1 on every surface. It is the ink,
  *                       not a hue. (Classic's `--accent` is a hover ground; the bridge below
  *                       points it at the ladder.)
  *   --accent-text       the accent as text (links), read like any text token.
@@ -112,11 +117,13 @@
   /* The transcript and composer column. */
   --lane-width: 46rem;
 
-  /* Radii. */
-  --radius-small: 0.375rem;
-  --radius-medium: 0.625rem;
-  /* Stone's: HumanLayer's 6, 10, 14 with the large step rounded up. */
-  --radius-large: 1rem;
+  /* Radii: a tight corner (Ink, the user, 2026-11-14). 4 px on anything pressed, 6 px on a box
+     that holds text (the composer, a card, a menu), 2 px on a small mark (inline code, a trace
+     segment). Enough to take the edge off, never a pill. `round` is for dots, not boxes. */
+  --radius-mark: 0.125rem;
+  --radius-small: 0.25rem;
+  --radius-medium: 0.375rem;
+  --radius-large: 0.375rem;
   --radius-round: 999px;
 
   /* Motion: one curve, three durations (MonoCode: feedback 120 ms, reorder 160 ms). */
@@ -136,15 +143,12 @@
   --layer-toast: 60;
   --layer-tooltip: 70;
 
-  /* Elevation: three steps, coloured by the theme's --shadow-color. */
-  --elevation-1: 0 1px 2px
-    color-mix(in srgb, var(--shadow-color) 12%, transparent);
-  --elevation-2:
-    0 12px 28px -18px color-mix(in srgb, var(--shadow-color) 40%, transparent),
-    0 1px 2px color-mix(in srgb, var(--shadow-color) 8%, transparent);
-  --elevation-3:
-    0 24px 56px -20px color-mix(in srgb, var(--shadow-color) 55%, transparent),
-    0 2px 6px color-mix(in srgb, var(--shadow-color) 12%, transparent);
+  /* Elevation: there is none. The three names stay for the views that ask for a step; the first
+     draws nothing, and the other two draw the hairline that parts a menu, sheet or dialog from
+     the page it sits on. */
+  --elevation-1: 0 0 0 0 transparent;
+  --elevation-2: 0 0 0 1px var(--stroke-2);
+  --elevation-3: 0 0 0 1px var(--stroke-2);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -155,20 +159,20 @@
   }
 }
 
-/* Light: white and paper-grey layers, a near-black ink. */
+/* Day: off-white paper, a neutral off-black ink. */
 [data-ui="next"] {
   color-scheme: light;
-  --surface-ground: #f7f7f6;
-  --surface-rail: #e6e6e4;
-  --surface-sidebar: #efefed;
-  --surface-raised: #ffffff;
-  --surface-sunken: #ececea;
-  --surface-overlay: #ffffff;
+  --surface-ground: #fafafa;
+  --surface-rail: #fafafa;
+  --surface-sidebar: #fafafa;
+  --surface-raised: #fafafa;
+  --surface-sunken: #f0f0f0;
+  --surface-overlay: #fafafa;
   --ink-1: #111111;
-  --ink-2: #444443;
-  --ink-3: #555553;
-  --stroke-1: color-mix(in srgb, #111111 9%, transparent);
-  --stroke-2: color-mix(in srgb, #111111 15%, transparent);
+  --ink-2: #444444;
+  --ink-3: #555555;
+  --stroke-1: color-mix(in srgb, #111111 12%, transparent);
+  --stroke-2: color-mix(in srgb, #111111 20%, transparent);
   --stroke-focus: #111111;
   --select-1: color-mix(in srgb, #111111 4%, transparent);
   --select-2: color-mix(in srgb, #111111 6%, transparent);
@@ -179,51 +183,51 @@
   --accent-ink: #fafafa;
   --accent-text: #111111;
   --accent-wash: color-mix(in srgb, #111111 6%, transparent);
-  --tone-working: #1f4a86;
-  --tone-working-wash: color-mix(in srgb, #2c5c9e 9%, transparent);
-  --tone-waiting: #744506;
-  --tone-waiting-wash: color-mix(in srgb, #c27a12 12%, transparent);
-  --tone-failed: #8a291c;
-  --tone-failed-wash: color-mix(in srgb, #a93626 9%, transparent);
-  --tone-done: #22592c;
-  --tone-done-wash: color-mix(in srgb, #2d6e38 9%, transparent);
+  --tone-working: #285077;
+  --tone-working-wash: color-mix(in srgb, #285077 0%, transparent);
+  --tone-waiting: #794819;
+  --tone-waiting-wash: color-mix(in srgb, #794819 0%, transparent);
+  --tone-failed: #a52b27;
+  --tone-failed-wash: color-mix(in srgb, #a52b27 0%, transparent);
+  --tone-done: #235b28;
+  --tone-done-wash: color-mix(in srgb, #235b28 0%, transparent);
   --scrim: color-mix(in srgb, #000000 32%, transparent);
   --shadow-color: #000000;
 }
 
-/* Dark: near-black layers, a near-white ink. */
+/* Night: the two trade places. */
 .dark[data-ui="next"],
 .dark [data-ui="next"] {
   color-scheme: dark;
   --surface-ground: #111111;
-  --surface-rail: #070707;
-  --surface-sidebar: #0c0c0c;
-  --surface-raised: #1a1a1a;
-  --surface-sunken: #0a0a0a;
-  --surface-overlay: #212121;
-  --ink-1: #f2f2f0;
-  --ink-2: #bdbdba;
-  --ink-3: #a9a9a6;
-  --stroke-1: color-mix(in srgb, #ffffff 7%, transparent);
-  --stroke-2: color-mix(in srgb, #ffffff 12%, transparent);
-  --stroke-focus: #e6e6e3;
-  --select-1: color-mix(in srgb, #ffffff 4%, transparent);
-  --select-2: color-mix(in srgb, #ffffff 6%, transparent);
-  --select-3: color-mix(in srgb, #ffffff 8%, transparent);
-  --select-4: color-mix(in srgb, #ffffff 10%, transparent);
-  --select-5: color-mix(in srgb, #ffffff 12%, transparent);
-  --accent-fill: #f2f2f0;
+  --surface-rail: #111111;
+  --surface-sidebar: #111111;
+  --surface-raised: #111111;
+  --surface-sunken: #1c1c1c;
+  --surface-overlay: #111111;
+  --ink-1: #fafafa;
+  --ink-2: #bdbdbd;
+  --ink-3: #a8a8a8;
+  --stroke-1: color-mix(in srgb, #fafafa 12%, transparent);
+  --stroke-2: color-mix(in srgb, #fafafa 20%, transparent);
+  --stroke-focus: #fafafa;
+  --select-1: color-mix(in srgb, #fafafa 4%, transparent);
+  --select-2: color-mix(in srgb, #fafafa 6%, transparent);
+  --select-3: color-mix(in srgb, #fafafa 8%, transparent);
+  --select-4: color-mix(in srgb, #fafafa 10%, transparent);
+  --select-5: color-mix(in srgb, #fafafa 12%, transparent);
+  --accent-fill: #fafafa;
   --accent-ink: #111111;
-  --accent-text: #f2f2f0;
-  --accent-wash: color-mix(in srgb, #ffffff 8%, transparent);
-  --tone-working: #a1c0f2;
-  --tone-working-wash: color-mix(in srgb, #6f9be6 14%, transparent);
-  --tone-waiting: #e9b86f;
-  --tone-waiting-wash: color-mix(in srgb, #e2a95c 14%, transparent);
-  --tone-failed: #f5aca0;
-  --tone-failed-wash: color-mix(in srgb, #e88576 14%, transparent);
-  --tone-done: #94cf9e;
-  --tone-done-wash: color-mix(in srgb, #7fc28b 14%, transparent);
+  --accent-text: #fafafa;
+  --accent-wash: color-mix(in srgb, #fafafa 8%, transparent);
+  --tone-working: #8fbee0;
+  --tone-working-wash: color-mix(in srgb, #8fbee0 0%, transparent);
+  --tone-waiting: #dcb783;
+  --tone-waiting-wash: color-mix(in srgb, #dcb783 0%, transparent);
+  --tone-failed: #f49287;
+  --tone-failed-wash: color-mix(in srgb, #f49287 0%, transparent);
+  --tone-done: #8fc990;
+  --tone-done-wash: color-mix(in srgb, #8fc990 0%, transparent);
   --scrim: color-mix(in srgb, #000000 64%, transparent);
   --shadow-color: #000000;
 }

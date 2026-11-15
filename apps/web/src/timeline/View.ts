@@ -12,11 +12,11 @@ import { Option } from "effect";
 import { Submodel } from "foldkit";
 import { childAttributes, createKeyedLazy } from "foldkit/html";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { ArrowDown } from "lucide";
 
 import { icon } from "../composer/Icon.ts";
 import { FEEDBACK_MOTION, FOCUS_RING, HIT_TARGET } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
+import { ArrowDown } from "../ui/Phosphor.ts";
 import * as List from "./list/View.ts";
 import { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
@@ -203,7 +203,7 @@ const withSubagents = (
 };
 
 const PILL_CLASS = classNames(
-  "inline-flex size-8 cursor-pointer items-center justify-center rounded-full border border-stroke-2 bg-surface-overlay text-ink-1 hover:bg-select-2 [&_svg]:size-4",
+  "inline-flex size-8 cursor-pointer items-center justify-center rounded-(--radius-small) border border-stroke-2 bg-surface-overlay text-ink-1 hover:bg-select-2 [&_svg]:size-4",
   HIT_TARGET,
   FOCUS_RING,
   FEEDBACK_MOTION

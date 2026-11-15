@@ -5,12 +5,12 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import * as Scene from "foldkit/scene";
-import { Ellipsis } from "lucide";
 
 import { buttonDefaults } from "./Button.ts";
 import { glyph } from "./Glyph.ts";
 import { iconButton } from "./IconButton.ts";
 import { kbd } from "./Kbd.ts";
+import { Ellipsis } from "./Phosphor.ts";
 import { row, rowDefaults } from "./Row.ts";
 import { appOf, expectSent, given, sent } from "./SceneFixture.ts";
 import type { Message } from "./SceneFixture.ts";

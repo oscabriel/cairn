@@ -40,7 +40,6 @@ import type { DiffStat, DiffTreeNode } from "@cairn/client-logic/DiffTree";
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { ChevronRight, File, FileDiff, FolderOpen } from "lucide";
 
 import { icon } from "../composer/Icon.ts";
 import {
@@ -53,6 +52,7 @@ import {
   WEIGHT_MEDIUM,
 } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
+import { ChevronRight, File, FileDiff, FolderOpen } from "../ui/Phosphor.ts";
 import type { ChangedFilesCardInput } from "./Card.ts";
 import { DIFF_PANEL_ENABLED } from "./Panel.ts";
 

@@ -1,5 +1,7 @@
 // The composer's context strip (plan look track L7): where the thread runs and on which
-// branch, under the box, as quiet text with its glyphs. The facts and the choices are classic's
+// branch, at the end of the box's status line, as quiet text with its glyphs. On a phone the line
+// has no room for both in words: a draft's workspace keeps its glyph (it is still a control) and a
+// started thread's is left off, and the branch stays. The facts and the choices are classic's
 // (`hero/ContextStripView.ts`, over `hero/ContextStrip.ts`): for a draft in a repository the
 // workspace and the base branch, both changeable; for a started thread the same facts, locked;
 // nothing for a scratch draft or a thread the shell does not know.
@@ -7,13 +9,13 @@
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Folder, GitBranch } from "lucide";
 
 import {
   resolveBranchLabel,
   resolveEnvModeLabel,
   resolveLockedWorkspaceLabel,
 } from "../hero/ContextStrip.ts";
+import { Folder, GitBranch } from "../ui/Phosphor.ts";
 import {
   CONTEXT_CONTROL_CLASS,
   CONTEXT_FACT_CLASS,
@@ -25,14 +27,18 @@ import { Message } from "./Message.ts";
 import { Popover } from "./Model.ts";
 import type { Model } from "./Model.ts";
 
-const label = (h: HtmlBuilder<Message>, text: string): Html =>
+const label = (
+  h: HtmlBuilder<Message>,
+  text: string,
+  className = "min-w-0 max-w-60 truncate max-sm:max-w-28"
+): Html =>
   h.span(
-    [
-      h.DataAttribute("composer-label", "true"),
-      h.Class("min-w-0 max-w-60 truncate"),
-    ],
+    [h.DataAttribute("composer-label", "true"), h.Class(className)],
     [text]
   );
+
+/** A draft's workspace label: read out on a phone, where only its glyph is drawn. */
+const WORKSPACE_LABEL_CLASS = "min-w-0 max-w-60 truncate max-sm:sr-only";
 
 const isOpen = (model: Model, tag: Popover["_tag"]): boolean =>
   Option.exists(model.popover, (popover) => popover._tag === tag);
@@ -87,8 +93,6 @@ const strip = (
     children
   );
 
-const SPACER_CLASS = "min-w-0 flex-1";
-
 /** The strip for the composer's target; none for a scratch draft or an unknown thread. */
 export const contextStripView = (
   model: Model,
@@ -122,11 +126,10 @@ export const contextStripView = (
           },
           [
             icon(h, Folder, "folder", ""),
-            label(h, resolveEnvModeLabel(draft.envMode)),
+            label(h, resolveEnvModeLabel(draft.envMode), WORKSPACE_LABEL_CLASS),
           ],
           [h.DataAttribute("composer-context-control", "true")]
         ),
-        h.div([h.Class(SPACER_CLASS)]),
         control(
           h,
           "Base branch",
@@ -158,9 +161,11 @@ export const contextStripView = (
           icon(h, Folder, "folder", ""),
           label(h, resolveLockedWorkspaceLabel(thread.worktreePath, "local")),
         ],
-        [h.DataAttribute("composer-context-control", "true")]
+        [
+          h.DataAttribute("composer-context-control", "true"),
+          h.DataAttribute("composer-context-fact", "workspace"),
+        ]
       ),
-      h.div([h.Class(SPACER_CLASS)]),
       ...Option.match(thread.branch, {
         onNone: () => [],
         onSome: (name) => [

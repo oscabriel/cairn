@@ -30,11 +30,11 @@ import type { Entry } from "@cairn/protocol/Thread";
 import { Option } from "effect";
 import { Submodel } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { PanelRight } from "lucide";
 
 import { buttonDefaults } from "../ui/Button.ts";
 import { glyph } from "../ui/Glyph.ts";
 import { iconButton } from "../ui/IconButton.ts";
+import { PanelRight } from "../ui/Phosphor.ts";
 import { Message } from "./Message.ts";
 import { isOpen } from "./Model.ts";
 import type { Model } from "./Model.ts";

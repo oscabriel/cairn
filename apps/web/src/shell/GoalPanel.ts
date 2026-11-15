@@ -25,12 +25,12 @@ import type { Criterion } from "@cairn/protocol/Policy";
 import { Option } from "effect";
 import { Submodel } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Check, X } from "lucide";
 
 import { button, buttonClass, buttonDefaults } from "../ui/Button.ts";
 import { TYPE, WEIGHT_MEDIUM } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { glyph } from "../ui/Glyph.ts";
+import { Check, X } from "../ui/Phosphor.ts";
 import { modalSheet, sheetDefaults, sideColumn } from "../ui/Sheet.ts";
 import type { SheetConfig } from "../ui/Sheet.ts";
 import { GOAL_PANEL_ID, stateMark } from "./Goal.ts";

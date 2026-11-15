@@ -15,7 +15,6 @@
 import * as FoldkitDisclosure from "@foldkit/ui/disclosure";
 import { Option } from "effect";
 import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
-import { ChevronRight } from "lucide";
 
 import {
   DISABLED,
@@ -27,6 +26,7 @@ import {
 } from "./Classes.ts";
 import { classNames } from "./ClassNames.ts";
 import { glyph } from "./Glyph.ts";
+import { ChevronRight } from "./Phosphor.ts";
 
 /** A disclosure's id, state and toggle. */
 export interface DisclosureConfig<Message> {

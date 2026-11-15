@@ -1,6 +1,7 @@
 // Contrast judge (plan look track L2, surfaces note "Tokens and where they live", ADR 0040): every
 // text and background pair `apps/web/src/tokens.css` names meets WCAG AA in both themes of the
-// one look (Stone revised, plan look track L2b), and the views use no colour but the tokens.
+// one look (Paper and ink, ADR 0056, after Stone revised), and the views use no colour but the
+// tokens.
 //
 // The pairs come from the token names (the families tokens.css's header lists), so a token added
 // to a family joins its pairs without editing this file. Text is 4.5:1 (WCAG 1.4.3, AA for normal
@@ -973,8 +974,6 @@ const ALLOWED = {
     "text-white",
     "bg-black",
   ],
-  // Claude's own mark, in its brand orange, as t3code draws it.
-  "apps/web/src/composer/ProviderMark.ts": ["#d97757"],
   // The favicon's badge, drawn on a canvas for the browser's tab, outside the frame.
   "apps/web/src/shell/Notifications.ts": ["#e5484d"],
   // The markdown alerts' palette classes, whose hues timeline/timeline.css overrides with the

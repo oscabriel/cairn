@@ -1,14 +1,15 @@
-// The composer's class strings (plan look track L7), in the Stone look round 1 drew
-// (~/Developer/agent-artifacts/cairn/v2/look/round-1/): one raised box with a hairline, the
-// prompt, and under it a row of quiet pills, the paperclip and the round send button in the main
-// ink. Colour is left to status icons, so nothing here names a hue: the send and stop buttons are
-// the accent fill, which in Stone is the main ink (near-white in dark, near-black in light).
+// The composer's class strings (plan look track L7), in Paper and ink as Ink drew it (the user,
+// 2026-11-14; ~/Developer/agent-artifacts/cairn/v2/look/overhaul/?v=3): one box with a hairline,
+// holding a prompt line and a status line. The prompt line is a terminal's: a mark, what is typed,
+// then the paperclip and the send button in the ink. The status line under its hairline says what
+// the next message runs on and where, in the code face and lower case: the model with its
+// provider's mark and the mode (both still menus), then the checkout and the branch. Colour is left
+// to status icons, so nothing here names a hue.
 //
 // Every control is at least `--hit-target` each way on a coarse pointer, its ring is the
 // `--stroke-focus` outline on keyboard focus only, and nothing that takes focus casts a shadow at
-// rest (the look rules read a resting shadow as a ring that never goes away). The box's elevation
-// sits on its wrapper for the same reason. Its utilities are built by styles.css with the rest
-// of the client.
+// rest (the look rules read a resting shadow as a ring that never goes away). Its utilities are
+// built by styles.css with the rest of the client.
 
 import {
   DISABLED,
@@ -16,7 +17,6 @@ import {
   FOCUS_RING,
   HIT_TARGET,
   TYPE,
-  WEIGHT_MEDIUM,
 } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 
@@ -28,31 +28,57 @@ export const LANE_CLASS =
 export const SCRATCH_LANE_CLASS =
   "relative z-10 w-full shrink-0 px-(--space-3) pt-(--space-2) pb-(--space-3) max-md:px-(--space-2) max-md:pb-(--space-2)";
 
-/** The stack the box and its drawers sit in, one lane wide. */
+/**
+ * The stack the box and its drawers sit in, one lane wide. Where the chat column has room for the
+ * transcript's time gutter (`timeline/RowView.ts`), the box starts where the rows do, after it.
+ */
 export const STACK_CLASS =
-  "group/composer-stack relative z-10 mx-auto w-full max-w-(--chat-content-max-width)";
+  "group/composer-stack relative z-10 mx-auto w-full max-w-(--chat-content-max-width) @4xl/chat:ps-18";
 
-/** The box's wrapper: it carries the elevation, so the box itself has no resting shadow. */
+/** The box's wrapper. Nothing is raised in Paper and ink, so it draws nothing of its own. */
 export const SHELL_CLASS =
-  "relative isolate mx-auto w-full max-w-(--chat-content-max-width) rounded-(--radius-large) shadow-(--elevation-2)";
+  "relative isolate mx-auto w-full max-w-(--chat-content-max-width) rounded-(--radius-large)";
 
 /**
- * The box: raised, one hairline, the large radius. It is the prompt's field shell, so it shows the
- * focus ring while the prompt has keyboard focus (the prompt itself draws none).
+ * The box: one hairline, the large radius, the prompt line over the status line. It is the prompt's
+ * field shell, so it shows the focus ring while the prompt has keyboard focus (the prompt itself
+ * draws none).
  */
 export const BOX_CLASS = classNames(
-  "relative grid gap-(--space-1) rounded-(--radius-large) border border-stroke-2 bg-surface-raised text-ink-1",
+  "group/composer-box relative grid rounded-(--radius-large) border border-stroke-2 bg-surface-raised text-ink-1",
   "has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-solid has-[textarea:focus-visible]:outline-offset-1 has-[textarea:focus-visible]:outline-stroke-focus",
   "in-data-[thread-context-over]:bg-select-2"
 );
 
-/** The body around the prompt and the attachment tray. */
+/** The body around the attachment tray and the prompt line. */
 export const BODY_CLASS =
-  "relative px-(--space-3) pt-(--space-3) sm:px-(--space-4)";
+  "relative py-(--space-2) ps-(--space-3) pe-(--space-2) pointer-coarse:py-(--space-1) pointer-coarse:pe-(--space-1)";
 
-/** The row under the prompt: the controls on the left, the actions on the right. */
-export const FOOTER_CLASS =
-  "flex min-w-0 flex-nowrap items-center justify-between gap-(--space-2) px-(--space-2) pb-(--space-2) sm:px-(--space-3) sm:pb-(--space-3)";
+/**
+ * The prompt line: the mark, the prompt, then the actions, which stay at its foot as the prompt
+ * grows. `--prompt-row` is one line's height: a control's size, so a finger's on a coarse pointer.
+ */
+export const PROMPT_ROW_CLASS =
+  "flex min-w-0 items-end gap-(--space-1) [--prompt-row:2rem] pointer-coarse:[--prompt-row:var(--hit-target)]";
+
+/** The prompt's mark: a terminal's, quiet until the prompt has focus, level with the first line. */
+export const PROMPT_MARK_CLASS = classNames(
+  "flex h-(--prompt-row) w-4 shrink-0 select-none items-center self-start font-(family-name:--font-code) font-(--weight-medium) text-ink-3 group-has-[textarea:focus]/composer-box:text-ink-1",
+  FEEDBACK_MOTION
+);
+
+/** The prompt's room in its line: one line is centred on the actions beside it. */
+export const PROMPT_FIELD_CLASS =
+  "relative flex min-h-(--prompt-row) min-w-0 flex-1 flex-col justify-center";
+
+/**
+ * The status line under the prompt line's hairline: the controls on the left, the context on the
+ * right, in the code face and lower case.
+ */
+export const FOOTER_CLASS = classNames(
+  "flex min-h-8 min-w-0 flex-nowrap items-center gap-(--space-2) border-stroke-1 border-t py-(--space-0-5) ps-(--space-1-5) pe-(--space-2) font-(family-name:--font-code) text-ink-3",
+  TYPE.small
+);
 
 /** The left cluster: model, thinking and mode, and the overflow button (measured, `Footer.ts`). */
 export const CONTROLS_CLASS =
@@ -61,22 +87,27 @@ export const CONTROLS_CLASS =
 /** One foldable block (thinking, mode). */
 export const BLOCK_CLASS = "flex w-max min-w-max shrink-0 items-center";
 
-/** A pill in the footer: the model, the thinking level, the mode and the overflow. */
+/**
+ * A tag in the status line (the model, the mode): words with their glyph and a caret, no fill at
+ * rest. A button does not inherit the line's lower case, so the tag asks for it.
+ */
 export const PILL_CLASS = classNames(
-  "relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-(--space-1-5) whitespace-nowrap rounded-(--radius-small) bg-select-2 px-(--space-2) text-ink-2",
-  "hover:bg-select-3 hover:text-ink-1 aria-expanded:bg-select-3 aria-expanded:text-ink-1",
-  "[&_svg]:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-ink-3",
+  "relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-(--space-1-5) whitespace-nowrap rounded-(--radius-small) px-(--space-2) text-ink-2 lowercase",
+  "hover:bg-select-2 hover:text-ink-1 aria-expanded:bg-select-2 aria-expanded:text-ink-1",
+  "[&_svg]:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0",
   TYPE.small,
-  WEIGHT_MEDIUM,
   HIT_TARGET,
   FOCUS_RING,
   FEEDBACK_MOTION,
   DISABLED
 );
 
-/** The right cluster: the plan meter, the paperclip and send. */
+/** A tag's caret: it opens a menu. */
+export const PILL_CARET_CLASS = "size-3! text-ink-3";
+
+/** The prompt line's actions: the paperclip and send. */
 export const ACTIONS_CLASS =
-  "flex shrink-0 flex-nowrap items-center justify-end gap-(--space-1-5)";
+  "flex shrink-0 flex-nowrap items-center justify-end gap-(--space-1)";
 
 /**
  * The paperclip: a label around the file input, which covers it unseen, so a tap opens the picker
@@ -94,13 +125,16 @@ export const ATTACH_CLASS = classNames(
 export const ATTACH_INPUT_CLASS =
   "absolute inset-0 size-full cursor-pointer opacity-0 outline-none";
 
-/** The round send button, and Stop while a run works: the accent fill, which is the main ink. */
+/**
+ * The send button, and Stop while a run works: the accent fill, which is the main ink. With
+ * nothing to send it rests as a pressed square with a quiet glyph.
+ */
 export const ROUND_ACTION_CLASS = classNames(
-  "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-accent-fill text-accent-ink not-disabled:hover:bg-accent-fill/90 [&_svg]:pointer-events-none",
+  "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-(--radius-small) bg-accent-fill text-accent-ink not-disabled:hover:bg-accent-fill/90 [&_svg]:pointer-events-none",
+  "disabled:cursor-not-allowed disabled:bg-select-3 disabled:text-ink-3",
   "pointer-coarse:size-(--hit-target)",
   FOCUS_RING,
-  FEEDBACK_MOTION,
-  DISABLED
+  FEEDBACK_MOTION
 );
 
 /** A drawer attached above the box (the queue). */
@@ -122,21 +156,21 @@ export const SMALL_ICON_BUTTON_CLASS = classNames(
   FOCUS_RING
 );
 
-/** The context strip under the box: where a draft runs, and its base branch. */
+/** The context at the status line's end: where a draft runs, and its base branch. */
 export const CONTEXT_STRIP_CLASS =
-  "mx-auto flex w-[calc(100%-2*var(--space-4))] min-w-0 items-center gap-(--space-1) px-(--space-1) pt-(--space-1) text-ink-3";
+  "flex min-w-0 shrink-0 items-center gap-(--space-1)";
 
-/** A context strip control: quiet text with its glyph. */
+/** A context control: quiet words with their glyph, lower case like the line they sit in. */
 export const CONTEXT_CONTROL_CLASS = classNames(
-  "relative inline-flex h-7 min-w-0 cursor-pointer items-center gap-(--space-1) whitespace-nowrap rounded-(--radius-small) px-(--space-1-5) text-ink-3 hover:bg-select-1 hover:text-ink-2 aria-expanded:bg-select-2 disabled:cursor-default disabled:hover:bg-transparent [&_svg]:size-3.5 [&_svg]:shrink-0",
+  "relative inline-flex h-7 min-w-0 cursor-pointer items-center gap-(--space-1-5) whitespace-nowrap rounded-(--radius-small) px-(--space-1-5) text-ink-3 lowercase hover:bg-select-2 hover:text-ink-2 aria-expanded:bg-select-2 disabled:cursor-default disabled:hover:bg-transparent [&_svg]:size-3.5 [&_svg]:shrink-0",
   TYPE.small,
   HIT_TARGET,
   FOCUS_RING,
   FEEDBACK_MOTION
 );
 
-/** A started thread's fact in the strip: the control's words and glyph, not a control. */
+/** A started thread's fact in the line: the control's words and glyph, not a control. */
 export const CONTEXT_FACT_CLASS = classNames(
-  "inline-flex h-7 min-w-0 items-center gap-(--space-1) whitespace-nowrap px-(--space-1-5) text-ink-3 [&_svg]:size-3.5 [&_svg]:shrink-0",
+  "inline-flex h-7 min-w-0 items-center gap-(--space-1-5) whitespace-nowrap px-(--space-1-5) text-ink-3 lowercase max-sm:data-[composer-context-fact=workspace]:hidden [&_svg]:size-3.5 [&_svg]:shrink-0",
   TYPE.small
 );

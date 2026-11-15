@@ -375,8 +375,13 @@ export const ReturnFocusToEditor = Command.define("ReturnFocusToEditor", {
   }),
 });
 
-const EDITOR_CLASS =
-  "-m-1 block max-h-52 min-h-19.5 w-[calc(100%+--spacing(2))] resize-none overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-ink-1 focus:outline-none [field-sizing:content]";
+/**
+ * One line tall until more is typed. On a coarse pointer the one line is a finger's height, with
+ * its text centred; the placeholder over it is padded the same.
+ */
+const COARSE_LINE_PAD = "pointer-coarse:py-[calc((var(--hit-target)-1lh)/2)]";
+
+const EDITOR_CLASS = `-m-1 block max-h-52 w-[calc(100%+--spacing(2))] resize-none overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-ink-1 focus:outline-none [field-sizing:content] pointer-coarse:my-0 ${COARSE_LINE_PAD}`;
 
 /** What the editor shows and the flags its Mount reads. */
 export interface EditorInputs {
@@ -431,7 +436,7 @@ export const editorView = (
             [
               h.Attribute("aria-hidden", "true"),
               h.Class(
-                "pointer-events-none absolute inset-0 leading-relaxed text-ink-3"
+                `pointer-events-none absolute inset-0 truncate leading-relaxed text-ink-3 ${COARSE_LINE_PAD}`
               ),
             ],
             [EDITOR_PLACEHOLDER]

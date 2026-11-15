@@ -19,6 +19,7 @@ import { TYPE } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import type { SheetPlacement } from "../ui/Sheet.ts";
 import {
+  managedAgeOf,
   managedMetaOf,
   managedThreadsFor,
   openEarlierThreadOf,
@@ -209,6 +210,7 @@ export const sidebarContentOf = (model: Model): SidebarContent => {
               thread: managed,
               row,
               meta: managedMetaOf(managed, row, nowMs),
+              age: managedAgeOf(managed, nowMs),
               isOpen: Option.contains(openId, managed.id),
             };
           }),

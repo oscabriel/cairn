@@ -1,12 +1,13 @@
-// The composer's footer (plan look track L7), in the Stone look, made to fit one row on a
-// phone (the user's 390 px notes): the left cluster is the model pill, with its provider's mark,
-// naming the model shortly and its thinking level ("Opus 5.5 · High") and opening the one picker
-// that sets both (providers on a rail, the models, the thinking levels in their own band), then the
-// runtime mode, whose label the measured layout (`composer/Footer.ts`'s `MeasureFooter` and
-// client-logic's `FooterLayout.ts`) drops to its glyph when the row is tight; the right cluster is
-// the paperclip and the round send button (Stop while a run works with nothing typed). The plan
-// meter lives on the settings page and the thread's usage, not here. Send and Stop are the accent
-// fill, the main ink: the look has no other action colour.
+// The composer's status line and its prompt line's actions (plan look track L7), as Ink drew them
+// (the user, 2026-11-14). The status line sits under the prompt line's hairline, in the code face
+// and lower case: the model tag, with its provider's mark, naming the model shortly and its thinking
+// level ("opus 5.5 · high") and opening the one picker that sets both (providers on a rail, the
+// models, the thinking levels in their own band), then the runtime mode, whose label the measured
+// layout (`composer/Footer.ts`'s `MeasureFooter` and client-logic's `FooterLayout.ts`) drops to its
+// glyph when the line is tight, then the context strip (the checkout and the branch) at its end.
+// The actions close the prompt line: the paperclip and the send button, an enter key in the ink
+// (Stop while a run works with nothing typed). The plan meter lives on the settings page and the
+// thread's usage, not here.
 //
 // The hooks the judges and the measurement read are classic's: `data-chat-composer-*`,
 // `data-chat-provider-model-picker(-label)`, `data-resting-block`, `data-composer-control-label`,
@@ -18,7 +19,13 @@ import { runtimeModePresentation } from "@cairn/client-logic/RuntimeMode";
 import type { RuntimeModeIcon } from "@cairn/client-logic/RuntimeMode";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
+
+import { hasAttachments } from "../attachments/Update.ts";
+import { ATTACH_ACCEPT, pickedFiles } from "../attachments/View.ts";
+import { stopGlyph } from "../ui/Glyph.ts";
 import {
+  ChevronDown,
+  CornerDownLeft,
   CornerUpRight,
   ListPlus,
   Lock,
@@ -26,11 +33,7 @@ import {
   Paperclip,
   PenLine,
   Sparkles,
-} from "lucide";
-
-import { hasAttachments } from "../attachments/Update.ts";
-import { ATTACH_ACCEPT, pickedFiles } from "../attachments/View.ts";
-import { stopGlyph } from "../ui/Glyph.ts";
+} from "../ui/Phosphor.ts";
 import {
   ACTIONS_CLASS,
   ATTACH_CLASS,
@@ -38,6 +41,7 @@ import {
   BLOCK_CLASS,
   CONTROLS_CLASS,
   FOOTER_CLASS,
+  PILL_CARET_CLASS,
   PILL_CLASS,
   ROUND_ACTION_CLASS,
 } from "./Classes.ts";
@@ -71,7 +75,7 @@ const controlIcon = (
   h: HtmlBuilder<Message>,
   node: IconNode,
   name: string
-): Html => icon(h, node, name, "", 2, "composer-control-icon");
+): Html => icon(h, node, name, "", "composer-control-icon");
 
 const controlLabel = (
   h: HtmlBuilder<Message>,
@@ -110,6 +114,10 @@ const block = (
     content
   );
 
+/** A tag's caret: it opens a menu. */
+const caret = (h: HtmlBuilder<Message>): Html =>
+  icon(h, ChevronDown, "chevron-down", PILL_CARET_CLASS);
+
 const pickerButton = (model: Model, h: HtmlBuilder<Message>): Html =>
   h.button(
     [
@@ -145,6 +153,7 @@ const pickerButton = (model: Model, h: HtmlBuilder<Message>): Html =>
         ],
         [pillLabel(model)]
       ),
+      caret(h),
     ]
   );
 
@@ -171,12 +180,11 @@ const modeBlock = (
       [
         controlIcon(h, RUNTIME_ICONS[presentation.icon], presentation.icon),
         controlLabel(h, presentation.label, iconOnly),
+        ...onlyIf(!iconOnly, caret(h)),
       ]
     ),
   ]);
 };
-
-const SEND_ICON_PATH = "M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5";
 
 const stopButton = (h: HtmlBuilder<Message>): Html =>
   h.button(
@@ -224,25 +232,7 @@ const sendButton = (
     ],
     [
       Option.match(look.busyIcon, {
-        onNone: () =>
-          h.svg(
-            [
-              h.Attribute("width", "14"),
-              h.Attribute("height", "14"),
-              h.Attribute("viewBox", "0 0 14 14"),
-              h.Attribute("fill", "none"),
-              h.Attribute("aria-hidden", "true"),
-            ],
-            [
-              h.path([
-                h.Attribute("d", SEND_ICON_PATH),
-                h.Attribute("stroke", "currentColor"),
-                h.Attribute("stroke-width", "1.8"),
-                h.Attribute("stroke-linecap", "round"),
-                h.Attribute("stroke-linejoin", "round"),
-              ]),
-            ]
-          ),
+        onNone: () => icon(h, CornerDownLeft, "corner-down-left", "size-4"),
         onSome: (kind) =>
           kind === "queue"
             ? icon(h, ListPlus, "list-plus", "size-4")
@@ -276,23 +266,50 @@ const attachButton = (h: HtmlBuilder<Message>): Html =>
     ]
   );
 
-/** The footer: the model pill and the mode, then the paperclip and send, on one row. */
-export const footerView = (model: Model, h: HtmlBuilder<Message>): Html => {
-  const { layout, width } = model.footer;
-  const draft = activeDraft(model);
-
+/** Whether the open draft holds something to send: text, or attachments in its tray. */
+const draftHasContent = (model: Model): boolean =>
   // The tray is what the user sees; a draft's saved ids alone are not content.
-  const hasContent =
-    draft.text.trim().length > 0 ||
-    Option.exists(draftKey(model), (key) =>
-      hasAttachments(model.attachments, key)
-    );
+  activeDraft(model).text.trim().length > 0 ||
+  Option.exists(draftKey(model), (key) =>
+    hasAttachments(model.attachments, key)
+  );
 
-  const running = isThreadRunning(model);
-  const compact = shouldUseCompactComposerFooter(width, running);
+/** The prompt line's actions: the paperclip, then send (Stop while a run works, nothing typed). */
+export const actionsView = (model: Model, h: HtmlBuilder<Message>): Html => {
+  const hasContent = draftHasContent(model);
+
+  return h.div(
+    [
+      h.DataAttribute("chat-composer-actions", "right"),
+      h.DataAttribute("chat-composer-primary-actions-compact", "false"),
+      h.Class(ACTIONS_CLASS),
+    ],
+    [
+      attachButton(h),
+      h.span(
+        [h.DataAttribute("slot", "tooltip-trigger"), h.Class("inline-flex")],
+        [
+          isThreadRunning(model) && !hasContent
+            ? stopButton(h)
+            : sendButton(model, hasContent, h),
+        ]
+      ),
+    ]
+  );
+};
+
+/** The status line: the model tag and the mode, then `contextStrip` at its end. */
+export const footerView = (
+  model: Model,
+  contextStrip: Option.Option<Html>,
+  h: HtmlBuilder<Message>
+): Html => {
+  const { layout, width } = model.footer;
+
+  const compact = shouldUseCompactComposerFooter(width, isThreadRunning(model));
 
   // The mode is the one measured block. It is never folded away: past icon-only there is nothing
-  // left to fold it into, and the pill truncates instead.
+  // left to fold it into, and the tag truncates instead.
   const modeIconOnly = layout.iconOnlyCount > 0 || layout.hiddenCount > 0;
 
   return h.div(
@@ -314,27 +331,7 @@ export const footerView = (model: Model, h: HtmlBuilder<Message>): Html => {
         ],
         [pickerButton(model, h), modeBlock(model, false, modeIconOnly, h)]
       ),
-      h.div(
-        [
-          h.DataAttribute("chat-composer-actions", "right"),
-          h.DataAttribute("chat-composer-primary-actions-compact", "false"),
-          h.Class(ACTIONS_CLASS),
-        ],
-        [
-          attachButton(h),
-          h.span(
-            [
-              h.DataAttribute("slot", "tooltip-trigger"),
-              h.Class("inline-flex"),
-            ],
-            [
-              running && !hasContent
-                ? stopButton(h)
-                : sendButton(model, hasContent, h),
-            ]
-          ),
-        ]
-      ),
+      Option.getOrElse(contextStrip, () => h.empty),
     ]
   );
 };

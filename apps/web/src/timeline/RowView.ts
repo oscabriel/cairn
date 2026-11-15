@@ -1,5 +1,5 @@
-// The transcript's rows (plan look track L7, surfaces note S12), in the Stone look round 1
-// drew: the user's words in a raised bubble with its time, the model's answer as plain prose, the
+// The transcript's rows (plan look track L7, surfaces note S12), in Paper and ink (the user,
+// 2026-11-13): the user's words on the wash with their time, the model's answer as plain prose, the
 // work as quiet lines in the faint ink with their glyphs, an input the brain wrote (a wake, a
 // subagent's question) as one more quiet line, never a bubble, a send whose own row has not come
 // yet as the user's bubble marked "Not sent yet" (or "Sent", once the brain has it), and a settled
@@ -16,6 +16,8 @@
 // only. A row is drawn twice, in the list and in its off-screen measuring box (ADR 0041), so it
 // keeps no state of its own.
 
+import type { FoldTallyKind } from "@cairn/client-logic/FoldTally";
+import type { FoldTraceSegment } from "@cairn/client-logic/FoldTrace";
 import { formatDuration } from "@cairn/client-logic/Time";
 import type {
   TimelineMessage,
@@ -32,6 +34,22 @@ import {
 import type { ToolGroupSummaryKind } from "@cairn/client-logic/ToolSummary";
 import { Match, Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
+
+import { icon } from "../composer/Icon.ts";
+import type { IconNode } from "../composer/Icon.ts";
+import { changedFilesCard } from "../diff/CardView.ts";
+import {
+  FEEDBACK_MOTION,
+  FOCUS_RING,
+  FOCUS_RING_INSET,
+  HIT_HEIGHT,
+  HIT_TARGET,
+  MEASURED,
+  TYPE,
+  WEIGHT_MEDIUM,
+} from "../ui/Classes.ts";
+import { classNames } from "../ui/ClassNames.ts";
+import { statusGlyph } from "../ui/Glyph.ts";
 import {
   Brain,
   Check,
@@ -49,22 +67,7 @@ import {
   Sparkles,
   SquareTerminal,
   Wrench,
-} from "lucide";
-
-import { icon } from "../composer/Icon.ts";
-import type { IconNode } from "../composer/Icon.ts";
-import { changedFilesCard } from "../diff/CardView.ts";
-import {
-  FEEDBACK_MOTION,
-  FOCUS_RING,
-  FOCUS_RING_INSET,
-  HIT_HEIGHT,
-  HIT_TARGET,
-  TYPE,
-  WEIGHT_MEDIUM,
-} from "../ui/Classes.ts";
-import { classNames } from "../ui/ClassNames.ts";
-import { statusGlyph } from "../ui/Glyph.ts";
+} from "../ui/Phosphor.ts";
 import { markdownView } from "./markdown/View.ts";
 import { Message } from "./Message.ts";
 import type { HistoryState } from "./Model.ts";
@@ -79,6 +82,11 @@ import "./timeline.css";
 /**
  * The row frame: the full-width frame inset like the chat canvas, the centred lane (classic's
  * `chat-content-lane`, so the chat width setting holds), and the row element with its hooks.
+ *
+ * The transcript is a ledger (Ink, the user, 2026-11-14): where the chat column is wide enough
+ * (`@4xl/chat`, the container `shell/Layout.ts` names), every row starts after a gutter, and a
+ * row's time stands in it, level with its first line. Narrower (a phone, the scratch overlay, a
+ * column squeezed by the work panel), there is no gutter and a row's time sits under it.
  */
 const FRAME_CLASS =
   "messages-timeline-row-frame px-[calc(var(--space-3)-var(--chat-timeline-gutter,0px))] sm:px-[calc(var(--space-12)-var(--chat-timeline-gutter,0px))]";
@@ -88,7 +96,8 @@ const frame = (
   kind: string,
   className: string,
   children: ReadonlyArray<Html>,
-  role: Option.Option<"user" | "assistant"> = Option.none()
+  role: Option.Option<"user" | "assistant"> = Option.none(),
+  gutter: Html = h.empty
 ): Html =>
   h.div(
     [h.Class(FRAME_CLASS)],
@@ -96,9 +105,10 @@ const frame = (
       h.div(
         [
           h.DataAttribute("timeline-root", "true"),
-          h.Class("chat-content-lane overflow-x-clip"),
+          h.Class("chat-content-lane relative overflow-x-clip @4xl/chat:ps-18"),
         ],
         [
+          gutter,
           h.div(
             [
               h.DataAttribute("timeline-row-kind", kind),
@@ -115,14 +125,42 @@ const frame = (
     ]
   );
 
-/** A line's time, in the faint ink and tabular figures; its full date on hover. */
+/** Hides a row's own time where the gutter shows it. */
+const UNDER_ROW = "@4xl/chat:hidden";
+
+/**
+ * A row's time in the gutter, level with the row's first line (`className` lowers it past a
+ * box's padding). Drawn only where the gutter is; `UNDER_ROW` hides the row's own time there.
+ */
+const gutterTime = (
+  h: HtmlBuilder<Message>,
+  at: number,
+  className = ""
+): Html =>
+  h.span(
+    [
+      h.DataAttribute("timeline-gutter-time", "true"),
+      h.Title(formatFull(at)),
+      h.Class(
+        classNames(
+          "absolute start-0 top-0 hidden w-18 whitespace-nowrap text-(length:--text-micro) text-ink-3 leading-(--text-body-leading) @4xl/chat:block",
+          MEASURED,
+          className
+        )
+      ),
+    ],
+    [formatClock(at)]
+  );
+
+/** A line's time, in the faint ink and the measured face; its full date on hover. */
 const time = (h: HtmlBuilder<Message>, at: number, className = ""): Html =>
   h.span(
     [
       h.Title(formatFull(at)),
       h.Class(
         classNames(
-          "shrink-0 whitespace-nowrap text-ink-3 tabular-nums",
+          "shrink-0 whitespace-nowrap text-ink-3",
+          MEASURED,
           TYPE.micro,
           className
         )
@@ -237,7 +275,7 @@ const userMessageView = (
         [
           h.Class(
             classNames(
-              "group flex flex-col items-end gap-(--space-1)",
+              "group flex flex-col items-start gap-(--space-1)",
               pending ? "opacity-60" : ""
             )
           ),
@@ -250,7 +288,7 @@ const userMessageView = (
                 pending ? "pending-message" : "user-message"
               ),
               h.Class(
-                "relative max-w-[85%] rounded-(--radius-large) border border-stroke-1 bg-surface-raised px-(--space-3) py-(--space-2) text-ink-1 sm:max-w-[78%]"
+                "relative max-w-[85%] rounded-(--radius-large) bg-surface-sunken px-(--space-3) py-(--space-2) text-ink-1 sm:max-w-[78%]"
               ),
             ],
             [
@@ -305,11 +343,7 @@ const userMessageView = (
             ]
           ),
           h.div(
-            [
-              h.Class(
-                "flex items-center justify-end gap-(--space-1) pe-(--space-1)"
-              ),
-            ],
+            [h.Class("flex items-center gap-(--space-1) ps-(--space-1)")],
             pending
               ? [
                   h.span(
@@ -321,20 +355,21 @@ const userMessageView = (
                   ),
                 ]
               : [
-                  time(h, message.createdAt),
                   copyButton(
                     h,
                     rowId,
                     message.text,
                     Option.contains(context.copiedRowId, rowId)
                   ),
+                  time(h, message.createdAt, UNDER_ROW),
                 ]
           ),
         ]
       ),
     ],
     // A pending send is not yet the thread's: the judges' user rows are the ones the brain echoed.
-    pending ? Option.none() : Option.some("user")
+    pending ? Option.none() : Option.some("user"),
+    pending ? h.empty : gutterTime(h, message.createdAt, "top-(--space-2)")
   );
 };
 
@@ -360,7 +395,7 @@ const metaView = (
             Option.contains(context.copiedRowId, rowId)
           )
         : h.empty,
-      message.streaming ? h.empty : time(h, message.updatedAt),
+      message.streaming ? h.empty : time(h, message.updatedAt, UNDER_ROW),
     ]
   );
 
@@ -422,7 +457,10 @@ const assistantMessageView = (
         ]
       ),
     ],
-    Option.some("assistant")
+    Option.some("assistant"),
+    row.showAssistantMeta && !row.message.streaming
+      ? gutterTime(h, row.message.updatedAt)
+      : h.empty
   );
 
 const ACTION_ICONS: Readonly<
@@ -843,9 +881,48 @@ const workingView = (
     ),
   ]);
 
+/** The ink each kind of call takes on the trace bar: three depths, no hue (the look brief). */
+const TRACE_INK: Readonly<Record<FoldTallyKind, string>> = {
+  edit: "bg-ink-1",
+  command: "bg-ink-2",
+  agent: "bg-ink-2",
+  read: "bg-ink-3/45",
+  search: "bg-ink-3/45",
+  tool: "bg-ink-3/45",
+};
+
+/**
+ * A fold's trace bar: a segment per hidden call, as wide as the call was long, under the fold
+ * line and inset to its words. It is decoration: the tally beside it says the same in words.
+ */
+const traceBar = (
+  h: HtmlBuilder<Message>,
+  trace: ReadonlyArray<FoldTraceSegment>
+): Html =>
+  h.div(
+    [
+      h.DataAttribute("testid", "fold-trace"),
+      h.AriaHidden(true),
+      h.Class("ms-(--space-6) mt-(--space-1) flex h-1.5 min-w-0 gap-px"),
+    ],
+    trace.map((segment) =>
+      h.span([
+        h.DataAttribute("trace-kind", segment.kind),
+        h.Class(
+          classNames(
+            "min-w-0.5 rounded-(--radius-mark)",
+            TRACE_INK[segment.kind]
+          )
+        ),
+        h.Style({ "flex-grow": String(segment.ms) }),
+      ])
+    )
+  );
+
 /**
  * A settled turn's fold line: the chevron, how long it worked, then what the hidden work was (its
- * tally), and the turn's time at the end. One line: on a phone the tally truncates from the right.
+ * tally), and the turn's time at the end, with the trace bar under it when the calls' lengths are
+ * known. One line: on a phone the tally truncates from the right.
  */
 const foldView = (
   h: HtmlBuilder<Message>,
@@ -872,16 +949,13 @@ const foldView = (
           ],
           [
             chevron(h, row.expanded),
-            h.span(
-              [h.Class("shrink-0 whitespace-nowrap tabular-nums")],
-              [row.label]
-            ),
+            h.span([h.Class("shrink-0 whitespace-nowrap")], [row.label]),
             row.tally.length === 0
               ? h.empty
               : h.span(
                   [
                     h.DataAttribute("testid", "fold-tally"),
-                    h.Class("min-w-0 flex-1 truncate text-left tabular-nums"),
+                    h.Class("min-w-0 flex-1 truncate text-left"),
                   ],
                   [
                     row.tally
@@ -894,6 +968,7 @@ const foldView = (
         ),
       ]
     ),
+    row.trace.length === 0 ? h.empty : traceBar(h, row.trace),
   ]);
 
 const compactionView = (

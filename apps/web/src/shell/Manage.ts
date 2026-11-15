@@ -8,13 +8,13 @@
 
 import { Option, Predicate } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Ellipsis, Pencil, Trash2 } from "lucide";
 
 import { buttonDefaults } from "../ui/Button.ts";
 import { glyph } from "../ui/Glyph.ts";
 import { iconButtonWithTooltip } from "../ui/IconButton.ts";
 import { menuPanel } from "../ui/Menu.ts";
 import type { PanelItem } from "../ui/Menu.ts";
+import { Ellipsis, Pencil, Trash2 } from "../ui/Phosphor.ts";
 import { Message } from "./Message.ts";
 import type { ManageAction, MenuTarget } from "./Model.ts";
 

@@ -62,7 +62,6 @@ import type { WorkflowRecord } from "@cairn/protocol/Workflows";
 import { Option } from "effect";
 import { Submodel } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { CornerLeftUp } from "lucide";
 
 import { threadRouter } from "../Route.ts";
 import { button, buttonClass, buttonDefaults } from "../ui/Button.ts";
@@ -76,6 +75,7 @@ import {
 import { classNames } from "../ui/ClassNames.ts";
 import { disclosure } from "../ui/Disclosure.ts";
 import { glyph, stopGlyph } from "../ui/Glyph.ts";
+import { CornerLeftUp } from "../ui/Phosphor.ts";
 import { modalSheet, sheetDefaults, sideColumn } from "../ui/Sheet.ts";
 import type { SheetConfig } from "../ui/Sheet.ts";
 import { toneOfThreadTone } from "../ui/Tone.ts";

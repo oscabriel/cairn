@@ -53,10 +53,12 @@
 //   mobile-sheet     at 390 the sidebar opens as a sheet and closes on navigation;
 //
 // The user's phone notes (2026-10-30), on the parity thread:
-//   composer-footer-390  the footer is one row: the model pill, the mode, the paperclip and send
-//                        share a line, each at least 44 px each way and inside the composer box;
-//                        no plan meter and no overflow button; the pill names the model shortly
-//                        and its level ("Opus 5.5 · High": no "Claude", no "1M"), uncut;
+//   composer-footer-390  the composer's controls are two lines (Ink, the user, 2026-11-14; one
+//                        row before it): the model tag and the mode share the status line, the
+//                        paperclip and send the prompt line above it, each at least 44 px each way
+//                        and inside the composer box; no plan meter and no overflow button; the tag
+//                        names the model shortly and its level ("Opus 5.5 · High": no "Claude", no
+//                        "1M"), uncut;
 //   first-row-gap-<w>    at 390 and 1,440 px, scrolled to the top, the first row starts below the
 //                        header by the gap a user message keeps under itself;
 //   changed-files-<w>    at 390 and 1,440 px, the last turn's changed-files card rests as one
@@ -78,7 +80,7 @@
 //                         shows the project the hero launches in, U-21), the project thread on
 //                         top opens it under the new header ("project
 //                         thread"), and under it the managed threads: the asking and live ones
-//                         first, the resting ones under "Resting (n)", each group newest first,
+//                         first, the resting ones under "Resting" and their count, each group newest first,
 //                         each row with its status mark and word; no Active, Settled, Pinned or
 //                         Snoozed group;
 //   shell-managed-<w>     a managed thread opens, says it is managed, and takes a message that
@@ -462,9 +464,10 @@ const shellChecks = async (browser: Browser, hero: string) => {
             .filter((bubble) => bubble.current)
             .map((bubble) => bubble.name.split(",")[0]);
 
-          // A squircle: rounded, with a radius well under the circle's half width.
+          // A squircle: cornered, with a radius well under the circle's half width. The floor is
+          // the look's one corner, 2 px (ADR 0056); it was "over 2" while the look's was 10.
           const squircles = read.every(
-            (bubble) => bubble.radius > 2 && bubble.radius < bubble.width * 0.3
+            (bubble) => bubble.radius >= 2 && bubble.radius < bubble.width * 0.3
           );
 
           await side.getByRole("button", { name: /^myr/u }).click();
@@ -1494,7 +1497,9 @@ const addProjectChecks = async (browser: Browser) => {
             .getByTestId("rail-project")
             .count();
 
-          return `plus ${look.size >= (width === 390 ? 44 : 40)} same shape ${look.matchesBubbles} last ${look.last}, added ${added - before}, selected ${selected === name}, no project thread yet ${empty}, draft in ${draftIn === name}, again selected ${again === name} added ${after - added}`;
+          // A tile is 32 px on a desktop since Ink (ADR 0056, 2026-11-14; 40 before) and a finger's on a
+          // phone.
+          return `plus ${look.size >= (width === 390 ? 44 : 32)} same shape ${look.matchesBubbles} last ${look.last}, added ${added - before}, selected ${selected === name}, no project thread yet ${empty}, draft in ${draftIn === name}, again selected ${again === name} added ${after - added}`;
         },
         (detail) =>
           detail ===
@@ -1718,7 +1723,12 @@ const waitForTranscript = async (page: Page) => {
   await page.waitForTimeout(600);
 };
 
-/** The composer footer on a phone: one row, no meter, the short model name and level, uncut. */
+/**
+ * The composer's controls on a phone, as Ink drew them (the user, 2026-11-14, ADR 0056): the model
+ * tag and the mode on one line (the status line), the paperclip and send on another (the prompt
+ * line), every one a finger's size and inside the box, no meter, no overflow menu, and the short
+ * model name and level, uncut. Before Ink the four sat on one row under the prompt.
+ */
 const footerOnPhone = async (page: Page): Promise<string> => {
   await waitForTranscript(page);
 
@@ -1746,8 +1756,8 @@ const footerOnPhone = async (page: Page): Promise<string> => {
     const controls = [
       footer.querySelector("[data-chat-provider-model-picker]"),
       footer.querySelector('[data-resting-block="mode"] button'),
-      footer.querySelector('input[type="file"]')?.closest("label"),
-      footer.querySelector(
+      box.querySelector('input[type="file"]')?.closest("label"),
+      box.querySelector(
         '[data-testid="composer-send"], [data-testid="composer-stop"]'
       ),
     ].filter((control) => control !== null && control !== undefined);
@@ -1760,7 +1770,20 @@ const footerOnPhone = async (page: Page): Promise<string> => {
 
     const outer = box.getBoundingClientRect();
     const centres = rects.map((rect) => rect.top + rect.height / 2);
-    const oneRow = Math.max(...centres) - Math.min(...centres) <= 4;
+
+    // The status line's two share a line, the prompt line's two share one above it.
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- runs in the page
+    const twoLinesOf = (ys: ReadonlyArray<number>): boolean => {
+      const [picker = 0, mode = 0, clip = 0, send = 0] = ys;
+
+      return (
+        Math.abs(picker - mode) <= 4 &&
+        Math.abs(clip - send) <= 4 &&
+        clip < picker
+      );
+    };
+
+    const twoLines = twoLinesOf(centres);
 
     const targets = rects.every(
       (rect) => rect.width >= 43.5 && rect.height >= 43.5
@@ -1793,9 +1816,9 @@ const footerOnPhone = async (page: Page): Promise<string> => {
       ) !== null;
 
     const holds =
-      oneRow && targets && inside && uncut && short && !meter && !overflow;
+      twoLines && targets && inside && uncut && short && !meter && !overflow;
 
-    return `${holds ? "fits" : "breaks"}: one row ${oneRow}, 44 px ${targets}, inside ${inside}, label "${text}" uncut ${uncut} short ${short}, meter ${meter}, overflow ${overflow}`;
+    return `${holds ? "fits" : "breaks"}: two lines ${twoLines}, 44 px ${targets}, inside ${inside}, label "${text}" uncut ${uncut} short ${short}, meter ${meter}, overflow ${overflow}`;
   });
 };
 

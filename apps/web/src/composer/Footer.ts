@@ -39,8 +39,8 @@ import type { ThinkingLevel } from "@cairn/protocol/Models";
 import { Effect, Option, Queue, Stream } from "effect";
 import { Mount } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Check } from "lucide";
 
+import { Check } from "../ui/Phosphor.ts";
 import { canPickRuntimeMode, runtimeModeOf } from "./Drafts.ts";
 import { icon } from "./Icon.ts";
 import { Message } from "./Message.ts";

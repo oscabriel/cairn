@@ -22,13 +22,13 @@ import { Option, Predicate } from "effect";
 import type { Schema } from "effect";
 import { Submodel } from "foldkit";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Target } from "lucide";
 
 import type { Model } from "../Model.ts";
 import { buttonClass } from "../ui/Button.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import type { StatusMark } from "../ui/Glyph.ts";
 import { glyph, statusGlyph } from "../ui/Glyph.ts";
+import { Target } from "../ui/Phosphor.ts";
 import type { Tone } from "../ui/Tone.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
 import type { Message } from "./Message.ts";

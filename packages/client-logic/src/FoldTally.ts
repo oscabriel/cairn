@@ -19,7 +19,13 @@ export interface FoldTallyPart {
 }
 
 /** What a fold's tally counts, in the order the line shows it. */
-type FoldTallyKind = "edit" | "read" | "search" | "command" | "agent" | "tool";
+export type FoldTallyKind =
+  | "edit"
+  | "read"
+  | "search"
+  | "command"
+  | "agent"
+  | "tool";
 
 const ORDER: ReadonlyArray<FoldTallyKind> = [
   "edit",
@@ -54,7 +60,8 @@ const KIND_OF_ACTION: Readonly<Record<ToolAction, FoldTallyKind>> = {
 /** The tool that starts a subagent (plan 3A). */
 const SPAWN_TOOL = "subagent_spawn";
 
-const kindOf = (entry: WorkEntry): FoldTallyKind | undefined => {
+/** What `entry` counts as, or nothing when it is not a tool call. */
+export const foldKindOf = (entry: WorkEntry): FoldTallyKind | undefined => {
   if (entry.kind !== "tool") {
     return undefined;
   }
@@ -73,7 +80,7 @@ export const foldTally = (
   const counts = new Map<FoldTallyKind, number>();
 
   for (const entry of entries) {
-    const kind = kindOf(entry);
+    const kind = foldKindOf(entry);
 
     if (kind !== undefined) {
       counts.set(kind, (counts.get(kind) ?? 0) + 1);

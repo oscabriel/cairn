@@ -4,6 +4,7 @@
 // (`judges/look.ts capture --strict`) judge their sizes, rings and spills in a real browser; these
 // hold the hooks, the words and the wiring.
 
+import type { FoldTraceSegment } from "@cairn/client-logic/FoldTrace";
 import { ProjectId } from "@cairn/protocol/Ids";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import { assert, describe, it } from "@effect/vitest";
@@ -149,7 +150,10 @@ const context: RowContext = {
   subagents: Option.none(),
 };
 
-const fold = (tally: ReadonlyArray<{ count: number; word: string }>) =>
+const fold = (
+  tally: ReadonlyArray<{ count: number; word: string }>,
+  trace: ReadonlyArray<FoldTraceSegment> = []
+) =>
   ({
     kind: "turn-fold",
     id: "turn-fold:turn-1",
@@ -157,6 +161,7 @@ const fold = (tally: ReadonlyArray<{ count: number; word: string }>) =>
     turnId: "turn-1",
     label: "Worked for 3m 41s",
     tally,
+    trace,
     expanded: false,
     continuesWorkLog: false,
   }) satisfies ListItem;
@@ -192,6 +197,56 @@ describe("the next fold line", () => {
       Scene.expect(Scene.testId("turn-fold")).toHaveClass(
         "pointer-coarse:min-h-(--hit-target)"
       ),
+      Scene.tap(({ commands }) => {
+        assert.lengthOf(commands, 0);
+      })
+    );
+  });
+
+  it("draws the trace bar under the line, a segment per call in its kind's ink", () => {
+    Scene.scene(
+      rowScene(
+        fold(
+          [
+            { count: 1, word: "edit" },
+            { count: 1, word: "read" },
+            { count: 1, word: "command" },
+          ],
+          [
+            { kind: "read", ms: 4000 },
+            { kind: "edit", ms: 31_000 },
+            { kind: "command", ms: 71_000 },
+          ]
+        )
+      ),
+      Scene.given(0),
+      Scene.expect(Scene.testId("fold-trace")).toHaveAttr(
+        "aria-hidden",
+        "true"
+      ),
+      Scene.expect(
+        Scene.selector('[data-testid="fold-trace"] [data-trace-kind="read"]')
+      ).toHaveClass("bg-ink-3/45"),
+      Scene.expect(
+        Scene.selector('[data-testid="fold-trace"] [data-trace-kind="edit"]')
+      ).toHaveClass("bg-ink-1"),
+      Scene.expect(
+        Scene.selector('[data-testid="fold-trace"] [data-trace-kind="command"]')
+      ).toHaveClass("bg-ink-2"),
+      Scene.expect(
+        Scene.selector('[data-testid="fold-trace"] [data-trace-kind="tool"]')
+      ).not.toExist(),
+      Scene.tap(({ commands }) => {
+        assert.lengthOf(commands, 0);
+      })
+    );
+  });
+
+  it("draws no trace bar when the calls' lengths are not known", () => {
+    Scene.scene(
+      rowScene(fold([{ count: 2, word: "reads" }])),
+      Scene.given(0),
+      Scene.expect(Scene.testId("fold-trace")).toBeAbsent(),
       Scene.tap(({ commands }) => {
         assert.lengthOf(commands, 0);
       })

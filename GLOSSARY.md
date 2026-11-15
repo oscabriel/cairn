@@ -48,6 +48,10 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Fold**: The "Worked for <duration>" (or "You stopped after <duration>") row that stands in for a settled turn's intermediate work, leaving its final answer visible. The fold line also counts the work it hides by kind, its fold tally: "Worked for 3m 41s · 4 edits · 9 reads · 2 commands · 2 agents" (`client-logic/FoldTally.ts`); only tool calls count.
 
+**Trace bar**: The strip under a fold line that draws the fold's hidden tool calls in order, one segment per call, each as wide as the call ran (`client-logic/FoldTrace.ts`). A call's kind is a depth of ink, not a hue: edits in the ink, commands and agents in the soft ink, the rest faint. It is left out when fewer than two calls have a known length. Decoration: the fold tally says the same in words.
+
+_Avoid_: timeline (that is the transcript's list), flame chart
+
 _Avoid_: session, chat
 
 **Event conversation**: The ownerless pi-durable conversation, one per UTC month, whose entries are durable events (`event.<name>`, data an `EventEnvelope`). It never runs. A `cairn.events-rotated` marker closes each month's conversation and names the next.
@@ -294,7 +298,7 @@ _Avoid_: plugin
 
 **Design token**: A named value in `apps/web/src/tokens.css` (a surface, ink, stroke, selection ladder step, accent, status tone, radius, space, type step, duration, layer or shadow) that the views use in place of any literal colour or palette utility, in dark and light. `judges/contrast.test.ts` holds every text pair to WCAG AA and fails any other colour in the client's view code. _Avoid_: token alone where Spend's model tokens could be meant; say design token or the token's name.
 
-**Look**: The set of design token values the views draw with: one look, Stone revised (the user, 2026-10-29), in dark and light in `tokens.css`; there is no look switch. Previewed and approved in look rounds. _Avoid_: theme (that is dark or light), skin.
+**Look**: The set of design token values the views draw with: one look, in dark and light in `tokens.css`; there is no look switch. The frozen look is Paper and ink (the user, 2026-11-13; approved in look round 15 on 2026-11-14; ADR 0056), which replaced Stone revised: off-white and a neutral off-black trading places at night, one sheet with hairlines and no elevation, a tight corner (4 px on controls, 6 px on boxes of text), Geist Sans and Geist Mono, Phosphor icons, and the status tones as the only hue; its layout is Ink's (the user, 2026-11-14): a composer of a prompt line over a status line, one-line sidebar rows, and a transcript with a time gutter. Previewed and approved in look rounds. _Avoid_: theme (that is dark or light), skin.
 
 **Primitive (view)**: A view helper in `apps/web/src/ui/` (button, chip, status chip, row, card, menu, sheet, field, banner, meter...) drawn with design tokens only. A view builds on primitives rather than raw classes, and every primitive is drawn by a live view: one nothing draws is deleted, or adopted where a view hand-rolls a copy of it.
 
@@ -324,7 +328,7 @@ _Avoid_: plugin
 
 **Draft**: A message not yet sent, kept in the browser per thread (or per new-thread draft) so typing never waits on the network.
 
-**Composer**: Where the user writes a turn: the editor, its `/`, `@` and `$` menus, and the footer's model pill and mode control. Docked under an open thread, inside the hero for a draft, or at the scratch overlay's foot while that shows; there is one, wherever it is drawn.
+**Composer**: Where the user writes a turn: one box of two lines. The prompt line holds the editor (with its `/`, `@` and `$` menus), the paperclip and send; the status line under it names what the turn runs on and where, in the code face: the model tag with its provider's mark, the mode, the checkout and the branch. Docked under an open thread, inside the hero for a draft, or at the scratch overlay's foot while that shows; there is one, wherever it is drawn.
 
 **Model pill**: The composer footer's first control: the provider's mark (Claude, OpenAI, OpenCode, or the provider's initial when it has no mark), the model's short name and its thinking level ("Opus 5.5 · High"). It opens the model picker.
 

@@ -14,13 +14,13 @@
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Menu, MessageSquareDashed, RotateCw } from "lucide";
 
 import { buttonClass, buttonDefaults } from "../ui/Button.ts";
 import { TYPE, WEIGHT_STRONG } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { glyph, statusGlyph } from "../ui/Glyph.ts";
 import { iconButton } from "../ui/IconButton.ts";
+import { Menu, MessageSquareDashed, RotateCw } from "../ui/Phosphor.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
 import { withTooltip } from "../ui/Tooltip.ts";
 import type { RowStatus } from "./Derived.ts";
@@ -117,20 +117,18 @@ export const headerLead = (
           h.span(
             [
               h.DataAttribute("testid", "next-header-status"),
+              // The mark and its word share the status's tone, as a sidebar row's do.
               h.Class(
                 classNames(
-                  "inline-flex shrink-0 items-center gap-(--space-1-5) whitespace-nowrap text-ink-2 max-sm:hidden",
+                  "inline-flex shrink-0 items-center gap-(--space-1-5) whitespace-nowrap max-sm:hidden",
+                  TONE_TEXT[row.status.tone],
                   TYPE.small
                 )
               ),
             ],
             [
               h.span(
-                [
-                  h.Class(
-                    classNames("inline-flex", TONE_TEXT[row.status.tone])
-                  ),
-                ],
+                [h.Class("inline-flex")],
                 [statusGlyph(h, row.status.mark, "regular")]
               ),
               h.span([], [row.status.word]),

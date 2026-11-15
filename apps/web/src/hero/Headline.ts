@@ -9,7 +9,6 @@
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option, Predicate } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { ChevronDown, FolderPlus, Plus } from "lucide";
 
 import { draftProject, pickableProjects } from "../composer/Drafts.ts";
 import { icon } from "../composer/Icon.ts";
@@ -26,6 +25,7 @@ import {
   WEIGHT_STRONG,
 } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
+import { ChevronDown, FolderPlus, Plus } from "../ui/Phosphor.ts";
 
 const HEADING_CLASS = classNames(
   "w-full text-balance text-center text-ink-1 [overflow-wrap:anywhere]",

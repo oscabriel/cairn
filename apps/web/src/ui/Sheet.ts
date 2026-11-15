@@ -35,13 +35,13 @@ import type {
   Html,
   HtmlBuilder,
 } from "foldkit/html";
-import { X } from "lucide";
 
 import { buttonDefaults } from "./Button.ts";
 import { TYPE, WEIGHT_STRONG } from "./Classes.ts";
 import { classNames } from "./ClassNames.ts";
 import { glyph } from "./Glyph.ts";
 import { iconButtonWithTooltip } from "./IconButton.ts";
+import { X } from "./Phosphor.ts";
 
 /** Where the sheet sits: over the whole page, or over one positioned pane. */
 export type SheetPlacement = "viewport" | "contained";

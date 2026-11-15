@@ -23,11 +23,11 @@ import { Option } from "effect";
 import { Submodel } from "foldkit";
 import { createKeyedLazy, createLazy } from "foldkit/html";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { X } from "lucide";
 
 import { icon } from "../composer/Icon.ts";
 import { cachedTokensOf, languageOf } from "../timeline/markdown/Highlight.ts";
 import type { TokenLines } from "../timeline/markdown/Highlight.ts";
+import { X } from "../ui/Phosphor.ts";
 import { diffStatLabel, hasNonZeroStat } from "./Card.ts";
 import { fileElementId, LoadDiffHighlighting } from "./Command.ts";
 import { Message } from "./Message.ts";

@@ -4,6 +4,10 @@
 // also be in words beside it (a status chip's word, a button's label or `aria-label`).
 
 import type { Html, HtmlBuilder } from "foldkit/html";
+
+import { icon } from "../composer/Icon.ts";
+import type { IconNode } from "../composer/Icon.ts";
+import { classNames } from "./ClassNames.ts";
 import {
   Circle,
   CircleCheck,
@@ -13,11 +17,7 @@ import {
   Info,
   LoaderCircle,
   TriangleAlert,
-} from "lucide";
-
-import { icon } from "../composer/Icon.ts";
-import type { IconNode } from "../composer/Icon.ts";
-import { classNames } from "./ClassNames.ts";
+} from "./Phosphor.ts";
 import type { Tone } from "./Tone.ts";
 
 /** A status mark. */

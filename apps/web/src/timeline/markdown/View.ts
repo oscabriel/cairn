@@ -10,9 +10,9 @@
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Match, Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Check, Copy, Image } from "lucide";
 
 import { icon } from "../../composer/Icon.ts";
+import { Check, Copy, Image } from "../../ui/Phosphor.ts";
 import { LoadHighlighting } from "../Command.ts";
 import { Message } from "../Message.ts";
 import type { AlertKind, Alignment, Block, Inline } from "./Ast.ts";

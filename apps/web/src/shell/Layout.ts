@@ -121,7 +121,7 @@ const routeBody = (
               h.DataAttribute("chat-column", "true"),
               h.DataAttribute("chat-column-maximized-away", "false"),
               h.Class(
-                "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
+                "@container/chat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden"
               ),
             ],
             [

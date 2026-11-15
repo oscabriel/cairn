@@ -1,32 +1,35 @@
 // The composer box (plan look track L7): the classic card's parts and behaviour
-// (itself a port of t3code's composer surface) in the Stone look. The open
+// (itself a port of t3code's composer surface) in Paper and ink. The open
 // `/`, `@` or `$` menu and the queue of waiting messages sit above the box as drawers; inside it
-// are the attachment tray, the prompt (classic's editor, its Mounts unchanged, so typing behaves
-// exactly as classic's) and the footer; the context strip sits under it. The popovers (model
-// picker, thinking, mode, project, workspace and branch) are classic's, which take the look
-// through the token bridge.
+// are the attachment tray, the prompt line (a mark, classic's editor with its Mounts unchanged, so
+// typing behaves exactly as classic's, then the paperclip and send) and the status line, which
+// ends in the context strip. The popovers (model picker, thinking, mode, project, workspace and
+// branch) are classic's, which take the look through the token bridge.
 
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { X } from "lucide";
 
 import type { Message as TrayMessage } from "../attachments/Message.ts";
 import { hasAttachments } from "../attachments/Update.ts";
 import { chunkModule } from "../page/Chunks.ts";
 import { TYPE } from "../ui/Classes.ts";
+import { X } from "../ui/Phosphor.ts";
 import { attachmentFormAttributes, attachmentTray } from "./AttachmentTray.ts";
 import {
   BODY_CLASS,
   BOX_CLASS,
   DRAWER_CLASS,
+  PROMPT_FIELD_CLASS,
+  PROMPT_MARK_CLASS,
+  PROMPT_ROW_CLASS,
   SHELL_CLASS,
   SMALL_ICON_BUTTON_CLASS,
   TEXT_BUTTON_CLASS,
 } from "./Classes.ts";
 import { activeDraft, draftKey, isDraftTarget, shownNotice } from "./Drafts.ts";
 import { editorView } from "./Editor.ts";
-import { footerView } from "./FooterView.ts";
+import { actionsView, footerView } from "./FooterView.ts";
 import { icon } from "./Icon.ts";
 import { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
@@ -157,8 +160,8 @@ const editor = (model: Model, h: HtmlBuilder<Message>): Html => {
 };
 
 /**
- * The composer box: the drawers above it (the open menu, the queue), the tray, the prompt and the
- * footer inside it, and `contextStrip` under it.
+ * The composer box: the drawers above it (the open menu, the queue), and inside it the tray, the
+ * prompt line and the status line, which ends in `contextStrip`.
  */
 export const cardView = (
   model: Model,
@@ -233,15 +236,27 @@ export const cardView = (
                       Message.GotAttachmentsMessage({ message }),
                     h
                   ),
-                  h.div([h.Class("relative")], [editor(model, h)]),
+                  h.div(
+                    [
+                      h.DataAttribute("chat-composer-prompt-line", "true"),
+                      h.Class(PROMPT_ROW_CLASS),
+                    ],
+                    [
+                      h.span(
+                        [h.AriaHidden(true), h.Class(PROMPT_MARK_CLASS)],
+                        ["\u203A"]
+                      ),
+                      h.div([h.Class(PROMPT_FIELD_CLASS)], [editor(model, h)]),
+                      actionsView(model, h),
+                    ]
+                  ),
                 ]
               ),
               noticeView(model, h),
-              footerView(model, h),
+              footerView(model, contextStrip, h),
             ]
           ),
         ]
       ),
-      Option.getOrElse(contextStrip, () => h.empty),
     ]
   );

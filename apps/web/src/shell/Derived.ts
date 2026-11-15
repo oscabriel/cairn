@@ -260,6 +260,19 @@ export const projectLetterOf = (project: ProjectShell): string =>
     () => "?"
   ).toUpperCase();
 
+/** A managed thread's age: from its latest run's start, else its end, else its creation. */
+export const managedAgeOf = (thread: ThreadShell, nowMs: number): string =>
+  formatSidebarAge(
+    Option.getOrElse(
+      Option.orElse(
+        thread.latestRunStartedAt,
+        () => thread.latestRunCompletedAt
+      ),
+      () => thread.createdAt
+    ),
+    nowMs
+  );
+
 /**
  * A managed row's quiet line: its status word, the same word its mark and the header say (U-9,
  * U-14), and its age, so a phone with no hover tells Failed, Done and Idle apart.
@@ -268,14 +281,7 @@ export const managedMetaOf = (
   thread: ThreadShell,
   row: RowStatus,
   nowMs: number
-): string => {
-  const at = Option.getOrElse(
-    Option.orElse(thread.latestRunStartedAt, () => thread.latestRunCompletedAt),
-    () => thread.createdAt
-  );
-
-  return `${row.status.word} · ${formatSidebarAge(at, nowMs)}`;
-};
+): string => `${row.status.word} · ${managedAgeOf(thread, nowMs)}`;
 
 /** The project thread's age, from its latest run or its creation. */
 export const projectThreadAgeOf = (

@@ -1,9 +1,10 @@
 // Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
 // apps/web/src/components/Icons.tsx (`ClaudeAI` and `OpenAI`) and
-// apps/web/src/components/chat/ProviderInstanceIcon.tsx (a provider's mark by its driver, Claude's
-// in its own orange, OpenAI's in the ink). Kept: the two marks' paths and view boxes. Changed: the
-// mark is chosen from pi's provider id (the bridge and `anthropic` are Claude, `openai*` OpenAI),
-// and a provider with no mark gets its initial on a hairline square instead of a robot.
+// apps/web/src/components/chat/ProviderInstanceIcon.tsx (a provider's mark by its driver). Kept:
+// the two marks' paths and view boxes. Changed: the mark is chosen from pi's provider id (the
+// bridge and `anthropic` are Claude, `openai*` OpenAI), a provider with no mark gets its initial on
+// a hairline square instead of a robot, and every mark is drawn in the ink, Claude's too (t3code
+// draws it orange): in Paper and ink the status tones are the only hue (ADR 0056).
 //
 // The OpenCode mark is from github.com/anomalyco/opencode at
 // 743f6410f2e5002723fc5e893039ac49fbfe0de8: packages/console/app/src/asset/brand/
@@ -57,9 +58,6 @@ const OPENCODE_OUTER_PATH = "M180 60H60V240H180V60ZM240 300H0V0H240V300Z";
 
 const OPENCODE_INNER_PATH = "M180 240H60V120H180V240Z";
 
-/** Claude's own orange, as t3code draws its mark. */
-const CLAUDE_ORANGE = "#d97757";
-
 /** One path of a mark, with its fill (`currentColor` is the ink), strength and fill rule. */
 interface MarkPath {
   readonly d: string;
@@ -79,7 +77,7 @@ const DRAWN: Readonly<Record<Exclude<ProviderMarkKind, "initial">, DrawnMark>> =
     claude: {
       viewBox: "0 0 256 257",
       paths: [
-        { d: CLAUDE_PATH, fill: CLAUDE_ORANGE, opacity: "1", rule: "nonzero" },
+        { d: CLAUDE_PATH, fill: "currentColor", opacity: "1", rule: "nonzero" },
       ],
     },
     openai: {
@@ -126,7 +124,7 @@ export const providerMark = <Message>(
         h.AriaHidden(true),
         h.Class(
           classNames(
-            "inline-flex shrink-0 items-center justify-center rounded-[4px] border border-current font-semibold text-[0.6rem] leading-none",
+            "inline-flex shrink-0 items-center justify-center rounded-(--radius-small) border border-current font-semibold text-[0.6rem] uppercase leading-none",
             className
           )
         ),

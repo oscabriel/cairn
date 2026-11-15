@@ -177,6 +177,13 @@ const importRun = (
       return;
     }
 
+    // A message that calls tools ends when its first call starts, as pi records it: the calls
+    // run after the model stops, so each one's length is its result's time less the message's end.
+    const [firstCall] = calls;
+
+    const messageEnd =
+      firstCall === undefined ? end : Math.min(end, firstCall.item.startedAtMs);
+
     const message: AssistantMessage = {
       role: "assistant",
       content,
@@ -186,7 +193,7 @@ const importRun = (
       usage: ZERO_USAGE,
       stopReason,
       timestamp: startedAt,
-      durationMs: Math.max(0, end - startedAt),
+      durationMs: Math.max(0, messageEnd - startedAt),
     };
 
     entries.push({ kind: "pi.assistant", model: [message] });

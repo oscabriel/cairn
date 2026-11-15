@@ -36,7 +36,6 @@ import type { ProjectId } from "@cairn/protocol/Ids";
 import type { ModelListing } from "@cairn/protocol/Models";
 import { Array, Option, Predicate } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Folder, FolderPlus, Search, Star } from "lucide";
 
 import { filterBranches, resolveEnvModeLabel } from "../hero/ContextStrip.ts";
 import { FOCUS_RING_INSET } from "../ui/Classes.ts";
@@ -45,6 +44,7 @@ import {
   COMBOBOX_LIST_CLASS,
   COMBOBOX_POPUP_CLASS,
 } from "../ui/Combobox.ts";
+import { Folder, FolderPlus, Search, Star } from "../ui/Phosphor.ts";
 import {
   activeDraft,
   isDraftTarget,

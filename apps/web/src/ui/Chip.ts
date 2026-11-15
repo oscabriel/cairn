@@ -19,7 +19,7 @@ import type { Tone } from "./Tone.ts";
 import { TONE_TEXT, TONE_WASH } from "./Tone.ts";
 
 const BASE = classNames(
-  "inline-flex max-w-full min-w-0 shrink-0 items-center gap-(--space-1) rounded-(--radius-round) px-(--space-2) py-(--space-0-5)",
+  "inline-flex max-w-full min-w-0 shrink-0 items-center gap-(--space-1) rounded-(--radius-small) px-(--space-2) py-(--space-0-5)",
   TYPE.small,
   WEIGHT_MEDIUM
 );

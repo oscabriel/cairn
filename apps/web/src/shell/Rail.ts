@@ -1,25 +1,22 @@
 // The project rail (the user, 2026-10-29): one bubble per folder project, at the far left on a
-// desktop and across the top of the sidebar sheet on a phone. A bubble is a squircle with a low
-// corner radius, filled edge to edge by the project's favicon (found on the server as t3code finds
-// it, `/api/projects/<id>/favicon`), or the project's first letter when it has none. A small mark
-// on a bubble says a thread in that project needs the user or is working. No global inbox. Below
-// the last bubble (after it, in the sheet's row), a + bubble of the same shape adds a project.
+// desktop and across the top of the sidebar sheet on a phone. A bubble is a small tile with the
+// look's tight corner, filled edge to edge by the project's favicon (found on the server as t3code
+// finds it, `/api/projects/<id>/favicon`), or the project's first letter in the code face when it
+// has none. The selected project's letter tile is filled with the ink; a favicon cannot be, so it
+// is ringed instead (Ink, the user, 2026-11-14). A small mark on a bubble says a thread in that
+// project needs the user or is working. No global inbox. Below the last bubble (after it, in the
+// sheet's row), a bare + of the same size adds a project.
 
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import type { ProjectId } from "@cairn/protocol/Ids";
 import type { ProjectShell } from "@cairn/protocol/Shell";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Plus } from "lucide";
 
-import {
-  FEEDBACK_MOTION,
-  FOCUS_RING,
-  TYPE,
-  WEIGHT_STRONG,
-} from "../ui/Classes.ts";
+import { FEEDBACK_MOTION, FOCUS_RING, TYPE } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { glyph, statusGlyph } from "../ui/Glyph.ts";
+import { Plus } from "../ui/Phosphor.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
 import type { ProjectMark } from "./Derived.ts";
 import { projectLetterOf } from "./Derived.ts";
@@ -50,16 +47,25 @@ const MARK_WORDS: Readonly<Record<ProjectMark, string>> = {
   none: "",
 };
 
-// A squircle with a low corner radius, so a square favicon fills it edge to edge.
-const BUBBLE = classNames(
-  "relative grid size-10 shrink-0 cursor-pointer place-items-center rounded-(--radius-medium) border border-stroke-1 bg-surface-raised text-ink-2 pointer-coarse:size-(--hit-target)",
-  "hover:border-stroke-2 hover:text-ink-1 aria-current:border-stroke-2 aria-current:bg-surface-overlay aria-current:text-ink-1",
-  // The selected ring sits outside the box on a pseudo-element, so the focus ring (an outline)
-  // stays the only ring the button itself draws.
-  "after:pointer-events-none after:absolute after:-inset-[4px] after:rounded-[calc(var(--radius-medium)+4px)] after:border-[1.5px] after:border-transparent aria-current:after:border-ink-1",
+// What every tile shares: its size (a finger's on a coarse pointer), corner and feedback.
+const TILE = classNames(
+  "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-(--radius-small) text-ink-2 hover:text-ink-1 pointer-coarse:size-(--hit-target)",
   FOCUS_RING,
   FEEDBACK_MOTION
 );
+
+// A project's tile: a hairline square. Selected, a letter tile fills with the ink; a favicon tile
+// is ringed, outside the box on a pseudo-element, so the focus ring (an outline) stays the only
+// ring the button itself draws.
+const BUBBLE = classNames(
+  TILE,
+  "border border-stroke-2 hover:border-ink-3",
+  "data-[face=letter]:aria-current:border-transparent data-[face=letter]:aria-current:bg-accent-fill data-[face=letter]:aria-current:text-accent-ink",
+  "after:pointer-events-none after:absolute after:-inset-[3px] after:rounded-[calc(var(--radius-small)+3px)] after:border-[1.5px] after:border-transparent data-[face=favicon]:aria-current:after:border-ink-1"
+);
+
+// The + tile: bare until the pointer is on it.
+const ADD_TILE = classNames(TILE, "hover:bg-select-2");
 
 const pip = (h: HtmlBuilder<Message>, mark: ProjectMark): Html =>
   mark === "none"
@@ -88,7 +94,13 @@ const face = (
     [
       h.DataAttribute("testid", "rail-letter"),
       h.AriaHidden(true),
-      h.Class(classNames(TYPE.body, WEIGHT_STRONG, loaded && "invisible")),
+      h.Class(
+        classNames(
+          "font-(family-name:--font-code) lowercase",
+          TYPE.small,
+          loaded && "invisible"
+        )
+      ),
     ],
     [projectLetterOf(bubble.project)]
   );
@@ -109,7 +121,7 @@ const face = (
       h.OnError(Message.FailedFavicon({ projectId: bubble.project.id })),
       h.Class(
         classNames(
-          "absolute inset-0 size-full rounded-[calc(var(--radius-medium)-1px)] object-cover",
+          "absolute inset-0 size-full rounded-[calc(var(--radius-small)-1px)] object-cover",
           !loaded && "opacity-0"
         )
       ),
@@ -130,6 +142,10 @@ const bubbleView = (h: HtmlBuilder<Message>, bubble: RailBubble): Html => {
           : `${bubble.project.title}, ${words}`
       ),
       h.Title(bubble.project.title),
+      h.DataAttribute(
+        "face",
+        Option.contains(bubble.favicon, "loaded") ? "favicon" : "letter"
+      ),
       ...onlyIf(bubble.isSelected, h.AriaCurrent("true")),
       h.OnClick(Message.ClickedProject({ projectId: bubble.project.id })),
       h.Class(BUBBLE),
@@ -138,7 +154,7 @@ const bubbleView = (h: HtmlBuilder<Message>, bubble: RailBubble): Html => {
   );
 };
 
-/** The + bubble: a project's squircle with a plus in place of a favicon. */
+/** The + tile: a project tile's size, with a plus and no box. */
 const addBubble = (h: HtmlBuilder<Message>): Html =>
   h.button(
     [
@@ -147,7 +163,7 @@ const addBubble = (h: HtmlBuilder<Message>): Html =>
       h.AriaLabel("Add project"),
       h.Title("Add project"),
       h.OnClick(Message.ClickedAddProject()),
-      h.Class(BUBBLE),
+      h.Class(ADD_TILE),
     ],
     [glyph(h, Plus, "plus", "regular")]
   );
@@ -164,7 +180,7 @@ export const rail = (
       h.AriaLabel("Projects"),
       h.Class(
         direction === "column"
-          ? "flex w-15 shrink-0 flex-col items-center gap-(--space-2) overflow-y-auto border-e border-stroke-1 bg-surface-rail py-(--space-3)"
+          ? "flex w-14 shrink-0 flex-col items-center gap-(--space-2) overflow-y-auto border-e border-stroke-1 bg-surface-rail py-(--space-3)"
           : "flex shrink-0 flex-row items-center gap-(--space-2) overflow-x-auto border-b border-stroke-1 bg-surface-rail px-(--space-4) py-(--space-3)"
       ),
     ],

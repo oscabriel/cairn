@@ -21,7 +21,7 @@ describe("the status glyphs", () => {
         STATUS_MARKS.length
       ),
       Scene.expect(Scene.selector('[data-glyph="done"] svg')).toHaveClass(
-        "lucide-circle-check"
+        "icon-circle-check"
       ),
       Scene.expect(Scene.selector('[data-glyph="done"] svg')).toHaveAttr(
         "aria-hidden",

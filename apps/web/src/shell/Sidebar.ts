@@ -2,9 +2,12 @@
 // project thread on top (the only thread the user talks to), and under it the threads it manages
 // (subagents, brief children, workflow nodes) in the work panel's shape (U-9): the live ones, those
 // that ask the user first, then newest first; the resting and failed ones folded under
-// "Resting (n)"; each group six rows, then twelve more per "Show more", so the list never grows
-// without limit. Each row has its status mark and, where "subagent" was, its word, from the one
-// state table. No Active, Settled, Pinned or Snoozed groups.
+// "Resting", with their count; each group six rows, then twelve more per "Show more", so the list
+// never grows without limit. A row is one line (Ink, the user, 2026-11-14): its status mark, its
+// title, and at its end one word or one age, never both: the status word, in its tone, when the
+// thread waits on the user, is held or failed; its age while it works; nothing while it rests,
+// where the mark alone tells Done from Idle. The open row is on the wash with an ink bar at the
+// sidebar's edge. No Active, Settled, Pinned or Snoozed groups.
 // Every row opens its thread. The project thread's row counts its goal's criteria when it holds one
 // ("2/4 met", from the row's tally; plan 6H). Under them, "Previous (n)" folds the project's earlier
 // project threads, the ones a refresh replaced (ADR 0048), newest first; each opens read only. The
@@ -21,13 +24,13 @@ import type { LineageWindow } from "@cairn/client-logic/ThreadLineage";
 import type { ProjectShell, ThreadShell } from "@cairn/protocol/Shell";
 import { Option } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
-import { Gauge, Plus, Settings } from "lucide";
 
 import { buttonDefaults, button } from "../ui/Button.ts";
 import {
   FEEDBACK_MOTION,
   FOCUS_RING_INSET,
   HIT_HEIGHT,
+  MEASURED,
   TYPE,
   WEIGHT_MEDIUM,
   WEIGHT_STRONG,
@@ -35,6 +38,7 @@ import {
 import { classNames } from "../ui/ClassNames.ts";
 import { disclosure } from "../ui/Disclosure.ts";
 import { glyph, statusGlyph } from "../ui/Glyph.ts";
+import { Gauge, Plus, Settings } from "../ui/Phosphor.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
 import type { RowStatus } from "./Derived.ts";
 import { manageItem, menuAnchor } from "./Manage.ts";
@@ -46,8 +50,10 @@ import type { ManagedGroup } from "./Model.ts";
 export interface ManagedRow {
   readonly thread: ThreadShell;
   readonly row: RowStatus;
-  /** Its status word and its age. */
+  /** Its status word and its age, as one phrase. */
   readonly meta: string;
+  /** Its age alone. */
+  readonly age: string;
   readonly isOpen: boolean;
 }
 
@@ -110,11 +116,42 @@ export interface SidebarContent {
 }
 
 const ROW = classNames(
-  "relative flex w-full min-w-0 cursor-pointer gap-(--space-2) rounded-(--radius-small) px-(--space-2) text-start text-ink-2 hover:bg-select-1 aria-[current=page]:bg-select-3 aria-[current=page]:text-ink-1 aria-[current=page]:hover:bg-select-4",
+  "relative flex min-h-8.5 w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) text-start text-ink-2 hover:bg-select-1 aria-[current=page]:bg-select-3 aria-[current=page]:text-ink-1 aria-[current=page]:hover:bg-select-4",
+  // The open row's ink bar, at the sidebar's edge (the list's inline padding is the gap).
+  "before:pointer-events-none before:absolute before:inset-y-1.5 before:-start-1.5 before:w-0.5 before:rounded-(--radius-mark) aria-[current=page]:before:bg-ink-1",
   HIT_HEIGHT,
   FOCUS_RING_INSET,
   FEEDBACK_MOTION
 );
+
+/**
+ * What ends a row: the status word in its tone when the thread waits on the user, is held or
+ * failed; its age while it works; nothing while it rests.
+ */
+const aside = (h: HtmlBuilder<Message>, row: RowStatus, age: string): Html => {
+  if (row.category === "resting") {
+    return h.empty;
+  }
+
+  return row.category === "active"
+    ? h.span(
+        [
+          h.DataAttribute("testid", "shell-row-age"),
+          h.Class(classNames("shrink-0 text-ink-3", MEASURED, TYPE.small)),
+        ],
+        [age]
+      )
+    : h.span(
+        [
+          h.DataAttribute("testid", "shell-row-word"),
+          h.AriaHidden(true),
+          h.Class(
+            classNames("shrink-0", TONE_TEXT[row.status.tone], TYPE.small)
+          ),
+        ],
+        [row.status.word]
+      );
+};
 
 /** A status mark with its word for assistive technology; the word is the row's title attribute. */
 const mark = (h: HtmlBuilder<Message>, row: RowStatus): Html =>
@@ -141,9 +178,7 @@ const projectThreadView = (
       h.DataAttribute("thread-item", top.thread.id),
       ...onlyIf(top.isOpen, h.AriaCurrent("page")),
       h.OnClick(Message.ClickedThread({ threadId: top.thread.id })),
-      h.Class(
-        classNames(ROW, "min-h-10 items-center py-(--space-1-5) text-ink-1")
-      ),
+      h.Class(classNames(ROW, "text-ink-1")),
     ],
     [
       mark(h, top.row),
@@ -171,63 +206,42 @@ const projectThreadView = (
             [goalTallyShort(tally)]
           ),
       }),
-      h.span(
-        [h.Class(classNames("shrink-0 tabular-nums text-ink-3", TYPE.small))],
-        [top.age]
-      ),
+      aside(h, top.row, top.age),
     ]
   );
 
 const managedView = (h: HtmlBuilder<Message>, managed: ManagedRow): Html =>
   h.li(
-    [
-      h.Class(
-        "relative ms-(--space-4) before:absolute before:-start-2 before:-top-1.5 before:-bottom-1.5 before:w-px before:bg-stroke-2"
-      ),
-    ],
+    [],
     [
       h.button(
         [
           h.Type("button"),
           h.DataAttribute("testid", "shell-managed-thread"),
           h.DataAttribute("thread-item", managed.thread.id),
+          h.Title(managed.meta),
           ...onlyIf(managed.isOpen, h.AriaCurrent("page")),
           h.OnClick(Message.ClickedThread({ threadId: managed.thread.id })),
-          h.Class(classNames(ROW, "items-start py-(--space-1-5)")),
+          h.Class(ROW),
         ],
         [
-          h.span([h.Class("mt-0.5 inline-flex")], [mark(h, managed.row)]),
+          mark(h, managed.row),
           h.span(
-            [h.Class("grid min-w-0 flex-1")],
             [
-              h.span(
-                [
-                  h.DataAttribute("testid", "shell-row-title"),
-                  h.Class(
-                    classNames(
-                      "min-w-0 truncate",
-                      TYPE.ui,
-                      Option.isSome(managed.thread.pendingRuntimeRequest)
-                        ? WEIGHT_STRONG
-                        : WEIGHT_MEDIUM
-                    )
-                  ),
-                ],
-                [managed.thread.title]
+              h.DataAttribute("testid", "shell-row-title"),
+              h.Class(
+                classNames(
+                  "min-w-0 flex-1 truncate",
+                  TYPE.ui,
+                  Option.isSome(managed.thread.pendingRuntimeRequest)
+                    ? WEIGHT_STRONG
+                    : WEIGHT_MEDIUM
+                )
               ),
-              h.span(
-                [
-                  h.Class(
-                    classNames(
-                      "min-w-0 truncate tabular-nums text-ink-3",
-                      TYPE.small
-                    )
-                  ),
-                ],
-                [managed.meta]
-              ),
-            ]
+            ],
+            [managed.thread.title]
           ),
+          aside(h, managed.row, managed.age),
         ]
       ),
     ]
@@ -302,7 +316,7 @@ const previousRowView = (h: HtmlBuilder<Message>, row: PreviousRow): Html =>
           h.DataAttribute("thread-item", row.thread.id),
           ...onlyIf(row.isOpen, h.AriaCurrent("page")),
           h.OnClick(Message.ClickedPreviousThread({ thread: row.thread })),
-          h.Class(classNames(ROW, "items-center py-(--space-1-5)")),
+          h.Class(ROW),
         ],
         [
           h.span(
@@ -438,7 +452,7 @@ const managedMore = (
   hidden <= 0
     ? h.empty
     : h.div(
-        [h.Class("ms-(--space-4) px-(--space-1-5)")],
+        [h.Class("px-(--space-1-5)")],
         [
           button(
             h,
@@ -527,8 +541,16 @@ const managedSection = (
             },
             {
               glyph: Option.none(),
-              title: `Resting (${String(managed.restingCount)})`,
-              tally: Option.none(),
+              title: "Resting",
+              tally: Option.some(
+                h.span(
+                  [
+                    h.DataAttribute("testid", "shell-resting-count"),
+                    h.Class(classNames("text-ink-3", MEASURED, TYPE.small)),
+                  ],
+                  [String(managed.restingCount)]
+                )
+              ),
               body: [
                 managedList(
                   h,
@@ -563,7 +585,7 @@ const footButton = (
       h.OnClick(message),
       h.Class(
         classNames(
-          "inline-flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-center gap-(--space-2) rounded-(--radius-medium) text-ink-2 hover:bg-select-1 hover:text-ink-1 aria-[current=page]:bg-select-3 aria-[current=page]:text-ink-1",
+          "flex min-h-8.5 w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) text-start text-ink-2 hover:bg-select-1 hover:text-ink-1 aria-[current=page]:bg-select-3 aria-[current=page]:text-ink-1",
           "pointer-coarse:h-(--hit-target)",
           TYPE.ui,
           WEIGHT_MEDIUM,
@@ -575,7 +597,7 @@ const footButton = (
     [icon, h.span([], [label])]
   );
 
-/** The foot: Usage and Settings, with no meters. */
+/** The foot: Usage and Settings as two quiet rows, like the list's, with no meters. */
 export const foot = (
   h: HtmlBuilder<Message>,
   current: SidebarContent["current"]
@@ -584,7 +606,7 @@ export const foot = (
     [
       h.DataAttribute("testid", "shell-foot"),
       h.Class(
-        "flex shrink-0 gap-(--space-1) border-t border-stroke-1 px-(--space-2) pt-(--space-2) pb-[max(var(--space-3),env(safe-area-inset-bottom))]"
+        "flex shrink-0 flex-col gap-(--space-0-5) border-t border-stroke-1 px-(--space-1-5) pt-(--space-2) pb-[max(var(--space-2),env(safe-area-inset-bottom))]"
       ),
     ],
     [

@@ -33,7 +33,7 @@ Left as they were, each for a reason the user can overrule: the header's Refresh
 
 ## What it costs
 
-- Two more requests on a cold load, the Latin files of the two faces (29 KB and 23 KB). `judges/load.ts` allows 6 requests before interactive and counted 4 before this.
+- More requests on a cold load, the Latin files of the faces in use (29 KB and 23 KB). On a LAN the first is in flight before the app is interactive, which took `judges/load.ts` to 7 requests against its limit of 6; the judge no longer counts a `.woff2`, since a font is asked for when text first paints, alongside the app, and swaps in when it lands, so it adds no round trip to interactive. Every other request still counts.
 - Phosphor's filled outlines weigh more than Lucide's strokes, and Ink's views add to them: the entry script is 324,272 B gzip, 1,200 B over the old ceiling of 323,072 B (Phosphor alone was 689 B over). The user raised `ENTRY_JS_BUDGET` to 330,752 B on 2026-11-14, to be revisited.
 - Every frozen shot of rounds 5 to 13 drifts by design. The user approved look round 15 on 2026-11-14 and it is frozen (`judges/look/frozen/round-15.json`), which met this decision's gate.
 

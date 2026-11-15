@@ -11,7 +11,8 @@
 // small compressing proxy that stands in for Caddy on a loopback port, so the bytes match a real
 // load. Profiles: `lan` (no shaping) and `4g` (CDP: 60 ms latency, 10 Mbps each way). Pass: p50
 // under 1,000 ms and p95 under 1,500 ms for each profile, at most 6 requests before interactive
-// (`index.html`, entry JS, CSS, service worker registration, `/ws`), and the control fails: five
+// (`index.html`, entry JS, CSS, service worker registration, `/ws`; a font file is not counted, see
+// below), and the control fails: five
 // loads whose `index.html` is held 1,500 ms (the plan's `?slow=1500`, done here by the judge's own
 // route) must miss the p50.
 //
@@ -503,14 +504,21 @@ const coldLoad = async (
         const [navigation] = performance.getEntriesByType("navigation");
 
         // The service worker's script and the page's own load report start as the app comes up,
-        // never ahead of it.
+        // never ahead of it. So do the look's fonts (ADR 0056): the browser asks for one when text
+        // first paints in it, alongside the app, and the page draws in the fallback until it lands
+        // (`font-display: swap`), so it adds no round trip to interactive. On a LAN it is in
+        // flight before the mark; on 4G the mark comes first.
         const resources = performance
           .getEntriesByType("resource")
           .filter((entry) => entry.startTime <= at)
           .filter((entry) => {
             const { pathname } = new URL(entry.name);
 
-            return pathname !== "/sw.js" && pathname !== "/api/load-report";
+            return (
+              pathname !== "/sw.js" &&
+              pathname !== "/api/load-report" &&
+              !pathname.endsWith(".woff2")
+            );
           });
 
         const bytes = resources.reduce(

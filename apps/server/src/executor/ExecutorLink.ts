@@ -100,6 +100,12 @@ export const CONNECT_TIMEOUT = Duration.seconds(20);
  */
 export const SIGN_IN_TIMEOUT = Duration.seconds(30);
 
+/**
+ * How often the link checks again while Executor cannot be reached. A reboot starts the brain
+ * before Executor's container answers, and nothing else checks until a call is made.
+ */
+export const RECHECK_INTERVAL = Duration.seconds(30);
+
 /** A ping's own limit. */
 const PING_TIMEOUT_MS = 5000;
 
@@ -119,11 +125,14 @@ export const ExecutorLinkOptions = Context.Reference<{
   readonly connectTimeout: Duration.Duration;
   /** How long a sign-in's OAuth flow may hold the session lock. */
   readonly signInTimeout: Duration.Duration;
+  /** How often to check again while Executor cannot be reached. */
+  readonly recheckInterval: Duration.Duration;
 }>("cairn/server/executor/ExecutorLink/ExecutorLinkOptions", {
   defaultValue: () => ({
     pingInterval: Duration.seconds(15),
     connectTimeout: CONNECT_TIMEOUT,
     signInTimeout: SIGN_IN_TIMEOUT,
+    recheckInterval: RECHECK_INTERVAL,
   }),
 });
 
@@ -816,8 +825,25 @@ export class ExecutorLink extends Context.Service<
         )
       );
 
-      // Proves the grant at boot without holding boot up.
-      yield* open.pipe(Effect.ignore, Effect.forkScoped);
+      // While Executor cannot be reached, opens a session now and then, so the status recovers
+      // without waiting for a call. Only `unreachable` retries: a refused grant waits for sign-in.
+      const recheck = Effect.gen(function* () {
+        const { state } = yield* SubscriptionRef.get(status);
+
+        if (state === "unreachable") {
+          yield* open.pipe(Effect.ignore);
+        }
+      });
+
+      // Proves the grant at boot without holding boot up, then keeps checking while Executor is
+      // down: a reboot starts the brain before Executor's container answers.
+      yield* open.pipe(
+        Effect.ignore,
+        Effect.andThen(
+          recheck.pipe(Effect.repeat(Schedule.spaced(options.recheckInterval)))
+        ),
+        Effect.forkScoped
+      );
 
       /** Drops the sign-in-only fields (`oauthState`, the verifier) from the stored grant. */
       const forgetSignIn = Effect.gen(function* () {

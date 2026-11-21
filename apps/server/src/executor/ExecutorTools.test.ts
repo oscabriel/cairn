@@ -779,6 +779,45 @@ describe("the link's status", () => {
   );
 
   it.live(
+    "connects by itself once an Executor that did not answer at boot comes up",
+    () =>
+      withFake(
+        (fake) =>
+          Effect.gen(function* () {
+            const link = yield* ExecutorLink;
+
+            // A reboot starts the brain before Executor's container answers.
+            yield* eventuallyTrue(
+              link.status.pipe(
+                Effect.map((status) => status.state === "unreachable")
+              ),
+              "the boot check finds Executor unreachable"
+            );
+
+            fake.state.hangInitialize = false;
+
+            // No call is made: the link checks again on its own.
+            yield* eventuallyTrue(
+              link.status.pipe(
+                Effect.map((status) => status.state === "connected")
+              ),
+              "the link connects once Executor answers"
+            );
+            assert.strictEqual(fake.calls("call").length, 0);
+          }),
+        {
+          setup: (fake) => {
+            fake.state.hangInitialize = true;
+          },
+          link: {
+            connectTimeout: Duration.millis(200),
+            recheckInterval: Duration.millis(100),
+          },
+        }
+      )
+  );
+
+  it.live(
     "stays connected when Executor answers a call with a server error",
     () =>
       withFake((fake) =>

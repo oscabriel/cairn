@@ -17,6 +17,7 @@ import {
   CONNECT_TIMEOUT,
   ExecutorLink,
   ExecutorLinkOptions,
+  RECHECK_INTERVAL,
   SIGN_IN_TIMEOUT,
 } from "./ExecutorLink.ts";
 import type { FakeExecutorHandle } from "./FakeExecutor.ts";
@@ -129,6 +130,7 @@ export const fakeLink = (
     readonly pingInterval?: Duration.Duration;
     readonly connectTimeout?: Duration.Duration;
     readonly signInTimeout?: Duration.Duration;
+    readonly recheckInterval?: Duration.Duration;
     /** Wraps the grant store, to make it fail. */
     readonly grantStore?: (
       memory: Layer.Layer<ExecutorGrant>
@@ -149,6 +151,7 @@ export const fakeLink = (
         pingInterval: options.pingInterval ?? Duration.seconds(15),
         connectTimeout: options.connectTimeout ?? CONNECT_TIMEOUT,
         signInTimeout: options.signInTimeout ?? SIGN_IN_TIMEOUT,
+        recheckInterval: options.recheckInterval ?? RECHECK_INTERVAL,
       })
     )
   );

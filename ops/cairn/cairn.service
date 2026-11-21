@@ -22,9 +22,11 @@
 # Only copies go there, never a live store. A failed write is logged at warning and tried again
 # within the hour; a write that hangs is left to finish in the background, logged each hour it
 # still runs, and never holds the brain or its local copies.
+# Executor runs in Docker (stacks/home.ts, ADR 0057), which a user unit cannot be ordered after.
+# The brain does not wait for it: Executor's link checks again every 30 s while it is unreachable.
 [Unit]
 Description=Cairn brain
-After=network-online.target executor.service
+After=network-online.target
 StartLimitIntervalSec=0
 
 [Service]

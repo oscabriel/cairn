@@ -15,5 +15,7 @@
     "tools/*.ts",
     "tools/oxlint/automation",
     "vitest.config.ts"
-  ]
+  ],
+  // Executor builds its apps against its own `apps` package, which the workspace does not install.
+  "exclude": ["ops/executor/apps"]
 }

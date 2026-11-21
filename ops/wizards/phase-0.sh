@@ -339,7 +339,7 @@ if want 9; then
   say "nothing else uses. Cairn narrows it per project itself, so this is the only time."
   open_url "https://exec.gneiss.run/org/${EXECUTOR_ORG:-executor}/connect"
   step "Create a scoped connection (or New scoped connection). Name it ${BOLD}Cairn${RESET}."
-  step "Turn on ${BOLD}GitHub${RESET} and ${BOLD}Cairn bridges${RESET}, each with All tools. Leave the"
+  step "Turn on ${BOLD}GitHub${RESET} and ${BOLD}Convex${RESET}, each with All tools. Leave the"
   say "    ${BOLD}Executor${RESET} app off: it manages Executor itself, and Cairn's agents never get it."
   step "Save, then copy the connection's MCP URL under Connect your agent."
   ask EXECUTOR_CONNECTION_URL "Paste the connection URL:"

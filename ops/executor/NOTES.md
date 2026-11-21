@@ -45,7 +45,7 @@ The container reaches the host through ufw's rule `allow in on docker0 to 172.17
 
 ## Cairn's grant
 
-Cairn reaches Executor through one scoped connection named Cairn (GitHub and Cairn bridges, Executor's own app off), with one OAuth grant on it. Stage 9 of `ops/wizards/phase-0.sh` has the user create the connection in the UI (`mcp-connections` refuses the setup token) and runs `ops/executor/grant.ts`, which registers a public client by DCR, waits for consent on `127.0.0.1:3777/callback` (not 3774, the brain's port) and keeps the grant in `~/.config/cairn/executor-grant.json` (mode 600) until Cairn has a database.
+Cairn reaches Executor through one scoped connection named Cairn (GitHub and Convex, Executor's own app off; Cairn bridges until 2026-11-20), with one OAuth grant on it. Stage 9 of `ops/wizards/phase-0.sh` has the user create the connection in the UI (`mcp-connections` refuses the setup token) and runs `ops/executor/grant.ts`, which registers a public client by DCR, waits for consent on `127.0.0.1:3777/callback` (not 3774, the brain's port) and keeps the grant in `~/.config/cairn/executor-grant.json` (mode 600) until Cairn has a database.
 
 - Access tokens last an hour. A 401 makes the client refresh by itself, and every refresh rotates the refresh token, so only one process may hold the grant. Checked 2026-10-21 by spoiling the stored access token.
 - **Tokens die with the browser session that approved them.** Executor ties every token of a grant to the dashboard session that gave consent, carries it through each refresh, and refuses the token at `/mcp` once that session expires (Better Auth's default: 7 days after its last use). A refresh still succeeds and hands out new tokens, which are refused too, so the grant looks alive and is not. Signing out ends the session differently: Better Auth revokes its access tokens and detaches its `offline_access` refresh tokens, which then keep working. Source: `usableGrants` in `packages/mcp-auth/src/implementation/oauth.ts` and the session check in `apps/hosted/server/src/implementation/bearer-access.ts`, unchanged from beta.25 to beta.34. Found 2026-10-31: the grant consented on 2026-10-22 was refused from about 2026-10-29, while refreshes kept working; Cairn showed it as unreachable until `ExecutorLink` learned that a 401 after the refresh means sign-in.
@@ -68,7 +68,23 @@ Added 2026-11-20 at user scope, each with the plain `https://exec.gneiss.run/mcp
 - Several instances of one client may share a grant: Executor answers a sibling's refresh of a just-rotated token with the same response for an hour (`refreshTokenReuseInterval`) and refuses a day-old copy without revoking the grant (`refreshTokenSupersededInterval`, `packages/mcp-auth/src/implementation/oauth.ts`). Cairn's one-holder rule is about its own refresh loop.
 - The same session rule as Cairn's grant applies: do all the consents in one browser session, then sign out of Executor in it.
 - The callback is a loopback port on the machine running the client, so the browser that approves must run there too.
-- **Convex reaches these clients through Executor only.** The direct `convex mcp start` in pi's `mcp.json` was removed on 2026-11-20 (and a stale `convex` enable in `offworld-v1`'s Claude settings), as was OpenCode's Exa server. Convex is the relay's `/convex` bridge, mounted by the Cairn bridges app as `tools["cairn-bridges"].convex.*`; each call names its `projectDir`, and the relay runs as the user, so it uses the CLI login in `~/.convex/config.json`. Checked from a fresh Claude Code: `status` on `nouveau/packages/backend` answered and `tables` listed 19, with no approval asked. A project the login cannot see (ristretto's) fails the same way through Executor as it does directly.
+- **Convex reaches these clients through Executor only.** The direct `convex mcp start` in pi's `mcp.json` was removed on 2026-11-20 (and a stale `convex` enable in `offworld-v1`'s Claude settings), as was OpenCode's Exa server. Each call names its `projectDir`, and the relay runs as the user, so it uses the CLI login in `~/.convex/config.json`. A project the login cannot see (ristretto's) fails the same way through Executor as it does directly.
+
+## The Convex app
+
+Convex is its own app (slug `convex`, `tools.convex.*`), made on 2026-11-20 from `ops/executor/apps/convex/` by `ops/executor/convex-app.sh <token-file>`. Before that it was a router inside Cairn bridges (`tools["cairn-bridges"].convex.*`), the spike 5 app, so the Apps list never showed it.
+
+- It mounts the stdio relay's `/convex` bridge (`ops/relay/gateway.template.json`) with `mcpRouter`, on `apps` 0.0.1-beta.143, the version beta.66 reports at `/framework/release`. The script refuses to deploy when the two differ.
+- Its one app-scoped account (requirement `relay`, method `apiKey`) holds `~/.config/cairn/bridges.key`. The script sends the key and the account token only in request bodies and a header file, and prints neither.
+- Tools the server marks `destructiveHint` ask for approval, as the bridges app's did.
+- `ops/executor/apps/` is outside the typecheck and the lint: Executor builds it against its own `apps` package, which the workspace does not install.
+- The script needs an Executor account token (Account settings, Tokens). Make it short-lived and delete it afterwards.
+- Checked from a fresh Claude Code: `tools.convex.status` on `nouveau/packages/backend` answered and `tools.convex.tables` listed 19, with no approval asked.
+
+Cutover, 2026-11-20: the Cairn connection now allows Convex and GitHub (Cairn bridges off), and the Cairn bridges app was deleted from the dashboard (Settings, Delete app; its saved account stays). Apps lists Convex, GitHub and Executor. The account token the script used was revoked and answers 401.
+
+- `judges/tools.ts` against the brain after the cutover: the link is `connected`, and Cairn's model called `tools.convex.status` and `tools.github.repos.get` through the grant, but all three turns failed for reasons outside Executor. The judge's scratch project has no GitHub remote, so Cairn's own rule refuses GitHub before sending ("This project has no GitHub repo"). It has no Convex project either, so Convex answers "No CONVEX_DEPLOYMENT set" and there is nothing to quote. The judge needs a scratch project with a GitHub remote and a Convex project before it can pass again.
+- The brain had shown `unreachable` since the reboot of 2026-11-19 17:12: it booted 7 s after the machine and checked Executor before the container answered ("fetch failed"). Nothing checks again until a call is made, and the judge refuses to start one while the link is not connected. `cairn.service` still names `After=executor.service`, the unit retired at the cutover (ADR 0057), so nothing orders it after Docker. A restart of the brain cleared it.
 
 ## Gotcha: quick add refuses keyed MCP servers
 
@@ -80,4 +96,4 @@ Added 2026-11-20 at user scope, each with the plain `https://exec.gneiss.run/mcp
 
 ## Fresh install
 
-Stages 1 and 2 of `ops/wizards/phase-0.sh`: deploy the stack, add the Caddy route, then finish owner setup at `https://exec.gneiss.run`, which only the tailnet reaches. Since beta.53 the built-in app calls its own origin without the network, so the built-in app fix above is not needed on a fresh install.
+Stages 1 and 2 of `ops/wizards/phase-0.sh`: deploy the stack, add the Caddy route, then finish owner setup at `https://exec.gneiss.run`, which only the tailnet reaches. Since beta.53 the built-in app calls its own origin without the network, so the built-in app fix above is not needed on a fresh install. Run `ops/executor/convex-app.sh` with an account token before stage 9, so the Convex app exists when the Cairn connection is made.

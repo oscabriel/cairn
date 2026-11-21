@@ -1,0 +1,13 @@
+{
+  "name": "convex",
+  "private": true,
+  "description": "Convex's own MCP server (convex mcp start), reached through Cairn's stdio relay on the Beelink.",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "apps": "0.0.1-beta.143"
+  },
+  "executor": {
+    "title": "Convex"
+  }
+}

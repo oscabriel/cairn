@@ -1,6 +1,6 @@
 # Executor operations notes
 
-Executor 2.0.0-beta.53 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:bd3256d2…`), declared in `stacks/home.ts` (ADR 0057) since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
+Executor 2.0.0-beta.66 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:2af3d6eb…`), declared in `stacks/home.ts` (ADR 0057) since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
 
 ## Deploying
 
@@ -17,6 +17,15 @@ Upgraded 2026-11-15 from beta.25 to beta.53 (tagged that day; still no 2.0 stabl
 - `execute` and `call` return results of any size (the 100 kB cut is gone), and a remote MCP result with `isError: true` is listed as a failure in `toolCalls`.
 - The image's health check now allows 30 s a probe and 120 s to start.
 - Optional: `EXECUTOR_TRUSTED_PROXIES`. Caddy runs with host networking, so it reaches the container from the docker0 gateway, which every host process shares; listing it would trust them all. Not worth it for one user.
+
+Upgraded 2026-11-20 from beta.53 to beta.66 (tagged that day; still no 2.0 stable), after backing up the volume (`20261120-214543-beta53-pre-upgrade.tar`). The deploy replaced the container in 2.5 s, `/health` answered 200 a second later, locally and at `https://exec.gneiss.run`, and a second plan showed no changes. The startup log's idle grant sweep counted 2 live agent grants. No database migrations in the range, and the four settings Cairn sets are unchanged. What the range changed for Cairn:
+
+- **Files a tool returns now arrive as their own MCP blocks** (beta.54), with a `{type: "resource", resource: {uri, mimeType}, contentIndex}` placeholder in the JSON. `parseReply` keeps only images, so the model never sees a file's bytes.
+- **A daily update check to npm** (beta.61). `EXECUTOR_NO_UPDATE_CHECK=1` in `stacks/home.ts` turns it off: the digest is what moves the container.
+- **A stall watchdog** (beta.61) logs a stuck host and does nothing more by default (`action log only` at startup). Left as is: `unless-stopped` is the restart policy it expects.
+- **Executor adds `User-Agent: Executor` to every app request that lacks one** (since beta.37), so the GitHub health check fix below should no longer be needed. Not checked live.
+- Grants are unchanged: `packages/mcp-auth` has no diff in the range, so signing out after consent still applies.
+- Apps built on `apps` 0.0.1-beta.143 or later return results sooner and stop telling their server a finished call was cancelled (beta.63). The bridges app gets this only with its `apps` version bumped in a full-tree commit.
 
 ## Fixes applied by hand
 
@@ -44,6 +53,22 @@ Cairn reaches Executor through one scoped connection named Cairn (GitHub and Cai
 - A refreshed-away access token still works until it expires: refreshing does not revoke it.
 - The revocation endpoint needs client authentication, which a public client lacks, so Cairn cannot revoke its own grant. Ending it from the UI is untested.
 - Search through the connection lists only the apps the connection allows (checked: Cairn bridges and GitHub, no Executor).
+
+## Other clients: Claude Code, OpenCode and pi
+
+Added 2026-11-20 at user scope, each with the plain `https://exec.gneiss.run/mcp` URL and its own OAuth grant, separate from Cairn's. None of them touches Cairn's grant, and Cairn's brain does not read pi's `mcp.json` (`apps/server/src/models/PiConfig.ts`).
+
+| Client | Config | Sign in |
+| --- | --- | --- |
+| Claude Code (and T3 Code's Claude threads) | `executor` in `~/.claude.json`, from `claude mcp add --scope user --transport http` | `/mcp` in a session, then `executor`, then Authenticate |
+| OpenCode 2 | `mcp.servers.executor` in `~/.config/opencode/opencode.json`, from `opencode mcp add --global`, then `opencode reload` for the background server | `opencode mcp auth executor` |
+| pi 1.5 (built-in MCP, no adapter) | `executor` in `~/.pi/agent/mcp.json`, from `pi mcp add --url` | `pi mcp login executor` |
+
+- The consent page picks the access (all apps, or a connection, made there with New connection) and the approval mode. These clients run with their own permission prompts, so Automatic fits them; Through your agent shows each call first.
+- Several instances of one client may share a grant: Executor answers a sibling's refresh of a just-rotated token with the same response for an hour (`refreshTokenReuseInterval`) and refuses a day-old copy without revoking the grant (`refreshTokenSupersededInterval`, `packages/mcp-auth/src/implementation/oauth.ts`). Cairn's one-holder rule is about its own refresh loop.
+- The same session rule as Cairn's grant applies: do all the consents in one browser session, then sign out of Executor in it.
+- The callback is a loopback port on the machine running the client, so the browser that approves must run there too.
+- **Convex reaches these clients through Executor only.** The direct `convex mcp start` in pi's `mcp.json` was removed on 2026-11-20 (and a stale `convex` enable in `offworld-v1`'s Claude settings), as was OpenCode's Exa server. Convex is the relay's `/convex` bridge, mounted by the Cairn bridges app as `tools["cairn-bridges"].convex.*`; each call names its `projectDir`, and the relay runs as the user, so it uses the CLI login in `~/.convex/config.json`. Checked from a fresh Claude Code: `status` on `nouveau/packages/backend` answered and `tables` listed 19, with no approval asked. A project the login cannot see (ristretto's) fails the same way through Executor as it does directly.
 
 ## Gotcha: quick add refuses keyed MCP servers
 

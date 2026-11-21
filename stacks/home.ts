@@ -19,10 +19,10 @@ import { Effect } from "effect";
 // outlives anything this stack does. Stop the container and back up the volume before changing
 // `image` (ops/executor/NOTES.md).
 
-// executor-selfhost 2.0.0-beta.53, the multi-arch index digest (`:beta` on 2026-11-15). Stop the
+// executor-selfhost 2.0.0-beta.66, the multi-arch index digest (`:beta` on 2026-11-20). Stop the
 // container and back up the volume before changing it (ops/executor/NOTES.md).
 const image =
-  "ghcr.io/usefulsoftwareco/executor-selfhost@sha256:bd3256d2d82dbd03f2add9b402137045c5e88f0a831087c11c1a8570173f5b86";
+  "ghcr.io/usefulsoftwareco/executor-selfhost@sha256:2af3d6eba29b46ec7ea88500c65c3fd2754bdf1634705c83bdf5a23253e950a6";
 
 export default Alchemy.Stack(
   "CairnHome",
@@ -50,6 +50,9 @@ export default Alchemy.Stack(
         // Must match the origin the browser uses.
         BETTER_AUTH_URL: "https://exec.gneiss.run",
         DO_NOT_TRACK: "1",
+        // Since beta.61 Executor asks npm for its newest version once a day. The digest above is
+        // what moves this container, so the answer is never acted on.
+        EXECUTOR_NO_UPDATE_CHECK: "1",
         // Instance-wide: every app may reach loopback and LAN addresses, so the bridges app can
         // reach the relays. Their origin speaks plain HTTP and is allowed by name.
         EXECUTOR_APPS_ALLOW_PRIVATE_FETCH: "true",

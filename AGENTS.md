@@ -18,6 +18,7 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 | Effect 4.0.5 | The catalog's pin | `pnpm-workspace.yaml` |
 | Alchemy beta.83, `alchemy/Cloudflare`, one stack | The catalog's pin, `@alchemy.run/*` imports, and a second stack for CI's credentials | ADR 0006 (amended), ADR 0051 |
 | pi-durable behind one Effect boundary service | A folder boundary the lint enforces | Coding standard S42 |
+| Executor as a systemd user unit running `docker run` | Declared in an Alchemy Docker stack, `stacks/home.ts` | ADR 0057 |
 | Bases keyed by base commit | Reused across commits (proposed) | `docs/phase-3/plan.md` section 1 |
 
 ## Words

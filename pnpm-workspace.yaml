@@ -48,6 +48,7 @@ catalog:
   # `typescript`; oxlint and @oxlint/plugins share one release.
   alchemy: 2.0.0-beta.85
   "@alchemy.run/cloudflare": 2.0.0-beta.85
+  "@alchemy.run/docker": 2.0.0-beta.85
   "@alchemy.run/github": 2.0.0-beta.85
   "@effect/tsgo": 0.67.5
   # oxlint moves only as far as @effect/tsgo's `patch --oxlint` (the prepare script) supports:

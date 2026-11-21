@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/docker": "catalog:",
     "@alchemy.run/github": "catalog:",
     "@cairn/bridge": "workspace:*",
     "@cairn/client-logic": "workspace:*",

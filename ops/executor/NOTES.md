@@ -1,8 +1,22 @@
 # Executor operations notes
 
-Executor 2.0.0-beta.25 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:5cb26b28…`, revision 92f85f4), installed 2026-10-21 by `install.sh` and the phase 0 wizard. Organization "Cairn", slug `executor`.
+Executor 2.0.0-beta.53 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:bd3256d2…`), declared in `stacks/home.ts` (ADR 0057) since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
+
+## Deploying
+
+`pnpm exec alchemy deploy --config stacks/home.ts --detect-drift --yes`. Always with `--detect-drift`: without it a container removed by hand plans as no change. Logs: `docker logs executor-v2`. Restart: `docker restart executor-v2`; a `docker stop` or `docker kill` keeps it down until the next deploy.
+
+Before changing the image: `docker stop -t 30 executor-v2`, then back up the stopped container's volume (`(umask 077; docker cp executor-v2:/app/data - > ~/.local/state/cairn/executor-backups/<date>-<version>.tar)`; the tar holds the encryption key, so never print or move it off the NVMe). Then change the digest and deploy. Drift detection sees the stopped container and starts the old image for a second before the replace; the backup taken before that is the restore point. Restore: stop, then `docker cp` the tar back into a container created on the volume.
 
 Checked 2026-10-31: 2.0 is still in beta (beta.34 that day; the stable line is v1.6.11). The unit matches the self-host docs of beta.34. Upgrading is not needed for anything Cairn uses. The betas since 25 change the app authoring API (`mcpRouter` takes an `account` in place of `accountId`, which the bridges app in `spikes/5-stdio-bridges/executor-app` already passes; accounts are saved only through an app's connection request), so an upgrade is its own step: back up the volume, then re-check the bridges app, its account and the hand fixes below.
+
+Upgraded 2026-11-15 from beta.25 to beta.53 (tagged that day; still no 2.0 stable), after backing up the volume. Every setting carried over, the first boot was ready in 2 s, and through Cairn's grant a search listed the same apps as before (GitHub; `Cairn bridges playwright` was already failing with HTTP 404 before the upgrade) and `github.repos.get` on `oscabriel/cairn` answered. The token-dies-with-its-session behaviour below is unchanged, so signing out after consent still applies. What beta.53 changed for Cairn:
+
+- **The consent page preselects "Automatic" approvals** for the plain `/mcp` URL (`preselectedApprovalMode`). Existing grants keep model mode. Cairn's own ledger approves every call before it reaches Executor (`GatedCall.ts`) and accepts Executor's `approval-required` at once, so automatic mode would skip a round trip but also the `apr_` ids `ExecutorSweep.ts` declines at boot. Pick "Through your agent" at the next consent until Cairn decides otherwise.
+- **Images and audio arrive as MCP image and audio blocks**, not base64 text, with a `{type, mimeType, contentIndex}` placeholder in the JSON. `parseReply` passes images to the model after the JSON text; audio is dropped, since a pi tool result has no audio content. Scripts see only the placeholder.
+- `execute` and `call` return results of any size (the 100 kB cut is gone), and a remote MCP result with `isError: true` is listed as a failure in `toolCalls`.
+- The image's health check now allows 30 s a probe and 120 s to start.
+- Optional: `EXECUTOR_TRUSTED_PROXIES`. Caddy runs with host networking, so it reaches the container from the docker0 gateway, which every host process shares; listing it would trust them all. Not worth it for one user.
 
 ## Fixes applied by hand
 
@@ -41,4 +55,4 @@ Cairn reaches Executor through one scoped connection named Cairn (GitHub and Cai
 
 ## Fresh install
 
-A fresh install should finish owner setup and then expect the built-in app fix above, or set up with `BETTER_AUTH_URL=https://exec.gneiss.run` from the start behind a Caddy route that only the owner's device can reach.
+Stages 1 and 2 of `ops/wizards/phase-0.sh`: deploy the stack, add the Caddy route, then finish owner setup at `https://exec.gneiss.run`, which only the tailnet reaches. Since beta.53 the built-in app calls its own origin without the network, so the built-in app fix above is not needed on a fresh install.

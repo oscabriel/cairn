@@ -204,33 +204,29 @@ banner "Cairn phase 0: Executor and GitHub Actions"
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
 if want 1; then
-  stage "Executor: become its owner, over loopback"
-  say "Executor is running on the Beelink at 127.0.0.1:4400 only, so nobody on the"
-  say "tailnet can reach its first-run setup. The first person to finish setup owns it."
-  say ""
-  step "On the MacBook, in a new terminal, open a tunnel and leave it running:"
-  say "    ${BOLD}ssh -N -L 4400:127.0.0.1:4400 beelink${RESET}"
-  step "In the MacBook's browser, open http://localhost:4400"
-  step "Create the first administrator: your email and a new password (save it in your password manager)."
-  step "Name the organization ${BOLD}Cairn${RESET}."
-  step "Close the tunnel (Ctrl-C) once you see the dashboard."
-  note "Already done in an earlier run? Just press Enter."
-  pause "Press Enter once the dashboard loaded"
+  stage "Executor: start it at https://exec.gneiss.run"
+  say "Executor is declared in stacks/home.ts (ADR 0057). This step:"
+  step "deploys that stack: the executor-v2 container on 127.0.0.1:4400, data in the executor-v2-data volume"
+  step "backs up ~/caddy/conf/Caddyfile, adds the exec.gneiss.run route, validates and reloads Caddy"
+  if confirm "Go ahead?"; then
+    pnpm exec alchemy deploy --config stacks/home.ts --detect-drift --yes
+    ./ops/executor/caddy-route.sh
+  else
+    SKIPPED+=("stage 1: run pnpm exec alchemy deploy --config stacks/home.ts --detect-drift --yes && ./ops/executor/caddy-route.sh")
+  fi
+  pause
 fi
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
 if want 2; then
-  stage "Executor: move it to https://exec.gneiss.run"
-  say "Setup is closed now, so the public name is safe. This step:"
-  step "restarts Executor with BETTER_AUTH_URL=https://exec.gneiss.run"
-  step "backs up ~/caddy/conf/Caddyfile, adds the exec.gneiss.run route, validates and reloads Caddy"
-  if confirm "Go ahead?"; then
-    ./ops/executor/install.sh serve
-    ./ops/executor/caddy-route.sh
-  else
-    SKIPPED+=("stage 2: run ./ops/executor/install.sh serve && ./ops/executor/caddy-route.sh")
-  fi
-  pause
+  stage "Executor: become its owner"
+  say "exec.gneiss.run is reachable only from your tailnet. The first person to finish"
+  say "setup owns Executor, so do it now."
+  step "Open https://exec.gneiss.run"
+  step "Create the first administrator: your email and a new password (save it in your password manager)."
+  step "Name the organization ${BOLD}Cairn${RESET}."
+  note "Already done in an earlier run? Just press Enter."
+  pause "Press Enter once the dashboard loaded"
 fi
 
 # ── 3 ─────────────────────────────────────────────────────────────────────

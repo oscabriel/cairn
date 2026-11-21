@@ -84,6 +84,39 @@ describe("the gated call", () => {
     )
   );
 
+  it.live(
+    "hands the model the images Executor sends beside the JSON, and drops audio",
+    () =>
+      withFake(
+        () =>
+          Effect.gen(function* () {
+            const { ledger } = firstAttempt();
+
+            const outcome = yield* gatedCall(
+              ledger,
+              callRequest("tools.spike.mark", { id: "shot" })
+            );
+
+            assert.isFalse(outcome.isError, outcome.text);
+            assert.deepStrictEqual(outcome.images, [
+              { data: "aW1hZ2U=", mimeType: "image/png" },
+            ]);
+            assert.deepStrictEqual(Option.getOrNull(outcome.value), {
+              marked: "shot",
+              count: 1,
+            });
+          }),
+        {
+          setup: (fake) => {
+            fake.state.extraContent = [
+              { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+              { type: "audio", data: "YXVkaW8=", mimeType: "audio/wav" },
+            ];
+          },
+        }
+      )
+  );
+
   it.live("sends nothing when Cairn's approval is declined", () =>
     withFake((fake) =>
       Effect.gen(function* () {

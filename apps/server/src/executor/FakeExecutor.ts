@@ -94,6 +94,8 @@ export interface FakeExecutorHandle {
     registersHeld: number;
     /** `initialize` requests: one per MCP session opened. */
     sessionsOpened: number;
+    /** Content blocks every tool result carries after its JSON text, as Executor sends images and audio. */
+    extraContent: Array<JsonRecord>;
     /** Every tool call, in order. */
     readonly log: Array<{ tool: string; args: JsonRecord }>;
   };
@@ -224,6 +226,7 @@ const build = (now: () => number, mintToken: () => string) => {
     registersHeld: 0,
     failTokenOnce: undefined,
     sessionsOpened: 0,
+    extraContent: [],
     log: [],
   };
 
@@ -660,7 +663,10 @@ const build = (now: () => number, mintToken: () => string) => {
               jsonrpc: "2.0",
               id,
               result: {
-                content: [{ type: "text", text: JSON.stringify(value) }],
+                content: [
+                  { type: "text", text: JSON.stringify(value) },
+                  ...state.extraContent,
+                ],
                 structuredContent: value,
               },
             }

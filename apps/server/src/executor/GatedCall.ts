@@ -133,7 +133,12 @@ export const gatedCall = Effect.fn("GatedCall.run")(function* (
     }
 
     return matchOutcome(outcomeOf(reply.structured.value), {
-      Completed: ({ value }) => Effect.succeed(format(value)),
+      Completed: ({ value }) =>
+        Effect.succeed(
+          reply.images.length === 0
+            ? format(value)
+            : { ...format(value), images: reply.images }
+        ),
       ApprovalRequired: ({ requestId }) =>
         Effect.gen(function* () {
           yield* ledger.noteExecutorRequest(requestId).pipe(

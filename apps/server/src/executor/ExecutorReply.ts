@@ -26,16 +26,37 @@ export const asJsonObject = (
   value: Schema.MutableJson | undefined
 ): Option.Option<JsonObject> => decodeJsonObject(value);
 
+/** An image an app tool returned, as base64 with its MIME type. */
+export interface ReplyImage {
+  readonly data: string;
+  readonly mimeType: string;
+}
+
 /** One MCP tool result from Executor, parsed. */
 export interface ExecutorReply {
   /** The structured outcome; none when Executor refused the request in plain text. */
   readonly structured: Option.Option<JsonObject>;
   /** The result's text content, joined. */
   readonly text: string;
+  /**
+   * The result's image blocks. Since 2.0.0-beta.53 Executor sends each distinct image an app tool
+   * returned once, after the JSON text, and leaves `{type, mimeType, contentIndex}` in the JSON in
+   * its place. Audio blocks are dropped: a pi tool result has no audio content, and the placeholder
+   * stays in the JSON.
+   */
+  readonly images: ReadonlyArray<ReplyImage>;
   readonly isError: boolean;
 }
 
-/** Parses one MCP result: its structured content when that is a JSON object, and its text. */
+const ImageBlock = Schema.Struct({
+  type: Schema.Literal("image"),
+  data: Schema.String,
+  mimeType: Schema.String,
+});
+
+const decodeImageBlock = Schema.decodeUnknownOption(ImageBlock);
+
+/** Parses one MCP result: its structured content when that is a JSON object, its text and its images. */
 export const parseReply = (result: {
   readonly content: ReadonlyArray<{ readonly type: string }>;
   readonly structuredContent?: unknown;
@@ -49,6 +70,12 @@ export const parseReply = (result: {
         : []
     )
     .join("\n"),
+  images: result.content.flatMap((part) =>
+    Option.match(decodeImageBlock(part), {
+      onNone: () => [],
+      onSome: ({ data, mimeType }) => [{ data, mimeType }],
+    })
+  ),
   isError: result.isError === true,
 });
 
@@ -159,11 +186,15 @@ export const outcomeOf = (value: JsonObject): ExecutorOutcome => {
   });
 };
 
-/** What a tool hands back: text for the model, a value for code mode scripts, and whether it failed. */
+/**
+ * What a tool hands back: text and any images for the model, a value for code mode scripts, and
+ * whether it failed. Scripts see an image only as Executor's placeholder in the value.
+ */
 export interface ToolOutcome {
   readonly text: string;
   readonly value: Option.Option<Schema.MutableJson>;
   readonly isError: boolean;
+  readonly images?: ReadonlyArray<ReplyImage>;
 }
 
 /** A failed outcome with only text. */

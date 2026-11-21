@@ -104,9 +104,16 @@ const decodeJsonObject = Schema.decodeUnknownOption(
   Schema.Record(Schema.String, Schema.MutableJson)
 );
 
-/** The pi-durable result for an outcome: text for the model, the value for scripts. */
+/** The pi-durable result for an outcome: text and images for the model, the value for scripts. */
 const toResult = (outcome: ToolOutcome): ToolExecutionResult => {
-  const output = [{ type: "text" as const, text: outcome.text }];
+  const output = [
+    { type: "text" as const, text: outcome.text },
+    ...(outcome.images ?? []).map(({ data, mimeType }) => ({
+      type: "image" as const,
+      data,
+      mimeType,
+    })),
+  ];
 
   if (outcome.isError) {
     const diagnostics = [{ severity: "error" as const, message: outcome.text }];

@@ -19,10 +19,10 @@ import { Effect } from "effect";
 // outlives anything this stack does. Stop the container and back up the volume before changing
 // `image` (ops/executor/NOTES.md).
 
-// executor-selfhost 2.0.0-beta.66, the multi-arch index digest (`:beta` on 2026-11-20). Stop the
+// executor-selfhost 2.0.0-beta.79, the multi-arch index digest (`:beta` on 2026-11-30). Stop the
 // container and back up the volume before changing it (ops/executor/NOTES.md).
 const image =
-  "ghcr.io/usefulsoftwareco/executor-selfhost@sha256:2af3d6eba29b46ec7ea88500c65c3fd2754bdf1634705c83bdf5a23253e950a6";
+  "ghcr.io/usefulsoftwareco/executor-selfhost@sha256:a985a591b8e29997a23b37136bcafa12b36ce3ebee5a012778e7e727864d19eb";
 
 export default Alchemy.Stack(
   "CairnHome",

@@ -1,6 +1,6 @@
 # Executor operations notes
 
-Executor 2.0.0-beta.66 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:2af3d6eb…`), declared in `stacks/home.ts` (ADR 0057) since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
+Executor 2.0.0-beta.79 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:a985a591…`), declared in `stacks/home.ts` (ADR 0057) since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
 
 ## Deploying
 
@@ -26,6 +26,8 @@ Upgraded 2026-11-20 from beta.53 to beta.66 (tagged that day; still no 2.0 stabl
 - **Executor adds `User-Agent: Executor` to every app request that lacks one** (since beta.37), so the GitHub health check fix below should no longer be needed. Not checked live.
 - Grants are unchanged: `packages/mcp-auth` has no diff in the range, so signing out after consent still applies.
 - Apps built on `apps` 0.0.1-beta.143 or later return results sooner and stop telling their server a finished call was cancelled (beta.63). The bridges app gets this only with its `apps` version bumped in a full-tree commit.
+
+Upgraded 2026-11-30 from beta.66 to beta.79 (matching CLI `v2.0.0-beta.79`), after backing up the volume (`20261130-151609-beta66-pre-upgrade.tar`, 113 MB). The Alchemy deploy replaced the container in 2.5 s, Executor booted in 1 s, `/health` answered 200 locally and at `https://exec.gneiss.run`, a second plan showed no changes, and the idle grant sweep counted 11 live grants. Verified `tools.convex.status` (on `nouveau/packages/backend`) and `tools.github.users.getAuthenticated` (`oscabriel`) both succeed. The built-in `Executor` app's `Default` account still returns HTTP 401 ("Access was restored" loop, likely its beta.25 OAuth account tied to an expired browser session) and needs reconnecting or switching to a managed API key / PAT in the dashboard.
 
 ## Fixes applied by hand
 
@@ -60,8 +62,7 @@ Added 2026-11-20 at user scope, each with the plain `https://exec.gneiss.run/mcp
 
 | Client | Config | Sign in |
 | --- | --- | --- |
-| Claude Code (and T3 Code's Claude threads) | `executor` in `~/.claude.json`, from `claude mcp add --scope user --transport http` | `/mcp` in a session, then `executor`, then Authenticate |
-| OpenCode 2 | `mcp.servers.executor` in `~/.config/opencode/opencode.json`, from `opencode mcp add --global`, then `opencode reload` for the background server | `opencode mcp auth executor` |
+| T3 Code (all agents: Antigravity, Claude, Codex, OpenCode) | `executor` stdio (`executor mcp --host https://exec.gneiss.run`) in `~/.t3/userdata/settings.json` via `t3_mcp_server_update` (replaced the separate `~/.claude.json` and `~/.config/opencode/opencode.json` entries on 2026-11-30) | `executor login --host https://exec.gneiss.run` (then sign out in browser) |
 | pi 1.5 (built-in MCP, no adapter) | `executor` in `~/.pi/agent/mcp.json`, from `pi mcp add --url` | `pi mcp login executor` |
 
 - The consent page picks the access (all apps, or a connection, made there with New connection) and the approval mode. These clients run with their own permission prompts, so Automatic fits them; Through your agent shows each call first.

@@ -63,6 +63,7 @@ Added 2026-11-20 at user scope, each with the plain `https://exec.gneiss.run/mcp
 | Client | Config | Sign in |
 | --- | --- | --- |
 | T3 Code (all agents: Antigravity, Claude, Codex, OpenCode) | `executor` stdio (`executor mcp --host https://exec.gneiss.run`) in `~/.t3/userdata/settings.json` via `t3_mcp_server_update` (replaced the separate `~/.claude.json` and `~/.config/opencode/opencode.json` entries on 2026-11-30) | `executor login --host https://exec.gneiss.run` (then sign out in browser) |
+| Claude Code and OpenCode in a plain terminal | the same stdio command, added 2026-11-30 with `claude mcp add --scope user executor -- …` (`~/.claude.json`) and `opencode mcp add --global executor -- …` (`~/.config/opencode/opencode.json`, OpenCode v2's `mcp.servers`) | none of their own: every `executor mcp` reads the CLI's keyring sign-in |
 | pi 1.5 (built-in MCP, no adapter) | `executor` in `~/.pi/agent/mcp.json`, from `pi mcp add --url` | `pi mcp login executor` |
 
 - The consent page picks the access (all apps, or a connection, made there with New connection) and the approval mode. These clients run with their own permission prompts, so Automatic fits them; Through your agent shows each call first.

@@ -1,9 +1,11 @@
 ---
-status: accepted
+status: superseded
 gate: `pnpm check` green with `judges/index.test.ts`, `judges/lib/Record.test.ts`, `judges/lib/nightly.test.ts`, `judges/lib/lock-held-by-caller.test.ts`, `ops/cairn/idle-guard.test.ts`, `ops/cairn/link-units.test.ts` and `apps/server/src/push/NightlyFailedRoute.test.ts` passing; then on the Beelink, `node judges/run-set.ts` passes on a clean commit and `ops/cairn/deploy.sh` deploys it without `--override`, and the user receives the nightly's failure push on the phone from a night that failed (or from `systemctl --user start cairn-nightly-failed.service`)
 ---
 
 # Judges are registered, recorded and required before a deploy
+
+Retired by ADR 0059 (2026-12-06): `judges/` is deleted, with the registry, the records, the judge set and the nightly, and nothing gates a deploy.
 
 "A step is done when its outside judge says so" assumes someone knows which judges exist, runs them and reads them. Until now nothing did: `judges/` held about seventy judges with no index, a pass lived only in commit messages and wave notes, the only judge on a timer (the durability nightly) failed for ten nights without anyone hearing of it, and `main` reached the deploy with nothing beyond `pnpm check` recorded on it (review findings C-1, C-2, V-3 and V-6, 2026-11-09).
 

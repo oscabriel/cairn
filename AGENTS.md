@@ -9,10 +9,10 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 | The kickoff says | Now | Where |
 | --- | --- | --- |
 | t3code pinned at `7e289ae1` | `fe27e8e3`, the installed nightly | ADR 0015 |
-| The Parity target: match t3code at 1440 and 390 px | Retired at the cutover; behaviour judges and frozen look rounds instead | ADR 0040 |
+| The Parity target: match t3code at 1440 and 390 px | Retired at the cutover; the behaviour judges and frozen look rounds that replaced it were removed with `judges/` | ADR 0040, ADR 0059 |
 | t3code's inbox sidebar, copied exactly | A project rail, and one project thread per project | ADR 0026 (amendment), ADR 0040 |
 | Role aliases (`@worker`, `@judge`) | Removed: a child names its model or runs on its parent's | ADR 0043 |
-| The Composer target on iOS-width WebKit; `playwright` among the MCP servers | Chromium in the judges, WebKit by hand on the iPhone; no Playwright anywhere | ADR 0044 |
+| The Composer target on iOS-width WebKit; `playwright` among the MCP servers | WebKit by hand on the iPhone; no Playwright anywhere; the Chromium judges were removed with `judges/` | ADR 0044, ADR 0059 |
 | Typed results on three providers, Codex the third | Two: the bridge and OpenCode Go; the Codex login is shelved | `docs/phase-2/plan.md` decisions (the user, 2026-10-29); ADR 0037 still names Codex |
 | Artifacts and portals through porch | Shelved with porch (2026-10-29); stone portals get a fixed Caddy handle | `docs/phase-2/plan.md` decisions (the user, 2026-10-29); ADR 0038 still describes porch; `docs/phase-3/plan.md` decision 6 |
 | Effect 4.0.5 | The catalog's pin | `pnpm-workspace.yaml` |
@@ -21,6 +21,7 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 | Executor as a systemd user unit running `docker run` | Declared in an Alchemy Docker stack, `stacks/home.ts` | ADR 0057 |
 | Bases keyed by base commit | Reused across commits (proposed) | `docs/phase-3/plan.md` section 1 |
 | Frontend: Foldkit | `effect/ui`, inside `effect` from 4.2.0 | ADR 0058 |
+| Each target has an outside judge that decides when a step is done | `pnpm check` is the only gate; `judges/` is deleted and nothing gates a deploy | ADR 0059 |
 
 ## Words
 
@@ -28,28 +29,30 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 
 ## The gate
 
-`pnpm check` (format, type-aware lint, typecheck, test) is the outer gate, and warnings fail it. It prints one line on success and the failing step's full output otherwise; `VERBOSE=1 pnpm check` streams every step. A step is done when its outside judge says so: a test, a conformance suite, a screenshot comparison, a `kill -9` script, or the user. Looking right is not done.
+`pnpm check` (format, type-aware lint, typecheck, test) is the only gate, and warnings fail it. It prints one line on success and the failing step's full output otherwise; `VERBOSE=1 pnpm check` streams every step. Nothing runs it for you: there is no pre-push hook and no deploy gate (ADR 0059). Run it before calling work done.
 
-Run a judge as `flock /tmp/cairn-judge.lock node judges/<name>.ts`: two judges at once fail each other. `judges/index.ts` is the registry, and `node judges/run-set.ts` is the set a deploy requires (ADR 0054).
+`pnpm ship` (`ops/cairn/deploy.sh`) puts this checkout on the live brain as it stands, committed or not; `ops/cairn/deploy.sh <rev>` deploys a commit. It rolls back if the brain does not come up. A restart cuts off a running turn.
+
+There is no `judges/` directory any more (ADR 0059): the hand-run judges, their registry and their records were deleted on 2026-12-06. Check a change with `pnpm check`, and UI in a real browser. Do not add a test that polices source layout, cost ratios or goldens.
 
 ## Before using an API
 
 - Read `node_modules/effect/AGENTS.md` before writing Effect code, then the installed source for the module you use. Effect 4 differs from what you remember.
 - Read installed `node_modules` source for alchemy and the `@earendil-works/*` (pi) packages before using their APIs. For pi-durable, read section 12 ("API footguns") of its spec before writing harness code: `git -C ~/Developer/clones/github.com/earendil-works/pi show origin/main:packages/durable/docs/spec.md` (the npm package ships no `docs/`).
 - Alchemy is at the catalog's pin: the stack API from `alchemy`, providers from `@alchemy.run/cloudflare` and `@alchemy.run/github` (coding standard S50). Trust the installed source where the docs at main.alchemy.run differ.
-- pi-durable 1.5 does not resend a model request that a kill cut off; it counts as a failed attempt. A judge brain that gets killed keeps model retries on.
+- pi-durable 1.5 does not resend a model request that a kill cut off; it counts as a failed attempt.
 
 ## Code
 
 - `docs/coding-standards.md` is the standard. Effect's own conventions win every conflict (ADR 0004).
-- Code drawn from another repo is a port of intent: rewrite it to our standards, and start the file with a header naming the source repo, path and commit, plus the MIT notice when the source is MIT. t3code is pinned at `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92`, the commit of the `t3code-nightly-bin` build installed on the Beelink, which ports cite and `behaviour.ts`'s footer readings come from (ADR 0015); pixel parity was retired at the cutover (ADR 0040). Its sparse clone lives at `~/Developer/clones/github.com/pingdotgg/t3code`; missing paths come from `git show fe27e8e3:<path>`. At each phase boundary, run `node tools/t3code-upstream.ts` and triage the upstream fixes it lists under our ports.
+- Code drawn from another repo is a port of intent: rewrite it to our standards, and start the file with a header naming the source repo, path and commit, plus the MIT notice when the source is MIT. t3code is pinned at `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92`, the commit of the `t3code-nightly-bin` build installed on the Beelink, which ports cite (ADR 0015); pixel parity was retired at the cutover (ADR 0040). Its sparse clone lives at `~/Developer/clones/github.com/pingdotgg/t3code`; missing paths come from `git show fe27e8e3:<path>`. At each phase boundary, run `node tools/t3code-upstream.ts` and triage the upstream fixes it lists under our ports.
 - Versions that move together are pinned once, in the `pnpm-workspace.yaml` catalog: `effect` with every `@effect/*` package; oxlint, oxlint-tsgolint, `@oxlint/plugins`, TypeScript and `@effect/tsgo`; the `@earendil-works/*` packages; the Agent SDK with its bundled `claude`.
 - A test's time limit is `testLimit(...)` from `apps/server/src/EventuallyTestKit.ts`, never a raw number (lint: `no-raw-test-limit`).
 - Decisions that are hard to reverse get a short ADR in `docs/decisions/`. Gated decisions stay `status: proposed` until their gate passes.
 
 ## Spikes
 
-Throwaway code goes under `spikes/<n>-<name>/`, each with a `NOTES.md` of measured numbers against its gate and the decision it made. Read v1's spike notes in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md` before re-measuring anything. Judges that later phases reuse (the typing test, the screenshot harness, kill scripts) are kept code, not spikes.
+Throwaway code goes under `spikes/<n>-<name>/`, each with a `NOTES.md` of measured numbers against its gate and the decision it made. Read v1's spike notes in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md` before re-measuring anything.
 
 ## The user's machine
 

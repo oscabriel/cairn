@@ -23,6 +23,7 @@ Node 26.11 or later and pnpm (the version in `package.json`).
 pnpm install
 pnpm check   # the gate: format, lint, typecheck and test; one line when it passes
 pnpm dev     # a dev brain and the web client on ephemeral loopback ports, never the deployed 3774
+pnpm ship    # this checkout onto the live brain, committed or not; rolls back if it does not come up
 ```
 
 Steps only the user can do (logins, consent, Caddy edits) are wizard scripts under `ops/wizards/`, one per phase.

@@ -24,9 +24,9 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Owner component**: A headless `effect/ui` component mounted at the root for the page's whole life that shares state (`shares`) to descendants (`reads`): settings, push and attachments. _Avoid_: bare "owner" (that word is the Tailscale login).
 
-**Live worktree**: `~/Developer/projects/cairn-live`, the detached checkout `cairn.service` runs from. Only `ops/cairn/deploy.sh` moves it.
+**Live worktree**: `~/Developer/projects/cairn-live`, the detached checkout `cairn.service` runs from. Only `ops/cairn/deploy.sh` (`pnpm ship`) moves it, to a commit or to a snapshot of a checkout's working tree.
 
-**Agent dir**: pi's own configuration folder (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`): settings, skills, packages and `auth.json`. The brain reads it through pi's own classes and never writes it, which `judges/pi-readonly.sh` judges.
+**Agent dir**: pi's own configuration folder (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`): settings, skills, packages and `auth.json`. The brain reads it through pi's own classes and never writes it.
 
 **Server settings**: The settings the brain owns and every device shares (auto-settle days, the title model, whether Claude is offered through the bridge, the bridge's generation cap and the default budget), kept in `cairn.sqlite`.
 
@@ -114,7 +114,7 @@ _Avoid_: orb, cloud thread, sandbox
 
 **Stop all**: A parent row's stop that also stops each working subagent, and theirs in turn (`thread.stop` with `subagents: stop`); a settled child with no run, and anything under it, is left as it is. It holds the parent's wakes until its next run, so a stopped child's result reaches it as a note and never wakes it, even when its last run had completed. Archiving or deleting a thread makes this stop.
 
-**Crash point**: A named place in a subagent's delivery where a judge brain kills itself (`SubagentCrashes`), so the kill judge lands a `kill -9` inside each window. Production plants none.
+**Crash point**: A named place in a subagent's delivery where a brain can be made to kill itself (`SubagentCrashes`). The kill judges that planted them were removed (ADR 0059), and production plants none.
 
 **Run mark**: A child run's mark in its parent's `cairn.subagents` document, `nudge` or `settled`, keyed by the run's identity (its answer, its first input, or the submission), so each child run settles once whichever reporter commits first.
 
@@ -200,7 +200,7 @@ _Avoid_: provider adapter, harness (alone)
 
 **Conformance suite**: The replay scenarios in `apps/server/src/brain/conformance/` whose hand-written expectations judge every harness behind the seam (ADR 0024).
 
-**Test slack**: The factor every test deadline scales by (`CAIRN_TEST_SLACK`, at least 1): a half plus the one-minute load average per core, which `pnpm check` reads when it starts and `vitest.config.ts` reads again when the tests start, keeping the larger (a caller can name a value to raise it, not to lower it). It stretches every deadline a test sets for itself: `eventually`'s, Vitest's default test and hook limits, a test's own limit (`testLimit`), its `Effect.timeout` bounds (`slackened`), the budgets of polling loops of its own (`slackenedTries`), and the conformance suite's and mutation check's timeouts. So a quiet machine runs the tests' own numbers, and a busy one does not fail a test because it waited too little. It does not stretch a requirement a test measures (boot ready in under 3 s, a SIGTERM exit within 3 s, a cost ratio), which is the claim under test, not a deadline, and it is fixed when the tests start, so load that arrives later is not counted. _Avoid_: timeout multiplier.
+**Test slack**: The factor every test deadline scales by (`CAIRN_TEST_SLACK`, at least 1): a half plus the one-minute load average per core, which `pnpm check` reads when it starts and `vitest.config.ts` reads again when the tests start, keeping the larger (a caller can name a value to raise it, not to lower it). It stretches every deadline a test sets for itself: `eventually`'s, Vitest's default test and hook limits, a test's own limit (`testLimit`), its `Effect.timeout` bounds (`slackened`), the budgets of polling loops of its own (`slackenedTries`), and the conformance suite's timeouts. So a quiet machine runs the tests' own numbers, and a busy one does not fail a test because it waited too little. It does not stretch a requirement a test measures (boot ready in under 3 s, a SIGTERM exit within 3 s, a cost ratio), which is the claim under test, not a deadline, and it is fixed when the tests start, so load that arrives later is not counted. _Avoid_: timeout multiplier.
 
 **Bridge**: Cairn's Claude provider, which serves the Claude subscription to pi-durable through the unmodified `claude` binary.
 
@@ -280,7 +280,7 @@ _Avoid_: plugin
 
 **Stored shape**: The shape a pi-durable document or a `cairn.sqlite` row is kept in. A change to a document's shape bumps its `version` with a `migrate` that rewrites the old shape when the store hands the document out; a change to a row's JSON gets a numbered migration; a reader that still tolerates an old shape is a shim, and carries the date after which it goes (ADR 0052). A writer's state type is derived from the protocol's schema of the document (`DocumentState`), so the two cannot drift. _Avoid_: legacy reader, compat.
 
-**Events log**: The brain's structured JSON log lines (Effect's `Logger.formatJson`). Judges and the deploy check read it by event name (the `event` annotation), for example `listening` with the bound port.
+**Events log**: The brain's structured JSON log lines (Effect's `Logger.formatJson`). Each line carries an event name (the `event` annotation), for example `listening` with the bound port.
 
 ## Streams and the client
 
@@ -298,7 +298,7 @@ _Avoid_: plugin
 
 **Next (views)**: The fork's name for the app's views (ADR 0040). They began beside the classic views, picked by a `ui` client setting; at the cutover (plan 7A, 2026-10-30) the classic views, the setting and `?ui=` were deleted, and on 2026-11-10 `apps/web/src/next/` was folded into the feature folders (`shell/`, `composer/`, `timeline/`, `ui/`...), so one feature is one folder; the frame (`apps/web/src/Frame.ts`) draws them. No source path carries the name any more. It survives, kept on purpose, in names of these kinds (the list is of kinds, not of every name a grep finds): the frame's `data-ui="next"` attribute (which the design tokens are scoped to), the root Model's `nextShell` field and its `NextShell*` messages and helpers, the chat header's test ids (`next-chat-header`, `next-header-*`) and the shell's slot ids (`next-header-*`, `next-shell-*`) that the judges read, the scratch thread's storage key `cairn:next:scratch-thread:v1`, the behaviour judge's report `behaviour-next.json` and screenshot folder `shell-next/`, a few local names in the judges and the timeline harness, sample paths in the judges' fixtures and frozen look rounds, and the comments of `tokens.css`, which is frozen by hash. _Avoid_: next for the views or a folder (say the views, or the feature), and classic (the deleted views), except when speaking of history.
 
-**Design token**: A named value in `apps/web/src/tokens.css` (a surface, ink, stroke, selection ladder step, accent, status tone, radius, space, type step, duration, layer or shadow) that the views use in place of any literal colour or palette utility, in dark and light. `judges/contrast.test.ts` holds every text pair to WCAG AA and fails any other colour in the client's view code. _Avoid_: token alone where Spend's model tokens could be meant; say design token or the token's name.
+**Design token**: A named value in `apps/web/src/tokens.css` (a surface, ink, stroke, selection ladder step, accent, status tone, radius, space, type step, duration, layer or shadow) that the views use in place of any literal colour or palette utility, in dark and light. _Avoid_: token alone where Spend's model tokens could be meant; say design token or the token's name.
 
 **Look**: The set of design token values the views draw with: one look, in dark and light in `tokens.css`; there is no look switch. The frozen look is Paper and ink (the user, 2026-11-13; approved in look round 15 on 2026-11-14; ADR 0056), which replaced Stone revised: off-white and a neutral off-black trading places at night, one sheet with hairlines and no elevation, a tight corner (4 px on controls, 6 px on boxes of text), Geist Sans and Geist Mono, Phosphor icons, and the status tones as the only hue; its layout is Ink's (the user, 2026-11-14): a composer of a prompt line over a status line, one-line sidebar rows, and a transcript with a time gutter. Previewed and approved in look rounds. _Avoid_: theme (that is dark or light), skin.
 
@@ -306,13 +306,9 @@ _Avoid_: plugin
 
 **Sheet (view)**: The primitive every overlay is drawn on (`apps/web/src/ui/Sheet.ts`): a bottom sheet on a phone; wider, a side panel, a dialog card or a thread's card. Over the page it is a modal dialog: focus moves in and back to what held it, Tab stays inside, Escape, the scrim and Close close it, and the page behind is inert and does not scroll. The work and goal panels are its parts as a column beside the chat from 1,024 px. The phone's sidebar drawer (the shell's projects and threads, from the start edge over a scrim) is not drawn on it.
 
-**Look catalogue**: The dev-only page at `/__look` (`apps/web/src/ui/catalogue`) that draws every primitive in every state in dark and light. `judges/look-rules.ts` judges it and the look rounds screenshot it; it is never in the production build.
+**Look catalogue**: The dev-only page at `/__look` (`apps/web/src/ui/catalogue`) that draws every primitive in every state in dark and light. The look rounds screenshot it; it is never in the production build.
 
-**Look round**: One preview of the look put to the user at `plans.gneiss.run/cairn/v2/look/round-<n>/`, ending with the question: approve, or name what to change. Rounds 0 and 1 were static mock pages; from round 2 `judges/look.ts round <n>` publishes screenshots of named states of the real client, each with its look rules findings. _Avoid_: review (that is code review).
-
-**Named state (look)**: One screen `judges/look.ts` drives the client into (hero, slash menu, thread, unfolded turn, sidebar, settings), taken at 390 and 1,440 px in dark and, where it has one, a light variant. Each width and theme is one shot.
-
-**Frozen round**: An approved look round recorded by `look.ts freeze <n>` in `judges/look/frozen/round-<n>.json`: the hash of `tokens.css` and each shot's hash and fingerprint (16 px cell means). `look.ts check` fails when the tokens or a shot drift from the newest frozen round, and `judges/look.test.ts` fails on the tokens in `pnpm check`, so changing an approved look needs a new round. _Avoid_: baseline alone (the parity baseline is t3code's).
+**Look round**: One preview of the look put to the user at `plans.gneiss.run/cairn/v2/look/round-<n>/`, ending with the question: approve, or name what to change. Rounds 0 and 1 were static mock pages; from round 2 to round 16 a look judge published screenshots of named states of the real client, each with its look rules findings. That judge was removed with `judges/` (ADR 0059), so a new round is made by hand. _Avoid_: review (that is code review).
 
 **Shell (view)**: The views' frame around the page (`apps/web/src/shell`, look track L6): the project rail and the selected project's list at the left (a sheet on a phone), the chat header and the hold banner. The list shows the project's project thread on top and under it the threads it manages, newest first, each with its status mark from the one thread-state function, then its earlier project threads folded under "Previous (n)"; there are no Active, Settled, Pinned or Snoozed groups and no inbox. The project's name heads the list with its menu (Rename project, Remove project, which confirms first), and the chat header has the open thread's menu (Rename thread) on every thread but the project thread, whose header and row name its project. Its foot holds Usage and Settings, with no meters. It owns the page's clock, the visits and the favicon badge, and the keys: New thread, Previous and Next thread (over the rows the list draws, in its order), the scratch thread's Cmd+J or Ctrl+J, and Escape, all listed in Settings' Keyboard section (ADR 0050).
 
@@ -454,23 +450,9 @@ _Avoid_: preview, tunnel
 
 _Avoid_: e2e, test suite (for the recipe)
 
-**Parity baseline**: What is left of t3code's captured states under `judges/fixtures/parity/t3@fe27e8e3/`: the imported thread (`thread/thread.json`) the judges seed, and the hero landmark files `behaviour.ts` holds the composer footer against. The screenshots, page HTML and the capture and pixel-parity judges that wrote and compared them were deleted at the cutover (plan 7A).
-
-**Landmark**: An element both apps mark with the same hook (`data-testid`, `data-timeline-row-kind`, `data-chat-*`, `data-composer-*`, `data-changed-files-*`, `data-slot`, `h1`), read with its box and computed tokens (`judges/fixtures/parity/Landmarks.ts`). _Avoid_: anchor (that word is the subagent anchor's).
-
 **Outside judge**: Anything other than the model that did the work that decides whether the work is right: a test, a conformance suite, a screenshot comparison, a model judge or verifier on another model, or the user. A goal's model judge on the thread's own model is refused unless the user names that model for it (ADR 0055), and a subagent's parent accepting its result is not one; a brief's `done_when` command, which Cairn runs when the child's run completes, is one.
 
-**Browser driver**: `judges/lib/Browser.ts`, what every browser judge drives system Chromium with over the DevTools protocol (ADR 0044). Chained locators with auto-waiting and strict single-match behaviour, real key events, touch, routes, screenshots, and nothing no judge calls.
-
 _Avoid_: reviewer (alone), checker
-
-**Judge registry**: `judges/index.ts`, one entry per judge: what it proves, how it runs, its cost, what it needs and its broken control or `none` (ADR 0054). `judges/index.test.ts` fails on a judge file without one.
-
-**Judge record**: One JSON line a judge run appends to `~/cairn-judges/records.jsonl` when it ends: the judge, the commit, a clean or dirty tree, pass or fail, its counts, time and cost (`judges/lib/Record.ts`). A run another judge starts (`shutdown.sh`'s durability windows, the nightly's steps) is recorded as within that judge, not as the judge's own. `node judges/status.ts` joins each judge's own records with the registry, showing a failure on the commit under any argument list. An unrecorded run is not evidence.
-
-**Judge set**: The free judges that need no model, no deployed brain, no Docker and no porch, which `node judges/run-set.ts` runs in order under the judge lock before a deploy. `ops/cairn/deploy.sh` refuses a commit without a passing set on a clean tree, unless `--override`. _Avoid_: the gate (that is `pnpm check`).
-
-**Judge lock**: `flock /tmp/cairn-judge.lock`, so two judges never share the Beelink's ports, units and CPU. `judges/run-set.ts` holds it for the whole set and the nightly takes it before it starts (a night that cannot take it in 90 minutes is skipped, and a second in a row fails); a judge run by hand holds it only when its caller wraps it in `flock`, as agents and the user do by convention. The set and the nightly take it themselves, and run under a caller's lock when the caller that wrapped them already holds it (`judges/lib/lock-held-by-caller.sh`); any other holder that starts them must set `CAIRN_JUDGE_LOCK_HELD=1`.
 
 **Attachment**: A file the user adds to a message: an image, a document or text. The brain prepares it when it is uploaded, and the model gets it as content.
 

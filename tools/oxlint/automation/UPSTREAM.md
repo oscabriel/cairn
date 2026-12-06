@@ -11,7 +11,7 @@ Cairn's own Effect rules, under the plugin name `automation` so their ids match 
 | `no-bare-effect-run` | none: Cairn's own (coding standard S43) |  |  |
 | `no-raw-test-limit` | none: Cairn's own (glossary: Test slack) |  |  |
 
-Fold took the rules from humanlayer/channels `e499a74`, which took them from ai-automation. Checked on 2026-10-27: Fold is MIT (HumanLayer), but ai-automation has no license (GitHub reports none, and the repository has no `LICENSE` file or `license` field). Fold's copies carry no header and are adaptations of that unlicensed code. So no text was taken from either: the rules were written for Cairn from their intent, and each file's header says so (coding standard S65).
+Fold took the rules from humanlayer/channels `e499a74`, which took them from ai-automation. Checked on 2026-10-27: Fold is MIT (HumanLayer), but ai-automation has no license (GitHub reports none, and the repository has no `LICENSE` file or `license` field). Fold's copies carry no header and are adaptations of that unlicensed code. So no text was taken from either: the rules were written for Cairn from their intent, and `THIRD_PARTY_NOTICES.md` at the repository root says so (coding standard S65).
 
 ## What Cairn's rules do differently
 
@@ -27,4 +27,4 @@ The first two rules apply to every linted file, tests included. `no-raw-test-lim
 
 `no-bare-effect-run` applies to the server's and the bridge's source only, and not to what runs outside the app's layers: entry points (`main.ts`, `dev-main.ts`, the extraction worker), fixtures, tests and test kits, and the conformance suite.
 
-Effect's default `Random` is `Math.random`, so the few places that need a CSPRNG (the upload signing key and attachment ids in `UploadTokens.ts`, RFC 8291's salt in `WebPush.ts`) keep the platform source behind an `oxlint-disable-next-line` that gives the reason.
+Effect's default `Random` is `Math.random`, so the few places that need a CSPRNG (the upload signing key and attachment ids in `UploadTokens.ts`, RFC 8291's salt in `WebPush.ts`) keep the platform source behind an `oxlint-disable-next-line` (coding standard S8).

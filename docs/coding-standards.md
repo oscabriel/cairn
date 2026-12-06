@@ -14,7 +14,7 @@ Rules are numbered so reviews can cite them ("breaks S28"). Effect's own guidanc
 - **S5.** Name a module file in PascalCase after its main export (`ThreadStore.ts`). Configs and scripts are kebab-case (_lint_).
 - **S6.** Treat each `apps/*` as its own composition root: apps never import other apps, and `packages/*` never import apps. Move code into a package when a second consumer appears, not before. Inside an app, import by relative path.
 - **S7.** Use `Predicate` helpers (`Predicate.isString`, `Predicate.hasProperty`) instead of hand-written guards or `typeof` checks.
-- **S8.** Use `DateTime` and `Clock` for time, never `Date` or `Date.now()`, so `TestClock` controls it. Draw randomness from `Random`, never `Math.random`, `crypto` or `node:crypto`'s random helpers, so a test can seed it; a secret that needs a CSPRNG says so in its lint disable (_lint_).
+- **S8.** Use `DateTime` and `Clock` for time, never `Date` or `Date.now()`, so `TestClock` controls it. Draw randomness from `Random`, never `Math.random`, `crypto` or `node:crypto`'s random helpers, so a test can seed it; a secret that needs a CSPRNG keeps the platform source behind a lint disable (_lint_).
 - **S9.** Order schema fields and object keys by meaning, not alphabetically: a schema's field order is its encoded order. Write arrays as `Array<A>` and `ReadonlyArray<A>`, as Effect does (_lint_). Data-first and pipe forms of combinators are both fine.
 
 ## Provenance and parsing
@@ -39,7 +39,6 @@ Rules are numbered so reviews can cite them ("breaks S28"). Effect's own guidanc
 
   const decodeProjectPath = Schema.decodeEffect(ProjectPath);
 
-  /** Parse a path the user typed; fails with `SchemaError` unless it is absolute. */
   export const parseProjectPath = (input: string) => decodeProjectPath(input);
   ```
 
@@ -54,12 +53,9 @@ Rules are numbered so reviews can cite them ("breaks S28"). Effect's own guidanc
 - **S18.** Before adding `unknown`, a record type or `as`: find the value's origin, find the owner's type or schema, keep that type through the call chain, and if a library types something too broadly, prefer an upstream fix or a parsed adapter over a cast.
 - **S19.** No `any`, no non-null `!`, no chained assertions such as `as unknown as T` (_lint_ for `any` and `!`).
 - **S20.** An assertion is allowed only at the smallest platform boundary where the runtime invariant is already established, or inside a library package's internals when it buys a better public API. Never inside an app's public signatures.
-- **S21.** Every allowed assertion follows the SAFETY protocol, on one expression as close to the value's origin as possible: a `// SAFETY:` line proving the runtime type, a `// Verified by:` line naming the tests that fail if the invariant breaks, and the narrowest disable for exactly the rules that fire.
+- **S21.** Every allowed assertion sits on one expression as close to the value's origin as possible, under the narrowest disable for exactly the rules that fire, with no reason after the rule list (S69). The proof that the runtime type holds is a test that fails if the invariant breaks, named for the invariant, beside the code that makes the assertion. This replaces the `// SAFETY:` and `// Verified by:` comments the rule once asked for.
 
   ```ts
-  // SAFETY: `register` is the only writer and keys every entry by its own `kind`, so the
-  // entry under `kind` is a `Handler<K>`. A Map cannot tie a key's type to its value's type.
-  // Verified by: HandlerRegistry.test.ts "returns the handler registered for each kind"
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const handler = entries.get(kind) as Handler<K> | undefined;
   ```
@@ -90,7 +86,7 @@ Rules are numbered so reviews can cite them ("breaks S28"). Effect's own guidanc
 - **S31.** Give each error typed context, not prose to parse: the operation, safe domain ids, a classified `reason`, whether retrying is safe, the `cause` (`Schema.Defect()`) where it helps diagnosis, and a `requestId` at public boundaries.
 - **S32.** Write the message for the reader who must act. Name the operation that failed and the most specific safe reason, then the way forward: fix the input, retry (only if the operation is idempotent and nothing partially committed), inspect the named resource, or report the request id. Reassure only about what the code can prove. Stay calm and direct, with no blame or jokes. Start with words someone can search the codebase for.
 - **S33.** When one operation fails in several ways that callers handle differently, use Effect's reason pattern: `reason: Schema.Union([...])` of tagged errors, handled with `Effect.catchReason`, `Effect.catchReasons` or `Effect.unwrapReason`. A plain literal `reason` is enough when callers only log or display it.
-- **S34.** Translate errors per tag with `Effect.catchTag` or `Effect.catchTags`, and add no catch-all. Tags you do not list stay in the channel on purpose: the service's declared error type then turns a new failure into a compile error until someone decides its translation. `Effect.mapError` is fine when the whole channel has one meaning; never branch on `_tag` by hand in a handler. A handler that only returns `Effect.void` drops the failure unseen: recover, translate or log instead, or disable the rule on that line with the reason the failure means success (_lint_).
+- **S34.** Translate errors per tag with `Effect.catchTag` or `Effect.catchTags`, and add no catch-all. Tags you do not list stay in the channel on purpose: the service's declared error type then turns a new failure into a compile error until someone decides its translation. `Effect.mapError` is fine when the whole channel has one meaning; never branch on `_tag` by hand in a handler. A handler that only returns `Effect.void` drops the failure unseen: recover, translate or log instead, or, where the failure means success, disable the rule on that line (_lint_).
 - **S35.** Public errors are `HttpApi` error schemas: discriminated variants with literal codes and per-variant details, carrying `code`, `message`, `details`, `requestId` and `retryable`. Never expose secrets, tokens, raw bodies, SQL, stack traces, private causes or vendor responses, but keep the operation and the requested id.
 - **S36.** Pick the status from what the caller can do: 400 fixable input, 401 not authenticated, 404 unknown id, 409 state conflict, 415 media type, 500 internal invariant, 503 temporarily unavailable.
 
@@ -115,11 +111,9 @@ export class StartTurnError extends Schema.TaggedError<StartTurnError>()(
   }
 ) {}
 
-/** Starts agent turns on threads. */
 export class TurnStarter extends Context.Service<
   TurnStarter,
   {
-    /** Starts a turn on `threadId`; refuses while another turn is running. */
     start(
       threadId: ThreadId,
       prompt: Prompt
@@ -177,16 +171,18 @@ export class TurnStarter extends Context.Service<
 ## Plain TypeScript boundaries
 
 - **S42.** Put each plain-JS library (the Sandbox SDK, the Agent SDK) behind exactly one Effect service. Only that service imports the library; its methods take and return Cairn schemas, and library types never escape it. Promises enter through `Effect.tryPromise`, and callbacks through `Effect.callback` or `Stream.callback`. A library that is the framework Cairn's code is written in gets a folder boundary instead of one service, because wrapping its API behind a Cairn service would only re-describe it: pi-durable is imported only under `apps/server/src/brain/`, in files named `*Extension.ts`, and in phase 2's tool and task folders (`subagents/`, `approvals/`, `workflows/`, `verdicts/`, `reach/`, `pi-host/`, `models/ResultTool.ts` and `usage/BudgetSources.ts`); pi-ai at runtime only there, under `models/` and in `packages/bridge/`, while `import type` of its content types is fine anywhere in the server; pi-coding-agent's model runtime, skill loaders and extension loader are imported only in `models/PiModelSource.ts`, `models/PiConfig.ts`, `skills/` and `pi-host/`. Everywhere else, code sees Cairn schemas and services. `no-restricted-imports` overrides in `oxlint.config.ts` enforce every boundary (_lint_).
-- **S43.** Where non-Effect code calls into Cairn (a DO class, a pi-durable hook, a framework handler), build one `ManagedRuntime` per process or isolate from the app layer, run Effects through it at that edge, and dispose of it on shutdown. Never call `Effect.runPromise` from inside an Effect (_lint_). In the brain that edge is every pi-durable callback (a tool's `execute`, a task's phases, a hook, a watch listener): the extension layer that builds it takes one `DurableRunner` from its own context (`durableRunner` in `brain/Durable.ts`), which carries the app's loggers, log level and tracer, and every callback runs its Effects through it, passing the call's abort signal as it would to `Effect.runPromise`. A layer that owns a scope may use `FiberSet.makeRuntimePromise` instead. Outside entry points, fixtures, tests and the conformance suite, the server and the bridge never call or pass on a bare `Effect.runPromise`, `runPromiseExit`, `runFork`, `runSync`, `runSyncExit` or `runCallback`, nor give a `*With` form or `runnerOf` an empty context (_lint_: `automation/no-bare-effect-run`). Two exceptions stand, each behind a reasoned disable: code mode's `ScriptSlots` (`brain/CodeMode.ts`), whose bare runs take and give semaphore permits and run no program, and the subagents' host copy of their task definitions (`subagents/Subagents.ts`), whose runner host code must never use.
+- **S43.** Where non-Effect code calls into Cairn (a DO class, a pi-durable hook, a framework handler), build one `ManagedRuntime` per process or isolate from the app layer, run Effects through it at that edge, and dispose of it on shutdown. Never call `Effect.runPromise` from inside an Effect (_lint_). In the brain that edge is every pi-durable callback (a tool's `execute`, a task's phases, a hook, a watch listener): the extension layer that builds it takes one `DurableRunner` from its own context (`durableRunner` in `brain/Durable.ts`), which carries the app's loggers, log level and tracer, and every callback runs its Effects through it, passing the call's abort signal as it would to `Effect.runPromise`. A layer that owns a scope may use `FiberSet.makeRuntimePromise` instead. Outside entry points, fixtures, tests and the conformance suite, the server and the bridge never call or pass on a bare `Effect.runPromise`, `runPromiseExit`, `runFork`, `runSync`, `runSyncExit` or `runCallback`, nor give a `*With` form or `runnerOf` an empty context (_lint_: `automation/no-bare-effect-run`). Two exceptions stand, each behind a lint disable: code mode's `ScriptSlots` (`brain/CodeMode.ts`), whose bare runs take and give semaphore permits and run no program, and the subagents' host copy of their task definitions (`subagents/Subagents.ts`), whose runner host code must never use.
 
   ```ts
-  /** The isolate's one runtime; plain-JS entry points run Effects through it. */
   export const runtime = ManagedRuntime.make(StonesLayer, {
     memoMap: Layer.makeMemoMapUnsafe(),
   });
 
-  // In the class the library requires:
-  //   fetch(request: Request): Promise<Response> { return runtime.runPromise(handle(request)); }
+  export default {
+    fetch(request: Request): Promise<Response> {
+      return runtime.runPromise(handle(request));
+    },
+  };
   ```
 
 ## Infrastructure and Alchemy
@@ -209,7 +205,7 @@ export class TurnStarter extends Context.Service<
 
 - **S53.** Alchemy deploys, runs dev and tests. Never use wrangler: no `wrangler.toml`, no wrangler CLI.
 - **S54.** Stages are `prod`, `live_$USER` (deploy), `dev_$USER` (`alchemy dev`) and `test_$USER` (`Test.make`). Every stage gets isolated infrastructure with the same topology. Use Alchemy's local providers where they exist; where one dependency has none, provision that whole connected subsystem per stage. Never route non-prod data through prod, and never point `alchemy dev` at `prod`.
-- **S55.** Non-prod names are generated or stage-qualified, and retention follows the stage (`RemovalPolicy.retain()` for prod and permanent resources only). A resource shared across stages (an Axiom dataset, say) is a named exception: document its owner, lifecycle and local mode where it is declared.
+- **S55.** Non-prod names are generated or stage-qualified, and retention follows the stage (`RemovalPolicy.retain()` for prod and permanent resources only). A resource shared across stages (an Axiom dataset, say) is a named exception: its name says it is shared, and its declaration sets its retention and local mode explicitly rather than by default.
 - **S56.** Bind secrets with `Config.Redacted`. Never return them as Stack outputs or log them.
 
 ## Observability
@@ -248,18 +244,11 @@ export class TurnStarter extends Context.Service<
 ## Ports from other repos
 
 - **S64.** Port functionality and intent, not lines. Read the source to understand it, then write new code to these standards and Cairn's architecture: our services, schemas, errors and names.
-- **S65.** Start every file that draws on another repo with a header naming the repo, the path and the commit. When the source is MIT, add its copyright line and permission notice. A repo with no license (cf-workflow-pool, effect-harness) supplies ideas only: no text, but still named. A file's header comment ends with a blank line before the first import, or oxfmt's import sorter moves it with that import.
+- **S65.** Record every file that draws on another repo in `THIRD_PARTY_NOTICES.md` at the repository root, in the same change: the Cairn file, the source repo, the path and the commit. When the source is MIT, the entry carries its copyright line and permission notice. A repo with no license (cf-workflow-pool, effect-harness) supplies ideas only: no text, but still named there. The file itself starts with its imports, with no header; this replaces the header comment the rule once asked for.
 
-  ```ts
-  // Ported from github.com/pingdotgg/t3code, apps/server/src/<path>.ts
-  // at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Behaviour kept; code rewritten for Cairn.
-  //
-  // MIT License. Copyright (c) 2026 T3 Tools Inc.
-  // Permission is hereby granted, free of charge, ... (full notice from the source LICENSE)
-  ```
+## Names instead of comments
 
-## Comments and JSDoc
-
-- **S66.** Give every exported symbol, and every public member of an exported class, JSDoc at its original declaration. One sentence is enough when it states the sharpest fact the signature cannot; add more only for constraints, failures, side effects, invariants or trade-offs.
-- **S67.** Describe typed failures in the summary or `@returns`; keep `@throws` for defects. Document a symbol once, where it is declared, with no `@inheritDoc`. Document object fields whose meaning goes beyond their name and type.
-- **S68.** Use domain vocabulary readers will search for. Keep ticket names, phases and planning language out of names, docs and messages. Comment private code when a safe change depends on an invariant the code does not show.
+- **S66.** Replaced by S69: no symbol carries JSDoc. An exported symbol's name and type state what it is and does. When one sentence would have said the sharpest fact the signature cannot, put that fact in the signature: a narrower type, a branded schema, a name that says the constraint or the side effect.
+- **S67.** Replaced by S69. A typed failure shows in the error channel's type, its tag and its `reason`, never in prose beside it. An object field whose meaning goes beyond its name and type gets a better name, or a schema that states the constraint.
+- **S68.** Use domain vocabulary readers will search for. Keep ticket names, phases and planning language out of names, docs and messages. When a safe change depends on an invariant the code does not show, make the code show it: a type, a refinement, an owning constructor or a test that fails when it breaks.
+- **S69.** Code carries no comments, and none are added. Only functional directives remain: lint disables with their rule list and no reason, shebangs, TypeScript and bundler pragmas (`@ts-expect-error`, triple-slash references, `@vite-ignore`, `@__PURE__`) and a Dockerfile's parser directives. A comment is a claim nothing checks, so it drifts from the code it describes; names, types, schemas and tests are checked by `pnpm check` on every change. To learn what code does and why, read its names, its types and the tests that exercise it.

@@ -1,12 +1,12 @@
 # Upstream
 
-`@cairn/bridge` is ported, not registered (ADR 0017). It is not a fork of one repository: most files are cut from `elidickinson/pi-claude-bridge` by way of Cairn's own v1, a few take ideas from two other repositories, and a third of the package is Cairn's own. This file says which is which. The file headers in `src/` are the primary record (they name repo, path, lines and commit); this file collects them and checks them.
+`@cairn/bridge` is ported, not registered (ADR 0017). It is not a fork of one repository: most files are cut from `elidickinson/pi-claude-bridge` by way of Cairn's own v1, a few take ideas from two other repositories, and a third of the package is Cairn's own. This file says which is which, down to the cited lines. `THIRD_PARTY_NOTICES.md` at the repository root is the record of each ported file's source repo, path and commit and of the MIT notices; this file adds the line ranges and checks them.
 
 ## Sources
 
 | Source | Commit | What it is | License |
 | --- | --- | --- | --- |
-| `elidickinson/pi-claude-bridge` | `874fa7c2678456336f23b64e784e2057e608d83e` (0.9.3, "Release 0.9.3", 2026-10-13) | The upstream. Every file that says "Ported from elidickinson/pi-claude-bridge" cites this commit. | MIT, Copyright (c) 2026 Eli Dickinson (`LICENSE` at that commit) |
+| `elidickinson/pi-claude-bridge` | `874fa7c2678456336f23b64e784e2057e608d83e` (0.9.3, "Release 0.9.3", 2026-10-13) | The upstream. Every file `THIRD_PARTY_NOTICES.md` lists as ported from `elidickinson/pi-claude-bridge` cites this commit there. | MIT, Copyright (c) 2026 Eli Dickinson (`LICENSE` at that commit) |
 | `cairn-v1` (`~/Developer/projects/cairn-v1`, Cairn's own earlier build) | `1a5cd4a56e84bfb187940428d144b584d2e084b0` (2026-10-19) | The route most upstream code took here: v1 had already cut it for Effect and added the three fixes. Its own code is Cairn's own. | Cairn's own (no notice needed for v1 code); carries upstream's notice where it carries upstream code |
 | `w-winter/dot314`, `extensions/pi-claude-bridge/src/` | `c157f4e6f9fda15b2d6698a12820e7118d19fbd7` (2026-10-15) | A fork of upstream with a native provider. Code from `extract-tool-results.ts` and `third-party-rejection.ts`; `native-provider.ts` and `history-digest.ts` are ideas only, as is the idea of `stream-idle-watchdog.ts`. | MIT, Copyright (c) 2026 Eli Dickinson, Warren Winter, Nico Bailon (`extensions/pi-claude-bridge/LICENSE` at that commit) |
 | `pingdotgg/t3code`, `apps/server/src/provider/claudeUsageLimits.ts` | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` (the pin of ADR 0015) | Source of the usage window ids, labels and naming rules in `ClaudeUsage.ts`. | MIT, Copyright (c) 2026 T3 Tools Inc. |
@@ -18,8 +18,8 @@ Two further sources are read for ideas and carry no code: `earendil-works/pi-cla
 ## Import
 
 - Imported on 2026-10-22 (`bdc53aa`, "Phase 1 wave 1, 1F: the Claude bridge core"). `ClaudeSummary.ts`, `ClaudeUsage.ts` and their tests arrived the same day in `1dba5a9` ("2F, bridge usage and safety"); `ClaudeStream.test.ts` in `8922c21` (2026-10-24). Dates are from `git log --diff-filter=A` on each file.
-- Integrity: a header names the source path and commit, not a hash of the imported bytes, because nothing was copied unchanged. The pinned commits are the integrity record; a path can be re-read with `git show <commit>:<path>`.
-- Where the MIT notice is carried: at the foot of each header of a file that holds code derived from an MIT source, naming the holders above. Thirteen files carry one: `Claude{Conversation, Guards, Mcp, Models, Prompt, PromptStream, Provider, Stream, Summary, Tokens, ToolResults, Transcript, Usage}.ts`. `ClaudeSdk.ts` holds the ported MCP server handlers and points to the notice in `ClaudeMcp.ts` rather than repeating it. Files that take only ideas (`ClaudeStamp.ts`, `ClaudeResume.ts`) or are Cairn's own carry none.
+- Integrity: `THIRD_PARTY_NOTICES.md` names the source path and commit, not a hash of the imported bytes, because nothing was copied unchanged. The pinned commits are the integrity record; a path can be re-read with `git show <commit>:<path>`.
+- Where the MIT notice is carried: in `THIRD_PARTY_NOTICES.md`, for each file that holds code derived from an MIT source, naming the holders above. Thirteen files hold such code: `Claude{Conversation, Guards, Mcp, Models, Prompt, PromptStream, Provider, Stream, Summary, Tokens, ToolResults, Transcript, Usage}.ts`. `ClaudeSdk.ts` holds the ported MCP server handlers under the same notice as `ClaudeMcp.ts`. Files that take only ideas (`ClaudeStamp.ts`, `ClaudeResume.ts`) or are Cairn's own need none.
 
 ## Files
 
@@ -36,7 +36,7 @@ Two further sources are read for ideas and carry no code: `earendil-works/pi-cla
 | `ClaudeMcp.ts` | Upstream `mcp-server.ts`; v1 `claude/mcp-server.ts` | Pure parts only (schema flattening, tool listing, pairing by `_meta["claudecode/toolUseId"]`); every listed tool carries `_meta["anthropic/alwaysLoad"]`; schema walk typed over JSON values. |
 | `ClaudeModels.ts` | Upstream `models.ts`; v1 `claude/models.ts`, `claude/summary.ts` (effort mapping) | Catalog from `getBuiltinModels("anthropic")` (pi-ai 1.4.0), each model stamped with the bridge's provider and api. |
 | `ClaudeOneShot.ts` | Own | The seam for sessionless requests; the default layer refuses with a fixed, non-retryable text. |
-| `ClaudePrompt.ts` | Upstream `index.ts` 399-472 and the continuation prompt (see header findings); v1 `claude/prompt.ts` | Blocks are Cairn values; tool results Claude Code does not hold, and pi's whole context for a fresh session, render as prompt text. |
+| `ClaudePrompt.ts` | Upstream `index.ts` 399-472 and the continuation prompt (see citation findings); v1 `claude/prompt.ts` | Blocks are Cairn values; tool results Claude Code does not hold, and pi's whole context for a fresh session, render as prompt text. |
 | `ClaudePromptStream.ts` | Upstream `prompt-stream.ts` | Effect `Queue` and `Deferred`; the consumer side is `take`, turned into the SDK's async iterable by `ClaudeSdk`. |
 | `ClaudeProvider.ts` | v1 `Claude.ts` `claudeProvider` (60-90); dot314 `native-provider.ts` (ideas) | `auth.apiKey.check` and `resolve` read the cached login and never spawn a child; there is no key. |
 | `ClaudeResume.ts` | Own (replaces v1 `native-resume.ts`, `native-fork.ts`, `rebuild.ts`) | The decision table: SDK `resume` with `resumeSessionAt`, `forkSession`, or a fresh session carrying pi's context; `resumeAppend` per the stamp. No transcript is ever written. |
@@ -84,20 +84,20 @@ Each departure, with what decided it. The measurements are in the ADRs and `docs
 | Effect services and Schema decoding | Standards S10, S42: the SDK is behind one service, every SDK message decodes at its boundary. | Coding standards; ADR 0004 |
 | Usage-credit guard | A `rate_limit_event` with `isUsingOverage: true` ends the turn. Taken from `pi-claude-code`; the code is Cairn's own. | Notes `pi-claude-code.md` ("What Cairn should take", item 1) |
 | The relay and stateless replay are refused | They route the login headers through Cairn and rewrite Claude Code's requests, a step toward the impersonation ADR 0002 refuses. | ADR 0002; notes `pi-claude-code.md` ("What not to take") |
-| The bash timeout default is gone | pi-durable owns tool timeouts (upstream adds one in `index.ts` near line 949). | `ClaudeStream.ts` header |
+| The bash timeout default is gone | pi-durable owns tool timeouts (upstream adds one in `index.ts` near line 949). | This file |
 | Dropped from upstream | `prompt-capture.ts`, `askclaude-*`, `config.ts`, `attachments.ts`, `agents-md.ts`, `session-cwd.ts`, startup notices, `piUI`. AskClaude is never registered. | Notes `bridge.md` 3.5 |
 
 ADR 0025 (compaction forks the stamped session, `status: proposed`) adds nothing to this package beyond the `fork-stamped` path that ADR 0018 already built; the `beforeCompact` hook is outside it.
 
-## Header findings
+## Citation findings
 
-Checked against `874fa7c` on 2026-10-27. The four range errors below were fixed in the headers the same day; the list stays as the record of what was checked.
+Checked against `874fa7c` on 2026-10-27, when each file's citation still sat in a header comment; the citations now live in `THIRD_PARTY_NOTICES.md` and the line ranges in the table above. The four range errors below were fixed the same day; the list stays as the record of what was checked.
 
 - `ClaudePrompt.ts` cites "lines 399-472 and 1612-1619, the continuation prompt". Lines 1612-1619 are `steerBlocks`; the continuation prompt is `CONTINUE_AFTER_RESUME_PROMPT` at 1716-1721. `docs/phase-1/notes/bridge.md` 3.5 repeats "1612 to 1619".
 - `ClaudeSummary.ts` cites `runIsolatedSummary` as lines 551-680. The function ends at 666; 667-680 is the start of the next section (`syncSharedSession` documentation, `verifyWrittenSession`). The entry point `isolatedStreamFn` (543-548) is not in the range.
 - `ClaudeGuards.ts` cites `CC_CHILD_ENV` at lines 48-64. The constant is 48-51; lines 52-64 are `CLAUDE_MD_EXCLUDES` and its comment, which `ClaudeGuards.ts` also ports, so the range is loose rather than wrong.
 - `ClaudeConversation.ts` cites 1766-2214. `streamClaudeAgentSdk` ends at 2212; 2213-2214 are a blank line and the next section's comment.
-- No other cited line range, path or commit failed to match. Files whose header names no source commit: `ClaudeAccount.ts`, `ClaudeEvents.ts`, `ClaudeOneShot.ts`, `ClaudeSettings.ts`, `ClaudeSlots.ts` (Own, nothing to cite) and `ClaudeResume.ts` (Own; names v1 only as what it replaces, at `1a5cd4a`).
+- No other cited line range, path or commit failed to match. Files that cite no source commit: `ClaudeAccount.ts`, `ClaudeEvents.ts`, `ClaudeOneShot.ts`, `ClaudeSettings.ts`, `ClaudeSlots.ts` (Own, nothing to cite) and `ClaudeResume.ts` (Own; names v1 only as what it replaces, at `1a5cd4a`).
 
 ## Re-checking against a newer upstream
 
@@ -111,4 +111,4 @@ git diff 874fa7c origin/HEAD -- src/index.ts src/mcp-server.ts src/prompt-stream
   src/query-state.ts src/models.ts src/transcript.ts src/usage.ts src/extract-tool-results.ts
 ```
 
-Read `CHANGELOG.md` for fixes worth porting (ADR 0017 asks for this). For each hunk, find its Cairn file in the table above and decide: port it (rewritten to our standards, header range and commit updated), or note it as not applicable. Then run the package tests and `judges/claude-kill.sh` (J2), since a change to how a resumed child is launched can move the cache prefix. Update the commit, the dates and the header findings here in the same change. Do the same for dot314 (`git -C <clone> diff c157f4e HEAD -- extensions/pi-claude-bridge/src`) when its fork changes a file named in the table above.
+Read `CHANGELOG.md` for fixes worth porting (ADR 0017 asks for this). For each hunk, find its Cairn file in the table above and decide: port it (rewritten to our standards, its line range here and its commit in `THIRD_PARTY_NOTICES.md` updated), or note it as not applicable. Then run the package tests and `judges/claude-kill.sh` (J2), since a change to how a resumed child is launched can move the cache prefix. Update the commit, the dates and the citation findings here in the same change. Do the same for dot314 (`git -C <clone> diff c157f4e HEAD -- extensions/pi-claude-bridge/src`) when its fork changes a file named in the table above.

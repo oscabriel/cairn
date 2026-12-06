@@ -2,7 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
+    // Node's types are for the tests that read fixtures from disk (`View.test.ts`, `ServiceWorker.test.ts`).
+    "types": ["vite/client", "node"]
   },
   // The Vite and Vitest configs run in Node; the root tsconfig checks them with Node's types.
   "include": ["src"]

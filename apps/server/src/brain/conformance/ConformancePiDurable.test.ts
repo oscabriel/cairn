@@ -1,6 +1,6 @@
-// The conformance suite (ADR 0024) on the pi-durable harness: every scenario it passes, every
-// scenario still pending on it failing, and the shared runs settled in each order. See
-// `ConformanceSuite.ts` for the judge's other parts.
+// The conformance suite (ADR 0024) on the pi-durable harness, part 1 of 4: a quarter of the
+// scenarios it passes, every scenario still pending on it failing, and the shared runs settled in
+// each order. See `ConformanceSuite.ts` for the judge's other parts.
 
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
@@ -11,7 +11,7 @@ import { registerSide, scenarios, SUITE_OPTIONS } from "./ConformanceSuite.ts";
 import { runScenario } from "./HarnessConformance.ts";
 import { piDurableTargetWith } from "./Targets.ts";
 
-registerSide({ describe, it }, "pi-durable");
+registerSide({ describe, it }, "pi-durable", 0, 4);
 
 /**
  * The scenarios where a user's quiet input and a waking one reach a child close together: one run

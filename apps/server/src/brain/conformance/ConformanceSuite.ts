@@ -1,21 +1,20 @@
 // The harness seam's outside judge (ADR 0024), shared by the files that run it: every scenario's
-// hand-written expectations against both harnesses, the drift goldens, and the mutation check.
-// The judge is split over several test files only so Vitest runs its parts on separate workers:
-// most of its time is spent waiting out timeouts, not computing, and one file ran it in series for
-// seven minutes. The parts are:
+// hand-written expectations against both harnesses. The judge is split over several test files
+// only so Vitest runs its parts on separate workers: most of its time is spent waiting out
+// timeouts, not computing. The parts are:
 //
-// - `ConformancePiDurable.test.ts` and `ConformanceScripted.test.ts`: the suite on one side, that
-//   side's pending scenarios, and (pi-durable only) the shared runs settled in each order.
-// - `ConformanceGoldens.test.ts`: the drift goldens and the brief expiry scenarios.
-// - `mutation-check/*.test.ts`: the mutation check (`MutationCheck.ts`), one file per side and
-//   mutation set, and one per side for its control.
+// - `ConformancePiDurable*.test.ts` and `ConformanceScripted*.test.ts`: the suite on one side,
+//   dealt over several files, with that side's pending scenarios and (pi-durable only) the shared
+//   runs settled in each order in the first.
+// - `ConformanceBriefExpiry.test.ts`: the brief expiry scenarios.
+//
+// The drift goldens and the mutation check were removed on 2026-12-06 (the user: they cost most
+// of the test run and held changes back). `Mutations.ts` and the `mutations` and `awaitAtRest`
+// run options are what is left of them, unused.
 //
 // Scenarios are written before the code that passes them. A scenario listed as pending on a side
 // must still fail there; the package that makes it pass removes it from the list, so a pending
-// scenario that starts passing fails its side's file until it is promoted. The goldens are
-// pi-durable's record, except for a scenario still pending on pi-durable, whose golden is the
-// scripted harness's record until pi-durable passes it. Set CAIRN_UPDATE_GOLDENS=1 to rewrite the
-// goldens after reviewing a behaviour change.
+// scenario that starts passing fails its side's file until it is promoted.
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -35,7 +34,7 @@ import type { MakeTarget } from "./Targets.ts";
 import { parseTranscript } from "./Transcript.ts";
 import type { Scenario } from "./Transcript.ts";
 
-/** The folder holding `scenarios/` and `goldens/`. */
+/** The folder holding `scenarios/`. */
 export const CONFORMANCE_DIR = import.meta.dirname;
 
 /** Every scenario in `scenarios/`, by name. */
@@ -64,7 +63,7 @@ export const BRIEF_EXPIRY_SCENARIOS: ReadonlySet<string> = new Set([
 /** A brief's lifetime in the expiry scenarios: long enough to look at it, short enough to wait. */
 export const SHORT_BRIEF_TTL_MILLIS = 1000;
 
-/** The scenarios of the suite, the drift goldens and the mutation check. */
+/** The scenarios of the suite. */
 export const scenarios = allScenarios.filter(
   (scenario) => !BRIEF_EXPIRY_SCENARIOS.has(scenario.name)
 );
@@ -79,14 +78,14 @@ export type Side = "pi-durable" | "scripted";
  * Scenarios each side does not pass yet: none. pi-durable passes the subagent groups with the
  * subagents extension (`subagents/`), and the scripted harness models them.
  *
- * Two windows of the subagents note's groups are judged elsewhere. `subagent_result_once_with_crash`
- * crashes while the child's answer and the parent's woken run are held; the scripted reporter
- * settles and reports in single critical sections a crash line cannot split, so the windows
- * between the child's answer, the settlement and the report belong to 4C's
- * `judges/subagent-durability.ts`. `subagent_brief_declined` covers declined and revised briefs;
- * an expired brief (group 2's third case) is `subagent_brief_expired`, run with a short brief
- * lifetime in `ConformanceGoldens.test.ts`. The kills around Go itself (inside the answering
- * commit, mid-start, five in a row) are `judges/brief-go.sh`'s.
+ * Some windows of the subagents note's groups are outside this suite.
+ * `subagent_result_once_with_crash` crashes while the child's answer and the parent's woken run
+ * are held; the scripted reporter settles and reports in single critical sections a crash line
+ * cannot split, so the windows between the child's answer, the settlement and the report are not
+ * run here. `subagent_brief_declined` covers declined and revised briefs; an expired brief (group
+ * 2's third case) is `subagent_brief_expired`, run with a short brief lifetime in
+ * `ConformanceBriefExpiry.test.ts`. The kills around Go itself (inside the answering commit,
+ * mid-start, five in a row) are not run here either.
  */
 export const PENDING: Readonly<Record<Side, ReadonlySet<string>>> = {
   "pi-durable": new Set(),
@@ -116,12 +115,6 @@ export const SUITE_OPTIONS: RunOptions = {
   awaitAtRest: false,
 };
 
-/** The drift goldens' run options: the suite's, with the record taken once every thread is at rest. */
-export const GOLDEN_OPTIONS: RunOptions = {
-  ...SUITE_OPTIONS,
-  awaitAtRest: true,
-};
-
 /** The `it.live` of `@effect/vitest`: a test that runs an Effect on the live clock. */
 type LiveTest = (
   name: string,
@@ -143,16 +136,27 @@ export interface Runner extends ConformanceRunner {
 
 /**
  * Registers one side's part of the suite: each scenario it passes as a test of its own, and a test
- * that every scenario still pending on it fails.
+ * that every scenario still pending on it fails. A side's scenarios are dealt over `parts` test
+ * files (`part` counts from 0), so Vitest runs them on that many workers at once; the pending test
+ * is registered by part 0 alone.
  */
-export const registerSide = (runner: Runner, side: Side) => {
+export const registerSide = (
+  runner: Runner,
+  side: Side,
+  part: number,
+  parts: number
+) => {
   registerHarnessConformance(
     runner,
     `${side} harness`,
     TARGETS[side],
-    passingOn(side),
+    passingOn(side).filter((_, index) => index % parts === part),
     SUITE_OPTIONS
   );
+
+  if (part !== 0) {
+    return;
+  }
 
   runner.describe(`${side} harness, pending scenarios`, () => {
     runner.it.live.skipIf(pendingOn(side).length === 0)(

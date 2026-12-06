@@ -451,6 +451,11 @@ export class ExecutorExtension extends Context.Service<
           order: ExtensionOrder.executor,
           extension: defineExtension({
             name: EXECUTOR_EXTENSION,
+            namespace: {
+              name: "executor",
+              description:
+                "The user's connected apps and services through Executor: search them, read their docs, call them.",
+            },
             tools: [skills, search, describe, call, execute],
           }),
         },

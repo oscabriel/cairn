@@ -877,10 +877,8 @@ const cardQuestion = async (browser: Browser, url: string, width: number) => {
     const declinedRead = await declinedLine
       .first()
       .waitFor({ timeout: 10_000 })
-      .then(
-        () => true,
-        () => false
-      );
+      .then(() => true)
+      .catch(() => false);
 
     await settle(800);
 
@@ -1359,10 +1357,8 @@ const briefBack = async (
     const reached = await read
       .first()
       .waitFor({ timeout: 10_000 })
-      .then(
-        () => true,
-        () => false
-      );
+      .then(() => true)
+      .catch(() => false);
 
     await settle(1500);
 

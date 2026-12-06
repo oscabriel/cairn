@@ -394,10 +394,8 @@ describe("Brain supervisor", () => {
                       ownership: { kind: "ownerless" },
                     });
                   }, BACKGROUND_CONTEXT)
-                  .then(
-                    () => "committed",
-                    () => "failed"
-                  )
+                  .then(() => "committed")
+                  .catch(() => "failed")
             );
             yield* reopening.await;
 
@@ -426,10 +424,8 @@ describe("Brain supervisor", () => {
                   async () =>
                     await storage.value
                       .commit([], Function.constVoid, BACKGROUND_CONTEXT)
-                      .then(
-                        () => "open",
-                        () => "closed"
-                      )
+                      .then(() => "open")
+                      .catch(() => "closed")
                 ),
                 (found) => found === "closed",
                 "the late reopen's storage to close"
@@ -517,10 +513,8 @@ describe("Brain supervisor", () => {
                       ownership: { kind: "ownerless" },
                     });
                   }, BACKGROUND_CONTEXT)
-                  .then(
-                    () => "committed",
-                    () => "failed"
-                  )
+                  .then(() => "committed")
+                  .catch(() => "failed")
             );
             yield* hung.await;
 
@@ -550,6 +544,7 @@ describe("Brain supervisor", () => {
       ),
     testLimit(30_000)
   );
+
   it.live(
     "a reopen whose open lands after its timeout closes what it opened",
     () =>
@@ -630,10 +625,8 @@ describe("Brain supervisor", () => {
                       ownership: { kind: "ownerless" },
                     });
                   }, BACKGROUND_CONTEXT)
-                  .then(
-                    () => "committed",
-                    () => "failed"
-                  )
+                  .then(() => "committed")
+                  .catch(() => "failed")
             );
 
             // The stalled reopen timed out and the next one opened the brain again.

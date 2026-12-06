@@ -302,7 +302,8 @@ describe("cairn.approvals version 1 to 2", () => {
 
             const old = await session
               .snapshot(ApprovalsV1, conversationId, context)
-              .then(() => "read", String);
+              .then(() => "read")
+              .catch(String);
 
             return { current, old };
           });

@@ -608,6 +608,7 @@ describe("CommitFeed subagent events", () => {
       ),
     testLimit(30_000)
   );
+
   it.live(
     "a note queued during a run that is stopped is placed by the stop, ahead of a later note, its follow-up still queued",
     () =>
@@ -678,6 +679,7 @@ describe("CommitFeed subagent events", () => {
       ),
     testLimit(30_000)
   );
+
   it.live(
     "a note queued during a run that fails is placed once the run ends, its follow-up still queued",
     () =>

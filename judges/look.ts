@@ -276,10 +276,8 @@ const askForSubagent = async (page: Page) => {
     .locator(drawn('[data-testid="subagent-row"]'))
     .first()
     .waitFor({ state: "visible", timeout: 2000 })
-    .then(
-      () => true,
-      () => false
-    );
+    .then(() => true)
+    .catch(() => false);
 
   if (!asked) {
     await editor(page).fill(SPAWN_ASK);
@@ -636,10 +634,8 @@ const STATES: ReadonlyArray<LookState> = [
       // The launch stays pending once asked, so a later width finds it rather than asking again.
       const asked = await launch
         .waitFor({ state: "visible", timeout: 2000 })
-        .then(
-          () => true,
-          () => false
-        );
+        .then(() => true)
+        .catch(() => false);
 
       if (!asked) {
         await editor(page).fill("launch opencode-go/gpt-6-luna look");

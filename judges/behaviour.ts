@@ -604,10 +604,8 @@ const shellChecks = async (browser: Browser, hero: string) => {
             .locator('[data-message-role="user"]', { hasText: words })
             .first()
             .waitFor({ state: "visible", timeout: 10_000 })
-            .then(
-              () => true,
-              () => false
-            );
+            .then(() => true)
+            .catch(() => false);
 
           await page.waitForTimeout(400);
           await shot(page, "managed-thread", width);
@@ -750,19 +748,15 @@ const shellChecks = async (browser: Browser, hero: string) => {
             .locator('[data-message-role="user"]', { hasText: words })
             .first()
             .waitFor({ state: "visible", timeout: 10_000 })
-            .then(
-              () => true,
-              () => false
-            );
+            .then(() => true)
+            .catch(() => false);
 
           const answered = await overlay
             .getByText("Noted.")
             .first()
             .waitFor({ state: "visible", timeout: 10_000 })
-            .then(
-              () => true,
-              () => false
-            );
+            .then(() => true)
+            .catch(() => false);
 
           await page.waitForTimeout(300);
           await shot(page, "scratch-thread", width);
@@ -805,20 +799,16 @@ const shellChecks = async (browser: Browser, hero: string) => {
             .locator('[data-message-role="user"]', { hasText: words })
             .first()
             .waitFor({ state: "visible", timeout: 10_000 })
-            .then(
-              () => true,
-              () => false
-            );
+            .then(() => true)
+            .catch(() => false);
 
           await overlay.getByTestId("scratch-clear").click();
 
           const cleared = await overlay
             .getByTestId("scratch-empty")
             .waitFor({ state: "visible", timeout: 5000 })
-            .then(
-              () => true,
-              () => false
-            );
+            .then(() => true)
+            .catch(() => false);
 
           return `opened ${box !== null}, wide ${(box?.width ?? 0) >= (width === 390 ? 360 : 600)}, empty ${empty}, dialog ${opened.modal && opened.named && opened.inert && opened.focused && opened.onEditor}, trapped ${trapped}, one composer ${opened.editors === 1 && opened.composer}, typed in overlay ${inOverlay}, in composer ${inComposer}, sent ${sent}, answered ${answered}, closed and returned ${returned && released}, kept ${kept}, cleared ${cleared}`;
         },
@@ -950,20 +940,16 @@ const shellChecks = async (browser: Browser, hero: string) => {
         .locator('[data-message-role="user"]', { hasText: words })
         .first()
         .waitFor({ state: "visible", timeout: 10_000 })
-        .then(
-          () => true,
-          () => false
-        );
+        .then(() => true)
+        .catch(() => false);
 
       // The moved mark arrives with the shell stream's next items.
       const top = await page
         .getByTestId("shell-column")
         .locator('[data-testid="shell-project-thread"][aria-current="page"]')
         .waitFor({ timeout: 10_000 })
-        .then(
-          () => "page",
-          () => "none"
-        );
+        .then(() => "page")
+        .catch(() => "none");
 
       const managed = await page
         .getByTestId("shell-column")
@@ -1039,10 +1025,8 @@ const shellChecks = async (browser: Browser, hero: string) => {
         const lane = await page
           .getByTestId("earlier-thread-lane")
           .waitFor({ state: "visible", timeout: 5000 })
-          .then(
-            () => true,
-            () => false
-          );
+          .then(() => true)
+          .catch(() => false);
 
         const role = (
           (await page.getByTestId("next-header-role").textContent()) ?? ""
@@ -1052,10 +1036,8 @@ const shellChecks = async (browser: Browser, hero: string) => {
           .locator("[data-message-role]")
           .first()
           .waitFor({ state: "visible", timeout: 10_000 })
-          .then(
-            () => true,
-            () => false
-          );
+          .then(() => true)
+          .catch(() => false);
 
         const composers = await page.getByTestId("composer-editor").count();
         const work = await page.getByTestId("work-toggle").count();
@@ -1068,10 +1050,8 @@ const shellChecks = async (browser: Browser, hero: string) => {
         const reloaded = await page
           .getByTestId("earlier-thread-lane")
           .waitFor({ state: "visible", timeout: 10_000 })
-          .then(
-            () => true,
-            () => false
-          );
+          .then(() => true)
+          .catch(() => false);
 
         const reloadedComposers = await page
           .getByTestId("composer-editor")
@@ -1121,19 +1101,15 @@ const shellChecks = async (browser: Browser, hero: string) => {
         .locator('[data-message-role="user"]', { hasText: words })
         .first()
         .waitFor({ state: "visible", timeout: 10_000 })
-        .then(
-          () => true,
-          () => false
-        );
+        .then(() => true)
+        .catch(() => false);
 
       // The new thread is myr's project thread: its mark arrives with the shell stream.
       const myrThread = await column
         .locator('[data-testid="shell-project-thread"][aria-current="page"]')
         .waitFor({ timeout: 10_000 })
-        .then(
-          () => true,
-          () => false
-        );
+        .then(() => true)
+        .catch(() => false);
 
       const selected = await column
         .locator('[data-testid="rail-project"][aria-current="true"]')
@@ -1154,9 +1130,9 @@ const shellChecks = async (browser: Browser, hero: string) => {
         .then(
           async () =>
             (await column.getByTestId("shell-project-thread").count()) === 1 &&
-            (await column.getByTestId("shell-no-project-thread").count()) === 0,
-          () => false
-        );
+            (await column.getByTestId("shell-no-project-thread").count()) === 0
+        )
+        .catch(() => false);
 
       return `shown ${shown}, myr's project thread ${myrThread}, selected ${(selected ?? "").split(",")[0]}, ${exported.projectTitle} kept ${cairnKept}`;
     },
@@ -1198,10 +1174,8 @@ const shellChecks = async (browser: Browser, hero: string) => {
         const followed = await side
           .locator('[data-testid="rail-project"][aria-current="true"]')
           .getAttribute("aria-label", { timeout: 2000 })
-          .then(
-            (label) => (label ?? "").split(",")[0],
-            () => "none"
-          );
+          .then((label) => (label ?? "").split(",")[0])
+          .catch(() => "none");
 
         const listed = (
           (await side.getByTestId("shell-project-title").textContent()) ?? ""
@@ -1224,23 +1198,19 @@ const shellChecks = async (browser: Browser, hero: string) => {
           .locator('[data-message-role="user"]', { hasText: words })
           .first()
           .waitFor({ state: "visible", timeout: 10_000 })
-          .then(
-            () => true,
-            () => false
-          );
+          .then(() => true)
+          .catch(() => false);
 
         // A launch in a project is its project thread, which the header titles with the project.
         const landed = await page
           .getByTestId("next-header-title")
           .filter({ hasText: "oscargabriel-dev" })
           .waitFor({ timeout: 10_000 })
-          .then(
-            () => "oscargabriel-dev",
-            async () =>
-              (
-                (await page.getByTestId("next-header-title").textContent()) ??
-                ""
-              ).trim()
+          .then(() => "oscargabriel-dev")
+          .catch(async () =>
+            (
+              (await page.getByTestId("next-header-title").textContent()) ?? ""
+            ).trim()
           );
 
         await page.waitForTimeout(300);
@@ -1275,10 +1245,8 @@ const shellChecks = async (browser: Browser, hero: string) => {
           const label = await sidebarOf(page, width)
             .locator('[data-testid="rail-project"][aria-current="true"]')
             .getAttribute("aria-label", { timeout: 2000 })
-            .then(
-              (found) => (found ?? "").split(",")[0] ?? "",
-              () => "none"
-            );
+            .then((found) => (found ?? "").split(",")[0] ?? "")
+            .catch(() => "none");
 
           if (width === 390) {
             await closeSidebar(page);
@@ -2392,10 +2360,8 @@ try {
           .filter({ hasText: words })
           .first()
           .waitFor({ state: "visible", timeout: 450 })
-          .then(
-            () => true,
-            () => false
-          );
+          .then(() => true)
+          .catch(() => false);
 
         if (pendingFirst) {
           pending += 1;
@@ -2405,10 +2371,8 @@ try {
           .locator('[data-message-role="user"]', { hasText: words })
           .first()
           .waitFor({ state: "visible", timeout: 10_000 })
-          .then(
-            () => true,
-            () => false
-          );
+          .then(() => true)
+          .catch(() => false);
 
         if (!shown) {
           return `${landed}/${launches} landed (launch ${index} showed no user row in 10 s), missing seen ${await missingSeen()} times`;

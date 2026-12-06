@@ -260,14 +260,6 @@ export class CodeMode extends Context.Service<
         sandbox,
         models: false,
         inlineBudget: INLINE_BUDGET,
-        namespaces: [
-          {
-            name: "executor",
-            prefix: "executor_",
-            description:
-              "The user's connected apps and services through Executor: search them, read their docs, call them.",
-          },
-        ],
       });
 
       return CodeMode.of({

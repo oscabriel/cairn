@@ -722,6 +722,7 @@ return { a, b };`),
         assert.deepStrictEqual(outcome.effects, []);
       })
   );
+
   it.live(
     "refuses a node whose named model is not ready, with the reason",
     () =>

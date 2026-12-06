@@ -1671,7 +1671,7 @@ const tellParent = async <I, S, H extends object>(
               at: runtime.now(),
             })
           )
-        : conversation?.submit(tx, {
+        : conversation?.admit(tx, {
             type: "input",
             requestId,
             content: text,
@@ -3128,7 +3128,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
                 };
               }
 
-              await conversation?.submit(tx, {
+              await conversation?.admit(tx, {
                 type: "input",
                 requestId: submitId(wake.requestId, runtime.now()),
                 content: wake.text,

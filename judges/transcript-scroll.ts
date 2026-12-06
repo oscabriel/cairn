@@ -981,10 +981,8 @@ const probeClickPhase = async (page: Page, url: string) => {
     .waitForFunction("window.__probeScrolled === true", undefined, {
       timeout: 5000,
     })
-    .then(
-      () => true,
-      () => false
-    );
+    .then(() => true)
+    .catch(() => false);
 
   await rest(page);
   await sleep(500);

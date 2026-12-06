@@ -645,10 +645,8 @@ export const sheetRule = async (page: Page): Promise<Checked> => {
   const opened = await page
     .locator('[data-testid="look-live-sheet"]')
     .waitFor({ state: "visible", timeout: 5000 })
-    .then(
-      () => true,
-      () => false
-    );
+    .then(() => true)
+    .catch(() => false);
 
   if (!opened) {
     fail("sheet", "Open sheet did not open it");
@@ -700,10 +698,8 @@ export const sheetRule = async (page: Page): Promise<Checked> => {
   const closed = await page
     .locator('[data-testid="look-live-sheet"]')
     .waitFor({ state: "detached", timeout: 5000 })
-    .then(
-      () => true,
-      () => false
-    );
+    .then(() => true)
+    .catch(() => false);
 
   if (!closed) {
     fail("sheet", "Escape did not close it");

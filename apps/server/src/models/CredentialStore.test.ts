@@ -186,18 +186,16 @@ describe("the credential store over pi's auth.json", () => {
             async () =>
               await store
                 .modify(provider, async () => await Promise.resolve(OAUTH))
-                .then(
-                  () => "resolved",
-                  () => "rejected"
-                )
+                .then(() => "resolved")
+                .catch(() => "rejected")
           );
 
           const remove = yield* Effect.promise(
             async () =>
-              await store.delete(provider).then(
-                () => "resolved",
-                () => "rejected"
-              )
+              await store
+                .delete(provider)
+                .then(() => "resolved")
+                .catch(() => "rejected")
           );
 
           assert.strictEqual(modify, "rejected", provider);
@@ -317,10 +315,8 @@ describe("the credential store with Cairn's own sign-ins", () => {
           async () =>
             await store
               .modify("opencode-go", async () => await Promise.resolve(OAUTH))
-              .then(
-                () => "resolved",
-                () => "rejected"
-              )
+              .then(() => "resolved")
+              .catch(() => "rejected")
         );
 
         assert.strictEqual(keyWrite, "rejected");

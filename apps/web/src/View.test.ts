@@ -18,7 +18,10 @@ import { describe, expect, it } from "vitest";
 
 // Foldkit's own lazy test harness renders this way; neither is in its public entrypoints.
 import {
+  __beginRender,
   __clearRuntime,
+  __createBoundaryRegistry,
+  __endRender,
   __htmlBuilder,
   __setRuntime,
 } from "../node_modules/foldkit/dist/html/index.js";
@@ -132,18 +135,22 @@ const dispatch = () => {
   // The renders are inspected, not clicked.
 };
 
+const registry = __createBoundaryRegistry();
+
 /** Renders the root view once, as the runtime does, reporting each lazy lookup to `observe`. */
 const render = (
   model: Model,
   observe: (resolution: LazyResolution) => void
 ): void => {
   observeLazyResolutions(observe, () => {
-    __setRuntime(dispatch, Context.empty());
+    __beginRender(registry);
+    __setRuntime(dispatch, Context.empty(), registry);
 
     try {
       view(model, __htmlBuilder());
     } finally {
       __clearRuntime();
+      __endRender(registry);
     }
   });
 };

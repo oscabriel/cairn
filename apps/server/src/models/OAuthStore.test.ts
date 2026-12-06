@@ -131,10 +131,8 @@ describe("the OAuth store", () => {
             .modify("openai-codex", async () => {
               await Promise.resolve();
             })
-            .then(
-              () => "resolved",
-              () => "rejected"
-            )
+            .then(() => "resolved")
+            .catch(() => "rejected")
       );
 
       assert.strictEqual(viaSource, "rejected");
@@ -264,10 +262,8 @@ describe("the OAuth store", () => {
                 async () =>
                   await Promise.resolve({ type: "api_key" as const, key: "k" })
               )
-              .then(
-                () => "resolved",
-                () => "rejected"
-              )
+              .then(() => "resolved")
+              .catch(() => "rejected")
         );
 
         class ProviderRefusedError extends Error {

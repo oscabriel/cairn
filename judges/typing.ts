@@ -554,10 +554,8 @@ for (const [piece, kind] of MENU_PIECES) {
         `[data-testid="composer-menu"][data-trigger="${kind}"]`,
         { timeout: MENU_WAIT_MS }
       )
-      .then(
-        () => true,
-        () => false
-      );
+      .then(() => true)
+      .catch(() => false);
 
     (opened ? menusSeen : menusMissed).push(kind);
   }
@@ -602,10 +600,8 @@ const priceShown =
     .filter({ hasText: PRICE_TEXT })
     .first()
     .waitFor({ state: "attached", timeout: PRICE_WAIT_MS })
-    .then(
-      () => true,
-      () => false
-    ));
+    .then(() => true)
+    .catch(() => false));
 
 const priceLeft = await composer.inputValue();
 

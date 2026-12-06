@@ -774,6 +774,7 @@ describe("subagents over a pi-durable brain", () => {
       ),
     testLimit(30_000)
   );
+
   it.live(
     "a worktree brief whose parent is outside any repository starts nothing, and says so",
     () =>

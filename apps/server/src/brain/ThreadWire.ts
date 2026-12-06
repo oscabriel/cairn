@@ -320,9 +320,11 @@ const collectImages = (value: JsonValue, images: Array<EntryImage>) => {
   }
 
   for (const [key, field] of Object.entries(value)) {
-    if (
-      !(key === "diagnostics" && Array.isArray(field) && field.some(isStamp))
-    ) {
+    if (!(
+      key === "diagnostics" &&
+      Array.isArray(field) &&
+      field.some(isStamp)
+    )) {
       collectImages(field, images);
     }
   }

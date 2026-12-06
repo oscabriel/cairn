@@ -11,9 +11,6 @@
     "check": "node tools/check.ts",
     "fix": "oxlint --fix && oxfmt",
     "ship": "ops/cairn/deploy.sh",
-    "deploy": "alchemy deploy",
-    "plan": "alchemy plan",
-    "destroy": "alchemy destroy",
     "dev": "node tools/dev.ts"
   },
   "dependencies": {

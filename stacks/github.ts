@@ -7,7 +7,7 @@ const owner = "oscabriel";
 
 const repository = "cairn";
 
-// Credentials as code for GitHub Actions (ADR 0051): the one Stack beside `alchemy.run.ts`. Deploy it
+// Credentials as code for GitHub Actions (ADR 0051): a Stack of its own. Deploy it
 // through `ops/wizards/phase-3.sh` stage 2, under the `admin` profile, which can mint tokens:
 //   pnpm exec alchemy deploy --config stacks/github.ts --profile admin
 // CI's only job is building the stone base image and pushing it to registry.cloudflare.com, which

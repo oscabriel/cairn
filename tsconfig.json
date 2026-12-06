@@ -6,7 +6,6 @@
   // Tool configs (oxlint, oxfmt) are validated by the tools that load them; ultracite's
   // preset types don't satisfy exactOptionalPropertyTypes.
   "include": [
-    "alchemy.run.ts",
     "apps/web/vite.config.ts",
     "apps/web/vitest.config.ts",
     "ops",

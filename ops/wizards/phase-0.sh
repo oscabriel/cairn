@@ -357,33 +357,9 @@ if want 9; then
   pause
 fi
 
-if want 10; then
-  stage "S2: the composer on your iPhone, and your parity verdict"
-  S2=spikes/2-foldkit
-  if ! curl -fsS -o /dev/null http://127.0.0.1:3774/; then
-    say "The spike isn't running. Start it in another terminal on the Beelink and leave it:"
-    say "    ${BOLD}cd $S2 && CADDY_DEV_HOST=cairn-s2.gneiss.run npx vite${RESET}"
-    pause "Press Enter once it says ready"
-  fi
-  S2_KEY=$(cat "$S2/runs/page.key")
-  S2_URL="https://cairn-s2.gneiss.run/?key=$S2_KEY"
-  say "First, IME on the iPhone (WebKit is judged by hand, ADR 0044): open this link there, switch to a Japanese (kana) or"
-  say "Chinese keyboard, and type a few composed words into the composer while the text"
-  say "above it streams. They should land whole, with nothing doubled or lost:"
-  say "    ${BOLD}https://cairn-s2.gneiss.run/?stream=1&key=$S2_KEY${RESET}"
-  if confirm "Did composed text land correctly on the iPhone"; then S2_IME=ok; else S2_IME=wrong; fi
-  say ""
-  say "Last, your parity verdict. The comparison page has both apps, the pixel diffs, the"
-  say "GPT reviewer's verdict and the typing numbers:"
-  open_url "https://plans.gneiss.run/cairn/v2/s2-parity/"
-  say "Also open the spike (${BOLD}$S2_URL${RESET}) beside t3code, on the MacBook and the phone."
-  say "Judge only the sidebar, the new-thread hero and the composer as they look; menus and"
-  say "hover actions are not built yet."
-  if confirm "Are the sidebar, hero and composer at parity with t3code at both sizes"; then S2_VERDICT=same; else S2_VERDICT=differs; fi
-  ask S2_NOTES "Anything you noticed (Enter for nothing):"
-  printf '%s\n' "$(date -Is) ime=$S2_IME verdict=$S2_VERDICT notes=$S2_NOTES" >>"$S2/runs/user-verdict.txt"
-  pause
-fi
+# Stage 10 was the spike 2 parity verdict. It went with spikes/ and the Parity target (ADR 0040,
+# ADR 0059); the number stays so stage 11 keeps its name.
+if want 10; then _STAGE_INDEX=$((_STAGE_INDEX + 1)); fi
 
 if want 11; then
   stage "End of phase 0: revoke the setup token"

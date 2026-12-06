@@ -8,13 +8,8 @@
 #   3. Creates the live worktree ~/Developer/projects/cairn-live (detached at this checkout's HEAD) if it
 #      is missing, links its ops/cairn/cairn.service into ~/.config/systemd/user, and enables the unit.
 #      The unit then ships with each deploy. Starting it is ops/cairn/deploy.sh's job.
-#   4. Links the live worktree's cairn-nightly.service and cairn-nightly.timer (the durability matrix
-#      at 03:30, judges/fixtures/durability/nightly.sh) and cairn-nightly-failed.service (which the
-#      nightly's OnFailure= starts to push a failed night to the user's devices, ADR 0054), and
-#      enables and starts the timer. A deploy links any of these a later commit adds
-#      (ops/cairn/link-units.sh); only enabling the timer needs this script.
-#   5. Writes the user's login PATH (`$SHELL -lc`, each directory once) as the PATH line of
-#      ~/.config/cairn/brain.env, which both units read after their own PATH, so thread tools and claude
+#   4. Writes the user's login PATH (`$SHELL -lc`, each directory once) as the PATH line of
+#      ~/.config/cairn/brain.env, which the unit reads after its own PATH, so thread tools and claude
 #      children find bun, cargo and the rest (T28). Other lines in the file are kept. Rerun after adding a
 #      toolchain, then restart the brain.
 #
@@ -100,45 +95,7 @@ main() {
 		[[ $check -eq 1 ]] || systemctl --user enable cairn.service >/dev/null
 	fi
 
-	# 4. The nightly durability timer.
-	# The links point into the live worktree, so it must carry the units: a link to a file the worktree
-	# lacks would dangle. A worktree older than the units needs a deploy first. --check, which changes
-	# nothing, verifies this checkout's copies instead.
-	local name source link sources=() linked=0
-	for name in cairn-nightly.service cairn-nightly.timer cairn-nightly-failed.service; do
-		source=$live/ops/cairn/$name
-		if [[ ! -f $source ]]; then
-			if [[ $check -eq 0 ]]; then
-				echo "error: $source is missing; deploy a commit that carries it (ops/cairn/deploy.sh), then rerun" >&2
-				exit 1
-			fi
-			echo "note: $source is missing; a deploy must ship it before install.sh can link it"
-			source=$here/$name
-		fi
-		sources+=("$source")
-		link=$HOME/.config/systemd/user/$name
-		if [[ $(readlink "$link" 2>/dev/null || true) == "$source" ]]; then
-			echo "ok: $link links the live worktree's $name"
-		else
-			say "link $link -> $source"
-			[[ $check -eq 1 ]] || { ln -sfn "$source" "$link" && linked=1; }
-		fi
-	done
-	# A unit linked for the first time is unknown to systemd until it reloads.
-	[[ $linked -eq 0 ]] || systemctl --user daemon-reload
-	systemd-analyze --user verify "${sources[@]}"
-	echo "ok: systemd-analyze --user verify ${sources[*]}"
-	if systemctl --user is-enabled --quiet cairn-nightly.timer 2>/dev/null; then
-		echo "ok: cairn-nightly.timer is enabled"
-	else
-		say "enable and start cairn-nightly.timer (03:30 nightly)"
-		if [[ $check -eq 0 ]]; then
-			systemctl --user daemon-reload
-			systemctl --user enable --now cairn-nightly.timer >/dev/null
-		fi
-	fi
-
-	# 5. The login PATH, for thread tools.
+	# 4. The login PATH, for thread tools.
 	local env_file=$config_dir/brain.env login_path
 	login_path=$("${SHELL:-/bin/bash}" -lc 'printf %s "$PATH"' | awk -v RS=: -v ORS=: 'NF && !seen[$0]++' | sed 's/:$//')
 	if [[ -f $env_file ]] && grep -qxF "PATH=$login_path" "$env_file"; then

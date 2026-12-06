@@ -10,8 +10,3 @@ pre-commit:
       run: pnpm exec oxlint --no-error-on-unmatched-pattern --fix {staged_files}
       glob: "*.{ts,tsx,js,mjs}"
       stage_fixed: true
-
-pre-push:
-  jobs:
-    - name: check
-      run: pnpm check

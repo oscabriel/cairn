@@ -1,180 +1,120 @@
 #!/usr/bin/env bash
-# deploy.sh [--check] [--override] [commit]: deploy a commit (default: HEAD of this checkout) to the
-# brain's user unit.
+# deploy.sh [rev]: put code on the live brain. `pnpm ship` runs it.
 #
-# The unit runs from its own worktree, ~/Developer/projects/cairn-live, never from a working tree, so
-# half-written code never reaches the phone and development never touches the running brain. Steps:
-# check the commit out there (detached), `pnpm install --frozen-lockfile`, build the web app, link
-# any unit beside cairn.service the commit ships that has no link yet (ops/cairn/link-units.sh, so a
-# new unit such as cairn-nightly-failed.service needs no rerun of install.sh), reload systemd (the
-# unit files ship with the commit), restart cairn.service, then run
-# ops/cairn/deploy-check.ts from the live worktree: this invocation's own `listening` line and a
-# `session.hello` over /ws within 60 s, or the deploy fails.
+#   ops/cairn/deploy.sh         this checkout as it stands, committed or not
+#   ops/cairn/deploy.sh <rev>   that commit
 #
-# A deploy that fails before the restart leaves the brain as it was: install or build failing puts the
-# live worktree back on the previous commit and reinstalls it, and the web app is built into
-# apps/web/dist.next and swapped in with one atomic rename, so the running brain never serves a
-# half-built dist. A deploy refuses while cairn-nightly.service runs, because the nightly matrix runs
-# from the same worktree, and refuses a change to the pi pins while a thread is not settled
-# (ops/cairn/pi-bump-guard.sh: a pi bump ends a running workflow). After deploy-check passes, the commit is written to
-# ${XDG_STATE_HOME:-~/.local/state}/cairn/deployed.
+# With no rev it deploys a snapshot of the working tree: every tracked and untracked file that
+# .gitignore does not exclude, as a commit on no branch. The checkout, its index and its branch are
+# not touched. It works from any worktree of this repository, since they share one object store.
 #
-# Two guards follow ADR 0054. The commit must have a passing pre-deploy judge set on a clean tree
-# (`node judges/status.ts --require-set <commit>`, written by `node judges/run-set.ts`), and every
-# live thread must be idle or failed with an empty queue (ops/cairn/idle-guard.sh), checked before
-# anything moves and again after the build, just before the restart, since a turn may start while
-# install and build run. A guard that refuses after the checkout restores the live worktree as a
-# failed build does. --override deploys past either guard and prints which one it overrode; the
-# nightly and pi pin guards have no override.
+# The brain runs from its own worktree, ~/Developer/projects/cairn-live (ops/cairn/install.sh makes
+# it once), so editing this checkout never changes the running brain. A deploy checks the commit out
+# there, installs dependencies only when a manifest or the lockfile changed, builds the web app,
+# restarts cairn.service and waits up to 20 s for the brain's own `GET /_cairn/health` to say it is
+# ready. If any step fails, the previous commit and its web build are put back and the brain
+# restarted on them.
 #
-# --check changes nothing: it resolves the commit, verifies that commit's unit file, says whether the
-# live worktree is the deployed commit, whether the nightly is running, whether the judge set passed
-# and whether every live thread is settled, and says what it would do.
-# Run ops/cairn/install.sh once first. Nothing here prints a secret. No sudo.
+# There are no guards (2026-12-06, the user): a deploy does not wait for judges, tests or idle
+# threads, and a restart cuts off any turn that is running. Nothing here prints a secret. No sudo.
 set -euo pipefail
 
 # Everything runs inside main, so bash has read the whole script before the checkout replaces it
 # (this script may be the live worktree's own copy).
 main() {
-	local check=0 override=0
-	while [[ ${1:-} == --* ]]; do
-		case $1 in
-		--check) check=1 ;;
-		--override) override=1 ;;
-		*)
-			echo "usage: deploy.sh [--check] [--override] [commit]" >&2
-			exit 2
-			;;
-		esac
-		shift
-	done
-	local here repo live commit
-	here=$(cd "$(dirname "$0")" && pwd)
-	repo=$(git -C "$here" rev-parse --show-toplevel)
-	# CAIRN_LIVE_WORKTREE points a judge at a scratch worktree; the unit always runs cairn-live.
-	live=${CAIRN_LIVE_WORKTREE:-$HOME/Developer/projects/cairn-live}
-	commit=$(git -C "$repo" rev-parse --verify "${1:-HEAD}^{commit}")
-	local subject
-	subject=$(git -C "$repo" log --oneline -1 "$commit")
-	local marker=${XDG_STATE_HOME:-$HOME/.local/state}/cairn/deployed
-	local nightly
-	nightly=$(systemctl --user is-active cairn-nightly.service 2>/dev/null || true)
-
-	# The commit's own unit file must verify before anything moves.
-	scratch=$(mktemp -d)
-	trap 'rm -rf "$scratch"' EXIT
-	git -C "$repo" show "$commit:ops/cairn/cairn.service" >"$scratch/cairn.service" 2>/dev/null || {
-		echo "$subject has no ops/cairn/cairn.service; nothing to deploy" >&2
-		exit 1
-	}
-	git -C "$repo" cat-file -e "$commit:apps/server/src/main.ts" 2>/dev/null || {
-		echo "$subject has no apps/server/src/main.ts; nothing to deploy" >&2
-		exit 1
-	}
-	systemd-analyze --user verify "$scratch/cairn.service"
-
-	# The idle guard and unit linker as this checkout has them: the checkout below may replace this
-	# script's folder.
-	cp "$here/idle-guard.sh" "$here/link-units.sh" "$scratch/"
-
-	# Runs a guard --override may pass over. On a refusal (the guard says why on stderr) it fails, or
-	# with --override says what it overrides and goes on.
-	guarded() { # <what> <command...>
-		local what=$1
-		shift
-		if "$@"; then
-			return 0
-		fi
-		if [[ $override -eq 1 ]]; then
-			echo "override: deploying $subject although $what refused (above)" >&2
-			return 0
-		fi
-		echo "$what refused; deploy after it passes, or pass --override to deploy anyway" >&2
-		return 1
-	}
-
-	if [[ $check -eq 1 ]]; then
-		echo "would deploy $subject"
-		if [[ -d $live ]]; then
-			echo "live worktree now at $(git -C "$live" log --oneline -1)"
-			if [[ -f $marker && $(cat "$marker") == "$(git -C "$live" rev-parse HEAD)" ]]; then
-				echo "the live worktree is the deployed commit"
-			else
-				echo "the live worktree is not the deployed commit (a deploy failed after its checkout, or none recorded)"
-			fi
-		else
-			echo "live worktree $live is missing; run ops/cairn/install.sh first" >&2
-			exit 1
-		fi
-		if [[ $nightly == active ]]; then
-			echo "cairn-nightly.service is running; a deploy would refuse"
-		fi
-		"$here/pi-bump-guard.sh" "$repo" "$(git -C "$live" rev-parse HEAD)" "$commit" || echo "a deploy would refuse (above)"
-		node "$repo/judges/status.ts" --require-set "$commit" || echo "a deploy would refuse (above) without --override"
-		"$scratch/idle-guard.sh" || echo "a deploy now would refuse (above) without --override"
-		"$scratch/link-units.sh" --check "$live"
-		echo "unit: $(systemctl --user is-enabled cairn.service 2>/dev/null || true), $(systemctl --user is-active cairn.service 2>/dev/null || true)"
-		# The peak since this invocation started; journalctl _SYSTEMD_INVOCATION_ID=<id> -g brain_memory_peak times it.
-		echo "memory: $(systemctl --user show cairn.service -p InvocationID -p MemoryCurrent -p MemoryPeak -p MemoryHigh --value 2>/dev/null | paste -sd ' ' || true) (invocation, current, peak, high; bytes)"
-		echo "check done; nothing changed"
-		exit 0
+	if [[ $# -gt 1 || ${1:-} == -* ]]; then
+		echo "usage: deploy.sh [rev]" >&2
+		exit 2
 	fi
 
+	local here repo live commit prev
+	here=$(cd "$(dirname "$0")" && pwd)
+	repo=$(git -C "$here" rev-parse --show-toplevel)
+	live=${CAIRN_LIVE_WORKTREE:-$HOME/Developer/projects/cairn-live}
 	[[ -d $live ]] || {
 		echo "live worktree $live is missing; run ops/cairn/install.sh first" >&2
 		exit 1
 	}
-	if [[ $nightly == active ]]; then
-		echo "cairn-nightly.service is running from the live worktree; deploy after it finishes" >&2
-		exit 1
-	fi
 
-	local prev
+	if [[ $# -eq 1 ]]; then
+		commit=$(git -C "$repo" rev-parse --verify "$1^{commit}")
+	else
+		commit=$(snapshot "$repo")
+	fi
 	prev=$(git -C "$live" rev-parse HEAD)
-	"$here/pi-bump-guard.sh" "$repo" "$prev" "$commit"
-	guarded "the judge set" node "$repo/judges/status.ts" --require-set "$commit"
-	guarded "the idle guard" "$scratch/idle-guard.sh"
 
-	# Until the restart, any failure puts the live worktree back as it was.
-	restore() {
-		echo "deploy failed before the restart; restoring $(git -C "$live" log --oneline -1 "$prev")" >&2
-		rm -rf "$live/apps/web/dist.next"
-		git -C "$live" checkout --quiet --detach "$prev"
-		(cd "$live" && pnpm install --frozen-lockfile) >&2 || echo "reinstalling $prev failed; run pnpm install in $live" >&2
-	}
-	trap restore ERR
+	local started=$SECONDS
+	echo "deploying $(git -C "$repo" log --format='%h %s' -1 "$commit")"
 
-	git -C "$live" checkout --quiet --detach "$commit"
-	(cd "$live" && pnpm install --frozen-lockfile)
+	if ship "$live" "$prev" "$commit"; then
+		echo "deployed in $((SECONDS - started)) s"
+		return 0
+	fi
+
+	echo "deploy failed; putting back $(git -C "$live" log --format='%h %s' -1 "$prev")" >&2
+	if ship "$live" "$commit" "$prev"; then
+		echo "the brain is back on the previous commit" >&2
+	else
+		echo "the previous commit did not come back either; see journalctl --user -u cairn" >&2
+	fi
+	exit 1
+}
+
+# A commit holding the working tree of <repo> as it stands: HEAD itself when nothing differs from
+# it, else a new commit on no branch whose parent is HEAD. Built in a scratch index, so the real
+# index is never written.
+snapshot() { # <repo>
+	local repo=$1 index tree
+	index=$(mktemp)
+	cp "$(git -C "$repo" rev-parse --path-format=absolute --git-path index)" "$index"
+	GIT_INDEX_FILE=$index git -C "$repo" add --all
+	tree=$(GIT_INDEX_FILE=$index git -C "$repo" write-tree)
+	rm -f "$index"
+
+	if [[ $tree == "$(git -C "$repo" rev-parse 'HEAD^{tree}')" ]]; then
+		git -C "$repo" rev-parse HEAD
+	else
+		git -C "$repo" commit-tree "$tree" -p HEAD \
+			-m "Working tree of $(git -C "$repo" rev-parse --short HEAD), deployed uncommitted"
+	fi
+}
+
+# Moves the live worktree from <from> to <to> and restarts the brain on it; fails if any step does.
+ship() { # <live> <from> <to>
+	local live=$1 from=$2 to=$3
+
+	git -C "$live" checkout --quiet --detach "$to" || return 1
+
+	if [[ ! -d $live/node_modules ]] ||
+		! git -C "$live" diff --quiet "$from" "$to" -- pnpm-lock.yaml pnpm-workspace.yaml package.json '*/package.json'; then
+		(cd "$live" && pnpm install --frozen-lockfile) || return 1
+	fi
+
+	# Built beside the served folder and swapped in with one rename: the brain reads dist per request,
+	# so it serves the old build or the new, never half of one.
 	rm -rf "$live/apps/web/dist.next"
-	(cd "$live" && pnpm --filter @cairn/web exec vite build --outDir dist.next --emptyOutDir)
-
-	# Again, now: a turn may have started while install and build ran. Before the swap, so a refusal
-	# restores the previous commit with its own web app still served.
-	guarded "the idle guard" "$scratch/idle-guard.sh"
-
-	# One rename: the brain reads dist per request, so it sees the old build or the new, never half.
+	(cd "$live" && pnpm --filter @cairn/web exec vite build --logLevel warn --outDir dist.next --emptyOutDir) || return 1
 	if [[ -d $live/apps/web/dist ]]; then
-		mv --exchange --no-target-directory "$live/apps/web/dist.next" "$live/apps/web/dist"
+		mv --exchange --no-target-directory "$live/apps/web/dist.next" "$live/apps/web/dist" || return 1
 		rm -rf "$live/apps/web/dist.next"
 	else
-		mv --no-target-directory "$live/apps/web/dist.next" "$live/apps/web/dist"
+		mv --no-target-directory "$live/apps/web/dist.next" "$live/apps/web/dist" || return 1
 	fi
-	trap - ERR
 
-	# A unit this commit adds has no link yet; the reload below makes it known (the nightly's
-	# OnFailure= names cairn-nightly-failed.service).
-	"$scratch/link-units.sh" "$live"
-	systemctl --user daemon-reload
-	systemctl --user restart cairn.service
-	if (cd "$live" && node ops/cairn/deploy-check.ts --unit cairn --seconds 60); then
-		mkdir -p "$(dirname "$marker")"
-		git -C "$live" rev-parse HEAD >"$marker"
-		echo "deployed $(git -C "$live" log --oneline -1)"
-	else
-		echo "cairn did not come up; see journalctl --user -u cairn" >&2
-		exit 1
-	fi
+	# The unit file ships with the commit.
+	systemctl --user daemon-reload || return 1
+	systemctl --user restart cairn.service || return 1
+	# Ready means boot finished and /ws takes sockets. The restart has already stopped the old
+	# process, so an answer can only come from the new one.
+	local _
+	for _ in $(seq 1 80); do
+		if curl -fsS --max-time 2 "http://127.0.0.1:${CAIRN_PORT:-3774}/_cairn/health" 2>/dev/null | grep -q '"ready":true'; then
+			return 0
+		fi
+		sleep 0.25
+	done
+	echo "the brain did not report ready within 20 s; see journalctl --user -u cairn" >&2
+	return 1
 }
 
 main "$@"

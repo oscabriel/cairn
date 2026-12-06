@@ -29,7 +29,7 @@ import { AppComponent } from "./View.ts";
 
 const FRAMES = path.join(
   import.meta.dirname,
-  "../../../judges/fixtures/transcripts/streaming-tools.frames.json"
+  "../../../packages/client-logic/fixtures/transcripts/streaming-tools.frames.json"
 );
 
 const frames = Schema.decodeUnknownSync(

@@ -1,6 +1,6 @@
 // The transcript adapter, judged on real pi transcripts: pi-durable over opencode-go models, recorded
-// by judges/fixtures/transcripts/record.ts (markdown, every coding tool, a failing tool, a stop
-// during a tool, a thought, and three streamed runs kept frame by frame).
+// in `packages/client-logic/fixtures/transcripts/` (markdown, every coding tool, a failing tool, a
+// stop during a tool, a thought, and three streamed runs kept frame by frame).
 
 import { attachmentPathLine } from "@cairn/protocol/Attachments";
 import { AttachmentId, ConversationId, EntryId } from "@cairn/protocol/Ids";
@@ -12,12 +12,12 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import { Option, Predicate, Result, Schema } from "effect";
 
-import coding from "../../../judges/fixtures/transcripts/coding.json" with { type: "json" };
-import interruptedFrames from "../../../judges/fixtures/transcripts/interrupted.frames.json" with { type: "json" };
-import interrupted from "../../../judges/fixtures/transcripts/interrupted.json" with { type: "json" };
-import streamingToolsFrames from "../../../judges/fixtures/transcripts/streaming-tools.frames.json" with { type: "json" };
-import streamingFrames from "../../../judges/fixtures/transcripts/streaming.frames.json" with { type: "json" };
-import thinking from "../../../judges/fixtures/transcripts/thinking.json" with { type: "json" };
+import coding from "../fixtures/transcripts/coding.json" with { type: "json" };
+import interruptedFrames from "../fixtures/transcripts/interrupted.frames.json" with { type: "json" };
+import interrupted from "../fixtures/transcripts/interrupted.json" with { type: "json" };
+import streamingToolsFrames from "../fixtures/transcripts/streaming-tools.frames.json" with { type: "json" };
+import streamingFrames from "../fixtures/transcripts/streaming.frames.json" with { type: "json" };
+import thinking from "../fixtures/transcripts/thinking.json" with { type: "json" };
 import { applyThreadStreamItem } from "./ThreadView.ts";
 import type { ThreadViewState } from "./ThreadView.ts";
 import { entriesFromPi, turnElapsedMs } from "./TimelineEntries.ts";

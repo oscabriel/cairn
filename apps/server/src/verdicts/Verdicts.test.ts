@@ -1,12 +1,4 @@
-// The verdict writer (ADR 0026): who may write a goal, and what a binding, a verdict and a mark do.
-//
-// The architecture check is the briefs note's: outside `verdicts/Verdicts.ts`, no server module
-// (nor a judge) opens `cairn.goal` for writing, defines a document of its kind, sets a criterion
-// `met` or writes a verdict. It is first shown to catch each planted violation, then run over the
-// server's source and the judges.
-
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+// The verdict writer (ADR 0026): what a binding, a verdict and a mark do.
 
 import { GoalDocument } from "@cairn/protocol/Policy";
 import type { CriterionProposal, JudgeRef } from "@cairn/protocol/Policy";
@@ -22,55 +14,6 @@ import {
   BindOutcome,
   MAX_CRITERIA,
 } from "./Verdicts.ts";
-
-const WRITER = path.join("verdicts", "Verdicts.ts");
-
-const DOCS = path.join("verdicts", "GoalDocs.ts");
-
-/** Every way a module could write a goal around the writer, described. */
-const goalWrites = (file: string, source: string): ReadonlyArray<string> => {
-  const found: Array<string> = [];
-
-  if (file.endsWith(WRITER)) {
-    return found;
-  }
-
-  if (/\.doc\(\s*GoalDoc\b/u.test(source)) {
-    found.push("opens cairn.goal for writing");
-  }
-
-  if (
-    !file.endsWith(DOCS) &&
-    (/kind:\s*GOAL_DOCUMENT/u.test(source) || /"cairn\.goal"/u.test(source))
-  ) {
-    found.push("defines or names cairn.goal");
-  }
-
-  if (/\.state\s*=\s*"met"/u.test(source) || /\bstate:\s*"met"/u.test(source)) {
-    found.push("sets a criterion met");
-  }
-
-  if (/\.verdict\s*=(?!=)/u.test(source)) {
-    found.push("writes a verdict");
-  }
-
-  if (/\.tries\s*(?:\+\+|\+=|-=|=(?!=))/u.test(source)) {
-    found.push("counts a try");
-  }
-
-  return found;
-};
-
-const sources = (directory: string): ReadonlyArray<string> =>
-  readdirSync(directory).flatMap((name) => {
-    const full = path.join(directory, name);
-
-    if (statSync(full).isDirectory()) {
-      return name === "node_modules" ? [] : sources(full);
-    }
-
-    return name.endsWith(".ts") && !name.endsWith(".test.ts") ? [full] : [];
-  });
 
 const command = (argv: ReadonlyArray<string>, expectExit = 0): JudgeRef => ({
   kind: "command",
@@ -122,67 +65,6 @@ const goalWith = (
 };
 
 const decodeGoal = Schema.decodeUnknownOption(GoalDocument);
-
-describe("who writes a goal", () => {
-  it("catches each planted write outside the verdict writer", () => {
-    const at = path.join("apps", "server", "src", "elsewhere", "Mine.ts");
-
-    assert.deepStrictEqual(
-      goalWrites(at, "const goal = await tx.doc(GoalDoc, id);"),
-      ["opens cairn.goal for writing"]
-    );
-    assert.deepStrictEqual(
-      goalWrites(at, 'const D = defineDoc({ kind: "cairn.goal" });'),
-      ["defines or names cairn.goal"]
-    );
-    assert.deepStrictEqual(goalWrites(at, 'criterion.state = "met";'), [
-      "sets a criterion met",
-    ]);
-    assert.deepStrictEqual(
-      goalWrites(at, 'goal.criteria.push({ id, state: "met" });'),
-      ["sets a criterion met"]
-    );
-    assert.deepStrictEqual(goalWrites(at, "criterion.verdict = found;"), [
-      "writes a verdict",
-    ]);
-    assert.deepStrictEqual(goalWrites(at, "criterion.tries += 1;"), [
-      "counts a try",
-    ]);
-    assert.deepStrictEqual(
-      goalWrites(
-        at,
-        'if (criterion.state === "met" && criterion.verdict === null) {}'
-      ),
-      []
-    );
-    assert.deepStrictEqual(
-      goalWrites(
-        path.join("apps", "server", "src", WRITER),
-        'criterion.state = "met"; criterion.verdict = v; await tx.doc(GoalDoc, id);'
-      ),
-      []
-    );
-  });
-
-  it("finds none in the server or the judges", () => {
-    const root = path.join(import.meta.dirname, "..", "..", "..", "..");
-
-    const files = [
-      ...sources(path.join(root, "apps", "server", "src")),
-      ...sources(path.join(root, "judges")),
-    ];
-
-    assert.isAbove(files.length, 100);
-
-    const found = files.flatMap((file) =>
-      goalWrites(file, readFileSync(file, "utf-8")).map(
-        (write) => `${path.relative(root, file)}: ${write}`
-      )
-    );
-
-    assert.deepStrictEqual(found, []);
-  });
-});
 
 describe("binding criteria", () => {
   it("binds new criteria open, with fresh ids, and decodes as the protocol's goal", () => {

@@ -1,8 +1,7 @@
 // The diff panel, loaded on demand (plan D46: `diff` is its own chunk). The thread page holds the
 // panel's opening (`DiffPanelState`); only `diff/View.ts`, the panel's component, and what it alone
 // imports are fetched, the first time the panel opens. The `import()` below is the only reference
-// to that module: a static import of it anywhere would pull it back into the entry chunk
-// (`Budget.test.ts` checks it does not).
+// to that module: a static import of it anywhere would pull it back into the entry chunk.
 
 import { Component } from "effect/ui";
 

@@ -163,8 +163,8 @@ export interface Reactor {
 }
 
 /**
- * Builds a reactor. `ReactorFootguns.test.ts` checks its handler: no Session read, and no await of
- * anything but `tx` (or a helper given `tx`).
+ * Builds a reactor. Its handler's rules: no Session read, and no await of anything but `tx` (or a
+ * helper given `tx`).
  */
 export const reactor = (
   name: string,

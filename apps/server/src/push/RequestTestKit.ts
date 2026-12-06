@@ -1,5 +1,5 @@
-// Decision records for the approval push tests and `judges/push.ts --fake`: a pending record of each
-// kind the card answers, as `cairn.approvals` holds them, with the fields a test cares about named.
+// Decision records for the approval push tests: a pending record of each kind the card answers, as
+// `cairn.approvals` holds them, with the fields a test cares about named.
 
 import { ApprovalId } from "@cairn/protocol/Ids";
 import type { ThreadId } from "@cairn/protocol/Ids";

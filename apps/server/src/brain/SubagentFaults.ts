@@ -1,7 +1,7 @@
 // Faults a harness can plant in its subagent delivery, so the conformance suite's mutation check
 // can prove its subagent scenarios fail when delivery breaks (ADR 0024, ADR 0028), and the crash
-// points `judges/subagent-durability.ts` kills a judge brain at. Production and dev never set one:
-// the defaults plant none. Each fault breaks one promise of the delivery:
+// points a brain can be killed at. Production and dev never set one: the defaults plant none. Each
+// fault breaks one promise of the delivery:
 //
 // - dropNote: a child's settlement never reaches its parent as a note.
 // - deliverTwice: the reporter mints fresh request ids, so its report runs twice and lands twice.
@@ -133,11 +133,11 @@ const firedCount = (marker: string): number => {
 };
 
 /**
- * A judge brain's crash points (`judges/subagent-durability.ts`): for `spec` a
- * `subagent:<point>` or `subagent:<point>*<times>`, the brain kills itself with SIGKILL at that
- * point, as a `kill -9` there would, until `marker` counts `times` kills (1 by default), so the
- * next life runs on. Any other `spec` plants none. Synchronous, because pi-durable's task code
- * calls it between its awaits. Judge brains only: production and dev roots never provide it.
+ * Crash points for a brain run to be killed: for `spec` a `subagent:<point>` or
+ * `subagent:<point>*<times>`, the brain kills itself with SIGKILL at that point, as a `kill -9`
+ * there would, until `marker` counts `times` kills (1 by default), so the next life runs on. Any
+ * other `spec` plants none. Synchronous, because pi-durable's task code calls it between its
+ * awaits. Nothing calls it now; production and dev roots never provide it.
  */
 export const judgeSubagentCrashes = (
   spec: string,

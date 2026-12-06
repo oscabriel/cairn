@@ -9,8 +9,6 @@
 //   while boot goes on.
 // - the pool: concurrent first calls in one folder share one start, the least recently used idle
 //   folder is shut down past the limit, and closing the host shuts every instance down.
-//
-// The user's real pi packages are judged by `judges/pi-host.ts`, outside the gate.
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";

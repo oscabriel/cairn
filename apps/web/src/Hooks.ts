@@ -1,7 +1,6 @@
 // The hook contract the views keep (ADR 0040, surfaces note "Fork, judge, switch, delete"): the data
-// attributes `judges/behaviour.ts` and the landmark reader (`judges/fixtures/parity/Landmarks.ts`)
-// find elements by, the same hooks t3code's elements carry. Used by tests and judges only, never by
-// a view, so it adds nothing to a bundle.
+// attributes browser automation finds elements by, the same hooks t3code's elements carry. Used by
+// tests only, never by a view, so it adds nothing to a bundle.
 
 import type { Locator } from "effect/ui/testing";
 

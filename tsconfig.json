@@ -9,7 +9,6 @@
     "alchemy.run.ts",
     "apps/web/vite.config.ts",
     "apps/web/vitest.config.ts",
-    "judges",
     "ops",
     "stacks",
     "tools/*.ts",

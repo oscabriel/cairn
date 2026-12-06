@@ -1,7 +1,7 @@
-// Fault points for the brief kill judge (`judges/brief-go.sh`, ADR 0030): a judge brain kills
-// itself at one window of a brief's Go, so the judge can show that whatever the brain dies in, a
-// brief yields one worktree, one child conversation and one first input. Production, dev and the
-// conformance suite never plant one; the hooks default to doing nothing.
+// Fault points in a brief's Go (ADR 0030): a hook runs at each window, where a brain can kill
+// itself or a test can throw (`SubagentTaskFailures.test.ts`), to show that whatever the brain
+// dies in, a brief yields one worktree, one child conversation and one first input. Production,
+// dev and the conformance suite never plant one; the hooks default to doing nothing.
 //
 // The windows, in the order a Go passes them:
 // - `go-commit`: inside the answering commit, after the record is accepted and the start task is

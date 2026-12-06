@@ -1,9 +1,8 @@
 // `POST /api/load-report`: the page's own account of one load, written as one `load.report` log line
 // (plan D46: a log line, no table). The page posts it once it is interactive (`load/LoadMark.ts` in
 // the web app); the route adds the path the peer took (direct or DERP, `PeerPath`), the user agent
-// and the brain's time. `judges/phone-report.ts` reads these lines for the wizard's phone verdict.
-// The guard runs first, as for every `/api` request, so a report needs the owner's identity and the
-// exact Origin.
+// and the brain's time. The guard runs first, as for every `/api` request, so a report needs the
+// owner's identity and the exact Origin.
 
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";

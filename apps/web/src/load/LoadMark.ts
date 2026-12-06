@@ -10,7 +10,7 @@ import { Duration, Effect, Schema } from "effect";
 
 import { openedEarly } from "./EarlySocket.ts";
 
-/** The mark's name, which `judges/load.ts` reads with `performance.getEntriesByName`. */
+/** The mark's name, for `performance.getEntriesByName`. */
 export const INTERACTIVE_MARK = "cairn:interactive";
 
 /** Where the report goes. */

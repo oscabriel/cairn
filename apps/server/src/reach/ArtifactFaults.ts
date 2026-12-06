@@ -1,8 +1,7 @@
-// Fault points for the artifacts kill judge (`judges/artifacts-kill.ts`): a judge brain plants a
-// SIGKILL right after one step of a publish or revoke, so the judge can rerun the replay-safe call
-// over the torn state. Production and dev never plant one; the hooks default to doing nothing.
-// Kept apart from `Artifacts.ts` so `ArtifactPublisher`, which `Artifacts` builds on, can read
-// them too.
+// Fault points for killing a brain mid-artifact: a SIGKILL planted right after one step of a
+// publish or revoke, so the replay-safe call can be rerun over the torn state. Production and dev
+// never plant one, and nothing else does now; the hooks default to doing nothing. Kept apart from
+// `Artifacts.ts` so `ArtifactPublisher`, which `Artifacts` builds on, can read them too.
 
 import { Context, Effect, FileSystem, Layer, Option, Schema } from "effect";
 
@@ -51,10 +50,10 @@ export const artifactFaultStep = (spec: string): Option.Option<ArtifactStep> =>
     : Option.none();
 
 /**
- * A judge brain's faults (`judges/artifacts-kill.ts`): for `spec` an `artifact:after-<step>`, the
- * process kills itself with SIGKILL right after that step, as a `kill -9` there would, once per
- * `marker` file, so the next life runs clean. Any other `spec` plants none. Judge brains only:
- * production and dev roots never provide it.
+ * Faults for a brain run to be killed: for `spec` an `artifact:after-<step>`, the process kills
+ * itself with SIGKILL right after that step, as a `kill -9` there would, once per `marker` file,
+ * so the next life runs clean. Any other `spec` plants none. Nothing calls it now; production and
+ * dev roots never provide it.
  */
 export const judgeArtifactFaults = (spec: string, marker: string) =>
   Layer.effect(

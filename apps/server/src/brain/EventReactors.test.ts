@@ -5,8 +5,7 @@
 // the reactor goes on (the 7B incident replayed on the production budget reactor); the log rotates monthly and a reactor follows the marker into the next log, and `cairn.events` decodes with the protocol's `EventsDocument`; a task a
 // handler creates runs once; the status counts what is pending; an entry is the protocol's
 // envelope; a new reactor starts where its `from` says; a Session reopen wakes the reactors; `stop`
-// waits for the step in flight; and a bad reactor name kills the layer. The kill -9 half of the
-// judge is `judges/events-kill.sh`.
+// waits for the step in flight; and a bad reactor name kills the layer.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

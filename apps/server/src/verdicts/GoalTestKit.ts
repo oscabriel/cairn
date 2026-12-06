@@ -1,8 +1,8 @@
-// A bare pi-durable Harness with the goals extension, for the goal tests and the kill judge's brain
-// (`judges/fixtures/goal-kill/GoalBrain.ts`): pi-ai's faux provider as the thread's model (under a
-// provider name of the test's choosing, so its family is what the family rule reads), the thread's
-// tools run in a real folder through `NodeExecutionEnv`, and the model judge answered by the test.
-// Nothing here is production; production builds the extension through `Goals.layer`.
+// A bare pi-durable Harness with the goals extension, for the goal tests: pi-ai's faux provider as
+// the thread's model (under a provider name of the test's choosing, so its family is what the
+// family rule reads), the thread's tools run in a real folder through `NodeExecutionEnv`, and the
+// model judge answered by the test. Nothing here is production; production builds the extension
+// through `Goals.layer`.
 
 import { setTimeout as sleep } from "node:timers/promises";
 

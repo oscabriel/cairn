@@ -4,7 +4,7 @@
 // reach the user's porch or the production `cairn-portal-*` units by default:
 //
 // - `main.ts`: `PorchClient.layer`, `PortalUnits.layer`, `portalSettingsLayer(process.env)`.
-// - `judge-main.ts`, `dev-main.ts`, tests: `ReachTestKit.ts` (a fake porch with real or fake
+// - `dev-main.ts`, tests: `ReachTestKit.ts` (a fake porch with real or fake
 //   units, the judges' portal settings, the reach services over a fresh database).
 
 import { Layer } from "effect";

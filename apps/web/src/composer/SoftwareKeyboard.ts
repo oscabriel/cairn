@@ -41,7 +41,7 @@ const virtualKeyboard = (): Option.Option<VirtualKeyboard> => {
     candidate instanceof EventTarget
     ? Option.some(
         // SAFETY: checked above: an EventTarget with the two properties the API defines.
-        // Verified by: judges/typing.ts --mobile (Enter types a newline with the keyboard open).
+        // Verified by: no test; in a browser, Enter types a newline with the keyboard open.
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion
         candidate as VirtualKeyboard
       )

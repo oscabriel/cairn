@@ -7,8 +7,7 @@
 // height in both states (its title truncates rather than wrapping, and it is at least `min-h-9`),
 // the chevron turns in place, and the tally keeps its slot at the line's end, so the body is the
 // only thing that grows, and it grows downward. The body is drawn only while open, so a folded
-// disclosure holds nothing for assistive technology or for Tab. `judges/look-rules.ts` opens each
-// live disclosure in the catalogue and fails if anything above or on its header moved.
+// disclosure holds nothing for assistive technology or for Tab.
 
 import { Function, Option } from "effect";
 import type { Html } from "effect/ui/html";

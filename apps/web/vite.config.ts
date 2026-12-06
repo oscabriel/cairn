@@ -45,7 +45,7 @@ const proxy =
  * chunk, and only what the views fetched on demand alone import goes into their chunks
  * (`src/page/Chunks.ts`). Rolldown's automatic splitting would otherwise put the modules the
  * entry shares with those chunks into common chunks of their own, each one more request before the
- * page is interactive (`Budget.test.ts` holds the entry to one file).
+ * page is interactive.
  */
 const ENTRY_CHUNK = { name: "index", tags: ["$initial" as const] };
 

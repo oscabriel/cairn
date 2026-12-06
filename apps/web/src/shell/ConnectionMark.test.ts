@@ -1,7 +1,7 @@
 // Scene tests for the connection mark: its word and its waiting tone while the socket is not live,
-// and, while live, a visually hidden mark the judges can still wait on, its state read from
-// `data-state` as `judges/reconnect.ts` and the durability page read it. The shell draws it in the
-// chat header on every page that has one.
+// and, while live, a visually hidden mark browser automation can still wait on, its state read
+// from `data-state` as the durability page reads it. The shell draws it in the chat header on every
+// page that has one.
 
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";

@@ -1,6 +1,6 @@
-// A copy of `judges/fixtures/pi-home` in a temporary directory, as a pretend `$HOME` with an agent
-// dir (`.pi/agent`), user skills (`.agents/skills`), a local package and a project whose git root
-// is made here (a `.git` cannot be committed inside the repo). Tests and `judges/skills.ts` edit
+// A copy of `apps/server/src/skills/fixtures/pi-home` in a temporary directory, as a pretend
+// `$HOME` with an agent dir (`.pi/agent`), user skills (`.agents/skills`), a local package and a
+// project whose git root is made here (a `.git` cannot be committed inside the repo). Tests edit
 // the copy, never the fixture.
 
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -10,7 +10,7 @@ import path from "node:path";
 /** The committed fixture tree. */
 export const FIXTURE_HOME = path.resolve(
   import.meta.dirname,
-  "../../../../judges/fixtures/pi-home"
+  "fixtures/pi-home"
 );
 
 /** One copy of the fixture. */

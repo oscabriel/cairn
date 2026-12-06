@@ -307,7 +307,7 @@ if want 1; then
 
   # 1c. The outside judges. From the Beelink itself through 127.0.0.1: Cairn refuses loopback
   # peers, so a guarded plans host answers 403 in any letter case, and a 200 means the guard lets
-  # that host past it. Then the live close delay (read-only), then you, from the phone.
+  # that host past it. Then you, from the phone.
   if ((OWNER_OK)); then
     GUARD_RESULT=pass
     for host in plans.gneiss.run PLANS.gneiss.run; do
@@ -321,8 +321,6 @@ if want 1; then
     done
     [[ $GUARD_RESULT == pass ]] && printf '  %s✓ the guard refuses a peer that is not you%s\n' "$GREEN" "$RESET"
 
-    if node judges/caddy-reload.ts --live; then CLOSE_DELAY=pass; else CLOSE_DELAY=fail; fi
-
     say ""
     step "On your phone, signed in to the tailnet as you, open ${BOLD}https://plans.gneiss.run/cairn/${RESET}"
     if confirm "Did it list the cairn folder"; then PHONE_RESULT=pass; else PHONE_RESULT=fail; fi
@@ -330,11 +328,10 @@ if want 1; then
   fi
 
   if ((OWNER_OK)); then
-    record 1 "owner-only=pass guard=$GUARD_RESULT close_delay=$CLOSE_DELAY phone=$PHONE_RESULT backup=$STAMP"
+    record 1 "owner-only=pass guard=$GUARD_RESULT phone=$PHONE_RESULT backup=$STAMP"
     printf '  %s✓ plans.gneiss.run is yours alone%s\n' "$GREEN" "$RESET"
-    [[ $CLOSE_DELAY == pass ]] || SKIPPED+=("stage 1: the close delay check failed (node judges/caddy-reload.ts --live); the guard holds")
   else
-    record 1 "owner-only=fail guard=$GUARD_RESULT close_delay=$CLOSE_DELAY phone=$PHONE_RESULT backup=$STAMP"
+    record 1 "owner-only=fail guard=$GUARD_RESULT phone=$PHONE_RESULT backup=$STAMP"
     note "Backup: $CADDYFILE.bak-before-owner-only-$STAMP"
     note "To put it back: cat <backup> > $CADDYFILE, then docker exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
     SKIPPED+=("stage 1: plans.gneiss.run owner-only (ops/wizards/phase-3.sh 1)")

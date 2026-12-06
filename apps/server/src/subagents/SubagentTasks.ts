@@ -1737,7 +1737,7 @@ export interface TaskDependencies {
   readonly wakeDelayMillis: number;
   /** How long a reporter waits after it submitted a wake, before the commit that ends it (tests only). */
   readonly wokenDelayMillis: number;
-  /** Where a judge brain kills itself in a brief's Go (`judges/brief-go.sh`); none elsewhere. */
+  /** The fault points of a brief's Go (`BriefFaults.ts`), which a test can set; none elsewhere. */
   readonly briefFaults: BriefFaultHooks;
   /** Checks a brief's model at Go, right before the commit that creates its child (ADR 0043). */
   readonly models: ModelAccess;

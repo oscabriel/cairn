@@ -1,7 +1,7 @@
-// PorchClient on two stages. The fake layer runs the whole porch contract (`PorchScenarios.ts`, the
-// same scenarios `judges/porch-contract.ts` runs on the real binary), and Cairn's publish rule over
-// it, with its broken control failing. The real layer runs against stub binaries that print what
-// porch prints, so its error mapping and receipt decoding are held without porch installed.
+// PorchClient on two stages. The fake layer runs the whole porch contract (`PorchScenarios.ts`)
+// and Cairn's publish rule over it, with its broken control failing. The real layer runs against
+// stub binaries that print what porch prints, so its error mapping and receipt decoding are held
+// without porch installed.
 
 import path from "node:path";
 

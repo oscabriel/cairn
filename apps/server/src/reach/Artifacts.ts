@@ -19,16 +19,16 @@
 //
 // Every step is idempotent for one thread and request, so the tools are `replay: "safe"`: a crash
 // mid-copy restages; a crash after porch republishes the same bytes (`changed: false`); a crash
-// before a revoked page's copy is restored restores it on the rerun. `judges/artifacts-kill.ts`
-// kills a brain at each of these through `ArtifactFaults` and reruns the call.
+// before a revoked page's copy is restored restores it on the rerun. `ArtifactFaults` names a
+// fault point at each of these, where a brain can be killed and the call rerun.
 //
 // Revoking removes porch's copy from the artifacts folder and the staged copy, then marks the row
 // `revoked_at`; the row keeps the name for its thread. The files are removed before the mark, so a
 // crash between them is mended by revoking again. A row already revoked is answered as it is,
 // with no file touched: its page is gone, and a file at its target now is somebody else's. porch
 // has no unpublish, so its registry still records the page: republishing the same bytes answers
-// `changed: false` without copying (measured on porch 0.0.0 by `judges/reach.ts`), and the
-// publish puts the staged copy back itself when the target is missing.
+// `changed: false` without copying (measured on porch 0.0.0), and the publish puts the staged
+// copy back itself when the target is missing.
 //
 // The staged copies of a deleted thread stay under `<data>/artifacts/<thread>/` until thread
 // deletion gains a hook to remove them.

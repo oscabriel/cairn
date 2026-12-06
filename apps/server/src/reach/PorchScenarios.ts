@@ -1,7 +1,6 @@
-// The porch contract as scenarios, run on two stages: `PorchClient.test.ts` runs them on the fake
-// layer, and `judges/porch-contract.ts` on the real binary against a throwaway Caddy. Both stages
-// passing is what makes the fake faithful: every receipt and refusal a later package's tests rely
-// on was also seen from porch itself.
+// The porch contract as scenarios: `PorchClient.test.ts` runs them on the fake layer. The fake was
+// measured against the real binary (porch 0.0.0) with the same scenarios, so every receipt and
+// refusal a later package's tests rely on was also seen from porch itself.
 //
 // The publisher scenarios hold Cairn's own rule (porch overwrites a file it did not publish, so
 // `ArtifactPublisher` refuses from the `artifacts` table). `unmanagedControl` is their broken

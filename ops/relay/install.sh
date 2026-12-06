@@ -5,8 +5,8 @@
 #
 #   --check  changes nothing: verifies the unit, then diffs it and the rendered gateway config against
 #            the unit and config that are running now, and says what the switch-over would do.
-#   (none)   installs ops/relay's pinned packages, links the unit, restarts it once, waits for /healthz,
-#            and prints the judge to run next (judges/relay-orphans.sh).
+#   (none)   installs ops/relay's pinned packages, links the unit, restarts it once and waits for
+#            /healthz.
 #
 # Run it from the main checkout (~/Developer/projects/cairn), which the unit's paths name. Nothing here
 # prints the gateway key; the config holds only the key file's path. No sudo.
@@ -87,7 +87,6 @@ main() {
 	for _ in $(seq 1 100); do
 		if curl -fsS -o /dev/null "$health" 2>/dev/null; then
 			echo "relay healthy from $here"
-			echo "next: judges/relay-orphans.sh $unit $health $here/warm.sh executor"
 			exit 0
 		fi
 		sleep 0.3

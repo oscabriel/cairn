@@ -20,9 +20,8 @@
 //
 // Every write that moves a row is conditional on the row as it was read (its state and
 // `updated_at`), and a write that makes a portal live also on the limit, so a claim, a close and a
-// sweep racing over one row never act on a stale copy: the loser reads again or leaves it. A judge
-// brain plants a crash after any step of an open or a close through `PortalFaults`
-// (`judges/reach-restart.sh`).
+// sweep racing over one row never act on a stale copy: the loser reads again or leaves it. A crash
+// after any step of an open or a close is planted through `PortalFaults`.
 //
 // A portal ends by `close` (the row `removed` first, then its unit stopped and porch removed, so a
 // crash anywhere in between still ends removed), by its time-to-live (the unit's `RuntimeMaxSec`
@@ -189,10 +188,10 @@ export const portalFaultStep = (spec: string): Option.Option<PortalStep> =>
     : Option.none();
 
 /**
- * A judge brain's faults (`judges/reach-restart.sh`): for `spec` a `portal:after-<step>`, the
- * brain kills itself with SIGKILL right after that step of an open or a close, as a `kill -9` there would,
- * once per `marker` file, so the life systemd restarts runs clean. Any other `spec` plants none.
- * Judge brains only: production and dev roots never provide it.
+ * Faults for a brain run to be killed: for `spec` a `portal:after-<step>`, the brain kills itself
+ * with SIGKILL right after that step of an open or a close, as a `kill -9` there would, once per
+ * `marker` file, so the life systemd restarts runs clean. Any other `spec` plants none. Production
+ * and dev roots never provide it.
  */
 export const judgePortalFaults = (spec: string, marker: string) =>
   Layer.effect(

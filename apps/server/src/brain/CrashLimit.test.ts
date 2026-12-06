@@ -1,7 +1,7 @@
 // Boot's crash accounting (ADR 0046): which live tasks crashes cut off too often end, and which
 // waits Cairn keeps however often the brain dies. The rule is pure (`crashLooped`); the live case
 // runs it on a real pi-durable store whose Session fails under its running calls past the limit, as
-// `kill -9` would leave it, and the kill judge (`judges/approval-kill.ts`) shows it on the brain.
+// `kill -9` would leave it.
 
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";

@@ -1,10 +1,10 @@
 // The outside judge of `SkillCatalog`'s user skills: pi's own `DefaultResourceLoader`, run against a
-// given agent dir and home, so a test or `judges/skills.ts` can compare Cairn's skills section with
-// the skills pi itself would load there. Never pointed at the owner's real `~/.pi/agent`: the
-// loader's defaults lock and write `settings.json` and install missing packages, so this oracle
-// gives it a read-only settings storage, answers "skip" for every missing package, and refuses
-// every process its package manager would start. Extensions, prompt templates, themes and context
-// files are not loaded. Judge code: nothing in the brain calls it.
+// given agent dir and home, so a test can compare Cairn's skills section with the skills pi itself
+// would load there. Never pointed at the owner's real `~/.pi/agent`: the loader's defaults lock and
+// write `settings.json` and install missing packages, so this oracle gives it a read-only settings
+// storage, answers "skip" for every missing package, and refuses every process its package manager
+// would start. Extensions, prompt templates, themes and context files are not loaded. Judge code:
+// nothing in the brain calls it.
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";

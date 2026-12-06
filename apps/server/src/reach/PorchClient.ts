@@ -557,7 +557,7 @@ export class PorchClient extends Context.Service<
               cairnFailure(
                 operation,
                 "bad-receipt",
-                `porch ${operation} answered output Cairn cannot read (${cause.message}). The porch binary may have changed; run judges/porch-contract.ts against it.`,
+                `porch ${operation} answered output Cairn cannot read (${cause.message}). The porch binary may have changed.`,
                 tail(result.stdout),
                 Option.some(cause)
               )

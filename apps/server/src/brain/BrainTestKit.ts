@@ -3,10 +3,8 @@
 // the extension set gains is added here once, not in each test's stack. Importing the kit in a
 // Vitest worker empties the process's pi setup and git environment first (`isolatePiSetup`,
 // `isolateGitEnvironment`), so no brain test reads the user's `~/.pi/agent` or an outer thread's
-// git hooks. The judge brains under `judges/fixtures/` use the kit too (directly, or through
-// `PiHostTestKit.ts` and the conformance `Targets.ts`) and read the real setup on purpose, so
-// outside Vitest (no `VITEST` in the environment) it leaves the process alone. Never imported by
-// production code.
+// git hooks. Outside Vitest (no `VITEST` in the environment) it leaves the process alone, so a
+// brain built on the kit there reads the real setup. Never imported by production code.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

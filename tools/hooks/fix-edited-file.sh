@@ -6,6 +6,6 @@
 input=$(cat)
 file=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty')
 case "$file" in
-  '' | */spikes/* | */tools/oxlint/anti-slop/* | */.claude/* | */.agents/* | */docs/phase-1/* | */judges/fixtures/parity/* | */pnpm-lock.yaml) exit 0 ;;
+  '' | */spikes/* | */tools/oxlint/anti-slop/* | */.claude/* | */.agents/* | */docs/phase-1/* | */pnpm-lock.yaml) exit 0 ;;
 esac
 printf '%s' "$input" | pnpm exec ultracite fix --hook

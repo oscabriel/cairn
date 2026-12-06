@@ -1,5 +1,4 @@
-// The transcript's update and row derivation. Rendering and scrolling are judged in a browser by
-// judges/transcript-scroll.ts, over the same submodel.
+// The transcript's update and row derivation.
 
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { EntryId, RequestId, ThreadId } from "@cairn/protocol/Ids";
@@ -9,7 +8,7 @@ import { Effect, Option, Schema } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import coding from "../../../../judges/fixtures/transcripts/coding.json" with { type: "json" };
+import coding from "../../../../packages/client-logic/fixtures/transcripts/coding.json" with { type: "json" };
 import { OutboxItem } from "../connection/Outbox.ts";
 import { latestCheckpointTurn } from "../diff/Toggle.ts";
 import { LoadHighlighting } from "./Command.ts";

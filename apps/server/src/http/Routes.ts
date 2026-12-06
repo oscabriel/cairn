@@ -9,7 +9,6 @@ import { UploadRoute } from "../attachments/UploadRoute.ts";
 import { ExecutorCallbackRoute } from "../executor/ExecutorCallbackRoute.ts";
 import { LoadRoute } from "../load/LoadRoute.ts";
 import { ProjectFaviconRoute } from "../projects/ProjectFaviconRoute.ts";
-import { NightlyFailedRoute } from "../push/NightlyFailedRoute.ts";
 import { ShellSnapshotRoute } from "../shell/ShellSnapshotRoute.ts";
 import { BuildRoute } from "./Build.ts";
 import { EntryImageRoute } from "./EntryImageRoute.ts";
@@ -24,7 +23,6 @@ export const Routes = Layer.mergeAll(
   Guard,
   AuthRoute,
   HealthRoute,
-  NightlyFailedRoute,
   WsRoute,
   ShellSnapshotRoute,
   EntryImageRoute,

@@ -3,8 +3,7 @@
 // (WorkflowTestKit.ts): the stopped node is null to the script and keeps a receipt of its spend, a
 // whole-workflow stop ends the row `stopped` with nothing more dispatched, an approved workflow
 // stopped before its script runs never runs, and a node held in a wait deaf to its signal stops at
-// once because the node tools poll it (the deaf control waits the hold out). The kill matrix is
-// `judges/workflow-stop.ts`.
+// once because the node tools poll it (the deaf control waits the hold out).
 
 import { ThreadId } from "@cairn/protocol/Ids";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";

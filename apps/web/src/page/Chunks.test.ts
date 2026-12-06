@@ -1,7 +1,6 @@
 // The views a cold load never draws, fetched as chunks (W-8, ADR 0021): the warm-up waits for the
 // interactive mark and a second more before it fetches them, every chunk it names loads, and the
-// app draws the settings and usage pages once their chunks are in. `Budget.test.ts` judges that
-// they are chunks.
+// app draws the settings and usage pages once their chunks are in.
 
 import { assert, describe, it, layer } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option } from "effect";

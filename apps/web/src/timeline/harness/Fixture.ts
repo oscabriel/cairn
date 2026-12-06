@@ -1,5 +1,5 @@
-// Synthetic threads for the transcript's scroll judge and tests: pi transcripts shaped like the
-// recorded ones (judges/fixtures/transcripts), long enough to give thousands of rows, and a reply
+// Synthetic threads for the transcript's tests: pi transcripts shaped like the recorded ones
+// (packages/client-logic/fixtures/transcripts), long enough to give thousands of rows, and a reply
 // that streams the way pi-durable's `pi.live` doc grows, then commits and gives way to the next.
 // The streamed reply carries a short fence whose language arrives a frame after its backticks, in
 // a language the history never uses, and a 300-line TypeScript fence.

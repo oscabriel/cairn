@@ -1,7 +1,6 @@
 // pi-ai's faux provider as the brain's models, for tests, judges and the dev server: the layer
 // (`FauxModels.layer`) gives a `ModelSource` whose only model is `faux/scripted`, and its handle,
-// through which a test scripts the answers. A test double: the deployed brain never loads it
-// (`main.test.ts` walks `main.ts`'s imports).
+// through which a test scripts the answers. A test double: the deployed brain never loads it.
 
 import type { ModelRef } from "@cairn/protocol/Models";
 import type {

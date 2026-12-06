@@ -1,5 +1,4 @@
-// Judges `automation/no-ambient-nondeterminism` on code shapes the repo-level probe in
-// judges/lint-rules.test.ts does not reach: shadowed globals, `globalThis` access, WebCrypto's
+// Judges `automation/no-ambient-nondeterminism` on its code shapes: shadowed globals, `globalThis` access, WebCrypto's
 // `subtle` and every way `node:crypto` randomness can be imported.
 
 import { assert, describe, it } from "@effect/vitest";

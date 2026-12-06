@@ -1,9 +1,8 @@
 // Scene tests for the Phase 1 surfaces the views redraw (plan look track L7): the composer
 // and hero, the transcript's fold line with its tally, and the words typed on a request card that
 // closed carried into the composer's draft. The settings page's Views row is held beside the page's
-// other tests (`settings/Settings.test.ts`). The look rules (`judges/look.ts capture --strict`)
-// judge their sizes, rings and spills in a real browser; these hold the hooks, the words and the
-// wiring.
+// other tests (`settings/Settings.test.ts`). These hold the hooks, the words and the wiring; sizes,
+// rings and spills need a real browser.
 
 import type { FoldTraceSegment } from "@cairn/client-logic/FoldTrace";
 import { assert, describe, it } from "@effect/vitest";

@@ -1,8 +1,7 @@
 /*
  * The `next` views' design tokens (ADR 0040, plan look track L2 and L2b, surfaces note "Tokens and
  * where they live"). Every colour, size, duration, layer and shadow the `next` views use is named
- * here; views use only these names (judges/contrast.test.ts fails on a palette utility or a colour
- * literal anywhere else in `next/`).
+ * here; views use only these names, never a palette utility or a colour literal.
  *
  * The look is Paper and ink (the user, 2026-11-13), after Stone revised (2026-10-29): one sheet of
  * paper, off-white by day and a neutral off-black by night, with ink the other of the two. Every

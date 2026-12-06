@@ -2,8 +2,7 @@
 // and `openai-codex` are never read from it, every OAuth credential and every subscription token is
 // ignored, and nothing is ever written to it. `openai-codex` is served and written only by Cairn's
 // own OAuth source. Assertions are on provider ids and types only, never on a key's value. Every
-// case reads a fixture file in a temporary folder; the user's real auth.json is judged by
-// `judges/pi-readonly.sh`, outside the gate.
+// case reads a fixture file in a temporary folder, never the user's real auth.json.
 
 import {
   existsSync,

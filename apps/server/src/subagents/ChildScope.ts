@@ -2,13 +2,13 @@
 // `Layer.build` (and so `Effect.provide` of a layer) builds into a fork of the map around it, which
 // answers from every entry the root or an enclosing scope already holds, and `LayerMap.make` builds
 // every key into one shared fork. Built from inside the brain's runtime, a subagent's or a workflow
-// node's scope would be handed its parent's instance (`brain/MemoMapIsolation.test.ts` pins this).
+// node's scope would be handed its parent's instance.
 //
 // So anything Cairn builds per subagent, child thread or workflow node (a workspace lease, a
 // budget meter, an Executor narrowing) goes through `ChildScope.build`: a scope of its own, forked
 // from the caller's so it closes with the child's lifecycle, and a fresh memo map. Nothing under
 // `subagents/` or `workflows/` calls `Layer.build`, `Effect.provide` with a layer or `LayerMap.make`
-// directly; `ChildScope.test.ts` scans for them.
+// directly.
 
 import { Effect, Exit, Layer, Scope } from "effect";
 import type { Context } from "effect";

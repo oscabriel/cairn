@@ -4,11 +4,10 @@
 // `Upgrade` is hop-by-hop and Caddy's auth subrequest never sees it), no cross-site request but a
 // top-level page load, and none at all on `/api` (403). `/api` answers are `no-store` unless their
 // route set a cache policy. `/api` is matched as the router reads it (any case, percent-decoded,
-// repeated slashes collapsed), so `/API`, `//api` and `/%61pi` get the same rules (T23). Three
+// repeated slashes collapsed), so `/API`, `//api` and `/%61pi` get the same rules (T23). Two
 // loopback routes sit outside the host and identity rules, each for its one method:
-// `GET /_cairn/auth` (Caddy's own subrequest, which carries the peer it judges), `GET
-// /_cairn/health` and `POST /_cairn/notify/nightly-failed` (which refuse anything that came
-// through Caddy itself; `push/NightlyFailedRoute.ts`).
+// `GET /_cairn/auth` (Caddy's own subrequest, which carries the peer it judges) and `GET
+// /_cairn/health` (which refuses anything that came through Caddy itself).
 // The Origin rule is cairn-v1 `apps/server/src/Http.ts` at 1a5cd4a, line 54.
 
 import { Effect, Option } from "effect";
@@ -24,7 +23,6 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const SELF_GUARDED = new Map([
   ["/_cairn/auth", "GET"],
   ["/_cairn/health", "GET"],
-  ["/_cairn/notify/nightly-failed", "POST"],
 ]);
 
 /** A percent-decoded path, or the path itself when its escapes are malformed. */

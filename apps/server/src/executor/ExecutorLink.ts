@@ -30,7 +30,7 @@
 //
 // Only `main.ts` composes `ExecutorLink.layer`; dev and judge brains compose `FakeExecutorLink`
 // (`FakeExecutor.ts`), a fake Executor on a loopback port with a grant in memory, and tests that
-// need no Executor compose `layerDisabled` (Composition.test.ts greps for both rules).
+// need no Executor compose `layerDisabled`.
 //
 // Ported from cairn-v1, apps/server/src/Executor.ts at 1a5cd4a (`makeConnection`, `call`, `lose`,
 // `ping`, `check`, `connect`, `callback`, `CairnOAuthProvider`). Changed: one grant from the

@@ -139,7 +139,7 @@ export const hostLayer = (fixture: HostFixture, policy: PiHostPolicy) =>
 /**
  * A brain on the faux model with the production set, whose `cairn.pi-tools` extension comes from
  * `host`, and the host itself. `model` is what the faux model is built with, when a caller needs
- * other settings than the kit's (a kill judge needs retries on: see `judges/fixtures/pi-host`).
+ * other settings than the kit's (a brain that gets killed needs retries on).
  */
 export const brainLayer = <E>(
   host: Layer.Layer<PiHost, E>,

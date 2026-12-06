@@ -1,6 +1,5 @@
 // The measured list's rules (ADR 0041): what counts in the scroll range, what is drawn, parked or
-// measured off-screen, and how measurements land. The scrolling itself is judged in a browser by
-// judges/transcript-scroll.ts.
+// measured off-screen, and how measurements land.
 
 import { assert, describe, it } from "@effect/vitest";
 

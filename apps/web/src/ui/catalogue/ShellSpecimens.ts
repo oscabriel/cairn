@@ -2,9 +2,8 @@
 // sidebar list with its project thread and managed threads, the list of a project with no project
 // thread, the chat header on the project thread and on a managed thread, the hold banners, the
 // scratch overlay empty and holding a thread (with the real composer, U-16), the refresh confirm
-// and the usage page, each over the shell fixture (`shell/ShellFixtures.ts`), so
-// `judges/look-rules.ts` holds them to the rules. Their Messages go nowhere: the catalogue shows
-// states, it does not run the shell.
+// and the usage page, each over the shell fixture (`shell/ShellFixtures.ts`). Their Messages go
+// nowhere: the catalogue shows states, it does not run the shell.
 //
 // The shell's views send the shell's Messages and the composer's the composer's, so each is drawn
 // by a small component of its own (`ShellSpecimen`, `ScratchComposer`) whose `update` keeps

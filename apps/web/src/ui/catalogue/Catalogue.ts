@@ -1,13 +1,13 @@
 // The look catalogue (`/__look`, dev builds only): every primitive in every state, in the
 // one look (Stone revised) in dark or light, picked by the switch at its top or by `?theme=` in its
-// address. It is the page `judges/look-rules.ts` judges at 390 and 1,440 px and the one the look
-// tool screenshots; it draws with the design tokens only, so a token change shows here first.
+// address. It is the page for the look rounds; it draws with the design tokens only, so a token
+// change shows here first.
 //
 // Each primitive has its section (`data-testid="look-<primitive>"`) and each state its specimen
 // (`data-look-state="<primitive>/<state>"`), so a judge or a screenshot can name one. Hover and
 // focus are shown without a pointer or a keyboard through the primitives' `data-hover` and
 // `data-focus` hooks. The production build never includes this page: its only entry is
-// `apps/web/index.html`, and `Budget.test.ts` fails if any emitted file carries the catalogue.
+// `apps/web/index.html`.
 
 import { HOLD_LABELS, THREAD_LABELS } from "@cairn/client-logic/ThreadState";
 import { Option, Schema } from "effect";

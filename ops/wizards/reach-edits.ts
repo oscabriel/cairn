@@ -9,8 +9,7 @@
 //   site-level directive runs before every `handle`, hand-written or porch's, so porch needs no
 //   guard setting of its own. The guard matches case-insensitively, as Caddy's `host` matchers
 //   do: a case-sensitive guard lets `Host: PLANS.gneiss.run` past it to a handle that still
-//   serves it. An older, case-sensitive guard is replaced in place. `judges/owner-guard.ts` runs
-//   it in a throwaway Caddy.
+//   serves it. An older, case-sensitive guard is replaced in place.
 // - `rename-plans`: the hand-written `@plans` matcher becomes `@owner_plans`. porch names its
 //   artifacts porch `plans`, and two `@plans` matchers in one site do not validate. The
 //   hand-written handle keeps serving the same folder with `Cache-Control: no-cache`; porch's

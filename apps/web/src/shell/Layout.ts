@@ -17,7 +17,7 @@
 //
 // The work panel, the goal panel, the refresh confirm, the add-project picker and the rename and
 // remove dialog each load as their own chunk (`Component.lazy`): nothing here imports them
-// statically, so a cold load never fetches them (`Budget.test.ts`).
+// statically, so a cold load never fetches them.
 
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { Option, Predicate, Schema } from "effect";

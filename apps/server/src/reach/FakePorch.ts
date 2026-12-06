@@ -1,7 +1,7 @@
 // A fake porch for tests and the judge and dev brains (moved out of `PorchClient.ts`, so the
 // deployed brain, which loads `PorchClient.ts`, loads no fake; ADR 0053). It refuses what porch
-// refuses with the client's own input checks, and `judges/porch-contract.ts` holds it to the real
-// binary through `PorchScenarios.ts`.
+// refuses with the client's own input checks, and `PorchClient.test.ts` runs the porch contract
+// (`PorchScenarios.ts`) on it.
 
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -66,10 +66,10 @@ interface FakeState {
 }
 
 /**
- * A faithful in-memory porch, measured against porch 0.0.0 by `judges/porch-contract.ts`: the same
- * receipts and refusal codes, a file's hash is the sha256 of its bytes, a refused reload changes
- * nothing, and (as porch does) `publish` overwrites a file at the target that it never published.
- * Service porches list as `dark`, since nothing answers behind a fake.
+ * A faithful in-memory porch, measured against porch 0.0.0: the same receipts and refusal codes,
+ * a file's hash is the sha256 of its bytes, a refused reload changes nothing, and (as porch does)
+ * `publish` overwrites a file at the target that it never published. Service porches list as
+ * `dark`, since nothing answers behind a fake.
  */
 export const makeFakePorch = Effect.fnUntraced(function* (
   options: FakePorchOptions

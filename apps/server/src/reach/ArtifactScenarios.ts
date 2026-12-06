@@ -1,6 +1,6 @@
-// The artifact rules as scenarios, run on two stages: `Artifacts.test.ts` runs them over the fake
-// porch, and `judges/reach.ts` over the real binary against a throwaway Caddy. Each scenario uses
-// its own page names, so one stage runs them all in turn over one database and folder.
+// The artifact rules as scenarios: `Artifacts.test.ts` runs them over the fake porch. Each
+// scenario uses its own page names, so one stage runs them all in turn over one database and
+// folder.
 //
 // They hold what docs/phase-2/notes/reach.md R4 asks of the artifact tools: a publish answers the
 // page's URL with the source's bytes on disk; the same bytes again are `changed: false` at the

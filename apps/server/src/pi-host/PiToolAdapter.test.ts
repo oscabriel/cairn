@@ -2,7 +2,7 @@
 // table on hand-built definitions and on the fixture extension loaded through pi's own loader, the
 // running output and result shapes, and that a tool calling what the host does not support fails
 // with the API named while a tool that asks the user is told no. Fixture packages only: the user's
-// real pi-web-access and pi-fff are loaded by `judges/pi-host.ts`, which reads the real install.
+// real pi-web-access and pi-fff are not loaded here.
 
 import path from "node:path";
 

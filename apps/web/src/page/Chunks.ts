@@ -2,7 +2,7 @@
 // settings page, the usage page, the composer's popovers (the model picker and its menus), the
 // add-project picker, the work and goal panels, the refresh confirm and the rename and remove
 // dialog. Each is a `Component.lazy`, fetched the first time it is placed; their state, Messages
-// and updates stay in the entry (`Budget.test.ts` judges that they are chunks).
+// and updates stay in the entry.
 //
 // Every chunk is fetched once more ahead of need a second after the page is interactive
 // (`WarmChunks`), so a later open draws at once and the load judge's count of requests before

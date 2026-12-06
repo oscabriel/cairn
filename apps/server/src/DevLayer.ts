@@ -1,7 +1,6 @@
 // The development brain's harness: the scripted harness (echoing model, in-memory store) behind
 // the seam, the dev default (`dev-main.ts`), and the scripted brain judges and tests run the app
-// over. A test double: the deployed brain never loads this module (`main.test.ts` walks `main.ts`'s
-// imports).
+// over. A test double: the deployed brain never loads this module.
 
 import { Effect, Layer } from "effect";
 

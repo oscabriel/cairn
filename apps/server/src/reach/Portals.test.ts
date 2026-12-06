@@ -1,8 +1,7 @@
 // Portals over a fake systemd (`makeFakeUnits`), the fake porch and a migrated in-memory
 // cairn.sqlite: the open sequence and its reruns, a crash after each step (the kill matrix of the
 // reach note, R5) ending open on a rerun or with nothing left after the repair and a close, the
-// limits, close and start, the boot reconcile and the sweep. `judges/reach-restart.sh` runs the same
-// matrix against real units, a real porch and a throwaway Caddy.
+// limits, close and start, the boot reconcile and the sweep.
 
 import path from "node:path";
 

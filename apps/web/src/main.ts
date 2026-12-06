@@ -2,8 +2,7 @@
 // the first update: the route the Router opened at, the shell the server inlined as boot data, and
 // the outbox saved on this device. The socket is opened before anything else loads
 // (`openEarlySocket`), and the page marks itself interactive once the app's first frame is drawn.
-// A dev build logs every view that takes over a frame (`SLOW_VIEW_PREFIX`), which the typing judge
-// counts while it types.
+// A dev build logs every view that takes over a frame (`SLOW_VIEW_PREFIX`).
 
 import { BrowserKeyValueStore } from "@effect/platform-browser";
 import { Effect, Layer } from "effect";
@@ -37,7 +36,7 @@ const props = Effect.gen(function* () {
   };
 });
 
-/** How a slow phase's log line starts; `judges/typing.ts` reads the lines that start so. */
+/** How a slow view's log line starts. */
 const SLOW_VIEW_PREFIX = "[effect/ui] Slow view:";
 
 const SLOW_FLUSH_PREFIX = "[effect/ui] Slow flush:";

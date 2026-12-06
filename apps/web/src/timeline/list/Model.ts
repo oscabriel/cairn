@@ -32,13 +32,13 @@ import { Predicate, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 
 /**
- * The judges' broken controls (judges/transcript-scroll.ts), off in the app: `estimate` lays out
- * rows the list never drew at an estimated height, `reflow` keeps the raw `scrollTop` through a
- * width change, `anchor` lets a change above the reader move what they see, and `extend` draws the
- * window around the reported `scrollTop` rather than the reader's row, which lags a render behind
- * history joining above, `bookmark` keeps only the reader's row through a width change, not the
- * character being read, and `wheel` stops following on any wheel or key input up, even input a
- * nested scroller takes or that cannot move the list.
+ * The list's broken controls, off in the app: `estimate` lays out rows the list never drew at an
+ * estimated height, `reflow` keeps the raw `scrollTop` through a width change, `anchor` lets a
+ * change above the reader move what they see, and `extend` draws the window around the reported
+ * `scrollTop` rather than the reader's row, which lags a render behind history joining above,
+ * `bookmark` keeps only the reader's row through a width change, not the character being read, and
+ * `wheel` stops following on any wheel or key input up, even input a nested scroller takes or that
+ * cannot move the list.
  */
 export const BrokenControl = Schema.Literals([
   "none",

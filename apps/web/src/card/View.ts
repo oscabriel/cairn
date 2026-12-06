@@ -27,8 +27,8 @@
 //
 // Decline opens a reason field first. A request answered elsewhere while it showed leaves a closed
 // notice with its settled line. A child's escalated question (a mirror, ADR 0027) links to the child
-// that asked ("Open subagent", plan 6D). Hooks for the judges (`judges/surfaces.ts`):
-// `data-testid` on the card and its parts, `data-action` on every control.
+// that asked ("Open subagent", plan 6D). Hooks for browser automation: `data-testid` on the card
+// and its parts, `data-action` on every control.
 //
 // `RequestCardComponent` is the card as an `effect/ui` component: its props are the parent's
 // context and the composer's activity (`RequestCardProps`), and a change of either reaches its

@@ -87,7 +87,7 @@ export const VISIBLE_DOCUMENTS: ReadonlyArray<string> = [
 /**
  * A value of encoded type `T` as a pi-durable writer holds it: the same plain JSON, mutable, since a
  * transaction hands out a draft to change in place. A document schema's `Encoded` type is already
- * plain JSON (no transformations, `JsonSchema.test.ts` holds that), so this is the only declaration
+ * plain JSON (no transformations), so this is the only declaration
  * a writer needs.
  */
 export type PlainJson<T> = T extends string | number | boolean | null

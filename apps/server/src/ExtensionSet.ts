@@ -70,7 +70,7 @@ export const ExtensionSet = {
     sources,
     hooks
   ).pipe(Layer.provide(dependencies)),
-  /** The production set plus `extra`, for `judge-main.ts` and tests. */
+  /** The production set plus `extra`, for tests. */
   withExtra: (extra: ReadonlyArray<CairnExtension>) =>
     Extensions.fromFeatures<never, SourceServices, never>(
       [...sources, ...extra.map((extension) => Effect.succeed(extension))],

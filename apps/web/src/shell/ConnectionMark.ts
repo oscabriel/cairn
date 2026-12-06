@@ -1,9 +1,9 @@
 // The connection mark (GLOSSARY "Connection mark"): the chat header's one quiet word for a socket
 // that is not live, a spinner in the waiting tone and its word: Connecting on the page's first dial,
 // Reconnecting while it dials again or waits to, Catching up while the shell stream brings the page
-// current. While the page is live the mark stays in the document, visually hidden, so a judge
-// (`judges/reconnect.ts`, `judges/dev-smoke.ts`, the durability page) can wait for Live; its
-// `data-state` is the connection state's tag (`connection/Reconnect.ts`).
+// current. While the page is live the mark stays in the document, visually hidden, so browser
+// automation and the durability page can wait for Live; its `data-state` is the connection state's
+// tag (`connection/Reconnect.ts`).
 
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";

@@ -1,9 +1,8 @@
-// Artifacts over the fake porch: every artifact scenario (`ArtifactScenarios.ts`, the same ones
-// `judges/reach.ts` runs on the real binary) with its broken control failing, then what only the
-// service sees: the project slug, the size cap, the owner-only staging folder, a rerun after a
-// crash between the claim and porch, the restore and revoke crash windows over a porch that
-// answers `changed: false` from its registry alone (as porch 0.0.0 does), the fault-spec parser,
-// and `reach.list` with a portal row beside the artifacts.
+// Artifacts over the fake porch: every artifact scenario (`ArtifactScenarios.ts`) with its broken
+// control failing, then what only the service sees: the project slug, the size cap, the owner-only
+// staging folder, a rerun after a crash between the claim and porch, the restore and revoke crash
+// windows over a porch that answers `changed: false` from its registry alone (as porch 0.0.0
+// does), the fault-spec parser, and `reach.list` with a portal row beside the artifacts.
 
 import { createHash } from "node:crypto";
 import path from "node:path";

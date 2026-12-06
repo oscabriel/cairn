@@ -24,8 +24,7 @@ const vitestForEffect = {
 // Library boundaries (coding standard S42 as amended, plan D54). Each library may be imported only
 // in its zone; everywhere else the import fails lint. Overrides do not merge a rule's options, so
 // each zone below lists the full set of libraries it still refuses, and a file that sits in two
-// zones is covered by a later, more specific zone. `judges/lint-boundaries.test.ts` proves each
-// restriction fires.
+// zones is covered by a later, more specific zone.
 type Library =
   | "agentSdk"
   | "anthropicOAuth"
@@ -41,14 +40,14 @@ const restrictions = {
       {
         name: "@earendil-works/pi-durable",
         message:
-          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files, in judges/fixtures/ and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, reach/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
+          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, reach/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
       },
     ],
     patterns: [
       {
         group: ["@earendil-works/pi-durable/**"],
         message:
-          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files, in judges/fixtures/ and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, reach/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
+          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, reach/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
       },
     ],
   },
@@ -219,9 +218,6 @@ const zones: ReadonlyArray<{
     files: [server("skills/**/*Extension.ts")],
     allowed: ["durable", "piAi", "codingAgent"],
   },
-  { files: ["judges/fixtures/**"], allowed: ["durable", "piAi"] },
-  // The bridge judge drives a bare pi-durable Harness with the real bridge (3F).
-  { files: ["judges/claude-live.ts"], allowed: ["durable", "piAi"] },
   // The dependency smoke test checks the installed names of every library.
   {
     files: [server("smoke.test.ts")],
@@ -233,9 +229,6 @@ const boundaryOverrides = zones.map(({ files, allowed }) => ({
   files,
   rules: refuseAllBut(allowed),
 }));
-
-// Brand leftovers from t3code (plan D24) are judged by `judges/brand.test.ts`, which skips port
-// headers; a lint rule cannot tell a header from code.
 
 const coreIgnores = core.ignorePatterns ?? [];
 
@@ -288,12 +281,6 @@ export default defineConfig({
       },
     },
     {
-      // Judges watch the real system from outside: they wait on wall-clock deadlines and name
-      // their probes with real randomness, where TestClock and a seeded Random would lie.
-      files: ["judges/**"],
-      rules: { "automation/no-ambient-nondeterminism": "off" },
-    },
-    {
       // Code the app's layers built runs its Effects on their context (coding standard S43).
       files: ["apps/server/src/**", "packages/bridge/src/**"],
       rules: { "automation/no-bare-effect-run": "error" },
@@ -304,7 +291,6 @@ export default defineConfig({
       files: [
         server("main.ts"),
         server("dev-main.ts"),
-        server("judge-main.ts"),
         server("attachments/ExtractWorker.ts"),
         server("brain/conformance/**"),
         "**/fixtures/**",
@@ -315,11 +301,7 @@ export default defineConfig({
     },
     {
       // A test's own Vitest limit scales by the test slack (`testLimit`, glossary: Test slack).
-      files: [
-        server("**/*.test.ts"),
-        "judges/lib/**/*.test.ts",
-        "tools/**/*.test.ts",
-      ],
+      files: [server("**/*.test.ts"), "tools/**/*.test.ts"],
       rules: { "automation/no-raw-test-limit": "error" },
     },
     ...boundaryOverrides,

@@ -61,5 +61,4 @@ overrides:
   "@effect/platform-node-shared": 4.2.0
 
 onlyBuiltDependencies:
-  - lefthook
   - workerd

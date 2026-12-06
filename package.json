@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare": "effect-tsgo patch --oxlint && lefthook install",
+    "prepare": "effect-tsgo patch --oxlint",
     "fmt": "oxfmt",
     "lint": "oxlint",
     "typecheck": "tsc --noEmit -p . && pnpm -r --if-present typecheck",
@@ -35,7 +35,6 @@
     "@oxlint/plugins": "catalog:",
     "@types/node": "26.6.11",
     "happy-dom": "catalog:",
-    "lefthook": "2.3.1",
     "oxfmt": "0.81.0",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",

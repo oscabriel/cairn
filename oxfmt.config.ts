@@ -10,8 +10,6 @@ export default defineConfig({
     ...ultraciteIgnores,
     ".agents/**",
     ".claude/**",
-    // The phase plan and its notes are prose kept as written; oxfmt rewrites markdown inline code.
-    "docs/phase-1/**",
     "tools/oxlint/anti-slop/**",
     "pnpm-lock.yaml",
   ],

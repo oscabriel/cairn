@@ -12,7 +12,7 @@ Phases 0 to 2 are done: the brain runs on the Beelink as a user unit, the web ap
 - `GLOSSARY.md`: Cairn's words.
 - `docs/decisions/`: why it is shaped this way, one ADR per decision.
 - `docs/coding-standards.md`: the standard.
-- `docs/phase-<n>/`: each phase's plan, area notes and integration notes.
+- `docs/phase-3/`: the current phase's plan and area notes. Phases 1 and 2 are in git history (`AGENTS.md` says where).
 
 ## Running it
 

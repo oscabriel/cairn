@@ -2,6 +2,8 @@
 
 One person's agent harness control plane: a web app whose brain (pi-durable) runs on the Beelink and whose arms reach out to Cloudflare. The brief, requirements, targets and build order live in `~/Developer/agent-artifacts/cairn/v2/KICKOFF.md`; frozen research sits beside it in `research/`. Read the kickoff before starting a phase, and the research report for an area before designing in it.
 
+`docs/phase-1/` and `docs/phase-2/`, the plans, wave logs and area notes of the finished phases, were removed on 2026-12-06 (ADR 0059). Where this file, an ADR or a comment cites one, read it from history: `git show 1d510f0:docs/phase-2/plan.md`.
+
 ## Where the kickoff was amended
 
 The kickoff is the brief, not the current state. Where a line below disagrees with it, this table wins.

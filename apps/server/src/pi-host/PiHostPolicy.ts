@@ -84,10 +84,16 @@ const noEnv = () => new Map<string, string>();
  *   them; a `lockProxy` setting read from `~/.pi/web-search.json`; a GitHub clone's default folder
  *   follows `TMPDIR` (still `/tmp` for the deployed unit); no new child process or dependency, and
  *   no install script.
+ * - 0.48 (2026-12-06, the registry's 0.48.0, integrity matching the user's install): the same
+ *   tools; the search curator's server/page is now lazy-loaded only when opened; three explicit-only
+ *   providers (`api.specstream.ai`, `api.autom.dev`, `api.cloro.dev`) reached only when named or
+ *   routed; DuckDuckGo bot-check cooldown shared via `duckduckgo-cooldown.json` beside
+ *   `web-search.json` (never in `~/.pi/agent`, written only after a DuckDuckGo bot check); no new
+ *   child process, runtime dependency or install script.
  */
 const webAccess: PiPackagePolicy = {
   name: "pi-web-access",
-  versions: ["0.46.x", "0.47.x"],
+  versions: ["0.46.x", "0.47.x", "0.48.x"],
   scope: "brain",
   flags: noFlags,
   // Its fetch cache lives under ~/.pi otherwise; `PI_CODING_AGENT_DIR` stays unset, or the cache

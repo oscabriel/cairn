@@ -34,8 +34,15 @@ describe("the version range", () => {
 });
 
 describe("the brain's allowlist", () => {
-  it("admits pi-web-access at each vetted minor, 0.46 and 0.47", () => {
-    for (const version of ["0.46.0", "0.46.4", "0.47.0", "0.47.3"]) {
+  it("admits pi-web-access at each vetted minor, 0.46, 0.47 and 0.48", () => {
+    for (const version of [
+      "0.46.0",
+      "0.46.4",
+      "0.47.0",
+      "0.47.3",
+      "0.48.0",
+      "0.48.2",
+    ]) {
       assert.strictEqual(
         decision("pi-web-access", Option.some(version)),
         "Allowed",
@@ -45,7 +52,7 @@ describe("the brain's allowlist", () => {
   });
 
   it("skips pi-web-access at a minor nobody vetted, or an unreadable version", () => {
-    for (const version of ["0.45.0", "0.48.0", "1.0.0"]) {
+    for (const version of ["0.45.0", "0.49.0", "1.0.0"]) {
       assert.strictEqual(
         decision("pi-web-access", Option.some(version)),
         "OutOfRange",

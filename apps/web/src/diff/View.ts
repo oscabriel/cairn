@@ -6,10 +6,13 @@
 // Layout follows t3code's DiffPanel (github.com/pingdotgg/t3code,
 // apps/web/src/components/DiffPanel.tsx at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92) in spirit only:
 // a header with the scope and whitespace switches and a close button; no split view (D31). A patch
-// is parsed once, outside the Model; each file is a keyed lazy view that redraws only when its own
+// is parsed once, outside the Model; each file is an `h.lazy` view that redraws only when its own
 // lines, tokens or selection change; a file's shown lines are tokenized together into the
-// transcript's token cache by the file's Mount, a slice at a time, never by a render; and the panel
+// transcript's token cache by the file's mount, a slice at a time, never by a render; and the panel
 // shows at most `MAX_TOTAL_LINES` lines across its files.
+//
+// This module is the panel's own chunk (plan D46): the thread page loads `DiffPanelComponent` with
+// `Component.lazy` the first time the panel opens, and imports nothing from here statically.
 
 import { buildTurnDiffTree, parsePatch } from "@cairn/client-logic/DiffTree";
 import type {
@@ -18,24 +21,31 @@ import type {
   PatchHunk,
   PatchLine,
 } from "@cairn/client-logic/DiffTree";
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
-import { Option } from "effect";
-import { Submodel } from "foldkit";
-import { createKeyedLazy, createLazy } from "foldkit/html";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { Option, Stream } from "effect";
+import { Mount, Subscription } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { icon } from "../composer/Icon.ts";
 import { cachedTokensOf, languageOf } from "../timeline/markdown/Highlight.ts";
 import type { TokenLines } from "../timeline/markdown/Highlight.ts";
+import type { Child } from "../ui/Child.ts";
 import { X } from "../ui/Phosphor.ts";
 import { diffStatLabel, hasNonZeroStat } from "./Card.ts";
-import { fileElementId, LoadDiffHighlighting } from "./Command.ts";
-import { Message } from "./Message.ts";
-import { DiffLoad } from "./Model.ts";
-import type { DiffScope, Model } from "./Model.ts";
+import {
+  fileElementId,
+  fileElementRef,
+  highlightMessage,
+  LoadDiffHighlighting,
+} from "./Command.ts";
+import { DiffPanelEvents, DiffPanelMessage } from "./Message.ts";
+import { DiffLoad, DiffPanelModel, DiffPanelProps } from "./Model.ts";
+import type { DiffScope } from "./Model.ts";
 import { button, buttonDefaults } from "./PanelButton.ts";
+import { initFromProps, update } from "./Update.ts";
 
-type H = HtmlBuilder<Message>;
+type H = Html.H<DiffPanelMessage>;
+
+type Node = Child<DiffPanelMessage>;
 
 /** The most lines one file renders; the rest is summarized, so a huge file cannot stall the page. */
 export const MAX_RENDERED_LINES = 2000;
@@ -79,23 +89,20 @@ const LINE_CLASS: Readonly<Record<PatchLine["kind"], string>> = {
   note: "text-muted-foreground italic",
 };
 
-const numberCell = (h: H, value: Option.Option<number>): Html =>
-  h.span(
-    [
-      h.AriaHidden(true),
-      h.Class(
-        "w-10 shrink-0 select-none pr-2 text-right text-muted-foreground/70 tabular-nums"
-      ),
-    ],
-    [Option.match(value, { onNone: () => "", onSome: String })]
-  );
+const numberCell = (h: H, value: Option.Option<number>) =>
+  h.span
+    .attr("aria-hidden", "true")
+    .class(
+      "w-10 shrink-0 select-none pr-2 text-right text-muted-foreground/70 tabular-nums"
+    )
+    .children(Option.match(value, { onNone: () => "", onSome: String }));
 
 const tokenContent = (
   h: H,
   line: PatchLine,
   tokens: Option.Option<TokenLines>,
   index: number
-): ReadonlyArray<Html | string> =>
+): ReadonlyArray<Node> =>
   Option.match(
     Option.flatMap(tokens, (lines) => Option.fromNullishOr(lines[index])),
     {
@@ -104,22 +111,13 @@ const tokenContent = (
         pieces.map((token) =>
           Option.isNone(token.light) && Option.isNone(token.dark)
             ? token.content
-            : h.span(
-                [
-                  h.Class("text-(--shiki-light) dark:text-(--shiki-dark)"),
-                  h.Style({
-                    ...Option.match(token.light, {
-                      onNone: () => ({}),
-                      onSome: (color) => ({ "--shiki-light": color }),
-                    }),
-                    ...Option.match(token.dark, {
-                      onNone: () => ({}),
-                      onSome: (color) => ({ "--shiki-dark": color }),
-                    }),
-                  }),
-                ],
-                [token.content]
-              )
+            : h.span
+                .class("text-(--shiki-light) dark:text-(--shiki-dark)")
+                .style({
+                  "--shiki-light": Option.getOrUndefined(token.light),
+                  "--shiki-dark": Option.getOrUndefined(token.dark),
+                })
+                .children(token.content)
         ),
     }
   );
@@ -182,7 +180,8 @@ interface ParsedPatch {
 /** The last patch parsed; the view parses once per patch, not once per render. */
 const parsed = new Map<"last", ParsedPatch>();
 
-const parsedPatch = (patch: string): ParsedPatch => {
+/** `patch` parsed for the panel: the same object while the patch is the same. */
+export const parsedPatch = (patch: string): ParsedPatch => {
   const last = parsed.get("last");
 
   if (last?.patch === patch) {
@@ -218,61 +217,42 @@ const hunkView = (
   h: H,
   shown: ShownHunk,
   tokens: Option.Option<TokenLines>
-): Html => {
+) => {
   let codeIndex = shown.codeStart - 1;
 
-  return h.div(
-    [h.DataAttribute("slot", "diff-hunk")],
-    [
-      h.div(
-        [
-          h.Class(
-            "bg-muted/40 px-3 py-1 font-mono text-muted-foreground text-xs"
-          ),
-        ],
-        [shown.hunk.header]
-      ),
-      ...shown.lines.map((line) => {
-        codeIndex += line.kind === "note" ? 0 : 1;
+  return h.div.attr("data-slot", "diff-hunk").children(
+    h.div
+      .class("bg-muted/40 px-3 py-1 font-mono text-muted-foreground text-xs")
+      .children(shown.hunk.header),
+    ...shown.lines.map((line) => {
+      codeIndex += line.kind === "note" ? 0 : 1;
 
-        const content =
-          line.kind === "note"
-            ? [line.text]
-            : tokenContent(h, line, tokens, codeIndex);
+      const content =
+        line.kind === "note"
+          ? [line.text]
+          : tokenContent(h, line, tokens, codeIndex);
 
-        return h.div(
-          [
-            h.DataAttribute("kind", line.kind),
-            h.Class(`flex min-w-fit ${LINE_CLASS[line.kind]}`),
-          ],
-          [
-            numberCell(h, line.oldNumber),
-            numberCell(h, line.newNumber),
-            h.span(
-              [
-                h.AriaHidden(true),
-                h.Class("w-4 shrink-0 select-none text-muted-foreground"),
-              ],
-              [SIGN[line.kind]]
-            ),
-            h.span(
-              [h.Class("whitespace-pre pr-3")],
-              [
-                ...onlyIf(
-                  line.kind === "added",
-                  h.span([h.Class("sr-only")], ["Added: "])
-                ),
-                ...onlyIf(
-                  line.kind === "removed",
-                  h.span([h.Class("sr-only")], ["Removed: "])
-                ),
-                ...content,
-              ]
-            ),
-          ]
+      return h.div
+        .attr("data-kind", line.kind)
+        .class(`flex min-w-fit ${LINE_CLASS[line.kind]}`)
+        .children(
+          numberCell(h, line.oldNumber),
+          numberCell(h, line.newNumber),
+          h.span
+            .attr("aria-hidden", "true")
+            .class("w-4 shrink-0 select-none text-muted-foreground")
+            .children(SIGN[line.kind]),
+          h.span
+            .class("whitespace-pre pr-3")
+            .children(
+              line.kind === "added" &&
+                h.span.class("sr-only").children("Added: "),
+              line.kind === "removed" &&
+                h.span.class("sr-only").children("Removed: "),
+              ...content
+            )
         );
-      }),
-    ]
+    })
   );
 };
 
@@ -286,116 +266,99 @@ const STATUS_LABEL: Readonly<Record<PatchFile["status"], string>> = {
 /** Stands for no tokens yet as a lazy argument, which compares by reference. */
 const NO_TOKENS: TokenLines = [];
 
+/** The mount that loads a file's grammar and tokenizes its shown lines. */
+const highlighting = (language: string, code: string) =>
+  LoadDiffHighlighting({
+    language,
+    code: code === "" ? Option.none() : Option.some(code),
+  }).pipe(Mount.map((stage) => highlightMessage(language, stage)));
+
 const fileView = (
   h: H,
   shown: ShownFile,
   generation: number,
   selected: boolean,
   tokens: TokenLines
-): Html => {
+) => {
   const { file } = shown;
 
-  return h.section(
-    [
-      // A Mount runs only when its element is created: a new patch gives new file elements.
-      h.Key(`${String(generation)}:${file.path}`),
-      h.Id(fileElementId(file.path)),
-      h.DataAttribute("diff-file", file.path),
-      h.AriaLabel(file.path),
-      h.Class(
-        `overflow-hidden rounded-lg border ${selected ? "border-ring" : "border-border"}`
+  const section = h.section
+    // A mount runs only when its element is created: a new patch gives new file elements.
+    .key(`${String(generation)}:${file.path}`)
+    .id(fileElementId(file.path))
+    .ref(fileElementRef(file.path))
+    .attr("data-diff-file", file.path)
+    .attr("aria-label", file.path)
+    .class(
+      `overflow-hidden rounded-lg border ${selected ? "border-ring" : "border-border"}`
+    );
+
+  const withMount = Option.match(shown.language, {
+    onNone: () => section,
+    onSome: (name) => section.onMount(highlighting(name, shown.code)),
+  });
+
+  const lines = file.binary
+    ? [h.p.class("px-3 py-2 text-muted-foreground").children("Binary file")]
+    : [
+        ...shown.hunks.map((hunk) =>
+          hunkView(
+            h,
+            hunk,
+            tokens === NO_TOKENS ? Option.none() : Option.some(tokens)
+          )
+        ),
+        shown.total > shown.shown &&
+          h.p
+            .class("px-3 py-2 text-muted-foreground")
+            .children(
+              `${String(shown.total - shown.shown)} more lines not shown`
+            ),
+      ];
+
+  return withMount.children(
+    h.header
+      .class(
+        "flex items-center gap-2 border-b bg-secondary px-3 py-1.5 text-xs"
+      )
+      .children(
+        h.span.class("min-w-0 truncate font-mono text-foreground").children(
+          Option.match(file.oldPath, {
+            onNone: () => file.path,
+            onSome: (old) => `${old} → ${file.path}`,
+          })
+        ),
+        h.span
+          .class("text-muted-foreground")
+          .children(STATUS_LABEL[file.status]),
+        hasNonZeroStat(file.stat) &&
+          h.span
+            .class("ml-auto shrink-0")
+            .children(diffStatLabel(h, file.stat, "inline"))
       ),
-      ...Option.match(shown.language, {
-        onNone: () => [],
-        onSome: (name) => [
-          h.OnMount(
-            LoadDiffHighlighting({
-              language: name,
-              code: shown.code === "" ? Option.none() : Option.some(shown.code),
-            })
-          ),
-        ],
-      }),
-    ],
-    [
-      h.header(
-        [
-          h.Class(
-            "flex items-center gap-2 border-b bg-secondary px-3 py-1.5 text-xs"
-          ),
-        ],
-        [
-          h.span(
-            [h.Class("min-w-0 truncate font-mono text-foreground")],
-            [
-              Option.match(file.oldPath, {
-                onNone: () => file.path,
-                onSome: (old) => `${old} → ${file.path}`,
-              }),
-            ]
-          ),
-          h.span(
-            [h.Class("text-muted-foreground")],
-            [STATUS_LABEL[file.status]]
-          ),
-          hasNonZeroStat(file.stat)
-            ? h.span(
-                [h.Class("ml-auto shrink-0")],
-                [diffStatLabel(h, file.stat, "inline")]
-              )
-            : h.empty,
-        ]
-      ),
-      h.div(
-        [h.Class("overflow-x-auto bg-card py-1 font-mono text-xs leading-5")],
-        file.binary
-          ? [h.p([h.Class("px-3 py-2 text-muted-foreground")], ["Binary file"])]
-          : [
-              ...shown.hunks.map((hunk) =>
-                hunkView(
-                  h,
-                  hunk,
-                  tokens === NO_TOKENS ? Option.none() : Option.some(tokens)
-                )
-              ),
-              shown.total > shown.shown
-                ? h.p(
-                    [h.Class("px-3 py-2 text-muted-foreground")],
-                    [
-                      `${String(shown.total - shown.shown)} more lines not shown`,
-                    ]
-                  )
-                : h.empty,
-            ]
-      ),
-    ]
+    h.div
+      .class("overflow-x-auto bg-card py-1 font-mono text-xs leading-5")
+      .children(...lines)
   );
 };
-
-const fileLazy = createKeyedLazy();
-
-const treeLazy = createLazy();
 
 const treeRows = (
   h: H,
   nodes: ReadonlyArray<DiffTreeNode>,
   depth: number,
   selected: Option.Option<string>
-): ReadonlyArray<Html> =>
-  nodes.flatMap((node) => {
+): ReadonlyArray<Node> =>
+  nodes.flatMap((node): ReadonlyArray<Node> => {
     const padding = { paddingLeft: `${String(8 + depth * 14)}px` };
 
     if (node.kind === "directory") {
       return [
-        h.div(
-          [
-            h.Class(
-              "truncate py-1 pr-2 font-mono text-2xs text-muted-foreground/90"
-            ),
-            h.Style(padding),
-          ],
-          [node.name]
-        ),
+        h.div
+          .class(
+            "truncate py-1 pr-2 font-mono text-2xs text-muted-foreground/90"
+          )
+          .style(padding)
+          .children(node.name),
         ...treeRows(h, node.children, depth + 1, selected),
       ];
     }
@@ -403,27 +366,22 @@ const treeRows = (
     const isSelected = Option.contains(selected, node.path);
 
     return [
-      h.button(
-        [
-          h.Type("button"),
-          h.DataAttribute("diff-tree-file", node.path),
-          h.AriaCurrent(isSelected ? "true" : "false"),
-          h.Class(
-            `flex h-7 w-full items-center gap-2 rounded-md pr-2 text-left font-mono text-xs hover:bg-accent/60 ${isSelected ? "bg-accent text-foreground" : "text-foreground/85"}`
-          ),
-          h.Style(padding),
-          h.OnClick(Message.ClickedFile({ path: node.path })),
-        ],
-        [
-          h.span([h.Class("min-w-0 truncate")], [node.name]),
-          hasNonZeroStat(node.stat)
-            ? h.span(
-                [h.Class("ml-auto shrink-0 text-3xs")],
-                [diffStatLabel(h, node.stat, "inline")]
-              )
-            : h.empty,
-        ]
-      ),
+      h.button
+        .attr("type", "button")
+        .attr("data-diff-tree-file", node.path)
+        .attr("aria-current", isSelected ? "true" : "false")
+        .class(
+          `flex h-7 w-full items-center gap-2 rounded-md pr-2 text-left font-mono text-xs hover:bg-accent/60 ${isSelected ? "bg-accent text-foreground" : "text-foreground/85"}`
+        )
+        .style(padding)
+        .on("click", DiffPanelMessage.ClickedFile({ path: node.path }))
+        .children(
+          h.span.class("min-w-0 truncate").children(node.name),
+          hasNonZeroStat(node.stat) &&
+            h.span
+              .class("ml-auto shrink-0 text-3xs")
+              .children(diffStatLabel(h, node.stat, "inline"))
+        ),
     ];
   });
 
@@ -431,7 +389,7 @@ const treeView = (
   h: H,
   tree: ReadonlyArray<DiffTreeNode>,
   selected: Option.Option<string>
-): Html => h.div([], treeRows(h, tree, 0, selected));
+) => h.div.children(...treeRows(h, tree, 0, selected));
 
 /** A file's tokens so far, the same array while they do not change; `NO_TOKENS` before any. */
 const tokensOf = (
@@ -448,166 +406,177 @@ const tokensOf = (
 
 const scopeButton = (
   h: H,
-  model: Model,
+  model: DiffPanelModel,
   scope: DiffScope,
   label: string
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.AriaPressed(model.scope === scope ? "true" : "false"),
-      h.Class(
-        `rounded-md px-2 py-1 text-xs ${model.scope === scope ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`
-      ),
-      h.OnClick(Message.ClickedScope({ scope })),
-    ],
-    [label]
-  );
+) =>
+  h.button
+    .attr("type", "button")
+    .attr("aria-pressed", model.scope === scope ? "true" : "false")
+    .class(
+      `rounded-md px-2 py-1 text-xs ${model.scope === scope ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`
+    )
+    .on("click", DiffPanelMessage.ClickedScope({ scope }))
+    .children(label);
 
-const body = (h: H, model: Model): Html =>
+const loadedBody = (h: H, model: DiffPanelModel, patch: string) => {
+  const { files, generation, tree } = parsedPatch(patch);
+
+  if (files.length === 0) {
+    return h.p
+      .attr("data-testid", "diff-status")
+      .class("p-4 text-muted-foreground text-sm")
+      .children(
+        model.scope === "turn"
+          ? "This turn changed no files."
+          : "The thread changed no files."
+      );
+  }
+
+  return h.div.class("flex min-h-0 flex-1 flex-col md:flex-row").children(
+    h.nav
+      .attr("aria-label", "Changed files")
+      .class(
+        "max-h-48 shrink-0 overflow-y-auto border-b p-2 md:max-h-none md:w-64 md:border-r md:border-b-0"
+      )
+      .children(h.lazy(treeView, tree, model.selectedPath)),
+    h.div
+      .attr("data-testid", "diff-files")
+      .class("flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3")
+      .children(
+        ...files.map((shown) =>
+          h.lazy(
+            fileView,
+            shown,
+            generation,
+            Option.contains(model.selectedPath, shown.file.path),
+            tokensOf(shown, model.highlightedLanguages)
+          )
+        )
+      )
+  );
+};
+
+const body = (h: H, model: DiffPanelModel) =>
   DiffLoad.match(model.load, {
-    Idle: () => h.empty,
     Loading: () =>
-      h.p(
-        [
-          h.DataAttribute("testid", "diff-status"),
-          h.Role("status"),
-          h.Class("p-4 text-muted-foreground text-sm"),
-        ],
-        ["Loading the diff..."]
-      ),
+      h.p
+        .attr("data-testid", "diff-status")
+        .attr("role", "status")
+        .class("p-4 text-muted-foreground text-sm")
+        .children("Loading the diff..."),
     Failed: ({ message }) =>
-      h.div(
-        [
-          h.DataAttribute("testid", "diff-status"),
-          h.Role("alert"),
-          h.Class("flex flex-col items-start gap-2 p-4 text-sm"),
-        ],
-        [
-          h.p([h.Class("text-destructive-foreground")], [message]),
+      h.div
+        .attr("data-testid", "diff-status")
+        .attr("role", "alert")
+        .class("flex flex-col items-start gap-2 p-4 text-sm")
+        .children(
+          h.p.class("text-destructive-foreground").children(message),
           button(
             h,
             {
-              ...buttonDefaults<Message>(),
+              ...buttonDefaults<DiffPanelMessage>(),
               variant: "outline",
               size: "xs",
-              onClick: Option.some(Message.ClickedRetry()),
+              onClick: Option.some(DiffPanelMessage.ClickedRetry()),
             },
             ["Retry"]
-          ),
-        ]
-      ),
-    Loaded: ({ patch }) => {
-      const { files, generation, tree } = parsedPatch(patch);
+          )
+        ),
+    Loaded: ({ patch }) => loadedBody(h, model, patch),
+  });
 
-      if (files.length === 0) {
-        return h.p(
-          [
-            h.DataAttribute("testid", "diff-status"),
-            h.Class("p-4 text-muted-foreground text-sm"),
-          ],
-          [
+/** The open diff panel. */
+export const diffPanelView = (h: H, model: DiffPanelModel) =>
+  h.aside
+    .attr("data-testid", "diff-panel")
+    .attr("aria-label", `Diff of turn ${String(model.opened.turn)}`)
+    .class(
+      "fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l bg-background shadow-lg md:w-[min(64rem,62vw)]"
+    )
+    .children(
+      h.header.class("flex items-center gap-2 border-b px-3 py-2").children(
+        h.h2
+          .class("font-medium text-sm")
+          .children(
             model.scope === "turn"
-              ? "This turn changed no files."
-              : "The thread changed no files.",
-          ]
-        );
-      }
-
-      return h.div(
-        [h.Class("flex min-h-0 flex-1 flex-col md:flex-row")],
-        [
-          h.nav(
-            [
-              h.AriaLabel("Changed files"),
-              h.Class(
-                "max-h-48 shrink-0 overflow-y-auto border-b p-2 md:max-h-none md:w-64 md:border-r md:border-b-0"
-              ),
-            ],
-            [treeLazy(treeView, [h, tree, model.selectedPath]) ?? h.empty]
+              ? `Turn ${String(model.opened.turn)}`
+              : `Turns 1 to ${String(model.opened.turn)}`
           ),
-          h.div(
-            [
-              h.DataAttribute("testid", "diff-files"),
-              h.Class("flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-3"),
-            ],
-            files.map(
-              (shown) =>
-                fileLazy(shown.file.path, fileView, [
-                  h,
-                  shown,
-                  generation,
-                  Option.contains(model.selectedPath, shown.file.path),
-                  tokensOf(shown, model.highlightedLanguages),
-                ]) ?? h.empty
-            )
+        h.div
+          .class("flex items-center gap-1")
+          .children(
+            scopeButton(h, model, "turn", "This turn"),
+            scopeButton(h, model, "full", "All turns")
           ),
-        ]
-      );
-    },
-  });
-
-const panel = (h: H, model: Model): Html =>
-  Option.match(model.target, {
-    onNone: () => h.empty,
-    onSome: (target) =>
-      h.aside(
-        [
-          h.DataAttribute("testid", "diff-panel"),
-          h.AriaLabel(`Diff of turn ${String(target.turn)}`),
-          h.Class(
-            "fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l bg-background shadow-lg md:w-[min(64rem,62vw)]"
-          ),
-        ],
-        [
-          h.header(
-            [h.Class("flex items-center gap-2 border-b px-3 py-2")],
-            [
-              h.h2(
-                [h.Class("font-medium text-sm")],
-                [
-                  model.scope === "turn"
-                    ? `Turn ${String(target.turn)}`
-                    : `Turns 1 to ${String(target.turn)}`,
-                ]
-              ),
-              h.div(
-                [h.Class("flex items-center gap-1")],
-                [
-                  scopeButton(h, model, "turn", "This turn"),
-                  scopeButton(h, model, "full", "All turns"),
-                ]
-              ),
-              h.button(
-                [
-                  h.Type("button"),
-                  h.AriaPressed(model.ignoreWhitespace ? "true" : "false"),
-                  h.Class(
-                    `ml-auto rounded-md px-2 py-1 text-xs ${model.ignoreWhitespace ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`
-                  ),
-                  h.OnClick(Message.ToggledWhitespace()),
-                ],
-                ["Ignore whitespace"]
-              ),
-              button(
-                h,
-                {
-                  ...buttonDefaults<Message>(),
-                  variant: "ghost-muted",
-                  size: "icon-xs",
-                  ariaLabel: Option.some("Close diff"),
-                  onClick: Option.some(Message.ClickedClose()),
-                },
-                [icon(h, X, "x", "size-3.5")]
-              ),
-            ]
-          ),
-          body(h, model),
-        ]
+        h.button
+          .attr("type", "button")
+          .attr("aria-pressed", model.ignoreWhitespace ? "true" : "false")
+          .class(
+            `ml-auto rounded-md px-2 py-1 text-xs ${model.ignoreWhitespace ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`
+          )
+          .on("click", DiffPanelMessage.ToggledWhitespace())
+          .children("Ignore whitespace"),
+        button(
+          h,
+          {
+            ...buttonDefaults<DiffPanelMessage>(),
+            variant: "ghost-muted",
+            size: "icon-xs",
+            ariaLabel: Option.some("Close diff"),
+            onClick: Option.some(DiffPanelMessage.ClickedClose()),
+          },
+          [icon(h, X, "x", "size-3.5")]
+        )
       ),
-  });
+      body(h, model)
+    );
 
-/** The diff panel; nothing while it is closed. */
-export const view = Submodel.defineView<Model, Message>((model, h) =>
-  panel(h, model)
-);
+/** The deps of the Subscription that tells the panel its props name another opening. */
+const openingDeps = (
+  props: DiffPanelProps
+): ReadonlyArray<Subscription.Dep> => [
+  props.threadId,
+  props.turn,
+  props.scope,
+  Option.getOrNull(props.path),
+];
+
+/** The key of the Subscription that sends `ChangedOpening` for `props`. */
+export const openingSubscriptionKey = (props: DiffPanelProps): string =>
+  Subscription.keyOf("diff-panel/opening", openingDeps(props));
+
+/**
+ * The diff panel: a turn's or a thread's changes, opened where its props say. It emits `Closed`
+ * when the user closes it and `ChangedWhitespace` when they flip the whitespace switch. Nothing of
+ * it is restored on Back: the thread page reopens it from its own state.
+ */
+export const DiffPanelComponent = Html.component({
+  name: "DiffPanel",
+  props: DiffPanelProps,
+  model: DiffPanelModel,
+  message: DiffPanelMessage,
+  events: DiffPanelEvents,
+  restore: false,
+}).make({
+  init: ($) => {
+    const step = initFromProps($.props);
+
+    return $.set(step.model)
+      .run(...step.commands)
+      .emit(...step.events);
+  },
+  update: ($, message) => {
+    const step = update($.model, message, $.props);
+
+    return $.set(step.model)
+      .run(...step.commands)
+      .emit(...step.events);
+  },
+  subscriptions: ({ props }) => [
+    Subscription.make("diff-panel/opening", openingDeps(props), () =>
+      Stream.make(DiffPanelMessage.ChangedOpening())
+    ),
+  ],
+  view: (h, model) => diffPanelView(h, model),
+});

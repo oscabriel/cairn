@@ -2,7 +2,7 @@
 // fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: a request (an approval, a question) that
 // arrives while the user is typing in the focused composer is held back until they pause for 1.5 s,
 // send, or leave the composer, so a card never steals keystrokes; a request seen once is never held
-// again. Changed: the state is a Schema value (arrays and `Option`) so a Foldkit Model can hold it,
+// again. Changed: the state is a Schema value (arrays and `Option`) so a component's Model can hold it,
 // and events are a tagged union.
 //
 // MIT License. Copyright (c) 2026 T3 Tools Inc.

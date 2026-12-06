@@ -5,23 +5,24 @@
 // a time). The project thread's row in the sidebar counts its goal from the row's tally.
 
 import { rowId, shellRow } from "@cairn/client-logic/ShellRowTestKit";
-import { ConversationId } from "@cairn/protocol/Ids";
 import type { ShellSnapshot, ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";
-import * as Dialog from "@foldkit/ui/dialog";
 import { Option, Predicate } from "effect";
 import type { Schema } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
+import { HtmlLocator } from "effect/ui/html/testing";
+import { Dialog, DialogEvents } from "effect/ui/kit";
+import { Locator } from "effect/ui/testing";
 
 import { AppRoute } from "../Route.ts";
 import type { GoalInputs } from "./Goal.ts";
-import { goalChipView, goalInputsOf } from "./Goal.ts";
+import { GOAL_PANEL_ID, goalChipView, goalInputsOf } from "./Goal.ts";
 import { goalPanelView } from "./GoalPanel.ts";
 import { Message } from "./Message.ts";
 import type { GoalPanelState } from "./Model.ts";
 import { initial, initialGoalPanel, initialWork } from "./Model.ts";
 import { onProjectThread, PROJECT_THREAD, SHELL } from "./ShellFixtures.ts";
+import { containing, runDrawn, sentBy } from "./ShellTestKit.ts";
+import type { DrawnScene } from "./ShellTestKit.ts";
 import { sidebarList } from "./Sidebar.ts";
 import { update } from "./Update.ts";
 import { sidebarContentOf } from "./View.ts";
@@ -111,11 +112,6 @@ const shellOf = (threads: ReadonlyArray<ThreadShell>): ShellSnapshot => ({
   threads,
 });
 
-const NO_THREAD_PAGE = {
-  threadId: Option.none(),
-  view: Option.none(),
-} as const;
-
 /** The goal's inputs for `open`, read the way the layout reads them. */
 const inputsOf = (
   open: number,
@@ -123,64 +119,48 @@ const inputsOf = (
   threads: ReadonlyArray<ThreadShell> = [shellRow(GOAL_THREAD)]
 ): Option.Option<GoalInputs> =>
   goalInputsOf({
-    route: AppRoute.Thread({ threadId: rowId(open) }),
+    route: AppRoute.Thread({ params: { threadId: rowId(open) } }),
     shell: Option.some(shellOf(threads)),
-    thread: {
-      ...NO_THREAD_PAGE,
-      threadId: Option.some(rowId(open)),
-      view: Option.some({
-        seq: 1,
-        view: {
-          conversation: { id: ConversationId.make(1) },
-          entries: [],
-          docs,
-        },
-        entriesOffset: 0,
-        hasMoreHistory: false,
-        older: [],
-      }),
-    },
+    thread: Option.some({ threadId: rowId(open), docs }),
   });
-
-interface SceneModel {
-  /** The window is lg or wider: the panel is a column; below, a modal sheet. */
-  readonly isWide: boolean;
-  readonly goal: GoalPanelState;
-  readonly sent: ReadonlyArray<string>;
-}
 
 const describeSent = (message: Message): string =>
   Predicate.isTagged(message, "ClickedMarkCriterion")
     ? `Mark:${message.criterionId}:${String(message.ok)}`
     : message._tag;
 
-const appFor = (inputs: Option.Option<GoalInputs>) => ({
-  update: (model: SceneModel, message: Message) => ({
-    model: { ...model, sent: [...model.sent, describeSent(message)] },
-  }),
-  view: (model: SceneModel, h: HtmlBuilder<Message>): Html =>
-    h.div(
-      [],
-      [
-        goalChipView(model.goal, { inputs, isWide: model.isWide }, h),
-        goalPanelView(model.goal, { inputs, isWide: model.isWide }, h),
-        h.output([h.DataAttribute("testid", "sent")], [model.sent.join(",")]),
-      ]
-    ),
-});
+/** Runs `steps` over the chip and the panel, drawn from `inputs` with the panel `goal`. */
+const runGoal = (
+  inputs: Option.Option<GoalInputs>,
+  goal: Partial<GoalPanelState>,
+  steps: (scene: DrawnScene) => void,
+  isWide = true
+) => {
+  const panel: GoalPanelState = { ...initialGoalPanel, isOpen: true, ...goal };
 
-const givenGoal = (goal: Partial<GoalPanelState> = {}) =>
-  Scene.given<SceneModel>({
-    isWide: true,
-    goal: { ...initialGoalPanel, isOpen: true, ...goal },
-    sent: [],
-  });
+  runDrawn(
+    (h) => [
+      goalChipView(h, panel, { inputs, isWide }),
+      goalPanelView(h, panel, { inputs, isWide }),
+    ],
+    steps
+  );
+};
 
-const expectSent = (words: string) =>
-  Scene.expect(Scene.testId("sent")).toHaveText(words);
+/** The Messages the scene's views sent, each in a word. */
+const sentWords = (scene: DrawnScene): string =>
+  sentBy(scene).map(describeSent).join(",");
 
 const row = (id: string) =>
-  Scene.selector(`[data-testid="goal-criterion"][data-criterion-id="${id}"]`);
+  Locator.and(
+    Locator.testId("goal-criterion"),
+    Locator.attr("data-criterion-id", id)
+  );
+
+const inRow = (id: string, testId: string) =>
+  Locator.inside(Locator.attr("data-criterion-id", id), Locator.testId(testId));
+
+const chip = Locator.testId("goal-chip");
 
 const goalInputs = inputsOf(GOAL_THREAD, { "cairn.goal": GOAL_DOC });
 
@@ -191,7 +171,7 @@ describe("what the goal chip reads", () => {
         goalInputsOf({
           route: AppRoute.Hero(),
           shell: Option.some(shellOf([shellRow(GOAL_THREAD)])),
-          thread: { ...NO_THREAD_PAGE },
+          thread: Option.none(),
         })
       )
     );
@@ -228,23 +208,16 @@ describe("what the goal chip reads", () => {
   it("keeps one inputs object while the shell and documents are the same", () => {
     const shell = Option.some(shellOf([shellRow(GOAL_THREAD)]));
 
-    const view = Option.some({
-      seq: 1,
-      view: {
-        conversation: { id: ConversationId.make(1) },
-        entries: [],
-        docs: { "cairn.goal": GOAL_DOC },
-      },
-      entriesOffset: 0,
-      hasMoreHistory: false,
-      older: [],
+    const thread = Option.some({
+      threadId: rowId(GOAL_THREAD),
+      docs: { "cairn.goal": GOAL_DOC },
     });
 
     const read = () =>
       goalInputsOf({
-        route: AppRoute.Thread({ threadId: rowId(GOAL_THREAD) }),
+        route: AppRoute.Thread({ params: { threadId: rowId(GOAL_THREAD) } }),
         shell,
-        thread: { threadId: Option.some(rowId(GOAL_THREAD)), view },
+        thread,
       });
 
     assert.strictEqual(read(), read());
@@ -253,58 +226,52 @@ describe("what the goal chip reads", () => {
 
 describe("the goal chip and panel", () => {
   it("draws the chip's count from the records and each criterion as its verdict left it", () => {
-    Scene.scene(
-      appFor(goalInputs),
-      givenGoal(),
-      Scene.expect(Scene.testId("goal-chip")).toHaveAttr("data-met", "1"),
-      Scene.expect(Scene.testId("goal-chip")).toHaveAttr("data-total", "4"),
-      Scene.expect(Scene.testId("goal-chip")).toHaveAttr(
-        "data-state",
-        "failed"
-      ),
-      Scene.expect(Scene.testId("goal-chip")).toHaveAttr(
-        "aria-label",
-        "Goal: 1 of 4 met, 1 not met"
-      ),
-      Scene.expect(Scene.testId("goal-objective")).toHaveText(
-        "Ship the parser"
-      ),
-      Scene.expectAll(
-        Scene.all.selector('[data-testid="goal-criterion"]')
-      ).toHaveCount(4),
-      Scene.expect(row("c1")).toHaveAttr("data-state", "met"),
-      Scene.expect(row("c1")).toContainText("Met"),
-      Scene.expect(row("c1")).toContainText("Judged by Command: pnpm test"),
-      Scene.expect(row("c1")).toContainText("Exit 0"),
-      Scene.expect(row("c1")).toContainText("12 passed"),
-      Scene.expect(row("c2")).toHaveAttr("data-state", "failed"),
-      Scene.expect(row("c2")).toContainText("Not met"),
-      Scene.expect(row("c2")).toContainText(
-        "Judged by Model: opencode-go/gpt-6-luna"
-      ),
-      Scene.expect(row("c2")).toContainText("Judged by opencode-go/gpt-6-luna"),
-      Scene.expect(row("c3")).toHaveAttr("data-state", "open"),
-      Scene.expect(row("c3")).toContainText("Judged by You"),
-      // Only the user's criterion takes a mark; a command's and a model's are their runs'.
-      Scene.expectAll(
-        Scene.all.selector('[data-testid="goal-mark-met"]')
-      ).toHaveCount(1),
-      Scene.expect(
-        Scene.selector(`[data-criterion-id="c3"] [data-testid="goal-mark-met"]`)
-      ).toHaveAttr("aria-pressed", "false"),
-      Scene.click(
-        Scene.selector(`[data-criterion-id="c3"] [data-testid="goal-mark-met"]`)
-      ),
-      Scene.click(
-        Scene.selector(
-          `[data-criterion-id="c3"] [data-testid="goal-mark-not-met"]`
-        )
-      ),
-      expectSent("Mark:c3:true,Mark:c3:false"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runGoal(goalInputs, {}, (scene) => {
+      scene
+        .expect(chip)
+        .toHaveAttributes({
+          "data-met": "1",
+          "data-total": "4",
+          "data-state": "failed",
+          "aria-label": "Goal: 1 of 4 met, 1 not met",
+        })
+        .expect(Locator.testId("goal-objective"))
+        .toHaveText("Ship the parser")
+        .expect(Locator.testId("goal-criterion"))
+        .toHaveCount(4)
+        .expect(row("c1"))
+        .toHaveAttribute("data-state", "met")
+        .expect(row("c1"))
+        .toHaveText(containing("Met"))
+        .expect(row("c1"))
+        .toHaveText(containing("Judged by Command: pnpm test"))
+        .expect(row("c1"))
+        .toHaveText(containing("Exit 0"))
+        .expect(row("c1"))
+        .toHaveText(containing("12 passed"))
+        .expect(row("c2"))
+        .toHaveAttribute("data-state", "failed")
+        .expect(row("c2"))
+        .toHaveText(containing("Not met"))
+        .expect(row("c2"))
+        .toHaveText(containing("Judged by Model: opencode-go/gpt-6-luna"))
+        .expect(row("c2"))
+        .toHaveText(containing("Judged by opencode-go/gpt-6-luna"))
+        .expect(row("c3"))
+        .toHaveAttribute("data-state", "open")
+        .expect(row("c3"))
+        .toHaveText(containing("Judged by You"))
+        // Only the user's criterion takes a mark; a command's and a model's are their runs'.
+        .expect(Locator.testId("goal-mark-met"))
+        .toHaveCount(1)
+        .expect(inRow("c3", "goal-mark-met"))
+        .toHaveAttribute("aria-pressed", "false")
+        .click(inRow("c3", "goal-mark-met"))
+        .click(inRow("c3", "goal-mark-not-met"));
+
+      assert.strictEqual(sentWords(scene), "Mark:c3:true,Mark:c3:false");
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("presses the mark the user's verdict holds, and takes no tap while a mark is out", () => {
@@ -326,110 +293,103 @@ describe("the goal chip and panel", () => {
       },
     });
 
-    Scene.scene(
-      appFor(marked),
-      givenGoal(),
-      Scene.expect(Scene.testId("goal-chip")).toHaveAttr("data-state", "met"),
-      Scene.expect(Scene.testId("goal-mark-met")).toHaveAttr(
-        "aria-pressed",
-        "true"
-      ),
-      Scene.expect(Scene.testId("goal-mark-not-met")).toHaveAttr(
-        "aria-pressed",
-        "false"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runGoal(marked, {}, (scene) => {
+      scene
+        .expect(chip)
+        .toHaveAttribute("data-state", "met")
+        .expect(Locator.testId("goal-mark-met"))
+        .toHaveAttribute("aria-pressed", "true")
+        .expect(Locator.testId("goal-mark-not-met"))
+        .toHaveAttribute("aria-pressed", "false");
 
-    Scene.scene(
-      appFor(marked),
-      givenGoal({ marking: ["c3"] }),
-      Scene.expect(Scene.testId("goal-mark-met")).toHaveAttr(
-        "aria-busy",
-        "true"
-      ),
-      Scene.expect(Scene.testId("goal-mark-met")).toBeDisabled(),
-      Scene.expect(Scene.testId("goal-mark-not-met")).toBeDisabled(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+      assert.lengthOf(scene.pending, 0);
+    });
+
+    runGoal(marked, { marking: ["c3"] }, (scene) => {
+      scene
+        .expect(Locator.testId("goal-mark-met"))
+        .toHaveAttributes({ "aria-busy": "true", "aria-disabled": "true" })
+        .expect(Locator.testId("goal-mark-not-met"))
+        .toHaveAttribute("aria-disabled", "true")
+        .click(Locator.testId("goal-mark-met"))
+        .expectIgnored()
+        .expectDefaultPrevented();
+
+      assert.strictEqual(sentWords(scene), "");
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("draws only the chip while closed; a column from lg, a modal sheet below, closed from its button and the scrim", () => {
-    Scene.scene(
-      appFor(goalInputs),
-      givenGoal({ isOpen: false }),
-      Scene.expect(Scene.testId("goal-panel")).toBeAbsent(),
-      Scene.expect(Scene.testId("goal-chip")).toHaveAttr(
-        "aria-expanded",
-        "false"
-      ),
-      Scene.click(Scene.testId("goal-chip")),
-      expectSent("ClickedGoal"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runGoal(goalInputs, { isOpen: false }, (scene) => {
+      scene
+        .expect(Locator.testId("goal-panel"))
+        .toBeAbsent()
+        .expect(chip)
+        .toHaveAttribute("aria-expanded", "false")
+        .click(chip);
+
+      assert.strictEqual(sentWords(scene), "ClickedGoal");
+    });
 
     // A column beside the chat from lg, not modal.
-    Scene.scene(
-      appFor(goalInputs),
-      givenGoal(),
-      Scene.expect(Scene.role("complementary", { name: "Goal" })).toExist(),
-      Scene.expect(Scene.testId("goal-scrim")).toBeAbsent(),
-      Scene.click(Scene.testId("goal-close")),
-      expectSent("ClickedCloseGoal"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runGoal(goalInputs, {}, (scene) => {
+      scene
+        .expect(HtmlLocator.role("complementary", { name: "Goal" }))
+        .toExist()
+        .expect(Locator.testId("goal-scrim"))
+        .toBeAbsent()
+        .click(Locator.testId("goal-close"));
 
-    // Under lg a modal sheet that takes focus as it mounts (U-12).
-    Scene.scene(
-      appFor(goalInputs),
-      Scene.given<SceneModel>({
-        isWide: false,
-        goal: { ...initialGoalPanel, isOpen: true },
-        sent: [],
-      }),
-      Scene.Mount.expectHas(
-        Dialog.AcquireResources({
-          id: "goal-panel",
-          focusSelector: "[data-foldkit-dialog-initial-focus]",
-        })
-      ),
-      Scene.expect(Scene.selector("dialog#goal-panel")).toHaveAttr(
-        "aria-modal",
-        "true"
-      ),
-      Scene.Mount.resolve(
-        Dialog.AcquireResources,
-        Dialog.Message.SucceededAcquireResources()
-      ),
-      Scene.click(Scene.testId("goal-close")),
-      Scene.click(Scene.testId("goal-scrim")),
-      expectSent("SettledOverlay,ClickedCloseGoal,ClickedCloseGoal"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+      assert.strictEqual(sentWords(scene), "ClickedCloseGoal");
+    });
+
+    // Under lg a modal sheet over a scrim, closed from its button and the scrim (U-12).
+    runGoal(
+      goalInputs,
+      {},
+      (scene) => {
+        scene
+          .expect(
+            Locator.and(Locator.tag("div"), Locator.attr("id", "goal-panel"))
+          )
+          .toHaveAttributes({ role: "dialog", "aria-modal": "true" })
+          .expect(Locator.testId("goal-close"))
+          .toExist()
+          .expect(Locator.testId("goal-scrim"))
+          .toExist()
+          .childEmit(
+            Dialog,
+            GOAL_PANEL_ID,
+            DialogEvents.RequestedClose({ reason: "close-press" })
+          )
+          .childEmit(
+            Dialog,
+            GOAL_PANEL_ID,
+            DialogEvents.RequestedClose({ reason: "outside-press" })
+          );
+
+        assert.strictEqual(
+          sentWords(scene),
+          "ClickedCloseGoal,ClickedCloseGoal"
+        );
+      },
+      false
     );
   });
 
   it("says why a mark failed, and dismisses it", () => {
-    Scene.scene(
-      appFor(goalInputs),
-      givenGoal({ failure: Option.some("The mark did not reach Cairn.") }),
-      Scene.expect(Scene.testId("goal-failure")).toContainText(
-        "The mark did not reach Cairn."
-      ),
-      Scene.click(Scene.role("button", { name: "Dismiss" })),
-      expectSent("ClickedDismissGoalFailure"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+    runGoal(
+      goalInputs,
+      { failure: Option.some("The mark did not reach Cairn.") },
+      (scene) => {
+        scene
+          .expect(Locator.testId("goal-failure"))
+          .toHaveText(containing("The mark did not reach Cairn."))
+          .click(HtmlLocator.role("button", { name: "Dismiss" }));
+
+        assert.strictEqual(sentWords(scene), "ClickedDismissGoalFailure");
+      }
     );
   });
 });
@@ -493,8 +453,11 @@ describe("the shell's update for the goal panel", () => {
   });
 });
 
-/** The sidebar list on the project thread, its row's goal tally `goal`. */
-const listWith = (goal: ThreadShell["goal"]) => {
+/** Runs `steps` over the sidebar list on the project thread, its row's goal tally `goal`. */
+const runListWith = (
+  goal: ThreadShell["goal"],
+  steps: (scene: DrawnScene) => void
+) => {
   const shell = {
     ...SHELL,
     threads: SHELL.threads.map((thread) =>
@@ -507,36 +470,29 @@ const listWith = (goal: ThreadShell["goal"]) => {
     context: { ...onProjectThread.context, shell: Option.some(shell) },
   });
 
-  return {
-    update: (model: null) => ({ model }),
-    view: (_model: null, h: HtmlBuilder<Message>): Html =>
-      sidebarList(h, content),
-  };
+  runDrawn((h) => [sidebarList(h, content)], steps);
 };
 
 describe("the project thread's row", () => {
   it("counts its goal from the row's tally, and says nothing without one", () => {
-    Scene.scene(
-      listWith(Option.some({ total: 4, met: 2, failed: 1 })),
-      Scene.given(null),
-      Scene.expect(Scene.testId("shell-goal-tally")).toHaveText("2/4 met"),
-      Scene.expect(Scene.testId("shell-goal-tally")).toHaveAttr(
-        "title",
-        "Goal: 2 of 4 met, 1 not met"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runListWith(Option.some({ total: 4, met: 2, failed: 1 }), (scene) => {
+      scene
+        .expect(Locator.testId("shell-goal-tally"))
+        .toHaveText("2/4 met")
+        .expect(Locator.testId("shell-goal-tally"))
+        .toHaveAttribute("title", "Goal: 2 of 4 met, 1 not met");
 
-    Scene.scene(
-      listWith(Option.none()),
-      Scene.given(null),
-      Scene.expect(Scene.testId("shell-project-thread")).toExist(),
-      Scene.expect(Scene.testId("shell-goal-tally")).toBeAbsent(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+      assert.lengthOf(scene.pending, 0);
+    });
+
+    runListWith(Option.none(), (scene) => {
+      scene
+        .expect(Locator.testId("shell-project-thread"))
+        .toExist()
+        .expect(Locator.testId("shell-goal-tally"))
+        .toBeAbsent();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 });

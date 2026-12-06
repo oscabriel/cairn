@@ -20,10 +20,9 @@ import type { ServerSettings } from "@cairn/protocol/Settings";
 import type { SkillList } from "@cairn/protocol/Skills";
 import type { PlanWindow, ProviderUsage } from "@cairn/protocol/Usage";
 import { Array, Option } from "effect";
-import { Submodel } from "foldkit";
-import * as AsyncData from "foldkit/asyncData";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
+import * as AsyncData from "../AsyncData.ts";
 import { DIFF_PANEL_ENABLED } from "../diff/Panel.ts";
 import { keyboardRowsOf } from "../shell/Keys.ts";
 import { button, buttonDefaults } from "../ui/Button.ts";
@@ -51,13 +50,40 @@ import type {
 import { select, switchControl } from "./Controls.ts";
 import type { SelectOption } from "./Controls.ts";
 import { Message } from "./Message.ts";
-import type { Model } from "./Model.ts";
+import type { Model, OwnerModel, SettingsContext } from "./Model.ts";
 import { formatDayTime, formatUsed } from "./Time.ts";
 import { modelValue } from "./Update.ts";
 
-/** What the root passes in: the push toggle, and whether the keys read as an Apple platform's. */
-export interface SettingsViewInputs {
-  readonly notifications: () => Html;
+type H = Html.H<Message>;
+
+/**
+ * What the page draws from: its own Model, with this device's settings and the plan windows from
+ * the settings component, the root's context, and its notice or, after it, the component's.
+ */
+export interface ViewModel extends Model {
+  readonly clientLoaded: boolean;
+  readonly client: ClientSettings;
+  readonly usage: OwnerModel["usage"];
+  readonly context: SettingsContext;
+}
+
+/** The view's Model from the page's Model, the settings component's and the root's context. */
+export const viewModelOf = (
+  model: Model,
+  owner: OwnerModel,
+  context: SettingsContext
+): ViewModel => ({
+  ...model,
+  clientLoaded: owner.clientLoaded,
+  client: owner.client,
+  usage: owner.usage,
+  notice: Option.orElse(model.notice, () => owner.notice),
+  context,
+});
+
+/** What the page places in its sections: the push toggle, and whether keys read as Apple's. */
+export interface SettingsViewInputs<R = never> {
+  readonly notifications: Child<Message, R>;
   readonly isMac: boolean;
 }
 
@@ -81,73 +107,55 @@ const none = Option.none<string>();
 // Layout
 
 /** The page: its own scroll, a readable column, the sections apart. */
-const page = (h: HtmlBuilder<Message>, children: ReadonlyArray<Child>): Html =>
-  h.div(
-    [h.Class("flex min-h-0 flex-1 flex-col")],
-    [
-      h.div(
-        [
-          h.DataAttribute("settings-page-scroll", ""),
-          h.Class(
-            "flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
-          ),
-        ],
-        [
-          h.div(
-            [
-              h.Class(
-                "mx-auto flex w-full max-w-3xl flex-col gap-(--space-6) px-(--space-3) pt-(--space-6) pb-(--space-12) sm:px-(--space-6)"
-              ),
-            ],
-            children
-          ),
-        ]
-      ),
-    ]
+const page = <R>(
+  h: H,
+  children: ReadonlyArray<Child<Message, R>>
+): Child<Message, R> =>
+  h.div.class("flex min-h-0 flex-1 flex-col").children(
+    h.div
+      .attr("data-settings-page-scroll", "")
+      .class("flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]")
+      .children(
+        h.div
+          .class(
+            "mx-auto flex w-full max-w-3xl flex-col gap-(--space-6) px-(--space-3) pt-(--space-6) pb-(--space-12) sm:px-(--space-6)"
+          )
+          .children(...children)
+      )
   );
 
 /** A titled section whose rows share one raised box, a hairline between rows. */
-const section = (
-  h: HtmlBuilder<Message>,
+const section = <R = never>(
+  h: H,
   config: {
     readonly id: string;
     readonly title: string;
-    readonly headerAction: Option.Option<Html>;
+    readonly headerAction: Option.Option<Child<Message>>;
   },
-  rows: ReadonlyArray<Child>
-): Html =>
-  h.section(
-    [
-      h.Id(config.id),
-      h.DataAttribute("testid", `settings-section-${config.id}`),
-      h.Class("flex flex-col gap-(--space-2)"),
-    ],
-    [
-      h.div(
-        [
-          h.DataAttribute("settings-scroll-target", ""),
-          h.Class(
-            "flex min-h-7 items-center justify-between gap-(--space-4) px-(--space-1)"
-          ),
-        ],
-        [
-          h.h2(
-            [h.Class(classNames("text-ink-2", TYPE.ui, WEIGHT_MEDIUM))],
-            [config.title]
-          ),
-          Option.getOrElse(config.headerAction, () => h.empty),
-        ]
-      ),
-      h.div(
-        [
-          h.Class(
-            "overflow-hidden rounded-(--radius-large) border border-stroke-1 bg-surface-raised [&>*+*]:border-t [&>*+*]:border-stroke-1"
-          ),
-        ],
-        rows
-      ),
-    ]
-  );
+  rows: ReadonlyArray<Child<Message, R>>
+): Child<Message, R> =>
+  h.section
+    .id(config.id)
+    .attr("data-testid", `settings-section-${config.id}`)
+    .class("flex flex-col gap-(--space-2)")
+    .children(
+      h.div
+        .attr("data-settings-scroll-target", "")
+        .class(
+          "flex min-h-7 items-center justify-between gap-(--space-4) px-(--space-1)"
+        )
+        .children(
+          h.h2
+            .class(classNames("text-ink-2", TYPE.ui, WEIGHT_MEDIUM))
+            .children(config.title),
+          Option.getOrElse(config.headerAction, () => null)
+        ),
+      h.div
+        .class(
+          "overflow-hidden rounded-(--radius-large) border border-stroke-1 bg-surface-raised [&>*+*]:border-t [&>*+*]:border-stroke-1"
+        )
+        .children(...rows)
+    );
 
 /**
  * A row's line: the text and the control side by side, the control wrapping under the text when
@@ -164,93 +172,81 @@ const ROW_CONTROL =
 
 /** A row: its title, what it does and its status on the left, its control on the right. */
 const settingsRow = (
-  h: HtmlBuilder<Message>,
+  h: H,
   config: {
     readonly id: string;
     readonly title: string;
     readonly description: Option.Option<string>;
     readonly status: Option.Option<Child>;
-    readonly control: Option.Option<Html>;
+    readonly control: Option.Option<Child<Message>>;
   },
-  children: ReadonlyArray<Child> = []
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("slot", "settings-row"),
-      h.DataAttribute("settings-row", config.id),
-      h.Class("px-(--space-4) py-(--space-3)"),
-    ],
-    [
-      h.div(
-        [h.Class(ROW_LINE)],
-        [
-          h.div(
-            [h.Class(ROW_TEXT)],
-            [
-              h.h3(
-                [h.Class(classNames("text-ink-1", TYPE.ui, WEIGHT_MEDIUM))],
-                [config.title]
-              ),
-              Option.match(config.description, {
-                onNone: () => h.empty,
-                onSome: (description) =>
-                  h.p(
-                    [h.Class(classNames("text-ink-2", TYPE.small))],
-                    [description]
-                  ),
-              }),
-              Option.match(config.status, {
-                onNone: () => h.empty,
-                onSome: (status) =>
-                  h.div(
-                    [
-                      h.DataAttribute("testid", `settings-status-${config.id}`),
-                      h.Class(classNames("text-ink-3", TYPE.small)),
-                    ],
-                    [status]
-                  ),
-              }),
-            ]
-          ),
-          Option.match(config.control, {
-            onNone: () => h.empty,
-            onSome: (control) => h.div([h.Class(ROW_CONTROL)], [control]),
+  children: ReadonlyArray<Child<Message>> = []
+): Child<Message> =>
+  h.div
+    .attr("data-slot", "settings-row")
+    .attr("data-settings-row", config.id)
+    .class("px-(--space-4) py-(--space-3)")
+    .children(
+      h.div.class(ROW_LINE).children(
+        h.div.class(ROW_TEXT).children(
+          h.h3
+            .class(classNames("text-ink-1", TYPE.ui, WEIGHT_MEDIUM))
+            .children(config.title),
+          Option.match(config.description, {
+            onNone: () => null,
+            onSome: (description) =>
+              h.p
+                .class(classNames("text-ink-2", TYPE.small))
+                .children(description),
           }),
-        ]
+          Option.match(config.status, {
+            onNone: () => null,
+            onSome: (status) =>
+              h.div
+                .attr("data-testid", `settings-status-${config.id}`)
+                .class(classNames("text-ink-3", TYPE.small))
+                .children(status),
+          })
+        ),
+        Option.match(config.control, {
+          onNone: () => null,
+          onSome: (control) => h.div.class(ROW_CONTROL).children(control),
+        })
       ),
-      ...children,
-    ]
-  );
+      ...children
+    );
 
 const row = (
-  h: HtmlBuilder<Message>,
+  h: H,
   id: string,
   title: string,
   description: Option.Option<string>,
-  control: Option.Option<Html>,
+  control: Option.Option<Child<Message>>,
   status: Option.Option<Child> = Option.none()
-): Html => settingsRow(h, { id, title, description, status, control });
+): Child<Message> =>
+  settingsRow(h, { id, title, description, status, control });
 
 // ---------------------------------------------------------------------------------------------
 // Controls
 
 const choice = (
-  h: HtmlBuilder<Message>,
+  h: H,
   id: string,
   label: string,
   value: string,
   options: ReadonlyArray<SelectOption>,
   onChange: (value: string) => Message,
   isDisabled = false
-): Html => select(h, { id, label, value, options, isDisabled, onChange });
+): Child<Message> =>
+  select(h, { id, label, value, options, isDisabled, onChange });
 
 const toggle = (
-  h: HtmlBuilder<Message>,
+  h: H,
   id: string,
   label: string,
   isChecked: boolean,
   onToggle: (isChecked: boolean) => Message
-): Html =>
+): Child<Message> =>
   switchControl(h, {
     id,
     label,
@@ -261,22 +257,22 @@ const toggle = (
   });
 
 const clientChoice = (
-  h: HtmlBuilder<Message>,
+  h: H,
   client: ClientSettings,
   key: ChoiceSettingKey,
   label: string,
   options: ReadonlyArray<SelectOption>
-): Html =>
+): Child<Message> =>
   choice(h, `settings-${key}`, label, String(client[key]), options, (value) =>
     Message.SelectedClientSetting({ key, value })
   );
 
 const clientToggle = (
-  h: HtmlBuilder<Message>,
+  h: H,
   client: ClientSettings,
   key: BooleanSettingKey,
   label: string
-): Html =>
+): Child<Message> =>
   toggle(h, `settings-${key}`, label, client[key], (isChecked) =>
     Message.ToggledClientSetting({ key, isChecked })
   );
@@ -287,23 +283,27 @@ const sizes = (from: number, to: number): ReadonlyArray<SelectOption> =>
     label: `${size}px`,
   }));
 
+/** What a section says while its answer is missing. */
+const loading = (h: H, id: string): ReadonlyArray<Child<Message>> => [
+  row(
+    h,
+    `${id}-loading`,
+    "Loading",
+    Option.some("Asking the brain."),
+    Option.none()
+  ),
+];
+
 /** What a section says while its answer is missing, or why it failed. */
 const pending = <A>(
-  h: HtmlBuilder<Message>,
+  h: H,
   id: string,
   data: AsyncData.AsyncData<A, string>,
-  onData: (value: A) => ReadonlyArray<Html>
-): ReadonlyArray<Html> =>
+  onData: (value: A) => ReadonlyArray<Child<Message>>
+): ReadonlyArray<Child<Message>> =>
   AsyncData.matchData(data, {
-    onEmpty: () => [
-      row(
-        h,
-        `${id}-loading`,
-        "Loading",
-        Option.some("Asking the brain."),
-        Option.none()
-      ),
-    ],
+    onIdle: () => loading(h, id),
+    onLoading: () => loading(h, id),
     onFailure: (message) => [
       row(
         h,
@@ -334,7 +334,7 @@ const autoSettleOptions = (current: number): ReadonlyArray<SelectOption> =>
     .toSorted((left, right) => left - right)
     .map((days) => ({ value: String(days), label: autoSettleLabel(days) }));
 
-const generalSection = (model: Model, h: HtmlBuilder<Message>): Html => {
+const generalSection = (model: ViewModel, h: H): Child<Message> => {
   const { client } = model;
 
   const autoSettleRows = SURFACED["auto-settle"]
@@ -420,7 +420,7 @@ const generalSection = (model: Model, h: HtmlBuilder<Message>): Html => {
               )
             )
           )
-        : h.empty,
+        : null,
       row(
         h,
         "composer-collapse",
@@ -440,7 +440,7 @@ const generalSection = (model: Model, h: HtmlBuilder<Message>): Html => {
   );
 };
 
-const appearanceSection = (model: Model, h: HtmlBuilder<Message>): Html => {
+const appearanceSection = (model: ViewModel, h: H): Child<Message> => {
   const { client } = model;
 
   return section(
@@ -531,39 +531,35 @@ const appearanceSection = (model: Model, h: HtmlBuilder<Message>): Html => {
               ])
             )
           )
-        : h.empty,
+        : null,
     ]
   );
 };
 
 /** Every key the shell answers, each with what it does and its chords (U-11). */
-const keyboardSection = (
-  inputs: SettingsViewInputs,
-  h: HtmlBuilder<Message>
-): Html =>
+const keyboardSection = (isMac: boolean, h: H): Child<Message> =>
   section(
     h,
     { id: "keyboard", title: "Keyboard", headerAction: Option.none() },
-    keyboardRowsOf(inputs.isMac).map((each) =>
+    keyboardRowsOf(isMac).map((each) =>
       row(
         h,
         `key-${each.id}`,
         each.title,
         Option.some(each.description),
         Option.some(
-          h.div(
-            [h.Class("flex flex-wrap items-center gap-(--space-1)")],
-            each.keys.map((key) => kbd(h, key))
-          )
+          h.div
+            .class("flex flex-wrap items-center gap-(--space-1)")
+            .children(...each.keys.map((key) => kbd(h, key)))
         )
       )
     )
   );
 
-const notificationsSection = (
-  inputs: SettingsViewInputs,
-  h: HtmlBuilder<Message>
-): Html =>
+const notificationsSection = <R>(
+  inputs: SettingsViewInputs<R>,
+  h: H
+): Child<Message, R> =>
   section(
     h,
     {
@@ -572,10 +568,9 @@ const notificationsSection = (
       headerAction: Option.none(),
     },
     [
-      h.div(
-        [h.Class("px-(--space-4) py-(--space-3)")],
-        [inputs.notifications()]
-      ),
+      h.div
+        .class("px-(--space-4) py-(--space-3)")
+        .children(inputs.notifications),
     ]
   );
 
@@ -607,7 +602,7 @@ const CREDENTIAL_LABEL: Readonly<Record<ProviderStatus["credential"], string>> =
     none: "No credential",
   };
 
-const providerRow = (h: HtmlBuilder<Message>, provider: ProviderStatus): Html =>
+const providerRow = (h: H, provider: ProviderStatus): Child<Message> =>
   row(
     h,
     `provider-${provider.provider}`,
@@ -623,70 +618,57 @@ const providerRow = (h: HtmlBuilder<Message>, provider: ProviderStatus): Html =>
           mark: STATE_MARK[provider.state],
           word: STATE_LABEL[provider.state],
         },
-        [h.DataAttribute("testid", `provider-state-${provider.provider}`)]
+        { "data-testid": `provider-state-${provider.provider}` }
       )
     )
   );
 
 const windowLine = (
-  h: HtmlBuilder<Message>,
+  h: H,
   window: PlanWindow,
   client: ClientSettings
-): Html =>
-  h.li(
-    [
-      h.DataAttribute("testid", `plan-window-${window.id}`),
-      h.Class("flex flex-col gap-(--space-1) py-(--space-1-5)"),
-    ],
-    [
-      h.div(
-        [
-          h.Class(
-            classNames(
-              "flex items-center justify-between gap-(--space-3)",
-              TYPE.small
+): Child<Message> =>
+  h.li
+    .attr("data-testid", `plan-window-${window.id}`)
+    .class("flex flex-col gap-(--space-1) py-(--space-1-5)")
+    .children(
+      h.div
+        .class(
+          classNames(
+            "flex items-center justify-between gap-(--space-3)",
+            TYPE.small
+          )
+        )
+        .children(
+          h.span.class("text-ink-1").children(window.label),
+          h.span
+            .class(
+              window.exhausted ? "text-tone-waiting" : "text-ink-2 tabular-nums"
             )
-          ),
-        ],
-        [
-          h.span([h.Class("text-ink-1")], [window.label]),
-          h.span(
-            [
-              h.Class(
-                window.exhausted
-                  ? "text-tone-waiting"
-                  : "text-ink-2 tabular-nums"
-              ),
-            ],
-            [
+            .children(
               window.exhausted ? "Limited" : `${formatUsed(window.used)} used`,
               ...Option.match(window.resetsAt, {
                 onNone: () => [],
                 onSome: (at) => [
                   `, resets ${formatDayTime(at, client.timestampFormat)}`,
                 ],
-              }),
-            ]
-          ),
-        ]
-      ),
-      h.div(
-        [h.Class("h-1 overflow-hidden rounded-(--radius-round) bg-select-2")],
-        [
-          h.div([
-            h.Class(
+              })
+            )
+        ),
+      h.div
+        .class("h-1 overflow-hidden rounded-(--radius-round) bg-select-2")
+        .children(
+          h.div
+            .class(
               window.exhausted ? "h-full bg-tone-waiting" : "h-full bg-ink-2"
-            ),
-            h.Style({
+            )
+            .style({
               width: `${Math.round(Option.getOrElse(window.used, () => 0) * 100)}%`,
-            }),
-          ]),
-        ]
-      ),
-    ]
-  );
+            })
+        )
+    );
 
-const planWindows = (h: HtmlBuilder<Message>, model: Model): Html => {
+const planWindows = (h: H, model: ViewModel): Child<Message> => {
   const usage: Option.Option<ProviderUsage> = Option.flatMap(
     model.usage,
     (snapshot) =>
@@ -723,12 +705,13 @@ const planWindows = (h: HtmlBuilder<Message>, model: Model): Html => {
           control: Option.none(),
         },
         [
-          h.ul(
-            [h.Class("pt-(--space-1)")],
-            provider.windows.map((window) =>
-              windowLine(h, window, model.client)
-            )
-          ),
+          h.ul
+            .class("pt-(--space-1)")
+            .children(
+              ...provider.windows.map((window) =>
+                windowLine(h, window, model.client)
+              )
+            ),
         ]
       ),
   });
@@ -740,9 +723,9 @@ const GENERATION_CAPS = Array.range(1, 16).map((cap) => ({
 }));
 
 const bridgeRows = (
-  h: HtmlBuilder<Message>,
+  h: H,
   settings: ServerSettings
-): ReadonlyArray<Html> => [
+): ReadonlyArray<Child<Message>> => [
   row(
     h,
     "bridge-enabled",
@@ -780,10 +763,10 @@ const bridgeRows = (
 ];
 
 const titleModelRow = (
-  h: HtmlBuilder<Message>,
+  h: H,
   settings: ServerSettings,
   catalog: ModelCatalog
-): Html =>
+): Child<Message> =>
   row(
     h,
     "title-model",
@@ -816,107 +799,87 @@ const titleModelRow = (
  * Every model pi's configuration lists, folded under one row until opened: the model picker is
  * where a model is chosen, so this list is for looking something up.
  */
-const modelList = (h: HtmlBuilder<Message>, catalog: ModelCatalog): Html =>
-  h.details(
-    [
-      h.DataAttribute("slot", "settings-row"),
-      h.DataAttribute("settings-row", "models"),
-      h.Class("group/models"),
-    ],
-    [
-      h.summary(
-        [
-          h.Class(
-            classNames(
-              "flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-(--space-4) gap-y-(--space-2) px-(--space-4) py-(--space-3) hover:bg-select-1 [&::-webkit-details-marker]:hidden",
-              HIT_HEIGHT,
-              FOCUS_RING_INSET,
-              FEEDBACK_MOTION
-            )
-          ),
-        ],
-        [
-          h.div(
-            [h.Class(ROW_TEXT)],
-            [
-              h.h3(
-                [h.Class(classNames("text-ink-1", TYPE.ui, WEIGHT_MEDIUM))],
-                ["All models"]
-              ),
-              h.p(
-                [h.Class(classNames("text-ink-2", TYPE.small))],
-                [
-                  `${catalog.models.length} ${catalog.models.length === 1 ? "model" : "models"} from pi's configuration. New threads start on ${catalog.defaults.model.provider}/${catalog.defaults.model.modelId}.`,
-                ]
-              ),
-            ]
-          ),
-          h.span(
-            [
-              h.Class(
-                classNames(
-                  "flex shrink-0 items-center gap-(--space-1) text-ink-2",
-                  TYPE.small
+const modelList = (h: H, catalog: ModelCatalog): Child<Message> =>
+  h.details
+    .attr("data-slot", "settings-row")
+    .attr("data-settings-row", "models")
+    .class("group/models")
+    .children(
+      h.summary
+        .class(
+          classNames(
+            "flex cursor-pointer list-none flex-wrap items-center justify-between gap-x-(--space-4) gap-y-(--space-2) px-(--space-4) py-(--space-3) hover:bg-select-1 [&::-webkit-details-marker]:hidden",
+            HIT_HEIGHT,
+            FOCUS_RING_INSET,
+            FEEDBACK_MOTION
+          )
+        )
+        .children(
+          h.div
+            .class(ROW_TEXT)
+            .children(
+              h.h3
+                .class(classNames("text-ink-1", TYPE.ui, WEIGHT_MEDIUM))
+                .children("All models"),
+              h.p
+                .class(classNames("text-ink-2", TYPE.small))
+                .children(
+                  `${catalog.models.length} ${catalog.models.length === 1 ? "model" : "models"} from pi's configuration. New threads start on ${catalog.defaults.model.provider}/${catalog.defaults.model.modelId}.`
                 )
-              ),
-            ],
-            [
-              h.span([h.Class("group-open/models:hidden")], ["Show"]),
-              h.span([h.Class("hidden group-open/models:inline")], ["Hide"]),
-              h.span(
-                [
-                  h.Class(
-                    "flex transition-transform duration-(--duration-feedback) group-open/models:rotate-90"
-                  ),
-                ],
-                [glyph(h, ChevronRight, "chevron-right", "regular")]
-              ),
-            ]
-          ),
-        ]
-      ),
-      h.ul(
-        [
-          h.DataAttribute("testid", "settings-model-list"),
-          h.Class(
-            "flex flex-col border-t border-stroke-1 px-(--space-4) py-(--space-2)"
-          ),
-        ],
-        catalog.models.map((listing) =>
-          h.li(
-            [
-              h.Key(modelValue(listing)),
-              h.Class(
+            ),
+          h.span
+            .class(
+              classNames(
+                "flex shrink-0 items-center gap-(--space-1) text-ink-2",
+                TYPE.small
+              )
+            )
+            .children(
+              h.span.class("group-open/models:hidden").children("Show"),
+              h.span.class("hidden group-open/models:inline").children("Hide"),
+              h.span
+                .class(
+                  "flex transition-transform duration-(--duration-feedback) group-open/models:rotate-90"
+                )
+                .children(glyph(h, ChevronRight, "chevron-right", "regular"))
+            )
+        ),
+      h.ul
+        .attr("data-testid", "settings-model-list")
+        .class(
+          "flex flex-col border-t border-stroke-1 px-(--space-4) py-(--space-2)"
+        )
+        .children(
+          ...catalog.models.map((listing) =>
+            h.li
+              .key(modelValue(listing))
+              .class(
                 classNames(
                   "flex items-center justify-between gap-(--space-3) py-(--space-1)",
                   TYPE.small,
                   listing.available ? "" : "opacity-60"
                 )
-              ),
-            ],
-            [
-              h.span([h.Class("min-w-0 truncate text-ink-1")], [listing.name]),
-              h.span(
-                [
-                  h.Class(
+              )
+              .children(
+                h.span
+                  .class("min-w-0 truncate text-ink-1")
+                  .children(listing.name),
+                h.span
+                  .class(
                     "min-w-0 truncate font-(family-name:--font-code) text-ink-3"
-                  ),
-                ],
-                [
-                  listing.available
-                    ? modelValue(listing)
-                    : `${modelValue(listing)} (no credential)`,
-                ]
-              ),
-            ]
+                  )
+                  .children(
+                    listing.available
+                      ? modelValue(listing)
+                      : `${modelValue(listing)} (no credential)`
+                  )
+              )
           )
         )
-      ),
-    ]
-  );
+    );
 
 /** The providers, with Claude's plan windows and the subscription bridge's switches. */
-const providersSection = (model: Model, h: HtmlBuilder<Message>): Html =>
+const providersSection = (model: ViewModel, h: H): Child<Message> =>
   section(
     h,
     { id: "providers", title: "Providers", headerAction: Option.none() },
@@ -932,7 +895,7 @@ const providersSection = (model: Model, h: HtmlBuilder<Message>): Html =>
   );
 
 /** The model that names threads, and every model pi lists. */
-const modelsSection = (model: Model, h: HtmlBuilder<Message>): Html =>
+const modelsSection = (model: ViewModel, h: H): Child<Message> =>
   section(h, { id: "models", title: "Models", headerAction: Option.none() }, [
     ...pending(h, "catalog", model.catalog, (catalog) => [
       ...Option.match(AsyncData.getData(model.server), {
@@ -953,7 +916,7 @@ const skillsSummary = (list: SkillList): string => {
     : `${total} ${total === 1 ? "skill" : "skills"}, ${invocable} in the model's prompt (about ${tokens.toLocaleString()} tokens).`;
 };
 
-const skillsSection = (model: Model, h: HtmlBuilder<Message>): Html => {
+const skillsSection = (model: ViewModel, h: H): Child<Message> => {
   const reload = button(
     h,
     {
@@ -1045,7 +1008,7 @@ const EXECUTOR_STATUS: Readonly<
  * connected would make a new grant that lapses with the browser session that approved it
  * (ops/executor/NOTES.md), so the page does not offer one then.
  */
-const executorSection = (model: Model, h: HtmlBuilder<Message>): Html =>
+const executorSection = (model: ViewModel, h: H): Child<Message> =>
   section(
     h,
     { id: "executor", title: "Executor", headerAction: Option.none() },
@@ -1059,26 +1022,23 @@ const executorSection = (model: Model, h: HtmlBuilder<Message>): Html =>
             Option.some("Tools from Executor are offered to every thread.")
           ),
           Option.some(
-            h.div(
-              [h.Class("flex items-center gap-(--space-2)")],
-              [
-                statusChip(h, EXECUTOR_STATUS[status.state], [
-                  h.DataAttribute("testid", "executor-state"),
-                ]),
-                status.state === "needs-sign-in"
-                  ? button(
-                      h,
-                      {
-                        ...buttonDefaults<Message>(),
-                        variant: "primary",
-                        size: "small",
-                        onClick: Option.some(Message.ClickedSignIn()),
-                        isDisabled: !model.context.hasClient,
-                      },
-                      ["Sign in"]
-                    )
-                  : h.empty,
-              ]
+            h.div.class("flex items-center gap-(--space-2)").children(
+              statusChip(h, EXECUTOR_STATUS[status.state], {
+                "data-testid": "executor-state",
+              }),
+              status.state === "needs-sign-in"
+                ? button(
+                    h,
+                    {
+                      ...buttonDefaults<Message>(),
+                      variant: "primary",
+                      size: "small",
+                      onClick: Option.some(Message.ClickedSignIn()),
+                      isDisabled: !model.context.hasClient,
+                    },
+                    ["Sign in"]
+                  )
+                : null
             )
           ),
           Option.map(
@@ -1090,23 +1050,21 @@ const executorSection = (model: Model, h: HtmlBuilder<Message>): Html =>
     ]
   );
 
-const noticeView = (model: Model, h: HtmlBuilder<Message>): Html =>
+const noticeView = (model: ViewModel, h: H): Child<Message> =>
   Option.match(model.notice, {
-    onNone: () => h.empty,
+    onNone: () => null,
     onSome: (notice) =>
-      h.div(
-        [
-          h.DataAttribute("testid", "settings-notice"),
-          h.Role("status"),
-          h.Class(
-            classNames(
-              "flex items-center justify-between gap-(--space-3) rounded-(--radius-medium) border border-stroke-2 bg-tone-waiting-wash px-(--space-4) py-(--space-2) text-ink-1",
-              TYPE.ui
-            )
-          ),
-        ],
-        [
-          h.span([], [notice]),
+      h.div
+        .attr("data-testid", "settings-notice")
+        .attr("role", "status")
+        .class(
+          classNames(
+            "flex items-center justify-between gap-(--space-3) rounded-(--radius-medium) border border-stroke-2 bg-tone-waiting-wash px-(--space-4) py-(--space-2) text-ink-1",
+            TYPE.ui
+          )
+        )
+        .children(
+          h.span.children(notice),
           button(
             h,
             {
@@ -1116,32 +1074,30 @@ const noticeView = (model: Model, h: HtmlBuilder<Message>): Html =>
               onClick: Option.some(Message.DismissedNotice()),
             },
             ["Dismiss"]
-          ),
-        ]
-      ),
+          )
+        ),
   });
 
-/** The settings page, as the frame embeds it with `h.submodel`. */
-export const view = Submodel.defineView<Model, Message, SettingsViewInputs>(
-  (model, inputs, h) =>
-    h.div(
-      [
-        h.DataAttribute("testid", "settings-page"),
-        h.Class("flex min-h-0 min-w-0 flex-1 flex-col bg-surface-ground"),
-      ],
-      [
-        page(h, [
-          h.h1([h.Class(classNames("sr-only", WEIGHT_STRONG))], ["Settings"]),
-          noticeView(model, h),
-          generalSection(model, h),
-          appearanceSection(model, h),
-          keyboardSection(inputs, h),
-          notificationsSection(inputs, h),
-          providersSection(model, h),
-          modelsSection(model, h),
-          skillsSection(model, h),
-          executorSection(model, h),
-        ]),
-      ]
-    )
-);
+/** The settings page's view. */
+export const view = <R>(
+  h: H,
+  model: ViewModel,
+  inputs: SettingsViewInputs<R>
+) =>
+  h.div
+    .attr("data-testid", "settings-page")
+    .class("flex min-h-0 min-w-0 flex-1 flex-col bg-surface-ground")
+    .children(
+      page<R>(h, [
+        h.h1.class(classNames("sr-only", WEIGHT_STRONG)).children("Settings"),
+        noticeView(model, h),
+        generalSection(model, h),
+        appearanceSection(model, h),
+        keyboardSection(inputs.isMac, h),
+        notificationsSection(inputs, h),
+        providersSection(model, h),
+        modelsSection(model, h),
+        skillsSection(model, h),
+        executorSection(model, h),
+      ])
+    );

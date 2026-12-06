@@ -1286,7 +1286,8 @@ const capture = async (out: string, round: number | null): Promise<Report> => {
   mkdirSync(shotsDir, { recursive: true });
   mkdirSync(scratch, { recursive: true });
 
-  // The foldkit Vite plugin logs with `console.log`; stdout carries only this judge's JSON line.
+  // A Vite plugin or the app's server may log with `console.log`; stdout carries only this judge's
+  // JSON line.
   const { log } = console;
 
   console.log = console.error;

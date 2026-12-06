@@ -6,15 +6,15 @@
 // workspace and the base branch, both changeable; for a started thread the same facts, locked;
 // nothing for a scratch draft or a thread the shell does not know.
 
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import {
   resolveBranchLabel,
   resolveEnvModeLabel,
   resolveLockedWorkspaceLabel,
 } from "../hero/ContextStrip.ts";
+import type { Child } from "../ui/Child.ts";
 import { Folder, GitBranch } from "../ui/Phosphor.ts";
 import {
   CONTEXT_CONTROL_CLASS,
@@ -27,15 +27,16 @@ import { Message } from "./Message.ts";
 import { Popover } from "./Model.ts";
 import type { Model } from "./Model.ts";
 
+type H = Html.H<Message>;
+
+/** The data attributes a strip control or fact carries, by name. */
+type DataAttributes = Readonly<Record<string, string>>;
+
 const label = (
-  h: HtmlBuilder<Message>,
+  h: H,
   text: string,
   className = "min-w-0 max-w-60 truncate max-sm:max-w-28"
-): Html =>
-  h.span(
-    [h.DataAttribute("composer-label", "true"), h.Class(className)],
-    [text]
-  );
+) => h.span.attr("data-composer-label", "true").class(className).children(text);
 
 /** A draft's workspace label: read out on a phone, where only its glyph is drawn. */
 const WORKSPACE_LABEL_CLASS = "min-w-0 max-w-60 truncate max-sm:sr-only";
@@ -45,59 +46,54 @@ const isOpen = (model: Model, tag: Popover["_tag"]): boolean =>
 
 /** A strip control: a button that opens its menu. */
 const control = (
-  h: HtmlBuilder<Message>,
+  h: H,
   ariaLabel: string,
   open: { readonly message: Message; readonly expanded: boolean },
-  children: ReadonlyArray<Html>,
-  attributes: ReadonlyArray<ReturnType<HtmlBuilder<Message>["DataAttribute"]>>
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.AriaLabel(ariaLabel),
+  children: ReadonlyArray<Child<Message>>,
+  attributes: DataAttributes
+) =>
+  h.button
+    .attrs({
+      type: "button",
+      "aria-label": ariaLabel,
       ...attributes,
-      h.AriaExpanded(open.expanded),
-      h.OnClick(open.message),
-      h.Class(CONTEXT_CONTROL_CLASS),
-    ],
-    children
-  );
+      "aria-expanded": open.expanded ? "true" : "false",
+    })
+    .on("click", () => open.message)
+    .class(CONTEXT_CONTROL_CLASS)
+    .children(...children);
 
 /**
  * A started thread's fact (its workspace, its branch): words with their glyph, not a control,
  * since nothing about a running thread's place can change from here.
  */
 const fact = (
-  h: HtmlBuilder<Message>,
+  h: H,
   title: string,
-  children: ReadonlyArray<Html>,
-  attributes: ReadonlyArray<ReturnType<HtmlBuilder<Message>["DataAttribute"]>>
-): Html =>
-  h.span(
-    [...attributes, h.Title(title), h.Class(CONTEXT_FACT_CLASS)],
-    children
-  );
+  children: ReadonlyArray<Child<Message>>,
+  attributes: DataAttributes
+) =>
+  h.span
+    .attrs({ ...attributes, title })
+    .class(CONTEXT_FACT_CLASS)
+    .children(...children);
 
 const strip = (
-  h: HtmlBuilder<Message>,
+  h: H,
   locked: boolean,
-  children: ReadonlyArray<Html>
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("slot", "composer-context-strip"),
-      ...onlyIf(locked, h.DataAttribute("locked", "true")),
-      h.DataAttribute("testid", "composer-context-strip"),
-      h.Class(CONTEXT_STRIP_CLASS),
-    ],
-    children
-  );
+  children: ReadonlyArray<Child<Message>>
+) =>
+  h.div
+    .attrs({
+      "data-slot": "composer-context-strip",
+      "data-locked": locked ? "true" : undefined,
+      "data-testid": "composer-context-strip",
+    })
+    .class(CONTEXT_STRIP_CLASS)
+    .children(...children);
 
 /** The strip for the composer's target; none for a scratch draft or an unknown thread. */
-export const contextStripView = (
-  model: Model,
-  h: HtmlBuilder<Message>
-): Option.Option<Html> => {
+export const contextStripView = (model: Model, h: H): Child<Message> => {
   if (isDraftTarget(model)) {
     const project = Option.filter(
       draftProject(model),
@@ -105,7 +101,7 @@ export const contextStripView = (
     );
 
     if (Option.isNone(project)) {
-      return Option.none();
+      return null;
     }
 
     const draft = activeDraft(model);
@@ -115,68 +111,68 @@ export const contextStripView = (
       Option.flatMap(model.branches, ({ result }) => result.current)
     );
 
-    return Option.some(
-      strip(h, false, [
-        control(
-          h,
-          "Workspace",
-          {
-            message: Message.OpenedPopover({ popover: Popover.EnvMode() }),
-            expanded: isOpen(model, "EnvMode"),
-          },
-          [
-            icon(h, Folder, "folder", ""),
-            label(h, resolveEnvModeLabel(draft.envMode), WORKSPACE_LABEL_CLASS),
-          ],
-          [h.DataAttribute("composer-context-control", "true")]
-        ),
-        control(
-          h,
-          "Base branch",
-          {
-            message: Message.OpenedPopover({
-              popover: Popover.Branch({ query: "" }),
-            }),
-            expanded: isOpen(model, "Branch"),
-          },
-          [
-            icon(h, GitBranch, "git-branch", ""),
-            label(
-              h,
-              Option.getOrElse(branch, () => "Branch")
-            ),
-          ],
-          [h.DataAttribute("slot", "combobox-trigger")]
-        ),
-      ])
-    );
-  }
-
-  return Option.map(model.context.thread, (thread) =>
-    strip(h, true, [
-      fact(
+    return strip(h, false, [
+      control(
         h,
         "Workspace",
+        {
+          message: Message.OpenedPopover({ popover: Popover.EnvMode() }),
+          expanded: isOpen(model, "EnvMode"),
+        },
         [
           icon(h, Folder, "folder", ""),
-          label(h, resolveLockedWorkspaceLabel(thread.worktreePath, "local")),
+          label(h, resolveEnvModeLabel(draft.envMode), WORKSPACE_LABEL_CLASS),
         ],
-        [
-          h.DataAttribute("composer-context-control", "true"),
-          h.DataAttribute("composer-context-fact", "workspace"),
-        ]
+        { "data-composer-context-control": "true" }
       ),
-      ...Option.match(thread.branch, {
-        onNone: () => [],
-        onSome: (name) => [
-          fact(
+      control(
+        h,
+        "Base branch",
+        {
+          message: Message.OpenedPopover({
+            popover: Popover.Branch({ query: "" }),
+          }),
+          expanded: isOpen(model, "Branch"),
+        },
+        [
+          icon(h, GitBranch, "git-branch", ""),
+          label(
             h,
-            "Branch",
-            [icon(h, GitBranch, "git-branch", ""), label(h, name)],
-            [h.DataAttribute("slot", "combobox-trigger")]
+            Option.getOrElse(branch, () => "Branch")
           ),
         ],
-      }),
-    ])
-  );
+        { "data-slot": "combobox-trigger" }
+      ),
+    ]);
+  }
+
+  return Option.match(model.context.thread, {
+    onNone: () => null,
+    onSome: (thread) =>
+      strip(h, true, [
+        fact(
+          h,
+          "Workspace",
+          [
+            icon(h, Folder, "folder", ""),
+            label(h, resolveLockedWorkspaceLabel(thread.worktreePath, "local")),
+          ],
+          {
+            "data-composer-context-control": "true",
+            "data-composer-context-fact": "workspace",
+          }
+        ),
+        ...Option.match(thread.branch, {
+          onNone: () => [],
+          onSome: (name) => [
+            fact(
+              h,
+              "Branch",
+              [icon(h, GitBranch, "git-branch", ""), label(h, name)],
+              { "data-slot": "combobox-trigger" }
+            ),
+          ],
+        }),
+      ]),
+  });
 };

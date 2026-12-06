@@ -1,7 +1,7 @@
 // What the measured list's scroller reports (Place.ts).
 
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
+import { UiSchema } from "effect/ui";
 
 import { Place } from "./Model.ts";
 
@@ -14,7 +14,7 @@ export const Measurement = Schema.Struct({
 export type Measurement = typeof Measurement.Type;
 
 /** Everything the list reacts to. */
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   /** The scroller's content box changed size. */
   Resized: { width: Schema.Finite, height: Schema.Finite },
   /** The scroller scrolled; `byUser` is false for the list's own corrections. */

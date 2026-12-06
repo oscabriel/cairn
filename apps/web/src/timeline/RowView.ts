@@ -33,11 +33,13 @@ import {
 } from "@cairn/client-logic/ToolSummary";
 import type { ToolGroupSummaryKind } from "@cairn/client-logic/ToolSummary";
 import { Match, Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { icon } from "../composer/Icon.ts";
 import type { IconNode } from "../composer/Icon.ts";
 import { changedFilesCard } from "../diff/CardView.ts";
+import type { Child } from "../ui/Child.ts";
 import {
   FEEDBACK_MOTION,
   FOCUS_RING,
@@ -79,6 +81,8 @@ import { formatClock, formatFull } from "./Time.ts";
 
 import "./timeline.css";
 
+type H = Html.H<Message>;
+
 /**
  * The row frame: the full-width frame inset like the chat canvas, the centred lane (classic's
  * `chat-content-lane`, so the chat width setting holds), and the row element with its hooks.
@@ -92,37 +96,25 @@ const FRAME_CLASS =
   "messages-timeline-row-frame px-[calc(var(--space-3)-var(--chat-timeline-gutter,0px))] sm:px-[calc(var(--space-12)-var(--chat-timeline-gutter,0px))]";
 
 const frame = (
-  h: HtmlBuilder<Message>,
+  h: H,
   kind: string,
   className: string,
-  children: ReadonlyArray<Html>,
+  children: ReadonlyArray<Child<Message>>,
   role: Option.Option<"user" | "assistant"> = Option.none(),
-  gutter: Html = h.empty
-): Html =>
-  h.div(
-    [h.Class(FRAME_CLASS)],
-    [
-      h.div(
-        [
-          h.DataAttribute("timeline-root", "true"),
-          h.Class("chat-content-lane relative overflow-x-clip @4xl/chat:ps-18"),
-        ],
-        [
-          gutter,
-          h.div(
-            [
-              h.DataAttribute("timeline-row-kind", kind),
-              ...Option.match(role, {
-                onNone: () => [],
-                onSome: (value) => [h.DataAttribute("message-role", value)],
-              }),
-              h.Class(className),
-            ],
-            children
-          ),
-        ]
-      ),
-    ]
+  gutter: Child<Message> = null
+) =>
+  h.div.class(FRAME_CLASS).children(
+    h.div
+      .attr("data-timeline-root", "true")
+      .class("chat-content-lane relative overflow-x-clip @4xl/chat:ps-18")
+      .children(
+        gutter,
+        h.div
+          .attr("data-timeline-row-kind", kind)
+          .attr("data-message-role", Option.getOrUndefined(role))
+          .class(className)
+          .children(...children)
+      )
   );
 
 /** Hides a row's own time where the gutter shows it. */
@@ -132,42 +124,28 @@ const UNDER_ROW = "@4xl/chat:hidden";
  * A row's time in the gutter, level with the row's first line (`className` lowers it past a
  * box's padding). Drawn only where the gutter is; `UNDER_ROW` hides the row's own time there.
  */
-const gutterTime = (
-  h: HtmlBuilder<Message>,
-  at: number,
-  className = ""
-): Html =>
-  h.span(
-    [
-      h.DataAttribute("timeline-gutter-time", "true"),
-      h.Title(formatFull(at)),
-      h.Class(
-        classNames(
-          "absolute start-0 top-0 hidden w-18 whitespace-nowrap text-(length:--text-micro) text-ink-3 leading-(--text-body-leading) @4xl/chat:block",
-          MEASURED,
-          className
-        )
-      ),
-    ],
-    [formatClock(at)]
-  );
+const gutterTime = (h: H, at: number, className = "") =>
+  h.span
+    .attr("data-timeline-gutter-time", "true")
+    .attr("title", formatFull(at))
+    .class(
+      "absolute start-0 top-0 hidden w-18 whitespace-nowrap text-(length:--text-micro) text-ink-3 leading-(--text-body-leading) @4xl/chat:block",
+      MEASURED,
+      className
+    )
+    .children(formatClock(at));
 
 /** A line's time, in the faint ink and the measured face; its full date on hover. */
-const time = (h: HtmlBuilder<Message>, at: number, className = ""): Html =>
-  h.span(
-    [
-      h.Title(formatFull(at)),
-      h.Class(
-        classNames(
-          "shrink-0 whitespace-nowrap text-ink-3",
-          MEASURED,
-          TYPE.micro,
-          className
-        )
-      ),
-    ],
-    [formatClock(at)]
-  );
+const time = (h: H, at: number, className = "") =>
+  h.span
+    .attr("title", formatFull(at))
+    .class(
+      "shrink-0 whitespace-nowrap text-ink-3",
+      MEASURED,
+      TYPE.micro,
+      className
+    )
+    .children(formatClock(at));
 
 const ICON_BUTTON_CLASS = classNames(
   "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-small) text-ink-3 hover:bg-select-1 hover:text-ink-1 [&_svg]:size-3.5",
@@ -176,49 +154,28 @@ const ICON_BUTTON_CLASS = classNames(
   FEEDBACK_MOTION
 );
 
-const copyButton = (
-  h: HtmlBuilder<Message>,
-  rowId: string,
-  text: string,
-  copied: boolean
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.AriaLabel(copied ? "Copied" : "Copy message"),
-      h.DataAttribute("testid", "message-copy"),
-      h.OnClick(Message.ClickedCopy({ rowId, text })),
-      h.Class(ICON_BUTTON_CLASS),
-    ],
-    [copied ? icon(h, Check, "check", "") : icon(h, Copy, "copy", "")]
-  );
+const copyButton = (h: H, rowId: string, text: string, copied: boolean) =>
+  h.button
+    .attr("type", "button")
+    .attr("aria-label", copied ? "Copied" : "Copy message")
+    .attr("data-testid", "message-copy")
+    .on("click", Message.ClickedCopy({ rowId, text }))
+    .class(ICON_BUTTON_CLASS)
+    .children(copied ? icon(h, Check, "check", "") : icon(h, Copy, "copy", ""));
 
-const chip = (
-  h: HtmlBuilder<Message>,
-  glyph: IconNode,
-  name: string,
-  label: string
-): Html =>
-  h.span(
-    [
-      h.DataAttribute("testid", "user-message-chip"),
-      h.Class(
-        classNames(
-          "inline-flex max-w-full items-center gap-(--space-1-5) rounded-(--radius-small) border border-stroke-1 bg-surface-sunken px-(--space-2) py-(--space-0-5) text-ink-2",
-          TYPE.small
-        )
-      ),
-    ],
-    [
+const chip = (h: H, glyph: IconNode, name: string, label: string) =>
+  h.span
+    .attr("data-testid", "user-message-chip")
+    .class(
+      "inline-flex max-w-full items-center gap-(--space-1-5) rounded-(--radius-small) border border-stroke-1 bg-surface-sunken px-(--space-2) py-(--space-0-5) text-ink-2",
+      TYPE.small
+    )
+    .children(
       icon(h, glyph, name, "size-3.5 shrink-0 text-ink-3"),
-      h.span([h.Class("min-w-0 truncate")], [label]),
-    ]
-  );
+      h.span.class("min-w-0 truncate").children(label)
+    );
 
-const userChips = (
-  h: HtmlBuilder<Message>,
-  message: TimelineMessage
-): ReadonlyArray<Html> => [
+const userChips = (h: H, message: TimelineMessage) => [
   ...message.attachments.map((attachment) =>
     chip(h, Paperclip, "paperclip", attachment.name)
   ),
@@ -232,8 +189,8 @@ const userChips = (
 ];
 
 /** A screen-reader heading naming who wrote a message. */
-const author = (h: HtmlBuilder<Message>, name: string): Html =>
-  h.h3([h.Class("sr-only select-none")], [name]);
+const author = (h: H, name: string) =>
+  h.h3.class("sr-only select-none").children(name);
 
 const TEXT_BUTTON_CLASS = classNames(
   "inline-flex cursor-pointer items-center rounded-(--radius-small) text-ink-2 hover:text-ink-1",
@@ -255,12 +212,12 @@ const SENT = "Sent";
  * the outbox, "Sent" once the brain has it) in their place.
  */
 const userMessageView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   rowId: string,
   message: TimelineMessage,
   context: RowContext,
   pendingLabel: Option.Option<string> = Option.none()
-): Html => {
+) => {
   const pending = Option.isSome(pendingLabel);
   const collapsible = shouldCollapseUserMessage(message.text);
   const collapsed = collapsible && !context.expanded;
@@ -271,141 +228,102 @@ const userMessageView = (
     pending ? "pending" : "message",
     "pb-(--space-4)",
     [
-      h.div(
-        [
-          h.Class(
-            classNames(
-              "group flex flex-col items-start gap-(--space-1)",
-              pending ? "opacity-60" : ""
+      h.div
+        .class(
+          "group flex flex-col items-start gap-(--space-1)",
+          pending && "opacity-60"
+        )
+        .children(
+          h.div
+            .attr("data-testid", pending ? "pending-message" : "user-message")
+            .class(
+              "relative max-w-[85%] rounded-(--radius-large) bg-surface-sunken px-(--space-3) py-(--space-2) text-ink-1 sm:max-w-[78%]"
             )
-          ),
-        ],
-        [
-          h.div(
-            [
-              h.DataAttribute(
-                "testid",
-                pending ? "pending-message" : "user-message"
-              ),
-              h.Class(
-                "relative max-w-[85%] rounded-(--radius-large) bg-surface-sunken px-(--space-3) py-(--space-2) text-ink-1 sm:max-w-[78%]"
-              ),
-            ],
-            [
+            .children(
               author(h, "You"),
-              chips.length === 0
-                ? h.empty
-                : h.div(
-                    [
-                      h.Class(
-                        "mb-(--space-2) flex flex-wrap gap-(--space-1-5)"
-                      ),
-                    ],
-                    chips
-                  ),
-              h.div(
-                [
-                  h.DataAttribute("user-message-body", "true"),
-                  h.DataAttribute(
-                    "user-message-collapsed",
-                    collapsed ? "true" : "false"
-                  ),
-                  h.Class("relative"),
-                ],
-                [
-                  h.div(
-                    [
-                      h.Class(
-                        classNames(
-                          "chat-markdown w-full min-w-0 [overflow-wrap:anywhere] [word-break:break-word] whitespace-pre-wrap text-ink-1",
-                          TYPE.body,
-                          collapsed
-                            ? "max-h-[11rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
-                            : ""
-                        )
-                      ),
-                    ],
-                    [message.text]
-                  ),
-                ]
-              ),
-              collapsible
-                ? h.button(
-                    [
-                      h.Type("button"),
-                      h.AriaExpanded(!collapsed),
-                      h.OnClick(Message.ToggledUserMessage({ rowId })),
-                      h.Class(`mt-(--space-1) ${TEXT_BUTTON_CLASS}`),
-                    ],
-                    [collapsed ? "Show more" : "Show less"]
-                  )
-                : h.empty,
-            ]
-          ),
-          h.div(
-            [h.Class("flex items-center gap-(--space-1) ps-(--space-1)")],
-            pending
-              ? [
-                  h.span(
-                    [
-                      h.DataAttribute("testid", "pending-state"),
-                      h.Class(classNames("text-ink-3", TYPE.micro)),
-                    ],
-                    [Option.getOrElse(pendingLabel, () => NOT_SENT)]
-                  ),
-                ]
-              : [
-                  copyButton(
-                    h,
-                    rowId,
-                    message.text,
-                    Option.contains(context.copiedRowId, rowId)
-                  ),
-                  time(h, message.createdAt, UNDER_ROW),
-                ]
-          ),
-        ]
-      ),
+              chips.length > 0 &&
+                h.div
+                  .class("mb-(--space-2) flex flex-wrap gap-(--space-1-5)")
+                  .children(...chips),
+              h.div
+                .attr("data-user-message-body", "true")
+                .attr(
+                  "data-user-message-collapsed",
+                  collapsed ? "true" : "false"
+                )
+                .class("relative")
+                .children(
+                  h.div
+                    .class(
+                      "chat-markdown w-full min-w-0 [overflow-wrap:anywhere] [word-break:break-word] whitespace-pre-wrap text-ink-1",
+                      TYPE.body,
+                      collapsed &&
+                        "max-h-[11rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
+                    )
+                    .children(message.text)
+                ),
+              collapsible &&
+                h.button
+                  .attr("type", "button")
+                  .attr("aria-expanded", collapsed ? "false" : "true")
+                  .on("click", Message.ToggledUserMessage({ rowId }))
+                  .class("mt-(--space-1)", TEXT_BUTTON_CLASS)
+                  .children(collapsed ? "Show more" : "Show less")
+            ),
+          h.div
+            .class("flex items-center gap-(--space-1) ps-(--space-1)")
+            .children(
+              pending &&
+                h.span
+                  .attr("data-testid", "pending-state")
+                  .class("text-ink-3", TYPE.micro)
+                  .children(Option.getOrElse(pendingLabel, () => NOT_SENT)),
+              !pending &&
+                copyButton(
+                  h,
+                  rowId,
+                  message.text,
+                  Option.contains(context.copiedRowId, rowId)
+                ),
+              !pending && time(h, message.createdAt, UNDER_ROW)
+            )
+        ),
     ],
     // A pending send is not yet the thread's: the judges' user rows are the ones the brain echoed.
     pending ? Option.none() : Option.some("user"),
-    pending ? h.empty : gutterTime(h, message.createdAt, "top-(--space-2)")
+    !pending && gutterTime(h, message.createdAt, "top-(--space-2)")
   );
 };
 
 /** The copy button and time under an answer. */
 const metaView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   rowId: string,
   message: TimelineMessage,
   copy: boolean,
   context: RowContext
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "assistant-meta"),
-      h.Class("mt-(--space-1) flex items-center gap-(--space-1)"),
-    ],
-    [
-      copy
-        ? copyButton(
-            h,
-            rowId,
-            message.text,
-            Option.contains(context.copiedRowId, rowId)
-          )
-        : h.empty,
-      message.streaming ? h.empty : time(h, message.updatedAt, UNDER_ROW),
-    ]
-  );
+) =>
+  h.div
+    .attr("data-testid", "assistant-meta")
+    .class("mt-(--space-1) flex items-center gap-(--space-1)")
+    .children(
+      copy &&
+        copyButton(
+          h,
+          rowId,
+          message.text,
+          Option.contains(context.copiedRowId, rowId)
+        ),
+      !message.streaming && time(h, message.updatedAt, UNDER_ROW)
+    );
 
 /** A turn's changed-files card; `rowId` is the row it sits in, which keeps it open or folded. */
 const filesCard = (
-  h: HtmlBuilder<Message>,
+  h: H,
   rowId: string,
   files: ChangedFilesRow,
   context: RowContext
-): Html =>
+) =>
   changedFilesCard(h, {
     turn: files.turn,
     files: files.files,
@@ -415,11 +333,7 @@ const filesCard = (
     onToggle: Message.ToggledChangedFiles({ rowId }),
   });
 
-const assistantMessageView = (
-  h: HtmlBuilder<Message>,
-  row: MessageItem,
-  context: RowContext
-): Html =>
+const assistantMessageView = (h: H, row: MessageItem, context: RowContext) =>
   frame(
     h,
     "message",
@@ -427,40 +341,34 @@ const assistantMessageView = (
       ? "pb-(--space-4)"
       : "pb-(--space-2)",
     [
-      h.div(
-        [h.Class("relative min-w-0 text-ink-1")],
-        [
-          author(h, "Assistant"),
-          markdownView(
-            {
-              h,
-              rowId: row.id,
-              highlightedLanguages: context.highlightedLanguages,
-              copiedRowId: context.copiedRowId,
-            },
-            row.message.text,
-            row.message.streaming
-          ),
-          Option.match(row.changedFiles, {
-            onNone: () => h.empty,
-            onSome: (files) => filesCard(h, row.id, files, context),
-          }),
-          row.showAssistantMeta
-            ? metaView(
-                h,
-                row.id,
-                row.message,
-                row.showAssistantCopyButton && !row.assistantCopyStreaming,
-                context
-              )
-            : h.empty,
-        ]
+      h.div.class("relative min-w-0 text-ink-1").children(
+        author(h, "Assistant"),
+        markdownView(
+          {
+            h,
+            rowId: row.id,
+            highlightedLanguages: context.highlightedLanguages,
+            copiedRowId: context.copiedRowId,
+          },
+          row.message.text,
+          row.message.streaming
+        ),
+        Option.isSome(row.changedFiles) &&
+          filesCard(h, row.id, row.changedFiles.value, context),
+        row.showAssistantMeta &&
+          metaView(
+            h,
+            row.id,
+            row.message,
+            row.showAssistantCopyButton && !row.assistantCopyStreaming,
+            context
+          )
       ),
     ],
     Option.some("assistant"),
-    row.showAssistantMeta && !row.message.streaming
-      ? gutterTime(h, row.message.updatedAt)
-      : h.empty
+    row.showAssistantMeta &&
+      !row.message.streaming &&
+      gutterTime(h, row.message.updatedAt)
   );
 
 const ACTION_ICONS: Readonly<
@@ -497,50 +405,41 @@ const entryGlyph = (entry: WorkEntry): readonly [IconNode, string] => {
 
 /** A work line's glyph: the faint ink, or the failed tone for a call that failed. */
 const glyph = (
-  h: HtmlBuilder<Message>,
+  h: H,
   [node, name]: readonly [IconNode, string],
   failed: boolean
-): Html =>
-  h.span(
-    [
-      h.Class(
-        `flex size-4 shrink-0 items-center justify-center ${failed ? "text-tone-failed" : "text-ink-3"}`
-      ),
-    ],
-    [icon(h, node, name, "size-3.5 shrink-0")]
-  );
+) =>
+  h.span
+    .class(
+      "flex size-4 shrink-0 items-center justify-center",
+      failed ? "text-tone-failed" : "text-ink-3"
+    )
+    .children(icon(h, node, name, "size-3.5 shrink-0"));
 
 /** One work line: the glyph, the one-line label, and what trails it. */
 const workLine = (
-  h: HtmlBuilder<Message>,
-  mark: Html,
-  label: Html,
-  trailing: ReadonlyArray<Html>,
+  h: H,
+  mark: Child<Message>,
+  label: Child<Message>,
+  trailing: ReadonlyArray<Child<Message>>,
   wrap = false
-): Html =>
-  h.span(
-    [
-      h.Class(
-        classNames(
-          "flex min-h-6 w-full min-w-0 gap-(--space-2) text-ink-2",
-          TYPE.ui,
-          wrap ? "items-start" : "items-center"
-        )
-      ),
-    ],
-    [
+) =>
+  h.span
+    .class(
+      "flex min-h-6 w-full min-w-0 gap-(--space-2) text-ink-2",
+      TYPE.ui,
+      wrap ? "items-start" : "items-center"
+    )
+    .children(
       mark,
-      h.span(
-        [
-          h.Class(
-            `min-w-0 flex-1 text-left ${wrap ? "[overflow-wrap:anywhere]" : "truncate"}`
-          ),
-        ],
-        [label]
-      ),
-      ...trailing,
-    ]
-  );
+      h.span
+        .class(
+          "min-w-0 flex-1 text-left",
+          wrap ? "[overflow-wrap:anywhere]" : "truncate"
+        )
+        .children(label),
+      ...trailing
+    );
 
 /** A row that opens or folds something: a work line as a control, a finger tall on a phone. */
 const INTERACTIVE_CLASS = classNames(
@@ -563,48 +462,38 @@ const WORK_LOG_PADDING: Readonly<Record<WorkLogLayout, string>> = {
 
 /** Each part of a work log owns its trailing space, so a log that continues runs on unbroken. */
 const workLogBlock = (
-  h: HtmlBuilder<Message>,
+  h: H,
   layout: WorkLogLayout,
   continues: boolean,
-  children: ReadonlyArray<Html>
-): Html =>
-  h.div([h.Class(continues ? "pb-0" : WORK_LOG_PADDING[layout])], children);
+  children: ReadonlyArray<Child<Message>>
+) =>
+  h.div
+    .class(continues ? "pb-0" : WORK_LOG_PADDING[layout])
+    .children(...children);
 
-const entryLabel = (
-  h: HtmlBuilder<Message>,
-  label: string,
-  failed: boolean
-): Html => h.span([h.Class(failed ? "text-tone-failed" : "")], [label]);
+const entryLabel = (h: H, label: string, failed: boolean) =>
+  h.span.class(failed && "text-tone-failed").children(label);
 
-const disclosureChevron = (h: HtmlBuilder<Message>): Html =>
-  h.span(
-    [
-      h.AriaHidden(true),
-      h.Class(
-        "flex size-4 shrink-0 items-center justify-center text-ink-3 transition-transform duration-(--duration-feedback) group-open/details:rotate-90"
-      ),
-    ],
-    [icon(h, ChevronRight, "chevron-right", "size-3")]
-  );
+const disclosureChevron = (h: H) =>
+  h.span
+    .attr("aria-hidden", "true")
+    .class(
+      "flex size-4 shrink-0 items-center justify-center text-ink-3 transition-transform duration-(--duration-feedback) group-open/details:rotate-90"
+    )
+    .children(icon(h, ChevronRight, "chevron-right", "size-3"));
 
 /** A fold's or a group's chevron: right while folded, down while open. */
-const chevron = (h: HtmlBuilder<Message>, expanded: boolean): Html =>
-  h.span(
-    [
-      h.AriaHidden(true),
-      h.Class(
-        `flex size-4 shrink-0 items-center justify-center text-ink-3 transition-transform duration-(--duration-feedback) ${expanded ? "rotate-90" : ""}`
-      ),
-    ],
-    [icon(h, ChevronRight, "chevron-right", "size-3")]
-  );
+const chevron = (h: H, expanded: boolean) =>
+  h.span
+    .attr("aria-hidden", "true")
+    .class(
+      "flex size-4 shrink-0 items-center justify-center text-ink-3 transition-transform duration-(--duration-feedback)",
+      expanded && "rotate-90"
+    )
+    .children(icon(h, ChevronRight, "chevron-right", "size-3"));
 
 /** One work entry: a call with output opens it in place (a native `<details>`), else a line. */
-const workEntryRow = (
-  h: HtmlBuilder<Message>,
-  entry: WorkEntry,
-  context: RowContext
-): Html => {
+const workEntryRow = (h: H, entry: WorkEntry, context: RowContext) => {
   const label = workEntryDisplayLabel(entry, context.workspaceRoot);
   const failed = workEntryIndicatesToolFailure(entry);
   const mark = glyph(h, entryGlyph(entry), failed);
@@ -614,121 +503,108 @@ const workEntryRow = (
   );
 
   return Option.match(body, {
-    onNone: () =>
-      h.div(
-        [h.Class(STILL_CLASS)],
-        [
+    onNone: (): Child<Message> =>
+      h.div
+        .class(STILL_CLASS)
+        .children(
           workLine(h, mark, entryLabel(h, label, failed), [
             time(h, entry.createdAt),
-          ]),
-        ]
-      ),
+          ])
+        ),
     onSome: (text) =>
-      h.details(
-        [h.Class("group/details w-full min-w-0")],
-        [
-          h.summary(
-            [
-              h.AriaLabel(failed ? `${label}, tool call failed` : label),
-              h.Class(
-                `${INTERACTIVE_CLASS} list-none [&::-webkit-details-marker]:hidden`
-              ),
-            ],
-            [
-              workLine(h, mark, entryLabel(h, label, failed), [
-                time(h, entry.createdAt),
-                disclosureChevron(h),
-              ]),
-            ]
+      h.details.class("group/details w-full min-w-0").children(
+        h.summary
+          .attr("aria-label", failed ? `${label}, tool call failed` : label)
+          .class(
+            INTERACTIVE_CLASS,
+            "list-none [&::-webkit-details-marker]:hidden"
+          )
+          .children(
+            workLine(h, mark, entryLabel(h, label, failed), [
+              time(h, entry.createdAt),
+              disclosureChevron(h),
+            ])
           ),
-          h.div(
-            [
-              h.Class(
-                "ms-(--space-6) mt-(--space-1) max-h-96 cursor-auto overflow-auto rounded-(--radius-small) border border-stroke-1 bg-surface-sunken px-(--space-2) py-(--space-1-5) select-text"
-              ),
-            ],
-            [
-              h.pre(
-                [
-                  h.Class(
-                    classNames(
-                      "font-(family-name:--font-code) whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]",
-                      TYPE.small
-                    )
-                  ),
-                ],
-                [text]
-              ),
-            ]
-          ),
-        ]
+        h.div
+          .class(
+            "ms-(--space-6) mt-(--space-1) max-h-96 cursor-auto overflow-auto rounded-(--radius-small) border border-stroke-1 bg-surface-sunken px-(--space-2) py-(--space-1-5) select-text"
+          )
+          .children(
+            h.pre
+              .class(
+                "font-(family-name:--font-code) whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]",
+                TYPE.small
+              )
+              .children(text)
+          )
       ),
   });
 };
 
 const workRowView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "work" }>,
   context: RowContext
-): Html => {
+) => {
   if (row.isExpandedToolGroup) {
     return frame(h, "work", "", [
       workLogBlock(h, "group-content", row.continuesWorkLog, [
-        h.div(
-          [
-            h.Role("region"),
-            h.AriaLabel("Tool calls"),
-            h.DataAttribute("testid", "work-group-details"),
-            h.Class(
-              "ms-(--space-2) flex max-h-[min(18rem,50dvh)] flex-col overflow-x-hidden overflow-y-auto border-l border-stroke-2 ps-(--space-2)"
-            ),
-          ],
-          row.groupedEntries.map((entry) => workEntryRow(h, entry, context))
-        ),
+        h.div
+          .attr("role", "region")
+          .attr("aria-label", "Tool calls")
+          .attr("data-testid", "work-group-details")
+          .class(
+            "ms-(--space-2) flex max-h-[min(18rem,50dvh)] flex-col overflow-x-hidden overflow-y-auto border-l border-stroke-2 ps-(--space-2)"
+          )
+          .children(
+            ...row.groupedEntries.map((entry) =>
+              workEntryRow(h, entry, context)
+            )
+          ),
       ]),
     ]);
   }
 
   return frame(h, "work", "", [
     workLogBlock(h, "standalone", row.continuesWorkLog, [
-      h.section(
-        [h.AriaLabel("Activity"), h.Class("flex flex-col")],
-        row.groupedEntries.map((entry) => workEntryRow(h, entry, context))
-      ),
+      h.section
+        .attr("aria-label", "Activity")
+        .class("flex flex-col")
+        .children(
+          ...row.groupedEntries.map((entry) => workEntryRow(h, entry, context))
+        ),
     ]),
   ]);
 };
 
 const toggleView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "work-toggle" }>
-): Html =>
+) =>
   frame(h, "work-toggle", "", [
     workLogBlock(
       h,
       row.expanded ? "group-header" : "standalone",
       row.continuesWorkLog,
       [
-        h.button(
-          [
-            h.Type("button"),
-            h.AriaExpanded(row.expanded),
-            h.AriaLabel(
-              row.hasFailure ? `${row.summary}, tool call failed` : row.summary
-            ),
-            h.DataAttribute("testid", "work-toggle"),
-            h.OnClick(Message.ToggledWorkGroup({ groupId: row.groupId })),
-            h.Class(INTERACTIVE_CLASS),
-          ],
-          [
+        h.button
+          .attr("type", "button")
+          .attr("aria-expanded", row.expanded ? "true" : "false")
+          .attr(
+            "aria-label",
+            row.hasFailure ? `${row.summary}, tool call failed` : row.summary
+          )
+          .attr("data-testid", "work-toggle")
+          .on("click", Message.ToggledWorkGroup({ groupId: row.groupId }))
+          .class(INTERACTIVE_CLASS)
+          .children(
             workLine(
               h,
               glyph(h, SUMMARY_ICONS[row.summaryKind], row.hasFailure),
-              h.span([], [row.summary]),
+              h.span.children(row.summary),
               [time(h, row.createdAt), chevron(h, row.expanded)]
-            ),
-          ]
-        ),
+            )
+          ),
       ]
     ),
   ]);
@@ -737,29 +613,28 @@ const SHINE = "live-tool-shine [--visible-animation-state:running]";
 
 /** The live activity: one work line sized to its words, with the shine while it works. */
 const liveActivity = (
-  h: HtmlBuilder<Message>,
+  h: H,
   mark: readonly [IconNode, string],
   label: string,
   shine: boolean,
   failed: boolean
-): Html =>
-  h.span(
-    [h.Class("flex w-fit max-w-full min-w-0")],
-    [
+) =>
+  h.span
+    .class("flex w-fit max-w-full min-w-0")
+    .children(
       workLine(
         h,
         glyph(h, mark, failed),
-        h.span([h.Class(shine && !failed ? SHINE : "")], [label]),
+        h.span.class(shine && !failed && SHINE).children(label),
         []
-      ),
-    ]
-  );
+      )
+    );
 
 const liveView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "work-live" }>,
   context: RowContext
-): Html => {
+) => {
   const thought = Option.match(row.thought, {
     onNone: () => "",
     onSome: (entry) =>
@@ -774,44 +649,42 @@ const liveView = (
       row.expanded ? "group-header" : "standalone",
       row.continuesWorkLog,
       [
-        h.button(
-          [
-            h.Type("button"),
-            h.AriaExpanded(row.expanded),
-            h.DataAttribute("testid", "work-live"),
-            h.OnClick(Message.ToggledWorkGroup({ groupId: row.groupId })),
-            h.Class(
-              `${INTERACTIVE_CLASS} ${thought === "" ? "" : "flex-col items-start gap-(--space-1) py-(--space-1)"}`
-            ),
-          ],
-          [
-            thought === ""
-              ? h.empty
-              : workLine(
-                  h,
-                  glyph(h, [Brain, "brain"], false),
-                  h.span([h.Class("line-clamp-4")], [thought]),
-                  [],
-                  true
-                ),
+        h.button
+          .attr("type", "button")
+          .attr("aria-expanded", row.expanded ? "true" : "false")
+          .attr("data-testid", "work-live")
+          .on("click", Message.ToggledWorkGroup({ groupId: row.groupId }))
+          .class(
+            INTERACTIVE_CLASS,
+            thought !== "" &&
+              "flex-col items-start gap-(--space-1) py-(--space-1)"
+          )
+          .children(
+            thought !== "" &&
+              workLine(
+                h,
+                glyph(h, [Brain, "brain"], false),
+                h.span.class("line-clamp-4").children(thought),
+                [],
+                true
+              ),
             liveActivity(
               h,
               entryGlyph(row.entry),
               liveWorkEntryLabel(row.entry, context.workspaceRoot, row.active),
               row.active,
               workEntryIndicatesToolFailure(row.entry)
-            ),
-          ]
-        ),
+            )
+          ),
       ]
     ),
   ]);
 };
 
 const thinkingView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "thinking" }>
-): Html => {
+) => {
   const activity = liveActivity(h, [Brain, "brain"], "Thinking", true, false);
 
   return frame(h, "thinking", "", [
@@ -821,22 +694,19 @@ const thinkingView = (
       row.continuesWorkLog,
       [
         Option.match(row.groupId, {
-          onNone: () =>
-            h.div(
-              [h.DataAttribute("testid", "thinking"), h.Class(STILL_CLASS)],
-              [activity]
-            ),
+          onNone: (): Child<Message> =>
+            h.div
+              .attr("data-testid", "thinking")
+              .class(STILL_CLASS)
+              .children(activity),
           onSome: (groupId) =>
-            h.button(
-              [
-                h.Type("button"),
-                h.AriaExpanded(row.expanded),
-                h.DataAttribute("testid", "thinking"),
-                h.OnClick(Message.ToggledWorkGroup({ groupId })),
-                h.Class(INTERACTIVE_CLASS),
-              ],
-              [activity]
-            ),
+            h.button
+              .attr("type", "button")
+              .attr("aria-expanded", row.expanded ? "true" : "false")
+              .attr("data-testid", "thinking")
+              .on("click", Message.ToggledWorkGroup({ groupId }))
+              .class(INTERACTIVE_CLASS)
+              .children(activity),
         }),
       ]
     ),
@@ -845,40 +715,32 @@ const thinkingView = (
 
 /** The working line: the working glyph and how long the turn has run, ticking each second. */
 const workingView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "working" }>
-): Html =>
+) =>
   frame(h, "working", "pb-(--space-1-5)", [
-    h.div(
-      [
-        h.DataAttribute("testid", "working"),
-        h.Class(
-          classNames(
-            "flex h-6 min-w-0 items-center gap-(--space-1-5) px-(--space-1) text-ink-2 tabular-nums",
-            TYPE.small
-          )
-        ),
-      ],
-      [
-        h.span(
-          [h.Class("flex size-4 shrink-0 text-tone-working")],
-          [statusGlyph(h, "busy", "small")]
-        ),
-        h.span(
-          [h.Class("whitespace-nowrap")],
-          Option.match(row.createdAt, {
-            onNone: () => ["Working..."],
+    h.div
+      .attr("data-testid", "working")
+      .class(
+        "flex h-6 min-w-0 items-center gap-(--space-1-5) px-(--space-1) text-ink-2 tabular-nums",
+        TYPE.small
+      )
+      .children(
+        h.span
+          .class("flex size-4 shrink-0 text-tone-working")
+          .children(statusGlyph(h, "busy", "small")),
+        h.span.class("whitespace-nowrap").children(
+          ...Option.match(row.createdAt, {
+            onNone: (): ReadonlyArray<Child<Message>> => ["Working..."],
             onSome: (startedAt) => [
               "Working for ",
-              h.span(
-                [h.OnMount(WorkingTimer({ startedAt }))],
-                [formatDuration(0)]
-              ),
+              h.span
+                .onMount(WorkingTimer({ startedAt }))
+                .children(formatDuration(0)),
             ],
           })
-        ),
-      ]
-    ),
+        )
+      ),
   ]);
 
 /** The ink each kind of call takes on the trace bar: three depths, no hue (the look brief). */
@@ -895,29 +757,19 @@ const TRACE_INK: Readonly<Record<FoldTallyKind, string>> = {
  * A fold's trace bar: a segment per hidden call, as wide as the call was long, under the fold
  * line and inset to its words. It is decoration: the tally beside it says the same in words.
  */
-const traceBar = (
-  h: HtmlBuilder<Message>,
-  trace: ReadonlyArray<FoldTraceSegment>
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "fold-trace"),
-      h.AriaHidden(true),
-      h.Class("ms-(--space-6) mt-(--space-1) flex h-1.5 min-w-0 gap-px"),
-    ],
-    trace.map((segment) =>
-      h.span([
-        h.DataAttribute("trace-kind", segment.kind),
-        h.Class(
-          classNames(
-            "min-w-0.5 rounded-(--radius-mark)",
-            TRACE_INK[segment.kind]
-          )
-        ),
-        h.Style({ "flex-grow": String(segment.ms) }),
-      ])
-    )
-  );
+const traceBar = (h: H, trace: ReadonlyArray<FoldTraceSegment>) =>
+  h.div
+    .attr("data-testid", "fold-trace")
+    .attr("aria-hidden", "true")
+    .class("ms-(--space-6) mt-(--space-1) flex h-1.5 min-w-0 gap-px")
+    .children(
+      ...trace.map((segment) =>
+        h.span
+          .attr("data-trace-kind", segment.kind)
+          .class("min-w-0.5 rounded-(--radius-mark)", TRACE_INK[segment.kind])
+          .style({ flexGrow: String(segment.ms) })
+      )
+    );
 
 /**
  * A settled turn's fold line: the chevron, how long it worked, then what the hidden work was (its
@@ -925,77 +777,59 @@ const traceBar = (
  * known. One line: on a phone the tally truncates from the right.
  */
 const foldView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "turn-fold" }>
-): Html =>
+) =>
   frame(h, "turn-fold", "pb-(--space-2)", [
-    h.div(
-      [h.Class("flex min-w-0 items-center gap-(--space-2)")],
-      [
-        h.button(
-          [
-            h.Type("button"),
-            h.AriaExpanded(row.expanded),
-            h.DataAttribute("testid", "turn-fold"),
-            h.DataAttribute("scroll-anchor-ignore", "true"),
-            h.OnClick(Message.ToggledTurnFold({ turnId: row.turnId })),
-            h.Class(
-              classNames(
-                INTERACTIVE_CLASS,
-                "min-h-7 gap-(--space-1-5) text-ink-3",
-                TYPE.small
-              )
-            ),
-          ],
-          [
-            chevron(h, row.expanded),
-            h.span([h.Class("shrink-0 whitespace-nowrap")], [row.label]),
-            row.tally.length === 0
-              ? h.empty
-              : h.span(
-                  [
-                    h.DataAttribute("testid", "fold-tally"),
-                    h.Class("min-w-0 flex-1 truncate text-left"),
-                  ],
-                  [
-                    row.tally
-                      .map((part) => ` · ${String(part.count)} ${part.word}`)
-                      .join(""),
-                  ]
-                ),
-            time(h, row.createdAt, "ms-auto ps-(--space-2)"),
-          ]
-        ),
-      ]
+    h.div.class("flex min-w-0 items-center gap-(--space-2)").children(
+      h.button
+        .attr("type", "button")
+        .attr("aria-expanded", row.expanded ? "true" : "false")
+        .attr("data-testid", "turn-fold")
+        .attr("data-scroll-anchor-ignore", "true")
+        .on("click", Message.ToggledTurnFold({ turnId: row.turnId }))
+        .class(
+          INTERACTIVE_CLASS,
+          "min-h-7 gap-(--space-1-5) text-ink-3",
+          TYPE.small
+        )
+        .children(
+          chevron(h, row.expanded),
+          h.span.class("shrink-0 whitespace-nowrap").children(row.label),
+          row.tally.length > 0 &&
+            h.span
+              .attr("data-testid", "fold-tally")
+              .class("min-w-0 flex-1 truncate text-left")
+              .children(
+                row.tally
+                  .map((part) => ` · ${String(part.count)} ${part.word}`)
+                  .join("")
+              ),
+          time(h, row.createdAt, "ms-auto ps-(--space-2)")
+        )
     ),
-    row.trace.length === 0 ? h.empty : traceBar(h, row.trace),
+    row.trace.length > 0 && traceBar(h, row.trace),
   ]);
 
 const compactionView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "context-compaction" }>
-): Html =>
+) =>
   frame(h, "context-compaction", "pb-(--space-4)", [
-    h.div(
-      [
-        h.Role("separator"),
-        h.AriaLabel(row.label),
-        h.Class(
-          classNames(
-            "flex w-full items-center gap-(--space-3) py-(--space-1) text-ink-3",
-            TYPE.small
-          )
-        ),
-      ],
-      [
-        h.span([h.Class("h-px flex-1 bg-stroke-1")]),
-        h.span(
-          [h.Class("flex shrink-0 items-center gap-(--space-1-5)")],
-          [icon(h, Minimize2, "minimize-2", "size-3"), row.label]
-        ),
-        h.span([h.Class("h-px flex-1 bg-stroke-1")]),
-      ]
-    ),
+    h.div
+      .attr("role", "separator")
+      .attr("aria-label", row.label)
+      .class(
+        "flex w-full items-center gap-(--space-3) py-(--space-1) text-ink-3",
+        TYPE.small
+      )
+      .children(
+        h.span.class("h-px flex-1 bg-stroke-1"),
+        h.span
+          .class("flex shrink-0 items-center gap-(--space-1-5)")
+          .children(icon(h, Minimize2, "minimize-2", "size-3"), row.label),
+        h.span.class("h-px flex-1 bg-stroke-1")
+      ),
   ]);
 
 /**
@@ -1004,63 +838,46 @@ const compactionView = (
  * folds as a long user message does.
  */
 const brainInputView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "brain-input" }>,
   context: RowContext
-): Html => {
+) => {
   const collapsible = shouldCollapseUserMessage(row.message.text);
   const collapsed = collapsible && !context.expanded;
 
   return frame(h, "brain-input", "", [
     workLogBlock(h, "standalone", false, [
-      h.div(
-        [
-          h.DataAttribute("testid", "brain-input"),
-          h.Class("flex flex-col gap-(--space-1)"),
-        ],
-        [
-          h.div(
-            [h.Class(STILL_CLASS)],
-            [
+      h.div
+        .attr("data-testid", "brain-input")
+        .class("flex flex-col gap-(--space-1)")
+        .children(
+          h.div
+            .class(STILL_CLASS)
+            .children(
               workLine(
                 h,
                 glyph(h, [Info, "info"], false),
-                h.span(
-                  [
-                    h.Class(
-                      classNames(
-                        "block whitespace-pre-wrap text-ink-3",
-                        collapsed
-                          ? "max-h-[8rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
-                          : ""
-                      )
-                    ),
-                  ],
-                  [row.message.text]
-                ),
+                h.span
+                  .class(
+                    "block whitespace-pre-wrap text-ink-3",
+                    collapsed &&
+                      "max-h-[8rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
+                  )
+                  .children(row.message.text),
                 [time(h, row.createdAt)],
                 true
-              ),
-            ]
-          ),
-          collapsible
-            ? h.div(
-                [h.Class("ms-(--space-6)")],
-                [
-                  h.button(
-                    [
-                      h.Type("button"),
-                      h.AriaExpanded(!collapsed),
-                      h.OnClick(Message.ToggledUserMessage({ rowId: row.id })),
-                      h.Class(TEXT_BUTTON_CLASS),
-                    ],
-                    [collapsed ? "Show more" : "Show less"]
-                  ),
-                ]
               )
-            : h.empty,
-        ]
-      ),
+            ),
+          collapsible &&
+            h.div.class("ms-(--space-6)").children(
+              h.button
+                .attr("type", "button")
+                .attr("aria-expanded", collapsed ? "false" : "true")
+                .on("click", Message.ToggledUserMessage({ rowId: row.id }))
+                .class(TEXT_BUTTON_CLASS)
+                .children(collapsed ? "Show more" : "Show less")
+            )
+        ),
     ]),
   ]);
 };
@@ -1076,79 +893,63 @@ const RETRY_CLASS = classNames(
 
 /** A failed turn: a work line in the failed tone, then Retry. */
 const errorView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   row: Extract<TimelineRow, { readonly kind: "error" }>,
   context: RowContext
-): Html =>
-  frame(h, "work", "", [
+) => {
+  const prompt = row.retryable ? context.retryPrompt : Option.none();
+
+  return frame(h, "work", "", [
     workLogBlock(h, "standalone", row.continuesWorkLog, [
-      h.section(
-        [h.AriaLabel("Activity")],
-        [
-          h.div(
-            [
-              h.DataAttribute("testid", "error-row"),
-              h.Role("alert"),
-              h.Class("flex flex-col gap-(--space-1)"),
-            ],
-            [
-              h.div(
-                [h.Class(STILL_CLASS)],
-                [
-                  workLine(
-                    h,
-                    glyph(h, [CircleAlert, "circle-alert"], true),
-                    h.span(
-                      [h.Class("whitespace-pre-wrap text-tone-failed")],
-                      [
-                        Option.getOrElse(
-                          row.entry.detail,
-                          () => "The turn failed."
-                        ),
-                      ]
+      h.section.attr("aria-label", "Activity").children(
+        h.div
+          .attr("data-testid", "error-row")
+          .attr("role", "alert")
+          .class("flex flex-col gap-(--space-1)")
+          .children(
+            h.div
+              .class(STILL_CLASS)
+              .children(
+                workLine(
+                  h,
+                  glyph(h, [CircleAlert, "circle-alert"], true),
+                  h.span
+                    .class("whitespace-pre-wrap text-tone-failed")
+                    .children(
+                      Option.getOrElse(
+                        row.entry.detail,
+                        () => "The turn failed."
+                      )
                     ),
-                    [time(h, row.createdAt)],
-                    true
-                  ),
-                ]
+                  [time(h, row.createdAt)],
+                  true
+                )
               ),
-              Option.match(
-                row.retryable ? context.retryPrompt : Option.none(),
-                {
-                  onNone: () => h.empty,
-                  onSome: (prompt) =>
-                    h.div(
-                      [h.Class("ms-(--space-6) pb-(--space-1)")],
-                      [
-                        h.button(
-                          [
-                            h.Type("button"),
-                            h.DataAttribute("testid", "retry"),
-                            h.OnClick(
-                              Message.ClickedRetry({
-                                threadId: context.threadId,
-                                turnId: row.entry.turnId,
-                                text: prompt.text,
-                                attachments: prompt.attachments.map(
-                                  (attachment) => attachment.id
-                                ),
-                                skillRefs: prompt.skills,
-                              })
-                            ),
-                            h.Class(RETRY_CLASS),
-                          ],
-                          [icon(h, RotateCcw, "rotate-ccw", ""), "Retry"]
-                        ),
-                      ]
-                    ),
-                }
-              ),
-            ]
-          ),
-        ]
+            Option.isSome(prompt) &&
+              h.div.class("ms-(--space-6) pb-(--space-1)").children(
+                h.button
+                  .attr("type", "button")
+                  .attr("data-testid", "retry")
+                  .on(
+                    "click",
+                    Message.ClickedRetry({
+                      threadId: context.threadId,
+                      turnId: row.entry.turnId,
+                      text: prompt.value.text,
+                      attachments: prompt.value.attachments.map(
+                        (attachment) => attachment.id
+                      ),
+                      skillRefs: prompt.value.skills,
+                    })
+                  )
+                  .class(RETRY_CLASS)
+                  .children(icon(h, RotateCcw, "rotate-ccw", ""), "Retry")
+              )
+          )
       ),
     ]),
   ]);
+};
 
 const HISTORY_LABEL: Readonly<Record<HistoryState, string>> = {
   idle: "Load earlier turns",
@@ -1157,62 +958,59 @@ const HISTORY_LABEL: Readonly<Record<HistoryState, string>> = {
 };
 
 /** The history control: a hairline with its words in the middle. */
-const historyView = (h: HtmlBuilder<Message>, context: RowContext): Html =>
-  h.div(
-    [h.Class(FRAME_CLASS)],
-    [
-      h.div(
-        [h.Class("chat-content-lane flex flex-col pb-(--space-2)")],
-        [
-          h.button(
-            [
-              h.Type("button"),
-              h.DataAttribute("testid", "load-earlier"),
-              h.AriaLabel(HISTORY_LABEL[context.history]),
-              h.Disabled(
-                context.history === "loading" ||
-                  Option.isNone(context.historyCursor)
-              ),
-              ...Option.match(context.historyCursor, {
-                onNone: () => [],
-                onSome: (before) => [
-                  h.OnClick(
-                    Message.ClickedLoadEarlier({
-                      threadId: context.threadId,
-                      before,
-                    })
-                  ),
-                ],
-              }),
-              h.Class(
-                classNames(
-                  "flex w-full cursor-pointer items-center gap-(--space-3) rounded-(--radius-small) py-(--space-1-5) text-ink-3 hover:text-ink-1 disabled:cursor-default disabled:opacity-60",
-                  TYPE.small,
-                  HIT_HEIGHT,
-                  FOCUS_RING
-                )
-              ),
-            ],
-            [
-              h.span([h.AriaHidden(true), h.Class("h-px flex-1 bg-stroke-1")]),
-              h.span([h.Class("shrink-0")], [HISTORY_LABEL[context.history]]),
-              h.span([h.AriaHidden(true), h.Class("h-px flex-1 bg-stroke-1")]),
-            ]
-          ),
-        ]
+const historyView = (h: H, context: RowContext) => {
+  const button = h.button
+    .attr("type", "button")
+    .attr("data-testid", "load-earlier")
+    .attr("aria-label", HISTORY_LABEL[context.history])
+    .disabled(
+      context.history === "loading" || Option.isNone(context.historyCursor)
+    );
+
+  const control = Option.match(context.historyCursor, {
+    onNone: () => button,
+    onSome: (before) =>
+      button.on(
+        "click",
+        Message.ClickedLoadEarlier({ threadId: context.threadId, before })
       ),
-    ]
-  );
+  });
+
+  return h.div
+    .class(FRAME_CLASS)
+    .children(
+      h.div
+        .class("chat-content-lane flex flex-col pb-(--space-2)")
+        .children(
+          control
+            .class(
+              "flex w-full cursor-pointer items-center gap-(--space-3) rounded-(--radius-small) py-(--space-1-5) text-ink-3 hover:text-ink-1 disabled:cursor-default disabled:opacity-60",
+              TYPE.small,
+              HIT_HEIGHT,
+              FOCUS_RING
+            )
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .class("h-px flex-1 bg-stroke-1"),
+              h.span.class("shrink-0").children(HISTORY_LABEL[context.history]),
+              h.span
+                .attr("aria-hidden", "true")
+                .class("h-px flex-1 bg-stroke-1")
+            )
+        )
+    );
+};
 
 /** One item of the transcript. */
 export const rowView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   item: ListItem,
   context: RowContext
-): Html =>
+): View.Content<Message> =>
   Match.value(item).pipe(
     Match.discriminatorsExhaustive("kind")({
-      history: () => historyView(h, context),
+      history: (): View.Content<Message> => historyView(h, context),
       message: (row) =>
         row.message.role === "user"
           ? userMessageView(h, row.id, row.message, context)
@@ -1251,7 +1049,7 @@ export const rowView = (
       subagents: (row) =>
         frame(h, "subagents", "pb-(--space-2)", [
           Option.match(Option.all([subagentRowViews(), context.subagents]), {
-            onNone: () => h.empty,
+            onNone: (): Child<Message> => null,
             onSome: ([views, shells]) =>
               views.group(
                 h,
@@ -1264,7 +1062,7 @@ export const rowView = (
       "parent-link": (row) =>
         frame(h, "parent-link", "pt-(--space-1) pb-(--space-2)", [
           Option.match(Option.all([subagentRowViews(), context.subagents]), {
-            onNone: () => h.empty,
+            onNone: (): Child<Message> => null,
             onSome: ([views, shells]) => views.parentLink(h, row, shells),
           }),
         ]),

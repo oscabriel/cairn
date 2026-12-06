@@ -6,7 +6,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Stream } from "effect";
 
-import { ComposerInput } from "./Editor.ts";
+import { editorInput } from "./Editor.ts";
 
 /** Waits a few tasks on the real clock, for a report deferred past a press's end to reach the stream. */
 const settle = Effect.sleep("10 millis");
@@ -21,7 +21,7 @@ const mounted = Effect.gen(function* () {
   const reports: Array<string> = [];
 
   const fiber = yield* Effect.forkChild(
-    Stream.runForEach(ComposerInput().f(editor, Stream.empty), (message) =>
+    Stream.runForEach(editorInput(editor), (message) =>
       Effect.sync(() => {
         reports.push(message._tag);
       })

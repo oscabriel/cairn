@@ -1,7 +1,12 @@
-// The composer's Messages and the OutMessages it hands the root. Editor facts come from the
-// `ComposerInput` Mount (Editor.ts), measurements from the footer and headline Mounts, results from
-// the composer's Commands, and the rest from clicks in its view.
+// The composer's Messages and the Events it hands its parent. Editor facts come from the
+// `ComposerInput` Mount (Editor.ts), measurements from the footer Mount, results from the
+// composer's Commands, the parent's changes from its keyed Subscriptions (`ChangedContext`,
+// `ReceivedAttachmentEvents`, `ReceivedRequests`), and the rest from clicks in its view.
 
+import {
+  FollowUpBehavior,
+  SendShortcut,
+} from "@cairn/client-logic/ComposerLogic";
 import { ControlsMeasurement } from "@cairn/client-logic/FooterLayout";
 import { AttachmentRef } from "@cairn/protocol/Attachments";
 import { ProjectId, SubmissionId, ThreadId } from "@cairn/protocol/Ids";
@@ -11,7 +16,7 @@ import { BranchesResult, SearchEntriesResult } from "@cairn/protocol/Projects";
 import { ProjectShell } from "@cairn/protocol/Shell";
 import { SkillList } from "@cairn/protocol/Skills";
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
+import { UiSchema } from "effect/ui";
 
 import { Message as AttachmentsMessage } from "../attachments/Message.ts";
 import { OutboxItem } from "../connection/Outbox.ts";
@@ -39,18 +44,23 @@ export const MenuKey = Schema.Literals([
 
 export type MenuKey = typeof MenuKey.Type;
 
+/** The files the composer hands the attachments component: pasted, dropped or picked. */
+export const HandedFiles = Schema.Union([
+  AttachmentsMessage.cases.PastedFiles,
+  AttachmentsMessage.cases.PastedText,
+  AttachmentsMessage.cases.DroppedFiles,
+  AttachmentsMessage.cases.PickedFiles,
+]);
+
+export type HandedFiles = typeof HandedFiles.Type;
+
 /** Everything the composer reacts to. */
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   /** The editor's text changed. Its selection follows in `ChangedSelection`. */
   ChangedDraft: { value: Schema.String },
   ChangedSelection: { start: Schema.Int, end: Schema.Int },
   FocusedEditor: {},
   BlurredEditor: {},
-  /**
-   * The hero keeps its menu drawer's room (the space above the box) measured while it is shown
-   * (`HeroDrawerRoom.ts`); nothing in the Model changes.
-   */
-  StartedHeroDrawerRoom: {},
   PressedSubmitKey: { intent: SubmitIntent },
   PressedMenuKey: { key: MenuKey },
   /** ArrowUp on the first line or ArrowDown on the last, with nothing selected. */
@@ -80,13 +90,43 @@ export const Message = defineMessageUnion({
   PickedEnvMode: { mode: EnvMode },
   PickedBranch: { branch: Schema.String },
 
+  /**
+   * Files pasted, dropped or picked on the composer, or a long paste folded into a file: the
+   * composer hands them to the attachments component above it.
+   */
+  HandedToAttachments: { message: HandedFiles },
+
   MeasuredFooter: {
     width: Schema.Finite,
     hostWidth: Schema.Finite,
     measurement: ControlsMeasurement,
   },
-  MeasuredHeadline: { inline: Schema.Boolean },
   ChangedSoftwareKeyboard: { open: Schema.Boolean },
+
+  /** The parent's context changed: the update reads it from the props (`inform`). */
+  ChangedContext: {},
+  /** The parent passed attachment events the composer has not handled yet. */
+  ReceivedAttachmentEvents: {},
+  /** The parent passed requests the composer has not handled yet. */
+  ReceivedRequests: {},
+  /** The attachments component's Model changed: the update reads it as it is now. */
+  ChangedAttachments: {},
+  /** The settings page's Send shortcut and Follow-up behaviour, once this device's have loaded. */
+  ChangedSettings: {
+    sendShortcut: SendShortcut,
+    followUpBehavior: FollowUpBehavior,
+  },
+
+  /** The models are not loaded for this connection yet. */
+  NeededModels: { epoch: Schema.Int },
+  /** The skills of the target's project are not loaded yet. */
+  NeededSkills: { projectId: ProjectId },
+  /** The branches of the draft's folder project are not loaded yet. */
+  NeededBranches: { projectId: ProjectId },
+  /** The home hero has no draft id yet. */
+  NeededHomeDraft: {},
+  /** The page painted after the scratch overlay closed: the page's editor takes the keyboard back. */
+  PaintedAfterScratch: {},
 
   DetectedPlatform: { isMac: Schema.Boolean },
   /**
@@ -100,8 +140,6 @@ export const Message = defineMessageUnion({
   },
   LoadedSettings: { settings: ComposerSettings },
   MintedHomeDraft: { draftId: ThreadId },
-  /** The hero's URL now names its draft (`/new/<draftId>`), so a reload restores it. */
-  MovedHeroToDraftUrl: {},
   ElapsedDraftDebounce: { version: Schema.Int },
   HidPage: {},
   /**
@@ -116,7 +154,6 @@ export const Message = defineMessageUnion({
   },
   /** Another tab wrote the drafts. */
   ChangedStoredDrafts: {},
-  CompletedSaveSettings: { saved: Schema.Boolean },
 
   SucceededModels: { epoch: Schema.Int, catalog: ModelCatalog },
   SucceededSkills: { projectId: ProjectId, list: SkillList },
@@ -163,19 +200,19 @@ export const Message = defineMessageUnion({
     projectId: Schema.Option(ProjectId),
     message: Schema.String,
   },
+  /** A thread control (stop, withdraw, configure) was taken; the thread's stream shows the rest. */
   CompletedRequest: {},
-  CompletedEditorCommand: {},
-  GotAttachmentsMessage: { message: AttachmentsMessage },
 });
 
 export type Message = typeof Message.Type;
 
-/** What the composer asks the root to do. */
-export const OutMessage = defineMessageUnion({
+/** What the composer tells its parent. */
+export const ComposerEvents = UiSchema.TaggedEnum({
   /**
    * Queue this mutation in the outbox, then go to `navigateTo` when there is one. `attachments` are
-   * the refs the turn carries, which the root keeps until the brain has the turn; `draftKey` is the
-   * draft it was sent from (the scratch overlay's for a scratch turn, wherever the composer is now).
+   * the refs the turn carries, which the parent keeps until the brain has the turn; `draftKey` is
+   * the draft it was sent from (the scratch overlay's for a scratch turn, wherever the composer is
+   * now).
    */
   Submitted: {
     draftKey: Schema.String,
@@ -187,7 +224,7 @@ export const OutMessage = defineMessageUnion({
   RequestedAddProject: {},
   /** The hero's project picker chose this project for the draft; the shell's rail follows it. */
   ChoseDraftProject: { projectId: ProjectId },
-  /** Storage holds drafts this build cannot decode, not told about yet; the root's notice says so. */
+  /** Storage holds drafts this build cannot decode, not told about yet; the parent's notice says so. */
   FoundUnreadDrafts: {},
   /**
    * The editor gained or lost focus, or the user typed into the draft: the request card's typing
@@ -196,6 +233,20 @@ export const OutMessage = defineMessageUnion({
   Focused: {},
   Blurred: {},
   Typed: {},
+  /**
+   * The draft the composer edits now changed: the parent passes it to the attachments component
+   * above the composer (`AttachmentsContext`), so files land in the open draft.
+   */
+  ChangedDraftKey: { draftKey: Schema.Option(Schema.String) },
+  /**
+   * The project the open draft launches in (none outside a draft), or the retry drafts the composer
+   * holds (`retryDraftId`), changed: the shell's rail follows the draft's project (U-21), and a
+   * failed launch's line links to the retry draft its first message went back to.
+   */
+  ReportedDrafts: {
+    projectId: Schema.Option(ProjectId),
+    retryDraftIds: Schema.Array(Schema.String),
+  },
 });
 
-export type OutMessage = typeof OutMessage.Type;
+export type ComposerEvents = typeof ComposerEvents.Type;

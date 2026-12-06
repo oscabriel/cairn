@@ -17,8 +17,9 @@
 //   `models.check` when it shows, again when the connection comes back (a brain restart) and on
 //   Check again. Go and Run on 1 first are held while the check is out and blocked while a named
 //   model does not resolve; a check that could not be made holds nothing, since the brain checks
-//   again at Go. A request that names no model runs on its parent's and is not checked. Send back (a subagent's brief only) opens a notes field and needs notes; Run on 1 first
-//   (a launch of more than one node only) answers `accept_sample`.
+//   again at Go. A request that names no model runs on its parent's and is not checked. Send back
+//   (a subagent's brief only) opens a notes field and needs notes; Run on 1 first (a launch of more
+//   than one node only) answers `accept_sample`.
 // - A subagent's brief or a workflow's launch takes a changed budget (ADR 0047): Change budget
 //   opens dollars and tokens fields from the proposal's budget, and Go (or Run on 1 first) sends
 //   the changed budget as the answer's `launch`; a field that is not a budget sends nothing and
@@ -27,7 +28,7 @@
 //   until the stream shows it settled, so a slow stream never shows it twice.
 // - A request that leaves the card without this device answering it (another device, the parent,
 //   a stop) closes with its settled line, keeps any words the user typed on it in the closed
-//   notice, and hands them to the root (`CarriedTypedWords`), which puts them in the thread's
+//   notice, and hands them to the parent (`CarriedTypedWords`), which puts them in the thread's
 //   composer draft (t3code's `carryDisplacedCustomAnswerIntoPrompt`; look track L7), so nothing
 //   typed is lost.
 // - A request that arrives while the user is typing in the focused composer waits (t3code's
@@ -37,6 +38,12 @@
 //   the request from the stream at once. A request that showed once is never held again while its
 //   thread stays open. The composer leaves only once a press on it ends (`Editor.ts`), so a press
 //   on Send is not lost to a card that takes the slot under the pointer.
+//
+// Every transition is a pure function from the Model to a `CardStep` (the Model, the Commands to
+// run and the Events for the parent), so the component's `update` (`View.ts`) only adapts it, and
+// a test can drive the logic without a runtime. The parent's context and the composer's activity
+// arrive as props (`RequestCardProps`): a change of either sends `ChangedContext` or
+// `ChangedComposer`, which run `inform` and the composer hooks on the props as they are now.
 
 import {
   goBlockOf,
@@ -47,7 +54,6 @@ import {
   takesSendBack,
 } from "@cairn/client-logic/BriefGo";
 import {
-  COMPOSER_TYPING_IDLE_MS,
   initialTypingGuard,
   TypingGuardEvent,
   updateTypingGuard,
@@ -72,51 +78,81 @@ import {
   toggleOption,
 } from "@cairn/client-logic/PendingUserInput";
 import type { DraftAnswers } from "@cairn/client-logic/PendingUserInput";
-import { ApprovalId, ThreadId } from "@cairn/protocol/Ids";
+import type { ApprovalId, ThreadId } from "@cairn/protocol/Ids";
 import type {
+  ApprovalDecision,
   ApprovalRecord,
   Brief,
+  LaunchEdits,
   Question,
   WorkflowLaunch,
 } from "@cairn/protocol/Policy";
-import { ApprovalDecision, LaunchEdits } from "@cairn/protocol/Policy";
 import type { Budget } from "@cairn/protocol/Spend";
+import { Array, Equal, Option, Predicate, Result } from "effect";
+import type { Schema } from "effect";
+import type { Command } from "effect/ui";
+import { UiStruct } from "effect/ui";
+
 import {
-  Array,
-  Duration,
-  Effect,
-  Equal,
-  Option,
-  Predicate,
-  Result,
-  Schema,
-} from "effect";
-import { Command, Update } from "foldkit";
-import { modifyFields } from "foldkit/struct";
-
-import { CairnConnection, withBoundary } from "../connection/Connection.ts";
-import type { CairnConnectionService } from "../connection/Connection.ts";
-import { callFailureText } from "../connection/Failure.ts";
-import { Message, OutMessage } from "./Message.ts";
+  CheckModels,
+  RespondToRequest,
+  WaitToAdvance,
+  WaitToSend,
+  WaitTypingPause,
+} from "./Command.ts";
+import type { RequestCardCommands } from "./Command.ts";
+import { RequestCardEvents, RequestCardMessage } from "./Message.ts";
 import type { Decision } from "./Message.ts";
-import { CardAnswer, initial, ModelCheckState } from "./Model.ts";
-import type { CardContext, Model } from "./Model.ts";
+import {
+  contextOf,
+  initialRequestCardModel,
+  ModelCheckState,
+} from "./Model.ts";
+import type {
+  CardAnswer,
+  CardContext,
+  ComposerActivity,
+  RequestCardModel,
+  RequestCardProps,
+} from "./Model.ts";
 
-/** The pause after a single pick before the card moves to the next question (t3code's). */
-export const ADVANCE_MS = 200;
+type Model = RequestCardModel;
 
-/** How long an answer to a question card can be taken back before it is sent. */
-export const UNDO_MS = 3000;
-
-type UpdateReturn = Update.Return<Model, Message, CairnConnectionService>;
-
-/** What `inform` returns: the card, and the words to carry into the composer when a request closed. */
-type InformReturn = Update.ReturnWithOutMessage<
-  Model,
-  Message,
-  OutMessage,
-  CairnConnectionService
+/** A Command the card runs. */
+export type CardCommand = Command.Command<
+  RequestCardMessage,
+  RequestCardCommands
 >;
+
+/** What a transition returns: the Model, the Commands to run, and the Events for the parent. */
+export interface CardStep {
+  readonly model: Model;
+  readonly commands: ReadonlyArray<CardCommand>;
+  readonly events: ReadonlyArray<RequestCardEvents>;
+}
+
+/** `model` with no Commands and no Events. */
+const stay = (model: Model): CardStep => ({ model, commands: [], events: [] });
+
+/** `model` with `commands` to run. */
+const running = (
+  model: Model,
+  ...commands: ReadonlyArray<CardCommand>
+): CardStep => ({ model, commands, events: [] });
+
+/** Runs `step` on `result`'s model, keeping both steps' Commands and Events in order. */
+const andThen = (
+  result: CardStep,
+  step: (model: Model) => CardStep
+): CardStep => {
+  const after = step(result.model);
+
+  return {
+    model: after.model,
+    commands: Array.appendAll(result.commands, after.commands),
+    events: Array.appendAll(result.events, after.events),
+  };
+};
 
 const NO_RECORDS: ReadonlyArray<ApprovalRecord> = [];
 
@@ -238,112 +274,6 @@ const typedWords = (model: Model, approvalId: ApprovalId): string =>
     })
     .join("\n\n");
 
-/** Asks the brain to settle one request. */
-export const RespondToRequest = Command.define("RespondToRequest", {
-  args: {
-    threadId: ThreadId,
-    approvalId: ApprovalId,
-    decision: ApprovalDecision,
-    reason: Schema.Option(Schema.String),
-    answers: Schema.Option(Schema.Array(CardAnswer)),
-    /** The budget the user set on a brief's or a launch's card, with Go (ADR 0047). */
-    launch: Schema.Option(LaunchEdits),
-  },
-  messages: [Message.SucceededRespond, Message.FailedRespond],
-  execute: (input) =>
-    withBoundary(
-      Effect.flatMap(CairnConnection.get, (client) =>
-        client["thread.respond"](input)
-      )
-    ).pipe(
-      Effect.match({
-        onSuccess: () =>
-          Message.SucceededRespond({ approvalId: input.approvalId }),
-        onFailure: (failure) =>
-          Message.FailedRespond({
-            approvalId: input.approvalId,
-            message: callFailureText(failure, {
-              reconnecting:
-                "Cairn is reconnecting. Answer again once it is back.",
-              cutOff:
-                "The connection dropped before Cairn answered. Answer again once it is back.",
-              fallback: "The answer did not reach Cairn. Try again.",
-            }),
-          }),
-      })
-    ),
-});
-
-/** Asks the brain what the models a brief or a launch names resolve to now. */
-export const CheckModels = Command.define("CheckModels", {
-  args: {
-    approvalId: ApprovalId,
-    generation: Schema.Int,
-    specs: Schema.Array(Schema.String),
-  },
-  messages: [Message.ReceivedModelChecks, Message.FailedModelChecks],
-  execute: ({ approvalId, generation, specs }) =>
-    withBoundary(
-      Effect.flatMap(CairnConnection.get, (client) =>
-        client["models.check"]({ specs })
-      )
-    ).pipe(
-      Effect.match({
-        onSuccess: (checks) =>
-          Message.ReceivedModelChecks({ approvalId, generation, checks }),
-        onFailure: (failure) =>
-          Message.FailedModelChecks({
-            approvalId,
-            generation,
-            message: callFailureText(failure, {
-              reconnecting: "Cairn is reconnecting.",
-              cutOff: "The connection dropped before Cairn answered.",
-              fallback: "The models could not be checked.",
-            }),
-          }),
-      })
-    ),
-});
-
-/** Waits out the pause after a single pick. */
-export const WaitToAdvance = Command.define("WaitToAdvance", {
-  args: { approvalId: ApprovalId, index: Schema.Int, timer: Schema.Int },
-  messages: [Message.ElapsedAdvance],
-  // A later pick makes this pause stale (`timer`); keyed so a scene may leave it unresolved.
-  interrupt: true,
-  execute: (input) =>
-    Effect.as(
-      Effect.sleep(Duration.millis(ADVANCE_MS)),
-      Message.ElapsedAdvance(input)
-    ),
-});
-
-/** Waits out a question card's undo window. */
-export const WaitToSend = Command.define("WaitToSend", {
-  args: { approvalId: ApprovalId, timer: Schema.Int },
-  messages: [Message.ElapsedUndo],
-  // An Undo makes this wait stale (`timer`); keyed as `WaitToAdvance` is.
-  interrupt: true,
-  execute: (input) =>
-    Effect.as(
-      Effect.sleep(Duration.millis(UNDO_MS)),
-      Message.ElapsedUndo(input)
-    ),
-});
-
-/** Waits out the pause after a keystroke in the composer. */
-export const WaitTypingPause = Command.define("WaitTypingPause", {
-  args: { timer: Schema.Int },
-  messages: [Message.ElapsedTypingPause],
-  // A later keystroke makes this pause stale (`typingTimer`); keyed as `WaitToAdvance` is.
-  interrupt: true,
-  execute: (input) =>
-    Effect.as(
-      Effect.sleep(Duration.millis(COMPOSER_TYPING_IDLE_MS)),
-      Message.ElapsedTypingPause(input)
-    ),
-});
-
 /**
  * The time the card hands the typing guard. The card times the pause itself (`WaitTypingPause`
  * after every keystroke, of which only the last one's end counts), so the guard needs no clock: in
@@ -364,18 +294,18 @@ interface Answer {
  * Sends one answer, unless one is in flight or there is no thread. It closes the undo window only
  * when the window holds this request's answers: another request's waiting answers stay due.
  */
-const respond = (model: Model, answer: Answer): UpdateReturn => {
+const respond = (model: Model, answer: Answer): CardStep => {
   if (Option.isSome(model.sending)) {
-    return { model };
+    return stay(model);
   }
 
   return Option.match(model.threadId, {
-    onNone: () => ({ model }),
+    onNone: () => stay(model),
     onSome: (threadId) =>
       model.hasClient
-        ? {
-            model: modifyFields(model, {
-              sending: () => Option.some(answer.approvalId),
+        ? running(
+            UiStruct.evolve(model, {
+              sending: Option.some(answer.approvalId),
               sent: (sent) => ({
                 ...sent,
                 [answer.approvalId]: answer.decision,
@@ -385,41 +315,25 @@ const respond = (model: Model, answer: Answer): UpdateReturn => {
                   undo,
                   (pending) => pending.approvalId !== answer.approvalId
                 ),
-              failure: () => Option.none(),
+              failure: Option.none(),
             }),
-            commands: [
-              RespondToRequest({
-                threadId,
-                approvalId: answer.approvalId,
-                decision: answer.decision,
-                reason: answer.reason,
-                answers: answer.answers,
-                launch: answer.launch,
-              }),
-            ],
-          }
-        : {
-            model: modifyFields(model, {
-              failure: () =>
-                Option.some(
-                  "Cairn is reconnecting. Answer again once it is back."
-                ),
-            }),
-          },
+            RespondToRequest.make({
+              threadId,
+              approvalId: answer.approvalId,
+              decision: answer.decision,
+              reason: answer.reason,
+              answers: answer.answers,
+              launch: answer.launch,
+            })
+          )
+        : stay(
+            UiStruct.evolve(model, {
+              failure: Option.some(
+                "Cairn is reconnecting. Answer again once it is back."
+              ),
+            })
+          ),
   });
-};
-
-/** Runs `step` on `result`'s model, keeping both commands. */
-const andThen = (
-  result: UpdateReturn,
-  step: (model: Model) => UpdateReturn
-): UpdateReturn => {
-  const after = step(result.model);
-
-  return {
-    model: after.model,
-    commands: Array.appendAll(result.commands ?? [], after.commands ?? []),
-  };
 };
 
 /**
@@ -427,7 +341,7 @@ const andThen = (
  * other answer in flight. Every transition that can lift a hold (an answer settling, the
  * connection coming back) ends here, so a due window never waits on a timer that already fired.
  */
-const sendDue = (model: Model): UpdateReturn =>
+const sendDue = (model: Model): CardStep =>
   Option.match(
     Option.filter(
       model.undo,
@@ -435,7 +349,7 @@ const sendDue = (model: Model): UpdateReturn =>
         undo.state === "due" && model.hasClient && Option.isNone(model.sending)
     ),
     {
-      onNone: () => ({ model }),
+      onNone: () => stay(model),
       onSome: (undo) =>
         respond(model, {
           approvalId: undo.approvalId,
@@ -448,40 +362,40 @@ const sendDue = (model: Model): UpdateReturn =>
   );
 
 /** Opens the undo window over a question card's answers, when they are complete and fit. */
-const startSend = (model: Model, approvalId: ApprovalId): UpdateReturn =>
+const startSend = (model: Model, approvalId: ApprovalId): CardStep =>
   Option.match(requestById(model, approvalId), {
-    onNone: () => ({ model }),
+    onNone: () => stay(model),
     onSome: (request) => {
       const questions = questionsOfBody(request.body);
 
       return Option.match(
         buildAnswers(questions, draftsOf(model, approvalId)),
         {
-          onNone: () => ({ model }),
+          onNone: () => stay(model),
           onSome: (answers) =>
             Option.match(answersProblem(questions, answers), {
-              onSome: (problem) => ({
-                model: modifyFields(model, {
-                  failure: () => Option.some(`Not sent: ${problem}.`),
-                }),
-              }),
+              onSome: (problem) =>
+                stay(
+                  UiStruct.evolve(model, {
+                    failure: Option.some(`Not sent: ${problem}.`),
+                  })
+                ),
               onNone: () => {
                 const timer = model.timer + 1;
 
-                return {
-                  model: modifyFields(model, {
-                    timer: () => timer,
-                    undo: () =>
-                      Option.some({
-                        approvalId,
-                        answers,
-                        timer,
-                        state: "waiting" as const,
-                      }),
-                    failure: () => Option.none(),
+                return running(
+                  UiStruct.evolve(model, {
+                    timer,
+                    undo: Option.some({
+                      approvalId,
+                      answers,
+                      timer,
+                      state: "waiting" as const,
+                    }),
+                    failure: Option.none(),
                   }),
-                  commands: [WaitToSend({ approvalId, timer })],
-                };
+                  WaitToSend.make({ approvalId, timer })
+                );
               },
             }),
         }
@@ -490,9 +404,9 @@ const startSend = (model: Model, approvalId: ApprovalId): UpdateReturn =>
   });
 
 /** Moves past the question the card is on, or opens the undo window after the last one. */
-const advance = (model: Model, approvalId: ApprovalId): UpdateReturn =>
+const advance = (model: Model, approvalId: ApprovalId): CardStep =>
   Option.match(requestById(model, approvalId), {
-    onNone: () => ({ model }),
+    onNone: () => stay(model),
     onSome: (request) => {
       const questions = questionsOfBody(request.body);
 
@@ -503,22 +417,22 @@ const advance = (model: Model, approvalId: ApprovalId): UpdateReturn =>
       );
 
       if (!progress.canAdvance) {
-        return { model };
+        return stay(model);
       }
 
       if (progress.isLastQuestion) {
-        return progress.isComplete ? startSend(model, approvalId) : { model };
+        return progress.isComplete ? startSend(model, approvalId) : stay(model);
       }
 
-      return {
-        model: modifyFields(model, {
+      return stay(
+        UiStruct.evolve(model, {
           timer: (timer) => timer + 1,
           questionIndex: (indexes) => ({
             ...indexes,
             [approvalId]: progress.questionIndex + 1,
           }),
-        }),
-      };
+        })
+      );
     },
   });
 
@@ -533,12 +447,12 @@ const withDraft = (
       Option.fromUndefinedOr(questionsOfBody(request.body)[index]),
       (question) => ({
         question,
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           drafts: (drafts) => ({
             ...drafts,
             [approvalId]: change(question, draftsOf(model, approvalId)),
           }),
-          failure: () => Option.none(),
+          failure: Option.none(),
         }),
       })
     )
@@ -549,12 +463,12 @@ const pick = (
   approvalId: ApprovalId,
   index: number,
   label: string
-): UpdateReturn => {
+): CardStep => {
   if (
     !isAnswerable(model, approvalId) ||
     questionIndexOf(model, approvalId) !== index
   ) {
-    return { model };
+    return stay(model);
   }
 
   return Option.match(
@@ -567,47 +481,41 @@ const pick = (
       ),
     })),
     {
-      onNone: () => ({ model }),
+      onNone: () => stay(model),
       onSome: ({ model: picked, question }) => {
         if (question.multiSelect) {
-          return { model: picked };
+          return stay(picked);
         }
 
         const timer = picked.timer + 1;
 
-        return {
-          model: modifyFields(picked, { timer: () => timer }),
-          commands: [WaitToAdvance({ approvalId, index, timer })],
-        };
+        return running(
+          UiStruct.evolve(picked, { timer }),
+          WaitToAdvance.make({ approvalId, index, timer })
+        );
       },
     }
   );
 };
 
 /** Asks `models.check` about the models one request names, superseding any check still out for it. */
-const askModels = (model: Model, request: PendingRequest): UpdateReturn =>
+const askModels = (model: Model, request: PendingRequest): CardStep =>
   Option.match(modelQuestionOf(request.record, request.body), {
-    onNone: () => ({ model }),
+    onNone: () => stay(model),
     onSome: (question) => {
       const generation = model.checkGeneration + 1;
       const approvalId = request.record.id;
 
-      return {
-        model: modifyFields(model, {
-          checkGeneration: () => generation,
+      return running(
+        UiStruct.evolve(model, {
+          checkGeneration: generation,
           modelChecks: (checks) => ({
             ...checks,
             [approvalId]: ModelCheckState.Checking({ generation }),
           }),
         }),
-        commands: [
-          CheckModels({
-            approvalId,
-            generation,
-            specs: question.specs,
-          }),
-        ],
-      };
+        CheckModels.make({ approvalId, generation, specs: question.specs })
+      );
     },
   });
 
@@ -616,7 +524,7 @@ const askModels = (model: Model, request: PendingRequest): UpdateReturn =>
  * connection came back): only while there is a client, so a check asked offline is asked on
  * reconnecting instead.
  */
-const checkShown = (result: UpdateReturn, again: boolean): UpdateReturn => {
+const checkShown = (result: CardStep, again: boolean): CardStep => {
   const { model } = result;
 
   return Option.match(
@@ -628,17 +536,7 @@ const checkShown = (result: UpdateReturn, again: boolean): UpdateReturn => {
     ),
     {
       onNone: () => result,
-      onSome: (request) => {
-        const asked = askModels(model, request);
-
-        return {
-          model: asked.model,
-          commands: Array.appendAll(
-            result.commands ?? [],
-            asked.commands ?? []
-          ),
-        };
-      },
+      onSome: (request) => andThen(result, (next) => askModels(next, request)),
     }
   );
 };
@@ -649,21 +547,21 @@ const settleCheck = (
   approvalId: ApprovalId,
   generation: number,
   settled: ModelCheckState
-): UpdateReturn => {
+): CardStep => {
   const state = model.modelChecks[approvalId];
 
   const isOut =
     state !== undefined &&
-    ModelCheckState.guards.Checking(state) &&
+    ModelCheckState.is("Checking")(state) &&
     state.generation === generation;
 
   return isOut
-    ? {
-        model: modifyFields(model, {
+    ? stay(
+        UiStruct.evolve(model, {
           modelChecks: (checks) => ({ ...checks, [approvalId]: settled }),
-        }),
-      }
-    : { model };
+        })
+      )
+    : stay(model);
 };
 
 /** A brief's or a launch's payload; none for any other body. */
@@ -703,25 +601,25 @@ const accept = (
   model: Model,
   approvalId: ApprovalId,
   decision: Decision
-): UpdateReturn =>
+): CardStep =>
   Option.match(requestById(model, approvalId), {
-    onNone: () => ({ model }),
+    onNone: () => stay(model),
     onSome: (request) => {
       if (
         (request.record.kind === "brief" && goHeld(model, request)) ||
         (decision === "accept_sample" && !takesRunOnOne(request.body))
       ) {
-        return { model };
+        return stay(model);
       }
 
       const edit = budgetEdit(model, request);
 
       if (Result.isFailure(edit)) {
-        return {
-          model: modifyFields(model, {
-            failure: () => Option.some(`Not sent: ${edit.failure}`),
-          }),
-        };
+        return stay(
+          UiStruct.evolve(model, {
+            failure: Option.some(`Not sent: ${edit.failure}`),
+          })
+        );
       }
 
       return respond(model, {
@@ -739,30 +637,29 @@ const typeBudget = (
   model: Model,
   approvalId: ApprovalId,
   change: (draft: BudgetDraft) => BudgetDraft
-): UpdateReturn => {
+): CardStep => {
   const draft = model.budgets[approvalId];
 
   return draft === undefined || !isAnswerable(model, approvalId)
-    ? { model }
-    : {
-        model: modifyFields(model, {
+    ? stay(model)
+    : stay(
+        UiStruct.evolve(model, {
           budgets: (budgets) => ({ ...budgets, [approvalId]: change(draft) }),
-          failure: () => Option.none(),
-        }),
-      };
+          failure: Option.none(),
+        })
+      );
 };
 
 /** Sends a brief back with the notes typed; refuses without notes, as the brain does. */
-const sendBack = (model: Model, approvalId: ApprovalId): UpdateReturn => {
+const sendBack = (model: Model, approvalId: ApprovalId): CardStep => {
   const notes = (model.notes[approvalId] ?? "").trim();
 
   if (notes === "") {
-    return {
-      model: modifyFields(model, {
-        failure: () =>
-          Option.some("Say what should change before sending it back."),
-      }),
-    };
+    return stay(
+      UiStruct.evolve(model, {
+        failure: Option.some("Say what should change before sending it back."),
+      })
+    );
   }
 
   return respond(model, {
@@ -778,292 +675,87 @@ const sendBack = (model: Model, approvalId: ApprovalId): UpdateReturn => {
  * The card after the composer's `event`. A request the guard lets go of shows now: the card notes it
  * as shown and asks about its models, as it does for a request that shows on arrival.
  */
-const guard = (model: Model, event: TypingGuardEvent): UpdateReturn => {
+const guard = (model: Model, event: TypingGuardEvent): CardStep => {
   const typing = updateTypingGuard(model.typing, event);
-  const next = modifyFields(model, { typing: () => typing });
+  const next = UiStruct.evolve(model, { typing });
 
   if (typing.held.length === model.typing.held.length) {
-    return { model: next };
+    return stay(next);
   }
 
   return checkShown(
-    {
-      model: modifyFields(next, {
-        shown: () =>
-          Option.map(shownRequest(next), (request) => request.record.id),
-      }),
-    },
+    stay(
+      UiStruct.evolve(next, {
+        shown: Option.map(shownRequest(next), (request) => request.record.id),
+      })
+    ),
     false
   );
 };
 
-/** The composer's editor gained focus (the root hands on the composer's report). */
-export const composerFocused = (model: Model): UpdateReturn =>
+/** The composer's editor gained focus. */
+export const composerFocused = (model: Model): CardStep =>
   guard(model, TypingGuardEvent.cases.Focused.make({}));
 
 /** The composer's editor lost focus: a request held back shows now. */
-export const composerBlurred = (model: Model): UpdateReturn =>
+export const composerBlurred = (model: Model): CardStep =>
   guard(model, TypingGuardEvent.cases.Blurred.make({}));
 
 /** The composer sent a turn: a request held back shows now. */
-export const composerSent = (model: Model): UpdateReturn =>
+export const composerSent = (model: Model): CardStep =>
   guard(model, TypingGuardEvent.cases.Sent.make({}));
 
 /** The user typed in the composer: typing counts until the pause after this keystroke. */
-export const composerTyped = (model: Model): UpdateReturn => {
-  const timer = model.typingTimer + 1;
+export const composerTyped = (model: Model): CardStep => {
+  const typingTimer = model.typingTimer + 1;
 
-  return {
-    model: modifyFields(model, {
+  return running(
+    UiStruct.evolve(model, {
       typing: (typing) =>
         updateTypingGuard(
           typing,
           TypingGuardEvent.cases.Typed.make({ now: GUARD_NOW })
         ),
-      typingTimer: () => timer,
+      typingTimer,
     }),
-    commands: [WaitTypingPause({ timer })],
-  };
+    WaitTypingPause.make({ timer: typingTimer })
+  );
 };
 
-/** The card's update. */
-export const update = (model: Model, message: Message): UpdateReturn =>
-  Message.match<UpdateReturn>(message, {
-    PickedOption: ({ approvalId, index, label }) =>
-      pick(model, approvalId, index, label),
-    ChangedCustom: ({ approvalId, index, value }) =>
-      isAnswerable(model, approvalId)
-        ? {
-            model: Option.match(
-              withDraft(model, approvalId, index, (question, drafts) => ({
-                ...drafts,
-                [draftKey(index)]: setCustomAnswer(
-                  question,
-                  drafts[draftKey(index)] ?? EMPTY_DRAFT,
-                  value
-                ),
-              })),
-              {
-                onNone: () => model,
-                onSome: (changed) =>
-                  modifyFields(changed.model, { timer: (timer) => timer + 1 }),
-              }
-            ),
-          }
-        : { model },
-    ElapsedAdvance: ({ approvalId, index, timer }) =>
-      timer === model.timer &&
-      questionIndexOf(model, approvalId) === index &&
-      isAnswerable(model, approvalId)
-        ? advance(model, approvalId)
-        : { model },
-    ClickedNext: ({ approvalId }) =>
-      isAnswerable(model, approvalId) ? advance(model, approvalId) : { model },
-    ClickedBack: ({ approvalId }) => ({
-      model: modifyFields(model, {
-        timer: (timer) => timer + 1,
-        questionIndex: (indexes) => ({
-          ...indexes,
-          [approvalId]: Math.max(0, questionIndexOf(model, approvalId) - 1),
-        }),
-      }),
-    }),
-    ClickedSend: ({ approvalId }) =>
-      isAnswerable(model, approvalId)
-        ? startSend(model, approvalId)
-        : { model },
-    ClickedUndo: () => ({
-      model: modifyFields(model, {
-        undo: () => Option.none(),
-        timer: (timer) => timer + 1,
-      }),
-    }),
-    ElapsedUndo: ({ approvalId, timer }) =>
-      Option.exists(
-        model.undo,
-        (undo) => undo.approvalId === approvalId && undo.timer === timer
-      )
-        ? sendDue(
-            modifyFields(model, {
-              undo: (undo) =>
-                Option.map(undo, (pending) => ({
-                  ...pending,
-                  state: "due" as const,
-                })),
-            })
-          )
-        : { model },
-    ClickedAccept: ({ approvalId, decision }) =>
-      accept(model, approvalId, decision),
-    ClickedDecline: ({ approvalId }) =>
-      isAnswerable(model, approvalId)
-        ? {
-            model: modifyFields(model, {
-              declining: () => Option.some(approvalId),
-              sendingBack: () => Option.none(),
-            }),
-          }
-        : { model },
-    ClickedSendBack: ({ approvalId }) =>
-      isAnswerable(model, approvalId) &&
-      Option.exists(requestById(model, approvalId), (request) =>
-        takesSendBack(request.record, request.body)
-      )
-        ? {
-            model: modifyFields(model, {
-              sendingBack: () => Option.some(approvalId),
-              declining: () => Option.none(),
-            }),
-          }
-        : { model },
-    ChangedNotes: ({ approvalId, value }) => ({
-      model: modifyFields(model, {
-        notes: (notes) => ({ ...notes, [approvalId]: value }),
-        failure: () => Option.none(),
-      }),
-    }),
-    ClickedCancelSendBack: () => ({
-      model: modifyFields(model, {
-        sendingBack: () => Option.none(),
-        failure: () => Option.none(),
-      }),
-    }),
-    ClickedConfirmSendBack: ({ approvalId }) => sendBack(model, approvalId),
-    ClickedChangeBudget: ({ approvalId }) =>
-      Option.match(
-        Option.flatMap(
-          Option.filter(
-            requestById(model, approvalId),
-            (request) =>
-              isAnswerable(model, approvalId) &&
-              model.budgets[approvalId] === undefined &&
-              takesBudgetEdit(request.record, request.body)
-          ),
-          (request) => briefPayloadOf(request.body)
-        ),
-        {
-          onNone: () => ({ model }),
-          onSome: (payload) => ({
-            model: modifyFields(model, {
-              budgets: (budgets) => ({
-                ...budgets,
-                [approvalId]: budgetDraftOf(proposedBudgetOf(payload)),
-              }),
-            }),
-          }),
-        }
-      ),
-    ChangedBudgetDollars: ({ approvalId, value }) =>
-      typeBudget(model, approvalId, (draft) => ({ ...draft, dollars: value })),
-    ChangedBudgetTokens: ({ approvalId, value }) =>
-      typeBudget(model, approvalId, (draft) => ({ ...draft, tokens: value })),
-    ClickedKeepBudget: ({ approvalId }) => ({
-      model: modifyFields(model, {
-        budgets: (budgets) =>
-          Object.fromEntries(
-            Object.entries(budgets).filter(([id]) => id !== approvalId)
-          ),
-        failure: () => Option.none(),
-      }),
-    }),
-    ClickedCheckModels: ({ approvalId }) =>
-      Option.match(requestById(model, approvalId), {
-        onNone: () => ({ model }),
-        onSome: (request) => askModels(model, request),
-      }),
-    ReceivedModelChecks: ({ approvalId, generation, checks }) =>
-      settleCheck(
-        model,
-        approvalId,
-        generation,
-        ModelCheckState.Checked({ checks })
-      ),
-    FailedModelChecks: ({ approvalId, generation, message: text }) =>
-      settleCheck(
-        model,
-        approvalId,
-        generation,
-        ModelCheckState.Unchecked({ message: text })
-      ),
-    ChangedReason: ({ approvalId, value }) => ({
-      model: modifyFields(model, {
-        reasons: (reasons) => ({ ...reasons, [approvalId]: value }),
-      }),
-    }),
-    ClickedCancelDecline: () => ({
-      model: modifyFields(model, { declining: () => Option.none() }),
-    }),
-    ClickedConfirmDecline: ({ approvalId }) => {
-      const reason = (model.reasons[approvalId] ?? "").trim();
+/**
+ * The card after the composer's activity became `composer`: focus gained first, then a keystroke,
+ * then a sent turn, then focus lost, which is the order they can happen in between two looks.
+ */
+export const composerChanged = (
+  model: Model,
+  composer: ComposerActivity
+): CardStep => {
+  const focused = (current: Model): CardStep =>
+    composer.focused && !current.typing.focused
+      ? composerFocused(current)
+      : stay(current);
 
-      return respond(model, {
-        approvalId,
-        decision: "decline",
-        reason: reason === "" ? Option.none() : Option.some(reason),
-        answers: Option.none(),
-        launch: Option.none(),
-      });
-    },
-    // An answer settles only the request in flight: one for a request the card let go of (another
-    // thread opened meanwhile) is the stream's to show.
-    SucceededRespond: ({ approvalId }) => {
-      if (!Option.contains(model.sending, approvalId)) {
-        return { model };
-      }
+  const typed = (current: Model): CardStep =>
+    composer.keystrokes === current.composerKeystrokes
+      ? stay(current)
+      : composerTyped(
+          UiStruct.evolve(current, { composerKeystrokes: composer.keystrokes })
+        );
 
-      const stillPending = recordsOf(model.approvals).some(
-        (record) => record.id === approvalId && record.status === "pending"
-      );
+  const sent = (current: Model): CardStep =>
+    composer.sends === current.composerSends
+      ? stay(current)
+      : composerSent(
+          UiStruct.evolve(current, { composerSends: composer.sends })
+        );
 
-      // The next request shows now, so its models are asked about now; answers due go now.
-      return andThen(
-        checkShown(
-          {
-            model: modifyFields(model, {
-              sending: () => Option.none(),
-              declining: (declining) =>
-                Option.filter(declining, (id) => id !== approvalId),
-              sendingBack: (sendingBack) =>
-                Option.filter(sendingBack, (id) => id !== approvalId),
-              answered: (answered) =>
-                stillPending && !answered.includes(approvalId)
-                  ? [...answered, approvalId]
-                  : answered,
-              shown: () =>
-                Option.map(
-                  shownRequest({
-                    approvals: model.approvals,
-                    answered: stillPending
-                      ? [...model.answered, approvalId]
-                      : model.answered,
-                    typing: model.typing,
-                  }),
-                  (request) => request.record.id
-                ),
-            }),
-          },
-          false
-        ),
-        sendDue
-      );
-    },
-    FailedRespond: ({ approvalId, message: text }) =>
-      Option.contains(model.sending, approvalId)
-        ? andThen(
-            sendDue(modifyFields(model, { sending: () => Option.none() })),
-            (sent) => ({
-              model: modifyFields(sent, { failure: () => Option.some(text) }),
-            })
-          )
-        : { model },
-    DismissedClosed: () => ({
-      model: modifyFields(model, { closed: () => Option.none() }),
-    }),
-    ElapsedTypingPause: ({ timer }) =>
-      timer === model.typingTimer
-        ? guard(model, TypingGuardEvent.cases.Idled.make({}))
-        : { model },
-  });
+  const blurred = (current: Model): CardStep =>
+    !composer.focused && current.typing.focused
+      ? composerBlurred(current)
+      : stay(current);
+
+  return Array.reduce([focused, typed, sent, blurred], stay(model), andThen);
+};
 
 const sameThreadId = Option.makeEquivalence<ThreadId>(Equal.equals);
 
@@ -1080,7 +772,7 @@ export const sameContext = (model: Model, context: CardContext): boolean =>
  * it. The shown request's models are asked about when it first shows and again when the connection
  * comes back, since the table or a model's readiness may have changed meanwhile (a brain restart).
  */
-export const inform = (model: Model, context: CardContext): InformReturn => {
+export const inform = (model: Model, context: CardContext): CardStep => {
   const sameThread = sameThreadId(model.threadId, context.threadId);
 
   // The check generation and the timer carry over, so an answer to another thread's check is never
@@ -1089,10 +781,10 @@ export const inform = (model: Model, context: CardContext): InformReturn => {
   // was, but the requests the guard saw do not: a request's id is unique only in its own thread (a
   // budget raise is `budget-raise-<epoch>` from epoch 0 in every thread), so another thread's
   // request seen here must not let this thread's request past the guard.
-  const base = sameThread
+  const base: Model = sameThread
     ? model
     : {
-        ...initial,
+        ...initialRequestCardModel,
         checkGeneration: model.checkGeneration,
         timer: model.timer,
         typing: {
@@ -1101,6 +793,8 @@ export const inform = (model: Model, context: CardContext): InformReturn => {
           lastTypedAt: model.typing.lastTypedAt,
         },
         typingTimer: model.typingTimer,
+        composerKeystrokes: model.composerKeystrokes,
+        composerSends: model.composerSends,
       };
 
   const reconnected = sameThread && !model.hasClient && context.hasClient;
@@ -1154,10 +848,10 @@ export const inform = (model: Model, context: CardContext): InformReturn => {
     })
   );
 
-  const next: Model = modifyFields(base, {
-    threadId: () => context.threadId,
-    hasClient: () => context.hasClient,
-    approvals: () => context.approvals,
+  const next: Model = UiStruct.evolve(base, {
+    threadId: context.threadId,
+    hasClient: context.hasClient,
+    approvals: context.approvals,
     drafts: (drafts) => pruneResolvedDrafts(drafts, pendingIds),
     questionIndex: (indexes) => pruneResolvedDrafts(indexes, pendingIds),
     reasons: (reasons) => pruneResolvedDrafts(reasons, pendingIds),
@@ -1172,14 +866,13 @@ export const inform = (model: Model, context: CardContext): InformReturn => {
     declining: (declining) => Option.filter(declining, isPending),
     sendingBack: (sendingBack) => Option.filter(sendingBack, isPending),
     undo: (undo) => Option.filter(undo, (found) => isPending(found.approvalId)),
-    answered: () => answered,
-    typing: () => typing,
-    shown: () =>
-      Option.map(
-        shownRequest({ approvals: context.approvals, answered, typing }),
-        (request) => request.record.id
-      ),
-    closed: () => closed,
+    answered,
+    typing,
+    shown: Option.map(
+      shownRequest({ approvals: context.approvals, answered, typing }),
+      (request) => request.record.id
+    ),
+    closed,
   });
 
   // The words typed on a request that just closed go back into the thread's composer draft.
@@ -1194,24 +887,286 @@ export const inform = (model: Model, context: CardContext): InformReturn => {
     ),
     (found) =>
       Option.map(context.threadId, (threadId) =>
-        OutMessage.CarriedTypedWords({ threadId, text: found.typed })
+        RequestCardEvents.CarriedTypedWords({ threadId, text: found.typed })
       )
   );
 
   // Answers whose window ended while Cairn was reconnecting go once it is back.
-  return Update.withOutMessage(
-    andThen(checkShown({ model: next }, reconnected), sendDue),
-    Option.getOrUndefined(carried)
-  );
+  const informed = andThen(checkShown(stay(next), reconnected), sendDue);
+
+  return {
+    ...informed,
+    events: Array.appendAll(informed.events, Option.toArray(carried)),
+  };
 };
 
-/** The card's update and its root hooks. */
-export const requestCard = {
-  update,
-  inform,
-  sameContext,
-  composerFocused,
-  composerBlurred,
-  composerTyped,
-  composerSent,
-} as const;
+/**
+ * The card's first step from its props: the composer's activity as the guard's starting point (so
+ * the counts the parent had before the card mounted are no keystrokes), then `inform`.
+ */
+export const initFromProps = (props: RequestCardProps): CardStep =>
+  inform(
+    {
+      ...initialRequestCardModel,
+      typing: { ...initialTypingGuard, focused: props.composer.focused },
+      composerKeystrokes: props.composer.keystrokes,
+      composerSends: props.composer.sends,
+    },
+    contextOf(props)
+  );
+
+/** The card's update, given the props as they are now. */
+export const update = (
+  model: Model,
+  message: RequestCardMessage,
+  props: RequestCardProps
+): CardStep =>
+  RequestCardMessage.match(message, {
+    PickedOption: ({ approvalId, index, label }) =>
+      pick(model, approvalId, index, label),
+    ChangedCustom: ({ approvalId, index, value }) =>
+      isAnswerable(model, approvalId)
+        ? stay(
+            Option.match(
+              withDraft(model, approvalId, index, (question, drafts) => ({
+                ...drafts,
+                [draftKey(index)]: setCustomAnswer(
+                  question,
+                  drafts[draftKey(index)] ?? EMPTY_DRAFT,
+                  value
+                ),
+              })),
+              {
+                onNone: () => model,
+                onSome: (changed) =>
+                  UiStruct.evolve(changed.model, {
+                    timer: (timer) => timer + 1,
+                  }),
+              }
+            )
+          )
+        : stay(model),
+    CompletedWaitToAdvance: ({ approvalId, index, timer }) =>
+      timer === model.timer &&
+      questionIndexOf(model, approvalId) === index &&
+      isAnswerable(model, approvalId)
+        ? advance(model, approvalId)
+        : stay(model),
+    ClickedNext: ({ approvalId }) =>
+      isAnswerable(model, approvalId)
+        ? advance(model, approvalId)
+        : stay(model),
+    ClickedBack: ({ approvalId }) =>
+      stay(
+        UiStruct.evolve(model, {
+          timer: (timer) => timer + 1,
+          questionIndex: (indexes) => ({
+            ...indexes,
+            [approvalId]: Math.max(0, questionIndexOf(model, approvalId) - 1),
+          }),
+        })
+      ),
+    ClickedSend: ({ approvalId }) =>
+      isAnswerable(model, approvalId)
+        ? startSend(model, approvalId)
+        : stay(model),
+    ClickedUndo: () =>
+      stay(
+        UiStruct.evolve(model, {
+          undo: Option.none(),
+          timer: (timer) => timer + 1,
+        })
+      ),
+    CompletedWaitToSend: ({ approvalId, timer }) =>
+      Option.exists(
+        model.undo,
+        (undo) => undo.approvalId === approvalId && undo.timer === timer
+      )
+        ? sendDue(
+            UiStruct.evolve(model, {
+              undo: (undo) =>
+                Option.map(undo, (pending) => ({
+                  ...pending,
+                  state: "due" as const,
+                })),
+            })
+          )
+        : stay(model),
+    ClickedAccept: ({ approvalId, decision }) =>
+      accept(model, approvalId, decision),
+    ClickedDecline: ({ approvalId }) =>
+      isAnswerable(model, approvalId)
+        ? stay(
+            UiStruct.evolve(model, {
+              declining: Option.some(approvalId),
+              sendingBack: Option.none(),
+            })
+          )
+        : stay(model),
+    ClickedSendBack: ({ approvalId }) =>
+      isAnswerable(model, approvalId) &&
+      Option.exists(requestById(model, approvalId), (request) =>
+        takesSendBack(request.record, request.body)
+      )
+        ? stay(
+            UiStruct.evolve(model, {
+              sendingBack: Option.some(approvalId),
+              declining: Option.none(),
+            })
+          )
+        : stay(model),
+    ChangedNotes: ({ approvalId, value }) =>
+      stay(
+        UiStruct.evolve(model, {
+          notes: (notes) => ({ ...notes, [approvalId]: value }),
+          failure: Option.none(),
+        })
+      ),
+    ClickedCancelSendBack: () =>
+      stay(
+        UiStruct.evolve(model, {
+          sendingBack: Option.none(),
+          failure: Option.none(),
+        })
+      ),
+    ClickedConfirmSendBack: ({ approvalId }) => sendBack(model, approvalId),
+    ClickedChangeBudget: ({ approvalId }) =>
+      Option.match(
+        Option.flatMap(
+          Option.filter(
+            requestById(model, approvalId),
+            (request) =>
+              isAnswerable(model, approvalId) &&
+              model.budgets[approvalId] === undefined &&
+              takesBudgetEdit(request.record, request.body)
+          ),
+          (request) => briefPayloadOf(request.body)
+        ),
+        {
+          onNone: () => stay(model),
+          onSome: (payload) =>
+            stay(
+              UiStruct.evolve(model, {
+                budgets: (budgets) => ({
+                  ...budgets,
+                  [approvalId]: budgetDraftOf(proposedBudgetOf(payload)),
+                }),
+              })
+            ),
+        }
+      ),
+    ChangedBudgetDollars: ({ approvalId, value }) =>
+      typeBudget(model, approvalId, (draft) => ({ ...draft, dollars: value })),
+    ChangedBudgetTokens: ({ approvalId, value }) =>
+      typeBudget(model, approvalId, (draft) => ({ ...draft, tokens: value })),
+    ClickedKeepBudget: ({ approvalId }) =>
+      stay(
+        UiStruct.evolve(model, {
+          budgets: (budgets) =>
+            Object.fromEntries(
+              Object.entries(budgets).filter(([id]) => id !== approvalId)
+            ),
+          failure: Option.none(),
+        })
+      ),
+    ClickedCheckModels: ({ approvalId }) =>
+      Option.match(requestById(model, approvalId), {
+        onNone: () => stay(model),
+        onSome: (request) => askModels(model, request),
+      }),
+    SucceededCheckModels: ({ approvalId, generation, checks }) =>
+      settleCheck(
+        model,
+        approvalId,
+        generation,
+        ModelCheckState.Checked({ checks })
+      ),
+    FailedCheckModels: ({ approvalId, generation, message: text }) =>
+      settleCheck(
+        model,
+        approvalId,
+        generation,
+        ModelCheckState.Unchecked({ message: text })
+      ),
+    ChangedReason: ({ approvalId, value }) =>
+      stay(
+        UiStruct.evolve(model, {
+          reasons: (reasons) => ({ ...reasons, [approvalId]: value }),
+        })
+      ),
+    ClickedCancelDecline: () =>
+      stay(UiStruct.evolve(model, { declining: Option.none() })),
+    ClickedConfirmDecline: ({ approvalId }) => {
+      const reason = (model.reasons[approvalId] ?? "").trim();
+
+      return respond(model, {
+        approvalId,
+        decision: "decline",
+        reason: reason === "" ? Option.none() : Option.some(reason),
+        answers: Option.none(),
+        launch: Option.none(),
+      });
+    },
+    // An answer settles only the request in flight: one for a request the card let go of (another
+    // thread opened meanwhile) is the stream's to show.
+    SucceededRespondToRequest: ({ approvalId }) => {
+      if (!Option.contains(model.sending, approvalId)) {
+        return stay(model);
+      }
+
+      const stillPending = recordsOf(model.approvals).some(
+        (record) => record.id === approvalId && record.status === "pending"
+      );
+
+      // The next request shows now, so its models are asked about now; answers due go now.
+      return andThen(
+        checkShown(
+          stay(
+            UiStruct.evolve(model, {
+              sending: Option.none(),
+              declining: (declining) =>
+                Option.filter(declining, (id) => id !== approvalId),
+              sendingBack: (sendingBack) =>
+                Option.filter(sendingBack, (id) => id !== approvalId),
+              answered: (answered) =>
+                stillPending && !answered.includes(approvalId)
+                  ? [...answered, approvalId]
+                  : answered,
+              shown: Option.map(
+                shownRequest({
+                  approvals: model.approvals,
+                  answered: stillPending
+                    ? [...model.answered, approvalId]
+                    : model.answered,
+                  typing: model.typing,
+                }),
+                (request) => request.record.id
+              ),
+            })
+          ),
+          false
+        ),
+        sendDue
+      );
+    },
+    FailedRespondToRequest: ({ approvalId, message: text }) =>
+      Option.contains(model.sending, approvalId)
+        ? andThen(
+            sendDue(UiStruct.evolve(model, { sending: Option.none() })),
+            (sent) =>
+              stay(UiStruct.evolve(sent, { failure: Option.some(text) }))
+          )
+        : stay(model),
+    DismissedClosed: () =>
+      stay(UiStruct.evolve(model, { closed: Option.none() })),
+    CompletedWaitTypingPause: ({ timer }) =>
+      timer === model.typingTimer
+        ? guard(model, TypingGuardEvent.cases.Idled.make({}))
+        : stay(model),
+    ChangedContext: () => {
+      const context = contextOf(props);
+
+      return sameContext(model, context) ? stay(model) : inform(model, context);
+    },
+    ChangedComposer: () => composerChanged(model, props.composer),
+  });

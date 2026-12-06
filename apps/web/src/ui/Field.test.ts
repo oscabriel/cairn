@@ -4,13 +4,15 @@
 
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
-import * as Scene from "foldkit/scene";
+import type { Html } from "effect/ui/html";
+import { HtmlLocator } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import { fieldDefaults, inputField, textareaField } from "./Field.ts";
-import { appOf, expectSent, given, sent } from "./SceneFixture.ts";
+import { runScene, sent, sentLocator } from "./SceneFixture.ts";
 import type { Message } from "./SceneFixture.ts";
 
-const app = appOf((h) => [
+const draw = (h: Html.H<Message>) => [
   inputField(
     h,
     {
@@ -38,73 +40,75 @@ const app = appOf((h) => [
     { value: "", placeholder: Option.none(), onInput: Option.none() },
     3
   ),
-]);
+];
+
+const shell = Locator.attr("data-slot", "field-shell");
 
 describe("the next field", () => {
   it("is named by its label, sends what is typed, and is described by its hint", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.label("Budget")).toHaveId("budget"),
-      Scene.expect(Scene.label("Budget")).toHaveAttr(
-        "aria-describedby",
-        "budget-hint"
-      ),
-      Scene.expect(Scene.label("Budget")).toHaveAccessibleDescription(
-        "In dollars."
-      ),
-      Scene.expect(Scene.placeholder("$5.00")).toExist(),
-      Scene.type(Scene.label("Budget"), "4"),
-      expectSent("4"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(HtmlLocator.label("Budget"))
+        .toHaveAttributes({ id: "budget", "aria-describedby": "budget-hint" })
+        .expect(Locator.attr("id", "budget-hint"))
+        .toHaveText("In dollars.")
+        .expect(HtmlLocator.placeholder("$5.00"))
+        .toExist()
+        .type(HtmlLocator.label("Budget"), "4")
+        .expect(sentLocator)
+        .toHaveText("4");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("says an error on the control and the shell, in place of the hint", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.label("Bad")).toHaveAttr("aria-invalid", "true"),
-      Scene.expect(Scene.label("Bad")).toHaveAttr(
-        "aria-describedby",
-        "bad-error"
-      ),
-      Scene.expect(Scene.selector("#bad-error")).toHaveText(
-        "A budget is a dollar amount."
-      ),
-      Scene.expect(Scene.selector("#bad-hint")).not.toExist(),
-      Scene.expect(
-        Scene.selector('[data-slot="field-shell"][data-invalid]')
-      ).toHaveClass("data-invalid:border-tone-failed"),
-      Scene.expect(
-        Scene.selector('[data-slot="field-shell"][aria-invalid]')
-      ).not.toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(HtmlLocator.label("Bad"))
+        .toHaveAttributes({
+          "aria-invalid": "true",
+          "aria-describedby": "bad-error",
+        })
+        .expect(Locator.attr("id", "bad-error"))
+        .toHaveText("A budget is a dollar amount.")
+        .expect(Locator.attr("id", "bad-hint"))
+        .toBeAbsent()
+        .expect(
+          Locator.and(
+            shell,
+            Locator.attr("data-invalid"),
+            Locator.className("data-invalid:border-tone-failed")
+          )
+        )
+        .toExist()
+        .expect(Locator.and(shell, Locator.attr("aria-invalid")))
+        .toBeAbsent();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("draws a multi-line field, disabled when asked, with the shell's focus ring", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.label("Send back with")).toHaveAttr("rows", "3"),
-      Scene.expect(Scene.label("Send back with")).toBeDisabled(),
-      Scene.expect(
-        Scene.selector('[data-slot="field-shell"][data-disabled]')
-      ).toExist(),
-      Scene.expect(
-        Scene.selector('[data-slot="field-shell"][aria-disabled]')
-      ).not.toExist(),
-      Scene.expect(Scene.selector('[data-slot="field-shell"]')).toHaveClass(
-        "has-[:focus-visible]:outline-stroke-focus"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(HtmlLocator.label("Send back with"))
+        .toHaveAttribute("rows", "3")
+        .expect(HtmlLocator.label("Send back with"))
+        .toBeDisabled()
+        .expect(Locator.and(shell, Locator.attr("data-disabled")))
+        .toExist()
+        .expect(Locator.and(shell, Locator.attr("aria-disabled")))
+        .toBeAbsent()
+        .expect(
+          Locator.and(
+            shell,
+            Locator.className("has-[:focus-visible]:outline-stroke-focus")
+          )
+        )
+        .toHaveCount(3);
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 });

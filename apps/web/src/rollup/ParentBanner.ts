@@ -17,13 +17,12 @@ import {
   parentBannerOf,
 } from "@cairn/client-logic/SubagentRollup";
 import type { ParentBanner } from "@cairn/client-logic/SubagentRollup";
-import { ThreadId } from "@cairn/protocol/Ids";
-import type { ThreadShell } from "@cairn/protocol/Shell";
+import type { ShellSnapshot, ThreadShell } from "@cairn/protocol/Shell";
 import { Option, Predicate } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
-import type { Model } from "../Model.ts";
-import { threadRouter } from "../Route.ts";
+import type { AppRoute } from "../Route.ts";
+import { threadHref } from "../Route.ts";
 import { bannerClass } from "../ui/Banner.ts";
 import { buttonClass } from "../ui/Button.ts";
 import { FOCUS_RING, TYPE, WEIGHT_MEDIUM } from "../ui/Classes.ts";
@@ -31,9 +30,15 @@ import { classNames } from "../ui/ClassNames.ts";
 import { statusGlyph } from "../ui/Glyph.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
 
+/** What the banner reads of the root Model: the open route and the shell rows. */
+export interface ParentBannerModel {
+  readonly route: AppRoute;
+  readonly shell: Option.Option<ShellSnapshot>;
+}
+
 /** What the banner shows for the open thread, if anything. */
 export const parentBannerFor = (
-  model: Pick<Model, "route" | "shell">
+  model: ParentBannerModel
 ): Option.Option<ParentBanner<ThreadShell>> => {
   const { route } = model;
 
@@ -42,38 +47,32 @@ export const parentBannerFor = (
   }
 
   return Option.flatMap(model.shell, (shell) =>
-    parentBannerOf(ThreadId.make(route.threadId), shell.threads)
+    parentBannerOf(route.params.threadId, shell.threads)
   );
 };
 
-const childLink = <Message>(
-  h: HtmlBuilder<Message>,
+const childLink = <Msg>(
+  h: Html.H<Msg>,
   child: ThreadShell,
   isLast: boolean,
   showsWord: boolean
-): Html =>
-  h.span(
-    [h.Class("whitespace-nowrap")],
-    [
-      h.a(
-        [
-          h.DataAttribute("testid", "parent-banner-child"),
-          h.DataAttribute("thread-id", child.id),
-          h.Href(threadRouter({ threadId: child.id })),
-          h.Class(
-            classNames(
-              // A phone finger needs the hit target the look rules ask of every control (look round 4).
-              "rounded-(--radius-small) text-ink-2 underline decoration-stroke-2 underline-offset-2 hover:text-ink-1 pointer-coarse:inline-flex pointer-coarse:min-h-(--hit-target) pointer-coarse:items-center",
-              FOCUS_RING
-            )
-          ),
-        ],
-        [child.title]
-      ),
-      // Children asking for different things each say what, in their row's word.
-      showsWord ? ` (${askingLabelOf(child).word})` : "",
-      isLast ? "" : ",",
-    ]
+) =>
+  h.span.class("whitespace-nowrap").children(
+    h.a
+      .attrs({
+        "data-testid": "parent-banner-child",
+        "data-thread-id": child.id,
+        href: threadHref(child.id),
+      })
+      .class(
+        // A phone finger needs the hit target the look rules ask of every control (look round 4).
+        "rounded-(--radius-small) text-ink-2 underline decoration-stroke-2 underline-offset-2 hover:text-ink-1 pointer-coarse:inline-flex pointer-coarse:min-h-(--hit-target) pointer-coarse:items-center",
+        FOCUS_RING
+      )
+      .children(child.title),
+    // Children asking for different things each say what, in their row's word.
+    showsWord && ` (${askingLabelOf(child).word})`,
+    !isLast && ","
   );
 
 /**
@@ -82,75 +81,63 @@ const childLink = <Message>(
  * round it and its tone's bar at its edge, its lower corners square, and the box under it gives up
  * its upper corners and the gap between them (`data-composer-join`, styles.css).
  */
-export const parentBanner = <Message>(
-  model: Pick<Model, "route" | "shell">,
-  h: HtmlBuilder<Message>
-): Html =>
+export const parentBanner = <Msg>(model: ParentBannerModel, h: Html.H<Msg>) =>
   Option.match(parentBannerFor(model), {
-    onNone: () => h.empty,
+    onNone: () => null,
     onSome: (banner) =>
-      h.div(
-        [
-          h.DataAttribute("testid", "parent-banner"),
-          h.DataAttribute("request", banner.request),
-          h.Class(
-            "chat-composer-lane relative z-20 w-full shrink-0 px-(--space-2) pt-(--space-2) sm:px-(--space-5)"
-          ),
-        ],
-        [
-          h.div(
-            [
-              h.Class(
-                "mx-auto w-full max-w-(--chat-content-max-width) @4xl/chat:ps-18"
-              ),
-            ],
-            [
-              h.div(
-                [
-                  h.DataAttribute("slot", "banner"),
-                  h.DataAttribute("tone", "waiting"),
-                  h.DataAttribute("composer-join", "true"),
-                  h.Role("status"),
-                  h.Class(
-                    classNames(
-                      bannerClass("waiting"),
-                      "rounded-(--radius-large) rounded-b-none border border-stroke-2 border-b-0 border-l-3"
+      h.div
+        .attrs({
+          "data-testid": "parent-banner",
+          "data-request": banner.request,
+        })
+        .class(
+          "chat-composer-lane relative z-20 w-full shrink-0 px-(--space-2) pt-(--space-2) sm:px-(--space-5)"
+        )
+        .children(
+          h.div
+            .class(
+              "mx-auto w-full max-w-(--chat-content-max-width) @4xl/chat:ps-18"
+            )
+            .children(
+              h.div
+                .attrs({
+                  "data-slot": "banner",
+                  "data-tone": "waiting",
+                  "data-composer-join": "true",
+                })
+                .class(
+                  bannerClass("waiting"),
+                  "rounded-(--radius-large) rounded-b-none border border-stroke-2 border-b-0 border-l-3"
+                )
+                .children(
+                  h.div
+                    .class(
+                      "flex min-w-0 flex-[1_1_16rem] items-start gap-(--space-2)"
                     )
-                  ),
-                ],
-                [
-                  h.div(
-                    [
-                      h.Class(
-                        "flex min-w-0 flex-[1_1_16rem] items-start gap-(--space-2)"
-                      ),
-                    ],
-                    [
-                      h.span(
-                        [h.Class(classNames("mt-0.5", TONE_TEXT.waiting))],
-                        [
+                    .children(
+                      h.span
+                        .class(classNames("mt-0.5", TONE_TEXT.waiting))
+                        .children(
                           statusGlyph(
                             h,
                             askingLabelOf(banner.first).mark,
                             "regular"
-                          ),
-                        ]
-                      ),
-                      h.p(
-                        [h.Class("min-w-0 break-words")],
-                        [
-                          h.span(
-                            [
-                              h.DataAttribute("slot", "parent-banner-title"),
-                              h.Class(WEIGHT_MEDIUM),
-                            ],
-                            [banner.title]
-                          ),
-                          " ",
-                          h.span(
-                            [h.Class(classNames("text-ink-2", TYPE.ui))],
-                            banner.children.flatMap((child, index) => [
-                              index > 0 ? " " : "",
+                          )
+                        ),
+                      h.p.class("min-w-0 break-words").children(
+                        h.span
+                          .attrs({
+                            "data-slot": "parent-banner-title",
+                            role: "status",
+                          })
+                          .class(WEIGHT_MEDIUM)
+                          .children(banner.title),
+                        " ",
+                        h.span
+                          .class("text-ink-2", TYPE.ui)
+                          .children(
+                            ...banner.children.flatMap((child, index) => [
+                              index > 0 && " ",
                               childLink(
                                 h,
                                 child,
@@ -158,33 +145,22 @@ export const parentBanner = <Message>(
                                 Option.isNone(banner.label)
                               ),
                             ])
-                          ),
-                        ]
-                      ),
-                    ]
-                  ),
-                  h.div(
-                    [
-                      h.Class(
-                        "ms-auto flex shrink-0 flex-wrap gap-(--space-2)"
-                      ),
-                    ],
-                    [
-                      h.a(
-                        [
-                          h.DataAttribute("testid", "parent-banner-open"),
-                          h.Href(threadRouter({ threadId: banner.first.id })),
-                          h.AriaLabel(`Open ${banner.first.title}`),
-                          h.Class(buttonClass("secondary", "small")),
-                        ],
-                        ["Open"]
-                      ),
-                    ]
-                  ),
-                ]
-              ),
-            ]
-          ),
-        ]
-      ),
+                          )
+                      )
+                    ),
+                  h.div
+                    .class("ms-auto flex shrink-0 flex-wrap gap-(--space-2)")
+                    .children(
+                      h.a
+                        .attrs({
+                          "data-testid": "parent-banner-open",
+                          href: threadHref(banner.first.id),
+                          "aria-label": `Open ${banner.first.title}`,
+                        })
+                        .class(buttonClass("secondary", "small"))
+                        .children("Open")
+                    )
+                )
+            )
+        ),
   });

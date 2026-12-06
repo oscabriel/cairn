@@ -9,8 +9,9 @@
 // lies over, and whatever its rows leave above it of the question and the picker still shows.
 
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
+import type * as Attachments from "../attachments/Model.ts";
 import { cardView } from "../composer/Card.ts";
 import { STACK_CLASS } from "../composer/Classes.ts";
 import { contextStripView } from "../composer/ContextStrip.ts";
@@ -18,7 +19,10 @@ import { draftProject } from "../composer/Drafts.ts";
 import { KeepDrawerRoom } from "../composer/HeroDrawerRoom.ts";
 import type { Message } from "../composer/Message.ts";
 import type { Model } from "../composer/Model.ts";
+import type { Child } from "../ui/Child.ts";
 import { hasNoProjects, headlineView, noProjectsView } from "./Headline.ts";
+
+type H = Html.H<Message>;
 
 /**
  * The trigger menu's drawer (`composer/TriggerMenuView.ts`, `data-composer-drawer-layer`) taken out
@@ -36,21 +40,27 @@ const DRAWER_OVER_HEADLINE = [
   "[&_[data-slot=command-list]]:max-h-[max(calc(var(--hit-target)_+_2_*_var(--space-1-5)),min(18rem,calc(var(--hero-drawer-room,18rem)_-_var(--space-3))))]",
 ].join(" ");
 
-const page = (h: HtmlBuilder<Message>, child: Html): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "hero"),
-      h.DataAttribute("chat-workspace-drop-target", "true"),
-      h.DataAttribute("chat-canvas", "true"),
-      h.Class(
-        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-surface-ground"
-      ),
-    ],
-    [child]
-  );
+const page = <R>(h: H, child: Child<Message, R>) =>
+  h.div
+    .attrs({
+      "data-testid": "hero",
+      "data-chat-workspace-drop-target": "true",
+      "data-chat-canvas": "true",
+    })
+    .class(
+      "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-surface-ground"
+    )
+    .children(child);
 
-/** The new-thread page: the headline and the composer box, or the no-projects hero. */
-export const heroView = (model: Model, h: HtmlBuilder<Message>): Html => {
+/**
+ * The new-thread page: the headline and the composer box, or the no-projects hero. `attachments`
+ * is the attachments component's Model, as the composer reads it.
+ */
+export const heroView = (
+  model: Model,
+  attachments: Attachments.Model,
+  h: H
+) => {
   const inScratch = Option.exists(
     draftProject(model),
     (project) => project.kind === "scratch"
@@ -62,32 +72,30 @@ export const heroView = (model: Model, h: HtmlBuilder<Message>): Html => {
 
   return page(
     h,
-    h.div(
-      [
-        h.DataAttribute("chat-composer-overlay", "true"),
-        h.OnMount(KeepDrawerRoom()),
-        h.Class(
-          "chat-composer-lane my-auto w-full px-(--space-3) py-(--space-6) sm:px-(--space-5)"
-        ),
-      ],
-      [
-        h.div(
-          [
-            h.DataAttribute("chat-composer-stack", "true"),
-            h.Class(`${STACK_CLASS} ${DRAWER_OVER_HEADLINE}`),
-          ],
-          [
-            h.div(
-              [
-                h.DataAttribute("hero-headline-block", ""),
-                h.Class("pb-(--space-6)"),
-              ],
-              [headlineView(model, h)]
-            ),
-            cardView(model, contextStripView(model, h), h),
-          ]
-        ),
-      ]
-    )
+    h.div
+      .attr("data-chat-composer-overlay", "true")
+      .onMount(KeepDrawerRoom())
+      .class(
+        "chat-composer-lane my-auto w-full px-(--space-3) py-(--space-6) sm:px-(--space-5)"
+      )
+      .children(
+        h.div
+          .attr("data-chat-composer-stack", "true")
+          .class(`${STACK_CLASS} ${DRAWER_OVER_HEADLINE}`)
+          .children(
+            h.div
+              .attrs({ "data-hero-headline-block": "" })
+              .class("pb-(--space-6)")
+              .children(headlineView(model, h)),
+            cardView(
+              model,
+              {
+                attachments,
+                contextStrip: contextStripView(model, h),
+              },
+              h
+            )
+          )
+      )
   );
 };

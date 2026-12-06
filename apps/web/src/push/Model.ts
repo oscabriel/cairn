@@ -1,14 +1,14 @@
-// The push toggle's state: what the root tells it (the connection, the VAPID key from
-// `session.hello`, the thread on screen, the badge count), what this browser can do, and whether
-// this device is subscribed.
+// The push toggle's state: what this browser can do, and whether this device is subscribed. What
+// the root tells it (the connection, the VAPID key from `session.hello`, the thread on screen, the
+// badge count) arrives as the push component's props (`PushContext`).
 
 import { ThreadId } from "@cairn/protocol/Ids";
 import { Option, Schema } from "effect";
-import { defineTaggedUnion } from "foldkit/schema";
+import { UiSchema } from "effect/ui";
 
 import { PushPermission, PushSupport } from "./PushDevice.ts";
 
-/** What the root tells the toggle on every change. */
+/** What the root tells the toggle on every change: the push component's props. */
 export const PushContext = Schema.Struct({
   epoch: Schema.Int,
   hasClient: Schema.Boolean,
@@ -24,7 +24,7 @@ export const PushContext = Schema.Struct({
 export type PushContext = typeof PushContext.Type;
 
 /** Whether this device gets pushes. */
-export const PushStatus = defineTaggedUnion({
+export const PushStatus = UiSchema.TaggedEnum({
   /** Not checked yet on this load. */
   Unknown: {},
   Off: {},
@@ -39,7 +39,6 @@ export type PushStatus = typeof PushStatus.Type;
 
 /** The toggle's Model. */
 export const Model = Schema.Struct({
-  context: PushContext,
   /** None until the device was checked on this load. */
   support: Schema.Option(PushSupport),
   permission: PushPermission,
@@ -58,15 +57,17 @@ export const Model = Schema.Struct({
 /** The toggle's Model. */
 export type Model = typeof Model.Type;
 
+/** A context before the root said anything: no connection, no key, no thread, no badge. */
+export const emptyContext: PushContext = {
+  epoch: 0,
+  hasClient: false,
+  vapidKey: Option.none(),
+  threadId: Option.none(),
+  badge: 0,
+};
+
 /** A toggle that has not looked at the device yet. */
 export const initial: Model = {
-  context: {
-    epoch: 0,
-    hasClient: false,
-    vapidKey: Option.none(),
-    threadId: Option.none(),
-    badge: 0,
-  },
   support: Option.none(),
   permission: "default",
   status: PushStatus.Unknown(),

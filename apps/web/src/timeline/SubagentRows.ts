@@ -26,11 +26,11 @@ import {
 } from "@cairn/client-logic/SubagentRuntime";
 import { formatDuration } from "@cairn/client-logic/Time";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { icon } from "../composer/Icon.ts";
 import type { IconNode } from "../composer/Icon.ts";
-import { threadRouter } from "../Route.ts";
+import { threadHref } from "../Route.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import type { StatusMark } from "../ui/Glyph.ts";
 import {
@@ -59,7 +59,7 @@ import { registerSubagentRowViews } from "./Subagents.ts";
 
 import "./timeline.css";
 
-type H = HtmlBuilder<Message>;
+type H = Html.H<Message>;
 
 /** `Classes.ts`'s type steps and medium weight, written here (see the header). */
 const SMALL = "text-(length:--text-small) leading-(--text-small-leading)";
@@ -96,23 +96,18 @@ const STATUS_ICON: Readonly<
 };
 
 /** A 16 px glyph, hidden from assistive technology like `Glyph.ts`'s. */
-const glyph = (h: H, node: IconNode, name: string): Html =>
+const glyph = (h: H, node: IconNode, name: string) =>
   icon(h, node, name, "size-4 shrink-0");
 
 /** A status mark: the busy spinner turns only when motion is allowed. */
-const statusGlyph = (h: H, mark: StatusMark): Html =>
-  h.span(
-    [
-      h.DataAttribute("glyph", mark),
-      h.Class(
-        classNames(
-          "inline-flex shrink-0 items-center justify-center",
-          mark === "busy" && "motion-safe:animate-spin"
-        )
-      ),
-    ],
-    [glyph(h, STATUS_ICON[mark].node, STATUS_ICON[mark].name)]
-  );
+const statusGlyph = (h: H, mark: StatusMark) =>
+  h.span
+    .attr("data-glyph", mark)
+    .class(
+      "inline-flex shrink-0 items-center justify-center",
+      mark === "busy" && "motion-safe:animate-spin"
+    )
+    .children(glyph(h, STATUS_ICON[mark].node, STATUS_ICON[mark].name));
 
 const LINK_ROW = classNames(
   ROW,
@@ -128,98 +123,72 @@ const ranFor = (row: {
     formatDuration(Math.max(0, end - start))
   );
 
-const meta = (h: H, text: Option.Option<string>): Html =>
-  Option.match(text, {
-    onNone: () => h.empty,
-    onSome: (value) =>
-      h.span(
-        [
-          h.DataAttribute("slot", "subagent-meta"),
-          h.Class(classNames("shrink-0 tabular-nums text-ink-3", SMALL)),
-        ],
-        [value]
-      ),
-  });
+const meta = (h: H, text: Option.Option<string>) =>
+  Option.isSome(text) &&
+  h.span
+    .attr("data-slot", "subagent-meta")
+    .class("shrink-0 tabular-nums text-ink-3", SMALL)
+    .children(text.value);
 
 /** One child's line: its mark and title, its state word, how long it ran, and a link chevron. */
-const memberRow = (h: H, row: SubagentRow): Html => {
+const memberRow = (h: H, row: SubagentRow) => {
   const tone: Tone = toneOfThreadTone(row.label.tone);
 
   const content = [
-    h.span(
-      [h.Class(classNames("inline-flex shrink-0", TONE_TEXT[tone]))],
-      [statusGlyph(h, row.label.mark)]
-    ),
-    h.span(
-      [h.Class("flex min-w-0 flex-1 flex-col")],
-      [
-        h.span(
-          [
-            h.DataAttribute("slot", "subagent-title"),
-            h.Class(
-              classNames("min-w-0 truncate text-ink-1", UI, WEIGHT_MEDIUM)
-            ),
-          ],
-          [row.title]
-        ),
-        Option.match(row.detail, {
-          onNone: () => h.empty,
-          onSome: (detail) =>
-            h.span(
-              [
-                h.DataAttribute("slot", "subagent-detail"),
-                h.Class(
-                  classNames("min-w-0 truncate text-ink-3 max-sm:hidden", SMALL)
-                ),
-              ],
-              [detail]
-            ),
-        }),
-      ]
-    ),
-    h.span(
-      [
-        h.DataAttribute("slot", "subagent-state"),
-        h.Class(
-          classNames(
-            "shrink-0 whitespace-nowrap",
-            SMALL,
-            WEIGHT_MEDIUM,
-            TONE_TEXT[tone]
-          )
-        ),
-      ],
-      [row.label.word]
-    ),
+    h.span
+      .class("inline-flex shrink-0", TONE_TEXT[tone])
+      .children(statusGlyph(h, row.label.mark)),
+    h.span
+      .class("flex min-w-0 flex-1 flex-col")
+      .children(
+        h.span
+          .attr("data-slot", "subagent-title")
+          .class("min-w-0 truncate text-ink-1", UI, WEIGHT_MEDIUM)
+          .children(row.title),
+        Option.isSome(row.detail) &&
+          h.span
+            .attr("data-slot", "subagent-detail")
+            .class("min-w-0 truncate text-ink-3 max-sm:hidden", SMALL)
+            .children(row.detail.value)
+      ),
+    h.span
+      .attr("data-slot", "subagent-state")
+      .class(
+        "shrink-0 whitespace-nowrap",
+        SMALL,
+        WEIGHT_MEDIUM,
+        TONE_TEXT[tone]
+      )
+      .children(row.label.word),
     meta(h, ranFor(row)),
   ];
 
-  const hooks = [
-    h.DataAttribute("testid", "subagent-row"),
-    h.DataAttribute("state", row.state),
-    h.DataAttribute("tone", tone),
-  ];
+  const hooks: Html.Attributes = {
+    "data-testid": "subagent-row",
+    "data-state": row.state,
+    "data-tone": tone,
+  };
 
   return Option.match(row.childThreadId, {
     // No child yet (a brief waiting for Go) or never (a brief that ended): nothing to open.
-    onNone: () => h.div([...hooks, h.Class(ROW)], content),
+    onNone: () =>
+      h.div
+        .attrs(hooks)
+        .class(ROW)
+        .children(...content),
     onSome: (threadId) =>
-      h.a(
-        [
-          ...hooks,
-          h.DataAttribute("child-thread-id", threadId),
-          h.Href(threadRouter({ threadId })),
-          h.AriaLabel(`Open ${row.title}, ${row.label.word}`),
-          h.Class(LINK_ROW),
-        ],
-        [
+      h.a
+        .attrs(hooks)
+        .attr("data-child-thread-id", threadId)
+        .attr("href", threadHref(threadId))
+        .attr("aria-label", `Open ${row.title}, ${row.label.word}`)
+        .class(LINK_ROW)
+        .children(
           ...content,
-          h.span(
-            [h.Class("inline-flex shrink-0 text-ink-3")],
-            [glyph(h, ChevronRight, "chevron-right")]
-          ),
-        ]
-      ),
+          h.span
+            .class("inline-flex shrink-0 text-ink-3")
+            .children(glyph(h, ChevronRight, "chevron-right"))
+        ),
   });
 };
 
@@ -248,7 +217,7 @@ const groupView = (
   item: SubagentsItem,
   shells: SubagentShells,
   toggle: Message
-): Html => {
+) => {
   const rows = rowsOf(
     item,
     subagentRowContextOf(shells.children, shells.requests)
@@ -257,138 +226,95 @@ const groupView = (
   const [single] = rows;
 
   if (rows.length === 1 && single !== undefined) {
-    return h.div(
-      [
-        h.DataAttribute("testid", "subagent-group"),
-        h.DataAttribute("count", "1"),
-      ],
-      [memberRow(h, single)]
-    );
+    return h.div
+      .attr("data-testid", "subagent-group")
+      .attr("data-count", "1")
+      .children(memberRow(h, single));
   }
 
   const summary = subagentGroupSummary(rows);
 
   const tone = groupTone(summary);
 
-  const tally = h.span(
-    [h.Class("flex min-w-0 items-center gap-(--space-2)")],
-    [
-      h.span(
-        [
-          h.DataAttribute("slot", "subagent-tally"),
-          h.Class(
-            classNames(
-              "min-w-0 truncate",
-              SMALL,
-              summary.active || summary.failed ? TONE_TEXT[tone] : "text-ink-3"
-            )
-          ),
-        ],
-        [summarizeSubagentStates(rows.map(({ state }) => state))]
-      ),
-      meta(h, ranFor(subagentGroupTiming(rows))),
-    ]
-  );
+  const tally = h.span
+    .class("flex min-w-0 items-center gap-(--space-2)")
+    .children(
+      h.span
+        .attr("data-slot", "subagent-tally")
+        .class(
+          "min-w-0 truncate",
+          SMALL,
+          summary.active || summary.failed ? TONE_TEXT[tone] : "text-ink-3"
+        )
+        .children(summarizeSubagentStates(rows.map(({ state }) => state))),
+      meta(h, ranFor(subagentGroupTiming(rows)))
+    );
 
   // Nothing in it works and it is folded: the line steps back to the quiet ink.
   const dim = !summary.active && !item.expanded;
 
-  return h.div(
-    [
-      h.DataAttribute("testid", "subagent-group"),
-      h.DataAttribute("count", String(rows.length)),
-      h.DataAttribute("active", summary.active ? "true" : "false"),
-      h.Class(classNames("flex min-w-0 flex-col", dim && "text-ink-3")),
-    ],
-    [
+  return h.div
+    .attr("data-testid", "subagent-group")
+    .attr("data-count", String(rows.length))
+    .attr("data-active", summary.active ? "true" : "false")
+    .class("flex min-w-0 flex-col", dim && "text-ink-3")
+    .children(
       // The disclosure's header (`Disclosure.ts`): one line that keeps its height when it opens,
       // its chevron turning in place, the tally at its end.
-      h.button(
-        [
-          h.Type("button"),
-          h.DataAttribute("testid", "subagent-group-toggle"),
-          h.AriaExpanded(item.expanded),
-          h.OnClick(toggle),
-          h.Class(
-            classNames(
-              "flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1) text-start hover:bg-select-1 hover:text-ink-1 pointer-coarse:min-h-(--hit-target) outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-stroke-focus",
-              UI,
-              WEIGHT_MEDIUM,
-              dim ? "text-ink-3" : "text-ink-1"
+      h.button
+        .attr("type", "button")
+        .attr("data-testid", "subagent-group-toggle")
+        .attr("aria-expanded", item.expanded ? "true" : "false")
+        .on("click", toggle)
+        .class(
+          "flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1) text-start hover:bg-select-1 hover:text-ink-1 pointer-coarse:min-h-(--hit-target) outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-stroke-focus",
+          UI,
+          WEIGHT_MEDIUM,
+          dim ? "text-ink-3" : "text-ink-1"
+        )
+        .children(
+          h.span
+            .class(
+              "inline-flex shrink-0 text-ink-3",
+              item.expanded && "rotate-90"
             )
-          ),
-        ],
-        [
-          h.span(
-            [
-              h.Class(
-                classNames(
-                  "inline-flex shrink-0 text-ink-3",
-                  item.expanded && "rotate-90"
-                )
-              ),
-            ],
-            [glyph(h, ChevronRight, "chevron-right")]
-          ),
-          h.span(
-            [h.Class("inline-flex shrink-0 text-ink-3")],
-            [glyph(h, Bot, "bot")]
-          ),
-          h.span([h.Class("min-w-0 flex-1 truncate")], [summary.label]),
-          h.span([h.Class("ms-auto shrink-0")], [tally]),
-        ]
-      ),
-      item.expanded
-        ? h.div(
-            [h.Class("min-w-0 ps-(--space-8) pe-(--space-2)")],
-            rows.map((row) => memberRow(h, row))
-          )
-        : h.empty,
-    ]
-  );
+            .children(glyph(h, ChevronRight, "chevron-right")),
+          h.span
+            .class("inline-flex shrink-0 text-ink-3")
+            .children(glyph(h, Bot, "bot")),
+          h.span.class("min-w-0 flex-1 truncate").children(summary.label),
+          h.span.class("ms-auto shrink-0").children(tally)
+        ),
+      item.expanded &&
+        h.div
+          .class("min-w-0 ps-(--space-8) pe-(--space-2)")
+          .children(...rows.map((row) => memberRow(h, row)))
+    );
 };
 
 /** The way back: "Subagent of <parent>", one line, a link to the parent's thread. */
-const parentLinkView = (
-  h: H,
-  item: ParentLinkItem,
-  shells: SubagentShells
-): Html => {
+const parentLinkView = (h: H, item: ParentLinkItem, shells: SubagentShells) => {
   const title = Option.getOrElse(shells.parentTitle, () => "its parent thread");
 
-  return h.a(
-    [
-      h.DataAttribute("testid", "subagent-parent-link"),
-      h.DataAttribute("parent-thread-id", item.parentThreadId),
-      h.Href(threadRouter({ threadId: item.parentThreadId })),
-      h.AriaLabel(`Back to ${title}`),
-      h.Class(
-        classNames(
-          LINK_ROW,
-          "min-h-9 border border-stroke-1 bg-select-1 text-ink-2 hover:text-ink-1"
-        )
-      ),
-    ],
-    [
-      h.span(
-        [h.Class("inline-flex shrink-0 text-ink-3")],
-        [glyph(h, CornerUpLeft, "corner-up-left")]
-      ),
-      h.span(
-        [h.Class(classNames("shrink-0 text-ink-3", SMALL))],
-        ["Subagent of"]
-      ),
-      h.span(
-        [
-          h.DataAttribute("slot", "parent-title"),
-          h.Class(
-            classNames("min-w-0 flex-1 truncate text-ink-1", UI, WEIGHT_MEDIUM)
-          ),
-        ],
-        [title]
-      ),
-    ]
-  );
+  return h.a
+    .attr("data-testid", "subagent-parent-link")
+    .attr("data-parent-thread-id", item.parentThreadId)
+    .attr("href", threadHref(item.parentThreadId))
+    .attr("aria-label", `Back to ${title}`)
+    .class(
+      LINK_ROW,
+      "min-h-9 border border-stroke-1 bg-select-1 text-ink-2 hover:text-ink-1"
+    )
+    .children(
+      h.span
+        .class("inline-flex shrink-0 text-ink-3")
+        .children(glyph(h, CornerUpLeft, "corner-up-left")),
+      h.span.class("shrink-0 text-ink-3", SMALL).children("Subagent of"),
+      h.span
+        .attr("data-slot", "parent-title")
+        .class("min-w-0 flex-1 truncate text-ink-1", UI, WEIGHT_MEDIUM)
+        .children(title)
+    );
 };
 
 /** The views, for a scene test to draw without registering them. */

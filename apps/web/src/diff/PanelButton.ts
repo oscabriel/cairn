@@ -1,7 +1,7 @@
 // Ported from github.com/pingdotgg/t3code, apps/web/src/components/ui/button.tsx (buttonVariants)
 // at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the base, variant and size class strings, so
-// identical classes give identical pixels. Changed: cva becomes class tables and a Foldkit view over
-// @foldkit/ui's button; the media and glass variants and the micro sizes are left out until a
+// identical classes give identical pixels. Changed: cva becomes class tables and a view over
+// `effect/ui/kit`'s `Button`; the media and glass variants and the micro sizes are left out until a
 // surface needs them.
 //
 // MIT License. Copyright (c) 2026 T3 Tools Inc.
@@ -21,9 +21,9 @@
 // DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
 // OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import * as Button from "@foldkit/ui/button";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
+import { Button } from "effect/ui/kit";
 
 import type { Child } from "../ui/Child.ts";
 import { classNames } from "../ui/ClassNames.ts";
@@ -88,17 +88,17 @@ export const buttonClass = (
 ): string => classNames(BASE, VARIANT[variant], SIZE[size], extra);
 
 /** A button's look and behaviour. */
-export interface ButtonConfig<Message> {
+export interface ButtonConfig<Msg> {
   readonly variant: ButtonVariant;
   readonly size: ButtonSize;
-  readonly onClick: Option.Option<Message>;
+  readonly onClick: Option.Option<Msg>;
   readonly isDisabled: boolean;
   readonly ariaLabel: Option.Option<string>;
   readonly className: string;
 }
 
 /** A plain button: default look, no click. Spread over it to configure one. */
-export const buttonDefaults = <Message>(): ButtonConfig<Message> => ({
+export const buttonDefaults = <Msg>(): ButtonConfig<Msg> => ({
   variant: "default",
   size: "default",
   onClick: Option.none(),
@@ -108,31 +108,20 @@ export const buttonDefaults = <Message>(): ButtonConfig<Message> => ({
 });
 
 /** A t3code-styled button, always `type="button"`. */
-export const button = <Message>(
-  h: HtmlBuilder<Message>,
-  config: ButtonConfig<Message>,
-  children: ReadonlyArray<Child>
-): Html =>
-  Button.view(
-    {
-      isDisabled: config.isDisabled,
-      ...Option.match(config.onClick, {
-        onNone: () => ({}),
-        onSome: (onClick) => ({ onClick }),
-      }),
-      toView: (attributes) =>
-        h.button(
-          [
-            ...attributes.button,
-            h.DataAttribute("slot", "button"),
-            h.Class(buttonClass(config.variant, config.size, config.className)),
-            ...Option.match(config.ariaLabel, {
-              onNone: () => [],
-              onSome: (label) => [h.AriaLabel(label)],
-            }),
-          ],
-          children
-        ),
+export const button = <Msg, R = never>(
+  h: Html.H<Msg>,
+  config: ButtonConfig<Msg>,
+  children: ReadonlyArray<Child<Msg, R>>
+) =>
+  Button(h, {
+    props: {
+      disabled: config.isDisabled,
+      focusableWhenDisabled: true,
+      type: "button",
     },
-    h
-  );
+    onPress: Option.getOrUndefined(config.onClick),
+  })
+    .attr("data-slot", "button")
+    .attr("aria-label", Option.getOrUndefined(config.ariaLabel))
+    .class(buttonClass(config.variant, config.size, config.className))
+    .children(...children);

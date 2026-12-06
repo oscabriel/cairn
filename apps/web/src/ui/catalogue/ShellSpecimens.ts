@@ -2,19 +2,33 @@
 // sidebar list with its project thread and managed threads, the list of a project with no project
 // thread, the chat header on the project thread and on a managed thread, the hold banners, the
 // scratch overlay empty and holding a thread (with the real composer, U-16), the refresh confirm
-// and the usage page, each over the
-// shell fixture (`shell/ShellFixtures.ts`), so `judges/look-rules.ts` holds them to the rules. Their
-// Messages go nowhere: the catalogue shows states, it does not run the shell.
+// and the usage page, each over the shell fixture (`shell/ShellFixtures.ts`), so
+// `judges/look-rules.ts` holds them to the rules. Their Messages go nowhere: the catalogue shows
+// states, it does not run the shell.
+//
+// The shell's views send the shell's Messages and the composer's the composer's, so each is drawn
+// by a small component of its own (`ShellSpecimen`, `ScratchComposer`) whose `update` keeps
+// nothing. The composer's tray reads the attachments component, so each scratch specimen places
+// one above its composer; whoever mounts the catalogue provides its Commands' Layers.
 
 import { shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import type { ThreadShell } from "@cairn/protocol/Shell";
-import { Option } from "effect";
-import { Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { Option, Schema } from "effect";
+import type { View } from "effect/ui";
+import { Html } from "effect/ui/html";
 
-import { composerOn } from "../../composer/ComposerFixtures.ts";
-import { ComposerTarget } from "../../composer/Model.ts";
-import { scratchView as scratchComposerView } from "../../composer/View.ts";
+import { AttachmentsComponent } from "../../attachments/Attachments.ts";
+import {
+  composerOn,
+  loadedAttachments,
+} from "../../composer/ComposerFixtures.ts";
+import { draftKey } from "../../composer/Drafts.ts";
+import { Message as ComposerMessage } from "../../composer/Message.ts";
+import {
+  ComposerTarget,
+  Model as ComposerModel,
+} from "../../composer/Model.ts";
+import { view as composerView } from "../../composer/View.ts";
 import { AppRoute } from "../../Route.ts";
 import {
   chatHeaderBand,
@@ -22,7 +36,7 @@ import {
   headerLead,
 } from "../../shell/Header.ts";
 import * as Hold from "../../shell/Hold.ts";
-import type { Message as ShellMessage } from "../../shell/Message.ts";
+import { Message as ShellMessage } from "../../shell/Message.ts";
 import type { Model as ShellModel } from "../../shell/Model.ts";
 import { rail } from "../../shell/Rail.ts";
 import type { RailDirection } from "../../shell/Rail.ts";
@@ -56,9 +70,12 @@ import { sheet } from "../Sheet.ts";
 /** The favicon the catalogue shows for the project with one: Cairn's own icon, served by Vite. */
 const CATALOGUE_FAVICON = "/icons/icon.svg";
 
-type SH = HtmlBuilder<ShellMessage>;
+type SH = Html.H<ShellMessage>;
 
-const railOf = (h: SH, model: ShellModel, direction: RailDirection): Html =>
+const BOX =
+  "relative flex overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-ground";
+
+const railOf = (h: SH, model: ShellModel, direction: RailDirection) =>
   rail(
     h,
     direction,
@@ -69,145 +86,200 @@ const railOf = (h: SH, model: ShellModel, direction: RailDirection): Html =>
     )
   );
 
-/** One shell specimen: what it draws, over a shell Model. */
-type Draw = (model: ShellModel, h: SH) => Html;
+const header = (h: SH, model: ShellModel) => {
+  const content = headerContentOf(model);
 
-/** A specimen as a Submodel view, so its shell Messages lift into the catalogue's. */
-const specimenView = Submodel.defineView<
-  { readonly model: ShellModel; readonly draw: Draw },
-  ShellMessage
->((specimen, h) => specimen.draw(specimen.model, h));
+  return h.div
+    .class(classNames(BOX, "w-full flex-col"))
+    .children(
+      chatHeaderBand(h, [headerLead(h, content), headerActions(h, content)])
+    );
+};
 
-const BOX =
-  "relative flex overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-ground";
+/** The scratch overlay's Model, empty or holding the scratch thread. */
+const scratchShell = (hasThread: boolean): ShellModel => ({
+  ...onProjectThread,
+  scratch: hasThread
+    ? { isOpen: true, threadId: Option.some(SCRATCH_THREAD), isBusy: false }
+    : { ...onProjectThread.scratch, isOpen: true },
+});
 
-const transcript = <M>(h: HtmlBuilder<M>): Html =>
-  h.div(
-    [
-      h.Class(
-        "flex flex-1 flex-col justify-end gap-(--space-3) overflow-y-auto p-(--space-4)"
+const scratchHead = (h: SH, hasThread: boolean) => {
+  const shell = scratchShell(hasThread);
+
+  return scratchHeadExtras(h, shell.scratch, scratchKeysOf(shell));
+};
+
+/** What a shell specimen draws, by name. */
+const DRAW_NAMES = [
+  "rail",
+  "rail-row",
+  "sidebar",
+  "sidebar-no-project-thread",
+  "header-project-thread",
+  "header-managed",
+  "refresh",
+  "scratch-empty-head",
+  "scratch-thread-head",
+] as const;
+
+const DrawName = Schema.Literals(DRAW_NAMES);
+
+type DrawName = typeof DrawName.Type;
+
+const DRAWS: Readonly<Record<DrawName, (h: SH) => View.Content<ShellMessage>>> =
+  {
+    rail: (h) =>
+      h.div
+        .class(classNames(BOX, "h-64 w-fit"))
+        .children(railOf(h, onProjectThread, "column")),
+    "rail-row": (h) =>
+      h.div
+        .class(classNames(BOX, "w-full"))
+        .children(railOf(h, onProjectThread, "row")),
+    sidebar: (h) =>
+      h.div
+        .class(classNames(BOX, "h-[38rem] w-full max-w-80"))
+        .children(sidebarList(h, sidebarContentOf(onProjectThread))),
+    "sidebar-no-project-thread": (h) =>
+      h.div.class(classNames(BOX, "h-80 w-full max-w-80")).children(
+        sidebarList(
+          h,
+          sidebarContentOf({
+            ...shellModelOn(AppRoute.Hero()),
+            selectedProjectId: Option.some(MYR),
+          })
+        )
       ),
-    ],
-    [
-      h.p(
-        [
-          h.Class(
-            classNames(
-              "self-end rounded-(--radius-large) border border-stroke-1 bg-surface-raised px-(--space-3) py-(--space-2) text-ink-1",
-              TYPE.body
-            )
-          ),
-        ],
-        ["What does fsync promise on ext4?"]
+    "header-project-thread": (h) => header(h, onProjectThread),
+    "header-managed": (h) =>
+      header(
+        h,
+        shellModelOn(
+          AppRoute.Thread({
+            params: { threadId: MANAGED[0]?.id ?? PROJECT_THREAD },
+          })
+        )
       ),
-      h.p(
-        [h.Class(classNames("text-ink-1", TYPE.body))],
-        [
-          "That the file's data and metadata reached the device. A new file's directory entry needs its own fsync on the directory.",
-        ]
+    refresh: (h) =>
+      h.div.class(classNames(BOX, "h-[26rem] w-full")).children(
+        refreshConfirm(
+          h,
+          Option.some({
+            projectId: SHELL.projects[0]?.id ?? DEV,
+            replaces: PROJECT_THREAD,
+            text: "Pick up the look track from L7.",
+            isSending: false,
+            failure: Option.none(),
+          }),
+          "cairn",
+          "contained"
+        )
       ),
-    ]
+    "scratch-empty-head": (h) => scratchHead(h, false),
+    "scratch-thread-head": (h) => scratchHead(h, true),
+  };
+
+/** One shell view over the fixture, by name; what it sends is dropped. */
+const ShellSpecimen = Html.component({
+  name: "LookShellSpecimen",
+  props: Schema.Struct({ draw: DrawName }),
+  model: Schema.Null,
+  message: ShellMessage,
+  restore: false,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => DRAWS[h.props.draw](h),
+});
+
+/**
+ * The real composer on the scratch target, with the catalog, skills and drafts loaded and no
+ * attachments; what it sends is dropped, so it shows its first state.
+ */
+const ScratchComposer = Html.component({
+  name: "LookScratchComposer",
+  props: Schema.Struct({ hasThread: Schema.Boolean }),
+  model: ComposerModel,
+  message: ComposerMessage,
+  restore: false,
+}).make({
+  init: ($) =>
+    composerOn(
+      ComposerTarget.Scratch({
+        threadId: $.props.hasThread
+          ? Option.some(SCRATCH_THREAD)
+          : Option.none(),
+      })
+    ),
+  update: ($) => $.model,
+  view: (h, model) => composerView(model, loadedAttachments, h, false),
+});
+
+const transcript = <M>(h: Html.H<M>) =>
+  h.div
+    .class(
+      "flex flex-1 flex-col justify-end gap-(--space-3) overflow-y-auto p-(--space-4)"
+    )
+    .children(
+      h.p
+        .class(
+          classNames(
+            "self-end rounded-(--radius-large) border border-stroke-1 bg-surface-raised px-(--space-3) py-(--space-2) text-ink-1",
+            TYPE.body
+          )
+        )
+        .children("What does fsync promise on ext4?"),
+      h.p
+        .class(classNames("text-ink-1", TYPE.body))
+        .children(
+          "That the file's data and metadata reached the device. A new file's directory entry needs its own fsync on the directory."
+        )
+    );
+
+/** The scratch overlay as a specimen: the sheet in a box, its transcript, and the real composer. */
+const scratchSpecimen = <M>(
+  h: Html.H<M>,
+  ignore: M,
+  state: string,
+  hasThread: boolean
+) => {
+  const composer = composerOn(
+    ComposerTarget.Scratch({
+      threadId: hasThread ? Option.some(SCRATCH_THREAD) : Option.none(),
+    })
   );
 
-const DRAWS: ReadonlyArray<{
-  readonly state: string;
-  readonly caption: string;
-  readonly model: ShellModel;
-  readonly draw: Draw;
-}> = [
-  {
-    state: "rail",
-    caption: "The rail: a favicon edge to edge, letters, a mark that needs you",
-    model: onProjectThread,
-    draw: (model, h) =>
-      h.div(
-        [h.Class(classNames(BOX, "h-64 w-fit"))],
-        [railOf(h, model, "column")]
-      ),
-  },
-  {
-    state: "rail-row",
-    caption: "The rail across the phone's sheet",
-    model: onProjectThread,
-    draw: (model, h) =>
-      h.div([h.Class(classNames(BOX, "w-full"))], [railOf(h, model, "row")]),
-  },
-  {
-    state: "sidebar",
-    caption: "The project thread and the threads it manages, with the foot",
-    model: onProjectThread,
-    draw: (model, h) =>
-      h.div(
-        [h.Class(classNames(BOX, "h-[38rem] w-full max-w-80"))],
-        [sidebarList(h, sidebarContentOf(model))]
-      ),
-  },
-  {
-    state: "sidebar-no-project-thread",
-    caption: "A project with no project thread yet",
-    model: {
-      ...shellModelOn(AppRoute.Hero()),
-      selectedProjectId: Option.some(MYR),
-    },
-    draw: (model, h) =>
-      h.div(
-        [h.Class(classNames(BOX, "h-80 w-full max-w-80"))],
-        [sidebarList(h, sidebarContentOf(model))]
-      ),
-  },
-  {
-    state: "header-project-thread",
-    caption:
-      "The header on the project thread: status, Refresh, the scratch thread",
-    model: onProjectThread,
-    draw: (model, h) => {
-      const content = headerContentOf(model);
-
-      return h.div(
-        [h.Class(classNames(BOX, "w-full flex-col"))],
-        [chatHeaderBand(h, [headerLead(h, content), headerActions(h, content)])]
-      );
-    },
-  },
-  {
-    state: "header-managed",
-    caption: "The header on a managed thread",
-    model: shellModelOn(
-      AppRoute.Thread({ threadId: MANAGED[0]?.id ?? PROJECT_THREAD })
-    ),
-    draw: (model, h) => {
-      const content = headerContentOf(model);
-
-      return h.div(
-        [h.Class(classNames(BOX, "w-full flex-col"))],
-        [chatHeaderBand(h, [headerLead(h, content), headerActions(h, content)])]
-      );
-    },
-  },
-  {
-    state: "refresh",
-    caption: "Refresh asks first, with the new thread's first message",
-    model: onProjectThread,
-    draw: (_model, h) =>
-      h.div(
-        [h.Class(classNames(BOX, "h-[26rem] w-full"))],
-        [
-          refreshConfirm(
-            h,
-            Option.some({
-              projectId: SHELL.projects[0]?.id ?? DEV,
-              replaces: PROJECT_THREAD,
-              text: "Pick up the look track from L7.",
-              isSending: false,
-              failure: Option.none(),
+  return h.div.class(classNames(BOX, "h-[30rem] w-full")).children(
+    sheet(
+      h,
+      {
+        ...scratchSheet([
+          ShellSpecimen(h, {
+            key: `look-shell-${state}-head`,
+            props: {
+              draw: hasThread ? "scratch-thread-head" : "scratch-empty-head",
+            },
+          }),
+        ]),
+        onClose: Option.some(ignore),
+      },
+      [
+        scratchBody(h, hasThread ? Option.some(transcript(h)) : Option.none()),
+        AttachmentsComponent(h, {
+          key: `look-shell-${state}-attachments`,
+          props: { draftKey: draftKey(composer) },
+          view: () =>
+            ScratchComposer(h, {
+              key: `look-shell-${state}-composer`,
+              props: { hasThread },
             }),
-            "cairn",
-            "contained"
-          ),
-        ]
-      ),
-  },
-];
+        }),
+      ],
+      []
+    )
+  );
+};
 
 const heldRow = (overrides: Partial<ThreadShell>) =>
   Option.some(
@@ -246,124 +318,59 @@ const HOLDS: ReadonlyArray<{
   },
 ];
 
-/** The scratch overlay as a specimen: the sheet in a box, its transcript, and the real composer. */
-const scratchSpecimen = <M>(
-  h: HtmlBuilder<M>,
-  frame: SpecimenFrame<M>,
-  state: string,
-  caption: string,
-  model: ShellModel,
-  hasThread: boolean
-): Html =>
-  frame.specimen(`shell/${state}`, caption, [
-    h.div(
-      [h.Class(classNames(BOX, "h-[30rem] w-full"))],
-      [
-        sheet(
-          h,
-          {
-            ...scratchSheet(h, [
-              h.submodel({
-                slotId: `look-shell-${state}-head`,
-                model: {
-                  model,
-                  draw: (shell: ShellModel, sh: SH) =>
-                    scratchHeadExtras(sh, shell.scratch, scratchKeysOf(shell)),
-                },
-                view: specimenView,
-                toParentMessage: () => frame.ignore,
-              }),
-            ]),
-            onClose: Option.some(frame.ignore),
-          },
-          [
-            scratchBody(
-              h,
-              hasThread ? Option.some(transcript(h)) : Option.none()
-            ),
-            h.submodel({
-              slotId: `look-shell-${state}-composer`,
-              model: composerOn(
-                ComposerTarget.Scratch({
-                  threadId: hasThread
-                    ? Option.some(SCRATCH_THREAD)
-                    : Option.none(),
-                })
-              ),
-              view: scratchComposerView,
-              toParentMessage: () => frame.ignore,
-            }),
-          ],
-          []
-        ),
-      ]
-    ),
-  ]);
+/** The shell's specimens drawn by `ShellSpecimen`, with their captions, in order. */
+const DRAWN: ReadonlyArray<{
+  readonly state: DrawName;
+  readonly caption: string;
+}> = [
+  {
+    state: "rail",
+    caption: "The rail: a favicon edge to edge, letters, a mark that needs you",
+  },
+  { state: "rail-row", caption: "The rail across the phone's sheet" },
+  {
+    state: "sidebar",
+    caption: "The project thread and the threads it manages, with the foot",
+  },
+  {
+    state: "sidebar-no-project-thread",
+    caption: "A project with no project thread yet",
+  },
+  {
+    state: "header-project-thread",
+    caption:
+      "The header on the project thread: status, Refresh, the scratch thread",
+  },
+  { state: "header-managed", caption: "The header on a managed thread" },
+  {
+    state: "refresh",
+    caption: "Refresh asks first, with the new thread's first message",
+  },
+];
 
-/** What the catalogue hands the specimens: its specimen frame and where their Messages go. */
-export interface SpecimenFrame<M> {
-  readonly specimen: (
-    state: string,
-    caption: string,
-    content: ReadonlyArray<Html>
-  ) => Html;
-  readonly ignore: M;
-}
-
-/** Every shell specimen, framed by the catalogue. */
-export const shellSpecimens = <M>(
-  h: HtmlBuilder<M>,
-  frame: SpecimenFrame<M>
-): ReadonlyArray<Html> => [
-  ...DRAWS.map(({ caption, draw, model, state }) =>
-    frame.specimen(`shell/${state}`, caption, [
-      h.submodel({
-        slotId: `look-shell-${state}`,
-        model: { model, draw },
-        view: specimenView,
-        toParentMessage: () => frame.ignore,
-      }),
-    ])
-  ),
-  scratchSpecimen(
-    h,
-    frame,
-    "scratch-empty",
-    "The scratch thread before its first message, with the composer",
-    {
-      ...onProjectThread,
-      scratch: { ...onProjectThread.scratch, isOpen: true },
-    },
-    false
-  ),
-  scratchSpecimen(
-    h,
-    frame,
-    "scratch-thread",
-    "The scratch thread holding a thread, with the composer",
-    {
-      ...onProjectThread,
-      scratch: {
-        isOpen: true,
-        threadId: Option.some(SCRATCH_THREAD),
-        isBusy: false,
-      },
-    },
-    true
-  ),
-  ...HOLDS.map(({ caption, model, state }) =>
-    frame.specimen(`shell/${state}`, caption, [
-      h.div(
-        [h.Class("w-full")],
-        [
-          h.submodel({
-            slotId: `look-shell-${state}`,
-            model,
-            view: Hold.view,
-            toParentMessage: (message) => message,
-          }),
-        ]
-      ),
-    ])
-  ),
+/** Every shell specimen, for the catalogue to frame; `ignore` is where their closes go. */
+export const shellSpecimens = <M>(h: Html.H<M>, ignore: M) => [
+  ...DRAWN.map(({ caption, state }) => ({
+    state: `shell/${state}`,
+    caption,
+    content: ShellSpecimen(h, {
+      key: `look-shell-${state}`,
+      props: { draw: state },
+    }),
+  })),
+  {
+    state: "shell/scratch-empty",
+    caption: "The scratch thread before its first message, with the composer",
+    content: scratchSpecimen(h, ignore, "scratch-empty", false),
+  },
+  {
+    state: "shell/scratch-thread",
+    caption: "The scratch thread holding a thread, with the composer",
+    content: scratchSpecimen(h, ignore, "scratch-thread", true),
+  },
+  ...HOLDS.map(({ caption, model, state }) => ({
+    state: `shell/${state}`,
+    caption,
+    content: h.div.class("w-full").children(Hold.view(h, model)),
+  })),
 ];

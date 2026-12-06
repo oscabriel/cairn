@@ -6,7 +6,8 @@
 // t3code at fe27e8e3 (`shouldHandleAttachmentPaste`, `pastedTextDisposition`); the mod+shift+V
 // window is the one the editor's Mount writes as `data-paste-as-text-until`; the listener sits on
 // the composer's form, and a guarded document listener catches a paste made with focus on nothing
-// (Foldkit's `OnPaste` carries no clipboard data, notes/client.md).
+// (the composer reads the editor's selection and mod+shift+V window from the DOM, which a `paste`
+// handler's payload does not carry).
 //
 // MIT License. Copyright (c) 2026 T3 Tools Inc.
 //
@@ -32,9 +33,9 @@ import {
   wouldTextPasteExceedLimit,
 } from "@cairn/client-logic/TextPaste";
 import { Array, Effect, Option, Queue, Stream } from "effect";
-import { Mount } from "foldkit";
-import { streamFromEventFilterMapPreventDefault } from "foldkit/dom";
+import { Mount } from "effect/ui";
 
+import { streamFromEventFilterMapPreventDefault } from "../dom/Events.ts";
 import { Message } from "./Message.ts";
 
 /** The composer's editor, which the paste reads its selection and mod+shift+V window from. */
@@ -50,8 +51,8 @@ const EDITABLE =
 const PASTED_TEXT_NAME = "pasted-text.txt";
 
 type PasteMessage =
-  | typeof Message.PastedFiles.Type
-  | typeof Message.PastedText.Type;
+  | ReturnType<typeof Message.PastedFiles>
+  | ReturnType<typeof Message.PastedText>;
 
 const clipboardFiles = (event: ClipboardEvent): ReadonlyArray<File> =>
   Array.fromIterable(event.clipboardData?.files ?? []);
@@ -131,9 +132,10 @@ const composerPaste = (
  * The composer's paste handling, mounted on its form: claimed files and folded long text become
  * attachments, and the browser's own paste is stopped for them. Any other paste is left alone.
  */
-export const AttachmentPaste = Mount.defineStream("AttachmentPaste", {
-  messages: [Message.PastedFiles, Message.PastedText],
-  execute: ({ element }) =>
+export const AttachmentPaste = Mount.makeStream(
+  "AttachmentPaste",
+  {},
+  (element: HTMLElement) =>
     Stream.callback<PasteMessage>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -158,9 +160,9 @@ export const AttachmentPaste = Mount.defineStream("AttachmentPaste", {
           Effect.sync(() => {
             element.removeEventListener("paste", onPaste);
           })
-      ).pipe(Effect.flatMap(() => Effect.never))
-    ),
-});
+      )
+    )
+);
 
 const isInside = (event: Event, selector: string): boolean =>
   event
@@ -174,7 +176,7 @@ const isInside = (event: Event, selector: string): boolean =>
  * composer, as t3code's focus redirect does for typing. Pastes into another field, or into the
  * composer (its own Mount handles those), are left alone.
  */
-export const documentPastes: Stream.Stream<PasteMessage> =
+export const documentPastes: Stream.Stream<PasteMessage> = Stream.suspend(() =>
   streamFromEventFilterMapPreventDefault({
     target: document,
     type: "paste",
@@ -192,4 +194,5 @@ export const documentPastes: Stream.Stream<PasteMessage> =
         Message.PastedFiles({ files, pastedAt: event.timeStamp })
       );
     },
-  });
+  })
+);

@@ -12,9 +12,8 @@ import {
   shellRow,
 } from "@cairn/client-logic/ShellRowTestKit";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option, Predicate } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
+import { Option, Predicate } from "effect";
+import { Locator } from "effect/ui/testing";
 
 import { AppRoute } from "../Route.ts";
 import {
@@ -27,7 +26,7 @@ import {
   selectedProjectOf,
   threadRoleOf,
 } from "./Derived.ts";
-import { Message, OutMessage } from "./Message.ts";
+import { Events, Message } from "./Message.ts";
 import { ManageAction, MenuTarget } from "./Model.ts";
 import type { Model } from "./Model.ts";
 import {
@@ -41,6 +40,7 @@ import {
   SHELL,
   shellModelOn,
 } from "./ShellFixtures.ts";
+import { runDrawn, runOnly } from "./ShellTestKit.ts";
 import { sidebarList } from "./Sidebar.ts";
 import {
   adoptScratchThread,
@@ -49,6 +49,7 @@ import {
   update,
   USAGE_PATH,
 } from "./Update.ts";
+import type { UpdateReturn } from "./Update.ts";
 import {
   headerContentOf,
   isEarlierThreadOpen,
@@ -80,32 +81,12 @@ const threadOf = (id: string) => {
 const words = (rows: ReadonlyArray<{ readonly meta: string }>) =>
   rows.map(({ meta }) => meta.split(" · ")[0]);
 
-/** The sidebar's list alone, over a shell model that no message changes. */
-const sidebarApp = {
-  update: (model: Model) => ({ model }),
-  view: (model: Model, h: HtmlBuilder<Message>): Html =>
-    sidebarList(h, sidebarContentOf(model)),
-};
-
 /** The managed row of `threadId`, drawn as the open one. */
 const openRow = (threadId: string) =>
-  Scene.selector(`[data-thread-item="${threadId}"][aria-current="page"]`);
-
-/** Runs the Command a step asked for, which needs no service, to its Message. */
-const runOnly = (
-  commands: ReadonlyArray<{ readonly effect: unknown }> | undefined
-) => {
-  const [command] = commands ?? [];
-
-  if (command === undefined) {
-    throw new Error("no command");
-  }
-
-  // SAFETY: the shell's minting Commands need no service; a missing one fails the test.
-  // Verified by: this file's refresh and scratch cases.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return Effect.runSync(command.effect as Effect.Effect<Message>);
-};
+  Locator.and(
+    Locator.attr("data-thread-item", threadId),
+    Locator.attr("aria-current", "page")
+  );
 
 describe("the rail and the project's list", () => {
   it("shows every folder project and hides the scratch project", () => {
@@ -194,7 +175,10 @@ describe("the rail and the project's list", () => {
     );
 
     // A child that asks is lifted above newer live ones.
-    const older = shellModelOn(AppRoute.Thread({ threadId: PROJECT_THREAD }));
+    const older = shellModelOn(
+      AppRoute.Thread({ params: { threadId: PROJECT_THREAD } })
+    );
+
     const shell = Option.getOrThrow(older.context.shell);
 
     const lifted = {
@@ -266,7 +250,9 @@ describe("the rail and the project's list", () => {
   });
 
   it("keeps the open thread's row on screen in the closed fold and past the window (U-9)", () => {
-    const onResting = shellModelOn(AppRoute.Thread({ threadId: rowId(6) }));
+    const onResting = shellModelOn(
+      AppRoute.Thread({ params: { threadId: rowId(6) } })
+    );
 
     assert.deepStrictEqual(
       Option.map(
@@ -277,19 +263,24 @@ describe("the rail and the project's list", () => {
     );
 
     // A finished child opened from the work panel's Previous rests in the fold, folded.
-    Scene.scene(
-      sidebarApp,
-      Scene.given(onResting),
-      Scene.expect(Scene.testId("shell-resting-toggle")).toHaveAttr(
-        "aria-expanded",
-        "false"
-      ),
-      Scene.expect(openRow(rowId(6))).toExist(),
-      Scene.expectAll(Scene.all.testId("shell-managed-thread")).toHaveCount(4)
+    runDrawn(
+      (h) => [sidebarList(h, sidebarContentOf(onResting))],
+      (scene) => {
+        scene
+          .expect(Locator.testId("shell-resting-toggle"))
+          .toHaveAttribute("aria-expanded", "false")
+          .expect(openRow(rowId(6)))
+          .toExist()
+          .expect(Locator.testId("shell-managed-thread"))
+          .toHaveCount(4);
+      }
     );
 
     // Eight newer working children push an older working one past the first six.
-    const older = shellModelOn(AppRoute.Thread({ threadId: rowId(3) }));
+    const older = shellModelOn(
+      AppRoute.Thread({ params: { threadId: rowId(3) } })
+    );
+
     const shell = Option.getOrThrow(older.context.shell);
 
     const crowded = {
@@ -317,11 +308,15 @@ describe("the rail and the project's list", () => {
       },
     };
 
-    Scene.scene(
-      sidebarApp,
-      Scene.given(crowded),
-      Scene.expect(openRow(rowId(3))).toExist(),
-      Scene.expect(Scene.testId("shell-managed-more")).toExist()
+    runDrawn(
+      (h) => [sidebarList(h, sidebarContentOf(crowded))],
+      (scene) => {
+        scene
+          .expect(openRow(rowId(3)))
+          .toExist()
+          .expect(Locator.testId("shell-managed-more"))
+          .toExist();
+      }
     );
   });
 
@@ -350,7 +345,9 @@ describe("the rail and the project's list", () => {
 
   it("says what the open thread is to its project", () => {
     const managed = shellModelOn(
-      AppRoute.Thread({ threadId: MANAGED[1]?.id ?? PROJECT_THREAD })
+      AppRoute.Thread({
+        params: { threadId: MANAGED[1]?.id ?? PROJECT_THREAD },
+      })
     );
 
     assert.strictEqual(
@@ -390,8 +387,8 @@ describe("the shell's update", () => {
     );
 
     assert.deepStrictEqual(
-      toCairn.outMessage,
-      OutMessage.RequestedNavigate({ url: `/t/${PROJECT_THREAD}` })
+      toCairn.event,
+      Events.RequestedNavigate({ url: `/t/${PROJECT_THREAD}` })
     );
 
     const toMyr = update(
@@ -401,7 +398,7 @@ describe("the shell's update", () => {
 
     // Myr has no project thread: a draft of its own opens with myr as its project, so the first
     // message launches there and never archives the thread of the project the user came from.
-    assert.isUndefined(toMyr.outMessage);
+    assert.isUndefined(toMyr.event);
     assert.deepStrictEqual(toMyr.model.selectedProjectId, Option.some(MYR));
 
     const minted = runOnly(toMyr.commands);
@@ -411,8 +408,8 @@ describe("the shell's update", () => {
     if (Predicate.isTagged(minted, "PreparedProjectDraft")) {
       assert.strictEqual(minted.projectId, MYR);
       assert.deepStrictEqual(
-        update(toMyr.model, minted).outMessage,
-        OutMessage.RequestedProjectDraft({
+        update(toMyr.model, minted).event,
+        Events.RequestedProjectDraft({
           projectId: MYR,
           draftId: minted.draftId,
         })
@@ -432,8 +429,8 @@ describe("the shell's update", () => {
         startedDraft.projectId === MYR
     );
     assert.deepStrictEqual(
-      update(onProjectThread, Message.ClickedUsage()).outMessage,
-      OutMessage.RequestedNavigate({ url: USAGE_PATH })
+      update(onProjectThread, Message.ClickedUsage()).event,
+      Events.RequestedNavigate({ url: USAGE_PATH })
     );
   });
 
@@ -446,7 +443,7 @@ describe("the shell's update", () => {
 
     const followed = inform(picked, {
       ...picked.context,
-      route: AppRoute.Thread({ threadId: PROJECT_THREAD }),
+      route: AppRoute.Thread({ params: { threadId: PROJECT_THREAD } }),
     }).model;
 
     assert.deepStrictEqual(followed.selectedProjectId, Option.some(CAIRN));
@@ -455,7 +452,9 @@ describe("the shell's update", () => {
 
   it("asks before a refresh, then launches the new project thread replacing this one and opens it", () => {
     const managed = shellModelOn(
-      AppRoute.Thread({ threadId: MANAGED[0]?.id ?? PROJECT_THREAD })
+      AppRoute.Thread({
+        params: { threadId: MANAGED[0]?.id ?? PROJECT_THREAD },
+      })
     );
 
     assert.isTrue(
@@ -498,11 +497,11 @@ describe("the shell's update", () => {
     const done = update(confirmed.model, prepared);
 
     assert.isTrue(Option.isNone(done.model.refresh));
-    assert.deepStrictEqual(done.outMessage?._tag, "RequestedOutbox");
+    assert.deepStrictEqual(done.event?._tag, "RequestedOutbox");
 
-    if (done.outMessage?._tag === "RequestedOutbox") {
+    if (done.event?._tag === "RequestedOutbox") {
       assert.deepStrictEqual(
-        done.outMessage.navigateTo,
+        done.event.navigateTo,
         Option.some(`/t/${prepared.threadId}`)
       );
     }
@@ -532,7 +531,7 @@ describe("the shell's update", () => {
       ].map((step) =>
         (step.commands ?? [])
           .map((command) => command.name)
-          .filter((name) => name !== "BrowseFolders")
+          .filter((name) => name !== "cairn/shell/BrowseFolders")
       ),
       [[], [], [], []]
     );
@@ -566,8 +565,8 @@ describe("the shell's update", () => {
     assert.isTrue(
       Option.isNone(update(withMenu, Message.PressedEscape()).model.menu)
     );
-    // The dialog's other news (it took or gave back the page) changes nothing.
-    assert.strictEqual(update(both, Message.SettledOverlay()).model, both);
+    // A props change the root made sends `ChangedProps`, which changes nothing by itself.
+    assert.strictEqual(update(both, Message.ChangedProps()).model, both);
   });
 
   it("follows the window across lg: the work and goal panels are columns there, sheets below", () => {
@@ -599,7 +598,7 @@ describe("the shell's update", () => {
     );
     assert.deepStrictEqual(
       (adopted.commands ?? [])
-        .filter((command) => command.name === "SaveScratch")
+        .filter((command) => command.name === "cairn/shell/SaveScratch")
         .map((command) => command.args),
       [{ threadId: Option.some(SCRATCH_THREAD) }]
     );
@@ -636,7 +635,7 @@ describe("the shell's update", () => {
       const cleared = update(clearing.model, clear);
 
       assert.isTrue(Option.isNone(cleared.model.scratch.threadId));
-      assert.strictEqual(cleared.outMessage?._tag, "RequestedOutbox");
+      assert.strictEqual(cleared.event?._tag, "RequestedOutbox");
     }
   });
 });
@@ -678,9 +677,11 @@ describe("the shell's stale answers and overlays", () => {
     // The fold's first read of the project's earlier project threads goes out beside it.
     assert.deepStrictEqual(
       (cleared.commands ?? [])
-        .filter((command) => command.name !== "FetchPreviousThreads")
+        .filter(
+          (command) => command.name !== "cairn/shell/FetchPreviousThreads"
+        )
         .map((command) => [command.name, command.args]),
-      [["SaveScratch", { threadId: Option.none() }]]
+      [["cairn/shell/SaveScratch", { threadId: Option.none() }]]
     );
 
     // A thread launched here whose row has not shown yet (its launch is on its way) is kept.
@@ -718,10 +719,12 @@ describe("the shell's stale answers and overlays", () => {
       ({ model } = next);
 
       for (const command of next.commands ?? []) {
-        const request = command.args?.request;
-
-        if (command.name === "BrowseFolders" && Predicate.isNumber(request)) {
-          requests.push(request);
+        if (
+          command.name === "cairn/shell/BrowseFolders" &&
+          Predicate.hasProperty(command.args, "request") &&
+          Predicate.isNumber(command.args.request)
+        ) {
+          requests.push(command.args.request);
         }
       }
     }
@@ -848,7 +851,7 @@ describe("the hero and the rail agree on the project (U-21)", () => {
     // Off the hero the draft's project no longer leads.
     const onThread = inform(told, {
       ...told.context,
-      route: AppRoute.Thread({ threadId: PROJECT_THREAD }),
+      route: AppRoute.Thread({ params: { threadId: PROJECT_THREAD } }),
       draftProjectId: Option.none(),
     }).model;
 
@@ -892,7 +895,7 @@ const withFoldAsked = () => {
   return {
     model: told.model,
     fetch: (told.commands ?? []).find(
-      (command) => command.name === "FetchPreviousThreads"
+      (command) => command.name === "cairn/shell/FetchPreviousThreads"
     ),
   };
 };
@@ -911,7 +914,7 @@ describe("the Previous fold (ADR 0048)", () => {
     // Told the same again, nothing more is read.
     assert.isUndefined(
       (inform(model, model.context).commands ?? []).find(
-        (command) => command.name === "FetchPreviousThreads"
+        (command) => command.name === "cairn/shell/FetchPreviousThreads"
       )
     );
 
@@ -930,7 +933,7 @@ describe("the Previous fold (ADR 0048)", () => {
 
     assert.deepStrictEqual(
       (refreshed.commands ?? []).find(
-        (command) => command.name === "FetchPreviousThreads"
+        (command) => command.name === "cairn/shell/FetchPreviousThreads"
       )?.args,
       { request: 2, projectId: CAIRN, after: Option.none() }
     );
@@ -1005,13 +1008,13 @@ describe("the Previous fold (ADR 0048)", () => {
     );
 
     assert.deepStrictEqual(
-      clicked.outMessage,
-      OutMessage.RequestedNavigate({ url: `/t/${earlier.id}` })
+      clicked.event,
+      Events.RequestedNavigate({ url: `/t/${earlier.id}` })
     );
 
     const opened = inform(clicked.model, {
       ...clicked.model.context,
-      route: AppRoute.Thread({ threadId: earlier.id }),
+      route: AppRoute.Thread({ params: { threadId: earlier.id } }),
     }).model;
 
     assert.isTrue(isEarlierThreadOpen(opened));
@@ -1031,8 +1034,8 @@ describe("the Previous fold (ADR 0048)", () => {
 
     assert.deepStrictEqual(
       update(opened, Message.ClickedOpenProjectThread({ projectId: CAIRN }))
-        .outMessage,
-      OutMessage.RequestedNavigate({ url: `/t/${PROJECT_THREAD}` })
+        .event,
+      Events.RequestedNavigate({ url: `/t/${PROJECT_THREAD}` })
     );
 
     // A live thread is never read only.
@@ -1064,7 +1067,7 @@ describe("the Previous fold (ADR 0048)", () => {
 
     const back = inform(clicked, {
       ...clicked.context,
-      route: AppRoute.Thread({ threadId: earlier.id }),
+      route: AppRoute.Thread({ params: { threadId: earlier.id } }),
     }).model;
 
     assert.isTrue(isEarlierThreadOpen(back));
@@ -1082,7 +1085,7 @@ describe("the Previous fold (ADR 0048)", () => {
     // A refresh that replaced the project thread, then Back to it: the fold holds it, no click.
     const backFromRefresh = inform(read, {
       ...read.context,
-      route: AppRoute.Thread({ threadId: other.id }),
+      route: AppRoute.Thread({ params: { threadId: other.id } }),
     }).model;
 
     assert.isTrue(isEarlierThreadOpen(backFromRefresh));
@@ -1096,11 +1099,14 @@ describe("the Previous fold (ADR 0048)", () => {
       archivedAt: Option.some(NOW),
     });
 
-    const reloaded = shellModelOn(AppRoute.Thread({ threadId: myrs.id }));
+    const reloaded = shellModelOn(
+      AppRoute.Thread({ params: { threadId: myrs.id } })
+    );
+
     const told = inform(reloaded, reloaded.context);
 
     const asked = (told.commands ?? []).find(
-      (command) => command.name === "LookUpEarlierThread"
+      (command) => command.name === "cairn/shell/LookUpEarlierThread"
     );
 
     assert.deepStrictEqual(asked?.args, { threadId: myrs.id });
@@ -1109,7 +1115,7 @@ describe("the Previous fold (ADR 0048)", () => {
     // Told again before the answer, it is not asked twice.
     assert.isUndefined(
       (inform(told.model, told.model.context).commands ?? []).find(
-        (command) => command.name === "LookUpEarlierThread"
+        (command) => command.name === "cairn/shell/LookUpEarlierThread"
       )
     );
 
@@ -1140,7 +1146,7 @@ describe("the Previous fold (ADR 0048)", () => {
     // A thread the shell holds is never asked about.
     assert.isUndefined(
       (inform(onProjectThread, onProjectThread.context).commands ?? []).find(
-        (command) => command.name === "LookUpEarlierThread"
+        (command) => command.name === "cairn/shell/LookUpEarlierThread"
       )
     );
   });
@@ -1160,7 +1166,7 @@ describe("the Previous fold (ADR 0048)", () => {
 
     assert.deepStrictEqual(
       (reopened.commands ?? []).find(
-        (command) => command.name === "FetchPreviousThreads"
+        (command) => command.name === "cairn/shell/FetchPreviousThreads"
       )?.args,
       { request: 2, projectId: CAIRN, after: Option.none() }
     );
@@ -1220,14 +1226,10 @@ describe("the Previous fold (ADR 0048)", () => {
 });
 
 /** The rename or remove a step sent to the brain, if any. */
-const dispatched = (result: {
-  readonly commands?: ReadonlyArray<{
-    readonly name: string;
-    readonly args?: unknown;
-  }>;
-}) =>
-  (result.commands ?? []).find((command) => command.name === "DispatchManage")
-    ?.args;
+const dispatched = (result: UpdateReturn) =>
+  (result.commands ?? []).find(
+    (command) => command.name === "cairn/shell/DispatchManage"
+  )?.args;
 
 describe("the project and thread menus (U-10)", () => {
   it("renames the project from its menu, with the name it has to start from", () => {
@@ -1280,7 +1282,7 @@ describe("the project and thread menus (U-10)", () => {
     );
 
     assert.isTrue(Option.isNone(done.model.manage));
-    assert.isUndefined(done.outMessage);
+    assert.isUndefined(done.event);
   });
 
   it("removes a project after its confirm, and leaves its page for the hero", () => {
@@ -1314,10 +1316,7 @@ describe("the project and thread menus (U-10)", () => {
     );
 
     assert.isTrue(Option.isNone(done.model.manage));
-    assert.deepStrictEqual(
-      done.outMessage,
-      OutMessage.RequestedNavigate({ url: "/" })
-    );
+    assert.deepStrictEqual(done.event, Events.RequestedNavigate({ url: "/" }));
 
     // Removing a project whose page is not open stays where it is.
     const other = update(
@@ -1327,7 +1326,7 @@ describe("the project and thread menus (U-10)", () => {
       })
     );
 
-    assert.isUndefined(other.outMessage);
+    assert.isUndefined(other.event);
   });
 
   it("offers no thread menu on a project thread, whose header shows its project's name, not its own", () => {
@@ -1336,7 +1335,11 @@ describe("the project and thread menus (U-10)", () => {
 
   it("renames the open thread from the header's menu, and Escape closes the dialog then the menu", () => {
     const managedId = rowId(3);
-    const onManaged = shellModelOn(AppRoute.Thread({ threadId: managedId }));
+
+    const onManaged = shellModelOn(
+      AppRoute.Thread({ params: { threadId: managedId } })
+    );
+
     const header = headerContentOf(onManaged);
 
     assert.deepStrictEqual(

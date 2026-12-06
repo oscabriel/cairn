@@ -1,13 +1,12 @@
 // The tooltip: a short line on the overlay surface that names what a pointer rests on. It
 // repeats a name the control already has (an icon button's `aria-label`) and never holds the only
-// copy of anything, since a phone has no hover. @foldkit/ui's tooltip owns the delay, the anchoring
-// and visibility through `tooltipToView`; `tooltipBubble` draws the bubble alone, for the catalogue.
-// `withTooltip` is the live views' form (U-15): the same bubble under a control, shown by CSS from
-// `md` while the pointer rests on it or it has keyboard focus, so a header or a row needs no state
-// per control.
+// copy of anything, since a phone has no hover. `tooltipBubble` draws the bubble alone, for the
+// catalogue. `withTooltip` is the live views' form (U-15): the same bubble under a control, shown
+// by CSS from `md` while the pointer rests on it or it has keyboard focus, so a header or a row
+// needs no state per control.
 
-import type { RenderInfo } from "@foldkit/ui/tooltip";
-import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
 import { TYPE } from "./Classes.ts";
 import { classNames } from "./ClassNames.ts";
@@ -19,46 +18,21 @@ export const TOOLTIP_CLASS = classNames(
 );
 
 /** The bubble alone, with the tooltip role; `id` is what its trigger's `aria-describedby` names. */
-export const tooltipBubble = <Message>(
-  h: HtmlBuilder<Message>,
+export const tooltipBubble = <Msg>(
+  h: Html.H<Msg>,
   id: string,
   text: string,
-  attributes: ReadonlyArray<Attribute<Message>> = []
-): Html =>
-  h.div(
-    [
-      h.Id(id),
-      h.Role("tooltip"),
-      h.DataAttribute("slot", "tooltip"),
-      ...attributes,
-      h.Class(TOOLTIP_CLASS),
-    ],
-    [text]
-  );
+  attributes?: Html.Attributes
+) => {
+  const base = h.div
+    .id(id)
+    .attr("role", "tooltip")
+    .attr("data-slot", "tooltip");
 
-/**
- * The renderer @foldkit/ui's tooltip view takes as `toView`: the trigger wraps `trigger`, and the
- * bubble shows `text` while the tooltip is visible.
- */
-export const tooltipToView =
-  <Message>(h: HtmlBuilder<Message>, trigger: Html, text: string) =>
-  (render: RenderInfo): Html =>
-    h.span(
-      [h.Class("inline-flex")],
-      [
-        h.span([...render.trigger, h.Class("inline-flex")], [trigger]),
-        render.isVisible
-          ? h.div(
-              [
-                ...render.panel,
-                h.DataAttribute("slot", "tooltip"),
-                h.Class(classNames(TOOLTIP_CLASS, "z-(--layer-tooltip)")),
-              ],
-              [text]
-            )
-          : h.empty,
-      ]
-    );
+  return (attributes === undefined ? base : base.attrs(attributes))
+    .class(TOOLTIP_CLASS)
+    .children(text);
+};
 
 /**
  * Where a hover tooltip sits: under its control or over it (for a control at the foot of the
@@ -81,37 +55,29 @@ const ALIGN: Readonly<Record<TooltipAlign, string>> = {
 };
 
 /**
- * `control` with its tooltip under it (or over it, `align`): from `md`, the bubble shows while the pointer rests on the
- * control or the control has keyboard focus, and never on a phone or while the menu the control
- * opens is open. It repeats the control's own accessible name, so it is hidden from assistive
- * technology, which already hears the name.
+ * `control` with its tooltip under it (or over it, `align`): from `md`, the bubble shows while the
+ * pointer rests on the control or the control has keyboard focus, and never on a phone or while
+ * the menu the control opens is open. It repeats the control's own accessible name, so it is
+ * hidden from assistive technology, which already hears the name.
  */
-export const withTooltip = <Message>(
-  h: HtmlBuilder<Message>,
-  control: Html,
+export const withTooltip = <Msg, R = never>(
+  h: Html.H<Msg>,
+  control: View.Input<Msg, R>,
   text: string,
   align: TooltipAlign = "center"
-): Html =>
-  h.span(
-    [
-      h.DataAttribute("slot", "tooltip-anchor"),
-      h.Class("group/tooltip relative inline-flex shrink-0"),
-    ],
-    [
+) =>
+  h.span
+    .attr("data-slot", "tooltip-anchor")
+    .class("group/tooltip relative inline-flex shrink-0")
+    .children(
       control,
-      h.span(
-        [
-          h.DataAttribute("slot", "tooltip"),
-          h.AriaHidden(true),
-          h.Class(
-            classNames(
-              TOOLTIP_CLASS,
-              "pointer-events-none absolute z-(--layer-tooltip) hidden md:group-hover/tooltip:block md:group-has-[:focus-visible]/tooltip:block group-has-[[aria-expanded=true]]/tooltip:invisible",
-              ALIGN[align]
-            )
-          ),
-        ],
-        [text]
-      ),
-    ]
-  );
+      h.span
+        .attr("data-slot", "tooltip")
+        .attr("aria-hidden", "true")
+        .class(
+          TOOLTIP_CLASS,
+          "pointer-events-none absolute z-(--layer-tooltip) hidden md:group-hover/tooltip:block md:group-has-[:focus-visible]/tooltip:block group-has-[[aria-expanded=true]]/tooltip:invisible",
+          ALIGN[align]
+        )
+        .children(text)
+    );

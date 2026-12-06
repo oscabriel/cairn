@@ -7,15 +7,10 @@
 // These are for the short fields phase 2 asks for: a question's custom answer, a budget, a
 // workflow's run-on-one item.
 
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option } from "effect";
-import type {
-  Attribute,
-  Html,
-  HtmlBuilder,
-  TextareaAttribute,
-} from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
+import type { Child } from "./Child.ts";
 import {
   FEEDBACK_MOTION,
   FOCUS_WITHIN_RING,
@@ -27,7 +22,7 @@ import { classNames } from "./ClassNames.ts";
 import { statusGlyph } from "./Glyph.ts";
 
 /** A field's words and state, shared by the input and textarea shells. */
-export interface FieldConfig<Message> {
+export interface FieldConfig<Msg = never, R = never> {
   /** The control's id; the label, hint and error ids derive from it. Unique on the page. */
   readonly id: string;
   readonly label: string;
@@ -37,18 +32,18 @@ export interface FieldConfig<Message> {
   readonly error: Option.Option<string>;
   readonly isDisabled: boolean;
   /** A glyph inside the shell before the control. */
-  readonly leading: Option.Option<Html>;
+  readonly leading: Option.Option<Child<Msg, R>>;
   /** Actions inside the shell after the control: a clear or a send button. */
-  readonly trailing: ReadonlyArray<Html>;
+  readonly trailing: ReadonlyArray<Child<Msg, R>>;
   /** More attributes on the shell: `data-hover` and `data-focus` in the catalogue. */
-  readonly shellAttributes: ReadonlyArray<Attribute<Message>>;
+  readonly shellAttributes?: Html.Attributes | undefined;
 }
 
 /** A field with no hint, error, glyph or actions. Spread over it to configure one. */
-export const fieldDefaults = <Message>(
+export const fieldDefaults = <Msg = never, R = never>(
   id: string,
   label: string
-): FieldConfig<Message> => ({
+): FieldConfig<Msg, R> => ({
   id,
   label,
   hint: Option.none(),
@@ -56,14 +51,13 @@ export const fieldDefaults = <Message>(
   isDisabled: false,
   leading: Option.none(),
   trailing: [],
-  shellAttributes: [],
 });
 
 /** The control's value and what typing sends. */
-export interface ControlConfig<Message> {
+export interface ControlConfig<Msg> {
   readonly value: string;
   readonly placeholder: Option.Option<string>;
-  readonly onInput: Option.Option<(value: string) => Message>;
+  readonly onInput: Option.Option<(value: string) => Msg>;
 }
 
 const SHELL = classNames(
@@ -77,132 +71,115 @@ const CONTROL = classNames(
   TYPE.ui
 );
 
-const describedBy = <Message>(
-  h: HtmlBuilder<Message>,
-  config: FieldConfig<Message>
-): ReadonlyArray<TextareaAttribute<Message>> => {
-  // The error replaces the hint, so at most one describes the control.
-  const id = Option.isSome(config.error)
-    ? Option.some(`${config.id}-error`)
-    : Option.as(config.hint, `${config.id}-hint`);
+const describedById = <Msg, R>(
+  config: FieldConfig<Msg, R>
+): string | undefined => {
+  if (Option.isSome(config.error)) {
+    return `${config.id}-error`;
+  }
 
-  return Option.toArray(Option.map(id, (each) => h.AriaDescribedBy(each)));
+  return Option.isSome(config.hint) ? `${config.id}-hint` : undefined;
 };
 
-const controlAttributes = <Message>(
-  h: HtmlBuilder<Message>,
-  field: FieldConfig<Message>,
-  control: ControlConfig<Message>
-): ReadonlyArray<TextareaAttribute<Message>> => [
-  h.Id(field.id),
-  h.Value(control.value),
-  h.Disabled(field.isDisabled),
-  ...onlyIf(Option.isSome(field.error), h.AriaInvalid(true)),
-  ...describedBy(h, field),
-  ...Option.match(control.placeholder, {
-    onNone: () => [],
-    onSome: (placeholder) => [h.Placeholder(placeholder)],
-  }),
-  ...Option.match(control.onInput, {
-    onNone: () => [],
-    onSome: (onInput) => [h.OnInput(onInput)],
-  }),
-];
-
-const frame = <Message>(
-  h: HtmlBuilder<Message>,
-  field: FieldConfig<Message>,
+const frame = <Msg, R = never>(
+  h: Html.H<Msg>,
+  field: FieldConfig<Msg, R>,
   shellAlign: string,
-  control: Html
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("slot", "field"),
-      h.Class("flex min-w-0 flex-col gap-(--space-1-5)"),
-    ],
-    [
-      h.label(
-        [
-          h.For(field.id),
-          h.Class(classNames("text-ink-1", TYPE.ui, WEIGHT_MEDIUM)),
-        ],
-        [field.label]
-      ),
-      h.div(
-        [
-          h.DataAttribute("slot", "field-shell"),
-          ...onlyIf(Option.isSome(field.error), h.DataAttribute("invalid", "")),
-          ...onlyIf(field.isDisabled, h.DataAttribute("disabled", "")),
-          ...field.shellAttributes,
-          h.Class(classNames(SHELL, shellAlign)),
-        ],
-        [
-          Option.getOrElse(field.leading, () => h.empty),
+  control: Child<Msg, R>
+) => {
+  let shell = h.div
+    .attr("data-slot", "field-shell")
+    .attr("data-invalid", Option.isSome(field.error) ? "" : undefined)
+    .attr("data-disabled", field.isDisabled ? "" : undefined);
+
+  if (field.shellAttributes !== undefined) {
+    shell = shell.attrs(field.shellAttributes);
+  }
+
+  return h.div
+    .attr("data-slot", "field")
+    .class("flex min-w-0 flex-col gap-(--space-1-5)")
+    .children(
+      h.label
+        .attr("for", field.id)
+        .class("text-ink-1", TYPE.ui, WEIGHT_MEDIUM)
+        .children(field.label),
+      shell
+        .class(SHELL, shellAlign)
+        .children(
+          Option.getOrUndefined(field.leading),
           control,
-          ...field.trailing,
-        ]
-      ),
+          ...field.trailing
+        ),
       Option.match(field.error, {
         onNone: () =>
           Option.match(field.hint, {
-            onNone: () => h.empty,
+            onNone: () => null,
             onSome: (hint) =>
-              h.p(
-                [
-                  h.Id(`${field.id}-hint`),
-                  h.Class(classNames("text-ink-2", TYPE.small)),
-                ],
-                [hint]
-              ),
+              h.p
+                .id(`${field.id}-hint`)
+                .class("text-ink-2", TYPE.small)
+                .children(hint),
           }),
         onSome: (error) =>
-          h.p(
-            [
-              h.Id(`${field.id}-error`),
-              h.Class(
-                classNames(
-                  "flex items-start gap-(--space-1) text-tone-failed",
-                  TYPE.small
-                )
-              ),
-            ],
-            [statusGlyph(h, "failed", "small"), h.span([], [error])]
-          ),
-      }),
-    ]
-  );
+          h.p
+            .id(`${field.id}-error`)
+            .class(
+              "flex items-start gap-(--space-1) text-tone-failed",
+              TYPE.small
+            )
+            .children(statusGlyph(h, "failed", "small"), h.span(error)),
+      })
+    );
+};
 
 /** A one-line field: label, shell with an input, and its hint or error. */
-export const inputField = <Message>(
-  h: HtmlBuilder<Message>,
-  field: FieldConfig<Message>,
-  control: ControlConfig<Message>
-): Html =>
-  frame(
-    h,
-    field,
-    "",
-    h.input([
-      h.Type("text"),
-      ...controlAttributes(h, field, control),
-      h.Class(classNames(CONTROL, "h-9", HIT_HEIGHT)),
-    ])
-  );
+export const inputField = <Msg, R = never>(
+  h: Html.H<Msg>,
+  field: FieldConfig<Msg, R>,
+  control: ControlConfig<Msg>
+) => {
+  let input = h.input
+    .id(field.id)
+    .attr("type", "text")
+    .value(control.value)
+    .disabled(field.isDisabled)
+    .attr("aria-invalid", Option.isSome(field.error) ? "true" : undefined)
+    .attr("aria-describedby", describedById(field))
+    .attr("placeholder", Option.getOrUndefined(control.placeholder))
+    .class(CONTROL, "h-9", HIT_HEIGHT);
+
+  if (Option.isSome(control.onInput)) {
+    const onInput = control.onInput.value;
+
+    input = input.on("input", ({ value }) => onInput(value));
+  }
+
+  return frame(h, field, "", input);
+};
 
 /** A multi-line field: label, shell with a textarea of `rows` lines, and its hint or error. */
-export const textareaField = <Message>(
-  h: HtmlBuilder<Message>,
-  field: FieldConfig<Message>,
-  control: ControlConfig<Message>,
+export const textareaField = <Msg, R = never>(
+  h: Html.H<Msg>,
+  field: FieldConfig<Msg, R>,
+  control: ControlConfig<Msg>,
   rows: number
-): Html =>
-  frame(
-    h,
-    field,
-    "items-start",
-    h.textarea([
-      h.Rows(rows),
-      ...controlAttributes(h, field, control),
-      h.Class(classNames(CONTROL, "resize-y py-(--space-2)")),
-    ])
-  );
+) => {
+  let textarea = h.textarea
+    .id(field.id)
+    .attr("rows", String(rows))
+    .value(control.value)
+    .disabled(field.isDisabled)
+    .attr("aria-invalid", Option.isSome(field.error) ? "true" : undefined)
+    .attr("aria-describedby", describedById(field))
+    .attr("placeholder", Option.getOrUndefined(control.placeholder))
+    .class(CONTROL, "resize-y py-(--space-2)");
+
+  if (Option.isSome(control.onInput)) {
+    const onInput = control.onInput.value;
+
+    textarea = textarea.on("input", ({ value }) => onInput(value));
+  }
+
+  return frame(h, field, "items-start", textarea);
+};

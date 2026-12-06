@@ -3,12 +3,13 @@
 // with a tooltip (U-15), which repeats the name for a desktop pointer and keyboard focus and is
 // never the only place it is said.
 
-import * as FoldkitButton from "@foldkit/ui/button";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
+import { Button } from "effect/ui/kit";
 
 import type { ButtonConfig, ButtonSize } from "./Button.ts";
-import { buttonAttributes, buttonClass } from "./Button.ts";
+import { applyButtonAttrs, buttonClass } from "./Button.ts";
+import type { Child } from "./Child.ts";
 import { classNames } from "./ClassNames.ts";
 import { statusGlyph } from "./Glyph.ts";
 import type { TooltipAlign } from "./Tooltip.ts";
@@ -20,8 +21,8 @@ const SQUARE: Readonly<Record<ButtonSize, string>> = {
 };
 
 /** An icon button's look and behaviour: a button's, with the name it must have. */
-export interface IconButtonConfig<Message> extends Omit<
-  ButtonConfig<Message>,
+export interface IconButtonConfig<Msg, R = never> extends Omit<
+  ButtonConfig<Msg, R>,
   "ariaLabel"
 > {
   /** The accessible name: what the button does, in words. */
@@ -29,52 +30,40 @@ export interface IconButtonConfig<Message> extends Omit<
 }
 
 /** The class string of an icon button with `config`'s variant and size. */
-export const iconButtonClass = <Message>(
-  config: IconButtonConfig<Message>
+export const iconButtonClass = <Msg, R = never>(
+  config: IconButtonConfig<Msg, R>
 ): string =>
   classNames(buttonClass(config.variant, config.size), SQUARE[config.size]);
 
 /** A square button with one glyph and an accessible name, always `type="button"`. */
-export const iconButton = <Message>(
-  h: HtmlBuilder<Message>,
-  config: IconButtonConfig<Message>,
-  glyph: Html
-): Html =>
-  FoldkitButton.view(
-    {
-      isDisabled: config.isDisabled || config.isBusy,
-      ...Option.match(config.onClick, {
-        onNone: () => ({}),
-        onSome: (onClick) => ({ onClick }),
-      }),
-      toView: (attributes) =>
-        h.button(
-          [
-            ...attributes.button,
-            ...buttonAttributes(h, {
-              ...config,
-              ariaLabel: Option.some(config.label),
-            }),
-            h.Class(iconButtonClass(config)),
-          ],
-          [
-            config.isBusy
-              ? statusGlyph(
-                  h,
-                  "busy",
-                  config.size === "small" ? "small" : "regular"
-                )
-              : glyph,
-          ]
-        ),
-    },
-    h
-  );
+export const iconButton = <Msg, R = never>(
+  h: Html.H<Msg>,
+  config: IconButtonConfig<Msg, R>,
+  glyphNode: Child<Msg, R>
+) =>
+  applyButtonAttrs(
+    Button(h, {
+      element: config.element,
+      props: {
+        disabled: config.isDisabled || config.isBusy,
+        focusableWhenDisabled: true,
+        type: "button",
+      },
+      onPress: Option.getOrUndefined(config.onClick),
+    }),
+    { ...config, ariaLabel: Option.some(config.label) }
+  )
+    .class(iconButtonClass(config))
+    .children(
+      config.isBusy
+        ? statusGlyph(h, "busy", config.size === "small" ? "small" : "regular")
+        : glyphNode
+    );
 
 /** An icon button with its name as a tooltip under it (`withTooltip`), lined up with `align`. */
-export const iconButtonWithTooltip = <Message>(
-  h: HtmlBuilder<Message>,
-  config: IconButtonConfig<Message>,
-  glyph: Html,
+export const iconButtonWithTooltip = <Msg, R = never>(
+  h: Html.H<Msg>,
+  config: IconButtonConfig<Msg, R>,
+  glyphNode: Child<Msg, R>,
   align: TooltipAlign = "center"
-): Html => withTooltip(h, iconButton(h, config, glyph), config.label, align);
+) => withTooltip(h, iconButton(h, config, glyphNode), config.label, align);

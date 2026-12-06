@@ -11,10 +11,10 @@
 // (`scratchBody`) takes any Message type.
 
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
-import { EDITOR_TEST_ID } from "../composer/Editor.ts";
 import { buttonDefaults, button } from "../ui/Button.ts";
+import type { Child } from "../ui/Child.ts";
 import { TYPE } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { glyph } from "../ui/Glyph.ts";
@@ -28,97 +28,81 @@ import type { ScratchState } from "./Model.ts";
 /** The overlay's id; its dialog's and its title's ids derive from it. */
 const SCRATCH_ID = "scratch-overlay";
 
-/** What takes focus when the overlay opens: its composer's editor. */
-export const SCRATCH_FOCUS = `[data-testid="${EDITOR_TEST_ID}"]`;
-
 /** The overlay's sheet, before its caller says what closes it. */
-export const scratchSheet = <M>(
-  h: HtmlBuilder<M>,
-  headerExtras: ReadonlyArray<Html>
-): SheetConfig<M> => ({
+export const scratchSheet = <M, R = never>(
+  headerExtras: ReadonlyArray<Child<M, R>>
+): SheetConfig<M, R> => ({
   ...sheetDefaults<M>(SCRATCH_ID, "Scratch"),
   kind: "thread",
   layout: "fill",
   headerExtras,
   closeLabel: "Hide the scratch thread",
-  attributes: [h.DataAttribute("testid", "scratch-overlay")],
-  scrimAttributes: [h.DataAttribute("testid", "scratch-scrim")],
-  closeAttributes: [h.DataAttribute("testid", "scratch-close")],
+  attributes: { "data-testid": "scratch-overlay" },
+  scrimAttributes: { "data-testid": "scratch-scrim" },
+  closeAttributes: { "data-testid": "scratch-close" },
 });
 
 /** The panel's body: the transcript when the scratch thread exists, else what the overlay is. */
-export const scratchBody = <M>(
-  h: HtmlBuilder<M>,
-  transcript: Option.Option<Html>
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "scratch-body"),
-      h.Class("flex min-h-0 flex-1 flex-col"),
-    ],
-    [
+export const scratchBody = <M, R = never>(
+  h: Html.H<M>,
+  transcript: Option.Option<Child<M, R>>
+) =>
+  h.div
+    .attr("data-testid", "scratch-body")
+    .class("flex min-h-0 flex-1 flex-col")
+    .children(
       Option.match(transcript, {
-        onSome: (each) => each,
+        onSome: (each): Child<M, R> => each,
         onNone: () =>
-          h.div(
-            [
-              h.DataAttribute("testid", "scratch-empty"),
-              h.Class(
-                classNames(
-                  "flex flex-1 flex-col items-center justify-center gap-(--space-2) px-(--space-6) text-center text-ink-2",
-                  TYPE.ui
-                )
-              ),
-            ],
-            [
-              h.span(
-                [h.Class("text-ink-3")],
-                [
+          h.div
+            .attr("data-testid", "scratch-empty")
+            .class(
+              classNames(
+                "flex flex-1 flex-col items-center justify-center gap-(--space-2) px-(--space-6) text-center text-ink-2",
+                TYPE.ui
+              )
+            )
+            .children(
+              h.span
+                .class("text-ink-3")
+                .children(
                   glyph(
                     h,
                     MessageSquareDashed,
                     "message-square-dashed",
                     "large"
-                  ),
-                ]
-              ),
-              h.p(
-                [h.Class("max-w-md")],
-                [
-                  "A thread with no project, for a one-off question. It runs in a throwaway folder, and Clear deletes it.",
-                ]
-              ),
-            ]
-          ),
-      }),
-    ]
-  );
+                  )
+                ),
+              h.p
+                .class("max-w-md")
+                .children(
+                  "A thread with no project, for a one-off question. It runs in a throwaway folder, and Clear deletes it."
+                )
+            ),
+      })
+    );
 
 /** The head's extras beside the title: what the overlay is, the shortcut's hint, and Clear. */
 export const scratchHeadExtras = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   scratch: ScratchState,
   keys: ReadonlyArray<string>
-): Html =>
-  h.div(
-    [h.Class("flex min-w-0 shrink items-center gap-(--space-2) text-ink-3")],
-    [
+) =>
+  h.div
+    .class("flex min-w-0 shrink items-center gap-(--space-2) text-ink-3")
+    .children(
       // Gives up its room first when there is none.
-      h.span(
-        [h.Class(classNames("min-w-0 truncate max-md:hidden", TYPE.small))],
-        ["no project · cleared when you clear it"]
-      ),
-      h.span(
-        [
-          h.Class(
-            classNames(
-              "inline-flex items-center gap-(--space-1) whitespace-nowrap pointer-coarse:hidden max-md:hidden",
-              TYPE.small
-            )
-          ),
-        ],
-        [shortcut(h, keys), "to hide"]
-      ),
+      h.span
+        .class(classNames("min-w-0 truncate max-md:hidden", TYPE.small))
+        .children("no project · cleared when you clear it"),
+      h.span
+        .class(
+          classNames(
+            "inline-flex items-center gap-(--space-1) whitespace-nowrap pointer-coarse:hidden max-md:hidden",
+            TYPE.small
+          )
+        )
+        .children(shortcut(h, keys), "to hide"),
       button(
         h,
         {
@@ -131,9 +115,8 @@ export const scratchHeadExtras = (
           ariaLabel: Option.some(
             "Clear: delete the scratch thread and its folder"
           ),
-          attributes: [h.DataAttribute("testid", "scratch-clear")],
+          attributes: { "data-testid": "scratch-clear" },
         },
         [glyph(h, Trash2, "trash-2", "small"), "Clear"]
-      ),
-    ]
-  );
+      )
+    );

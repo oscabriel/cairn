@@ -1,23 +1,20 @@
-// The shell's views (plan look track L6), each a Submodel view over the shell's Model: the
+// The shell's views (plan look track L6), each a view function over the shell's Model: the
 // project rail with the selected project's list (a column on a desktop, a sheet on a phone), the
-// chat header's lead and actions, the refresh confirm, the add-project picker, the rename and remove
-// dialog, the read-only bar under an earlier project thread, and the scratch overlay's head.
-// `Layout.ts` places them around the page's own parts, which keep their own Messages; the
-// look catalogue draws them over a fixture.
+// chat header's lead and actions, the read-only bar under an earlier project thread, and the
+// scratch overlay's head, with what the refresh confirm, the add-project picker and the rename and
+// remove dialog read (each its own chunk, `Layout.ts`). `Layout.ts` places them around the page's
+// own parts, which keep their own Messages; the look catalogue draws them over a fixture.
 
 import { managedGroupsOf } from "@cairn/client-logic/Sidebar";
 import { lineageWindow } from "@cairn/client-logic/ThreadLineage";
 import type { LineageWindow } from "@cairn/client-logic/ThreadLineage";
 import { formatSidebarAge } from "@cairn/client-logic/Time";
 import { Array, Option, Predicate, Record } from "effect";
-import { Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
-import { chunkModule } from "../page/Chunks.ts";
 import { buttonDefaults, button } from "../ui/Button.ts";
 import { TYPE } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
-import type { SheetPlacement } from "../ui/Sheet.ts";
 import {
   managedAgeOf,
   managedMetaOf,
@@ -51,7 +48,7 @@ import type {
   SidebarContent,
 } from "./Sidebar.ts";
 
-type H = HtmlBuilder<Message>;
+type H = Html.H<Message>;
 
 /** The rail's bubbles, the selected one ringed. */
 export const railBubblesOf = (model: Model): ReadonlyArray<RailBubble> => {
@@ -107,7 +104,7 @@ const previousContentOf = (
   }
 
   const routed = Predicate.isTagged(model.context.route, "Thread")
-    ? Option.some(model.context.route.threadId)
+    ? Option.some(model.context.route.params.threadId)
     : Option.none();
 
   const rows = Option.match(previous.rows, {
@@ -322,11 +319,7 @@ export const scratchKeysOf = (model: Model): ReadonlyArray<string> =>
   model.isMac ? ["⌘", "J"] : ["Ctrl", "J"];
 
 /** The rail and the list together, in a column (desktop) or the sheet (phone). */
-export const navigation = (
-  h: H,
-  model: Model,
-  direction: RailDirection
-): ReadonlyArray<Html> => [
+export const navigation = (h: H, model: Model, direction: RailDirection) => [
   rail(h, direction, railBubblesOf(model)),
   sidebarList(h, sidebarContentOf(model), `-${direction}`),
 ];
@@ -337,98 +330,52 @@ export const navigation = (
  * composer's footer, keeps the widths the parity judges hold; from `xl` the list takes round 1's
  * width.
  */
-export const columnView = Submodel.defineView<Model, Message>((model, h) =>
-  h.aside(
-    [
-      h.DataAttribute("testid", "shell-column"),
-      h.AriaLabel("Projects and threads"),
-      h.Class(
-        "flex w-64 shrink-0 border-e border-stroke-1 max-md:hidden xl:w-88"
-      ),
-    ],
-    navigation(h, model, "column")
-  )
-);
+export const columnView = (h: H, model: Model) =>
+  h.aside
+    .attr("data-testid", "shell-column")
+    .attr("aria-label", "Projects and threads")
+    .class("flex w-64 shrink-0 border-e border-stroke-1 max-md:hidden xl:w-88")
+    .children(...navigation(h, model, "column"));
 
 /** The phone's sidebar sheet, while it is open: the rail across its top, then the list. */
-export const sheetView = Submodel.defineView<Model, Message>((model, h) =>
+export const sheetView = (h: H, model: Model) =>
   model.isSheetOpen
-    ? h.div(
-        [
-          h.DataAttribute("testid", "sidebar-sheet"),
-          h.Class("contents md:hidden"),
-        ],
-        [
-          h.div([
-            h.AriaHidden(true),
-            h.OnClick(Message.ClickedCloseSheet()),
-            h.Class("fixed inset-0 z-(--layer-scrim) bg-scrim md:hidden"),
-          ]),
-          h.div(
-            [
-              h.Role("dialog"),
-              h.AriaLabel("Projects and threads"),
-              h.Class(
-                "fixed inset-y-0 start-0 z-(--layer-sheet) flex w-[min(22rem,88vw)] flex-col border-e border-stroke-1 bg-surface-sidebar pt-[env(safe-area-inset-top)] shadow-(--elevation-3) md:hidden"
-              ),
-            ],
-            navigation(h, model, "row")
-          ),
-        ]
-      )
-    : h.empty
-);
+    ? h.div
+        .attr("data-testid", "sidebar-sheet")
+        .class("contents md:hidden")
+        .children(
+          h.div
+            .attr("aria-hidden", "true")
+            .on("click", Message.ClickedCloseSheet())
+            .class("fixed inset-0 z-(--layer-scrim) bg-scrim md:hidden"),
+          h.div
+            .attr("role", "dialog")
+            .attr("aria-label", "Projects and threads")
+            .class(
+              "fixed inset-y-0 start-0 z-(--layer-sheet) flex w-[min(22rem,88vw)] flex-col border-e border-stroke-1 bg-surface-sidebar pt-[env(safe-area-inset-top)] shadow-(--elevation-3) md:hidden"
+            )
+            .children(...navigation(h, model, "row"))
+        )
+    : null;
 
 /** The chat header's lead. */
-export const headerLeadView = Submodel.defineView<Model, Message>((model, h) =>
-  headerLead(h, headerContentOf(model))
-);
+export const headerLeadView = (h: H, model: Model) =>
+  headerLead(h, headerContentOf(model));
 
 /** The chat header's actions. */
-export const headerActionsView = Submodel.defineView<Model, Message>(
-  (model, h) => headerActions(h, headerContentOf(model))
-);
+export const headerActionsView = (h: H, model: Model) =>
+  headerActions(h, headerContentOf(model));
 
-/** Where an overlay view sits: over the page as a dialog, or in a catalogue specimen's box. */
-export interface PlacementInput {
-  readonly placement: SheetPlacement;
-}
-
-/** The refresh confirm, while a refresh is being asked and its chunk is in. */
-export const refreshView = Submodel.defineView<Model, Message, PlacementInput>(
-  (model, { placement }, h) =>
-    Option.match(chunkModule("refresh"), {
-      onNone: () => h.empty,
-      onSome: ({ refreshConfirm }) =>
-        refreshConfirm(
-          h,
-          model.refresh,
-          Option.getOrElse(
-            Option.map(selectedProjectOf(model), (project) => project.title),
-            () => "this project"
-          ),
-          placement
-        ),
-    })
-);
-
-/** The add-project picker, while it is open and its chunk is in (`page/Chunks.ts`). */
-export const addProjectView = Submodel.defineView<
-  Model,
-  Message,
-  PlacementInput
->((model, { placement }, h) =>
-  Option.match(chunkModule("addProject"), {
-    onNone: () => h.empty,
-    onSome: ({ addProjectPicker }) =>
-      addProjectPicker(h, model.addProject, placement),
-  })
-);
+/** The selected project's title, for the refresh confirm. */
+export const refreshProjectTitleOf = (model: Model): string =>
+  Option.getOrElse(
+    Option.map(selectedProjectOf(model), (project) => project.title),
+    () => "this project"
+  );
 
 /** The scratch overlay's head, beside its title: what it is, the shortcut, and Clear. */
-export const scratchHeadView = Submodel.defineView<Model, Message>((model, h) =>
-  scratchHeadExtras(h, model.scratch, scratchKeysOf(model))
-);
+export const scratchHeadView = (h: H, model: Model) =>
+  scratchHeadExtras(h, model.scratch, scratchKeysOf(model));
 
 /** A project's name and folder, for the dialog. */
 const projectNames = (model: Model, projectId: string): ManageNames =>
@@ -447,7 +394,7 @@ const projectNames = (model: Model, projectId: string): ManageNames =>
   );
 
 /** The names the rename or remove dialog shows for its target. */
-const manageNamesOf = (model: Model): ManageNames =>
+export const manageNamesOf = (model: Model): ManageNames =>
   Option.match(model.manage, {
     onNone: () => ({ name: "", folder: "" }),
     onSome: ({ action }) =>
@@ -458,16 +405,6 @@ const manageNamesOf = (model: Model): ManageNames =>
       }),
   });
 
-/** The rename or remove dialog, while a menu item opened one and its chunk is in. */
-export const manageView = Submodel.defineView<Model, Message, PlacementInput>(
-  (model, { placement }, h) =>
-    Option.match(chunkModule("manageDialog"), {
-      onNone: () => h.empty,
-      onSome: ({ manageDialog }) =>
-        manageDialog(h, model.manage, manageNamesOf(model), placement),
-    })
-);
-
 /** True when the route shows an earlier project thread: its page is read only (ADR 0048). */
 export const isEarlierThreadOpen = (model: Model): boolean =>
   Option.isSome(openEarlierThreadOf(model));
@@ -476,32 +413,27 @@ export const isEarlierThreadOpen = (model: Model): boolean =>
  * In place of the composer under an earlier project thread: what it is, and the way to its
  * project's project thread. Only a refresh makes a project thread, so this one is not unarchived.
  */
-export const earlierLaneView = Submodel.defineView<Model, Message>((model, h) =>
+export const earlierLaneView = (h: H, model: Model) =>
   Option.match(openEarlierThreadOf(model), {
-    onNone: () => h.empty,
+    onNone: () => null,
     onSome: (thread) =>
-      h.div(
-        [
-          h.DataAttribute("testid", "earlier-thread-lane"),
-          h.Role("status"),
-          h.Class(
-            "chat-composer-lane w-full shrink-0 px-(--space-2) pt-(--space-2) pb-[calc(env(safe-area-inset-bottom)+var(--space-3))] sm:px-(--space-5)"
-          ),
-        ],
-        [
-          h.div(
-            [
-              h.Class(
-                "mx-auto flex w-full max-w-(--chat-content-max-width) flex-wrap items-center gap-(--space-3) rounded-(--radius-large) border border-stroke-2 bg-surface-raised px-(--space-4) py-(--space-3)"
-              ),
-            ],
-            [
-              h.p(
-                [h.Class(classNames("min-w-0 flex-1 text-ink-2", TYPE.ui))],
-                [
-                  "An earlier project thread, kept to read. A refresh replaced it, so new messages go to the project thread.",
-                ]
-              ),
+      h.div
+        .attr("data-testid", "earlier-thread-lane")
+        .attr("role", "status")
+        .class(
+          "chat-composer-lane w-full shrink-0 px-(--space-2) pt-(--space-2) pb-[calc(env(safe-area-inset-bottom)+var(--space-3))] sm:px-(--space-5)"
+        )
+        .children(
+          h.div
+            .class(
+              "mx-auto flex w-full max-w-(--chat-content-max-width) flex-wrap items-center gap-(--space-3) rounded-(--radius-large) border border-stroke-2 bg-surface-raised px-(--space-4) py-(--space-3)"
+            )
+            .children(
+              h.p
+                .class(classNames("min-w-0 flex-1 text-ink-2", TYPE.ui))
+                .children(
+                  "An earlier project thread, kept to read. A refresh replaced it, so new messages go to the project thread."
+                ),
               button(
                 h,
                 {
@@ -512,15 +444,10 @@ export const earlierLaneView = Submodel.defineView<Model, Message>((model, h) =>
                       projectId: thread.projectId,
                     })
                   ),
-                  attributes: [
-                    h.DataAttribute("testid", "earlier-thread-open-project"),
-                  ],
+                  attributes: { "data-testid": "earlier-thread-open-project" },
                 },
                 ["Open the project thread"]
-              ),
-            ]
-          ),
-        ]
-      ),
-  })
-);
+              )
+            )
+        ),
+  });

@@ -1,30 +1,62 @@
-// The root's streams and resources. The connection resource is keyed on the epoch, so a new epoch
-// releases the old client and builds a new one. The shell stream runs while the epoch's client
+// The root's Subscriptions. The connection is keyed on the epoch, so a new epoch closes the old
+// client's socket (its scope) and opens a new one; none runs while backing off, so a failed client
+// is let go at once rather than at the next try. The shell stream runs while the epoch's client
 // exists and reports the socket lost when it fails or ends; it is the connection's health check.
-// The page also wakes the connection when the browser says it is back (online, shown, visible), and
-// folds in the outbox another tab saved.
+// The page also wakes the connection when the browser says it is back (online, shown, visible),
+// folds in the outbox another tab saved, and follows the Router.
 
-import { ShellSnapshot } from "@cairn/protocol/Shell";
-import type { Cause } from "effect";
-import { Effect, Option, Predicate, Schema, Stream } from "effect";
-import { ManagedResource, Subscription } from "foldkit";
-import { streamFromEventFilterMap } from "foldkit/dom";
+import type { ShellSnapshot } from "@cairn/protocol/Shell";
+import { Cause, Effect, Option, Stream } from "effect";
+import { Router, Subscription } from "effect/ui";
 
-import type { Services } from "./Command.ts";
-import * as Composer from "./composer/Subscription.ts";
-import { acquireClient, CairnConnection } from "./connection/Connection.ts";
-import type { CairnConnectionService } from "./connection/Connection.ts";
+import { CairnConnection } from "./connection/Connection.ts";
 import { causeMessage } from "./connection/Failure.ts";
 import { OUTBOX_STORAGE_KEY } from "./connection/Outbox.ts";
 import { hasClient, isBackingOff } from "./connection/Reconnect.ts";
+import { streamFromEventFilterMap } from "./dom/Events.ts";
 import { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
-import * as Thread from "./page/thread/index.ts";
-import { subscriptions as pushSubscriptions } from "./push/Subscription.ts";
-import { subscriptions as settingsSubscriptions } from "./settings/Subscription.ts";
+import { AppRoute } from "./Route.ts";
 import { subscribeShell } from "./shell/ShellStore.ts";
-import { subscriptions as nextShellSubscriptions } from "./shell/Subscription.ts";
 import { storageChanges } from "./storage/TabChanges.ts";
+
+/**
+ * Opens the client for `epoch` and hands it to the connection for as long as the Subscription
+ * runs; its socket closes, and the connection forgets it, when the key moves on.
+ */
+export const connectionStream = (
+  epoch: number
+): Stream.Stream<Message, never, CairnConnection> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+      const client = yield* connection.acquire;
+
+      yield* Effect.acquireRelease(connection.set(epoch, client), () =>
+        connection.clear(epoch)
+      );
+
+      return Stream.concat(
+        Stream.make(Message.AcquiredConnection({ epoch })),
+        Stream.never
+      );
+    })
+  ).pipe(
+    Stream.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Stream.empty
+        : Stream.make(
+            Message.FailedAcquireConnection({
+              epoch,
+              reason: causeMessage(
+                cause,
+                "Opening the connection was interrupted.",
+                "The connection could not be opened."
+              ),
+            })
+          )
+    )
+  );
 
 const describe = (cause: Cause.Cause<unknown>): string =>
   causeMessage(
@@ -33,10 +65,11 @@ const describe = (cause: Cause.Cause<unknown>): string =>
     "The shell stream failed."
   );
 
-const shellStream = (
+/** The shell from `shell`'s cursor on, over the epoch's client, ending in the loss it reports. */
+export const shellStream = (
   epoch: number,
   shell: Option.Option<ShellSnapshot>
-): Stream.Stream<Message, never, CairnConnectionService> =>
+): Stream.Stream<Message, never, CairnConnection> =>
   Stream.unwrap(
     CairnConnection.get.pipe(
       Effect.map((client) =>
@@ -51,25 +84,35 @@ const shellStream = (
             )
           ),
           Stream.catchCause((cause) =>
-            Stream.make(
-              Message.LostConnection({ epoch, reason: describe(cause) })
-            )
+            Cause.hasInterruptsOnly(cause)
+              ? Stream.empty
+              : Stream.make(
+                  Message.LostConnection({ epoch, reason: describe(cause) })
+                )
           )
         )
       ),
-      Effect.catchTag("ResourceNotAvailable", () =>
-        Effect.succeed(Stream.empty)
+      Effect.catchTag("ConnectionUnavailable", () =>
+        Effect.succeed(
+          Stream.make(
+            Message.LostConnection({
+              epoch,
+              reason: "No connection is open.",
+            })
+          )
+        )
       )
     )
   );
 
-const wakeEvents = Stream.merge(
-  streamFromEventFilterMap({
-    target: window,
-    type: "online",
-    filterMapEvent: () => Option.some(Message.WokeUp()),
-  }),
-  Stream.merge(
+/** The browser says the page is back: online again, shown again, or visible again. */
+const wakeEvents: Stream.Stream<Message> = Stream.mergeAll(
+  [
+    streamFromEventFilterMap({
+      target: window,
+      type: "online",
+      filterMapEvent: () => Option.some(Message.WokeUp()),
+    }),
     streamFromEventFilterMap({
       target: window,
       type: "pageshow",
@@ -82,130 +125,40 @@ const wakeEvents = Stream.merge(
         document.visibilityState === "visible"
           ? Option.some(Message.WokeUp())
           : Option.none(),
-    })
-  )
+    }),
+  ],
+  { concurrency: "unbounded" }
 );
 
-/** What the shell stream depends on; only the epoch and the client's presence reopen it. */
-interface ShellDependencies {
-  readonly epoch: number;
-  readonly hasClient: boolean;
-  readonly shell: Option.Option<ShellSnapshot>;
-}
+/** The root's Subscriptions for `model`. */
+export const subscriptions = (
+  model: Model
+): ReadonlyArray<
+  Subscription.Subscription<Message, CairnConnection | Router.Router>
+> => {
+  const { epoch } = model.connection;
+  // The cursor is read when the stream opens and not watched after: the stream itself moves it,
+  // and reopening on every item would lose the live tail.
+  const { shell } = model;
 
-const rootSubscriptions = Subscription.make<Model, Message, Services>()(
-  (entry) => ({
-    // The cursor is read when the stream opens and not watched after: the stream itself moves it,
-    // and reopening on every item would lose the live tail.
-    shell: entry(
-      {
-        epoch: Schema.Int,
-        hasClient: Schema.Boolean,
-        shell: Schema.Option(ShellSnapshot),
-      },
-      {
-        modelToDependencies: (model) => ({
-          epoch: model.connection.epoch,
-          hasClient: hasClient(model.connection),
-          shell: model.shell,
-        }),
-        keepAliveEquivalence: (
-          left: ShellDependencies,
-          right: ShellDependencies
-        ) => left.epoch === right.epoch && left.hasClient === right.hasClient,
-        dependenciesToStream: ({
-          epoch,
-          hasClient: open,
-          shell,
-        }: ShellDependencies) =>
-          open ? shellStream(epoch, shell) : Stream.empty,
-      }
+  return [
+    Router.subscription(AppRoute, model.route, (route) =>
+      Message.ChangedRoute({ route })
     ),
-    wake: Subscription.persistentEntry(wakeEvents),
-    storedOutbox: Subscription.persistentEntry(
+    Subscription.make(
+      "cairn/root/connection",
+      isBackingOff(model.connection) ? null : epoch,
+      (current) => (current === null ? Stream.empty : connectionStream(current))
+    ),
+    Subscription.make(
+      "cairn/root/shell",
+      [epoch, hasClient(model.connection)],
+      ([current, open]) => (open ? shellStream(current, shell) : Stream.empty)
+    ),
+    Subscription.make("cairn/root/wake", wakeEvents),
+    Subscription.make(
+      "cairn/root/stored-outbox",
       storageChanges(OUTBOX_STORAGE_KEY, Message.ChangedStoredOutbox())
     ),
-  })
-);
-
-const threadSubscriptions = Subscription.lift(Thread.subscriptions)<
-  Model,
-  Message
->({
-  read: (model) => Option.some(model.thread),
-  toParentMessage: (message) => Message.GotThreadMessage({ message }),
-  when: ({ route }) => Predicate.isTagged(route, "Thread"),
-});
-
-const composerSubscriptions = Subscription.lift(Composer.subscriptions)<
-  Model,
-  Message
->({
-  read: (model) => Option.some(model.composer),
-  toParentMessage: (message) => Message.GotComposerMessage({ message }),
-});
-
-const liftedPushSubscriptions = Subscription.lift(pushSubscriptions)<
-  Model,
-  Message
->({
-  read: (model) => Option.some(model.push),
-  toParentMessage: (message) => Message.GotPushMessage({ message }),
-});
-
-const liftedSettingsSubscriptions = Subscription.lift(settingsSubscriptions)<
-  Model,
-  Message
->({
-  read: (model) => Option.some(model.settings),
-  toParentMessage: (message) => Message.GotSettingsMessage({ message }),
-});
-
-// The shell's clock and keys (the key binding table, the scratch thread's Cmd+J or Ctrl+J).
-const liftedNextShellSubscriptions = Subscription.lift(nextShellSubscriptions)<
-  Model,
-  Message
->({
-  read: (model) => Option.some(model.nextShell),
-  toParentMessage: (message) => Message.GotNextShellMessage({ message }),
-});
-
-// The scratch thread's stream; its page holds a thread only while the overlay shows it. Renamed,
-// since the routed page's stream already takes the key `thread`.
-const scratchThreadSubscriptions = {
-  scratchThread: Subscription.lift(Thread.subscriptions)<Model, Message>({
-    read: (model) => Option.some(model.scratchThread),
-    toParentMessage: (message) => Message.GotScratchThreadMessage({ message }),
-  }).thread,
+  ];
 };
-
-/** Every root subscription. */
-export const subscriptions = Subscription.aggregate(
-  rootSubscriptions,
-  threadSubscriptions,
-  composerSubscriptions,
-  liftedPushSubscriptions,
-  liftedSettingsSubscriptions,
-  liftedNextShellSubscriptions,
-  scratchThreadSubscriptions
-);
-
-/** The connection resource, one client per epoch. */
-export const managedResources = ManagedResource.make<Model, Message>()(
-  (entry) => ({
-    connection: entry(Schema.Option(Schema.Struct({ epoch: Schema.Int })), {
-      resource: CairnConnection,
-      // None while backing off, so a failed client is let go at once rather than at the next try.
-      modelToMaybeRequirements: (model) =>
-        isBackingOff(model.connection)
-          ? Option.none()
-          : Option.some({ epoch: model.connection.epoch }),
-      acquire: () => acquireClient,
-      release: () => Effect.void,
-      onAcquired: () => Message.AcquiredConnection(),
-      onReleased: () => Message.ReleasedConnection(),
-      onAcquireError: (error) =>
-        Message.FailedAcquireConnection({ reason: String(error) }),
-    }),
-  })
-);

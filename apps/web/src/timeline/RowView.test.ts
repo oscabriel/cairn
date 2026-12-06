@@ -4,15 +4,15 @@
 
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { ConversationView, ProjectedImage } from "@cairn/protocol/Thread";
-import { Option, Schema } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
-import { describe, expect, it } from "vitest";
+import { describe, it } from "@effect/vitest";
+import { Effect, Option, Schema } from "effect";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
-import type { Message } from "./Message.ts";
 import { freshUi } from "./Model.ts";
 import { transcriptOf, withPendingSends } from "./Rows.ts";
 import type { ListItem } from "./Rows.ts";
+import { rowScene } from "./RowScene.ts";
 import { rowView } from "./RowView.ts";
 
 const THREAD_ID = "01890a5d-ac96-774b-bcce-b302099a8057";
@@ -145,106 +145,121 @@ const pendingRow = (sent = false): ListItem => {
   return item;
 };
 
-const config = (item: ListItem) => ({
-  update: (model: null) => ({ model }),
-  view: (_model: null, h: HtmlBuilder<Message>): Html =>
-    rowView(h, item, {
-      threadId: THREAD_ID,
-      workspaceRoot: Option.none(),
-      highlightedLanguages: [],
-      highlightedCode: 0,
-      copiedRowId: Option.none(),
-      expanded: false,
-      retryPrompt: Option.none(),
-      history: "idle",
-      historyCursor: Option.none(),
-      subagents: Option.none(),
-    }),
-});
+/** A scene of `item` drawn by the row view, as the transcript draws it. */
+const sceneOf = (item: ListItem) =>
+  HtmlScene.make(
+    rowScene((h) =>
+      rowView(h, item, {
+        threadId: THREAD_ID,
+        workspaceRoot: Option.none(),
+        highlightedLanguages: [],
+        highlightedCode: 0,
+        copiedRowId: Option.none(),
+        expanded: false,
+        retryPrompt: Option.none(),
+        history: "idle",
+        historyCursor: Option.none(),
+        subagents: Option.none(),
+      })
+    ),
+    {}
+  );
+
+const body = Locator.attr("data-user-message-body");
 
 describe("a brain input row", () => {
-  it("is a quiet line naming the subagent row, never the user's bubble or copy button", () => {
-    const transcript = transcriptOf(
-      THREAD_ID,
-      Option.some({
-        seq: 0,
-        view: brainInputs,
-        entriesOffset: 0,
-        hasMoreHistory: false,
-        older: [],
-      }),
-      freshUi(Option.some(THREAD_ID)),
-      Option.none()
-    );
+  it.effect(
+    "is a quiet line naming the subagent row, never the user's bubble or copy button",
+    () =>
+      Effect.gen(function* () {
+        const transcript = transcriptOf(
+          THREAD_ID,
+          Option.some({
+            seq: 0,
+            view: brainInputs,
+            entriesOffset: 0,
+            hasMoreHistory: false,
+            older: [],
+          }),
+          freshUi(Option.some(THREAD_ID)),
+          Option.none()
+        );
 
-    const [row] = transcript.items;
+        const [row] = transcript.items;
 
-    if (row === undefined) {
-      throw new Error("the transcript has no row");
-    }
+        if (row === undefined) {
+          throw new Error("the transcript has no row");
+        }
 
-    Scene.scene(
-      config(row),
-      Scene.given(null),
-      Scene.expect(Scene.testId("brain-input")).toHaveText(
-        /Subagent "Probe the bridge" reported; its result is on its subagent row above\./u
-      ),
-      Scene.expectAll(Scene.all.testId("user-message")).toHaveCount(0),
-      Scene.expectAll(Scene.all.testId("message-copy")).toHaveCount(0),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
+        const scene = yield* sceneOf(row);
+
+        scene
+          .expect(Locator.testId("brain-input"))
+          .toHaveText(
+            /Subagent "Probe the bridge" reported; its result is on its subagent row above\./u
+          )
+          .expect(Locator.testId("user-message"))
+          .toHaveCount(0)
+          .expect(Locator.testId("message-copy"))
+          .toHaveCount(0)
+          .expectNone();
       })
-    );
-  });
+  );
 });
 
 describe("a pending row", () => {
-  it("draws the queued words in the user's bubble, marked not yet sent, with no copy button", () => {
-    Scene.scene(
-      config(pendingRow()),
-      Scene.given(null),
-      Scene.expect(Scene.selector("[data-user-message-body]")).toHaveText(
-        "keep the budget under $5"
-      ),
-      Scene.expect(Scene.testId("pending-state")).toHaveText("Not sent yet"),
-      Scene.expectAll(Scene.all.testId("pending-message")).toHaveCount(1),
-      Scene.expectAll(Scene.all.testId("user-message")).toHaveCount(0),
-      Scene.expectAll(Scene.all.testId("message-copy")).toHaveCount(0),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
-    );
-  });
+  it.effect(
+    "draws the queued words in the user's bubble, marked not yet sent, with no copy button",
+    () =>
+      Effect.gen(function* () {
+        const scene = yield* sceneOf(pendingRow());
 
-  it("says the words are sent once the brain has them and their own row has not come", () => {
-    Scene.scene(
-      config(pendingRow(true)),
-      Scene.given(null),
-      Scene.expect(Scene.testId("pending-state")).toHaveText("Sent"),
-      Scene.expectAll(Scene.all.testId("pending-message")).toHaveCount(1),
-      Scene.expectAll(Scene.all.testId("user-message")).toHaveCount(0),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
+        scene
+          .expect(body)
+          .toHaveText("keep the budget under $5")
+          .expect(Locator.testId("pending-state"))
+          .toHaveText("Not sent yet")
+          .expect(Locator.testId("pending-message"))
+          .toHaveCount(1)
+          .expect(Locator.testId("user-message"))
+          .toHaveCount(0)
+          .expect(Locator.testId("message-copy"))
+          .toHaveCount(0)
+          .expectNone();
       })
-    );
-  });
+  );
+
+  it.effect(
+    "says the words are sent once the brain has them and their own row has not come",
+    () =>
+      Effect.gen(function* () {
+        const scene = yield* sceneOf(pendingRow(true));
+
+        scene
+          .expect(Locator.testId("pending-state"))
+          .toHaveText("Sent")
+          .expect(Locator.testId("pending-message"))
+          .toHaveCount(1)
+          .expect(Locator.testId("user-message"))
+          .toHaveCount(0)
+          .expectNone();
+      })
+  );
 });
 
 describe("the user message row", () => {
-  it("shows the typed words and one chip for one photo", () => {
-    Scene.scene(
-      config(userRow(photoTurn)),
-      Scene.given(null),
-      Scene.expectAll(Scene.all.testId("user-message-chip")).toHaveCount(1),
-      Scene.expect(Scene.testId("user-message-chip")).toHaveText(
-        "IMG_0606.jpg"
-      ),
-      Scene.expect(Scene.selector("[data-user-message-body]")).toHaveText(
-        "what word does this show?"
-      ),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
-    );
-  });
+  it.effect("shows the typed words and one chip for one photo", () =>
+    Effect.gen(function* () {
+      const scene = yield* sceneOf(userRow(photoTurn));
+
+      scene
+        .expect(Locator.testId("user-message-chip"))
+        .toHaveCount(1)
+        .expect(Locator.testId("user-message-chip"))
+        .toHaveText("IMG_0606.jpg")
+        .expect(body)
+        .toHaveText("what word does this show?")
+        .expectNone();
+    })
+  );
 });

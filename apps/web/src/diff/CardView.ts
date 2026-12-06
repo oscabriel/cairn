@@ -37,9 +37,8 @@ import {
   summarizeTurnDiffStats,
 } from "@cairn/client-logic/DiffTree";
 import type { DiffStat, DiffTreeNode } from "@cairn/client-logic/DiffTree";
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { icon } from "../composer/Icon.ts";
 import {
@@ -53,67 +52,45 @@ import {
 } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { ChevronRight, File, FileDiff, FolderOpen } from "../ui/Phosphor.ts";
+import { formatCompactCount, hasNonZeroStat } from "./Card.ts";
 import type { ChangedFilesCardInput } from "./Card.ts";
 import { DIFF_PANEL_ENABLED } from "./Panel.ts";
 
 /** Classic's card input, with whether the card is open and what opening or folding it sends. */
-export interface ChangedFilesCardView<
-  Message,
-> extends ChangedFilesCardInput<Message> {
+export interface ChangedFilesCardView<Msg> extends ChangedFilesCardInput<Msg> {
   readonly expanded: boolean;
-  readonly onToggle: Message;
+  readonly onToggle: Msg;
 }
 
-/** True when a stat has something to show. */
-const hasNonZeroStat = (stat: DiffStat): boolean =>
-  stat.additions > 0 || stat.deletions > 0;
-
-/** `1234` as `1.2k`, as classic's card (and t3code) shows large counts. */
-const formatCompactCount = (value: number): string => {
-  const scaled = (divisor: number, suffix: string) => {
-    const amount = value / divisor;
-
-    return `${amount < 10 ? amount.toFixed(1).replace(/\.0$/u, "") : String(Math.round(amount))}${suffix}`;
-  };
-
-  if (value < 1000) {
-    return String(value);
-  }
-
-  return value < 1_000_000 ? scaled(1000, "k") : scaled(1_000_000, "m");
-};
-
 /** `+3 −1`, added in the done tone and removed in the failed tone, with one label for screen readers. */
-export const diffStatLabel = <Message>(
-  h: HtmlBuilder<Message>,
+export const diffStatLabel = <Msg>(
+  h: Html.H<Msg>,
   stat: DiffStat,
   className = ""
-): Html =>
-  h.span(
-    [
-      h.Role("group"),
-      h.AriaLabel(
-        `${String(stat.additions)} additions, ${String(stat.deletions)} deletions`
-      ),
-      h.Class(
-        classNames(
-          "inline-flex shrink-0 items-center gap-(--space-1-5) font-(family-name:--font-code) tabular-nums",
-          TYPE.small,
-          className
-        )
-      ),
-    ],
-    [
-      h.span(
-        [h.AriaHidden(true), h.Class("text-tone-done")],
-        [`+${formatCompactCount(stat.additions)}`]
-      ),
-      h.span(
-        [h.AriaHidden(true), h.Class("text-tone-failed")],
-        [`−${formatCompactCount(stat.deletions)}`]
-      ),
-    ]
-  );
+) =>
+  h.span
+    .attr("role", "group")
+    .attr(
+      "aria-label",
+      `${String(stat.additions)} additions, ${String(stat.deletions)} deletions`
+    )
+    .class(
+      classNames(
+        "inline-flex shrink-0 items-center gap-(--space-1-5) font-(family-name:--font-code) tabular-nums",
+        TYPE.small,
+        className
+      )
+    )
+    .children(
+      h.span
+        .attr("aria-hidden", "true")
+        .class("text-tone-done")
+        .children(`+${formatCompactCount(stat.additions)}`),
+      h.span
+        .attr("aria-hidden", "true")
+        .class("text-tone-failed")
+        .children(`−${formatCompactCount(stat.deletions)}`)
+    );
 
 interface FlatRow {
   readonly node: DiffTreeNode;
@@ -135,79 +112,67 @@ const ROW_CLASS = classNames(
   TYPE.small
 );
 
-const statCell = <Message>(h: HtmlBuilder<Message>, stat: DiffStat): Html =>
-  hasNonZeroStat(stat) ? diffStatLabel(h, stat, "ms-auto") : h.empty;
+const statCell = <Msg>(h: Html.H<Msg>, stat: DiffStat) =>
+  hasNonZeroStat(stat) && diffStatLabel(h, stat, "ms-auto");
 
-const treeRow = <Message>(
-  h: HtmlBuilder<Message>,
+const treeRow = <Msg>(
+  h: Html.H<Msg>,
   row: FlatRow,
   hasDirectories: boolean,
-  onOpen: ChangedFilesCardInput<Message>["onOpen"]
-): Html => {
+  onOpen: ChangedFilesCardInput<Msg>["onOpen"]
+) => {
   const padding = { paddingLeft: `${String(8 + row.depth * 14)}px` };
 
   if (row.node.kind === "directory") {
-    return h.div(
-      [
-        h.DataAttribute("changed-files-directory", row.node.path),
-        h.Class(`${ROW_CLASS} text-ink-3`),
-        h.Style(padding),
-      ],
-      [
+    return h.div
+      .attr("data-changed-files-directory", row.node.path)
+      .class(`${ROW_CLASS} text-ink-3`)
+      .style(padding)
+      .children(
         icon(h, FolderOpen, "folder-open", "size-3.5 shrink-0"),
-        h.span(
-          [h.Class("truncate font-(family-name:--font-code)")],
-          [row.node.name]
-        ),
-        statCell(h, row.node.stat),
-      ]
-    );
+        h.span
+          .class("truncate font-(family-name:--font-code)")
+          .children(row.node.name),
+        statCell(h, row.node.stat)
+      );
   }
 
   const { path } = row.node;
 
   const content = [
-    hasDirectories || row.depth > 0
-      ? h.span([h.AriaHidden(true), h.Class("size-3.5 shrink-0")])
-      : h.empty,
+    (hasDirectories || row.depth > 0) &&
+      h.span.attr("aria-hidden", "true").class("size-3.5 shrink-0"),
     icon(h, File, "file", "size-3.5 shrink-0 text-ink-3"),
-    h.span(
-      [h.Class("min-w-0 truncate font-(family-name:--font-code)")],
-      [row.node.name]
-    ),
+    h.span
+      .class("min-w-0 truncate font-(family-name:--font-code)")
+      .children(row.node.name),
     statCell(h, row.node.stat),
   ];
 
   if (!DIFF_PANEL_ENABLED) {
-    return h.div(
-      [
-        h.DataAttribute("changed-files-file", path),
-        h.Class(`${ROW_CLASS} text-ink-2`),
-        h.Style(padding),
-      ],
-      content
-    );
+    return h.div
+      .attr("data-changed-files-file", path)
+      .class(`${ROW_CLASS} text-ink-2`)
+      .style(padding)
+      .children(...content);
   }
 
-  return h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("changed-files-file", path),
-      h.Class(
-        classNames(
-          ROW_CLASS,
-          "cursor-pointer text-ink-2 hover:bg-select-1 hover:text-ink-1",
-          HIT_HEIGHT,
-          FOCUS_RING_INSET,
-          FEEDBACK_MOTION
-        )
-      ),
-      h.Style(padding),
-      h.AriaLabel(`Open the diff of ${path}`),
-      h.OnClick(onOpen(Option.some(path))),
-    ],
-    content
-  );
+  return h.button
+    .attr("type", "button")
+    .attr("data-changed-files-file", path)
+    .class(
+      classNames(
+        ROW_CLASS,
+        "cursor-pointer text-ink-2 hover:bg-select-1 hover:text-ink-1",
+        HIT_HEIGHT,
+        FOCUS_RING_INSET,
+        FEEDBACK_MOTION
+      )
+    )
+    .style(padding)
+    .attr("aria-label", `Open the diff of ${path}`)
+    .on("click", onOpen(Option.some(path)))
+    .children(...content);
 };
 
 const OPEN_CLASS = classNames(
@@ -220,32 +185,26 @@ const OPEN_CLASS = classNames(
 );
 
 /** The open card's files, as a tree. */
-const filesBody = <Message>(
-  h: HtmlBuilder<Message>,
-  input: ChangedFilesCardView<Message>,
+const filesBody = <Msg>(
+  h: Html.H<Msg>,
+  input: ChangedFilesCardView<Msg>,
   bodyId: string
-): Html => {
+) => {
   const hasDirectories = input.files.some((file) => /[/\\]/u.test(file.path));
   const rows = flatten(buildTurnDiffTree(input.files), 0);
 
-  return h.div(
-    [h.Id(bodyId), h.Class("flex min-w-0 flex-col p-(--space-1)")],
-    [
+  return h.div
+    .id(bodyId)
+    .class("flex min-w-0 flex-col p-(--space-1)")
+    .children(
       ...rows.map((row) => treeRow(h, row, hasDirectories, input.onOpen)),
-      input.moreFiles > 0
-        ? h.p(
-            [
-              h.Class(
-                `px-(--space-2) py-(--space-1-5) text-ink-3 ${TYPE.small}`
-              ),
-            ],
-            [
-              `${String(input.moreFiles)} more file${input.moreFiles === 1 ? "" : "s"} in the diff`,
-            ]
+      input.moreFiles > 0 &&
+        h.p
+          .class(`px-(--space-2) py-(--space-1-5) text-ink-3 ${TYPE.small}`)
+          .children(
+            `${String(input.moreFiles)} more file${input.moreFiles === 1 ? "" : "s"} in the diff`
           )
-        : h.empty,
-    ]
-  );
+    );
 };
 
 /** The summary line: a button that opens or folds the card, the whole line a finger can hit. */
@@ -258,87 +217,69 @@ const SUMMARY_CLASS = classNames(
   FEEDBACK_MOTION
 );
 
-const openDiffButton = <Message>(
-  h: HtmlBuilder<Message>,
-  input: ChangedFilesCardView<Message>
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.AriaLabel("Open diff"),
-      h.Class(OPEN_CLASS),
-      h.OnClick(
-        input.onOpen(
-          Option.map(Option.fromNullishOr(input.files[0]), (file) => file.path)
-        )
-      ),
-    ],
-    [icon(h, FileDiff, "file-diff", ""), "Open diff"]
-  );
+const openDiffButton = <Msg>(
+  h: Html.H<Msg>,
+  input: ChangedFilesCardView<Msg>
+) =>
+  h.button
+    .attr("type", "button")
+    .attr("aria-label", "Open diff")
+    .class(OPEN_CLASS)
+    .on(
+      "click",
+      input.onOpen(
+        Option.map(Option.fromNullishOr(input.files[0]), (file) => file.path)
+      )
+    )
+    .children(icon(h, FileDiff, "file-diff", ""), "Open diff");
 
 /** The changed-files card under a turn, folded or open; nothing when the turn changed no files. */
-export const changedFilesCard = <Message>(
-  h: HtmlBuilder<Message>,
-  input: ChangedFilesCardView<Message>
-): Html => {
+export const changedFilesCard = <Msg>(
+  h: Html.H<Msg>,
+  input: ChangedFilesCardView<Msg>
+) => {
   if (input.files.length === 0 && input.moreFiles === 0) {
-    return h.empty;
+    return null;
   }
 
   const count = input.files.length + input.moreFiles;
   const total = summarizeTurnDiffStats(input.files);
   const bodyId = `changed-files-${String(input.turn)}`;
 
-  const summary = h.button(
-    [
-      h.Type("button"),
-      h.AriaExpanded(input.expanded),
-      ...onlyIf(input.expanded, h.AriaControls(bodyId)),
-      h.DataAttribute("changed-files-toggle", "true"),
-      h.Class(SUMMARY_CLASS),
-      h.OnClick(input.onToggle),
-    ],
-    [
-      h.span(
-        [
-          h.AriaHidden(true),
-          h.Class(
-            `flex size-4 shrink-0 items-center justify-center text-ink-3 transition-transform duration-(--duration-feedback) ${input.expanded ? "rotate-90" : ""}`
-          ),
-        ],
-        [icon(h, ChevronRight, "chevron-right", "size-3")]
-      ),
-      h.span(
-        [h.Class("min-w-0 truncate")],
-        [`${String(count)} changed file${count === 1 ? "" : "s"}`]
-      ),
-      hasNonZeroStat(total) ? diffStatLabel(h, total) : h.empty,
-    ]
-  );
+  const summary = h.button
+    .attr("type", "button")
+    .attr("aria-expanded", input.expanded ? "true" : "false")
+    .attr("aria-controls", input.expanded ? bodyId : undefined)
+    .attr("data-changed-files-toggle", "true")
+    .class(SUMMARY_CLASS)
+    .on("click", input.onToggle)
+    .children(
+      h.span
+        .attr("aria-hidden", "true")
+        .class(
+          `flex size-4 shrink-0 items-center justify-center text-ink-3 transition-transform duration-(--duration-feedback) ${input.expanded ? "rotate-90" : ""}`
+        )
+        .children(icon(h, ChevronRight, "chevron-right", "size-3")),
+      h.span
+        .class("min-w-0 truncate")
+        .children(`${String(count)} changed file${count === 1 ? "" : "s"}`),
+      hasNonZeroStat(total) && diffStatLabel(h, total)
+    );
 
-  return h.div(
-    [
-      h.DataAttribute("testid", "changed-files-card"),
-      h.DataAttribute("changed-files-turn", String(input.turn)),
-      h.DataAttribute(
-        "changed-files-state",
-        input.expanded ? "tree" : "summary"
-      ),
-      h.Class(
-        "mt-(--space-3) w-full min-w-0 max-w-full overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-sunken"
-      ),
-    ],
-    [
-      h.div(
-        [
-          h.DataAttribute("changed-files-header", ""),
-          h.Class(
-            `flex min-w-0 items-center justify-between gap-(--space-2) p-(--space-1) ${input.expanded ? "border-b border-stroke-1" : ""}`
-          ),
-        ],
-        [summary, DIFF_PANEL_ENABLED ? openDiffButton(h, input) : h.empty]
-      ),
-      input.expanded ? filesBody(h, input, bodyId) : h.empty,
-    ]
-  );
+  return h.div
+    .attr("data-testid", "changed-files-card")
+    .attr("data-changed-files-turn", String(input.turn))
+    .attr("data-changed-files-state", input.expanded ? "tree" : "summary")
+    .class(
+      "mt-(--space-3) w-full min-w-0 max-w-full overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-sunken"
+    )
+    .children(
+      h.div
+        .attr("data-changed-files-header", "")
+        .class(
+          `flex min-w-0 items-center justify-between gap-(--space-2) p-(--space-1) ${input.expanded ? "border-b border-stroke-1" : ""}`
+        )
+        .children(summary, DIFF_PANEL_ENABLED && openDiffButton(h, input)),
+      input.expanded && filesBody(h, input, bodyId)
+    );
 };

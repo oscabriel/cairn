@@ -1,8 +1,8 @@
 // Ported from github.com/pingdotgg/t3code, apps/web/src/keybindings.test.ts ("formatShortcutLabel"
 // and the shortcut parsing cases) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: label formats.
-// Removed: event matching (Foldkit matches events), `when` expressions and precedence (not ported,
-// ADR 0050), terminal, preview, script, jump and model picker cases. Added: the Foldkit key strings
-// and the table's commands.
+// Removed: event matching (the shell matches events), `when` expressions and precedence (not
+// ported, ADR 0050), terminal, preview, script, jump and model picker cases. Added: the key the
+// browser reports for a shifted shortcut, and the table's commands.
 //
 // MIT License. Copyright (c) 2026 T3 Tools Inc.
 //
@@ -28,8 +28,8 @@ import {
   formatShortcutLabel,
   KEYBINDINGS,
   parseKeybindingShortcut,
+  shiftedShortcutKey,
   shortcutsFor,
-  toFoldkitKeys,
 } from "./Keybindings.ts";
 import type { KeybindingShortcut } from "./Keybindings.ts";
 
@@ -63,13 +63,13 @@ describe("the key binding table", () => {
     assert.deepStrictEqual(
       KEYBINDINGS.map((binding) => [
         binding.command,
-        toFoldkitKeys(binding.shortcut),
+        formatShortcutLabel(binding.shortcut, true),
       ]),
       [
-        ["chat.new", "Mod+n"],
-        ["chat.new", "Mod+Shift+o"],
-        ["thread.previous", "Mod+Shift+{"],
-        ["thread.next", "Mod+Shift+}"],
+        ["chat.new", "⌘N"],
+        ["chat.new", "⇧⌘O"],
+        ["thread.previous", "⇧⌘["],
+        ["thread.next", "⇧⌘]"],
       ]
     );
   });
@@ -107,13 +107,13 @@ describe(formatShortcutLabel, () => {
   });
 });
 
-describe(toFoldkitKeys, () => {
+describe(shiftedShortcutKey, () => {
   it("names shifted punctuation by the key the browser reports", () => {
-    assert.strictEqual(toFoldkitKeys(shortcut("mod+shift+[")), "Mod+Shift+{");
-    assert.strictEqual(toFoldkitKeys(shortcut("mod+shift+]")), "Mod+Shift+}");
-    assert.strictEqual(toFoldkitKeys(shortcut("mod+shift+s")), "Mod+Shift+s");
-    assert.strictEqual(toFoldkitKeys(shortcut("mod+alt+n")), "Mod+Alt+n");
-    assert.strictEqual(toFoldkitKeys(shortcut("mod++")), "Mod+Plus");
-    assert.strictEqual(toFoldkitKeys(shortcut("ctrl+space")), "Control+Space");
+    assert.strictEqual(shiftedShortcutKey(shortcut("mod+shift+[")), "{");
+    assert.strictEqual(shiftedShortcutKey(shortcut("mod+shift+]")), "}");
+    assert.strictEqual(shiftedShortcutKey(shortcut("mod+shift+s")), "s");
+    assert.strictEqual(shiftedShortcutKey(shortcut("mod+alt+n")), "n");
+    assert.strictEqual(shiftedShortcutKey(shortcut("mod++")), "+");
+    assert.strictEqual(shiftedShortcutKey(shortcut("ctrl+space")), " ");
   });
 });

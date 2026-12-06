@@ -11,11 +11,11 @@ import {
 } from "@cairn/client-logic/ThreadState";
 import { ThreadShell } from "@cairn/protocol/Shell";
 import { Option, Schema } from "effect";
-import { Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { formatDayTime } from "../settings/Time.ts";
 import { banner } from "../ui/Banner.ts";
+import type { Child } from "../ui/Child.ts";
 import type { Tone } from "../ui/Tone.ts";
 import { toneOfThreadTone } from "../ui/Tone.ts";
 
@@ -27,29 +27,21 @@ export type Model = typeof Model.Type;
 /** No thread open. */
 export const initial: Model = { thread: Option.none() };
 
-/** The banner sends nothing. */
-type Message = never;
-
-type H = HtmlBuilder<Message>;
+type H<Msg> = Html.H<Msg>;
 
 const toneOf = (tag: ThreadHold["_tag"]): Tone =>
   toneOfThreadTone(HOLD_LABELS[tag].tone);
 
-const wrap = (h: H, kind: string, body: Html): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "thread-hold"),
-      h.DataAttribute("hold", kind),
-      h.Class(
-        "mx-auto w-full max-w-(--lane-width) px-(--space-3) pt-(--space-2)"
-      ),
-    ],
-    [body]
-  );
+const wrap = <Msg>(h: H<Msg>, kind: string, body: Child<Msg>) =>
+  h.div
+    .attr("data-testid", "thread-hold")
+    .attr("data-hold", kind)
+    .class("mx-auto w-full max-w-(--lane-width) px-(--space-3) pt-(--space-2)")
+    .children(body);
 
-const content = (model: Model, h: H): Html =>
-  Option.match(Option.flatMap(model.thread, threadHold), {
-    onNone: () => h.empty,
+const content = <Msg>(h: H<Msg>, thread: Option.Option<ThreadShell>) =>
+  Option.match(Option.flatMap(thread, threadHold), {
+    onNone: () => null,
     onSome: (hold) =>
       ThreadHold.$match(hold, {
         Limited: ({ resetsAt }) =>
@@ -86,10 +78,16 @@ const content = (model: Model, h: H): Html =>
       }),
   });
 
-/** The banner, embedded by the shell with `h.submodel` above the transcript. */
-export const view = Submodel.defineView<Model>((model, h) =>
-  h.div(
-    [h.DataAttribute("slot", "thread-hold-slot"), h.Class("contents")],
-    [content(model, h)]
-  )
-);
+/** The banner for the open thread's row, drawn by the shell above the transcript. It sends nothing. */
+export const holdBanner = <Msg>(
+  h: H<Msg>,
+  thread: Option.Option<ThreadShell>
+) =>
+  h.div
+    .attr("data-slot", "thread-hold-slot")
+    .class("contents")
+    .children(content(h, thread));
+
+/** The banner for `model`'s thread. */
+export const view = <Msg>(h: H<Msg>, model: Model) =>
+  holdBanner(h, model.thread);

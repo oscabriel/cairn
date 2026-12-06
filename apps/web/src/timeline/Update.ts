@@ -10,10 +10,9 @@ import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import type { EntryId } from "@cairn/protocol/Ids";
 import { ThreadId } from "@cairn/protocol/Ids";
 import { Option, Record, Schema } from "effect";
-import type { Update } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import type { Command } from "effect/ui";
+import { UiStruct } from "effect/ui";
 
-import type { CairnConnectionService } from "../connection/Connection.ts";
 import {
   CopyText,
   ExpireCopied,
@@ -22,7 +21,7 @@ import {
 } from "./Command.ts";
 import type * as ListModel from "./list/Model.ts";
 import * as List from "./list/Update.ts";
-import { Message, OutMessage } from "./Message.ts";
+import { Events, Message } from "./Message.ts";
 import type { Model, QueuedSend, ThreadUi } from "./Model.ts";
 import {
   freshUi,
@@ -34,14 +33,19 @@ import {
 import { itemKeys, transcriptForKeys } from "./Rows.ts";
 import { subagentKeysOf } from "./Subagents.ts";
 
-type UpdateReturn = Update.ReturnWithOutMessage<
-  Model,
-  Message,
-  OutMessage,
-  CairnConnectionService
->;
+/** A Command the transcript's update issues; its services are `timelineCommandLayers`. */
+export type TimelineCommand = Command.Command<Message, LoadEarlier | CopyText>;
 
-type Return = Update.Return<Model, Message, CairnConnectionService>;
+/** What a call into the transcript returns: the next Model and the Commands it issues. */
+export interface Return {
+  readonly model: Model;
+  readonly commands?: ReadonlyArray<TimelineCommand>;
+}
+
+/** What the transcript's update returns: a `Return`, and what it asks of the thread page. */
+export interface UpdateReturn extends Return {
+  readonly outMessage?: Events;
+}
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
@@ -55,21 +59,21 @@ const modifyList = (
   model: Model,
   change: (list: ListModel.Model) => ListModel.Model
 ): Model =>
-  modifyFields(model, { ui: (ui) => modifyFields(ui, { list: change }) });
+  UiStruct.evolve(model, { ui: (ui) => UiStruct.evolve(ui, { list: change }) });
 
 const modifyUi = (
   model: Model,
   change: (ui: ThreadUi) => ThreadUi
 ): Return => ({
-  model: modifyFields(model, { ui: change }),
+  model: UiStruct.evolve(model, { ui: change }),
 });
 
 const copy = (model: Model, rowId: string, text: string): Return => {
   const version = model.copyVersion + 1;
 
   return {
-    model: modifyFields(model, { copyVersion: () => version }),
-    commands: [CopyText({ rowId, text, version })],
+    model: UiStruct.evolve(model, { copyVersion: () => version }),
+    commands: [CopyText.make({ rowId, text, version })],
   };
 };
 
@@ -82,8 +86,10 @@ const completedCopy = (
 ): Return =>
   copied && version === model.copyVersion
     ? {
-        model: modifyFields(model, { copiedRowId: () => Option.some(rowId) }),
-        commands: [ExpireCopied({ version })],
+        model: UiStruct.evolve(model, {
+          copiedRowId: () => Option.some(rowId),
+        }),
+        commands: [ExpireCopied.make({ version })],
       }
     : { model };
 
@@ -99,11 +105,11 @@ const loadEarlier = (
   const request = model.historyRequest + 1;
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       history: () => "loading" as const,
       historyRequest: () => request,
     }),
-    commands: [LoadEarlier({ threadId, request, before })],
+    commands: [LoadEarlier.make({ threadId, request, before })],
   };
 };
 
@@ -119,29 +125,29 @@ const answersLatest = (
 
 /** The transcript's update. */
 export const update = (model: Model, message: Message): UpdateReturn =>
-  Message.match<UpdateReturn>(message, {
+  Message.match(message, {
     GotListMessage: ({ message: listMessage }) => ({
       model: modifyList(model, (list) => List.update(list, listMessage)),
     }),
     ToggledTurnFold: ({ turnId }) =>
       modifyUi(model, (ui) =>
-        modifyFields(ui, { expandedTurnIds: (ids) => toggle(ids, turnId) })
+        UiStruct.evolve(ui, { expandedTurnIds: (ids) => toggle(ids, turnId) })
       ),
     ToggledWorkGroup: ({ groupId }) =>
       modifyUi(model, (ui) =>
-        modifyFields(ui, {
+        UiStruct.evolve(ui, {
           expandedWorkGroupIds: (ids) => toggle(ids, groupId),
         })
       ),
     ToggledUserMessage: ({ rowId }) =>
       modifyUi(model, (ui) =>
-        modifyFields(ui, {
+        UiStruct.evolve(ui, {
           expandedUserMessageIds: (ids) => toggle(ids, rowId),
         })
       ),
     ToggledChangedFiles: ({ rowId }) =>
       modifyUi(model, (ui) =>
-        modifyFields(ui, {
+        UiStruct.evolve(ui, {
           expandedChangedFilesIds: (ids) => toggle(ids, rowId),
         })
       ),
@@ -151,13 +157,15 @@ export const update = (model: Model, message: Message): UpdateReturn =>
     LoadedEarlier: ({ before, page, request, threadId }) =>
       answersLatest(model, threadId, request)
         ? {
-            model: modifyFields(model, { history: () => "idle" as const }),
-            outMessage: OutMessage.ReceivedHistory({ before, page }),
+            model: UiStruct.evolve(model, { history: () => "idle" as const }),
+            outMessage: Events.ReceivedHistory({ before, page }),
           }
         : { model },
     FailedEarlier: ({ request, threadId }) =>
       answersLatest(model, threadId, request)
-        ? { model: modifyFields(model, { history: () => "failed" as const }) }
+        ? {
+            model: UiStruct.evolve(model, { history: () => "failed" as const }),
+          }
         : { model },
     ClickedRetry: ({ attachments, skillRefs, text, threadId, turnId }) =>
       Option.match(decodeThreadId(threadId), {
@@ -171,49 +179,55 @@ export const update = (model: Model, message: Message): UpdateReturn =>
           )
             ? { model }
             : {
-                model: modifyFields(model, {
+                model: UiStruct.evolve(model, {
                   ui: (ui) =>
-                    modifyFields(ui, {
+                    UiStruct.evolve(ui, {
                       retriedTurnId: () => Option.some(turnId),
                     }),
                 }),
                 commands: [
-                  PrepareRetry({ threadId: id, text, attachments, skillRefs }),
+                  PrepareRetry.make({
+                    threadId: id,
+                    text,
+                    attachments,
+                    skillRefs,
+                  }),
                 ],
               },
       }),
     PreparedRetry: ({ item }) => ({
       model,
-      outMessage: OutMessage.RequestedSend({ item }),
+      outMessage: Events.RequestedSend({ item }),
     }),
     ClickedOpenDiff: ({ path, turn }) => ({
       model,
-      outMessage: OutMessage.RequestedDiff({ turn, path }),
+      outMessage: Events.RequestedDiff({ turn, path }),
     }),
     ClickedCopy: ({ rowId, text }) => copy(model, rowId, text),
     CompletedCopy: ({ copied, rowId, version }) =>
       completedCopy(model, rowId, version, copied),
     ExpiredCopied: ({ version }) =>
       version === model.copyVersion
-        ? { model: modifyFields(model, { copiedRowId: () => Option.none() }) }
+        ? {
+            model: UiStruct.evolve(model, { copiedRowId: () => Option.none() }),
+          }
         : { model },
     LoadedLanguage: ({ language }) =>
       model.highlightedLanguages.includes(language)
         ? { model }
         : {
-            model: modifyFields(model, {
+            model: UiStruct.evolve(model, {
               highlightedLanguages: (languages) => [...languages, language],
             }),
           },
     HighlightedCode: ({ language }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         highlightedLanguages: (languages) =>
           languages.includes(language) ? languages : [...languages, language],
         highlightedCode: (count) => count + 1,
       }),
     }),
     FailedLanguage: () => ({ model }),
-    MountedTimer: () => ({ model }),
   });
 
 const saveCurrent = (model: Model): Pick<Model, "saved" | "savedOrder"> => {
@@ -240,7 +254,7 @@ export const informQueued = (
 ): Model =>
   sameSends(model.queuedSends, queuedSends)
     ? model
-    : modifyFields(model, { queuedSends: () => queuedSends });
+    : UiStruct.evolve(model, { queuedSends: () => queuedSends });
 
 /**
  * Shows `threadId`: the current thread's list and open folds are saved, and the new thread's saved
@@ -260,7 +274,7 @@ export const switchThread = (
   const restored = Option.flatMap(threadId, (id) => Record.get(saved, id));
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       threadId: () => threadId,
       ui: () => Option.getOrElse(restored, () => freshUi(threadId)),
       saved: () => saved,
@@ -273,15 +287,35 @@ export const switchThread = (
   };
 };
 
-const viewReplaced = (
-  before: Option.Option<ThreadViewState>,
-  after: Option.Option<ThreadViewState>
+/**
+ * The parts of the page's view whose change replaces rows: how many older entries are paged in
+ * front, and whether more remain. None before the first snapshot.
+ */
+export const HistoryReach = Schema.Option(
+  Schema.Struct({ older: Schema.Int, hasMoreHistory: Schema.Boolean })
+);
+
+export type HistoryReach = typeof HistoryReach.Type;
+
+/** The shape of the page's view `state`. */
+export const historyReachOf = (
+  state: Option.Option<ThreadViewState>
+): HistoryReach =>
+  Option.map(state, (view) => ({
+    older: view.older.length,
+    hasMoreHistory: view.hasMoreHistory,
+  }));
+
+/** True when the view went from `before` to `after` by a snapshot or a page of history. */
+export const rowsReplaced = (
+  before: HistoryReach,
+  after: HistoryReach
 ): boolean =>
   Option.exists(after, (next) =>
     Option.match(before, {
       onNone: () => true,
       onSome: (previous) =>
-        previous.older.length !== next.older.length ||
+        previous.older !== next.older ||
         previous.hasMoreHistory !== next.hasMoreHistory,
     })
   );
@@ -295,7 +329,10 @@ export const afterView = (
   before: Option.Option<ThreadViewState>,
   after: Option.Option<ThreadViewState>
 ): Return => {
-  if (!viewReplaced(before, after) || Option.isNone(model.threadId)) {
+  if (
+    !rowsReplaced(historyReachOf(before), historyReachOf(after)) ||
+    Option.isNone(model.threadId)
+  ) {
     return { model };
   }
 

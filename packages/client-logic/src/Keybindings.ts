@@ -2,10 +2,9 @@
 // the defaults) and apps/web/src/keybindings.ts (labels) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92.
 // Kept: the `mod+shift+[` grammar, t3code's keys for the commands kept, and the macOS and
 // other-platform labels. Changed: the table holds only the commands the shell answers (ADR
-// 0050), and each fires while the user types; a parse failure is `Option.none()`; key events are
-// matched by Foldkit's `streamFromKeyBindings`, so this module turns a shortcut into Foldkit's key
-// grammar instead of matching events itself (the physical-key fallbacks for other layouts are not
-// ported). Not ported: the `when` expression language, user rules and their precedence, and every
+// 0050), and each fires while the user types; a parse failure is `Option.none()`; the shell matches
+// key events against `KeyboardEvent.key` (`shiftedShortcutKey`), so the physical-key fallbacks for
+// other layouts are not ported. Not ported: the `when` expression language, user rules and their precedence, and every
 // command the shell does not answer (settle, pin, undo, the sidebar, diff, model picker and command
 // palette toggles, terminal, preview, script and jump commands).
 //
@@ -209,30 +208,8 @@ const US_SHIFTED_PUNCTUATION = new Map([
   ["/", "?"],
 ]);
 
-/** Keys Foldkit's grammar spells out, because `+` separates and a space is invisible. */
-const FOLDKIT_KEY_NAMES = new Map([
-  [" ", "Space"],
-  ["+", "Plus"],
-]);
-
-/**
- * The chord in Foldkit's key grammar (`Mod+Shift+{`), for `streamFromKeyBindings`, which matches
- * `KeyboardEvent.key`. A shifted punctuation key is named by the character Shift types on a US
- * layout, since that is the key the browser reports.
- */
-export const toFoldkitKeys = (shortcut: KeybindingShortcut): string => {
-  const shifted = shortcut.shiftKey
+/** The `KeyboardEvent.key` string a shortcut matches on a US layout (shifted punctuation mapped). */
+export const shiftedShortcutKey = (shortcut: KeybindingShortcut): string =>
+  shortcut.shiftKey
     ? (US_SHIFTED_PUNCTUATION.get(shortcut.key) ?? shortcut.key)
     : shortcut.key;
-
-  const key = FOLDKIT_KEY_NAMES.get(shifted) ?? shifted;
-
-  return [
-    ...onlyIf(shortcut.modKey, "Mod"),
-    ...onlyIf(shortcut.ctrlKey, "Control"),
-    ...onlyIf(shortcut.metaKey, "Meta"),
-    ...onlyIf(shortcut.altKey, "Alt"),
-    ...onlyIf(shortcut.shiftKey, "Shift"),
-    key,
-  ].join("+");
-};

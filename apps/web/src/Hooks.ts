@@ -3,11 +3,7 @@
 // find elements by, the same hooks t3code's elements carry. Used by tests and judges only, never by
 // a view, so it adds nothing to a bundle.
 
-import { Predicate } from "effect";
-import type { Html } from "foldkit/html";
-
-/** A drawn element: Foldkit's `Html` without its empty case. */
-type VNode = NonNullable<Html>;
+import type { Locator } from "effect/ui/testing";
 
 /** Hooks matched by their whole name; the value names the element. */
 export const HOOK_ATTRIBUTES = [
@@ -50,28 +46,26 @@ const KEYED_BY_VALUE: ReadonlySet<string> = new Set([
   "data-trigger",
 ]);
 
-const keyOf = (name: string, value: string | number | boolean): string =>
-  KEYED_BY_VALUE.has(name) ? `${name}=${String(value)}` : name;
+const keyOf = (name: string, value: string): string =>
+  KEYED_BY_VALUE.has(name) ? `${name}=${value}` : name;
 
 /**
- * Every hook in a rendered tree, as `name=value` for hooks that name their element and `name`
- * for the rest, sorted and without repeats.
+ * Every hook in a rendered `effect/ui` tree (`Locator.Node`), as `name=value` for hooks that name
+ * their element and `name` for the rest, sorted and without repeats.
  */
-export const hooksOf = (root: VNode): ReadonlyArray<string> => {
+export const hooksOf = (root: Locator.Node): ReadonlyArray<string> => {
   const found = new Set<string>();
-  const pending: Array<VNode> = [root];
+  const pending: Array<Locator.Node> = [root];
 
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-    for (const [name, value] of Object.entries(node.data?.attrs ?? {})) {
-      if (isHook(name)) {
+    for (const [name, value] of Object.entries(node.attrs ?? {})) {
+      if (value !== undefined && isHook(name)) {
         found.add(keyOf(name, value));
       }
     }
 
     for (const child of node.children ?? []) {
-      if (!Predicate.isString(child)) {
-        pending.push(child);
-      }
+      pending.push(child);
     }
   }
 

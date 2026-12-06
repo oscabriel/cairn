@@ -683,7 +683,7 @@ const armAdvanceTimer = async (page: Page) => {
     document.addEventListener("keydown", start, { capture: true });
     document.addEventListener("pointerdown", start, { capture: true });
 
-    const watch = () => {
+    const check = () => {
       if (
         stamps.judgePicked === undefined &&
         document.querySelector(
@@ -698,14 +698,26 @@ const armAdvanceTimer = async (page: Page) => {
           ?.textContent === "Name"
       ) {
         stamps.judgeAdvanced = String(performance.now());
+        observer.disconnect();
 
-        return;
+        return true;
       }
 
-      requestAnimationFrame(watch);
+      return false;
     };
 
-    requestAnimationFrame(watch);
+    const observer = new MutationObserver(() => {
+      check();
+    });
+
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["aria-pressed"],
+    });
+    check();
   });
 };
 
@@ -766,7 +778,7 @@ const cardQuestion = async (browser: Browser, url: string, width: number) => {
 
     expect(
       stamps.picked < stamps.advanced,
-      "the pick was not marked before the card moved"
+      `the pick was not marked before the card moved (${JSON.stringify(stamps)})`
     );
     expect(
       advanceMs >= 150 && advanceMs <= 1500,

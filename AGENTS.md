@@ -20,6 +20,7 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 | pi-durable behind one Effect boundary service | A folder boundary the lint enforces | Coding standard S42 |
 | Executor as a systemd user unit running `docker run` | Declared in an Alchemy Docker stack, `stacks/home.ts` | ADR 0057 |
 | Bases keyed by base commit | Reused across commits (proposed) | `docs/phase-3/plan.md` section 1 |
+| Frontend: Foldkit | `effect/ui`, inside `effect` from 4.2.0 (proposed) | ADR 0058 |
 
 ## Words
 

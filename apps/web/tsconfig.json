@@ -5,5 +5,5 @@
     "types": ["vite/client"]
   },
   // The Vite and Vitest configs run in Node; the root tsconfig checks them with Node's types.
-  "include": ["src", "vitest.setup.ts"]
+  "include": ["src"]
 }

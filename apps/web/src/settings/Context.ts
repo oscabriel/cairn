@@ -1,5 +1,5 @@
 // What the root tells the settings page, built from what the root already holds: the epoch and its
-// client, whether the route is the settings page, and the projects the Skills section can show.
+// client, the projects the Skills section can show, and whether the keys read as a Mac's.
 
 import type { ShellSnapshot } from "@cairn/protocol/Shell";
 import { Equal, Option } from "effect";
@@ -10,7 +10,7 @@ import type { SettingsContext } from "./Model.ts";
 export interface SettingsInputs {
   readonly epoch: number;
   readonly hasClient: boolean;
-  readonly isOpen: boolean;
+  readonly isMac: boolean;
   readonly shell: Option.Option<ShellSnapshot>;
 }
 
@@ -18,7 +18,7 @@ export interface SettingsInputs {
 export const settingsContextOf = (inputs: SettingsInputs): SettingsContext => ({
   epoch: inputs.epoch,
   hasClient: inputs.hasClient,
-  isOpen: inputs.isOpen,
+  isMac: inputs.isMac,
   projects: Option.match(inputs.shell, {
     onNone: () => [],
     onSome: (shell) =>
@@ -36,5 +36,5 @@ export const sameSettingsContext = (
 ): boolean =>
   left.epoch === right.epoch &&
   left.hasClient === right.hasClient &&
-  left.isOpen === right.isOpen &&
+  left.isMac === right.isMac &&
   Equal.equals(left.projects, right.projects);

@@ -3,7 +3,7 @@
 // its geometry, else the visual-viewport heuristic (adapted by t3code from Ionic's keyboard assist,
 // MIT, Copyright (c) 2015-present Drifty Co.): the keyboard is open after the viewport shrinks by
 // more than 150 px at the same width, and closed when the viewport is back to the window's height;
-// desktops never have one. Changed: a Stream for a Foldkit Subscription instead of a React store.
+// desktops never have one. Changed: a Stream for an effect/ui Subscription instead of a React store.
 //
 // MIT License. Copyright (c) 2026 T3 Tools Inc.
 //

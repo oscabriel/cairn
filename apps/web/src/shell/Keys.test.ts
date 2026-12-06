@@ -7,12 +7,14 @@
 import { NOW, shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { Option, Predicate } from "effect";
+import { HtmlKeyboard } from "effect/ui/html";
 import { assert, describe, it } from "vitest";
 
-import { AppRoute, draftRouter } from "../Route.ts";
+import { AppRoute, draftHref } from "../Route.ts";
 import { drawnRowsOf, keyBindings, keyboardRowsOf } from "./Keys.ts";
-import { Message, OutMessage } from "./Message.ts";
+import { Events, Message } from "./Message.ts";
 import type { ShortcutCommand } from "./Message.ts";
+import { MenuTarget } from "./Model.ts";
 import type { Model } from "./Model.ts";
 import {
   CAIRN,
@@ -24,6 +26,7 @@ import {
   SCRATCH_THREAD,
   shellModelOn,
 } from "./ShellFixtures.ts";
+import { shortcutsOf } from "./Subscription.ts";
 import { inform, update } from "./Update.ts";
 
 const managedAt = (index: number): ThreadShell => {
@@ -47,7 +50,7 @@ const running = managedAt(1);
 const held = managedAt(3);
 
 const onThread = (thread: Pick<ThreadShell, "id">) =>
-  shellModelOn(AppRoute.Thread({ threadId: thread.id }));
+  shellModelOn(AppRoute.Thread({ params: { threadId: thread.id } }));
 
 const press = (model: Model, command: ShortcutCommand) =>
   update(model, Message.PressedShortcut({ command }));
@@ -57,23 +60,58 @@ const destination = (
   model: Model,
   command: ShortcutCommand
 ): Option.Option<string> => {
-  const { outMessage } = press(model, command);
+  const { event } = press(model, command);
 
-  return outMessage !== undefined &&
-    Predicate.isTagged(outMessage, "RequestedNavigate")
-    ? Option.some(outMessage.url)
+  return event !== undefined && Predicate.isTagged(event, "RequestedNavigate")
+    ? Option.some(event.url)
     : Option.none();
 };
 
 const pathOf = (threadId: string) => `/t/${threadId}`;
 
+/** A row's chord as the table spells it: its modifiers, then the key the browser reports. */
+const chordOf = (row: HtmlKeyboard.Shortcut<Message>): string =>
+  [
+    row.mod === true ? "Mod" : null,
+    row.ctrl === true ? "Control" : null,
+    row.meta === true ? "Meta" : null,
+    row.alt === true ? "Alt" : null,
+    row.shift === true ? "Shift" : null,
+    row.key,
+  ]
+    .filter(Predicate.isNotNull)
+    .join("+");
+
+/** A keydown on the page with `key` and its modifiers, as the browser reports it. */
+const keydown = (
+  key: string,
+  modifiers: Partial<Record<"ctrl" | "meta" | "shift" | "alt", boolean>>,
+  editable = false
+) => ({
+  key,
+  code: "",
+  ctrl: modifiers.ctrl ?? false,
+  meta: modifiers.meta ?? false,
+  shift: modifiers.shift ?? false,
+  alt: modifiers.alt ?? false,
+  repeat: false,
+  composing: false,
+  editable,
+  selectionStart: null,
+  selectionEnd: null,
+  modal: false,
+  defaultPrevented: false,
+});
+
 describe("the key bindings", () => {
   it("bind only the commands the shell answers", () => {
-    const keys = keyBindings.map((binding) => binding.keys);
+    const keys = keyBindings.map(chordOf);
 
     assert.deepStrictEqual(keys, [
       "Mod+n",
+      "Mod+N",
       "Mod+Shift+o",
+      "Mod+Shift+O",
       "Mod+Shift+{",
       "Mod+Shift+}",
     ]);
@@ -108,6 +146,54 @@ describe("the key bindings", () => {
   });
 });
 
+describe("the shell's keys on the page", () => {
+  it("answer each chord as the browser reports it, even while the user types", () => {
+    const answer = HtmlKeyboard.shortcuts(shortcutsOf(onProjectThread));
+
+    assert.deepStrictEqual(
+      answer(keydown("O", { ctrl: true, shift: true }, true)),
+      Message.PressedShortcut({ command: "chat.new" })
+    );
+    assert.deepStrictEqual(
+      answer(keydown("n", { meta: true })),
+      Message.PressedShortcut({ command: "chat.new" })
+    );
+    assert.deepStrictEqual(
+      answer(keydown("}", { ctrl: true, shift: true })),
+      Message.PressedShortcut({ command: "thread.next" })
+    );
+    assert.isUndefined(answer(keydown("n", {})));
+  });
+
+  it("show or hide the scratch thread on Cmd+J or Ctrl+J, even over a dialog", () => {
+    const answer = HtmlKeyboard.shortcuts(shortcutsOf(onProjectThread));
+
+    for (const modifiers of [{ ctrl: true }, { meta: true }]) {
+      assert.deepStrictEqual(
+        answer({ ...keydown("j", modifiers, true), modal: true }),
+        Message.PressedScratchShortcut()
+      );
+    }
+  });
+
+  it("close an open menu on Escape, and leave Escape alone otherwise", () => {
+    const withMenu = update(
+      onProjectThread,
+      Message.ClickedMenu({ target: MenuTarget.Project({ projectId: CAIRN }) })
+    ).model;
+
+    assert.deepStrictEqual(
+      HtmlKeyboard.shortcuts(shortcutsOf(withMenu))(keydown("Escape", {})),
+      Message.PressedEscape()
+    );
+    assert.isUndefined(
+      HtmlKeyboard.shortcuts(shortcutsOf(onProjectThread))(
+        keydown("Escape", {})
+      )
+    );
+  });
+});
+
 describe("Previous and Next thread", () => {
   it("walk the rows the sidebar draws, top to bottom", () => {
     assert.deepStrictEqual(
@@ -132,7 +218,7 @@ describe("Previous and Next thread", () => {
 
     // The scratch thread has no row in the list, so the keys do nothing from it.
     const onScratch = shellModelOn(
-      AppRoute.Thread({ threadId: SCRATCH_THREAD })
+      AppRoute.Thread({ params: { threadId: SCRATCH_THREAD } })
     );
 
     assert.isTrue(Option.isNone(destination(onScratch, "thread.next")));
@@ -179,15 +265,15 @@ describe("Previous and Next thread", () => {
       ...folded,
       context: {
         ...folded.context,
-        route: AppRoute.Thread({ threadId: held.id }),
+        route: AppRoute.Thread({ params: { threadId: held.id } }),
       },
     };
 
     const pressed = press(onHeld, "thread.next");
 
     assert.deepStrictEqual(
-      pressed.outMessage,
-      OutMessage.RequestedNavigate({ url: pathOf(earlier.id) })
+      pressed.event,
+      Events.RequestedNavigate({ url: pathOf(earlier.id) })
     );
     assert.isTrue(
       Option.exists(
@@ -214,10 +300,13 @@ describe("New thread", () => {
     const draftId = asking.id;
 
     // A draft of a project with no project thread: the sidebar shows that project.
-    const onMyrDraft = inform(shellModelOn(AppRoute.Draft({ draftId })), {
-      ...shellModelOn(AppRoute.Draft({ draftId })).context,
-      draftProjectId: Option.some(MYR),
-    }).model;
+    const onMyrDraft = inform(
+      shellModelOn(AppRoute.Draft({ params: { draftId } })),
+      {
+        ...shellModelOn(AppRoute.Draft({ params: { draftId } })).context,
+        draftProjectId: Option.some(MYR),
+      }
+    ).model;
 
     // Settings, with a project picked on the rail that has no project thread.
     const onSettings: Model = {
@@ -231,17 +320,17 @@ describe("New thread", () => {
     ] as const) {
       const pressed = press(model, "chat.new");
 
-      assert.isUndefined(pressed.outMessage);
+      assert.isUndefined(pressed.event);
       assert.deepStrictEqual(
         (pressed.commands ?? []).map(({ name }) => name),
-        ["PrepareProjectDraft"]
+        ["cairn/shell/PrepareProjectDraft"]
       );
       assert.deepStrictEqual(
         update(
           pressed.model,
           Message.PreparedProjectDraft({ projectId, draftId })
-        ).outMessage,
-        OutMessage.RequestedProjectDraft({ projectId, draftId })
+        ).event,
+        Events.RequestedProjectDraft({ projectId, draftId })
       );
     }
   });
@@ -249,7 +338,7 @@ describe("New thread", () => {
   it("stays put on the project thread itself", () => {
     const pressed = press(onProjectThread, "chat.new");
 
-    assert.isUndefined(pressed.outMessage);
+    assert.isUndefined(pressed.event);
     assert.lengthOf(pressed.commands ?? [], 0);
   });
 
@@ -275,7 +364,7 @@ describe("New thread", () => {
 
     assert.deepStrictEqual(
       (inProject.commands ?? []).map(({ name }) => name),
-      ["PrepareProjectDraft"]
+      ["cairn/shell/PrepareProjectDraft"]
     );
 
     const scratchOnly = withProjects(
@@ -286,14 +375,14 @@ describe("New thread", () => {
 
     assert.deepStrictEqual(
       (pressed.commands ?? []).map(({ name }) => name),
-      ["PrepareDraft"]
+      ["cairn/shell/PrepareDraft"]
     );
 
     const draftId = asking.id;
 
     assert.deepStrictEqual(
-      update(scratchOnly, Message.PreparedDraft({ draftId })).outMessage,
-      OutMessage.RequestedNavigate({ url: draftRouter({ draftId }) })
+      update(scratchOnly, Message.PreparedDraft({ draftId })).event,
+      Events.RequestedNavigate({ url: draftHref(draftId) })
     );
   });
 });

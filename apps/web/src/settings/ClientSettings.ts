@@ -128,33 +128,47 @@ export const parseClientSettings = (json: string): ClientSettings =>
     () => DEFAULT_CLIENT_SETTINGS
   );
 
+/** Reads this device's settings from `store`; nothing saved, or nothing readable, gives the defaults. */
+export const loadClientSettingsFrom = (
+  store: KeyValueStore.KeyValueStore
+): Effect.Effect<ClientSettings> =>
+  store.get(CLIENT_SETTINGS_STORAGE_KEY).pipe(
+    Effect.map((saved) =>
+      Option.match(Option.fromUndefinedOr(saved), {
+        onNone: () => DEFAULT_CLIENT_SETTINGS,
+        onSome: parseClientSettings,
+      })
+    ),
+    Effect.orElseSucceed(() => DEFAULT_CLIENT_SETTINGS)
+  );
+
 /** Reads this device's settings; nothing saved, or nothing readable, gives the defaults. */
 export const loadClientSettings: Effect.Effect<
   ClientSettings,
   never,
   KeyValueStore.KeyValueStore
-> = Effect.gen(function* () {
-  const store = yield* KeyValueStore.KeyValueStore;
-  const saved = yield* store.get(CLIENT_SETTINGS_STORAGE_KEY);
+> = Effect.flatMap(KeyValueStore.KeyValueStore, loadClientSettingsFrom);
 
-  return Option.match(Option.fromUndefinedOr(saved), {
-    onNone: () => DEFAULT_CLIENT_SETTINGS,
-    onSome: parseClientSettings,
-  });
-}).pipe(Effect.orElseSucceed(() => DEFAULT_CLIENT_SETTINGS));
-
-/** Saves this device's settings; a full or refused storage answers false. */
-export const saveClientSettings = (
+/** Saves this device's settings to `store`; a full or refused storage answers false. */
+export const saveClientSettingsTo = (
+  store: KeyValueStore.KeyValueStore,
   settings: ClientSettings
-): Effect.Effect<boolean, never, KeyValueStore.KeyValueStore> =>
+): Effect.Effect<boolean> =>
   Effect.gen(function* () {
-    const store = yield* KeyValueStore.KeyValueStore;
     const json = yield* encodeClientSettingsJson(settings);
 
     yield* store.set(CLIENT_SETTINGS_STORAGE_KEY, json);
 
     return true;
   }).pipe(Effect.orElseSucceed(() => false));
+
+/** Saves this device's settings; a full or refused storage answers false. */
+export const saveClientSettings = (
+  settings: ClientSettings
+): Effect.Effect<boolean, never, KeyValueStore.KeyValueStore> =>
+  Effect.flatMap(KeyValueStore.KeyValueStore, (store) =>
+    saveClientSettingsTo(store, settings)
+  );
 
 /** The settings a switch turns on and off. */
 export const BooleanSettingKey = Schema.Literals([

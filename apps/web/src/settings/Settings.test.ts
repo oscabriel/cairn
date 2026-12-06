@@ -1,21 +1,27 @@
-// Scene tests for the settings page, plus the client settings' decoding: defaults for what is
-// missing, and a corrupt saved value that leaves the page on its defaults instead of failing.
+// Tests for this device's settings and the settings page. The settings component (`Settings.ts`)
+// is tested as a Story and through its pure update; the page's update as a pure function of the
+// root's context, and its view through `HtmlScene` over the settings component's shared Model.
+// The client settings' decoding: defaults for what is missing, and a corrupt saved value that
+// leaves the page on its defaults instead of failing.
 
 import { skillsPromptTokens } from "@cairn/client-logic/SkillsPrompt";
+import type { ExecutorStatus } from "@cairn/protocol/Executor";
 import { ProjectId } from "@cairn/protocol/Ids";
+import type { ModelCatalog, ProviderStatus } from "@cairn/protocol/Models";
 import type { ServerSettings } from "@cairn/protocol/Settings";
+import type { SkillList } from "@cairn/protocol/Skills";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
+import type { UsageSnapshot } from "@cairn/protocol/Usage";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Option, Predicate } from "effect";
 import { KeyValueStore } from "effect/persistence";
-import * as AsyncData from "foldkit/asyncData";
-import * as Scene from "foldkit/scene";
+import { Command } from "effect/ui";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator, Story } from "effect/ui/testing";
 
-import { Message as ComposerMessage } from "../composer/Message.ts";
-import { defaultSettings as defaultComposerSettings } from "../composer/Model.ts";
-import { Message as RootMessage } from "../Message.ts";
-import { liveModel } from "../TestFixtures.ts";
-import { update as rootUpdate } from "../Update.ts";
+import * as AsyncData from "../AsyncData.ts";
+import { PushStatus } from "../push/Model.ts";
+import { PushComponent } from "../push/Push.ts";
 import {
   CLIENT_SETTINGS_STORAGE_KEY,
   DEFAULT_CLIENT_SETTINGS,
@@ -29,14 +35,17 @@ import {
   FetchProviders,
   FetchServerSettings,
   FetchSkills,
+  LoadClientSettings,
   SaveClientSettings,
   UpdateServerSettings,
 } from "./Command.ts";
-import { Message } from "./Message.ts";
-import { initial } from "./Model.ts";
-import type { Model } from "./Model.ts";
-import { inform, update } from "./Update.ts";
-import { view } from "./View.ts";
+import { Message, OwnerMessage } from "./Message.ts";
+import { initial, initialOwner } from "./Model.ts";
+import type { Model, OwnerModel, SettingsContext } from "./Model.ts";
+import { SettingsPageNoDeps } from "./Page.ts";
+import { SettingsComponent } from "./Settings.ts";
+import { inform, update, updateOwner } from "./Update.ts";
+import type { UpdateReturn } from "./Update.ts";
 
 const projectId = ProjectId.make("prj_cairn");
 
@@ -50,106 +59,212 @@ const server: ServerSettings = {
 
 const resetAt = DateTime.makeUnsafe("2026-10-22T15:00:00Z");
 
-/** An open page on epoch 3 whose sections all answered. */
-const loaded: Model = {
-  ...initial,
-  context: {
-    epoch: 3,
-    hasClient: true,
-    isOpen: true,
-    projects: [{ id: projectId, title: "cairn" }],
-  },
-  loadedEpoch: Option.some(3),
-  clientLoaded: true,
-  server: AsyncData.succeed(server),
-  catalog: AsyncData.succeed({
-    models: [
-      {
-        provider: "claude-bridge",
-        modelId: "claude-haiku-5-5",
-        name: "Claude Haiku 5.5",
-        thinkingLevels: ["off", "high"],
-        acceptsImages: true,
-        contextWindow: Option.some(200_000),
-        available: true,
-      },
-    ],
-    defaults: {
-      model: { provider: "claude-bridge", modelId: "claude-haiku-5-5" },
-      thinkingLevel: "medium",
-    },
-  }),
-  providers: AsyncData.succeed([
+const catalog: ModelCatalog = {
+  models: [
     {
       provider: "claude-bridge",
-      name: "Claude",
-      credential: "subscription",
-      state: "ready",
-      detail: Option.none(),
+      modelId: "claude-haiku-5-5",
+      name: "Claude Haiku 5.5",
+      thinkingLevels: ["off", "high"],
+      acceptsImages: true,
+      contextWindow: Option.some(200_000),
+      available: true,
     },
-    {
-      provider: "openai-codex",
-      name: "OpenAI Codex",
-      credential: "none",
-      state: "missing",
-      detail: Option.some("No credential in pi's auth.json."),
-    },
-  ]),
-  executor: AsyncData.succeed({
-    state: "needs-sign-in",
-    detail: Option.some("Executor asked Cairn to sign in again."),
-    checkedAt: Option.none(),
-  }),
-  skillsProject: Option.some(projectId),
-  skills: AsyncData.succeed({
-    skills: [
-      {
-        name: "tdd",
-        description: "Test-driven development.",
-        source: "user",
-        modelInvocable: true,
-      },
-      {
-        name: "deploy",
-        description: "Deploys the app.",
-        source: "project",
-        modelInvocable: false,
-      },
-    ],
-  }),
-  usage: Option.some({
-    providers: [
-      {
-        provider: "claude-bridge",
-        reading: "read",
-        windows: [
-          {
-            id: "five_hour",
-            label: "Session",
-            used: Option.some(0.42),
-            resetsAt: Option.some(resetAt),
-            exhausted: false,
-          },
-          {
-            id: "seven_day",
-            label: "Weekly",
-            used: Option.none(),
-            resetsAt: Option.none(),
-            exhausted: false,
-          },
-        ],
-        checkedAt: Option.none(),
-      },
-    ],
-  }),
+  ],
+  defaults: {
+    model: { provider: "claude-bridge", modelId: "claude-haiku-5-5" },
+    thinkingLevel: "medium",
+  },
 };
 
-const sceneView = Scene.withViewInputs(view, {
-  notifications: () => null,
-  isMac: false,
-});
+const providers: ReadonlyArray<ProviderStatus> = [
+  {
+    provider: "claude-bridge",
+    name: "Claude",
+    credential: "subscription",
+    state: "ready",
+    detail: Option.none(),
+  },
+  {
+    provider: "openai-codex",
+    name: "OpenAI Codex",
+    credential: "none",
+    state: "missing",
+    detail: Option.some("No credential in pi's auth.json."),
+  },
+];
 
-const config = { update, view: sceneView() };
+const executor: ExecutorStatus = {
+  state: "needs-sign-in",
+  detail: Option.some("Executor asked Cairn to sign in again."),
+  checkedAt: Option.none(),
+};
+
+const skills: SkillList = {
+  skills: [
+    {
+      name: "tdd",
+      description: "Test-driven development.",
+      source: "user",
+      modelInvocable: true,
+    },
+    {
+      name: "deploy",
+      description: "Deploys the app.",
+      source: "project",
+      modelInvocable: false,
+    },
+  ],
+};
+
+const usage: UsageSnapshot = {
+  providers: [
+    {
+      provider: "claude-bridge",
+      reading: "read",
+      windows: [
+        {
+          id: "five_hour",
+          label: "Session",
+          used: Option.some(0.42),
+          resetsAt: Option.some(resetAt),
+          exhausted: false,
+        },
+        {
+          id: "seven_day",
+          label: "Weekly",
+          used: Option.none(),
+          resetsAt: Option.none(),
+          exhausted: false,
+        },
+      ],
+      checkedAt: Option.none(),
+    },
+  ],
+};
+
+/** The root's context: epoch 3, a live client, one project. */
+const context: SettingsContext = {
+  epoch: 3,
+  hasClient: true,
+  projects: [{ id: projectId, title: "cairn" }],
+  isMac: false,
+};
+
+/** The settings component after storage was read and the plan windows arrived. */
+const owner: OwnerModel = {
+  clientLoaded: true,
+  client: DEFAULT_CLIENT_SETTINGS,
+  usage: Option.some(usage),
+  notice: Option.none(),
+};
+
+/** A page on epoch 3 whose sections all answered its first read. */
+const loaded: Model = {
+  ...initial,
+  loadedEpoch: Option.some(3),
+  serverAsked: 1,
+  serverShown: 1,
+  server: AsyncData.succeed(server),
+  catalog: AsyncData.succeed(catalog),
+  providers: AsyncData.succeed(providers),
+  executor: AsyncData.succeed(executor),
+  skillsProject: Option.some(projectId),
+  skills: AsyncData.succeed(skills),
+};
+
+/** The names of a step's Commands, sorted. */
+const names = (step: UpdateReturn): ReadonlyArray<string> =>
+  step.commands.map((command) => command.name).toSorted();
+
+type PageCommand = UpdateReturn["commands"][number];
+
+/** Runs messages through the page's update over `on`, keeping every step's Commands. */
+const runOn = (
+  on: SettingsContext,
+  model: Model,
+  messages: ReadonlyArray<Message>
+) => {
+  let current = model;
+  const commands: Array<PageCommand> = [];
+
+  for (const message of messages) {
+    const next = update(current, on, message);
+
+    current = next.model;
+    commands.push(...next.commands);
+  }
+
+  return { model: current, commands };
+};
+
+/** Runs messages through the page's update over `context`. */
+const run = (model: Model, ...messages: ReadonlyArray<Message>) =>
+  runOn(context, model, messages);
+
+/** A Command's `request` number, when it has one. */
+const requestOf = (command: PageCommand): Option.Option<number> =>
+  Predicate.hasProperty(command, "args") &&
+  Predicate.hasProperty(command.args, "request") &&
+  Predicate.isNumber(command.args.request)
+    ? Option.some(command.args.request)
+    : Option.none();
+
+/** A Command's `projectId`, when it has one. */
+const projectOf = (command: PageCommand): Option.Option<string> =>
+  Predicate.hasProperty(command, "args") &&
+  Predicate.hasProperty(command.args, "projectId") &&
+  Predicate.isString(command.args.projectId)
+    ? Option.some(command.args.projectId)
+    : Option.none();
+
+/** The `request` numbers of the Commands named `name` among `commands`. */
+const requestsOf = (
+  commands: ReadonlyArray<PageCommand>,
+  name: string
+): ReadonlyArray<number> =>
+  commands
+    .filter((command) => command.name === name)
+    .flatMap((command) => Option.toArray(requestOf(command)));
+
+/** A keyboard row of the settings page. */
+const keyRow = (id: string) => Locator.attr("data-settings-row", id);
+
+/** Mounts the page on `context` over `owner`, and answers its first read of every section. */
+const loadedPage = (shared: OwnerModel = owner) =>
+  Effect.map(HtmlScene.make(SettingsPageNoDeps, context), (s) =>
+    s
+      .shared(SettingsComponent, shared)
+      .shared(PushComponent, {
+        support: Option.some("supported" as const),
+        permission: "granted",
+        status: PushStatus.Off(),
+      })
+      .resolve(
+        FetchServerSettings,
+        Message.ReceivedServerSettings({
+          epoch: 3,
+          request: 1,
+          settings: server,
+        })
+      )
+      .resolve(FetchCatalog, Message.ReceivedCatalog({ epoch: 3, catalog }))
+      .resolve(
+        FetchProviders,
+        Message.ReceivedProviders({ epoch: 3, providers })
+      )
+      .resolve(
+        FetchExecutorStatus,
+        Message.ReceivedExecutorStatus({ epoch: 3, status: executor })
+      )
+      .resolve(
+        FetchSkills,
+        Message.ReceivedSkills({ epoch: 3, projectId, skills })
+      )
+  );
+
+const containing = (text: string): RegExp =>
+  new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u");
 
 describe("client settings", () => {
   it("decode missing keys to their defaults", () => {
@@ -201,223 +316,287 @@ describe("client settings", () => {
   );
 });
 
-const fromSettings = (message: Message) =>
-  RootMessage.GotSettingsMessage({ message });
+describe("the settings component", () => {
+  it.effect("reads this device's settings on mount and applies them", () =>
+    Effect.gen(function* () {
+      const chosen = {
+        ...DEFAULT_CLIENT_SETTINGS,
+        sendShortcut: "mod-enter" as const,
+        followUpBehavior: "steer" as const,
+      };
 
-describe("the composer's send settings", () => {
-  it("follow the Send shortcut and Follow-up behaviour chosen in Settings", () => {
-    const withChoice = rootUpdate(
-      liveModel(0),
-      fromSettings(
-        Message.LoadedClientSettings({
-          settings: {
-            ...DEFAULT_CLIENT_SETTINGS,
-            sendShortcut: "mod-enter",
-            followUpBehavior: "steer",
-          },
-        })
-      )
-    ).model;
+      const s = yield* Story.make(SettingsComponent, {
+        epoch: 0,
+        hasClient: false,
+      });
 
-    assert.strictEqual(withChoice.composer.settings.sendShortcut, "mod-enter");
-    assert.strictEqual(withChoice.composer.settings.followUpBehavior, "steer");
+      s.expectExact(LoadClientSettings)
+        .resolve(
+          LoadClientSettings,
+          OwnerMessage.LoadedClientSettings({ settings: chosen })
+        )
+        .expectExact(ApplyClientSettings)
+        .resolve(ApplyClientSettings, OwnerMessage.AppliedClientSettings());
 
-    // The composer's own saved copy, answering late, does not undo the choice.
-    const late = rootUpdate(
-      withChoice,
-      RootMessage.GotComposerMessage({
-        message: ComposerMessage.LoadedSettings({
-          settings: defaultComposerSettings,
-        }),
+      assert.isTrue(s.model.clientLoaded);
+      assert.deepStrictEqual(s.model.client, chosen);
+    })
+  );
+
+  // The composer reads the Send shortcut and Follow-up behaviour from the component's shared Model.
+  it("applies and saves a setting chosen on the page, keeping the others", () => {
+    const withChoice = updateOwner(
+      { ...initialOwner, clientLoaded: true },
+      OwnerMessage.LoadedClientSettings({
+        settings: {
+          ...DEFAULT_CLIENT_SETTINGS,
+          sendShortcut: "mod-enter",
+          followUpBehavior: "steer",
+        },
       })
     ).model;
 
-    assert.strictEqual(late.composer.settings.followUpBehavior, "steer");
+    const chosen = updateOwner(
+      withChoice,
+      OwnerMessage.SelectedClientSetting({
+        key: "followUpBehavior",
+        value: "queue",
+      })
+    );
 
-    const chosen = rootUpdate(
-      late,
-      fromSettings(
-        Message.SelectedClientSetting({
+    assert.strictEqual(chosen.model.client.followUpBehavior, "queue");
+    assert.strictEqual(chosen.model.client.sendShortcut, "mod-enter");
+    assert.deepStrictEqual(
+      chosen.commands.map((command) => command.name),
+      [Command.nameOf(ApplyClientSettings), Command.nameOf(SaveClientSettings)]
+    );
+
+    // The same choice again changes nothing.
+    assert.lengthOf(
+      updateOwner(
+        chosen.model,
+        OwnerMessage.SelectedClientSetting({
           key: "followUpBehavior",
           value: "queue",
         })
-      )
+      ).commands,
+      0
+    );
+  });
+
+  it("keeps the plan windows' newest frame and says when a setting was not kept", () => {
+    const framed = updateOwner(
+      initialOwner,
+      OwnerMessage.ReceivedUsage({ usage })
     ).model;
 
-    assert.strictEqual(chosen.composer.settings.followUpBehavior, "queue");
-    assert.strictEqual(chosen.composer.settings.sendShortcut, "mod-enter");
+    assert.deepStrictEqual(framed.usage, Option.some(usage));
+
+    const unsaved = updateOwner(
+      framed,
+      OwnerMessage.SavedClientSettings({ saved: false })
+    ).model;
+
+    assert.isTrue(Option.isSome(unsaved.notice));
+    assert.isTrue(
+      Option.isNone(
+        updateOwner(unsaved, OwnerMessage.DismissedNotice()).model.notice
+      )
+    );
   });
 });
 
 describe("the settings page", () => {
-  it("asks the brain for every section when it opens on a client", () => {
-    const result = inform(
-      { ...initial, clientLoaded: true },
-      {
-        epoch: 2,
-        hasClient: true,
-        isOpen: true,
-        projects: [{ id: projectId, title: "cairn" }],
-      }
-    );
+  it("asks the brain for every section when it mounts on a client", () => {
+    const result = inform(initial, context);
 
     assert.deepStrictEqual(
-      (result.commands ?? []).map((command) => command.name).toSorted(),
+      names(result),
       [
-        FetchCatalog.name,
-        FetchExecutorStatus.name,
-        FetchProviders.name,
-        FetchServerSettings.name,
-        FetchSkills.name,
+        Command.nameOf(FetchCatalog),
+        Command.nameOf(FetchExecutorStatus),
+        Command.nameOf(FetchProviders),
+        Command.nameOf(FetchServerSettings),
+        Command.nameOf(FetchSkills),
       ].toSorted()
     );
-    assert.isTrue(Option.contains(result.model.loadedEpoch, 2));
+    assert.isTrue(Option.contains(result.model.loadedEpoch, 3));
     assert.isTrue(Option.contains(result.model.skillsProject, projectId));
+  });
+
+  it("asks nothing again for the same context, and everything again on a new epoch", () => {
+    assert.lengthOf(inform(loaded, context).commands, 0);
+    assert.lengthOf(
+      inform(initial, { ...context, hasClient: false }).commands,
+      0
+    );
+    assert.lengthOf(inform(loaded, { ...context, epoch: 4 }).commands, 5);
   });
 
   it("drops an answer from another epoch", () => {
     const result = update(
       { ...loaded, server: AsyncData.Loading() },
+      context,
       Message.ReceivedServerSettings({ epoch: 2, request: 1, settings: server })
     );
 
     assert.isTrue(AsyncData.isLoading(result.model.server));
   });
 
-  it("applies and saves a theme the user picks", () => {
-    const light = { ...DEFAULT_CLIENT_SETTINGS, theme: "light" as const };
+  it.effect(
+    "draws no Views row, since the app has one set of views (plan 7A)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedPage();
 
-    Scene.scene(
-      config,
-      Scene.given(loaded),
-      Scene.change(Scene.selector("#settings-theme"), "light"),
-      Scene.Command.resolve(
-        ApplyClientSettings({ settings: light }),
-        Message.AppliedClientSettings()
-      ),
-      Scene.Command.resolve(
-        SaveClientSettings({ settings: light }),
-        Message.SavedClientSettings({ saved: true })
-      ),
-      Scene.expect(Scene.selector("#settings-theme")).toHaveValue("light"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
+        s.expect(Locator.attr("id", "settings-ui"))
+          .toHaveCount(0)
+          .expect(
+            HtmlLocator.role("switch", {
+              name: "Collapse the composer on scroll",
+            })
+          )
+          .toExist()
+          .expect(Locator.attr("id", "settings-theme"))
+          .toExist()
+          .expectNone();
       })
-    );
-  });
+  );
+
+  it.effect("sends a theme the user picks to the settings component", () =>
+    Effect.gen(function* () {
+      const s = yield* loadedPage();
+
+      s.expect(Locator.attr("id", "settings-theme"))
+        .toHaveValue("system")
+        .change(Locator.attr("id", "settings-theme"), "light")
+        .sent(
+          SettingsComponent,
+          OwnerMessage.SelectedClientSetting({ key: "theme", value: "light" })
+        )
+        .shared(SettingsComponent, {
+          ...owner,
+          client: { ...DEFAULT_CLIENT_SETTINGS, theme: "light" },
+        })
+        .expect(Locator.attr("id", "settings-theme"))
+        .toHaveValue("light")
+        .expectNone();
+    })
+  );
+
+  it.effect(
+    "shows the settings component's notice and dismisses it there too",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedPage({
+          ...owner,
+          notice: Option.some("This device would not keep the setting."),
+        });
+
+        s.expect(Locator.testId("settings-notice"))
+          .toHaveText(containing("would not keep"))
+          .click(HtmlLocator.role("button", { name: "Dismiss" }))
+          .sent(SettingsComponent, OwnerMessage.DismissedNotice());
+      })
+  );
 
   // U-10 and ADR 0050: no view deletes a thread, draws the settled shelf or opens a diff, so their
   // settings are not offered; their stored values stay.
-  it("hides the settings whose feature has no surface, keeping their stored values", () => {
-    Scene.scene(
-      config,
-      Scene.given(loaded),
-      Scene.expect(
-        Scene.selector('[data-settings-row="confirm-delete"]')
-      ).toBeAbsent(),
-      Scene.expect(
-        Scene.selector('[data-settings-row="auto-settle"]')
-      ).toBeAbsent(),
-      Scene.expect(
-        Scene.selector('[data-settings-row="diff-layout"]')
-      ).toBeAbsent(),
-      Scene.expect(Scene.selector("#settings-auto-settle")).toBeAbsent(),
-      Scene.expect(Scene.selector("#settings-theme")).toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
+  it.effect(
+    "hides the settings whose feature has no surface, keeping their stored values",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedPage();
+
+        s.expect(Locator.attr("data-settings-row", "confirm-delete"))
+          .toBeAbsent()
+          .expect(Locator.attr("data-settings-row", "auto-settle"))
+          .toBeAbsent()
+          .expect(Locator.attr("data-settings-row", "diff-layout"))
+          .toBeAbsent()
+          .expect(Locator.attr("id", "settings-auto-settle"))
+          .toBeAbsent()
+          .expect(Locator.attr("id", "settings-theme"))
+          .toExist()
+          .expectNone();
+
+        assert.isTrue(owner.client.confirmThreadDelete);
+        assert.strictEqual(owner.client.diffLayout, "stacked");
       })
-    );
-    assert.isTrue(loaded.client.confirmThreadDelete);
-    assert.strictEqual(loaded.client.diffLayout, "stacked");
-  });
+  );
 
   // U-11: every key the shell answers is listed (`Keys.test.ts` holds that they are the only ones).
-  it("lists the keys the shell answers in its Keyboard section", () => {
-    Scene.scene(
-      config,
-      Scene.given(loaded),
-      Scene.expect(Scene.testId("settings-section-keyboard")).toExist(),
-      Scene.expect(
-        Scene.selector('[data-settings-row="key-new-thread"]')
-      ).toContainText("Ctrl+N"),
-      Scene.expect(
-        Scene.selector('[data-settings-row="key-previous-thread"]')
-      ).toContainText("Ctrl+Shift+["),
-      Scene.expect(
-        Scene.selector('[data-settings-row="key-next-thread"]')
-      ).toContainText("Ctrl+Shift+]"),
-      Scene.expect(
-        Scene.selector('[data-settings-row="key-scratch"]')
-      ).toContainText("Ctrl+J"),
-      Scene.expect(
-        Scene.selector('[data-settings-row="key-close"]')
-      ).toContainText("Esc"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
-  });
+  it.effect("lists the keys the shell answers in its Keyboard section", () =>
+    Effect.gen(function* () {
+      const s = yield* loadedPage();
 
-  it("shows providers, plan windows, skills and Executor from the brain's answers", () => {
-    Scene.scene(
-      config,
-      Scene.given(loaded),
-      Scene.expect(Scene.testId("provider-state-claude-bridge")).toHaveText(
-        "Ready"
-      ),
-      Scene.expect(Scene.testId("provider-state-openai-codex")).toHaveText(
-        "No credential"
-      ),
-      Scene.expect(Scene.testId("plan-window-five_hour")).toContainText(
-        "42% used"
-      ),
-      Scene.expect(Scene.testId("plan-window-seven_day")).toContainText(
-        "unknown used"
-      ),
-      Scene.expect(
-        Scene.selector('[data-settings-row="skills-count"]')
-      ).toContainText("2 skills, 1 in the model's prompt"),
-      Scene.expect(Scene.testId("executor-state")).toHaveText("Needs sign-in"),
-      Scene.expect(Scene.testId("settings-model-list")).toContainText(
-        "claude-bridge/claude-haiku-5-5"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
-  });
+      s.expect(Locator.testId("settings-section-keyboard"))
+        .toExist()
+        .expect(keyRow("key-new-thread"))
+        .toHaveText(containing("Ctrl+N"))
+        .expect(keyRow("key-previous-thread"))
+        .toHaveText(containing("Ctrl+Shift+["))
+        .expect(keyRow("key-next-thread"))
+        .toHaveText(containing("Ctrl+Shift+]"))
+        .expect(keyRow("key-scratch"))
+        .toHaveText(containing("Ctrl+J"))
+        .expect(keyRow("key-close"))
+        .toHaveText(containing("Esc"))
+        .expectNone();
+    })
+  );
 
-  it("turns the Claude bridge off through settings.update and shows the answer", () => {
-    const off = { ...server, bridgeEnabled: false };
+  it.effect(
+    "shows providers, plan windows, skills, Executor and the notifications section",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedPage();
 
-    Scene.scene(
-      config,
-      Scene.given(loaded),
-      Scene.click(
-        Scene.role("switch", { name: "Claude through the subscription" })
-      ),
-      Scene.Command.resolve(
-        UpdateServerSettings({
-          request: 1,
-          patch: {
-            autoSettleDays: Option.none(),
-            titleModel: Option.none(),
-            bridgeEnabled: Option.some(false),
-            bridgeGenerationCap: Option.none(),
-            defaultBudget: Option.none(),
-          },
-        }),
-        Message.SucceededServerUpdate({ request: 1, settings: off })
-      ),
-      Scene.expect(
-        Scene.role("switch", { name: "Claude through the subscription" })
-      ).toHaveAttr("aria-checked", "false"),
-      Scene.expect(Scene.selector("#settings-bridge-cap")).toBeDisabled(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
+        s.expect(Locator.testId("provider-state-claude-bridge"))
+          .toHaveText("Ready")
+          .expect(Locator.testId("provider-state-openai-codex"))
+          .toHaveText("No credential")
+          .expect(Locator.testId("plan-window-five_hour"))
+          .toHaveText(containing("42% used"))
+          .expect(Locator.testId("plan-window-seven_day"))
+          .toHaveText(containing("unknown used"))
+          .expect(Locator.attr("data-settings-row", "skills-count"))
+          .toHaveText(containing("2 skills, 1 in the model's prompt"))
+          .expect(Locator.testId("executor-state"))
+          .toHaveText("Needs sign-in")
+          .expect(Locator.testId("settings-model-list"))
+          .toHaveText(containing("claude-bridge/claude-haiku-5-5"))
+          .expect(Locator.testId("settings-section-notifications"))
+          .toExist()
+          .expectNone();
       })
-    );
-  });
+  );
+
+  it.effect(
+    "turns the Claude bridge off through settings.update and shows the answer",
+    () =>
+      Effect.gen(function* () {
+        const off = { ...server, bridgeEnabled: false };
+
+        const bridge = HtmlLocator.role("switch", {
+          name: "Claude through the subscription",
+        });
+
+        const s = yield* loadedPage();
+
+        s.click(bridge)
+          .expectExact(UpdateServerSettings)
+          .resolve(
+            UpdateServerSettings,
+            Message.SucceededServerUpdate({ request: 2, settings: off })
+          )
+          .expect(bridge)
+          .toHaveAttribute("aria-checked", "false")
+          .expect(Locator.attr("id", "settings-bridge-cap"))
+          .toBeDisabled()
+          .expectNone();
+      })
+  );
 
   it("estimates the skills' prompt from the invocable ones only", () => {
     assert.strictEqual(skillsPromptTokens([]), 0);
@@ -441,58 +620,31 @@ const skillsOf = (name: string) => ({
   ],
 });
 
-type SettingsCommand = NonNullable<
-  ReturnType<typeof update>["commands"]
->[number];
-
-/** Runs messages through `update`, keeping every step's commands. */
-const run = (model: Model, ...messages: ReadonlyArray<Message>) => {
-  let current = model;
-
-  const commands: Array<SettingsCommand> = [];
-
-  for (const message of messages) {
-    const next = update(current, message);
-
-    current = next.model;
-
-    for (const command of next.commands ?? []) {
-      commands.push(command);
-    }
-  }
-
-  return { model: current, commands };
-};
-
 describe("the settings page's stale answers", () => {
   const otherId = ProjectId.make("prj_myr");
 
-  const twoProjects: Model = {
-    ...loaded,
-    context: {
-      ...loaded.context,
-      projects: [...loaded.context.projects, { id: otherId, title: "myr" }],
-    },
-  };
-
   it("keeps the selected project's skills when a slower answer for the previous one lands last", () => {
-    const asked = run(
+    const twoProjects: SettingsContext = {
+      ...context,
+      projects: [...context.projects, { id: otherId, title: "myr" }],
+    };
+
+    const reloaded = update(loaded, twoProjects, Message.ClickedReloadSkills());
+
+    const selected = update(
+      reloaded.model,
       twoProjects,
-      Message.ClickedReloadSkills(),
       Message.SelectedSkillsProject({ value: otherId })
     );
 
-    const [reloadA, listB] = asked.commands.filter(
-      (command) => command.name === FetchSkills.name
-    );
-
     assert.deepStrictEqual(
-      [reloadA?.args?.projectId, listB?.args?.projectId],
+      [...reloaded.commands, ...selected.commands].flatMap((command) =>
+        Option.toArray(projectOf(command))
+      ),
       [projectId, otherId]
     );
 
-    const answered = run(
-      asked.model,
+    const answered = runOn(twoProjects, selected.model, [
       Message.ReceivedSkills({
         epoch: 3,
         projectId: otherId,
@@ -507,8 +659,8 @@ describe("the settings page's stale answers", () => {
         epoch: 3,
         projectId,
         message: "The skills could not be read.",
-      })
-    ).model;
+      }),
+    ]).model;
 
     assert.deepStrictEqual(
       Option.map(AsyncData.getData(answered.skills), (list) =>
@@ -526,13 +678,10 @@ describe("the settings page's stale answers", () => {
       Message.ToggledBridge({ isChecked: false })
     );
 
-    const requests = changed.commands
-      .filter((command) => command.name === UpdateServerSettings.name)
-      .flatMap((command) => {
-        const request = command.args?.request;
-
-        return Predicate.isNumber(request) ? [request] : [];
-      });
+    const requests = requestsOf(
+      changed.commands,
+      Command.nameOf(UpdateServerSettings)
+    );
 
     assert.lengthOf(requests, 2);
 
@@ -554,23 +703,12 @@ describe("the settings page's stale answers", () => {
   });
 
   it("keeps a change's answer when the page's first read of the settings lands after it", () => {
-    const opened = inform(
-      { ...initial, clientLoaded: true },
-      {
-        epoch: 3,
-        hasClient: true,
-        isOpen: true,
-        projects: [{ id: projectId, title: "cairn" }],
-      }
+    const opened = inform(initial, context);
+
+    const [read = 0] = requestsOf(
+      opened.commands,
+      Command.nameOf(FetchServerSettings)
     );
-
-    const [read = 0] = (opened.commands ?? [])
-      .filter((command) => command.name === FetchServerSettings.name)
-      .flatMap((command) => {
-        const request = command.args?.request;
-
-        return Predicate.isNumber(request) ? [request] : [];
-      });
 
     const off = { ...server, bridgeEnabled: false };
 
@@ -579,13 +717,10 @@ describe("the settings page's stale answers", () => {
       Message.ToggledBridge({ isChecked: false })
     );
 
-    const [request = 0] = changed.commands
-      .filter((command) => command.name === UpdateServerSettings.name)
-      .flatMap((command) => {
-        const asked = command.args?.request;
-
-        return Predicate.isNumber(asked) ? [asked] : [];
-      });
+    const [request = 0] = requestsOf(
+      changed.commands,
+      Command.nameOf(UpdateServerSettings)
+    );
 
     const answered = run(
       changed.model,
@@ -603,15 +738,8 @@ describe("the settings page's stale answers", () => {
     );
   });
 
-  it("keeps a change's answer when a read asked after it, on coming back to the page, lands first", () => {
-    const context = {
-      epoch: 3,
-      hasClient: true,
-      isOpen: true,
-      projects: [{ id: projectId, title: "cairn" }],
-    };
-
-    const opened = inform({ ...initial, clientLoaded: true }, context);
+  it("keeps a change's answer when a read asked after it, on a new epoch, lands first", () => {
+    const opened = inform(initial, context);
 
     const shown = run(
       opened.model,
@@ -622,38 +750,31 @@ describe("the settings page's stale answers", () => {
 
     const changed = run(shown, Message.ToggledBridge({ isChecked: false }));
 
-    const [request = 0] = changed.commands
-      .filter((command) => command.name === UpdateServerSettings.name)
-      .flatMap((command) => {
-        const asked = command.args?.request;
+    const [request = 0] = requestsOf(
+      changed.commands,
+      Command.nameOf(UpdateServerSettings)
+    );
 
-        return Predicate.isNumber(asked) ? [asked] : [];
-      });
+    // The socket comes back while the change is in flight, which asks a new read.
+    const next = { ...context, epoch: 4 };
+    const back = inform(changed.model, next);
 
-    // The user leaves and comes back while the change is in flight, which asks a new read.
-    const left = inform(changed.model, { ...context, isOpen: false }).model;
-    const back = inform(left, context);
-
-    const [read = 0] = (back.commands ?? [])
-      .filter((command) => command.name === FetchServerSettings.name)
-      .flatMap((command) => {
-        const asked = command.args?.request;
-
-        return Predicate.isNumber(asked) ? [asked] : [];
-      });
+    const [read = 0] = requestsOf(
+      back.commands,
+      Command.nameOf(FetchServerSettings)
+    );
 
     assert.isAbove(read, request);
 
     // The read was answered before the brain applied the change, and lands first.
-    const answered = run(
-      back.model,
+    const answered = runOn(next, back.model, [
       Message.ReceivedServerSettings({
-        epoch: 3,
+        epoch: 4,
         request: read,
         settings: server,
       }),
-      Message.SucceededServerUpdate({ request, settings: off })
-    ).model;
+      Message.SucceededServerUpdate({ request, settings: off }),
+    ]).model;
 
     assert.deepStrictEqual(
       AsyncData.getData(answered.server),

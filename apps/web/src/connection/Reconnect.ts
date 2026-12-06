@@ -12,10 +12,10 @@
 // label or an outbox resend never runs on a socket that has not proven itself.
 
 import { Match, Option, Schema } from "effect";
-import { defineTaggedUnion } from "foldkit/schema";
+import { UiSchema } from "effect/ui";
 
 /** Where the connection is. `attempt` counts consecutive failures; it resets once `Live`. */
-export const ConnectionState = defineTaggedUnion({
+export const ConnectionState = UiSchema.TaggedEnum({
   Connecting: { attempt: Schema.Int },
   Syncing: { attempt: Schema.Int },
   Live: {},

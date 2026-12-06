@@ -1,17 +1,13 @@
 // The button: four variants on the design tokens, two sizes, and the states a control has
 // (rest, hover, pressed for a toggle, keyboard focus, busy, disabled). Behaviour comes from
-// @foldkit/ui's button: always `type="button"`, focusable when disabled (`aria-disabled`), and no
-// click while disabled or busy. On a coarse pointer every size is at least `--hit-target` each way.
+// `effect/ui/kit`'s `Button`: always `type="button"`, focusable when disabled (`aria-disabled`),
+// and no click while disabled or busy. On a coarse pointer every size is at least `--hit-target`
+// each way.
 
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
-import * as FoldkitButton from "@foldkit/ui/button";
 import { Option } from "effect";
-import type {
-  Attribute,
-  ChildAttribute,
-  Html,
-  HtmlBuilder,
-} from "foldkit/html";
+import type { Html } from "effect/ui/html";
+import { Button } from "effect/ui/kit";
+import type { ButtonElement } from "effect/ui/kit";
 
 import type { Child } from "./Child.ts";
 import {
@@ -83,11 +79,11 @@ export const buttonClass = (variant: ButtonVariant, size: ButtonSize): string =>
   );
 
 /** A button's look and behaviour. */
-export interface ButtonConfig<Message> {
+export interface ButtonConfig<Msg, R = never> {
   readonly variant: ButtonVariant;
   readonly size: ButtonSize;
   /** What a click sends; none for a button that only shows. */
-  readonly onClick: Option.Option<Message>;
+  readonly onClick: Option.Option<Msg>;
   readonly isDisabled: boolean;
   /** Working on its action: shows the busy mark before the label and takes no click. */
   readonly isBusy: boolean;
@@ -95,15 +91,14 @@ export interface ButtonConfig<Message> {
   readonly isPressed: Option.Option<boolean>;
   /** The accessible name when the label alone does not say what the button does. */
   readonly ariaLabel: Option.Option<string>;
-  /**
-   * More attributes: test ids, hooks, `data-hover` and `data-focus` in the catalogue, or a
-   * Submodel's bundle (a dialog's `closeButton`).
-   */
-  readonly attributes: ReadonlyArray<Attribute<Message> | ChildAttribute>;
+  /** Optional pre-wired `<button>` builder (e.g. a kit Dialog's `parts.close(h.button)`). */
+  readonly element?: ButtonElement<Msg, R> | undefined;
+  /** More attributes: test ids, hooks, `data-hover` and `data-focus` in the catalogue. */
+  readonly attributes?: Html.Attributes | undefined;
 }
 
 /** A regular secondary button with no click. Spread over it to configure one. */
-export const buttonDefaults = <Message>(): ButtonConfig<Message> => ({
+export const buttonDefaults = <Msg, R = never>(): ButtonConfig<Msg, R> => ({
   variant: "secondary",
   size: "regular",
   onClick: Option.none(),
@@ -111,58 +106,55 @@ export const buttonDefaults = <Message>(): ButtonConfig<Message> => ({
   isBusy: false,
   isPressed: Option.none(),
   ariaLabel: Option.none(),
-  attributes: [],
 });
 
-/** The attributes every button carries: its state, its name and the caller's. */
-export const buttonAttributes = <Message>(
-  h: HtmlBuilder<Message>,
-  config: ButtonConfig<Message>
-): ReadonlyArray<Attribute<Message> | ChildAttribute> => [
-  h.DataAttribute("slot", "button"),
-  ...Option.match(config.isPressed, {
-    onNone: () => [],
-    onSome: (pressed) => [h.AriaPressed(pressed ? "true" : "false")],
-  }),
-  ...onlyIf(config.isBusy, h.AriaBusy(true)),
-  ...Option.match(config.ariaLabel, {
-    onNone: () => [],
-    onSome: (label) => [h.AriaLabel(label)],
-  }),
-  ...config.attributes,
-];
+/** Applies the common button attributes (slot, pressed, busy, aria-label, caller attributes). */
+export const applyButtonAttrs = <Msg, R = never>(
+  el: ButtonElement<Msg, R>,
+  config: ButtonConfig<Msg, R>
+): ButtonElement<Msg, R> => {
+  let out = el.attr("data-slot", "button");
+
+  if (Option.isSome(config.isPressed)) {
+    out = out.attr("aria-pressed", config.isPressed.value ? "true" : "false");
+  }
+
+  if (config.isBusy) {
+    out = out.attr("aria-busy", "true");
+  }
+
+  if (Option.isSome(config.ariaLabel)) {
+    out = out.attr("aria-label", config.ariaLabel.value);
+  }
+
+  if (config.attributes !== undefined) {
+    out = out.attrs(config.attributes);
+  }
+
+  return out;
+};
 
 /** A button, always `type="button"`. */
-export const button = <Message>(
-  h: HtmlBuilder<Message>,
-  config: ButtonConfig<Message>,
-  children: ReadonlyArray<Child>
-): Html =>
-  FoldkitButton.view(
-    {
-      isDisabled: config.isDisabled || config.isBusy,
-      ...Option.match(config.onClick, {
-        onNone: () => ({}),
-        onSome: (onClick) => ({ onClick }),
-      }),
-      toView: (attributes) =>
-        h.button(
-          [
-            ...attributes.button,
-            ...buttonAttributes(h, config),
-            h.Class(buttonClass(config.variant, config.size)),
-          ],
-          [
-            config.isBusy
-              ? statusGlyph(
-                  h,
-                  "busy",
-                  config.size === "small" ? "small" : "regular"
-                )
-              : h.empty,
-            ...children,
-          ]
-        ),
-    },
-    h
-  );
+export const button = <Msg, R = never>(
+  h: Html.H<Msg>,
+  config: ButtonConfig<Msg, R>,
+  children: ReadonlyArray<Child<Msg, R>>
+) =>
+  applyButtonAttrs(
+    Button(h, {
+      element: config.element,
+      props: {
+        disabled: config.isDisabled || config.isBusy,
+        focusableWhenDisabled: true,
+        type: "button",
+      },
+      onPress: Option.getOrUndefined(config.onClick),
+    }),
+    config
+  )
+    .class(buttonClass(config.variant, config.size))
+    .children(
+      config.isBusy &&
+        statusGlyph(h, "busy", config.size === "small" ? "small" : "regular"),
+      ...children
+    );

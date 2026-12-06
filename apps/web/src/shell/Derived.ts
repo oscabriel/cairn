@@ -86,7 +86,7 @@ export const openThreadOf = (model: Model): Option.Option<ThreadShell> =>
         threadsOf(model),
         (thread) =>
           Predicate.isTagged(model.context.route, "Thread") &&
-          thread.id === model.context.route.threadId
+          thread.id === model.context.route.params.threadId
       )
     : Option.none();
 
@@ -119,7 +119,7 @@ export const openEarlierThreadOf = (
     return Option.none();
   }
 
-  const isRouted = (thread: ThreadShell) => thread.id === route.threadId;
+  const isRouted = (thread: ThreadShell) => thread.id === route.params.threadId;
 
   return Option.orElse(Option.filter(model.previous.opened, isRouted), () =>
     Option.flatMap(model.previous.rows, (rows) =>

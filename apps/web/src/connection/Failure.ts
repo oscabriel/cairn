@@ -15,7 +15,8 @@ export const failureMessage = (
   fallback: string
 ): string =>
   Predicate.hasProperty(failure, "message") &&
-  Predicate.isString(failure.message)
+  Predicate.isString(failure.message) &&
+  failure.message.length > 0
     ? failure.message
     : fallback;
 
@@ -47,7 +48,8 @@ export const causeMessage = (
     onNone: () => interrupted,
     onSome: (failure) =>
       Predicate.hasProperty(failure, "message") &&
-      Predicate.isString(failure.message)
+      Predicate.isString(failure.message) &&
+      failure.message.length > 0
         ? failure.message
         : failed,
   });
@@ -67,7 +69,7 @@ export const callFailureText = (
   failure: CallFailure,
   texts: FailureTexts
 ): string => {
-  if (Predicate.isTagged(failure, "ResourceNotAvailable")) {
+  if (Predicate.isTagged(failure, "ConnectionUnavailable")) {
     return texts.reconnecting;
   }
 

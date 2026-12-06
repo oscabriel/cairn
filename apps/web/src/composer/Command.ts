@@ -1,9 +1,13 @@
 // The composer's Commands: device storage (drafts, settings), the brain's queries (models, skills,
 // file search, branches, the scratch project), the thread controls that are not turn input (stop,
-// withdraw, configure), and the two that turn a draft into a turn: each mints the ids the brain
-// dedupes on, so a resend after a reconnect lands once. Turn input itself goes through the root's
-// outbox, never straight to the socket. A draft in a project with a live project thread is not
-// launched: it opens that thread (ADR 0048).
+// withdraw, configure), the two moves of the URL, and the two that turn a draft into a turn: each
+// mints the ids the brain dedupes on, so a resend after a reconnect lands once. Turn input itself
+// goes through the parent's outbox, never straight to the socket. A draft in a project with a live
+// project thread is not launched: it opens that thread (ADR 0048).
+//
+// What reaches a service is a `Command.Service` whose Layer captures it (`composerCommandLayers`),
+// so the composer requires only its Commands; every read of the client goes through `withBoundary`
+// (T19). The rest are `Command.make`.
 
 import { AttachmentRef } from "@cairn/protocol/Attachments";
 import { ProjectId, SubmissionId, ThreadId } from "@cairn/protocol/Ids";
@@ -12,22 +16,21 @@ import { ThreadLaunchInput as ThreadLaunchInputSchema } from "@cairn/protocol/La
 import { ModelRef, ThinkingLevel } from "@cairn/protocol/Models";
 import { RuntimeMode } from "@cairn/protocol/Policy";
 import { SendInput, TurnInput, WhenBusy } from "@cairn/protocol/Thread";
-import { Effect, Option, Schema } from "effect";
-import { Command } from "foldkit";
-import { focus } from "foldkit/dom";
-import { pushUrl, replaceUrl } from "foldkit/navigation";
+import { Effect, Layer, Option, Schema } from "effect";
+import { KeyValueStore } from "effect/persistence";
+import { Command, Component, Router } from "effect/ui";
 
 import { CairnConnection, withBoundary } from "../connection/Connection.ts";
-import { failureMessageOrTag } from "../connection/Failure.ts";
+import { callFailureText, failureMessageOrTag } from "../connection/Failure.ts";
 import { OutboxItem } from "../connection/Outbox.ts";
-import { workspaceStrategy, EnvMode } from "../hero/ContextStrip.ts";
-import { draftRouter, threadRouter } from "../Route.ts";
+import { EnvMode, workspaceStrategy } from "../hero/ContextStrip.ts";
+import { draftHref, threadHref } from "../Route.ts";
 import { LastRead } from "../storage/TabChanges.ts";
 import {
-  loadSettings,
-  readDrafts,
-  saveDrafts,
-  saveSettings,
+  loadSettingsFrom,
+  readDraftsFrom,
+  saveDraftsTo,
+  saveSettingsTo,
 } from "./Drafts.ts";
 import {
   draftIdAsThreadId,
@@ -38,209 +41,321 @@ import {
 import { Message } from "./Message.ts";
 import { ComposerSettings, defaultSettings, Draft } from "./Model.ts";
 
+const rpcFailureText = (failure: { readonly _tag: string }): string =>
+  callFailureText(failure, {
+    reconnecting: "Cairn is reconnecting. Try again once it is back.",
+    cutOff:
+      "The connection dropped before Cairn answered. Try again once it is back.",
+    fallback: failureMessageOrTag(failure),
+  });
+
 const failed =
   (draftKey: Option.Option<string>) => (failure: { readonly _tag: string }) =>
-    Message.FailedRequest({ draftKey, message: failureMessageOrTag(failure) });
-
-/**
- * Puts the keyboard in an opened picker's search field (T30), so typing filters, Enter picks and
- * Escape closes. On iOS a focus outside the tap does not raise the keyboard; the field still takes
- * a hardware keyboard's keys.
- */
-export const FocusPopoverSearch = Command.define("FocusPopoverSearch", {
-  messages: [Message.CompletedEditorCommand],
-  execute: focus('[data-testid="composer-popover-search"]').pipe(
-    Effect.ignore,
-    Effect.as(Message.CompletedEditorCommand())
-  ),
-});
+    Message.FailedRequest({ draftKey, message: rpcFailureText(failure) });
 
 /** Reads whether this device is a Mac, for the platform's modifier key. */
-export const DetectPlatform = Command.define("DetectPlatform", {
-  messages: [Message.DetectedPlatform],
-  execute: Effect.sync(() =>
-    Message.DetectedPlatform({
-      isMac: /mac|iphone|ipad/iu.test(
-        navigator.platform || navigator.userAgent
-      ),
-    })
-  ),
-});
+export const DetectPlatform = Command.make(
+  "cairn/composer/DetectPlatform",
+  {},
+  () =>
+    Effect.sync(() =>
+      Message.DetectedPlatform({
+        isMac: /mac|iphone|ipad/iu.test(
+          navigator.platform || navigator.userAgent
+        ),
+      })
+    )
+);
+
+/** Mints the id of the home hero's draft, which becomes its thread's id. */
+export const MintHomeDraft = Command.make(
+  "cairn/composer/MintHomeDraft",
+  {},
+  () =>
+    Effect.map(mintThreadId, (draftId) => Message.MintedHomeDraft({ draftId }))
+);
 
 /** Reads the drafts saved on this device. */
-export const LoadDrafts = Command.define("LoadDrafts", {
-  messages: [Message.LoadedDrafts],
-  execute: Effect.map(readDrafts, ({ read, tell, value }) =>
-    Message.LoadedDrafts({ drafts: value, tell, read })
-  ),
-});
+export class LoadDrafts extends Command.Service<LoadDrafts>()(
+  "cairn/composer/LoadDrafts",
+  { success: Message }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* KeyValueStore.KeyValueStore;
+
+      return () =>
+        readDraftsFrom(store).pipe(
+          Effect.map(({ read, tell, value }) =>
+            Message.LoadedDrafts({ drafts: value, tell, read })
+          )
+        );
+    })
+  );
+}
 
 /**
  * Writes the drafts this tab changed since `base`, the drafts as it last read or wrote them (it
  * last read storage at `read`).
  */
-export const SaveDrafts = Command.define("SaveDrafts", {
-  args: {
-    version: Schema.Int,
-    base: Schema.Record(Schema.String, Draft),
-    read: Schema.Option(LastRead),
-    drafts: Schema.Record(Schema.String, Draft),
-  },
-  messages: [Message.CompletedSaveDrafts],
-  execute: ({ base, drafts, read, version }) =>
-    Effect.map(saveDrafts(base, read, drafts), (synced) =>
-      Message.CompletedSaveDrafts({
-        version,
-        written: drafts,
-        stored: Option.map(synced, ({ value }) => value),
-        read: Option.map(synced, (answer) => answer.read),
-      })
-    ),
-});
+export class SaveDrafts extends Command.Service<SaveDrafts>()(
+  "cairn/composer/SaveDrafts",
+  {
+    args: {
+      version: Schema.Int,
+      base: Schema.Record(Schema.String, Draft),
+      read: Schema.Option(LastRead),
+      drafts: Schema.Record(Schema.String, Draft),
+    },
+    success: Message,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* KeyValueStore.KeyValueStore;
+
+      return ({ base, drafts, read, version }) =>
+        saveDraftsTo(store, base, read, drafts).pipe(
+          Effect.map((synced) =>
+            Message.CompletedSaveDrafts({
+              version,
+              written: drafts,
+              stored: Option.map(synced, ({ value }) => value),
+              read: Option.map(synced, (answer) => answer.read),
+            })
+          )
+        );
+    })
+  );
+}
 
 /** Reads the composer's settings on this device. */
-export const LoadSettings = Command.define("LoadSettings", {
-  messages: [Message.LoadedSettings],
-  execute: Effect.map(loadSettings(defaultSettings), (settings) =>
-    Message.LoadedSettings({ settings })
-  ),
-});
+export class LoadSettings extends Command.Service<LoadSettings>()(
+  "cairn/composer/LoadSettings",
+  { success: Message }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* KeyValueStore.KeyValueStore;
 
-/** Writes the composer's settings. */
-export const SaveSettings = Command.define("SaveSettings", {
-  args: { settings: ComposerSettings },
-  messages: [Message.CompletedSaveSettings],
-  execute: ({ settings }) =>
-    Effect.map(saveSettings(settings), (saved) =>
-      Message.CompletedSaveSettings({ saved })
-    ),
-});
+      return () =>
+        loadSettingsFrom(store, defaultSettings).pipe(
+          Effect.map((settings) => Message.LoadedSettings({ settings }))
+        );
+    })
+  );
+}
 
-/** Mints the id of the home hero's draft, which becomes its thread's id (run by a Subscription). */
-export const mintHomeDraft = Effect.map(mintThreadId, (draftId) =>
-  Message.MintedHomeDraft({ draftId })
-);
+/** Writes the composer's settings; a refusal leaves the ones in memory. */
+export class SaveSettings extends Command.Service<SaveSettings>()(
+  "cairn/composer/SaveSettings",
+  { args: { settings: ComposerSettings } }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const store = yield* KeyValueStore.KeyValueStore;
+
+      return ({ settings }) =>
+        saveSettingsTo(store, settings).pipe(Effect.as(Component.noop));
+    })
+  );
+}
+
+/** The search and hash of a Router location's URL, which a move of the path keeps. */
+const searchAndHash = (location: Router.Location): string => {
+  const at = location.url.indexOf("?");
+
+  return `${at === -1 ? "" : location.url.slice(at)}${location.hash}`;
+};
 
 /**
  * Replaces `/` with the hero draft's own URL, `/new/<draftId>`, as t3code's index route does, so
  * a reload of the page restores the draft instead of minting a fresh one. The query and hash carry
  * over, so a switch such as `?busy=` outlives the move.
  */
-export const MoveHeroToDraftUrl = Command.define("MoveHeroToDraftUrl", {
-  args: { draftId: Schema.String },
-  messages: [Message.MovedHeroToDraftUrl],
-  execute: ({ draftId }) =>
-    Effect.sync(
-      () => `${globalThis.location.search}${globalThis.location.hash}`
-    ).pipe(
-      Effect.flatMap((suffix) =>
-        replaceUrl(`${draftRouter({ draftId })}${suffix}`)
-      ),
-      Effect.as(Message.MovedHeroToDraftUrl())
-    ),
-});
+export class MoveHeroToDraftUrl extends Command.Service<MoveHeroToDraftUrl>()(
+  "cairn/composer/MoveHeroToDraftUrl",
+  { args: { draftId: Schema.String } }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+
+      return ({ draftId }) =>
+        Effect.suspend(() =>
+          router.navigate(
+            `${draftHref(draftId)}${searchAndHash(router.location())}`,
+            { replace: true }
+          )
+        ).pipe(Effect.as(Component.noop));
+    })
+  );
+}
 
 /**
  * Opens the project thread a draft's send went to instead of launching (ADR 0048), as a launch
  * opens its new thread: the draft's words and attachments are already in its composer, unsent.
  */
-export const OpenProjectThread = Command.define("OpenProjectThread", {
-  args: { threadId: ThreadId },
-  messages: [Message.CompletedRequest],
-  execute: ({ threadId }) =>
-    pushUrl(threadRouter({ threadId })).pipe(
-      Effect.as(Message.CompletedRequest())
-    ),
-});
+export class OpenProjectThread extends Command.Service<OpenProjectThread>()(
+  "cairn/composer/OpenProjectThread",
+  { args: { threadId: ThreadId } }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
 
-const onClient = <A, E>(
-  use: (
-    client: Effect.Success<typeof CairnConnection.get>
-  ) => Effect.Effect<A, E>
-) => withBoundary(Effect.flatMap(CairnConnection.get, use));
-
-/** Loads the models the picker offers and the server's defaults (run by a Subscription). */
-export const fetchModels = (epoch: number) =>
-  onClient((client) => client["models.list"]()).pipe(
-    Effect.match({
-      onSuccess: (catalog) => Message.SucceededModels({ epoch, catalog }),
-      onFailure: (failure) =>
-        Message.FailedLoad({
-          what: "models",
-          projectId: Option.none(),
-          message: failureMessageOrTag(failure),
-        }),
+      return ({ threadId }) =>
+        Effect.as(router.navigate(threadHref(threadId)), Component.noop);
     })
   );
+}
 
-/** Loads the skills `$` and `/` complete for a project (run by a Subscription). */
-export const fetchSkills = (projectId: ProjectId) =>
-  onClient((client) => client["skills.list"]({ projectId })).pipe(
-    Effect.match({
-      onSuccess: (list) => Message.SucceededSkills({ projectId, list }),
-      onFailure: (failure) =>
-        Message.FailedLoad({
-          what: "skills",
-          projectId: Option.some(projectId),
-          message: failureMessageOrTag(failure),
-        }),
+/** Loads the models the picker offers and the server's defaults. */
+export class FetchModels extends Command.Service<FetchModels>()(
+  "cairn/composer/FetchModels",
+  { args: { epoch: Schema.Int }, success: Message }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ epoch }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) => client["models.list"]())
+        ).pipe(
+          Effect.match({
+            onSuccess: (catalog) => Message.SucceededModels({ epoch, catalog }),
+            onFailure: (failure) =>
+              Message.FailedLoad({
+                what: "models",
+                projectId: Option.none(),
+                message: rpcFailureText(failure),
+              }),
+          })
+        );
     })
   );
+}
+
+/** Loads the skills `$` and `/` complete for a project. */
+export class FetchSkills extends Command.Service<FetchSkills>()(
+  "cairn/composer/FetchSkills",
+  { args: { projectId: ProjectId }, success: Message }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ projectId }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) =>
+            client["skills.list"]({ projectId })
+          )
+        ).pipe(
+          Effect.match({
+            onSuccess: (list) => Message.SucceededSkills({ projectId, list }),
+            onFailure: (failure) =>
+              Message.FailedLoad({
+                what: "skills",
+                projectId: Option.some(projectId),
+                message: rpcFailureText(failure),
+              }),
+          })
+        );
+    })
+  );
+}
+
+/** Loads the branches a new worktree can start from. */
+export class FetchBranches extends Command.Service<FetchBranches>()(
+  "cairn/composer/FetchBranches",
+  { args: { projectId: ProjectId }, success: Message }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ projectId }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) =>
+            client["git.branches"]({ projectId })
+          )
+        ).pipe(
+          Effect.match({
+            onSuccess: (result) =>
+              Message.SucceededBranches({ projectId, result }),
+            onFailure: (failure) =>
+              Message.FailedLoad({
+                what: "branches",
+                projectId: Option.some(projectId),
+                message: rpcFailureText(failure),
+              }),
+          })
+        );
+    })
+  );
+}
 
 /** How many matches the `@` menu asks for. */
 export const PATH_SEARCH_LIMIT = 80;
 
 /** Searches a project's files and folders for the `@` menu. */
-export const SearchEntries = Command.define("SearchEntries", {
-  args: { projectId: ProjectId, query: Schema.String },
-  messages: [Message.SucceededPathSearch, Message.FailedPathSearch],
-  execute: ({ projectId, query }) =>
-    onClient((client) =>
-      client["projects.searchEntries"]({
-        projectId,
-        query,
-        limit: PATH_SEARCH_LIMIT,
-      })
-    ).pipe(
-      Effect.match({
-        onSuccess: (result) =>
-          Message.SucceededPathSearch({ projectId, query, result }),
-        onFailure: (failure) =>
-          Message.FailedPathSearch({
-            projectId,
-            query,
-            message: failureMessageOrTag(failure),
-          }),
-      })
-    ),
-});
+export class SearchEntries extends Command.Service<SearchEntries>()(
+  "cairn/composer/SearchEntries",
+  { args: { projectId: ProjectId, query: Schema.String }, success: Message }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
 
-/** Loads the branches a new worktree can start from (run by a Subscription). */
-export const fetchBranches = (projectId: ProjectId) =>
-  onClient((client) => client["git.branches"]({ projectId })).pipe(
-    Effect.match({
-      onSuccess: (result) => Message.SucceededBranches({ projectId, result }),
-      onFailure: (failure) =>
-        Message.FailedLoad({
-          what: "branches",
-          projectId: Option.some(projectId),
-          message: failureMessageOrTag(failure),
-        }),
+      return ({ projectId, query }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) =>
+            client["projects.searchEntries"]({
+              projectId,
+              query,
+              limit: PATH_SEARCH_LIMIT,
+            })
+          )
+        ).pipe(
+          Effect.match({
+            onSuccess: (result) =>
+              Message.SucceededPathSearch({ projectId, query, result }),
+            onFailure: (failure) =>
+              Message.FailedPathSearch({
+                projectId,
+                query,
+                message: rpcFailureText(failure),
+              }),
+          })
+        );
     })
   );
+}
 
 /** Makes (or finds) the scratch project behind "start without a project". */
-export const EnsureScratch = Command.define("EnsureScratch", {
-  args: { draftKey: Schema.Option(Schema.String) },
-  messages: [Message.SucceededScratch, Message.FailedRequest],
-  execute: ({ draftKey }) =>
-    onClient((client) => client["projects.ensureScratch"]()).pipe(
-      Effect.match({
-        onSuccess: (project) => Message.SucceededScratch({ project }),
-        onFailure: failed(draftKey),
-      })
-    ),
-});
+export class EnsureScratch extends Command.Service<EnsureScratch>()(
+  "cairn/composer/EnsureScratch",
+  { args: { draftKey: Schema.Option(Schema.String) }, success: Message }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ draftKey }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) =>
+            client["projects.ensureScratch"]()
+          )
+        ).pipe(
+          Effect.match({
+            onSuccess: (project) => Message.SucceededScratch({ project }),
+            onFailure: failed(draftKey),
+          })
+        );
+    })
+  );
+}
 
 /**
  * The draft a thread control was used from, whose composer shows why it failed: the thread's own
@@ -249,71 +364,107 @@ export const EnsureScratch = Command.define("EnsureScratch", {
 const ThreadControlDraft = Schema.Option(Schema.String);
 
 /** Stops the thread's run; with `clearQueue`, its queued inputs go too. */
-export const StopThread = Command.define("StopThread", {
-  args: {
-    threadId: ThreadId,
-    clearQueue: Schema.Boolean,
-    draftKey: ThreadControlDraft,
-  },
-  messages: [Message.CompletedRequest, Message.FailedRequest],
-  execute: ({ clearQueue, draftKey, threadId }) =>
-    onClient((client) =>
-      client["thread.stop"]({
-        threadId,
-        clearQueue,
-        subagents: Option.none(),
-      })
-    ).pipe(
-      Effect.match({
-        onSuccess: () => Message.CompletedRequest(),
-        onFailure: failed(draftKey),
-      })
-    ),
-});
+export class StopThread extends Command.Service<StopThread>()(
+  "cairn/composer/StopThread",
+  {
+    args: {
+      threadId: ThreadId,
+      clearQueue: Schema.Boolean,
+      draftKey: ThreadControlDraft,
+    },
+    success: Message,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ clearQueue, draftKey, threadId }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) =>
+            client["thread.stop"]({
+              threadId,
+              clearQueue,
+              subagents: Option.none(),
+            })
+          )
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Message.CompletedRequest(),
+            onFailure: failed(draftKey),
+          })
+        );
+    })
+  );
+}
 
 /** Takes back one queued input. */
-export const WithdrawQueued = Command.define("WithdrawQueued", {
-  args: {
-    threadId: ThreadId,
-    submissionId: SubmissionId,
-    draftKey: ThreadControlDraft,
-  },
-  messages: [Message.CompletedRequest, Message.FailedRequest],
-  execute: ({ draftKey, submissionId, threadId }) =>
-    onClient((client) =>
-      client["thread.withdraw"]({ threadId, submissionId })
-    ).pipe(
-      Effect.match({
-        onSuccess: () => Message.CompletedRequest(),
-        onFailure: failed(draftKey),
-      })
-    ),
-});
+export class WithdrawQueued extends Command.Service<WithdrawQueued>()(
+  "cairn/composer/WithdrawQueued",
+  {
+    args: {
+      threadId: ThreadId,
+      submissionId: SubmissionId,
+      draftKey: ThreadControlDraft,
+    },
+    success: Message,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ draftKey, submissionId, threadId }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) =>
+            client["thread.withdraw"]({ threadId, submissionId })
+          )
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Message.CompletedRequest(),
+            onFailure: failed(draftKey),
+          })
+        );
+    })
+  );
+}
 
 /** Changes an open thread's model or thinking level. */
-export const ConfigureThread = Command.define("ConfigureThread", {
-  args: {
-    threadId: ThreadId,
-    model: Schema.Option(ModelRef),
-    thinkingLevel: Schema.Option(ThinkingLevel),
-    draftKey: ThreadControlDraft,
-  },
-  messages: [Message.CompletedRequest, Message.FailedRequest],
-  execute: ({ draftKey, model, thinkingLevel, threadId }) =>
-    onClient((client) =>
-      client["thread.configure"]({
-        threadId,
-        model,
-        thinkingLevel,
-        runtimeMode: Option.none(),
-      })
-    ).pipe(
-      Effect.match({
-        onSuccess: () => Message.CompletedRequest(),
-        onFailure: failed(draftKey),
-      })
-    ),
-});
+export class ConfigureThread extends Command.Service<ConfigureThread>()(
+  "cairn/composer/ConfigureThread",
+  {
+    args: {
+      threadId: ThreadId,
+      model: Schema.Option(ModelRef),
+      thinkingLevel: Schema.Option(ThinkingLevel),
+      draftKey: ThreadControlDraft,
+    },
+    success: Message,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ draftKey, model, thinkingLevel, threadId }) =>
+        withBoundary(
+          Effect.flatMap(connection.get, (client) =>
+            client["thread.configure"]({
+              threadId,
+              model,
+              thinkingLevel,
+              runtimeMode: Option.none(),
+            })
+          )
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Message.CompletedRequest(),
+            onFailure: failed(draftKey),
+          })
+        );
+    })
+  );
+}
 
 const TurnContent = Schema.Struct({
   text: Schema.String,
@@ -322,17 +473,19 @@ const TurnContent = Schema.Struct({
 });
 
 /** Mints a request id and hands back the `thread.send` for the outbox. */
-export const PrepareSend = Command.define("PrepareSend", {
-  args: {
-    threadId: ThreadId,
-    whenBusy: WhenBusy,
-    content: TurnContent,
-    attachments: Schema.Array(AttachmentRef),
-    /** The draft it was sent from. */
-    draftKey: Schema.String,
+export const PrepareSend = Command.make(
+  "cairn/composer/PrepareSend",
+  {
+    args: {
+      threadId: ThreadId,
+      whenBusy: WhenBusy,
+      content: TurnContent,
+      attachments: Schema.Array(AttachmentRef),
+      /** The draft it was sent from. */
+      draftKey: Schema.String,
+    },
   },
-  messages: [Message.PreparedTurn],
-  execute: ({ attachments, content, draftKey, threadId, whenBusy }) =>
+  ({ attachments, content, draftKey, threadId, whenBusy }) =>
     Effect.map(mintRequestId, (requestId) =>
       Message.PreparedTurn({
         draftKey,
@@ -346,7 +499,25 @@ export const PrepareSend = Command.define("PrepareSend", {
         navigateTo: Option.none(),
         attachments,
       })
-    ),
+    )
+);
+
+/** What a launch is prepared from. */
+const PrepareLaunchArgs = Schema.Struct({
+  draftId: Schema.Option(Schema.String),
+  projectId: Schema.Option(ProjectId),
+  model: ModelRef,
+  thinkingLevel: ThinkingLevel,
+  runtimeMode: RuntimeMode,
+  envMode: EnvMode,
+  baseBranch: Schema.Option(Schema.String),
+  currentBranch: Schema.Option(Schema.String),
+  content: TurnContent,
+  stay: Schema.Boolean,
+  /** The draft as it was sent and its attachments, handed back when the launch cannot start. */
+  draftKey: Schema.String,
+  draft: Draft,
+  attachments: Schema.Array(AttachmentRef),
 });
 
 /**
@@ -354,79 +525,114 @@ export const PrepareSend = Command.define("PrepareSend", {
  * project launches in the scratch project, made here first. A draft id that is a UUIDv7 becomes the
  * thread's id, so the draft's URL turns into the thread's.
  */
-export const PrepareLaunch = Command.define("PrepareLaunch", {
-  args: {
-    draftId: Schema.Option(Schema.String),
-    projectId: Schema.Option(ProjectId),
-    model: ModelRef,
-    thinkingLevel: ThinkingLevel,
-    runtimeMode: RuntimeMode,
-    envMode: EnvMode,
-    baseBranch: Schema.Option(Schema.String),
-    currentBranch: Schema.Option(Schema.String),
-    content: TurnContent,
-    stay: Schema.Boolean,
-    /** The draft as it was sent and its attachments, handed back when the launch cannot start. */
-    draftKey: Schema.String,
-    draft: Draft,
-    attachments: Schema.Array(AttachmentRef),
-  },
-  messages: [Message.PreparedTurn, Message.FailedPrepareTurn],
-  execute: (plan) =>
+export class PrepareLaunch extends Command.Service<PrepareLaunch>()(
+  "cairn/composer/PrepareLaunch",
+  { args: PrepareLaunchArgs, success: Message }
+) {
+  static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const projectId = yield* Option.match(plan.projectId, {
-        onNone: () =>
-          onClient((client) => client["projects.ensureScratch"]()).pipe(
-            Effect.map((project) => project.id)
-          ),
-        onSome: Effect.succeed,
-      });
+      const connection = yield* CairnConnection;
 
-      const threadId = yield* Option.match(
-        Option.flatMap(plan.draftId, draftIdAsThreadId),
-        {
-          onNone: () => mintThreadId,
-          onSome: Effect.succeed,
-        }
-      );
+      return (plan) =>
+        Effect.gen(function* () {
+          const projectId = yield* Option.match(plan.projectId, {
+            onNone: () =>
+              withBoundary(
+                Effect.flatMap(connection.get, (client) =>
+                  client["projects.ensureScratch"]()
+                )
+              ).pipe(Effect.map((project) => project.id)),
+            onSome: Effect.succeed,
+          });
 
-      const commandId = yield* mintCommandId;
-      const requestId = yield* mintRequestId;
+          const threadId = yield* Option.match(
+            Option.flatMap(plan.draftId, draftIdAsThreadId),
+            {
+              onNone: () => mintThreadId,
+              onSome: Effect.succeed,
+            }
+          );
 
-      const input: ThreadLaunchInput = ThreadLaunchInputSchema.make({
-        commandId,
-        threadId,
-        projectId,
-        title: Option.none(),
-        model: plan.model,
-        thinkingLevel: plan.thinkingLevel,
-        runtimeMode: plan.runtimeMode,
-        workspace: workspaceStrategy(
-          plan.envMode,
-          plan.baseBranch,
-          plan.currentBranch
-        ),
-        initialMessage: { requestId, ...plan.content },
-      });
+          const commandId = yield* mintCommandId;
+          const requestId = yield* mintRequestId;
 
-      return Message.PreparedTurn({
-        draftKey: plan.draftKey,
-        item: OutboxItem.Launch({ input }),
-        navigateTo: plan.stay
-          ? Option.none()
-          : Option.some(threadRouter({ threadId })),
-        attachments: plan.attachments,
-      });
-    }).pipe(
-      Effect.match({
-        onSuccess: (prepared) => prepared,
-        onFailure: (failure) =>
-          Message.FailedPrepareTurn({
+          const input: ThreadLaunchInput = ThreadLaunchInputSchema.make({
+            commandId,
+            threadId,
+            projectId,
+            title: Option.none(),
+            model: plan.model,
+            thinkingLevel: plan.thinkingLevel,
+            runtimeMode: plan.runtimeMode,
+            workspace: workspaceStrategy(
+              plan.envMode,
+              plan.baseBranch,
+              plan.currentBranch
+            ),
+            initialMessage: { requestId, ...plan.content },
+          });
+
+          return Message.PreparedTurn({
             draftKey: plan.draftKey,
-            draft: plan.draft,
+            item: OutboxItem.Launch({ input }),
+            navigateTo: plan.stay
+              ? Option.none()
+              : Option.some(threadHref(threadId)),
             attachments: plan.attachments,
-            message: `The thread did not start: ${failureMessageOrTag(failure)} Your message is back in the composer.`,
-          }),
-      })
-    ),
-});
+          });
+        }).pipe(
+          Effect.match({
+            onSuccess: (prepared) => prepared,
+            onFailure: (failure) =>
+              Message.FailedPrepareTurn({
+                draftKey: plan.draftKey,
+                draft: plan.draft,
+                attachments: plan.attachments,
+                message: `The thread did not start: ${rpcFailureText(failure)} Your message is back in the composer.`,
+              }),
+          })
+        );
+    })
+  );
+}
+
+/** Every composer Command that needs a service. */
+export type ComposerCommands =
+  | LoadDrafts
+  | SaveDrafts
+  | LoadSettings
+  | SaveSettings
+  | MoveHeroToDraftUrl
+  | OpenProjectThread
+  | FetchModels
+  | FetchSkills
+  | FetchBranches
+  | SearchEntries
+  | EnsureScratch
+  | StopThread
+  | WithdrawQueued
+  | ConfigureThread
+  | PrepareLaunch;
+
+/** The composer's Command Layers over the live connection, this device's store and the Router. */
+export const composerCommandLayers: Layer.Layer<
+  ComposerCommands,
+  never,
+  CairnConnection | KeyValueStore.KeyValueStore | Router.Router
+> = Layer.mergeAll(
+  LoadDrafts.layer,
+  SaveDrafts.layer,
+  LoadSettings.layer,
+  SaveSettings.layer,
+  MoveHeroToDraftUrl.layer,
+  OpenProjectThread.layer,
+  FetchModels.layer,
+  FetchSkills.layer,
+  FetchBranches.layer,
+  SearchEntries.layer,
+  EnsureScratch.layer,
+  StopThread.layer,
+  WithdrawQueued.layer,
+  ConfigureThread.layer,
+  PrepareLaunch.layer
+);

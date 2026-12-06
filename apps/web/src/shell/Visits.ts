@@ -6,27 +6,27 @@
 
 import { needsYouCount } from "@cairn/client-logic/Badge";
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
-import { ThreadId } from "@cairn/protocol/Ids";
+import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadShell } from "@cairn/protocol/Shell";
-import { Array, DateTime, Option, Predicate, Schema } from "effect";
-import type { Update } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { Array, DateTime, Option, Predicate } from "effect";
+import { UiStruct } from "effect/ui";
 
 import { MintVisit, SetBadge } from "./Command.ts";
-import type { Services } from "./Command.ts";
-import type { Message } from "./Message.ts";
+import type { ShellCommand } from "./Command.ts";
 import { PENDING_VISIT_TTL_MS } from "./Model.ts";
 import type { Model, PendingVisit } from "./Model.ts";
 import { planVisit } from "./Visited.ts";
 
-type Synced = Update.Return<Model, Message, Services>;
-
-const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+/** A model brought in line, with the Commands that do the rest. */
+export interface Synced {
+  readonly model: Model;
+  readonly commands?: ReadonlyArray<ShellCommand> | undefined;
+}
 
 /** The thread the route opens, when it names one. */
 export const routedThreadIdOf = (model: Model): Option.Option<ThreadId> =>
   Predicate.isTagged(model.context.route, "Thread")
-    ? decodeThreadId(model.context.route.threadId)
+    ? Option.some(model.context.route.params.threadId)
     : Option.none();
 
 const rowsOf = (model: Model): ReadonlyArray<ThreadShell> =>
@@ -97,7 +97,7 @@ export const syncVisits = (model: Model): Synced => {
       model:
         waiting.length === model.pendingVisits.length
           ? model
-          : modifyFields(model, { pendingVisits: () => waiting }),
+          : UiStruct.evolve(model, { pendingVisits: () => waiting }),
     };
   }
 
@@ -113,7 +113,7 @@ export const syncVisits = (model: Model): Synced => {
   );
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       visits: () => planned.state,
       pendingVisits: () =>
         sent.length === 0 && waiting.length === model.pendingVisits.length
@@ -122,8 +122,8 @@ export const syncVisits = (model: Model): Synced => {
       badgeCount: () => count,
     }),
     commands: [
-      ...sent.map(({ threadId, at }) => MintVisit({ threadId, at })),
-      ...onlyIf(count !== model.badgeCount, SetBadge({ count })),
+      ...sent.map(({ threadId, at }) => MintVisit.make({ threadId, at })),
+      ...onlyIf(count !== model.badgeCount, SetBadge.make({ count })),
     ],
   };
 };

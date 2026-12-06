@@ -1,7 +1,7 @@
 // The key hint: one key or a shortcut, in the micro step and tabular figures, on the
 // selection ladder. It is a hint for a keyboard, so it is hidden on a coarse pointer.
 
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { TYPE, WEIGHT_MEDIUM } from "./Classes.ts";
 import { classNames } from "./ClassNames.ts";
@@ -14,20 +14,12 @@ export const KBD_CLASS = classNames(
 );
 
 /** One key, as in a shortcut hint. */
-export const kbd = <Message>(h: HtmlBuilder<Message>, key: string): Html =>
-  h.kbd([h.DataAttribute("slot", "kbd"), h.Class(KBD_CLASS)], [key]);
+export const kbd = <Msg>(h: Html.H<Msg>, key: string) =>
+  h.kbd.attr("data-slot", "kbd").class(KBD_CLASS).children(key);
 
 /** A shortcut: one element per key, grouped, hidden on a coarse pointer. */
-export const shortcut = <Message>(
-  h: HtmlBuilder<Message>,
-  keys: ReadonlyArray<string>
-): Html =>
-  h.kbd(
-    [
-      h.DataAttribute("slot", "shortcut"),
-      h.Class(
-        "inline-flex items-center gap-(--space-0-5) pointer-coarse:hidden"
-      ),
-    ],
-    keys.map((key) => kbd(h, key))
-  );
+export const shortcut = <Msg>(h: Html.H<Msg>, keys: ReadonlyArray<string>) =>
+  h.kbd
+    .attr("data-slot", "shortcut")
+    .class("inline-flex items-center gap-(--space-0-5) pointer-coarse:hidden")
+    .children(...keys.map((key) => kbd(h, key)));

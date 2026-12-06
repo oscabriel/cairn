@@ -1,51 +1,19 @@
-// Scene tests for the look catalogue: it opens in the theme its address names (dark otherwise),
-// its switch changes it, it offers no look switch (one look, Stone revised), it has a section for
-// every primitive, its live specimens work (a toggle chip, the field, the disclosures, and the sheet
-// over the page through @foldkit/ui's dialog), and every state has a name a judge can point at.
+// Tests for the look catalogue: it opens in the theme its address names (dark otherwise), its
+// switch changes it, it offers no look switch (one look, Stone revised), it has a section for
+// every primitive, its live specimens work (a toggle chip, the field, the disclosures, and the
+// sheet over the page through the kit's dialog), and every state has a name a judge can point at.
+// What the view shows runs as an `HtmlScene`; the disclosures and the sheet cross into the kit's
+// `Collapsible` and `Dialog`, so they run as an `HtmlPlay`.
 
 import { assert, describe, it } from "@effect/vitest";
-import * as Dialog from "@foldkit/ui/dialog";
-import { Option } from "effect";
-import { Mount } from "foldkit";
-import * as Scene from "foldkit/scene";
+import { Effect, Layer } from "effect";
+import { KeyValueStore } from "effect/persistence";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 
-import { Message as AttachmentsMessage } from "../../attachments/Message.ts";
-import { AttachmentPaste } from "../../attachments/Paste.ts";
-import { ComposerInput } from "../../composer/Editor.ts";
-import { MeasureFooter } from "../../composer/Footer.ts";
-import { Message as ComposerMessage } from "../../composer/Message.ts";
-import { initialOf, update, view } from "./Catalogue.ts";
-
-/** One composer's Mounts, acknowledged as the browser would run them. */
-const composerMounts = [
-  Scene.Mount.resolve(ComposerInput, ComposerMessage.BlurredEditor()),
-  Scene.Mount.resolve(
-    Mount.mapMessage(AttachmentPaste(), (message: AttachmentsMessage) =>
-      ComposerMessage.GotAttachmentsMessage({ message })
-    ),
-    ComposerMessage.GotAttachmentsMessage({
-      message: AttachmentsMessage.ClickedDismissNotice(),
-    })
-  ),
-  Scene.Mount.resolve(
-    MeasureFooter,
-    ComposerMessage.MeasuredFooter({
-      width: 640,
-      hostWidth: 640,
-      measurement: {
-        gap: 4,
-        naturalFixedWidth: 169,
-        minimumFixedWidth: 52,
-        blockWidths: [124, 139],
-        iconOnlyBlockWidths: Option.some([63, 63]),
-        overflowWidth: 38,
-      },
-    })
-  ),
-];
-
-/** The Mounts of the scratch overlay's two specimens, each with the real composer (U-16). */
-const acknowledgeMounts = [...composerMounts, ...composerMounts];
+import { attachmentsCommandLayers } from "../../attachments/Command.ts";
+import { CairnConnection } from "../../connection/Connection.ts";
+import { Catalogue, initialOf } from "./Catalogue.ts";
 
 const PRIMITIVES = [
   "button",
@@ -65,6 +33,40 @@ const PRIMITIVES = [
   "meter",
 ];
 
+/** The catalogue's scene: the address names no theme. */
+type CatalogueScene = HtmlScene.Steps<typeof Catalogue>;
+
+const runScene = (steps: (scene: CatalogueScene) => void): void => {
+  Effect.runSync(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scene = yield* HtmlScene.make(Catalogue, { search: "" });
+
+        steps(scene);
+      })
+    )
+  );
+};
+
+/**
+ * The test host beneath what the scratch overlay's composers need: the attachments' Commands over
+ * a connection that is never open and a store in memory.
+ */
+const playLayer = attachmentsCommandLayers.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(CairnConnection.layerDisconnected, KeyValueStore.layerMemory)
+  ),
+  Layer.provideMerge(TestHost.layer())
+);
+
+const lookState = (state: string) => Locator.attr("data-look-state", state);
+
+const disclosureHeader = (state: "live" | "states", title: string) =>
+  Locator.inside(
+    lookState(`disclosure/${state}`),
+    HtmlLocator.role("button", { name: new RegExp(title, "u") })
+  );
+
 describe("the look catalogue", () => {
   it("opens in the theme its address names, else dark", () => {
     assert.include(initialOf("?theme=light"), { theme: "light" });
@@ -74,137 +76,120 @@ describe("the look catalogue", () => {
   });
 
   it("switches theme by the dark class, and has no look switch", () => {
-    Scene.scene(
-      { update, view },
-      Scene.given(initialOf("")),
-      ...acknowledgeMounts,
-      Scene.expect(Scene.selector('[data-ui="next"]')).not.toHaveAttr(
-        "data-look"
-      ),
-      Scene.expect(
-        Scene.selector('[role="group"][aria-label="Look"]')
-      ).not.toExist(),
-      Scene.expect(Scene.selector("[data-look-catalogue]")).toHaveClass("dark"),
-      Scene.click(Scene.testId("look-theme-light")),
-      Scene.expect(Scene.selector('[data-ui="next"]')).toHaveAttr(
-        "data-theme",
-        "light"
-      ),
-      Scene.expect(Scene.selector("[data-look-catalogue]")).not.toHaveClass(
-        "dark"
-      ),
-      Scene.expect(Scene.testId("look-theme-light")).toHaveAttr(
-        "aria-pressed",
-        "true"
-      ),
-      Scene.expect(Scene.testId("look-theme-dark")).toHaveAttr(
-        "aria-pressed",
-        "false"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene((scene) => {
+      scene
+        .expect(Locator.attr("data-ui", "next"))
+        .toHaveAttribute("data-look", false)
+        .expect(HtmlLocator.role("group", { name: "Look" }))
+        .toBeAbsent()
+        .expect(
+          Locator.and(
+            Locator.attr("data-look-catalogue"),
+            Locator.className("dark")
+          )
+        )
+        .toExist()
+        .click(Locator.testId("look-theme-light"))
+        .expect(Locator.attr("data-ui", "next"))
+        .toHaveAttribute("data-theme", "light")
+        .expect(
+          Locator.and(
+            Locator.attr("data-look-catalogue"),
+            Locator.className("dark")
+          )
+        )
+        .toBeAbsent()
+        .expect(Locator.testId("look-theme-light"))
+        .toHaveAttribute("aria-pressed", "true")
+        .expect(Locator.testId("look-theme-dark"))
+        .toHaveAttribute("aria-pressed", "false");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("has a section for every primitive, each with named states", () => {
-    Scene.scene(
-      { update, view },
-      Scene.given(initialOf("")),
-      ...acknowledgeMounts,
-      ...PRIMITIVES.map((primitive) =>
-        Scene.expect(Scene.testId(`look-${primitive}`)).toExist()
-      ),
-      ...PRIMITIVES.map((primitive) =>
-        Scene.inside(
-          Scene.testId(`look-${primitive}`),
-          Scene.expect(
-            Scene.first(
-              Scene.all.selector(`[data-look-state^="${primitive}/"]`)
+    runScene((scene) => {
+      for (const primitive of PRIMITIVES) {
+        scene
+          .expect(Locator.testId(`look-${primitive}`))
+          .toExist()
+          .expect(
+            Locator.inside(
+              Locator.testId(`look-${primitive}`),
+              Locator.attr("data-look-state", new RegExp(`^${primitive}/`, "u"))
             )
-          ).toExist()
+          )
+          .toExist();
+      }
+
+      scene.expect(lookState("shell/scratch-thread")).toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
+  });
+
+  it("runs its live toggle chip and field", () => {
+    runScene((scene) => {
+      const open = HtmlLocator.role("button", { name: "Open" });
+      const answer = HtmlLocator.label("Answer");
+
+      scene
+        .expect(open)
+        .toHaveAttribute("aria-pressed", "true")
+        .click(open)
+        .expect(open)
+        .toHaveAttribute("aria-pressed", "false")
+        .type(answer, "yes")
+        .expect(answer)
+        .toHaveValue("yes");
+
+      assert.lengthOf(scene.pending, 0);
+    });
+  });
+
+  it.effect("opens and folds its live disclosures", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Catalogue, { search: "" });
+
+      yield* play
+        .expect(disclosureHeader("live", "Build"))
+        .toHaveAttribute("aria-expanded", "true");
+      yield* play
+        .expect(disclosureHeader("live", "Worked for"))
+        .toHaveAttribute("aria-expanded", "false");
+      yield* play.click(disclosureHeader("live", "Worked for"));
+      yield* play.click(disclosureHeader("live", "Build"));
+      yield* play
+        .expect(disclosureHeader("live", "Worked for"))
+        .toHaveAttribute("aria-expanded", "true");
+      yield* play.expect(Locator.text("Edited Steps.ts")).toExist();
+      yield* play
+        .expect(disclosureHeader("live", "Build"))
+        .toHaveAttribute("aria-expanded", "false");
+    }).pipe(Effect.scoped, Effect.provide(playLayer))
+  );
+
+  it.effect("opens its live sheet over the page, and closes it", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Catalogue, { search: "" });
+      const sheet = Locator.testId("look-live-sheet");
+
+      yield* play.expect(sheet).toBeAbsent();
+      yield* play.click(Locator.testId("look-open-sheet"));
+      yield* play.expect(sheet).toExist();
+      yield* play
+        .expect(
+          Locator.inside(
+            sheet,
+            HtmlLocator.role("heading", { name: "Criteria" })
+          )
         )
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
-  });
-
-  it("opens and folds its live disclosures", () => {
-    Scene.scene(
-      { update, view },
-      Scene.given(initialOf("")),
-      ...acknowledgeMounts,
-      Scene.expect(Scene.selector("#look-disclosure-phase-button")).toHaveAttr(
-        "aria-expanded",
-        "true"
-      ),
-      Scene.expect(Scene.selector("#look-disclosure-fold-button")).toHaveAttr(
-        "aria-expanded",
-        "false"
-      ),
-      Scene.click(Scene.selector("#look-disclosure-fold-button")),
-      Scene.click(Scene.selector("#look-disclosure-phase-button")),
-      Scene.expect(Scene.selector("#look-disclosure-fold-button")).toHaveAttr(
-        "aria-expanded",
-        "true"
-      ),
-      Scene.expect(Scene.selector("#look-disclosure-fold-panel")).toExist(),
-      Scene.expect(Scene.selector("#look-disclosure-phase-button")).toHaveAttr(
-        "aria-expanded",
-        "false"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
-  });
-
-  it("runs its live specimens: a toggle chip, the field and the sheet", () => {
-    Scene.scene(
-      { update, view },
-      Scene.given(initialOf("")),
-      ...acknowledgeMounts,
-      Scene.expect(Scene.role("button", { name: "Open" })).toHaveAttr(
-        "aria-pressed",
-        "true"
-      ),
-      Scene.click(Scene.role("button", { name: "Open" })),
-      Scene.expect(Scene.role("button", { name: "Open" })).toHaveAttr(
-        "aria-pressed",
-        "false"
-      ),
-      Scene.type(Scene.label("Answer"), "yes"),
-      Scene.expect(Scene.label("Answer")).toHaveValue("yes"),
-      Scene.expect(Scene.testId("look-live-sheet")).not.toExist(),
-      Scene.click(Scene.testId("look-open-sheet")),
-      Scene.Command.resolve(
-        Dialog.ShowDialog,
-        Dialog.Message.SucceededShowDialog()
-      ),
-      Scene.Mount.resolve(
-        Dialog.AcquireResources,
-        Dialog.Message.SucceededAcquireResources()
-      ),
-      Scene.expect(Scene.testId("look-live-sheet")).toExist(),
-      Scene.inside(
-        Scene.testId("look-live-sheet"),
-        Scene.expect(Scene.role("heading", { name: "Criteria" })).toExist()
-      ),
-      Scene.inside(
-        Scene.testId("look-live-sheet"),
-        Scene.click(Scene.role("button", { name: "Close" }))
-      ),
-      Scene.Command.resolve(
-        Dialog.CloseDialog,
-        Dialog.Message.CompletedCloseDialog()
-      ),
-      Scene.expect(Scene.testId("look-live-sheet")).not.toExist(),
-      Scene.Mount.expectEnded(Dialog.AcquireResources),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
-  });
+        .toExist();
+      yield* play.click(
+        Locator.inside(sheet, HtmlLocator.role("button", { name: "Close" }))
+      );
+      yield* play.expect(sheet).toBeAbsent();
+    }).pipe(Effect.scoped, Effect.provide(playLayer))
+  );
 });

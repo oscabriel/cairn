@@ -19,7 +19,7 @@ import {
 } from "@cairn/client-logic/ThreadLineage";
 import type { WorkflowGroup } from "@cairn/client-logic/WorkflowSteps";
 import { workflowGroupsOf } from "@cairn/client-logic/WorkflowSteps";
-import { ThreadId } from "@cairn/protocol/Ids";
+import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ShellSnapshot } from "@cairn/protocol/Shell";
 import {
   CHILD_DOCUMENT,
@@ -29,10 +29,9 @@ import {
 import type { Entry } from "@cairn/protocol/Thread";
 import { WORKFLOWS_DOCUMENT } from "@cairn/protocol/Workflows";
 import { Option, Predicate, Schema, Struct } from "effect";
-import { Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
-import type { Model } from "../Model.ts";
+import type { AppRoute } from "../Route.ts";
 import { buttonClass } from "../ui/Button.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import type { StatusMark } from "../ui/Glyph.ts";
@@ -40,11 +39,10 @@ import { glyph, markOfTone, statusGlyph } from "../ui/Glyph.ts";
 import { ListTree } from "../ui/Phosphor.ts";
 import type { Tone } from "../ui/Tone.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
-import type { Message } from "./Message.ts";
-import { Message as ShellMessage } from "./Message.ts";
+import { Message } from "./Message.ts";
 import type { WorkState } from "./Model.ts";
 
-type H = HtmlBuilder<Message>;
+type H = Html.H<Message>;
 
 /** The panel's id, which the header's button controls. */
 export const WORK_PANEL_ID = "work-panel";
@@ -101,6 +99,18 @@ interface ThreadRecords {
   readonly entries: ReadonlyArray<Entry>;
 }
 
+/** The open thread's documents and transcript, once the thread page holds the routed thread. */
+export interface WorkThreadInput extends ThreadRecords {
+  readonly threadId: ThreadId;
+}
+
+/** What the work panel is read from: the route, the shell, and the open thread's records. */
+export interface WorkSource {
+  readonly route: AppRoute;
+  readonly shell: Option.Option<ShellSnapshot>;
+  readonly thread: Option.Option<WorkThreadInput>;
+}
+
 const NO_RECORDS: ThreadRecords = { docs: NO_DOCS, entries: NO_ENTRIES };
 
 const deriveInputs = (
@@ -142,31 +152,19 @@ const deriveInputs = (
  * parent, no child and no workflow. The thread page's documents count only once they are the
  * routed thread's.
  */
-export const workInputsOf = (
-  model: Pick<Model, "route" | "shell"> & {
-    readonly thread: Pick<Model["thread"], "threadId" | "view">;
-  }
-): Option.Option<WorkInputs> => {
-  const { route } = model;
+export const workInputsOf = (source: WorkSource): Option.Option<WorkInputs> => {
+  const { route } = source;
 
-  if (!Predicate.isTagged(route, "Thread") || Option.isNone(model.shell)) {
+  if (!Predicate.isTagged(route, "Thread") || Option.isNone(source.shell)) {
     return Option.none();
   }
 
-  const threadId = ThreadId.make(route.threadId);
-  const shell = model.shell.value;
+  const { threadId } = route.params;
+  const shell = source.shell.value;
 
   const records = Option.match(
-    Option.filter(model.thread.view, () =>
-      Option.contains(model.thread.threadId, threadId)
-    ),
-    {
-      onNone: () => NO_RECORDS,
-      onSome: (state): ThreadRecords => ({
-        docs: state.view.docs,
-        entries: state.view.entries,
-      }),
-    }
+    Option.filter(source.thread, (thread) => thread.threadId === threadId),
+    { onNone: () => NO_RECORDS, onSome: (thread): ThreadRecords => thread }
   );
 
   const { docs, entries } = records;
@@ -206,15 +204,10 @@ export const workInputsOf = (
 // Pieces
 
 /** A status mark in its tone: the only colour the panel and the button draw. */
-export const mark = (
-  h: H,
-  tone: Tone,
-  which: StatusMark = markOfTone(tone)
-): Html =>
-  h.span(
-    [h.Class(classNames("inline-flex shrink-0", TONE_TEXT[tone]))],
-    [statusGlyph(h, which, "regular")]
-  );
+export const mark = (h: H, tone: Tone, which: StatusMark = markOfTone(tone)) =>
+  h.span
+    .class(classNames("inline-flex shrink-0", TONE_TEXT[tone]))
+    .children(statusGlyph(h, which, "regular"));
 
 /** What the steps sum to: failed if one failed, at work while one is now, done when all are. */
 const stepsTone = (steps: ReadonlyArray<ChildStep>): Tone => {
@@ -269,43 +262,35 @@ const toggleTone = (inputs: WorkInputs): Tone =>
   });
 
 /** The chat header's work button, for a thread with something to show; it shows or hides the panel. */
-export const workToggleView = Submodel.defineView<
-  WorkState,
-  Message,
-  WorkViewInputs
->((work, { inputs }, h) =>
+export const workToggleView = (
+  h: H,
+  work: WorkState,
+  { inputs }: WorkViewInputs
+) =>
   Option.match(inputs, {
-    onNone: () => h.empty,
+    onNone: () => null,
     onSome: (shown) => {
       const tone = toggleTone(shown);
 
-      return h.button(
-        [
-          h.Type("button"),
-          h.DataAttribute("testid", "work-toggle"),
-          h.DataAttribute("slot", "button"),
-          h.AriaExpanded(work.isOpen),
-          h.AriaControls(WORK_PANEL_ID),
-          h.AriaLabel(`Work: ${workToggleText(shown)}`),
-          h.OnClick(ShellMessage.ClickedWork()),
-          h.Class(classNames(buttonClass("secondary", "small"), "shrink-0")),
-        ],
-        [
+      return h.button
+        .attr("type", "button")
+        .attr("data-testid", "work-toggle")
+        .attr("data-slot", "button")
+        .attr("aria-expanded", work.isOpen ? "true" : "false")
+        .attr("aria-controls", WORK_PANEL_ID)
+        .attr("aria-label", `Work: ${workToggleText(shown)}`)
+        .on("click", Message.ClickedWork())
+        .class(classNames(buttonClass("secondary", "small"), "shrink-0"))
+        .children(
           Option.isSome(shown.steps)
             ? mark(h, tone)
-            : h.span(
-                [h.Class(classNames("inline-flex shrink-0", TONE_TEXT[tone]))],
-                [glyph(h, ListTree, "list-tree", "small")]
-              ),
-          h.span(
-            [
-              h.DataAttribute("slot", "work-toggle-count"),
-              h.Class("tabular-nums"),
-            ],
-            [workToggleText(shown)]
-          ),
-        ]
-      );
+            : h.span
+                .class(classNames("inline-flex shrink-0", TONE_TEXT[tone]))
+                .children(glyph(h, ListTree, "list-tree", "small")),
+          h.span
+            .attr("data-slot", "work-toggle-count")
+            .class("tabular-nums")
+            .children(workToggleText(shown))
+        );
     },
-  })
-);
+  });

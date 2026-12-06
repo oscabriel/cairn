@@ -19,7 +19,7 @@ import {
   ThreadShell,
 } from "@cairn/protocol/Shell";
 import { Option, Schema } from "effect";
-import { defineTaggedUnion } from "foldkit/schema";
+import { UiSchema } from "effect/ui";
 
 import { AppRoute } from "../Route.ts";
 import { VisitState } from "./Visited.ts";
@@ -228,7 +228,7 @@ export const initialPrevious: PreviousState = {
 export const PREVIOUS_PAGE = 20;
 
 /** Which menu is open: the selected project's, or the open thread's (from the chat header). */
-export const MenuTarget = defineTaggedUnion({
+export const MenuTarget = UiSchema.TaggedEnum({
   Project: { projectId: ProjectId },
   Thread: { threadId: ThreadId },
 });
@@ -236,7 +236,7 @@ export const MenuTarget = defineTaggedUnion({
 export type MenuTarget = typeof MenuTarget.Type;
 
 /** What a menu item asks for: renaming or removing a project, or renaming a thread. */
-export const ManageAction = defineTaggedUnion({
+export const ManageAction = UiSchema.TaggedEnum({
   RenameProject: { projectId: ProjectId },
   RemoveProject: { projectId: ProjectId },
   RenameThread: { threadId: ThreadId },
@@ -257,7 +257,7 @@ export const ManageState = Schema.Struct({
 export type ManageState = typeof ManageState.Type;
 
 /** The add-project picker's folder listing: on its way, shown, or refused. */
-export const FolderListing = defineTaggedUnion({
+export const FolderListing = UiSchema.TaggedEnum({
   Loading: { path: Schema.Option(Schema.String) },
   Loaded: { result: BrowseResult },
   Failed: { message: Schema.String },
@@ -311,6 +311,8 @@ export const Model = Schema.Struct({
   context: ShellContext,
   /** The shell's update has run once, asking for the scratch thread this device saved. */
   started: Schema.Boolean,
+  /** The number of the last root request applied (`QueuedShellRequest`). */
+  requestSeq: Schema.Int,
   /** The time ages are computed at, in epoch milliseconds, from the clock Subscription. */
   nowMs: Schema.Finite,
   /** An Apple platform, where `mod` is Command and key hints say so. */
@@ -348,6 +350,32 @@ export const Model = Schema.Struct({
 
 export type Model = typeof Model.Type;
 
+/**
+ * What the root asks of the shell beyond telling it the context: the hero's Add project opens the
+ * picker, the hero's project picker makes the rail follow its project, and the scratch overlay's
+ * composer hands over the thread its first message launched (U-16), or lets it go when the launch
+ * did not start.
+ */
+export const ShellRequest = UiSchema.TaggedEnum({
+  OpenAddProject: {},
+  FollowDraftProject: { projectId: ProjectId },
+  AdoptScratchThread: { threadId: ThreadId },
+  ForgetScratchLaunch: { threadId: ThreadId },
+});
+
+export type ShellRequest = typeof ShellRequest.Type;
+
+/**
+ * A request in the root's queue, numbered: the shell applies each number once, in order, so the
+ * root may keep the queue as long as it likes (and trim it once the number has passed).
+ */
+export const QueuedShellRequest = Schema.Struct({
+  seq: Schema.Int,
+  request: ShellRequest,
+});
+
+export type QueuedShellRequest = typeof QueuedShellRequest.Type;
+
 /** The context before the root has told the shell anything. */
 export const emptyContext: ShellContext = {
   shell: Option.none(),
@@ -362,6 +390,7 @@ export const emptyContext: ShellContext = {
 export const initial: Model = {
   context: emptyContext,
   started: false,
+  requestSeq: 0,
   nowMs: 0,
   isMac: false,
   isWide: false,

@@ -14,14 +14,16 @@
 // `data-composer-shortcut` and the test ids.
 
 import { shouldUseCompactComposerFooter } from "@cairn/client-logic/FooterLayout";
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { runtimeModePresentation } from "@cairn/client-logic/RuntimeMode";
 import type { RuntimeModeIcon } from "@cairn/client-logic/RuntimeMode";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
+import { Message as AttachmentsMessage } from "../attachments/Message.ts";
+import type * as Attachments from "../attachments/Model.ts";
 import { hasAttachments } from "../attachments/Update.ts";
-import { ATTACH_ACCEPT, pickedFiles } from "../attachments/View.ts";
+import { ATTACH_ACCEPT } from "../attachments/View.ts";
+import type { Child } from "../ui/Child.ts";
 import { stopGlyph } from "../ui/Glyph.ts";
 import {
   ChevronDown,
@@ -61,6 +63,8 @@ import {
 import { providerMark } from "./ProviderMark.ts";
 import { isThreadRunning } from "./Update.ts";
 
+type H = Html.H<Message>;
+
 const RUNTIME_ICONS: Readonly<Record<RuntimeModeIcon, IconNode>> = {
   lock: Lock,
   "pen-line": PenLine,
@@ -71,132 +75,113 @@ const RUNTIME_ICONS: Readonly<Record<RuntimeModeIcon, IconNode>> = {
 const isOpen = (model: Model, tag: Popover["_tag"]): boolean =>
   Option.exists(model.popover, (popover) => popover._tag === tag);
 
-const controlIcon = (
-  h: HtmlBuilder<Message>,
-  node: IconNode,
-  name: string
-): Html => icon(h, node, name, "", "composer-control-icon");
+const controlIcon = (h: H, node: IconNode, name: string) =>
+  icon(h, node, name, "", "composer-control-icon");
 
-const controlLabel = (
-  h: HtmlBuilder<Message>,
-  text: string,
-  iconOnly: boolean
-): Html =>
-  h.span(
-    [
-      h.DataAttribute("composer-control-label", "true"),
-      h.Class(iconOnly ? "sr-only" : "min-w-0 truncate"),
-    ],
-    [text]
-  );
+const controlLabel = (h: H, text: string, iconOnly: boolean) =>
+  h.span
+    .attr("data-composer-control-label", "true")
+    .class(iconOnly ? "sr-only" : "min-w-0 truncate")
+    .children(text);
 
 /** One foldable block: a hidden block stays drawn (invisible) so it can be measured. */
 const block = (
-  h: HtmlBuilder<Message>,
+  h: H,
   name: string,
   hidden: boolean,
   iconOnly: boolean,
-  content: ReadonlyArray<Html>
-): Html =>
-  h.div(
-    [
-      h.Key(name),
-      h.DataAttribute("resting-block", name),
-      h.DataAttribute("composer-block-icon-only", String(iconOnly)),
-      h.DataAttribute("composer-block-hidden", String(hidden)),
-      ...onlyIf(hidden, h.AriaHidden(true), h.Inert(true)),
-      h.Class(
-        hidden
-          ? `${BLOCK_CLASS} pointer-events-none invisible absolute`
-          : BLOCK_CLASS
-      ),
-    ],
-    content
-  );
+  content: ReadonlyArray<Child<Message>>
+) =>
+  h.div
+    .key(name)
+    .attrs({
+      "data-resting-block": name,
+      "data-composer-block-icon-only": String(iconOnly),
+      "data-composer-block-hidden": String(hidden),
+      "aria-hidden": hidden ? "true" : undefined,
+      inert: hidden ? "" : undefined,
+    })
+    .class(
+      hidden
+        ? `${BLOCK_CLASS} pointer-events-none invisible absolute`
+        : BLOCK_CLASS
+    )
+    .children(...content);
 
 /** A tag's caret: it opens a menu. */
-const caret = (h: HtmlBuilder<Message>): Html =>
-  icon(h, ChevronDown, "chevron-down", PILL_CARET_CLASS);
+const caret = (h: H) => icon(h, ChevronDown, "chevron-down", PILL_CARET_CLASS);
 
-const pickerButton = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("chat-provider-model-picker", "true"),
-      h.DataAttribute("slot", "popover-trigger"),
-      h.AriaHasPopup("dialog"),
-      h.AriaExpanded(isOpen(model, "ModelPicker")),
-      h.Title(modelLabel(model)),
-      h.DataAttribute("composer-shortcut", "composer.effort"),
-      h.Class(`${PILL_CLASS} min-w-13 shrink`),
-      h.OnClick(
-        Message.OpenedPopover({
-          popover: Popover.ModelPicker({
-            query: "",
-            highlighted: Option.none(),
-            provider: Option.none(),
-          }),
-        })
-      ),
-    ],
-    [
+const pickerButton = (model: Model, h: H) =>
+  h.button
+    .attrs({
+      type: "button",
+      "data-chat-provider-model-picker": "true",
+      "data-slot": "popover-trigger",
+      "aria-haspopup": "dialog",
+      "aria-expanded": isOpen(model, "ModelPicker") ? "true" : "false",
+      title: modelLabel(model),
+      "data-composer-shortcut": "composer.effort",
+    })
+    .class(`${PILL_CLASS} min-w-13 shrink`)
+    .on("click", () =>
+      Message.OpenedPopover({
+        popover: Popover.ModelPicker({
+          query: "",
+          highlighted: Option.none(),
+          provider: Option.none(),
+        }),
+      })
+    )
+    .children(
       Option.match(resolvedModel(model), {
         // No model yet: an empty square holds the pill's shape until the catalog loads.
-        onNone: () => h.span([h.AriaHidden(true), h.Class("size-4 shrink-0")]),
+        onNone: () =>
+          h.span.attr("aria-hidden", "true").class("size-4 shrink-0"),
         onSome: (ref) =>
           providerMark(h, ref.provider, providerLabel(ref.provider), "size-4"),
       }),
-      h.span(
-        [
-          h.DataAttribute("chat-provider-model-picker-label", "true"),
-          h.Class("min-w-0 flex-1 truncate"),
-        ],
-        [pillLabel(model)]
-      ),
-      caret(h),
-    ]
-  );
+      h.span
+        .attr("data-chat-provider-model-picker-label", "true")
+        .class("min-w-0 flex-1 truncate")
+        .children(pillLabel(model)),
+      caret(h)
+    );
 
-const modeBlock = (
-  model: Model,
-  hidden: boolean,
-  iconOnly: boolean,
-  h: HtmlBuilder<Message>
-): Html => {
+const modeBlock = (model: Model, hidden: boolean, iconOnly: boolean, h: H) => {
   const presentation = runtimeModePresentation[runtimeModeOf(model)];
 
   return block(h, "mode", hidden, iconOnly, [
-    h.button(
-      [
-        h.Type("button"),
-        h.Role("combobox"),
-        h.AriaHasPopup("listbox"),
-        h.AriaExpanded(isOpen(model, "RuntimeMode")),
-        h.AriaLabel("Runtime mode"),
-        h.DataAttribute("composer-shortcut", "composer.mode"),
-        h.Class(PILL_CLASS),
-        h.OnClick(Message.OpenedPopover({ popover: Popover.RuntimeMode() })),
-      ],
-      [
+    h.button
+      .attrs({
+        type: "button",
+        role: "combobox",
+        "aria-haspopup": "listbox",
+        "aria-expanded": isOpen(model, "RuntimeMode") ? "true" : "false",
+        "aria-label": "Runtime mode",
+        "data-composer-shortcut": "composer.mode",
+      })
+      .class(PILL_CLASS)
+      .on("click", () =>
+        Message.OpenedPopover({ popover: Popover.RuntimeMode() })
+      )
+      .children(
         controlIcon(h, RUNTIME_ICONS[presentation.icon], presentation.icon),
         controlLabel(h, presentation.label, iconOnly),
-        ...onlyIf(!iconOnly, caret(h)),
-      ]
-    ),
+        iconOnly ? null : caret(h)
+      ),
   ]);
 };
 
-const stopButton = (h: HtmlBuilder<Message>): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.AriaLabel("Stop generation"),
-      h.DataAttribute("testid", "composer-stop"),
-      h.Class(ROUND_ACTION_CLASS),
-      h.OnClick(Message.ClickedStop({ clearQueue: false })),
-    ],
-    [stopGlyph(h)]
-  );
+const stopButton = (h: H) =>
+  h.button
+    .attrs({
+      type: "button",
+      "aria-label": "Stop generation",
+      "data-testid": "composer-stop",
+    })
+    .class(ROUND_ACTION_CLASS)
+    .on("click", () => Message.ClickedStop({ clearQueue: false }))
+    .children(stopGlyph(h));
 
 /** What the send button says, and the glyph it draws while a run works. */
 interface SendLook {
@@ -214,96 +199,95 @@ const sendLook = (model: Model): SendLook => {
     : { label: "Steer message", busyIcon: Option.some("steer") };
 };
 
-const sendButton = (
-  model: Model,
-  hasContent: boolean,
-  h: HtmlBuilder<Message>
-): Html => {
+const sendButton = (model: Model, hasContent: boolean, h: H) => {
   const look = sendLook(model);
 
-  return h.button(
-    [
-      h.Type("button"),
-      h.AriaLabel(look.label),
-      h.DataAttribute("testid", "composer-send"),
-      h.Disabled(!hasContent),
-      h.Class(ROUND_ACTION_CLASS),
-      h.OnClick(Message.ClickedSend({ alternate: false })),
-    ],
-    [
+  return h.button
+    .attrs({
+      type: "button",
+      "aria-label": look.label,
+      "data-testid": "composer-send",
+    })
+    .disabled(!hasContent)
+    .class(ROUND_ACTION_CLASS)
+    .on("click", () => Message.ClickedSend({ alternate: false }))
+    .children(
       Option.match(look.busyIcon, {
         onNone: () => icon(h, CornerDownLeft, "corner-down-left", "size-4"),
         onSome: (kind) =>
           kind === "queue"
             ? icon(h, ListPlus, "list-plus", "size-4")
             : icon(h, CornerUpRight, "corner-up-right", "size-4"),
-      }),
-    ]
-  );
+      })
+    );
 };
 
 /** The paperclip: a label whose file input covers it, so the input is what a finger hits. */
-const attachButton = (h: HtmlBuilder<Message>): Html =>
-  h.label(
-    [
-      h.DataAttribute("slot", "field-shell"),
-      h.Title("Attach files"),
-      h.Class(ATTACH_CLASS),
-    ],
-    [
+const attachButton = (h: H) =>
+  h.label
+    .attrs({ "data-slot": "field-shell", title: "Attach files" })
+    .class(ATTACH_CLASS)
+    .children(
       // In a span, so the look rules do not read the paperclip as a field's leading glyph.
-      h.span([h.Class("contents")], [icon(h, Paperclip, "paperclip", "")]),
-      h.input([
-        h.Type("file"),
-        h.Multiple(true),
-        h.Accept(ATTACH_ACCEPT),
-        h.AriaLabel("Attach files"),
-        h.Class(ATTACH_INPUT_CLASS),
-        h.OnFileChange((files) =>
-          Message.GotAttachmentsMessage({ message: pickedFiles(files) })
-        ),
-      ]),
-    ]
-  );
+      h.span.class("contents").children(icon(h, Paperclip, "paperclip", "")),
+      h.input
+        .attrs({
+          type: "file",
+          multiple: "",
+          accept: ATTACH_ACCEPT,
+          "aria-label": "Attach files",
+        })
+        .class(ATTACH_INPUT_CLASS)
+        .value("")
+        .on("change", ({ files }) =>
+          Message.HandedToAttachments({
+            message: AttachmentsMessage.PickedFiles({ files }),
+          })
+        )
+    );
 
 /** Whether the open draft holds something to send: text, or attachments in its tray. */
-const draftHasContent = (model: Model): boolean =>
+const draftHasContent = (
+  model: Model,
+  attachments: Attachments.Model
+): boolean =>
   // The tray is what the user sees; a draft's saved ids alone are not content.
   activeDraft(model).text.trim().length > 0 ||
-  Option.exists(draftKey(model), (key) =>
-    hasAttachments(model.attachments, key)
-  );
+  Option.exists(draftKey(model), (key) => hasAttachments(attachments, key));
 
 /** The prompt line's actions: the paperclip, then send (Stop while a run works, nothing typed). */
-export const actionsView = (model: Model, h: HtmlBuilder<Message>): Html => {
-  const hasContent = draftHasContent(model);
+export const actionsView = (
+  model: Model,
+  attachments: Attachments.Model,
+  h: H
+) => {
+  const hasContent = draftHasContent(model, attachments);
 
-  return h.div(
-    [
-      h.DataAttribute("chat-composer-actions", "right"),
-      h.DataAttribute("chat-composer-primary-actions-compact", "false"),
-      h.Class(ACTIONS_CLASS),
-    ],
-    [
+  return h.div
+    .attrs({
+      "data-chat-composer-actions": "right",
+      "data-chat-composer-primary-actions-compact": "false",
+    })
+    .class(ACTIONS_CLASS)
+    .children(
       attachButton(h),
-      h.span(
-        [h.DataAttribute("slot", "tooltip-trigger"), h.Class("inline-flex")],
-        [
+      h.span
+        .attr("data-slot", "tooltip-trigger")
+        .class("inline-flex")
+        .children(
           isThreadRunning(model) && !hasContent
             ? stopButton(h)
-            : sendButton(model, hasContent, h),
-        ]
-      ),
-    ]
-  );
+            : sendButton(model, hasContent, h)
+        )
+    );
 };
 
 /** The status line: the model tag and the mode, then `contextStrip` at its end. */
 export const footerView = (
   model: Model,
-  contextStrip: Option.Option<Html>,
-  h: HtmlBuilder<Message>
-): Html => {
+  contextStrip: Child<Message>,
+  h: H
+) => {
   const { layout, width } = model.footer;
 
   const compact = shouldUseCompactComposerFooter(width, isThreadRunning(model));
@@ -312,26 +296,25 @@ export const footerView = (
   // left to fold it into, and the tag truncates instead.
   const modeIconOnly = layout.iconOnlyCount > 0 || layout.hiddenCount > 0;
 
-  return h.div(
-    [
-      h.DataAttribute("chat-composer-footer", "true"),
-      h.DataAttribute("chat-composer-footer-compact", String(compact)),
-      h.Class(FOOTER_CLASS),
-      h.OnMount(MeasureFooter()),
-    ],
-    [
-      h.div(
-        [
-          h.DataAttribute("chat-composer-controls", "left"),
-          h.DataAttribute("chat-composer-footer-controls", "true"),
-          h.DataAttribute("resting-controls-visible", String(layout.visible)),
-          h.Class(
-            layout.visible ? CONTROLS_CLASS : `${CONTROLS_CLASS} invisible`
-          ),
-        ],
-        [pickerButton(model, h), modeBlock(model, false, modeIconOnly, h)]
-      ),
-      Option.getOrElse(contextStrip, () => h.empty),
-    ]
-  );
+  return h.div
+    .attrs({
+      "data-chat-composer-footer": "true",
+      "data-chat-composer-footer-compact": String(compact),
+    })
+    .class(FOOTER_CLASS)
+    .onMount(MeasureFooter())
+    .children(
+      h.div
+        .attrs({
+          "data-chat-composer-controls": "left",
+          "data-chat-composer-footer-controls": "true",
+          "data-resting-controls-visible": String(layout.visible),
+        })
+        .class(layout.visible ? CONTROLS_CLASS : `${CONTROLS_CLASS} invisible`)
+        .children(
+          pickerButton(model, h),
+          modeBlock(model, false, modeIconOnly, h)
+        ),
+      contextStrip
+    );
 };

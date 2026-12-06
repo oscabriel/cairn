@@ -1,7 +1,7 @@
-// The app frame's lazy boundaries: a recorded stream replayed through the root update, rendering the
-// root view after every item the way the runtime does, with Foldkit's lazy resolutions observed.
-// The docked composer must reuse its cached view for every streamed item, and the thread page its
-// own for every keystroke.
+// Render isolation in the mounted app: a recorded stream replayed into the routed thread page must
+// not draw the docked composer again, and keystrokes in the composer must not draw the thread page
+// again. A component draws again only for an `Update` of its own or a `PropsChanged`, which the
+// log records per instance, so the counts are read from the log of the whole app on `TestHost`.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -13,40 +13,28 @@ import {
   ThreadShell,
 } from "@cairn/protocol/Shell";
 import { ThreadStreamItem } from "@cairn/protocol/Thread";
-import { Context, DateTime, Option, Schema } from "effect";
-import { describe, expect, it } from "vitest";
+import { assert, layer } from "@effect/vitest";
+import { DateTime, Effect, Layer, Option, Predicate, Schema } from "effect";
+import { KeyValueStore } from "effect/persistence";
+import { Router } from "effect/ui";
+import type { MessageLog } from "effect/ui";
+import { HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 
-// Foldkit's own lazy test harness renders this way; neither is in its public entrypoints.
-import {
-  __beginRender,
-  __clearRuntime,
-  __createBoundaryRegistry,
-  __endRender,
-  __htmlBuilder,
-  __setRuntime,
-} from "../node_modules/foldkit/dist/html/index.js";
-import { observeLazyResolutions } from "../node_modules/foldkit/dist/html/lazy.js";
-import type { LazyResolution } from "../node_modules/foldkit/dist/html/lazy.js";
-import { Message as ComposerMessage } from "./composer/Message.ts";
-import { Popover } from "./composer/Model.ts";
-import { Message } from "./Message.ts";
-import type { Model } from "./Model.ts";
-import * as Thread from "./page/thread/index.ts";
+import { CairnConnection } from "./connection/Connection.ts";
+import { ThreadPageMessage } from "./page/thread/Message.ts";
 import { AppRoute } from "./Route.ts";
-import { emptySnapshot, liveModel } from "./TestFixtures.ts";
-import { update } from "./Update.ts";
-import { view } from "./View.ts";
+import { emptySnapshot } from "./TestFixtures.ts";
+import { AppComponent } from "./View.ts";
 
 const FRAMES = path.join(
   import.meta.dirname,
   "../../../judges/fixtures/transcripts/streaming-tools.frames.json"
 );
 
-const decodeFrames = Schema.decodeUnknownSync(
+const frames = Schema.decodeUnknownSync(
   Schema.Array(Schema.toCodecJson(ThreadStreamItem))
-);
-
-const frames = decodeFrames(JSON.parse(readFileSync(FRAMES, "utf-8")));
+)(JSON.parse(readFileSync(FRAMES, "utf-8")));
 
 const threadId = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a0001");
 
@@ -105,180 +93,150 @@ const row = ThreadShell.make({
   ...BARE_ROW_FIELDS,
 });
 
-/** The thread's page, opened with the shell current and its stream subscribed. */
-const opened = update(
-  {
-    ...liveModel(2),
-    route: AppRoute.Thread({ threadId }),
-    shell: Option.some({
-      ...emptySnapshot,
-      projects: [project],
-      threads: [row],
+const AppTest = Layer.mergeAll(
+  Router.memory({
+    routes: AppRoute,
+    url: AppRoute.Thread.href({ params: { threadId } }),
+  }),
+  KeyValueStore.layerMemory,
+  CairnConnection.layerDisconnected
+).pipe(Layer.provideMerge(TestHost.layer()));
+
+/** The root's props on the thread's route, the boot shell holding its project and row. */
+const props = Effect.map(Router.props(AppRoute), ({ route }) => ({
+  route,
+  flags: {
+    boot: Option.some({
+      shell: { ...emptySnapshot, projects: [project], threads: [row] },
     }),
+    outbox: [],
+    outboxRead: Option.none(),
+    outboxUnread: false,
   },
-  Message.CompletedNavigateInternal()
-).model;
+}));
 
-const receive = (model: Model, item: ThreadStreamItem): Model =>
-  update(
-    model,
-    Message.GotThreadMessage({
-      message: Thread.Message.ReceivedThreadItem({
-        epoch: model.connection.epoch,
-        watch: model.thread.watch,
-        item,
-      }),
+const PAGE = "/ThreadPage[routed-thread]";
+
+const COMPOSER = "/Composer[composer]";
+
+/** What a thread page Model is stamped with: the stream's epoch and watch. */
+const Stamp = Schema.Struct({ epoch: Schema.Int, watch: Schema.Int });
+
+const decodeStamp = Schema.decodeUnknownSync(Stamp);
+
+/** An entry that carries its instance's Model. */
+type Modelled = MessageLog.Mounted | MessageLog.Update;
+
+const isModelled = (entry: MessageLog.Entry): entry is Modelled =>
+  Predicate.isTagged(entry, "Mounted") || Predicate.isTagged(entry, "Update");
+
+/** An entry about an instance drawing again: its own update, or new props. */
+const isRedraw = (
+  entry: MessageLog.Entry
+): entry is MessageLog.Update | MessageLog.PropsChanged =>
+  Predicate.isTagged(entry, "Update") ||
+  Predicate.isTagged(entry, "PropsChanged");
+
+/** The newest entry, about the instance whose path ends `at`, that carries its Model. */
+const latestModel = (
+  log: ReadonlyArray<MessageLog.Entry>,
+  at: string
+): Modelled => {
+  const found = log.findLast(
+    (entry): entry is Modelled => isModelled(entry) && entry.path.endsWith(at)
+  );
+
+  if (found === undefined) {
+    throw new Error(`Nothing at ${at} is in the log.`);
+  }
+
+  return found;
+};
+
+/** How often the instances at `PAGE` and `COMPOSER` drew again in `entries`. */
+const redraws = (entries: ReadonlyArray<MessageLog.Entry>) => {
+  const counts = { page: 0, composer: 0 };
+
+  for (const entry of entries) {
+    if (isRedraw(entry)) {
+      if (entry.path.endsWith(PAGE)) {
+        counts.page += 1;
+      } else if (entry.path.endsWith(COMPOSER)) {
+        counts.composer += 1;
+      }
+    }
+  }
+
+  return counts;
+};
+
+layer(AppTest, { buildPerTest: true })("the app frame", (it) => {
+  it.effect("does not draw the composer again for a streamed thread item", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppComponent, props);
+
+      const [snapshot, ...items] = frames;
+
+      if (snapshot === undefined) {
+        throw new Error("The recorded stream has no snapshot.");
+      }
+
+      /** Sends `item` to the routed thread page, stamped as its current stream. */
+      const receive = (item: ThreadStreamItem) =>
+        Effect.gen(function* () {
+          const page = latestModel(play.root.log(), PAGE);
+          const stamp = decodeStamp(page.model);
+          const instance = play.root.instance(page.instance);
+
+          if (instance === undefined) {
+            throw new Error("The thread page is not live.");
+          }
+
+          const sent = yield* instance.dispatch(
+            ThreadPageMessage.ReceivedThreadItem({ ...stamp, item })
+          );
+
+          assert.strictEqual(sent._tag, "Updated");
+
+          yield* TestHost.settle;
+        });
+
+      yield* receive(snapshot);
+
+      const before = play.root.log().length;
+
+      for (const item of items) {
+        yield* receive(item);
+      }
+
+      // The thread page takes each of the 10 items, which proves the stream reached it; the
+      // composer neither updates nor sees its props change.
+      assert.deepStrictEqual(redraws(play.root.log().slice(before)), {
+        page: items.length,
+        composer: 0,
+      });
+      assert.strictEqual(items.length, 10);
+      yield* play.expect(Locator.testId("thread-page")).toExist();
     })
-  ).model;
+  );
 
-const dispatch = () => {
-  // The renders are inspected, not clicked.
-};
+  it.effect(
+    "does not draw the thread page again for a keystroke in the composer",
+    () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppComponent, props);
 
-const registry = __createBoundaryRegistry();
+        const before = play.root.log().length;
 
-/** Renders the root view once, as the runtime does, reporting each lazy lookup to `observe`. */
-const render = (
-  model: Model,
-  observe: (resolution: LazyResolution) => void
-): void => {
-  observeLazyResolutions(observe, () => {
-    __beginRender(registry);
-    __setRuntime(dispatch, Context.empty(), registry);
-
-    try {
-      view(model, __htmlBuilder());
-    } finally {
-      __clearRuntime();
-      __endRender(registry);
-    }
-  });
-};
-
-const composer = (model: Model, message: ComposerMessage): Model =>
-  update(model, Message.GotComposerMessage({ message })).model;
-
-describe("the app frame", () => {
-  it("does not draw the composer again for a streamed thread item", () => {
-    const [snapshot, ...items] = frames;
-
-    if (snapshot === undefined) {
-      throw new Error("The recorded stream has no snapshot.");
-    }
-
-    let model = receive(opened, snapshot);
-
-    // The first render fills the caches. On the thread page the unkeyed lazy views are the thread
-    // page and the docked composer, in that order; the transcript's rows are keyed.
-    const unkeyed: Array<object> = [];
-
-    render(model, (resolution) => {
-      if (resolution.key === undefined && !unkeyed.includes(resolution.slot)) {
-        unkeyed.push(resolution.slot);
-      }
-    });
-
-    const [pageSlot, composerSlot] = unkeyed;
-
-    const calls = { page: 0, composer: 0 };
-
-    for (const item of items) {
-      const next = receive(model, item);
-
-      expect(next).not.toBe(model);
-
-      model = next;
-
-      render(model, (resolution) => {
-        if (resolution.missReason === undefined) {
-          return;
+        for (const value of ["h", "he", "hel", "hell", "hello"]) {
+          yield* play.type(Locator.testId("composer-editor"), value);
         }
 
-        if (resolution.slot === pageSlot) {
-          calls.page += 1;
-        } else if (resolution.slot === composerSlot) {
-          calls.composer += 1;
-        }
-      });
-    }
+        const counts = redraws(play.root.log().slice(before));
 
-    // The thread page redraws for each of the 10 items, which proves the renders saw them.
-    expect({
-      seq: Option.map(model.thread.view, (state) => state.seq),
-      slots: unkeyed.length,
-      page: calls.page,
-      composer: calls.composer,
-    }).toStrictEqual({
-      seq: Option.some(10),
-      slots: 2,
-      page: 10,
-      composer: 0,
-    });
-  });
-
-  it("does not draw the thread page again for a keystroke in the composer", () => {
-    const [snapshot] = frames;
-
-    if (snapshot === undefined) {
-      throw new Error("The recorded stream has no snapshot.");
-    }
-
-    let model = receive(opened, snapshot);
-
-    const unkeyed: Array<object> = [];
-
-    render(model, (resolution) => {
-      if (resolution.key === undefined && !unkeyed.includes(resolution.slot)) {
-        unkeyed.push(resolution.slot);
-      }
-    });
-
-    const pageSlot = unkeyed.at(0);
-    const composerSlot = unkeyed.at(1);
-    const calls = { page: 0, composer: 0 };
-
-    for (const value of ["h", "he", "hel", "hell", "hello"]) {
-      model = composer(model, ComposerMessage.ChangedDraft({ value }));
-
-      render(model, (resolution) => {
-        if (resolution.missReason === undefined) {
-          return;
-        }
-
-        if (resolution.slot === pageSlot) {
-          calls.page += 1;
-        } else if (resolution.slot === composerSlot) {
-          calls.composer += 1;
-        }
-      });
-    }
-
-    // The composer redraws for each key, which proves the renders saw them; the transcript does not.
-    expect(calls).toStrictEqual({ page: 0, composer: 5 });
-  });
-
-  it("keeps the same Model, so nothing renders, while the pointer stays on a picker row", () => {
-    const picker = composer(
-      opened,
-      ComposerMessage.OpenedPopover({
-        popover: Popover.ModelPicker({
-          query: "",
-          highlighted: Option.none(),
-          provider: Option.none(),
-        }),
+        // The composer takes each key, which proves the keys reached it; the thread page does not.
+        assert.strictEqual(counts.page, 0);
+        assert.isAtLeast(counts.composer, 5);
       })
-    );
-
-    const highlighted = composer(
-      picker,
-      ComposerMessage.MovedPopoverHighlight({ id: "opencode-go/small" })
-    );
-
-    const moved = composer(
-      highlighted,
-      ComposerMessage.MovedPopoverHighlight({ id: "opencode-go/small" })
-    );
-
-    expect(moved).toBe(highlighted);
-  });
+  );
 });

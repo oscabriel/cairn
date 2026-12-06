@@ -1,166 +1,137 @@
-// Scene tests for the app's frame: it draws the regions a page needs, once, inside the wrapper the
-// judges read (`#root`, the sidebar wrapper and inset slots, the sidebar state), marked
-// `data-ui="next"`, with the notice bar the root hands it.
+// Tests for the app's frame, mounted whole on `TestHost`: it draws the regions a page needs, once,
+// inside the wrapper the judges read (`#root`, the sidebar wrapper and inset slots, the sidebar
+// state), marked `data-ui="next"`, and places one composer.
 
 import { ThreadId } from "@cairn/protocol/Ids";
-import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
-import { Mount } from "foldkit";
-import type { HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
+import type { ShellSnapshot } from "@cairn/protocol/Shell";
+import { assert, layer } from "@effect/vitest";
+import { Effect, Layer, Option } from "effect";
+import { KeyValueStore } from "effect/persistence";
+import { Router } from "effect/ui";
+import { HtmlPlay } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 
-import { Message as AttachmentsMessage } from "./attachments/Message.ts";
-import { AttachmentPaste } from "./attachments/Paste.ts";
-import { ComposerInput } from "./composer/Editor.ts";
-import { MeasureFooter } from "./composer/Footer.ts";
-import { Message as ComposerMessage } from "./composer/Message.ts";
-import { view } from "./Frame.ts";
+import { project } from "./composer/ComposerFixtures.ts";
+import { CairnConnection } from "./connection/Connection.ts";
 import { hooksOf } from "./Hooks.ts";
 import { READY_SELECTOR } from "./load/LoadMark.ts";
-import type { Message } from "./Message.ts";
-import type { Model } from "./Model.ts";
-import { fetchChunk } from "./page/Chunks.ts";
 import { AppRoute } from "./Route.ts";
-import {
-  DetectPlatform,
-  LoadScratch,
-  LookUpEarlierThread,
-  ReadClock,
-} from "./shell/Command.ts";
-import { Message as ShellMessage } from "./shell/Message.ts";
-import { initial as initialShell } from "./shell/Model.ts";
-import { liveModel } from "./TestFixtures.ts";
-import { Message as ListMessage } from "./timeline/list/Message.ts";
-import { ObserveList } from "./timeline/list/Place.ts";
-import { update } from "./Update.ts";
+import { emptySnapshot } from "./TestFixtures.ts";
+import { AppComponent } from "./View.ts";
 
-// The settings page is its own chunk (`page/Chunks.ts`); the frame draws it once it is in.
-await Effect.runPromise(fetchChunk("settings"));
+const THREAD_ID = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057");
 
-/** A live page on `route`, its shell told the same route, as the root's sync tells it. */
-const onRoute = (route: AppRoute): Model => ({
-  ...liveModel(1),
-  route,
-  nextShell: {
-    ...initialShell,
-    context: { ...initialShell.context, route },
-  },
+/** The whole app's Layers on `url`, offline, over an empty store. */
+const appAt = (url: string) =>
+  Layer.mergeAll(
+    Router.memory({ routes: AppRoute, url }),
+    KeyValueStore.layerMemory,
+    CairnConnection.layerDisconnected
+  ).pipe(Layer.provideMerge(TestHost.layer()));
+
+/** The root's props on the Router's route, with a boot shell holding `projects`. */
+const propsWith = (projects: ShellSnapshot["projects"]) =>
+  Effect.map(Router.props(AppRoute), ({ route }) => ({
+    route,
+    flags: {
+      boot: Option.some({ shell: { ...emptySnapshot, projects } }),
+      outbox: [],
+      outboxRead: Option.none(),
+      outboxUnread: false,
+    },
+  }));
+
+const props = propsWith([]);
+
+/** A class list holding `name` among its classes. */
+const hasClass = (name: string): RegExp =>
+  new RegExp(
+    `(?:^|\\s)${name.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?:\\s|$)`,
+    "u"
+  );
+
+layer(appAt(AppRoute.Settings.href()), { buildPerTest: true })(
+  "the frame on the settings page",
+  (it) => {
+    it.effect(
+      "draws the page inside the judged wrapper, marked next, with the shell",
+      () =>
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(AppComponent, props);
+
+          yield* play.expect(Locator.testId("settings-page")).toExist();
+          yield* play.expect(Locator.testId("shell-rail")).toExist();
+          yield* play
+            .expect(Locator.attr("data-ui", "next"))
+            .toHaveAttribute("data-route", "Settings");
+          yield* play
+            .expect(Locator.attr("id", "root"))
+            .toHaveAttribute("data-sidebar-state", "expanded");
+          // The settings page draws no composer, and the frame places none for it.
+          yield* play.expect(Locator.testId("composer-editor")).toBeAbsent();
+
+          const hooks = hooksOf(play.root.container);
+
+          for (const hook of [
+            "data-sidebar-state",
+            "data-slot=sidebar-inset",
+            "data-slot=sidebar-wrapper",
+            "data-testid=settings-page",
+            "data-ui",
+          ]) {
+            assert.include(hooks, hook);
+          }
+
+          // The load mark waits for one of these, so a frame without them never reports a load.
+          const ready = [
+            ...READY_SELECTOR.matchAll(/data-testid="(?<id>[^"]+)"/gu),
+          ].map((match) => `data-testid=${match.groups?.id ?? ""}`);
+
+          assert.isTrue(ready.some((hook) => hooks.includes(hook)));
+        })
+    );
+  }
+);
+
+layer(appAt(AppRoute.Thread.href({ params: { threadId: THREAD_ID } })), {
+  buildPerTest: true,
+})("the frame on a thread", (it) => {
+  it.effect(
+    "draws the thread's transcript under the header, one composer docked, no diff toggle",
+    () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppComponent, props);
+
+        yield* play.expect(Locator.testId("next-chat-header")).toExist();
+        yield* play.expect(Locator.testId("thread-page")).toExist();
+        yield* play.expect(Locator.testId("composer-editor")).toHaveCount(1);
+        yield* play
+          .expect(Locator.testId("composer-send"))
+          .toHaveAttribute("class", hasClass("bg-accent-fill"));
+        // The diff panel is off until it is fixed (diff/Panel.ts), so the header has no toggle.
+        yield* play.expect(Locator.testId("diff-toggle")).toBeAbsent();
+
+        assert.include(hooksOf(play.root.container), "data-chat-column");
+      })
+  );
 });
 
-/** The frame with a stand-in for the notice bar the root hands it. */
-const stubbed = (model: Model, h: HtmlBuilder<Message>) =>
-  view(model, h, {
-    notice: () => h.div([h.DataAttribute("testid", "stub-notice")], []),
-  });
+layer(appAt(AppRoute.Hero.href()), { buildPerTest: true })(
+  "the frame on the hero",
+  (it) => {
+    it.effect(
+      "places one composer, on the page, once the hero has its draft",
+      () =>
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(AppComponent, propsWith([project]));
 
-describe("the frame", () => {
-  it("draws the page inside the judged wrapper, marked next, with the shell", () => {
-    Scene.scene(
-      { update, view: stubbed },
-      Scene.given(onRoute(AppRoute.Settings())),
-      Scene.expect(Scene.testId("stub-notice")).toExist(),
-      Scene.expect(Scene.testId("settings-page")).toExist(),
-      Scene.expect(Scene.role("combobox", { name: "Views" })).toBeAbsent(),
-      Scene.expect(Scene.testId("shell-rail")).toExist(),
-      Scene.expect(Scene.selector('[data-ui="next"]')).toHaveAttr(
-        "data-route",
-        "Settings"
-      ),
-      Scene.expect(Scene.selector("#root")).toHaveAttr(
-        "data-sidebar-state",
-        "expanded"
-      ),
-      Scene.tap(({ html }) => {
-        const hooks = hooksOf(html);
-
-        for (const hook of [
-          "data-sidebar-state",
-          "data-slot=sidebar-inset",
-          "data-slot=sidebar-wrapper",
-          "data-chat-header",
-          "data-testid=stub-notice",
-          "data-testid=settings-page",
-          "data-ui",
-        ]) {
-          assert.include(hooks, hook);
-        }
-
-        // The load mark waits for one of these, so a frame without them never reports a load.
-        const ready = [
-          ...READY_SELECTOR.matchAll(/data-testid="(?<id>[^"]+)"/gu),
-        ].map((match) => `data-testid=${match.groups?.id ?? ""}`);
-
-        assert.isTrue(ready.some((hook) => hooks.includes(hook)));
-      })
+          yield* play.expect(Locator.testId("composer-editor")).toHaveCount(1);
+          yield* play.expect(Locator.testId("hero-headline")).toExist();
+          // The hero mints its new draft and moves to the draft's URL.
+          yield* play
+            .expect(Locator.attr("data-ui", "next"))
+            .toHaveAttribute("data-route", "Draft");
+        })
     );
-  });
-
-  it("draws a thread's transcript under the header, with no diff toggle", () => {
-    Scene.scene(
-      { update, view: stubbed },
-      Scene.given(
-        onRoute(
-          AppRoute.Thread({ threadId: "01890a5d-ac96-774b-bcce-b302099a8057" })
-        )
-      ),
-      // The transcript's measured list watches its scroller once drawn.
-      Scene.Mount.resolve(ObserveList, ListMessage.SettledScroll()),
-      // That first update is the shell's first too: it reads this device's scratch thread, the
-      // clock and the platform.
-      Scene.Command.resolve(
-        LoadScratch,
-        ShellMessage.LoadedScratch({ threadId: Option.none() })
-      ),
-      Scene.Command.resolve(
-        ReadClock,
-        ShellMessage.Ticked({ nowMs: 1_760_000_000_000 })
-      ),
-      Scene.Command.resolve(
-        DetectPlatform,
-        ShellMessage.DetectedPlatform({ isMac: false })
-      ),
-      // The live shell does not hold the thread, so the shell asks whether it is an earlier
-      // project thread (ADR 0048); it is not.
-      Scene.Command.resolve(
-        LookUpEarlierThread,
-        ShellMessage.LookedUpEarlierThread({
-          threadId: ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057"),
-          thread: Option.none(),
-        })
-      ),
-      // Then the composer docks under the transcript.
-      Scene.Mount.resolve(ComposerInput, ComposerMessage.FocusedEditor()),
-      Scene.Mount.resolve(
-        Mount.mapMessage(AttachmentPaste(), (message: AttachmentsMessage) =>
-          ComposerMessage.GotAttachmentsMessage({ message })
-        ),
-        ComposerMessage.GotAttachmentsMessage({
-          message: AttachmentsMessage.ClickedDismissNotice(),
-        })
-      ),
-      Scene.Mount.resolve(
-        MeasureFooter,
-        ComposerMessage.MeasuredFooter({
-          width: 900,
-          hostWidth: 634,
-          measurement: {
-            gap: 4,
-            naturalFixedWidth: 169,
-            minimumFixedWidth: 52,
-            blockWidths: [124, 140],
-            iconOnlyBlockWidths: Option.some([63, 63]),
-            overflowWidth: 38,
-          },
-        })
-      ),
-      Scene.expect(Scene.testId("composer-send")).toHaveClass("bg-accent-fill"),
-      Scene.expect(Scene.testId("next-chat-header")).toExist(),
-      Scene.expect(Scene.testId("thread-page")).toExist(),
-      // The diff panel is off until it is fixed (diff/Panel.ts), so the header has no toggle.
-      Scene.expect(Scene.testId("diff-toggle")).toBeAbsent(),
-      Scene.tap(({ html }) => {
-        assert.include(hooksOf(html), "data-chat-column");
-      })
-    );
-  });
-});
+  }
+);

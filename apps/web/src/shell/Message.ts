@@ -1,4 +1,4 @@
-// The shell's Messages, and the OutMessages it hands the root: an item for the outbox (a
+// The shell's Messages, and the Events it hands the root: an item for the outbox (a
 // refresh's launch, a scratch clear), a visit for the outbox, a path to open, and a new
 // draft in a chosen project. The clock, the platform, the visits, the favicon badge and the key
 // bindings are the shell's (ADR 0050).
@@ -12,7 +12,7 @@ import { BrowseResult } from "@cairn/protocol/Projects";
 import { PreviousThreadsPage, ThreadShell } from "@cairn/protocol/Shell";
 import { ShellCommand } from "@cairn/protocol/ShellCommands";
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
+import { UiSchema } from "effect/ui";
 
 import { OutboxItem } from "../connection/Outbox.ts";
 import { ChildGroup, ManageAction, ManagedGroup, MenuTarget } from "./Model.ts";
@@ -27,7 +27,12 @@ export const ShortcutCommand = Schema.Literals([
 export type ShortcutCommand = typeof ShortcutCommand.Type;
 
 /** Everything the shell reacts to. */
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
+  /**
+   * The root's props moved (the context, or a new request in its queue): the shell catches up with
+   * them before anything else, as it does at the start of every update.
+   */
+  ChangedProps: {},
   /** The clock Subscription's tick, or the clock read once at start. */
   Ticked: { nowMs: Schema.Finite },
   DetectedPlatform: { isMac: Schema.Boolean },
@@ -92,11 +97,6 @@ export const Message = defineMessageUnion({
   LoadedScratch: { threadId: Schema.Option(ThreadId) },
   CompletedSaveScratch: {},
 
-  /**
-   * An overlay's dialog took the page or gave it back (focus, the trap, the scroll lock); whether
-   * the overlay is open stays the shell's, so nothing changes.
-   */
-  SettledOverlay: {},
   /** The window crossed `lg`: the work and goal panels become columns, or sheets again. */
   ChangedWidth: { isWide: Schema.Boolean },
 
@@ -192,8 +192,8 @@ export const Message = defineMessageUnion({
 
 export type Message = typeof Message.Type;
 
-/** What the shell asks of the root. */
-export const OutMessage = defineMessageUnion({
+/** What the shell asks of the root, and what it tells it. */
+export const Events = UiSchema.TaggedEnum({
   /** Queue this item in the outbox, then open `navigateTo` when some. */
   RequestedOutbox: {
     item: OutboxItem,
@@ -208,6 +208,11 @@ export const OutMessage = defineMessageUnion({
    * the project the rail picked (and becomes its project thread), never in another one.
    */
   RequestedProjectDraft: { projectId: ProjectId, draftId: ThreadId },
+  /**
+   * The scratch overlay was shown or hidden, or its thread changed: the root's one composer serves
+   * the overlay while it is shown (U-16), and the push toggle and the badge count its thread.
+   */
+  ChangedScratch: { isOpen: Schema.Boolean, threadId: Schema.Option(ThreadId) },
 });
 
-export type OutMessage = typeof OutMessage.Type;
+export type Events = typeof Events.Type;

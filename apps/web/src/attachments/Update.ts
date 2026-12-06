@@ -3,8 +3,9 @@
 // one is free (eager upload). A retryable failure gets one more attempt with a new URL before it
 // shows. A send pressed while the draft still has uploads in flight waits here and fires the moment
 // the last one answers (t3code's pending-draft-work rule, as a count of pending items). The
-// composer passes the active draft's key with each Message, and calls the capabilities at the
-// bottom when a turn is sent or a draft is discarded.
+// composer passes the active draft's key as the attachments component's props, and sends the
+// Messages behind the capabilities at the bottom when a turn is sent or a draft is discarded. Each
+// step is a pure function of the Model and that context.
 
 import {
   admitAttachmentFiles,
@@ -14,10 +15,8 @@ import { nextPastedTextFileName } from "@cairn/client-logic/TextPaste";
 import type { AttachmentRef } from "@cairn/protocol/Attachments";
 import type { AttachmentId } from "@cairn/protocol/Ids";
 import { Array, Option, Record } from "effect";
-import type { Command, Update } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { Command, UiStruct } from "effect/ui";
 
-import type { Services } from "../Command.ts";
 import { laterRead } from "../storage/TabChanges.ts";
 import type { LastRead } from "../storage/TabChanges.ts";
 import {
@@ -28,35 +27,37 @@ import {
   SaveReady,
   UploadAttachment,
 } from "./Command.ts";
-import { Message, OutMessage } from "./Message.ts";
+import type { AttachmentsCommands } from "./Command.ts";
+import { Events, Message } from "./Message.ts";
 import { AttachmentStatus, initial } from "./Model.ts";
-import type { Item, Model, SendIntent } from "./Model.ts";
+import type { AttachmentsContext, Item, Model, SendIntent } from "./Model.ts";
 import { rebaseSaved, savedUnion, savedWithin, savedWithout } from "./Saved.ts";
 import type { SavedAttachments } from "./Saved.ts";
 import { MAX_CONCURRENT_UPLOADS } from "./UploadQueue.ts";
 
-/** What the tray's update returns. */
-export type UpdateReturn = Update.ReturnWithOutMessage<
-  Model,
-  Message,
-  OutMessage,
-  Services
->;
+type TrayCommand = Command.Command<Message, AttachmentsCommands>;
 
-type TrayCommand = Command.Command<Message, never, Services>;
-
-/** What the composer tells the tray with each Message: the draft that is open now. */
-export interface TrayContext {
-  readonly draftKey: Option.Option<string>;
+/** A step of the tray: the next Model, the Commands to run and the events for the composer. */
+export interface UpdateReturn {
+  readonly model: Model;
+  readonly commands: ReadonlyArray<TrayCommand>;
+  readonly events: ReadonlyArray<Events>;
 }
+
+const stay = (model: Model): UpdateReturn => ({
+  model,
+  commands: [],
+  events: [],
+});
 
 /** Upload attempts an item gets before a retryable failure shows. */
 const MAX_AUTOMATIC_ATTEMPTS = 2;
 
 /** The tray's first Model, and the read of what was saved on this device. */
-export const init = (): Update.Return<Model, Message, Services> => ({
+export const init = (): UpdateReturn => ({
   model: initial,
-  commands: [LoadSaved()],
+  commands: [LoadSaved.make()],
+  events: [],
 });
 
 /** One draft's items, oldest first. */
@@ -73,11 +74,11 @@ const isPending = (item: Item): boolean =>
   });
 
 const isFailed = (item: Item): boolean =>
-  AttachmentStatus.guards.Failed(item.status);
+  AttachmentStatus.is("Failed")(item.status);
 
 /** The brain's ref for an attachment whose upload is ready; none until then. */
 export const readyRef = (item: Item): Option.Option<AttachmentRef> =>
-  AttachmentStatus.guards.Ready(item.status)
+  AttachmentStatus.is("Ready")(item.status)
     ? Option.some(item.status.ref)
     : Option.none();
 
@@ -114,7 +115,7 @@ const setNotice = (
   draftKey: string,
   text: Option.Option<string>
 ): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     notices: (notices) =>
       Option.match(text, {
         onNone: () => Record.remove(notices, draftKey),
@@ -143,7 +144,7 @@ const savedFrom = (items: ReadonlyArray<Item>): SavedAttachments =>
 /** The tray with a save on its way, and the save. */
 interface Saving {
   readonly model: Model;
-  readonly commands?: ReadonlyArray<TrayCommand>;
+  readonly commands: ReadonlyArray<TrayCommand>;
 }
 
 /**
@@ -155,15 +156,15 @@ interface Saving {
  */
 const save = (model: Model): Saving => {
   if (!model.loaded) {
-    return { model };
+    return { model, commands: [] };
   }
 
   const drafts = savedFrom(model.items);
 
   return {
-    model: modifyFields(model, { stored: () => drafts }),
+    model: UiStruct.evolve(model, { stored: drafts }),
     commands: [
-      SaveReady({ base: model.stored, read: model.storedRead, drafts }),
+      SaveReady.make({ base: model.stored, read: model.storedRead, drafts }),
     ],
   };
 };
@@ -172,7 +173,7 @@ const revokeCommands = (
   items: ReadonlyArray<Item>
 ): ReadonlyArray<TrayCommand> =>
   Array.getSomes(items.map((item) => item.previewUrl)).map((url) =>
-    RevokePreview({ url })
+    RevokePreview.make({ url })
   );
 
 const replaceItem = (
@@ -180,7 +181,7 @@ const replaceItem = (
   localId: string,
   change: (item: Item) => Item
 ): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     items: (items) =>
       items.map((item) => (item.localId === localId ? change(item) : item)),
   });
@@ -191,7 +192,7 @@ const findItem = (model: Model, localId: string): Option.Option<Item> =>
 /** Starts queued uploads, oldest first, while a slot is free. */
 const pump = (model: Model) => {
   let running = Array.filter(model.items, (item) =>
-    AttachmentStatus.guards.Uploading(item.status)
+    AttachmentStatus.is("Uploading")(item.status)
   ).length;
 
   const commands: Array<TrayCommand> = [];
@@ -199,7 +200,7 @@ const pump = (model: Model) => {
   const items = model.items.map((item) => {
     if (
       running >= MAX_CONCURRENT_UPLOADS ||
-      !AttachmentStatus.guards.Queued(item.status)
+      !AttachmentStatus.is("Queued")(item.status)
     ) {
       return item;
     }
@@ -209,7 +210,7 @@ const pump = (model: Model) => {
       onSome: (file) => {
         running += 1;
         commands.push(
-          UploadAttachment({
+          UploadAttachment.make({
             localId: item.localId,
             file,
             name: item.name,
@@ -227,11 +228,11 @@ const pump = (model: Model) => {
     });
   });
 
-  return { model: modifyFields(model, { items: () => items }), commands };
+  return { model: UiStruct.evolve(model, { items }), commands };
 };
 
 const stopWaiting = (model: Model, draftKey: string): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     waitingSends: (waiting) => Record.remove(waiting, draftKey),
   });
 
@@ -243,7 +244,7 @@ const stopWaiting = (model: Model, draftKey: string): Model =>
 const settleWaitingSend = (model: Model): UpdateReturn =>
   Array.reduce(
     Record.toEntries(model.waitingSends),
-    { model },
+    stay(model),
     (settled: UpdateReturn, [draftKey, intent]): UpdateReturn => {
       const items = itemsOf(settled.model, draftKey);
 
@@ -264,10 +265,11 @@ const settleWaitingSend = (model: Model): UpdateReturn =>
         };
       }
 
-      return settled.outMessage === undefined
+      return settled.events.length === 0
         ? {
             model: stopWaiting(settled.model, draftKey),
-            outMessage: OutMessage.ReadyToSend({ draftKey, intent }),
+            commands: [],
+            events: [Events.ReadyToSend({ draftKey, intent })],
           }
         : settled;
     }
@@ -277,7 +279,7 @@ const settleWaitingSend = (model: Model): UpdateReturn =>
 const afterChange = (
   model: Model,
   commands: ReadonlyArray<TrayCommand>,
-  outMessage: Option.Option<OutMessage> = Option.none()
+  event: Option.Option<Events> = Option.none()
 ): UpdateReturn => {
   const pumped = pump(model);
   const settled = settleWaitingSend(pumped.model);
@@ -286,16 +288,8 @@ const afterChange = (
     model: settled.model,
     commands: [...commands, ...pumped.commands],
     // A send that fires wins over a note about one attachment: the composer re-reads the tray.
-    ...Option.match(
-      Option.orElse(
-        Option.fromUndefinedOr(settled.outMessage),
-        () => outMessage
-      ),
-      {
-        onNone: () => ({}),
-        onSome: (message) => ({ outMessage: message }),
-      }
-    ),
+    events:
+      settled.events.length === 0 ? Option.toArray(event) : settled.events,
   };
 };
 
@@ -308,14 +302,14 @@ const fileFacts = (file: File) => ({
 /** Admits `files` into the open draft and starts their work; refusals become the tray's note. */
 const addFiles = (
   model: Model,
-  context: TrayContext,
+  context: AttachmentsContext,
   files: ReadonlyArray<File>,
   pastedAt: Option.Option<number>,
   rename: (item: Item, siblings: ReadonlyArray<Item>) => string = (item) =>
     item.name
 ): UpdateReturn => {
   if (Option.isNone(context.draftKey) || files.length === 0) {
-    return { model };
+    return stay(model);
   }
 
   const draftKey = context.draftKey.value;
@@ -352,14 +346,14 @@ const addFiles = (
 
       if (isImage) {
         commands.push(
-          PrepareImage({ localId, file, mimeType: admitted.mimeType })
+          PrepareImage.make({ localId, file, mimeType: admitted.mimeType })
         );
       }
     }
   }
 
   const next = setNotice(
-    modifyFields(model, {
+    UiStruct.evolve(model, {
       items: (items) => [...items, ...added],
       nextLocalId: (id) => id + admission.admitted.length,
     }),
@@ -379,31 +373,28 @@ const pastedTextName = (_item: Item, siblings: ReadonlyArray<Item>): string =>
 /** Removes one item: aborts its upload, releases its thumbnail, and takes back a stored upload. */
 const removeItem = (model: Model, localId: string): UpdateReturn =>
   Option.match(findItem(model, localId), {
-    onNone: () => ({ model }),
+    onNone: () => stay(model),
     onSome: (item) => {
-      const without = modifyFields(model, {
+      const without = UiStruct.evolve(model, {
         items: (items) =>
           Array.filter(items, (other) => other.localId !== localId),
       });
 
-      const cancel: ReadonlyArray<TrayCommand> =
-        AttachmentStatus.guards.Uploading(item.status)
-          ? [
-              UploadAttachment.Interrupt({ localId }, () =>
-                Message.CompletedCancelUpload({ localId })
-              ),
-            ]
-          : [];
+      const cancel: ReadonlyArray<TrayCommand> = AttachmentStatus.is(
+        "Uploading"
+      )(item.status)
+        ? [Command.interrupt(UploadAttachment, { localId })]
+        : [];
 
       const ref = readyRef(item);
 
       const discard: ReadonlyArray<TrayCommand> = Option.match(ref, {
         onNone: () => [],
-        onSome: ({ id }) => [DiscardAttachment({ attachmentId: id })],
+        onSome: ({ id }) => [DiscardAttachment.make({ attachmentId: id })],
       });
 
       const saved: Saving = Option.match(ref, {
-        onNone: () => ({ model: without }),
+        onNone: () => ({ model: without, commands: [] }),
         onSome: () => save(without),
       });
 
@@ -411,10 +402,10 @@ const removeItem = (model: Model, localId: string): UpdateReturn =>
         saved.model,
         Array.appendAll(
           [...cancel, ...revokeCommands([item]), ...discard],
-          saved.commands ?? []
+          saved.commands
         ),
         Option.map(ref, ({ id }) =>
-          OutMessage.Detached({ draftKey: item.draftKey, attachmentId: id })
+          Events.Detached({ draftKey: item.draftKey, attachmentId: id })
         )
       );
     },
@@ -425,7 +416,7 @@ const removeItem = (model: Model, localId: string): UpdateReturn =>
  * (too large, a type the brain will not take) stays failed: only removing it helps.
  */
 const requeue = (item: Item): Item =>
-  AttachmentStatus.guards.Failed(item.status) &&
+  AttachmentStatus.is("Failed")(item.status) &&
   item.status.retryable &&
   Option.isSome(item.file)
     ? { ...item, attempts: 0, status: AttachmentStatus.Queued() }
@@ -480,10 +471,10 @@ const restoreSaved = (model: Model, saved: SavedAttachments): Model => {
     ({ nextLocalId } = made);
   }
 
-  return modifyFields(model, {
+  return UiStruct.evolve(model, {
     items: (items) => [...restored, ...items],
-    nextLocalId: () => nextLocalId,
-    loaded: () => true,
+    nextLocalId,
+    loaded: true,
   });
 };
 
@@ -522,29 +513,115 @@ const syncSaved = (
   // still on their way since `written`, and every attachment both storage and this tab hold. A
   // refused save rewinds the base before the saves on their way answer, so one of those may have
   // written back an attachment the base no longer holds; without it, removing it writes nothing.
-  const next = modifyFields(
-    restoreSaved(modifyFields(model, { items: () => kept }), target),
+  const next = UiStruct.evolve(
+    restoreSaved(UiStruct.evolve(model, { items: kept }), target),
     {
-      stored: () =>
-        savedUnion(
-          rebaseSaved(written, model.stored, stored),
-          savedWithin(mine, stored)
-        ),
+      stored: savedUnion(
+        rebaseSaved(written, model.stored, stored),
+        savedWithin(mine, stored)
+      ),
       storedRead: (last) => laterRead(read, last),
-      refusedRemovals: () => savedWithin(refused, stored),
+      refusedRemovals: savedWithin(refused, stored),
     }
   );
 
-  return { model: next, commands: revokeCommands(dropped) };
+  return { model: next, commands: revokeCommands(dropped), events: [] };
+};
+
+/**
+ * Asks for the draft to be sent once its uploads answer. Failed uploads are tried again (a send
+ * retries them, as in t3code); the tray fires `ReadyToSend` when the last one answers.
+ */
+export const requestSend = (
+  model: Model,
+  draftKey: string,
+  intent: SendIntent
+): UpdateReturn =>
+  afterChange(
+    setNotice(
+      UiStruct.evolve(model, {
+        items: (items) =>
+          items.map((item) =>
+            item.draftKey === draftKey ? requeue(item) : item
+          ),
+        waitingSends: (waiting) => Record.set(waiting, draftKey, intent),
+      }),
+      draftKey,
+      Option.none()
+    ),
+    []
+  );
+
+/** The ready refs of a draft's attachments, in the order they were attached. */
+export const readyRefs = (
+  model: Model,
+  draftKey: string
+): ReadonlyArray<AttachmentRef> =>
+  Array.getSomes(itemsOf(model, draftKey).map(readyRef));
+
+/**
+ * Puts the attachments of a turn the brain refused back into `draftKey`, as ready items: the brain
+ * still holds them, so nothing uploads again.
+ */
+export const restore = (
+  model: Model,
+  draftKey: string,
+  refs: ReadonlyArray<AttachmentRef>
+): UpdateReturn => {
+  const made = readyItemsFor(model, draftKey, refs);
+
+  const saved = save(
+    UiStruct.evolve(model, {
+      items: (items) => [...items, ...made.items],
+      nextLocalId: made.nextLocalId,
+    })
+  );
+
+  return { ...saved, events: [] };
+};
+
+/** Says in `draftKey`'s tray that its send was let go when the user moved to another draft. */
+export const noteNotSent = (model: Model, draftKey: string): Model =>
+  setNotice(
+    model,
+    draftKey,
+    Option.some(
+      "Not sent: its attachments finished after you moved away. Press Send again."
+    )
+  );
+
+/** Forgets a draft's attachments after its turn was sent: the brain has claimed them. */
+export const clearSent = (model: Model, draftKey: string): UpdateReturn => {
+  const sent = itemsOf(model, draftKey);
+
+  const saved = save(
+    setNotice(
+      stopWaiting(
+        UiStruct.evolve(model, {
+          items: (items) =>
+            Array.filter(items, (item) => item.draftKey !== draftKey),
+        }),
+        draftKey
+      ),
+      draftKey,
+      Option.none()
+    )
+  );
+
+  return {
+    model: saved.model,
+    commands: Array.appendAll(revokeCommands(sent), saved.commands),
+    events: [],
+  };
 };
 
 /** The tray's update; `context` names the draft that is open now. */
 export const update = (
   model: Model,
-  message: Message,
-  context: TrayContext
+  context: AttachmentsContext,
+  message: Message
 ): UpdateReturn =>
-  Message.match<UpdateReturn>(message, {
+  Message.match(message, {
     PastedFiles: ({ files, pastedAt }) =>
       addFiles(model, context, files, Option.some(pastedAt)),
     PastedText: ({ file, pastedAt }) =>
@@ -556,10 +633,8 @@ export const update = (
       afterChange(replaceItem(model, localId, requeue), []),
     ClickedDismissNotice: () =>
       Option.match(context.draftKey, {
-        onNone: () => ({ model }),
-        onSome: (draftKey) => ({
-          model: setNotice(model, draftKey, Option.none()),
-        }),
+        onNone: () => stay(model),
+        onSome: (draftKey) => stay(setNotice(model, draftKey, Option.none())),
       }),
 
     PreparedImage: ({ file, localId, previewUrl }) =>
@@ -569,8 +644,9 @@ export const update = (
           model,
           commands: Option.match(previewUrl, {
             onNone: () => [],
-            onSome: (url) => [RevokePreview({ url })],
+            onSome: (url) => [RevokePreview.make({ url })],
           }),
+          events: [],
         }),
         onSome: () =>
           afterChange(
@@ -590,20 +666,22 @@ export const update = (
             []
           ),
       }),
-    ProgressedUpload: ({ localId, progress }) => ({
-      model: replaceItem(model, localId, (item) =>
-        AttachmentStatus.guards.Uploading(item.status) &&
-        progress > item.status.progress
-          ? { ...item, status: AttachmentStatus.Uploading({ progress }) }
-          : item
+    ProgressedUpload: ({ localId, progress }) =>
+      stay(
+        replaceItem(model, localId, (item) =>
+          AttachmentStatus.is("Uploading")(item.status) &&
+          progress > item.status.progress
+            ? { ...item, status: AttachmentStatus.Uploading({ progress }) }
+            : item
+        )
       ),
-    }),
     SucceededUpload: ({ localId, pasteToRequestMs, ref }) =>
       Option.match(findItem(model, localId), {
         // Removed as it finished: the brain holds an upload nobody will send.
         onNone: () => ({
           model,
-          commands: [DiscardAttachment({ attachmentId: ref.id })],
+          commands: [DiscardAttachment.make({ attachmentId: ref.id })],
+          events: [],
         }),
         onSome: (item) => {
           const next = replaceItem(model, localId, (current) => ({
@@ -618,9 +696,9 @@ export const update = (
 
           return afterChange(
             saved.model,
-            saved.commands ?? [],
+            saved.commands,
             Option.some(
-              OutMessage.Attached({
+              Events.Attached({
                 draftKey: item.draftKey,
                 attachmentId: ref.id,
               })
@@ -650,9 +728,8 @@ export const update = (
         }),
         []
       ),
-    CompletedCancelUpload: () => ({ model }),
-    CompletedDiscard: () => ({ model }),
-    CompletedRevokePreview: () => ({ model }),
+    CompletedDiscard: () => stay(model),
+    CompletedRevokePreview: () => stay(model),
 
     LoadedSaved: ({ drafts, read }) => {
       // Attachments made ready before storage answered stay, and are saved beside the rest.
@@ -661,11 +738,12 @@ export const update = (
 
       return {
         model: saved.model,
-        commands: Array.appendAll(restored.commands, saved.commands ?? []),
+        commands: Array.appendAll(restored.commands, saved.commands),
+        events: [],
       };
     },
     // Saving merges into what the other tab wrote, and its answer brings those attachments here.
-    ChangedStoredAttachments: () => save(model),
+    ChangedStoredAttachments: () => ({ ...save(model), events: [] }),
     CompletedSave: ({ base, read, stored, written }) =>
       Option.match(stored, {
         onSome: (saved) => syncSaved(model, written, saved, read),
@@ -673,111 +751,31 @@ export const update = (
           // Nothing was written: the base goes back to `base`, with what this tab asked for in
           // the saves still on their way since, so the next save writes this one's changes again.
           // What it took out stays out of the tray until storage no longer holds it.
-          const unsaved = modifyFields(model, {
-            stored: () => rebaseSaved(written, model.stored, base),
+          const unsaved = UiStruct.evolve(model, {
+            stored: rebaseSaved(written, model.stored, base),
             refusedRemovals: (refused) =>
               savedUnion(refused, savedWithout(base, written)),
           });
 
           return Option.match(context.draftKey, {
-            onNone: () => ({ model: unsaved }),
-            onSome: (draftKey) => ({
-              model: setNotice(
-                unsaved,
-                draftKey,
-                Option.some(
-                  "Attachments could not be saved on this device. Send before you reload this page."
+            onNone: () => stay(unsaved),
+            onSome: (draftKey) =>
+              stay(
+                setNotice(
+                  unsaved,
+                  draftKey,
+                  Option.some(
+                    "Attachments could not be saved on this device. Send before you reload this page."
+                  )
                 )
               ),
-            }),
           });
         },
       }),
+
+    RequestedSend: ({ draftKey, intent }) =>
+      requestSend(model, draftKey, intent),
+    RestoredAttachments: ({ draftKey, refs }) => restore(model, draftKey, refs),
+    LetGoSend: ({ draftKey }) => stay(noteNotSent(model, draftKey)),
+    SentDraft: ({ draftKey }) => clearSent(model, draftKey),
   });
-
-/**
- * Asks for the draft to be sent once its uploads answer. Failed uploads are tried again (a send
- * retries them, as in t3code); the tray fires `ReadyToSend` when the last one answers.
- */
-export const requestSend = (
-  model: Model,
-  draftKey: string,
-  intent: SendIntent
-): UpdateReturn =>
-  afterChange(
-    setNotice(
-      modifyFields(model, {
-        items: (items) =>
-          items.map((item) =>
-            item.draftKey === draftKey ? requeue(item) : item
-          ),
-        waitingSends: (waiting) => Record.set(waiting, draftKey, intent),
-      }),
-      draftKey,
-      Option.none()
-    ),
-    []
-  );
-
-/** The ready refs of a draft's attachments, in the order they were attached. */
-export const readyRefs = (
-  model: Model,
-  draftKey: string
-): ReadonlyArray<AttachmentRef> =>
-  Array.getSomes(itemsOf(model, draftKey).map(readyRef));
-
-/**
- * Puts the attachments of a turn the brain refused back into `draftKey`, as ready items: the brain
- * still holds them, so nothing uploads again.
- */
-export const restore = (
-  model: Model,
-  draftKey: string,
-  refs: ReadonlyArray<AttachmentRef>
-): Update.Return<Model, Message, Services> => {
-  const made = readyItemsFor(model, draftKey, refs);
-
-  return save(
-    modifyFields(model, {
-      items: (items) => [...items, ...made.items],
-      nextLocalId: () => made.nextLocalId,
-    })
-  );
-};
-
-/** Says in `draftKey`'s tray that its send was let go when the user moved to another draft. */
-export const noteNotSent = (model: Model, draftKey: string): Model =>
-  setNotice(
-    model,
-    draftKey,
-    Option.some(
-      "Not sent: its attachments finished after you moved away. Press Send again."
-    )
-  );
-
-/** Forgets a draft's attachments after its turn was sent: the brain has claimed them. */
-export const clearSent = (
-  model: Model,
-  draftKey: string
-): Update.Return<Model, Message, Services> => {
-  const sent = itemsOf(model, draftKey);
-
-  const saved = save(
-    setNotice(
-      stopWaiting(
-        modifyFields(model, {
-          items: (items) =>
-            Array.filter(items, (item) => item.draftKey !== draftKey),
-        }),
-        draftKey
-      ),
-      draftKey,
-      Option.none()
-    )
-  );
-
-  return {
-    model: saved.model,
-    commands: Array.appendAll(revokeCommands(sent), saved.commands ?? []),
-  };
-};

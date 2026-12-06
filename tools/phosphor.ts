@@ -3,7 +3,7 @@
 //
 //   node tools/phosphor.ts [--check]
 //
-// The package ships one SVG per icon and no data a Foldkit view can draw, so this reads each SVG
+// The package ships one SVG per icon and no data an effect/ui view can draw, so this reads each SVG
 // the client uses and writes its one path as an `IconNode` (apps/web/src/composer/Icon.ts). `ICONS`
 // is the whole set: the name a view imports, the name its `icon-<name>` class carries, and the
 // Phosphor icon that draws it. The view names are the ones the views had before the swap, so a

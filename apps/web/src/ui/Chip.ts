@@ -3,10 +3,11 @@
 // and is a full touch target on a coarse pointer. Status chips, which always carry a word and a
 // mark, are `StatusChip.ts`.
 
-import * as FoldkitButton from "@foldkit/ui/button";
 import { Option } from "effect";
-import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
+import { Button } from "effect/ui/kit";
 
+import type { Child } from "./Child.ts";
 import {
   FEEDBACK_MOTION,
   FOCUS_RING,
@@ -36,77 +37,64 @@ export const chipClass = (tone: Tone): string =>
   classNames(BASE, TONE_WASH[tone], TONE_TEXT[tone]);
 
 /** What a chip shows. */
-export interface ChipContent {
+export interface ChipContent<Msg = never, R = never> {
   /** Drawn before the label, in the chip's ink. */
-  readonly glyph: Option.Option<Html>;
+  readonly glyph: Option.Option<Child<Msg, R>>;
   readonly label: string;
   /** A count after the label, in tabular figures. */
   readonly count: Option.Option<number>;
 }
 
-const contentOf = <Message>(
-  h: HtmlBuilder<Message>,
-  content: ChipContent
-): ReadonlyArray<Html> => [
-  Option.getOrElse(content.glyph, () => h.empty),
-  h.span([h.Class("min-w-0 truncate")], [content.label]),
-  Option.match(content.count, {
-    onNone: () => h.empty,
-    onSome: (count) =>
-      h.span(
-        [h.DataAttribute("chip-count", ""), h.Class("tabular-nums text-ink-3")],
-        [String(count)]
-      ),
-  }),
+const contentOf = <Msg, R = never>(
+  h: Html.H<Msg>,
+  content: ChipContent<Msg, R>
+): ReadonlyArray<Child<Msg, R>> => [
+  Option.getOrUndefined(content.glyph),
+  h.span.class("min-w-0 truncate").children(content.label),
+  Option.isSome(content.count) &&
+    h.span
+      .attr("data-chip-count", "")
+      .class("tabular-nums text-ink-3")
+      .children(String(content.count.value)),
 ];
 
 /** A chip that only shows: a label in a tone. */
-export const chip = <Message>(
-  h: HtmlBuilder<Message>,
+export const chip = <Msg, R = never>(
+  h: Html.H<Msg>,
   tone: Tone,
-  content: ChipContent,
-  attributes: ReadonlyArray<Attribute<Message>> = []
-): Html =>
-  h.span(
-    [
-      h.DataAttribute("slot", "chip"),
-      h.DataAttribute("tone", tone),
-      ...attributes,
-      h.Class(chipClass(tone)),
-    ],
-    contentOf(h, content)
-  );
+  content: ChipContent<Msg, R>,
+  attributes?: Html.Attributes
+) => {
+  const base = h.span.attr("data-slot", "chip").attr("data-tone", tone);
+
+  return (attributes === undefined ? base : base.attrs(attributes))
+    .class(chipClass(tone))
+    .children(...contentOf(h, content));
+};
 
 /** A toggle chip's state and click. */
-export interface ToggleChipConfig<Message> {
+export interface ToggleChipConfig<Msg> {
   readonly isPressed: boolean;
-  readonly onClick: Option.Option<Message>;
-  readonly attributes: ReadonlyArray<Attribute<Message>>;
+  readonly onClick: Option.Option<Msg>;
+  readonly attributes?: Html.Attributes | undefined;
 }
 
 /** A chip that filters: a button whose pressed state is `aria-pressed`. */
-export const toggleChip = <Message>(
-  h: HtmlBuilder<Message>,
-  config: ToggleChipConfig<Message>,
-  content: ChipContent
-): Html =>
-  FoldkitButton.view(
-    {
-      ...Option.match(config.onClick, {
-        onNone: () => ({}),
-        onSome: (onClick) => ({ onClick }),
-      }),
-      toView: (attributes) =>
-        h.button(
-          [
-            ...attributes.button,
-            h.DataAttribute("slot", "chip"),
-            h.AriaPressed(config.isPressed ? "true" : "false"),
-            ...config.attributes,
-            h.Class(classNames(BASE, TOGGLE)),
-          ],
-          contentOf(h, content)
-        ),
-    },
-    h
-  );
+export const toggleChip = <Msg, R = never>(
+  h: Html.H<Msg>,
+  config: ToggleChipConfig<Msg>,
+  content: ChipContent<Msg, R>
+) => {
+  const base = Button(h, {
+    props: { type: "button" },
+    onPress: Option.getOrUndefined(config.onClick),
+  })
+    .attr("data-slot", "chip")
+    .attr("aria-pressed", config.isPressed ? "true" : "false");
+
+  return (
+    config.attributes === undefined ? base : base.attrs(config.attributes)
+  )
+    .class(BASE, TOGGLE)
+    .children(...contentOf(h, content));
+};

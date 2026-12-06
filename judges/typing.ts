@@ -12,8 +12,9 @@
 // `@`, `/` and `$` opens each of the composer's menus, which the judge waits for, and typing on
 // through them loses no character), and the price case (a message ending in a dollar amount opens
 // no skill menu, and Enter sends it).
-// While the typist types, Foldkit's slow-view warnings (dev builds, views over 16 ms) are counted
-// and summed, with the Message tags that triggered them, as `slowViews`.
+// While the typist types, the app's slow-view lines (dev builds, any component's view over 16 ms,
+// from effect/ui's `Renderer.slowPhases` in `apps/web/src/main.ts`) are counted and summed, with the
+// components whose views they were, as `slowViews`.
 // Prints one JSON line and exits 0 when nothing was dropped or reordered, IME and the menu case are
 // intact, the price was sent (with --url only typed, `price: skipped`), the transcript streamed
 // (at least half the judge's own exchanges landed, `stream: ok`), and the page logged no error.
@@ -373,7 +374,7 @@ page.on("pageerror", (error) => {
   errors.push(String(error));
 });
 
-/** Foldkit's slow-view warnings while the typist types: how many, how long, and what caused them. */
+/** The app's slow-view lines while the typist types: how many, how long, and whose views. */
 const slowViews = {
   recording: false,
   durations: new Array<number>(),
@@ -381,7 +382,7 @@ const slowViews = {
 };
 
 const SLOW_VIEW =
-  /^\[foldkit\] Slow view: (?<ms>[\d.]+)ms .*triggered by (?<trigger>\w+)/u;
+  /^\[effect\/ui\] Slow (?:view: (?<viewMs>[\d.]+)ms in (?<trigger>\w+)|flush: (?<flushMs>[\d.]+)ms)/u;
 
 page.on("console", (message) => {
   const match = SLOW_VIEW.exec(message.text());
@@ -390,9 +391,10 @@ page.on("console", (message) => {
     return;
   }
 
-  const trigger = match.groups.trigger ?? "unknown";
+  const ms = match.groups.viewMs ?? match.groups.flushMs;
+  const trigger = match.groups.trigger ?? "flush";
 
-  slowViews.durations.push(Number(match.groups.ms));
+  slowViews.durations.push(Number(ms));
   slowViews.triggers.set(trigger, (slowViews.triggers.get(trigger) ?? 0) + 1);
 });
 

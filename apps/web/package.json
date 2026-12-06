@@ -11,16 +11,13 @@
     "@cairn/client-logic": "workspace:*",
     "@cairn/protocol": "workspace:*",
     "@effect/platform-browser": "catalog:",
-    "@foldkit/ui": "catalog:",
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
     "effect": "catalog:",
-    "foldkit": "catalog:",
     "lucide": "catalog:",
     "shiki": "catalog:"
   },
   "devDependencies": {
-    "@foldkit/vite-plugin": "catalog:",
     "@phosphor-icons/core": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "happy-dom": "catalog:",

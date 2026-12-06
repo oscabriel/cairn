@@ -1,41 +1,52 @@
-// Scene tests for the glyphs: each status mark draws its own lucide icon hidden from assistive
+// Scene tests for the glyphs: each status mark draws its own icon hidden from assistive
 // technology, and the busy mark turns only when motion is allowed.
 
 import { assert, describe, it } from "@effect/vitest";
-import * as Scene from "foldkit/scene";
+import { Locator } from "effect/ui/testing";
 
 import { markOfTone, STATUS_MARKS, statusGlyph } from "./Glyph.ts";
-import { appOf, given } from "./SceneFixture.ts";
+import { runScene } from "./SceneFixture.ts";
 import { TONES } from "./Tone.ts";
 
-const app = appOf((h) =>
-  STATUS_MARKS.map((mark) => statusGlyph(h, mark, "regular"))
-);
+const mark = (name: string) => Locator.attr("data-glyph", name);
 
 describe("the status glyphs", () => {
-  it("draws one hidden lucide icon per mark, and spins only the busy one when motion is allowed", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expectAll(Scene.all.selector("[data-glyph] svg")).toHaveCount(
-        STATUS_MARKS.length
-      ),
-      Scene.expect(Scene.selector('[data-glyph="done"] svg')).toHaveClass(
-        "icon-circle-check"
-      ),
-      Scene.expect(Scene.selector('[data-glyph="done"] svg')).toHaveAttr(
-        "aria-hidden",
-        "true"
-      ),
-      Scene.expect(Scene.selector('[data-glyph="busy"]')).toHaveClass(
-        "motion-safe:animate-spin"
-      ),
-      Scene.expect(Scene.selector('[data-glyph="done"]')).not.toHaveClass(
-        "motion-safe:animate-spin"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+  it("draws one hidden icon per mark, and spins only the busy one when motion is allowed", () => {
+    runScene(
+      (h) => STATUS_MARKS.map((each) => statusGlyph(h, each, "regular")),
+      (scene) => {
+        scene
+          .expect(
+            Locator.inside(Locator.attr("data-glyph"), Locator.tag("svg"))
+          )
+          .toHaveCount(STATUS_MARKS.length)
+          .expect(
+            Locator.inside(
+              mark("done"),
+              Locator.and(
+                Locator.tag("svg"),
+                Locator.className("icon-circle-check")
+              )
+            )
+          )
+          .toHaveAttribute("aria-hidden", "true")
+          .expect(
+            Locator.and(
+              mark("busy"),
+              Locator.className("motion-safe:animate-spin")
+            )
+          )
+          .toExist()
+          .expect(
+            Locator.and(
+              mark("done"),
+              Locator.className("motion-safe:animate-spin")
+            )
+          )
+          .toBeAbsent();
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 

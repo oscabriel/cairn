@@ -5,25 +5,24 @@ import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { EntryId, RequestId, ThreadId } from "@cairn/protocol/Ids";
 import { ConversationView, Entry, SendInput } from "@cairn/protocol/Thread";
 import { assert, describe, it } from "@effect/vitest";
-import { Option, Schema } from "effect";
-import { Url } from "foldkit";
+import { Effect, Option, Schema } from "effect";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import coding from "../../../../judges/fixtures/transcripts/coding.json" with { type: "json" };
-import { OutboxItem, outboxKey } from "../connection/Outbox.ts";
+import { OutboxItem } from "../connection/Outbox.ts";
 import { latestCheckpointTurn } from "../diff/Toggle.ts";
-import { Message as RootMessage } from "../Message.ts";
-import type { Model as RootModel } from "../Model.ts";
-import { Message as ThreadMessage } from "../page/thread/Message.ts";
-import { AppRoute } from "../Route.ts";
-import { connectingModel, launchItem } from "../TestFixtures.ts";
-import { init, update as rootUpdate } from "../Update.ts";
+import { LoadHighlighting } from "./Command.ts";
 import { growReply, startReply, syntheticThread } from "./harness/Fixture.ts";
 import { Message as ListMessage } from "./list/Message.ts";
+import { ObserveList } from "./list/Place.ts";
 import { Message } from "./Message.ts";
-import { initial, isFollowingEnd } from "./Model.ts";
-import type { Model } from "./Model.ts";
+import { initial, isFollowingEnd, listIdOf } from "./Model.ts";
+import type { Model, QueuedSend } from "./Model.ts";
 import { itemKeys, transcriptOf, withPendingSends } from "./Rows.ts";
-import { afterView, switchThread, update } from "./Update.ts";
+import { TimelineComponent } from "./Timeline.ts";
+import type { TimelineProps } from "./Timeline.ts";
+import { afterView, informQueued, switchThread, update } from "./Update.ts";
 
 const codingState: ThreadViewState = {
   seq: 1,
@@ -253,49 +252,30 @@ describe("paging and Retry", () => {
   it("sends nothing when the failed turn's Retry already waits in the outbox, after a reload or from another tab", () => {
     const threadId = "01890a5d-ac96-774b-bcce-b302099a8057";
 
-    const queued = OutboxItem.Send({
-      input: SendInput.make({
-        threadId: ThreadId.make(threadId),
-        input: {
-          requestId: RequestId.make("req-retry-1"),
-          text: "again",
-          attachments: [],
-          skillRefs: [],
-        },
-        whenBusy: "followUp",
-      }),
-    });
-
     // The page loaded with the retry in the saved outbox; its in-memory retry mark is gone.
-    const reloaded = rootUpdate(
+    const reloaded = informQueued(shown(threadId), [
       {
-        ...connectingModel,
-        route: AppRoute.Thread({ threadId: ThreadId.make(threadId) }),
-        outbox: [queued],
-        outboxStored: [queued],
+        requestId: "req-retry-1",
+        text: "again",
+        attachments: [],
+        attachmentNames: [],
+        skillRefs: [],
+        sent: false,
       },
-      RootMessage.DismissedNotice()
-    ).model;
+    ]);
 
-    const pressed = rootUpdate(
+    const pressed = update(
       reloaded,
-      RootMessage.GotThreadMessage({
-        message: ThreadMessage.GotTimelineMessage({
-          message: Message.ClickedRetry({
-            threadId,
-            turnId: "turn:3",
-            text: "again",
-            attachments: [],
-            skillRefs: [],
-          }),
-        }),
+      Message.ClickedRetry({
+        threadId,
+        turnId: "turn:3",
+        text: "again",
+        attachments: [],
+        skillRefs: [],
       })
     );
 
-    assert.deepStrictEqual(
-      (pressed.commands ?? []).map(({ name }) => name),
-      []
-    );
+    assert.lengthOf(pressed.commands ?? [], 0);
   });
 
   it("shows no check when the browser refused the copy", () => {
@@ -343,96 +323,21 @@ describe("paging and Retry", () => {
   });
 });
 
-/** The user's own `text` as the brain records it, as entry `id`. */
-const userEntry = (id: number, text: string): Entry =>
-  Schema.decodeSync(Entry)({
-    id,
-    conversationId: 3,
-    kind: "cairn.user",
-    data: { from: "owner@loopback", attachments: [] },
-    model: [
-      {
-        role: "user",
-        content: [{ type: "text", text }],
-        timestamp: 1_792_673_900_000 + id,
-      },
-    ],
-  });
-
-/** The coding thread's view with `entries` after its own. */
-const viewWith = (...entries: ReadonlyArray<Entry>): ThreadViewState => ({
-  ...codingState,
-  view: {
-    ...codingState.view,
-    entries: [...codingState.view.entries, ...entries],
-  },
-});
-
-/** The page after its thread's view became `state`. */
-const showing = (model: RootModel, state: ThreadViewState): RootModel =>
-  rootUpdate(
-    { ...model, thread: { ...model.thread, view: Option.some(state) } },
-    RootMessage.DismissedNotice()
-  ).model;
-
-const acknowledge = (model: RootModel, key: string): RootModel =>
-  rootUpdate(model, RootMessage.AcknowledgedOutboxItem({ epoch: 0, key }))
-    .model;
-
-/** Each pending send the thread page was told of, and whether the brain has it. */
-const sendsOf = (model: RootModel) =>
-  model.thread.timeline.queuedSends.map((send) => [send.requestId, send.sent]);
-
 describe("a send waiting in the outbox", () => {
   const threadId = "01890a5d-ac96-774b-bcce-b302099a8057";
 
-  const queued = OutboxItem.Send({
-    input: SendInput.make({
-      threadId: ThreadId.make(threadId),
-      input: {
-        requestId: RequestId.make("req-pending-1"),
-        text: "keep the budget under $5",
-        attachments: [],
-        skillRefs: [],
-      },
-      whenBusy: "followUp",
-    }),
-  });
-
-  // The same words sent once before: the queued send is not that row.
-  const sentBefore = userEntry(55, "keep the budget under $5");
-  const echo = userEntry(60, "keep the budget under $5");
-
-  /** The page on the thread showing `state`, with the send in the outbox. */
-  const onThread = (state: Option.Option<ThreadViewState>): RootModel =>
-    rootUpdate(
-      {
-        ...connectingModel,
-        route: AppRoute.Thread({ threadId: ThreadId.make(threadId) }),
-        thread: {
-          ...connectingModel.thread,
-          threadId: Option.some(ThreadId.make(threadId)),
-          view: state,
-        },
-        outbox: [queued],
-        outboxStored: [queued],
-      },
-      RootMessage.DismissedNotice()
-    ).model;
+  const queued: QueuedSend = {
+    requestId: "req-pending-1",
+    text: "keep the budget under $5",
+    attachments: [],
+    attachmentNames: [],
+    skillRefs: [],
+    sent: false,
+  };
 
   it("shows as a pending user row after the thread's rows", () => {
-    // The socket is down: the send waits in the outbox, and the thread page is told of it.
-    const waiting = rootUpdate(
-      {
-        ...connectingModel,
-        route: AppRoute.Thread({ threadId: ThreadId.make(threadId) }),
-        outbox: [queued],
-        outboxStored: [queued],
-      },
-      RootMessage.DismissedNotice()
-    ).model;
-
-    const sends = waiting.thread.timeline.queuedSends;
+    // The socket is down: the send waits in the outbox, and the thread page tells the transcript.
+    const waiting = informQueued(shown(threadId), [queued]);
 
     const transcript = withPendingSends(
       transcriptOf(
@@ -441,7 +346,7 @@ describe("a send waiting in the outbox", () => {
         initial.ui,
         Option.none()
       ),
-      sends
+      waiting.queuedSends
     );
 
     const last = transcript.items.at(-1);
@@ -466,187 +371,57 @@ describe("a send waiting in the outbox", () => {
     );
   });
 
-  it("stays past the acknowledgement, marked sent, until its own row reaches the transcript", () => {
-    const waiting = onThread(Option.some(viewWith(sentBefore)));
+  it("keeps the same Model when told the same sends again, and marks one sent once acknowledged", () => {
+    const waiting = informQueued(shown(threadId), [queued]);
 
-    assert.deepStrictEqual(sendsOf(waiting), [["req-pending-1", false]]);
+    assert.strictEqual(informQueued(waiting, [{ ...queued }]), waiting);
 
-    const acknowledged = acknowledge(waiting, "req-pending-1");
+    const acknowledged = informQueued(waiting, [{ ...queued, sent: true }]);
 
-    assert.deepStrictEqual(sendsOf(acknowledged), [["req-pending-1", true]]);
-
-    const echoed = showing(acknowledged, viewWith(sentBefore, echo));
-
-    assert.deepStrictEqual(sendsOf(echoed), []);
-    assert.deepStrictEqual(echoed.outboxEchoes, []);
-  });
-
-  it("goes when its own row comes before the acknowledgement, and the acknowledgement brings nothing back", () => {
-    const waiting = onThread(Option.some(viewWith(sentBefore)));
-    const echoed = showing(waiting, viewWith(sentBefore, echo));
-
-    assert.deepStrictEqual(sendsOf(echoed), []);
-    assert.deepStrictEqual(sendsOf(acknowledge(echoed, "req-pending-1")), []);
-  });
-
-  it("goes once acknowledged when the brain queues it behind a busy run, where the composer lists it", () => {
-    const acknowledged = acknowledge(
-      onThread(Option.some(codingState)),
-      "req-pending-1"
+    assert.deepStrictEqual(
+      acknowledged.queuedSends.map((send) => [send.requestId, send.sent]),
+      [["req-pending-1", true]]
     );
-
-    const queuedByBrain = showing(acknowledged, {
-      ...codingState,
-      view: {
-        ...codingState.view,
-        docs: {
-          ...codingState.view.docs,
-          "pi.inbox": {
-            items: [
-              {
-                id: 7,
-                mode: "followUp",
-                content: [{ type: "text", text: "keep the budget under $5" }],
-              },
-            ],
-          },
-        },
-      },
-    });
-
-    assert.deepStrictEqual(sendsOf(queuedByBrain), []);
-    assert.deepStrictEqual(queuedByBrain.outboxEchoes, []);
+    assert.deepStrictEqual(informQueued(acknowledged, []).queuedSends, []);
   });
 
-  it("keeps a launch's first message past the acknowledgement while the thread prepares, until its row comes", () => {
-    const launch = launchItem(threadId);
+  it.effect(
+    "draws one more row on the thread page once the page passes it in",
+    () =>
+      Effect.gen(function* () {
+        const props: TimelineProps = {
+          threadId: Option.some(threadId),
+          state: Option.some(codingState),
+          workspaceRoot: Option.none(),
+          subagents: Option.none(),
+          queuedSends: [],
+        };
 
-    const waiting = rootUpdate(
-      {
-        ...connectingModel,
-        route: AppRoute.Thread({ threadId: ThreadId.make(threadId) }),
-        outbox: [launch],
-        outboxStored: [launch],
-      },
-      RootMessage.DismissedNotice()
-    ).model;
+        const rows = transcriptOf(
+          threadId,
+          Option.some(codingState),
+          initial.ui,
+          Option.none()
+        ).items.length;
 
-    assert.deepStrictEqual(sendsOf(waiting), [[outboxKey(launch), false]]);
+        const timeline = Locator.testId("timeline");
 
-    const acknowledged = acknowledge(waiting, outboxKey(launch));
+        const scene = yield* HtmlScene.make(TimelineComponent, props);
 
-    assert.deepStrictEqual(sendsOf(acknowledged), [[outboxKey(launch), true]]);
-
-    const started = showing(
-      acknowledged,
-      viewWith(userEntry(60, "start here"))
-    );
-
-    assert.deepStrictEqual(sendsOf(started), []);
-  });
-
-  /** The user rows of `model`'s transcript, pending ones too, that carry the send's words. */
-  const rowsOfSend = (model: RootModel): number =>
-    withPendingSends(
-      transcriptOf(threadId, model.thread.view, initial.ui, Option.none()),
-      model.thread.timeline.queuedSends
-    ).items.filter(
-      (item) =>
-        (item.kind === "message" || item.kind === "pending") &&
-        item.message.role === "user" &&
-        item.message.text === "keep the budget under $5"
-    ).length;
-
-  it("shows once after a reload when its acknowledgement was lost and the brain already wrote its row", () => {
-    // Sent, its row written as entry 60, the acknowledgement lost: the page reloads with the send
-    // still in the saved outbox.
-    const url = Option.getOrThrow(
-      Url.fromString(`https://code.gneiss.run/t/${threadId}`)
-    );
-
-    const reloaded = init(
-      {
-        boot: Option.none(),
-        outbox: [queued],
-        outboxRead: Option.none(),
-        outboxUnread: false,
-      },
-      url
-    ).model;
-
-    // The view arrives holding the row.
-    const viewed = showing(
-      {
-        ...reloaded,
-        thread: {
-          ...reloaded.thread,
-          threadId: Option.some(ThreadId.make(threadId)),
-        },
-      },
-      viewWith(sentBefore, echo)
-    );
-
-    // Resent, the brain answers that it already has it.
-    const acknowledged = acknowledge(viewed, "req-pending-1");
-
-    assert.deepStrictEqual(sendsOf(acknowledged), []);
-    assert.deepStrictEqual(acknowledged.outboxEchoes, []);
-    assert.strictEqual(rowsOfSend(acknowledged), 2, "entries 55 and 60 only");
-  });
-
-  it("shows once when this page queued it before its thread's view came, and the view holding its row comes before the acknowledgement", () => {
-    // Queued with no view (the socket down after a thread switch, or the page just loaded).
-    const waiting = onThread(Option.none());
-
-    // The send and the watch go out together; the brain writes the row as entry 60, and the
-    // snapshot holding it reaches the page before the acknowledgement.
-    const viewed = showing(waiting, viewWith(sentBefore, echo));
-    const acknowledged = acknowledge(viewed, "req-pending-1");
-
-    const later = showing(
-      acknowledged,
-      viewWith(sentBefore, echo, userEntry(61, "and the tests"))
-    );
-
-    assert.deepStrictEqual(sendsOf(later), []);
-    assert.deepStrictEqual(later.outboxEchoes, []);
-    assert.strictEqual(rowsOfSend(later), 2, "entries 55 and 60 only");
-  });
-
-  it("shows once when another tab queued it, its row came, and this tab's resend is acknowledged", () => {
-    const viewed = showing(onThread(Option.none()), viewWith(sentBefore, echo));
-
-    // Another tab writes the send into storage after this page started; this tab adopts it.
-    const adopted = rootUpdate(
-      { ...viewed, outbox: [], outboxStored: [], outboxSince: {} },
-      RootMessage.CompletedSaveOutbox({
-        written: [],
-        stored: Option.some([queued]),
-        read: Option.none(),
+        scene
+          .expectMount(ObserveList({ id: listIdOf(Option.some(threadId)) }))
+          .expectMount(
+            LoadHighlighting({ language: "bash", code: Option.none() })
+          )
+          .expect(timeline)
+          .toHaveAttribute("data-rows", String(rows))
+          .expect(Locator.testId("timeline-scroll"))
+          .toExist()
+          .props({ ...props, queuedSends: [queued] })
+          .expect(timeline)
+          .toHaveAttribute("data-rows", String(rows + 1));
       })
-    ).model;
-
-    assert.deepStrictEqual(adopted.outboxAdopted, ["req-pending-1"]);
-
-    const acknowledged = acknowledge(adopted, "req-pending-1");
-
-    assert.deepStrictEqual(sendsOf(acknowledged), []);
-    assert.deepStrictEqual(acknowledged.outboxEchoes, []);
-  });
-
-  it("is forgotten once acknowledged when the page leaves its thread", () => {
-    const acknowledged = acknowledge(
-      onThread(Option.some(codingState)),
-      "req-pending-1"
-    );
-
-    const left = rootUpdate(
-      { ...acknowledged, route: AppRoute.Hero() },
-      RootMessage.DismissedNotice()
-    ).model;
-
-    assert.deepStrictEqual(left.outboxEchoes, []);
-  });
+  );
 });
 
 describe("rows", () => {

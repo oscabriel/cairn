@@ -1,9 +1,11 @@
 ---
-status: accepted
+status: superseded by 0058
 gate: S2
 ---
 
 # Foldkit for the web client
+
+Superseded by ADR 0058 (2026-12-05): the web client runs on `effect/ui`, which ships with `effect` from 4.2.0.
 
 Foldkit is the user's choice of an Effect-native frontend, gated on the two hardest surfaces: the composer and the inbox sidebar. Its risks are an exact `effect@4.0.0` pin (overridden to 4.0.5), a controlled-input keystroke-loss bug (#1697, fixed in 0.169.0, so Cairn pins 0.169.0 or later), a breaking redesign in preview (#1655) and a single maintainer. The fallback is React 19 with `@effect/atom-react`, t3code's own stack.
 

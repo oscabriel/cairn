@@ -46,7 +46,7 @@
 // OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import { Effect, Option, Queue, Schema, Stream } from "effect";
-import * as Mount from "foldkit/mount";
+import { Mount } from "effect/ui";
 
 import { Message } from "./Message.ts";
 import { BrokenControl, Place } from "./Model.ts";
@@ -619,24 +619,41 @@ const bind = (
   const mutations = new MutationObserver((records) => {
     let rowsChanged = false;
     let probeChanged = false;
+    let moved = false;
 
     for (const record of records) {
       if (record.type === "attributes") {
-        if (scroller.dataset.following === "true" && !following) {
-          following = true;
-          anchor = Option.none();
+        if (record.target === scroller) {
+          if (
+            record.attributeName === "data-following" &&
+            scroller.dataset.following === "true" &&
+            !following
+          ) {
+            following = true;
+            anchor = Option.none();
+            moved = true;
+          }
+
+          continue;
         }
+
+        moved = true;
       } else if (record.target === scroller) {
         rowsChanged = true;
+        moved = true;
         probeChanged ||= [...record.addedNodes].some(
           (node) =>
             node instanceof HTMLElement && node.dataset.listProbe !== undefined
         );
-      } else if (
-        record.target instanceof HTMLElement &&
-        record.target.dataset.listProbe !== undefined
-      ) {
-        probeChanged = true;
+      } else {
+        moved = true;
+
+        if (
+          record.target instanceof HTMLElement &&
+          record.target.dataset.listProbe !== undefined
+        ) {
+          probeChanged = true;
+        }
       }
     }
 
@@ -648,7 +665,9 @@ const bind = (
       measureOffScreen();
     }
 
-    keep(false);
+    if (moved) {
+      keep(false);
+    }
   });
 
   // A window resize is handled before the frame's animation callbacks, where the observer would
@@ -664,11 +683,15 @@ const bind = (
     keep(true);
   };
 
+  // The renderer patches in place, between frames: it grows a streamed reply's text (`characterData`),
+  // resizes a gap through its `style` alone, and a mount marks its row (`data-highlight`). Only this
+  // observer, running in the same task, keeps the reader before the next frame reads the layout; the
+  // resize observer runs after that frame's animation callbacks.
   mutations.observe(scroller, {
     childList: true,
     subtree: true,
+    characterData: true,
     attributes: true,
-    attributeFilter: ["data-following"],
   });
   resize.observe(scroller);
   scroller.addEventListener("scroll", onScroll, { passive: true });
@@ -714,31 +737,22 @@ const bind = (
   };
 };
 
-/** Watches the list's scroller and keeps the reader's place in it. Goes on the scroller. */
-export const ObserveList = Mount.defineStream("ObserveMeasuredList", {
-  args: { id: Schema.String },
-  messages: [
-    Message.Resized,
-    Message.Scrolled,
-    Message.SettledScroll,
-    Message.MeasuredRows,
-    Message.InvalidatedHeights,
-  ],
-  execute: ({ element, viewStateChanges }) =>
-    viewStateChanges.pipe(
-      Stream.switchMap((state) =>
-        state === "Live" && element instanceof HTMLElement
-          ? Stream.callback<Message>((queue) =>
-              Effect.acquireRelease(
-                Effect.sync(() =>
-                  bind(element, (message) => {
-                    Queue.offerUnsafe(queue, message);
-                  })
-                ),
-                (release) => Effect.sync(release)
-              ).pipe(Effect.flatMap(() => Effect.never))
-            )
-          : Stream.never
+/**
+ * Watches the list's scroller and keeps the reader's place in it. Goes on the scroller; the
+ * observers live as long as the element, since the mount's scope closes when it is removed.
+ */
+export const ObserveList = Mount.makeStream(
+  "ObserveMeasuredList",
+  { args: { id: Schema.String } },
+  (scroller: HTMLElement) =>
+    Stream.callback<Message>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() =>
+          bind(scroller, (message) => {
+            Queue.offerUnsafe(queue, message);
+          })
+        ),
+        (release) => Effect.sync(release)
       )
-    ),
-});
+    )
+);

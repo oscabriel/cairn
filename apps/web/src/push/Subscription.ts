@@ -2,15 +2,15 @@
 // are there), presence reports (at once, every 15 seconds and on every visibility change, for as
 // long as the epoch's client lives), and the service worker's requests to open a path.
 
-import { ThreadId } from "@cairn/protocol/Ids";
+import type { ThreadId } from "@cairn/protocol/Ids";
 import { Duration, Option, Schema, Stream } from "effect";
-import { Subscription } from "foldkit";
-import { streamFromEventFilterMap } from "foldkit/dom";
+import { Subscription } from "effect/ui";
 
+import type { CairnConnection } from "../connection/Connection.ts";
+import { streamFromEventFilterMap } from "../dom/Events.ts";
 import { reportPresence, syncSubscription } from "./Command.ts";
-import type { Services } from "./Command.ts";
 import { Message } from "./Message.ts";
-import type { Model } from "./Model.ts";
+import type { Model, PushContext } from "./Model.ts";
 import { canPush } from "./Update.ts";
 
 /** How often a page says what it shows while nothing changes. */
@@ -30,7 +30,7 @@ export const sameOriginPath = (url: string): Option.Option<string> =>
     ? Option.some(url)
     : Option.none();
 
-const openRequests: Stream.Stream<Message> =
+const openRequests: Stream.Stream<Message> = Stream.suspend(() =>
   "serviceWorker" in navigator
     ? streamFromEventFilterMap({
         target: navigator.serviceWorker,
@@ -41,71 +41,59 @@ const openRequests: Stream.Stream<Message> =
             Option.map((path) => Message.ReceivedOpenRequest({ path }))
           ),
       })
-    : Stream.empty;
+    : Stream.empty
+);
 
-const visibilityChanges = streamFromEventFilterMap({
-  target: document,
-  type: "visibilitychange",
-  filterMapEvent: () => Option.some("visibility" as const),
-});
+const visibilityChanges = Stream.suspend(() =>
+  streamFromEventFilterMap({
+    target: document,
+    type: "visibilitychange",
+    filterMapEvent: () => Option.some("visibility" as const),
+  })
+);
 
 const presenceReports = (
   deviceId: string,
   threadId: Option.Option<ThreadId>
-): Stream.Stream<Message, never, Services> =>
+): Stream.Stream<Message, never, CairnConnection> =>
   Stream.merge(Stream.tick(PRESENCE_INTERVAL), visibilityChanges).pipe(
     Stream.mapEffect(() => reportPresence({ deviceId, threadId }))
   );
 
-/** The push toggle's subscriptions. */
-export const subscriptions = Subscription.make<Model, Message, Services>()(
-  (entry) => ({
-    sync: entry(
-      {
-        hasClient: Schema.Boolean,
-        vapidKey: Schema.Option(Schema.String),
-        due: Schema.Boolean,
-      },
-      {
-        modelToDependencies: (model) => ({
-          hasClient: model.context.hasClient,
-          vapidKey: model.context.vapidKey,
-          due: canPush(model) && !model.synced,
-        }),
-        dependenciesToStream: ({ due, hasClient, vapidKey }) =>
-          Option.match(
-            Option.filter(vapidKey, () => due && hasClient),
-            {
-              onNone: () => Stream.empty,
-              onSome: (key) => Stream.fromEffect(syncSubscription(key)),
-            }
-          ),
-      }
+/**
+ * The push toggle's subscriptions, each keyed on what it depends on: the load's re-check (once due,
+ * with the socket and the key), presence reports for the epoch's client and the thread on screen,
+ * the badge count the root last said, and the service worker's open requests.
+ */
+export const subscriptions = (
+  model: Model,
+  context: PushContext
+): ReadonlyArray<Subscription.Subscription<Message, CairnConnection>> => {
+  const vapidKey = Option.getOrNull(context.vapidKey);
+  const due = canPush(model) && !model.synced;
+  const deviceId = Option.getOrNull(model.deviceId);
+  const threadId = Option.getOrNull(context.threadId);
+
+  return [
+    Subscription.make(
+      "push-sync",
+      [context.hasClient, vapidKey, due],
+      ([hasClient, key, isDue]) =>
+        key !== null && hasClient && isDue
+          ? Stream.fromEffect(syncSubscription(key))
+          : Stream.empty
     ),
-    presence: entry(
-      {
-        epoch: Schema.Int,
-        hasClient: Schema.Boolean,
-        deviceId: Schema.Option(Schema.String),
-        threadId: Schema.Option(ThreadId),
-      },
-      {
-        modelToDependencies: (model) => ({
-          epoch: model.context.epoch,
-          hasClient: model.context.hasClient,
-          deviceId: model.deviceId,
-          threadId: model.context.threadId,
-        }),
-        dependenciesToStream: ({ deviceId, hasClient, threadId }) =>
-          Option.match(
-            Option.filter(deviceId, () => hasClient),
-            {
-              onNone: () => Stream.empty,
-              onSome: (id) => presenceReports(id, threadId),
-            }
-          ),
-      }
+    Subscription.make(
+      "push-presence",
+      [context.epoch, context.hasClient, deviceId, threadId],
+      ([, hasClient, id]) =>
+        id !== null && hasClient
+          ? presenceReports(id, context.threadId)
+          : Stream.empty
     ),
-    openRequests: Subscription.persistentEntry(openRequests),
-  })
-);
+    Subscription.make("push-badge", [context.badge], () =>
+      Stream.make(Message.ChangedBadge())
+    ),
+    Subscription.make("push-open-requests", openRequests),
+  ];
+};

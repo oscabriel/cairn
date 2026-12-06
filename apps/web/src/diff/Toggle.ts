@@ -28,7 +28,7 @@ export const latestCheckpointTurn = (
       : latest
   );
 
-/** What the diff panel's own toggle view reads from its thread page. */
+/** What the chat header's diff toggle (`toggleView`) reads from its thread page. */
 export interface ToggleViewInputs {
   readonly threadId: Option.Option<ThreadId>;
   /** The older entries paged in above the thread view. */

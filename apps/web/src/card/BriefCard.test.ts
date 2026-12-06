@@ -6,23 +6,35 @@
 // holds nothing; Send back needs notes and answers `revise` with them; Run on 1 first is a launch's
 // only and answers `accept_sample`; and the notes typed on a brief settled elsewhere are kept.
 
-import { ApprovalId, ThreadId } from "@cairn/protocol/Ids";
+import { ApprovalId } from "@cairn/protocol/Ids";
 import type { ModelCheck } from "@cairn/protocol/ModelSpecs";
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import type { Schema } from "effect";
-import * as Scene from "foldkit/scene";
+import { HtmlLocator } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
-import { resolvedCheck, unreadyCheck } from "./CardFixtures.ts";
-import { Message } from "./Message.ts";
-import { initial } from "./Model.ts";
-import type { Model } from "./Model.ts";
-import { CheckModels, inform, RespondToRequest, update } from "./Update.ts";
-import { view } from "./View.ts";
+import {
+  asked,
+  cardLines,
+  cardScene,
+  contextFor as context,
+  expectContains,
+  expectDisabled,
+  expectLacks,
+  resolvedCheck,
+  run,
+  step,
+  threadId,
+  unreadyCheck,
+} from "./CardFixtures.ts";
+import { CheckModels, RespondToRequest } from "./Command.ts";
+import { RequestCardMessage as Message } from "./Message.ts";
+import { initialRequestCardModel as initial } from "./Model.ts";
+import type { RequestCardModel as Model } from "./Model.ts";
+import { inform } from "./Update.ts";
 
 type Json = Schema.Json;
-
-const threadId = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a0001");
 
 const budget = {
   maxListMicros: null,
@@ -142,12 +154,6 @@ const resolved = (spec: string) => resolvedCheck(spec, faux, "medium");
 
 const unready = (spec: string) => unreadyCheck(spec, "unknown_model");
 
-const context = (approvals: Json, hasClient = true) => ({
-  threadId: Option.some(threadId),
-  approvals,
-  hasClient,
-});
-
 const bId = ApprovalId.make("b-1");
 
 const wId = ApprovalId.make("w-1");
@@ -162,21 +168,20 @@ const checked = (
   approvalId: ApprovalId,
   checks: ReadonlyArray<ModelCheck>
 ): Model =>
-  update(
+  step(
     inform(initial, context(approvals)).model,
-    Message.ReceivedModelChecks({ approvalId, generation: 1, checks })
+    Message.SucceededCheckModels({ approvalId, generation: 1, checks })
   ).model;
 
-/** Commands as their names and arguments, which compare by value (their effects do not). */
-const asked = (
-  commands:
-    | ReadonlyArray<{ readonly name: string; readonly args?: unknown }>
-    | undefined
-) => (commands ?? []).map(({ name, args }) => ({ name, args }));
+const goButton = HtmlLocator.role("button", { name: "Go" });
 
-const config = { update, view };
+const sendBack = HtmlLocator.role("button", { name: "Send back" });
 
-const goButton = Scene.role("button", { name: "Go" });
+const runOnOne = HtmlLocator.role("button", { name: "Run on 1 first" });
+
+const goBlocked = Locator.testId("request-card-go-blocked");
+
+const notesField = HtmlLocator.label("What should change?");
 
 describe("the brief card", () => {
   it("checks the brief's model as it shows, holds Go until it resolves, then goes once", () => {
@@ -185,127 +190,95 @@ describe("the brief card", () => {
     assert.deepStrictEqual(
       asked(shown.commands),
       asked([
-        CheckModels({
-          approvalId: bId,
-          generation: 1,
-          specs: [LUNA],
-        }),
+        CheckModels.make({ approvalId: bId, generation: 1, specs: [LUNA] }),
       ])
     );
 
-    Scene.scene(
-      config,
-      Scene.given(shown.model),
-      Scene.expect(goButton).toBeDisabled(),
-      Scene.inside(
-        Scene.testId("request-card"),
-        Scene.expect(Scene.selector("dl")).toContainText(
-          "Runs onChecking the models…"
-        )
-      )
-    );
+    cardScene(shown.model, (s) => {
+      expectDisabled(s, goButton);
+      expectContains(s, cardLines, "Runs onChecking the models…");
+    });
 
-    Scene.scene(
-      config,
-      Scene.given(
-        update(
-          shown.model,
-          Message.ReceivedModelChecks({
-            approvalId: bId,
-            generation: 1,
-            checks: resolved(LUNA),
-          })
-        ).model
-      ),
-      Scene.expect(goButton).not.toBeDisabled(),
-      Scene.inside(
-        Scene.testId("request-card"),
-        Scene.expect(Scene.selector("dl")).toContainText(
-          "Runs onfaux/scripted at medium"
-        )
-      ),
-      Scene.expect(Scene.testId("request-card-go-blocked")).not.toExist(),
-      Scene.click(goButton),
-      Scene.Command.expectExact(
-        RespondToRequest({
-          threadId,
-          approvalId: bId,
-          decision: "accept",
-          reason: Option.none(),
-          answers: Option.none(),
-          launch: Option.none(),
-        })
-      ),
-      Scene.Command.resolve(
-        RespondToRequest,
-        Message.SucceededRespond({ approvalId: bId })
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
+    const answered = step(
+      shown.model,
+      Message.SucceededCheckModels({
+        approvalId: bId,
+        generation: 1,
+        checks: resolved(LUNA),
       })
-    );
+    ).model;
+
+    cardScene(answered, (s) => {
+      expectDisabled(s, goButton, false);
+      expectContains(s, cardLines, "Runs onfaux/scripted at medium");
+      s.expect(goBlocked)
+        .toBeAbsent()
+        .click(goButton)
+        .expectExact(
+          RespondToRequest.make({
+            threadId,
+            approvalId: bId,
+            decision: "accept",
+            reason: Option.none(),
+            answers: Option.none(),
+            launch: Option.none(),
+          })
+        )
+        .resolve(
+          RespondToRequest,
+          Message.SucceededRespondToRequest({ approvalId: bId })
+        )
+        .expectNone();
+    });
   });
 
   it("blocks Go on a model that is not ready with a plain reason and Check again", () => {
     const blocked = checked(doc(brief(NOPE)), bId, unready(NOPE));
 
-    Scene.scene(
-      config,
-      Scene.given(blocked),
-      Scene.expect(goButton).toBeDisabled(),
-      Scene.expect(Scene.testId("request-card-go-blocked")).toContainText(
+    cardScene(blocked, (s) => {
+      expectDisabled(s, goButton);
+      expectContains(
+        s,
+        goBlocked,
         "Go is blocked: opencode-go/nope is not ready, as it is not in the model catalog."
-      ),
-      Scene.expect(
-        Scene.role("button", { name: "Send back" })
-      ).not.toBeDisabled(),
-      Scene.expect(
-        Scene.role("button", { name: "Decline" })
-      ).not.toBeDisabled(),
-      Scene.click(Scene.role("button", { name: "Check again" })),
-      Scene.Command.expectExact(
-        CheckModels({
-          approvalId: bId,
-          generation: 2,
-          specs: [NOPE],
-        })
-      ),
+      );
+      expectDisabled(s, sendBack, false);
+      expectDisabled(s, HtmlLocator.role("button", { name: "Decline" }), false);
+      s.click(HtmlLocator.role("button", { name: "Check again" })).expectExact(
+        CheckModels.make({ approvalId: bId, generation: 2, specs: [NOPE] })
+      );
       // Still held while the second check is out.
-      Scene.expect(goButton).toBeDisabled(),
-      Scene.Command.resolve(
+      expectDisabled(s, goButton);
+      s.resolve(
         CheckModels,
-        Message.ReceivedModelChecks({
+        Message.SucceededCheckModels({
           approvalId: bId,
           generation: 2,
           checks: resolved(NOPE),
         })
-      ),
-      Scene.expect(goButton).not.toBeDisabled(),
-      Scene.expect(Scene.testId("request-card-go-blocked")).not.toExist()
-    );
+      );
+      expectDisabled(s, goButton, false);
+      s.expect(goBlocked).toBeAbsent();
+    });
 
     // Go is refused by the update too, not only drawn disabled.
-    const clicked = update(
+    const clicked = step(
       blocked,
       Message.ClickedAccept({ approvalId: bId, decision: "accept" })
     );
 
-    assert.lengthOf(clicked.commands ?? [], 0);
+    assert.lengthOf(clicked.commands, 0);
     assert.isTrue(Option.isNone(clicked.model.sending));
   });
 
   it("takes only the answer to the check still out", () => {
     const shown = inform(initial, context(doc(brief(NOPE)))).model;
 
-    const again = update(
-      shown,
-      Message.ClickedCheckModels({ approvalId: bId })
-    ).model;
-
     // The first check's answer arrives after the second was asked: it does nothing.
-    const stale = update(
-      again,
-      Message.ReceivedModelChecks({
+    const stale = run(
+      shown,
+      Message.ClickedCheckModels({ approvalId: bId }),
+      Message.SucceededCheckModels({
         approvalId: bId,
         generation: 1,
         checks: resolved(NOPE),
@@ -314,9 +287,9 @@ describe("the brief card", () => {
 
     assert.strictEqual(stale.modelChecks[bId]?._tag, "Checking");
 
-    const fresh = update(
+    const fresh = step(
       stale,
-      Message.ReceivedModelChecks({
+      Message.SucceededCheckModels({
         approvalId: bId,
         generation: 2,
         checks: unready(NOPE),
@@ -332,70 +305,56 @@ describe("the brief card", () => {
 
     const dropped = inform(first, context(approvals, false));
 
-    assert.lengthOf(dropped.commands ?? [], 0);
+    assert.lengthOf(dropped.commands, 0);
 
     const back = inform(dropped.model, context(approvals, true));
 
     assert.deepStrictEqual(
       asked(back.commands),
       asked([
-        CheckModels({
-          approvalId: bId,
-          generation: 2,
-          specs: [LUNA],
-        }),
+        CheckModels.make({ approvalId: bId, generation: 2, specs: [LUNA] }),
       ])
     );
 
     // Shown with no client: asked once there is one.
     const offline = inform(initial, context(approvals, false));
 
-    assert.lengthOf(offline.commands ?? [], 0);
+    assert.lengthOf(offline.commands, 0);
     assert.lengthOf(
-      inform(offline.model, context(approvals, true)).commands ?? [],
+      inform(offline.model, context(approvals, true)).commands,
       1
     );
   });
 
   it("holds nothing when the check could not be made, and never waits on a brief with no model", () => {
-    const failed = update(
+    const failed = step(
       inform(initial, context(doc(brief(LUNA)))).model,
-      Message.FailedModelChecks({
+      Message.FailedCheckModels({
         approvalId: bId,
         generation: 1,
         message: "Cairn is reconnecting.",
       })
     ).model;
 
-    Scene.scene(
-      config,
-      Scene.given(failed),
-      Scene.expect(goButton).not.toBeDisabled(),
-      Scene.inside(
-        Scene.testId("request-card"),
-        Scene.expect(Scene.selector("dl")).toContainText(
-          "Not checked: Cairn is reconnecting. Go checks it again."
-        )
-      )
-    );
+    cardScene(failed, (s) => {
+      expectDisabled(s, goButton, false);
+      expectContains(
+        s,
+        cardLines,
+        "Not checked: Cairn is reconnecting. Go checks it again."
+      );
+    });
 
     // No model named: the parent's model.
     const parentModel = inform(initial, context(doc(brief(null))));
 
-    assert.lengthOf(parentModel.commands ?? [], 0);
+    assert.lengthOf(parentModel.commands, 0);
 
-    Scene.scene(
-      config,
-      Scene.given(parentModel.model),
-      Scene.expect(goButton).not.toBeDisabled(),
-      Scene.inside(
-        Scene.testId("request-card"),
-        Scene.expect(Scene.selector("dl")).not.toContainText("Runs on"),
-        Scene.expect(Scene.selector("dl")).toContainText(
-          "WhoThe parent's model"
-        )
-      )
-    );
+    cardScene(parentModel.model, (s) => {
+      expectDisabled(s, goButton, false);
+      expectLacks(s, cardLines, "Runs on");
+      expectContains(s, cardLines, "WhoThe parent's model");
+    });
   });
 
   it("sends a launch back with notes for its model, which runs nothing", () => {
@@ -408,36 +367,33 @@ describe("the brief card", () => {
     // Send back opens the notes field on the launch, as on a subagent's brief.
     assert.isTrue(
       Option.contains(
-        update(shown, Message.ClickedSendBack({ approvalId: wId })).model
+        step(shown, Message.ClickedSendBack({ approvalId: wId })).model
           .sendingBack,
         wId
       )
     );
 
-    Scene.scene(
-      config,
-      Scene.given(shown),
-      Scene.click(Scene.role("button", { name: "Send back" })),
-      Scene.expect(
-        Scene.role("button", { name: "Run on 1 first" })
-      ).not.toExist(),
-      Scene.type(Scene.label("What should change?"), "two nodes, not five"),
-      Scene.click(Scene.role("button", { name: "Send back" })),
-      Scene.Command.expectExact(
-        RespondToRequest({
-          threadId,
-          approvalId: wId,
-          decision: "revise",
-          reason: Option.some("two nodes, not five"),
-          answers: Option.none(),
-          launch: Option.none(),
-        })
-      ),
-      Scene.Command.resolve(
-        RespondToRequest,
-        Message.SucceededRespond({ approvalId: wId })
-      )
-    );
+    cardScene(shown, (s) => {
+      s.click(sendBack)
+        .expect(runOnOne)
+        .toBeAbsent()
+        .type(notesField, "two nodes, not five")
+        .click(sendBack)
+        .expectExact(
+          RespondToRequest.make({
+            threadId,
+            approvalId: wId,
+            decision: "revise",
+            reason: Option.some("two nodes, not five"),
+            answers: Option.none(),
+            launch: Option.none(),
+          })
+        )
+        .resolve(
+          RespondToRequest,
+          Message.SucceededRespondToRequest({ approvalId: wId })
+        );
+    });
   });
 
   it("checks a node's own brief, and blocks Go on a model that is not ready", () => {
@@ -447,56 +403,50 @@ describe("the brief card", () => {
 
     assert.deepStrictEqual(
       asked(shown.commands),
-      asked([CheckModels({ approvalId: nId, generation: 1, specs: [NOPE] })])
+      asked([
+        CheckModels.make({ approvalId: nId, generation: 1, specs: [NOPE] }),
+      ])
     );
 
-    Scene.scene(
-      config,
-      Scene.given(checked(doc(nodeBrief(NOPE)), nId, unready(NOPE))),
-      Scene.expect(Scene.testId("request-card-go-blocked")).toExist(),
-      Scene.expect(goButton).toBeDisabled()
-    );
+    cardScene(checked(doc(nodeBrief(NOPE)), nId, unready(NOPE)), (s) => {
+      s.expect(goBlocked).toExist();
+      expectDisabled(s, goButton);
+    });
   });
 
   it("sends a brief back with the notes typed, and not without them", () => {
-    Scene.scene(
-      config,
-      Scene.given(checked(doc(brief(LUNA)), bId, resolved(LUNA))),
-      Scene.click(Scene.role("button", { name: "Send back" })),
-      Scene.expect(goButton).not.toExist(),
-      Scene.expect(Scene.role("button", { name: "Send back" })).toBeDisabled(),
-      Scene.type(Scene.label("What should change?"), "  only src/next  "),
-      Scene.click(Scene.role("button", { name: "Send back" })),
-      Scene.Command.expectExact(
-        RespondToRequest({
-          threadId,
-          approvalId: bId,
-          decision: "revise",
-          reason: Option.some("only src/next"),
-          answers: Option.none(),
-          launch: Option.none(),
-        })
-      ),
-      Scene.Command.resolve(
-        RespondToRequest,
-        Message.SucceededRespond({ approvalId: bId })
-      ),
-      Scene.expect(Scene.testId("request-card")).not.toExist()
-    );
+    cardScene(checked(doc(brief(LUNA)), bId, resolved(LUNA)), (s) => {
+      s.click(sendBack).expect(goButton).toBeAbsent();
+      expectDisabled(s, sendBack);
+      s.type(notesField, "  only src/next  ")
+        .click(sendBack)
+        .expectExact(
+          RespondToRequest.make({
+            threadId,
+            approvalId: bId,
+            decision: "revise",
+            reason: Option.some("only src/next"),
+            answers: Option.none(),
+            launch: Option.none(),
+          })
+        )
+        .resolve(
+          RespondToRequest,
+          Message.SucceededRespondToRequest({ approvalId: bId })
+        )
+        .expect(Locator.testId("request-card"))
+        .toBeAbsent();
+    });
 
     // Blank notes are refused by the update too, as the brain refuses them.
-    const opened = update(
+    const blank = run(
       checked(doc(brief(LUNA)), bId, resolved(LUNA)),
-      Message.ClickedSendBack({ approvalId: bId })
-    ).model;
-
-    const blank = update(
-      update(opened, Message.ChangedNotes({ approvalId: bId, value: "   " }))
-        .model,
+      Message.ClickedSendBack({ approvalId: bId }),
+      Message.ChangedNotes({ approvalId: bId, value: "   " }),
       Message.ClickedConfirmSendBack({ approvalId: bId })
     );
 
-    assert.lengthOf(blank.commands ?? [], 0);
+    assert.lengthOf(blank.commands, 0);
     assert.isTrue(Option.isSome(blank.model.failure));
   });
 
@@ -506,7 +456,7 @@ describe("the brief card", () => {
     assert.deepStrictEqual(
       asked(launched.commands),
       asked([
-        CheckModels({
+        CheckModels.make({
           approvalId: wId,
           generation: 1,
           specs: ["faux/scripted:medium"],
@@ -514,33 +464,30 @@ describe("the brief card", () => {
       ])
     );
 
-    Scene.scene(
-      config,
-      Scene.given(
-        update(
-          launched.model,
-          Message.ReceivedModelChecks({
-            approvalId: wId,
-            generation: 1,
-            checks: resolved("faux/scripted:medium"),
-          })
-        ).model
-      ),
-      Scene.expect(Scene.role("button", { name: "Send back" })).toExist(),
+    const answered = step(
+      launched.model,
+      Message.SucceededCheckModels({
+        approvalId: wId,
+        generation: 1,
+        checks: resolved("faux/scripted:medium"),
+      })
+    ).model;
+
+    cardScene(answered, (s) => {
+      s.expect(sendBack).toExist();
       // The numbers first, an unknown cost never read as zero, then what each node runs as.
-      Scene.inside(
-        Scene.testId("request-card"),
-        Scene.expect(Scene.selector("dl")).toContainText(
-          "No estimate yet: cost unknown"
+      expectContains(s, cardLines, "No estimate yet: cost unknown");
+      expectLacks(s, cardLines, "$0.00");
+      expectContains(
+        s,
+        Locator.inside(
+          Locator.testId("request-card"),
+          Locator.testId("request-card-call-site")
         ),
-        Scene.expect(Scene.selector("dl")).not.toContainText("$0.00"),
-        Scene.expect(Scene.testId("request-card-call-site")).toContainText(
-          "faux/scripted at medium · reads only · depends on the data"
-        )
-      ),
-      Scene.click(Scene.role("button", { name: "Run on 1 first" })),
-      Scene.Command.expectExact(
-        RespondToRequest({
+        "faux/scripted at medium · reads only · depends on the data"
+      );
+      s.click(runOnOne).expectExact(
+        RespondToRequest.make({
           threadId,
           approvalId: wId,
           decision: "accept_sample",
@@ -548,14 +495,14 @@ describe("the brief card", () => {
           answers: Option.none(),
           launch: Option.none(),
         })
-      ),
+      );
       // One answer in flight: Go waits for it.
-      Scene.expect(goButton).toBeDisabled(),
-      Scene.Command.resolve(
+      expectDisabled(s, goButton);
+      s.resolve(
         RespondToRequest,
-        Message.SucceededRespond({ approvalId: wId })
-      )
-    );
+        Message.SucceededRespondToRequest({ approvalId: wId })
+      );
+    });
 
     // One node: Run on 1 first is Go, so it is not offered, and the update refuses it.
     const single = checked(
@@ -564,28 +511,24 @@ describe("the brief card", () => {
       resolved("faux/scripted:medium")
     );
 
-    Scene.scene(
-      config,
-      Scene.given(single),
-      Scene.expect(
-        Scene.role("button", { name: "Run on 1 first" })
-      ).not.toExist()
-    );
+    cardScene(single, (s) => {
+      s.expect(runOnOne).toBeAbsent();
+    });
 
     assert.lengthOf(
-      update(
+      step(
         single,
         Message.ClickedAccept({ approvalId: wId, decision: "accept_sample" })
-      ).commands ?? [],
+      ).commands,
       0
     );
 
     // A subagent's brief takes no Run on 1 first either.
     assert.lengthOf(
-      update(
+      step(
         checked(doc(brief(LUNA)), bId, resolved(LUNA)),
         Message.ClickedAccept({ approvalId: bId, decision: "accept_sample" })
-      ).commands ?? [],
+      ).commands,
       0
     );
   });
@@ -593,11 +536,9 @@ describe("the brief card", () => {
   it("keeps the notes typed on a brief settled elsewhere", () => {
     const approvals = doc(brief(LUNA));
 
-    const typed = update(
-      update(
-        checked(approvals, bId, resolved(LUNA)),
-        Message.ClickedSendBack({ approvalId: bId })
-      ).model,
+    const typed = run(
+      checked(approvals, bId, resolved(LUNA)),
+      Message.ClickedSendBack({ approvalId: bId }),
       Message.ChangedNotes({ approvalId: bId, value: "narrower please" })
     ).model;
 

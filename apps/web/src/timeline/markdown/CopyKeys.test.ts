@@ -1,12 +1,12 @@
 // Copy buttons light one check (T33): two list items holding code blocks share a position within
 // their item, so the copy key is the block's path, and copying one marks only that one.
 
-import { Option, Predicate } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
-import { describe, expect, it } from "vitest";
+import { describe, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
-import type { Message } from "../Message.ts";
+import { rowScene } from "../RowScene.ts";
 import { markdownView } from "./View.ts";
 
 const REPLY = [
@@ -20,43 +20,38 @@ const REPLY = [
   "  ```",
 ].join("\n");
 
-interface Model {
-  readonly copied: Option.Option<string>;
-}
+const Reply = rowScene((h, copied) =>
+  markdownView(
+    { h, rowId: "reply", highlightedLanguages: [], copiedRowId: copied },
+    REPLY,
+    false
+  )
+);
 
-const update = (model: Model, message: Message) =>
-  Predicate.isTagged(message, "ClickedCopy")
-    ? { model: { copied: Option.some(message.rowId) } }
-    : { model };
+const copyCode = Locator.attr("aria-label", "Copy code");
 
-const view = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [],
-    [
-      markdownView(
-        {
-          h,
-          rowId: "reply",
-          highlightedLanguages: [],
-          copiedRowId: model.copied,
-        },
-        REPLY,
-        false
-      ),
-    ]
-  );
+/** The first copy button, in the first list item. */
+const firstCopyCode = Locator.make(
+  `the first ${copyCode.description}`,
+  (root) => copyCode.all(root).slice(0, 1)
+);
 
 describe("code block copy buttons", () => {
-  it("mark only the block that was copied", () => {
-    Scene.scene(
-      { update, view },
-      Scene.given({ copied: Option.none() }),
-      Scene.expectAll(Scene.all.label("Copy code")).toHaveCount(2),
-      Scene.click(Scene.label("Copy code")),
-      Scene.expectAll(Scene.all.label("Copied")).toHaveCount(1),
-      Scene.tap((simulation) => {
-        expect(simulation.commands).toHaveLength(0);
-      })
-    );
-  });
+  it.effect("mark only the block that was copied", () =>
+    Effect.gen(function* () {
+      const scene = yield* HtmlScene.make(Reply, {});
+
+      scene
+        .expect(copyCode)
+        .toHaveCount(2)
+        .click(firstCopyCode)
+        .expect(Locator.attr("aria-label", "Copied"))
+        .toHaveCount(1)
+        .expect(copyCode)
+        .toHaveCount(1)
+        .expect(Locator.testId("sent"))
+        .toHaveText("ClickedCopy")
+        .expectNone();
+    })
+  );
 });

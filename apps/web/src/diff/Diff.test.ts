@@ -1,22 +1,37 @@
-// Scene tests for the diff panel, driven as the user drives it: opening a turn's diff at a file
-// (what a changed-files card's row sends while the panel is on), the patch arrives and shows as
-// files and numbered lines, the scope switch asks again, a failure offers Retry, Close empties the
-// panel, and the chat header's toggle opens the whole diff and closes it.
+// Scene and story tests for the diff panel, driven as the user drives it: the panel opens at a
+// turn's file (what a changed-files card's row sends while the panel is on), the patch arrives and
+// shows as files and numbered lines, the scope switch asks again, a failure offers Retry, the
+// whitespace switch asks again and tells the thread page, Close tells the page, and props naming
+// another opening start it over. The thread page's own part (open, toggle, close) is plain state.
 
 import { ThreadId } from "@cairn/protocol/Ids";
-import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
-import { describe, expect, it } from "vitest";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Layer, Option } from "effect";
+import { HtmlCommand } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
+import { Locator, Story, TestHost } from "effect/ui/testing";
 
+import { CairnConnection } from "../connection/Connection.ts";
+import { runScene, sent } from "../ui/SceneFixture.ts";
 import { formatCompactCount } from "./Card.ts";
-import { FetchDiff, ScrollToFile } from "./Command.ts";
-import { Message } from "./Message.ts";
-import { initial, isOpen } from "./Model.ts";
-import type { Model } from "./Model.ts";
+import { diffCommandLayers, FetchDiff } from "./Command.ts";
+import { DiffPanelEvents, DiffPanelMessage } from "./Message.ts";
+import {
+  closedDiffPanel,
+  DiffLoad,
+  closeDiff,
+  isOpen,
+  openDiff,
+  panelPropsOf,
+  toggleDiff,
+} from "./Model.ts";
+import type { DiffPanelProps, DiffScope } from "./Model.ts";
 import { diffToggle } from "./ToggleView.ts";
-import { update } from "./Update.ts";
-import { languageOfPath, view as panelView } from "./View.ts";
+import {
+  DiffPanelComponent,
+  languageOfPath,
+  openingSubscriptionKey,
+} from "./View.ts";
 
 const threadId = ThreadId.make("0199f0c2-6a4e-7d4c-8a6b-000000000001");
 
@@ -39,193 +54,261 @@ const patch = [
   "",
 ].join("\n");
 
-/**
- * A button that sends what a changed-files card's row for `notes/a.txt` in turn 2 sends, beside the
- * panel the thread page mounts.
- */
-const testView = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [],
-    [
-      h.button(
-        [
-          h.Type("button"),
-          h.OnClick(
-            Message.RequestedOpen({
-              threadId,
-              turn: 2,
-              path: Option.some("notes/a.txt"),
-            })
-          ),
-        ],
-        ["Open notes/a.txt"]
-      ),
-      h.submodel({
-        slotId: "diff",
-        model,
-        view: panelView,
-        toParentMessage: (message: Message) => message,
-      }),
-    ]
+/** What a changed-files card's row for `notes/a.txt` in turn 2 opens. */
+const atFile: DiffPanelProps = {
+  threadId,
+  turn: 2,
+  scope: "turn",
+  path: Option.some("notes/a.txt"),
+  ignoreWhitespace: false,
+};
+
+const fetchFor = (
+  version: number,
+  scope: DiffScope,
+  ignoreWhitespace = false,
+  turn = 2
+) => FetchDiff.make({ version, threadId, turn, scope, ignoreWhitespace });
+
+const status = Locator.testId("diff-status");
+
+const inFile = (path: string, kind: string) =>
+  Locator.inside(
+    Locator.attr("data-diff-file", path),
+    Locator.attr("data-kind", kind)
   );
 
-const config = { update, view: testView };
-
-const fetchFor = (version: number, scope: "turn" | "full") =>
-  FetchDiff({ version, threadId, turn: 2, scope, ignoreWhitespace: false });
+const button = (name: string) => HtmlLocator.role("button", { name });
 
 describe("the diff panel", () => {
-  it("opens the diff at a file, shows it, switches scope, retries and closes", () => {
-    Scene.scene(
-      config,
-      Scene.given(initial),
-      Scene.click(Scene.role("button", { name: "Open notes/a.txt" })),
-      Scene.expect(Scene.selector('[data-testid="diff-status"]')).toHaveText(
-        "Loading the diff..."
-      ),
-      Scene.Command.resolve(
-        fetchFor(1, "turn"),
-        Message.LoadedDiff({ version: 1, patch })
-      ),
-      Scene.Command.resolve(
-        ScrollToFile({ path: "notes/a.txt" }),
-        Message.ScrolledToFile()
-      ),
-      Scene.expect(Scene.selector('[data-testid="diff-panel"] h2')).toHaveText(
-        "Turn 2"
-      ),
-      Scene.expect(
-        Scene.selector('[data-diff-file="notes/a.txt"] [data-kind="added"]')
-      ).toContainText("deux"),
-      Scene.expect(
-        Scene.selector('[data-diff-file="notes/a.txt"] [data-kind="removed"]')
-      ).toContainText("two"),
-      Scene.expect(Scene.selector('[data-diff-file="b.txt"]')).toContainText(
-        "Added"
-      ),
-      Scene.expect(
-        Scene.selector('[data-diff-tree-file="notes/a.txt"]')
-      ).toExist(),
-      Scene.click(Scene.role("button", { name: "All turns" })),
-      Scene.Command.resolve(
-        fetchFor(2, "full"),
-        Message.FailedDiff({
-          version: 2,
-          message: "diff.full: thread has no checkpoint for turn 0.",
+  it.effect(
+    "opens the diff at a file, shows it, switches scope, retries and closes",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(DiffPanelComponent, atFile);
+
+        s.expect(status)
+          .toHaveText("Loading the diff...")
+          .resolve(
+            fetchFor(1, "turn"),
+            DiffPanelMessage.SucceededFetchDiff({ version: 1, patch })
+          )
+          .resolve(HtmlCommand.ScrollIntoView, { found: true })
+          .expect(
+            Locator.inside(Locator.testId("diff-panel"), Locator.tag("h2"))
+          )
+          .toHaveText("Turn 2")
+          .expect(Locator.attr("data-diff-tree-file", "notes/a.txt"))
+          .toExist();
+        assert.include(
+          Locator.textOf(s.get(inFile("notes/a.txt", "added"))),
+          "deux"
+        );
+        assert.include(
+          Locator.textOf(s.get(inFile("notes/a.txt", "removed"))),
+          "two"
+        );
+        assert.include(
+          Locator.textOf(s.get(Locator.attr("data-diff-file", "b.txt"))),
+          "Added"
+        );
+
+        s.click(button("All turns")).resolve(
+          fetchFor(2, "full"),
+          DiffPanelMessage.FailedFetchDiff({
+            version: 2,
+            message: "diff.full: thread has no checkpoint for turn 0.",
+          })
+        );
+        assert.include(
+          Locator.textOf(s.get(status)),
+          "no checkpoint for turn 0"
+        );
+
+        s.click(button("Retry"))
+          .resolve(
+            fetchFor(3, "full"),
+            DiffPanelMessage.SucceededFetchDiff({ version: 3, patch: "" })
+          )
+          .resolve(HtmlCommand.ScrollIntoView, { found: true })
+          .expect(status)
+          .toHaveText("The thread changed no files.")
+          .click(button("Close diff"))
+          .emitted(DiffPanelEvents.Closed())
+          .expectNone();
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "asks again without whitespace and tells the thread page to keep the switch",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(DiffPanelComponent, {
+          ...atFile,
+          path: Option.none(),
+        });
+
+        s.resolve(
+          fetchFor(1, "turn"),
+          DiffPanelMessage.SucceededFetchDiff({ version: 1, patch })
+        )
+          .click(button("Ignore whitespace"))
+          .emitted(
+            DiffPanelEvents.ChangedWhitespace({ ignoreWhitespace: true })
+          )
+          .expectExact(fetchFor(2, "turn", true))
+          .expect(button("Ignore whitespace"))
+          .toHaveAttribute("aria-pressed", "true")
+          .resolve(
+            FetchDiff,
+            DiffPanelMessage.SucceededFetchDiff({ version: 2, patch })
+          );
+        assert.lengthOf(s.pending, 0);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("starts over when its props name another opening", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(DiffPanelComponent, atFile);
+
+      const later: DiffPanelProps = {
+        ...atFile,
+        turn: 3,
+        path: Option.none(),
+      };
+
+      s.expectExact(fetchFor(1, "turn"))
+        // The same opening, as the Subscription's start delivers it: nothing new.
+        .subscription(
+          openingSubscriptionKey(atFile),
+          DiffPanelMessage.ChangedOpening()
+        )
+        .expectExact(fetchFor(1, "turn"))
+        .props(later)
+        .subscription(
+          openingSubscriptionKey(later),
+          DiffPanelMessage.ChangedOpening()
+        )
+        .expectExact(fetchFor(2, "turn", false, 3))
+        // The first request is switched out; were its answer to arrive late, it is dropped.
+        .send(DiffPanelMessage.SucceededFetchDiff({ version: 1, patch }))
+        .check(({ interrupted }) => {
+          assert.deepStrictEqual(
+            interrupted.map((command) => command.name),
+            [FetchDiff.key]
+          );
         })
-      ),
-      Scene.expect(Scene.selector('[data-testid="diff-status"]')).toContainText(
-        "no checkpoint for turn 0"
-      ),
-      Scene.click(Scene.role("button", { name: "Retry" })),
-      Scene.Command.resolve(
-        fetchFor(3, "full"),
-        Message.LoadedDiff({ version: 3, patch: "" })
-      ),
-      Scene.Command.resolve(
-        ScrollToFile({ path: "notes/a.txt" }),
-        Message.ScrolledToFile()
-      ),
-      Scene.expect(Scene.selector('[data-testid="diff-status"]')).toHaveText(
-        "The thread changed no files."
-      ),
-      Scene.click(Scene.role("button", { name: "Close diff" })),
-      Scene.expect(Scene.selector('[data-testid="diff-panel"]')).toBeAbsent(),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
+        .resolve(
+          FetchDiff,
+          DiffPanelMessage.SucceededFetchDiff({ version: 2, patch: "" })
+        );
+
+      assert.deepStrictEqual(s.model.selectedPath, Option.none());
+      assert.deepStrictEqual(s.model.load, DiffLoad.Loaded({ patch: "" }));
+    }).pipe(Effect.scoped)
+  );
+});
+
+describe("the thread page's diff panel state", () => {
+  it("opens a turn at a file, toggles the whole diff and closes, keeping the whitespace switch", () => {
+    const opened = openDiff(
+      { ...closedDiffPanel, ignoreWhitespace: true },
+      threadId,
+      2,
+      Option.some("notes/a.txt")
+    );
+
+    assert.isTrue(isOpen(opened));
+    assert.deepStrictEqual(
+      Option.map(opened.opening, (opening) => panelPropsOf(opened, opening)),
+      Option.some({ ...atFile, ignoreWhitespace: true })
+    );
+
+    const closed = toggleDiff(opened, { threadId, turn: 5 });
+
+    assert.isFalse(isOpen(closed));
+    assert.isTrue(closed.ignoreWhitespace);
+
+    const whole = toggleDiff(closed, { threadId, turn: 5 });
+
+    assert.deepStrictEqual(
+      whole.opening,
+      Option.some({ threadId, turn: 5, scope: "full", path: Option.none() })
+    );
+    assert.isFalse(isOpen(closeDiff(whole)));
+  });
+});
+
+describe("the header's diff toggle", () => {
+  it("is pressed while the panel is open, and sends its toggle", () => {
+    runScene(
+      (h) => [diffToggle(h, false, Option.some(sent("toggle")))],
+      (scene) => {
+        scene
+          .expect(button("Toggle diff panel"))
+          .toHaveAttribute("aria-pressed", "false")
+          .click(button("Toggle diff panel"))
+          .expect(Locator.testId("sent"))
+          .toHaveText("toggle");
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 
-  it("opens the whole diff from the header toggle and closes it again", () => {
-    const toggle = Message.ClickedToggle({ threadId, latestTurn: 2 });
-
-    const toggleView = (model: Model, h: HtmlBuilder<Message>): Html =>
-      h.div(
-        [],
-        [
-          diffToggle(h, isOpen(model), Option.some(toggle)),
-          h.submodel({
-            slotId: "diff",
-            model,
-            view: panelView,
-            toParentMessage: (message: Message) => message,
-          }),
-        ]
-      );
-
-    Scene.scene(
-      { update, view: toggleView },
-      Scene.given(initial),
-      Scene.expect(
-        Scene.role("button", { name: "Toggle diff panel" })
-      ).toHaveAttr("aria-pressed", "false"),
-      Scene.click(Scene.role("button", { name: "Toggle diff panel" })),
-      Scene.Command.resolve(
-        fetchFor(1, "full"),
-        Message.LoadedDiff({ version: 1, patch })
-      ),
-      Scene.expect(
-        Scene.role("button", { name: "Toggle diff panel" })
-      ).toHaveAttr("aria-pressed", "true"),
-      Scene.expect(
-        Scene.selector('[data-diff-file="notes/a.txt"] [data-kind="added"]')
-      ).toContainText("deux"),
-      Scene.click(Scene.role("button", { name: "Toggle diff panel" })),
-      Scene.expect(Scene.selector('[data-testid="diff-panel"]')).toBeAbsent(),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
+  it("is disabled while the thread has nothing to show", () => {
+    runScene(
+      (h) => [diffToggle(h, false, Option.none())],
+      (scene) => {
+        scene.expect(button("Toggle diff panel")).toHaveAttributes({
+          "aria-disabled": "true",
+          title: "No changes to show yet",
+        });
+        assert.lengthOf(scene.pending, 0);
+      }
     );
-  });
-
-  it("disables the toggle while the thread has nothing to show", () => {
-    Scene.scene(
-      {
-        update,
-        view: (_model: Model, h: HtmlBuilder<Message>) =>
-          diffToggle(h, false, Option.none()),
-      },
-      Scene.given(initial),
-      Scene.expect(
-        Scene.role("button", { name: "Toggle diff panel" })
-      ).toBeDisabled(),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
-    );
-  });
-
-  it("drops an answer for a request the user already left", () => {
-    const opened = update(
-      initial,
-      Message.RequestedOpen({ threadId, turn: 2, path: Option.none() })
-    ).model;
-
-    const closed = update(opened, Message.ClickedClose()).model;
-    const late = update(closed, Message.LoadedDiff({ version: 1, patch }));
-
-    expect(Option.isNone(late.model.target)).toBeTruthy();
-    expect(late.model.load._tag).toBe("Idle");
   });
 });
 
 describe("helpers", () => {
   it("formats large counts compactly", () => {
-    expect(
-      [999, 1234, 12_345, 2_500_000].map((value) => formatCompactCount(value))
-    ).toStrictEqual(["999", "1.2k", "12k", "2.5m"]);
+    assert.deepStrictEqual(
+      [999, 1234, 12_345, 2_500_000].map((value) => formatCompactCount(value)),
+      ["999", "1.2k", "12k", "2.5m"]
+    );
   });
 
   it("finds a grammar by path", () => {
-    expect(
+    assert.deepStrictEqual(
       ["src/App.tsx", "ops/Dockerfile", "notes.txt"].map((path) =>
         languageOfPath(path)
-      )
-    ).toStrictEqual([
-      Option.some("tsx"),
-      Option.some("dockerfile"),
-      Option.none(),
-    ]);
+      ),
+      [Option.some("tsx"), Option.some("dockerfile"), Option.none()]
+    );
   });
+
+  it.effect("reports reconnecting when FetchDiff runs disconnected", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(DiffPanelComponent, atFile);
+
+      const message = Locator.inside(status, Locator.tag("p"));
+
+      yield* play
+        .expect(message)
+        .toHaveText("Cairn is reconnecting. Retry once it is back.");
+      assert.strictEqual(
+        Locator.textOf(play.root.get(message)),
+        "Cairn is reconnecting. Retry once it is back."
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.merge(
+          TestHost.layer(),
+          diffCommandLayers.pipe(
+            Layer.provide(CairnConnection.layerDisconnected)
+          )
+        )
+      )
+    )
+  );
 });

@@ -27,14 +27,14 @@ import { ThreadId } from "@cairn/protocol/Ids";
 import type { ProjectId } from "@cairn/protocol/Ids";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { Array, Equal, Option, Predicate, Record, Schema } from "effect";
-import type { Update } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { UiStruct } from "effect/ui";
 
 import {
-  draftRouter,
-  heroRouter,
-  settingsRouter,
-  threadRouter,
+  draftHref,
+  heroHref,
+  settingsHref,
+  threadHref,
+  usageHref,
 } from "../Route.ts";
 import {
   BrowseFolders,
@@ -55,7 +55,7 @@ import {
   StopChild,
   StopWorkflow,
 } from "./Command.ts";
-import type { Services } from "./Command.ts";
+import type { ShellCommand } from "./Command.ts";
 import {
   folderOf,
   openEarlierThreadOf,
@@ -69,7 +69,7 @@ import {
   threadsOf,
 } from "./Derived.ts";
 import { drawnRowsOf } from "./Keys.ts";
-import { Message, OutMessage } from "./Message.ts";
+import { Events, Message } from "./Message.ts";
 import type { ShortcutCommand } from "./Message.ts";
 import {
   FIRST_CHILD_ROWS,
@@ -78,6 +78,7 @@ import {
   initialPrevious,
   ManageAction,
   MenuTarget,
+  ShellRequest,
   stopKeyOf,
 } from "./Model.ts";
 import type {
@@ -87,28 +88,33 @@ import type {
   ManageState,
   Model,
   PreviousState,
+  QueuedShellRequest,
   ShellContext,
   WorkState,
 } from "./Model.ts";
 import { routedThreadIdOf, syncVisits } from "./Visits.ts";
 
 /** The usage page's path. */
-export const USAGE_PATH = "/usage";
+export const USAGE_PATH = usageHref();
 
-type UpdateReturn = Update.ReturnWithOutMessage<
-  Model,
-  Message,
-  OutMessage,
-  Services
->;
+/** A step's next model, the Commands it issues and the event it tells the root. */
+export interface UpdateReturn {
+  readonly model: Model;
+  readonly commands?: ReadonlyArray<ShellCommand> | undefined;
+  readonly event?: Events | undefined;
+}
 
-type InformReturn = Update.Return<Model, Message, Services>;
+/** A step that tells the root nothing: the context told, or a request the root made. */
+export interface InformReturn {
+  readonly model: Model;
+  readonly commands?: ReadonlyArray<ShellCommand> | undefined;
+}
 
 const isThreadId = Schema.is(ThreadId);
 
 const routedThreadId = (context: ShellContext): Option.Option<string> =>
   Predicate.isTagged(context.route, "Thread")
-    ? Option.some(context.route.threadId)
+    ? Option.some(context.route.params.threadId)
     : Option.none();
 
 /** True while a child's row still has a run or a request: a Stop asked of it has not shown yet. */
@@ -139,7 +145,7 @@ const informWork = (
     return work;
   }
 
-  return modifyFields(work, {
+  return UiStruct.evolve(work, {
     stopping: () => stopping,
     shownActive: (shown) => (moved ? FIRST_CHILD_ROWS : shown),
     shownPrevious: (shown) => (moved ? FIRST_CHILD_ROWS : shown),
@@ -172,7 +178,7 @@ const followRoute = (model: Model, context: ShellContext): Model => {
 
   const work = informWork(model.work, context, moved);
 
-  const next = modifyFields(model, {
+  const next = UiStruct.evolve(model, {
     context: () => context,
     work: () => work,
   });
@@ -185,7 +191,7 @@ const followRoute = (model: Model, context: ShellContext): Model => {
     return next;
   }
 
-  return modifyFields(next, {
+  return UiStruct.evolve(next, {
     isSheetOpen: (open) => (turned ? false : open),
     menu: (menu) => (turned ? Option.none() : menu),
     selectedProjectId: (selected) =>
@@ -205,9 +211,9 @@ const readPrevious = (
   const sameProject = Option.contains(previous.projectId, projectId);
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       previous: () =>
-        modifyFields(previous, {
+        UiStruct.evolve(previous, {
           key: () => Option.some(key),
           projectId: () => Option.some(projectId),
           isOpen: () => sameProject && isOpen,
@@ -218,7 +224,7 @@ const readPrevious = (
         }),
     }),
     commands: [
-      FetchPreviousThreads({ request, projectId, after: Option.none() }),
+      FetchPreviousThreads.make({ request, projectId, after: Option.none() }),
     ],
   };
 };
@@ -258,8 +264,8 @@ const findAwaitedProject = (model: Model): InformReturn =>
     {
       onNone: () => ({ model }),
       onSome: (project) => ({
-        model: modifyFields(model, { awaitedFolder: () => Option.none() }),
-        commands: [SelectAddedProject({ projectId: project.id })],
+        model: UiStruct.evolve(model, { awaitedFolder: () => Option.none() }),
+        commands: [SelectAddedProject.make({ projectId: project.id })],
       }),
     }
   );
@@ -292,13 +298,13 @@ const forgetClearedScratch = (
     {
       onNone: () => result,
       onSome: () => ({
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           scratch: (scratch) =>
-            modifyFields(scratch, { threadId: () => Option.none() }),
+            UiStruct.evolve(scratch, { threadId: () => Option.none() }),
         }),
         commands: Array.append(
           result.commands ?? [],
-          SaveScratch({ threadId: Option.none() })
+          SaveScratch.make({ threadId: Option.none() })
         ),
       }),
     }
@@ -327,11 +333,11 @@ const syncEarlier = (model: Model, before: ShellContext): InformReturn => {
   return Option.match(unknown, {
     onNone: () => ({ model }),
     onSome: (threadId) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         previous: (fold) =>
-          modifyFields(fold, { askedAbout: () => Option.some(threadId) }),
+          UiStruct.evolve(fold, { askedAbout: () => Option.some(threadId) }),
       }),
-      commands: [LookUpEarlierThread({ threadId })],
+      commands: [LookUpEarlierThread.make({ threadId })],
     }),
   });
 };
@@ -384,14 +390,19 @@ export const inform = (model: Model, context: ShellContext): InformReturn => {
   return model.started
     ? told
     : {
-        model: modifyFields(told.model, { started: () => true }),
-        commands: [LoadScratch(), ReadClock(), DetectPlatform(), ...found],
+        model: UiStruct.evolve(told.model, { started: () => true }),
+        commands: [
+          LoadScratch.make(),
+          ReadClock.make(),
+          DetectPlatform.make(),
+          ...found,
+        ],
       };
 };
 
 const navigate = (model: Model, url: string): UpdateReturn => ({
-  model: modifyFields(model, { isSheetOpen: () => false }),
-  outMessage: OutMessage.RequestedNavigate({ url }),
+  model: UiStruct.evolve(model, { isSheetOpen: () => false }),
+  event: Events.RequestedNavigate({ url }),
 });
 
 /** The open thread, when it is its project's project thread: what a refresh replaces. */
@@ -418,7 +429,7 @@ const confirmRefresh = (model: Model): UpdateReturn =>
           {
             // Said on the confirm, the surface that asked, which keeps the typed message.
             onNone: () => ({
-              model: modifyFields(model, {
+              model: UiStruct.evolve(model, {
                 refresh: () =>
                   Option.some({
                     ...confirm,
@@ -429,7 +440,7 @@ const confirmRefresh = (model: Model): UpdateReturn =>
               }),
             }),
             onSome: (replaced) => ({
-              model: modifyFields(model, {
+              model: UiStruct.evolve(model, {
                 refresh: () =>
                   Option.some({
                     ...confirm,
@@ -438,7 +449,7 @@ const confirmRefresh = (model: Model): UpdateReturn =>
                   }),
               }),
               commands: [
-                PrepareRefresh({
+                PrepareRefresh.make({
                   projectId: confirm.projectId,
                   replaces: confirm.replaces,
                   model: {
@@ -461,8 +472,8 @@ const confirmRefresh = (model: Model): UpdateReturn =>
  * editor) and gives it back when hidden; the phone's sidebar sheet closes under it.
  */
 const setScratchOpen = (model: Model, isOpen: boolean): UpdateReturn => ({
-  model: modifyFields(model, {
-    scratch: (scratch) => modifyFields(scratch, { isOpen: () => isOpen }),
+  model: UiStruct.evolve(model, {
+    scratch: (scratch) => UiStruct.evolve(scratch, { isOpen: () => isOpen }),
     isSheetOpen: (open) => (isOpen ? false : open),
   }),
 });
@@ -472,11 +483,11 @@ const startProjectThread = (
   model: Model,
   projectId: ProjectId
 ): UpdateReturn => ({
-  model: modifyFields(model, {
+  model: UiStruct.evolve(model, {
     selectedProjectId: () => Option.some(projectId),
     isSheetOpen: () => false,
   }),
-  commands: [PrepareProjectDraft({ projectId })],
+  commands: [PrepareProjectDraft.make({ projectId })],
 });
 
 /** The work panel with `change` applied. */
@@ -484,7 +495,7 @@ const setWork = (
   model: Model,
   change: (work: WorkState) => WorkState
 ): UpdateReturn => ({
-  model: modifyFields(model, { work: change }),
+  model: UiStruct.evolve(model, { work: change }),
 });
 
 /**
@@ -492,12 +503,12 @@ const setWork = (
  * the panel lets the question go, since WebKit gives a tapped button no focus to lose (U-3).
  */
 const disarmStop = (work: WorkState): WorkState =>
-  modifyFields(work, { armedStop: () => Option.none() });
+  UiStruct.evolve(work, { armedStop: () => Option.none() });
 
 /** A row's Stop pressed once: it asks "Stop?" now, and any other row's question lets go (U-3). */
 const armStop = (model: Model, key: string): UpdateReturn =>
   setWork(model, (work) =>
-    modifyFields(work, { armedStop: () => Option.some(key) })
+    UiStruct.evolve(work, { armedStop: () => Option.some(key) })
   );
 
 /** The sidebar's managed list with `change` applied. */
@@ -505,7 +516,7 @@ const setManagedList = (
   model: Model,
   change: (list: ManagedListState) => ManagedListState
 ): UpdateReturn => ({
-  model: modifyFields(model, { managedList: change }),
+  model: UiStruct.evolve(model, { managedList: change }),
 });
 
 /** The goal panel with `change` applied. */
@@ -513,12 +524,12 @@ const setGoal = (
   model: Model,
   change: (goal: GoalPanelState) => GoalPanelState
 ): UpdateReturn => ({
-  model: modifyFields(model, { goal: change }),
+  model: UiStruct.evolve(model, { goal: change }),
 });
 
 /** Selects the project and opens its project thread, or a draft of its own when it has none. */
 const openProject = (model: Model, projectId: ProjectId): UpdateReturn => {
-  const picked = modifyFields(model, {
+  const picked = UiStruct.evolve(model, {
     selectedProjectId: () => Option.some(projectId),
     awaitedFolder: () => Option.none(),
     // Another project's list starts at its first page, its resting fold closed.
@@ -539,7 +550,7 @@ const openProject = (model: Model, projectId: ProjectId): UpdateReturn => {
   // A project with no project thread opens a draft of its own, never the hero's fallback.
   return Option.match(target, {
     onNone: () => startProjectThread(picked, projectId),
-    onSome: (thread) => navigate(picked, threadRouter({ threadId: thread.id })),
+    onSome: (thread) => navigate(picked, threadHref(thread.id)),
   });
 };
 
@@ -548,7 +559,7 @@ const setAddProject = (
   model: Model,
   change: (state: AddProjectState) => AddProjectState
 ): UpdateReturn => ({
-  model: modifyFields(model, {
+  model: UiStruct.evolve(model, {
     addProject: (open) => Option.map(open, change),
   }),
 });
@@ -562,7 +573,7 @@ const browseFolders = (
   const request = model.folderRequests + 1;
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       folderRequests: () => request,
       addProject: () =>
         Option.some({
@@ -571,7 +582,7 @@ const browseFolders = (
           request,
         }),
     }),
-    commands: [BrowseFolders({ request, path })],
+    commands: [BrowseFolders.make({ request, path })],
   };
 };
 
@@ -604,11 +615,11 @@ const submitAddProject = (model: Model): UpdateReturn =>
         return Option.match(projectAtFolder(model, folder), {
           onSome: (project) =>
             openProject(
-              modifyFields(model, { addProject: () => Option.none() }),
+              UiStruct.evolve(model, { addProject: () => Option.none() }),
               project.id
             ),
           onNone: () => ({
-            model: modifyFields(model, {
+            model: UiStruct.evolve(model, {
               addProject: () =>
                 Option.some({
                   ...state,
@@ -616,7 +627,7 @@ const submitAddProject = (model: Model): UpdateReturn =>
                   failure: Option.none(),
                 }),
             }),
-            commands: [CreateProject({ folder })],
+            commands: [CreateProject.make({ folder })],
           }),
         });
       },
@@ -632,7 +643,7 @@ export const openAddProject = (model: Model): InformReturn => {
   const request = model.folderRequests + 1;
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       folderRequests: () => request,
       isSheetOpen: () => false,
       refresh: () => Option.none(),
@@ -646,7 +657,7 @@ export const openAddProject = (model: Model): InformReturn => {
           failure: Option.none(),
         }),
     }),
-    commands: [BrowseFolders({ request, path: Option.none() })],
+    commands: [BrowseFolders.make({ request, path: Option.none() })],
   };
 };
 
@@ -654,7 +665,7 @@ export const openAddProject = (model: Model): InformReturn => {
 export const followDraftProject =
   (projectId: ProjectId) =>
   (model: Model): InformReturn => ({
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       selectedProjectId: () => Option.some(projectId),
     }),
   });
@@ -670,13 +681,13 @@ export const adoptScratchThread =
       return { model };
     }
 
-    const adopted = modifyFields(model, {
+    const adopted = UiStruct.evolve(model, {
       scratch: (scratch) =>
-        modifyFields(scratch, { threadId: () => Option.some(threadId) }),
+        UiStruct.evolve(scratch, { threadId: () => Option.some(threadId) }),
     });
 
     return withVisits(adopted, [
-      SaveScratch({ threadId: Option.some(threadId) }),
+      SaveScratch.make({ threadId: Option.some(threadId) }),
     ]);
   };
 
@@ -691,12 +702,14 @@ export const forgetScratchLaunch =
       return { model };
     }
 
-    const forgotten = modifyFields(model, {
+    const forgotten = UiStruct.evolve(model, {
       scratch: (scratch) =>
-        modifyFields(scratch, { threadId: () => Option.none() }),
+        UiStruct.evolve(scratch, { threadId: () => Option.none() }),
     });
 
-    return withVisits(forgotten, [SaveScratch({ threadId: Option.none() })]);
+    return withVisits(forgotten, [
+      SaveScratch.make({ threadId: Option.none() }),
+    ]);
   };
 
 /** Which menu `target` is, so a second click on its button closes it. */
@@ -711,7 +724,7 @@ const setPrevious = (
   model: Model,
   change: (previous: PreviousState) => PreviousState
 ): UpdateReturn => ({
-  model: modifyFields(model, { previous: change }),
+  model: UiStruct.evolve(model, { previous: change }),
 });
 
 /**
@@ -735,7 +748,7 @@ const openPrevious = (model: Model): UpdateReturn => {
     {
       onNone: () =>
         setPrevious(model, (current) =>
-          modifyFields(current, { isOpen: (open) => !open })
+          UiStruct.evolve(current, { isOpen: (open) => !open })
         ),
       onSome: ({ key, projectId }) => readPrevious(model, key, projectId, true),
     }
@@ -758,15 +771,15 @@ const morePrevious = (model: Model): UpdateReturn => {
       const request = previous.request + 1;
 
       return {
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           previous: (current) =>
-            modifyFields(current, {
+            UiStruct.evolve(current, {
               isLoading: () => true,
               request: () => request,
               failure: () => Option.none(),
             }),
         }),
-        commands: [FetchPreviousThreads({ request, projectId, after })],
+        commands: [FetchPreviousThreads.make({ request, projectId, after })],
       };
     },
   });
@@ -802,7 +815,7 @@ const setManage = (
   model: Model,
   change: (manage: ManageState) => ManageState
 ): UpdateReturn => ({
-  model: modifyFields(model, {
+  model: UiStruct.evolve(model, {
     manage: (open) => Option.map(open, change),
   }),
 });
@@ -825,7 +838,7 @@ const confirmManage = (model: Model): UpdateReturn =>
         }
 
         return {
-          model: modifyFields(model, {
+          model: UiStruct.evolve(model, {
             manage: () =>
               Option.some({
                 ...manage,
@@ -833,7 +846,7 @@ const confirmManage = (model: Model): UpdateReturn =>
                 failure: Option.none(),
               }),
           }),
-          commands: [DispatchManage({ action: manage.action, text })],
+          commands: [DispatchManage.make({ action: manage.action, text })],
         };
       },
     }
@@ -848,13 +861,13 @@ const showsProject = (model: Model, projectId: ProjectId): boolean =>
 
 /** The brain took the change; a removed project's page goes back to the hero. */
 const completeManage = (model: Model, action: ManageAction): UpdateReturn => {
-  const closed = modifyFields(model, { manage: () => Option.none() });
+  const closed = UiStruct.evolve(model, { manage: () => Option.none() });
 
   return ManageAction.match(action, {
     RenameProject: () => ({ model: closed }),
     RenameThread: () => ({ model: closed }),
     RemoveProject: ({ projectId }) => {
-      const left = modifyFields(closed, {
+      const left = UiStruct.evolve(closed, {
         selectedProjectId: (selected) =>
           Option.filter(selected, (id) => id !== projectId),
         previous: (previous) =>
@@ -864,14 +877,14 @@ const completeManage = (model: Model, action: ManageAction): UpdateReturn => {
       });
 
       return showsProject(model, projectId)
-        ? navigate(left, heroRouter())
+        ? navigate(left, heroHref())
         : { model: left };
     },
   });
 };
 
 const closeAddProject = (model: Model): UpdateReturn => ({
-  model: modifyFields(model, { addProject: () => Option.none() }),
+  model: UiStruct.evolve(model, { addProject: () => Option.none() }),
 });
 
 /**
@@ -893,28 +906,28 @@ const openNewThread = (model: Model): UpdateReturn => {
   return Option.match(newThreadOpens(projects, selected), {
     onNone: () =>
       Option.match(selected, {
-        onNone: () => ({ model, commands: [PrepareDraft()] }),
+        onNone: () => ({ model, commands: [PrepareDraft.make()] }),
         onSome: (projectId) => startProjectThread(model, projectId),
       }),
     onSome: (threadId) =>
       Option.contains(routedThreadIdOf(model), threadId)
         ? { model }
-        : navigate(model, threadRouter({ threadId })),
+        : navigate(model, threadHref(threadId)),
   });
 };
 
 /** A thread row: open its thread. */
 const openThread = (model: Model, threadId: ThreadId): UpdateReturn =>
-  navigate(model, threadRouter({ threadId }));
+  navigate(model, threadHref(threadId));
 
 /** An earlier project thread's row: open it read only, holding its row for its header and page. */
 const openEarlierThread = (model: Model, thread: ThreadShell): UpdateReturn =>
   navigate(
-    modifyFields(model, {
+    UiStruct.evolve(model, {
       previous: (previous) =>
-        modifyFields(previous, { opened: () => Option.some(thread) }),
+        UiStruct.evolve(previous, { opened: () => Option.some(thread) }),
     }),
-    threadRouter({ threadId: thread.id })
+    threadHref(thread.id)
   );
 
 /** Previous or Next thread: the row above or below the open thread, as the sidebar draws them. */
@@ -954,19 +967,19 @@ const SHORTCUTS: Readonly<
 };
 
 const step = (model: Model, message: Message): UpdateReturn =>
-  Message.match<UpdateReturn>(message, {
+  Message.match(message, {
     Ticked: ({ nowMs }) =>
-      syncVisits(modifyFields(model, { nowMs: () => nowMs })),
+      syncVisits(UiStruct.evolve(model, { nowMs: () => nowMs })),
     DetectedPlatform: ({ isMac }) => ({
-      model: modifyFields(model, { isMac: () => isMac }),
+      model: UiStruct.evolve(model, { isMac: () => isMac }),
     }),
     CompletedSetBadge: () => ({ model }),
     MintedVisit: ({ command }) => ({
       model,
-      outMessage: OutMessage.RequestedDispatch({ command }),
+      event: Events.RequestedDispatch({ command }),
     }),
     PressedShortcut: ({ command }) => SHORTCUTS[command](model),
-    PreparedDraft: ({ draftId }) => navigate(model, draftRouter({ draftId })),
+    PreparedDraft: ({ draftId }) => navigate(model, draftHref(draftId)),
 
     ClickedProject: ({ projectId }) => openProject(model, projectId),
 
@@ -1018,7 +1031,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
     // reopened since) lets it go, and nothing opens.
     AddedProject: ({ folder }) => ({
       model: isAddingFolder(model, folder)
-        ? modifyFields(model, {
+        ? UiStruct.evolve(model, {
             addProject: () => Option.none(),
             awaitedFolder: () => Option.some(folder),
           })
@@ -1039,24 +1052,24 @@ const step = (model: Model, message: Message): UpdateReturn =>
       startProjectThread(model, projectId),
     PreparedProjectDraft: ({ projectId, draftId }) => ({
       model,
-      outMessage: OutMessage.RequestedProjectDraft({ projectId, draftId }),
+      event: Events.RequestedProjectDraft({ projectId, draftId }),
     }),
     ClickedUsage: () => navigate(model, USAGE_PATH),
-    ClickedSettings: () => navigate(model, settingsRouter()),
+    ClickedSettings: () => navigate(model, settingsHref()),
     ClickedOpenSheet: () => ({
-      model: modifyFields(model, { isSheetOpen: () => true }),
+      model: UiStruct.evolve(model, { isSheetOpen: () => true }),
     }),
     ClickedCloseSheet: () => ({
-      model: modifyFields(model, { isSheetOpen: () => false }),
+      model: UiStruct.evolve(model, { isSheetOpen: () => false }),
     }),
 
     LoadedFavicon: ({ projectId }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         favicons: (favicons) => Record.set(favicons, projectId, "loaded"),
       }),
     }),
     FailedFavicon: ({ projectId }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         favicons: (favicons) => Record.set(favicons, projectId, "missing"),
       }),
     }),
@@ -1065,7 +1078,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
       Option.match(refreshableOf(model), {
         onNone: () => ({ model }),
         onSome: (thread) => ({
-          model: modifyFields(model, {
+          model: UiStruct.evolve(model, {
             refresh: () =>
               Option.some({
                 projectId: thread.projectId,
@@ -1078,29 +1091,29 @@ const step = (model: Model, message: Message): UpdateReturn =>
         }),
       }),
     ChangedRefreshText: ({ value }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         refresh: (refresh) =>
           Option.map(refresh, (confirm) => ({ ...confirm, text: value })),
       }),
     }),
     ClickedConfirmRefresh: () => confirmRefresh(model),
     ClickedCancelRefresh: () => ({
-      model: modifyFields(model, { refresh: () => Option.none() }),
+      model: UiStruct.evolve(model, { refresh: () => Option.none() }),
     }),
     PreparedRefresh: ({ item, threadId }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         refresh: () => Option.none(),
       }),
-      outMessage: OutMessage.RequestedOutbox({
+      event: Events.RequestedOutbox({
         item,
-        navigateTo: Option.some(threadRouter({ threadId })),
+        navigateTo: Option.some(threadHref(threadId)),
       }),
     }),
 
     PressedScratchShortcut: () => setScratchOpen(model, !model.scratch.isOpen),
     // An open overlay is a dialog, which takes its own Escape (`ui/Sheet.ts`).
     PressedEscape: () => ({
-      model: modifyFields(model, { menu: () => Option.none() }),
+      model: UiStruct.evolve(model, { menu: () => Option.none() }),
     }),
     ClickedScratchButton: () => setScratchOpen(model, true),
     ClickedCloseScratch: () => setScratchOpen(model, false),
@@ -1111,74 +1124,75 @@ const step = (model: Model, message: Message): UpdateReturn =>
           model.scratch.isBusy
             ? { model }
             : {
-                model: modifyFields(model, {
+                model: UiStruct.evolve(model, {
                   scratch: (scratch) =>
-                    modifyFields(scratch, { isBusy: () => true }),
+                    UiStruct.evolve(scratch, { isBusy: () => true }),
                 }),
-                commands: [PrepareScratchClear({ threadId })],
+                commands: [PrepareScratchClear.make({ threadId })],
               },
       }),
     PreparedScratchClear: ({ item }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         scratch: (scratch) =>
-          modifyFields(scratch, {
+          UiStruct.evolve(scratch, {
             threadId: () => Option.none(),
             isBusy: () => false,
           }),
       }),
-      commands: [SaveScratch({ threadId: Option.none() })],
-      outMessage: OutMessage.RequestedOutbox({
+      commands: [SaveScratch.make({ threadId: Option.none() })],
+      event: Events.RequestedOutbox({
         item,
         navigateTo: Option.none(),
       }),
     }),
     LoadedScratch: ({ threadId }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         scratch: (scratch) =>
           Option.isSome(scratch.threadId)
             ? scratch
-            : modifyFields(scratch, { threadId: () => threadId }),
+            : UiStruct.evolve(scratch, { threadId: () => threadId }),
       }),
     }),
     CompletedSaveScratch: () => ({ model }),
-    SettledOverlay: () => ({ model }),
+    // The root's props moved; the component caught the shell up before this step.
+    ChangedProps: () => ({ model }),
     ChangedWidth: ({ isWide }) => ({
-      model: modifyFields(model, { isWide: () => isWide }),
+      model: UiStruct.evolve(model, { isWide: () => isWide }),
     }),
 
     ClickedWork: () => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         work: (work) =>
-          modifyFields(work, {
+          UiStruct.evolve(work, {
             isOpen: (open) => !open,
             armedStop: () => Option.none(),
           }),
         goal: (goal) =>
           model.work.isOpen
             ? goal
-            : modifyFields(goal, { isOpen: () => false }),
+            : UiStruct.evolve(goal, { isOpen: () => false }),
       }),
     }),
     ClickedCloseWork: () =>
       setWork(model, (work) =>
-        modifyFields(work, {
+        UiStruct.evolve(work, {
           isOpen: () => false,
           armedStop: () => Option.none(),
         })
       ),
     ClickedPreviousChildren: () =>
       setWork(model, (work) =>
-        modifyFields(disarmStop(work), { isPreviousOpen: (open) => !open })
+        UiStruct.evolve(disarmStop(work), { isPreviousOpen: (open) => !open })
       ),
     ClickedMoreChildren: ({ group }) =>
       group === "active"
         ? setWork(model, (work) =>
-            modifyFields(disarmStop(work), {
+            UiStruct.evolve(disarmStop(work), {
               shownActive: (shown) => shown + LINEAGE_PAGE,
             })
           )
         : setWork(model, (work) =>
-            modifyFields(disarmStop(work), {
+            UiStruct.evolve(disarmStop(work), {
               shownPrevious: (shown) => shown + LINEAGE_PAGE,
             })
           ),
@@ -1193,15 +1207,15 @@ const step = (model: Model, message: Message): UpdateReturn =>
       }
 
       return {
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           work: (work) =>
-            modifyFields(work, {
+            UiStruct.evolve(work, {
               armedStop: () => Option.none(),
               stopping: (stopping) => [...stopping, threadId],
               failure: () => Option.none(),
             }),
         }),
-        commands: [StopChild({ threadId })],
+        commands: [StopChild.make({ threadId })],
       };
     },
     BlurredStop: () =>
@@ -1217,13 +1231,13 @@ const step = (model: Model, message: Message): UpdateReturn =>
     // its own state again rather than Stopping for ever.
     StoppedChild: ({ threadId }) =>
       setWork(model, (work) =>
-        modifyFields(work, {
+        UiStruct.evolve(work, {
           stopping: (stopping) => stopping.filter((id) => id !== threadId),
         })
       ),
     FailedStopChild: ({ threadId, message: text }) =>
       setWork(model, (work) =>
-        modifyFields(work, {
+        UiStruct.evolve(work, {
           stopping: (stopping) => stopping.filter((id) => id !== threadId),
           failure: () => Option.some(text),
         })
@@ -1244,45 +1258,47 @@ const step = (model: Model, message: Message): UpdateReturn =>
       }
 
       return {
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           work: (work) =>
-            modifyFields(work, {
+            UiStruct.evolve(work, {
               armedStop: () => Option.none(),
               stoppingWork: (stopping) => [...stopping, key],
               failure: () => Option.none(),
             }),
         }),
-        commands: [StopWorkflow({ key, threadId, workflowId, nodeId })],
+        commands: [StopWorkflow.make({ key, threadId, workflowId, nodeId })],
       };
     },
     // The stop answers once it is marked, so the ledger the panel reads already says how it ended.
     StoppedWorkflow: ({ key }) =>
       setWork(model, (work) =>
-        modifyFields(work, {
+        UiStruct.evolve(work, {
           stoppingWork: (stopping) => stopping.filter((found) => found !== key),
         })
       ),
     FailedStopWorkflow: ({ key, message: text }) =>
       setWork(model, (work) =>
-        modifyFields(work, {
+        UiStruct.evolve(work, {
           stoppingWork: (stopping) => stopping.filter((found) => found !== key),
           failure: () => Option.some(text),
         })
       ),
     ClickedDismissWorkFailure: () =>
       setWork(model, (work) =>
-        modifyFields(disarmStop(work), { failure: () => Option.none() })
+        UiStruct.evolve(disarmStop(work), { failure: () => Option.none() })
       ),
 
     ClickedRestingThreads: () =>
       setManagedList(model, (list) =>
-        modifyFields(list, { isRestingOpen: (open) => !open })
+        UiStruct.evolve(list, { isRestingOpen: (open) => !open })
       ),
     ClickedMoreManaged: ({ group }) =>
       setManagedList(model, (list) =>
         group === "live"
-          ? modifyFields(list, { shownLive: (shown) => shown + LINEAGE_PAGE })
-          : modifyFields(list, {
+          ? UiStruct.evolve(list, {
+              shownLive: (shown) => shown + LINEAGE_PAGE,
+            })
+          : UiStruct.evolve(list, {
               shownResting: (shown) => shown + LINEAGE_PAGE,
             })
       ),
@@ -1292,7 +1308,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
     ReceivedPreviousThreads: ({ more, page, request }) =>
       request === model.previous.request
         ? setPrevious(model, (previous) =>
-            modifyFields(previous, {
+            UiStruct.evolve(previous, {
               isLoading: () => false,
               failure: () => Option.none(),
               rows: (rows) =>
@@ -1314,7 +1330,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
     FailedPreviousThreads: ({ message: text, request }) =>
       request === model.previous.request
         ? setPrevious(model, (previous) =>
-            modifyFields(previous, {
+            UiStruct.evolve(previous, {
               isLoading: () => false,
               failure: () => Option.some(text),
             })
@@ -1325,9 +1341,9 @@ const step = (model: Model, message: Message): UpdateReturn =>
     LookedUpEarlierThread: ({ thread, threadId }) =>
       Option.isSome(thread) && thread.value.id === threadId
         ? syncPrevious(
-            modifyFields(model, {
+            UiStruct.evolve(model, {
               previous: (previous) =>
-                modifyFields(previous, { opened: () => thread }),
+                UiStruct.evolve(previous, { opened: () => thread }),
             }),
             model.context
           )
@@ -1335,7 +1351,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
     ClickedOpenProjectThread: ({ projectId }) => openProject(model, projectId),
 
     ClickedMenu: ({ target }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         menu: (open) =>
           Option.exists(
             open,
@@ -1346,10 +1362,10 @@ const step = (model: Model, message: Message): UpdateReturn =>
       }),
     }),
     ClickedCloseMenu: () => ({
-      model: modifyFields(model, { menu: () => Option.none() }),
+      model: UiStruct.evolve(model, { menu: () => Option.none() }),
     }),
     ClickedManage: ({ action }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         menu: () => Option.none(),
         isSheetOpen: () => false,
         manage: () =>
@@ -1369,7 +1385,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
       })),
     ClickedConfirmManage: () => confirmManage(model),
     ClickedCancelManage: () => ({
-      model: modifyFields(model, { manage: () => Option.none() }),
+      model: UiStruct.evolve(model, { manage: () => Option.none() }),
     }),
     CompletedManage: ({ action }) => completeManage(model, action),
     FailedManage: ({ message: text }) =>
@@ -1380,46 +1396,46 @@ const step = (model: Model, message: Message): UpdateReturn =>
       })),
 
     ClickedGoal: () => ({
-      model: modifyFields(model, {
-        goal: (goal) => modifyFields(goal, { isOpen: (open) => !open }),
+      model: UiStruct.evolve(model, {
+        goal: (goal) => UiStruct.evolve(goal, { isOpen: (open) => !open }),
         work: (work) =>
           model.goal.isOpen
             ? disarmStop(work)
-            : modifyFields(disarmStop(work), { isOpen: () => false }),
+            : UiStruct.evolve(disarmStop(work), { isOpen: () => false }),
       }),
     }),
     ClickedCloseGoal: () =>
-      setGoal(model, (goal) => modifyFields(goal, { isOpen: () => false })),
+      setGoal(model, (goal) => UiStruct.evolve(goal, { isOpen: () => false })),
     // One mark per criterion at a time; the goal document, not the answer, says where it stands.
     ClickedMarkCriterion: ({ threadId, criterionId, ok }) =>
       model.goal.marking.includes(criterionId)
         ? { model }
         : {
-            model: modifyFields(model, {
+            model: UiStruct.evolve(model, {
               goal: (goal) =>
-                modifyFields(goal, {
+                UiStruct.evolve(goal, {
                   marking: (marking) => [...marking, criterionId],
                   failure: () => Option.none(),
                 }),
             }),
-            commands: [MarkCriterion({ threadId, criterionId, ok })],
+            commands: [MarkCriterion.make({ threadId, criterionId, ok })],
           },
     MarkedCriterion: ({ criterionId }) =>
       setGoal(model, (goal) =>
-        modifyFields(goal, {
+        UiStruct.evolve(goal, {
           marking: (marking) => marking.filter((id) => id !== criterionId),
         })
       ),
     FailedMarkCriterion: ({ criterionId, message: text }) =>
       setGoal(model, (goal) =>
-        modifyFields(goal, {
+        UiStruct.evolve(goal, {
           marking: (marking) => marking.filter((id) => id !== criterionId),
           failure: () => Option.some(text),
         })
       ),
     ClickedDismissGoalFailure: () =>
       setGoal(model, (goal) =>
-        modifyFields(goal, { failure: () => Option.none() })
+        UiStruct.evolve(goal, { failure: () => Option.none() })
       ),
   });
 
@@ -1438,3 +1454,82 @@ export const update = (model: Model, message: Message): UpdateReturn => {
 
   return { ...stepped, model: synced.model, commands: synced.commands ?? [] };
 };
+
+/** One request the root made of the shell, applied. */
+const applyRequest = (model: Model, request: ShellRequest): InformReturn =>
+  ShellRequest.match(request, {
+    OpenAddProject: () => openAddProject(model),
+    FollowDraftProject: ({ projectId }) => followDraftProject(projectId)(model),
+    AdoptScratchThread: ({ threadId }) => adoptScratchThread(threadId)(model),
+    ForgetScratchLaunch: ({ threadId }) => forgetScratchLaunch(threadId)(model),
+  });
+
+/** The requests the shell has not applied yet, in order, each once (`requestSeq`). */
+export const applyRequests = (
+  model: Model,
+  requests: ReadonlyArray<QueuedShellRequest>
+): InformReturn => {
+  const start: InformReturn = { model };
+
+  return Array.reduce(
+    requests.filter((queued) => queued.seq > model.requestSeq),
+    start,
+    (done, queued) => {
+      const next = applyRequest(
+        UiStruct.evolve(done.model, { requestSeq: queued.seq }),
+        queued.request
+      );
+
+      return {
+        model: next.model,
+        commands: Array.appendAll(done.commands ?? [], next.commands ?? []),
+      };
+    }
+  );
+};
+
+/** Whether `a` and `b` tell the shell the same: the same snapshot, route and flags. */
+export const sameContext = (a: ShellContext, b: ShellContext): boolean =>
+  Option.getOrNull(a.shell) === Option.getOrNull(b.shell) &&
+  Equal.equals(a.route, b.route) &&
+  a.hasClient === b.hasClient &&
+  a.isLive === b.isLive &&
+  Option.getOrNull(a.defaults) === Option.getOrNull(b.defaults) &&
+  Equal.equals(a.draftProjectId, b.draftProjectId);
+
+/**
+ * The shell caught up with its props: the context told when it moved, then the root's requests the
+ * shell has not applied. Every step runs after it, so a message never sees a stale context.
+ */
+export const catchUp = (
+  model: Model,
+  context: ShellContext,
+  requests: ReadonlyArray<QueuedShellRequest>
+): InformReturn => {
+  const told =
+    model.started && sameContext(model.context, context)
+      ? { model }
+      : inform(model, context);
+
+  const asked = applyRequests(told.model, requests);
+
+  return {
+    model: asked.model,
+    commands: Array.appendAll(told.commands ?? [], asked.commands ?? []),
+  };
+};
+
+/** What the root hears when the scratch overlay showed, hid or changed thread. */
+export const scratchEventOf = (
+  before: Model,
+  after: Model
+): ReadonlyArray<Events> =>
+  before.scratch.isOpen === after.scratch.isOpen &&
+  Equal.equals(before.scratch.threadId, after.scratch.threadId)
+    ? []
+    : [
+        Events.ChangedScratch({
+          isOpen: after.scratch.isOpen,
+          threadId: after.scratch.threadId,
+        }),
+      ];

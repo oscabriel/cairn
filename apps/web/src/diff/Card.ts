@@ -25,16 +25,16 @@
 
 import type { DiffStat, TurnDiffFile } from "@cairn/client-logic/DiffTree";
 import type { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 /** What the card shows and the Message it sends to open the diff. */
-export interface ChangedFilesCardInput<Message> {
+export interface ChangedFilesCardInput<Msg> {
   readonly turn: number;
   readonly files: ReadonlyArray<TurnDiffFile>;
   /** Files the brain counted but did not list. */
   readonly moreFiles: number;
   /** The Message that opens the turn's diff, at a file when one is given. */
-  readonly onOpen: (path: Option.Option<string>) => Message;
+  readonly onOpen: (path: Option.Option<string>) => Msg;
 }
 
 /** True when a stat has something to show. */
@@ -57,30 +57,28 @@ export const formatCompactCount = (value: number): string => {
 };
 
 /** `+3 -1`, green and red, with one label for screen readers. */
-export const diffStatLabel = <Message>(
-  h: HtmlBuilder<Message>,
+export const diffStatLabel = <Msg>(
+  h: Html.H<Msg>,
   stat: DiffStat,
   layout: "aligned" | "inline",
   className = ""
-): Html =>
-  h.span(
-    [
-      h.Role("group"),
-      h.AriaLabel(
-        `${String(stat.additions)} additions, ${String(stat.deletions)} deletions`
-      ),
-      h.Class(
-        `${layout === "inline" ? "inline-flex items-center gap-1 tabular-nums align-middle" : "inline-grid grid-cols-[4ch_4ch] gap-2 text-right tabular-nums align-middle"} ${className}`
-      ),
-    ],
-    [
-      h.span(
-        [h.AriaHidden(true), h.Class("font-mono text-diff-addition")],
-        [`+${formatCompactCount(stat.additions)}`]
-      ),
-      h.span(
-        [h.AriaHidden(true), h.Class("font-mono text-diff-deletion")],
-        [`-${formatCompactCount(stat.deletions)}`]
-      ),
-    ]
-  );
+) =>
+  h.span
+    .attr("role", "group")
+    .attr(
+      "aria-label",
+      `${String(stat.additions)} additions, ${String(stat.deletions)} deletions`
+    )
+    .class(
+      `${layout === "inline" ? "inline-flex items-center gap-1 tabular-nums align-middle" : "inline-grid grid-cols-[4ch_4ch] gap-2 text-right tabular-nums align-middle"} ${className}`
+    )
+    .children(
+      h.span
+        .attr("aria-hidden", "true")
+        .class("font-mono text-diff-addition")
+        .children(`+${formatCompactCount(stat.additions)}`),
+      h.span
+        .attr("aria-hidden", "true")
+        .class("font-mono text-diff-deletion")
+        .children(`-${formatCompactCount(stat.deletions)}`)
+    );

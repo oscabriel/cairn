@@ -1,144 +1,155 @@
-// The diff panel's update, and `open`, which its parent calls when the changed-files card asks for
-// a turn's diff (optionally at one file). Every request bumps `version`, so a slow answer for a
-// turn the user already left is dropped.
+// The diff panel's update, as plain functions of its Model, a message and its props, which
+// `DiffPanelComponent` (`View.ts`) applies: each returns the next Model, the Commands to run and the
+// Events for the thread page. Every request bumps `version`, so a slow answer for a scope or a turn
+// the user already left is dropped. Props naming another opening start the panel over there.
 
-import type { ThreadId } from "@cairn/protocol/Ids";
 import { Option } from "effect";
-import type { Update } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { UiStruct } from "effect/ui";
+import type { Command } from "effect/ui";
 
-import type { CairnConnectionService } from "../connection/Connection.ts";
-import { FetchDiff, ScrollToFile } from "./Command.ts";
-import { Message } from "./Message.ts";
-import { DiffLoad, initial, isOpen } from "./Model.ts";
-import type { Model } from "./Model.ts";
+import { FetchDiff, scrollToFile } from "./Command.ts";
+import { DiffPanelEvents, DiffPanelMessage } from "./Message.ts";
+import { DiffLoad, openingOf, sameOpening } from "./Model.ts";
+import type { DiffOpening, DiffPanelModel, DiffPanelProps } from "./Model.ts";
 
-type Return = Update.Return<Model, Message, CairnConnectionService>;
+/** A Command the panel runs. */
+export type DiffCommand = Command.Command<DiffPanelMessage, FetchDiff>;
 
-/** Asks for the patch of the panel's target with its current scope and whitespace switch. */
-const refetch = (model: Model): Return =>
-  Option.match(model.target, {
-    onNone: () => ({ model }),
-    onSome: (target) => {
-      const version = model.version + 1;
+/** One step of the panel: its next Model, the Commands to run, and the Events for its parent. */
+export interface DiffStep {
+  readonly model: DiffPanelModel;
+  readonly commands: ReadonlyArray<DiffCommand>;
+  readonly events: ReadonlyArray<DiffPanelEvents>;
+}
 
-      return {
-        model: modifyFields(model, {
-          version: () => version,
-          load: () => DiffLoad.Loading(),
-        }),
-        commands: [
-          FetchDiff({
-            version,
-            threadId: target.threadId,
-            turn: target.turn,
-            scope: model.scope,
-            ignoreWhitespace: model.ignoreWhitespace,
-          }),
-        ],
-      };
-    },
-  });
-
-/** Opens the panel at `turn` of `threadId`, scrolled to `path` when one is given. */
-export const open = (
-  model: Model,
-  threadId: ThreadId,
-  turn: number,
-  path: Option.Option<string>
-): Return =>
-  refetch(
-    modifyFields(model, {
-      target: () => Option.some({ threadId, turn }),
-      scope: () => "turn" as const,
-      selectedPath: () => path,
-    })
-  );
-
-/** Closes the panel, keeping the whitespace switch and the loaded grammars. */
-export const close = (model: Model): Return => ({
-  model: modifyFields(initial, {
-    ignoreWhitespace: () => model.ignoreWhitespace,
-    version: () => model.version + 1,
-    highlightedLanguages: () => model.highlightedLanguages,
-    highlightedCode: () => model.highlightedCode,
-  }),
+const stay = (model: DiffPanelModel): DiffStep => ({
+  model,
+  commands: [],
+  events: [],
 });
 
+/** Asks for the patch of the panel's opening with its current scope and whitespace switch. */
+const refetch = (model: DiffPanelModel): DiffStep => {
+  const version = model.version + 1;
+
+  return {
+    model: UiStruct.evolve(model, { version, load: DiffLoad.Loading() }),
+    commands: [
+      FetchDiff.make({
+        version,
+        threadId: model.opened.threadId,
+        turn: model.opened.turn,
+        scope: model.scope,
+        ignoreWhitespace: model.ignoreWhitespace,
+      }),
+    ],
+    events: [],
+  };
+};
+
+/** The panel at `opening`, its whitespace switch `ignoreWhitespace`, asking for the patch. */
+const openAt = (
+  opening: DiffOpening,
+  ignoreWhitespace: boolean,
+  from: Pick<
+    DiffPanelModel,
+    "version" | "highlightedLanguages" | "highlightedCode"
+  >
+): DiffStep =>
+  refetch({
+    opened: opening,
+    scope: opening.scope,
+    ignoreWhitespace,
+    selectedPath: opening.path,
+    load: DiffLoad.Loading(),
+    version: from.version,
+    highlightedLanguages: from.highlightedLanguages,
+    highlightedCode: from.highlightedCode,
+  });
+
+/** The panel as it mounts: at its props' opening, asking for the patch (version 1). */
+export const initFromProps = (props: DiffPanelProps): DiffStep =>
+  openAt(openingOf(props), props.ignoreWhitespace, {
+    version: 0,
+    highlightedLanguages: [],
+    highlightedCode: 0,
+  });
+
 /** The diff panel's update. */
-export const update = (model: Model, message: Message): Return =>
-  Message.match<Return>(message, {
-    RequestedOpen: ({ path, threadId, turn }) =>
-      open(model, threadId, turn, path),
-    ClickedClose: () => close(model),
-    ClickedToggle: ({ latestTurn, threadId }) =>
-      isOpen(model)
-        ? close(model)
-        : refetch(
-            modifyFields(model, {
-              target: () => Option.some({ threadId, turn: latestTurn }),
-              scope: () => "full" as const,
-              selectedPath: () => Option.none(),
-            })
-          ),
+export const update = (
+  model: DiffPanelModel,
+  message: DiffPanelMessage,
+  props: DiffPanelProps
+): DiffStep =>
+  DiffPanelMessage.match(message, {
+    ChangedOpening: () =>
+      sameOpening(model.opened, openingOf(props))
+        ? stay(model)
+        : openAt(openingOf(props), model.ignoreWhitespace, model),
+    ClickedClose: () => ({
+      model,
+      commands: [],
+      events: [DiffPanelEvents.Closed()],
+    }),
     ClickedScope: ({ scope }) =>
       scope === model.scope
-        ? { model }
-        : refetch(modifyFields(model, { scope: () => scope })),
-    ToggledWhitespace: () =>
-      refetch(
-        modifyFields(model, {
-          ignoreWhitespace: () => !model.ignoreWhitespace,
-        })
-      ),
+        ? stay(model)
+        : refetch(UiStruct.evolve(model, { scope })),
+    ToggledWhitespace: () => {
+      const ignoreWhitespace = !model.ignoreWhitespace;
+      const step = refetch(UiStruct.evolve(model, { ignoreWhitespace }));
+
+      return {
+        ...step,
+        events: [DiffPanelEvents.ChangedWhitespace({ ignoreWhitespace })],
+      };
+    },
     ClickedRetry: () => refetch(model),
     ClickedFile: ({ path }) => ({
-      model: modifyFields(model, { selectedPath: () => Option.some(path) }),
-      commands: [ScrollToFile({ path })],
+      model: UiStruct.evolve(model, { selectedPath: Option.some(path) }),
+      commands: [scrollToFile(path)],
+      events: [],
     }),
-    LoadedDiff: ({ patch, version }) => {
+    SucceededFetchDiff: ({ patch, version }) => {
       if (version !== model.version) {
-        return { model };
+        return stay(model);
       }
 
-      const next = modifyFields(model, {
-        load: () => DiffLoad.Loaded({ patch }),
-      });
+      const next = UiStruct.evolve(model, { load: DiffLoad.Loaded({ patch }) });
 
-      return Option.match(model.selectedPath, {
-        onNone: () => ({ model: next }),
-        onSome: (path) => ({
-          model: next,
-          commands: [ScrollToFile({ path })],
+      return {
+        model: next,
+        commands: Option.match(model.selectedPath, {
+          onNone: () => [],
+          onSome: (path) => [scrollToFile(path)],
         }),
-      });
+        events: [],
+      };
     },
-    FailedDiff: ({ message: reason, version }) =>
+    FailedFetchDiff: ({ message: reason, version }) =>
       version === model.version
-        ? {
-            model: modifyFields(model, {
-              load: () => DiffLoad.Failed({ message: reason }),
-            }),
-          }
-        : { model },
-    ScrolledToFile: () => ({ model }),
+        ? stay(
+            UiStruct.evolve(model, {
+              load: DiffLoad.Failed({ message: reason }),
+            })
+          )
+        : stay(model),
+    CompletedScrollToFile: () => stay(model),
     LoadedLanguage: ({ language }) =>
       model.highlightedLanguages.includes(language)
-        ? { model }
-        : {
-            model: modifyFields(model, {
-              highlightedLanguages: () => [
-                ...model.highlightedLanguages,
-                language,
-              ],
-            }),
-          },
-    HighlightedCode: ({ language }) => ({
-      model: modifyFields(model, {
-        highlightedLanguages: (languages) =>
-          languages.includes(language) ? languages : [...languages, language],
-        highlightedCode: (count) => count + 1,
-      }),
-    }),
-    FailedLanguage: () => ({ model }),
+        ? stay(model)
+        : stay(
+            UiStruct.evolve(model, {
+              highlightedLanguages: (languages) => [...languages, language],
+            })
+          ),
+    HighlightedCode: ({ language }) =>
+      stay(
+        UiStruct.evolve(model, {
+          highlightedLanguages: (languages) =>
+            languages.includes(language) ? languages : [...languages, language],
+          highlightedCode: (count) => count + 1,
+        })
+      ),
+    FailedLanguage: () => stay(model),
   });

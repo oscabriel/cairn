@@ -4,7 +4,7 @@
 // and a header say the same word in the same tone with the same mark.
 
 import type { StateLook } from "@cairn/client-logic/ThreadState";
-import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { TYPE, WEIGHT_MEDIUM } from "./Classes.ts";
 import { classNames } from "./ClassNames.ts";
@@ -31,20 +31,19 @@ export const statusChipClass = (tone: Tone): string =>
   );
 
 /** A status as a chip: its mark, then its word, on its tone's wash. */
-export const statusChip = <Message>(
-  h: HtmlBuilder<Message>,
+export const statusChip = <Msg>(
+  h: Html.H<Msg>,
   status: Status,
-  attributes: ReadonlyArray<Attribute<Message>> = []
-): Html =>
-  h.span(
-    [
-      h.DataAttribute("slot", "status-chip"),
-      h.DataAttribute("tone", status.tone),
-      ...attributes,
-      h.Class(statusChipClass(status.tone)),
-    ],
-    [statusGlyph(h, status.mark, "small"), h.span([], [status.word])]
-  );
+  attributes?: Html.Attributes
+) => {
+  const base = h.span
+    .attr("data-slot", "status-chip")
+    .attr("data-tone", status.tone);
+
+  return (attributes === undefined ? base : base.attrs(attributes))
+    .class(statusChipClass(status.tone))
+    .children(statusGlyph(h, status.mark, "small"), h.span(status.word));
+};
 
 /** The status a state draws as: its word, its tone and its mark, all from the one state table. */
 export const statusOfLabel = (label: StateLook): Status => ({

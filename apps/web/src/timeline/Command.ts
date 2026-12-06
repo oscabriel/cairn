@@ -4,9 +4,8 @@
 
 import { AttachmentId, EntryId, ThreadId } from "@cairn/protocol/Ids";
 import { SendInput } from "@cairn/protocol/Thread";
-import { Duration, Effect, Option, Schema, Stream } from "effect";
-import { Command } from "foldkit";
-import * as Mount from "foldkit/mount";
+import { Duration, Effect, Layer, Option, Schema, Stream } from "effect";
+import { Command, Mount } from "effect/ui";
 
 import { mintRequestId } from "../composer/Ids.ts";
 import { CairnConnection, withBoundary } from "../connection/Connection.ts";
@@ -23,41 +22,54 @@ const COPIED_FOR = Duration.millis(1500);
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
 /** Pages in the entries before `before`; the answer carries `request`, the request's number. */
-export const LoadEarlier = Command.define("LoadEarlier", {
-  args: { threadId: Schema.String, request: Schema.Int, before: EntryId },
-  messages: [Message.LoadedEarlier, Message.FailedEarlier],
-  execute: ({ before, request, threadId }) =>
-    Option.match(decodeThreadId(threadId), {
-      onNone: () =>
-        Effect.succeed(Message.FailedEarlier({ threadId, request })),
-      onSome: (id) =>
-        Effect.flatMap(CairnConnection.get, (client) =>
-          client["thread.history"]({
-            threadId: id,
-            before,
-            limit: HISTORY_PAGE_LIMIT,
-          })
-        ).pipe(
-          withBoundary,
-          Effect.match({
-            onSuccess: (page) =>
-              Message.LoadedEarlier({ threadId, request, before, page }),
-            onFailure: () => Message.FailedEarlier({ threadId, request }),
-          })
-        ),
-    }),
-});
+export class LoadEarlier extends Command.Service<LoadEarlier>()(
+  "cairn/web/timeline/LoadEarlier",
+  {
+    args: { threadId: Schema.String, request: Schema.Int, before: EntryId },
+    success: Message,
+  }
+) {
+  /** Calls `thread.history` on the live connection, through the client boundary. */
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const connection = yield* CairnConnection;
+
+      return ({ before, request, threadId }) =>
+        Option.match(decodeThreadId(threadId), {
+          onNone: () =>
+            Effect.succeed(Message.FailedEarlier({ threadId, request })),
+          onSome: (id) =>
+            Effect.flatMap(connection.get, (client) =>
+              client["thread.history"]({
+                threadId: id,
+                before,
+                limit: HISTORY_PAGE_LIMIT,
+              })
+            ).pipe(
+              withBoundary,
+              Effect.match({
+                onSuccess: (page) =>
+                  Message.LoadedEarlier({ threadId, request, before, page }),
+                onFailure: () => Message.FailedEarlier({ threadId, request }),
+              })
+            ),
+        });
+    })
+  );
+}
 
 /** Mints a request id and hands back the failed turn's prompt as a `thread.send`. */
-export const PrepareRetry = Command.define("PrepareRetry", {
-  args: {
-    threadId: ThreadId,
-    text: Schema.String,
-    attachments: Schema.Array(AttachmentId),
-    skillRefs: Schema.Array(Schema.String),
+export const PrepareRetry = Command.make(
+  "PrepareRetry",
+  {
+    args: {
+      threadId: ThreadId,
+      text: Schema.String,
+      attachments: Schema.Array(AttachmentId),
+      skillRefs: Schema.Array(Schema.String),
+    },
   },
-  messages: [Message.PreparedRetry],
-  execute: ({ attachments, skillRefs, text, threadId }) =>
+  ({ attachments, skillRefs, text, threadId }) =>
     Effect.map(mintRequestId, (requestId) =>
       Message.PreparedRetry({
         item: OutboxItem.Send({
@@ -73,14 +85,19 @@ export const PrepareRetry = Command.define("PrepareRetry", {
           }),
         }),
       })
-    ),
-});
+    )
+);
 
 /** Writes `text` to the clipboard. */
-export const CopyText = Command.define("CopyText", {
-  args: { rowId: Schema.String, text: Schema.String, version: Schema.Int },
-  messages: [Message.CompletedCopy],
-  execute: ({ rowId, text, version }) =>
+export class CopyText extends Command.Service<CopyText>()(
+  "cairn/web/timeline/CopyText",
+  {
+    args: { rowId: Schema.String, text: Schema.String, version: Schema.Int },
+    success: Message,
+  }
+) {
+  /** The browser's clipboard; a refused write answers `copied: false`. */
+  static readonly layer = this.toLayer(({ rowId, text, version }) =>
     Effect.tryPromise(async () => {
       await navigator.clipboard.writeText(text);
     }).pipe(
@@ -90,23 +107,27 @@ export const CopyText = Command.define("CopyText", {
         onFailure: () =>
           Message.CompletedCopy({ rowId, version, copied: false }),
       })
-    ),
-});
+    )
+  );
+}
 
 /** Ends a copy button's check after a moment. */
-export const ExpireCopied = Command.define("ExpireCopied", {
-  args: { version: Schema.Int },
-  messages: [Message.ExpiredCopied],
-  execute: ({ version }) =>
-    Effect.sleep(COPIED_FOR).pipe(
-      Effect.as(Message.ExpiredCopied({ version }))
-    ),
-});
+export const ExpireCopied = Command.make(
+  "ExpireCopied",
+  { args: { version: Schema.Int } },
+  ({ version }) =>
+    Effect.sleep(COPIED_FOR).pipe(Effect.as(Message.ExpiredCopied({ version })))
+);
 
-const markHighlight = (element: Element, state: string): void => {
-  if (element instanceof HTMLElement) {
-    element.dataset.highlight = state;
-  }
+/** The transcript's Command services, over the live connection. */
+export const timelineCommandLayers: Layer.Layer<
+  LoadEarlier | CopyText,
+  never,
+  CairnConnection
+> = Layer.mergeAll(LoadEarlier.layer, CopyText.layer);
+
+const markHighlight = (element: HTMLElement, state: string): void => {
+  element.dataset.highlight = state;
 };
 
 /**
@@ -115,14 +136,12 @@ const markHighlight = (element: Element, state: string): void => {
  * shared cache a slice at a time, each slice answered with `HighlightedCode` so the rows draw the
  * lines done so far. Marks the block `data-highlight` "loading", then "ready" or "failed".
  */
-export const LoadHighlighting = Mount.defineStream("LoadHighlighting", {
-  args: { language: Schema.String, code: Schema.Option(Schema.String) },
-  messages: [
-    Message.LoadedLanguage,
-    Message.HighlightedCode,
-    Message.FailedLanguage,
-  ],
-  execute: ({ code, element, language }) =>
+export const LoadHighlighting = Mount.makeStream(
+  "LoadHighlighting",
+  {
+    args: { language: Schema.String, code: Schema.Option(Schema.String) },
+  },
+  (element: HTMLElement, { code, language }) =>
     highlightStages(language, code).pipe(
       Stream.map((stage) =>
         stage === "loaded"
@@ -148,5 +167,5 @@ export const LoadHighlighting = Mount.defineStream("LoadHighlighting", {
           })
         )
       )
-    ),
-});
+    )
+);

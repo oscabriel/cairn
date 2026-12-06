@@ -368,16 +368,30 @@ const placement = async (page: Page) =>
 
     const scrim = document.querySelector('[data-testid="work-scrim"]');
     const sheet = document.querySelector('[data-testid="work-panel"]');
-    const dialog = sheet?.closest("dialog") ?? null;
+    // The kit's Dialog draws its popup as an element with the dialog role.
+    const dialog = sheet?.closest('[role="dialog"]') ?? null;
+
+    const behind = [
+      ...document.querySelectorAll(
+        '[data-chat-column="true"] :is(a[href],button,input,textarea,select,[tabindex],[contenteditable="true"])'
+      ),
+    ].filter((control) => dialog?.contains(control) !== true);
 
     return {
       // A modal sheet is a dialog (U-12): modal, focus inside it, the chat behind it inert.
       modal: dialog?.getAttribute("aria-modal") === "true",
       focused: sheet !== null && sheet.contains(document.activeElement),
-      inert:
-        document
-          .querySelector('[data-chat-column="true"]')
-          ?.closest("[inert]") !== null,
+      // Every control in the chat column outside the sheet sits in an inert subtree; the kit
+      // leaves live regions readable, so the column itself need not be inert.
+      inertAll:
+        behind.length > 0 &&
+        behind.every((control) => control.closest("[inert]") !== null),
+      notInert: behind.flatMap((control) =>
+        control.closest("[inert]") === null
+          ? [control.outerHTML.slice(0, 120)]
+          : []
+      ),
+      inertAny: behind.some((control) => control.closest("[inert]") !== null),
       panel: boxOf('[data-testid="work-panel"]'),
       column: boxOf('[data-chat-column="true"]'),
       scroller: boxOf('[data-testid="timeline-scroll"]'),
@@ -641,8 +655,8 @@ const runWidth = async (browser: Browser, width: number) => {
           );
           expect(where.scrim === "shown", "the sheet has no scrim");
           expect(
-            where.modal && where.focused && where.inert,
-            `the sheet is not a modal dialog holding focus: modal ${String(where.modal)}, focus inside ${String(where.focused)}, page inert ${String(where.inert)}`
+            where.modal && where.focused && where.inertAll,
+            `the sheet is not a modal dialog holding focus: modal ${String(where.modal)}, focus inside ${String(where.focused)}, page inert ${String(where.inertAll)} (not inert: ${JSON.stringify(where.notInert)})`
           );
 
           // Escape closes it and gives focus back to the header's button, which opens it again.
@@ -654,9 +668,16 @@ const runWidth = async (browser: Browser, width: number) => {
           const workButton = page.locator('[data-testid="work-toggle"]');
 
           expect(
-            await workButton.evaluate(
-              (button) => document.activeElement === button
-            ),
+            await page
+              .waitForFunction(
+                () =>
+                  document.activeElement ===
+                  document.querySelector('[data-testid="work-toggle"]'),
+                undefined,
+                { timeout: 1000 }
+              )
+              .then(() => true)
+              .catch(() => false),
             "focus did not go back to the work button"
           );
           await workButton.click();
@@ -672,7 +693,7 @@ const runWidth = async (browser: Browser, width: number) => {
           );
           expect(where.scrim === "hidden", "a scrim covers the desktop page");
           expect(
-            !where.modal && !where.inert,
+            !where.modal && !where.inertAny,
             "the desktop's column is modal, but the chat beside it stays in use"
           );
         }

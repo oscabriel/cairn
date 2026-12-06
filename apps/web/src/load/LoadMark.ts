@@ -1,6 +1,6 @@
 // The page's own account of a load (plan D46, notes/edges.md section 3 "Client report"). Once the
-// shell's list shows its project thread (or says there is none) and one more frame has run, so Foldkit's first
-// update loop turn has painted, the page records `performance.mark("cairn:interactive")` and posts
+// shell's list shows its project thread (or says there is none) and one more frame has run, so the
+// app's first render has painted, the page records `performance.mark("cairn:interactive")` and posts
 // one report to `POST /api/load-report`, which the brain writes as a `load.report` log line. The
 // report is posted with `fetch(..., {keepalive: true})` rather than `navigator.sendBeacon`: the
 // guard requires the exact Origin on every POST, which `fetch` always sends and a beacon need not.

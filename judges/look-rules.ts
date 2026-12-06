@@ -413,8 +413,8 @@ const failedRules = (result: PageResult): ReadonlyArray<Rule> =>
 const main = async () => {
   const port = await freePort();
 
-  // The foldkit Vite plugin logs its dev-tools connections with `console.log`; stdout carries only
-  // this judge's JSON line, so everything else the server says goes to stderr.
+  // stdout carries only this judge's JSON line, so anything the Vite server or its plugins log with
+  // `console.log` goes to stderr.
   console.log = console.error;
 
   const vite = await createViteServer({

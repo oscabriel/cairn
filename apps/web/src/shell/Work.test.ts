@@ -15,19 +15,31 @@ import type { ShellSnapshot, ThreadShell } from "@cairn/protocol/Shell";
 import { CHILD_DOCUMENT } from "@cairn/protocol/Subagents";
 import type { Entry } from "@cairn/protocol/Thread";
 import { assert, describe, it } from "@effect/vitest";
-import * as Dialog from "@foldkit/ui/dialog";
 import { DateTime, Option, Predicate } from "effect";
 import type { Schema } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
+import { HtmlLocator } from "effect/ui/html/testing";
+import {
+  Collapsible,
+  CollapsibleEvents,
+  Dialog,
+  DialogEvents,
+} from "effect/ui/kit";
+import { Locator } from "effect/ui/testing";
 
 import { AppRoute } from "../Route.ts";
 import { Message } from "./Message.ts";
 import type { WorkState } from "./Model.ts";
 import { initial, initialWork } from "./Model.ts";
+import { containing, runDrawn, WORDS } from "./ShellTestKit.ts";
+import type { DrawnScene } from "./ShellTestKit.ts";
 import { inform, update } from "./Update.ts";
 import type { WorkInputs } from "./Work.ts";
-import { workInputsOf, workToggleText, workToggleView } from "./Work.ts";
+import {
+  WORK_PANEL_ID,
+  workInputsOf,
+  workToggleText,
+  workToggleView,
+} from "./Work.ts";
 import { workPanelView } from "./WorkPanel.ts";
 
 const PARENT = 1;
@@ -78,11 +90,6 @@ const shellOf = (threads: ReadonlyArray<ThreadShell>): ShellSnapshot => ({
   threads,
 });
 
-const NO_THREAD_PAGE = {
-  threadId: Option.none(),
-  view: Option.none(),
-} as const;
-
 /** The work panel's inputs for `open`, read the way the layout reads them. */
 const inputsOf = (
   open: number,
@@ -91,23 +98,9 @@ const inputsOf = (
   entries: ReadonlyArray<Entry> = []
 ): Option.Option<WorkInputs> =>
   workInputsOf({
-    route: AppRoute.Thread({ threadId: rowId(open) }),
+    route: AppRoute.Thread({ params: { threadId: rowId(open) } }),
     shell: Option.some(shellOf(threads)),
-    thread: {
-      ...NO_THREAD_PAGE,
-      threadId: Option.some(rowId(open)),
-      view: Option.some({
-        seq: 1,
-        view: {
-          conversation: { id: ConversationId.make(1) },
-          entries,
-          docs,
-        },
-        entriesOffset: 0,
-        hasMoreHistory: false,
-        older: [],
-      }),
-    },
+    thread: Option.some({ threadId: rowId(open), docs, entries }),
   });
 
 /** A committed transcript entry carrying one model message. */
@@ -124,13 +117,6 @@ const FAMILY = [
   childOf(3, "Read the README", { ...asking("apr_3"), ...working }),
   childOf(4, "List the docs", answered),
 ];
-
-interface SceneModel {
-  /** The window is lg or wider: the panel is a column; below, a modal sheet. */
-  readonly isWide: boolean;
-  readonly work: WorkState;
-  readonly sent: ReadonlyArray<string>;
-}
 
 /** What a sent Message reads as in the list: its tag, and the child or group it names. */
 const describeSent = (message: Message): string => {
@@ -152,33 +138,30 @@ const describeSent = (message: Message): string => {
   return message._tag;
 };
 
-const appFor = (inputs: Option.Option<WorkInputs>) => ({
-  update: (model: SceneModel, message: Message) => ({
-    model: { ...model, sent: [...model.sent, describeSent(message)] },
-  }),
-  view: (model: SceneModel, h: HtmlBuilder<Message>): Html =>
-    h.div(
-      [],
-      [
-        workToggleView(model.work, { inputs, isWide: model.isWide }, h),
-        workPanelView(model.work, { inputs, isWide: model.isWide }, h),
-        h.output([h.DataAttribute("testid", "sent")], [model.sent.join(",")]),
-      ]
-    ),
-});
+/** Runs `steps` over the header's button and the panel, drawn from `inputs` with the panel `work`. */
+const runWork = (
+  inputs: Option.Option<WorkInputs>,
+  work: Partial<WorkState>,
+  steps: (scene: DrawnScene) => void,
+  isWide = true
+) => {
+  const state: WorkState = { ...initialWork, isOpen: true, ...work };
 
-const givenWork = (work: Partial<WorkState> = {}) =>
-  Scene.given<SceneModel>({
-    isWide: true,
-    work: { ...initialWork, isOpen: true, ...work },
-    sent: [],
-  });
-
-const expectSent = (words: string) =>
-  Scene.expect(Scene.testId("sent")).toHaveText(words);
+  runDrawn(
+    (h) => [
+      workToggleView(h, state, { inputs, isWide }),
+      workPanelView(h, state, { inputs, isWide }),
+    ],
+    steps,
+    describeSent
+  );
+};
 
 const child = (n: number) =>
-  Scene.selector(`[data-testid="work-child"][data-thread-id="${rowId(n)}"]`);
+  Locator.and(
+    Locator.testId("work-child"),
+    Locator.attr("data-thread-id", rowId(n))
+  );
 
 describe("what the work panel reads", () => {
   it("shows nothing off a thread, or for a thread with no tree", () => {
@@ -187,7 +170,7 @@ describe("what the work panel reads", () => {
         workInputsOf({
           route: AppRoute.Hero(),
           shell: Option.some(shellOf(FAMILY)),
-          thread: { ...NO_THREAD_PAGE },
+          thread: Option.none(),
         })
       )
     );
@@ -199,9 +182,9 @@ describe("what the work panel reads", () => {
 
     const read = () =>
       workInputsOf({
-        route: AppRoute.Thread({ threadId: rowId(PARENT) }),
+        route: AppRoute.Thread({ params: { threadId: rowId(PARENT) } }),
         shell,
-        thread: { ...NO_THREAD_PAGE },
+        thread: Option.none(),
       });
 
     assert.strictEqual(read(), read());
@@ -280,103 +263,112 @@ describe("the work panel on a parent", () => {
   const inputs = inputsOf(PARENT, FAMILY);
 
   it("lists live children first with Stop, and folds the resting ones", () => {
-    Scene.scene(
-      appFor(inputs),
-      givenWork(),
-      Scene.expect(Scene.testId("work-toggle")).toContainText("3 subagents"),
-      Scene.expect(Scene.testId("work-toggle")).toHaveAttr(
-        "aria-expanded",
-        "true"
-      ),
-      Scene.expect(child(3)).toHaveAttr("data-state", "input"),
-      Scene.expect(child(3)).toContainText("Input"),
-      Scene.expect(child(2)).toHaveAttr("data-state", "working"),
-      Scene.expect(child(2)).toContainText("Working"),
-      Scene.expect(
-        Scene.selector(`[data-testid="work-children"] a[href="/t/${rowId(2)}"]`)
-      ).toExist(),
-      Scene.expect(child(4)).not.toExist(),
-      Scene.expect(Scene.testId("work-previous-toggle")).toContainText(
-        "Previous (1)"
-      ),
-      Scene.click(Scene.role("button", { name: "Stop Count the files" })),
-      Scene.click(Scene.testId("work-previous-toggle")),
-      expectSent(`Stop:${rowId(2).slice(-4)},ClickedPreviousChildren`),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputs, {}, (scene) => {
+      scene
+        .expect(Locator.testId("work-toggle"))
+        .toHaveText(containing("3 subagents"))
+        .expect(Locator.testId("work-toggle"))
+        .toHaveAttribute("aria-expanded", "true")
+        .expect(child(3))
+        .toHaveAttribute("data-state", "input")
+        .expect(child(3))
+        .toHaveText(containing("Input"))
+        .expect(child(2))
+        .toHaveAttribute("data-state", "working")
+        .expect(child(2))
+        .toHaveText(containing("Working"))
+        .expect(
+          Locator.inside(
+            Locator.testId("work-children"),
+            Locator.and(
+              Locator.tag("a"),
+              Locator.attr("href", `/t/${rowId(2)}`)
+            )
+          )
+        )
+        .toExist()
+        .expect(child(4))
+        .toBeAbsent()
+        .expect(Locator.testId("work-previous-toggle"))
+        .toHaveText(containing("Previous (1)"))
+        .click(HtmlLocator.role("button", { name: "Stop Count the files" }))
+        .expect(Locator.testId("work-previous-toggle"))
+        .toHaveAttribute("aria-expanded", "false")
+        .childEmit(
+          Collapsible,
+          "work-previous",
+          CollapsibleEvents.Toggled({ open: true, reason: "trigger-press" })
+        )
+        .expect(WORDS)
+        .toHaveText(`Stop:${rowId(2).slice(-4)},ClickedPreviousChildren`);
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("shows the previous group open, with no Stop on a resting child", () => {
-    Scene.scene(
-      appFor(inputs),
-      givenWork({ isPreviousOpen: true }),
-      Scene.expect(child(4)).toHaveAttr("data-state", "done"),
-      Scene.expect(child(4)).toContainText("Done"),
-      Scene.expect(
-        Scene.role("button", { name: "Stop List the docs" })
-      ).not.toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputs, { isPreviousOpen: true }, (scene) => {
+      scene
+        .expect(child(4))
+        .toHaveAttribute("data-state", "done")
+        .expect(child(4))
+        .toHaveText(containing("Done"))
+        .expect(HtmlLocator.role("button", { name: "Stop List the docs" }))
+        .toBeAbsent();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("says Stop in words with the composer's Stop glyph, and Stop? once pressed (U-3)", () => {
-    const stop = Scene.selector(
-      `[data-testid="work-child"][data-thread-id="${rowId(2)}"] [data-testid="work-child-stop"]`
-    );
+    const stop = Locator.inside(child(2), Locator.testId("work-child-stop"));
 
-    Scene.scene(
-      appFor(inputs),
-      givenWork(),
-      Scene.expect(stop).toHaveText("Stop"),
-      Scene.expect(
-        Scene.selector(
-          `[data-thread-id="${rowId(2)}"] [data-testid="work-child-stop"] [data-glyph="stop"]`
+    runWork(inputs, {}, (scene) => {
+      scene
+        .expect(stop)
+        .toHaveText("Stop")
+        .expect(Locator.inside(stop, Locator.attr("data-glyph", "stop")))
+        .toExist()
+        .expect(stop)
+        .toHaveAttribute("data-armed", false);
+
+      assert.lengthOf(scene.pending, 0);
+    });
+
+    runWork(inputs, { armedStop: Option.some(rowId(2)) }, (scene) => {
+      scene
+        .expect(stop)
+        .toHaveText("Stop?")
+        .expect(stop)
+        .toHaveAttribute("data-armed", "true")
+        .expect(
+          HtmlLocator.role("button", {
+            name: "Stop Count the files? Press again to stop it",
+          })
         )
-      ).toExist(),
-      Scene.expect(stop).not.toHaveAttr("data-armed", "true")
-    );
+        .toExist()
+        // Only the pressed row asks.
+        .expect(HtmlLocator.role("button", { name: "Stop Read the README" }))
+        .toHaveText("Stop");
 
-    Scene.scene(
-      appFor(inputs),
-      givenWork({ armedStop: Option.some(rowId(2)) }),
-      Scene.expect(stop).toHaveText("Stop?"),
-      Scene.expect(stop).toHaveAttr("data-armed", "true"),
-      Scene.expect(
-        Scene.role("button", {
-          name: "Stop Count the files? Press again to stop it",
-        })
-      ).toExist(),
-      // Only the pressed row asks.
-      Scene.expect(
-        Scene.role("button", { name: "Stop Read the README" })
-      ).toHaveText("Stop"),
-      // Drawing the question sends nothing; only the second press stops (the update's test).
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("says Stopping in place of Stop once asked", () => {
-    Scene.scene(
-      appFor(inputs),
-      givenWork({ stopping: [rowId(2)] }),
-      Scene.expect(child(2)).toContainText("Stopping"),
-      Scene.expect(child(2)).toHaveAttr("data-stopping", "true"),
-      Scene.expect(
-        Scene.role("button", { name: "Stop Count the files" })
-      ).not.toExist(),
-      Scene.expect(
-        Scene.role("button", { name: "Stop Read the README" })
-      ).toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputs, { stopping: [rowId(2)] }, (scene) => {
+      scene
+        .expect(child(2))
+        .toHaveText(containing("Stopping"))
+        .expect(child(2))
+        .toHaveAttribute("data-stopping", "true")
+        .expect(HtmlLocator.role("button", { name: "Stop Count the files" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("button", { name: "Stop Read the README" }))
+        .toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("offers no Stop on a child a stop cannot end", () => {
@@ -396,24 +388,25 @@ describe("the work panel on a parent", () => {
       childOf(4, "Count the files", working),
     ];
 
-    Scene.scene(
-      appFor(inputsOf(PARENT, held)),
-      givenWork(),
-      Scene.expect(child(2)).toHaveAttr("data-state", "waiting"),
-      Scene.expect(child(3)).toHaveAttr("data-state", "limited"),
-      Scene.expect(
-        Scene.role("button", { name: "Stop Wait on its own child" })
-      ).not.toExist(),
-      Scene.expect(
-        Scene.role("button", { name: "Stop Hit the usage limit" })
-      ).not.toExist(),
-      Scene.expect(
-        Scene.role("button", { name: "Stop Count the files" })
-      ).toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputsOf(PARENT, held), {}, (scene) => {
+      scene
+        .expect(child(2))
+        .toHaveAttribute("data-state", "waiting")
+        .expect(child(3))
+        .toHaveAttribute("data-state", "limited")
+        .expect(
+          HtmlLocator.role("button", { name: "Stop Wait on its own child" })
+        )
+        .toBeAbsent()
+        .expect(
+          HtmlLocator.role("button", { name: "Stop Hit the usage limit" })
+        )
+        .toBeAbsent()
+        .expect(HtmlLocator.role("button", { name: "Stop Count the files" }))
+        .toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("shows six live children, then twelve more per Show more", () => {
@@ -424,95 +417,92 @@ describe("the work panel on a parent", () => {
       ),
     ];
 
-    Scene.scene(
-      appFor(inputsOf(PARENT, many)),
-      givenWork(),
-      Scene.expectAll(
-        Scene.all.selector('[data-testid="work-child"]')
-      ).toHaveCount(6),
-      Scene.expect(Scene.testId("work-children-more")).toHaveText(
-        "Show 2 more"
-      ),
-      Scene.click(Scene.testId("work-children-more")),
-      expectSent("More:active"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputsOf(PARENT, many), {}, (scene) => {
+      scene
+        .expect(Locator.testId("work-child"))
+        .toHaveCount(6)
+        .expect(Locator.testId("work-children-more"))
+        .toHaveText("Show 2 more")
+        .click(Locator.testId("work-children-more"))
+        .expect(WORDS)
+        .toHaveText("More:active");
 
-    Scene.scene(
-      appFor(inputsOf(PARENT, many)),
-      givenWork({ shownActive: 18 }),
-      Scene.expectAll(
-        Scene.all.selector('[data-testid="work-child"]')
-      ).toHaveCount(8),
-      Scene.expect(Scene.testId("work-children-more")).not.toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+      assert.lengthOf(scene.pending, 0);
+    });
+
+    runWork(inputsOf(PARENT, many), { shownActive: 18 }, (scene) => {
+      scene
+        .expect(Locator.testId("work-child"))
+        .toHaveCount(8)
+        .expect(Locator.testId("work-children-more"))
+        .toBeAbsent();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("draws nothing while closed but the header's button", () => {
-    Scene.scene(
-      appFor(inputs),
-      givenWork({ isOpen: false }),
-      Scene.expect(Scene.testId("work-panel")).not.toExist(),
-      Scene.expect(Scene.testId("work-toggle")).toHaveAttr(
-        "aria-expanded",
-        "false"
-      ),
-      Scene.click(Scene.testId("work-toggle")),
-      expectSent("ClickedWork"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputs, { isOpen: false }, (scene) => {
+      scene
+        .expect(Locator.testId("work-panel"))
+        .toBeAbsent()
+        .expect(Locator.testId("work-toggle"))
+        .toHaveAttribute("aria-expanded", "false")
+        .click(Locator.testId("work-toggle"))
+        .expect(WORDS)
+        .toHaveText("ClickedWork");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("is a column beside the chat from lg, not modal, closed from its button", () => {
-    Scene.scene(
-      appFor(inputs),
-      givenWork(),
-      Scene.expect(Scene.role("complementary", { name: "Work" })).toExist(),
-      Scene.expect(Scene.testId("work-scrim")).not.toExist(),
-      Scene.click(Scene.testId("work-close")),
-      expectSent("ClickedCloseWork"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputs, {}, (scene) => {
+      scene
+        .expect(HtmlLocator.role("complementary", { name: "Work" }))
+        .toExist()
+        .expect(Locator.testId("work-scrim"))
+        .toBeAbsent()
+        .click(Locator.testId("work-close"))
+        .expect(WORDS)
+        .toHaveText("ClickedCloseWork");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
-  it("is a modal sheet under lg that takes focus as it mounts, closed from its button and its scrim (U-12)", () => {
-    Scene.scene(
-      appFor(inputs),
-      Scene.given<SceneModel>({
-        isWide: false,
-        work: { ...initialWork, isOpen: true },
-        sent: [],
-      }),
-      Scene.Mount.expectHas(
-        Dialog.AcquireResources({
-          id: "work-panel",
-          focusSelector: "[data-foldkit-dialog-initial-focus]",
-        })
-      ),
-      Scene.expect(Scene.selector("dialog#work-panel")).toHaveAttr(
-        "aria-modal",
-        "true"
-      ),
-      Scene.expect(Scene.role("heading", { name: "Work" })).toExist(),
-      Scene.Mount.resolve(
-        Dialog.AcquireResources,
-        Dialog.Message.SucceededAcquireResources()
-      ),
-      Scene.click(Scene.testId("work-close")),
-      Scene.click(Scene.testId("work-scrim")),
-      expectSent("SettledOverlay,ClickedCloseWork,ClickedCloseWork"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+  it("is a modal sheet under lg, closed from its button and its scrim (U-12)", () => {
+    runWork(
+      inputs,
+      {},
+      (scene) => {
+        scene
+          .expect(
+            Locator.and(Locator.tag("div"), Locator.attr("id", WORK_PANEL_ID))
+          )
+          .toHaveAttributes({ role: "dialog", "aria-modal": "true" })
+          .expect(HtmlLocator.role("heading", { name: "Work" }))
+          .toExist()
+          .expect(Locator.testId("work-close"))
+          .toExist()
+          .expect(Locator.testId("work-scrim"))
+          .toExist()
+          .childEmit(
+            Dialog,
+            WORK_PANEL_ID,
+            DialogEvents.RequestedClose({ reason: "close-press" })
+          )
+          .childEmit(
+            Dialog,
+            WORK_PANEL_ID,
+            DialogEvents.RequestedClose({ reason: "outside-press" })
+          )
+          .expect(WORDS)
+          .toHaveText("ClickedCloseWork,ClickedCloseWork");
+
+        assert.lengthOf(scene.pending, 0);
+      },
+      false
     );
   });
 });
@@ -527,35 +517,50 @@ describe("the work panel on a subagent", () => {
   const grandchild = childOf(5, "Check one file", working, 2);
 
   it("leads with its steps, then the way up and its own children", () => {
-    Scene.scene(
-      appFor(inputsOf(2, [...FAMILY, grandchild])),
-      givenWork(),
-      Scene.expect(Scene.testId("work-toggle")).toContainText("2/4 steps"),
-      Scene.expect(Scene.selector('[data-slot="work-steps-count"]')).toHaveText(
-        "2 of 4"
-      ),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="go"]')
-      ).toHaveAttr("data-step-state", "done"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="working"]')
-      ).toHaveAttr("data-step-state", "now"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="reported"]')
-      ).toHaveAttr("data-step-state", "todo"),
-      Scene.expect(Scene.testId("work-ancestor")).toContainText(
-        "Plan the port"
-      ),
-      Scene.expect(
-        Scene.selector(
-          `[data-testid="work-ancestor"] a[href="/t/${rowId(PARENT)}"]`
+    runWork(inputsOf(2, [...FAMILY, grandchild]), {}, (scene) => {
+      scene
+        .expect(Locator.testId("work-toggle"))
+        .toHaveText(containing("2/4 steps"))
+        .expect(Locator.attr("data-slot", "work-steps-count"))
+        .toHaveText("2 of 4")
+        .expect(
+          Locator.and(
+            Locator.testId("work-step"),
+            Locator.attr("data-step", "go")
+          )
         )
-      ).toExist(),
-      Scene.expect(child(5)).toHaveAttr("data-state", "working"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+        .toHaveAttribute("data-step-state", "done")
+        .expect(
+          Locator.and(
+            Locator.testId("work-step"),
+            Locator.attr("data-step", "working")
+          )
+        )
+        .toHaveAttribute("data-step-state", "now")
+        .expect(
+          Locator.and(
+            Locator.testId("work-step"),
+            Locator.attr("data-step", "reported")
+          )
+        )
+        .toHaveAttribute("data-step-state", "todo")
+        .expect(Locator.testId("work-ancestor"))
+        .toHaveText(containing("Plan the port"))
+        .expect(
+          Locator.inside(
+            Locator.testId("work-ancestor"),
+            Locator.and(
+              Locator.tag("a"),
+              Locator.attr("href", `/t/${rowId(PARENT)}`)
+            )
+          )
+        )
+        .toExist()
+        .expect(child(5))
+        .toHaveAttribute("data-state", "working");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("reads a child stopped after a tool step as stopped, not done", () => {
@@ -570,29 +575,38 @@ describe("the work panel on a subagent", () => {
       }),
     });
 
-    Scene.scene(
-      appFor(
-        inputsOf(6, [shellRow(PARENT), stopped], {}, [
-          modelEntry(2, { role: "user", content: "Read it.", timestamp: 2 }),
-          modelEntry(3, {
-            role: "assistant",
-            content: [],
-            stopReason: "toolUse",
-            timestamp: 3,
-          }),
-        ])
-      ),
-      givenWork(),
-      Scene.expect(Scene.testId("work-toggle")).toContainText("2/4 steps"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="working"]')
-      ).toHaveAttr("data-step-state", "stopped"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="reported"]')
-      ).toHaveAttr("data-step-state", "todo"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+    runWork(
+      inputsOf(6, [shellRow(PARENT), stopped], {}, [
+        modelEntry(2, { role: "user", content: "Read it.", timestamp: 2 }),
+        modelEntry(3, {
+          role: "assistant",
+          content: [],
+          stopReason: "toolUse",
+          timestamp: 3,
+        }),
+      ]),
+      {},
+      (scene) => {
+        scene
+          .expect(Locator.testId("work-toggle"))
+          .toHaveText(containing("2/4 steps"))
+          .expect(
+            Locator.and(
+              Locator.testId("work-step"),
+              Locator.attr("data-step", "working")
+            )
+          )
+          .toHaveAttribute("data-step-state", "stopped")
+          .expect(
+            Locator.and(
+              Locator.testId("work-step"),
+              Locator.attr("data-step", "reported")
+            )
+          )
+          .toHaveAttribute("data-step-state", "todo");
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 
@@ -603,17 +617,20 @@ describe("the work panel on a subagent", () => {
       lastError: Option.some("The model could not read the README."),
     });
 
-    Scene.scene(
-      appFor(inputsOf(6, [shellRow(PARENT), failed])),
-      givenWork(),
-      Scene.expect(Scene.testId("work-toggle")).toContainText("2/4 steps"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="working"]')
-      ).toHaveAttr("data-step-state", "failed"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputsOf(6, [shellRow(PARENT), failed]), {}, (scene) => {
+      scene
+        .expect(Locator.testId("work-toggle"))
+        .toHaveText(containing("2/4 steps"))
+        .expect(
+          Locator.and(
+            Locator.testId("work-step"),
+            Locator.attr("data-step", "working")
+          )
+        )
+        .toHaveAttribute("data-step-state", "failed");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("adds the outside judge's check of a brief's done_when command (ADR 0055)", () => {
@@ -628,53 +645,84 @@ describe("the work panel on a subagent", () => {
       at: 1,
     };
 
-    Scene.scene(
-      appFor(
-        inputsOf(
-          6,
-          [shellRow(PARENT), done],
-          childDoc({ ...ran, verdict: "met", exit: 0 })
-        )
+    runWork(
+      inputsOf(
+        6,
+        [shellRow(PARENT), done],
+        childDoc({ ...ran, verdict: "met", exit: 0 })
       ),
-      givenWork(),
-      Scene.expect(Scene.testId("work-toggle")).toContainText("5/5 steps"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="checked"]')
-      ).toHaveAttr("data-step-state", "done"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="checked"]')
-      ).toContainText("Checked by an outside judge")
+      {},
+      (scene) => {
+        scene
+          .expect(Locator.testId("work-toggle"))
+          .toHaveText(containing("5/5 steps"))
+          .expect(
+            Locator.and(
+              Locator.testId("work-step"),
+              Locator.attr("data-step", "checked")
+            )
+          )
+          .toHaveAttribute("data-step-state", "done")
+          .expect(
+            Locator.and(
+              Locator.testId("work-step"),
+              Locator.attr("data-step", "checked")
+            )
+          )
+          .toHaveText(containing("Checked by an outside judge"));
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
 
-    Scene.scene(
-      appFor(
-        inputsOf(
-          6,
-          [shellRow(PARENT), done],
-          childDoc({ ...ran, verdict: "notMet", exit: 1 })
-        )
+    runWork(
+      inputsOf(
+        6,
+        [shellRow(PARENT), done],
+        childDoc({ ...ran, verdict: "notMet", exit: 1 })
       ),
-      givenWork(),
-      Scene.expect(Scene.testId("work-toggle")).toContainText("4/5 steps"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="checked"]')
-      ).toHaveAttr("data-step-state", "failed"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="checked"]')
-      ).toContainText("Not met by an outside judge")
+      {},
+      (scene) => {
+        scene
+          .expect(Locator.testId("work-toggle"))
+          .toHaveText(containing("4/5 steps"))
+          .expect(
+            Locator.and(
+              Locator.testId("work-step"),
+              Locator.attr("data-step", "checked")
+            )
+          )
+          .toHaveAttribute("data-step-state", "failed")
+          .expect(
+            Locator.and(
+              Locator.testId("work-step"),
+              Locator.attr("data-step", "checked")
+            )
+          )
+          .toHaveText(containing("Not met by an outside judge"));
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
 
     // A brief that names no command has no checked step.
-    Scene.scene(
-      appFor(inputsOf(6, [shellRow(PARENT), done], childDoc(undefined))),
-      givenWork(),
-      Scene.expect(Scene.testId("work-toggle")).toContainText("4/4 steps"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-step"][data-step="checked"]')
-      ).not.toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+    runWork(
+      inputsOf(6, [shellRow(PARENT), done], childDoc(undefined)),
+      {},
+      (scene) => {
+        scene
+          .expect(Locator.testId("work-toggle"))
+          .toHaveText(containing("4/4 steps"))
+          .expect(
+            Locator.and(
+              Locator.testId("work-step"),
+              Locator.attr("data-step", "checked")
+            )
+          )
+          .toBeAbsent();
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 });
@@ -767,71 +815,89 @@ describe("the work panel's workflows", () => {
       "1 workflow"
     );
 
-    Scene.scene(
-      appFor(inputs),
-      givenWork(),
-      Scene.expect(Scene.testId("work-workflow")).toContainText("council"),
-      Scene.expect(Scene.testId("work-workflow")).toContainText(
-        "2 nodes · 1 working · 1 done"
-      ),
-      Scene.expectAll(
-        Scene.all.selector('[data-testid="work-phase"]')
-      ).toHaveCount(2),
-      Scene.expect(
-        Scene.selector('[data-testid="work-phase"][data-phase-state="running"]')
-      ).toContainText("1/2"),
-      Scene.expect(
-        Scene.selector('[data-testid="work-phase"][data-phase-state="pending"]')
-      ).toContainText("To do"),
-      Scene.expectAll(
-        Scene.all.selector('[data-testid="work-node"]')
-      ).toHaveCount(2),
-      Scene.expect(
-        Scene.selector('[data-testid="work-node"][data-node-id="n-1"]')
-      ).toContainText("faux/kit"),
-      Scene.expect(Scene.testId("work-workflow")).toContainText(
-        "Nothing spent yet"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runWork(inputs, {}, (scene) => {
+      scene
+        .expect(Locator.testId("work-workflow"))
+        .toHaveText(containing("council"))
+        .expect(Locator.testId("work-workflow"))
+        .toHaveText(containing("2 nodes · 1 working · 1 done"))
+        .expect(Locator.testId("work-phase"))
+        .toHaveCount(2)
+        .expect(
+          Locator.and(
+            Locator.testId("work-phase"),
+            Locator.attr("data-phase-state", "running")
+          )
+        )
+        .toHaveText(containing("1/2"))
+        .expect(
+          Locator.and(
+            Locator.testId("work-phase"),
+            Locator.attr("data-phase-state", "pending")
+          )
+        )
+        .toHaveText(containing("To do"))
+        .expect(Locator.testId("work-node"))
+        .toHaveCount(2)
+        .expect(
+          Locator.and(
+            Locator.testId("work-node"),
+            Locator.attr("data-node-id", "n-1")
+          )
+        )
+        .toHaveText(containing("faux/kit"))
+        .expect(Locator.testId("work-workflow"))
+        .toHaveText(containing("Nothing spent yet"));
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("stops one live node, or the whole workflow, and shows Stopping until the stop answers", () => {
     const inputs = inputsOf(9, [shellRow(9)], { "cairn.workflows": LEDGER });
-    const live = '[data-testid="work-node"][data-node-id="n-2"]';
 
-    Scene.scene(
-      appFor(inputs),
-      givenWork(),
-      // A settled node offers no Stop; the live one does.
-      Scene.expectAll(
-        Scene.all.selector('[data-testid="work-node-stop"]')
-      ).toHaveCount(1),
-      Scene.click(Scene.role("button", { name: "Stop alpha:2" })),
-      expectSent("StopWorkflow:wf-1/n-2"),
-      Scene.click(Scene.testId("work-workflow-stop")),
-      expectSent("StopWorkflow:wf-1/n-2,StopWorkflow:wf-1")
+    const live = Locator.and(
+      Locator.testId("work-node"),
+      Locator.attr("data-node-id", "n-2")
     );
+
+    runWork(inputs, {}, (scene) => {
+      scene
+        // A settled node offers no Stop; the live one does.
+        .expect(Locator.testId("work-node-stop"))
+        .toHaveCount(1)
+        .click(HtmlLocator.role("button", { name: "Stop alpha:2" }))
+        .expect(WORDS)
+        .toHaveText("StopWorkflow:wf-1/n-2")
+        .click(Locator.testId("work-workflow-stop"))
+        .expect(WORDS)
+        .toHaveText("StopWorkflow:wf-1/n-2,StopWorkflow:wf-1");
+
+      assert.lengthOf(scene.pending, 0);
+    });
 
     // While a stop is out, the node says so and offers no second Stop; so does the workflow.
-    Scene.scene(
-      appFor(inputs),
-      givenWork({ stoppingWork: ["wf-1/n-2"] }),
-      Scene.expect(Scene.selector(live)).toHaveAttr("data-stopping", "true"),
-      Scene.expect(Scene.selector(live)).toContainText("Stopping"),
-      Scene.expect(Scene.testId("work-node-stop")).not.toExist()
-    );
+    runWork(inputs, { stoppingWork: ["wf-1/n-2"] }, (scene) => {
+      scene
+        .expect(live)
+        .toHaveAttribute("data-stopping", "true")
+        .expect(live)
+        .toHaveText(containing("Stopping"))
+        .expect(Locator.testId("work-node-stop"))
+        .toBeAbsent();
 
-    Scene.scene(
-      appFor(inputs),
-      givenWork({ stoppingWork: ["wf-1"] }),
-      Scene.expect(Scene.testId("work-workflow-stop")).toContainText(
-        "Stopping"
-      ),
-      Scene.expect(Scene.selector(live)).toHaveAttr("data-stopping", "true")
-    );
+      assert.lengthOf(scene.pending, 0);
+    });
+
+    runWork(inputs, { stoppingWork: ["wf-1"] }, (scene) => {
+      scene
+        .expect(Locator.testId("work-workflow-stop"))
+        .toHaveText(containing("Stopping"))
+        .expect(live)
+        .toHaveAttribute("data-stopping", "true");
+
+      assert.lengthOf(scene.pending, 0);
+    });
 
     const asked = update(
       { ...initial, work: { ...initialWork, isOpen: true } },
@@ -990,7 +1056,7 @@ describe("the shell's update for the work panel", () => {
 
     const contextWith = (threads: ReadonlyArray<ThreadShell>) => ({
       ...first.model.context,
-      route: AppRoute.Thread({ threadId: rowId(PARENT) }),
+      route: AppRoute.Thread({ params: { threadId: rowId(PARENT) } }),
       shell: Option.some(shellOf(threads)),
     });
 
@@ -1020,7 +1086,7 @@ describe("the shell's update for the work panel", () => {
 
     const context = {
       ...onParent.context,
-      route: AppRoute.Thread({ threadId: rowId(PARENT) }),
+      route: AppRoute.Thread({ params: { threadId: rowId(PARENT) } }),
       shell: Option.some(shellOf([shellRow(PARENT), waiting, restarted])),
     };
 
@@ -1043,17 +1109,20 @@ describe("the shell's update for the work panel", () => {
     assert.deepStrictEqual(stopped.work.stopping, []);
 
     // A child whose queued input started a new run offers Stop again.
-    Scene.scene(
-      appFor(inputsOf(PARENT, [shellRow(PARENT), waiting, restarted])),
-      givenWork(stopped.work),
-      Scene.expect(child(2)).toContainText("Waiting"),
-      Scene.expect(child(3)).toContainText("Working"),
-      Scene.expect(
-        Scene.role("button", { name: "Stop Read the README" })
-      ).toExist(),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+    runWork(
+      inputsOf(PARENT, [shellRow(PARENT), waiting, restarted]),
+      stopped.work,
+      (scene) => {
+        scene
+          .expect(child(2))
+          .toHaveText(containing("Waiting"))
+          .expect(child(3))
+          .toHaveText(containing("Working"))
+          .expect(HtmlLocator.role("button", { name: "Stop Read the README" }))
+          .toExist();
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 
@@ -1092,7 +1161,7 @@ describe("the shell's update for the work panel", () => {
 
     const moved = inform(paged, {
       ...paged.context,
-      route: AppRoute.Thread({ threadId: ThreadId.make(rowId(3)) }),
+      route: AppRoute.Thread({ params: { threadId: ThreadId.make(rowId(3)) } }),
     }).model;
 
     assert.strictEqual(moved.work.shownActive, 6);

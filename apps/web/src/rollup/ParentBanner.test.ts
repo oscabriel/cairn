@@ -13,10 +13,10 @@ import { ApprovalId } from "@cairn/protocol/Ids";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
-import * as Scene from "foldkit/scene";
+import { Locator } from "effect/ui/testing";
 
-import { AppRoute, threadRouter } from "../Route.ts";
-import { appOf, given } from "../ui/SceneFixture.ts";
+import { AppRoute, threadHref } from "../Route.ts";
+import { runScene } from "../ui/SceneFixture.ts";
 import { parentBanner, parentBannerFor } from "./ParentBanner.ts";
 
 const PARENT = 1;
@@ -48,12 +48,24 @@ const approval = (n: number): Partial<ThreadShell> => ({
 });
 
 const modelOf = (open: number, threads: ReadonlyArray<ThreadShell>) => ({
-  route: AppRoute.Thread({ threadId: rowId(open) }),
+  route: AppRoute.Thread({ params: { threadId: rowId(open) } }),
   shell: Option.some({ snapshotSequence: 1, projects: [], threads }),
 });
 
-const sceneOf = (open: number, threads: ReadonlyArray<ThreadShell>) =>
-  appOf((h) => [parentBanner(modelOf(open, threads), h)]);
+/** Runs `steps` over a scene of the banner on thread `open`'s page. */
+const sceneOf = (
+  open: number,
+  threads: ReadonlyArray<ThreadShell>,
+  steps: Parameters<typeof runScene>[1]
+) => {
+  runScene((h) => [parentBanner(modelOf(open, threads), h)], steps);
+};
+
+const banner = Locator.testId("parent-banner");
+
+const child = Locator.testId("parent-banner-child");
+
+const open = Locator.testId("parent-banner-open");
 
 describe("the parent banner", () => {
   it("names a child that needs approval and opens it", () => {
@@ -62,36 +74,31 @@ describe("the parent banner", () => {
       childOf(2, "Fetch the page", approval(2)),
     ];
 
-    Scene.scene(
-      sceneOf(PARENT, threads),
-      given,
-      Scene.expect(Scene.testId("parent-banner")).toHaveAttr(
-        "data-request",
-        "approval"
-      ),
-      Scene.expect(Scene.testId("parent-banner")).toContainText(
-        "Subagent · Approval"
-      ),
-      Scene.expect(Scene.testId("parent-banner-child")).toHaveText(
-        "Fetch the page"
-      ),
-      Scene.expect(Scene.testId("parent-banner-child")).toHaveAttr(
-        "href",
-        threadRouter({ threadId: rowId(2) })
-      ),
-      Scene.expect(Scene.testId("parent-banner-child")).toHaveClass(
-        "pointer-coarse:min-h-(--hit-target)"
-      ),
-      Scene.expect(Scene.testId("parent-banner-open")).toHaveText("Open"),
-      Scene.expect(Scene.testId("parent-banner-open")).toHaveAttr(
-        "href",
-        threadRouter({ threadId: rowId(2) })
-      ),
+    sceneOf(PARENT, threads, (scene) => {
+      scene
+        .expect(banner)
+        .toHaveAttribute("data-request", "approval")
+        .expect(Locator.attr("data-slot", "parent-banner-title"))
+        .toHaveText("Subagent · Approval")
+        .expect(child)
+        .toHaveText("Fetch the page")
+        .expect(child)
+        .toHaveAttribute("href", threadHref(rowId(2)))
+        .expect(
+          Locator.and(
+            child,
+            Locator.className("pointer-coarse:min-h-(--hit-target)")
+          )
+        )
+        .toExist()
+        .expect(open)
+        .toHaveText("Open")
+        .expect(open)
+        .toHaveAttribute("href", threadHref(rowId(2)));
+
       // The banner draws links only: it sends nothing of its own.
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("names every asking child, and opens the first one's question", () => {
@@ -101,13 +108,13 @@ describe("the parent banner", () => {
       childOf(3, "Fetch the page", approval(3)),
     ];
 
-    const banner = parentBannerFor(modelOf(PARENT, threads));
+    const found = parentBannerFor(modelOf(PARENT, threads));
 
     assert.deepStrictEqual(
-      Option.map(banner, (found) => [
-        found.title,
-        found.children.map((child) => child.title),
-        found.request,
+      Option.map(found, (each) => [
+        each.title,
+        each.children.map((row) => row.title),
+        each.request,
       ]),
       Option.some([
         "2 subagents need you",
@@ -116,22 +123,21 @@ describe("the parent banner", () => {
       ])
     );
 
-    Scene.scene(
-      sceneOf(PARENT, threads),
-      given,
-      Scene.expect(Scene.testId("parent-banner")).toContainText(
-        "Pick a folder (Input), Fetch the page (Approval)"
-      ),
-      Scene.expect(Scene.testId("parent-banner-open")).toHaveText("Open")
-    );
+    sceneOf(PARENT, threads, (scene) => {
+      scene
+        .expect(banner)
+        .toHaveText(/Pick a folder \(Input\), Fetch the page \(Approval\)/u)
+        .expect(open)
+        .toHaveText("Open");
+    });
   });
 
   it("hides while the parent asks the user, on the child's page, and when nothing asks", () => {
-    const child = childOf(2, "Pick a folder");
+    const asker = childOf(2, "Pick a folder");
 
     const cases: ReadonlyArray<[number, ReadonlyArray<ThreadShell>]> = [
-      [PARENT, [shellRow(PARENT, asking("esc-1")), child]],
-      [2, [shellRow(PARENT), child]],
+      [PARENT, [shellRow(PARENT, asking("esc-1")), asker]],
+      [2, [shellRow(PARENT), asker]],
       [
         PARENT,
         [
@@ -142,14 +148,12 @@ describe("the parent banner", () => {
       [PARENT, []],
     ];
 
-    for (const [open, threads] of cases) {
-      assert.isTrue(Option.isNone(parentBannerFor(modelOf(open, threads))));
+    for (const [page, threads] of cases) {
+      assert.isTrue(Option.isNone(parentBannerFor(modelOf(page, threads))));
 
-      Scene.scene(
-        sceneOf(open, threads),
-        given,
-        Scene.expect(Scene.testId("parent-banner")).not.toExist()
-      );
+      sceneOf(page, threads, (scene) => {
+        scene.expect(banner).toBeAbsent();
+      });
     }
 
     assert.isTrue(

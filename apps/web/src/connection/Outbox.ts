@@ -28,10 +28,17 @@ import {
   ShellCommand,
 } from "@cairn/protocol/ShellCommands";
 import { SendInput } from "@cairn/protocol/Thread";
-import { Array, Duration, Match, Option, Predicate, Schema } from "effect";
-import type { Effect } from "effect";
-import type { KeyValueStore } from "effect/persistence";
-import { defineTaggedUnion } from "foldkit/schema";
+import {
+  Array,
+  Duration,
+  Effect,
+  Match,
+  Option,
+  Predicate,
+  Schema,
+} from "effect";
+import { KeyValueStore } from "effect/persistence";
+import { UiSchema } from "effect/ui";
 
 import {
   applyListChanges,
@@ -48,7 +55,7 @@ import type { LastRead, Loaded, Synced } from "../storage/TabChanges.ts";
 // literal, and an older build keeps the items it cannot decode as stored (`TabChanges.ts`); change
 // what a stored field means, or the list's outer shape, and bump `OUTBOX_STORAGE_KEY`'s version.
 /** One mutation waiting for the brain's acknowledgement. */
-export const OutboxItem = defineTaggedUnion({
+export const OutboxItem = UiSchema.TaggedEnum({
   /**
    * `thread.send`, idempotent by its input's `requestId`. `attachments` are the refs of the
    * attachments it carries (its input names only their ids), which never go to the brain.
@@ -282,6 +289,12 @@ export const readOutbox: Effect.Effect<
   KeyValueStore.KeyValueStore
 > = readShared(OUTBOX_STORAGE_KEY, persistedOutbox);
 
+/** Reads the saved outbox from `store`, for Commands whose Layer captured it. */
+export const readOutboxFrom = (
+  store: KeyValueStore.KeyValueStore
+): Effect.Effect<Loaded<ReadonlyArray<OutboxItem>>> =>
+  Effect.provideService(readOutbox, KeyValueStore.KeyValueStore, store);
+
 const outboxChanges = listChanges(outboxKey);
 
 const applyOutboxChanges = applyListChanges(outboxKey);
@@ -307,6 +320,19 @@ export const saveOutbox = (
     persistedOutbox,
     read,
     mergeList(outboxKey)(base, outbox)
+  );
+
+/** Saves the outbox to `store`, for Commands whose Layer captured it. */
+export const saveOutboxTo = (
+  store: KeyValueStore.KeyValueStore,
+  base: ReadonlyArray<OutboxItem>,
+  read: Option.Option<LastRead>,
+  outbox: ReadonlyArray<OutboxItem>
+): Effect.Effect<Option.Option<Synced<ReadonlyArray<OutboxItem>>>> =>
+  Effect.provideService(
+    saveOutbox(base, read, outbox),
+    KeyValueStore.KeyValueStore,
+    store
   );
 
 /**

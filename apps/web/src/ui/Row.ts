@@ -7,11 +7,11 @@
 // States: rest, hover, current (the open one, `aria-current`), emphasised (unseen work, a stronger
 // title), and disabled.
 
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
-import * as FoldkitButton from "@foldkit/ui/button";
 import { Option } from "effect";
-import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
+import { Button } from "effect/ui/kit";
 
+import type { Child } from "./Child.ts";
 import {
   DISABLED,
   FEEDBACK_MOTION,
@@ -24,38 +24,37 @@ import {
 import { classNames } from "./ClassNames.ts";
 
 /** A row's state and click. */
-export interface RowConfig<Message> {
+export interface RowConfig<Msg> {
   /** What a click on the row's main area sends. */
-  readonly onClick: Option.Option<Message>;
+  readonly onClick: Option.Option<Msg>;
   /** The open one in its list (`aria-current`). */
   readonly isCurrent: boolean;
   /** Has something the user has not seen: a stronger title. */
   readonly isEmphasised: boolean;
   readonly isDisabled: boolean;
   /** More attributes on the row: test ids, hooks, `data-hover` and `data-focus`. */
-  readonly attributes: ReadonlyArray<Attribute<Message>>;
+  readonly attributes?: Html.Attributes | undefined;
 }
 
 /** A plain row: not current, no click. Spread over it to configure one. */
-export const rowDefaults = <Message>(): RowConfig<Message> => ({
+export const rowDefaults = <Msg>(): RowConfig<Msg> => ({
   onClick: Option.none(),
   isCurrent: false,
   isEmphasised: false,
   isDisabled: false,
-  attributes: [],
 });
 
 /** What a row shows. */
-export interface RowContent {
+export interface RowContent<Msg = never, R = never> {
   /** A status mark or avatar before the title. */
-  readonly leading: Option.Option<Html>;
+  readonly leading: Option.Option<Child<Msg, R>>;
   readonly title: string;
   /** Quiet words after the title: a time, a count, a project. */
   readonly meta: Option.Option<string>;
   /** A key hint, hidden on a coarse pointer. */
-  readonly hint: Option.Option<Html>;
+  readonly hint: Option.Option<Child<Msg, R>>;
   /** Actions after the row's main area, each its own button. */
-  readonly trailing: ReadonlyArray<Html>;
+  readonly trailing: ReadonlyArray<Child<Msg, R>>;
 }
 
 const ROW =
@@ -70,75 +69,50 @@ const MAIN = classNames(
 );
 
 /** A list row: its main area is one button; trailing actions sit beside it. */
-export const row = <Message>(
-  h: HtmlBuilder<Message>,
-  config: RowConfig<Message>,
-  content: RowContent
-): Html =>
-  h.div(
-    [h.DataAttribute("slot", "row"), h.Class(ROW)],
-    [
-      FoldkitButton.view(
-        {
-          isDisabled: config.isDisabled,
-          ...Option.match(config.onClick, {
-            onNone: () => ({}),
-            onSome: (onClick) => ({ onClick }),
-          }),
-          toView: (attributes) =>
-            h.button(
-              [
-                ...attributes.button,
-                h.DataAttribute("slot", "row-main"),
-                ...onlyIf(config.isCurrent, h.AriaCurrent("true")),
-                ...config.attributes,
-                h.Class(MAIN),
-              ],
-              [
-                Option.getOrElse(content.leading, () => h.empty),
-                h.span(
-                  [
-                    h.Class(
-                      classNames(
-                        "min-w-0 flex-1 truncate",
-                        TYPE.ui,
-                        config.isEmphasised ? WEIGHT_STRONG : WEIGHT_MEDIUM
-                      )
-                    ),
-                  ],
-                  [content.title]
-                ),
-                Option.match(content.meta, {
-                  onNone: () => h.empty,
-                  onSome: (meta) =>
-                    h.span(
-                      [
-                        h.Class(
-                          classNames(
-                            "shrink-0 tabular-nums text-ink-3",
-                            TYPE.small
-                          )
-                        ),
-                      ],
-                      [meta]
-                    ),
-                }),
-                Option.match(content.hint, {
-                  onNone: () => h.empty,
-                  onSome: (hint) =>
-                    h.span(
-                      [
-                        h.DataAttribute("slot", "row-hint"),
-                        h.Class("shrink-0 pointer-coarse:hidden"),
-                      ],
-                      [hint]
-                    ),
-                }),
-              ]
-            ),
-        },
-        h
-      ),
-      ...content.trailing,
-    ]
-  );
+export const row = <Msg, R = never>(
+  h: Html.H<Msg>,
+  config: RowConfig<Msg>,
+  content: RowContent<Msg, R>
+) => {
+  const mainBase = Button(h, {
+    props: {
+      disabled: config.isDisabled,
+      focusableWhenDisabled: true,
+      type: "button",
+    },
+    onPress: Option.getOrUndefined(config.onClick),
+  })
+    .attr("data-slot", "row-main")
+    .attr("aria-current", config.isCurrent ? "true" : undefined);
+
+  const main = (
+    config.attributes === undefined
+      ? mainBase
+      : mainBase.attrs(config.attributes)
+  )
+    .class(MAIN)
+    .children(
+      Option.getOrUndefined(content.leading),
+      h.span
+        .class(
+          "min-w-0 flex-1 truncate",
+          TYPE.ui,
+          config.isEmphasised ? WEIGHT_STRONG : WEIGHT_MEDIUM
+        )
+        .children(content.title),
+      Option.isSome(content.meta) &&
+        h.span
+          .class("shrink-0 tabular-nums text-ink-3", TYPE.small)
+          .children(content.meta.value),
+      Option.isSome(content.hint) &&
+        h.span
+          .attr("data-slot", "row-hint")
+          .class("shrink-0 pointer-coarse:hidden")
+          .children(content.hint.value)
+    );
+
+  return h.div
+    .attr("data-slot", "row")
+    .class(ROW)
+    .children(main, ...content.trailing);
+};

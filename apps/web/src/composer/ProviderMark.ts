@@ -28,7 +28,7 @@
 // DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
 // OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { classNames } from "../ui/ClassNames.ts";
 
@@ -106,56 +106,60 @@ const DRAWN: Readonly<Record<Exclude<ProviderMarkKind, "initial">, DrawnMark>> =
   };
 
 /**
+ * The mark's own attributes. `focusable` is an SVG 1.2 attribute the builder does not list, so
+ * they go as a plain record, which it takes as is.
+ */
+const svgAttributes = (viewBox: string) =>
+  Object.fromEntries([
+    ["viewBox", viewBox],
+    ["preserveAspectRatio", "xMidYMid"],
+    ["aria-hidden", "true"],
+    ["focusable", "false"],
+  ]);
+
+/**
  * `provider`'s mark, sized by `className` (`size-4` and the like). Decorative: the name of the
  * provider or its model is always beside it, or in the control's label.
  */
-export const providerMark = <Message>(
-  h: HtmlBuilder<Message>,
+export const providerMark = <Msg>(
+  h: Html.H<Msg>,
   provider: string,
   label: string,
   className: string
-): Html => {
+) => {
   const kind = providerMarkKind(provider);
 
   if (kind === "initial") {
-    return h.span(
-      [
-        h.DataAttribute("provider-mark", kind),
-        h.AriaHidden(true),
-        h.Class(
-          classNames(
-            "inline-flex shrink-0 items-center justify-center rounded-(--radius-small) border border-current font-semibold text-[0.6rem] uppercase leading-none",
-            className
-          )
-        ),
-      ],
-      [label.trim().charAt(0).toUpperCase()]
-    );
+    return h.span
+      .attrs({ "data-provider-mark": kind, "aria-hidden": "true" })
+      .class(
+        classNames(
+          "inline-flex shrink-0 items-center justify-center rounded-(--radius-small) border border-current font-semibold text-[0.6rem] uppercase leading-none",
+          className
+        )
+      )
+      .children(label.trim().charAt(0).toUpperCase());
   }
 
   const mark = DRAWN[kind];
 
-  return h.span(
-    [h.DataAttribute("provider-mark", kind), h.Class("inline-flex shrink-0")],
-    [
-      h.svg(
-        [
-          h.Attribute("viewBox", mark.viewBox),
-          h.Attribute("preserveAspectRatio", "xMidYMid"),
-          h.Attribute("aria-hidden", "true"),
-          h.Attribute("focusable", "false"),
-          h.Class(classNames("shrink-0", className)),
-        ],
-        mark.paths.map((path) =>
-          h.path([
-            h.Attribute("d", path.d),
-            h.Attribute("fill", path.fill),
-            h.Attribute("fill-opacity", path.opacity),
-            h.Attribute("fill-rule", path.rule),
-            h.Attribute("clip-rule", path.rule),
-          ])
+  return h.span
+    .attr("data-provider-mark", kind)
+    .class("inline-flex shrink-0")
+    .children(
+      h.svg
+        .attrs(svgAttributes(mark.viewBox))
+        .class(classNames("shrink-0", className))
+        .children(
+          ...mark.paths.map((path) =>
+            h.path.attrs({
+              d: path.d,
+              fill: path.fill,
+              "fill-opacity": path.opacity,
+              "fill-rule": path.rule,
+              "clip-rule": path.rule,
+            })
+          )
         )
-      ),
-    ]
-  );
+    );
 };

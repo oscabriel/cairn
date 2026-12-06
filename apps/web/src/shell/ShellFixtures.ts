@@ -147,5 +147,5 @@ export const shellModelOn = (route: AppRoute): Model =>
 
 /** The shell Model on the project thread. */
 export const onProjectThread: Model = shellModelOn(
-  AppRoute.Thread({ threadId: PROJECT_THREAD })
+  AppRoute.Thread({ params: { threadId: PROJECT_THREAD } })
 );

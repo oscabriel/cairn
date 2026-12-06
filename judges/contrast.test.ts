@@ -1040,9 +1040,8 @@ const ALLOWED_CLASSIC = {
     "text-foreground",
   ],
   // View code never drawn in the frame: the classic diff panel, off behind
-  // diff/Panel.ts's DIFF_PANEL_ENABLED (its view is only the panel's lazy import and its
-  // placeholder is drawn only while the panel is on), the classic stat label only that panel draws,
-  // and the classic button classes only it draws.
+  // diff/Panel.ts's DIFF_PANEL_ENABLED (its view is only the panel's lazy import), the classic stat
+  // label only that panel draws, and the classic button classes only it draws.
   "apps/web/src/diff/Card.ts": ["text-diff-addition", "text-diff-deletion"],
   "apps/web/src/diff/View.ts": [
     "bg-diff-addition",
@@ -1054,13 +1053,13 @@ const ALLOWED_CLASSIC = {
     "text-muted-foreground",
     "border-ring",
     "border-border",
+    "text-muted-foreground",
+    "text-muted-foreground",
     "bg-secondary",
     "text-foreground",
     "text-muted-foreground",
     "bg-card",
     "text-muted-foreground",
-    "text-muted-foreground",
-    "text-muted-foreground",
     "bg-accent",
     "bg-accent",
     "text-foreground",
@@ -1069,18 +1068,14 @@ const ALLOWED_CLASSIC = {
     "text-foreground",
     "text-muted-foreground",
     "text-foreground",
+    "text-muted-foreground",
     "text-muted-foreground",
     "text-destructive-foreground",
-    "text-muted-foreground",
     "bg-background",
     "bg-accent",
     "text-foreground",
     "text-muted-foreground",
     "text-foreground",
-  ],
-  "apps/web/src/page/thread/DiffPanel.ts": [
-    "bg-background",
-    "text-muted-foreground",
   ],
   "apps/web/src/diff/PanelButton.ts": [
     "ring-ring",

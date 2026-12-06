@@ -11,16 +11,17 @@ import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { ConversationView } from "@cairn/protocol/Thread";
-import { Option, Predicate, Schema } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Option, Schema } from "effect";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
-import type { Message } from "./Message.ts";
+import { Message } from "./Message.ts";
 import { freshUi } from "./Model.ts";
 import type { ThreadUi } from "./Model.ts";
 import { transcriptOf } from "./Rows.ts";
 import type { ListItem } from "./Rows.ts";
+import { rowScene } from "./RowScene.ts";
 import { rowView } from "./RowView.ts";
 import type { SubagentShells } from "./Subagents.ts";
 import { subagentShellsOf, withSubagentItems } from "./Subagents.ts";
@@ -213,25 +214,15 @@ const groupOf = (items: ReadonlyArray<ListItem>): ListItem => {
   return group;
 };
 
-interface Sent {
-  readonly sent: ReadonlyArray<string>;
-}
+/** A toggle names its group; any other message, its tag. */
+const sentOf = (message: Message): string =>
+  Message.guards.ToggledWorkGroup(message) ? message.groupId : message._tag;
 
-const app = (item: ListItem, shells: SubagentShells) => ({
-  update: (model: Sent, message: Message) => ({
-    model: {
-      sent: [
-        ...model.sent,
-        Predicate.isTagged(message, "ToggledWorkGroup")
-          ? message.groupId
-          : message._tag,
-      ],
-    },
-  }),
-  view: (model: Sent, h: HtmlBuilder<Message>): Html =>
-    h.div(
-      [],
-      [
+/** A scene of `item` drawn by the row view, with `shells` for its subagent rows. */
+const sceneOf = (item: ListItem, shells: Option.Option<SubagentShells>) =>
+  HtmlScene.make(
+    rowScene(
+      (h) =>
         rowView(h, item, {
           threadId: PARENT,
           workspaceRoot: Option.none(),
@@ -242,14 +233,23 @@ const app = (item: ListItem, shells: SubagentShells) => ({
           retryPrompt: Option.none(),
           history: "idle",
           historyCursor: Option.none(),
-          subagents: Option.some(shells),
+          subagents: shells,
         }),
-        h.output([h.DataAttribute("testid", "sent")], [model.sent.join(",")]),
-      ]
+      sentOf
     ),
-});
+    {}
+  );
 
-const given = Scene.given<Sent>({ sent: [] });
+const group = Locator.testId("subagent-group");
+
+const tally = Locator.attr("data-slot", "subagent-tally");
+
+const parentTitle = Locator.attr("data-slot", "parent-title");
+
+const child = (id: number) => Locator.attr("data-child-thread-id", childId(id));
+
+/** A class token among an element's classes. */
+const hasClass = (name: string) => new RegExp(`(?:^|\\s)${name}(?:\\s|$)`, "u");
 
 const ui = freshUi(Option.some(PARENT));
 
@@ -269,7 +269,7 @@ describe("the subagent rows", () => {
     );
 
     const kinds = items.map((item) => item.kind);
-    const group = kinds.indexOf("subagents");
+    const groupAt = kinds.indexOf("subagents");
 
     const answer = items.findIndex(
       (item) =>
@@ -277,112 +277,108 @@ describe("the subagent rows", () => {
     );
 
     expect(kinds.filter((kind) => kind === "subagents")).toHaveLength(1);
-    expect(group).toBeGreaterThan(0);
-    expect(group).toBeLessThan(answer);
+    expect(groupAt).toBeGreaterThan(0);
+    expect(groupAt).toBeLessThan(answer);
     expect(
-      items.slice(group + 1, answer).every((item) => item.kind !== "work")
+      items.slice(groupAt + 1, answer).every((item) => item.kind !== "work")
     ).toBeTruthy();
   });
 
-  it("folds three children behind one line that toggles through the transcript", () => {
-    const item = groupOf(
-      itemsOf(
-        stateOf(
-          parentView({
-            "cairn.approvals": {
-              items: Object.fromEntries(
-                [0, 1, 2].map((i) => [`call-${String(i)}`, brief(i, {})])
-              ),
-            },
-          })
-        ),
-        ui
-      )
-    );
+  it.effect(
+    "folds three children behind one line that toggles through the transcript",
+    () => {
+      const item = groupOf(
+        itemsOf(
+          stateOf(
+            parentView({
+              "cairn.approvals": {
+                items: Object.fromEntries(
+                  [0, 1, 2].map((i) => [`call-${String(i)}`, brief(i, {})])
+                ),
+              },
+            })
+          ),
+          ui
+        )
+      );
 
-    Scene.scene(
-      app(item, shellsOf([])),
-      given,
-      Scene.expect(Scene.testId("subagent-group")).toHaveAttr(
-        "data-count",
-        "3"
-      ),
-      Scene.expect(Scene.testId("subagent-group")).toHaveAttr(
-        "data-active",
-        "true"
-      ),
-      Scene.expect(Scene.testId("subagent-group-toggle")).toContainText(
-        "3 subagents"
-      ),
-      Scene.expect(Scene.selector('[data-slot="subagent-tally"]')).toHaveText(
-        "3 need you"
-      ),
-      Scene.expect(Scene.testId("subagent-row")).not.toExist(),
-      Scene.click(Scene.testId("subagent-group-toggle")),
-      Scene.expect(Scene.testId("sent")).toHaveText("subagents:c0"),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
-    );
-  });
+      return Effect.gen(function* () {
+        const scene = yield* sceneOf(item, Option.some(shellsOf([])));
 
-  it("links each started child to its thread, its state from its own row", () => {
-    const view = parentView({
-      "cairn.approvals": {
-        items: Object.fromEntries(
-          [0, 1, 2].map((i) => [
-            `call-${String(i)}`,
-            brief(i, {
-              status: "accepted",
-              started: { childThreadId: childId(11 + i) },
-            }),
-          ])
-        ),
-      },
-      "cairn.subagents": {
-        items: {
-          a: registryItem(0, SETTLED),
-          b: registryItem(1, {}),
-          c: registryItem(2, {}),
+        scene
+          .expect(group)
+          .toHaveAttribute("data-count", "3")
+          .expect(group)
+          .toHaveAttribute("data-active", "true")
+          .expect(Locator.testId("subagent-group-toggle"))
+          .toHaveText(/3 subagents/u)
+          .expect(tally)
+          .toHaveText("3 need you")
+          .expect(Locator.testId("subagent-row"))
+          .toBeAbsent()
+          .click(Locator.testId("subagent-group-toggle"))
+          .expect(Locator.testId("sent"))
+          .toHaveText("subagents:c0")
+          .expectNone();
+      });
+    }
+  );
+
+  it.effect(
+    "links each started child to its thread, its state from its own row",
+    () => {
+      const view = parentView({
+        "cairn.approvals": {
+          items: Object.fromEntries(
+            [0, 1, 2].map((i) => [
+              `call-${String(i)}`,
+              brief(i, {
+                status: "accepted",
+                started: { childThreadId: childId(11 + i) },
+              }),
+            ])
+          ),
         },
-      },
-    });
+        "cairn.subagents": {
+          items: {
+            a: registryItem(0, SETTLED),
+            b: registryItem(1, {}),
+            c: registryItem(2, {}),
+          },
+        },
+      });
 
-    const expanded = { ...ui, expandedWorkGroupIds: ["subagents:c0"] };
-    const item = groupOf(itemsOf(stateOf(view), expanded));
+      const expanded = { ...ui, expandedWorkGroupIds: ["subagents:c0"] };
+      const item = groupOf(itemsOf(stateOf(view), expanded));
 
-    const shells = shellsOf([
-      shellRow(11),
-      shellRow(12, { activity: "running" }),
-      shellRow(13, { activity: "failed", lastError: Option.some("boom") }),
-    ]);
+      const shells = shellsOf([
+        shellRow(11),
+        shellRow(12, { activity: "running" }),
+        shellRow(13, { activity: "failed", lastError: Option.some("boom") }),
+      ]);
 
-    Scene.scene(
-      app(item, shells),
-      given,
-      Scene.expectAll(Scene.all.testId("subagent-row")).toHaveCount(3),
-      Scene.expect(
-        Scene.selector(`[data-child-thread-id="${childId(11)}"]`)
-      ).toHaveAttr("href", `/t/${childId(11)}`),
-      Scene.expect(
-        Scene.selector(`[data-child-thread-id="${childId(11)}"]`)
-      ).toHaveAttr("data-state", "done"),
-      Scene.expect(
-        Scene.selector(`[data-child-thread-id="${childId(12)}"]`)
-      ).toHaveAttr("data-state", "working"),
-      Scene.expect(
-        Scene.selector(`[data-child-thread-id="${childId(13)}"]`)
-      ).toHaveAttr("data-state", "failed"),
-      Scene.expect(Scene.selector('[data-slot="subagent-tally"]')).toHaveText(
-        "1 working · 1 done · 1 failed"
-      ),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
-    );
-  });
+      return Effect.gen(function* () {
+        const scene = yield* sceneOf(item, Option.some(shells));
 
-  it("dims a folded group once none of its children works", () => {
+        scene
+          .expect(Locator.testId("subagent-row"))
+          .toHaveCount(3)
+          .expect(child(11))
+          .toHaveAttribute("href", `/t/${childId(11)}`)
+          .expect(child(11))
+          .toHaveAttribute("data-state", "done")
+          .expect(child(12))
+          .toHaveAttribute("data-state", "working")
+          .expect(child(13))
+          .toHaveAttribute("data-state", "failed")
+          .expect(tally)
+          .toHaveText("1 working · 1 done · 1 failed")
+          .expectNone();
+      });
+    }
+  );
+
+  it.effect("dims a folded group once none of its children works", () => {
     const view = parentView({
       "cairn.approvals": {
         items: Object.fromEntries(
@@ -401,116 +397,97 @@ describe("the subagent rows", () => {
       },
     });
 
-    Scene.scene(
-      app(
+    return Effect.gen(function* () {
+      const scene = yield* sceneOf(
         groupOf(itemsOf(stateOf(view), ui)),
-        shellsOf([shellRow(11), shellRow(12), shellRow(13)])
-      ),
-      given,
-      Scene.expect(Scene.testId("subagent-group")).toHaveAttr(
-        "data-active",
-        "false"
-      ),
-      Scene.expect(Scene.testId("subagent-group")).toHaveClass("text-ink-3"),
-      Scene.expect(Scene.selector('[data-slot="subagent-tally"]')).toHaveText(
-        "3 done"
-      ),
-      Scene.expect(Scene.selector('[data-slot="subagent-meta"]')).toHaveText(
-        "12s"
-      ),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
-    );
-  });
+        Option.some(shellsOf([shellRow(11), shellRow(12), shellRow(13)]))
+      );
 
-  it("heads a child's transcript with the way back, below the history control", () => {
-    const view = Schema.decodeSync(ConversationView)({
-      conversation: { id: 2 },
-      entries: [],
-      docs: {
-        "cairn.child": {
-          key: "call-0",
-          parentThreadId: PARENT,
-          parentConversationId: 1,
-          rootThreadId: PARENT,
-          depth: 1,
-        },
-      },
+      scene
+        .expect(group)
+        .toHaveAttribute("data-active", "false")
+        .expect(group)
+        .toHaveAttribute("class", hasClass("text-ink-3"))
+        .expect(tally)
+        .toHaveText("3 done")
+        .expect(Locator.attr("data-slot", "subagent-meta"))
+        .toHaveText("12s")
+        .expectNone();
     });
+  });
 
-    const items = itemsOf(
-      stateOf(view, true),
-      freshUi(Option.some(childId(11)))
-    );
+  it.effect(
+    "heads a child's transcript with the way back, below the history control",
+    () => {
+      const view = Schema.decodeSync(ConversationView)({
+        conversation: { id: 2 },
+        entries: [],
+        docs: {
+          "cairn.child": {
+            key: "call-0",
+            parentThreadId: PARENT,
+            parentConversationId: 1,
+            rootThreadId: PARENT,
+            depth: 1,
+          },
+        },
+      });
 
-    expect(items.map((item) => item.kind)).toStrictEqual([
-      "history",
-      "parent-link",
-    ]);
+      const items = itemsOf(
+        stateOf(view, true),
+        freshUi(Option.some(childId(11)))
+      );
 
-    const [, link] = items;
+      expect(items.map((item) => item.kind)).toStrictEqual([
+        "history",
+        "parent-link",
+      ]);
 
-    if (link === undefined) {
-      throw new Error("no way back");
+      const [, link] = items;
+
+      if (link === undefined) {
+        throw new Error("no way back");
+      }
+
+      return Effect.gen(function* () {
+        const scene = yield* sceneOf(link, Option.some(shellsOf([])));
+
+        scene
+          .expect(Locator.testId("subagent-parent-link"))
+          .toHaveAttribute("href", `/t/${PARENT}`)
+          .expect(parentTitle)
+          .toHaveText("Plan the port")
+          .expect(parentTitle)
+          .toHaveAttribute("class", hasClass("truncate"));
+      });
     }
+  );
 
-    Scene.scene(
-      app(link, shellsOf([])),
-      given,
-      Scene.expect(Scene.testId("subagent-parent-link")).toHaveAttr(
-        "href",
-        `/t/${PARENT}`
-      ),
-      Scene.expect(Scene.selector('[data-slot="parent-title"]')).toHaveText(
-        "Plan the port"
-      ),
-      Scene.expect(Scene.selector('[data-slot="parent-title"]')).toHaveClass(
-        "truncate"
-      )
-    );
-  });
+  it.effect(
+    "draws nothing for a subagent item without the shell rows, as on classic",
+    () => {
+      const item = groupOf(
+        itemsOf(
+          stateOf(
+            parentView({
+              "cairn.approvals": {
+                items: Object.fromEntries(
+                  [0, 1, 2].map((i) => [`call-${String(i)}`, brief(i, {})])
+                ),
+              },
+            })
+          ),
+          ui
+        )
+      );
 
-  it("draws nothing for a subagent item without the shell rows, as on classic", () => {
-    const item = groupOf(
-      itemsOf(
-        stateOf(
-          parentView({
-            "cairn.approvals": {
-              items: Object.fromEntries(
-                [0, 1, 2].map((i) => [`call-${String(i)}`, brief(i, {})])
-              ),
-            },
-          })
-        ),
-        ui
-      )
-    );
+      return Effect.gen(function* () {
+        const scene = yield* sceneOf(item, Option.none());
 
-    Scene.scene(
-      {
-        update: (model: Sent) => ({ model }),
-        view: (_model: Sent, h: HtmlBuilder<Message>): Html =>
-          rowView(h, item, {
-            threadId: PARENT,
-            workspaceRoot: Option.none(),
-            highlightedLanguages: [],
-            highlightedCode: 0,
-            copiedRowId: Option.none(),
-            expanded: false,
-            retryPrompt: Option.none(),
-            history: "idle",
-            historyCursor: Option.none(),
-            subagents: Option.none(),
-          }),
-      },
-      given,
-      Scene.expect(Scene.testId("subagent-group")).not.toExist(),
-      Scene.tap(({ commands }) => {
-        expect(commands).toHaveLength(0);
-      })
-    );
-  });
+        scene.expect(group).toBeAbsent().expectNone();
+      });
+    }
+  );
 
   it("keeps one array while nothing it reads changed", () => {
     const state = stateOf(parentView({}));
@@ -538,24 +515,24 @@ describe("the shell rows the subagent rows read", () => {
       rootThreadId: parent.id,
     });
 
-    const child = shellRow(11, { lineage });
+    const childShell = shellRow(11, { lineage });
     const other = shellRow(5);
 
     const snapshot = {
       snapshotSequence: 1,
       projects: [],
-      threads: [parent, child, other],
+      threads: [parent, childShell, other],
     };
 
     const first = subagentShellsOf(Option.some(snapshot), parent.id);
 
-    expect([...first.children.keys()]).toStrictEqual([child.id]);
+    expect([...first.children.keys()]).toStrictEqual([childShell.id]);
 
     // An unrelated row changed: the same object.
     const second = subagentShellsOf(
       Option.some({
         ...snapshot,
-        threads: [parent, child, shellRow(5, { title: "Renamed" })],
+        threads: [parent, childShell, shellRow(5, { title: "Renamed" })],
       }),
       parent.id
     );
@@ -578,7 +555,7 @@ describe("the shell rows the subagent rows read", () => {
 
     // From the child: its parent's title for the way back.
     expect(
-      subagentShellsOf(Option.some(snapshot), child.id).parentTitle
+      subagentShellsOf(Option.some(snapshot), childShell.id).parentTitle
     ).toStrictEqual(Option.some("Plan the port"));
   });
 });

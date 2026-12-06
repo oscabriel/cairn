@@ -239,6 +239,12 @@ export const readDrafts: Effect.Effect<
   KeyValueStore.KeyValueStore
 > = readShared(DRAFTS_STORAGE_KEY, persistedDrafts);
 
+/** Reads every saved draft from `store`, for Commands whose Layer captured it. */
+export const readDraftsFrom = (
+  store: KeyValueStore.KeyValueStore
+): Effect.Effect<Loaded<Record<string, Draft>>> =>
+  Effect.provideService(readDrafts, KeyValueStore.KeyValueStore, store);
+
 const draftEquivalence = Schema.toEquivalence(Draft);
 
 const draftChanges = recordChanges(draftEquivalence);
@@ -266,6 +272,19 @@ export const saveDrafts = (
     mergeRecord(draftEquivalence)(base, drafts)
   );
 
+/** Writes the drafts to `store`, for Commands whose Layer captured it. */
+export const saveDraftsTo = (
+  store: KeyValueStore.KeyValueStore,
+  base: Record<string, Draft>,
+  read: Option.Option<LastRead>,
+  drafts: Record<string, Draft>
+): Effect.Effect<Option.Option<Synced<Record<string, Draft>>>> =>
+  Effect.provideService(
+    saveDrafts(base, read, drafts),
+    KeyValueStore.KeyValueStore,
+    store
+  );
+
 /**
  * This tab's drafts once storage holds `stored`: what it changed since `written` (the drafts it
  * last wrote or read) stays, and every other draft is as stored, so other tabs' writes show here.
@@ -291,6 +310,17 @@ export const loadSettings = (
     });
   }).pipe(Effect.orElseSucceed(() => fallback));
 
+/** Reads the composer's settings from `store`, for Commands whose Layer captured it. */
+export const loadSettingsFrom = (
+  store: KeyValueStore.KeyValueStore,
+  fallback: ComposerSettings
+): Effect.Effect<ComposerSettings> =>
+  Effect.provideService(
+    loadSettings(fallback),
+    KeyValueStore.KeyValueStore,
+    store
+  );
+
 /** Writes the composer's settings; false when storage refused. */
 export const saveSettings = (
   settings: ComposerSettings
@@ -303,3 +333,14 @@ export const saveSettings = (
 
     return true;
   }).pipe(Effect.orElseSucceed(() => false));
+
+/** Writes the composer's settings to `store`, for Commands whose Layer captured it. */
+export const saveSettingsTo = (
+  store: KeyValueStore.KeyValueStore,
+  settings: ComposerSettings
+): Effect.Effect<boolean> =>
+  Effect.provideService(
+    saveSettings(settings),
+    KeyValueStore.KeyValueStore,
+    store
+  );

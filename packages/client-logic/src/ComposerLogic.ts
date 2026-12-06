@@ -89,8 +89,8 @@ const IME_COMPOSITION_KEY_CODE = 229;
 /**
  * True when a keydown belongs to an IME composition: while it composes, or the keydown that
  * confirms it, which some browsers (Safari) send with keyCode 229 and `isComposing` false. Such a
- * key never sends, picks a menu item or types into the composer. Foldkit's
- * `isImeCompositionKeydown` and t3code's composer-logic.ts read the same two fields.
+ * key never sends, picks a menu item or types into the composer. t3code's composer-logic.ts reads
+ * the same two fields.
  */
 export const isImeCompositionKey = (event: ComposerKeyEvent): boolean =>
   event.isComposing || event.keyCode === IME_COMPOSITION_KEY_CODE;

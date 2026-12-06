@@ -36,7 +36,12 @@
           "effect/rpc",
           "effect/schema",
           "effect/socket",
-          "effect/sql"
+          "effect/sql",
+          "effect/ui",
+          "effect/ui/html",
+          "effect/ui/html/testing",
+          "effect/ui/kit",
+          "effect/ui/testing"
         ]
       }
     ]

@@ -1,13 +1,17 @@
-// The thread page's state: which thread it shows, the connection it may stream over (told by the
-// root on every change), and the client's copy of the thread's projected view.
+// The thread page's state and what the root passes it. The Model holds which thread it shows, the
+// connection it may stream over (followed from its props), the client's copy of the thread's
+// projected view and the diff panel's opening. The transcript and the diff panel are components of
+// their own and hold the rest of their state themselves.
 
 import { ThreadId } from "@cairn/protocol/Ids";
 import { ConversationView, Entry } from "@cairn/protocol/Thread";
 import { Option, Schema } from "effect";
-import { defineTaggedUnion } from "foldkit/schema";
+import { UiSchema } from "effect/ui";
 
-import * as Diff from "../../diff/Model.ts";
-import * as Timeline from "../../timeline/Model.ts";
+import { closedDiffPanel, DiffPanelState } from "../../diff/Model.ts";
+import { QueuedSend } from "../../timeline/Model.ts";
+import { TimelineProps } from "../../timeline/Timeline.ts";
+import { LaunchFailure } from "./LaunchFailure.ts";
 
 /** The client's copy of one thread's view; the Model form of client-logic's `ThreadViewState`. */
 export const ThreadViewModel = Schema.Struct({
@@ -21,7 +25,7 @@ export const ThreadViewModel = Schema.Struct({
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
 /** Where the page's thread stream is. */
-export const ThreadStatus = defineTaggedUnion({
+export const ThreadStatus = UiSchema.TaggedEnum({
   /** Waiting for the first snapshot of the current subscription. */
   Loading: {},
   /** The view is current. */
@@ -34,8 +38,8 @@ export const ThreadStatus = defineTaggedUnion({
 
 export type ThreadStatus = typeof ThreadStatus.Type;
 
-/** The page's Model. */
-export const Model = Schema.Struct({
+/** What the root passes the thread page, from the route, the connection, the outbox and the shell. */
+export const ThreadPageProps = Schema.Struct({
   /** The thread the route names, when its id is well formed. */
   threadId: Schema.Option(ThreadId),
   /** The root connection's epoch; every stream belongs to one. */
@@ -46,6 +50,30 @@ export const Model = Schema.Struct({
    * True while the thread's launch is on its way: the outbox holds it, or the shell row is
    * `preparing`. A NotFound then means "not yet", so the page keeps loading and subscribes again.
    */
+  launching: Schema.Boolean,
+  /** The thread's working directory, for the transcript's paths. */
+  workspaceRoot: TimelineProps.fields.workspaceRoot,
+  /** Why the thread's launch failed, from its shell row (`launchFailureOf`). */
+  launchFailure: Schema.Option(LaunchFailure),
+  /** The shell rows the transcript's subagent rows read. */
+  subagents: TimelineProps.fields.subagents,
+  /** The sends to the routed thread waiting in the outbox. */
+  queuedSends: Schema.Array(QueuedSend),
+  /** Bumped by the chat header's diff toggle (`headerControls`); each bump toggles the panel. */
+  toggleDiffSeq: Schema.Int,
+});
+
+export type ThreadPageProps = typeof ThreadPageProps.Type;
+
+/** The page's Model. */
+export const ThreadPageModel = Schema.Struct({
+  /** The thread the props last named. */
+  threadId: Schema.Option(ThreadId),
+  /** The epoch the props last named. */
+  epoch: Schema.Int,
+  /** Whether the props last said the epoch's client exists. */
+  hasClient: Schema.Boolean,
+  /** Whether the props last said the thread's launch is on its way. */
   launching: Schema.Boolean,
   /** Bumped to open a fresh subscription (and so a fresh snapshot) on the same connection. */
   watch: Schema.Int,
@@ -61,24 +89,22 @@ export const Model = Schema.Struct({
   parked: Schema.Array(
     Schema.Struct({ threadId: ThreadId, state: ThreadViewModel })
   ),
-  /** The transcript: its list, open folds and per-thread scroll memory. */
-  timeline: Timeline.Model,
-  /** The diff panel (closed until a changed-files card opens it). */
-  diff: Diff.Model,
-  /** Where the panel's lazily loaded view is (`DiffPanel.ts`). */
-  diffPanel: Schema.Literals(["idle", "loading", "loaded", "failed"]),
+  /** The diff panel's opening (closed until a changed-files card or the header's toggle opens it). */
+  diff: DiffPanelState,
+  /** The `toggleDiffSeq` the page last acted on; a different one in the props toggles the panel. */
+  toggleDiffSeq: Schema.Int,
 });
 
-export type Model = typeof Model.Type;
+export type ThreadPageModel = typeof ThreadPageModel.Type;
 
 /**
  * How many left threads keep their paged-in history: a few, since each holds its pages whole; the
- * transcript keeps the list's place for `Timeline.SAVED_THREAD_LIMIT` threads.
+ * transcript keeps the list's place for its own `SAVED_THREAD_LIMIT` threads.
  */
 export const PARKED_VIEW_LIMIT = 5;
 
-/** A page with no thread and no connection yet. */
-export const initial: Model = {
+/** A page with no thread and no connection yet; `init` brings it up to its props (`inform`). */
+export const initial: ThreadPageModel = {
   threadId: Option.none(),
   epoch: 0,
   hasClient: false,
@@ -88,7 +114,6 @@ export const initial: Model = {
   status: ThreadStatus.Loading(),
   view: Option.none(),
   parked: [],
-  timeline: Timeline.initial,
-  diff: Diff.initial,
-  diffPanel: "idle",
+  diff: closedDiffPanel,
+  toggleDiffSeq: 0,
 };

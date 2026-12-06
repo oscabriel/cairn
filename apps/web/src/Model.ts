@@ -1,22 +1,21 @@
-// The root Model: the route, the connection, the shell, the outbox, and one child Model per page.
-// Page state lives here under its own key, so leaving a page and coming back keeps it.
+// The root Model: the route, the connection, the shell, the outbox, and what the root reads of the
+// components it places. Each page component keeps its own state (`Frame.ts` binds them, so leaving a
+// page and coming back keeps it); the root holds only what crosses between them: what a thread page
+// reports of the thread it shows, the scratch overlay the shell reports, what the composer reports
+// of its drafts, and the numbered requests and events it hands the composer and the shell.
 
+import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { Hello } from "@cairn/protocol/Rpc";
 import { ShellSnapshot } from "@cairn/protocol/Shell";
-import { Schema } from "effect";
+import { ConversationView, Entry } from "@cairn/protocol/Thread";
+import { Option, Schema } from "effect";
 
-import { Model as RequestCardModel } from "./card/Model.ts";
-import * as Composer from "./composer/Model.ts";
+import { ComposerActivity } from "./card/Model.ts";
+import { NumberedAttachmentEvent, NumberedRequest } from "./composer/Model.ts";
 import { OutboxItem } from "./connection/Outbox.ts";
 import { Connection } from "./connection/Reconnect.ts";
-import { Model as MetersModel } from "./meters/Model.ts";
-import { Model as ChunksModel } from "./page/Chunks.ts";
-import * as Thread from "./page/thread/index.ts";
-import { Model as PushModel } from "./push/Model.ts";
 import { AppRoute } from "./Route.ts";
-import { Model as SettingsModel } from "./settings/Model.ts";
-import { Model as HoldModel } from "./shell/Hold.ts";
-import { Model as NextShellModel } from "./shell/Model.ts";
+import { QueuedShellRequest } from "./shell/Model.ts";
 import { BootData } from "./shell/ShellStore.ts";
 import { LastRead } from "./storage/TabChanges.ts";
 import { QueuedSend } from "./timeline/Model.ts";
@@ -52,6 +51,35 @@ export const AwaitedSend = Schema.Struct({
 
 export type AwaitedSend = typeof AwaitedSend.Type;
 
+/**
+ * What a thread page last reported of the thread it shows (`ChangedThreadState`): the thread, its
+ * view once a snapshot came, the history paged in front of it, and whether its diff panel is open.
+ */
+export const ShownThread = Schema.Struct({
+  threadId: Schema.Option(ThreadId),
+  view: Schema.Option(ConversationView),
+  older: Schema.Array(Entry),
+  diffOpen: Schema.Boolean,
+});
+
+export type ShownThread = typeof ShownThread.Type;
+
+/** A thread page that shows nothing yet. */
+export const noThread: ShownThread = {
+  threadId: Option.none(),
+  view: Option.none(),
+  older: [],
+  diffOpen: false,
+};
+
+/** The scratch overlay as the shell last reported it (`ChangedScratch`). */
+export const ScratchShown = Schema.Struct({
+  isOpen: Schema.Boolean,
+  threadId: Schema.Option(ThreadId),
+});
+
+export type ScratchShown = typeof ScratchShown.Type;
+
 /** The root Model. */
 export const Model = Schema.Struct({
   route: AppRoute,
@@ -60,6 +88,8 @@ export const Model = Schema.Struct({
   hello: Schema.Option(Hello),
   /** The shell as of its last applied item; none until boot data or the first snapshot. */
   shell: Schema.Option(ShellSnapshot),
+  /** Whether the keys read as an Apple platform's, for the settings page. */
+  isMac: Schema.Boolean,
   /** Mutations waiting for the brain, oldest first. */
   outbox: Schema.Array(OutboxItem),
   /** The outbox as this tab last read or wrote it in storage; a save writes what changed since. */
@@ -101,21 +131,28 @@ export const Model = Schema.Struct({
   outboxLeft: Schema.Array(Schema.String),
   /** A message for the user about something that did not work. */
   notice: Schema.Option(Schema.String),
-  thread: Thread.Model.Model,
-  composer: Composer.Model,
-  push: PushModel,
-  settings: SettingsModel,
-  hold: HoldModel,
-  /** The views' shell: the rail, the project's list, the scratch overlay (ADR 0040). */
-  nextShell: NextShellModel,
-  /** The scratch thread's page, for the shell's overlay; no thread while it is hidden. */
-  scratchThread: Thread.Model.Model,
-  /** The request card the views draw in the composer's lane (plan 6A). */
-  requestCard: RequestCardModel,
-  /** The usage page the views draw (plan 6G). */
-  meters: MetersModel,
-  /** The views a cold load never draws, fetched as chunks on demand (`page/Chunks.ts`). */
-  chunks: ChunksModel,
+  /** What the routed thread's page last reported. */
+  thread: ShownThread,
+  /** What the scratch thread's page, in the shell's overlay, last reported. */
+  scratchThread: ShownThread,
+  /** The scratch overlay as the shell last reported it. */
+  scratch: ScratchShown,
+  /** The draft the composer edits now, which the attachments component files into. */
+  composerDraftKey: Schema.Option(Schema.String),
+  /** The project the composer's open draft launches in; the shell's rail follows it (U-21). */
+  draftProjectId: Schema.Option(ProjectId),
+  /** The retry drafts the composer holds (`retryDraftId`), for a failed launch's line. */
+  retryDrafts: Schema.Array(Schema.String),
+  /** The attachments component's events, numbered, for the composer (`appendAttachmentEvent`). */
+  attachmentEvents: Schema.Array(NumberedAttachmentEvent),
+  /** The root's requests of the composer, numbered (`appendRequest`). */
+  composerRequests: Schema.Array(NumberedRequest),
+  /** The root's requests of the shell, numbered; each is applied once. */
+  shellRequests: Schema.Array(QueuedShellRequest),
+  /** The composer's focus, keystrokes and sends, for the request card's typing guard (W-1). */
+  composerActivity: ComposerActivity,
+  /** Bumped by the chat header's diff toggle; the routed thread's page toggles its panel. */
+  toggleDiffSeq: Schema.Int,
 });
 
 export type Model = typeof Model.Type;
@@ -131,3 +168,11 @@ export const Flags = Schema.Struct({
 });
 
 export type Flags = typeof Flags.Type;
+
+/** The root component's props: the route the Router opened at, and the flags. */
+export const AppProps = Schema.Struct({
+  route: AppRoute,
+  flags: Flags,
+});
+
+export type AppProps = typeof AppProps.Type;

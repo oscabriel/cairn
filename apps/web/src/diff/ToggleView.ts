@@ -2,7 +2,9 @@
 // panel toggle in the titlebar's panel layout controls) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92.
 // Kept: the toggle's tooltip-trigger wrapper, its `data-slot="toggle"`, `aria-pressed` and the
 // panel-right icon. Changed: it toggles Cairn's diff panel, the only right panel Cairn has, from
-// the newest checkpoint turn (`Toggle.ts`), and is disabled until the thread has one.
+// the newest checkpoint turn (`Toggle.ts`), and is disabled until the thread has one. The thread
+// page owns whether the panel is open (`toggleDiff` in `Model.ts`), so the toggle is a view over
+// the page's Message.
 //
 // The chat header's diff toggle (plan look track L7) as a ghost icon button beside L6's Refresh and
 // scratch buttons, so it is `--hit-target` square on a coarse pointer and shows the focus ring on
@@ -28,16 +30,13 @@
 
 import type { Entry } from "@cairn/protocol/Thread";
 import { Option } from "effect";
-import { Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { buttonDefaults } from "../ui/Button.ts";
 import { glyph } from "../ui/Glyph.ts";
 import { iconButton } from "../ui/IconButton.ts";
 import { PanelRight } from "../ui/Phosphor.ts";
-import { Message } from "./Message.ts";
-import { isOpen } from "./Model.ts";
-import type { Model } from "./Model.ts";
+import type { DiffTarget } from "./Model.ts";
 import { latestCheckpointTurn } from "./Toggle.ts";
 import type { ToggleViewInputs } from "./Toggle.ts";
 
@@ -62,7 +61,7 @@ const latestOfList = (entries: ReadonlyArray<Entry>): Option.Option<number> => {
  * The newest checkpoint turn across a thread view's entries and the older ones paged in, without
  * walking a list already read: every streamed delta draws the header again.
  */
-const latestAcross = (
+export const latestAcross = (
   older: ReadonlyArray<Entry>,
   entries: ReadonlyArray<Entry>
 ): Option.Option<number> =>
@@ -77,54 +76,54 @@ const latestAcross = (
       ),
   });
 
-/** The diff toggle for the chat header. */
-export const diffToggle = (
-  h: HtmlBuilder<Message>,
+/** The diff toggle for the chat header: pressed while `open`, disabled without `onToggle`. */
+export const diffToggle = <Msg>(
+  h: Html.H<Msg>,
   open: boolean,
-  onToggle: Option.Option<Message>
-): Html =>
-  h.span(
-    [h.DataAttribute("slot", "tooltip-trigger"), h.Class("flex shrink-0")],
-    [
+  onToggle: Option.Option<Msg>
+) =>
+  h.span
+    .attr("data-slot", "tooltip-trigger")
+    .class("flex shrink-0")
+    .children(
       iconButton(
         h,
         {
-          ...buttonDefaults<Message>(),
+          ...buttonDefaults<Msg>(),
           variant: "ghost",
           label: "Toggle diff panel",
           onClick: onToggle,
           isDisabled: Option.isNone(onToggle),
           isPressed: Option.some(open),
-          attributes: [
-            h.DataAttribute("slot", "toggle"),
-            h.DataAttribute("right-panel-toggle", "true"),
-            h.DataAttribute("testid", "diff-toggle"),
-            h.Title(
-              Option.isSome(onToggle)
-                ? "Toggle diff panel"
-                : "No changes to show yet"
-            ),
-          ],
+          attributes: {
+            "data-slot": "toggle",
+            "data-right-panel-toggle": "true",
+            "data-testid": "diff-toggle",
+            title: Option.isSome(onToggle)
+              ? "Toggle diff panel"
+              : "No changes to show yet",
+          },
         },
         glyph(h, PanelRight, "panel-right", "regular")
-      ),
-    ]
-  );
+      )
+    );
 
 /**
- * The toggle as the diff panel's own view, so the panel builds its `ClickedToggle`: it opens the
- * thread's whole diff up to the newest checkpoint turn.
+ * The toggle as the thread page draws it: it sends `onToggle` with the thread's whole diff up to
+ * the newest checkpoint turn, and is disabled while the thread has none.
  */
-export const toggleView = Submodel.defineView<Model, Message, ToggleViewInputs>(
-  (model, { threadId, older, entries }, h) =>
-    diffToggle(
-      h,
-      isOpen(model),
-      Option.zipWith(
-        threadId,
-        latestAcross(older, entries),
-        (pageThreadId, latestTurn) =>
-          Message.ClickedToggle({ threadId: pageThreadId, latestTurn })
-      )
+export const toggleView = <Msg>(
+  h: Html.H<Msg>,
+  open: boolean,
+  { entries, older, threadId }: ToggleViewInputs,
+  onToggle: (target: DiffTarget) => Msg
+) =>
+  diffToggle(
+    h,
+    open,
+    Option.zipWith(
+      threadId,
+      latestAcross(older, entries),
+      (pageThreadId, turn) => onToggle({ threadId: pageThreadId, turn })
     )
-);
+  );

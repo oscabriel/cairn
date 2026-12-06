@@ -149,7 +149,7 @@ const faviconOf = (
       shell: Option.some(shell),
       route: Option.match(openThreadId, {
         onNone: () => AppRoute.Hero(),
-        onSome: (threadId) => AppRoute.Thread({ threadId }),
+        onSome: (threadId) => AppRoute.Thread({ params: { threadId } }),
       }),
       isLive: true,
     },
@@ -242,7 +242,7 @@ describe("needs you", () => {
         ...initialShell,
         context: {
           ...initialShell.context,
-          route: AppRoute.Thread({ threadId: PROJECT_THREAD }),
+          route: AppRoute.Thread({ params: { threadId: PROJECT_THREAD } }),
           shell: Option.some(shell),
         },
         nowMs: DateTime.toEpochMillis(NOW),

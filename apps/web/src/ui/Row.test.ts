@@ -4,7 +4,8 @@
 
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
-import * as Scene from "foldkit/scene";
+import type { Html } from "effect/ui/html";
+import { Locator } from "effect/ui/testing";
 
 import { buttonDefaults } from "./Button.ts";
 import { glyph } from "./Glyph.ts";
@@ -12,17 +13,17 @@ import { iconButton } from "./IconButton.ts";
 import { kbd } from "./Kbd.ts";
 import { Ellipsis } from "./Phosphor.ts";
 import { row, rowDefaults } from "./Row.ts";
-import { appOf, expectSent, given, sent } from "./SceneFixture.ts";
+import { runScene, sent, sentLocator } from "./SceneFixture.ts";
 import type { Message } from "./SceneFixture.ts";
 
-const app = appOf((h) => [
+const draw = (h: Html.H<Message>) => [
   row(
     h,
     {
       ...rowDefaults<Message>(),
       onClick: Option.some(sent("open")),
       isCurrent: true,
-      attributes: [h.DataAttribute("testid", "current")],
+      attributes: { "data-testid": "current" },
     },
     {
       leading: Option.none(),
@@ -37,7 +38,7 @@ const app = appOf((h) => [
             variant: "ghost",
             onClick: Option.some(sent("menu")),
             label: "Thread actions",
-            attributes: [h.DataAttribute("testid", "trailing")],
+            attributes: { "data-testid": "trailing" },
           },
           glyph(h, Ellipsis, "ellipsis", "small")
         ),
@@ -51,7 +52,7 @@ const app = appOf((h) => [
       onClick: Option.some(sent("disabled")),
       isDisabled: true,
       isEmphasised: true,
-      attributes: [h.DataAttribute("testid", "disabled")],
+      attributes: { "data-testid": "disabled" },
     },
     {
       leading: Option.none(),
@@ -61,79 +62,94 @@ const app = appOf((h) => [
       trailing: [],
     }
   ),
-]);
+];
+
+/** `locator`'s matches when they also carry the class token `name`. */
+const withClass = (locator: Locator.Locator, name: string) =>
+  Locator.and(locator, Locator.className(name));
+
+/** `locator`'s matches inside the element `testId` names. */
+const within = (testId: string, locator: Locator.Locator) =>
+  Locator.inside(Locator.testId(testId), locator);
 
 describe("the row", () => {
   it("opens from its main area and runs a trailing action on its own", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.click(Scene.testId("current")),
-      Scene.click(Scene.testId("trailing")),
-      expectSent("open,menu"),
-      Scene.inside(
-        Scene.testId("current"),
-        Scene.expect(Scene.testId("trailing")).not.toExist()
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .click(Locator.testId("current"))
+        .click(Locator.testId("trailing"))
+        .expect(sentLocator)
+        .toHaveText("open,menu")
+        .expect(within("current", Locator.testId("trailing")))
+        .toBeAbsent();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("marks the open row current, and is a touch target with an inset ring", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.testId("current")).toHaveAttr("aria-current", "true"),
-      Scene.expect(Scene.testId("disabled")).not.toHaveAttr("aria-current"),
-      Scene.expect(Scene.testId("current")).toHaveClass(
-        "pointer-coarse:min-h-(--hit-target)"
-      ),
-      Scene.expect(Scene.testId("current")).toHaveClass(
-        "focus-visible:-outline-offset-2"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(Locator.testId("current"))
+        .toHaveAttribute("aria-current", "true")
+        .expect(Locator.testId("disabled"))
+        .toHaveAttribute("aria-current", false)
+        .expect(
+          withClass(
+            Locator.testId("current"),
+            "pointer-coarse:min-h-(--hit-target)"
+          )
+        )
+        .toExist()
+        .expect(
+          withClass(
+            Locator.testId("current"),
+            "focus-visible:-outline-offset-2"
+          )
+        )
+        .toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("hides its key hint on a coarse pointer and truncates its title", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.inside(
-        Scene.testId("current"),
-        Scene.expect(Scene.selector('[data-slot="kbd"]')).toExist(),
-        Scene.expect(Scene.text("Port the request card")).toHaveClass(
-          "truncate"
+    runScene(draw, (scene) => {
+      scene
+        .expect(within("current", Locator.attr("data-slot", "kbd")))
+        .toExist()
+        .expect(
+          within(
+            "current",
+            withClass(Locator.text("Port the request card"), "truncate")
+          )
         )
-      ),
-      Scene.expect(Scene.selector('[data-slot="row-hint"]')).toHaveClass(
-        "pointer-coarse:hidden"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+        .toExist()
+        .expect(
+          withClass(
+            Locator.attr("data-slot", "row-hint"),
+            "pointer-coarse:hidden"
+          )
+        )
+        .toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("sends nothing while disabled, and draws an emphasised title strong", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.testId("disabled")).toHaveAttr(
-        "aria-disabled",
-        "true"
-      ),
-      Scene.expect(Scene.testId("disabled")).not.toHaveHandler("click"),
-      Scene.expect(Scene.text("Archived")).toHaveClass(
-        "font-(--weight-strong)"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(Locator.testId("disabled"))
+        .toHaveAttributes({ "aria-disabled": "true", disabled: false })
+        .click(Locator.testId("disabled"))
+        .expectIgnored()
+        .expect(sentLocator)
+        .toHaveText("")
+        .expect(withClass(Locator.text("Archived"), "font-(--weight-strong)"))
+        .toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 });

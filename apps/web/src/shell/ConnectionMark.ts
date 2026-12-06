@@ -6,7 +6,7 @@
 // `data-state` is the connection state's tag (`connection/Reconnect.ts`).
 
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { ConnectionState } from "../connection/Reconnect.ts";
 import type { Connection } from "../connection/Reconnect.ts";
@@ -29,37 +29,32 @@ export const connectionWord = (state: ConnectionState): Option.Option<string> =>
   });
 
 /** The connection mark for `connection`, drawn in the chat header. */
-export const connectionMark = <Message>(
-  h: HtmlBuilder<Message>,
-  connection: Connection
-): Html => {
+export const connectionMark = <Msg>(h: Html.H<Msg>, connection: Connection) => {
   const word = connectionWord(connection.state);
 
-  return h.span(
-    [
-      h.DataAttribute("testid", "connection-state"),
-      h.DataAttribute("state", connection.state._tag),
-      h.Role("status"),
-      h.Class(
-        Option.match(word, {
-          onNone: () => "sr-only",
-          onSome: () =>
-            classNames(
-              "inline-flex shrink-0 items-center gap-(--space-1-5) whitespace-nowrap text-ink-2",
-              TYPE.small
-            ),
-        })
-      ),
-    ],
-    Option.match(word, {
-      onNone: () => [LIVE_WORD],
-      onSome: (text) => [
-        h.span(
-          [h.Class(classNames("inline-flex", TONE_TEXT.waiting))],
-          [statusGlyph(h, "busy", "regular")]
-        ),
-        h.span([], [text]),
-      ],
-    })
-  );
+  return h.span
+    .attr("data-testid", "connection-state")
+    .attr("data-state", connection.state._tag)
+    .attr("role", "status")
+    .class(
+      Option.match(word, {
+        onNone: () => "sr-only",
+        onSome: () =>
+          classNames(
+            "inline-flex shrink-0 items-center gap-(--space-1-5) whitespace-nowrap text-ink-2",
+            TYPE.small
+          ),
+      })
+    )
+    .children(
+      Option.match(word, {
+        onNone: () => [LIVE_WORD],
+        onSome: (text) => [
+          h.span
+            .class(classNames("inline-flex", TONE_TEXT.waiting))
+            .children(statusGlyph(h, "busy", "regular")),
+          h.span.children(text),
+        ],
+      })
+    );
 };

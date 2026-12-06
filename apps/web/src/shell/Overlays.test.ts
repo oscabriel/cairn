@@ -1,52 +1,44 @@
 // Scene tests for the shell's overlays on the sheet (U-12): over the page, the refresh
 // confirm, the rename and remove dialog and the add-project picker are each a modal dialog named by
-// its title (an alert dialog for what nothing undoes), which takes focus on the control it names as
-// it mounts, whenever its chunk arrives, and whose Close, scrim and Escape come back as the
-// overlay's own Cancel; the dialog's other news changes nothing.
+// its title (an alert dialog for what nothing undoes), which takes focus on the control it names
+// (its `autofocus`, else its first control) whenever its chunk arrives, and whose Close, scrim and
+// Escape come back as the overlay's own Cancel; the dialog's other news changes nothing.
 
 import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
-import * as Dialog from "@foldkit/ui/dialog";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
+import { HtmlLocator } from "effect/ui/html/testing";
+import { Dialog, DialogEvents } from "effect/ui/kit";
+import type { DialogDismissReason } from "effect/ui/kit";
+import { Locator } from "effect/ui/testing";
 
 import { addProjectPicker } from "./AddProject.ts";
 import { manageDialog } from "./ManageDialog.ts";
-import type { Message } from "./Message.ts";
 import { FolderListing, ManageAction } from "./Model.ts";
 import { refreshConfirm } from "./Refresh.ts";
-
-/** What the scene keeps: the Messages the overlay sent, by tag. */
-interface Sent {
-  readonly sent: ReadonlyArray<string>;
-}
-
-const appOf = (draw: (h: HtmlBuilder<Message>) => Html) => ({
-  update: (model: Sent, message: Message) => ({
-    model: { sent: [...model.sent, message._tag] },
-  }),
-  view: (model: Sent, h: HtmlBuilder<Message>): Html =>
-    h.div(
-      [],
-      [
-        draw(h),
-        h.output([h.DataAttribute("testid", "sent")], [model.sent.join(",")]),
-      ]
-    ),
-});
-
-const given = Scene.given<Sent>({ sent: [] });
-
-const expectSent = (words: string) =>
-  Scene.expect(Scene.testId("sent")).toHaveText(words);
-
-const acquired = Scene.Mount.resolve(
-  Dialog.AcquireResources,
-  Dialog.Message.SucceededAcquireResources()
-);
+import { runDrawn, WORDS } from "./ShellTestKit.ts";
+import type { DrawnScene } from "./ShellTestKit.ts";
 
 const PROJECT = ProjectId.make("prj_cairn");
+
+/** The popup `id` names, as the kit's `Dialog` draws it. */
+const popup = (id: string) =>
+  Locator.and(Locator.tag("div"), Locator.attr("id", id));
+
+/** The kit dialog keyed `key` asks to close for each of `reasons`, then reports it settled. */
+const closeFrom = (
+  scene: DrawnScene,
+  key: string,
+  reasons: ReadonlyArray<DialogDismissReason>
+): DrawnScene => {
+  for (const reason of reasons) {
+    scene.childEmit(Dialog, key, DialogEvents.RequestedClose({ reason }));
+  }
+
+  return scene
+    .childEmit(Dialog, key, DialogEvents.RequestedOpen({ triggerId: null }))
+    .childEmit(Dialog, key, DialogEvents.Settled({ open: true }));
+};
 
 /** The rename or remove dialog open on `action`, with the project's name typed. */
 const open = (action: ManageAction) =>
@@ -59,8 +51,8 @@ const open = (action: ManageAction) =>
 
 describe("the shell's overlays over the page", () => {
   it("asks for a refresh in an alert dialog whose field takes focus, and cancels from Close and the scrim", () => {
-    Scene.scene(
-      appOf((h) =>
+    runDrawn(
+      (h) => [
         refreshConfirm(
           h,
           Option.some({
@@ -72,106 +64,84 @@ describe("the shell's overlays over the page", () => {
           }),
           "cairn",
           "viewport"
-        )
-      ),
-      given,
-      Scene.Mount.expectHas(
-        Dialog.AcquireResources({
-          id: "refresh-confirm",
-          focusSelector: "#refresh-text",
-        })
-      ),
-      Scene.expect(Scene.selector("dialog#refresh-confirm")).toHaveAttr(
-        "role",
-        "alertdialog"
-      ),
-      Scene.expect(Scene.selector("dialog#refresh-confirm")).toHaveAttr(
-        "aria-modal",
-        "true"
-      ),
-      Scene.expect(
-        Scene.role("heading", { name: "Refresh cairn's project thread?" })
-      ).toExist(),
-      acquired,
-      Scene.inside(
-        Scene.testId("refresh-confirm"),
-        Scene.click(Scene.role("button", { name: "Close" }))
-      ),
-      Scene.click(Scene.selector('[data-slot="sheet-scrim"]')),
-      Scene.click(Scene.testId("refresh-confirm-cancel")),
-      expectSent(
-        "SettledOverlay,ClickedCancelRefresh,ClickedCancelRefresh,ClickedCancelRefresh"
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+        ),
+      ],
+      (scene) => {
+        scene
+          .expect(popup("refresh-confirm"))
+          .toHaveAttributes({ role: "alertdialog", "aria-modal": "true" })
+          .expect(
+            HtmlLocator.role("heading", {
+              name: "Refresh cairn's project thread?",
+            })
+          )
+          .toExist()
+          .expect(Locator.attr("id", "refresh-text"))
+          .toHaveAttribute("autofocus")
+          .expect(Locator.attr("data-slot", "sheet-scrim"))
+          .toExist();
+
+        closeFrom(scene, "refresh-confirm", ["close-press", "outside-press"])
+          .click(Locator.testId("refresh-confirm-cancel"))
+          .expect(WORDS)
+          .toHaveText(
+            "ClickedCancelRefresh,ClickedCancelRefresh,ClickedCancelRefresh"
+          );
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 
   it("renames in a dialog whose name field takes focus, and removes in an alert dialog that focuses Cancel", () => {
     const names = { name: "cairn", folder: "/home/u/cairn" };
 
-    Scene.scene(
-      appOf((h) =>
+    runDrawn(
+      (h) => [
         manageDialog(
           h,
           open(ManageAction.RenameProject({ projectId: PROJECT })),
           names,
           "viewport"
-        )
-      ),
-      given,
-      Scene.Mount.expectHas(
-        Dialog.AcquireResources({
-          id: "manage-dialog",
-          focusSelector: "#manage-text",
-        })
-      ),
-      Scene.expect(Scene.selector("dialog#manage-dialog")).toHaveAttr(
-        "role",
-        "dialog"
-      ),
-      acquired,
-      Scene.inside(
-        Scene.testId("manage-dialog"),
-        Scene.click(Scene.role("button", { name: "Close" }))
-      ),
-      expectSent("SettledOverlay,ClickedCancelManage"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+        ),
+      ],
+      (scene) => {
+        scene
+          .expect(popup("manage-dialog"))
+          .toHaveAttribute("role", "dialog")
+          .expect(Locator.attr("id", "manage-text"))
+          .toHaveAttribute("autofocus");
+
+        closeFrom(scene, "manage-dialog", ["escape-key"])
+          .expect(WORDS)
+          .toHaveText("ClickedCancelManage");
+      }
     );
 
-    Scene.scene(
-      appOf((h) =>
+    runDrawn(
+      (h) => [
         manageDialog(
           h,
           open(ManageAction.RemoveProject({ projectId: PROJECT })),
           names,
           "viewport"
-        )
-      ),
-      given,
-      Scene.Mount.expectHas(
-        Dialog.AcquireResources({
-          id: "manage-dialog",
-          focusSelector: "#manage-text-cancel",
-        })
-      ),
-      Scene.expect(Scene.selector("dialog#manage-dialog")).toHaveAttr(
-        "role",
-        "alertdialog"
-      ),
-      acquired,
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+        ),
+      ],
+      (scene) => {
+        scene
+          .expect(popup("manage-dialog"))
+          .toHaveAttribute("role", "alertdialog")
+          .expect(Locator.attr("id", "manage-text-cancel"))
+          .toHaveAttribute("autofocus");
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 
   it("picks a folder in a dialog that focuses its first control, not its field, and lists folders as rows", () => {
-    Scene.scene(
-      appOf((h) =>
+    runDrawn(
+      (h) => [
         addProjectPicker(
           h,
           Option.some({
@@ -191,24 +161,24 @@ describe("the shell's overlays over the page", () => {
             failure: Option.none(),
           }),
           "viewport"
-        )
-      ),
-      given,
-      Scene.Mount.expectHas(
-        Dialog.AcquireResources({
-          id: "add-project",
-          focusSelector: "[data-foldkit-dialog-initial-focus]",
-        })
-      ),
-      Scene.expect(Scene.role("heading", { name: "Add project" })).toExist(),
-      Scene.expect(Scene.selector('[data-slot="row"]')).toExist(),
-      acquired,
-      Scene.click(Scene.testId("add-project-entry")),
-      Scene.click(Scene.selector('[data-slot="sheet-scrim"]')),
-      expectSent("SettledOverlay,ClickedBrowseFolder,ClickedCancelAddProject"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
+        ),
+      ],
+      (scene) => {
+        scene
+          .expect(HtmlLocator.role("heading", { name: "Add project" }))
+          .toExist()
+          .expect(Locator.attr("autofocus"))
+          .toBeAbsent()
+          .expect(Locator.attr("data-slot", "row"))
+          .toExist()
+          .click(Locator.testId("add-project-entry"));
+
+        closeFrom(scene, "add-project", ["outside-press"])
+          .expect(WORDS)
+          .toHaveText("ClickedBrowseFolder,ClickedCancelAddProject");
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
   });
 });

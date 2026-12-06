@@ -1,29 +1,19 @@
 // The root update: routing, the connection's state machine (Reconnect.ts), the shell, and the
-// outbox. After every Message the thread page is told the routed thread and the connection, so its
-// stream follows both without the root reaching into the page's state.
+// outbox, as one pure function of the root Model and a Message (`update`), which the root component
+// (`View.ts`) runs. The page components keep their own state; what they report arrives as Messages
+// (`FrameEvents`), and what the root asks of the composer and the shell goes out as numbered
+// requests in their props (`ComposerRequest`, `ShellRequest`), each handled once.
 
 import { applyShellStreamItem } from "@cairn/client-logic/ShellReducer";
 import { userPromptsAfter } from "@cairn/client-logic/TimelineEntries";
-import { ThreadId } from "@cairn/protocol/Ids";
-import type { ProjectId } from "@cairn/protocol/Ids";
-import type { TurnInput } from "@cairn/protocol/Thread";
-import { Array, Equal, Option, Predicate, Record, Schema } from "effect";
-import { Update, Url } from "foldkit";
-import type { Runtime } from "foldkit";
-import { UrlRequest } from "foldkit/navigation";
-import { modifyFields } from "foldkit/struct";
+import type { ThreadId } from "@cairn/protocol/Ids";
+import type { ConversationView, TurnInput } from "@cairn/protocol/Thread";
+import { Array, Equal, Option, Predicate, Record } from "effect";
+import { UiStruct } from "effect/ui";
 
-import type { Message as RequestCardMessage } from "./card/Message.ts";
-import { OutMessage as RequestCardOutMessage } from "./card/Message.ts";
-import {
-  approvalsDocumentOf,
-  initial as initialRequestCard,
-} from "./card/Model.ts";
-import type { CardContext, Model as RequestCardModel } from "./card/Model.ts";
-import { requestCard as RequestCard } from "./card/Update.ts";
 import {
   CheckServerBuild,
-  LoadExternal,
+  DetectPlatform,
   NavigateInternal,
   SaveOutbox,
   SayHello,
@@ -31,18 +21,17 @@ import {
   WaitForBackoff,
   WaitToResend,
 } from "./Command.ts";
-import type { Services } from "./Command.ts";
+import type { RootCommand } from "./Command.ts";
 import { burnBusyBudget } from "./composer/Busy.ts";
-import { composerContext } from "./composer/Context.ts";
+import { SCRATCH_DRAFT_KEY } from "./composer/Drafts.ts";
+import { ComposerEvents } from "./composer/Message.ts";
 import {
-  draftProject,
-  isDraftTarget,
-  SCRATCH_DRAFT_KEY,
-} from "./composer/Drafts.ts";
-import { OutMessage as ComposerOutMessage } from "./composer/Message.ts";
-import type { Message as ComposerMessage } from "./composer/Message.ts";
+  appendAttachmentEvent,
+  appendRequest,
+  ComposerRequest,
+} from "./composer/Model.ts";
 import { queuedInputs } from "./composer/Queue.ts";
-import * as Composer from "./composer/Update.ts";
+import { retryDraftId } from "./composer/Update.ts";
 import {
   enqueue,
   enqueueDispatch,
@@ -50,15 +39,14 @@ import {
   outboxAttachments,
   outboxKey,
   readyToSend,
-  rebaseOutbox,
   remove,
+  rebaseOutbox,
   withAttachments,
 } from "./connection/Outbox.ts";
 import {
   acquired,
   checksBuild,
   elapsed,
-  hasClient,
   initialConnection,
   isLive,
   lost,
@@ -66,83 +54,60 @@ import {
   woke,
 } from "./connection/Reconnect.ts";
 import { Message } from "./Message.ts";
-import type { Message as MetersMessage } from "./meters/Message.ts";
-import { initial as initialMeters } from "./meters/Model.ts";
-import type { MetersPage, Model as MetersModel } from "./meters/Model.ts";
-import { meters as Meters } from "./meters/Update.ts";
-import type { Flags, Model, SentTurn } from "./Model.ts";
-import * as Chunks from "./page/Chunks.ts";
-import * as Thread from "./page/thread/index.ts";
-import { pushContextOf, samePushContext } from "./push/Context.ts";
-import { OutMessage as PushOutMessage } from "./push/Message.ts";
-import type { Message as PushMessage } from "./push/Message.ts";
-import { initial as initialPush } from "./push/Model.ts";
-import type { Model as PushModel, PushContext } from "./push/Model.ts";
-import {
-  init as initPush,
-  inform as informPushModel,
-  update as updatePush,
-} from "./push/Update.ts";
-import { AppRoute, draftRouter, urlToAppRoute } from "./Route.ts";
-import { sameSettingsContext, settingsContextOf } from "./settings/Context.ts";
-import type { Message as SettingsMessage } from "./settings/Message.ts";
-import { initial as initialSettings } from "./settings/Model.ts";
-import type {
-  Model as SettingsModel,
-  SettingsContext,
-} from "./settings/Model.ts";
-import {
-  init as initSettings,
-  inform as informSettingsModel,
-  update as updateSettings,
-} from "./settings/Update.ts";
-import * as Hold from "./shell/Hold.ts";
-import { OutMessage as NextShellOutMessage } from "./shell/Message.ts";
-import type { Message as NextShellMessage } from "./shell/Message.ts";
-import { initial as initialNextShell } from "./shell/Model.ts";
-import type {
-  Model as NextShellModel,
-  ShellContext as NextShellContext,
-} from "./shell/Model.ts";
+import type { AppProps, Model, SentTurn, ShownThread } from "./Model.ts";
+import { noThread } from "./Model.ts";
+import { WarmChunks } from "./page/Chunks.ts";
+import { AppRoute, draftHref } from "./Route.ts";
+import { Events as ShellEvents } from "./shell/Message.ts";
+import { ShellRequest } from "./shell/Model.ts";
+import type { QueuedShellRequest } from "./shell/Model.ts";
 import { isCurrent } from "./shell/ShellStore.ts";
-import * as NextShell from "./shell/Update.ts";
 import { clearedSince, laterRead } from "./storage/TabChanges.ts";
-import { threadRowOf } from "./ThreadRow.ts";
 import type { QueuedSend } from "./timeline/Model.ts";
-import { promptKey, sameSends } from "./timeline/Model.ts";
+import { promptKey } from "./timeline/Model.ts";
 
-type UpdateReturn = Update.Return<Model, Message, Services>;
+/** What the root does for one Message: its next Model and the Commands to run. */
+export interface Step {
+  readonly model: Model;
+  readonly commands: ReadonlyArray<RootCommand>;
+}
 
-type Step = Update.Step<Model, Message, Services>;
+/** One part of an update, run on the Model the parts before it left. */
+type Stepper = (model: Model) => Step;
 
-const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+const stay = (model: Model): Step => ({ model, commands: [] });
 
-/** The thread the route names, when its id is a well-formed thread id. */
-const routedThreadId = (route: AppRoute): Option.Option<ThreadId> =>
+/** Runs `steppers` in order from `model`, gathering their Commands. */
+const combine = (model: Model, steppers: ReadonlyArray<Stepper>): Step =>
+  Array.reduce(steppers, stay(model), (done, stepper) => {
+    const next = stepper(done.model);
+
+    return next.commands.length === 0
+      ? { model: next.model, commands: done.commands }
+      : {
+          model: next.model,
+          commands: [...done.commands, ...next.commands],
+        };
+  });
+
+const issue =
+  (...commands: ReadonlyArray<RootCommand>): Stepper =>
+  (model) => ({ model, commands });
+
+/** The thread the route names. */
+export const routedThreadId = (route: AppRoute): Option.Option<ThreadId> =>
   AppRoute.match(route, {
     Hero: () => Option.none(),
-    Thread: ({ threadId }) => decodeThreadId(threadId),
+    Thread: ({ params }) => Option.some(params.threadId),
     Draft: () => Option.none(),
     Settings: () => Option.none(),
     Usage: () => Option.none(),
     NotFound: () => Option.none(),
   });
 
-const toGotThreadMessage = (message: Thread.Message): Message =>
-  Message.GotThreadMessage({ message });
-
-const readThread = (model: Model): Option.Option<Thread.Model.Model> =>
-  Option.some(model.thread);
-
-const writeThread = (model: Model, thread: Thread.Model.Model): Model =>
-  modifyFields(model, { thread: () => thread });
-
-const informThread = Update.foldChild({
-  update: Thread.inform,
-  read: readThread,
-  write: writeThread,
-  toParentMessage: toGotThreadMessage,
-});
+/** The thread the scratch overlay shows: its scratch thread while open, none while hidden. */
+export const scratchThreadId = (model: Model): Option.Option<ThreadId> =>
+  model.scratch.isOpen ? model.scratch.threadId : Option.none();
 
 /**
  * The outbox items this tab still sends: every queued item except those it was refused and left
@@ -152,7 +117,7 @@ const outboxSent = (model: Model): ReadonlyArray<OutboxItem> =>
   model.outbox.filter((item) => !model.outboxLeft.includes(outboxKey(item)));
 
 /** Whether `threadId`'s launch is on its way: queued in the outbox, or its shell row is preparing. */
-const isLaunching = (model: Model, threadId: ThreadId): boolean =>
+export const isLaunching = (model: Model, threadId: ThreadId): boolean =>
   outboxSent(model).some(
     (item) =>
       Predicate.isTagged(item, "Launch") && item.input.threadId === threadId
@@ -191,7 +156,6 @@ const turnOf = (
 
 /** A turn as the transcript draws it, with the names of the attachments this tab knows. */
 const queuedSendOf = (
-  model: Model,
   item: OutboxItem,
   turn: TurnInput,
   sent: boolean
@@ -235,22 +199,22 @@ const notQueuedHere = (
 
 /** The view `page` shows of `threadId`, when it shows that thread and its view arrived. */
 const shownView = (
-  page: Thread.Model.Model,
+  page: ShownThread,
   threadId: string
-): Option.Option<Thread.Model.ThreadViewModel> =>
+): Option.Option<ConversationView> =>
   Option.exists(page.threadId, (id) => id === threadId)
     ? page.view
     : Option.none();
 
 /**
- * Whether `send`'s own row has come in `state`: a user row past `since` with its words,
+ * Whether `send`'s own row has come in `view`: a user row past `since` with its words,
  * attachments and skills, or, once the brain acknowledged it, its words in the brain's queue
  * (`pi.inbox`), which the composer lists from then on. A send first seen before its thread's view
  * arrived, or one this page did not queue, has no `since`: it is matched only once acknowledged,
  * then against any row, so it never waits for a row that came before it was seen.
  */
 const hasCome = (
-  state: Thread.Model.ThreadViewModel,
+  view: ConversationView,
   send: QueuedSend,
   since: Option.Option<number>
 ): boolean => {
@@ -262,14 +226,14 @@ const hasCome = (
 
   return (
     userPromptsAfter(
-      state.view.entries,
+      view.entries,
       Option.getOrElse(since, () => -1)
     ).some(
       (prompt) =>
         promptKey(prompt.text, prompt.attachments, prompt.skills) === key
     ) ||
     (send.sent &&
-      queuedInputs(Record.get(state.view.docs, "pi.inbox")).some(
+      queuedInputs(Record.get(view.docs, "pi.inbox")).some(
         (input) => input.text === send.text.trim()
       ))
   );
@@ -279,9 +243,9 @@ const hasCome = (
  * The sends to `threadId` whose own row `page` does not show yet: those the brain acknowledged
  * (`outboxEchoes`), then those still in the outbox.
  */
-const queuedSendsFor = (
+export const queuedSendsFor = (
   model: Model,
-  page: Thread.Model.Model,
+  page: ShownThread,
   threadId: Option.Option<ThreadId>
 ): ReadonlyArray<QueuedSend> =>
   Option.match(threadId, {
@@ -302,7 +266,7 @@ const queuedSendsFor = (
         Option.match(turnTo(item, id), {
           onNone: () => [],
           onSome: (turn) => {
-            const send = queuedSendOf(model, item, turn, false);
+            const send = queuedSendOf(item, turn, false);
 
             return pending(send, sinceOf(model, item)) ? [send] : [];
           },
@@ -316,24 +280,32 @@ const queuedSendsFor = (
 /** The newest entry of `threadId`'s view as a page of `model` shows it, when one does. */
 const newestShown = (model: Model, threadId: string): Option.Option<number> =>
   Array.findFirst([model.thread, model.scratchThread], (page) =>
-    Option.flatMap(shownView(page, threadId), (state) =>
-      Option.fromUndefinedOr(state.view.entries.at(-1)?.id)
+    Option.flatMap(shownView(page, threadId), (view) =>
+      Option.fromUndefinedOr(view.entries.at(-1)?.id)
     )
   );
 
+/** The thread `page` shows while its route or the overlay names another: the page is leaving it. */
+const leaving = (
+  page: ShownThread,
+  target: Option.Option<ThreadId>
+): Option.Option<ThreadId> =>
+  Option.filter(page.threadId, (id) => !Option.contains(target, id));
+
 /**
- * Keeps the pending rows' bookkeeping for the thread `page` shows: notes where each send this page
- * queued starts (`outboxSince`) in the update that first sees it, as none for good when no page
- * showed its thread's view then (a view that comes later may already hold its row), forgets the
- * records of items gone from the outbox, and drops the acknowledged sends whose row came or whose
- * launch failed. `left` is the thread the page is leaving, whose acknowledged sends are dropped:
- * their rows show as the brain's once the page is back.
+ * Keeps the pending rows' bookkeeping: notes where each send this page queued starts
+ * (`outboxSince`) in the update that first sees it, as none for good when no page showed its
+ * thread's view then (a view that comes later may already hold its row), forgets the records of
+ * items gone from the outbox, and drops the acknowledged sends whose row came or whose launch
+ * failed. A thread a page is leaving (it reports one thread while its route or the overlay names
+ * another) has its acknowledged sends dropped: their rows show as the brain's once the page is back.
  */
-const trackSends = (
-  model: Model,
-  page: Thread.Model.Model,
-  left: Option.Option<string>
-): Model => {
+const trackSends: Stepper = (model) => {
+  const left = new Set<string>([
+    ...Option.toArray(leaving(model.thread, routedThreadId(model.route))),
+    ...Option.toArray(leaving(model.scratchThread, scratchThreadId(model))),
+  ]);
+
   const noted: { [key: string]: Option.Option<number> } = Record.filter(
     model.outboxSince,
     (_, key) => model.outbox.some((item) => outboxKey(item) === key)
@@ -355,25 +327,32 @@ const trackSends = (
       )
     );
 
+  const came = (awaited: Model["outboxEchoes"][number]) =>
+    [model.thread, model.scratchThread].some((page) =>
+      Option.exists(shownView(page, awaited.threadId), (view) =>
+        hasCome(view, awaited.send, awaited.since)
+      )
+    );
+
   const echoes = model.outboxEchoes.filter(
     (awaited) =>
-      !Option.contains(left, awaited.threadId) &&
+      !left.has(awaited.threadId) &&
       !(awaited.launch && failed(awaited.threadId)) &&
-      !Option.exists(shownView(page, awaited.threadId), (state) =>
-        hasCome(state, awaited.send, awaited.since)
-      )
+      !came(awaited)
   );
 
   const sameSince =
     Record.size(noted) === Record.size(model.outboxSince) &&
     Record.every(noted, (value, key) => model.outboxSince[key] === value);
 
-  return sameSince && echoes.length === model.outboxEchoes.length
-    ? model
-    : modifyFields(model, {
-        outboxSince: () => (sameSince ? model.outboxSince : noted),
-        outboxEchoes: () => echoes,
-      });
+  return stay(
+    sameSince && echoes.length === model.outboxEchoes.length
+      ? model
+      : UiStruct.evolve(model, {
+          outboxSince: () => (sameSince ? model.outboxSince : noted),
+          outboxEchoes: () => echoes,
+        })
+  );
 };
 
 /**
@@ -393,7 +372,7 @@ const awaitEcho = (model: Model, key: string): Model["outboxEchoes"] => {
         ),
         ({ threadId, turn }) => ({
           threadId,
-          send: queuedSendOf(model, item, turn, true),
+          send: queuedSendOf(item, turn, true),
           since: sinceOf(model, item),
           launch: Predicate.isTagged(item, "Launch"),
         })
@@ -406,42 +385,11 @@ const awaitEcho = (model: Model, key: string): Model["outboxEchoes"] => {
     : model.outboxEchoes;
 };
 
-/** Tells the thread page the routed thread and the connection; a no-op when nothing changed. */
-const syncThread: Step = (current) => {
-  const threadId = routedThreadId(current.route);
-
-  const model = trackSends(
-    current,
-    current.thread,
-    Option.filter(
-      current.thread.threadId,
-      (id) => !Option.contains(threadId, id)
-    )
-  );
-
-  const context: Thread.PageContext = {
-    threadId,
-    epoch: model.connection.epoch,
-    hasClient: hasClient(model.connection),
-    launching: Option.exists(threadId, (id) => isLaunching(model, id)),
-    queuedSends: queuedSendsFor(model, model.thread, threadId),
-  };
-
-  const unchanged =
-    Equal.equals(model.thread.threadId, context.threadId) &&
-    model.thread.epoch === context.epoch &&
-    model.thread.hasClient === context.hasClient &&
-    model.thread.launching === context.launching &&
-    sameSends(model.thread.timeline.queuedSends, context.queuedSends);
-
-  return unchanged ? { model } : informThread(model, context);
-};
-
 /** Saves what this tab changed in the outbox since it last read or wrote it. */
-const persist: Step = (model) => ({
+const persist: Stepper = (model) => ({
   model,
   commands: [
-    SaveOutbox({
+    SaveOutbox.make({
       base: model.outboxStored,
       read: model.outboxRead,
       outbox: model.outbox,
@@ -453,7 +401,7 @@ const persist: Step = (model) => ({
  * Sends each lane's head when the connection is live, unless that lane has an item in flight or
  * waiting out its resend backoff (`readyToSend`).
  */
-const sendNext: Step = (model) => {
+const sendNext: Stepper = (model) => {
   const ready = readyToSend(
     outboxSent(model),
     model.outboxInFlight,
@@ -462,13 +410,13 @@ const sendNext: Step = (model) => {
   );
 
   return ready.length === 0
-    ? { model }
+    ? stay(model)
     : {
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           outboxInFlight: (inFlight) => [...inFlight, ...ready.map(outboxKey)],
         }),
         commands: ready.map((item) =>
-          SendOutboxItem({ epoch: model.connection.epoch, item })
+          SendOutboxItem.make({ epoch: model.connection.epoch, item })
         ),
       };
 };
@@ -479,32 +427,32 @@ const without = (
   key: string
 ): ReadonlyArray<string> => Array.filter(keys, (other) => other !== key);
 
-/** The thread page's Messages; a Retry from the transcript joins the outbox. */
-const foldThreadMessage = Update.foldChild({
-  update: Thread.update,
-  read: readThread,
-  write: writeThread,
-  toParentMessage: toGotThreadMessage,
-  foldOutMessage: (out: Thread.OutMessage) =>
-    Thread.OutMessage.match<Step>(out, {
-      RequestedSend:
-        ({ item }) =>
-        (model) =>
-          Update.combine(
-            modifyFields(model, {
-              outbox: (outbox) => enqueue(outbox, item),
-            }),
-            [persist, sendNext]
-          ),
+/** Queues `item` in the outbox, saves it and sends what is ready. */
+const queue =
+  (item: OutboxItem): Stepper =>
+  (model) =>
+    combine(
+      UiStruct.evolve(model, { outbox: (outbox) => enqueue(outbox, item) }),
+      [persist, sendNext]
+    );
+
+/** Opens `url` inside the app, when there is one. */
+const navigateTo =
+  (url: Option.Option<string>): Stepper =>
+  (model) => ({
+    model,
+    commands: Option.match(url, {
+      onNone: () => [],
+      onSome: (path) => [NavigateInternal.make({ url: path })],
     }),
-});
+  });
 
 /** The current epoch failed: back off, and forget what was in flight on it. */
-const enterBackoff: Step = (model) => {
+const enterBackoff: Stepper = (model) => {
   const next = lost(model.connection);
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       connection: () => next.connection,
       hello: () => Option.none(),
       outboxInFlight: () => [],
@@ -516,270 +464,44 @@ const enterBackoff: Step = (model) => {
       // Dials refused a few times in a row may be a server that moved to another protocol.
       onSome: (wait) =>
         checksBuild(wait.attempt)
-          ? [WaitForBackoff(wait), CheckServerBuild()]
-          : [WaitForBackoff(wait)],
+          ? [WaitForBackoff.make(wait), CheckServerBuild.make()]
+          : [WaitForBackoff.make(wait)],
     }),
   };
 };
 
-const toGotComposerMessage = (message: ComposerMessage): Message =>
-  Message.GotComposerMessage({ message });
+const isCurrentEpoch = (model: Model, epoch: number): boolean =>
+  model.connection.epoch === epoch;
 
-const readComposer = (model: Model) => Option.some(model.composer);
+/** Asks the composer for `request`, once. */
+const askComposer =
+  (request: ComposerRequest): Stepper =>
+  (model) =>
+    stay(
+      UiStruct.evolve(model, {
+        composerRequests: (requests) => appendRequest(requests, request),
+      })
+    );
 
-// The same root Model when the composer kept its own, so the runtime skips the render.
-const writeComposer = (model: Model, composer: Model["composer"]): Model =>
-  composer === model.composer
-    ? model
-    : modifyFields(model, { composer: () => composer });
+/** The number of the newest shell request, or 0 for none. */
+const lastShellSeq = (requests: ReadonlyArray<QueuedShellRequest>): number =>
+  Math.max(0, ...requests.map(({ seq }) => seq));
 
-const toGotPushMessage = (message: PushMessage): Message =>
-  Message.GotPushMessage({ message });
+/** How many numbered shell requests the root keeps: more than one render's worth. */
+const SHELL_REQUESTS_KEPT = 32;
 
-const readPush = (model: Model): Option.Option<PushModel> =>
-  Option.some(model.push);
-
-const writePush = (model: Model, push: PushModel): Model =>
-  modifyFields(model, { push: () => push });
-
-/** What the push toggle hands up: a tapped notification's same-origin path to open. */
-const foldPushOutMessage = (outMessage: PushOutMessage): Step =>
-  PushOutMessage.match<Step>(outMessage, {
-    RequestedNavigate:
-      ({ path }) =>
-      (model) => ({ model, commands: [NavigateInternal({ url: path })] }),
-  });
-
-const foldPushMessage = Update.foldChild({
-  update: updatePush,
-  read: readPush,
-  write: writePush,
-  toParentMessage: toGotPushMessage,
-  foldOutMessage: foldPushOutMessage,
-});
-
-const informPush = Update.foldChild({
-  update: informPushModel,
-  read: readPush,
-  write: writePush,
-  toParentMessage: toGotPushMessage,
-  foldOutMessage: foldPushOutMessage,
-});
-
-const startPush = Update.foldChildStep({
-  update: () => initPush(),
-  read: readPush,
-  write: writePush,
-  toParentMessage: toGotPushMessage,
-  foldOutMessage: foldPushOutMessage,
-});
-
-/** Tells the push toggle the epoch, the VAPID key, the open thread and the badge, when they changed. */
-const syncPush: Step = (model) => {
-  const context: PushContext = pushContextOf({
-    epoch: model.connection.epoch,
-    hasClient: hasClient(model.connection),
-    hello: model.hello,
-    shell: model.shell,
-    openThreadId: routedThreadId(model.route),
-    scratchThreadId: model.nextShell.scratch.threadId,
-  });
-
-  return samePushContext(model.push.context, context)
-    ? { model }
-    : informPush(model, context);
-};
-
-const toGotSettingsMessage = (message: SettingsMessage): Message =>
-  Message.GotSettingsMessage({ message });
-
-const readSettings = (model: Model): Option.Option<SettingsModel> =>
-  Option.some(model.settings);
-
-const writeSettings = (model: Model, settings: SettingsModel): Model =>
-  modifyFields(model, { settings: () => settings });
-
-const foldSettingsMessage = Update.foldChild({
-  update: updateSettings,
-  read: readSettings,
-  write: writeSettings,
-  toParentMessage: toGotSettingsMessage,
-});
-
-const informSettings = Update.foldChild({
-  update: informSettingsModel,
-  read: readSettings,
-  write: writeSettings,
-  toParentMessage: toGotSettingsMessage,
-});
-
-const startSettings = Update.foldChildStep({
-  update: () => initSettings(),
-  read: readSettings,
-  write: writeSettings,
-  toParentMessage: toGotSettingsMessage,
-});
-
-/** Tells the settings page the epoch, whether it is open and the shell, when they changed. */
-const syncSettings: Step = (model) => {
-  const context: SettingsContext = settingsContextOf({
-    epoch: model.connection.epoch,
-    hasClient: hasClient(model.connection),
-    isOpen: Predicate.isTagged(model.route, "Settings"),
-    shell: model.shell,
-  });
-
-  return sameSettingsContext(model.settings.context, context)
-    ? { model }
-    : informSettings(model, context);
-};
-
-const sameRow = Option.makeEquivalence<object>((left, right) => left === right);
-
-/** Tells the hold banner the open thread's shell row, when it changed. */
-const syncHold: Step = (model) => {
-  const thread = Option.flatMap(routedThreadId(model.route), (id) =>
-    threadRowOf(model.shell, id)
-  );
-
-  return sameRow(model.hold.thread, thread)
-    ? { model }
-    : { model: modifyFields(model, { hold: () => ({ thread }) }) };
-};
-
-const toGotMetersMessage = (message: MetersMessage): Message =>
-  Message.GotMetersMessage({ message });
-
-const readMeters = (model: Model): Option.Option<MetersModel> =>
-  Option.some(model.meters);
-
-const writeMeters = (model: Model, meters: MetersModel): Model =>
-  modifyFields(model, { meters: () => meters });
-
-/** Folds a meters Message through the meters' update. */
-const foldMetersMessage = Update.foldChild({
-  update: Meters.update,
-  read: readMeters,
-  write: writeMeters,
-  toParentMessage: toGotMetersMessage,
-});
-
-const informMeters = Update.foldChild({
-  update: Meters.inform,
-  read: readMeters,
-  write: writeMeters,
-  toParentMessage: toGotMetersMessage,
-});
-
-/** Which of the meters' pages the route opens. */
-const metersPageOf = (route: Model["route"]): MetersPage =>
-  AppRoute.match(route, {
-    Usage: () => "usage" as const,
-    Settings: () => "settings" as const,
-    Hero: () => "closed" as const,
-    Thread: () => "closed" as const,
-    Draft: () => "closed" as const,
-    NotFound: () => "closed" as const,
-  });
-
-/** Tells the meters the connection, the open page, the plan windows and the rows' spend. */
-const syncMeters: Step = (model) => {
-  const context = Meters.contextOf({
-    epoch: model.connection.epoch,
-    hasClient: hasClient(model.connection),
-    page: metersPageOf(model.route),
-    usage: model.settings.usage,
-    shell: model.shell,
-  });
-
-  return Meters.sameContext(model.meters, context)
-    ? { model }
-    : informMeters(model, context);
-};
-
-const toGotChunkMessage = (message: Chunks.Message): Message =>
-  Message.GotChunkMessage({ message });
-
-const readChunks = (model: Model): Option.Option<Chunks.Model> =>
-  Option.some(model.chunks);
-
-const writeChunks = (model: Model, chunks: Chunks.Model): Model =>
-  modifyFields(model, { chunks: () => chunks });
-
-/**
- * A chunk its view waited for failed: the notice bar says which, and the view closes, so its
- * control's next tap opens it again and asks again (a touch screen has no Escape).
- */
-const foldChunkOutMessage = (outMessage: Chunks.OutMessage): Step =>
-  Chunks.OutMessage.match<Step>(outMessage, {
-    FailedChunk:
-      ({ chunk }) =>
-      (model) => ({
-        model: modifyFields(Chunks.closeWaiting(chunk, model), {
-          notice: () => Option.some(Chunks.failureNotice(chunk)),
-        }),
-      }),
-  });
-
-const foldChunkMessage = Update.foldChild({
-  update: Chunks.update,
-  read: readChunks,
-  write: writeChunks,
-  toParentMessage: toGotChunkMessage,
-  foldOutMessage: foldChunkOutMessage,
-});
-
-/** Starts the warm-up that fetches every chunk once the page is interactive. */
-const startChunks = Update.foldChildStep({
-  update: Chunks.start,
-  read: readChunks,
-  write: writeChunks,
-  toParentMessage: toGotChunkMessage,
-});
-
-const wantChunks = Update.foldChild({
-  update: Chunks.want,
-  read: readChunks,
-  write: writeChunks,
-  toParentMessage: toGotChunkMessage,
-});
-
-/** Asks for the chunks of the views the page now draws (W-8: they are not in the entry). */
-const syncChunks: Step = (model) => {
-  const wanted = Chunks.wantedChunks(model);
-
-  return Chunks.isServed(model.chunks, wanted)
-    ? { model }
-    : wantChunks(model, wanted);
-};
-
-const toGotNextShellMessage = (message: NextShellMessage): Message =>
-  Message.GotNextShellMessage({ message });
-
-const readNextShell = (model: Model): Option.Option<NextShellModel> =>
-  Option.some(model.nextShell);
-
-const writeNextShell = (model: Model, nextShell: NextShellModel): Model =>
-  nextShell === model.nextShell
-    ? model
-    : modifyFields(model, { nextShell: () => nextShell });
-
-/** The hero's Add project: the shell opens its add-project picker. */
-const openShellAddProject = Update.foldChildStep({
-  update: NextShell.openAddProject,
-  read: readNextShell,
-  write: writeNextShell,
-  toParentMessage: toGotNextShellMessage,
-});
-
-/** The hero's project picker chose a project: the shell's rail follows it. */
-const followDraftProject = (projectId: ProjectId): Step =>
-  Update.foldChildStep({
-    update: NextShell.followDraftProject(projectId),
-    read: readNextShell,
-    write: writeNextShell,
-    toParentMessage: toGotNextShellMessage,
-  });
+/** Asks the shell for `request`, once. */
+const askShell =
+  (request: ShellRequest): Stepper =>
+  (model) =>
+    stay(
+      UiStruct.evolve(model, {
+        shellRequests: (requests) => [
+          ...requests.slice(-(SHELL_REQUESTS_KEPT - 1)),
+          { seq: lastShellSeq(requests) + 1, request },
+        ],
+      })
+    );
 
 /**
  * The notice raised when storage holds drafts or outbox items this build cannot decode (another
@@ -788,251 +510,17 @@ const followDraftProject = (projectId: ProjectId): Step =>
 export const UNREAD_STORED_NOTICE =
   "Some drafts or unsent changes were saved by another version of Cairn and cannot be used here. They stay on this device, though writing in one of those threads replaces its old draft.";
 
-const toGotRequestCardMessage = (message: RequestCardMessage): Message =>
-  Message.GotRequestCardMessage({ message });
-
-const readRequestCard = (model: Model): Option.Option<RequestCardModel> =>
-  Option.some(model.requestCard);
-
-const writeRequestCard = (model: Model, requestCard: RequestCardModel): Model =>
-  modifyFields(model, { requestCard: () => requestCard });
-
-// What the composer reports, told to the request card for its typing guard (W-1).
-
-const composerFocusedCard = Update.foldChildStep({
-  update: RequestCard.composerFocused,
-  read: readRequestCard,
-  write: writeRequestCard,
-  toParentMessage: toGotRequestCardMessage,
-});
-
-const composerBlurredCard = Update.foldChildStep({
-  update: RequestCard.composerBlurred,
-  read: readRequestCard,
-  write: writeRequestCard,
-  toParentMessage: toGotRequestCardMessage,
-});
-
-const composerTypedCard = Update.foldChildStep({
-  update: RequestCard.composerTyped,
-  read: readRequestCard,
-  write: writeRequestCard,
-  toParentMessage: toGotRequestCardMessage,
-});
-
-const composerSentCard = Update.foldChildStep({
-  update: RequestCard.composerSent,
-  read: readRequestCard,
-  write: writeRequestCard,
-  toParentMessage: toGotRequestCardMessage,
-});
+/** The text of the notice raised when the outbox cannot be saved; it clears once a save works. */
+const UNSAVED_NOTICE =
+  "Unsent changes could not be saved on this device. Keep this page open until they are sent.";
 
 /**
- * After a turn the scratch overlay's composer sent (U-16): a launch's thread is the overlay's from
- * now on, which the shell keeps; a send changes nothing there.
+ * The notice raised when site data was cleared before the brain acknowledged a turn this tab held:
+ * the clear stands, and the turn goes back to the composer. One sent on a connection that dropped
+ * before its answer may have reached the brain, and the tab cannot tell.
  */
-const adoptScratchLaunch =
-  (item: SentTurn["item"]): Step =>
-  (model) =>
-    Predicate.isTagged(item, "Launch")
-      ? Update.foldChildStep({
-          update: NextShell.adoptScratchThread(item.input.threadId),
-          read: readNextShell,
-          write: writeNextShell,
-          toParentMessage: toGotNextShellMessage,
-        })(model)
-      : { model };
-
-/**
- * What the composer hands up: a turn for the outbox (and where to go), a request for the
- * add-project picker, the draft's chosen project, saved drafts it cannot show, or its focus and
- * keystrokes, which the request card's typing guard reads.
- */
-const foldComposerOutMessage = (outMessage: ComposerOutMessage): Step =>
-  ComposerOutMessage.match<Step>(outMessage, {
-    Submitted:
-      ({ attachments, draftKey, item: turn, navigateTo }) =>
-      (model) => {
-        // The scratch overlay's turn, by the draft it was sent from, whether the overlay still
-        // shows or not: a refusal puts it back in the overlay, and the thread its first message
-        // launches is the overlay's from now on (U-16).
-        const fromScratch = draftKey === SCRATCH_DRAFT_KEY;
-
-        // Its attachments' refs are saved with it, so a refusal after a reload puts them back too.
-        const item = withAttachments(turn, attachments);
-
-        return Update.combine(
-          modifyFields(model, {
-            outbox: (outbox) => enqueue(outbox, item),
-            sentTurns: (sent) =>
-              Predicate.isTagged(item, "Dispatch")
-                ? sent
-                : Record.set(sent, outboxKey(item), {
-                    item,
-                    acknowledged: false,
-                    fromScratch,
-                  }),
-          }),
-          [
-            persist,
-            sendNext,
-            (next) =>
-              fromScratch ? adoptScratchLaunch(item)(next) : { model: next },
-            (next) => ({
-              model: next,
-              commands: Option.match(navigateTo, {
-                onNone: () => [],
-                onSome: (url) => [NavigateInternal({ url })],
-              }),
-            }),
-            composerSentCard,
-          ]
-        );
-      },
-    // The shell owns the add-project picker, and its rail follows the draft's project.
-    RequestedAddProject: () => openShellAddProject,
-    ChoseDraftProject: ({ projectId }) => followDraftProject(projectId),
-    FoundUnreadDrafts: () => (model) => ({
-      model: modifyFields(model, {
-        notice: () => Option.some(UNREAD_STORED_NOTICE),
-      }),
-    }),
-    Focused: () => composerFocusedCard,
-    Blurred: () => composerBlurredCard,
-    Typed: () => composerTypedCard,
-  });
-
-const foldComposerMessage = Update.foldChild({
-  update: Composer.update,
-  read: readComposer,
-  write: writeComposer,
-  toParentMessage: toGotComposerMessage,
-  foldOutMessage: foldComposerOutMessage,
-});
-
-const informComposer = Update.foldChild({
-  update: Composer.inform,
-  read: readComposer,
-  write: writeComposer,
-  toParentMessage: toGotComposerMessage,
-});
-
-/** Folds a request card Message through the card's update. */
-const foldRequestCardMessage = Update.foldChild({
-  update: RequestCard.update,
-  read: readRequestCard,
-  write: writeRequestCard,
-  toParentMessage: toGotRequestCardMessage,
-});
-
-/**
- * What the request card hands up: the words typed on a request that closed under them go into the
- * thread's composer draft (look track L7).
- */
-const foldRequestCardOutMessage = (outMessage: RequestCardOutMessage): Step =>
-  RequestCardOutMessage.match<Step>(outMessage, {
-    CarriedTypedWords:
-      ({ text, threadId }) =>
-      (model) => ({
-        model: modifyFields(model, {
-          composer: (composer) =>
-            Composer.carryIntoDraft(composer, threadId, text),
-        }),
-      }),
-  });
-
-const informRequestCard = Update.foldChild({
-  update: RequestCard.inform,
-  read: readRequestCard,
-  write: writeRequestCard,
-  toParentMessage: toGotRequestCardMessage,
-  foldOutMessage: foldRequestCardOutMessage,
-});
-
-/**
- * Tells the request card the open thread's decision records and the connection. The card counts a
- * client only once the connection is Live, so a reconnect re-checks the shown request's models on a
- * socket that is up, not while it is still Syncing.
- */
-const syncRequestCard: Step = (model) => {
-  const context: CardContext = {
-    threadId: model.thread.threadId,
-    approvals: approvalsDocumentOf(model.thread.view),
-    hasClient: isLive(model.connection),
-  };
-
-  return RequestCard.sameContext(model.requestCard, context)
-    ? { model }
-    : informRequestCard(model, context);
-};
-
-/** Tells the composer the route, the connection, the shell and the thread's view, when they changed. */
-const syncComposer: Step = (model) => {
-  const context = composerContext({
-    route: model.route,
-    threadId: routedThreadId(model.route),
-    epoch: model.connection.epoch,
-    hasClient: hasClient(model.connection),
-    live: isLive(model.connection),
-    shell: model.shell,
-    threadView: Option.map(model.thread.view, (state) => state.view),
-    defaults: Option.map(model.hello, (hello) => hello.defaults),
-    usage: model.settings.usage,
-    // The shown scratch overlay's composer is the one composer (U-16).
-    scratch: model.nextShell.scratch.isOpen
-      ? Option.some({
-          threadId: model.nextShell.scratch.threadId,
-          threadView: Option.map(
-            model.scratchThread.view,
-            (state) => state.view
-          ),
-        })
-      : Option.none(),
-  });
-
-  return Composer.contextChanged(model.composer, context)
-    ? informComposer(model, context)
-    : { model };
-};
-
-/**
- * Hands the composer the Send shortcut and Follow-up behaviour chosen on the settings page, once
- * this device's settings have loaded. Settings owns them; the composer's own saved copy only
- * stands in until then.
- */
-const syncComposerSettings: Step = (model) => {
-  const { client, clientLoaded } = model.settings;
-  const current = model.composer.settings;
-
-  return !clientLoaded ||
-    (current.sendShortcut === client.sendShortcut &&
-      current.followUpBehavior === client.followUpBehavior)
-    ? { model }
-    : {
-        model: modifyFields(model, {
-          composer: (composer) =>
-            modifyFields(composer, {
-              settings: (settings) =>
-                modifyFields(settings, {
-                  sendShortcut: () => client.sendShortcut,
-                  followUpBehavior: () => client.followUpBehavior,
-                }),
-            }),
-        }),
-      };
-};
-
-const isCurrentEpoch = (model: Model, epoch: number): boolean =>
-  model.connection.epoch === epoch;
-
-/** Puts a turn the brain refused, or a launch that failed, back in the composer. */
-const restoreComposerTurn = Update.foldChild({
-  update: (composer: Model["composer"], sent: SentTurn) =>
-    Composer.restoreTurn(composer, sent.item, outboxAttachments(sent.item)),
-  read: readComposer,
-  write: writeComposer,
-  toParentMessage: toGotComposerMessage,
-});
+export const CLEARED_NOTICE =
+  "Site data was cleared, so your message may not have been sent. It is back in the composer: check the thread before sending it again.";
 
 /** The thread a sent launch makes, when `sent` is a launch. */
 const launchedThread = (sent: SentTurn): Option.Option<ThreadId> =>
@@ -1050,41 +538,7 @@ const turnThread = (item: SentTurn["item"]): Option.Option<ThreadId> =>
 
 /** True when `threadId` is the scratch overlay's thread. */
 const isScratchThread = (model: Model, threadId: ThreadId): boolean =>
-  Option.contains(model.nextShell.scratch.threadId, threadId);
-
-/** Puts a refused scratch turn back in the scratch overlay's composer draft (U-16). */
-const restoreComposerScratchTurn = Update.foldChild({
-  update: (composer: Model["composer"], sent: SentTurn) =>
-    Composer.restoreScratchTurn(
-      composer,
-      sent.item,
-      outboxAttachments(sent.item)
-    ),
-  read: readComposer,
-  write: writeComposer,
-  toParentMessage: toGotComposerMessage,
-});
-
-/** A scratch launch failed: the shell lets its thread go, so the next turn launches a new one. */
-const forgetScratchLaunch = (threadId: ThreadId): Step =>
-  Update.foldChildStep({
-    update: NextShell.forgetScratchLaunch(threadId),
-    read: readNextShell,
-    write: writeNextShell,
-    toParentMessage: toGotNextShellMessage,
-  });
-
-/** The text of the notice raised when the outbox cannot be saved; it clears once a save works. */
-const UNSAVED_NOTICE =
-  "Unsent changes could not be saved on this device. Keep this page open until they are sent.";
-
-/**
- * The notice raised when site data was cleared before the brain acknowledged a turn this tab held:
- * the clear stands, and the turn goes back to the composer. One sent on a connection that dropped
- * before its answer may have reached the brain, and the tab cannot tell.
- */
-export const CLEARED_NOTICE =
-  "Site data was cleared, so your message may not have been sent. It is back in the composer: check the thread before sending it again.";
+  Option.contains(model.scratch.threadId, threadId);
 
 /**
  * Restores the turn `key` names and forgets it. A refused launch the user is waiting on, on its
@@ -1093,7 +547,7 @@ export const CLEARED_NOTICE =
  * keeps its words, settings and attachments' refs.
  */
 const restoreSent =
-  (key: string, refused: Option.Option<SentTurn["item"]>): Step =>
+  (key: string, refused: Option.Option<SentTurn["item"]>): Stepper =>
   (model) =>
     Option.match(
       Option.orElse(Record.get(model.sentTurns, key), () =>
@@ -1107,17 +561,26 @@ const restoreSent =
         }))
       ),
       {
-        onNone: () => ({ model }),
+        onNone: () => stay(model),
         onSome: (sent) => {
-          const forgotten = modifyFields(model, {
+          const forgotten = UiStruct.evolve(model, {
             sentTurns: (turns) => Record.remove(turns, key),
           });
 
+          const attachments = outboxAttachments(sent.item);
+
           if (sent.fromScratch) {
-            return Update.combine(forgotten, [
-              restoreComposerScratchTurn(sent),
+            return combine(forgotten, [
+              askComposer(
+                ComposerRequest.RestoreScratchTurn({
+                  item: sent.item,
+                  attachments,
+                })
+              ),
               ...Option.toArray(
-                Option.map(launchedThread(sent), forgetScratchLaunch)
+                Option.map(launchedThread(sent), (threadId) =>
+                  askShell(ShellRequest.ForgetScratchLaunch({ threadId }))
+                )
               ),
             ]);
           }
@@ -1126,21 +589,15 @@ const restoreSent =
             Option.contains(routedThreadId(model.route), threadId)
           );
 
-          return Update.combine(forgotten, [
-            restoreComposerTurn(sent),
-            (next) => ({
-              model: next,
-              commands: Option.match(reopen, {
-                onNone: () => [],
-                onSome: (threadId) => [
-                  NavigateInternal({
-                    url: draftRouter({
-                      draftId: Composer.retryDraftId(threadId),
-                    }),
-                  }),
-                ],
-              }),
-            }),
+          return combine(forgotten, [
+            askComposer(
+              ComposerRequest.RestoreTurn({ item: sent.item, attachments })
+            ),
+            navigateTo(
+              Option.map(reopen, (threadId) =>
+                draftHref(retryDraftId(threadId))
+              )
+            ),
           ]);
         },
       }
@@ -1167,9 +624,9 @@ const settleAcknowledged = (
  * Follows acknowledged launches in the shell: a thread that started forgets its launch, and one
  * whose row failed puts its first message back in a new draft (the thread page links to it).
  */
-const followLaunches: Step = (model) =>
+const followLaunches: Stepper = (model) =>
   Option.match(model.shell, {
-    onNone: () => ({ model }),
+    onNone: () => stay(model),
     onSome: (shell) => {
       const settled = Record.toEntries(model.sentTurns).flatMap(
         ([key, sent]) => {
@@ -1192,54 +649,182 @@ const followLaunches: Step = (model) =>
         }
       );
 
-      return Update.combine(
+      return combine(
         model,
-        settled.map(({ failed, key }): Step =>
+        settled.map(({ failed, key }): Stepper =>
           failed
             ? restoreSent(key, Option.none())
-            : (current) => ({
-                model: modifyFields(current, {
-                  sentTurns: (turns) => Record.remove(turns, key),
-                }),
-              })
+            : (current) =>
+                stay(
+                  UiStruct.evolve(current, {
+                    sentTurns: (turns) => Record.remove(turns, key),
+                  })
+                )
         )
       );
     },
   });
 
 /**
- * What the shell hands up: an item for the outbox (and where to go), a path to open, or a
- * new draft in the project the rail picked.
+ * A turn the composer submitted: into the outbox with its attachments' refs, kept until the brain
+ * has it, and the page opened where the composer asked. A scratch turn (by the draft it was sent
+ * from, whether the overlay still shows or not) goes back to the overlay if refused, and the thread
+ * its first message launches is the overlay's from now on (U-16).
  */
-const foldNextShellOutMessage = (outMessage: NextShellOutMessage): Step =>
-  NextShellOutMessage.match<Step>(outMessage, {
-    RequestedOutbox:
-      ({ item, navigateTo }) =>
-      (model) =>
-        Update.combine(
-          modifyFields(model, {
-            outbox: (outbox) => enqueue(outbox, item),
-          }),
-          [
-            persist,
-            sendNext,
-            (next) => ({
-              model: next,
-              commands: Option.match(navigateTo, {
-                onNone: () => [],
-                onSome: (url) => [NavigateInternal({ url })],
+const submitted =
+  (
+    draftKey: string,
+    turn: OutboxItem,
+    attachments: Parameters<typeof withAttachments>[1],
+    url: Option.Option<string>
+  ): Stepper =>
+  (model) => {
+    const fromScratch = draftKey === SCRATCH_DRAFT_KEY;
+    const item = withAttachments(turn, attachments);
+
+    return combine(
+      UiStruct.evolve(model, {
+        outbox: (outbox) => enqueue(outbox, item),
+        sentTurns: (sent) =>
+          Predicate.isTagged(item, "Dispatch")
+            ? sent
+            : Record.set(sent, outboxKey(item), {
+                item,
+                acknowledged: false,
+                fromScratch,
               }),
-            }),
-          ]
+        composerActivity: (activity) => ({
+          ...activity,
+          sends: activity.sends + 1,
+        }),
+      }),
+      [
+        persist,
+        sendNext,
+        (next) =>
+          fromScratch && Predicate.isTagged(item, "Launch")
+            ? askShell(
+                ShellRequest.AdoptScratchThread({
+                  threadId: item.input.threadId,
+                })
+              )(next)
+            : stay(next),
+        navigateTo(url),
+      ]
+    );
+  };
+
+/** Whether a thread is open, so the request card's typing guard hears keystrokes even before a request lands. */
+const cardWatchesTyping = (model: Model): boolean =>
+  Predicate.isTagged(model.route, "Thread");
+
+/** What the composer reports: a turn to send, and what the shell, the card and the notice follow. */
+const composerStep = (
+  reported: Extract<Message, { _tag: "GotComposerEvent" }>["event"]
+): Stepper =>
+  ComposerEvents.match(reported, {
+    Submitted: (event) =>
+      submitted(
+        event.draftKey,
+        event.item,
+        event.attachments,
+        event.navigateTo
+      ),
+    // The shell owns the add-project picker, and its rail follows the draft's project.
+    RequestedAddProject: () => askShell(ShellRequest.OpenAddProject()),
+    ChoseDraftProject: ({ projectId }) =>
+      askShell(ShellRequest.FollowDraftProject({ projectId })),
+    FoundUnreadDrafts: () => (model: Model) =>
+      stay(
+        UiStruct.evolve(model, {
+          notice: () => Option.some(UNREAD_STORED_NOTICE),
+        })
+      ),
+    Focused: () => (model: Model) =>
+      stay(
+        model.composerActivity.focused
+          ? model
+          : UiStruct.evolve(model, {
+              composerActivity: (activity) => ({ ...activity, focused: true }),
+            })
+      ),
+    Blurred: () => (model: Model) =>
+      stay(
+        model.composerActivity.focused
+          ? UiStruct.evolve(model, {
+              composerActivity: (activity) => ({
+                ...activity,
+                focused: false,
+              }),
+            })
+          : model
+      ),
+    // A keystroke reaches the request card only while the thread has decision records to hold
+    // back, so typing elsewhere changes nothing the card or the page reads.
+    Typed: () => (model: Model) =>
+      stay(
+        cardWatchesTyping(model)
+          ? UiStruct.evolve(model, {
+              composerActivity: (activity) => ({
+                ...activity,
+                keystrokes: activity.keystrokes + 1,
+              }),
+            })
+          : model
+      ),
+    ChangedDraftKey:
+      ({ draftKey }) =>
+      (model: Model) =>
+        stay(UiStruct.evolve(model, { composerDraftKey: () => draftKey })),
+    ReportedDrafts:
+      ({ projectId, retryDraftIds }) =>
+      (model: Model) =>
+        stay(
+          UiStruct.evolve(model, {
+            draftProjectId: () => projectId,
+            retryDrafts: () => retryDraftIds,
+          })
         ),
-    RequestedNavigate:
-      ({ url }) =>
-      (model) => ({ model, commands: [NavigateInternal({ url })] }),
+  });
+
+/** A thread page's report: what it shows, or a Retry from its transcript for the outbox. */
+const threadStep =
+  (
+    event: Extract<Message, { _tag: "GotThreadEvent" }>["event"],
+    page: "thread" | "scratchThread"
+  ): Stepper =>
+  (model) => {
+    if (Predicate.isTagged(event, "RequestedSend")) {
+      return queue(event.item)(model);
+    }
+
+    const shown: ShownThread = {
+      threadId: event.threadId,
+      view: event.view,
+      older: event.older,
+      diffOpen: event.diffOpen,
+    };
+
+    return stay(
+      page === "thread"
+        ? UiStruct.evolve(model, { thread: () => shown })
+        : UiStruct.evolve(model, { scratchThread: () => shown })
+    );
+  };
+
+/** What the shell asks of the root. */
+const shellStep = (
+  asked: Extract<Message, { _tag: "GotShellEvent" }>["event"]
+): Stepper =>
+  ShellEvents.match(asked, {
+    RequestedOutbox: (event) => (model: Model) =>
+      combine(model, [queue(event.item), navigateTo(event.navigateTo)]),
+    RequestedNavigate: ({ url }) => issue(NavigateInternal.make({ url })),
     RequestedDispatch:
       ({ command }) =>
-      (model) =>
-        Update.combine(
-          modifyFields(model, {
+      (model: Model) =>
+        combine(
+          UiStruct.evolve(model, {
             outbox: (outbox) =>
               enqueueDispatch(outbox, command, model.outboxInFlight),
           }),
@@ -1247,208 +832,244 @@ const foldNextShellOutMessage = (outMessage: NextShellOutMessage): Step =>
         ),
     // The draft holds its project before its page opens, so the hero launches where the rail says.
     RequestedProjectDraft:
-      ({ projectId, draftId }) =>
-      (model) => ({
-        model: writeComposer(
-          model,
-          Composer.pickDraftProject(model.composer, draftId, projectId)
-        ),
-        commands: [NavigateInternal({ url: draftRouter({ draftId }) })],
-      }),
+      ({ draftId, projectId }) =>
+      (model: Model) =>
+        combine(model, [
+          askComposer(ComposerRequest.PickDraftProject({ draftId, projectId })),
+          issue(NavigateInternal.make({ url: draftHref(draftId) })),
+        ]),
+    ChangedScratch:
+      ({ isOpen, threadId }) =>
+      (model: Model) =>
+        stay(UiStruct.evolve(model, { scratch: () => ({ isOpen, threadId }) })),
   });
 
-const foldNextShellMessage = Update.foldChild({
-  update: NextShell.update,
-  read: readNextShell,
-  write: writeNextShell,
-  toParentMessage: toGotNextShellMessage,
-  foldOutMessage: foldNextShellOutMessage,
-});
+/** The answer to a save of the outbox: rebase on what storage holds now (`rebaseOutbox`). */
+const savedOutbox = (
+  written: ReadonlyArray<OutboxItem>,
+  stored: Option.Option<ReadonlyArray<OutboxItem>>,
+  read: Extract<Message, { _tag: "CompletedSaveOutbox" }>["read"]
+): Stepper => {
+  const onSaved =
+    (saved: ReadonlyArray<OutboxItem>): Stepper =>
+    (model) => {
+      const cleared = clearedSince(model.outboxRead, read);
+      const rebased = rebaseOutbox(written, model.outbox, saved);
 
-const informNextShell = Update.foldChild({
-  update: NextShell.inform,
-  read: readNextShell,
-  write: writeNextShell,
-  toParentMessage: toGotNextShellMessage,
-});
+      // Storage was cleared under this tab. An item in flight has left the browser: it stays,
+      // the head of its lane, for its own answer to settle or resend it with the same id (a
+      // turn sent again from its draft would get new ids, and the brain would admit it twice).
+      const inFlight = cleared
+        ? Array.filter(
+            model.outbox,
+            (item) =>
+              model.outboxInFlight.includes(outboxKey(item)) &&
+              !rebased.some((other) => outboxKey(other) === outboxKey(item))
+          )
+        : [];
 
-/** Tells the shell the shell, the route, the connection and the clock, when they changed. */
-const syncNextShell: Step = (model) => {
-  const current = model.nextShell.context;
+      const outbox = [...inFlight, ...rebased];
+      const keys = outbox.map(outboxKey);
+      const held = model.outbox.map(outboxKey);
+      const gone = Array.filter(held, (key) => !keys.includes(key));
+      const adopting = Array.filter(keys, (key) => !held.includes(key));
 
-  const context: NextShellContext = {
-    shell: model.shell,
-    route: model.route,
-    hasClient: hasClient(model.connection),
-    isLive: isLive(model.connection),
-    defaults: Option.map(model.hello, (hello) => hello.defaults),
-    // The rail and the list show the project the hero names (U-21).
-    draftProjectId: isDraftTarget(model.composer)
-      ? Option.map(draftProject(model.composer), (project) => project.id)
-      : Option.none(),
-  };
+      // Every other turn this tab holds and the brain has not acknowledged was taken by the
+      // clear, not settled by another tab, so it goes back to its draft, unsent: from its
+      // record, or from the item itself when the page reloaded since (records live in memory).
+      // Another tab's turn is that tab's to put back.
+      const taken = cleared
+        ? Array.filter(
+            model.outbox,
+            (item) =>
+              gone.includes(outboxKey(item)) &&
+              !Predicate.isTagged(item, "Dispatch") &&
+              !model.outboxAdopted.includes(outboxKey(item)) &&
+              !Option.exists(
+                Record.get(model.sentTurns, outboxKey(item)),
+                (sent) => sent.acknowledged
+              )
+          )
+        : [];
 
-  // The first update starts the shell, even with nothing new to tell.
-  const unchanged =
-    model.nextShell.started &&
-    current.shell === context.shell &&
-    Equal.equals(current.route, context.route) &&
-    current.hasClient === context.hasClient &&
-    current.isLive === context.isLive &&
-    Equal.equals(current.defaults, context.defaults) &&
-    Equal.equals(current.draftProjectId, context.draftProjectId);
+      const takenKeys = new Set(taken.map(outboxKey));
 
-  return unchanged ? { model } : informNextShell(model, context);
-};
+      const settled = Array.filter(gone, (key) => !takenKeys.has(key));
 
-const toGotScratchThreadMessage = (message: Thread.Message): Message =>
-  Message.GotScratchThreadMessage({ message });
-
-const readScratchThread = (model: Model): Option.Option<Thread.Model.Model> =>
-  Option.some(model.scratchThread);
-
-const writeScratchThread = (
-  model: Model,
-  scratchThread: Thread.Model.Model
-): Model => modifyFields(model, { scratchThread: () => scratchThread });
-
-const informScratchThread = Update.foldChild({
-  update: Thread.inform,
-  read: readScratchThread,
-  write: writeScratchThread,
-  toParentMessage: toGotScratchThreadMessage,
-});
-
-/** The scratch thread page's Messages; a Retry from its transcript joins the outbox. */
-const foldScratchThreadMessage = Update.foldChild({
-  update: Thread.update,
-  read: readScratchThread,
-  write: writeScratchThread,
-  toParentMessage: toGotScratchThreadMessage,
-  foldOutMessage: (out: Thread.OutMessage) =>
-    Thread.OutMessage.match<Step>(out, {
-      RequestedSend:
-        ({ item }) =>
-        (model) =>
-          Update.combine(
-            modifyFields(model, {
-              outbox: (outbox) => enqueue(outbox, item),
-            }),
-            [persist, sendNext]
+      return combine(
+        UiStruct.evolve(model, {
+          outbox: () => outbox,
+          outboxStored: () => saved,
+          outboxRead: (last) => laterRead(read, last),
+          outboxAdopted: (adopted) => [
+            ...Array.filter(adopted, (key) => keys.includes(key)),
+            ...adopting,
+          ],
+          outboxSince: (since) => notQueuedHere(since, adopting),
+          outboxLeft: (left) => Array.filter(left, (key) => keys.includes(key)),
+          sentTurns: (turns) =>
+            Array.reduce(settled, turns, settleAcknowledged),
+          notice: (notice) =>
+            taken.length > 0
+              ? Option.some(CLEARED_NOTICE)
+              : Option.filter(notice, (text) => text !== UNSAVED_NOTICE),
+        }),
+        [
+          ...taken.map((item) =>
+            restoreSent(outboxKey(item), Option.some(item))
           ),
-    }),
-});
+          sendNext,
+          followLaunches,
+        ]
+      );
+    };
 
-/**
- * Tells the scratch thread's page which thread the shell's overlay shows: its scratch thread
- * while the overlay is open, none while it is hidden, so a hidden overlay holds no stream.
- */
-const syncScratchThread: Step = (current) => {
-  const { scratch } = current.nextShell;
-  const threadId = scratch.isOpen ? scratch.threadId : Option.none();
-
-  const model = trackSends(
-    current,
-    current.scratchThread,
-    Option.filter(
-      current.scratchThread.threadId,
-      (id) => !Option.contains(threadId, id)
-    )
-  );
-
-  const context: Thread.PageContext = {
-    threadId,
-    epoch: model.connection.epoch,
-    hasClient: hasClient(model.connection),
-    launching: Option.exists(threadId, (id) => isLaunching(model, id)),
-    queuedSends: queuedSendsFor(model, model.scratchThread, threadId),
-  };
-
-  const unchanged =
-    Equal.equals(model.scratchThread.threadId, context.threadId) &&
-    model.scratchThread.epoch === context.epoch &&
-    model.scratchThread.hasClient === context.hasClient &&
-    model.scratchThread.launching === context.launching &&
-    sameSends(model.scratchThread.timeline.queuedSends, context.queuedSends);
-
-  return unchanged ? { model } : informScratchThread(model, context);
+  return Option.match(stored, {
+    onNone: () => (model: Model) =>
+      stay(
+        UiStruct.evolve(model, { notice: () => Option.some(UNSAVED_NOTICE) })
+      ),
+    onSome: onSaved,
+  });
 };
 
-const step = (received: Message): Step =>
-  Message.match<Step>(received, {
-    ClickedLink:
-      ({ request }) =>
-      (model) =>
-        UrlRequest.match<UpdateReturn>(request, {
-          Internal: ({ url }) => ({
-            model,
-            commands: [NavigateInternal({ url: Url.toString(url) })],
-          }),
-          External: ({ href }) => ({
-            model,
-            commands: [LoadExternal({ href })],
-          }),
-        }),
-    // A navigation is a new open: a page whose chunk failed asks for it again.
-    ChangedUrl:
-      ({ url }) =>
-      (model) => ({
-        model: modifyFields(model, {
-          route: () => urlToAppRoute(url),
-          chunks: Chunks.navigated,
-        }),
-      }),
-    CompletedNavigateInternal: () => (model) => ({ model }),
-    CompletedLoadExternal: () => (model) => ({ model }),
+/** A send that failed: kept for a resend, left to the tab that queued it, or put back. */
+const failedItem =
+  (failure: Extract<Message, { _tag: "FailedOutboxItem" }>): Stepper =>
+  (model) => {
+    const { epoch, key, message, retryable, transport } = failure;
 
-    AcquiredConnection: () => (model) => {
-      const connection = acquired(model.connection);
+    if (!isCurrentEpoch(model, epoch)) {
+      return stay(model);
+    }
 
-      if (Equal.equals(connection, model.connection)) {
-        return { model };
-      }
+    if (retryable && transport) {
+      // Left at its lane's head; the connection reports the loss and the next live one sends it.
+      return stay(
+        UiStruct.evolve(model, {
+          outboxInFlight: (inFlight) => without(inFlight, key),
+        })
+      );
+    }
+
+    if (retryable) {
+      // The brain answered "not now" on a socket that stays up: sent again after a backoff
+      // (or by the next connection, if this one drops first); its lane waits, the others go on.
+      const attempt = (model.outboxAttempt[key] ?? 0) + 1;
 
       return {
-        model: modifyFields(model, { connection: () => connection }),
-        commands: [SayHello({ epoch: connection.epoch })],
+        model: UiStruct.evolve(model, {
+          outboxInFlight: (inFlight) => without(inFlight, key),
+          outboxAttempt: (attempts) => Record.set(attempts, key, attempt),
+          outboxResend: (waiting) => [...without(waiting, key), key],
+        }),
+        commands: [WaitToResend.make({ epoch, key, attempt })],
       };
-    },
-    ReleasedConnection: () => (model) => ({ model }),
-    FailedAcquireConnection: () => enterBackoff,
+    }
+
+    const refused = Array.findFirst(
+      model.outbox,
+      (item) => outboxKey(item) === key
+    );
+
+    // Another tab's turn stays queued for that tab, to put back in the tab it was written in.
+    if (
+      model.outboxAdopted.includes(key) &&
+      Option.exists(refused, (item) => !Predicate.isTagged(item, "Dispatch"))
+    ) {
+      return sendNext(
+        UiStruct.evolve(model, {
+          outboxInFlight: (inFlight) => without(inFlight, key),
+          outboxAttempt: (attempts) => Record.remove(attempts, key),
+          outboxLeft: (left) => [...left, key],
+          notice: () => Option.some(message),
+        })
+      );
+    }
+
+    return combine(
+      UiStruct.evolve(model, {
+        outbox: (outbox) => remove(outbox, key),
+        outboxInFlight: (inFlight) => without(inFlight, key),
+        outboxAttempt: (attempts) => Record.remove(attempts, key),
+        notice: () => Option.some(message),
+      }),
+      [
+        restoreSent(
+          key,
+          model.outboxAdopted.includes(key) ? Option.none() : refused
+        ),
+        persist,
+        sendNext,
+      ]
+    );
+  };
+
+const step = (received: Message): Stepper =>
+  Message.match(received, {
+    ChangedRoute:
+      ({ route }) =>
+      (model: Model) =>
+        stay(
+          Equal.equals(route, model.route)
+            ? model
+            : UiStruct.evolve(model, { route: () => route })
+        ),
+
+    AcquiredConnection:
+      ({ epoch }) =>
+      (model: Model) => {
+        if (!isCurrentEpoch(model, epoch)) {
+          return stay(model);
+        }
+
+        const connection = acquired(model.connection);
+
+        return Equal.equals(connection, model.connection)
+          ? stay(model)
+          : {
+              model: UiStruct.evolve(model, { connection: () => connection }),
+              commands: [SayHello.make({ epoch: connection.epoch })],
+            };
+      },
+    FailedAcquireConnection:
+      ({ epoch }) =>
+      (model: Model) =>
+        isCurrentEpoch(model, epoch) ? enterBackoff(model) : stay(model),
     LostConnection:
       ({ epoch }) =>
-      (model) =>
-        isCurrentEpoch(model, epoch) ? enterBackoff(model) : { model },
+      (model: Model) =>
+        isCurrentEpoch(model, epoch) ? enterBackoff(model) : stay(model),
     ElapsedBackoff:
       ({ attempt, epoch }) =>
-      (model) => ({
-        model: modifyFields(model, {
-          connection: (connection) => elapsed(connection, epoch, attempt),
-        }),
-      }),
-    CheckedServerBuild: () => (model) => ({ model }),
-    WokeUp: () => (model) => ({
-      model: modifyFields(model, { connection: woke }),
-    }),
+      (model: Model) =>
+        stay(
+          UiStruct.evolve(model, {
+            connection: (connection) => elapsed(connection, epoch, attempt),
+          })
+        ),
+    WokeUp: () => (model: Model) =>
+      stay(UiStruct.evolve(model, { connection: woke })),
 
     SucceededHello:
       ({ epoch, hello }) =>
-      (model) => ({
-        model: isCurrentEpoch(model, epoch)
-          ? modifyFields(model, { hello: () => Option.some(hello) })
-          : model,
-      }),
+      (model: Model) =>
+        stay(
+          isCurrentEpoch(model, epoch)
+            ? UiStruct.evolve(model, { hello: () => Option.some(hello) })
+            : model
+        ),
     ReceivedShellItem:
       ({ epoch, item }) =>
-      (model) => {
+      (model: Model) => {
         if (!isCurrentEpoch(model, epoch)) {
-          return { model };
+          return stay(model);
         }
 
         const shell = applyShellStreamItem(model.shell, item);
 
         // Live needs both: the stream says the replay is done, and there is a shell to be current.
-        const next = modifyFields(model, {
+        const next = UiStruct.evolve(model, {
           shell: () => shell,
           connection: (connection) =>
             isCurrent(item) && Option.isSome(shell)
@@ -1456,22 +1077,16 @@ const step = (received: Message): Step =>
               : connection,
         });
 
-        return Update.combine(next, [sendNext, followLaunches]);
+        return combine(next, [sendNext, followLaunches]);
       },
 
-    QueuedOutboxItem:
-      ({ item }) =>
-      (model) =>
-        Update.combine(
-          modifyFields(model, { outbox: (outbox) => enqueue(outbox, item) }),
-          [persist, sendNext]
-        ),
+    QueuedOutboxItem: ({ item }) => queue(item),
     AcknowledgedOutboxItem:
       ({ epoch, key }) =>
-      (model) =>
+      (model: Model) =>
         // An acknowledgement from an earlier epoch still means the brain has the item.
-        Update.combine(
-          modifyFields(model, {
+        combine(
+          UiStruct.evolve(model, {
             outbox: (outbox) => remove(outbox, key),
             outboxInFlight: (inFlight) =>
               isCurrentEpoch(model, epoch) ? without(inFlight, key) : inFlight,
@@ -1483,298 +1098,105 @@ const step = (received: Message): Step =>
           }),
           [persist, sendNext, followLaunches]
         ),
-    FailedOutboxItem:
-      ({ epoch, key, message, retryable, transport }) =>
-      (model) => {
-        if (!isCurrentEpoch(model, epoch)) {
-          return { model };
-        }
-
-        if (retryable && transport) {
-          // Left at its lane's head; the connection reports the loss and the next live one sends it.
-          return {
-            model: modifyFields(model, {
-              outboxInFlight: (inFlight) => without(inFlight, key),
-            }),
-          };
-        }
-
-        if (retryable) {
-          // The brain answered "not now" on a socket that stays up: sent again after a backoff
-          // (or by the next connection, if this one drops first); its lane waits, the others go on.
-          const attempt = (model.outboxAttempt[key] ?? 0) + 1;
-
-          return {
-            model: modifyFields(model, {
-              outboxInFlight: (inFlight) => without(inFlight, key),
-              outboxAttempt: (attempts) => Record.set(attempts, key, attempt),
-              outboxResend: (waiting) => [...without(waiting, key), key],
-            }),
-            commands: [WaitToResend({ epoch, key, attempt })],
-          };
-        }
-
-        const refused = Array.findFirst(
-          model.outbox,
-          (item) => outboxKey(item) === key
-        );
-
-        // Another tab's turn stays queued for that tab, to put back in the tab it was written in.
-        if (
-          model.outboxAdopted.includes(key) &&
-          Option.exists(
-            refused,
-            (item) => !Predicate.isTagged(item, "Dispatch")
-          )
-        ) {
-          return sendNext(
-            modifyFields(model, {
-              outboxInFlight: (inFlight) => without(inFlight, key),
-              outboxAttempt: (attempts) => Record.remove(attempts, key),
-              outboxLeft: (left) => [...left, key],
-              notice: () => Option.some(message),
-            })
-          );
-        }
-
-        return Update.combine(
-          modifyFields(model, {
-            outbox: (outbox) => remove(outbox, key),
-            outboxInFlight: (inFlight) => without(inFlight, key),
-            outboxAttempt: (attempts) => Record.remove(attempts, key),
-            notice: () => Option.some(message),
-          }),
-          [
-            restoreSent(
-              key,
-              model.outboxAdopted.includes(key) ? Option.none() : refused
-            ),
-            persist,
-            sendNext,
-          ]
-        );
-      },
+    FailedOutboxItem: (failure) => failedItem(failure),
     ElapsedResend:
       ({ epoch, key }) =>
-      (model) =>
+      (model: Model) =>
         // A timer from an earlier epoch, or for an item no longer waiting, sends nothing; the wait
         // over, the head goes (this item, unless another tab's answer removed it meanwhile).
         isCurrentEpoch(model, epoch) && model.outboxResend.includes(key)
           ? sendNext(
-              modifyFields(model, {
+              UiStruct.evolve(model, {
                 outboxResend: (waiting) => without(waiting, key),
               })
             )
-          : { model },
+          : stay(model),
     // Saving merges into what the other tab wrote, and its answer brings those items here.
     ChangedStoredOutbox: () => persist,
-    CompletedSaveOutbox:
-      ({ read, stored, written }) =>
-      (model) =>
-        Option.match(stored, {
-          onNone: () => ({
-            model: modifyFields(model, {
-              notice: () => Option.some(UNSAVED_NOTICE),
-            }),
-          }),
-          onSome: (saved) => {
-            const cleared = clearedSince(model.outboxRead, read);
-            const rebased = rebaseOutbox(written, model.outbox, saved);
+    CompletedSaveOutbox: ({ read, stored, written }) =>
+      savedOutbox(written, stored, read),
+    DetectedPlatform:
+      ({ isMac }) =>
+      (model: Model) =>
+        stay(
+          model.isMac === isMac
+            ? model
+            : UiStruct.evolve(model, { isMac: () => isMac })
+        ),
 
-            // Storage was cleared under this tab. An item in flight has left the browser: it stays,
-            // the head of its lane, for its own answer to settle or resend it with the same id (a
-            // turn sent again from its draft would get new ids, and the brain would admit it twice).
-            const inFlight = cleared
-              ? Array.filter(
-                  model.outbox,
-                  (item) =>
-                    model.outboxInFlight.includes(outboxKey(item)) &&
-                    !rebased.some(
-                      (other) => outboxKey(other) === outboxKey(item)
-                    )
-                )
-              : [];
+    GotPushEvent: ({ event }) =>
+      issue(NavigateInternal.make({ url: event.path })),
+    GotAttachmentsEvent:
+      ({ event }) =>
+      (model: Model) =>
+        stay(
+          UiStruct.evolve(model, {
+            attachmentEvents: (events) => appendAttachmentEvent(events, event),
+          })
+        ),
 
-            const outbox = [...inFlight, ...rebased];
-            const keys = outbox.map(outboxKey);
-            const held = model.outbox.map(outboxKey);
-            const gone = Array.filter(held, (key) => !keys.includes(key));
-            const adopting = Array.filter(keys, (key) => !held.includes(key));
-
-            // Every other turn this tab holds and the brain has not acknowledged was taken by the
-            // clear, not settled by another tab, so it goes back to its draft, unsent: from its
-            // record, or from the item itself when the page reloaded since (records live in memory).
-            // Another tab's turn is that tab's to put back.
-            const taken = cleared
-              ? Array.filter(
-                  model.outbox,
-                  (item) =>
-                    gone.includes(outboxKey(item)) &&
-                    !Predicate.isTagged(item, "Dispatch") &&
-                    !model.outboxAdopted.includes(outboxKey(item)) &&
-                    !Option.exists(
-                      Record.get(model.sentTurns, outboxKey(item)),
-                      (sent) => sent.acknowledged
-                    )
-                )
-              : [];
-
-            const takenKeys = new Set(taken.map(outboxKey));
-
-            const settled = Array.filter(gone, (key) => !takenKeys.has(key));
-
-            return Update.combine(
-              modifyFields(model, {
-                outbox: () => outbox,
-                outboxStored: () => saved,
-                outboxRead: (last) => laterRead(read, last),
-                outboxAdopted: (adopted) => [
-                  ...Array.filter(adopted, (key) => keys.includes(key)),
-                  ...adopting,
-                ],
-                outboxSince: (since) => notQueuedHere(since, adopting),
-                outboxLeft: (left) =>
-                  Array.filter(left, (key) => keys.includes(key)),
-                sentTurns: (turns) =>
-                  Array.reduce(settled, turns, settleAcknowledged),
-                notice: (notice) =>
-                  taken.length > 0
-                    ? Option.some(CLEARED_NOTICE)
-                    : Option.filter(notice, (text) => text !== UNSAVED_NOTICE),
-              }),
-              [
-                ...taken.map((item) =>
-                  restoreSent(outboxKey(item), Option.some(item))
-                ),
-                sendNext,
-                followLaunches,
-              ]
-            );
-          },
-        }),
-    DismissedNotice: () => (model) => ({
-      model: modifyFields(model, { notice: () => Option.none() }),
-    }),
-
-    GotThreadMessage:
-      ({ message: threadMessage }) =>
-      (model) =>
-        foldThreadMessage(model, threadMessage),
-    GotComposerMessage:
-      ({ message: composerMessage }) =>
-      (model) =>
-        foldComposerMessage(model, composerMessage),
-    GotPushMessage:
-      ({ message: pushMessage }) =>
-      (model) =>
-        foldPushMessage(model, pushMessage),
-    GotSettingsMessage:
-      ({ message: settingsMessage }) =>
-      (model) =>
-        foldSettingsMessage(model, settingsMessage),
-    GotNextShellMessage:
-      ({ message: nextShellMessage }) =>
-      (model) =>
-        foldNextShellMessage(model, nextShellMessage),
-    GotScratchThreadMessage:
-      ({ message: scratchMessage }) =>
-      (model) =>
-        foldScratchThreadMessage(model, scratchMessage),
-    GotRequestCardMessage:
-      ({ message: requestCardMessage }) =>
-      (model) =>
-        foldRequestCardMessage(model, requestCardMessage),
-    GotMetersMessage:
-      ({ message: metersMessage }) =>
-      (model) =>
-        foldMetersMessage(model, metersMessage),
-    GotChunkMessage:
-      ({ message: chunkMessage }) =>
-      (model) =>
-        foldChunkMessage(model, chunkMessage),
+    GotComposerEvent: ({ event }) => composerStep(event),
+    GotThreadEvent: ({ event }) => threadStep(event, "thread"),
+    GotScratchThreadEvent: ({ event }) => threadStep(event, "scratchThread"),
+    GotShellEvent: ({ event }) => shellStep(event),
+    // The words typed on a request that closed under them go into the thread's draft (look L7).
+    GotRequestCardEvent: ({ event }) =>
+      askComposer(
+        ComposerRequest.CarryIntoDraft({
+          threadId: event.threadId,
+          text: event.text,
+        })
+      ),
+    ClickedDiffToggle: () => (model: Model) =>
+      stay(UiStruct.evolve(model, { toggleDiffSeq: (seq) => seq + 1 })),
+    DismissedNotice: () => (model: Model) =>
+      stay(
+        Option.isNone(model.notice)
+          ? model
+          : UiStruct.evolve(model, { notice: () => Option.none() })
+      ),
   });
 
-/** The root update. */
-export const update = (model: Model, message: Message): UpdateReturn => {
+/** The root update: the Message's own step, then the pending rows' bookkeeping. */
+export const update = (model: Model, message: Message): Step => {
   burnBusyBudget();
 
-  return Update.combine(model, [
-    step(message),
-    syncThread,
-    syncComposer,
-    syncPush,
-    syncSettings,
-    syncComposerSettings,
-    syncHold,
-    syncNextShell,
-    syncScratchThread,
-    syncRequestCard,
-    syncMeters,
-    syncChunks,
-  ]);
+  return combine(model, [step(message), trackSends]);
 };
 
 /** The first Model: the route, the boot shell and the saved outbox; the connection starts now. */
-export const init: Runtime.RoutingApplicationInit<
-  Model,
-  Message,
-  Flags,
-  never,
-  Services
-> = (flags, url) => {
-  const started = Update.foldChildInit(Composer.init(), {
-    toParentModel: (composer): Model => ({
-      route: urlToAppRoute(url),
-      connection: initialConnection,
-      hello: Option.none(),
-      shell: Option.map(flags.boot, (boot) => boot.shell),
-      outbox: flags.outbox,
-      outboxStored: flags.outbox,
-      outboxRead: flags.outboxRead,
-      outboxInFlight: [],
-      outboxAttempt: {},
-      outboxResend: [],
-      sentTurns: {},
-      outboxSince: notQueuedHere({}, flags.outbox.map(outboxKey)),
-      outboxEchoes: [],
-      outboxAdopted: [],
-      outboxLeft: [],
-      notice: flags.outboxUnread
-        ? Option.some(UNREAD_STORED_NOTICE)
-        : Option.none(),
-      thread: Thread.Model.initial,
-      composer,
-      push: initialPush,
-      settings: initialSettings,
-      hold: Hold.initial,
-      nextShell: initialNextShell,
-      scratchThread: Thread.Model.initial,
-      requestCard: initialRequestCard,
-      meters: initialMeters,
-      chunks: Chunks.initial,
-    }),
-    toParentMessage: toGotComposerMessage,
-  });
-
-  const synced = Update.combine(started.model, [
-    syncThread,
-    syncComposer,
-    startPush,
-    syncPush,
-    startSettings,
-    syncSettings,
-    syncComposerSettings,
-    syncHold,
-    syncNextShell,
-    syncScratchThread,
-    syncRequestCard,
-    syncMeters,
-    startChunks,
-    syncChunks,
-  ]);
-
-  return {
-    model: synced.model,
-    commands: Array.appendAll(started.commands ?? [], synced.commands ?? []),
-  };
-};
+export const init = ({ flags, route }: AppProps): Step => ({
+  model: {
+    route,
+    connection: initialConnection,
+    hello: Option.none(),
+    shell: Option.map(flags.boot, (boot) => boot.shell),
+    isMac: false,
+    outbox: flags.outbox,
+    outboxStored: flags.outbox,
+    outboxRead: flags.outboxRead,
+    outboxInFlight: [],
+    outboxAttempt: {},
+    outboxResend: [],
+    sentTurns: {},
+    outboxSince: notQueuedHere({}, flags.outbox.map(outboxKey)),
+    outboxEchoes: [],
+    outboxAdopted: [],
+    outboxLeft: [],
+    notice: flags.outboxUnread
+      ? Option.some(UNREAD_STORED_NOTICE)
+      : Option.none(),
+    thread: noThread,
+    scratchThread: noThread,
+    scratch: { isOpen: false, threadId: Option.none() },
+    composerDraftKey: Option.none(),
+    draftProjectId: Option.none(),
+    retryDrafts: [],
+    attachmentEvents: [],
+    composerRequests: [],
+    shellRequests: [],
+    composerActivity: { focused: false, keystrokes: 0, sends: 0 },
+    toggleDiffSeq: 0,
+  },
+  commands: [DetectPlatform.make(), WarmChunks.make()],
+});

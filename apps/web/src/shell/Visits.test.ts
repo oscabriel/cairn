@@ -12,7 +12,7 @@ import { TestClock } from "effect/testing";
 
 import { AppRoute } from "../Route.ts";
 import { ReadClock } from "./Command.ts";
-import { Message, OutMessage } from "./Message.ts";
+import { Events, Message } from "./Message.ts";
 import { initial } from "./Model.ts";
 import type { Model } from "./Model.ts";
 import {
@@ -31,15 +31,15 @@ describe("the shell's clock", () => {
       (command) => command.name
     );
 
-    expect(names).toContain("ReadClock");
-    expect(names).toContain("DetectPlatform");
+    expect(names).toContain("cairn/shell/ReadClock");
+    expect(names).toContain("cairn/shell/DetectPlatform");
   });
 
   it.effect("starts at now, not in 1970", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(1_760_000_000_000);
 
-      const ticked = yield* ReadClock().effect;
+      const ticked = yield* ReadClock.make().effect;
 
       expect(update(initial, ticked).model.nowMs).toBe(1_760_000_000_000);
     })
@@ -48,7 +48,9 @@ describe("the shell's clock", () => {
 
 /** The project thread, open, its run finished after the user's last visit. */
 const completedOpen = (isLive: boolean): Model => {
-  const base = shellModelOn(AppRoute.Thread({ threadId: PROJECT_THREAD }));
+  const base = shellModelOn(
+    AppRoute.Thread({ params: { threadId: PROJECT_THREAD } })
+  );
 
   return {
     ...base,
@@ -94,7 +96,7 @@ const visitsOver = (start: Model, after: number, ticks: number) => {
 
     current = model;
     minted += (commands ?? []).filter(
-      (command) => command.name === "MintVisit"
+      (command) => command.name === "cairn/shell/MintVisit"
     ).length;
   }
 
@@ -125,8 +127,8 @@ describe("visits to the open thread", () => {
     });
 
     expect(
-      update(completedOpen(true), Message.MintedVisit({ command })).outMessage
-    ).toStrictEqual(OutMessage.RequestedDispatch({ command }));
+      update(completedOpen(true), Message.MintedVisit({ command })).event
+    ).toStrictEqual(Events.RequestedDispatch({ command }));
   });
 });
 
@@ -155,7 +157,9 @@ describe("the favicon badge", () => {
 
     expect(loaded.model.badgeCount).toBe(withRow.badgeCount + 1);
     expect(
-      (loaded.commands ?? []).filter((command) => command.name === "SetBadge")
+      (loaded.commands ?? []).filter(
+        (command) => command.name === "cairn/shell/SetBadge"
+      )
     ).toHaveLength(1);
   });
 });

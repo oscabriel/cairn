@@ -1,4 +1,4 @@
-// Values the client's Story tests share: a Model in each connection state, a hello, a snapshot and
+// Values the root's tests share: a Model in each connection state, a hello, a snapshot and
 // outbox items. Only tests import this module.
 
 import { RootWorkspace, ThreadLaunchInput } from "@cairn/protocol/Launch";
@@ -7,19 +7,12 @@ import { ShellSnapshot } from "@cairn/protocol/Shell";
 import { SendInput } from "@cairn/protocol/Thread";
 import { Option, Schema } from "effect";
 
-import * as RequestCard from "./card/Model.ts";
-import * as Composer from "./composer/Model.ts";
+import { idleComposer } from "./card/Model.ts";
 import { OutboxItem } from "./connection/Outbox.ts";
 import { ConnectionState } from "./connection/Reconnect.ts";
-import * as Meters from "./meters/Model.ts";
 import type { Model } from "./Model.ts";
-import * as Chunks from "./page/Chunks.ts";
-import * as Thread from "./page/thread/index.ts";
-import * as Push from "./push/Model.ts";
+import { noThread } from "./Model.ts";
 import { AppRoute } from "./Route.ts";
-import * as Settings from "./settings/Model.ts";
-import * as Hold from "./shell/Hold.ts";
-import * as NextShell from "./shell/Model.ts";
 
 /** An empty shell at sequence 0. */
 export const emptySnapshot: ShellSnapshot = Schema.decodeSync(ShellSnapshot)({
@@ -46,17 +39,18 @@ export const connectingModel: Model = {
   outboxAdopted: [],
   outboxLeft: [],
   notice: Option.none(),
-  thread: Thread.Model.initial,
-  composer: Composer.initial,
-  push: Push.initial,
-  settings: Settings.initial,
-  hold: Hold.initial,
-  // Started, as after the first update: its scratch thread read (`LoadScratch`) is not under test.
-  nextShell: { ...NextShell.initial, started: true },
-  scratchThread: Thread.Model.initial,
-  requestCard: RequestCard.initial,
-  meters: Meters.initial,
-  chunks: Chunks.initial,
+  isMac: false,
+  thread: noThread,
+  scratchThread: noThread,
+  scratch: { isOpen: false, threadId: Option.none() },
+  composerDraftKey: Option.none(),
+  draftProjectId: Option.none(),
+  retryDrafts: [],
+  attachmentEvents: [],
+  composerRequests: [],
+  shellRequests: [],
+  composerActivity: idleComposer,
+  toggleDiffSeq: 0,
 };
 
 /** The same page once the shell is current on epoch `epoch`. */
@@ -64,14 +58,12 @@ export const liveModel = (epoch: number): Model => ({
   ...connectingModel,
   connection: { epoch, state: ConnectionState.Live() },
   shell: Option.some(emptySnapshot),
-  thread: { ...Thread.Model.initial, epoch, hasClient: true },
 });
 
 /** The same page waiting before attempt `attempt`, after epoch `epoch` failed. */
 export const backingOff = (epoch: number, attempt: number): Model => ({
   ...liveModel(epoch),
   connection: { epoch, state: ConnectionState.Backoff({ attempt }) },
-  thread: { ...Thread.Model.initial, epoch },
 });
 
 /** A hello as the brain answers it. */

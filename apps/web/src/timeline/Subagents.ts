@@ -16,8 +16,9 @@ import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ShellSnapshot, ThreadShell } from "@cairn/protocol/Shell";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
+import type { Child } from "../ui/Child.ts";
 import type { Message } from "./Message.ts";
 import type { ThreadUi } from "./Model.ts";
 import type { ListItem } from "./Rows.ts";
@@ -60,16 +61,16 @@ export interface SubagentShells {
 export interface SubagentRowViews {
   /** `toggle` folds or opens the group: the transcript's own Message, made by its row view. */
   readonly group: (
-    h: HtmlBuilder<Message>,
+    h: Html.H<Message>,
     item: SubagentsItem,
     shells: SubagentShells,
     toggle: Message
-  ) => Html;
+  ) => Child<Message>;
   readonly parentLink: (
-    h: HtmlBuilder<Message>,
+    h: Html.H<Message>,
     item: ParentLinkItem,
     shells: SubagentShells
-  ) => Html;
+  ) => Child<Message>;
   /** The transcript's items with the subagent groups and the way back in place. */
   readonly items: (
     items: ReadonlyArray<ListItem>,

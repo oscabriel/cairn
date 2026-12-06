@@ -10,16 +10,15 @@
 // `apps/web/index.html`, and `Budget.test.ts` fails if any emitted file carries the catalogue.
 
 import { HOLD_LABELS, THREAD_LABELS } from "@cairn/client-logic/ThreadState";
-import * as Dialog from "@foldkit/ui/dialog";
 import { Option, Schema } from "effect";
-import { Update } from "foldkit";
-import type { Attribute, Html, HtmlBuilder } from "foldkit/html";
-import { defineMessageUnion } from "foldkit/message";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { banner } from "../Banner.ts";
 import { BUTTON_VARIANTS, button, buttonDefaults } from "../Button.ts";
 import type { ButtonConfig, ButtonSize } from "../Button.ts";
 import { card, cardText, recordLines } from "../Card.ts";
+import type { Child } from "../Child.ts";
 import { chip, toggleChip } from "../Chip.ts";
 import { TYPE, WEIGHT_STRONG } from "../Classes.ts";
 import { classNames } from "../ClassNames.ts";
@@ -36,7 +35,7 @@ import { meter, progress } from "../Meter.ts";
 import { Copy, Ellipsis, Plus, Search, Settings, X } from "../Phosphor.ts";
 import { row, rowDefaults } from "../Row.ts";
 import type { RowConfig, RowContent } from "../Row.ts";
-import { sheet, sheetDefaults, sheetToView } from "../Sheet.ts";
+import { modalSheet, sheet, sheetDefaults } from "../Sheet.ts";
 import { statusChip, statusOfLabel } from "../StatusChip.ts";
 import { TONES, TONE_TEXT } from "../Tone.ts";
 import type { Tone } from "../Tone.ts";
@@ -54,8 +53,8 @@ export const Model = Schema.Struct({
   theme: Theme,
   /** The toggle chips that are pressed. */
   filters: Schema.Array(Schema.String),
-  /** The live sheet over the page: @foldkit/ui's dialog, opened by its button. */
-  sheetDialog: Dialog.Model,
+  /** Whether the live sheet is over the page: the kit's dialog, opened by its button. */
+  isSheetOpen: Schema.Boolean,
   /** The live disclosures that are open, by id. */
   openDisclosures: Schema.Array(Schema.String),
   /** What the live field holds. */
@@ -66,13 +65,13 @@ export const Model = Schema.Struct({
 export type Model = typeof Model.Type;
 
 /** What the catalogue's switch and live specimens send. */
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   ChoseTheme: { theme: Theme },
   ToggledFilter: { filter: Schema.String },
-  /** A shell specimen was used; the catalogue shows states and keeps none. */
+  /** A still specimen was used; the catalogue shows states and keeps none. */
   IgnoredSpecimen: {},
   OpenedSheet: {},
-  GotSheetDialogMessage: { message: Dialog.Message },
+  ClosedSheet: {},
   ToggledDisclosure: { id: Schema.String, isOpen: Schema.Boolean },
   TypedAnswer: { value: Schema.String },
 });
@@ -80,39 +79,11 @@ export const Message = defineMessageUnion({
 /** What the catalogue's switch and live specimens send. */
 export type Message = typeof Message.Type;
 
-type Return = Update.Return<Model, Message>;
+/** The catalogue's props: the address's query, which names its first theme. */
+export const CatalogueProps = Schema.Struct({ search: Schema.String });
 
 /** The live sheet's dialog id. */
 const LIVE_SHEET_ID = "look-sheet-live";
-
-/** The dialog's Opened and Closed change nothing here: its own model says whether it is open. */
-const keepModel = (): Update.Step<Model, Message> => (model) => ({ model });
-
-const readSheetDialog = (model: Model) => Option.some(model.sheetDialog);
-
-const writeSheetDialog = (model: Model, sheetDialog: Dialog.Model): Model => ({
-  ...model,
-  sheetDialog,
-});
-
-const toGotSheetDialogMessage = (message: Dialog.Message): Message =>
-  Message.GotSheetDialogMessage({ message });
-
-const foldSheetDialog = Update.foldChild({
-  update: Dialog.update,
-  read: readSheetDialog,
-  write: writeSheetDialog,
-  toParentMessage: toGotSheetDialogMessage,
-  foldOutMessage: keepModel,
-});
-
-const openSheetDialog = Update.foldChildStep({
-  update: Dialog.open,
-  read: readSheetDialog,
-  write: writeSheetDialog,
-  toParentMessage: toGotSheetDialogMessage,
-  foldOutMessage: keepModel,
-});
 
 const decodeTheme = Schema.decodeUnknownOption(Theme);
 
@@ -126,101 +97,62 @@ export const initialOf = (search: string): Model => {
       () => "dark" as const
     ),
     filters: ["Open"],
-    sheetDialog: Dialog.init({ id: LIVE_SHEET_ID }),
+    isSheetOpen: false,
     openDisclosures: ["look-disclosure-phase"],
     answer: "",
   };
 };
 
-/** The catalogue's update: the switch sets the theme; live specimens keep their state. */
-export const update = (model: Model, message: Message): Return =>
-  Message.match<Return>(message, {
-    ChoseTheme: ({ theme }) => ({ model: { ...model, theme } }),
-    ToggledFilter: ({ filter }) => ({
-      model: {
-        ...model,
-        filters: model.filters.includes(filter)
-          ? model.filters.filter((each) => each !== filter)
-          : [...model.filters, filter],
-      },
-    }),
-    OpenedSheet: () => openSheetDialog(model),
-    GotSheetDialogMessage: ({ message: dialogMessage }) =>
-      foldSheetDialog(model, dialogMessage),
-    ToggledDisclosure: ({ id, isOpen }) => ({
-      model: {
-        ...model,
-        openDisclosures: isOpen
-          ? [...model.openDisclosures.filter((each) => each !== id), id]
-          : model.openDisclosures.filter((each) => each !== id),
-      },
-    }),
-    TypedAnswer: ({ value }) => ({ model: { ...model, answer: value } }),
-    IgnoredSpecimen: () => ({ model }),
-  });
-
 // ---------------------------------------------------------------------------------------------
 // Layout
 
-type H = HtmlBuilder<Message>;
+type H = Html.H<Message>;
 
-const HOVER = (h: H): Attribute<Message> => h.DataAttribute("hover", "");
+const HOVER = { "data-hover": "" };
 
-const FOCUS = (h: H): Attribute<Message> => h.DataAttribute("focus", "");
+const FOCUS = { "data-focus": "" };
 
 /** One state of one primitive, captioned with the state's name. */
-const specimen = (
+const specimen = <R>(
   h: H,
   state: string,
   caption: string,
-  content: ReadonlyArray<Html>,
+  content: ReadonlyArray<Child<Message, R>>,
   layout = "flex flex-wrap items-center gap-(--space-2)"
-): Html =>
-  h.figure(
-    [
-      h.DataAttribute("look-state", state),
-      h.Class("flex min-w-0 flex-col gap-(--space-1-5)"),
-    ],
-    [
-      h.div([h.Class(classNames("min-w-0", layout))], content),
-      h.figcaption([h.Class(classNames("text-ink-3", TYPE.small))], [caption]),
-    ]
-  );
+) =>
+  h.figure
+    .attr("data-look-state", state)
+    .class("flex min-w-0 flex-col gap-(--space-1-5)")
+    .children(
+      h.div.class(classNames("min-w-0", layout)).children(...content),
+      h.figcaption.class(classNames("text-ink-3", TYPE.small)).children(caption)
+    );
+
+const SECTION_CLASS =
+  "flex min-w-0 flex-col gap-(--space-4) rounded-(--radius-large) border border-stroke-1 bg-surface-sidebar p-(--space-4)";
 
 /** One primitive's section: its name and its specimens. */
-const section = (
+const section = <R>(
   h: H,
   id: string,
   title: string,
-  specimens: ReadonlyArray<Html>,
+  specimens: ReadonlyArray<Child<Message, R>>,
   wide = false
-): Html =>
-  h.section(
-    [
-      h.DataAttribute("testid", `look-${id}`),
-      h.AriaLabel(title),
-      h.Class(
-        classNames(
-          "flex min-w-0 flex-col gap-(--space-4) rounded-(--radius-large) border border-stroke-1 bg-surface-sidebar p-(--space-4)",
-          wide && "lg:col-span-2"
+) =>
+  h.section
+    .attr("data-testid", `look-${id}`)
+    .attr("aria-label", title)
+    .class(classNames(SECTION_CLASS, wide && "lg:col-span-2"))
+    .children(
+      h.h2
+        .class(classNames("text-ink-1", TYPE.title, WEIGHT_STRONG))
+        .children(title),
+      h.div
+        .class(
+          "grid min-w-0 grid-cols-1 gap-(--space-4) sm:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]"
         )
-      ),
-    ],
-    [
-      h.h2(
-        [h.Class(classNames("text-ink-1", TYPE.title, WEIGHT_STRONG))],
-        [title]
-      ),
-      h.div(
-        [
-          h.Class(
-            "grid min-w-0 grid-cols-1 gap-(--space-4) sm:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]"
-          ),
-        ],
-        specimens
-      ),
-    ]
-  );
+        .children(...specimens)
+    );
 
 // ---------------------------------------------------------------------------------------------
 // Specimens
@@ -229,16 +161,16 @@ const buttonOf = (
   h: H,
   config: Partial<ButtonConfig<Message>>,
   label: string
-): Html => button(h, { ...buttonDefaults<Message>(), ...config }, [label]);
+) => button(h, { ...buttonDefaults<Message>(), ...config }, [label]);
 
-const buttons = (h: H): Html =>
+const buttons = (h: H) =>
   section(h, "button", "Button", [
     ...(["regular", "small"] as const).flatMap((size: ButtonSize) =>
       BUTTON_VARIANTS.map((variant) =>
         specimen(h, `button/${variant}-${size}`, `${variant}, ${size}`, [
           buttonOf(h, { variant, size }, "Rest"),
-          buttonOf(h, { variant, size, attributes: [HOVER(h)] }, "Hover"),
-          buttonOf(h, { variant, size, attributes: [FOCUS(h)] }, "Focus"),
+          buttonOf(h, { variant, size, attributes: HOVER }, "Hover"),
+          buttonOf(h, { variant, size, attributes: FOCUS }, "Focus"),
           buttonOf(h, { variant, size, isBusy: true }, "Busy"),
           buttonOf(h, { variant, size, isDisabled: true }, "Disabled"),
         ])
@@ -262,23 +194,25 @@ const buttons = (h: H): Html =>
     ]),
   ]);
 
-const iconButtons = (h: H): Html => {
+const ICON_STATES = ["rest", "hover", "focus", "busy", "disabled"] as const;
+
+type IconState = (typeof ICON_STATES)[number];
+
+const FORCED: Readonly<Record<IconState, Html.Attributes>> = {
+  rest: {},
+  hover: HOVER,
+  focus: FOCUS,
+  busy: {},
+  disabled: {},
+};
+
+const iconButtons = (h: H) => {
   const of = (
     variant: ButtonConfig<Message>["variant"],
     size: ButtonSize,
-    state: "rest" | "hover" | "focus" | "busy" | "disabled"
-  ) => {
-    const forced: Readonly<
-      Record<typeof state, ReadonlyArray<Attribute<Message>>>
-    > = {
-      rest: [],
-      hover: [HOVER(h)],
-      focus: [FOCUS(h)],
-      busy: [],
-      disabled: [],
-    };
-
-    return iconButton(
+    state: IconState
+  ) =>
+    iconButton(
       h,
       {
         ...buttonDefaults<Message>(),
@@ -287,11 +221,10 @@ const iconButtons = (h: H): Html => {
         isBusy: state === "busy",
         isDisabled: state === "disabled",
         label: `Settings (${state})`,
-        attributes: forced[state],
+        attributes: FORCED[state],
       },
       glyph(h, Settings, "settings", size === "small" ? "small" : "regular")
     );
-  };
 
   return section(h, "icon-button", "Icon button", [
     ...(["regular", "small"] as const).flatMap((size: ButtonSize) =>
@@ -300,9 +233,7 @@ const iconButtons = (h: H): Html => {
           h,
           `icon-button/${variant}-${size}`,
           `${variant}, ${size}: rest, hover, focus, busy, disabled`,
-          (["rest", "hover", "focus", "busy", "disabled"] as const).map(
-            (state) => of(variant, size, state)
-          )
+          ICON_STATES.map((state) => of(variant, size, state))
         )
       )
     ),
@@ -313,7 +244,7 @@ const iconButtons = (h: H): Html => {
           ...buttonDefaults<Message>(),
           variant: "ghost",
           label: "More actions",
-          attributes: [h.AriaDescribedBy("look-tooltip-more")],
+          attributes: { "aria-describedby": "look-tooltip-more" },
         },
         glyph(h, Ellipsis, "ellipsis", "regular")
       ),
@@ -322,7 +253,7 @@ const iconButtons = (h: H): Html => {
   ]);
 };
 
-const chips = (h: H, model: Model): Html =>
+const chips = (h: H, model: Model) =>
   section(h, "chip", "Chip", [
     specimen(
       h,
@@ -347,15 +278,12 @@ const chips = (h: H, model: Model): Html =>
         label: "Subagents",
         count: Option.some(12),
       }),
-      h.span(
-        [h.Class("flex min-w-0 max-w-40")],
-        [
-          chip(h, "neutral", {
-            glyph: Option.none(),
-            label: "a branch name long enough to be cut short by its chip",
-            count: Option.none(),
-          }),
-        ]
+      h.span.class("flex min-w-0 max-w-40").children(
+        chip(h, "neutral", {
+          glyph: Option.none(),
+          label: "a branch name long enough to be cut short by its chip",
+          count: Option.none(),
+        })
       ),
     ]),
     specimen(h, "chip/toggle", "toggle: pressed, not, hover, focus", [
@@ -365,25 +293,24 @@ const chips = (h: H, model: Model): Html =>
           {
             isPressed: model.filters.includes(filter),
             onClick: Option.some(Message.ToggledFilter({ filter })),
-            attributes: [],
           },
           { glyph: Option.none(), label: filter, count: Option.none() }
         )
       ),
       toggleChip(
         h,
-        { isPressed: false, onClick: Option.none(), attributes: [HOVER(h)] },
+        { isPressed: false, onClick: Option.none(), attributes: HOVER },
         { glyph: Option.none(), label: "Hover", count: Option.none() }
       ),
       toggleChip(
         h,
-        { isPressed: false, onClick: Option.none(), attributes: [FOCUS(h)] },
+        { isPressed: false, onClick: Option.none(), attributes: FOCUS },
         { glyph: Option.none(), label: "Focus", count: Option.none() }
       ),
     ]),
   ]);
 
-const statusChips = (h: H): Html =>
+const statusChips = (h: H) =>
   section(h, "status-chip", "Status chip", [
     specimen(
       h,
@@ -411,7 +338,7 @@ const statusChips = (h: H): Html =>
     ),
   ]);
 
-const glyphs = (h: H): Html =>
+const glyphs = (h: H) =>
   section(
     h,
     "glyph",
@@ -422,16 +349,13 @@ const glyphs = (h: H): Html =>
         `glyph/${size}`,
         `status marks, ${size}`,
         STATUS_MARKS.map((mark) =>
-          h.span(
-            [
-              h.Class(
-                TONE_TEXT[
-                  TONES.find((tone) => markOfTone(tone) === mark) ?? "neutral"
-                ]
-              ),
-            ],
-            [statusGlyph(h, mark, size)]
-          )
+          h.span
+            .class(
+              TONE_TEXT[
+                TONES.find((tone) => markOfTone(tone) === mark) ?? "neutral"
+              ]
+            )
+            .children(statusGlyph(h, mark, size))
         )
       )
     )
@@ -440,14 +364,14 @@ const glyphs = (h: H): Html =>
 const rowOf = (
   h: H,
   config: Partial<RowConfig<Message>>,
-  content: Partial<RowContent>
-): Html =>
+  content: Partial<RowContent<Message>>
+) =>
   row(
     h,
     { ...rowDefaults<Message>(), ...config },
     {
       leading: Option.some(
-        h.span([h.Class(TONE_TEXT.done)], [statusGlyph(h, "done", "regular")])
+        h.span.class(TONE_TEXT.done).children(statusGlyph(h, "done", "regular"))
       ),
       title: "Port the request card",
       meta: Option.some("4m"),
@@ -457,7 +381,12 @@ const rowOf = (
     }
   );
 
-const rows = (h: H): Html =>
+const working = (h: H) =>
+  Option.some(
+    h.span.class(TONE_TEXT.working).children(statusGlyph(h, "busy", "regular"))
+  );
+
+const rows = (h: H) =>
   section(h, "row", "Row", [
     specimen(
       h,
@@ -465,8 +394,8 @@ const rows = (h: H): Html =>
       "rest, hover, focus, current, emphasised, disabled",
       [
         rowOf(h, {}, { title: "Rest" }),
-        rowOf(h, { attributes: [HOVER(h)] }, { title: "Hover" }),
-        rowOf(h, { attributes: [FOCUS(h)] }, { title: "Focus" }),
+        rowOf(h, { attributes: HOVER }, { title: "Hover" }),
+        rowOf(h, { attributes: FOCUS }, { title: "Focus" }),
         rowOf(h, { isCurrent: true }, { title: "Current" }),
         rowOf(h, { isEmphasised: true }, { title: "Emphasised" }),
         rowOf(h, { isDisabled: true }, { title: "Disabled" }),
@@ -482,12 +411,7 @@ const rows = (h: H): Html =>
           h,
           {},
           {
-            leading: Option.some(
-              h.span(
-                [h.Class(TONE_TEXT.working)],
-                [statusGlyph(h, "busy", "regular")]
-              )
-            ),
+            leading: working(h),
             title: "Working",
             meta: Option.none(),
             hint: Option.some(shortcut(h, ["Ctrl", "1"])),
@@ -517,12 +441,7 @@ const rows = (h: H): Html =>
           h,
           {},
           {
-            leading: Option.some(
-              h.span(
-                [h.Class(TONE_TEXT.working)],
-                [statusGlyph(h, "busy", "regular")]
-              )
-            ),
+            leading: working(h),
             title: "A subagent reads the reach note",
             meta: Option.some("$0.04"),
           }
@@ -532,7 +451,7 @@ const rows = (h: H): Html =>
     ),
   ]);
 
-const cards = (h: H): Html =>
+const cards = (h: H) =>
   section(
     h,
     "card",
@@ -577,8 +496,8 @@ const cards = (h: H): Html =>
 
 const menuItemLook = (
   label: string,
-  look: Partial<MenuItemLook> = {}
-): MenuItemLook => ({
+  look: Partial<MenuItemLook<Message>> = {}
+): MenuItemLook<Message> => ({
   glyph: Option.none(),
   label,
   hint: Option.none(),
@@ -587,7 +506,7 @@ const menuItemLook = (
 });
 
 const panelItem = (
-  look: MenuItemLook,
+  look: MenuItemLook<Message>,
   state: Partial<PanelItem<Message>> = {}
 ): PanelItem<Message> => ({
   look,
@@ -597,7 +516,7 @@ const panelItem = (
   ...state,
 });
 
-const menus = (h: H): Html =>
+const menus = (h: H) =>
   section(h, "menu", "Menu", [
     specimen(h, "menu/open", "open: active, hint, disabled, destructive", [
       menuPanel(h, "Thread actions", [
@@ -632,23 +551,19 @@ const menus = (h: H): Html =>
   ]);
 
 /** A positioned pane a contained sheet covers, with words under it. */
-const pane = (h: H, content: Html): Html =>
-  h.div(
-    [
-      h.Class(
-        "relative h-80 w-full overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-ground"
-      ),
-    ],
-    [
-      h.p(
-        [h.Class(classNames("p-(--space-4) text-ink-2", TYPE.body))],
-        ["The pane under the sheet."]
-      ),
-      content,
-    ]
-  );
+const pane = (h: H, content: Child<Message>) =>
+  h.div
+    .class(
+      "relative h-80 w-full overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-ground"
+    )
+    .children(
+      h.p
+        .class(classNames("p-(--space-4) text-ink-2", TYPE.body))
+        .children("The pane under the sheet."),
+      content
+    );
 
-const sheets = (h: H, model: Model): Html =>
+const sheets = (h: H, model: Model) =>
   section(
     h,
     "sheet",
@@ -705,35 +620,28 @@ const sheets = (h: H, model: Model): Html =>
           h,
           {
             onClick: Option.some(Message.OpenedSheet()),
-            attributes: [h.DataAttribute("testid", "look-open-sheet")],
+            attributes: { "data-testid": "look-open-sheet" },
           },
           "Open sheet"
         ),
-        h.submodel({
-          slotId: "look-sheet-live",
-          model: model.sheetDialog,
-          view: Dialog.view,
-          viewInputs: {
-            toView: sheetToView(
-              h,
-              {
-                ...sheetDefaults<Message>(LIVE_SHEET_ID, "Criteria"),
-                role: "dialog",
-                focusSelector: Option.none(),
-                attributes: [h.DataAttribute("testid", "look-live-sheet")],
-              },
-              [cardText(h, "Escape, the scrim or Close dismisses it.")],
-              [buttonOf(h, { variant: "primary" }, "Done")]
-            ),
+        modalSheet(
+          h,
+          {
+            ...sheetDefaults<Message>(LIVE_SHEET_ID, "Criteria"),
+            role: "dialog",
+            open: model.isSheetOpen,
+            onClose: Message.ClosedSheet(),
+            attributes: { "data-testid": "look-live-sheet" },
           },
-          toParentMessage: toGotSheetDialogMessage,
-        }),
+          [cardText(h, "Escape, the scrim or Close dismisses it.")],
+          [buttonOf(h, { variant: "primary" }, "Done")]
+        ),
       ]),
     ],
     true
   );
 
-const tooltips = (h: H): Html =>
+const tooltips = (h: H) =>
   section(h, "tooltip", "Tooltip", [
     specimen(h, "tooltip/short", "short", [
       tooltipBubble(h, "look-tooltip-short", "Copy link"),
@@ -756,14 +664,14 @@ const fieldOf = (
   ...config,
 });
 
-const fields = (h: H, model: Model): Html => {
-  const control = (value: string) => ({
-    value,
-    placeholder: Option.some("Type an answer"),
-    onInput: Option.none<(value: string) => Message>(),
-  });
+const control = (value: string) => ({
+  value,
+  placeholder: Option.some("Type an answer"),
+  onInput: Option.none<(value: string) => Message>(),
+});
 
-  return section(
+const fields = (h: H, model: Model) =>
+  section(
     h,
     "field",
     "Input and textarea",
@@ -786,18 +694,14 @@ const fields = (h: H, model: Model): Html => {
       specimen(h, "field/hover", "hover", [
         inputField(
           h,
-          fieldOf("look-field-hover", "Budget", {
-            shellAttributes: [HOVER(h)],
-          }),
+          fieldOf("look-field-hover", "Budget", { shellAttributes: HOVER }),
           control("$5.00")
         ),
       ]),
       specimen(h, "field/focus", "focus", [
         inputField(
           h,
-          fieldOf("look-field-focus", "Budget", {
-            shellAttributes: [FOCUS(h)],
-          }),
+          fieldOf("look-field-focus", "Budget", { shellAttributes: FOCUS }),
           control("$5.00")
         ),
       ]),
@@ -861,9 +765,8 @@ const fields = (h: H, model: Model): Html => {
     ],
     true
   );
-};
 
-const banners = (h: H): Html =>
+const banners = (h: H) =>
   section(
     h,
     "banner",
@@ -899,16 +802,18 @@ const banners = (h: H): Html =>
   );
 
 /** A fold line's quiet counts, in the words the transcript's fold tally writes. */
-const counts = (h: H, words: string): Html =>
-  h.span([h.Class(classNames("tabular-nums text-ink-3", TYPE.small))], [words]);
+const counts = (h: H, words: string) =>
+  h.span
+    .class(classNames("tabular-nums text-ink-3", TYPE.small))
+    .children(words);
 
-const disclosures = (h: H, model: Model): Html => {
+const disclosures = (h: H, model: Model) => {
   const live = (
     id: string,
     title: string,
-    glyphOf: Option.Option<Html>,
-    tallyOf: Option.Option<Html>,
-    body: ReadonlyArray<Html>
+    glyphOf: Option.Option<Child<Message>>,
+    tallyOf: Option.Option<Child<Message>>,
+    body: ReadonlyArray<Child<Message>>
   ) =>
     disclosure(
       h,
@@ -917,7 +822,7 @@ const disclosures = (h: H, model: Model): Html => {
         isOpen: model.openDisclosures.includes(id),
         onToggle: (isOpen) => Message.ToggledDisclosure({ id, isOpen }),
         isDisabled: false,
-        attributes: [h.DataAttribute("look-live-disclosure", "")],
+        attributes: { "data-look-live-disclosure": "" },
       },
       { glyph: glyphOf, title, tally: tallyOf, body }
     );
@@ -927,14 +832,14 @@ const disclosures = (h: H, model: Model): Html => {
     config: {
       readonly isOpen: boolean;
       readonly isDisabled: boolean;
-      readonly attributes: ReadonlyArray<Attribute<Message>>;
+      readonly attributes: Html.Attributes;
     }
   ) =>
     disclosure(
       h,
       {
         id: `look-disclosure-${title.toLowerCase()}`,
-        onToggle: () => Message.ChoseTheme({ theme: model.theme }),
+        onToggle: () => Message.IgnoredSpecimen(),
         ...config,
       },
       {
@@ -955,10 +860,9 @@ const disclosures = (h: H, model: Model): Html => {
         "disclosure/live",
         "fold, phase and previous agents, live: opening one moves nothing above it",
         [
-          h.p(
-            [h.Class(classNames("text-ink-2", TYPE.body))],
-            ["Text above the folds stays where it is."]
-          ),
+          h.p
+            .class(classNames("text-ink-2", TYPE.body))
+            .children("Text above the folds stays where it is."),
           live(
             "look-disclosure-fold",
             "Worked for 4m 12s",
@@ -972,12 +876,7 @@ const disclosures = (h: H, model: Model): Html => {
           live(
             "look-disclosure-phase",
             "Build",
-            Option.some(
-              h.span(
-                [h.Class(TONE_TEXT.working)],
-                [statusGlyph(h, "busy", "regular")]
-              )
-            ),
+            working(h),
             Option.some(counts(h, "2 of 4 steps")),
             [
               rowOf(h, {}, { title: "Port deriveWorkflowGroups" }),
@@ -999,22 +898,22 @@ const disclosures = (h: H, model: Model): Html => {
         "disclosure/states",
         "folded, open, hover, focus, disabled",
         [
-          still("Folded", { isOpen: false, isDisabled: false, attributes: [] }),
-          still("Open", { isOpen: true, isDisabled: false, attributes: [] }),
+          still("Folded", { isOpen: false, isDisabled: false, attributes: {} }),
+          still("Open", { isOpen: true, isDisabled: false, attributes: {} }),
           still("Hover", {
             isOpen: false,
             isDisabled: false,
-            attributes: [HOVER(h)],
+            attributes: HOVER,
           }),
           still("Focus", {
             isOpen: false,
             isDisabled: false,
-            attributes: [FOCUS(h)],
+            attributes: FOCUS,
           }),
           still("Disabled", {
             isOpen: false,
             isDisabled: true,
-            attributes: [],
+            attributes: {},
           }),
         ],
         "flex flex-col gap-(--space-1)"
@@ -1024,7 +923,7 @@ const disclosures = (h: H, model: Model): Html => {
   );
 };
 
-const kbds = (h: H): Html =>
+const kbds = (h: H) =>
   section(h, "kbd", "Key hint", [
     specimen(h, "kbd/key", "one key", [kbd(h, "K"), kbd(h, "Enter")]),
     specimen(h, "kbd/shortcut", "shortcut (hidden on a phone)", [
@@ -1033,7 +932,7 @@ const kbds = (h: H): Html =>
     ]),
   ]);
 
-const meters = (h: H): Html =>
+const meters = (h: H) =>
   section(h, "meter", "Progress and meter", [
     specimen(
       h,
@@ -1086,93 +985,76 @@ const meters = (h: H): Html =>
 
 // The shell's specimens are whole regions (a sidebar, a header, an overlay), so each takes the
 // section's full width rather than one cell of its grid.
-const shell = (h: H): Html =>
-  h.section(
-    [
-      h.DataAttribute("testid", "look-shell"),
-      h.AriaLabel("Shell"),
-      h.Class(
-        "flex min-w-0 flex-col gap-(--space-4) rounded-(--radius-large) border border-stroke-1 bg-surface-sidebar p-(--space-4) lg:col-span-2"
-      ),
-    ],
-    [
-      h.h2(
-        [h.Class(classNames("text-ink-1", TYPE.title, WEIGHT_STRONG))],
-        ["Shell"]
-      ),
-      h.div(
-        [h.Class("grid min-w-0 grid-cols-1 gap-(--space-4) xl:grid-cols-2")],
-        shellSpecimens(h, {
-          specimen: (state, caption, content) =>
-            specimen(h, state, caption, content, "flex min-w-0"),
-          ignore: Message.IgnoredSpecimen(),
-        })
-      ),
-    ]
-  );
+const shell = (h: H) =>
+  h.section
+    .attr("data-testid", "look-shell")
+    .attr("aria-label", "Shell")
+    .class(classNames(SECTION_CLASS, "lg:col-span-2"))
+    .children(
+      h.h2
+        .class(classNames("text-ink-1", TYPE.title, WEIGHT_STRONG))
+        .children("Shell"),
+      h.div
+        .class("grid min-w-0 grid-cols-1 gap-(--space-4) xl:grid-cols-2")
+        .children(
+          ...shellSpecimens(h, Message.IgnoredSpecimen()).map(
+            ({ caption, content, state }) =>
+              specimen(h, state, caption, [content], "flex min-w-0")
+          )
+        )
+    );
 
 const THEMES: ReadonlyArray<Theme> = Theme.literals;
 
-const switches = (h: H, model: Model): Html =>
-  h.header(
-    [
-      h.Class(
-        "sticky top-0 z-(--layer-sticky) flex flex-wrap items-center gap-(--space-3) border-b border-stroke-1 bg-surface-rail px-(--space-4) py-(--space-2)"
-      ),
-    ],
-    [
-      h.h1(
-        [h.Class(classNames("me-auto text-ink-1", TYPE.title, WEIGHT_STRONG))],
-        ["Look catalogue"]
-      ),
-      h.div(
-        [
-          h.Role("group"),
-          h.AriaLabel("Theme"),
-          h.Class("flex flex-wrap gap-(--space-1)"),
-        ],
-        THEMES.map((theme) =>
-          buttonOf(
-            h,
-            {
-              variant: "ghost",
-              size: "small",
-              isPressed: Option.some(model.theme === theme),
-              onClick: Option.some(Message.ChoseTheme({ theme })),
-              attributes: [h.DataAttribute("testid", `look-theme-${theme}`)],
-            },
-            theme
+const switches = (h: H, model: Model) =>
+  h.header
+    .class(
+      "sticky top-0 z-(--layer-sticky) flex flex-wrap items-center gap-(--space-3) border-b border-stroke-1 bg-surface-rail px-(--space-4) py-(--space-2)"
+    )
+    .children(
+      h.h1
+        .class(classNames("me-auto text-ink-1", TYPE.title, WEIGHT_STRONG))
+        .children("Look catalogue"),
+      h.div
+        .attr("role", "group")
+        .attr("aria-label", "Theme")
+        .class("flex flex-wrap gap-(--space-1)")
+        .children(
+          ...THEMES.map((theme) =>
+            buttonOf(
+              h,
+              {
+                variant: "ghost",
+                size: "small",
+                isPressed: Option.some(model.theme === theme),
+                onClick: Option.some(Message.ChoseTheme({ theme })),
+                attributes: { "data-testid": `look-theme-${theme}` },
+              },
+              theme
+            )
           )
         )
-      ),
-    ]
-  );
+    );
 
 /** The catalogue: the theme switch, then every primitive's section, in the chosen theme. */
-export const view = (model: Model, h: H): Html =>
-  h.div(
-    [
-      h.DataAttribute("look-catalogue", ""),
-      h.Class(model.theme === "dark" ? "dark" : ""),
-    ],
-    [
-      h.div(
-        [
-          h.DataAttribute("ui", "next"),
-          h.DataAttribute("theme", model.theme),
-          h.Class(
-            "min-h-dvh bg-surface-ground font-(family-name:--font-ui) text-ink-1"
-          ),
-        ],
-        [
+export const view = (h: H, model: Model) =>
+  h.div
+    .attr("data-look-catalogue", "")
+    .class(model.theme === "dark" && "dark")
+    .children(
+      h.div
+        .attr("data-ui", "next")
+        .attr("data-theme", model.theme)
+        .class(
+          "min-h-dvh bg-surface-ground font-(family-name:--font-ui) text-ink-1"
+        )
+        .children(
           switches(h, model),
-          h.main(
-            [
-              h.Class(
-                "mx-auto grid w-full max-w-[96rem] min-w-0 grid-cols-1 gap-(--space-4) p-(--space-4) lg:grid-cols-2"
-              ),
-            ],
-            [
+          h.main
+            .class(
+              "mx-auto grid w-full max-w-[96rem] min-w-0 grid-cols-1 gap-(--space-4) p-(--space-4) lg:grid-cols-2"
+            )
+            .children(
               buttons(h),
               iconButtons(h),
               chips(h, model),
@@ -1188,10 +1070,44 @@ export const view = (model: Model, h: H): Html =>
               banners(h),
               kbds(h),
               meters(h),
-              shell(h),
-            ]
-          ),
-        ]
-      ),
-    ]
-  );
+              shell(h)
+            )
+        )
+    );
+
+/**
+ * The catalogue: its switch sets the theme; its live specimens keep their state; its still ones
+ * keep none. Whoever mounts it provides the attachments' Command Layers, over a connection and a
+ * store, for the scratch overlay's composers.
+ */
+export const Catalogue = Html.component({
+  name: "LookCatalogue",
+  props: CatalogueProps,
+  model: Model,
+  message: Message,
+  restore: false,
+}).make({
+  init: ($) => initialOf($.props.search),
+  update: {
+    ChoseTheme: ($, { theme }) => $.evolve({ theme }),
+    ToggledFilter: ($, { filter }) =>
+      $.evolve({
+        filters: (filters) =>
+          filters.includes(filter)
+            ? filters.filter((each) => each !== filter)
+            : [...filters, filter],
+      }),
+    IgnoredSpecimen: ($) => $.model,
+    OpenedSheet: ($) => $.evolve({ isSheetOpen: true }),
+    ClosedSheet: ($) => $.evolve({ isSheetOpen: false }),
+    ToggledDisclosure: ($, { id, isOpen }) =>
+      $.evolve({
+        openDisclosures: (open) =>
+          isOpen
+            ? [...open.filter((each) => each !== id), id]
+            : open.filter((each) => each !== id),
+      }),
+    TypedAnswer: ($, { value }) => $.evolve({ answer: value }),
+  },
+  view,
+});

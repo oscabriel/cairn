@@ -1,84 +1,42 @@
 // The client's routes: the hero at `/`, a thread at `/t/<threadId>`, a new draft at
-// `/new/<draftId>`, the settings page and the usage page. Every link and navigation prints its
-// path through these routers, so a path is written once.
+// `/new/<draftId>`, the settings page and the usage page. Built on `effect/ui`'s `Route.union`,
+// so parsing, printing (`href`) and `BrowserRouter` share one definition.
 
 import { ThreadId } from "@cairn/protocol/Ids";
-import { pipe, Schema } from "effect";
-import { Route } from "foldkit";
-import type { Url } from "foldkit";
-import {
-  defineRouteUnion,
-  literal,
-  oneOf,
-  parseUrlWithFallback,
-  slash,
-  string,
-} from "foldkit/route";
+import { Option, Schema } from "effect";
+import { Route } from "effect/ui";
 
-/** Every page the client can show. Ids stay strings here; each page decodes its own. */
-export const AppRoute = defineRouteUnion({
-  Hero: {},
-  Thread: { threadId: Schema.String },
-  Draft: { draftId: Schema.String },
-  Settings: {},
-  Usage: {},
-  NotFound: { path: Schema.String },
+/** Every page the client can show. A `/t/<id>` whose id is not a `ThreadId` falls through to `NotFound`. */
+export const AppRoute = Route.union({
+  Hero: Route.make("/"),
+  Thread: Route.make("/t/:threadId", { params: { threadId: ThreadId } }),
+  Draft: Route.make("/new/:draftId", { params: { draftId: Schema.String } }),
+  Settings: Route.make("/settings"),
+  Usage: Route.make("/usage"),
+  NotFound: Route.make("/*"),
 });
 
 export type AppRoute = typeof AppRoute.Type;
 
-/** `/`: the hero, with no thread open. */
-export const heroRouter = pipe(Route.root, Route.mapTo(AppRoute.Hero));
+/** Printed path for `/` (the hero). */
+export const heroHref = (): string => AppRoute.Hero.href();
 
-/** `/t/<threadId>`: one thread. */
-export const threadRouter = pipe(
-  literal("t"),
-  slash(string("threadId")),
-  Route.mapTo(AppRoute.Thread)
-);
+/** Printed path for `/t/<threadId>`. */
+export const threadHref = (threadId: ThreadId): string =>
+  AppRoute.Thread.href({ params: { threadId } });
 
-/** `/new/<draftId>`: a thread not sent yet. */
-export const draftRouter = pipe(
-  literal("new"),
-  slash(string("draftId")),
-  Route.mapTo(AppRoute.Draft)
-);
+/** Printed path for `/new/<draftId>`. */
+export const draftHref = (draftId: string): string =>
+  AppRoute.Draft.href({ params: { draftId } });
 
-/** `/settings`. */
-export const settingsRouter = pipe(
-  literal("settings"),
-  Route.mapTo(AppRoute.Settings)
-);
+/** Printed path for `/settings`. */
+export const settingsHref = (): string => AppRoute.Settings.href();
 
-/** `/usage`: what threads and workflows spent (the sidebar's foot links to it). */
-export const usageRouter = pipe(literal("usage"), Route.mapTo(AppRoute.Usage));
+/** Printed path for `/usage`. */
+export const usageHref = (): string => AppRoute.Usage.href();
 
-const routeParser = oneOf(
-  threadRouter,
-  draftRouter,
-  settingsRouter,
-  usageRouter,
-  heroRouter
-);
-
-const parseRoute = parseUrlWithFallback(routeParser, AppRoute.NotFound);
-
-const isThreadId = Schema.is(ThreadId);
-
-/**
- * The route a URL names; anything unknown is `NotFound`, and so is a thread path whose id is not a
- * thread id, which would otherwise load forever (T14).
- */
-export const urlToAppRoute = (url: Url.Url): AppRoute => {
-  const route = parseRoute(url);
-
-  return AppRoute.match(route, {
-    Thread: ({ threadId }) =>
-      isThreadId(threadId) ? route : AppRoute.NotFound({ path: url.pathname }),
-    Hero: () => route,
-    Draft: () => route,
-    Settings: () => route,
-    Usage: () => route,
-    NotFound: () => route,
-  });
-};
+/** Parses a path or URL string into an `AppRoute`, falling back to `NotFound`. */
+export const parseAppRoute = (path: string): AppRoute =>
+  Option.getOrElse(AppRoute.parse(path), () =>
+    AppRoute.NotFound({ params: { "*": path.replace(/^\/+/u, "") } })
+  );

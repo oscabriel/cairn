@@ -1,6 +1,5 @@
-// The meters' update (plan wave 6, 6G). The brain is asked for each section when the usage page or
-// the settings page opens on a client, and again on a new epoch; answers from another epoch are
-// dropped. On the usage page, new spend on the thread rows asks for the roll-up again, one question
+// The meters' update (plan wave 6, 6G). The brain is asked for each section when the usage page
+// mounts on a client, and again on a new epoch; answers from another epoch are dropped. On the usage page, new spend on the thread rows asks for the roll-up again, one question
 // at a time. One budget form is open at a time (ADR 0047): the default a brief or workflow starts
 // from, saved through `settings.update`, or a thread's own budget, through `budget.declare`; each in
 // dollars at list price and tokens, both empty for no limit. A thread's form is filled from the
@@ -13,35 +12,39 @@ import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ShellSnapshot } from "@cairn/protocol/Shell";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import type { Budget } from "@cairn/protocol/Spend";
-import { Array, Equal, Match, Option, Order, Predicate, Result } from "effect";
-import type { Update } from "foldkit";
-import * as AsyncData from "foldkit/asyncData";
-import { modifyFields } from "foldkit/struct";
+import { Array, Match, Option, Order, Predicate, Result } from "effect";
+import type { Command } from "effect/ui";
+import { UiStruct } from "effect/ui";
 
+import * as AsyncData from "../AsyncData.ts";
 import {
   FetchMetersSettings,
   FetchSpend,
   FetchThreadBudget,
   SaveBudget,
 } from "./Command.ts";
-import type { Services } from "./Command.ts";
+import type { MetersCommands } from "./Command.ts";
 import { Message } from "./Message.ts";
 import type {
   BudgetForm,
   BudgetTarget,
   MeteredThread,
   MetersContext,
-  MetersPage,
   Model,
 } from "./Model.ts";
 
-type UpdateReturn = Update.Return<Model, Message, Services>;
+/** A step of the meters' update: the next Model and the Commands to run. */
+export interface UpdateReturn {
+  readonly model: Model;
+  readonly commands: ReadonlyArray<Command.Command<Message, MetersCommands>>;
+}
+
+const stay = (model: Model): UpdateReturn => ({ model, commands: [] });
 
 /** What the root holds that the meters read. */
 export interface MetersInputs {
   readonly epoch: number;
   readonly hasClient: boolean;
-  readonly page: MetersPage;
   readonly usage: MetersContext["usage"];
   readonly shell: Option.Option<ShellSnapshot>;
 }
@@ -57,41 +60,33 @@ const byListPriceThenTokens = Order.combine(
   )
 );
 
-/** The rows with spend recorded, the most spent first; none while no meters page is open. */
+/** The rows with spend recorded, the most spent first. */
 const meteredThreadsOf = (
-  page: MetersPage,
   shell: Option.Option<ShellSnapshot>
 ): ReadonlyArray<MeteredThread> =>
-  page === "closed"
-    ? []
-    : Option.match(shell, {
-        onNone: () => [],
-        onSome: (snapshot) =>
-          Array.sort(
-            snapshot.threads.flatMap((thread) =>
-              Option.match(thread.spend, {
-                onNone: () => [],
-                onSome: (spend) => [
-                  { threadId: thread.id, title: thread.title, spend },
-                ],
-              })
-            ),
-            byListPriceThenTokens
-          ),
-      });
+  Option.match(shell, {
+    onNone: () => [],
+    onSome: (snapshot) =>
+      Array.sort(
+        snapshot.threads.flatMap((thread) =>
+          Option.match(thread.spend, {
+            onNone: () => [],
+            onSome: (spend) => [
+              { threadId: thread.id, title: thread.title, spend },
+            ],
+          })
+        ),
+        byListPriceThenTokens
+      ),
+  });
 
-/** The meters' context from the root's state. */
+/** The usage page's props (its context) from the root's state. */
 export const contextOf = (inputs: MetersInputs): MetersContext => ({
   epoch: inputs.epoch,
   hasClient: inputs.hasClient,
-  page: inputs.page,
-  usage: inputs.page === "closed" ? Option.none() : inputs.usage,
-  threads: meteredThreadsOf(inputs.page, inputs.shell),
+  usage: inputs.usage,
+  threads: meteredThreadsOf(inputs.shell),
 });
-
-/** True when the meters already hold `context`, so the root can skip informing them. */
-export const sameContext = (model: Model, context: MetersContext): boolean =>
-  Equal.equals(model.context, context);
 
 /** The section state to show while asking again: kept data stays on screen. */
 const reloading = <A>(
@@ -99,25 +94,22 @@ const reloading = <A>(
 ): AsyncData.AsyncData<A, string> =>
   Option.getOrElse(AsyncData.revalidateOrLoad(data), () => data);
 
-const canAsk = (model: Model): boolean =>
-  model.context.page !== "closed" && model.context.hasClient;
-
 /** Every token the rows show: new spend on any of them asks for the roll-up again. */
-const rowTokens = (context: MetersContext): number =>
+export const rowTokens = (context: MetersContext): number =>
   context.threads.reduce((sum, thread) => sum + thread.spend.totalTokens, 0);
 
 /** Asks the brain for every section. */
-const loadSections = (model: Model): UpdateReturn => {
-  const { epoch } = model.context;
+const loadSections = (model: Model, context: MetersContext): UpdateReturn => {
+  const { epoch } = context;
 
   return {
-    model: modifyFields(model, {
-      loadedEpoch: () => Option.some(epoch),
+    model: UiStruct.evolve(model, {
+      loadedEpoch: Option.some(epoch),
       spend: reloading,
-      spendAt: () => rowTokens(model.context),
+      spendAt: rowTokens(context),
       server: reloading,
     }),
-    commands: [FetchSpend({ epoch }), FetchMetersSettings({ epoch })],
+    commands: [FetchSpend.make({ epoch }), FetchMetersSettings.make({ epoch })],
   };
 };
 
@@ -126,48 +118,40 @@ const loadSections = (model: Model): UpdateReturn => {
  * `spend.get` is out at a time (`Loading` or `Refreshing`), so an older roll-up never lands after a
  * newer one; spend that arrives meanwhile is asked for once that answer is in.
  */
-const askNewSpend = (model: Model): UpdateReturn => {
-  const tokens = rowTokens(model.context);
+const askNewSpend = (model: Model, context: MetersContext): UpdateReturn => {
+  const tokens = rowTokens(context);
 
   if (
-    !canAsk(model) ||
-    model.context.page !== "usage" ||
+    !context.hasClient ||
     tokens === model.spendAt ||
     AsyncData.isPending(model.spend)
   ) {
-    return { model };
+    return stay(model);
   }
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       spend: reloading,
-      spendAt: () => tokens,
+      spendAt: tokens,
     }),
-    commands: [FetchSpend({ epoch: model.context.epoch })],
+    commands: [FetchSpend.make({ epoch: context.epoch })],
   };
 };
 
-/** Takes the root's context; an opened page, a new epoch or new spend asks the brain. */
+/**
+ * Takes the root's context (the page's props): the first context on a client, a new epoch or new
+ * spend asks the brain. The same context again asks nothing, so it is safe to run on every change.
+ */
 export const inform = (model: Model, context: MetersContext): UpdateReturn => {
-  const next = modifyFields(model, {
-    context: () => context,
-    // Leaving both pages forgets the epoch, so coming back asks again.
-    loadedEpoch: (loaded) =>
-      context.page === "closed" ? Option.none() : loaded,
-    // A form left open on a page the user left is dropped with it.
-    form: (form) => (context.page === "usage" ? form : Option.none()),
-    saved: (saved) => (context.page === "usage" ? saved : Option.none()),
-  });
-
-  if (!canAsk(next)) {
-    return { model: next };
+  if (!context.hasClient) {
+    return stay(model);
   }
 
-  if (!Option.contains(next.loadedEpoch, context.epoch)) {
-    return loadSections(next);
+  if (!Option.contains(model.loadedEpoch, context.epoch)) {
+    return loadSections(model, context);
   }
 
-  return askNewSpend(next);
+  return askNewSpend(model, context);
 };
 
 /** The budget a form writes its two limits over: no limit but `budget`'s warning line (ADR 0047). */
@@ -210,15 +194,15 @@ const filledForm = (
  */
 const openForm = (model: Model, target: BudgetTarget): UpdateReturn => {
   const opened = (form: BudgetForm) =>
-    modifyFields(model, {
-      form: () => Option.some(form),
-      saved: () => Option.none(),
+    UiStruct.evolve(model, {
+      form: Option.some(form),
+      saved: Option.none(),
     });
 
   if (Predicate.isTagged(target, "Thread")) {
     return {
       model: opened(filledForm(target, "reading", DEFAULT_BUDGET)),
-      commands: [FetchThreadBudget({ threadId: target.threadId })],
+      commands: [FetchThreadBudget.make({ threadId: target.threadId })],
     };
   }
 
@@ -227,7 +211,7 @@ const openForm = (model: Model, target: BudgetTarget): UpdateReturn => {
     onSome: (settings) => settings.defaultBudget,
   });
 
-  return { model: opened(filledForm(target, "read", current)) };
+  return stay(opened(filledForm(target, "read", current)));
 };
 
 /** Changes the open form while it is still reading `threadId`'s line. */
@@ -235,33 +219,35 @@ const answerRead = (
   model: Model,
   threadId: ThreadId,
   change: (form: BudgetForm) => BudgetForm
-): UpdateReturn => ({
-  model: modifyFields(model, {
-    form: (form) =>
-      Option.map(form, (open) =>
-        open.line === "reading" &&
-        Predicate.isTagged(open.target, "Thread") &&
-        open.target.threadId === threadId
-          ? change(open)
-          : open
-      ),
-  }),
-});
+): UpdateReturn =>
+  stay(
+    UiStruct.evolve(model, {
+      form: (form) =>
+        Option.map(form, (open) =>
+          open.line === "reading" &&
+          Predicate.isTagged(open.target, "Thread") &&
+          open.target.threadId === threadId
+            ? change(open)
+            : open
+        ),
+    })
+  );
 
 /** Changes the open form as typed, unless it is not filled yet or its save is out. */
 const typeForm = (
   model: Model,
   change: (form: BudgetForm) => BudgetForm
-): UpdateReturn => ({
-  model: modifyFields(model, {
-    form: (form) =>
-      Option.map(form, (open) =>
-        open.saving || open.line !== "read"
-          ? open
-          : change({ ...open, error: Option.none() })
-      ),
-  }),
-});
+): UpdateReturn =>
+  stay(
+    UiStruct.evolve(model, {
+      form: (form) =>
+        Option.map(form, (open) =>
+          open.saving || open.line !== "read"
+            ? open
+            : change({ ...open, error: Option.none() })
+        ),
+    })
+  );
 
 /** What a saved form set, in words: removed when it named no limit. */
 const savedText = (target: BudgetTarget, budget: Budget): string => {
@@ -277,88 +263,93 @@ const savedText = (target: BudgetTarget, budget: Budget): string => {
 };
 
 /** Saves the open form's budget, or says why it is not one. */
-const saveForm = (model: Model): UpdateReturn =>
+const saveForm = (model: Model, context: MetersContext): UpdateReturn =>
   Option.match(
     Option.filter(model.form, (form) => !form.saving && form.line === "read"),
     {
-      onNone: () => ({ model }),
+      onNone: () => stay(model),
       onSome: (form) =>
         Result.match(budgetOfDraft(form.base, form), {
-          onFailure: (problem) => ({
-            model: modifyFields(model, {
-              form: () => Option.some({ ...form, error: Option.some(problem) }),
-            }),
-          }),
+          onFailure: (problem) =>
+            stay(
+              UiStruct.evolve(model, {
+                form: Option.some({ ...form, error: Option.some(problem) }),
+              })
+            ),
           onSuccess: (budget) =>
-            model.context.hasClient
+            context.hasClient
               ? {
-                  model: modifyFields(model, {
-                    form: () =>
-                      Option.some({
-                        ...form,
-                        saving: true,
-                        error: Option.none(),
-                      }),
+                  model: UiStruct.evolve(model, {
+                    form: Option.some({
+                      ...form,
+                      saving: true,
+                      error: Option.none(),
+                    }),
                   }),
-                  commands: [SaveBudget({ target: form.target, budget })],
+                  commands: [SaveBudget.make({ target: form.target, budget })],
                 }
-              : {
-                  model: modifyFields(model, {
-                    form: () =>
-                      Option.some({
-                        ...form,
-                        error: Option.some(
-                          "Cairn is reconnecting. Save again once it is back."
-                        ),
-                      }),
-                  }),
-                },
+              : stay(
+                  UiStruct.evolve(model, {
+                    form: Option.some({
+                      ...form,
+                      error: Option.some(
+                        "Cairn is reconnecting. Save again once it is back."
+                      ),
+                    }),
+                  })
+                ),
         }),
     }
   );
 
-/** The answer for `epoch`, written when it is still the meters' epoch. */
+/** The answer for `epoch`, written when it is still the page's epoch. */
 const answer = (
   model: Model,
+  context: MetersContext,
   epoch: number,
   write: (model: Model) => UpdateReturn
-): UpdateReturn => (epoch === model.context.epoch ? write(model) : { model });
+): UpdateReturn => (epoch === context.epoch ? write(model) : stay(model));
 
-/** The meters' update. */
-export const update = (model: Model, message: Message): UpdateReturn =>
-  Message.match<UpdateReturn>(message, {
+/** The meters' update, over the page's current context (its props). */
+export const update = (
+  model: Model,
+  context: MetersContext,
+  message: Message
+): UpdateReturn =>
+  Message.match(message, {
+    ChangedContext: () => inform(model, context),
     ReceivedSpend: ({ epoch, spend }) =>
-      answer(model, epoch, (current) =>
+      answer(model, context, epoch, (current) =>
         askNewSpend(
-          modifyFields(current, { spend: () => AsyncData.succeed(spend) })
+          UiStruct.evolve(current, { spend: AsyncData.succeed(spend) }),
+          context
         )
       ),
     ReceivedServerSettings: ({ epoch, settings }) =>
-      answer(model, epoch, (current) => ({
-        model: modifyFields(current, {
-          server: () => AsyncData.succeed(settings),
-        }),
-      })),
+      answer(model, context, epoch, (current) =>
+        stay(UiStruct.evolve(current, { server: AsyncData.succeed(settings) }))
+      ),
     FailedLoad: ({ epoch, message: text, section }) =>
-      answer(model, epoch, (current) => {
+      answer(model, context, epoch, (current) => {
         const failed = AsyncData.fail(text);
 
-        return {
-          model: Match.value(section).pipe(
+        return stay(
+          Match.value(section).pipe(
             Match.when("spend", () =>
-              modifyFields(current, { spend: () => failed })
+              UiStruct.evolve(current, { spend: failed })
             ),
             Match.when("server", () =>
-              modifyFields(current, { server: () => failed })
+              UiStruct.evolve(current, { server: failed })
             ),
             Match.exhaustive
-          ),
-        };
+          )
+        );
       }),
-    ClickedRetry: () => (canAsk(model) ? loadSections(model) : { model }),
+    ClickedRetry: () =>
+      context.hasClient ? loadSections(model, context) : stay(model),
     // A save that is out keeps its form: another row's form waits for its answer.
     ClickedEditBudget: ({ target }) =>
-      savingNow(model) ? { model } : openForm(model, target),
+      savingNow(model) ? stay(model) : openForm(model, target),
     ReceivedThreadBudget: ({ threadId, budget }) =>
       answerRead(model, threadId, (form) =>
         filledForm(
@@ -379,37 +370,36 @@ export const update = (model: Model, message: Message): UpdateReturn =>
       typeForm(model, (form) => ({ ...form, dollars: value })),
     ChangedBudgetTokens: ({ value }) =>
       typeForm(model, (form) => ({ ...form, tokens: value })),
-    ClickedSaveBudget: () => saveForm(model),
+    ClickedSaveBudget: () => saveForm(model, context),
     ClickedCancelBudget: () =>
       savingNow(model)
-        ? { model }
-        : { model: modifyFields(model, { form: () => Option.none() }) },
-    SavedBudget: ({ target, budget, settings }) => ({
-      model: modifyFields(model, {
-        form: (form) =>
-          Option.filter(
-            form,
-            (open) => !(open.saving && sameTarget(open.target, target))
-          ),
-        saved: () => Option.some(savedText(target, budget)),
-        server: (server) =>
-          Option.match(settings, {
-            onNone: () => server,
-            onSome: (found) => AsyncData.succeed(found),
-          }),
-      }),
-    }),
-    FailedSaveBudget: ({ target, message: text }) => ({
-      model: modifyFields(model, {
-        form: (form) =>
-          Option.map(form, (open) =>
-            open.saving && sameTarget(open.target, target)
-              ? { ...open, saving: false, error: Option.some(text) }
-              : open
-          ),
-      }),
-    }),
+        ? stay(model)
+        : stay(UiStruct.evolve(model, { form: Option.none() })),
+    SavedBudget: ({ target, budget, settings }) =>
+      stay(
+        UiStruct.evolve(model, {
+          form: (form) =>
+            Option.filter(
+              form,
+              (open) => !(open.saving && sameTarget(open.target, target))
+            ),
+          saved: Option.some(savedText(target, budget)),
+          server: (server) =>
+            Option.match(settings, {
+              onNone: () => server,
+              onSome: (found) => AsyncData.succeed(found),
+            }),
+        })
+      ),
+    FailedSaveBudget: ({ target, message: text }) =>
+      stay(
+        UiStruct.evolve(model, {
+          form: (form) =>
+            Option.map(form, (open) =>
+              open.saving && sameTarget(open.target, target)
+                ? { ...open, saving: false, error: Option.some(text) }
+                : open
+            ),
+        })
+      ),
   });
-
-/** The meters' update and root hooks. */
-export const meters = { update, inform, sameContext, contextOf } as const;

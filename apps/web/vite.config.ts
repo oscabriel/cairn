@@ -2,7 +2,6 @@
 // points the proxy at a dev brain through CAIRN_DEV_BRAIN (for example http://127.0.0.1:41234), so
 // production's 3774 is never touched (D49).
 
-import { foldkit } from "@foldkit/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
@@ -63,10 +62,6 @@ export default defineConfig({
       },
     },
   },
-  plugins: [
-    tailwindcss(),
-    foldkit({ devToolsMcpPort: false }),
-    lookCatalogue(),
-  ],
+  plugins: [tailwindcss(), lookCatalogue()],
   server: { host: "127.0.0.1", port: 0, proxy },
 });

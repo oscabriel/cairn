@@ -22,7 +22,6 @@
 // inert), at most 85% of the viewport tall, its body scrolling on its own. Nothing in it moves the
 // transcript: on a wide screen it is its own column, on a phone it floats.
 
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import type {
   ChildStep,
   ChildStepState,
@@ -59,12 +58,12 @@ import {
 } from "@cairn/client-logic/WorkflowSteps";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { WorkflowRecord } from "@cairn/protocol/Workflows";
-import { Option } from "effect";
-import { Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { Option, Predicate, Schema } from "effect";
+import { Html } from "effect/ui/html";
 
-import { threadRouter } from "../Route.ts";
+import { threadHref } from "../Route.ts";
 import { button, buttonClass, buttonDefaults } from "../ui/Button.ts";
+import type { Child } from "../ui/Child.ts";
 import {
   FOCUS_RING_INSET,
   HIT_HEIGHT,
@@ -79,20 +78,18 @@ import { CornerLeftUp } from "../ui/Phosphor.ts";
 import { modalSheet, sheetDefaults, sideColumn } from "../ui/Sheet.ts";
 import type { SheetConfig } from "../ui/Sheet.ts";
 import { toneOfThreadTone } from "../ui/Tone.ts";
-import type { Message } from "./Message.ts";
-import { Message as ShellMessage } from "./Message.ts";
-import { stopKeyOf } from "./Model.ts";
-import type { WorkState } from "./Model.ts";
+import { Message } from "./Message.ts";
+import { stopKeyOf, WorkState } from "./Model.ts";
 import { mark, WORK_PANEL_ID } from "./Work.ts";
-import type { WorkViewInputs } from "./Work.ts";
+import type { WorkInputs, WorkViewInputs } from "./Work.ts";
 
-type H = HtmlBuilder<Message>;
+type H = Html.H<Message>;
 
 // ---------------------------------------------------------------------------------------------
 // Pieces
 
 /** A state's mark, from the one state table (U-14). */
-const lookMark = (h: H, look: StateLook): Html =>
+const lookMark = (h: H, look: StateLook) =>
   mark(h, toneOfThreadTone(look.tone), look.mark);
 
 /** A subagent's steps in the table's words, sentence case like every row's (U-14). */
@@ -107,30 +104,24 @@ const STEP_LOOK: Readonly<Record<ChildStepState, StateLook>> = {
 const sectionHeading = (
   h: H,
   title: string,
-  aside: ReadonlyArray<Html> = []
-): Html =>
-  h.div(
-    [
-      h.Class(
-        "flex min-h-8 items-center gap-(--space-2) px-(--space-2) pt-(--space-2)"
-      ),
-    ],
-    [
-      h.h3(
-        [
-          h.Class(
-            classNames(
-              "min-w-0 flex-1 truncate text-ink-3",
-              TYPE.small,
-              WEIGHT_MEDIUM
-            )
-          ),
-        ],
-        [title]
-      ),
-      ...aside,
-    ]
-  );
+  aside: ReadonlyArray<Child<Message>> = []
+) =>
+  h.div
+    .class(
+      "flex min-h-8 items-center gap-(--space-2) px-(--space-2) pt-(--space-2)"
+    )
+    .children(
+      h.h3
+        .class(
+          classNames(
+            "min-w-0 flex-1 truncate text-ink-3",
+            TYPE.small,
+            WEIGHT_MEDIUM
+          )
+        )
+        .children(title),
+      ...aside
+    );
 
 const ROW = classNames(
   "flex min-h-10 w-full min-w-0 items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1) text-start text-ink-1",
@@ -144,61 +135,51 @@ const LINK_ROW = classNames(
   FOCUS_RING_INSET
 );
 
-const word = (h: H, text: string, slot: string): Html =>
-  h.span(
-    [
-      h.DataAttribute("slot", slot),
-      h.Class(classNames("shrink-0 whitespace-nowrap text-ink-2", TYPE.small)),
-    ],
-    [text]
-  );
+const word = (h: H, text: string, slot: string) =>
+  h.span
+    .attr("data-slot", slot)
+    .class(classNames("shrink-0 whitespace-nowrap text-ink-2", TYPE.small))
+    .children(text);
 
-const title = (h: H, text: string): Html =>
-  h.span(
-    [h.Class(classNames("min-w-0 flex-1 truncate", WEIGHT_MEDIUM))],
-    [text]
-  );
+const title = (h: H, text: string) =>
+  h.span
+    .class(classNames("min-w-0 flex-1 truncate", WEIGHT_MEDIUM))
+    .children(text);
 
 // ---------------------------------------------------------------------------------------------
 // Lineage
 
-const ancestorRow = (h: H, ancestor: LineageAncestor, index: number): Html => {
+const ancestorRow = (h: H, ancestor: LineageAncestor, index: number) => {
   const relation = index === 0 ? "Parent" : "Above it";
 
-  return h.li(
-    [
-      h.DataAttribute("testid", "work-ancestor"),
-      h.DataAttribute("thread-id", ancestor.threadId),
-    ],
-    [
+  return h.li
+    .attr("data-testid", "work-ancestor")
+    .attr("data-thread-id", ancestor.threadId)
+    .children(
       Option.match(ancestor.thread, {
         onNone: () =>
-          h.div(
-            [h.Class(classNames(ROW, "text-ink-3"))],
-            [
-              h.span(
-                [h.Class("inline-flex shrink-0 text-ink-3")],
-                [glyph(h, CornerLeftUp, "corner-left-up", "regular")]
-              ),
+          h.div
+            .class(classNames(ROW, "text-ink-3"))
+            .children(
+              h.span
+                .class("inline-flex shrink-0 text-ink-3")
+                .children(glyph(h, CornerLeftUp, "corner-left-up", "regular")),
               title(h, "A thread no longer here"),
-              word(h, relation, "work-relation"),
-            ]
-          ),
+              word(h, relation, "work-relation")
+            ),
         onSome: (thread) =>
-          h.a(
-            [h.Href(threadRouter({ threadId: thread.id })), h.Class(LINK_ROW)],
-            [
-              h.span(
-                [h.Class("inline-flex shrink-0 text-ink-3")],
-                [glyph(h, CornerLeftUp, "corner-left-up", "regular")]
-              ),
+          h.a
+            .attr("href", threadHref(thread.id))
+            .class(LINK_ROW)
+            .children(
+              h.span
+                .class("inline-flex shrink-0 text-ink-3")
+                .children(glyph(h, CornerLeftUp, "corner-left-up", "regular")),
               title(h, thread.title),
-              word(h, relation, "work-relation"),
-            ]
-          ),
-      }),
-    ]
-  );
+              word(h, relation, "work-relation")
+            ),
+      })
+    );
 };
 
 /**
@@ -214,7 +195,7 @@ const rowStop = (
     readonly isArmed: boolean;
     readonly message: Message;
   }
-): Html =>
+) =>
   button(
     h,
     {
@@ -227,154 +208,138 @@ const rowStop = (
           ? `Stop ${config.title}? Press again to stop it`
           : `Stop ${config.title}`
       ),
-      attributes: [
-        h.DataAttribute("testid", config.testId),
-        ...onlyIf(config.isArmed, h.DataAttribute("armed", "true")),
-        h.OnBlur(ShellMessage.BlurredStop()),
-      ],
+      attributes: {
+        "data-testid": config.testId,
+        "data-armed": config.isArmed ? "true" : undefined,
+      },
     },
     [stopGlyph(h), config.isArmed ? "Stop?" : "Stop"]
-  );
+  ).on("blur", Message.BlurredStop());
 
-const childRow = (h: H, child: LineageChild, work: WorkState): Html => {
+const childRow = (h: H, child: LineageChild, work: WorkState) => {
   const { thread, status, label } = child;
   const isStopping = work.stopping.includes(thread.id);
   const isStoppable = isStoppableChildStatus(status);
   const look = isStopping ? STATE_LOOKS.stopping : label;
 
-  return h.li(
-    [
-      h.DataAttribute("testid", "work-child"),
-      h.DataAttribute("thread-id", thread.id),
-      h.DataAttribute("state", status),
-      ...onlyIf(isStopping, h.DataAttribute("stopping", "true")),
-      h.Class("flex min-w-0 items-center gap-(--space-1)"),
-    ],
-    [
-      h.a(
-        [
-          h.DataAttribute("slot", "work-child-open"),
-          h.Href(threadRouter({ threadId: thread.id })),
-          h.Class(LINK_ROW),
-        ],
-        [
+  return h.li
+    .attr("data-testid", "work-child")
+    .attr("data-thread-id", thread.id)
+    .attr("data-state", status)
+    .attr("data-stopping", isStopping ? "true" : undefined)
+    .class("flex min-w-0 items-center gap-(--space-1)")
+    .children(
+      h.a
+        .attr("data-slot", "work-child-open")
+        .attr("href", threadHref(thread.id))
+        .class(LINK_ROW)
+        .children(
           lookMark(h, look),
           title(h, thread.title),
-          word(h, look.word, "work-child-state"),
-        ]
-      ),
+          word(h, look.word, "work-child-state")
+        ),
       isStoppable && !isStopping
         ? rowStop(h, {
             title: thread.title,
             testId: "work-child-stop",
             isArmed: Option.contains(work.armedStop, thread.id),
-            message: ShellMessage.ClickedStopChild({ threadId: thread.id }),
+            message: Message.ClickedStopChild({ threadId: thread.id }),
           })
-        : h.empty,
-    ]
-  );
+        : null
+    );
 };
 
-const moreButton = (h: H, hidden: number, group: "active" | "previous"): Html =>
+const moreButton = (h: H, hidden: number, group: "active" | "previous") =>
   hidden <= 0
-    ? h.empty
-    : h.button(
-        [
-          h.Type("button"),
-          h.DataAttribute("testid", "work-children-more"),
-          h.DataAttribute("group", group),
-          h.OnClick(ShellMessage.ClickedMoreChildren({ group })),
-          h.Class(classNames(LINK_ROW, "text-ink-2")),
-        ],
-        [`Show ${String(showMoreCount(hidden))} more`]
-      );
+    ? null
+    : h.button
+        .attr("type", "button")
+        .attr("data-testid", "work-children-more")
+        .attr("data-group", group)
+        .on("click", Message.ClickedMoreChildren({ group }))
+        .class(classNames(LINK_ROW, "text-ink-2"))
+        .children(`Show ${String(showMoreCount(hidden))} more`);
 
 /** The way up: the parent first, each a link to its thread. */
-const ancestorsList = (h: H, lineage: Lineage): Html =>
+const ancestorsList = (h: H, lineage: Lineage) =>
   lineage.ancestors.length === 0
-    ? h.empty
-    : h.ul(
-        [
-          h.DataAttribute("testid", "work-ancestors"),
-          h.AriaLabel("Parents"),
-          h.Class("flex min-w-0 flex-col"),
-        ],
-        lineage.ancestors.map((ancestor, index) =>
-          ancestorRow(h, ancestor, index)
-        )
-      );
+    ? null
+    : h.ul
+        .attr("data-testid", "work-ancestors")
+        .attr("aria-label", "Parents")
+        .class("flex min-w-0 flex-col")
+        .children(
+          lineage.ancestors.map((ancestor, index) =>
+            ancestorRow(h, ancestor, index)
+          )
+        );
 
 /** The thread's children: the live ones, then "Previous", folded; nothing when it has none. */
-const lineageSection = (h: H, lineage: Lineage, work: WorkState): Html => {
+const lineageSection = (h: H, lineage: Lineage, work: WorkState) => {
   const active = lineageWindow(lineage.active, work.shownActive);
   const previous = lineageWindow(lineage.previous, work.shownPrevious);
 
   if (lineage.active.length + lineage.previous.length === 0) {
-    return h.empty;
+    return null;
   }
 
-  return h.section(
-    [
-      h.DataAttribute("testid", "work-lineage"),
-      h.AriaLabel("Subagents"),
-      h.Class("flex min-w-0 flex-col gap-(--space-1)"),
-    ],
-    [
+  return h.section
+    .attr("data-testid", "work-lineage")
+    .attr("aria-label", "Subagents")
+    .class("flex min-w-0 flex-col gap-(--space-1)")
+    .children(
       sectionHeading(h, "Subagents", [
         word(h, `${String(lineage.active.length)} live`, "work-children-count"),
       ]),
       lineage.active.length === 0
-        ? h.empty
-        : h.ul(
-            [
-              h.DataAttribute("testid", "work-children"),
-              h.Class("flex min-w-0 flex-col"),
-            ],
-            active.visibleRows.map((child) => childRow(h, child, work))
-          ),
+        ? null
+        : h.ul
+            .attr("data-testid", "work-children")
+            .class("flex min-w-0 flex-col")
+            .children(
+              active.visibleRows.map((child) => childRow(h, child, work))
+            ),
       moreButton(h, active.hiddenCount, "active"),
       lineage.previous.length === 0
-        ? h.empty
+        ? null
         : disclosure(
             h,
             {
               id: "work-previous",
               isOpen: work.isPreviousOpen,
-              onToggle: () => ShellMessage.ClickedPreviousChildren(),
+              onToggle: () => Message.ClickedPreviousChildren(),
               isDisabled: false,
-              attributes: [h.DataAttribute("testid", "work-previous-toggle")],
+              attributes: { "data-testid": "work-previous-toggle" },
             },
             {
               glyph: Option.none(),
               title: `Previous (${String(lineage.previous.length)})`,
               tally: Option.none(),
               body: [
-                h.ul(
-                  [
-                    h.DataAttribute("testid", "work-previous"),
-                    h.Class("flex min-w-0 flex-col"),
-                  ],
-                  previous.visibleRows.map((child) => childRow(h, child, work))
-                ),
+                h.ul
+                  .attr("data-testid", "work-previous")
+                  .class("flex min-w-0 flex-col")
+                  .children(
+                    previous.visibleRows.map((child) =>
+                      childRow(h, child, work)
+                    )
+                  ),
                 moreButton(h, previous.hiddenCount, "previous"),
               ],
             }
-          ),
-    ]
-  );
+          )
+    );
 };
 
 // ---------------------------------------------------------------------------------------------
 // Steps
 
-const stepsSection = (h: H, steps: ReadonlyArray<ChildStep>): Html =>
-  h.section(
-    [
-      h.DataAttribute("testid", "work-steps"),
-      h.AriaLabel("Steps"),
-      h.Class("flex min-w-0 flex-col"),
-    ],
-    [
+const stepsSection = (h: H, steps: ReadonlyArray<ChildStep>) =>
+  h.section
+    .attr("data-testid", "work-steps")
+    .attr("aria-label", "Steps")
+    .class("flex min-w-0 flex-col")
+    .children(
       sectionHeading(h, "Steps", [
         word(
           h,
@@ -382,33 +347,28 @@ const stepsSection = (h: H, steps: ReadonlyArray<ChildStep>): Html =>
           "work-steps-count"
         ),
       ]),
-      h.ol(
-        [h.Class("flex min-w-0 flex-col")],
+      h.ol.class("flex min-w-0 flex-col").children(
         steps.map((step) => {
           const look = STEP_LOOK[step.state];
 
-          return h.li(
-            [
-              h.DataAttribute("testid", "work-step"),
-              h.DataAttribute("step", step.kind),
-              h.DataAttribute("step-state", step.state),
-              ...onlyIf(step.state === "now", h.AriaCurrent("step")),
-              h.Class(classNames(ROW, "min-h-9 pointer-coarse:min-h-9")),
-            ],
-            [
+          return h.li
+            .attr("data-testid", "work-step")
+            .attr("data-step", step.kind)
+            .attr("data-step-state", step.state)
+            .attr("aria-current", step.state === "now" ? "step" : undefined)
+            .class(classNames(ROW, "min-h-9 pointer-coarse:min-h-9"))
+            .children(
               lookMark(h, look),
               title(h, step.title),
               Option.match(step.meta, {
-                onNone: () => h.empty,
+                onNone: () => null,
                 onSome: (meta) => word(h, meta, "work-step-meta"),
               }),
-              word(h, look.word, "work-step-word"),
-            ]
-          );
+              word(h, look.word, "work-step-word")
+            );
         })
-      ),
-    ]
-  );
+      )
+    );
 
 // ---------------------------------------------------------------------------------------------
 // Workflows
@@ -445,7 +405,7 @@ const nodeRow = (
   member: StepsNode,
   workflow: WorkflowRecord,
   place: WorkflowPlace
-): Html => {
+) => {
   const { node } = member;
   const key = stopKeyOf(workflow.id, Option.some(node.id));
 
@@ -457,126 +417,94 @@ const nodeRow = (
 
   const look = isStopping ? STATE_LOOKS.stopping : NODE_LOOK[member.status];
 
-  return h.li(
-    [
-      h.DataAttribute("testid", "work-node"),
-      h.DataAttribute("node-id", node.id),
-      h.DataAttribute("status", member.status),
-      ...onlyIf(isStopping, h.DataAttribute("stopping", "true")),
-      h.Class("flex min-w-0 items-center gap-(--space-1) ps-(--space-4)"),
-    ],
-    [
-      h.div(
-        [
-          h.Class(
-            classNames(
-              ROW,
-              "min-h-9 flex-1 items-start py-(--space-1) pointer-coarse:min-h-9"
-            )
-          ),
-        ],
-        [
-          h.span([h.Class("mt-0.5 inline-flex shrink-0")], [lookMark(h, look)]),
-          h.span(
-            [h.Class("flex min-w-0 flex-1 flex-col")],
-            [
+  return h.li
+    .attr("data-testid", "work-node")
+    .attr("data-node-id", node.id)
+    .attr("data-status", member.status)
+    .attr("data-stopping", isStopping ? "true" : undefined)
+    .class("flex min-w-0 items-center gap-(--space-1) ps-(--space-4)")
+    .children(
+      h.div
+        .class(
+          classNames(
+            ROW,
+            "min-h-9 flex-1 items-start py-(--space-1) pointer-coarse:min-h-9"
+          )
+        )
+        .children(
+          h.span
+            .class("mt-0.5 inline-flex shrink-0")
+            .children(lookMark(h, look)),
+          h.span
+            .class("flex min-w-0 flex-1 flex-col")
+            .children(
               title(h, node.label),
-              h.span(
-                [
-                  h.DataAttribute("slot", "work-node-detail"),
-                  h.Class(
-                    classNames("min-w-0 truncate text-ink-3", TYPE.small)
-                  ),
-                ],
-                [nodeDetailText(member)]
-              ),
-            ]
-          ),
-          word(h, look.word, "work-node-status"),
-        ]
-      ),
+              h.span
+                .attr("data-slot", "work-node-detail")
+                .class(classNames("min-w-0 truncate text-ink-3", TYPE.small))
+                .children(nodeDetailText(member))
+            ),
+          word(h, look.word, "work-node-status")
+        ),
       isStoppableNode(member, workflow) && !isStopping
         ? rowStop(h, {
             title: node.label,
             testId: "work-node-stop",
             isArmed: Option.contains(place.work.armedStop, key),
-            message: ShellMessage.ClickedStopWorkflow({
+            message: Message.ClickedStopWorkflow({
               threadId: place.threadId,
               workflowId: workflow.id,
               nodeId: Option.some(node.id),
             }),
           })
-        : h.empty,
-    ]
-  );
+        : null
+    );
 };
 
-const workflowBlock = (
-  h: H,
-  group: WorkflowGroup,
-  place: WorkflowPlace
-): Html => {
+const workflowBlock = (h: H, group: WorkflowGroup, place: WorkflowPlace) => {
   const headline = workflowHeadline(group);
   const { workflow } = group;
   const isStopping = place.work.stoppingWork.includes(workflow.id);
 
-  return h.div(
-    [
-      h.DataAttribute("testid", "work-workflow"),
-      h.DataAttribute("workflow-id", workflow.id),
-      h.DataAttribute("state", workflow.state),
-      ...onlyIf(isStopping, h.DataAttribute("stopping", "true")),
-      h.Class("flex min-w-0 flex-col"),
-    ],
-    [
-      h.div(
-        [
-          h.Class(
-            "flex min-w-0 items-start gap-(--space-2) px-(--space-2) py-(--space-1)"
-          ),
-        ],
-        [
-          h.div(
-            [h.Class("flex min-w-0 flex-1 flex-col")],
-            [
-              h.span(
-                [
-                  h.Class(
-                    classNames(
-                      "min-w-0 truncate text-ink-1",
-                      TYPE.ui,
-                      WEIGHT_STRONG
-                    )
-                  ),
-                ],
-                [headline.title]
-              ),
-              Option.match(headline.nodes, {
-                onNone: () => h.empty,
-                onSome: (tally) =>
-                  h.span(
-                    [
-                      h.DataAttribute("slot", "work-workflow-tally"),
-                      h.Class(
-                        classNames("min-w-0 truncate text-ink-2", TYPE.small)
-                      ),
-                    ],
-                    [tally]
-                  ),
-              }),
-              h.span(
-                [
-                  h.DataAttribute("slot", "work-workflow-spent"),
-                  h.Class(
-                    classNames(
-                      "min-w-0 truncate tabular-nums text-ink-3",
-                      TYPE.small
-                    )
-                  ),
-                ],
-                [spentText(group)]
-              ),
-            ]
+  return h.div
+    .attr("data-testid", "work-workflow")
+    .attr("data-workflow-id", workflow.id)
+    .attr("data-state", workflow.state)
+    .attr("data-stopping", isStopping ? "true" : undefined)
+    .class("flex min-w-0 flex-col")
+    .children(
+      h.div
+        .class(
+          "flex min-w-0 items-start gap-(--space-2) px-(--space-2) py-(--space-1)"
+        )
+        .children(
+          h.div.class("flex min-w-0 flex-1 flex-col").children(
+            h.span
+              .class(
+                classNames(
+                  "min-w-0 truncate text-ink-1",
+                  TYPE.ui,
+                  WEIGHT_STRONG
+                )
+              )
+              .children(headline.title),
+            Option.match(headline.nodes, {
+              onNone: () => null,
+              onSome: (tally) =>
+                h.span
+                  .attr("data-slot", "work-workflow-tally")
+                  .class(classNames("min-w-0 truncate text-ink-2", TYPE.small))
+                  .children(tally),
+            }),
+            h.span
+              .attr("data-slot", "work-workflow-spent")
+              .class(
+                classNames(
+                  "min-w-0 truncate tabular-nums text-ink-3",
+                  TYPE.small
+                )
+              )
+              .children(spentText(group))
           ),
           isStoppableWorkflow(workflow)
             ? button(
@@ -588,150 +516,121 @@ const workflowBlock = (
                   isBusy: isStopping,
                   isDisabled: isStopping,
                   onClick: Option.some(
-                    ShellMessage.ClickedStopWorkflow({
+                    Message.ClickedStopWorkflow({
                       threadId: place.threadId,
                       workflowId: workflow.id,
                       nodeId: Option.none(),
                     })
                   ),
-                  attributes: [
-                    h.DataAttribute("testid", "work-workflow-stop"),
-                    h.AriaLabel(`Stop workflow ${workflow.name}`),
-                  ],
+                  attributes: {
+                    "data-testid": "work-workflow-stop",
+                    "aria-label": `Stop workflow ${workflow.name}`,
+                  },
                 },
                 [isStopping ? "Stopping" : "Stop workflow"]
               )
-            : h.empty,
-        ]
-      ),
-      h.ol(
-        [h.Class("flex min-w-0 flex-col")],
-        [
-          ...group.unphasedNodes.map((member) =>
-            nodeRow(h, member, workflow, place)
-          ),
-          ...group.phases.flatMap((phase) => {
-            const label = phaseLabel(phase);
-            const look = PHASE_LOOK[label];
+            : null
+        ),
+      h.ol.class("flex min-w-0 flex-col").children(
+        ...group.unphasedNodes.map((member) =>
+          nodeRow(h, member, workflow, place)
+        ),
+        ...group.phases.flatMap((phase) => {
+          const label = phaseLabel(phase);
+          const look = PHASE_LOOK[label];
 
-            return [
-              h.li(
-                [
-                  h.DataAttribute("testid", "work-phase"),
-                  h.DataAttribute("phase-state", phase.state),
-                  h.Class(classNames(ROW, "min-h-9 pointer-coarse:min-h-9")),
-                ],
-                [
-                  lookMark(h, look),
-                  title(h, phase.title),
-                  h.span(
-                    [
-                      h.Class(
-                        classNames(
-                          "shrink-0 tabular-nums text-ink-3",
-                          TYPE.small
-                        )
-                      ),
-                    ],
-                    [
-                      `${String(phase.settledCount)}/${String(phase.members.length)}`,
-                    ]
+          return [
+            h.li
+              .attr("data-testid", "work-phase")
+              .attr("data-phase-state", phase.state)
+              .class(classNames(ROW, "min-h-9 pointer-coarse:min-h-9"))
+              .children(
+                lookMark(h, look),
+                title(h, phase.title),
+                h.span
+                  .class(
+                    classNames("shrink-0 tabular-nums text-ink-3", TYPE.small)
+                  )
+                  .children(
+                    `${String(phase.settledCount)}/${String(phase.members.length)}`
                   ),
-                  word(h, look.word, "work-phase-label"),
-                ]
+                word(h, look.word, "work-phase-label")
               ),
-              ...phase.members.map((member) =>
-                nodeRow(h, member, workflow, place)
-              ),
-            ];
-          }),
-        ]
-      ),
-    ]
-  );
+            ...phase.members.map((member) =>
+              nodeRow(h, member, workflow, place)
+            ),
+          ];
+        })
+      )
+    );
 };
 
 const workflowsSection = (
   h: H,
   workflows: ReadonlyArray<WorkflowGroup>,
   place: WorkflowPlace
-): Html =>
-  h.section(
-    [
-      h.DataAttribute("testid", "work-workflows"),
-      h.AriaLabel("Workflows"),
-      h.Class("flex min-w-0 flex-col gap-(--space-1)"),
-    ],
-    [
+) =>
+  h.section
+    .attr("data-testid", "work-workflows")
+    .attr("aria-label", "Workflows")
+    .class("flex min-w-0 flex-col gap-(--space-1)")
+    .children(
       sectionHeading(h, "Workflows"),
-      ...workflows.map((group) => workflowBlock(h, group, place)),
-    ]
-  );
+      ...workflows.map((group) => workflowBlock(h, group, place))
+    );
 
-const failureLine = (h: H, failure: string): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "work-failure"),
-      h.Role("alert"),
-      h.Class(
-        classNames(
-          "flex min-w-0 items-start gap-(--space-2) rounded-(--radius-small) border border-stroke-1 px-(--space-2) py-(--space-1-5) text-ink-1",
-          TYPE.small
-        )
-      ),
-    ],
-    [
+const failureLine = (h: H, failure: string) =>
+  h.div
+    .attr("data-testid", "work-failure")
+    .attr("role", "alert")
+    .class(
+      classNames(
+        "flex min-w-0 items-start gap-(--space-2) rounded-(--radius-small) border border-stroke-1 px-(--space-2) py-(--space-1-5) text-ink-1",
+        TYPE.small
+      )
+    )
+    .children(
       mark(h, "failed"),
-      h.span([h.Class("min-w-0 flex-1")], [failure]),
-      h.button(
-        [
-          h.Type("button"),
-          h.OnClick(ShellMessage.ClickedDismissWorkFailure()),
-          h.Class(buttonClass("ghost", "small")),
-        ],
-        ["Dismiss"]
-      ),
-    ]
-  );
+      h.span.class("min-w-0 flex-1").children(failure),
+      h.button
+        .attr("type", "button")
+        .on("click", Message.ClickedDismissWorkFailure())
+        .class(buttonClass("ghost", "small"))
+        .children("Dismiss")
+    );
 
 /**
- * The work panel while it is open, on the sheet: under `lg` a modal sheet (a dialog over a
- * scrim, bottom sheet on the phone), from `lg` a column beside the chat that leaves the page in
- * use. Nothing while closed, or off a thread with something to show.
+ * The work panel for `shown`, on the sheet: under `lg` a modal sheet (a dialog over a scrim,
+ * bottom sheet on the phone), from `lg` a column beside the chat that leaves the page in use.
  */
-export const workPanelView = Submodel.defineView<
-  WorkState,
-  Message,
-  WorkViewInputs
->((work, { inputs, isWide }, h) => {
-  if (!work.isOpen || Option.isNone(inputs)) {
-    return h.empty;
-  }
-
-  const shown = inputs.value;
-
+export const workPanel = (
+  h: H,
+  work: WorkState,
+  shown: WorkInputs,
+  isWide: boolean
+) => {
   const config: SheetConfig<Message> = {
     ...sheetDefaults<Message>(WORK_PANEL_ID, "Work"),
     layout: "list",
     closeLabel: "Close the work panel",
-    attributes: [h.DataAttribute("testid", "work-panel")],
-    scrimAttributes: [h.DataAttribute("testid", "work-scrim")],
-    closeAttributes: [h.DataAttribute("testid", "work-close")],
+    attributes: { "data-testid": "work-panel" },
+    scrimAttributes: { "data-testid": "work-scrim" },
+    closeAttributes: { "data-testid": "work-close" },
   };
 
   const body = [
     Option.match(work.failure, {
-      onNone: () => h.empty,
+      onNone: () => null,
       onSome: (failure) => failureLine(h, failure),
     }),
     ancestorsList(h, shown.lineage),
     Option.match(shown.steps, {
-      onNone: () => h.empty,
+      onNone: () => null,
       onSome: (steps) => stepsSection(h, steps),
     }),
     lineageSection(h, shown.lineage, work),
     shown.workflows.length === 0
-      ? h.empty
+      ? null
       : workflowsSection(h, shown.workflows, {
           threadId: shown.threadId,
           work,
@@ -741,20 +640,53 @@ export const workPanelView = Submodel.defineView<
   return isWide
     ? sideColumn(
         h,
-        { ...config, onClose: Option.some(ShellMessage.ClickedCloseWork()) },
+        { ...config, onClose: Option.some(Message.ClickedCloseWork()) },
         body,
         []
       )
     : modalSheet(
         h,
-        {
-          ...config,
-          role: "dialog",
-          focusSelector: Option.none(),
-          onClose: ShellMessage.ClickedCloseWork(),
-          onSettled: ShellMessage.SettledOverlay(),
-        },
+        { ...config, role: "dialog", onClose: Message.ClickedCloseWork() },
         body,
         []
       );
+};
+
+/**
+ * The work panel while it is open; nothing while closed, or off a thread with something to show.
+ */
+export const workPanelView = (
+  h: H,
+  work: WorkState,
+  { inputs, isWide }: WorkViewInputs
+) =>
+  work.isOpen && Option.isSome(inputs)
+    ? workPanel(h, work, inputs.value, isWide)
+    : null;
+
+const WorkInputsSchema = Schema.declare(
+  (input): input is WorkInputs =>
+    Predicate.isObject(input) && Predicate.hasProperty(input, "lineage")
+);
+
+/** What the shell gives the panel: its state, the open thread's work, and the window's width. */
+export const WorkPanelProps = Schema.Struct({
+  work: WorkState,
+  inputs: WorkInputsSchema,
+  isWide: Schema.Boolean,
+});
+
+export type WorkPanelProps = typeof WorkPanelProps.Type;
+
+/** The panel, as its own chunk; every Message it sends goes back to the shell. */
+export const WorkPanel = Html.component({
+  name: "WorkPanel",
+  props: WorkPanelProps,
+  model: Schema.Struct({}),
+  message: Message,
+  events: Message,
+}).make({
+  init: () => ({}),
+  update: ($, message) => $.emit(message),
+  view: (h) => workPanel(h, h.props.work, h.props.inputs, h.props.isWide),
 });

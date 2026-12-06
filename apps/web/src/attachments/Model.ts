@@ -5,13 +5,12 @@
 
 import { AttachmentRef } from "@cairn/protocol/Attachments";
 import { Option, Schema } from "effect";
-import { File } from "foldkit/file";
-import { defineTaggedUnion } from "foldkit/schema";
+import { UiSchema } from "effect/ui";
 
 import { LastRead } from "../storage/TabChanges.ts";
 
 /** Where one attachment is on its way to the brain. */
-export const AttachmentStatus = defineTaggedUnion({
+export const AttachmentStatus = UiSchema.TaggedEnum({
   /** An image being fitted to the long edge in the browser. */
   Preparing: {},
   /** Waiting for one of the three upload slots. */
@@ -37,7 +36,7 @@ export const Item = Schema.Struct({
   sizeBytes: Schema.Int,
   isImage: Schema.Boolean,
   /** The bytes to upload: the fitted image or the file itself. None once restored from storage. */
-  file: Schema.Option(File),
+  file: Schema.Option(Schema.instanceOf(File)),
   /** An object URL of the local image, for the thumbnail. */
   previewUrl: Schema.Option(Schema.String),
   /** When the paste happened, on the page's performance clock (`event.timeStamp`). */
@@ -88,6 +87,13 @@ export const Model = Schema.Struct({
 });
 
 export type Model = typeof Model.Type;
+
+/** What the composer tells the attachments component: the draft that is open now. */
+export const AttachmentsContext = Schema.Struct({
+  draftKey: Schema.Option(Schema.String),
+});
+
+export type AttachmentsContext = typeof AttachmentsContext.Type;
 
 /** The tray before anything is attached. */
 export const initial: Model = {

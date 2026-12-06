@@ -7,7 +7,7 @@
 // thread.
 
 import { Option, Predicate } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { buttonDefaults } from "../ui/Button.ts";
 import { glyph } from "../ui/Glyph.ts";
@@ -20,7 +20,7 @@ import type { ManageAction, MenuTarget } from "./Model.ts";
 
 /** A menu's button and, while it is open, its items under it. */
 export const menuAnchor = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   config: {
     readonly target: MenuTarget;
     readonly label: string;
@@ -28,59 +28,51 @@ export const menuAnchor = (
     readonly isOpen: boolean;
     readonly items: ReadonlyArray<PanelItem<Message>>;
   }
-): Html =>
-  h.div(
-    [h.Class("relative shrink-0")],
-    [
-      iconButtonWithTooltip(
-        h,
-        {
-          ...buttonDefaults<Message>(),
-          variant: "ghost",
-          label: config.label,
-          onClick: Option.some(Message.ClickedMenu({ target: config.target })),
-          attributes: [
-            h.DataAttribute("testid", config.testId),
-            h.AriaHasPopup("menu"),
-            h.AriaExpanded(config.isOpen),
-          ],
+) =>
+  h.div.class("relative shrink-0").children(
+    iconButtonWithTooltip(
+      h,
+      {
+        ...buttonDefaults<Message>(),
+        variant: "ghost",
+        label: config.label,
+        onClick: Option.some(Message.ClickedMenu({ target: config.target })),
+        attributes: {
+          "data-testid": config.testId,
+          "aria-haspopup": "menu",
+          "aria-expanded": config.isOpen ? "true" : "false",
         },
-        glyph(h, Ellipsis, "ellipsis", "regular"),
-        "end"
-      ),
-      config.isOpen
-        ? h.div(
-            [h.Class("contents")],
-            [
-              h.div([
-                h.AriaHidden(true),
-                h.OnClick(Message.ClickedCloseMenu()),
-                h.Class("fixed inset-0 z-(--layer-popover)"),
-              ]),
-              h.div(
-                [
-                  h.Class(
-                    "absolute end-0 top-full z-(--layer-popover) mt-(--space-1)"
-                  ),
-                ],
-                [
-                  menuPanel(
-                    h,
-                    config.label,
-                    [{ heading: Option.none(), items: config.items }],
-                    [h.DataAttribute("testid", `${config.testId}-items`)]
-                  ),
-                ]
-              ),
-            ]
+      },
+      glyph(h, Ellipsis, "ellipsis", "regular"),
+      "end"
+    ),
+    config.isOpen
+      ? h.div
+          .class("contents")
+          .children(
+            h.div
+              .attr("aria-hidden", "true")
+              .on("click", Message.ClickedCloseMenu())
+              .class("fixed inset-0 z-(--layer-popover)"),
+            h.div
+              .class(
+                "absolute end-0 top-full z-(--layer-popover) mt-(--space-1)"
+              )
+              .children(
+                menuPanel(
+                  h,
+                  config.label,
+                  [{ heading: Option.none(), items: config.items }],
+                  { "data-testid": `${config.testId}-items` }
+                )
+              )
           )
-        : h.empty,
-    ]
+      : null
   );
 
 /** One menu item that opens `action`'s dialog. */
 export const manageItem = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   label: string,
   action: ManageAction
 ): PanelItem<Message> => {

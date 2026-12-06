@@ -5,6 +5,10 @@
 // context newly needs (models, skills, branches).
 
 import { resolveComposerDispatchMode } from "@cairn/client-logic/ComposerLogic";
+import type {
+  FollowUpBehavior,
+  SendShortcut,
+} from "@cairn/client-logic/ComposerLogic";
 import { stepComposerPromptHistory } from "@cairn/client-logic/ComposerPromptHistory";
 import {
   ComposerSubmission,
@@ -20,22 +24,28 @@ import type { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadLaunchInput } from "@cairn/protocol/Launch";
 import { Array, Equal, Option, Predicate, Record } from "effect";
 import type { Schema } from "effect";
-import { Command, Update } from "foldkit";
-import { modifyFields } from "foldkit/struct";
+import { UiStruct } from "effect/ui";
+import type { Command, Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
 
-import { OutMessage as TrayOutMessage } from "../attachments/Message.ts";
-import type { Message as TrayMessage } from "../attachments/Message.ts";
+import {
+  Events as AttachmentsEvents,
+  Message as AttachmentsMessage,
+} from "../attachments/Message.ts";
+import * as Attachments from "../attachments/Model.ts";
 import * as Tray from "../attachments/Update.ts";
-import type { Services } from "../Command.ts";
 import { OutboxItem } from "../connection/Outbox.ts";
 import { laterRead } from "../storage/TabChanges.ts";
 import {
   ConfigureThread,
   DetectPlatform,
   EnsureScratch,
-  FocusPopoverSearch,
+  FetchBranches,
+  FetchModels,
+  FetchSkills,
   LoadDrafts,
   LoadSettings,
+  MintHomeDraft,
   MoveHeroToDraftUrl,
   OpenProjectThread,
   PrepareLaunch,
@@ -46,6 +56,7 @@ import {
   StopThread,
   WithdrawQueued,
 } from "./Command.ts";
+import type { ComposerCommands } from "./Command.ts";
 import {
   activeDraft,
   draftKey,
@@ -61,11 +72,18 @@ import {
   shownNotice,
   targetProject,
 } from "./Drafts.ts";
-import { FocusEditor, ReturnFocusToEditor, SetEditorValue } from "./Editor.ts";
-import { Message, OutMessage } from "./Message.ts";
+import { focusEditor, SetEditorValue } from "./Editor.ts";
+import { ComposerEvents, Message } from "./Message.ts";
 import type { SubmitIntent } from "./Message.ts";
-import { ComposerTarget, emptyDraft, initial, Popover } from "./Model.ts";
-import type { ComposerContext, Draft, Model } from "./Model.ts";
+import {
+  ComposerRequest,
+  ComposerTarget,
+  emptyDraft,
+  initial,
+  lastSeq,
+  Popover,
+} from "./Model.ts";
+import type { ComposerContext, ComposerProps, Draft, Model } from "./Model.ts";
 import {
   clampThinking,
   findListing,
@@ -74,20 +92,75 @@ import {
 } from "./Models.ts";
 import { MenuAction, menuContents, menuSearchKey } from "./TriggerMenu.ts";
 
-/** What the composer's update returns. */
-export type UpdateReturn = Update.ReturnWithOutMessage<
-  Model,
-  Message,
-  OutMessage,
-  Services
+/** A Command the composer runs. */
+export type ComposerCommand = Command.Command<
+  Message | Component.Noop,
+  ComposerCommands
 >;
 
-type Step = Update.Step<Model, Message, Services>;
+/** What the composer sends the attachments component above it. */
+export type ToAttachments = Extract<
+  AttachmentsMessage,
+  {
+    readonly _tag:
+      | "PastedFiles"
+      | "PastedText"
+      | "DroppedFiles"
+      | "PickedFiles"
+      | "RequestedSend"
+      | "RestoredAttachments"
+      | "LetGoSend"
+      | "SentDraft";
+  }
+>;
 
-const keep = (model: Model): UpdateReturn => ({ model });
+/**
+ * What a transition returns: the Model, the Commands to run, the Events for the parent, and the
+ * Messages for the attachments component above the composer, in order.
+ */
+export interface ComposerStep {
+  readonly model: Model;
+  readonly commands: ReadonlyArray<ComposerCommand>;
+  readonly events: ReadonlyArray<ComposerEvents>;
+  readonly toAttachments: ReadonlyArray<ToAttachments>;
+}
 
-const toTray = (message: TrayMessage): Message =>
-  Message.GotAttachmentsMessage({ message });
+/** A transition as the helpers below build it: anything but the Model may be left out. */
+interface Out {
+  readonly model: Model;
+  readonly commands?: ReadonlyArray<ComposerCommand> | undefined;
+  readonly events?: ReadonlyArray<ComposerEvents> | undefined;
+  readonly toAttachments?: ReadonlyArray<ToAttachments> | undefined;
+}
+
+/** `out` with every part present. */
+const settled = (out: Out): ComposerStep => ({
+  model: out.model,
+  commands: out.commands ?? [],
+  events: out.events ?? [],
+  toAttachments: out.toAttachments ?? [],
+});
+
+/** `first`'s Commands, Events and Messages for the attachments, then `second`'s, on `second`'s Model. */
+const andThen = (first: Out, second: Out): Out => {
+  const before = settled(first);
+  const after = settled(second);
+
+  return {
+    model: after.model,
+    commands: [...before.commands, ...after.commands],
+    events: [...before.events, ...after.events],
+    toAttachments: [...before.toAttachments, ...after.toAttachments],
+  };
+};
+
+/** What the update reads besides the Model: the props as they are now and the attachments. */
+export interface UpdateInputs {
+  readonly props: ComposerProps;
+  readonly attachments: Attachments.Model;
+}
+
+const keep = (model: Model): Out => ({ model });
 
 /**
  * Gives the draft `/new/<draftId>` the project its first message launches in (the shell's
@@ -99,7 +172,7 @@ export const pickDraftProject = (
   draftId: string,
   projectId: ProjectId
 ): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     drafts: (drafts) => {
       const key = `draft:${draftId}`;
 
@@ -134,7 +207,7 @@ export const carryIntoDraft = (
 ): Model =>
   text.trim() === ""
     ? model
-    : modifyFields(model, {
+    : UiStruct.evolve(model, {
         drafts: (drafts) => {
           const key = `thread:${threadId}`;
 
@@ -161,12 +234,11 @@ const restoreDraft = (
   key: string,
   sent: Draft,
   attachments: ReadonlyArray<AttachmentRef>
-): Update.Return<Model, Message, Services> => {
-  const tray = Tray.restore(model.attachments, key, attachments);
+): Out => {
   const ids = attachments.map(({ id }) => id);
 
   return {
-    model: modifyFields(model, {
+    model: UiStruct.evolve(model, {
       drafts: (drafts) =>
         Record.set(
           drafts,
@@ -188,9 +260,13 @@ const restoreDraft = (
           })
         ),
       draftsVersion: (version) => version + 1,
-      attachments: () => tray.model,
     }),
-    commands: Command.mapMessages(tray.commands ?? [], toTray),
+    toAttachments: [
+      AttachmentsMessage.RestoredAttachments({
+        draftKey: key,
+        refs: attachments,
+      }),
+    ],
   };
 };
 
@@ -219,7 +295,7 @@ export const restoreTurn = (
   model: Model,
   item: OutboxItem,
   attachments: ReadonlyArray<AttachmentRef>
-): Update.Return<Model, Message, Services> =>
+): Out =>
   OutboxItem.match(item, {
     Send: ({ input }) =>
       restoreDraft(
@@ -260,7 +336,7 @@ export const restoreScratchTurn = (
   model: Model,
   item: OutboxItem,
   attachments: ReadonlyArray<AttachmentRef>
-): Update.Return<Model, Message, Services> =>
+): Out =>
   OutboxItem.match(item, {
     Send: ({ input }) =>
       restoreDraft(
@@ -289,17 +365,6 @@ export const restoreScratchTurn = (
       ),
     Dispatch: () => ({ model }),
   });
-
-/** The composer's first Model and the reads it starts with. */
-export const init = (): Update.Return<Model, Message, Services> => ({
-  model: initial,
-  commands: [
-    DetectPlatform(),
-    LoadDrafts(),
-    LoadSettings(),
-    ...Command.mapMessages(Tray.init().commands, toTray),
-  ],
-});
 
 /** True while the open thread has a run the composer can stop or steer into. */
 export const isThreadRunning = (model: Model): boolean =>
@@ -332,8 +397,8 @@ const samePrompts = (
 
 /**
  * True when `next` differs from the context the composer holds. Large parts (the projects, the
- * thread row and inbox) compare by identity and the prompts by value, so the root can call this
- * after every update cheaply.
+ * thread row and inbox) compare by identity and the prompts by value, so it is cheap to ask on
+ * every change of the props.
  */
 export const contextChanged = (
   model: Model,
@@ -356,8 +421,7 @@ export const contextChanged = (
       next.inbox
     ) ||
     !samePrompts(current.prompts, next.prompts) ||
-    !Equal.equals(current.defaults, next.defaults) ||
-    current.usage !== next.usage
+    !Equal.equals(current.defaults, next.defaults)
   );
 };
 
@@ -366,7 +430,7 @@ export const contextChanged = (
  * one left (an answer that came while the user was elsewhere) waits to show on its own draft.
  */
 const resetTransient = (model: Model, left: Option.Option<string>): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     triggerMenu: () => Option.none(),
     dismissedTrigger: () => Option.none(),
     popover: () => Option.none(),
@@ -384,7 +448,9 @@ const moveHeroToDraftUrl = (model: Model) =>
   Predicate.isTagged(model.context.target, "Home")
     ? Option.match(model.homeDraftId, {
         onNone: () => [],
-        onSome: (draftId) => [MoveHeroToDraftUrl({ draftId })],
+        onSome: (draftId): ReadonlyArray<ComposerCommand> => [
+          MoveHeroToDraftUrl.make({ draftId }),
+        ],
       })
     : [];
 
@@ -404,10 +470,7 @@ const drawsEditor = (target: ComposerTarget): boolean =>
  * The scratch overlay shown takes the page's editor away; hidden again, the keyboard goes back to
  * that editor when it held it before.
  */
-export const inform = (
-  model: Model,
-  context: ComposerContext
-): Update.Return<Model, Message, Services> => {
+export const inform = (model: Model, context: ComposerContext): Out => {
   const retargeted = !sameTarget(model.context.target, context.target);
   const wasScratch = Predicate.isTagged(model.context.target, "Scratch");
   const isScratch = Predicate.isTagged(context.target, "Scratch");
@@ -419,7 +482,7 @@ export const inform = (
       ? model.focused
       : isScratch && model.refocusAfterScratch;
 
-  const informed = modifyFields(model, {
+  const informed = UiStruct.evolve(model, {
     context: () => context,
     refocusAfterScratch: () => refocusAfterScratch,
   });
@@ -430,6 +493,8 @@ export const inform = (
 
   const end = activeDraft(next).text.length;
 
+  const focusScratch = !wasScratch && isScratch;
+
   const refocus =
     wasScratch &&
     !isScratch &&
@@ -438,19 +503,65 @@ export const inform = (
 
   const moved = retargeted ? moveHeroToDraftUrl(next) : [];
 
+  // The overlay opened: focus the scratch editor after commit. The overlay gave the page back:
+  // once the page's editor is drawn again and painted, it takes the keyboard (`PaintedAfterScratch`).
+  let commands: Array<ComposerCommand> = [...moved];
+
+  if (focusScratch) {
+    commands = [...moved, focusEditor()];
+  } else if (refocus) {
+    commands = [
+      ...moved,
+      HtmlCommand.waitForPaint(() => Message.PaintedAfterScratch()),
+    ];
+  }
+
   return {
     model: retargeted
-      ? modifyFields(next, { selection: () => ({ start: end, end }) })
+      ? UiStruct.evolve(next, { selection: () => ({ start: end, end }) })
       : next,
-    commands: refocus ? Array.append(moved, ReturnFocusToEditor()) : moved,
+    commands,
   };
+};
+
+/**
+ * The composer's first Model, informed of the props it starts with, and the reads it starts with.
+ * Attachment events and requests already in the props were meant for an earlier composer.
+ */
+export const init = (props: ComposerProps): ComposerStep => {
+  const informed = inform(
+    {
+      ...initial,
+      handledAttachmentEvent: lastSeq(props.attachmentEvents),
+      handledRequest: lastSeq(props.requests),
+    },
+    props.context
+  );
+
+  // The drafts have not loaded yet, so `settle` reads no attachments: it only reports the key.
+  return settle(
+    settled(
+      andThen(
+        {
+          model: informed.model,
+          commands: [
+            DetectPlatform.make(),
+            LoadDrafts.make(),
+            LoadSettings.make(),
+          ],
+        },
+        informed
+      )
+    ),
+    Attachments.initial
+  );
 };
 
 const setText = (model: Model, text: string): Model =>
   modifyActiveDraft(model, (draft) => ({ ...draft, text }));
 
 /** The trigger under the caret, or none; a trigger the user dismissed stays closed. */
-const refreshTriggerMenu: Step = (model) => {
+const refreshTriggerMenu = (model: Model): Out => {
   const { text } = activeDraft(model);
 
   const trigger = Option.filter(
@@ -464,7 +575,7 @@ const refreshTriggerMenu: Step = (model) => {
 
   if (Option.isNone(trigger)) {
     return {
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         triggerMenu: () => Option.none(),
         dismissedTrigger: (dismissed) =>
           Option.isSome(detectComposerTrigger(text, model.selection.end))
@@ -485,7 +596,7 @@ const refreshTriggerMenu: Step = (model) => {
     onSome: (open) => ({ ...open, trigger: current }),
   });
 
-  const withMenu = modifyFields(model, {
+  const withMenu = UiStruct.evolve(model, {
     triggerMenu: () => Option.some(menu),
   });
 
@@ -511,9 +622,9 @@ const refreshTriggerMenu: Step = (model) => {
     Option.contains(withMenu.pathSearch.pending, query)
     ? { model: withMenu }
     : {
-        model: modifyFields(withMenu, {
+        model: UiStruct.evolve(withMenu, {
           pathSearch: (search) =>
-            modifyFields(search, {
+            UiStruct.evolve(search, {
               projectId: () => Option.map(project, ({ id }) => id),
               pending: () => Option.some(query),
             }),
@@ -542,7 +653,7 @@ const skillRefs = (model: Model, text: string): ReadonlyArray<string> => {
 };
 
 const clearSentDraft = (model: Model): Model =>
-  modifyFields(
+  UiStruct.evolve(
     modifyActiveDraft(model, (draft) => ({
       ...draft,
       text: "",
@@ -556,8 +667,8 @@ const clearSentDraft = (model: Model): Model =>
     }
   );
 
-const notice = (model: Model, text: string): UpdateReturn => ({
-  model: modifyFields(model, {
+const notice = (model: Model, text: string): Out => ({
+  model: UiStruct.evolve(model, {
     notice: () => Option.some({ draftKey: draftKey(model), text }),
   }),
 });
@@ -565,14 +676,15 @@ const notice = (model: Model, text: string): UpdateReturn => ({
 /** Hands a validated turn to the Command that mints its ids, emptying the draft at once. */
 const dispatchTurn = (
   model: Model,
+  tray: Attachments.Model,
   intent: SubmitIntent,
   text: string
-): UpdateReturn => {
+): Out => {
   const draft = activeDraft(model);
 
   const attachments = Option.match(draftKey(model), {
     onNone: () => [],
-    onSome: (key) => Tray.readyRefs(model.attachments, key),
+    onSome: (key) => Tray.readyRefs(tray, key),
   });
 
   const content = {
@@ -580,7 +692,7 @@ const dispatchTurn = (
     // The tray is what the user sees; the draft's ids follow it.
     attachments: Option.match(draftKey(model), {
       onNone: () => draft.attachments,
-      onSome: (key) => Tray.readyIds(model.attachments, key),
+      onSome: (key) => Tray.readyIds(tray, key),
     }),
     skillRefs: skillRefs(model, text),
   };
@@ -604,7 +716,7 @@ const dispatchTurn = (
           return {
             model: clearSentDraft(model),
             commands: [
-              PrepareSend({
+              PrepareSend.make({
                 threadId,
                 whenBusy: mode === "steer" ? "steer" : "followUp",
                 content,
@@ -639,7 +751,7 @@ const dispatchTurn = (
         const launched = clearSentDraft(model);
 
         return {
-          model: modifyFields(launched, {
+          model: UiStruct.evolve(launched, {
             drafts: (drafts) =>
               Option.match(draftKey(model), {
                 onNone: () => drafts,
@@ -654,7 +766,7 @@ const dispatchTurn = (
                 : id,
           }),
           commands: [
-            PrepareLaunch({
+            PrepareLaunch.make({
               draftId: draftThreadId(model),
               projectId: Option.map(project, ({ id }) => id),
               model: chosen,
@@ -685,7 +797,7 @@ const dispatchTurn = (
  * `sending` is written as sent, unless the user has typed into its key since.
  */
 const saveDraftsCommand = (model: Model) =>
-  SaveDrafts({
+  SaveDrafts.make({
     version: model.draftsVersion,
     base: model.storedDrafts,
     read: model.storedDraftsRead,
@@ -703,7 +815,7 @@ const syncDrafts = (
   stored: Model["drafts"],
   read: Model["storedDraftsRead"]
 ): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     storedDrafts: () => stored,
     storedDraftsRead: (last) => laterRead(read, last),
     drafts: (drafts) => rebaseDrafts(written, drafts, stored),
@@ -716,10 +828,13 @@ const syncDrafts = (
  * tab's: a save does not write these drafts over another tab's newer words, and a draft's stale
  * ids leave storage with the next edit of it.
  */
-const reconcileAttachments = (model: Model): Model => {
+export const reconcileAttachments = (
+  model: Model,
+  tray: Attachments.Model
+): Model => {
   const dropUnready = (drafts: Model["drafts"]): Model["drafts"] =>
     Record.map(drafts, (draft, key) => {
-      const ready = Tray.readyIds(model.attachments, key);
+      const ready = Tray.readyIds(tray, key);
 
       return Array.every(draft.attachments, (id) => ready.includes(id))
         ? draft
@@ -731,9 +846,10 @@ const reconcileAttachments = (model: Model): Model => {
           };
     });
 
-  return modifyFields(model, {
+  return UiStruct.evolve(model, {
     drafts: dropUnready,
     storedDrafts: dropUnready,
+    reconciled: () => true,
   });
 };
 
@@ -743,7 +859,7 @@ const changeDraftAttachments = (
   key: string,
   change: (ids: Draft["attachments"]) => Draft["attachments"]
 ): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     drafts: (drafts) => {
       const current = Option.getOrElse(
         Record.get(drafts, key),
@@ -758,69 +874,59 @@ const changeDraftAttachments = (
     draftsVersion: (version) => version + 1,
   });
 
-/** A tray result applied to the composer, and the send it asks for, if any. */
-interface TrayApplied {
-  readonly model: Model;
-  readonly commands: ReadonlyArray<Command.Command<Message, never, Services>>;
-  readonly ready: Option.Option<{
-    readonly key: string;
-    readonly intent: SubmitIntent;
-  }>;
-}
-
 /**
- * The composer after a change in its attachment tray: the tray's Commands lifted, the draft's ready
- * ids kept in step, and a send the tray released handed back to the caller.
+ * An attachments component's event: a ready upload joins its draft's ids, a removed one leaves
+ * them, and a send the tray released fires when its draft is still open. A send whose draft is no
+ * longer open is not fired from another page; its draft says it was not sent.
  */
-const applyTray = (model: Model, result: Tray.UpdateReturn): TrayApplied => {
-  const next = modifyFields(model, { attachments: () => result.model });
-  const commands = Command.mapMessages(result.commands ?? [], toTray);
-  const none: TrayApplied["ready"] = Option.none();
-
-  return Option.match(Option.fromUndefinedOr(result.outMessage), {
-    onNone: () => ({ model: next, commands, ready: none }),
-    onSome: (outMessage) =>
-      TrayOutMessage.match<TrayApplied>(outMessage, {
-        Attached: ({ attachmentId, draftKey: key }) => ({
-          model: changeDraftAttachments(next, key, (ids) =>
-            ids.includes(attachmentId) ? ids : [...ids, attachmentId]
-          ),
-          commands,
-          ready: none,
-        }),
-        Detached: ({ attachmentId, draftKey: key }) => ({
-          model: changeDraftAttachments(next, key, (ids) =>
-            Array.filter(ids, (id) => id !== attachmentId)
-          ),
-          commands,
-          ready: none,
-        }),
-        ReadyToSend: ({ draftKey: key, intent }) => ({
-          model: next,
-          commands,
-          ready: Option.some({ key, intent }),
-        }),
-      }),
+const receiveAttachmentEvent = (
+  model: Model,
+  tray: Attachments.Model,
+  event: AttachmentsEvents
+): Out =>
+  AttachmentsEvents.match(event, {
+    Attached: ({ attachmentId, draftKey: key }) =>
+      keep(
+        changeDraftAttachments(model, key, (ids) =>
+          ids.includes(attachmentId) ? ids : [...ids, attachmentId]
+        )
+      ),
+    Detached: ({ attachmentId, draftKey: key }) =>
+      keep(
+        changeDraftAttachments(model, key, (ids) =>
+          Array.filter(ids, (id) => id !== attachmentId)
+        )
+      ),
+    ReadyToSend: ({ draftKey: key, intent }) =>
+      Option.contains(draftKey(model), key)
+        ? submit(model, tray, intent)
+        : {
+            model,
+            toAttachments: [AttachmentsMessage.LetGoSend({ draftKey: key })],
+          },
   });
-};
 
 /**
  * A draft whose project has a live project thread is not launched (ADR 0048): its words and its
  * attachments move into the project thread's draft, unsent, and the project thread opens. Only the
  * header's Refresh replaces a project thread.
  */
-const openProjectThread = (model: Model, threadId: ThreadId): UpdateReturn => {
+const openProjectThread = (
+  model: Model,
+  tray: Attachments.Model,
+  threadId: ThreadId
+): Out => {
   const from = Option.getOrElse(draftKey(model), () => "");
   const to = `thread:${threadId}`;
   const draft = activeDraft(model);
-  const refs = Tray.readyRefs(model.attachments, from);
+  const refs = Tray.readyRefs(tray, from);
 
   const title = Option.match(draftProject(model), {
     onNone: () => "This project",
     onSome: (project) => project.title,
   });
 
-  const left = modifyFields(clearSentDraft(model), {
+  const left = UiStruct.evolve(clearSentDraft(model), {
     drafts: (drafts) => Record.remove(drafts, from),
     homeDraftId: (id) =>
       Predicate.isTagged(model.context.target, "Home") ||
@@ -829,17 +935,14 @@ const openProjectThread = (model: Model, threadId: ThreadId): UpdateReturn => {
         : id,
   });
 
-  // The tray drops the draft's items first: it holds one item per attachment.
-  const cleared = applyTray(left, Tray.clearSent(left.attachments, from));
-
   const moved = restoreDraft(
-    cleared.model,
+    left,
     to,
     { ...emptyDraft, text: draft.text },
     refs
   );
 
-  const told = modifyFields(moved.model, {
+  const told = UiStruct.evolve(moved.model, {
     notice: () =>
       Option.some({
         draftKey: Option.some(to),
@@ -847,15 +950,13 @@ const openProjectThread = (model: Model, threadId: ThreadId): UpdateReturn => {
       }),
   });
 
-  const restored = moved.commands ?? [];
-
+  // The tray drops the draft's items first: it holds one item per attachment.
   return {
     model: told,
-    commands: [
-      ...cleared.commands,
-      ...restored,
-      saveDraftsCommand(told),
-      OpenProjectThread({ threadId }),
+    commands: [saveDraftsCommand(told), OpenProjectThread.make({ threadId })],
+    toAttachments: [
+      AttachmentsMessage.SentDraft({ draftKey: from }),
+      ...settled(moved).toAttachments,
     ],
   };
 };
@@ -867,37 +968,31 @@ const openProjectThread = (model: Model, threadId: ThreadId): UpdateReturn => {
  */
 const dispatch = (
   model: Model,
+  tray: Attachments.Model,
   intent: SubmitIntent,
   text: string
-): UpdateReturn => {
+): Out => {
   const opened = draftProjectThread(model);
 
   if (Option.isSome(opened)) {
-    return openProjectThread(model, opened.value);
+    return openProjectThread(model, tray, opened.value);
   }
 
   const key = draftKey(model);
-  const sent = dispatchTurn(model, intent, text);
+  const sent = dispatchTurn(model, tray, intent, text);
 
   return Option.match(
     Option.filter(key, () => (sent.commands ?? []).length > 0),
     {
       onNone: () => sent,
-      onSome: (sentKey) => {
-        const cleared = applyTray(
-          sent.model,
-          Tray.clearSent(sent.model.attachments, sentKey)
-        );
-
-        return {
-          ...sent,
-          model: modifyFields(cleared.model, {
-            sending: (sending) =>
-              Record.set(sending, sentKey, activeDraft(model)),
-          }),
-          commands: Array.appendAll(sent.commands ?? [], cleared.commands),
-        };
-      },
+      onSome: (sentKey) => ({
+        ...sent,
+        model: UiStruct.evolve(sent.model, {
+          sending: (sending) =>
+            Record.set(sending, sentKey, activeDraft(model)),
+        }),
+        toAttachments: [AttachmentsMessage.SentDraft({ draftKey: sentKey })],
+      }),
     }
   );
 };
@@ -906,7 +1001,11 @@ const dispatch = (
  * Sends the draft when it validates; a refusal keeps it and says why. A draft whose attachments
  * are still uploading (or failed) waits in the tray, which releases the send once they answer.
  */
-const submit = (model: Model, intent: SubmitIntent): UpdateReturn => {
+const submit = (
+  model: Model,
+  tray: Attachments.Model,
+  intent: SubmitIntent
+): Out => {
   const draft = activeDraft(model);
   const key = draftKey(model);
 
@@ -914,9 +1013,7 @@ const submit = (model: Model, intent: SubmitIntent): UpdateReturn => {
   const submission = submitComposerDraft(
     draft.text,
     "turn",
-    Option.exists(key, (current) =>
-      Tray.hasAttachments(model.attachments, current)
-    )
+    Option.exists(key, (current) => Tray.hasAttachments(tray, current))
   );
 
   return ComposerSubmission.match(submission, {
@@ -924,56 +1021,27 @@ const submit = (model: Model, intent: SubmitIntent): UpdateReturn => {
     Refuse: ({ message }) => notice(model, message),
     Dispatch: ({ text }) =>
       Option.match(
-        Option.filter(key, (current) =>
-          Tray.mustWait(model.attachments, current)
-        ),
+        Option.filter(key, (current) => Tray.mustWait(tray, current)),
         {
-          onNone: () => dispatch(model, intent, text),
-          onSome: (current) => {
-            // A send that must wait never comes straight back ready: something is in flight.
-            const waiting = applyTray(
-              model,
-              Tray.requestSend(model.attachments, current, intent)
-            );
-
-            return { model: waiting.model, commands: waiting.commands };
-          },
+          onNone: () => dispatch(model, tray, intent, text),
+          // A send that must wait never comes straight back ready: something is in flight.
+          onSome: (current) => ({
+            model,
+            toAttachments: [
+              AttachmentsMessage.RequestedSend({ draftKey: current, intent }),
+            ],
+          }),
         }
       ),
   });
-};
-
-/**
- * A tray Message through the tray, then the send it released. A send whose draft is no longer open
- * is not fired from another page; its draft says it was not sent.
- */
-const withTray = (model: Model, result: Tray.UpdateReturn): UpdateReturn => {
-  const applied = applyTray(model, result);
-
-  const released = Option.match(applied.ready, {
-    onNone: () => keep(applied.model),
-    onSome: ({ intent, key }) =>
-      Option.contains(draftKey(applied.model), key)
-        ? submit(applied.model, intent)
-        : keep(
-            modifyFields(applied.model, {
-              attachments: (tray) => Tray.noteNotSent(tray, key),
-            })
-          ),
-  });
-
-  return {
-    ...released,
-    commands: Array.appendAll(applied.commands, released.commands ?? []),
-  };
 };
 
 /** Switches the model: a draft remembers it, an open thread is reconfigured. */
 const chooseModel = (
   model: Model,
   chosen: { readonly provider: string; readonly modelId: string }
-): Update.Return<Model, Message, Services> => {
-  const closed = modifyFields(model, { popover: () => Option.none() });
+): Out => {
+  const closed = UiStruct.evolve(model, { popover: () => Option.none() });
 
   if (isDraftTarget(model)) {
     const levels = Option.match(findListing(model, chosen), {
@@ -997,7 +1065,7 @@ const chooseModel = (
     onSome: (thread) => ({
       model: closed,
       commands: [
-        ConfigureThread({
+        ConfigureThread.make({
           threadId: thread.id,
           model: Option.some(chosen),
           thinkingLevel: Option.none(),
@@ -1009,7 +1077,7 @@ const chooseModel = (
 };
 
 /** Applies a picked suggestion to the trigger it belongs to. */
-const pickMenuItem = (model: Model, id: string): UpdateReturn =>
+const pickMenuItem = (model: Model, id: string): Out =>
   Option.match(
     Option.flatMap(menuContents(model), (contents) =>
       Option.map(
@@ -1035,33 +1103,33 @@ const pickMenuItem = (model: Model, id: string): UpdateReturn =>
             const next = replace(inserted);
 
             return {
-              model: modifyFields(setText(model, next.text), {
+              model: UiStruct.evolve(setText(model, next.text), {
                 selection: () => ({ start: next.cursor, end: next.cursor }),
                 triggerMenu: () => Option.none(),
               }),
               commands: [
-                SetEditorValue({ value: next.text, cursor: next.cursor }),
+                SetEditorValue.make({ value: next.text, cursor: next.cursor }),
               ],
             };
           },
           OpenModels: () => {
             const next = replace("/model ");
 
-            const opened = modifyFields(setText(model, next.text), {
+            const opened = UiStruct.evolve(setText(model, next.text), {
               selection: () => ({ start: next.cursor, end: next.cursor }),
             });
 
             return {
               ...refreshTriggerMenu(opened),
               commands: [
-                SetEditorValue({ value: next.text, cursor: next.cursor }),
+                SetEditorValue.make({ value: next.text, cursor: next.cursor }),
               ],
             };
           },
           ChooseModel: ({ model: chosen }) => {
             const next = replace("");
 
-            const cleared = modifyFields(setText(model, next.text), {
+            const cleared = UiStruct.evolve(setText(model, next.text), {
               selection: () => ({ start: next.cursor, end: next.cursor }),
               triggerMenu: () => Option.none(),
             });
@@ -1073,7 +1141,7 @@ const pickMenuItem = (model: Model, id: string): UpdateReturn =>
               model: changed.model,
               commands: [
                 ...changedCommands,
-                SetEditorValue({ value: next.text, cursor: next.cursor }),
+                SetEditorValue.make({ value: next.text, cursor: next.cursor }),
               ],
             };
           },
@@ -1082,7 +1150,7 @@ const pickMenuItem = (model: Model, id: string): UpdateReturn =>
     }
   );
 
-const moveHighlight = (model: Model, delta: number): UpdateReturn =>
+const moveHighlight = (model: Model, delta: number): Out =>
   Option.match(menuContents(model), {
     onNone: () => keep(model),
     onSome: (contents) => {
@@ -1101,7 +1169,7 @@ const moveHighlight = (model: Model, delta: number): UpdateReturn =>
         ids[(index + delta + ids.length) % ids.length] ?? ids[0] ?? "";
 
       return {
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           triggerMenu: (menu) =>
             Option.map(menu, (open) => ({
               ...open,
@@ -1113,7 +1181,7 @@ const moveHighlight = (model: Model, delta: number): UpdateReturn =>
     },
   });
 
-const menuKey = (model: Model, key: string): UpdateReturn => {
+const menuKey = (model: Model, key: string): Out => {
   switch (key) {
     case "ArrowDown": {
       return moveHighlight(model, 1);
@@ -1125,7 +1193,7 @@ const menuKey = (model: Model, key: string): UpdateReturn => {
 
     case "Escape": {
       return {
-        model: modifyFields(model, {
+        model: UiStruct.evolve(model, {
           dismissedTrigger: () =>
             Option.map(
               model.triggerMenu,
@@ -1151,7 +1219,7 @@ const menuKey = (model: Model, key: string): UpdateReturn => {
 const recallHistory = (
   model: Model,
   direction: "backward" | "forward"
-): UpdateReturn => {
+): Out => {
   if (Option.isSome(model.triggerMenu)) {
     return keep(model);
   }
@@ -1166,7 +1234,7 @@ const recallHistory = (
     {
       onNone: () => keep(model),
       onSome: (step) => ({
-        model: modifyFields(setText(model, step.prompt), {
+        model: UiStruct.evolve(setText(model, step.prompt), {
           history: () => step.position,
           selection: () => ({
             start: step.prompt.length,
@@ -1174,7 +1242,10 @@ const recallHistory = (
           }),
         }),
         commands: [
-          SetEditorValue({ value: step.prompt, cursor: step.prompt.length }),
+          SetEditorValue.make({
+            value: step.prompt,
+            cursor: step.prompt.length,
+          }),
         ],
       }),
     }
@@ -1199,8 +1270,8 @@ const popoverHides = (model: Model, popover: Popover): boolean => {
 const updatePopover = (
   model: Model,
   change: (popover: Popover) => Popover
-): UpdateReturn => ({
-  model: modifyFields(model, {
+): Out => ({
+  model: UiStruct.evolve(model, {
     popover: (popover) => Option.map(popover, change),
   }),
 });
@@ -1243,18 +1314,18 @@ const isHighlighted = (popover: Popover, id: string): boolean =>
   });
 
 const closePopover = (model: Model): Model =>
-  modifyFields(model, { popover: () => Option.none() });
+  UiStruct.evolve(model, { popover: () => Option.none() });
 
 const changeDraft = (
   model: Model,
   change: Parameters<typeof modifyActiveDraft>[1]
-): UpdateReturn => ({
+): Out => ({
   model: closePopover(modifyActiveDraft(model, change)),
 });
 
-const saveSettingsStep = (model: Model): UpdateReturn => ({
+const saveSettingsStep = (model: Model): Out => ({
   model,
-  commands: [SaveSettings({ settings: model.settings })],
+  commands: [SaveSettings.make({ settings: model.settings })],
 });
 
 /**
@@ -1269,53 +1340,52 @@ const answersPathSearch = (
   Option.contains(model.pathSearch.pending, query) &&
   Option.exists(targetProject(model), (project) => project.id === projectId);
 
-const step = (model: Model, message: Message): UpdateReturn =>
-  Message.match<UpdateReturn>(message, {
+const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
+  Message.match(message, {
     // Typing dismisses the notice shown on this draft, not one waiting on another draft. Focus and
     // keystrokes are reported to the root for the request card's typing guard.
     ChangedDraft: ({ value }) => ({
-      model: modifyFields(setText(model, value), {
+      model: UiStruct.evolve(setText(model, value), {
         notice: (current) =>
           Option.isSome(shownNotice(model)) ? Option.none() : current,
       }),
-      outMessage: OutMessage.Typed(),
+      events: [ComposerEvents.Typed()],
     }),
     ChangedSelection: ({ end, start }) =>
       refreshTriggerMenu(
-        modifyFields(model, { selection: () => ({ start, end }) })
+        UiStruct.evolve(model, { selection: () => ({ start, end }) })
       ),
     FocusedEditor: () => ({
-      model: modifyFields(model, { focused: () => true }),
-      outMessage: OutMessage.Focused(),
+      model: UiStruct.evolve(model, { focused: () => true }),
+      events: [ComposerEvents.Focused()],
     }),
     BlurredEditor: () => ({
-      model: modifyFields(model, { focused: () => false }),
-      outMessage: OutMessage.Blurred(),
+      model: UiStruct.evolve(model, { focused: () => false }),
+      events: [ComposerEvents.Blurred()],
     }),
-    StartedHeroDrawerRoom: () => ({ model }),
-    PressedSubmitKey: ({ intent }) => submit(model, intent),
+    PressedSubmitKey: ({ intent }) => submit(model, inputs.attachments, intent),
     PressedMenuKey: ({ key }) => menuKey(model, key),
     PressedHistoryKey: ({ direction }) => recallHistory(model, direction),
     TypedOutsideEditor: ({ text }) => {
       const next = `${activeDraft(model).text}${text}`;
 
       return {
-        model: modifyFields(setText(model, next), {
+        model: UiStruct.evolve(setText(model, next), {
           selection: () => ({ start: next.length, end: next.length }),
         }),
-        commands: [SetEditorValue({ value: next, cursor: next.length })],
-        outMessage: OutMessage.Typed(),
+        commands: [SetEditorValue.make({ value: next, cursor: next.length })],
+        events: [ComposerEvents.Typed()],
       };
     },
     ClickedSend: ({ alternate }) =>
-      submit(model, alternate ? "alternate" : "foreground"),
+      submit(model, inputs.attachments, alternate ? "alternate" : "foreground"),
     ClickedStop: ({ clearQueue }) =>
       Option.match(model.context.thread, {
         onNone: () => keep(model),
         onSome: (thread) => ({
           model,
           commands: [
-            StopThread({
+            StopThread.make({
               threadId: thread.id,
               clearQueue,
               draftKey: draftKey(model),
@@ -1329,7 +1399,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
         onSome: (thread) => ({
           model,
           commands: [
-            WithdrawQueued({
+            WithdrawQueued.make({
               threadId: thread.id,
               submissionId,
               draftKey: draftKey(model),
@@ -1347,7 +1417,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
       )
         ? keep(model)
         : {
-            model: modifyFields(model, {
+            model: UiStruct.evolve(model, {
               triggerMenu: (menu) =>
                 Option.map(menu, (open) => ({
                   ...open,
@@ -1364,15 +1434,12 @@ const step = (model: Model, message: Message): UpdateReturn =>
         (open) => open._tag === popover._tag
       );
 
-      const searchable =
-        Predicate.isTagged(popover, "ModelPicker") ||
-        Predicate.isTagged(popover, "Branch");
-
       return isOpen
         ? { model: closePopover(model) }
         : {
-            model: modifyFields(model, { popover: () => Option.some(popover) }),
-            commands: searchable ? [FocusPopoverSearch()] : [],
+            model: UiStruct.evolve(model, {
+              popover: () => Option.some(popover),
+            }),
           };
     },
     ClosedPopover: () => ({ model: closePopover(model) }),
@@ -1401,9 +1468,9 @@ const step = (model: Model, message: Message): UpdateReturn =>
         : chooseModel(model, chosen),
     ToggledFavoriteModel: ({ key }) =>
       saveSettingsStep(
-        modifyFields(model, {
+        UiStruct.evolve(model, {
           settings: (settings) =>
-            modifyFields(settings, {
+            UiStruct.evolve(settings, {
               favoriteModels: () =>
                 settings.favoriteModels.includes(key)
                   ? Array.filter(
@@ -1425,7 +1492,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
             onSome: (thread) => ({
               model: closePopover(model),
               commands: [
-                ConfigureThread({
+                ConfigureThread.make({
                   threadId: thread.id,
                   model: Option.none(),
                   thinkingLevel: Option.some(level),
@@ -1452,17 +1519,17 @@ const step = (model: Model, message: Message): UpdateReturn =>
 
       return {
         model: retargeted,
-        commands: [FocusEditor()],
-        outMessage: OutMessage.ChoseDraftProject({ projectId }),
+        commands: [focusEditor()],
+        events: [ComposerEvents.ChoseDraftProject({ projectId })],
       };
     },
     ClickedAddProject: () => ({
       model: closePopover(model),
-      outMessage: OutMessage.RequestedAddProject(),
+      events: [ComposerEvents.RequestedAddProject()],
     }),
     ClickedStartWithoutProject: () => ({
       model: closePopover(model),
-      commands: [EnsureScratch({ draftKey: draftKey(model) })],
+      commands: [EnsureScratch.make({ draftKey: draftKey(model) })],
     }),
     PickedEnvMode: ({ mode }) =>
       changeDraft(model, (draft) => ({ ...draft, envMode: mode })),
@@ -1487,7 +1554,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
         return keep(model);
       }
 
-      const measured = modifyFields(model, {
+      const measured = UiStruct.evolve(model, {
         footer: () => ({ width: Option.some(width), layout }),
       });
 
@@ -1499,47 +1566,38 @@ const step = (model: Model, message: Message): UpdateReturn =>
           : measured,
       };
     },
-    MeasuredHeadline: ({ inline }) =>
-      inline === model.headlineInline
-        ? keep(model)
-        : { model: modifyFields(model, { headlineInline: () => inline }) },
     ChangedSoftwareKeyboard: ({ open }) => ({
-      model: modifyFields(model, { softKeyboardOpen: () => open }),
+      model: UiStruct.evolve(model, { softKeyboardOpen: () => open }),
     }),
 
     DetectedPlatform: ({ isMac }) => ({
-      model: modifyFields(model, { isMac: () => isMac }),
+      model: UiStruct.evolve(model, { isMac: () => isMac }),
     }),
     LoadedDrafts: ({ drafts, read, tell }) => {
       // Edits made before storage answered win over what was saved.
-      const loaded = modifyFields(
+      const loaded = UiStruct.evolve(
         syncDrafts(model, model.storedDrafts, drafts, read),
         { draftsLoaded: () => true }
       );
 
-      // The root's notice says so: the composer's own closes when its target changes, as a load of
-      // `/` changes it at once (the hero's new draft moves the URL).
-      return Update.withOutMessage(
-        {
-          model:
-            !model.draftsLoaded && model.attachments.loaded
-              ? reconcileAttachments(loaded)
-              : loaded,
-        },
-        tell ? OutMessage.FoundUnreadDrafts() : undefined
-      );
+      // The parent's notice says so: the composer's own closes when its target changes, as a load
+      // of `/` changes it at once (the hero's new draft moves the URL). The drafts lose stale
+      // attachment ids once the attachments have loaded too (`settle`).
+      return {
+        model: loaded,
+        events: tell ? [ComposerEvents.FoundUnreadDrafts()] : [],
+      };
     },
     LoadedSettings: ({ settings }) => ({
-      model: modifyFields(model, { settings: () => settings }),
+      model: UiStruct.evolve(model, { settings: () => settings }),
     }),
     MintedHomeDraft: ({ draftId }) => {
-      const next = modifyFields(model, {
+      const next = UiStruct.evolve(model, {
         homeDraftId: () => Option.some(draftId),
       });
 
       return { model: next, commands: moveHeroToDraftUrl(next) };
     },
-    MovedHeroToDraftUrl: () => keep(model),
     ElapsedDraftDebounce: ({ version }) =>
       version === model.draftsVersion && version > model.savedVersion
         ? { model, commands: [saveDraftsCommand(model)] }
@@ -1561,32 +1619,33 @@ const step = (model: Model, message: Message): UpdateReturn =>
             "Drafts could not be saved on this device. Keep this page open until you send."
           ),
         onSome: (drafts) => ({
-          model: modifyFields(syncDrafts(model, written, drafts, read), {
+          model: UiStruct.evolve(syncDrafts(model, written, drafts, read), {
             savedVersion: (current) => Math.max(current, version),
           }),
         }),
       }),
-    CompletedSaveSettings: () => keep(model),
 
     SucceededModels: ({ catalog, epoch }) =>
       epoch === model.context.epoch || Option.isNone(model.catalog)
         ? {
-            model: modifyFields(model, { catalog: () => Option.some(catalog) }),
+            model: UiStruct.evolve(model, {
+              catalog: () => Option.some(catalog),
+            }),
           }
         : keep(model),
     SucceededSkills: ({ list, projectId }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         skills: () => Option.some({ projectId, list: list.skills }),
       }),
     }),
     ElapsedPathSearchDebounce: ({ projectId, query }) =>
       answersPathSearch(model, projectId, query)
-        ? { model, commands: [SearchEntries({ projectId, query })] }
+        ? { model, commands: [SearchEntries.make({ projectId, query })] }
         : keep(model),
     SucceededPathSearch: ({ projectId, query, result }) =>
       answersPathSearch(model, projectId, query)
         ? {
-            model: modifyFields(model, {
+            model: UiStruct.evolve(model, {
               pathSearch: () => ({
                 projectId: Option.some(projectId),
                 query,
@@ -1600,7 +1659,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
     FailedPathSearch: ({ message: reason, projectId, query }) =>
       answersPathSearch(model, projectId, query)
         ? {
-            model: modifyFields(model, {
+            model: UiStruct.evolve(model, {
               pathSearch: () => ({
                 projectId: Option.some(projectId),
                 query,
@@ -1612,7 +1671,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
           }
         : keep(model),
     SucceededBranches: ({ projectId, result }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         branches: () => Option.some({ projectId, result }),
       }),
     }),
@@ -1621,12 +1680,12 @@ const step = (model: Model, message: Message): UpdateReturn =>
         ...draft,
         projectId: Option.some(project.id),
       })),
-      commands: [FocusEditor()],
+      commands: [focusEditor()],
     }),
     // The root queues and saves the turn in this same update, so the emptied draft is saved now
     // rather than after the pause: a page that dies next has the words in exactly one store.
     PreparedTurn: ({ attachments, draftKey: key, item, navigateTo }) => {
-      const sent = modifyFields(model, {
+      const sent = UiStruct.evolve(model, {
         sending: (sending) => Record.remove(sending, key),
         draftsVersion: (version) => version + 1,
       });
@@ -1634,12 +1693,14 @@ const step = (model: Model, message: Message): UpdateReturn =>
       return {
         model: sent,
         commands: [saveDraftsCommand(sent)],
-        outMessage: OutMessage.Submitted({
-          draftKey: key,
-          item,
-          navigateTo,
-          attachments,
-        }),
+        events: [
+          ComposerEvents.Submitted({
+            draftKey: key,
+            item,
+            navigateTo,
+            attachments,
+          }),
+        ],
       };
     },
     FailedPrepareTurn: ({
@@ -1649,7 +1710,7 @@ const step = (model: Model, message: Message): UpdateReturn =>
       message: reason,
     }) => {
       const restored = restoreDraft(
-        modifyFields(model, {
+        UiStruct.evolve(model, {
           sending: (sending) => Record.remove(sending, key),
         }),
         key,
@@ -1658,22 +1719,22 @@ const step = (model: Model, message: Message): UpdateReturn =>
       );
 
       return {
-        model: modifyFields(restored.model, {
+        ...restored,
+        model: UiStruct.evolve(restored.model, {
           notice: () =>
             Option.some({ draftKey: Option.some(key), text: reason }),
         }),
-        commands: restored.commands ?? [],
       };
     },
     FailedRequest: ({ draftKey: key, message: reason }) => ({
-      model: modifyFields(model, {
+      model: UiStruct.evolve(model, {
         notice: () => Option.some({ draftKey: key, text: reason }),
       }),
     }),
     FailedLoad: ({ message: reason, projectId, what }) => {
       if (what === "models") {
         return {
-          model: modifyFields(model, {
+          model: UiStruct.evolve(model, {
             catalogError: () => Option.some(reason),
           }),
         };
@@ -1685,12 +1746,12 @@ const step = (model: Model, message: Message): UpdateReturn =>
         onSome: (id) =>
           what === "skills"
             ? {
-                model: modifyFields(model, {
+                model: UiStruct.evolve(model, {
                   skills: () => Option.some({ projectId: id, list: [] }),
                 }),
               }
             : {
-                model: modifyFields(model, {
+                model: UiStruct.evolve(model, {
                   branches: () =>
                     Option.some({
                       projectId: id,
@@ -1701,23 +1762,194 @@ const step = (model: Model, message: Message): UpdateReturn =>
       });
     },
     CompletedRequest: () => keep(model),
-    CompletedEditorCommand: () => keep(model),
-    GotAttachmentsMessage: ({ message: trayMessage }) => {
-      const next = withTray(
-        model,
-        Tray.update(model.attachments, trayMessage, {
-          draftKey: draftKey(model),
-        })
-      );
-
-      return !model.attachments.loaded &&
-        next.model.attachments.loaded &&
-        next.model.draftsLoaded
-        ? { ...next, model: reconcileAttachments(next.model) }
-        : next;
-    },
+    HandedToAttachments: ({ message: files }) => ({
+      model,
+      toAttachments: [files],
+    }),
+    ChangedContext: () =>
+      contextChanged(model, inputs.props.context)
+        ? inform(model, inputs.props.context)
+        : keep(model),
+    ReceivedAttachmentEvents: () =>
+      Array.reduce(
+        Array.filter(
+          inputs.props.attachmentEvents,
+          ({ seq }) => seq > model.handledAttachmentEvent
+        ),
+        keep(
+          UiStruct.evolve(model, {
+            handledAttachmentEvent: (handled) =>
+              Math.max(handled, lastSeq(inputs.props.attachmentEvents)),
+          })
+        ),
+        (done, { event }) =>
+          andThen(
+            done,
+            receiveAttachmentEvent(done.model, inputs.attachments, event)
+          )
+      ),
+    ReceivedRequests: () =>
+      Array.reduce(
+        Array.filter(
+          inputs.props.requests,
+          ({ seq }) => seq > model.handledRequest
+        ),
+        keep(
+          UiStruct.evolve(model, {
+            handledRequest: (handled) =>
+              Math.max(handled, lastSeq(inputs.props.requests)),
+          })
+        ),
+        (done, { request }) => andThen(done, answer(done.model, request))
+      ),
+    // The Model is read as it is now after every step (`settle`).
+    ChangedAttachments: () => keep(model),
+    ChangedSettings: ({ followUpBehavior, sendShortcut }) =>
+      keep(syncSettings(model, { followUpBehavior, sendShortcut })),
+    NeededModels: ({ epoch }) => ({
+      model,
+      commands: [FetchModels.make({ epoch })],
+    }),
+    NeededSkills: ({ projectId }) => ({
+      model,
+      commands: [FetchSkills.make({ projectId })],
+    }),
+    NeededBranches: ({ projectId }) => ({
+      model,
+      commands: [FetchBranches.make({ projectId })],
+    }),
+    NeededHomeDraft: () => ({ model, commands: [MintHomeDraft.make()] }),
+    PaintedAfterScratch: () => ({ model, commands: [focusEditor()] }),
   });
 
-/** The composer's update. */
-export const update = (model: Model, message: Message): UpdateReturn =>
-  step(model, message);
+/** The Send shortcut and Follow-up behaviour the settings page chose. */
+export interface ClientChoices {
+  readonly sendShortcut: SendShortcut;
+  readonly followUpBehavior: FollowUpBehavior;
+}
+
+/**
+ * The composer with the settings page's Send shortcut and Follow-up behaviour: Settings owns them
+ * once this device's have loaded; the composer's own saved copy only stands in until then.
+ */
+export const syncSettings = (model: Model, choices: ClientChoices): Model =>
+  model.settings.sendShortcut === choices.sendShortcut &&
+  model.settings.followUpBehavior === choices.followUpBehavior
+    ? model
+    : UiStruct.evolve(model, {
+        settings: (settings) =>
+          UiStruct.evolve(settings, {
+            sendShortcut: () => choices.sendShortcut,
+            followUpBehavior: () => choices.followUpBehavior,
+          }),
+      });
+
+/** A request of the parent's, answered. */
+const answer = (model: Model, request: ComposerRequest): Out =>
+  ComposerRequest.match(request, {
+    RestoreTurn: ({ attachments, item }) =>
+      restoreTurn(model, item, attachments),
+    RestoreScratchTurn: ({ attachments, item }) =>
+      restoreScratchTurn(model, item, attachments),
+    CarryIntoDraft: ({ text, threadId }) =>
+      keep(carryIntoDraft(model, threadId, text)),
+    PickDraftProject: ({ draftId, projectId }) =>
+      keep(pickDraftProject(model, draftId, projectId)),
+  });
+
+/**
+ * What every step ends with: once the drafts and the attachments have both loaded, the drafts lose
+ * the attachment ids their tray holds no ready item for (once), and the parent hears of a new
+ * draft key (`ChangedDraftKey`), which it passes to the attachments component.
+ */
+export const settle = (
+  next: ComposerStep,
+  tray: Attachments.Model
+): ComposerStep => {
+  const model =
+    !next.model.reconciled && next.model.draftsLoaded && tray.loaded
+      ? reconcileAttachments(next.model, tray)
+      : next.model;
+
+  return reportDrafts(reportDraftKey({ ...next, model }));
+};
+
+/** The parent hears of a new draft key (`ChangedDraftKey`). */
+const reportDraftKey = (next: ComposerStep): ComposerStep => {
+  const key = draftKey(next.model);
+
+  if (Equal.equals(key, next.model.reportedDraftKey)) {
+    return next;
+  }
+
+  return {
+    ...next,
+    model: UiStruct.evolve(next.model, { reportedDraftKey: () => key }),
+    events: [...next.events, ComposerEvents.ChangedDraftKey({ draftKey: key })],
+  };
+};
+
+/** The key prefix of a launch's retry draft (`retryDraftId`). */
+const RETRY_DRAFT_PREFIX = `draft:${retryDraftId("")}`;
+
+/** The retry drafts the composer holds, by draft id, in key order. */
+const retryDraftIdsOf = (model: Model): ReadonlyArray<string> =>
+  Object.keys(model.drafts)
+    .filter((key) => key.startsWith(RETRY_DRAFT_PREFIX))
+    .map((key) => key.slice("draft:".length));
+
+/** What the parent was last told of the drafts. */
+type ReportedDrafts = Option.Option.Value<Model["reportedDrafts"]>;
+
+/** What the parent hears of the drafts (`ReportedDrafts`): the open draft's project, the retry drafts. */
+export const reportedDraftsOf = (model: Model): ReportedDrafts => ({
+  projectId: isDraftTarget(model)
+    ? Option.map(draftProject(model), (project) => project.id)
+    : Option.none(),
+  retryDraftIds: retryDraftIdsOf(model),
+});
+
+/**
+ * The parent hears of the open draft's project and of the retry drafts held (`ReportedDrafts`),
+ * once the drafts have loaded and whenever either changes.
+ */
+const reportDrafts = (next: ComposerStep): ComposerStep => {
+  const { model } = next;
+
+  if (!model.draftsLoaded) {
+    return next;
+  }
+
+  const { projectId, retryDraftIds } = reportedDraftsOf(model);
+
+  const same = Option.exists(
+    model.reportedDrafts,
+    (reported) =>
+      Equal.equals(reported.projectId, projectId) &&
+      reported.retryDraftIds.length === retryDraftIds.length &&
+      reported.retryDraftIds.every((id, index) => id === retryDraftIds[index])
+  );
+
+  if (same) {
+    return next;
+  }
+
+  return {
+    ...next,
+    model: UiStruct.evolve(model, {
+      reportedDrafts: () => Option.some({ projectId, retryDraftIds }),
+    }),
+    events: [
+      ...next.events,
+      ComposerEvents.ReportedDrafts({ projectId, retryDraftIds }),
+    ],
+  };
+};
+
+/** The composer's update: `inputs` are its props and the attachments as they are now. */
+export const update = (
+  model: Model,
+  inputs: UpdateInputs,
+  message: Message
+): ComposerStep =>
+  settle(settled(step(model, inputs, message)), inputs.attachments);

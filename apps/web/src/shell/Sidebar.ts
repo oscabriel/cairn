@@ -18,14 +18,14 @@ import {
   goalTallyShort,
   goalTallyText,
 } from "@cairn/client-logic/GoalProgress";
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { showMoreCount } from "@cairn/client-logic/ThreadLineage";
 import type { LineageWindow } from "@cairn/client-logic/ThreadLineage";
 import type { ProjectShell, ThreadShell } from "@cairn/protocol/Shell";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { buttonDefaults, button } from "../ui/Button.ts";
+import type { Child } from "../ui/Child.ts";
 import {
   FEEDBACK_MOTION,
   FOCUS_RING_INSET,
@@ -128,161 +128,108 @@ const ROW = classNames(
  * What ends a row: the status word in its tone when the thread waits on the user, is held or
  * failed; its age while it works; nothing while it rests.
  */
-const aside = (h: HtmlBuilder<Message>, row: RowStatus, age: string): Html => {
+const aside = (h: Html.H<Message>, row: RowStatus, age: string) => {
   if (row.category === "resting") {
-    return h.empty;
+    return null;
   }
 
   return row.category === "active"
-    ? h.span(
-        [
-          h.DataAttribute("testid", "shell-row-age"),
-          h.Class(classNames("shrink-0 text-ink-3", MEASURED, TYPE.small)),
-        ],
-        [age]
-      )
-    : h.span(
-        [
-          h.DataAttribute("testid", "shell-row-word"),
-          h.AriaHidden(true),
-          h.Class(
-            classNames("shrink-0", TONE_TEXT[row.status.tone], TYPE.small)
-          ),
-        ],
-        [row.status.word]
-      );
+    ? h.span
+        .attr("data-testid", "shell-row-age")
+        .class(classNames("shrink-0 text-ink-3", MEASURED, TYPE.small))
+        .children(age)
+    : h.span
+        .attr("data-testid", "shell-row-word")
+        .attr("aria-hidden", "true")
+        .class(classNames("shrink-0", TONE_TEXT[row.status.tone], TYPE.small))
+        .children(row.status.word);
 };
 
 /** A status mark with its word for assistive technology; the word is the row's title attribute. */
-const mark = (h: HtmlBuilder<Message>, row: RowStatus): Html =>
-  h.span(
-    [
-      h.DataAttribute("testid", "shell-status"),
-      h.Title(row.status.word),
-      h.Class(classNames("inline-flex shrink-0", TONE_TEXT[row.status.tone])),
-    ],
-    [
+const mark = (h: Html.H<Message>, row: RowStatus) =>
+  h.span
+    .attr("data-testid", "shell-status")
+    .attr("title", row.status.word)
+    .class(classNames("inline-flex shrink-0", TONE_TEXT[row.status.tone]))
+    .children(
       statusGlyph(h, row.status.mark, "regular"),
-      h.span([h.Class("sr-only")], [row.status.word]),
-    ]
-  );
+      h.span.class("sr-only").children(row.status.word)
+    );
 
-const projectThreadView = (
-  h: HtmlBuilder<Message>,
-  top: ProjectThreadRow
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("testid", "shell-project-thread"),
-      h.DataAttribute("thread-item", top.thread.id),
-      ...onlyIf(top.isOpen, h.AriaCurrent("page")),
-      h.OnClick(Message.ClickedThread({ threadId: top.thread.id })),
-      h.Class(classNames(ROW, "text-ink-1")),
-    ],
-    [
+const projectThreadView = (h: Html.H<Message>, top: ProjectThreadRow) =>
+  h.button
+    .attr("type", "button")
+    .attr("data-testid", "shell-project-thread")
+    .attr("data-thread-item", top.thread.id)
+    .attr("aria-current", top.isOpen ? "page" : undefined)
+    .on("click", Message.ClickedThread({ threadId: top.thread.id }))
+    .class(classNames(ROW, "text-ink-1"))
+    .children(
       mark(h, top.row),
-      h.span(
-        [
-          h.Class(
-            classNames("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM)
-          ),
-        ],
-        ["Project thread"]
-      ),
+      h.span
+        .class(classNames("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM))
+        .children("Project thread"),
       Option.match(top.thread.goal, {
-        onNone: () => h.empty,
+        onNone: () => null,
         onSome: (tally) =>
-          h.span(
-            [
-              h.DataAttribute("testid", "shell-goal-tally"),
-              h.DataAttribute("met", String(tally.met)),
-              h.DataAttribute("total", String(tally.total)),
-              h.Title(`Goal: ${goalTallyText(tally)}`),
-              h.Class(
-                classNames("shrink-0 tabular-nums text-ink-2", TYPE.small)
-              ),
-            ],
-            [goalTallyShort(tally)]
-          ),
+          h.span
+            .attr("data-testid", "shell-goal-tally")
+            .attr("data-met", String(tally.met))
+            .attr("data-total", String(tally.total))
+            .attr("title", `Goal: ${goalTallyText(tally)}`)
+            .class(classNames("shrink-0 tabular-nums text-ink-2", TYPE.small))
+            .children(goalTallyShort(tally)),
       }),
-      aside(h, top.row, top.age),
-    ]
+      aside(h, top.row, top.age)
+    );
+
+const managedView = (h: Html.H<Message>, managed: ManagedRow) =>
+  h.li.children(
+    h.button
+      .attr("type", "button")
+      .attr("data-testid", "shell-managed-thread")
+      .attr("data-thread-item", managed.thread.id)
+      .attr("title", managed.meta)
+      .attr("aria-current", managed.isOpen ? "page" : undefined)
+      .on("click", Message.ClickedThread({ threadId: managed.thread.id }))
+      .class(ROW)
+      .children(
+        mark(h, managed.row),
+        h.span
+          .attr("data-testid", "shell-row-title")
+          .class(
+            classNames(
+              "min-w-0 flex-1 truncate",
+              TYPE.ui,
+              Option.isSome(managed.thread.pendingRuntimeRequest)
+                ? WEIGHT_STRONG
+                : WEIGHT_MEDIUM
+            )
+          )
+          .children(managed.thread.title),
+        aside(h, managed.row, managed.age)
+      )
   );
 
-const managedView = (h: HtmlBuilder<Message>, managed: ManagedRow): Html =>
-  h.li(
-    [],
-    [
-      h.button(
-        [
-          h.Type("button"),
-          h.DataAttribute("testid", "shell-managed-thread"),
-          h.DataAttribute("thread-item", managed.thread.id),
-          h.Title(managed.meta),
-          ...onlyIf(managed.isOpen, h.AriaCurrent("page")),
-          h.OnClick(Message.ClickedThread({ threadId: managed.thread.id })),
-          h.Class(ROW),
-        ],
-        [
-          mark(h, managed.row),
-          h.span(
-            [
-              h.DataAttribute("testid", "shell-row-title"),
-              h.Class(
-                classNames(
-                  "min-w-0 flex-1 truncate",
-                  TYPE.ui,
-                  Option.isSome(managed.thread.pendingRuntimeRequest)
-                    ? WEIGHT_STRONG
-                    : WEIGHT_MEDIUM
-                )
-              ),
-            ],
-            [managed.thread.title]
-          ),
-          aside(h, managed.row, managed.age),
-        ]
-      ),
-    ]
-  );
-
-const head = (
-  h: HtmlBuilder<Message>,
-  project: ProjectShell,
-  isMenuOpen: boolean
-): Html =>
-  h.div(
-    [
-      h.Class(
-        "flex h-14 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 ps-(--space-4) pe-(--space-2)"
-      ),
-    ],
-    [
-      h.div(
-        [h.Class("flex min-w-0 flex-1 flex-col justify-center")],
-        [
-          h.h2(
-            [
-              h.DataAttribute("testid", "shell-project-title"),
-              h.Class(
-                classNames("truncate text-ink-1", TYPE.body, WEIGHT_STRONG)
-              ),
-            ],
-            [project.title]
-          ),
-          h.span(
-            [
-              h.Class(
-                classNames(
-                  "truncate font-(family-name:--font-code) text-ink-3",
-                  TYPE.small
-                )
-              ),
-            ],
-            [project.workspaceRoot]
-          ),
-        ]
+const head = (h: Html.H<Message>, project: ProjectShell, isMenuOpen: boolean) =>
+  h.div
+    .class(
+      "flex h-14 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 ps-(--space-4) pe-(--space-2)"
+    )
+    .children(
+      h.div.class("flex min-w-0 flex-1 flex-col justify-center").children(
+        h.h2
+          .attr("data-testid", "shell-project-title")
+          .class(classNames("truncate text-ink-1", TYPE.body, WEIGHT_STRONG))
+          .children(project.title),
+        h.span
+          .class(
+            classNames(
+              "truncate font-(family-name:--font-code) text-ink-3",
+              TYPE.small
+            )
+          )
+          .children(project.workspaceRoot)
       ),
       menuAnchor(h, {
         target: MenuTarget.Project({ projectId: project.id }),
@@ -301,60 +248,41 @@ const head = (
             ManageAction.RemoveProject({ projectId: project.id })
           ),
         ],
-      }),
-    ]
-  );
+      })
+    );
 
-const previousRowView = (h: HtmlBuilder<Message>, row: PreviousRow): Html =>
-  h.li(
-    [],
-    [
-      h.button(
-        [
-          h.Type("button"),
-          h.DataAttribute("testid", "shell-previous-thread"),
-          h.DataAttribute("thread-item", row.thread.id),
-          ...onlyIf(row.isOpen, h.AriaCurrent("page")),
-          h.OnClick(Message.ClickedPreviousThread({ thread: row.thread })),
-          h.Class(ROW),
-        ],
-        [
-          h.span(
-            [
-              h.Class(
-                classNames("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM)
-              ),
-            ],
-            [row.thread.title]
-          ),
-          h.span(
-            [
-              h.Class(
-                classNames("shrink-0 tabular-nums text-ink-3", TYPE.small)
-              ),
-            ],
-            [row.age]
-          ),
-        ]
-      ),
-    ]
+const previousRowView = (h: Html.H<Message>, row: PreviousRow) =>
+  h.li.children(
+    h.button
+      .attr("type", "button")
+      .attr("data-testid", "shell-previous-thread")
+      .attr("data-thread-item", row.thread.id)
+      .attr("aria-current", row.isOpen ? "page" : undefined)
+      .on("click", Message.ClickedPreviousThread({ thread: row.thread }))
+      .class(ROW)
+      .children(
+        h.span
+          .class(classNames("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM))
+          .children(row.thread.title),
+        h.span
+          .class(classNames("shrink-0 tabular-nums text-ink-3", TYPE.small))
+          .children(row.age)
+      )
   );
 
 /** "Previous (n)": the project's earlier project threads, folded; each opens read only. */
 const previousSection = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   previous: Option.Option<PreviousContent>,
   idSuffix: string
-): Html =>
+) =>
   Option.match(previous, {
-    onNone: () => h.empty,
+    onNone: () => null,
     onSome: (content) =>
-      h.div(
-        [
-          h.DataAttribute("testid", "shell-previous"),
-          h.Class("px-(--space-1-5) pt-(--space-4)"),
-        ],
-        [
+      h.div
+        .attr("data-testid", "shell-previous")
+        .class("px-(--space-1-5) pt-(--space-4)")
+        .children(
           disclosure(
             h,
             {
@@ -362,21 +290,20 @@ const previousSection = (
               isOpen: content.isOpen,
               onToggle: () => Message.ClickedPreviousThreads(),
               isDisabled: false,
-              attributes: [h.DataAttribute("testid", "shell-previous-toggle")],
+              attributes: { "data-testid": "shell-previous-toggle" },
             },
             {
               glyph: Option.none(),
               title: `Previous (${String(content.rows.length)}${content.hasMore ? "+" : ""})`,
               tally: Option.none(),
               body: [
-                h.ul(
-                  [
-                    h.DataAttribute("testid", "shell-previous-list"),
-                    h.AriaLabel("Earlier project threads"),
-                    h.Class("flex flex-col gap-(--space-0-5)"),
-                  ],
-                  content.rows.map((row) => previousRowView(h, row))
-                ),
+                h.ul
+                  .attr("data-testid", "shell-previous-list")
+                  .attr("aria-label", "Earlier project threads")
+                  .class("flex flex-col gap-(--space-0-5)")
+                  .children(
+                    ...content.rows.map((row) => previousRowView(h, row))
+                  ),
                 content.hasMore
                   ? button(
                       h,
@@ -388,47 +315,37 @@ const previousSection = (
                         onClick: Option.some(
                           Message.ClickedMorePreviousThreads()
                         ),
-                        attributes: [
-                          h.DataAttribute("testid", "shell-previous-more"),
-                        ],
+                        attributes: { "data-testid": "shell-previous-more" },
                       },
                       ["Show more"]
                     )
-                  : h.empty,
+                  : null,
                 Option.match(content.failure, {
-                  onNone: () => h.empty,
+                  onNone: () => null,
                   onSome: (text) =>
-                    h.p(
-                      [
-                        h.Role("status"),
-                        h.Class(
-                          classNames("px-(--space-2) text-ink-2", TYPE.small)
-                        ),
-                      ],
-                      [text]
-                    ),
+                    h.p
+                      .attr("role", "status")
+                      .class(
+                        classNames("px-(--space-2) text-ink-2", TYPE.small)
+                      )
+                      .children(text),
                 }),
               ],
             }
-          ),
-        ]
-      ),
+          )
+        ),
   });
 
-const noProjectThread = (
-  h: HtmlBuilder<Message>,
-  projectId: ProjectShell["id"]
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "shell-no-project-thread"),
-      h.Class("flex flex-col gap-(--space-2) px-(--space-4) py-(--space-4)"),
-    ],
-    [
-      h.p(
-        [h.Class(classNames("text-ink-2", TYPE.ui))],
-        ["No project thread yet. The first message you send here starts it."]
-      ),
+const noProjectThread = (h: Html.H<Message>, projectId: ProjectShell["id"]) =>
+  h.div
+    .attr("data-testid", "shell-no-project-thread")
+    .class("flex flex-col gap-(--space-2) px-(--space-4) py-(--space-4)")
+    .children(
+      h.p
+        .class(classNames("text-ink-2", TYPE.ui))
+        .children(
+          "No project thread yet. The first message you send here starts it."
+        ),
       button(
         h,
         {
@@ -439,97 +356,75 @@ const noProjectThread = (
           ),
         },
         [glyph(h, Plus, "plus", "small"), "Start the project thread"]
-      ),
-    ]
-  );
+      )
+    );
 
 /** "Show N more" under a managed group, while it hides rows. */
-const managedMore = (
-  h: HtmlBuilder<Message>,
-  hidden: number,
-  group: ManagedGroup
-): Html =>
+const managedMore = (h: Html.H<Message>, hidden: number, group: ManagedGroup) =>
   hidden <= 0
-    ? h.empty
-    : h.div(
-        [h.Class("px-(--space-1-5)")],
-        [
-          button(
-            h,
-            {
-              ...buttonDefaults<Message>(),
-              variant: "ghost",
-              size: "small",
-              onClick: Option.some(Message.ClickedMoreManaged({ group })),
-              attributes: [
-                h.DataAttribute("testid", "shell-managed-more"),
-                h.DataAttribute("group", group),
-              ],
+    ? null
+    : h.div.class("px-(--space-1-5)").children(
+        button(
+          h,
+          {
+            ...buttonDefaults<Message>(),
+            variant: "ghost",
+            size: "small",
+            onClick: Option.some(Message.ClickedMoreManaged({ group })),
+            attributes: {
+              "data-testid": "shell-managed-more",
+              "data-group": group,
             },
-            [`Show ${String(showMoreCount(hidden))} more`]
-          ),
-        ]
+          },
+          [`Show ${String(showMoreCount(hidden))} more`]
+        )
       );
 
 const managedList = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   testId: string,
   rows: ReadonlyArray<ManagedRow>
-): Html =>
-  h.ul(
-    [
-      h.DataAttribute("testid", testId),
-      h.Class("flex flex-col gap-(--space-0-5) px-(--space-1-5)"),
-    ],
-    rows.map((each) => managedView(h, each))
-  );
+) =>
+  h.ul
+    .attr("data-testid", testId)
+    .class("flex flex-col gap-(--space-0-5) px-(--space-1-5)")
+    .children(...rows.map((each) => managedView(h, each)));
 
 const managedSection = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   managed: ManagedContent,
   idSuffix: string
-): ReadonlyArray<Html> => [
-  h.div(
-    [
-      h.Class(
-        classNames(
-          "flex items-center justify-between px-(--space-4) pt-(--space-4) pb-(--space-1-5) text-ink-3",
-          TYPE.small
-        )
-      ),
-    ],
-    [
-      h.h3([], ["Threads it manages"]),
-      h.span(
-        [
-          h.DataAttribute("testid", "shell-managed-count"),
-          h.Class("tabular-nums"),
-        ],
-        [String(managed.count)]
-      ),
-    ]
-  ),
-  managed.count === 0
-    ? h.p(
-        [
-          h.DataAttribute("testid", "shell-managed-empty"),
-          h.Class(classNames("px-(--space-4) text-ink-3", TYPE.small)),
-        ],
-        ["Subagents, briefs and workflow nodes it starts show here."]
+) => [
+  h.div
+    .class(
+      classNames(
+        "flex items-center justify-between px-(--space-4) pt-(--space-4) pb-(--space-1-5) text-ink-3",
+        TYPE.small
       )
-    : h.empty,
+    )
+    .children(
+      h.h3.children("Threads it manages"),
+      h.span
+        .attr("data-testid", "shell-managed-count")
+        .class("tabular-nums")
+        .children(String(managed.count))
+    ),
+  managed.count === 0
+    ? h.p
+        .attr("data-testid", "shell-managed-empty")
+        .class(classNames("px-(--space-4) text-ink-3", TYPE.small))
+        .children("Subagents, briefs and workflow nodes it starts show here.")
+    : null,
   managed.live.visibleRows.length === 0
-    ? h.empty
+    ? null
     : managedList(h, "shell-managed-list", managed.live.visibleRows),
   managedMore(h, managed.live.hiddenCount, "live"),
   managed.restingCount === 0
-    ? h.empty
-    : h.div(
-        [
-          h.DataAttribute("testid", "shell-resting"),
-          h.Class("px-(--space-1-5) pt-(--space-1-5)"),
-        ],
-        [
+    ? null
+    : h.div
+        .attr("data-testid", "shell-resting")
+        .class("px-(--space-1-5) pt-(--space-1-5)")
+        .children(
           disclosure(
             h,
             {
@@ -537,19 +432,16 @@ const managedSection = (
               isOpen: managed.isRestingOpen,
               onToggle: () => Message.ClickedRestingThreads(),
               isDisabled: false,
-              attributes: [h.DataAttribute("testid", "shell-resting-toggle")],
+              attributes: { "data-testid": "shell-resting-toggle" },
             },
             {
               glyph: Option.none(),
               title: "Resting",
               tally: Option.some(
-                h.span(
-                  [
-                    h.DataAttribute("testid", "shell-resting-count"),
-                    h.Class(classNames("text-ink-3", MEASURED, TYPE.small)),
-                  ],
-                  [String(managed.restingCount)]
-                )
+                h.span
+                  .attr("data-testid", "shell-resting-count")
+                  .class(classNames("text-ink-3", MEASURED, TYPE.small))
+                  .children(String(managed.restingCount))
               ),
               body: [
                 managedList(
@@ -560,56 +452,47 @@ const managedSection = (
                 managedMore(h, managed.resting.hiddenCount, "resting"),
               ],
             }
-          ),
-        ]
-      ),
+          )
+        ),
   Option.match(managed.openResting, {
-    onNone: () => h.empty,
+    onNone: () => null,
     onSome: (open) => managedList(h, "shell-resting-open", [open]),
   }),
 ];
 
 const footButton = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   testId: string,
   label: string,
-  icon: Html,
+  icon: Child<Message>,
   message: Message,
   isCurrent: boolean
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("testid", testId),
-      ...onlyIf(isCurrent, h.AriaCurrent("page")),
-      h.OnClick(message),
-      h.Class(
-        classNames(
-          "flex min-h-8.5 w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) text-start text-ink-2 hover:bg-select-1 hover:text-ink-1 aria-[current=page]:bg-select-3 aria-[current=page]:text-ink-1",
-          "pointer-coarse:h-(--hit-target)",
-          TYPE.ui,
-          WEIGHT_MEDIUM,
-          FOCUS_RING_INSET,
-          FEEDBACK_MOTION
-        )
-      ),
-    ],
-    [icon, h.span([], [label])]
-  );
+) =>
+  h.button
+    .attr("type", "button")
+    .attr("data-testid", testId)
+    .attr("aria-current", isCurrent ? "page" : undefined)
+    .on("click", message)
+    .class(
+      classNames(
+        "flex min-h-8.5 w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) text-start text-ink-2 hover:bg-select-1 hover:text-ink-1 aria-[current=page]:bg-select-3 aria-[current=page]:text-ink-1",
+        "pointer-coarse:h-(--hit-target)",
+        TYPE.ui,
+        WEIGHT_MEDIUM,
+        FOCUS_RING_INSET,
+        FEEDBACK_MOTION
+      )
+    )
+    .children(icon, h.span.children(label));
 
 /** The foot: Usage and Settings as two quiet rows, like the list's, with no meters. */
-export const foot = (
-  h: HtmlBuilder<Message>,
-  current: SidebarContent["current"]
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "shell-foot"),
-      h.Class(
-        "flex shrink-0 flex-col gap-(--space-0-5) border-t border-stroke-1 px-(--space-1-5) pt-(--space-2) pb-[max(var(--space-2),env(safe-area-inset-bottom))]"
-      ),
-    ],
-    [
+export const foot = (h: Html.H<Message>, current: SidebarContent["current"]) =>
+  h.div
+    .attr("data-testid", "shell-foot")
+    .class(
+      "flex shrink-0 flex-col gap-(--space-0-5) border-t border-stroke-1 px-(--space-1-5) pt-(--space-2) pb-[max(var(--space-2),env(safe-area-inset-bottom))]"
+    )
+    .children(
       footButton(
         h,
         "shell-usage",
@@ -625,57 +508,48 @@ export const foot = (
         glyph(h, Settings, "settings", "regular"),
         Message.ClickedSettings(),
         current === "settings"
-      ),
-    ]
-  );
+      )
+    );
 
 /**
  * The selected project's list: its head, its project thread, the threads it manages, the earlier
  * ones, the foot. `idSuffix` keeps element ids unique while the phone's sheet draws a second copy.
  */
 export const sidebarList = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   content: SidebarContent,
   idSuffix = ""
-): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "shell-sidebar"),
-      h.Class("flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sidebar"),
-    ],
-    [
+) =>
+  h.div
+    .attr("data-testid", "shell-sidebar")
+    .class("flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sidebar")
+    .children(
       ...Option.match(content.project, {
         onNone: () => [
-          h.div(
-            [
-              h.DataAttribute("testid", "shell-no-projects"),
-              h.Class(
-                classNames("px-(--space-4) py-(--space-6) text-ink-2", TYPE.ui)
-              ),
-            ],
-            ["Add a project to start. Its project thread will show here."]
-          ),
+          h.div
+            .attr("data-testid", "shell-no-projects")
+            .class(
+              classNames("px-(--space-4) py-(--space-6) text-ink-2", TYPE.ui)
+            )
+            .children(
+              "Add a project to start. Its project thread will show here."
+            ),
         ],
         onSome: (project) => [
           head(h, project, content.isProjectMenuOpen),
-          h.div(
-            [h.Class("min-h-0 flex-1 overflow-y-auto pb-(--space-3)")],
-            [
-              ...Option.match(content.projectThread, {
-                onNone: () => [noProjectThread(h, project.id)],
-                onSome: (top) => [
-                  h.div(
-                    [h.Class("px-(--space-1-5) pt-(--space-2)")],
-                    [projectThreadView(h, top)]
-                  ),
-                  ...managedSection(h, content.managed, idSuffix),
-                ],
-              }),
-              previousSection(h, content.previous, idSuffix),
-            ]
+          h.div.class("min-h-0 flex-1 overflow-y-auto pb-(--space-3)").children(
+            ...Option.match(content.projectThread, {
+              onNone: () => [noProjectThread(h, project.id)],
+              onSome: (top) => [
+                h.div
+                  .class("px-(--space-1-5) pt-(--space-2)")
+                  .children(projectThreadView(h, top)),
+                ...managedSection(h, content.managed, idSuffix),
+              ],
+            }),
+            previousSection(h, content.previous, idSuffix)
           ),
         ],
       }),
-      foot(h, content.current),
-    ]
-  );
+      foot(h, content.current)
+    );

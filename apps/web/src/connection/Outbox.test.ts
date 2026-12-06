@@ -12,31 +12,36 @@ import {
   Layer,
   Option,
   Predicate,
-  Ref,
   Schema,
 } from "effect";
 import { KeyValueStore } from "effect/persistence";
 import { TestClock } from "effect/testing";
-import { Url } from "foldkit";
-import { Command, given, message, model, story } from "foldkit/story";
+import { Router } from "effect/ui";
 import { describe, expect, it } from "vitest";
 
-import { SaveReady } from "../attachments/Command.ts";
-import { Message as AttachmentsMessage } from "../attachments/Message.ts";
-import { readyIds } from "../attachments/Update.ts";
 import {
+  rootCommandLayers,
   SaveOutbox,
   SayHello,
   SendOutboxItem,
   WaitForBackoff,
   WaitToResend,
 } from "../Command.ts";
-import { SaveDrafts } from "../composer/Command.ts";
-import { Message as ComposerMessage } from "../composer/Message.ts";
+import { ComposerEvents } from "../composer/Message.ts";
+import { ComposerRequest } from "../composer/Model.ts";
+import { composerPropsOf } from "../Frame.ts";
 import { Message } from "../Message.ts";
 import type { Model } from "../Model.ts";
+import {
+  Command,
+  given,
+  message,
+  model,
+  nameOf,
+  names,
+  story,
+} from "../RootStory.ts";
 import { AppRoute } from "../Route.ts";
-import { Message as NextShellMessage } from "../shell/Message.ts";
 import { REMOVAL_MEMORY_MS } from "../storage/TabChanges.ts";
 import {
   connectingModel,
@@ -48,9 +53,12 @@ import {
 import {
   CLEARED_NOTICE,
   init,
+  queuedSendsFor,
+  routedThreadId,
   UNREAD_STORED_NOTICE,
   update,
 } from "../Update.ts";
+import type { Step } from "../Update.ts";
 import { CairnConnection } from "./Connection.ts";
 import {
   enqueue,
@@ -74,10 +82,6 @@ const second = sendItem("request-2");
 
 const synchronizedItem = ShellSynchronizedItem.make({});
 
-/** The names of the Commands an update issued. */
-const names = (result: ReturnType<typeof update>) =>
-  (result.commands ?? []).map(({ name }) => name);
-
 /** The answer to a save of `outbox`, when no other tab wrote meanwhile. */
 const savedAs = (outbox: ReadonlyArray<OutboxItem>) =>
   Message.CompletedSaveOutbox({
@@ -85,6 +89,40 @@ const savedAs = (outbox: ReadonlyArray<OutboxItem>) =>
     stored: Option.some(outbox),
     read: Option.none(),
   });
+
+/** The text of the turn `item` carries; empty for a shell command. */
+const turnText = (item: OutboxItem): string =>
+  OutboxItem.match(item, {
+    Send: ({ input }) => input.input.text,
+    Launch: ({ input }) => input.initialMessage.text,
+    Dispatch: () => "",
+  });
+
+/**
+ * The turns the root handed back to the composer: to the draft they came from, or to the scratch
+ * overlay's, with their words and the ids of their attachments.
+ */
+const restored = (current: Model) =>
+  current.composerRequests.flatMap(({ request }) =>
+    ComposerRequest.match(request, {
+      RestoreTurn: ({ attachments, item }) => [
+        {
+          to: "draft",
+          text: turnText(item),
+          attachments: attachments.map(({ id }) => id),
+        },
+      ],
+      RestoreScratchTurn: ({ attachments, item }) => [
+        {
+          to: "scratch",
+          text: turnText(item),
+          attachments: attachments.map(({ id }) => id),
+        },
+      ],
+      CarryIntoDraft: () => [],
+      PickDraftProject: () => [],
+    })
+  );
 
 /** What a failed send reports, or none for any other answer. */
 const failure = (answer: Message) =>
@@ -130,6 +168,25 @@ const sendTo = (threadId: string, requestId: string): OutboxItem =>
     Launch: (item) => OutboxItem.Launch(item),
   });
 
+/** The notice the root starts with, from an outbox whose storage held unread items or not. */
+const notice = (outboxUnread: boolean) =>
+  init({
+    route: AppRoute.Hero(),
+    flags: {
+      boot: Option.none(),
+      outbox: [first],
+      outboxRead: Option.none(),
+      outboxUnread,
+    },
+  }).model.notice;
+
+/** What a reload shows of a turn: the outbox's keys, the turns restored and the notice. */
+const draftOf = (current: Model) => ({
+  outbox: current.outbox.map(outboxKey),
+  restored: restored(current),
+  notice: current.notice,
+});
+
 describe("the outbox's lanes", () => {
   const held = launchItem(OTHER_THREAD);
 
@@ -166,10 +223,10 @@ describe("the outbox's lanes", () => {
       acknowledged: names(acknowledged),
       acknowledgedInFlight: acknowledged.model.outboxInFlight,
     }).toStrictEqual({
-      queued: [SaveOutbox.name, SendOutboxItem.name],
+      queued: [nameOf(SaveOutbox), nameOf(SendOutboxItem)],
       queuedInFlight: [heldKey, "request-1"],
-      behind: [SaveOutbox.name],
-      acknowledged: [SaveOutbox.name, SendOutboxItem.name],
+      behind: [nameOf(SaveOutbox)],
+      acknowledged: [nameOf(SaveOutbox), nameOf(SendOutboxItem)],
       acknowledgedInFlight: ["request-1", "request-9"],
     });
   });
@@ -262,9 +319,9 @@ describe("the outbox's lanes", () => {
       inFlight: same.model.outboxInFlight,
       resend: same.model.outboxResend,
     }).toStrictEqual({
-      failed: [WaitToResend.name],
-      queued: [SaveOutbox.name, SendOutboxItem.name],
-      same: [SaveOutbox.name],
+      failed: [nameOf(WaitToResend)],
+      queued: [nameOf(SaveOutbox), nameOf(SendOutboxItem)],
+      same: [nameOf(SaveOutbox)],
       inFlight: ["request-9"],
       resend: ["request-1"],
     });
@@ -282,8 +339,8 @@ describe("the outbox", () => {
         expect(current.outboxInFlight).toStrictEqual(["request-1"]);
       }),
       Command.expectExact(
-        SaveOutbox({ base: [], read: Option.none(), outbox: [first] }),
-        SendOutboxItem({ epoch: 0, item: first })
+        SaveOutbox.make({ base: [], read: Option.none(), outbox: [first] }),
+        SendOutboxItem.make({ epoch: 0, item: first })
       ),
       Command.resolve(SaveOutbox, savedAs([first])),
       Command.resolve(
@@ -295,7 +352,7 @@ describe("the outbox", () => {
         expect(current.outboxInFlight).toStrictEqual([]);
       }),
       Command.expectExact(
-        SaveOutbox({ base: [first], read: Option.none(), outbox: [] })
+        SaveOutbox.make({ base: [first], read: Option.none(), outbox: [] })
       ),
       Command.resolve(SaveOutbox, savedAs([]))
     );
@@ -312,7 +369,7 @@ describe("the outbox", () => {
       }),
       message(Message.QueuedOutboxItem({ item: second })),
       Command.expectExact(
-        SaveOutbox({
+        SaveOutbox.make({
           base: [first],
           read: Option.none(),
           outbox: [first, second],
@@ -321,12 +378,12 @@ describe("the outbox", () => {
       Command.resolve(SaveOutbox, savedAs([first, second])),
       message(Message.AcknowledgedOutboxItem({ epoch: 0, key: "request-1" })),
       Command.expectExact(
-        SaveOutbox({
+        SaveOutbox.make({
           base: [first, second],
           read: Option.none(),
           outbox: [second],
         }),
-        SendOutboxItem({ epoch: 0, item: second })
+        SendOutboxItem.make({ epoch: 0, item: second })
       ),
       Command.resolve(SaveOutbox, savedAs([second])),
       Command.resolve(
@@ -346,10 +403,10 @@ describe("the outbox", () => {
       given(connectingModel),
       message(Message.QueuedOutboxItem({ item: first })),
       Command.expectExact(
-        SaveOutbox({ base: [], read: Option.none(), outbox: [first] })
+        SaveOutbox.make({ base: [], read: Option.none(), outbox: [first] })
       ),
       Command.resolve(SaveOutbox, savedAs([first])),
-      message(Message.AcquiredConnection()),
+      message(Message.AcquiredConnection({ epoch: 0 })),
       Command.resolve(SayHello, Message.SucceededHello({ epoch: 0, hello })),
       model((current) => {
         expect(current.outboxInFlight).toStrictEqual([]);
@@ -384,11 +441,11 @@ describe("the outbox", () => {
         expect(current.outbox).toStrictEqual([first]);
         expect(current.outboxInFlight).toStrictEqual([]);
       }),
-      message(Message.AcquiredConnection()),
+      message(Message.AcquiredConnection({ epoch: 1 })),
       Command.resolve(SayHello, Message.SucceededHello({ epoch: 1, hello })),
       Command.expectNone(),
       message(Message.ReceivedShellItem({ epoch: 1, item: synchronizedItem })),
-      Command.expectExact(SendOutboxItem({ epoch: 1, item: first })),
+      Command.expectExact(SendOutboxItem.make({ epoch: 1, item: first })),
       Command.resolve(
         SendOutboxItem,
         Message.AcknowledgedOutboxItem({ epoch: 1, key: "request-1" })
@@ -425,12 +482,12 @@ describe("the outbox", () => {
         );
       }),
       Command.expectExact(
-        SaveOutbox({
+        SaveOutbox.make({
           base: [first, second],
           read: Option.none(),
           outbox: [second],
         }),
-        SendOutboxItem({ epoch: 0, item: second })
+        SendOutboxItem.make({ epoch: 0, item: second })
       ),
       Command.resolve(SaveOutbox, savedAs([second])),
       Command.resolve(
@@ -449,13 +506,13 @@ describe("the outbox", () => {
       }),
       // Nothing else is queued and the socket stays up: the item is sent again on its own.
       Command.expectExact(
-        WaitToResend({ epoch: 0, key: "request-2", attempt: 1 })
+        WaitToResend.make({ epoch: 0, key: "request-2", attempt: 1 })
       ),
       Command.resolve(
         WaitToResend,
         Message.ElapsedResend({ epoch: 0, key: "request-2" })
       ),
-      Command.expectExact(SendOutboxItem({ epoch: 0, item: second })),
+      Command.expectExact(SendOutboxItem.make({ epoch: 0, item: second })),
       Command.resolve(
         SendOutboxItem,
         Message.AcknowledgedOutboxItem({ epoch: 0, key: "request-2" })
@@ -500,9 +557,9 @@ describe("the outbox", () => {
       streamed: names(streamed),
       elapsed: names(elapsed),
     }).toStrictEqual({
-      failed: [WaitToResend.name],
+      failed: [nameOf(WaitToResend)],
       streamed: [],
-      elapsed: [SendOutboxItem.name],
+      elapsed: [nameOf(SendOutboxItem)],
     });
   });
 
@@ -568,13 +625,13 @@ describe("the outbox", () => {
       Effect.gen(function* () {
         yield* TestClock.setTime(millis);
 
-        return yield* SendOutboxItem({ epoch: 3, item }).effect;
+        return yield* SendOutboxItem.make({ epoch: 3, item }).effect;
       }).pipe(
-        Effect.provideService(
-          CairnConnection._tag,
-          Ref.makeUnsafe(Option.none())
-        ),
-        Effect.provide(TestClock.layer())
+        Effect.provide(
+          Layer.mergeAll(SendOutboxItem.layer, TestClock.layer()).pipe(
+            Layer.provideMerge(CairnConnection.layerDisconnected)
+          )
+        )
       );
 
     const late = await Effect.runPromise(
@@ -742,19 +799,6 @@ describe("the outbox", () => {
   });
 
   it("says at start that storage holds sends this build cannot read", () => {
-    const url = Option.getOrThrow(Url.fromString("https://code.gneiss.run/"));
-
-    const notice = (outboxUnread: boolean) =>
-      init(
-        {
-          boot: Option.none(),
-          outbox: [first],
-          outboxRead: Option.none(),
-          outboxUnread,
-        },
-        url
-      ).model.notice;
-
     expect(notice(true)).toStrictEqual(Option.some(UNREAD_STORED_NOTICE));
     expect(notice(false)).toStrictEqual(Option.none());
   });
@@ -789,16 +833,30 @@ describe("the outbox", () => {
   });
 });
 
-/** Runs the outbox saves an update issued, as the runtime would, with no connection. */
-const runSaves = (result: ReturnType<typeof update>) =>
-  Effect.gen(function* () {
-    const disconnected = yield* Ref.make(Option.none());
-
-    return yield* Effect.forEach(
-      (result.commands ?? []).filter(({ name }) => name === SaveOutbox.name),
-      (command) => command.effect
-    ).pipe(Effect.provideService(CairnConnection._tag, disconnected));
-  });
+/** Runs the outbox saves an update issued, as the runtime would, over this device's store. */
+const runSaves = (result: Step) =>
+  Effect.forEach(
+    result.commands.filter(({ name }) => name === nameOf(SaveOutbox)),
+    (command) =>
+      Predicate.isTagged(command, "Effect")
+        ? command.effect
+        : Effect.die("A save is an Effect Command.")
+  ).pipe(
+    Effect.map((answers) =>
+      answers.filter((answer): answer is Message =>
+        Predicate.hasProperty(answer, "_tag")
+      )
+    ),
+    Effect.provide(
+      Layer.provide(
+        rootCommandLayers,
+        Layer.mergeAll(
+          CairnConnection.layerDisconnected,
+          Router.memory({ routes: AppRoute })
+        )
+      )
+    )
+  );
 
 /** `tab` told another tab wrote, after its save (which reads storage) answered. */
 const hearOutbox = (tab: Model) =>
@@ -806,9 +864,7 @@ const hearOutbox = (tab: Model) =>
     const told = update(tab, Message.ChangedStoredOutbox());
     const [answer] = yield* runSaves(told);
 
-    return answer === undefined
-      ? { model: told.model, commands: told.commands ?? [] }
-      : update(told.model, answer);
+    return answer === undefined ? told : update(told.model, answer);
   });
 
 /** The draft key of the thread `sendItem` names. */
@@ -912,7 +968,7 @@ describe("the outbox in two tabs", () => {
 
     expect(result).toStrictEqual({
       heard: ["request-1"],
-      sent: [SendOutboxItem.name],
+      sent: [nameOf(SendOutboxItem)],
       heardAgain: [],
     });
   });
@@ -967,8 +1023,8 @@ describe("the outbox in two tabs", () => {
         // The brain is unreachable: the turn waits in the outbox, its draft emptied at send.
         const queued = update(
           connectingModel,
-          Message.GotComposerMessage({
-            message: ComposerMessage.PreparedTurn({
+          Message.GotComposerEvent({
+            event: ComposerEvents.Submitted({
               draftKey: THREAD_DRAFT,
               item: attachedTurn,
               navigateTo: Option.none(),
@@ -990,13 +1046,10 @@ describe("the outbox in two tabs", () => {
         const heard = yield* hearOutbox(tab);
 
         return {
-          queued: tab.composer.drafts[THREAD_DRAFT]?.text,
           outbox: heard.model.outbox.map(outboxKey),
           stored: (yield* storedOutbox).map(outboxKey),
-          sent: names(heard).filter((name) => name === SendOutboxItem.name),
-          text: heard.model.composer.drafts[THREAD_DRAFT]?.text,
-          attachments: heard.model.composer.drafts[THREAD_DRAFT]?.attachments,
-          tray: readyIds(heard.model.composer.attachments, THREAD_DRAFT),
+          sent: names(heard).filter((name) => name === nameOf(SendOutboxItem)),
+          restored: restored(heard.model),
           sentTurns: heard.model.sentTurns,
           notice: heard.model.notice,
         };
@@ -1004,13 +1057,16 @@ describe("the outbox in two tabs", () => {
     );
 
     expect(result).toStrictEqual({
-      queued: undefined,
       outbox: [],
       stored: [],
       sent: [],
-      text: "message request-1 $review",
-      attachments: [attachedRef.id],
-      tray: [attachedRef.id],
+      restored: [
+        {
+          to: "draft",
+          text: "message request-1 $review",
+          attachments: [attachedRef.id],
+        },
+      ],
       sentTurns: {},
       notice: Option.some(CLEARED_NOTICE),
     });
@@ -1021,8 +1077,8 @@ describe("the outbox in two tabs", () => {
       Effect.gen(function* () {
         const queued = update(
           connectingModel,
-          Message.GotComposerMessage({
-            message: ComposerMessage.PreparedTurn({
+          Message.GotComposerEvent({
+            event: ComposerEvents.Submitted({
               draftKey: THREAD_DRAFT,
               item: attachedTurn,
               navigateTo: Option.none(),
@@ -1053,8 +1109,7 @@ describe("the outbox in two tabs", () => {
         return {
           outbox: heard.model.outbox.map(outboxKey),
           stored: (yield* storedOutbox).map(outboxKey),
-          text: heard.model.composer.drafts[THREAD_DRAFT]?.text,
-          tray: readyIds(heard.model.composer.attachments, THREAD_DRAFT),
+          restored: restored(heard.model),
           sentTurns: heard.model.sentTurns,
           notice: heard.model.notice,
         };
@@ -1064,8 +1119,7 @@ describe("the outbox in two tabs", () => {
     expect(result).toStrictEqual({
       outbox: [],
       stored: [],
-      text: undefined,
-      tray: [],
+      restored: [],
       sentTurns: {},
       notice: Option.none(),
     });
@@ -1081,8 +1135,8 @@ describe("the outbox in two tabs", () => {
         yield* runSaves(
           update(
             connectingModel,
-            Message.GotComposerMessage({
-              message: ComposerMessage.PreparedTurn({
+            Message.GotComposerEvent({
+              event: ComposerEvents.Submitted({
                 draftKey: THREAD_DRAFT,
                 item: attachedTurn,
                 navigateTo: Option.none(),
@@ -1094,15 +1148,15 @@ describe("the outbox in two tabs", () => {
 
         const loaded = yield* readOutbox;
 
-        const tab = init(
-          {
+        const tab = init({
+          route: AppRoute.Hero(),
+          flags: {
             boot: Option.none(),
             outbox: loaded.value,
             outboxRead: loaded.read,
             outboxUnread: false,
           },
-          Option.getOrThrow(Url.fromString("https://code.gneiss.run/"))
-        ).model;
+        }).model;
 
         yield* store.clear;
 
@@ -1112,10 +1166,8 @@ describe("the outbox in two tabs", () => {
           loaded: tab.outbox.map(outboxKey),
           outbox: heard.model.outbox.map(outboxKey),
           stored: (yield* storedOutbox).map(outboxKey),
-          sent: names(heard).filter((name) => name === SendOutboxItem.name),
-          text: heard.model.composer.drafts[THREAD_DRAFT]?.text,
-          attachments: heard.model.composer.drafts[THREAD_DRAFT]?.attachments,
-          tray: readyIds(heard.model.composer.attachments, THREAD_DRAFT),
+          sent: names(heard).filter((name) => name === nameOf(SendOutboxItem)),
+          restored: restored(heard.model),
           notice: heard.model.notice,
         };
       }).pipe(Effect.provide(KeyValueStore.layerMemory))
@@ -1126,9 +1178,13 @@ describe("the outbox in two tabs", () => {
       outbox: [],
       stored: [],
       sent: [],
-      text: "message request-1 $review",
-      attachments: [attachedRef.id],
-      tray: [attachedRef.id],
+      restored: [
+        {
+          to: "draft",
+          text: "message request-1 $review",
+          attachments: [attachedRef.id],
+        },
+      ],
       notice: Option.some(CLEARED_NOTICE),
     });
   });
@@ -1144,8 +1200,8 @@ describe("the outbox in two tabs", () => {
         yield* runSaves(
           update(
             connectingModel,
-            Message.GotComposerMessage({
-              message: ComposerMessage.PreparedTurn({
+            Message.GotComposerEvent({
+              event: ComposerEvents.Submitted({
                 draftKey: THREAD_DRAFT,
                 item: attachedTurn,
                 navigateTo: Option.none(),
@@ -1164,7 +1220,7 @@ describe("the outbox in two tabs", () => {
         return {
           adopted: adopted.outboxAdopted,
           outbox: heard.model.outbox.map(outboxKey),
-          text: heard.model.composer.drafts[THREAD_DRAFT]?.text,
+          restored: restored(heard.model),
           notice: heard.model.notice,
         };
       }).pipe(Effect.provide(KeyValueStore.layerMemory))
@@ -1173,7 +1229,7 @@ describe("the outbox in two tabs", () => {
     expect(result).toStrictEqual({
       adopted: ["request-1"],
       outbox: [],
-      text: undefined,
+      restored: [],
       notice: Option.none(),
     });
   });
@@ -1187,8 +1243,8 @@ describe("the outbox in two tabs", () => {
           // The brain is live: the turn is sent, and its answer has not come when the clear lands.
           const sent = update(
             liveModel(0),
-            Message.GotComposerMessage({
-              message: ComposerMessage.PreparedTurn({
+            Message.GotComposerEvent({
+              event: ComposerEvents.Submitted({
                 draftKey: THREAD_DRAFT,
                 item: attachedTurn,
                 navigateTo: Option.none(),
@@ -1206,17 +1262,11 @@ describe("the outbox in two tabs", () => {
 
           const heard = (yield* hearOutbox(tab)).model;
 
-          const draftOf = (current: Model) => ({
-            outbox: current.outbox.map(outboxKey),
-            text: current.composer.drafts[THREAD_DRAFT]?.text,
-            notice: current.notice,
-          });
-
           // The connection drops before the answer: the next live one sends the same turn again.
           const reconnected = Array.reduce(
             [
               Message.ElapsedBackoff({ epoch: 0, attempt: 1 }),
-              Message.AcquiredConnection(),
+              Message.AcquiredConnection({ epoch: 1 }),
               Message.SucceededHello({ epoch: 1, hello }),
               Message.ReceivedShellItem({ epoch: 1, item: synchronizedItem }),
             ],
@@ -1252,8 +1302,8 @@ describe("the outbox in two tabs", () => {
                 })
               ).model
             ),
-            resent: (reconnected.commands ?? []).flatMap((command) =>
-              command.name === SendOutboxItem.name ? [command.args] : []
+            resent: reconnected.commands.flatMap((command) =>
+              command.name === nameOf(SendOutboxItem) ? [command.args] : []
             ),
           };
         }).pipe(Effect.provide(KeyValueStore.layerMemory))
@@ -1262,15 +1312,21 @@ describe("the outbox in two tabs", () => {
     expect({ acknowledged, atClear, refused, resent }).toStrictEqual({
       atClear: {
         outbox: ["request-1"],
-        text: undefined,
+        restored: [],
         notice: Option.none(),
         inFlight: ["request-1"],
         sent: ["request-1"],
       },
-      acknowledged: { outbox: [], text: undefined, notice: Option.none() },
+      acknowledged: { outbox: [], restored: [], notice: Option.none() },
       refused: {
         outbox: [],
-        text: "message request-1 $review",
+        restored: [
+          {
+            to: "draft",
+            text: "message request-1 $review",
+            attachments: [attachedRef.id],
+          },
+        ],
         notice: Option.some("Thread 01890a5d is archived."),
       },
       // The same item, so the same `requestId`.
@@ -1402,13 +1458,10 @@ describe("this tab's turns in two tabs", () => {
         yield* runSaves(refused);
 
         return {
-          sent: (heard.commands ?? []).map(({ name }) => name),
-          draft:
-            refused.model.composer.drafts[
-              "thread:01890a5d-ac96-774b-bcce-b302099a8057"
-            ]?.text,
+          sent: names(heard),
+          restored: restored(refused.model),
           sentAgain: names(refused).filter(
-            (name) => name === SendOutboxItem.name
+            (name) => name === nameOf(SendOutboxItem)
           ),
           stored: (yield* storedOutbox).map(outboxKey),
         };
@@ -1416,8 +1469,8 @@ describe("this tab's turns in two tabs", () => {
     );
 
     expect(result).toStrictEqual({
-      sent: [SendOutboxItem.name],
-      draft: undefined,
+      sent: [nameOf(SendOutboxItem)],
+      restored: [],
       sentAgain: [],
       stored: ["request-1"],
     });
@@ -1432,7 +1485,7 @@ describe("this tab's turns in two tabs", () => {
         const onThread: Model = {
           ...liveModel(0),
           route: AppRoute.Thread({
-            threadId: "01890a5d-ac96-774b-bcce-b302099a8057",
+            params: { threadId: ThreadId.make(THREAD) },
           }),
         };
 
@@ -1449,7 +1502,11 @@ describe("this tab's turns in two tabs", () => {
           })
         );
 
-        return refused.model.thread.timeline.queuedSends;
+        return queuedSendsFor(
+          refused.model,
+          refused.model.thread,
+          routedThreadId(refused.model.route)
+        );
       }).pipe(Effect.provide(KeyValueStore.layerMemory))
     );
 
@@ -1458,6 +1515,8 @@ describe("this tab's turns in two tabs", () => {
 });
 
 describe("a turn the brain refuses", () => {
+  const threadKey = "thread:01890a5d-ac96-774b-bcce-b302099a8057";
+
   const ref = {
     id: AttachmentId.make("att_1"),
     name: "notes.pdf",
@@ -1468,14 +1527,12 @@ describe("a turn the brain refuses", () => {
   };
 
   it("goes back into its thread's draft with its attachment, and the notice can be dismissed", () => {
-    const threadKey = "thread:01890a5d-ac96-774b-bcce-b302099a8057";
-
     story(
       update,
       given(liveModel(0)),
       message(
-        Message.GotComposerMessage({
-          message: ComposerMessage.PreparedTurn({
+        Message.GotComposerEvent({
+          event: ComposerEvents.Submitted({
             draftKey: threadKey,
             item: first,
             navigateTo: Option.none(),
@@ -1483,18 +1540,7 @@ describe("a turn the brain refuses", () => {
           }),
         })
       ),
-      Command.resolveAll(
-        [SaveOutbox, savedAs([first])],
-        [
-          SaveDrafts,
-          ComposerMessage.CompletedSaveDrafts({
-            version: 1,
-            written: {},
-            stored: Option.some({}),
-            read: Option.none(),
-          }),
-        ]
-      ),
+      Command.resolve(SaveOutbox, savedAs([first])),
       Command.resolve(
         SendOutboxItem,
         Message.FailedOutboxItem({
@@ -1505,27 +1551,16 @@ describe("a turn the brain refuses", () => {
           message: "Thread 01890a5d does not exist.",
         })
       ),
-      Command.resolveAll(
-        [SaveOutbox, savedAs([])],
-        [
-          SaveReady,
-          AttachmentsMessage.CompletedSave({
-            base: {},
-            written: { [threadKey]: [ref] },
-            stored: Option.some({ [threadKey]: [ref] }),
-            read: Option.none(),
-          }),
-        ]
-      ),
+      Command.resolve(SaveOutbox, savedAs([])),
       model((current) => {
         expect({
-          text: current.composer.drafts[threadKey]?.text,
-          tray: readyIds(current.composer.attachments, threadKey),
+          restored: restored(current),
           sent: current.sentTurns,
           notice: current.notice,
         }).toStrictEqual({
-          text: "message request-1",
-          tray: [ref.id],
+          restored: [
+            { to: "draft", text: "message request-1", attachments: [ref.id] },
+          ],
           sent: {},
           notice: Option.some("Thread 01890a5d does not exist."),
         });
@@ -1538,25 +1573,18 @@ describe("a turn the brain refuses", () => {
   });
 
   it("goes back into the composer with its attachment when sent from the composer on the scratch thread's page", () => {
-    const threadKey = "thread:01890a5d-ac96-774b-bcce-b302099a8057";
-
     story(
       update,
       given({
         ...liveModel(0),
-        nextShell: {
-          ...liveModel(0).nextShell,
-          scratch: {
-            ...liveModel(0).nextShell.scratch,
-            threadId: Option.some(
-              ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057")
-            ),
-          },
+        scratch: {
+          isOpen: false,
+          threadId: Option.some(ThreadId.make(THREAD)),
         },
       }),
       message(
-        Message.GotComposerMessage({
-          message: ComposerMessage.PreparedTurn({
+        Message.GotComposerEvent({
+          event: ComposerEvents.Submitted({
             draftKey: threadKey,
             item: first,
             navigateTo: Option.none(),
@@ -1564,18 +1592,7 @@ describe("a turn the brain refuses", () => {
           }),
         })
       ),
-      Command.resolveAll(
-        [SaveOutbox, savedAs([first])],
-        [
-          SaveDrafts,
-          ComposerMessage.CompletedSaveDrafts({
-            version: 1,
-            written: {},
-            stored: Option.some({}),
-            read: Option.none(),
-          }),
-        ]
-      ),
+      Command.resolve(SaveOutbox, savedAs([first])),
       Command.resolve(
         SendOutboxItem,
         Message.FailedOutboxItem({
@@ -1586,27 +1603,16 @@ describe("a turn the brain refuses", () => {
           message: "Thread 01890a5d does not exist.",
         })
       ),
-      Command.resolveAll(
-        [SaveOutbox, savedAs([])],
-        [
-          SaveReady,
-          AttachmentsMessage.CompletedSave({
-            base: {},
-            written: { [threadKey]: [ref] },
-            stored: Option.some({ [threadKey]: [ref] }),
-            read: Option.none(),
-          }),
-        ]
-      ),
+      Command.resolve(SaveOutbox, savedAs([])),
       model((current) => {
         expect({
-          text: current.composer.drafts[threadKey]?.text,
-          tray: readyIds(current.composer.attachments, threadKey),
+          restored: restored(current),
           sent: current.sentTurns,
           notice: current.notice,
         }).toStrictEqual({
-          text: "message request-1",
-          tray: [ref.id],
+          restored: [
+            { to: "draft", text: "message request-1", attachments: [ref.id] },
+          ],
           sent: {},
           notice: Option.some("Thread 01890a5d does not exist."),
         });
@@ -1618,28 +1624,16 @@ describe("a turn the brain refuses", () => {
     const scratchId = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057");
     const live = liveModel(0);
 
-    // The overlay is shown, so the one composer serves it from the next update on.
-    const shown = update(
-      {
-        ...live,
-        nextShell: {
-          ...live.nextShell,
-          scratch: {
-            ...live.nextShell.scratch,
-            isOpen: true,
-            threadId: Option.some(scratchId),
-          },
-        },
-      },
-      Message.GotNextShellMessage({
-        message: NextShellMessage.SettledOverlay(),
-      })
-    ).model;
+    // The overlay is shown, so the one composer serves it.
+    const shown: Model = {
+      ...live,
+      scratch: { isOpen: true, threadId: Option.some(scratchId) },
+    };
 
     const sent = update(
       shown,
-      Message.GotComposerMessage({
-        message: ComposerMessage.PreparedTurn({
+      Message.GotComposerEvent({
+        event: ComposerEvents.Submitted({
           draftKey: "scratch",
           item: first,
           navigateTo: Option.none(),
@@ -1660,23 +1654,19 @@ describe("a turn the brain refuses", () => {
     ).model;
 
     expect({
-      target: shown.composer.context.target._tag,
+      target: composerPropsOf(shown).context.target._tag,
       recorded: Object.values(sent.sentTurns).map((turn) => turn.fromScratch),
-      scratch: refused.composer.drafts.scratch?.text,
-      thread: refused.composer.drafts[`thread:${scratchId}`]?.text,
+      restored: restored(refused),
       sent: refused.sentTurns,
     }).toStrictEqual({
       target: "Scratch",
       recorded: [true],
-      scratch: "message request-1",
-      thread: undefined,
+      restored: [{ to: "scratch", text: "message request-1", attachments: [] }],
       sent: {},
     });
   });
 
   it("goes back into its thread's draft after a reload, when only the outbox kept it", () => {
-    const threadKey = "thread:01890a5d-ac96-774b-bcce-b302099a8057";
-
     // The page reloaded with the turn in the saved outbox; its sent-turn record was in memory.
     story(
       update,
@@ -1697,10 +1687,12 @@ describe("a turn the brain refuses", () => {
       ),
       model((current) => {
         expect({
-          text: current.composer.drafts[threadKey]?.text,
+          restored: restored(current),
           notice: current.notice,
         }).toStrictEqual({
-          text: "message request-1",
+          restored: [
+            { to: "draft", text: "message request-1", attachments: [] },
+          ],
           notice: Option.some("Thread 01890a5d is archived."),
         });
       }),
@@ -1709,8 +1701,6 @@ describe("a turn the brain refuses", () => {
   });
 
   it("goes back into its thread's draft with its attachments after a reload, when only the outbox kept it", async () => {
-    const threadKey = "thread:01890a5d-ac96-774b-bcce-b302099a8057";
-
     // A turn with an attachment and a skill, which its words name.
     const turn = OutboxItem.match(first, {
       Send: ({ input }) =>
@@ -1729,12 +1719,12 @@ describe("a turn the brain refuses", () => {
       Launch: (item) => OutboxItem.Launch(item),
     });
 
-    const restored = await Effect.runPromise(
+    const result = await Effect.runPromise(
       Effect.gen(function* () {
         const sent = update(
           liveModel(0),
-          Message.GotComposerMessage({
-            message: ComposerMessage.PreparedTurn({
+          Message.GotComposerEvent({
+            event: ComposerEvents.Submitted({
               draftKey: threadKey,
               item: turn,
               navigateTo: Option.none(),
@@ -1764,18 +1754,12 @@ describe("a turn the brain refuses", () => {
           })
         ).model;
 
-        return {
-          text: refused.composer.drafts[threadKey]?.text,
-          attachments: refused.composer.drafts[threadKey]?.attachments,
-          tray: readyIds(refused.composer.attachments, threadKey),
-        };
+        return restored(refused);
       }).pipe(Effect.provide(KeyValueStore.layerMemory))
     );
 
-    expect(restored).toStrictEqual({
-      text: "message request-1 $review",
-      attachments: [ref.id],
-      tray: [ref.id],
-    });
+    expect(result).toStrictEqual([
+      { to: "draft", text: "message request-1 $review", attachments: [ref.id] },
+    ]);
   });
 });

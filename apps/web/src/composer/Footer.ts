@@ -6,7 +6,7 @@
 // Stop), their data attributes and class strings, and the measured folding: blocks go icon-only
 // from the last one back, then hide into "More composer controls", then the cluster hides; the
 // measurement reads natural and icon-only widths so a folded block can come back. Changed: the
-// measuring runs in a Foldkit Mount that reports `MeasuredFooter` and client-logic decides the
+// measuring runs in a Mount that reports `MeasuredFooter` and client-logic decides the
 // layout; t3code's traits become one thinking select (pi exposes thinking levels), and the mode
 // select lists the four modes with every one but full access marked as applying later. The classic
 // footer view went with the classic views (W-6): what is left is the measuring Mount and the menus'
@@ -37,9 +37,10 @@ import {
 } from "@cairn/client-logic/RuntimeMode";
 import type { ThinkingLevel } from "@cairn/protocol/Models";
 import { Effect, Option, Queue, Stream } from "effect";
-import { Mount } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { Mount } from "effect/ui";
+import type { Html } from "effect/ui/html";
 
+import type { Child } from "../ui/Child.ts";
 import { Check } from "../ui/Phosphor.ts";
 import { canPickRuntimeMode, runtimeModeOf } from "./Drafts.ts";
 import { icon } from "./Icon.ts";
@@ -162,10 +163,11 @@ const OBSERVED =
  * Measures the footer whenever it, the composer or one of its labels resizes, and reports the
  * widths when they changed. The layout decision is client-logic's, in update.
  */
-export const MeasureFooter = Mount.defineStream("MeasureFooter", {
-  messages: [Message.MeasuredFooter],
-  execute: ({ element }) =>
-    Stream.callback<typeof Message.MeasuredFooter.Type>((queue) =>
+export const MeasureFooter = Mount.makeStream(
+  "MeasureFooter",
+  {},
+  (element: HTMLElement) =>
+    Stream.callback<typeof Message.cases.MeasuredFooter.Type>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           let last = "";
@@ -219,49 +221,48 @@ export const MeasureFooter = Mount.defineStream("MeasureFooter", {
             resize.disconnect();
           })
       ).pipe(Effect.flatMap(() => Effect.never))
-    ),
-});
+    )
+);
 
 /** The footer's foldable blocks, in order: thinking (when the model has levels), then mode. */
 const footerBlocks = (model: Model): ReadonlyArray<"traits" | "mode"> =>
   thinkingLevels(model).length > 0 ? ["traits", "mode"] : ["mode"];
 
-const checkSlot = (h: HtmlBuilder<Message>, checked: boolean): Html =>
+const checkSlot = (h: Html.H<Message>, checked: boolean) =>
   checked
     ? icon(h, Check, "check", "ms-auto size-4")
-    : h.span([h.Class("ms-auto size-4")]);
+    : h.span.class("ms-auto size-4");
 
 const menuItem = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   key: string,
   checked: boolean,
   onClick: Message,
-  label: ReadonlyArray<Html | string>
-): Html =>
-  h.button(
-    [
-      h.Key(key),
-      h.Type("button"),
-      h.Role("menuitemradio"),
-      h.AriaChecked(checked),
-      h.DataAttribute("value", key),
-      h.Class(`${MENU_ITEM_CLASS} w-full text-left`),
-      h.OnClick(onClick),
-    ],
-    [
-      h.span([h.Class("flex min-w-0 flex-1 flex-col")], label),
-      checkSlot(h, checked),
-    ]
-  );
+  label: ReadonlyArray<Child<Message>>
+) =>
+  h.button
+    .key(key)
+    .attrs({
+      type: "button",
+      role: "menuitemradio",
+      "aria-checked": checked ? "true" : "false",
+      "data-value": key,
+    })
+    .class(`${MENU_ITEM_CLASS} w-full text-left`)
+    .on("click", () => onClick)
+    .children(
+      h.span.class("flex min-w-0 flex-1 flex-col").children(...label),
+      checkSlot(h, checked)
+    );
 
-const groupHeading = (h: HtmlBuilder<Message>, text: string): Html =>
-  h.div([h.Class("px-2 py-1.5 font-medium text-ink-2 text-xs")], [text]);
+const groupHeading = (h: Html.H<Message>, text: string) =>
+  h.div.class("px-2 py-1.5 font-medium text-ink-2 text-xs").children(text);
 
 /** The thinking levels the model accepts, as menu rows. */
 export const thinkingItems = (
   model: Model,
-  h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+  h: Html.H<Message>
+): ReadonlyArray<Child<Message>> => {
   const current = resolvedThinking(model);
 
   return thinkingLevels(model).map((level: ThinkingLevel) =>
@@ -278,8 +279,8 @@ export const thinkingItems = (
 /** The four runtime modes, as menu rows; a mode not enforced yet (Auto) says it applies later. */
 export const modeItems = (
   model: Model,
-  h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+  h: Html.H<Message>
+): ReadonlyArray<Child<Message>> => {
   const current = runtimeModeOf(model);
   const editable = canPickRuntimeMode(model);
 
@@ -292,15 +293,14 @@ export const modeItems = (
       current === mode,
       editable ? Message.PickedRuntimeMode({ mode }) : Message.ClosedPopover(),
       [
-        h.span([h.Class("font-medium")], [presentation.label]),
-        h.span(
-          [h.Class("text-ink-2 text-xs")],
-          [
+        h.span.class("font-medium").children(presentation.label),
+        h.span
+          .class("text-ink-2 text-xs")
+          .children(
             presentation.isEnforced
               ? presentation.description
-              : `${presentation.description} ${LATER_PHASE_NOTE}.`,
-          ]
-        ),
+              : `${presentation.description} ${LATER_PHASE_NOTE}.`
+          ),
       ]
     );
   });
@@ -309,8 +309,8 @@ export const modeItems = (
 /** The overflow menu: the blocks the footer hid, under their headings. */
 export const overflowItems = (
   model: Model,
-  h: HtmlBuilder<Message>
-): ReadonlyArray<Html> => {
+  h: Html.H<Message>
+): ReadonlyArray<Child<Message>> => {
   const blocks = footerBlocks(model);
   const hidden = blocks.slice(blocks.length - model.footer.layout.hiddenCount);
 

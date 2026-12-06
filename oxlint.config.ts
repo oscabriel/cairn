@@ -1,5 +1,4 @@
 import { recommended as effectRecommended } from "@effect/tsgo/oxlint-presets";
-import foldkitRecommended from "@foldkit/oxlint-plugin/recommended.json" with { type: "json" };
 import { defineConfig } from "oxlint";
 import core from "ultracite/oxlint/core";
 import vitest from "ultracite/oxlint/vitest";
@@ -21,37 +20,6 @@ const vitestForEffect = {
     },
   })),
 };
-
-// Foldkit's recommended rules, scoped to the web client. `denyWarnings` is on, so every severity
-// must be error or off; a plugin bump that introduces "warn" stops here until it is mapped.
-const foldkitScope = (pattern: string) => `apps/web/src/${pattern}`;
-
-const foldkitSeverity = ([rule, severity]: readonly [string, string]) => {
-  if (severity === "error" || severity === "off") {
-    return [rule, severity] as const;
-  }
-
-  throw new Error(
-    `@foldkit/oxlint-plugin/recommended.json sets ${rule} to ${severity}. Map that severity in oxlint.config.ts before bumping the plugin.`
-  );
-};
-
-const foldkitRules = (rules: Readonly<Record<string, string>>) =>
-  Object.fromEntries(Object.entries(rules).map(foldkitSeverity));
-
-const foldkitOverrides = [
-  {
-    files: [foldkitScope("**/*.ts")],
-    rules: foldkitRules(foldkitRecommended.rules),
-  },
-  ...foldkitRecommended.overrides.map(
-    ({ excludeFiles = [], files, rules }) => ({
-      excludeFiles: excludeFiles.map(foldkitScope),
-      files: files.map(foldkitScope),
-      rules: foldkitRules(rules),
-    })
-  ),
-];
 
 // Library boundaries (coding standard S42 as amended, plan D54). Each library may be imported only
 // in its zone; everywhere else the import fails lint. Overrides do not merge a rule's options, so
@@ -299,7 +267,6 @@ export default defineConfig({
     "tools/oxlint/anti-slop/**",
   ],
   jsPlugins: [
-    { name: "foldkit", specifier: "@foldkit/oxlint-plugin" },
     { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
     { name: "automation", specifier: "./tools/oxlint/automation/index.ts" },
     {
@@ -355,11 +322,9 @@ export default defineConfig({
       ],
       rules: { "automation/no-raw-test-limit": "error" },
     },
-    ...foldkitOverrides,
     ...boundaryOverrides,
     {
-      // Foldkit's page folders re-export Model, Message, update and view from an index.ts by
-      // convention (its oxlint plugin and docs assume it); barrels stay banned everywhere else.
+      // Page folders may re-export their component entry from an index.ts; barrels stay banned elsewhere.
       files: ["apps/web/src/page/**/index.ts"],
       rules: { "oxc/no-barrel-file": "off" },
     },

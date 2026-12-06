@@ -22,6 +22,8 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Owner**: The one Tailscale login Cairn admits (`oscabriel@github`), written to `~/.config/cairn/cairn.json` at install and compared exactly. Only the owner's untagged nodes get in.
 
+**Owner component**: A headless `effect/ui` component mounted at the root for the page's whole life that shares state (`shares`) to descendants (`reads`): settings, push and attachments. _Avoid_: bare "owner" (that word is the Tailscale login).
+
 **Live worktree**: `~/Developer/projects/cairn-live`, the detached checkout `cairn.service` runs from. Only `ops/cairn/deploy.sh` moves it.
 
 **Agent dir**: pi's own configuration folder (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`): settings, skills, packages and `auth.json`. The brain reads it through pi's own classes and never writes it, which `judges/pi-readonly.sh` judges.

@@ -665,6 +665,53 @@ const shellChecks = async (browser: Browser, hero: string) => {
         async (page) => {
           const overlay = page.getByTestId("scratch-overlay");
 
+          // The page's scroll: whether its scroller (`<html>` when it clips, else `<body>`, as
+          // `effect/ui/kit`'s modal lock picks it) can scroll, and the inline overflow styles a
+          // lock leaves on both. The app's body never scrolls, so the kit's Dialog adds no style
+          // of its own; whatever a lock adds must be gone once the overlay closes.
+          const pageScroll = async () =>
+            await page.evaluate(() => {
+              const html = document.documentElement;
+
+              const htmlStyle = getComputedStyle(html);
+
+              const clips = /auto|scroll|overlay|hidden|clip/u.test(
+                htmlStyle.overflow + htmlStyle.overflowY + htmlStyle.overflowX
+              );
+
+              const scroller = clips ? html : document.body;
+
+              return {
+                scrolls: !/hidden|clip/u.test(
+                  getComputedStyle(scroller).overflowY
+                ),
+                inline: [
+                  html.style.overflowX,
+                  html.style.overflowY,
+                  html.style.scrollbarGutter,
+                  document.body.style.overflowX,
+                  document.body.style.overflowY,
+                  document.body.style.height,
+                  document.body.style.width,
+                ].join("|"),
+              };
+            });
+
+          const scrollBefore = await pageScroll();
+
+          const inertControls = async () =>
+            await page.evaluate(
+              () =>
+                [
+                  ...document.querySelectorAll(
+                    'a[href],button,input,textarea,select,[tabindex],[contenteditable="true"]'
+                  ),
+                ].filter((control) => control.closest("[inert]") !== null)
+                  .length
+            );
+
+          const inertBefore = await inertControls();
+
           // On a desktop the shortcut comes while typing in the main composer, which keeps its
           // words; the overlay takes the keyboard. The phone has no shortcut: its header's button
           // opens the overlay.
@@ -680,13 +727,9 @@ const shellChecks = async (browser: Browser, hero: string) => {
           const box = await overlay.boundingBox();
           const empty = await overlay.getByTestId("scratch-empty").count();
 
-          // The page's scroll lock is foldkit's, on <html>; the body is always overflow hidden.
-          const scrollLocked = async () =>
-            await page.evaluate(
-              () => document.documentElement.style.overflow === "hidden"
-            );
+          const whileOpen = await pageScroll();
 
-          const lockedWhileOpen = await scrollLocked();
+          const lockedWhileOpen = !whileOpen.scrolls;
 
           // A real dialog (U-12) holding the real composer (U-16): modal and named, the page
           // behind it inert, focus in it, Tab kept inside it, and one editor on the page, the
@@ -697,15 +740,27 @@ const shellChecks = async (browser: Browser, hero: string) => {
                 '[data-testid="scratch-overlay"]'
               );
 
-              const dialog = panel?.closest("dialog") ?? null;
+              // The kit's Dialog draws its popup as an element with the dialog role, in the top
+              // layer's portal; the overlay's own element is that popup.
+              const dialog = panel?.closest('[role="dialog"]') ?? null;
+
+              // The page behind is inert: every control outside the dialog sits in an inert
+              // subtree. The kit leaves live regions (the header's connection status) readable, so
+              // their ancestors, the inset among them, are not inert themselves.
+              const behind = [
+                ...document.querySelectorAll(
+                  'a[href],button,input,textarea,select,[tabindex],[contenteditable="true"]'
+                ),
+              ].filter((control) => dialog?.contains(control) !== true);
 
               return {
                 modal: dialog?.getAttribute("aria-modal") === "true",
                 named: (dialog?.getAttribute("aria-labelledby") ?? "") !== "",
                 inert:
-                  document
-                    .querySelector('[data-slot="sidebar-inset"]')
-                    ?.closest("[inert]") !== null,
+                  behind.length > 0 &&
+                  behind.every(
+                    (control) => control.closest("[inert]") !== null
+                  ),
                 focused:
                   dialog !== null && dialog.contains(document.activeElement),
                 onEditor:
@@ -784,12 +839,12 @@ const shellChecks = async (browser: Browser, hero: string) => {
           const composerText = await editor(page).inputValue();
           const inComposer = composerText.includes(words);
 
+          const afterClose = await pageScroll();
+
           const released =
             lockedWhileOpen &&
-            (await page
-              .locator('[data-slot="sidebar-inset"]')
-              .evaluate((main) => main.closest("[inert]") === null)) &&
-            !(await scrollLocked());
+            (await inertControls()) === inertBefore &&
+            afterClose.inline === scrollBefore.inline;
 
           await (width === 390
             ? page.getByTestId("open-scratch").click()
@@ -900,16 +955,25 @@ const shellChecks = async (browser: Browser, hero: string) => {
         .evaluate(
           (field) =>
             document.activeElement === field &&
-            field.closest("dialog")?.getAttribute("role") === "alertdialog" &&
-            field.closest("dialog")?.getAttribute("aria-modal") === "true"
+            field
+              .closest('[role="alertdialog"]')
+              ?.getAttribute("aria-modal") === "true"
         );
 
       await page.keyboard.press("Escape");
       await confirm.waitFor({ state: "detached", timeout: 5000 });
 
+      // The kit's Dialog restores focus on the next animation frame after unmount.
       const returned = await page
-        .getByTestId("refresh-project-thread")
-        .evaluate((button) => document.activeElement === button);
+        .waitForFunction(
+          () =>
+            document.activeElement ===
+            document.querySelector('[data-testid="refresh-project-thread"]'),
+          undefined,
+          { timeout: 1000 }
+        )
+        .then(() => true)
+        .catch(() => false);
 
       await page.getByTestId("refresh-project-thread").click();
       await confirm.waitFor({ state: "visible", timeout: 5000 });

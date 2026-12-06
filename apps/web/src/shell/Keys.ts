@@ -10,27 +10,50 @@
 import {
   formatShortcutLabel,
   KEYBINDINGS,
+  shiftedShortcutKey,
   shortcutsFor,
-  toFoldkitKeys,
 } from "@cairn/client-logic/Keybindings";
-import type { KeybindingCommand } from "@cairn/client-logic/Keybindings";
+import type {
+  KeybindingCommand,
+  KeybindingShortcut,
+} from "@cairn/client-logic/Keybindings";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { Option } from "effect";
-import type { KeyBinding } from "foldkit/dom";
+import type { HtmlKeyboard } from "effect/ui/html";
 
 import { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
 import { sidebarContentOf } from "./View.ts";
 
-/** The table as Foldkit binds it; every binding fires while the user types. */
-export const keyBindings: ReadonlyArray<KeyBinding<Message>> = KEYBINDINGS.map(
-  (binding) => ({
-    keys: toFoldkitKeys(binding.shortcut),
-    whileTyping: "Allow",
-    mapEvent: () => Message.PressedShortcut({ command: binding.command }),
-  })
-);
+/**
+ * The key `KeyboardEvent.key` reports for `shortcut`: a shifted punctuation key is the character
+ * Shift types on a US layout, and a shifted letter is its capital.
+ */
+export const pressedKeyOf = (shortcut: KeybindingShortcut): string => {
+  const key = shiftedShortcutKey(shortcut);
+
+  return shortcut.shiftKey && /^[a-z]$/u.test(key) ? key.toUpperCase() : key;
+};
+
+/** Both letter cases for a letter key (CapsLock and macOS Cmd+Shift vary case), else `[key]`. */
+const letterCases = (key: string): ReadonlyArray<string> =>
+  /^[a-z]$/iu.test(key) ? [key.toLowerCase(), key.toUpperCase()] : [key];
+
+/** The table as rows of `HtmlSubscription.shortcuts`; every binding fires while the user types. */
+export const keyBindings: ReadonlyArray<HtmlKeyboard.Shortcut<Message>> =
+  KEYBINDINGS.flatMap((binding) =>
+    letterCases(pressedKeyOf(binding.shortcut)).map((key) => ({
+      key,
+      message: Message.PressedShortcut({ command: binding.command }),
+      mod: binding.shortcut.modKey,
+      ctrl: binding.shortcut.ctrlKey,
+      meta: binding.shortcut.metaKey,
+      alt: binding.shortcut.altKey,
+      shift: binding.shortcut.shiftKey,
+      whileTyping: true,
+    }))
+  );
 
 /**
  * A row the sidebar list draws: its thread, and the earlier project thread it opens read only when

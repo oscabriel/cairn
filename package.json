@@ -34,7 +34,6 @@
   "devDependencies": {
     "@effect/tsgo": "catalog:",
     "@effect/vitest": "catalog:",
-    "@foldkit/oxlint-plugin": "catalog:",
     "@oxlint/plugins": "catalog:",
     "@types/node": "26.6.11",
     "happy-dom": "catalog:",

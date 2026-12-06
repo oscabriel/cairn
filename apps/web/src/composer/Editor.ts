@@ -3,11 +3,12 @@
 // editor can replace this file alone.
 //
 // Ported in part from cairn-v1, apps/web/src/mounts.ts (`ComposerInput`) at 1a5cd4a: the keydown
-// rules that a Foldkit attribute cannot express (IME, key repeat, the soft keyboard, mod+shift+V) run
-// in a Mount on the textarea. Changed: the send rules are client-logic's port of t3code
-// (`composerSubmissionIntentForKey`), read against flags the view writes as data attributes, so
-// the Mount needs no Model; the text itself reaches the Model through `OnInput`, synchronously, as in
-// the S2 spike that passed the typing gate, and the Mount reports only the selection.
+// rules that a view's event handler cannot express (IME, key repeat, the soft keyboard,
+// mod+shift+V) run in a Mount on the textarea. Changed: the send rules are client-logic's port of
+// t3code (`composerSubmissionIntentForKey`), read against flags the view writes as data
+// attributes, so the Mount needs no Model; the text itself reaches the Model through the `input`
+// handler, synchronously, as in the S2 spike that passed the typing gate, and the Mount reports
+// only the selection.
 
 import {
   composerSubmissionIntentForKey,
@@ -17,15 +18,17 @@ import {
 import type { ComposerKeyEvent } from "@cairn/client-logic/ComposerLogic";
 import { isPasteAsTextShortcut } from "@cairn/client-logic/TextPaste";
 import { Effect, Option, Queue, Schema, Stream } from "effect";
-import { Command, Mount } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import { afterPaint } from "foldkit/render";
+import { Command, Component, Mount } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 
 import { Message } from "./Message.ts";
 import type { MenuKey } from "./Message.ts";
 
 /** The editor's test id; judges and Commands find the live element by it. */
 export const EDITOR_TEST_ID = "composer-editor";
+
+/** The editor textarea's ref, for post-commit focus. */
+export const EDITOR_REF = Html.ref("ComposerEditor", "textarea");
 
 const EDITOR_SELECTOR = `[data-testid="${EDITOR_TEST_ID}"]`;
 
@@ -150,169 +153,169 @@ const keydownMessage = (
   return Option.none();
 };
 
-type EditorMessage =
-  | typeof Message.ChangedSelection.Type
-  | typeof Message.PressedSubmitKey.Type
-  | typeof Message.PressedMenuKey.Type
-  | typeof Message.PressedHistoryKey.Type
-  | typeof Message.FocusedEditor.Type
-  | typeof Message.BlurredEditor.Type;
+/** What the editor's Mount reports. */
+export type EditorMessage =
+  | typeof Message.cases.ChangedSelection.Type
+  | typeof Message.cases.PressedSubmitKey.Type
+  | typeof Message.cases.PressedMenuKey.Type
+  | typeof Message.cases.PressedHistoryKey.Type
+  | typeof Message.cases.FocusedEditor.Type
+  | typeof Message.cases.BlurredEditor.Type;
 
 /** How long after mod+shift+V a paste counts as "keep it as text". */
 const PASTE_AS_TEXT_WINDOW_MS = 1000;
 
 /**
- * The textarea's behaviour Foldkit's attributes cannot express: the send, menu and history keys
- * (read against the flags the view writes), the selection after every edit or caret move, focus,
- * and the mod+shift+V window that 3B's paste handling reads from `data-paste-as-text-until`.
+ * The textarea's behaviour a view's handlers cannot express: the send, menu and history keys (read
+ * against the flags the view writes), the selection after every edit or caret move, focus, and the
+ * mod+shift+V window that 3B's paste handling reads from `data-paste-as-text-until`. Runs until the
+ * element goes.
  */
-export const ComposerInput = Mount.defineStream("ComposerInput", {
-  messages: [
-    Message.ChangedSelection,
-    Message.PressedSubmitKey,
-    Message.PressedMenuKey,
-    Message.PressedHistoryKey,
-    Message.FocusedEditor,
-    Message.BlurredEditor,
-  ],
-  execute: ({ element }) =>
-    Stream.callback<EditorMessage>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const listeners: Array<readonly [string, (event: Event) => void]> =
-            [];
+export const editorInput = (
+  element: HTMLElement
+): Stream.Stream<EditorMessage> =>
+  Stream.callback<EditorMessage>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const listeners: Array<readonly [string, (event: Event) => void]> = [];
 
-          let last = { start: -1, end: -1 };
+        let last = { start: -1, end: -1 };
 
-          // A press that moves focus off the editor (a mouse down on Send) reports the blur only
-          // once it ends, a task later so its click lands first: the blur lets a request card the
-          // typing guard held take the composer's slot on the phone, and a card drawn mid-press
-          // would take the click meant for Send (W-1). A blur with no press under way, or one
-          // that a touch tap makes after its pointer is up, is reported at once.
-          let pressing = false;
-          let blurWaiting = false;
-          let blurTimeout: ReturnType<typeof setTimeout> | undefined;
+        // A press that moves focus off the editor (a mouse down on Send) reports the blur only
+        // once it ends, a task later so its click lands first: the blur lets a request card the
+        // typing guard held take the composer's slot on the phone, and a card drawn mid-press
+        // would take the click meant for Send (W-1). A blur with no press under way, or one
+        // that a touch tap makes after its pointer is up, is reported at once.
+        let pressing = false;
+        let blurWaiting = false;
+        let blurTimeout: ReturnType<typeof setTimeout> | undefined;
 
-          const endPress = () => {
-            pressing = false;
+        const endPress = () => {
+          pressing = false;
 
-            if (!blurWaiting) {
+          if (!blurWaiting) {
+            return;
+          }
+
+          blurWaiting = false;
+          blurTimeout = setTimeout(() => {
+            if (document.activeElement !== element) {
+              Queue.offerUnsafe(queue, Message.BlurredEditor());
+            }
+          }, 0);
+        };
+
+        const pressListeners: ReadonlyArray<
+          readonly [string, (event: Event) => void]
+        > = [
+          [
+            "pointerdown",
+            () => {
+              pressing = true;
+            },
+          ],
+          ["pointerup", endPress],
+          ["pointercancel", endPress],
+        ];
+
+        if (element instanceof HTMLTextAreaElement) {
+          const reportSelection = () => {
+            const current = {
+              start: element.selectionStart,
+              end: element.selectionEnd,
+            };
+
+            if (current.start !== last.start || current.end !== last.end) {
+              last = current;
+              Queue.offerUnsafe(queue, Message.ChangedSelection(current));
+            }
+          };
+
+          const onKeyDown = (event: Event) => {
+            if (!(event instanceof KeyboardEvent)) {
               return;
             }
 
-            blurWaiting = false;
-            blurTimeout = setTimeout(() => {
-              if (document.activeElement !== element) {
-                Queue.offerUnsafe(queue, Message.BlurredEditor());
+            if (isPasteAsTextShortcut(event, readFlags(element).isMac)) {
+              element.dataset.pasteAsTextUntil = String(
+                event.timeStamp + PASTE_AS_TEXT_WINDOW_MS
+              );
+
+              return;
+            }
+
+            const decided = keydownMessage(element, event);
+
+            if (Option.isSome(decided)) {
+              const [message, prevent] = decided.value;
+
+              if (prevent) {
+                event.preventDefault();
               }
-            }, 0);
+
+              Queue.offerUnsafe(queue, message);
+            }
           };
 
-          const pressListeners: ReadonlyArray<
-            readonly [string, (event: Event) => void]
-          > = [
+          listeners.push(
+            ["input", reportSelection],
+            ["select", reportSelection],
+            ["keyup", reportSelection],
+            ["pointerup", reportSelection],
+            ["keydown", onKeyDown],
             [
-              "pointerdown",
+              "focus",
               () => {
-                pressing = true;
+                blurWaiting = false;
+                Queue.offerUnsafe(queue, Message.FocusedEditor());
               },
             ],
-            ["pointerup", endPress],
-            ["pointercancel", endPress],
-          ];
+            [
+              "blur",
+              () => {
+                if (pressing) {
+                  blurWaiting = true;
 
-          if (element instanceof HTMLTextAreaElement) {
-            const reportSelection = () => {
-              const current = {
-                start: element.selectionStart,
-                end: element.selectionEnd,
-              };
-
-              if (current.start !== last.start || current.end !== last.end) {
-                last = current;
-                Queue.offerUnsafe(queue, Message.ChangedSelection(current));
-              }
-            };
-
-            const onKeyDown = (event: Event) => {
-              if (!(event instanceof KeyboardEvent)) {
-                return;
-              }
-
-              if (isPasteAsTextShortcut(event, readFlags(element).isMac)) {
-                element.dataset.pasteAsTextUntil = String(
-                  event.timeStamp + PASTE_AS_TEXT_WINDOW_MS
-                );
-
-                return;
-              }
-
-              const decided = keydownMessage(element, event);
-
-              if (Option.isSome(decided)) {
-                const [message, prevent] = decided.value;
-
-                if (prevent) {
-                  event.preventDefault();
+                  return;
                 }
 
-                Queue.offerUnsafe(queue, message);
-              }
-            };
+                Queue.offerUnsafe(queue, Message.BlurredEditor());
+              },
+            ]
+          );
 
-            listeners.push(
-              ["input", reportSelection],
-              ["select", reportSelection],
-              ["keyup", reportSelection],
-              ["pointerup", reportSelection],
-              ["keydown", onKeyDown],
-              [
-                "focus",
-                () => {
-                  blurWaiting = false;
-                  Queue.offerUnsafe(queue, Message.FocusedEditor());
-                },
-              ],
-              [
-                "blur",
-                () => {
-                  if (pressing) {
-                    blurWaiting = true;
-
-                    return;
-                  }
-
-                  Queue.offerUnsafe(queue, Message.BlurredEditor());
-                },
-              ]
-            );
-
-            for (const [type, listener] of listeners) {
-              element.addEventListener(type, listener);
-            }
-
-            for (const [type, listener] of pressListeners) {
-              window.addEventListener(type, listener, { capture: true });
-            }
+          for (const [type, listener] of listeners) {
+            element.addEventListener(type, listener);
           }
 
-          return { listeners, pressListeners, blurTimeout: () => blurTimeout };
-        }),
-        ({ blurTimeout: pendingBlur, listeners, pressListeners }) =>
-          Effect.sync(() => {
-            clearTimeout(pendingBlur());
+          for (const [type, listener] of pressListeners) {
+            window.addEventListener(type, listener, { capture: true });
+          }
+        }
 
-            for (const [type, listener] of listeners) {
-              element.removeEventListener(type, listener);
-            }
+        return { listeners, pressListeners, blurTimeout: () => blurTimeout };
+      }),
+      ({ blurTimeout: pendingBlur, listeners, pressListeners }) =>
+        Effect.sync(() => {
+          clearTimeout(pendingBlur());
 
-            for (const [type, listener] of pressListeners) {
-              window.removeEventListener(type, listener, { capture: true });
-            }
-          })
-      ).pipe(Effect.flatMap(() => Effect.never))
-    ),
-});
+          for (const [type, listener] of listeners) {
+            element.removeEventListener(type, listener);
+          }
+
+          for (const [type, listener] of pressListeners) {
+            window.removeEventListener(type, listener, { capture: true });
+          }
+        })
+    ).pipe(Effect.flatMap(() => Effect.never))
+  );
+
+/** The editor's Mount: `editorInput` on the textarea. */
+export const ComposerInput = Mount.makeStream(
+  "ComposerInput",
+  {},
+  (element: HTMLElement) => editorInput(element)
+);
 
 const liveEditor = Effect.sync(() =>
   Option.fromNullishOr(
@@ -324,10 +327,10 @@ const liveEditor = Effect.sync(() =>
  * Puts `value` in the live editor with the caret at `cursor`, and focuses it. A menu pick or a
  * recalled prompt must place the caret, which a re-render of the value alone cannot.
  */
-export const SetEditorValue = Command.define("SetEditorValue", {
-  args: { value: Schema.String, cursor: Schema.Int },
-  messages: [Message.CompletedEditorCommand],
-  execute: ({ cursor, value }) =>
+export const SetEditorValue = Command.make(
+  "cairn/composer/SetEditorValue",
+  { args: { value: Schema.String, cursor: Schema.Int } },
+  ({ cursor, value }) =>
     Effect.map(liveEditor, (editor) => {
       Option.map(editor, (element) => {
         if (element.value !== value) {
@@ -338,42 +341,17 @@ export const SetEditorValue = Command.define("SetEditorValue", {
         element.setSelectionRange(cursor, cursor);
       });
 
-      return Message.CompletedEditorCommand();
-    }),
-});
-
-/** Focuses the editor, keeping its selection. */
-export const FocusEditor = Command.define("FocusEditor", {
-  messages: [Message.CompletedEditorCommand],
-  execute: Effect.map(liveEditor, (editor) => {
-    Option.map(editor, (element) => {
-      element.focus();
-    });
-
-    return Message.CompletedEditorCommand();
-  }),
-});
+      return Component.noop;
+    })
+);
 
 /**
- * Puts the keyboard back in the page's editor once the scratch overlay that took it from there has
- * gone: the editor left the page while the overlay showed, so the overlay has nothing to give focus
- * back to. Waits for the patch that brings the editor back, and a frame more, so the overlay has
- * given the page back (no longer inert) first.
+ * Focuses the editor once the render that follows the update commits, keeping its selection.
+ * Used when picking a project, restoring a failed send, opening the scratch overlay, or after the
+ * scratch overlay closes (`PaintedAfterScratch`).
  */
-export const ReturnFocusToEditor = Command.define("ReturnFocusToEditor", {
-  messages: [Message.CompletedEditorCommand],
-  execute: Effect.gen(function* () {
-    yield* afterPaint;
-
-    const editor = yield* liveEditor;
-
-    Option.map(editor, (element) => {
-      element.focus();
-    });
-
-    return Message.CompletedEditorCommand();
-  }),
-});
+export const focusEditor = () =>
+  HtmlCommand.focus(EDITOR_REF, () => Component.noop);
 
 /**
  * One line tall until more is typed. On a coarse pointer the one line is a finger's height, with
@@ -394,53 +372,48 @@ export interface EditorInputs {
   readonly activeOptionId: Option.Option<string>;
 }
 
-/** The editor: the textarea and its placeholder, inside t3code's prompt frame. */
+/**
+ * The editor: the textarea and its placeholder, inside t3code's prompt frame. With `autofocus` the
+ * textarea takes initial focus when the scratch overlay's dialog opens.
+ */
 export const editorView = (
   inputs: EditorInputs,
-  h: HtmlBuilder<Message>
-): Html =>
-  h.div(
-    [
-      h.Class(
-        "relative flow-root font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
-      ),
-    ],
-    [
-      h.textarea([
-        h.AriaLabel("Message"),
-        h.DataAttribute("testid", EDITOR_TEST_ID),
-        h.DataAttribute("menu-open", String(inputs.flags.menuOpen)),
-        h.DataAttribute("draft", String(inputs.flags.isDraft)),
-        h.DataAttribute("running", String(inputs.flags.isRunning)),
-        h.DataAttribute("mac", String(inputs.flags.isMac)),
-        h.DataAttribute("soft-keyboard", String(inputs.flags.softKeyboardOpen)),
-        h.DataAttribute("send-shortcut", inputs.flags.sendShortcut),
-        h.Attribute("aria-autocomplete", "list"),
-        h.AriaExpanded(inputs.flags.menuOpen),
-        ...Option.match(inputs.menuListId, {
-          onNone: () => [],
-          onSome: (id) => [h.AriaControls(id)],
-        }),
-        ...Option.match(inputs.activeOptionId, {
-          onNone: () => [],
-          onSome: (id) => [h.AriaActiveDescendant(id)],
-        }),
-        h.Rows(1),
-        h.Class(EDITOR_CLASS),
-        h.Value(inputs.text),
-        h.OnInput((value) => Message.ChangedDraft({ value })),
-        h.OnMount(ComposerInput()),
-      ]),
+  h: Html.H<Message>,
+  autofocus = false
+) =>
+  h.div
+    .class(
+      "relative flow-root font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)"
+    )
+    .children(
+      h.textarea
+        .ref(EDITOR_REF)
+        .attrs({
+          "aria-label": "Message",
+          "data-testid": EDITOR_TEST_ID,
+          "data-menu-open": String(inputs.flags.menuOpen),
+          "data-draft": String(inputs.flags.isDraft),
+          "data-running": String(inputs.flags.isRunning),
+          "data-mac": String(inputs.flags.isMac),
+          "data-soft-keyboard": String(inputs.flags.softKeyboardOpen),
+          "data-send-shortcut": inputs.flags.sendShortcut,
+          "aria-autocomplete": "list",
+          "aria-expanded": inputs.flags.menuOpen ? "true" : "false",
+          "aria-controls": Option.getOrUndefined(inputs.menuListId),
+          "aria-activedescendant": Option.getOrUndefined(inputs.activeOptionId),
+          rows: "1",
+          autofocus: autofocus ? "" : undefined,
+        })
+        .class(EDITOR_CLASS)
+        .value(inputs.text)
+        .on("input", ({ value }) => Message.ChangedDraft({ value }))
+        .onMount(ComposerInput()),
       inputs.text === "" && inputs.placeholder
-        ? h.div(
-            [
-              h.Attribute("aria-hidden", "true"),
-              h.Class(
-                `pointer-events-none absolute inset-0 truncate leading-relaxed text-ink-3 ${COARSE_LINE_PAD}`
-              ),
-            ],
-            [EDITOR_PLACEHOLDER]
-          )
-        : h.empty,
-    ]
-  );
+        ? h.div
+            .attr("aria-hidden", "true")
+            .class(
+              `pointer-events-none absolute inset-0 truncate leading-relaxed text-ink-3 ${COARSE_LINE_PAD}`
+            )
+            .children(EDITOR_PLACEHOLDER)
+        : null
+    );

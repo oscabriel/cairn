@@ -8,11 +8,10 @@
 // sheet's row), a bare + of the same size adds a project. Cairn's mark, three stacked stones in the
 // ink, heads the rail (the user, 2026-11-14); the favicon and app icons draw the same three.
 
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import type { ProjectId } from "@cairn/protocol/Ids";
 import type { ProjectShell } from "@cairn/protocol/Shell";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { FEEDBACK_MOTION, FOCUS_RING, TYPE } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
@@ -68,43 +67,34 @@ const BUBBLE = classNames(
 // The + tile: bare until the pointer is on it.
 const ADD_TILE = classNames(TILE, "hover:bg-select-2");
 
-const pip = (h: HtmlBuilder<Message>, mark: ProjectMark): Html =>
+const pip = (h: Html.H<Message>, mark: ProjectMark) =>
   mark === "none"
-    ? h.empty
-    : h.span(
-        [
-          h.DataAttribute("testid", "rail-mark"),
-          h.Class(
-            classNames(
-              "absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-(--radius-round) bg-surface-rail",
-              TONE_TEXT[mark === "needs" ? "waiting" : "working"]
-            )
-          ),
-        ],
-        [statusGlyph(h, mark === "needs" ? "needs" : "busy", "small")]
-      );
+    ? null
+    : h.span
+        .attr("data-testid", "rail-mark")
+        .class(
+          classNames(
+            "absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-(--radius-round) bg-surface-rail",
+            TONE_TEXT[mark === "needs" ? "waiting" : "working"]
+          )
+        )
+        .children(statusGlyph(h, mark === "needs" ? "needs" : "busy", "small"));
 
-const face = (
-  h: HtmlBuilder<Message>,
-  bubble: RailBubble
-): ReadonlyArray<Html> => {
+const face = (h: Html.H<Message>, bubble: RailBubble) => {
   const loaded = Option.contains(bubble.favicon, "loaded");
   const missing = Option.contains(bubble.favicon, "missing");
 
-  const letter = h.span(
-    [
-      h.DataAttribute("testid", "rail-letter"),
-      h.AriaHidden(true),
-      h.Class(
-        classNames(
-          "font-(family-name:--font-code) lowercase",
-          TYPE.small,
-          loaded && "invisible"
-        )
-      ),
-    ],
-    [projectLetterOf(bubble.project)]
-  );
+  const letter = h.span
+    .attr("data-testid", "rail-letter")
+    .attr("aria-hidden", "true")
+    .class(
+      classNames(
+        "font-(family-name:--font-code) lowercase",
+        TYPE.small,
+        loaded && "invisible"
+      )
+    )
+    .children(projectLetterOf(bubble.project));
 
   if (missing) {
     return [letter];
@@ -113,123 +103,105 @@ const face = (
   return [
     letter,
     // Shown once it loads; until then, and when the project has none, the letter shows.
-    h.img([
-      h.DataAttribute("testid", "rail-favicon"),
-      h.Src(bubble.faviconUrl),
-      h.Alt(""),
-      h.Draggable(false),
-      h.OnLoad(Message.LoadedFavicon({ projectId: bubble.project.id })),
-      h.OnError(Message.FailedFavicon({ projectId: bubble.project.id })),
-      h.Class(
+    h.img
+      .attr("data-testid", "rail-favicon")
+      .attr("src", bubble.faviconUrl)
+      .attr("alt", "")
+      .attr("draggable", "false")
+      .on("load", Message.LoadedFavicon({ projectId: bubble.project.id }))
+      .on("error", Message.FailedFavicon({ projectId: bubble.project.id }))
+      .class(
         classNames(
           "absolute inset-0 size-full rounded-[calc(var(--radius-small)-1px)] object-cover",
           !loaded && "opacity-0"
         )
       ),
-    ]),
   ];
 };
 
-const bubbleView = (h: HtmlBuilder<Message>, bubble: RailBubble): Html => {
+const bubbleView = (h: Html.H<Message>, bubble: RailBubble) => {
   const words = MARK_WORDS[bubble.mark];
 
-  return h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("testid", "rail-project"),
-      h.AriaLabel(
-        words === ""
-          ? bubble.project.title
-          : `${bubble.project.title}, ${words}`
-      ),
-      h.Title(bubble.project.title),
-      h.DataAttribute(
-        "face",
-        Option.contains(bubble.favicon, "loaded") ? "favicon" : "letter"
-      ),
-      ...onlyIf(bubble.isSelected, h.AriaCurrent("true")),
-      h.OnClick(Message.ClickedProject({ projectId: bubble.project.id })),
-      h.Class(BUBBLE),
-    ],
-    [...face(h, bubble), pip(h, bubble.mark)]
-  );
+  return h.button
+    .attr("type", "button")
+    .attr("data-testid", "rail-project")
+    .attr(
+      "aria-label",
+      words === "" ? bubble.project.title : `${bubble.project.title}, ${words}`
+    )
+    .attr("title", bubble.project.title)
+    .attr(
+      "data-face",
+      Option.contains(bubble.favicon, "loaded") ? "favicon" : "letter"
+    )
+    .attr("aria-current", bubble.isSelected ? "true" : undefined)
+    .on("click", Message.ClickedProject({ projectId: bubble.project.id }))
+    .class(BUBBLE)
+    .children(...face(h, bubble), pip(h, bubble.mark));
 };
 
 /** Cairn's mark: three stones, stacked, in the ink. Decoration: the page's title names the app. */
-const brandMark = (h: HtmlBuilder<Message>, direction: RailDirection): Html =>
-  h.svg(
-    [
-      h.Attribute("viewBox", "0 0 14 14"),
-      h.Attribute("aria-hidden", "true"),
-      h.Attribute("focusable", "false"),
-      h.DataAttribute("testid", "rail-brand"),
-      h.Class(
-        classNames(
-          "size-3.5 shrink-0 fill-current text-ink-1",
-          direction === "column"
-            ? "mt-(--space-2) mb-(--space-2)"
-            : "me-(--space-1)"
-        )
-      ),
-    ],
-    [
-      h.rect([
-        h.Attribute("x", "4"),
-        h.Attribute("y", "0.5"),
-        h.Attribute("width", "6"),
-        h.Attribute("height", "3.5"),
-        h.Attribute("rx", "0.5"),
-      ]),
-      h.rect([
-        h.Attribute("x", "2"),
-        h.Attribute("y", "5.25"),
-        h.Attribute("width", "10"),
-        h.Attribute("height", "3.5"),
-        h.Attribute("rx", "0.5"),
-      ]),
-      h.rect([
-        h.Attribute("x", "0"),
-        h.Attribute("y", "10"),
-        h.Attribute("width", "14"),
-        h.Attribute("height", "3.5"),
-        h.Attribute("rx", "0.5"),
-      ]),
-    ]
-  );
+const brandMark = (h: Html.H<Message>, direction: RailDirection) =>
+  h.svg
+    .attr("viewBox", "0 0 14 14")
+    .attr("aria-hidden", "true")
+    .attr("data-testid", "rail-brand")
+    .class(
+      classNames(
+        "size-3.5 shrink-0 fill-current text-ink-1",
+        direction === "column"
+          ? "mt-(--space-2) mb-(--space-2)"
+          : "me-(--space-1)"
+      )
+    )
+    .children(
+      h.rect
+        .attr("x", "4")
+        .attr("y", "0.5")
+        .attr("width", "6")
+        .attr("height", "3.5")
+        .attr("rx", "0.5"),
+      h.rect
+        .attr("x", "2")
+        .attr("y", "5.25")
+        .attr("width", "10")
+        .attr("height", "3.5")
+        .attr("rx", "0.5"),
+      h.rect
+        .attr("x", "0")
+        .attr("y", "10")
+        .attr("width", "14")
+        .attr("height", "3.5")
+        .attr("rx", "0.5")
+    );
 
 /** The + tile: a project tile's size, with a plus and no box. */
-const addBubble = (h: HtmlBuilder<Message>): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("testid", "rail-add-project"),
-      h.AriaLabel("Add project"),
-      h.Title("Add project"),
-      h.OnClick(Message.ClickedAddProject()),
-      h.Class(ADD_TILE),
-    ],
-    [glyph(h, Plus, "plus", "regular")]
-  );
+const addBubble = (h: Html.H<Message>) =>
+  h.button
+    .attr("type", "button")
+    .attr("data-testid", "rail-add-project")
+    .attr("aria-label", "Add project")
+    .attr("title", "Add project")
+    .on("click", Message.ClickedAddProject())
+    .class(ADD_TILE)
+    .children(glyph(h, Plus, "plus", "regular"));
 
 /** The rail: Cairn's mark, a bubble per folder project, the selected one marked, then the +. */
 export const rail = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   direction: RailDirection,
   bubbles: ReadonlyArray<RailBubble>
-): Html =>
-  h.nav(
-    [
-      h.DataAttribute("testid", "shell-rail"),
-      h.AriaLabel("Projects"),
-      h.Class(
-        direction === "column"
-          ? "flex w-14 shrink-0 flex-col items-center gap-(--space-2) overflow-y-auto border-e border-stroke-1 bg-surface-rail py-(--space-3)"
-          : "flex shrink-0 flex-row items-center gap-(--space-2) overflow-x-auto border-b border-stroke-1 bg-surface-rail px-(--space-4) py-(--space-3)"
-      ),
-    ],
-    [
+) =>
+  h.nav
+    .attr("data-testid", "shell-rail")
+    .attr("aria-label", "Projects")
+    .class(
+      direction === "column"
+        ? "flex w-14 shrink-0 flex-col items-center gap-(--space-2) overflow-y-auto border-e border-stroke-1 bg-surface-rail py-(--space-3)"
+        : "flex shrink-0 flex-row items-center gap-(--space-2) overflow-x-auto border-b border-stroke-1 bg-surface-rail px-(--space-4) py-(--space-3)"
+    )
+    .children(
       brandMark(h, direction),
       ...bubbles.map((bubble) => bubbleView(h, bubble)),
-      addBubble(h),
-    ]
-  );
+      addBubble(h)
+    );

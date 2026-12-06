@@ -43,7 +43,7 @@ export const BOOT_JSON_ELEMENT_ID = "cairn-boot";
 /**
  * The page's Content-Security-Policy. Scripts, styles, fonts and workers come only from Cairn
  * itself and nothing inline runs (the boot JSON is `application/json`, which is data, not script).
- * Foldkit and shiki set inline styles through the CSSOM, which CSP does not govern. Images may be
+ * effect/ui and shiki set inline styles through the CSSOM, which CSP does not govern. Images may be
  * Cairn's own files, composer thumbnails (blob:) and user images (data:). The socket is
  * same-origin; the ws: source is named too, for browsers whose 'self' does not cover it.
  */

@@ -13,9 +13,10 @@
 
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Option } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { buttonClass, buttonDefaults } from "../ui/Button.ts";
+import type { Child } from "../ui/Child.ts";
 import { TYPE, WEIGHT_STRONG } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { glyph, statusGlyph } from "../ui/Glyph.ts";
@@ -46,96 +47,74 @@ export interface HeaderContent {
 }
 
 /** The header band around its parts. */
-export const chatHeaderBand = <M>(
-  h: HtmlBuilder<M>,
-  parts: ReadonlyArray<Html>
-): Html =>
-  h.header(
-    [
-      h.DataAttribute("chat-header", "true"),
-      h.DataAttribute("testid", "next-chat-header"),
-      h.Class(
-        "@container/chat-header flex h-14 min-h-14 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 bg-surface-ground ps-(--space-2) pe-(--space-2) md:ps-(--space-5) md:pe-(--space-3)"
-      ),
-    ],
-    parts
-  );
+export const chatHeaderBand = <M, R = never>(
+  h: Html.H<M>,
+  parts: ReadonlyArray<Child<M, R>>
+) =>
+  h.header
+    .attr("data-chat-header", "true")
+    .attr("data-testid", "next-chat-header")
+    .class(
+      "@container/chat-header flex h-14 min-h-14 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 bg-surface-ground ps-(--space-2) pe-(--space-2) md:ps-(--space-5) md:pe-(--space-3)"
+    )
+    .children(...parts);
 
 /** The header's lead: the phone's sidebar button, the title, the role and the status. */
-export const headerLead = (
-  h: HtmlBuilder<Message>,
-  content: HeaderContent
-): Html =>
-  h.div(
-    [h.Class("flex min-w-0 flex-1 items-center gap-(--space-2)")],
-    [
-      h.span(
-        [h.Class("md:hidden")],
-        [
-          iconButton(
-            h,
-            {
-              ...buttonDefaults<Message>(),
-              variant: "ghost",
-              label: "Toggle main sidebar",
-              onClick: Option.some(Message.ClickedOpenSheet()),
-            },
-            glyph(h, Menu, "menu", "regular")
+export const headerLead = (h: Html.H<Message>, content: HeaderContent) =>
+  h.div.class("flex min-w-0 flex-1 items-center gap-(--space-2)").children(
+    h.span.class("md:hidden").children(
+      iconButton(
+        h,
+        {
+          ...buttonDefaults<Message>(),
+          variant: "ghost",
+          label: "Toggle main sidebar",
+          onClick: Option.some(Message.ClickedOpenSheet()),
+        },
+        glyph(h, Menu, "menu", "regular")
+      )
+    ),
+    h.h1
+      .attr("data-testid", "next-header-title")
+      .attr("data-slot", "workspace-breadcrumb-text")
+      .class(
+        classNames("min-w-0 truncate text-ink-1", TYPE.body, WEIGHT_STRONG)
+      )
+      .children(content.title),
+    Option.match(content.role, {
+      onNone: () => null,
+      onSome: (role) =>
+        h.span
+          .attr("data-testid", "next-header-role")
+          .class(
+            classNames(
+              "min-w-0 shrink truncate text-ink-3 max-sm:hidden",
+              TYPE.small
+            )
+          )
+          .children(role),
+    }),
+    h.span.class("flex-1"),
+    Option.match(content.status, {
+      onNone: () => null,
+      onSome: (row) =>
+        h.span
+          .attr("data-testid", "next-header-status")
+          // The mark and its word share the status's tone, as a sidebar row's do.
+          .class(
+            classNames(
+              "inline-flex shrink-0 items-center gap-(--space-1-5) whitespace-nowrap max-sm:hidden",
+              TONE_TEXT[row.status.tone],
+              TYPE.small
+            )
+          )
+          .children(
+            h.span
+              .class("inline-flex")
+              .children(statusGlyph(h, row.status.mark, "regular")),
+            h.span.children(row.status.word)
           ),
-        ]
-      ),
-      h.h1(
-        [
-          h.DataAttribute("testid", "next-header-title"),
-          h.DataAttribute("slot", "workspace-breadcrumb-text"),
-          h.Class(
-            classNames("min-w-0 truncate text-ink-1", TYPE.body, WEIGHT_STRONG)
-          ),
-        ],
-        [content.title]
-      ),
-      Option.match(content.role, {
-        onNone: () => h.empty,
-        onSome: (role) =>
-          h.span(
-            [
-              h.DataAttribute("testid", "next-header-role"),
-              h.Class(
-                classNames(
-                  "min-w-0 shrink truncate text-ink-3 max-sm:hidden",
-                  TYPE.small
-                )
-              ),
-            ],
-            [role]
-          ),
-      }),
-      h.span([h.Class("flex-1")]),
-      Option.match(content.status, {
-        onNone: () => h.empty,
-        onSome: (row) =>
-          h.span(
-            [
-              h.DataAttribute("testid", "next-header-status"),
-              // The mark and its word share the status's tone, as a sidebar row's do.
-              h.Class(
-                classNames(
-                  "inline-flex shrink-0 items-center gap-(--space-1-5) whitespace-nowrap max-sm:hidden",
-                  TONE_TEXT[row.status.tone],
-                  TYPE.small
-                )
-              ),
-            ],
-            [
-              h.span(
-                [h.Class("inline-flex")],
-                [statusGlyph(h, row.status.mark, "regular")]
-              ),
-              h.span([], [row.status.word]),
-            ]
-          ),
-      }),
-    ]
+    })
   );
 
 /**
@@ -144,86 +123,74 @@ export const headerLead = (
  * with that word, and its tooltip says the whole name to a desktop pointer and keyboard focus.
  */
 const namedAction = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   config: {
     readonly word: string;
     readonly label: string;
     readonly testId: string;
     readonly message: Message;
-    readonly icon: Html;
+    readonly icon: Child<Message>;
   }
-): Html =>
+) =>
   withTooltip(
     h,
-    h.button(
-      [
-        h.Type("button"),
-        h.DataAttribute("slot", "button"),
-        h.DataAttribute("testid", config.testId),
-        h.AriaLabel(config.label),
-        h.OnClick(config.message),
-        h.Class(
-          classNames(
-            buttonClass("ghost", "regular"),
-            "@max-3xl/chat-header:w-9 @max-3xl/chat-header:px-0"
-          )
-        ),
-      ],
-      [
+    h.button
+      .attr("type", "button")
+      .attr("data-slot", "button")
+      .attr("data-testid", config.testId)
+      .attr("aria-label", config.label)
+      .on("click", config.message)
+      .class(
+        classNames(
+          buttonClass("ghost", "regular"),
+          "@max-3xl/chat-header:w-9 @max-3xl/chat-header:px-0"
+        )
+      )
+      .children(
         config.icon,
-        h.span(
-          [
-            h.DataAttribute("slot", "header-action-word"),
-            h.Class("hidden @3xl/chat-header:inline"),
-          ],
-          [config.word]
-        ),
-      ]
-    ),
+        h.span
+          .attr("data-slot", "header-action-word")
+          .class("hidden @3xl/chat-header:inline")
+          .children(config.word)
+      ),
     config.label,
     "end"
   );
 
 /** The header's actions: Refresh on the project thread, the thread's menu, and the scratch button. */
-export const headerActions = (
-  h: HtmlBuilder<Message>,
-  content: HeaderContent
-): Html =>
-  h.div(
-    [h.Class("flex shrink-0 items-center gap-(--space-1)")],
-    [
-      content.canRefresh
-        ? namedAction(h, {
-            word: "Refresh",
-            label: "Refresh: start a new project thread and archive this one",
-            testId: "refresh-project-thread",
-            message: Message.ClickedRefresh(),
-            icon: glyph(h, RotateCw, "rotate-cw", "regular"),
-          })
-        : h.empty,
-      Option.match(content.menu, {
-        onNone: () => h.empty,
-        onSome: ({ isOpen, threadId }) =>
-          menuAnchor(h, {
-            target: MenuTarget.Thread({ threadId }),
-            label: "Thread actions",
-            testId: "thread-menu",
-            isOpen,
-            items: [
-              manageItem(
-                h,
-                "Rename thread",
-                ManageAction.RenameThread({ threadId })
-              ),
-            ],
-          }),
-      }),
-      namedAction(h, {
-        word: "Scratch",
-        label: `Scratch thread (${content.scratchHint})`,
-        testId: "open-scratch",
-        message: Message.ClickedScratchButton(),
-        icon: glyph(h, MessageSquareDashed, "message-square-dashed", "regular"),
-      }),
-    ]
+export const headerActions = (h: Html.H<Message>, content: HeaderContent) =>
+  h.div.class("flex shrink-0 items-center gap-(--space-1)").children(
+    content.canRefresh
+      ? namedAction(h, {
+          word: "Refresh",
+          label: "Refresh: start a new project thread and archive this one",
+          testId: "refresh-project-thread",
+          message: Message.ClickedRefresh(),
+          icon: glyph(h, RotateCw, "rotate-cw", "regular"),
+        })
+      : null,
+    Option.match(content.menu, {
+      onNone: () => null,
+      onSome: ({ isOpen, threadId }) =>
+        menuAnchor(h, {
+          target: MenuTarget.Thread({ threadId }),
+          label: "Thread actions",
+          testId: "thread-menu",
+          isOpen,
+          items: [
+            manageItem(
+              h,
+              "Rename thread",
+              ManageAction.RenameThread({ threadId })
+            ),
+          ],
+        }),
+    }),
+    namedAction(h, {
+      word: "Scratch",
+      label: `Scratch thread (${content.scratchHint})`,
+      testId: "open-scratch",
+      message: Message.ClickedScratchButton(),
+      icon: glyph(h, MessageSquareDashed, "message-square-dashed", "regular"),
+    })
   );

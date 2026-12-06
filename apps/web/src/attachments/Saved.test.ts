@@ -4,11 +4,16 @@
 
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { describe, expect, it } from "@effect/vitest";
-import { Duration, Effect, Option, Ref } from "effect";
+import { Array, Duration, Effect, Layer, Option, Predicate } from "effect";
 import { KeyValueStore } from "effect/persistence";
 import { TestClock } from "effect/testing";
 
-import { CairnConnection } from "../connection/Connection.ts";
+import {
+  DiscardAttachment,
+  LoadSaved,
+  SaveReady,
+  UploadAttachment,
+} from "./Command.ts";
 import { Message } from "./Message.ts";
 import { AttachmentStatus, initial } from "./Model.ts";
 import type { Model } from "./Model.ts";
@@ -20,6 +25,7 @@ import {
 } from "./Saved.ts";
 import type { SavedAttachments } from "./Saved.ts";
 import { clearSent, readyIds, restore, update } from "./Update.ts";
+import type { UpdateReturn } from "./Update.ts";
 import { isRetryableAnswer } from "./UploadQueue.ts";
 
 const ref = (id: string) => ({
@@ -126,18 +132,35 @@ describe("saved attachments", () => {
   );
 });
 
-/** Runs every save the tray issued, as the runtime would, with no connection. */
-const runSaves = (result: {
-  readonly commands?: ReturnType<typeof restore>["commands"];
-}) =>
-  Effect.gen(function* () {
-    const disconnected = yield* Ref.make(Option.none());
+/** The storage Commands as they run, and the brain's two as fakes that reach nothing. */
+const commandLayers = Layer.mergeAll(
+  SaveReady.layer,
+  LoadSaved.layer,
+  DiscardAttachment.toLayer(() => Effect.succeed(Message.CompletedDiscard())),
+  UploadAttachment.toLayer(({ localId }) =>
+    Effect.succeed(
+      Message.FailedUpload({
+        localId,
+        reason: "No connection in this test.",
+        retryable: false,
+        pasteToRequestMs: Option.none(),
+      })
+    )
+  )
+);
 
-    return yield* Effect.forEach(
-      result.commands ?? [],
-      (command) => command.effect
-    ).pipe(Effect.provideService(CairnConnection._tag, disconnected));
-  });
+/** One Command's Message, as the runtime would answer it; an interrupt answers none. */
+const answerOf = (command: UpdateReturn["commands"][number]) =>
+  Predicate.isTagged(command, "Effect")
+    ? Effect.asSome(command.effect)
+    : Effect.succeedNone;
+
+/** Runs every Command the tray issued (its saves among them), as the runtime would, in order. */
+const runSaves = (result: { readonly commands: UpdateReturn["commands"] }) =>
+  Effect.forEach(result.commands, answerOf).pipe(
+    Effect.map(Array.getSomes),
+    Effect.provide(commandLayers)
+  );
 
 /** The store as it is now, but refusing every write, as a full localStorage does. */
 const refusingStore = Effect.gen(function* () {
@@ -165,7 +188,7 @@ const answeredIn = (
   let model = tab;
 
   for (const answer of answers) {
-    ({ model } = update(model, answer, context));
+    ({ model } = update(model, context, answer));
   }
 
   return model;
@@ -174,8 +197,7 @@ const answeredIn = (
 /** The local id of the ready item holding attachment `id`. */
 const localIdOf = (tab: Model, id: string) =>
   tab.items.find(
-    ({ status }) =>
-      AttachmentStatus.guards.Ready(status) && status.ref.id === id
+    ({ status }) => AttachmentStatus.is("Ready")(status) && status.ref.id === id
   )?.localId ?? "";
 
 describe("saved attachments in two tabs", () => {
@@ -203,15 +225,19 @@ describe("saved attachments in two tabs", () => {
         /** `tab` told another tab wrote, after its save (which reads storage) answered. */
         const hear = (tab: Model) =>
           Effect.gen(function* () {
-            const told = update(tab, Message.ChangedStoredAttachments(), {
-              draftKey: Option.none(),
-            });
+            const told = update(
+              tab,
+              {
+                draftKey: Option.none(),
+              },
+              Message.ChangedStoredAttachments()
+            );
 
             const [answer] = yield* runSaves(told);
 
             return answer === undefined
               ? told.model
-              : update(told.model, answer, { draftKey: Option.none() }).model;
+              : update(told.model, { draftKey: Option.none() }, answer).model;
           });
 
         const restored = restore({ ...initial, loaded: true }, "thread:a", [
@@ -223,7 +249,7 @@ describe("saved attachments in two tabs", () => {
         const tabA =
           answer === undefined
             ? restored.model
-            : update(restored.model, answer, { draftKey: Option.none() }).model;
+            : update(restored.model, { draftKey: Option.none() }, answer).model;
 
         const heard = yield* hear({ ...initial, loaded: true });
 
@@ -253,7 +279,7 @@ describe("saved attachments in two tabs", () => {
         const tabA =
           answer === undefined
             ? restored.model
-            : update(restored.model, answer, { draftKey: Option.none() }).model;
+            : update(restored.model, { draftKey: Option.none() }, answer).model;
 
         // Tab B read storage before tab A's write landed, so its own write leaves A's out.
         yield* store.remove(SAVED_ATTACHMENTS_KEY);
@@ -261,16 +287,20 @@ describe("saved attachments in two tabs", () => {
           restore({ ...initial, loaded: true }, "thread:b", [ref("att_b")])
         );
 
-        const told = update(tabA, Message.ChangedStoredAttachments(), {
-          draftKey: Option.none(),
-        });
+        const told = update(
+          tabA,
+          {
+            draftKey: Option.none(),
+          },
+          Message.ChangedStoredAttachments()
+        );
 
         const [heardAnswer] = yield* runSaves(told);
 
         const heard =
           heardAnswer === undefined
             ? told.model
-            : update(told.model, heardAnswer, { draftKey: Option.none() })
+            : update(told.model, { draftKey: Option.none() }, heardAnswer)
                 .model;
 
         const stored = yield* storedSaved;
@@ -296,7 +326,7 @@ describe("saved attachments in one tab", () => {
           let model = tab;
 
           for (const answer of answers) {
-            ({ model } = update(model, answer, inA));
+            ({ model } = update(model, inA, answer));
           }
 
           return model;
@@ -333,8 +363,8 @@ describe("saved attachments in one tab", () => {
     removed: (tab: Model) =>
       update(
         tab,
-        Message.ClickedRemove({ localId: tab.items[0]?.localId ?? "" }),
-        { draftKey: Option.some("thread:a") }
+        { draftKey: Option.some("thread:a") },
+        Message.ClickedRemove({ localId: tab.items[0]?.localId ?? "" })
       ),
   };
 
@@ -363,7 +393,7 @@ describe("saved attachments in one tab", () => {
           let model = tab;
 
           for (const answer of answers) {
-            ({ model } = update(model, answer, inA));
+            ({ model } = update(model, inA, answer));
           }
 
           return model;
@@ -387,7 +417,7 @@ describe("saved attachments in one tab", () => {
         );
 
         // Any later save, here one asked because another tab wrote, writes the removal again.
-        const told = update(refused, Message.ChangedStoredAttachments(), inA);
+        const told = update(refused, inA, Message.ChangedStoredAttachments());
         const tab = answered(told.model, yield* runSaves(told));
         const stored = yield* storedSaved;
 
@@ -423,7 +453,7 @@ describe("saved attachments in one tab", () => {
           let model = tab;
 
           for (const answer of answers) {
-            ({ model } = update(model, answer, inA));
+            ({ model } = update(model, inA, answer));
           }
 
           return model;
@@ -450,7 +480,7 @@ describe("saved attachments in one tab", () => {
         const tab = answered(added.model, [...refusedAnswers, ...addedAnswers]);
 
         // Any later save writes the removal again.
-        const told = update(tab, Message.ChangedStoredAttachments(), inA);
+        const told = update(tab, inA, Message.ChangedStoredAttachments());
         const later = answered(told.model, yield* runSaves(told));
         const stored = yield* storedSaved;
 
@@ -491,7 +521,7 @@ describe("saved attachments in one tab", () => {
           let model = tab;
 
           for (const answer of answers) {
-            ({ model } = update(model, answer, inA));
+            ({ model } = update(model, inA, answer));
           }
 
           return model;
@@ -527,7 +557,7 @@ describe("saved attachments in one tab", () => {
         );
 
         // A later save keeps it too.
-        const told = update(tab, Message.ChangedStoredAttachments(), inA);
+        const told = update(tab, inA, Message.ChangedStoredAttachments());
         const later = answered(told.model, yield* runSaves(told));
         const stored = yield* storedSaved;
 
@@ -563,8 +593,8 @@ describe("saved attachments in one tab", () => {
 
         const removedA = update(
           added.model,
-          Message.ClickedRemove({ localId: localIdOf(added.model, "att_a") }),
-          inA
+          inA,
+          Message.ClickedRemove({ localId: localIdOf(added.model, "att_a") })
         );
 
         const addedAnswers = yield* runSaves(added).pipe(
@@ -582,8 +612,8 @@ describe("saved attachments in one tab", () => {
         // Removing `att_b` takes it out of storage too, and its answer does not bring it back.
         const removedB = update(
           tab,
-          Message.ClickedRemove({ localId: localIdOf(tab, "att_b") }),
-          inA
+          inA,
+          Message.ClickedRemove({ localId: localIdOf(tab, "att_b") })
         );
 
         const later = answeredIn(

@@ -5,12 +5,10 @@
 // space depends on where the centred block lands, which only the browser knows, so it is measured:
 // whenever the page or the block resizes, the room is written to `--hero-drawer-room` on the block,
 // and the hero's classes (`hero/Hero.ts`) cap the drawer's list by it, less a margin. It lives with the
-// composer, whose Message it answers with, as `Footer.ts`'s measuring does.
+// composer, as `Footer.ts`'s measuring does, and reports nothing.
 
 import { Effect } from "effect";
-import { Mount } from "foldkit";
-
-import { Message } from "./Message.ts";
+import { Component, Mount } from "effect/ui";
 
 /** The custom property the room is written to, in pixels; `hero/Hero.ts`'s classes read it. */
 const DRAWER_ROOM_PROPERTY = "--hero-drawer-room";
@@ -42,51 +40,46 @@ const BOX = "[data-slot=composer-shell]";
  * whenever the page's scroller or the block resizes (a window or keyboard change, the headline
  * wrapping, the box growing), since either moves the centred box.
  */
-export const KeepDrawerRoom = Mount.define("KeepDrawerRoom", {
-  messages: [Message.StartedHeroDrawerRoom],
-  execute: ({ element }) =>
-    Effect.gen(function* () {
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const scroller = element.parentElement;
+export const KeepDrawerRoom = Mount.make(
+  "KeepDrawerRoom",
+  {},
+  (element: HTMLElement) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const scroller = element.parentElement;
 
-          const measure = () => {
-            const box = element.querySelector(BOX);
+        const measure = () => {
+          const box = element.querySelector(BOX);
 
-            if (scroller === null || box === null) {
-              return;
-            }
-
-            const room = drawerRoomOf({
-              scrollerTop:
-                scroller.getBoundingClientRect().top + scroller.clientTop,
-              scrollTop: scroller.scrollTop,
-              boxTop: box.getBoundingClientRect().top,
-            });
-
-            if (element instanceof HTMLElement) {
-              element.style.setProperty(DRAWER_ROOM_PROPERTY, `${room}px`);
-            }
-          };
-
-          const observer = new ResizeObserver(measure);
-
-          observer.observe(element);
-
-          if (scroller !== null) {
-            observer.observe(scroller);
+          if (scroller === null || box === null) {
+            return;
           }
 
-          measure();
+          const room = drawerRoomOf({
+            scrollerTop:
+              scroller.getBoundingClientRect().top + scroller.clientTop,
+            scrollTop: scroller.scrollTop,
+            boxTop: box.getBoundingClientRect().top,
+          });
 
-          return observer;
-        }),
-        (observer) =>
-          Effect.sync(() => {
-            observer.disconnect();
-          })
-      );
+          element.style.setProperty(DRAWER_ROOM_PROPERTY, `${room}px`);
+        };
 
-      return Message.StartedHeroDrawerRoom();
-    }),
-});
+        const observer = new ResizeObserver(measure);
+
+        observer.observe(element);
+
+        if (scroller !== null) {
+          observer.observe(scroller);
+        }
+
+        measure();
+
+        return observer;
+      }),
+      (observer) =>
+        Effect.sync(() => {
+          observer.disconnect();
+        })
+    ).pipe(Effect.as(Component.noop))
+);

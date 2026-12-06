@@ -1,7 +1,7 @@
-// The child a view helper accepts: an element (or nothing) or a text node. Foldkit builds these but
-// does not export a name for them.
+// The child a view helper accepts: any `effect/ui` view input (an element, child component,
+// text, array, or empty hole).
 
-import type { Html } from "foldkit/html";
+import type { View } from "effect/ui";
 
-/** An element, nothing, or text. */
-export type Child = Html | string;
+/** An element, child component, text, array, or empty hole. */
+export type Child<Msg = never, R = never> = View.Input<Msg, R>;

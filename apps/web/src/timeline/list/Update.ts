@@ -2,7 +2,7 @@
 // and forgetting rows that are gone.
 
 import { Record } from "effect";
-import { modifyFields } from "foldkit/struct";
+import { UiStruct } from "effect/ui";
 
 import { aheadPx, nearTop } from "./Layout.ts";
 import type { Measurement } from "./Message.ts";
@@ -12,14 +12,14 @@ import { Place } from "./Model.ts";
 
 /** Follows the end again (the scroll-to-end pill). */
 export const scrollToEnd = (model: Model): Model =>
-  modifyFields(model, { place: () => Place.End() });
+  UiStruct.evolve(model, { place: () => Place.End() });
 
 const overlay = (base: Heights, top: Heights): Heights =>
   Record.isEmptyRecord(top) ? base : Record.union(base, top, (_, next) => next);
 
 /** Every height becomes stale: laid out as before, measured again. */
 const invalidate = (model: Model): Model =>
-  modifyFields(model, {
+  UiStruct.evolve(model, {
     stale: (stale) => overlay(stale, model.heights),
     heights: () => ({}),
   });
@@ -31,7 +31,7 @@ const atWidth = (model: Model, width: number): Model => {
 
   const moved = model.width === 0 ? model : invalidate(model);
 
-  return modifyFields(moved, { width: () => width });
+  return UiStruct.evolve(moved, { width: () => width });
 };
 
 const measured = (
@@ -59,7 +59,7 @@ const measured = (
 
     return dropped.size === 0
       ? sized
-      : modifyFields(sized, {
+      : UiStruct.evolve(sized, {
           stale: (stale) =>
             overlay(
               stale,
@@ -70,7 +70,7 @@ const measured = (
         });
   }
 
-  return modifyFields(sized, {
+  return UiStruct.evolve(sized, {
     heights: (heights) =>
       overlay(
         heights,
@@ -81,11 +81,11 @@ const measured = (
 
 /** The list's update. */
 export const update = (model: Model, message: Message): Model =>
-  Message.match<Model>(message, {
+  Message.match(message, {
     Resized: ({ height, width }) =>
-      modifyFields(atWidth(model, width), { viewportHeight: () => height }),
+      UiStruct.evolve(atWidth(model, width), { viewportHeight: () => height }),
     Scrolled: ({ byUser, place, scrollTop, viewportHeight }) =>
-      modifyFields(model, {
+      UiStruct.evolve(model, {
         scrollTop: () => scrollTop,
         viewportHeight: () => viewportHeight,
         place: () => place,
@@ -95,7 +95,7 @@ export const update = (model: Model, message: Message): Model =>
           !byUser && extending && scrollTop < aheadPx(model),
       }),
     SettledScroll: () =>
-      modifyFields(model, {
+      UiStruct.evolve(model, {
         scrolling: () => false,
         extending: () => nearTop(model, model.scrollTop),
       }),
@@ -111,7 +111,7 @@ export const keepRows = (model: Model, keys: ReadonlySet<string>): Model => {
       ? heights
       : Record.filter(heights, (_, key) => keys.has(key));
 
-  return modifyFields(model, {
+  return UiStruct.evolve(model, {
     heights: keep,
     stale: keep,
   });

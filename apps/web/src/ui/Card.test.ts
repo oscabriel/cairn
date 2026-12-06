@@ -4,21 +4,23 @@
 
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
-import * as Scene from "foldkit/scene";
+import type { Html } from "effect/ui/html";
+import { HtmlLocator } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import { banner } from "./Banner.ts";
 import { button, buttonDefaults } from "./Button.ts";
 import { card, cardText, recordLines } from "./Card.ts";
-import { appOf, expectSent, given, sent } from "./SceneFixture.ts";
+import { runScene, sent, sentLocator } from "./SceneFixture.ts";
 import type { Message } from "./SceneFixture.ts";
 
-const app = appOf((h) => [
+const draw = (h: Html.H<Message>) => [
   card(
     h,
     {
       tone: "waiting",
       title: "Brief",
-      aside: [h.span([h.DataAttribute("testid", "aside")], ["Go"])],
+      aside: [h.span.attr("data-testid", "aside").children("Go")],
       body: [
         recordLines(h, [
           ["Model", "Opus 5.5"],
@@ -32,13 +34,13 @@ const app = appOf((h) => [
             ...buttonDefaults<Message>(),
             variant: "primary",
             onClick: Option.some(sent("go")),
-            attributes: [h.DataAttribute("testid", "go")],
+            attributes: { "data-testid": "go" },
           },
           ["Go"]
         ),
       ],
     },
-    [h.DataAttribute("testid", "brief")]
+    { "data-testid": "brief" }
   ),
   card(
     h,
@@ -49,7 +51,7 @@ const app = appOf((h) => [
       body: [cardText(h, "Only words.")],
       actions: [],
     },
-    [h.DataAttribute("testid", "note")]
+    { "data-testid": "note" }
   ),
   card(
     h,
@@ -61,7 +63,7 @@ const app = appOf((h) => [
       body: [cardText(h, "Approve this?")],
       actions: [],
     },
-    [h.DataAttribute("testid", "request")]
+    { "data-testid": "request" }
   ),
   banner(
     h,
@@ -72,7 +74,7 @@ const app = appOf((h) => [
       detail: Option.some("The provider refused the login."),
       actions: [],
     },
-    [h.DataAttribute("testid", "failed")]
+    { "data-testid": "failed" }
   ),
   banner(
     h,
@@ -81,103 +83,103 @@ const app = appOf((h) => [
       mark: Option.some("warning"),
       title: "Waiting.",
       detail: Option.none(),
-      actions: [h.span([h.DataAttribute("testid", "retry")], ["Retry"])],
+      actions: [h.span.attr("data-testid", "retry").children("Retry")],
     },
-    [h.DataAttribute("testid", "waiting")]
+    { "data-testid": "waiting" }
   ),
-]);
+];
+
+/** The element `testId` names, when it also carries the class token `name`. */
+const withClass = (testId: string, name: string) =>
+  Locator.and(Locator.testId(testId), Locator.className(name));
+
+/** `locator`'s matches inside the element `testId` names. */
+const within = (testId: string, locator: Locator.Locator) =>
+  Locator.inside(Locator.testId(testId), locator);
 
 describe("the card", () => {
   it("draws its tone's rule, its header and its actions", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.testId("brief")).toHaveClass("border-l-tone-waiting"),
-      Scene.expect(Scene.testId("brief")).toHaveAttr("data-tone", "waiting"),
-      Scene.inside(
-        Scene.testId("brief"),
-        Scene.expect(Scene.role("heading", { name: "Brief" })).toExist(),
-        Scene.expect(Scene.testId("aside")).toExist(),
-        Scene.expect(Scene.selector("footer")).toExist()
-      ),
-      Scene.click(Scene.testId("go")),
-      expectSent("go"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(withClass("brief", "border-l-tone-waiting"))
+        .toExist()
+        .expect(Locator.testId("brief"))
+        .toHaveAttribute("data-tone", "waiting")
+        .expect(within("brief", HtmlLocator.role("heading", { name: "Brief" })))
+        .toExist()
+        .expect(within("brief", Locator.testId("aside")))
+        .toExist()
+        .expect(within("brief", Locator.tag("footer")))
+        .toExist()
+        .click(Locator.testId("go"))
+        .expect(sentLocator)
+        .toHaveText("go");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("pairs record labels with values in order, and has no footer without actions", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.inside(
-        Scene.testId("brief"),
-        Scene.expect(Scene.selector("dl")).toHaveText(
-          "ModelOpus 5.5Budget$2.00"
-        )
-      ),
-      Scene.inside(
-        Scene.testId("note"),
-        Scene.expect(Scene.selector("footer")).not.toExist()
-      ),
-      Scene.expect(Scene.testId("note")).toHaveClass("border-l-stroke-2"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(within("brief", Locator.tag("dl")))
+        .toHaveText("ModelOpus 5.5Budget$2.00")
+        .expect(within("note", Locator.tag("footer")))
+        .toBeAbsent()
+        .expect(withClass("note", "border-l-stroke-2"))
+        .toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("draws no left rule when told not to, and keeps its tone", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.testId("request")).not.toHaveClass("border-l-3"),
-      Scene.expect(Scene.testId("request")).not.toHaveClass(
-        "border-l-tone-waiting"
-      ),
-      Scene.expect(Scene.testId("request")).toHaveClass("border-stroke-1"),
-      Scene.expect(Scene.testId("request")).toHaveAttr("data-tone", "waiting"),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(withClass("request", "border-l-3"))
+        .toBeAbsent()
+        .expect(withClass("request", "border-l-tone-waiting"))
+        .toBeAbsent()
+        .expect(withClass("request", "border-stroke-1"))
+        .toExist()
+        .expect(Locator.testId("request"))
+        .toHaveAttribute("data-tone", "waiting");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 });
 
 describe("the next banner", () => {
   it("announces a failure as an alert, and any other hold as a status", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.expect(Scene.testId("failed")).toHaveAttr("role", "alert"),
-      Scene.expect(Scene.testId("waiting")).toHaveAttr("role", "status"),
-      Scene.expect(Scene.testId("failed")).toHaveText(
-        "Run failed. The provider refused the login."
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(
+          Locator.inside(Locator.testId("failed"), HtmlLocator.role("alert"))
+        )
+        .toExist()
+        .expect(
+          Locator.inside(Locator.testId("waiting"), HtmlLocator.role("status"))
+        )
+        .toExist()
+        .expect(Locator.testId("failed"))
+        .toHaveText("Run failed. The provider refused the login.");
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 
   it("shows its tone's mark unless it names one, and its actions", () => {
-    Scene.scene(
-      app,
-      given,
-      Scene.inside(
-        Scene.testId("failed"),
-        Scene.expect(Scene.selector('[data-glyph="failed"]')).toExist()
-      ),
-      Scene.inside(
-        Scene.testId("waiting"),
-        Scene.expect(Scene.selector('[data-glyph="warning"]')).toExist(),
-        Scene.expect(Scene.testId("retry")).toExist()
-      ),
-      Scene.tap(({ commands }) => {
-        assert.lengthOf(commands, 0);
-      })
-    );
+    runScene(draw, (scene) => {
+      scene
+        .expect(within("failed", Locator.attr("data-glyph", "failed")))
+        .toExist()
+        .expect(within("waiting", Locator.attr("data-glyph", "warning")))
+        .toExist()
+        .expect(within("waiting", Locator.testId("retry")))
+        .toExist();
+
+      assert.lengthOf(scene.pending, 0);
+    });
   });
 });

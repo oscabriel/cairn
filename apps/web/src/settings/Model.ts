@@ -1,7 +1,9 @@
-// The settings page's state: what the root tells it (the connection, whether the page is open, the
-// projects), this device's settings, and what the brain answered for each section. Plan windows
-// arrive on their own stream whenever a client exists, because the composer's meter reads them on
-// every page.
+// The settings state, in two owners. The settings component (`Settings.ts`) lives as long as the
+// page does: this device's settings (client settings, applied to the document on every page) and
+// the plan windows, which arrive on their own stream whenever a client exists because the
+// composer's meter reads them on every page. The settings page component (`Page.ts`) holds what
+// the brain answered for each section while the page is open. What the root tells each arrives as
+// its props.
 
 import { ExecutorStatus } from "@cairn/protocol/Executor";
 import { ProjectId } from "@cairn/protocol/Ids";
@@ -10,8 +12,8 @@ import { ServerSettings } from "@cairn/protocol/Settings";
 import { SkillList } from "@cairn/protocol/Skills";
 import { UsageSnapshot } from "@cairn/protocol/Usage";
 import { Option, Schema } from "effect";
-import * as AsyncData from "foldkit/asyncData";
 
+import * as AsyncData from "../AsyncData.ts";
 import { ClientSettings, DEFAULT_CLIENT_SETTINGS } from "./ClientSettings.ts";
 
 /** A project the Skills section can be pointed at. */
@@ -22,28 +24,53 @@ export const SettingsProject = Schema.Struct({
 
 export type SettingsProject = typeof SettingsProject.Type;
 
-/** What the root tells the settings page on every change. */
+/** What the root tells the settings page on every change: the page component's props. */
 export const SettingsContext = Schema.Struct({
   epoch: Schema.Int,
   hasClient: Schema.Boolean,
-  /** True while the route is the settings page; the brain is asked only then. */
-  isOpen: Schema.Boolean,
   projects: Schema.Array(SettingsProject),
+  /** Whether the keys read as an Apple platform's. */
+  isMac: Schema.Boolean,
 });
 
 export type SettingsContext = typeof SettingsContext.Type;
 
-const remote = <A, AI>(schema: Schema.Codec<A, AI>) =>
-  AsyncData.Schema(schema, Schema.String).schema;
+/** What the root tells the settings component: the epoch and whether its client exists. */
+export const OwnerContext = Schema.Struct({
+  epoch: Schema.Int,
+  hasClient: Schema.Boolean,
+});
 
-/** The settings page's Model. */
-export const Model = Schema.Struct({
-  context: SettingsContext,
-  /** The epoch whose answers the sections hold; a new epoch or a reopened page asks again. */
-  loadedEpoch: Schema.Option(Schema.Int),
+export type OwnerContext = typeof OwnerContext.Type;
+
+/** The settings component's Model, which it shares with its readers whole. */
+export const OwnerModel = Schema.Struct({
   /** False until this device's settings were read from storage. */
   clientLoaded: Schema.Boolean,
   client: ClientSettings,
+  /** The newest plan windows; none until the stream's first frame. */
+  usage: Schema.Option(UsageSnapshot),
+  /** A sentence for the user about a device setting that was not kept. */
+  notice: Schema.Option(Schema.String),
+});
+
+export type OwnerModel = typeof OwnerModel.Type;
+
+/** The settings component before storage was read. */
+export const initialOwner: OwnerModel = {
+  clientLoaded: false,
+  client: DEFAULT_CLIENT_SETTINGS,
+  usage: Option.none(),
+  notice: Option.none(),
+};
+
+const remote = <A extends Schema.Top>(schema: A) =>
+  AsyncData.schema(schema, Schema.String);
+
+/** The settings page's Model. */
+export const Model = Schema.Struct({
+  /** The epoch whose answers the sections hold; a new epoch asks again. */
+  loadedEpoch: Schema.Option(Schema.Int),
   server: remote(ServerSettings),
   /** `settings.get` and `settings.update` calls asked so far, numbered in one sequence. */
   serverAsked: Schema.Int,
@@ -65,20 +92,15 @@ export const Model = Schema.Struct({
   /** The project the Skills section shows; the first project until the user picks one. */
   skillsProject: Schema.Option(ProjectId),
   skills: remote(SkillList),
-  /** The newest plan windows; none until the stream's first frame. */
-  usage: Schema.Option(UsageSnapshot),
   /** A sentence for the user about a change that did not take. */
   notice: Schema.Option(Schema.String),
 });
 
 export type Model = typeof Model.Type;
 
-/** The page before the root said anything and before storage was read. */
+/** The page before anything was asked. */
 export const initial: Model = {
-  context: { epoch: 0, hasClient: false, isOpen: false, projects: [] },
   loadedEpoch: Option.none(),
-  clientLoaded: false,
-  client: DEFAULT_CLIENT_SETTINGS,
   server: AsyncData.Idle(),
   serverAsked: 0,
   serverShown: 0,
@@ -88,6 +110,5 @@ export const initial: Model = {
   executor: AsyncData.Idle(),
   skillsProject: Option.none(),
   skills: AsyncData.Idle(),
-  usage: Option.none(),
   notice: Option.none(),
 };

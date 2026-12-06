@@ -4,25 +4,34 @@
 
 import { ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
-import { Array, Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
-import { Url } from "foldkit";
+import { Component } from "effect/ui";
+import { Story } from "effect/ui/testing";
 
-import { Message as RootMessage } from "../Message.ts";
-import type { Model as RootModel } from "../Model.ts";
+import { AttachmentsComponent } from "../attachments/Attachments.ts";
 import {
-  init as rootInit,
-  UNREAD_STORED_NOTICE,
-  update as rootUpdate,
-} from "../Update.ts";
+  DetectPlatform,
+  LoadDrafts,
+  LoadSettings,
+  MoveHeroToDraftUrl,
+} from "./Command.ts";
+import { contextFor, loadedAttachments, project } from "./ComposerFixtures.ts";
 import {
   DRAFTS_STORAGE_KEY,
   readDrafts,
   saveDrafts,
   shownNotice,
 } from "./Drafts.ts";
-import { Message } from "./Message.ts";
-import { Draft, emptyDraft } from "./Model.ts";
+import { ComposerEvents, Message } from "./Message.ts";
+import {
+  ComposerTarget,
+  defaultSettings,
+  Draft,
+  emptyDraft,
+  propsFor,
+} from "./Model.ts";
+import { ComposerNoDeps } from "./View.ts";
 
 const one = { ...emptyDraft, text: "first thought" };
 
@@ -42,33 +51,50 @@ const storedKeys = (text: string | undefined) =>
     )(text ?? "{}")
   ).toSorted();
 
-const at = (path: string) =>
-  Option.getOrThrow(Url.fromString(`https://code.gneiss.run${path}`));
+/**
+ * A composer started on `target`, its drafts loaded with `tell` (storage holds drafts this build
+ * cannot decode that no load told about), then given `steps`.
+ */
+const loadedOn = (
+  target: ComposerTarget,
+  tell: boolean,
+  steps: (story: Story.Steps<typeof ComposerNoDeps>) => void
+): void => {
+  Effect.runSync(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const story = yield* Story.make(
+          ComposerNoDeps,
+          propsFor(contextFor(target))
+        );
 
-/** The page loaded at `path`, then given `messages`. */
-const loadAt = (path: string, messages: ReadonlyArray<RootMessage>) =>
-  Array.reduce(
-    messages,
-    rootInit(
-      {
-        boot: Option.none(),
-        outbox: [],
-        outboxRead: Option.none(),
-        outboxUnread: false,
-      },
-      at(path)
-    ).model,
-    (model, message) => rootUpdate(model, message).model
+        const shared = story.shared(AttachmentsComponent, loadedAttachments);
+
+        // The parent hears which draft the composer edits as soon as it starts, when it edits one.
+        const told = Option.match(shared.model.reportedDraftKey, {
+          onNone: () => shared,
+          onSome: (key) =>
+            shared.emitted(
+              ComposerEvents.ChangedDraftKey({ draftKey: Option.some(key) })
+            ),
+        });
+
+        steps(
+          told
+            .resolve(DetectPlatform, Message.DetectedPlatform({ isMac: false }))
+            .resolve(
+              LoadSettings,
+              Message.LoadedSettings({ settings: defaultSettings })
+            )
+            .resolve(
+              LoadDrafts,
+              Message.LoadedDrafts({ drafts: {}, tell, read: Option.none() })
+            )
+        );
+      })
+    )
   );
-
-/** The notice the page shows: the root's, or the composer's on its draft. */
-const shown = (model: RootModel) =>
-  Option.orElse(model.notice, () => shownNotice(model.composer));
-
-const loadedDrafts = (tell: boolean) =>
-  RootMessage.GotComposerMessage({
-    message: Message.LoadedDrafts({ drafts: {}, tell, read: Option.none() }),
-  });
+};
 
 describe("the saved drafts", () => {
   it.effect(
@@ -145,30 +171,55 @@ describe("the saved drafts", () => {
   );
 
   it("say so when storage holds drafts this build cannot show", () => {
-    const thread = "/t/01890a5d-ac96-774b-bcce-b302099a8057";
+    const thread = ComposerTarget.Thread({
+      threadId: ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057"),
+    });
 
-    assert.deepStrictEqual(
-      shown(loadAt(thread, [loadedDrafts(true)])),
-      Option.some(UNREAD_STORED_NOTICE)
-    );
-    assert.deepStrictEqual(
-      shown(loadAt(thread, [loadedDrafts(false)])),
-      Option.none()
-    );
+    loadedOn(thread, true, (story) => {
+      story.emitted(
+        ComposerEvents.FoundUnreadDrafts(),
+        ComposerEvents.ReportedDrafts({
+          projectId: Option.none(),
+          retryDraftIds: [],
+        })
+      );
+    });
+    loadedOn(thread, false, (story) => {
+      story.emitted(
+        ComposerEvents.ReportedDrafts({
+          projectId: Option.none(),
+          retryDraftIds: [],
+        })
+      );
+      assert.deepStrictEqual(shownNotice(story.model), Option.none());
+    });
   });
 
   it("keep saying so on a load of `/`, where the hero's new draft moves the URL", () => {
     const draftId = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057");
 
-    const loaded = loadAt("/", [
-      loadedDrafts(true),
-      RootMessage.GotComposerMessage({
-        message: Message.MintedHomeDraft({ draftId }),
-      }),
-      RootMessage.ChangedUrl({ url: at(`/new/${draftId}`) }),
-    ]);
+    // The parent holds the notice: moving the hero to its draft's URL withdraws nothing.
+    loadedOn(ComposerTarget.Home(), true, (story) => {
+      story
+        .emitted(
+          ComposerEvents.FoundUnreadDrafts(),
+          ComposerEvents.ReportedDrafts({
+            projectId: Option.some(project.id),
+            retryDraftIds: [],
+          })
+        )
+        .send(Message.MintedHomeDraft({ draftId }))
+        .emitted(
+          ComposerEvents.ChangedDraftKey({
+            draftKey: Option.some(`draft:${draftId}`),
+          })
+        )
+        .expectExact(MoveHeroToDraftUrl.make({ draftId }))
+        .resolve(MoveHeroToDraftUrl, Component.noop)
+        .props(propsFor(contextFor(ComposerTarget.Draft({ draftId }))))
+        .send(Message.ChangedContext());
 
-    assert.isTrue(Predicate.isTagged(loaded.route, "Draft"));
-    assert.deepStrictEqual(shown(loaded), Option.some(UNREAD_STORED_NOTICE));
+      assert.isTrue(Predicate.isTagged(story.model.context.target, "Draft"));
+    });
   });
 });

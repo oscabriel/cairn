@@ -35,7 +35,8 @@
 import type { Equivalence, Stream } from "effect";
 import { Array, Clock, Effect, Option, Random, Record, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
-import { streamFromEventFilterMap } from "foldkit/dom";
+
+import { streamFromEventFilterMap } from "../dom/Events.ts";
 
 /** Entries one tab set or removed in a shared record, relative to its base. */
 export interface RecordChanges<A> {

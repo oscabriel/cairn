@@ -1,33 +1,26 @@
-// The transcript (plan look track L7): classic's transcript over the
-// same Submodel, with the rows (`RowView.ts`), the subagent groups and the way back in
-// place (6C), and the scroll-to-end pill in the Stone look. The list is classic's measured list
-// (ADR 0041): every row is measured before it counts, the end is followed within 1 px, and the
-// reader's place holds through changes above it. Each row is a keyed lazy view over
-// reference-stable arguments, one cache per thread and per place a row is drawn (the list, or the
-// off-screen measuring box), held apart from classic's so the two never share a drawing.
+// The transcript (plan look track L7): classic's transcript, with the rows (`RowView.ts`), the
+// subagent groups and the way back in place (6C), and the scroll-to-end pill in the Stone look. The
+// list is classic's measured list (ADR 0041): every row is measured before it counts, the end is
+// followed within 1 px, and the reader's place holds through changes above it. Each row is an
+// `h.lazy` view over reference-stable arguments, keyed by its thread, its place (the list, or the
+// off-screen measuring box) and its id, so streaming one row redraws no other and a row and its
+// off-screen copy never share a drawing.
 
 import { historyCursor } from "@cairn/client-logic/ThreadView";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { Option } from "effect";
-import { Submodel } from "foldkit";
-import { childAttributes, createKeyedLazy } from "foldkit/html";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { icon } from "../composer/Icon.ts";
 import { FEEDBACK_MOTION, FOCUS_RING, HIT_TARGET } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { ArrowDown } from "../ui/Phosphor.ts";
-import * as List from "./list/View.ts";
+import { measuredList } from "./list/View.ts";
 import { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
 import { isFollowingEnd, isQueuedPrompt, promptKey } from "./Model.ts";
 import type { RowContext } from "./RowContext.ts";
-import {
-  estimatedHeightOf,
-  setRecent,
-  transcriptOf,
-  withPendingSends,
-} from "./Rows.ts";
+import { estimatedHeightOf, transcriptOf, withPendingSends } from "./Rows.ts";
 import type { ListItem, Transcript } from "./Rows.ts";
 import { rowView } from "./RowView.ts";
 import { withSubagentItems } from "./Subagents.ts";
@@ -43,29 +36,17 @@ export interface ViewInputs {
   readonly subagents: Option.Option<SubagentShells>;
 }
 
-/** One keyed lazy per thread for the rows the list draws, for the most recent threads. */
-const rowLazies = new Map<string, ReturnType<typeof createKeyedLazy>>();
-
-/** The same for the rows' off-screen copies, so a row and its copy never share a drawing. */
-const probeLazies = new Map<string, ReturnType<typeof createKeyedLazy>>();
+type H = Html.H<Message>;
 
 type RowPosition = "list" | "offScreen";
 
-const rowLazyFor = (threadId: string, position: RowPosition) => {
-  const lazies = position === "list" ? rowLazies : probeLazies;
-
-  return setRecent(
-    lazies,
-    threadId,
-    // oxlint-disable-next-line foldkit/lazy-view-stable-references -- made once per thread and position and kept in its map, so its cache lives as long as the thread stays recent
-    lazies.get(threadId) ?? createKeyedLazy()
-  );
-};
-
-const listView = List.view<ListItem>();
-
+/**
+ * One row, drawn again only when an argument changes. `key` comes first: `h.lazy` tells calls
+ * apart by it, so it names the thread, the place the row is drawn and the row.
+ */
 const renderRow = (
-  h: HtmlBuilder<Message>,
+  h: H,
+  _key: string,
   item: ListItem,
   threadId: string,
   workspaceRoot: string,
@@ -77,7 +58,7 @@ const renderRow = (
   history: RowContext["history"],
   cursor: RowContext["historyCursor"],
   subagents: RowContext["subagents"]
-): Html =>
+) =>
   rowView(h, item, {
     threadId,
     workspaceRoot:
@@ -111,14 +92,14 @@ const NO_SHELLS: RowContext["subagents"] = Option.none();
 const FIRST_ROW_CLASS = "min-w-0 pt-(--space-4)";
 
 const itemView = (
-  h: HtmlBuilder<Message>,
+  h: H,
   model: Model,
   threadId: string,
   inputs: ViewInputs,
   transcript: Transcript,
   item: ListItem,
   position: RowPosition
-): Html => {
+) => {
   const copied = copiedFor(model.copiedRowId, item.id);
 
   // A turn whose Retry already went out, here or waiting in the shared outbox, shows no second Retry.
@@ -144,31 +125,31 @@ const itemView = (
       ? Option.flatMap(inputs.state, historyCursor)
       : NO_CURSOR;
 
-  const row =
-    rowLazyFor(threadId, position)(item.id, renderRow, [
-      h,
-      item,
-      threadId,
-      Option.getOrElse(inputs.workspaceRoot, () => ""),
-      model.highlightedLanguages,
-      model.highlightedCode,
-      Option.isSome(copied) ? copied : NO_COPY,
-      model.ui.expandedUserMessageIds.includes(item.id) ||
-        model.ui.expandedChangedFilesIds.includes(item.id),
-      prompt,
-      item.kind === "history" ? model.history : "idle",
-      cursor,
-      // Only the subagent items read the shell, so a shell change redraws no other row.
-      item.kind === "subagents" || item.kind === "parent-link"
-        ? inputs.subagents
-        : NO_SHELLS,
-    ]) ?? h.empty;
+  const row = h.lazy(
+    renderRow,
+    `${position}:${threadId}:${item.id}`,
+    item,
+    threadId,
+    Option.getOrElse(inputs.workspaceRoot, () => ""),
+    model.highlightedLanguages,
+    model.highlightedCode,
+    Option.isSome(copied) ? copied : NO_COPY,
+    model.ui.expandedUserMessageIds.includes(item.id) ||
+      model.ui.expandedChangedFilesIds.includes(item.id),
+    prompt,
+    item.kind === "history" ? model.history : "idle",
+    cursor,
+    // Only the subagent items read the shell, so a shell change redraws no other row.
+    item.kind === "subagents" || item.kind === "parent-link"
+      ? inputs.subagents
+      : NO_SHELLS
+  );
 
   // The first row clears the header by the gap the rows keep between them (the user's phone
   // notes): its own top space, drawn in the list and in the off-screen copy alike, so the row is
   // measured at the height it shows.
   return transcript.items[0] === item
-    ? h.div([h.Class(FIRST_ROW_CLASS)], [row])
+    ? h.div.class(FIRST_ROW_CLASS).children(row)
     : row;
 };
 
@@ -210,101 +191,81 @@ const PILL_CLASS = classNames(
 );
 
 /** The scroll-to-end pill, shown once the list stops following its end (after 150 ms). */
-const pill = (h: HtmlBuilder<Message>, visible: boolean): Html =>
-  h.div(
-    [
-      h.Class(
-        `pointer-events-none absolute inset-x-0 bottom-(--space-3) flex justify-center transition-opacity delay-150 duration-200 ${visible ? "opacity-100" : "opacity-0 delay-0"}`
-      ),
-    ],
-    [
-      h.button(
-        [
-          h.Type("button"),
-          h.AriaLabel("Scroll to the end"),
-          h.DataAttribute("testid", "scroll-to-end"),
-          h.DataAttribute("visible", visible ? "true" : "false"),
-          h.Disabled(!visible),
-          h.OnClick(Message.ClickedScrollToEnd()),
-          h.Class(`${visible ? "pointer-events-auto" : ""} ${PILL_CLASS}`),
-        ],
-        [icon(h, ArrowDown, "arrow-down", "")]
-      ),
-    ]
+const pill = (h: H, visible: boolean) =>
+  h.div
+    .class(
+      "pointer-events-none absolute inset-x-0 bottom-(--space-3) flex justify-center transition-opacity delay-150 duration-200",
+      visible ? "opacity-100" : "opacity-0 delay-0"
+    )
+    .children(
+      h.button
+        .attr("type", "button")
+        .attr("aria-label", "Scroll to the end")
+        .attr("data-testid", "scroll-to-end")
+        .attr("data-visible", visible ? "true" : "false")
+        .disabled(!visible)
+        .on("click", Message.ClickedScrollToEnd())
+        .class(visible && "pointer-events-auto", PILL_CLASS)
+        .children(icon(h, ArrowDown, "arrow-down", ""))
+    );
+
+/** Wraps the list's own messages in the transcript's. */
+const fromList = Message.GotListMessage;
+
+const TIMELINE_STYLE: Html.Style = { "--chat-timeline-gutter": "6px" };
+
+/** The transcript: the measured list of rows and the scroll-to-end pill. */
+export const view = (h: H, model: Model, inputs: ViewInputs) => {
+  const threadId = Option.getOrElse(model.threadId, () => "");
+
+  const derived = transcriptOf(
+    threadId,
+    inputs.state,
+    model.ui,
+    inputs.workspaceRoot
   );
 
-/** The transcript. */
-export const view = Submodel.defineView<Model, Message, ViewInputs>(
-  (model, inputs, h) => {
-    const threadId = Option.getOrElse(model.threadId, () => "");
+  // The sends still in the outbox come last, as pending rows, until the brain has them.
+  const transcript: Transcript = withPendingSends(
+    Option.isSome(inputs.subagents)
+      ? withSubagents(derived, inputs.state, model)
+      : derived,
+    model.queuedSends
+  );
 
-    const derived = transcriptOf(
-      threadId,
-      inputs.state,
-      model.ui,
-      inputs.workspaceRoot
+  const expandedRows = new Set([
+    ...model.ui.expandedUserMessageIds,
+    ...model.ui.expandedChangedFilesIds,
+  ]);
+
+  const following = isFollowingEnd(model) || transcript.items.length === 0;
+
+  return h.div
+    .attr("data-testid", "timeline")
+    .attr("data-rows", String(transcript.items.length))
+    .attr("data-following", isFollowingEnd(model) ? "true" : "false")
+    .attr("data-chat-canvas", "true")
+    .style(TIMELINE_STYLE)
+    .class("relative flex min-h-0 flex-1 flex-col")
+    .children(
+      measuredList(h, model.ui.list, {
+        items: transcript.items,
+        itemToKey: (item) => item.id,
+        itemToView: (item) =>
+          itemView(h, model, threadId, inputs, transcript, item, "list"),
+        itemToOffScreenView: (item) =>
+          itemView(h, model, threadId, inputs, transcript, item, "offScreen"),
+        itemToEstimatedHeightPx: (item) =>
+          estimatedHeightOf(item, expandedRows),
+        // Each row is a grid of one implicit column, which grows to its row's min-content (a long
+        // unbroken path, a wide code block), and the list's inline `overflow: auto` beats a class:
+        // the column is held to the list's width and sideways scroll is shut, so a wide row cuts or
+        // scrolls inside itself and never moves the transcript (the phone run).
+        className:
+          "messages-timeline-scroll min-h-0 [scrollbar-gutter:stable_both-edges] flex-1 overflow-x-hidden! overscroll-y-contain [&>*]:grid-cols-[minmax(0,1fr)]",
+        attributes: { "data-testid": "timeline-scroll" },
+        toMessage: (message) => fromList({ message }),
+      }),
+      pill(h, !following)
     );
-
-    // The sends still in the outbox come last, as pending rows, until the brain has them.
-    const transcript: Transcript = withPendingSends(
-      Option.isSome(inputs.subagents)
-        ? withSubagents(derived, inputs.state, model)
-        : derived,
-      model.queuedSends
-    );
-
-    const expandedRows = new Set([
-      ...model.ui.expandedUserMessageIds,
-      ...model.ui.expandedChangedFilesIds,
-    ]);
-
-    const following = isFollowingEnd(model) || transcript.items.length === 0;
-
-    return h.div(
-      [
-        h.DataAttribute("testid", "timeline"),
-        h.DataAttribute("rows", String(transcript.items.length)),
-        h.DataAttribute("following", isFollowingEnd(model) ? "true" : "false"),
-        h.DataAttribute("chat-canvas", "true"),
-        h.Style({ "--chat-timeline-gutter": "6px" }),
-        h.Class("relative flex min-h-0 flex-1 flex-col"),
-      ],
-      [
-        h.submodel({
-          slotId: model.ui.list.id,
-          model: model.ui.list,
-          view: listView,
-          viewInputs: {
-            items: transcript.items,
-            itemToKey: (item) => item.id,
-            itemToView: (item) =>
-              itemView(h, model, threadId, inputs, transcript, item, "list"),
-            itemToOffScreenView: (item) =>
-              itemView(
-                h,
-                model,
-                threadId,
-                inputs,
-                transcript,
-                item,
-                "offScreen"
-              ),
-            itemToEstimatedHeightPx: (item) =>
-              estimatedHeightOf(item, expandedRows),
-            // The list draws each row as a grid of one implicit column, which grows to its row's
-            // min-content (a long unbroken path, a wide code block), and its inline `overflow: auto`
-            // beats a class: the column is held to the list's width and sideways scroll is shut, so
-            // a wide row cuts or scrolls inside itself and never moves the transcript (the phone run).
-            className:
-              "messages-timeline-scroll min-h-0 [scrollbar-gutter:stable_both-edges] flex-1 overflow-x-hidden! overscroll-y-contain [&>*]:grid-cols-[minmax(0,1fr)]",
-            attributes: childAttributes([
-              h.DataAttribute("testid", "timeline-scroll"),
-            ]),
-          },
-          toParentMessage: (message) => Message.GotListMessage({ message }),
-        }),
-        pill(h, !following),
-      ]
-    );
-  }
-);
+};

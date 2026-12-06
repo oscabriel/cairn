@@ -6,9 +6,8 @@
 // picker, a pill that names where the thread will run, beside "or start without a project". Both
 // are at least `--hit-target` tall on a coarse pointer.
 
-import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { Option, Predicate } from "effect";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import type { Html } from "effect/ui/html";
 
 import { draftProject, pickableProjects } from "../composer/Drafts.ts";
 import { icon } from "../composer/Icon.ts";
@@ -16,6 +15,7 @@ import { Message } from "../composer/Message.ts";
 import { Popover } from "../composer/Model.ts";
 import type { Model } from "../composer/Model.ts";
 import { button, buttonDefaults } from "../ui/Button.ts";
+import type { Child } from "../ui/Child.ts";
 import {
   FEEDBACK_MOTION,
   FOCUS_RING,
@@ -26,6 +26,8 @@ import {
 } from "../ui/Classes.ts";
 import { classNames } from "../ui/ClassNames.ts";
 import { ChevronDown, FolderPlus, Plus } from "../ui/Phosphor.ts";
+
+type H = Html.H<Message>;
 
 const HEADING_CLASS = classNames(
   "w-full text-balance text-center text-ink-1 [overflow-wrap:anywhere]",
@@ -50,63 +52,49 @@ const QUIET_CLASS = classNames(
   FEEDBACK_MOTION
 );
 
-const projectPicker = (
-  model: Model,
-  name: string,
-  h: HtmlBuilder<Message>
-): Html => {
+const projectPicker = (model: Model, name: string, h: H) => {
   const open = Option.exists(model.popover, (popover) =>
     Predicate.isTagged(popover, "Project")
   );
 
-  return h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("draft-project-trigger", ""),
-      h.DataAttribute("testid", "hero-project-trigger"),
-      ...onlyIf(open, h.DataAttribute("popup-open", "")),
-      h.AriaHasPopup("listbox"),
-      h.AriaExpanded(open),
-      h.Class(PICKER_CLASS),
-      h.OnClick(
-        Message.OpenedPopover({
-          popover: Popover.Project({ query: "", highlighted: Option.none() }),
-        })
-      ),
-    ],
-    [
-      h.span([h.Class("min-w-0 truncate")], [name]),
-      icon(h, ChevronDown, "chevron-down", ""),
-    ]
-  );
+  return h.button
+    .attrs({
+      type: "button",
+      "data-draft-project-trigger": "",
+      "data-testid": "hero-project-trigger",
+      "data-popup-open": open ? "" : undefined,
+      "aria-haspopup": "listbox",
+      "aria-expanded": open ? "true" : "false",
+    })
+    .class(PICKER_CLASS)
+    .on(
+      "click",
+      Message.OpenedPopover({
+        popover: Popover.Project({ query: "", highlighted: Option.none() }),
+      })
+    )
+    .children(
+      h.span.class("min-w-0 truncate").children(name),
+      icon(h, ChevronDown, "chevron-down", "")
+    );
 };
 
-const startWithoutProject = (h: HtmlBuilder<Message>): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("testid", "hero-start-without-project"),
-      h.Class(QUIET_CLASS),
-      h.OnClick(Message.ClickedStartWithoutProject()),
-    ],
-    ["or start without a project"]
-  );
+const startWithoutProject = (h: H) =>
+  h.button
+    .attrs({ type: "button", "data-testid": "hero-start-without-project" })
+    .class(QUIET_CLASS)
+    .on("click", Message.ClickedStartWithoutProject())
+    .children("or start without a project");
 
-const choices = (
-  children: ReadonlyArray<Html>,
-  h: HtmlBuilder<Message>
-): Html =>
-  h.div(
-    [
-      h.Class(
-        "flex w-full min-w-0 flex-wrap items-center justify-center gap-x-(--space-2) gap-y-(--space-1)"
-      ),
-    ],
-    children
-  );
+const choices = (children: ReadonlyArray<Child<Message>>, h: H) =>
+  h.div
+    .class(
+      "flex w-full min-w-0 flex-wrap items-center justify-center gap-x-(--space-2) gap-y-(--space-1)"
+    )
+    .children(...children);
 
 /** The draft hero's headline above the composer box. */
-export const headlineView = (model: Model, h: HtmlBuilder<Message>): Html => {
+export const headlineView = (model: Model, h: H) => {
   const project = draftProject(model);
 
   const isScratch = Option.exists(
@@ -119,30 +107,26 @@ export const headlineView = (model: Model, h: HtmlBuilder<Message>): Html => {
     onSome: (current) => (isScratch ? "No project" : current.title),
   });
 
-  return h.div(
-    [
-      h.DataAttribute("testid", "hero-headline"),
-      h.Class(
-        "mx-auto flex w-full min-w-0 flex-col items-center gap-(--space-3)"
-      ),
-    ],
-    [
-      h.h1(
-        [h.Class(HEADING_CLASS)],
-        [isScratch ? "What should we work on?" : "What should we build?"]
-      ),
+  return h.div
+    .attr("data-testid", "hero-headline")
+    .class("mx-auto flex w-full min-w-0 flex-col items-center gap-(--space-3)")
+    .children(
+      h.h1
+        .class(HEADING_CLASS)
+        .children(
+          isScratch ? "What should we work on?" : "What should we build?"
+        ),
       choices(
         isScratch
           ? [projectPicker(model, name, h)]
           : [
-              h.span([h.Class(`text-ink-3 ${TYPE.ui}`)], ["in"]),
+              h.span.class(`text-ink-3 ${TYPE.ui}`).children("in"),
               projectPicker(model, name, h),
               startWithoutProject(h),
             ],
         h
-      ),
-    ]
-  );
+      )
+    );
 };
 
 /** True when there is no folder project to offer, so the hero asks for one first. */
@@ -150,39 +134,32 @@ export const hasNoProjects = (model: Model): boolean =>
   pickableProjects(model).length === 0;
 
 /** The hero with no projects: what to do before the first thread. */
-export const noProjectsView = (h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "hero-no-projects"),
-      h.Class("flex flex-1 items-center justify-center p-(--space-6)"),
-    ],
-    [
-      h.div(
-        [
-          h.Class(
-            "flex w-full max-w-lg flex-col items-center gap-(--space-3) text-center"
-          ),
-        ],
-        [
-          h.h1([h.Class(HEADING_CLASS)], ["What should we work on?"]),
-          h.p(
-            [h.Class(`text-ink-2 ${TYPE.body}`)],
-            ["Add a project, or start without one."]
-          ),
-          h.div(
-            [
-              h.Class(
-                "mt-(--space-3) flex flex-wrap justify-center gap-(--space-2)"
-              ),
-            ],
-            [
+export const noProjectsView = (h: H) =>
+  h.div
+    .attr("data-testid", "hero-no-projects")
+    .class("flex flex-1 items-center justify-center p-(--space-6)")
+    .children(
+      h.div
+        .class(
+          "flex w-full max-w-lg flex-col items-center gap-(--space-3) text-center"
+        )
+        .children(
+          h.h1.class(HEADING_CLASS).children("What should we work on?"),
+          h.p
+            .class(`text-ink-2 ${TYPE.body}`)
+            .children("Add a project, or start without one."),
+          h.div
+            .class(
+              "mt-(--space-3) flex flex-wrap justify-center gap-(--space-2)"
+            )
+            .children(
               button(
                 h,
                 {
                   ...buttonDefaults<Message>(),
                   variant: "primary",
                   onClick: Option.some(Message.ClickedAddProject()),
-                  attributes: [h.DataAttribute("testid", "hero-add-project")],
+                  attributes: { "data-testid": "hero-add-project" },
                 },
                 [icon(h, Plus, "plus", "size-4"), "Add project"]
               ),
@@ -191,16 +168,13 @@ export const noProjectsView = (h: HtmlBuilder<Message>): Html =>
                 {
                   ...buttonDefaults<Message>(),
                   onClick: Option.some(Message.ClickedStartWithoutProject()),
-                  attributes: [h.DataAttribute("testid", "hero-start-scratch")],
+                  attributes: { "data-testid": "hero-start-scratch" },
                 },
                 [
                   icon(h, FolderPlus, "folder-plus", "size-4"),
                   "Start without a project",
                 ]
-              ),
-            ]
-          ),
-        ]
-      ),
-    ]
-  );
+              )
+            )
+        )
+    );

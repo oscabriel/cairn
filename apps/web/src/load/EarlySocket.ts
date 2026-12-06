@@ -1,4 +1,4 @@
-// The socket opened before Foldkit mounts (plan D46, notes/edges.md section 3 "Connection order"):
+// The socket opened before the app mounts (plan D46, notes/edges.md section 3 "Connection order"):
 // `main.ts` calls `openEarlySocket` as its first statement, so the TLS handshake and the upgrade
 // run while the app's first frame is built, and the connection resource's first dial is handed
 // that socket instead of opening another. Every later dial (a reconnect) opens a new one. A socket
@@ -22,7 +22,7 @@ export const earlySocketUrl = (origin: string): string => {
   return url.toString();
 };
 
-// Held outside the Model on purpose: the socket is opened before Foldkit starts, and the
+// Held outside the Model on purpose: the socket is opened before the app mounts, and the
 // connection resource takes it on its first dial. Keyed by URL; a taken socket leaves the map.
 /** The pre-opened socket by URL, until the first dial takes it. */
 const early = new Map<string, WebSocket>();

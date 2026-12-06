@@ -26,8 +26,8 @@ import type { Rolldown } from "vite";
 export const ENTRY_JS_BUDGET = 330_752;
 
 /**
- * The plan's entry target (D46: 200 KB gzip). Not met: effect, foldkit and its UI package alone are
- * about 100 KB gzip before Cairn's own code. Reported, not enforced.
+ * The plan's entry target (D46: 200 KB gzip). Not met: effect with effect/ui alone is about 100 KB
+ * gzip before Cairn's own code. Reported, not enforced.
  */
 export const ENTRY_JS_TARGET = 200_000;
 

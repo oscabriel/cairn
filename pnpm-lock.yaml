@@ -48,15 +48,6 @@ catalogs:
     '@effect/vitest':
       specifier: 4.2.0
       version: 4.2.0
-    '@foldkit/oxlint-plugin':
-      specifier: 0.15.4
-      version: 0.15.4
-    '@foldkit/ui':
-      specifier: 0.171.1
-      version: 0.171.1
-    '@foldkit/vite-plugin':
-      specifier: 0.29.1
-      version: 0.29.1
     '@fontsource-variable/geist':
       specifier: 5.3.0
       version: 5.3.0
@@ -78,9 +69,6 @@ catalogs:
     alchemy:
       specifier: 2.0.0-beta.88
       version: 2.0.0-beta.88
-    foldkit:
-      specifier: 0.171.1
-      version: 0.171.1
     happy-dom:
       specifier: 21.0.4
       version: 21.0.4
@@ -180,9 +168,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)(vitest@5.1.2(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))
-      '@foldkit/oxlint-plugin':
-        specifier: 'catalog:'
-        version: 0.15.4(effect@4.2.0)
       '@oxlint/plugins':
         specifier: 'catalog:'
         version: 1.96.0
@@ -283,9 +268,6 @@ importers:
       '@effect/platform-browser':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)
-      '@foldkit/ui':
-        specifier: 'catalog:'
-        version: 0.171.1(effect@4.2.0)(foldkit@0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0))
       '@fontsource-variable/geist':
         specifier: 'catalog:'
         version: 5.3.0
@@ -295,9 +277,6 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0
-      foldkit:
-        specifier: 'catalog:'
-        version: 0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
       lucide:
         specifier: 'catalog:'
         version: 1.88.0
@@ -305,9 +284,6 @@ importers:
         specifier: 'catalog:'
         version: 4.6.0
     devDependencies:
-      '@foldkit/vite-plugin':
-        specifier: 'catalog:'
-        version: 0.29.1(effect@4.2.0)(foldkit@0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0))(redis@6.3.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.0)(jiti@2.7.0)(yaml@2.9.1))
       '@phosphor-icons/core':
         specifier: 'catalog:'
         version: 2.1.1
@@ -1030,34 +1006,6 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
-
-  '@floating-ui/core@1.8.0':
-    resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
-
-  '@floating-ui/dom@1.8.0':
-    resolution: {integrity: sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==}
-
-  '@floating-ui/utils@0.2.12':
-    resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
-
-  '@foldkit/oxlint-plugin@0.15.4':
-    resolution: {integrity: sha512-qBFoApW7UAn5gu2GWyhL5lwyQpD9scCwESJOWQ3uC3h1oVnpToDmlCvFNC3HmfNZjQUxcGSwvWtL9LOB+ECyjg==}
-    engines: {node: '>=20.19.0 || >=22.12.0'}
-
-  '@foldkit/ui@0.171.1':
-    resolution: {integrity: sha512-GddBI1H8z0IkXOI6xtT0n5QdcLgImdl0vZbEACWDC3AAblU/1V9TL5wQjx1l4n1d90/OnnIMXGleqSn3pU/dmQ==}
-    engines: {node: '>=18.0.0'}
-    peerDependencies:
-      effect: 4.2.0
-      foldkit: '>=0.167.0'
-
-  '@foldkit/vite-plugin@0.29.1':
-    resolution: {integrity: sha512-PYErA63nqfF4dn/exAkbHKzxHekqG2Q0pMGaT5ss6XnTfFglo11Cr6A3rDTE664IwaQ8GEXQQftCnX5Vzmb14g==}
-    engines: {node: '>=22.19.0'}
-    peerDependencies:
-      effect: 4.2.0
-      foldkit: '>=0.167.0'
-      vite: ^8.0.0
 
   '@fontsource-variable/geist-mono@5.3.0':
     resolution: {integrity: sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw==}
@@ -2442,11 +2390,6 @@ packages:
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
 
-  effect-oxlint@0.4.0:
-    resolution: {integrity: sha512-IA3ihFKGK0JoZVSPPgPP58988jj4PZ5/asFOhaSYHwDyRRRbkBJn7FX8RiPi++MFpXQvb+3fQpKdPzOvUK9xPQ==}
-    peerDependencies:
-      effect: 4.2.0
-
   effect@4.2.0:
     resolution: {integrity: sha512-F5lnrhVrAME4UWzeguo4Wi7PEKzWB9hLWa23FU1ZN5j3mY0EgJkLw0Oi+7Xu06IS+ek6Lyhop1lT3mN0+f6yvQ==}
 
@@ -2468,10 +2411,6 @@ packages:
   entities@7.0.1:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
     engines: {node: '>=0.12'}
-
-  entities@8.1.0:
-    resolution: {integrity: sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==}
-    engines: {node: '>=20.19.0'}
 
   environment@1.1.0:
     resolution: {integrity: sha512-xUtoPkMggbz0MPyPiIWr1Kp4aeWJjDZ6SMvURhimjdZgsRuDplF5/s9hcgGhyXMhs+6vpnuoiZ2kFiu3FMnS8Q==}
@@ -2595,13 +2534,6 @@ packages:
 
   find-workspaces@0.3.1:
     resolution: {integrity: sha512-UDkGILGJSA1LN5Aa7McxCid4sqW3/e+UYsVwyxki3dDT0F8+ym0rAfnCkEfkL0rO7M+8/mvkim4t/s3IPHmg+w==}
-
-  foldkit@0.171.1:
-    resolution: {integrity: sha512-r6BNaU6ltFkpDkzBxgsD0GkXxTrn1mjM3cXLNAbBjTON6iustlGUq5w02wp+U4EIEqtH5u0HkPYxpX4ohDFK1A==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      '@effect/platform-browser': 4.2.0
-      effect: 4.2.0
 
   formdata-polyfill@4.0.10:
     resolution: {integrity: sha512-buewHzMvYL29jdeQTVILecSaZKnt/RJWjoZCF5OW60Z67/GmSLBkOFM7qh1PI3zFNtJbaZL5eQu1vLfazOwj4g==}
@@ -3213,9 +3145,6 @@ packages:
     resolution: {integrity: sha512-TXfryirbmq34y8QBwgqCVLi+8oA3oWx2eAnSn62ITyEhEYaWRlVZ2DvMM9eZbMs/RfxPu/PK/aBLyGj4IrqMHw==}
     engines: {node: '>=18'}
 
-  parse5@8.0.1:
-    resolution: {integrity: sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==}
-
   parseurl@1.3.3:
     resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
     engines: {node: '>= 0.8'}
@@ -3683,14 +3612,6 @@ packages:
       tsx:
         optional: true
       yaml:
-        optional: true
-
-  vitefu@1.1.3:
-    resolution: {integrity: sha512-ub4okH7Z5KLjb6hDyjqrGXqWtWvoYdU3IGm/NorpgHncKoLTCfRIbvlhBm7r0YstIaQRYlp4yEbFqDcKSzXSSg==}
-    peerDependencies:
-      vite: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
-    peerDependenciesMeta:
-      vite:
         optional: true
 
   vitest@5.1.2:
@@ -4595,44 +4516,6 @@ snapshots:
 
   '@esbuild/win32-x64@0.27.0':
     optional: true
-
-  '@floating-ui/core@1.8.0':
-    dependencies:
-      '@floating-ui/utils': 0.2.12
-
-  '@floating-ui/dom@1.8.0':
-    dependencies:
-      '@floating-ui/core': 1.8.0
-      '@floating-ui/utils': 0.2.12
-
-  '@floating-ui/utils@0.2.12': {}
-
-  '@foldkit/oxlint-plugin@0.15.4(effect@4.2.0)':
-    dependencies:
-      effect-oxlint: 0.4.0(effect@4.2.0)
-    transitivePeerDependencies:
-      - effect
-
-  '@foldkit/ui@0.171.1(effect@4.2.0)(foldkit@0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0))':
-    dependencies:
-      '@floating-ui/dom': 1.8.0
-      effect: 4.2.0
-      foldkit: 0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
-
-  '@foldkit/vite-plugin@0.29.1(effect@4.2.0)(foldkit@0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0))(redis@6.3.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.0)(jiti@2.7.0)(yaml@2.9.1))':
-    dependencies:
-      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.3.0)
-      '@effect/platform-node-shared': 4.2.0(effect@4.2.0)
-      effect: 4.2.0
-      foldkit: 0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0)
-      magic-string: 1.4.3
-      vite: 8.4.1(@types/node@26.6.11)(esbuild@0.27.0)(jiti@2.7.0)(yaml@2.9.1)
-      vitefu: 1.1.3(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.0)(jiti@2.7.0)(yaml@2.9.1))
-      ws: 8.22.1
-    transitivePeerDependencies:
-      - bufferutil
-      - redis
-      - utf-8-validate
 
   '@fontsource-variable/geist-mono@5.3.0': {}
 
@@ -5567,11 +5450,6 @@ snapshots:
 
   ee-first@1.1.1: {}
 
-  effect-oxlint@0.4.0(effect@4.2.0):
-    dependencies:
-      '@oxlint/plugins': 1.96.0
-      effect: 4.2.0
-
   effect@4.2.0: {}
 
   emoji-regex@10.6.0: {}
@@ -5586,8 +5464,6 @@ snapshots:
       tapable: 2.3.3
 
   entities@7.0.1: {}
-
-  entities@8.1.0: {}
 
   environment@1.1.0: {}
 
@@ -5770,12 +5646,6 @@ snapshots:
       fast-glob: 3.3.3
       pkg-types: 1.3.1
       yaml: 2.9.1
-
-  foldkit@0.171.1(@effect/platform-browser@4.2.0(effect@4.2.0))(effect@4.2.0):
-    dependencies:
-      '@effect/platform-browser': 4.2.0(effect@4.2.0)
-      effect: 4.2.0
-      parse5: 8.0.1
 
   formdata-polyfill@4.0.10:
     dependencies:
@@ -6384,10 +6254,6 @@ snapshots:
 
   parse-ms@4.0.0: {}
 
-  parse5@8.0.1:
-    dependencies:
-      entities: 8.1.0
-
   parseurl@1.3.3: {}
 
   partial-json@0.1.7: {}
@@ -6905,10 +6771,6 @@ snapshots:
       jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
       yaml: 2.9.1
-
-  vitefu@1.1.3(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.0)(jiti@2.7.0)(yaml@2.9.1)):
-    optionalDependencies:
-      vite: 8.4.1(@types/node@26.6.11)(esbuild@0.27.0)(jiti@2.7.0)(yaml@2.9.1)
 
   vitest@5.1.2(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)):
     dependencies:

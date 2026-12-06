@@ -1,14 +1,15 @@
+// The transcript's Messages and the Events it hands to the thread page.
+
 import { AttachmentId, EntryId } from "@cairn/protocol/Ids";
 import { HistoryPage } from "@cairn/protocol/Thread";
-// The transcript's Messages and the OutMessages it hands to the thread page.
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
+import { UiSchema } from "effect/ui";
 
 import { OutboxItem } from "../connection/Outbox.ts";
 import { Message as ListMessage } from "./list/Message.ts";
 
 /** Everything the transcript reacts to. */
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   GotListMessage: { message: ListMessage },
   ToggledTurnFold: { turnId: Schema.String },
   ToggledWorkGroup: { groupId: Schema.String },
@@ -45,8 +46,6 @@ export const Message = defineMessageUnion({
   /** A long code block's tokens are in the shared cache: its grammar is loaded and rows redraw. */
   HighlightedCode: { language: Schema.String },
   FailedLanguage: { language: Schema.String },
-  /** The working timer's Mount started; it writes its own text. */
-  MountedTimer: {},
   /** A changed-files card asked for its turn's diff, at a file or at the top. */
   ClickedOpenDiff: { turn: Schema.Int, path: Schema.Option(Schema.String) },
 });
@@ -54,7 +53,7 @@ export const Message = defineMessageUnion({
 export type Message = typeof Message.Type;
 
 /** What the transcript asks of the thread page. */
-export const OutMessage = defineMessageUnion({
+export const Events = UiSchema.TaggedEnum({
   /** An older page from `thread.history`, to put in front of the view (`prependHistory`). */
   ReceivedHistory: { before: EntryId, page: HistoryPage },
   /** A turn to queue in the outbox (Retry). */
@@ -63,4 +62,9 @@ export const OutMessage = defineMessageUnion({
   RequestedDiff: { turn: Schema.Int, path: Schema.Option(Schema.String) },
 });
 
-export type OutMessage = typeof OutMessage.Type;
+export type Events = typeof Events.Type;
+
+/** The transcript's Events under the name the thread page has read them by. */
+export const OutMessage = Events;
+
+export type OutMessage = Events;

@@ -26,13 +26,12 @@ import type { TimelineMessage } from "@cairn/client-logic/TimelineEntries";
 import type { EntryId } from "@cairn/protocol/Ids";
 import { Clock, Duration, Effect, Schedule, Schema } from "effect";
 import type { Option } from "effect";
-import * as Mount from "foldkit/mount";
+import { Component, Mount } from "effect/ui";
 
-import { Message } from "./Message.ts";
 import type { HistoryState } from "./Model.ts";
 import type { SubagentShells } from "./Subagents.ts";
 
-/** What a row's view reads besides the row. Every field is compared by the row's keyed lazy. */
+/** What a row's view reads besides the row. Every field is compared by the row's `h.lazy`. */
 export interface RowContext {
   readonly threadId: string;
   readonly workspaceRoot: Option.Option<string>;
@@ -50,22 +49,20 @@ export interface RowContext {
   readonly subagents: Option.Option<SubagentShells>;
 }
 
-/** Writes "<duration>" into its element once a second, from `startedAt`. */
-export const WorkingTimer = Mount.define("WorkingTimer", {
-  args: { startedAt: Schema.Finite },
-  messages: [Message.MountedTimer],
-  execute: ({ element, startedAt }) =>
-    Effect.gen(function* () {
-      const write = Effect.flatMap(Clock.currentTimeMillis, (now) =>
-        Effect.sync(() => {
-          element.textContent = formatDuration(Math.max(0, now - startedAt));
-        })
-      );
-
-      yield* Effect.forkScoped(
-        Effect.repeat(write, Schedule.spaced(Duration.seconds(1)))
-      );
-
-      return Message.MountedTimer();
-    }),
-});
+/**
+ * Writes "<duration>" into its element once a second, from `startedAt`. The body runs until the
+ * element goes, which interrupts it; it reports nothing.
+ */
+export const WorkingTimer = Mount.make(
+  "WorkingTimer",
+  { args: { startedAt: Schema.Finite } },
+  (element: HTMLElement, { startedAt }) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.sync(() => {
+        element.textContent = formatDuration(Math.max(0, now - startedAt));
+      })
+    ).pipe(
+      Effect.repeat(Schedule.spaced(Duration.seconds(1))),
+      Effect.as(Component.noop)
+    )
+);

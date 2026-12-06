@@ -9,7 +9,7 @@
 // again, nearest the reader first, while Place.ts keeps the character being read where it was.
 //
 // Replaces @foldkit/ui's virtual list (github.com/foldkit/foldkit, packages/ui/src/virtualList at
-// 0.169.0), whose Model, Message and Mount split this keeps in outline.
+// 0.169.0), whose Model, Message and Mount split this keeps in outline, now on `effect/ui`.
 //
 // MIT License. Copyright (c) 2025 Devin Jameson
 //
@@ -29,7 +29,7 @@
 // OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import { Predicate, Schema } from "effect";
-import { defineTaggedUnion } from "foldkit/schema";
+import { UiSchema } from "effect/ui";
 
 /**
  * The judges' broken controls (judges/transcript-scroll.ts), off in the app: `estimate` lays out
@@ -53,7 +53,7 @@ export const BrokenControl = Schema.Literals([
 export type BrokenControl = typeof BrokenControl.Type;
 
 /** Where the reader is: following the end, or a row's top `offset` px from the viewport's top. */
-export const Place = defineTaggedUnion({
+export const Place = UiSchema.TaggedEnum({
   End: {},
   Row: { key: Schema.String, offset: Schema.Finite },
 });

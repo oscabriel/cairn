@@ -1,8 +1,10 @@
-// The composer's state. One composer serves every route that takes input: a draft (the new-thread
-// hero, at `/` and `/new/<draftId>`), an open thread (docked under its transcript) and, while the
-// scratch overlay is shown, the scratch thread (in the overlay, over the page). What it needs
-// from the rest of the app arrives as `ComposerContext`, which the root hands it after every update
-// (`Update.ts`, `inform`); everything else here is the composer's own.
+// The composer's state and props. One composer serves every route that takes input: a draft (the
+// new-thread hero, at `/` and `/new/<draftId>`), an open thread (docked under its transcript) and,
+// while the scratch overlay is shown, the scratch thread (in the overlay, over the page). What it
+// needs from the rest of the app arrives in its props (`ComposerProps`): the `ComposerContext` the
+// parent derives on every render (`Context.ts`), the attachment component's events and the
+// parent's requests, each numbered so the composer handles it once (`Update.ts`, `inform`);
+// everything else here is the composer's own.
 
 import {
   FollowUpBehavior,
@@ -11,6 +13,7 @@ import {
 import { ComposerPromptHistoryPosition } from "@cairn/client-logic/ComposerPromptHistory";
 import { ComposerTrigger } from "@cairn/client-logic/ComposerTrigger";
 import { ControlsLayout } from "@cairn/client-logic/FooterLayout";
+import { AttachmentRef } from "@cairn/protocol/Attachments";
 import { AttachmentId, ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import {
   ModelCatalog,
@@ -22,16 +25,16 @@ import { RuntimeMode } from "@cairn/protocol/Policy";
 import { BranchesResult, SearchEntry } from "@cairn/protocol/Projects";
 import { ProjectShell, ThreadShell } from "@cairn/protocol/Shell";
 import { SkillSummary } from "@cairn/protocol/Skills";
-import { UsageSnapshot } from "@cairn/protocol/Usage";
 import { Option, Schema } from "effect";
-import { defineTaggedUnion } from "foldkit/schema";
+import { UiSchema } from "effect/ui";
 
-import * as Attachments from "../attachments/Model.ts";
+import { Events as AttachmentsEvents } from "../attachments/Message.ts";
+import { OutboxItem } from "../connection/Outbox.ts";
 import { EnvMode } from "../hero/ContextStrip.ts";
 import { LastRead } from "../storage/TabChanges.ts";
 
 /** What the composer writes into: nothing, the home draft, a named draft, or an open thread. */
-export const ComposerTarget = defineTaggedUnion({
+export const ComposerTarget = UiSchema.TaggedEnum({
   None: {},
   /** The new-thread hero at `/`; its draft id is minted by the composer. */
   Home: {},
@@ -69,8 +72,6 @@ export const ComposerContext = Schema.Struct({
   ),
   /** The server's default model and thinking level, from `session.hello`. */
   defaults: Schema.Option(ModelDefaults),
-  /** The newest plan windows, for the usage meter. */
-  usage: Schema.Option(UsageSnapshot),
 });
 
 export type ComposerContext = typeof ComposerContext.Type;
@@ -86,7 +87,6 @@ export const emptyContext: ComposerContext = {
   inbox: Option.none(),
   prompts: [],
   defaults: Option.none(),
-  usage: Option.none(),
 };
 
 /**
@@ -137,7 +137,7 @@ export const defaultSettings: ComposerSettings = {
 };
 
 /** A popover the footer, the hero or the context strip has open. At most one is open. */
-export const Popover = defineTaggedUnion({
+export const Popover = UiSchema.TaggedEnum({
   ModelPicker: {
     query: Schema.String,
     highlighted: Schema.Option(Schema.String),
@@ -250,11 +250,25 @@ export const Model = Schema.Struct({
   popover: Schema.Option(Popover),
   history: Schema.Option(ComposerPromptHistoryPosition),
   footer: FooterState,
-  headlineInline: Schema.Boolean,
   /** Why the last send did not go, or another note for the user, with the draft it is about. */
   notice: Schema.Option(ComposerNotice),
-  /** Every draft's attachment tray (pasted, dropped and picked files, and their uploads). */
-  attachments: Attachments.Model,
+  /** The newest attachment event and parent request handled, by their `seq`. */
+  handledAttachmentEvent: Schema.Int,
+  handledRequest: Schema.Int,
+  /** The draft key the parent was last told of (`ChangedDraftKey`). */
+  reportedDraftKey: Schema.Option(Schema.String),
+  /** The drafts as the parent was last told of them (`ReportedDrafts`); none before the first. */
+  reportedDrafts: Schema.Option(
+    Schema.Struct({
+      projectId: Schema.Option(ProjectId),
+      retryDraftIds: Schema.Array(Schema.String),
+    })
+  ),
+  /**
+   * True once the drafts lost the attachment ids their tray holds no ready item for, which runs
+   * once, when both the drafts and the attachments have loaded (`reconcileAttachments`).
+   */
+  reconciled: Schema.Boolean,
 });
 
 export type Model = typeof Model.Type;
@@ -295,7 +309,90 @@ export const initial: Model = {
     width: Option.none(),
     layout: { hiddenCount: 0, iconOnlyCount: 0, visible: true },
   },
-  headlineInline: true,
   notice: Option.none(),
-  attachments: Attachments.initial,
+  handledAttachmentEvent: 0,
+  handledRequest: 0,
+  reportedDraftKey: Option.none(),
+  reportedDrafts: Option.none(),
+  reconciled: false,
 };
+
+/**
+ * What the parent asks of the composer, besides its context: a refused turn or a failed launch to
+ * put back (in its thread's draft, or the scratch overlay's), words typed on a request card that
+ * closed to carry into a thread's draft, or a project for a draft (the shell's rail).
+ */
+export const ComposerRequest = UiSchema.TaggedEnum({
+  RestoreTurn: { item: OutboxItem, attachments: Schema.Array(AttachmentRef) },
+  RestoreScratchTurn: {
+    item: OutboxItem,
+    attachments: Schema.Array(AttachmentRef),
+  },
+  CarryIntoDraft: { threadId: Schema.String, text: Schema.String },
+  PickDraftProject: { draftId: Schema.String, projectId: ProjectId },
+});
+
+export type ComposerRequest = typeof ComposerRequest.Type;
+
+/** An attachment component's event the parent passes on, numbered by the parent from 1. */
+export const NumberedAttachmentEvent = Schema.Struct({
+  seq: Schema.Int,
+  event: AttachmentsEvents,
+});
+
+export type NumberedAttachmentEvent = typeof NumberedAttachmentEvent.Type;
+
+/** A request of the parent's, numbered by the parent from 1. */
+export const NumberedRequest = Schema.Struct({
+  seq: Schema.Int,
+  request: ComposerRequest,
+});
+
+export type NumberedRequest = typeof NumberedRequest.Type;
+
+/**
+ * The composer's props. Its target (`context.target`) picks what it draws: the hero for `Home` and
+ * `Draft`, the docked lane for `Thread`, the scratch overlay's lane for `Scratch`, nothing for
+ * `None`. `attachmentEvents` and `requests` are the parent's newest, oldest first; the composer
+ * handles each one whose `seq` is above the last it handled (`appendNumbered`).
+ */
+export const ComposerProps = Schema.Struct({
+  context: ComposerContext,
+  attachmentEvents: Schema.Array(NumberedAttachmentEvent),
+  requests: Schema.Array(NumberedRequest),
+});
+
+export type ComposerProps = typeof ComposerProps.Type;
+
+/** How many numbered entries the parent keeps: more than one render's worth. */
+export const NUMBERED_KEPT = 32;
+
+/** The newest `seq` in `entries`, or 0 for none. */
+export const lastSeq = (
+  entries: ReadonlyArray<{ readonly seq: number }>
+): number => Math.max(0, ...entries.map(({ seq }) => seq));
+
+/** `events` with `event` appended under the next `seq`, keeping the newest `NUMBERED_KEPT`. */
+export const appendAttachmentEvent = (
+  events: ReadonlyArray<NumberedAttachmentEvent>,
+  event: AttachmentsEvents
+): ReadonlyArray<NumberedAttachmentEvent> => [
+  ...events.slice(-(NUMBERED_KEPT - 1)),
+  { seq: lastSeq(events) + 1, event },
+];
+
+/** `requests` with `request` appended under the next `seq`, keeping the newest `NUMBERED_KEPT`. */
+export const appendRequest = (
+  requests: ReadonlyArray<NumberedRequest>,
+  request: ComposerRequest
+): ReadonlyArray<NumberedRequest> => [
+  ...requests.slice(-(NUMBERED_KEPT - 1)),
+  { seq: lastSeq(requests) + 1, request },
+];
+
+/** The props for `context` with no attachment events and no requests. */
+export const propsFor = (context: ComposerContext): ComposerProps => ({
+  context,
+  attachmentEvents: [],
+  requests: [],
+});

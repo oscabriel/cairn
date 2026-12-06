@@ -1,10 +1,12 @@
-// The push toggle (plan look track L7), over the push Submodel and its update, drawn with the
-// switch on the settings page as one of its rows: "Notify me on this device", what it is for, and
-// the note that says why it cannot be turned on when it cannot, with the switch on the right.
+// The push toggle (plan look track L7), drawn with the switch on the settings page as one of its
+// rows: "Notify me on this device", what it is for, and the note that says why it cannot be turned
+// on when it cannot, with the switch on the right. `PushToggle` reads the push component above it
+// (`Push.ts`, which the root places around the app) and sends it the switch's flips; this module
+// is deferred with the settings page.
 
-import { Option } from "effect";
-import { Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { Option, Schema } from "effect";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { switchControl } from "../settings/Controls.ts";
 import { TYPE, WEIGHT_MEDIUM } from "../ui/Classes.ts";
@@ -12,12 +14,16 @@ import { classNames } from "../ui/ClassNames.ts";
 import { Message } from "./Message.ts";
 import { PushStatus } from "./Model.ts";
 import type { Model } from "./Model.ts";
+import { PushComponent } from "./Push.ts";
+
+/** What the toggle reads of the push component's Model. */
+export type PushView = Pick<Model, "support" | "permission" | "status">;
 
 /** The switch's element id; the settings page and judges find it by this. */
 export const PUSH_SWITCH_ID = "push-notifications";
 
 /** The line under the switch, when there is something to say. */
-export const pushNote = (model: Model): Option.Option<string> => {
+export const pushNote = (model: PushView): Option.Option<string> => {
   if (Option.contains(model.support, "needs-home-screen")) {
     return Option.some(
       "On iPhone and iPad, add Cairn to the Home Screen first (Share, then Add to Home Screen) and open it from there."
@@ -49,7 +55,7 @@ export const pushNote = (model: Model): Option.Option<string> => {
   return Option.none();
 };
 
-const isOn = (model: Model): boolean =>
+const isOn = (model: PushView): boolean =>
   PushStatus.match(model.status, {
     Unknown: () => false,
     Off: () => false,
@@ -58,7 +64,7 @@ const isOn = (model: Model): boolean =>
     Failed: () => false,
   });
 
-const isDisabled = (model: Model): boolean =>
+const isDisabled = (model: PushView): boolean =>
   !Option.contains(model.support, "supported") ||
   model.permission === "denied" ||
   PushStatus.match(model.status, {
@@ -69,54 +75,66 @@ const isDisabled = (model: Model): boolean =>
     Failed: () => false,
   });
 
-const content = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [
-      h.DataAttribute("testid", "push-toggle"),
-      h.Class(
-        "flex flex-wrap items-center justify-between gap-x-(--space-4) gap-y-(--space-2)"
-      ),
-    ],
-    [
-      h.div(
-        [h.Class("flex min-w-0 flex-[1_1_12rem] flex-col gap-(--space-0-5)")],
-        [
-          h.h3(
-            [h.Class(classNames("text-ink-1", TYPE.ui, WEIGHT_MEDIUM))],
-            ["Notify me on this device"]
-          ),
-          h.p(
-            [h.Class(classNames("text-ink-2", TYPE.small))],
-            [
-              "A notification when a long run finishes or fails while Cairn is not on screen.",
-            ]
-          ),
+/** The toggle's row for `model`, its switch sending `ToggledNotifications`. */
+export const pushRow = <Msg>(
+  h: Html.H<Msg>,
+  model: PushView,
+  onToggle: (isChecked: boolean) => Msg
+) =>
+  h.div
+    .attr("data-testid", "push-toggle")
+    .class(
+      "flex flex-wrap items-center justify-between gap-x-(--space-4) gap-y-(--space-2)"
+    )
+    .children(
+      h.div
+        .class("flex min-w-0 flex-[1_1_12rem] flex-col gap-(--space-0-5)")
+        .children(
+          h.h3
+            .class(classNames("text-ink-1", TYPE.ui, WEIGHT_MEDIUM))
+            .children("Notify me on this device"),
+          h.p
+            .class(classNames("text-ink-2", TYPE.small))
+            .children(
+              "A notification when a long run finishes or fails while Cairn is not on screen."
+            ),
           Option.match(pushNote(model), {
-            onNone: () => h.empty,
+            onNone: () => null,
             onSome: (note) =>
-              h.p(
-                [
-                  h.DataAttribute("testid", "push-note"),
-                  h.Role("status"),
-                  h.Class(classNames("text-ink-3", TYPE.small)),
-                ],
-                [note]
-              ),
-          }),
-        ]
-      ),
+              h.p
+                .attr("data-testid", "push-note")
+                .attr("role", "status")
+                .class(classNames("text-ink-3", TYPE.small))
+                .children(note),
+          })
+        ),
       switchControl(h, {
         id: PUSH_SWITCH_ID,
         label: "Notify me on this device",
         showLabel: false,
         isChecked: isOn(model),
         isDisabled: isDisabled(model),
-        onToggle: (isChecked) => Message.ToggledNotifications({ isChecked }),
-      }),
-    ]
-  );
+        onToggle,
+      })
+    );
 
-/** The toggle, as the settings page embeds it with `h.submodel`. */
-export const view = Submodel.defineView<Model, Message>((model, h) =>
-  content(model, h)
-);
+/** The toggle's own Message: the switch was flipped, which it sends on to the push component. */
+const PushToggleMessage = UiSchema.TaggedEnum({
+  ToggledNotifications: { isChecked: Schema.Boolean },
+});
+
+/** The toggle on the settings page: reads the push component above it and sends it each flip. */
+export const PushToggle = Html.component({
+  name: "PushToggle",
+  model: Schema.Null,
+  message: PushToggleMessage,
+  reads: { push: PushComponent },
+}).make({
+  init: () => null,
+  update: ($, { isChecked }) =>
+    $.send(PushComponent, Message.ToggledNotifications({ isChecked })),
+  view: (h) =>
+    pushRow(h, h.reads.push, (isChecked) =>
+      PushToggleMessage.ToggledNotifications({ isChecked })
+    ),
+});

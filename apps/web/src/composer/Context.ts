@@ -1,10 +1,10 @@
-// How the root derives the composer's context from its own state. Kept here so the root's wiring is
-// one call: the route names the target (the scratch overlay names it while shown), the shell gives
-// the projects and the thread's row, the thread page gives its view, and `session.hello` the
-// server's defaults. Arrays and rows are passed
-// through untouched, so `contextChanged` can compare them by identity. Of the thread's view the
-// composer keeps only the `pi.inbox` document and the user's prompts, which a streamed token does
-// not change.
+// How the parent derives the composer's context from its own state. Kept here so the parent's
+// wiring is one call: the route names the target (the scratch overlay names it while shown), the
+// shell gives the projects and the thread's row, the thread page gives its view, and
+// `session.hello` the server's defaults. Arrays and rows are passed through untouched, so
+// `contextChanged` and the composer's context Subscription can compare them by identity. Of the
+// thread's view the composer keeps only the `pi.inbox` document and the user's prompts, which a
+// streamed token does not change.
 
 import { buildComposerPromptHistoryEntries } from "@cairn/client-logic/ComposerPromptHistory";
 import type {
@@ -15,7 +15,6 @@ import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ModelDefaults } from "@cairn/protocol/Models";
 import type { ProjectShell, ShellSnapshot } from "@cairn/protocol/Shell";
 import type { ConversationView, Entry } from "@cairn/protocol/Thread";
-import type { UsageSnapshot } from "@cairn/protocol/Usage";
 import { Array, Option, Predicate, Record, Schema } from "effect";
 
 import { AppRoute } from "../Route.ts";
@@ -26,9 +25,8 @@ const NO_PROJECTS: ReadonlyArray<ProjectShell> = [];
 
 /** What the root hands over to build the context. */
 export interface ComposerContextInput {
+  /** The route; a thread route names a well-formed thread id (any other is `NotFound`). */
   readonly route: AppRoute;
-  /** The routed thread's id, when the route names a well-formed one. */
-  readonly threadId: Option.Option<ThreadId>;
   readonly epoch: number;
   readonly hasClient: boolean;
   readonly live: boolean;
@@ -36,7 +34,6 @@ export interface ComposerContextInput {
   /** The thread page's view of the routed thread. */
   readonly threadView: Option.Option<ConversationView>;
   readonly defaults: Option.Option<ModelDefaults>;
-  readonly usage: Option.Option<UsageSnapshot>;
   /** The scratch overlay, while it is shown: the composer serves it instead of the route. */
   readonly scratch: Option.Option<ScratchInput>;
 }
@@ -94,6 +91,22 @@ const promptsByEntries = new WeakMap<
   ReadonlyArray<ComposerPromptHistoryEntry>
 >();
 
+/** The last non-empty prompts list, reused across streamed entries that add no user prompt. */
+const lastPrompts = new Map<
+  "last",
+  ReadonlyArray<ComposerPromptHistoryEntry>
+>();
+
+const samePrompts = (
+  left: ReadonlyArray<ComposerPromptHistoryEntry>,
+  right: ReadonlyArray<ComposerPromptHistoryEntry>
+): boolean =>
+  left.length === right.length &&
+  left.every(
+    (entry, index) =>
+      entry.id === right[index]?.id && entry.prompt === right[index]?.prompt
+  );
+
 /** The user's prompts in `entries`, oldest first, as the arrow-key history recalls them. */
 const promptsOf = (
   entries: ReadonlyArray<Entry>
@@ -104,7 +117,7 @@ const promptsOf = (
     return known;
   }
 
-  const prompts = buildComposerPromptHistoryEntries(
+  const computed = buildComposerPromptHistoryEntries(
     Array.flatMap(entries, (entry) =>
       isUsersOwn(entry)
         ? Array.getSomes((entry.model ?? []).map(userTexts)).map((message) => ({
@@ -115,24 +128,43 @@ const promptsOf = (
     )
   );
 
+  const previous = lastPrompts.get("last");
+
+  let prompts = computed;
+
+  if (computed.length === 0) {
+    prompts = NO_PROMPTS;
+  } else if (previous !== undefined && samePrompts(previous, computed)) {
+    prompts = previous;
+  }
+
+  if (prompts.length > 0) {
+    lastPrompts.set("last", prompts);
+  }
+
   promptsByEntries.set(entries, prompts);
 
   return prompts;
 };
 
+/** The routed thread's id, for a thread route. */
+const routedThread = (route: AppRoute): Option.Option<ThreadId> =>
+  AppRoute.match(route, {
+    Hero: () => Option.none(),
+    Draft: () => Option.none(),
+    Thread: ({ params }) => Option.some(params.threadId),
+    Settings: () => Option.none(),
+    Usage: () => Option.none(),
+    NotFound: () => Option.none(),
+  });
+
 /** The composer's target for a route: the hero at `/` and `/new/<id>`, a thread at `/t/<id>`. */
-export const composerTarget = (
-  route: AppRoute,
-  threadId: Option.Option<ThreadId>
-): ComposerTarget =>
+export const composerTarget = (route: AppRoute): ComposerTarget =>
   AppRoute.match(route, {
     Hero: () => ComposerTarget.Home(),
-    Draft: ({ draftId }) => ComposerTarget.Draft({ draftId }),
-    Thread: () =>
-      Option.match(threadId, {
-        onNone: () => ComposerTarget.None(),
-        onSome: (id) => ComposerTarget.Thread({ threadId: id }),
-      }),
+    Draft: ({ params }) => ComposerTarget.Draft({ draftId: params.draftId }),
+    Thread: ({ params }) =>
+      ComposerTarget.Thread({ threadId: params.threadId }),
     Settings: () => ComposerTarget.None(),
     Usage: () => ComposerTarget.None(),
     NotFound: () => ComposerTarget.None(),
@@ -146,7 +178,7 @@ export const composerContext = (
   input: ComposerContextInput
 ): ComposerContext => {
   const threadId = Option.match(input.scratch, {
-    onNone: () => input.threadId,
+    onNone: () => routedThread(input.route),
     onSome: (scratch) => scratch.threadId,
   });
 
@@ -159,7 +191,7 @@ export const composerContext = (
 
   return {
     target: Option.match(input.scratch, {
-      onNone: () => composerTarget(input.route, input.threadId),
+      onNone: () => composerTarget(input.route),
       onSome: (scratch) =>
         ComposerTarget.Scratch({ threadId: scratch.threadId }),
     }),
@@ -183,6 +215,5 @@ export const composerContext = (
       onSome: (current) => promptsOf(current.entries),
     }),
     defaults: input.defaults,
-    usage: input.usage,
   };
 };

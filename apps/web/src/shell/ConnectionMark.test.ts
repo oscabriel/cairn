@@ -1,28 +1,26 @@
 // Scene tests for the connection mark: its word and its waiting tone while the socket is not live,
 // and, while live, a visually hidden mark the judges can still wait on, its state read from
-// `data-state` as `judges/reconnect.ts` and the durability page read it.
+// `data-state` as `judges/reconnect.ts` and the durability page read it. The shell draws it in the
+// chat header on every page that has one.
 
 import { assert, describe, it } from "@effect/vitest";
-import { Option } from "effect";
-import type { HtmlBuilder } from "foldkit/html";
-import * as Scene from "foldkit/scene";
+import { Effect, Option, Predicate } from "effect";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import { ConnectionState } from "../connection/Reconnect.ts";
-import { view } from "../Frame.ts";
-import { hooksOf } from "../Hooks.ts";
-import type { Message } from "../Message.ts";
-import type { Model } from "../Model.ts";
 import { AppRoute } from "../Route.ts";
-import { backingOff, liveModel } from "../TestFixtures.ts";
-import { appOf, given } from "../ui/SceneFixture.ts";
-import { update } from "../Update.ts";
 import { connectionMark, connectionWord, LIVE_WORD } from "./ConnectionMark.ts";
-import { initial as initialShell } from "./Model.ts";
+import { ShellNoDeps } from "./Layout.ts";
+import type { ShellProps } from "./Layout.ts";
+import { SHELL } from "./ShellFixtures.ts";
+import { runDrawn, settleStart } from "./ShellTestKit.ts";
 
-const markIn = (state: ConnectionState) =>
-  appOf((h) => [connectionMark(h, { epoch: 1, state })]);
+const mark = Locator.testId("connection-state");
 
-const mark = Scene.testId("connection-state");
+const busy = Locator.attr("data-glyph", "busy");
+
+const hidden = Locator.and(mark, Locator.className("sr-only"));
 
 describe("the connection mark", () => {
   it.each([
@@ -31,26 +29,43 @@ describe("the connection mark", () => {
     [ConnectionState.Connecting({ attempt: 2 }), "Reconnecting"],
     [ConnectionState.Syncing({ attempt: 0 }), "Catching up"],
   ] as const)("shows %j as %s, in the waiting tone", (state, word) => {
-    Scene.scene(
-      markIn(state),
-      given,
-      Scene.expect(mark).toHaveAttr("data-state", state._tag),
-      Scene.expect(mark).toHaveAttr("role", "status"),
-      Scene.expect(mark).toHaveText(word),
-      Scene.expect(mark).not.toHaveClass("sr-only"),
-      Scene.expect(Scene.selector('[data-glyph="busy"]')).toExist()
+    runDrawn(
+      (h) => [connectionMark(h, { epoch: 1, state })],
+      (scene) => {
+        scene
+          .expect(mark)
+          .toHaveAttribute("data-state", state._tag)
+          .expect(mark)
+          .toHaveAttribute("role", "status")
+          .expect(mark)
+          .toHaveText(word)
+          .expect(hidden)
+          .toBeAbsent()
+          .expect(busy)
+          .toExist();
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
     assert.deepStrictEqual(connectionWord(state), Option.some(word));
   });
 
   it("stays in the document, visually hidden, while live", () => {
-    Scene.scene(
-      markIn(ConnectionState.Live()),
-      given,
-      Scene.expect(mark).toHaveAttr("data-state", "Live"),
-      Scene.expect(mark).toHaveClass("sr-only"),
-      Scene.expect(mark).toHaveText(LIVE_WORD),
-      Scene.expect(Scene.selector('[data-glyph="busy"]')).toBeAbsent()
+    runDrawn(
+      (h) => [connectionMark(h, { epoch: 1, state: ConnectionState.Live() })],
+      (scene) => {
+        scene
+          .expect(mark)
+          .toHaveAttribute("data-state", "Live")
+          .expect(hidden)
+          .toExist()
+          .expect(mark)
+          .toHaveText(LIVE_WORD)
+          .expect(busy)
+          .toBeAbsent();
+
+        assert.lengthOf(scene.pending, 0);
+      }
     );
     assert.deepStrictEqual(
       connectionWord(ConnectionState.Live()),
@@ -59,40 +74,52 @@ describe("the connection mark", () => {
   });
 });
 
-/** `model` on `route`, its shell told the same route, as the root's sync tells it. */
-const onRoute = (model: Model, route: AppRoute): Model => ({
-  ...model,
+/** The shell on `route`, its connection in `state`. */
+const shellOn = (route: AppRoute, state: ConnectionState): ShellProps => ({
+  shell: Option.some(SHELL),
   route,
-  nextShell: { ...initialShell, context: { ...initialShell.context, route } },
+  hasClient: true,
+  isLive: Predicate.isTagged(state, "Live"),
+  defaults: Option.none(),
+  draftProjectId: Option.none(),
+  connection: { epoch: 1, state },
+  holdThread: Option.none(),
+  openThread: Option.none(),
+  requests: [],
 });
 
-const frame = {
-  update,
-  view: (model: Model, h: HtmlBuilder<Message>) =>
-    view(model, h, { notice: () => h.empty }),
-};
-
-const headerMark = Scene.selector(
-  '[data-chat-header] [data-testid="connection-state"]'
-);
+const headerMark = Locator.inside(Locator.attr("data-chat-header"), mark);
 
 describe("the shell's connection mark", () => {
   it.each([AppRoute.Hero(), AppRoute.Settings(), AppRoute.Usage()])(
     "is in the chat header on %j, live or not",
     (route) => {
-      Scene.scene(
-        frame,
-        Scene.given(onRoute(liveModel(1), route)),
-        Scene.expect(headerMark).toHaveAttr("data-state", "Live"),
-        Scene.tap(({ html }) => {
-          assert.include(hooksOf(html), "data-testid=connection-state");
-        })
-      );
+      Effect.runSync(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const live = yield* HtmlScene.make(
+              ShellNoDeps,
+              shellOn(route, ConnectionState.Live())
+            );
 
-      Scene.scene(
-        frame,
-        Scene.given(onRoute(backingOff(1, 2), route)),
-        Scene.expect(headerMark).toHaveText("Reconnecting")
+            settleStart(live)
+              .expect(headerMark)
+              .toHaveAttribute("data-state", "Live");
+
+            assert.lengthOf(live.pending, 0);
+
+            const backingOff = yield* HtmlScene.make(
+              ShellNoDeps,
+              shellOn(route, ConnectionState.Backoff({ attempt: 2 }))
+            );
+
+            settleStart(backingOff)
+              .expect(headerMark)
+              .toHaveText("Reconnecting");
+
+            assert.lengthOf(backingOff.pending, 0);
+          })
+        )
       );
     }
   );

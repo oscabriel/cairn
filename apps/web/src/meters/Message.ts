@@ -4,7 +4,7 @@ import { ThreadId } from "@cairn/protocol/Ids";
 import { ServerSettings } from "@cairn/protocol/Settings";
 import { Budget, Spend } from "@cairn/protocol/Spend";
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
+import { UiSchema } from "effect/ui";
 
 import { BudgetTarget } from "./Model.ts";
 
@@ -14,7 +14,9 @@ export const MetersSection = Schema.Literals(["spend", "server"]);
 export type MetersSection = typeof MetersSection.Type;
 
 /** Everything the meters react to. */
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
+  /** The root's context changed (a new epoch, the client, new spend on the rows). */
+  ChangedContext: {},
   ReceivedSpend: { epoch: Schema.Int, spend: Spend },
   ReceivedServerSettings: { epoch: Schema.Int, settings: ServerSettings },
   /** A section's question failed; `section` names which. */

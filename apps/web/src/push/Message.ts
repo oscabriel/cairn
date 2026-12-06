@@ -1,13 +1,13 @@
-// The push toggle's Messages and the one OutMessage it hands the root: a tapped notification asks
-// the page to open a path.
+// The push toggle's Messages and the one event it hands the root: a tapped notification asks the
+// page to open a path.
 
 import { Schema } from "effect";
-import { defineMessageUnion } from "foldkit/message";
+import { UiSchema } from "effect/ui";
 
 import { PushPermission, PushSupport } from "./PushDevice.ts";
 
 /** Everything the push toggle reacts to. */
-export const Message = defineMessageUnion({
+export const Message = UiSchema.TaggedEnum({
   /**
    * The device was looked at: what it supports, its permission, its presence id, and whether its
    * user turned push on here.
@@ -30,6 +30,8 @@ export const Message = defineMessageUnion({
   ReportedPresence: {},
   /** The app badge shows `count`. */
   ShowedBadge: { count: Schema.Int },
+  /** The root's context changed: the badge count may need writing again. */
+  ChangedBadge: {},
   /** The service worker asks the page to open `path` (a tapped notification). */
   ReceivedOpenRequest: { path: Schema.String },
 });
@@ -37,11 +39,11 @@ export const Message = defineMessageUnion({
 /** A push toggle Message. */
 export type Message = typeof Message.Type;
 
-/** What the push toggle asks the root to do. */
-export const OutMessage = defineMessageUnion({
+/** What the push toggle asks the root to do: its component's events. */
+export const Events = UiSchema.TaggedEnum({
   /** Go to `path` inside the app (a same-origin path the service worker checked). */
   RequestedNavigate: { path: Schema.String },
 });
 
-/** A push toggle OutMessage. */
-export type OutMessage = typeof OutMessage.Type;
+/** A push toggle event. */
+export type Events = typeof Events.Type;

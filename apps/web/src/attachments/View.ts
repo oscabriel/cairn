@@ -7,7 +7,8 @@
 // progress, retry and remove; their class strings. Changed: no snap-shot frames, video previews,
 // preview dialog or tooltips (the failure reason is the retry button's title); the Attach button is
 // a label around the file input, so the picker opens without script (the iOS paste menu is
-// unreliable, notes/edges.md); a ready image restored after a reload is shown from the brain.
+// unreliable, notes/edges.md); a ready image restored after a reload is shown from the brain. The
+// tray is `AttachmentTray`, which reads the attachments component above it and sends it each click.
 //
 // MIT License. Copyright (c) 2026 T3 Tools Inc.
 //
@@ -30,16 +31,17 @@ import {
   formatFileSize,
   formatUploadProgress,
 } from "@cairn/client-logic/AttachmentFiles";
-import { Array, Option } from "effect";
-import { Mount, Submodel } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
+import { Array, Option, Schema } from "effect";
+import { UiSchema, View } from "effect/ui";
+import { Html } from "effect/ui/html";
 
 import { icon } from "../composer/Icon.ts";
+import type { Child } from "../ui/Child.ts";
 import { File as FileIcon, Paperclip, RefreshCw, X } from "../ui/Phosphor.ts";
+import { AttachmentsComponent } from "./Attachments.ts";
 import { Message } from "./Message.ts";
 import { AttachmentStatus } from "./Model.ts";
 import type { Item, Model } from "./Model.ts";
-import { AttachmentPaste } from "./Paste.ts";
 import { itemsOf, noticeFor, readyRef, waitsFor } from "./Update.ts";
 
 /** What accepts the Attach button's picker offers (plan section 3, 3B). */
@@ -67,6 +69,20 @@ const GHOST = `${BUTTON_BASE} ${ICON_XS} [--control-icon-color:var(--contrast-mu
 /** t3code's footer button look (ghost, icon-sm), on the label that opens the picker. */
 const ATTACH_LABEL = `${BUTTON_BASE} size-8 sm:size-7 [--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring`;
 
+/** What a drag must carry for the composer's form to take it: files. */
+export const ATTACH_DROP_ACCEPTS: ReadonlyArray<string> = ["Files"];
+
+/** The tray's own Messages: the clicks it sends on to the attachments component. */
+export const TrayMessage = UiSchema.TaggedEnum({
+  ClickedRemove: { localId: Schema.String },
+  ClickedRetry: { localId: Schema.String },
+  ClickedDismissNotice: {},
+});
+
+export type TrayMessage = typeof TrayMessage.Type;
+
+type H = Html.H<TrayMessage>;
+
 const stateName = (item: Item): string =>
   AttachmentStatus.match(item.status, {
     Preparing: () => "preparing",
@@ -87,148 +103,114 @@ const progressOf = (item: Item): Option.Option<number> =>
 
 /** Why the item failed, when it did. */
 const failureOf = (item: Item): Option.Option<string> =>
-  AttachmentStatus.guards.Failed(item.status)
+  AttachmentStatus.is("Failed")(item.status)
     ? Option.some(item.status.reason)
     : Option.none();
 
 /** The reason of a failure another attempt may fix, which earns a retry button. */
 const retryableFailureOf = (item: Item): Option.Option<string> =>
-  AttachmentStatus.guards.Failed(item.status) && item.status.retryable
+  AttachmentStatus.is("Failed")(item.status) && item.status.retryable
     ? Option.some(item.status.reason)
     : Option.none();
 
-/** The attributes judges and the paste timing read off every chip. */
-const chipData = (item: Item, h: HtmlBuilder<Message>) => [
-  h.Key(item.localId),
-  h.DataAttribute("testid", "attachment-chip"),
-  h.DataAttribute("attachment-state", stateName(item)),
-  h.DataAttribute("attachment-name", item.name),
-  h.DataAttribute("attachment-kind", item.isImage ? "image" : "file"),
-  ...Option.match(failureOf(item), {
-    onNone: () => [],
-    onSome: (reason) => [h.Title(reason)],
-  }),
-  ...Option.match(readyRef(item), {
-    onNone: () => [],
-    onSome: (ref) => [h.DataAttribute("attachment-id", ref.id)],
-  }),
-  ...Option.match(item.pasteToRequestMs, {
-    onNone: () => [],
-    onSome: (ms) => [
-      h.DataAttribute("paste-to-request-ms", String(Math.round(ms))),
-    ],
-  }),
-];
+/** The attributes judges and the paste timing read off every chip; an absent one is left out. */
+const chipData = (item: Item): Html.Attributes => ({
+  "data-testid": "attachment-chip",
+  "data-attachment-state": stateName(item),
+  "data-attachment-name": item.name,
+  "data-attachment-kind": item.isImage ? "image" : "file",
+  title: Option.getOrUndefined(failureOf(item)),
+  "data-attachment-id": Option.getOrUndefined(
+    Option.map(readyRef(item), (ref) => ref.id)
+  ),
+  "data-paste-to-request-ms": Option.getOrUndefined(
+    Option.map(item.pasteToRequestMs, (ms) => String(Math.round(ms)))
+  ),
+});
 
-const removeButton = (
-  item: Item,
-  className: string,
-  h: HtmlBuilder<Message>
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("slot", "button"),
-      h.AriaLabel(`Remove ${item.name}`),
-      h.Class(className),
-      h.OnClick(Message.ClickedRemove({ localId: item.localId })),
-    ],
-    [icon(h, X, "x", "")]
-  );
+const removeButton = (h: H, item: Item, className: string) =>
+  h.button
+    .attr("type", "button")
+    .attr("data-slot", "button")
+    .attr("aria-label", `Remove ${item.name}`)
+    .class(className)
+    .on("click", TrayMessage.ClickedRemove({ localId: item.localId }))
+    .children(icon(h, X, "x", ""));
 
-const retryButton = (
-  item: Item,
-  reason: string,
-  className: string,
-  h: HtmlBuilder<Message>
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("slot", "button"),
-      h.AriaLabel(`Retry upload for ${item.name}`),
-      h.Title(reason),
-      h.Class(className),
-      h.OnClick(Message.ClickedRetry({ localId: item.localId })),
-    ],
-    [icon(h, RefreshCw, "refresh-cw", "")]
-  );
+const retryButton = (h: H, item: Item, reason: string, className: string) =>
+  h.button
+    .attr("type", "button")
+    .attr("data-slot", "button")
+    .attr("aria-label", `Retry upload for ${item.name}`)
+    .attr("title", reason)
+    .class(className)
+    .on("click", TrayMessage.ClickedRetry({ localId: item.localId }))
+    .children(icon(h, RefreshCw, "refresh-cw", ""));
 
 /** The thumbnail's source: the local preview, else the brain's copy of a ready image. */
 const thumbnailSource = (item: Item): Option.Option<string> =>
   Option.orElse(item.previewUrl, () =>
-    AttachmentStatus.guards.Ready(item.status)
+    AttachmentStatus.is("Ready")(item.status)
       ? Option.some(
           attachmentUrl(item.status.ref.id, ATTACHMENT_PREVIEW_VARIANT)
         )
       : Option.none()
   );
 
-const thumbnail = (item: Item, h: HtmlBuilder<Message>): Html =>
+const thumbnail = (h: H, item: Item): Child<TrayMessage> =>
   Option.match(thumbnailSource(item), {
     onNone: () =>
-      h.div(
-        [
-          h.Class(
-            "flex h-full w-full items-center justify-center px-1 text-center text-3xs text-secondary-label"
-          ),
-        ],
-        [item.name]
-      ),
+      h.div
+        .class(
+          "flex h-full w-full items-center justify-center px-1 text-center text-3xs text-secondary-label"
+        )
+        .children(item.name),
     onSome: (src) =>
-      h.img([
-        h.Src(src),
-        h.Alt(item.name),
+      h.img
+        .attr("src", src)
+        .attr("alt", item.name)
         // A restored chip loads the whole original for a 64 px tile; at least not before it is
         // shown, and not on the main thread (T54).
-        h.Loading("lazy"),
-        h.Decoding("async"),
-        h.Attribute("draggable", "false"),
-        h.Class("h-full w-full object-cover"),
-      ]),
+        .attr("loading", "lazy")
+        .attr("decoding", "async")
+        .attr("draggable", "false")
+        .class("h-full w-full object-cover"),
   });
 
 /**
  * An image's tile: t3code's expanded-image tile, with the chip's judge attributes on the picture
  * inside it (where t3code has its preview button), so the tile keeps t3code's landmark.
  */
-const imageChip = (item: Item, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [
-      h.Key(item.localId),
-      h.DataAttribute("chat-composer-expanded-image", "true"),
-      h.Class(
-        "group/attachment shrink-0 snap-start bg-background relative h-16 w-16 overflow-hidden rounded-lg border border-border/80"
-      ),
-    ],
-    [
-      h.div(
-        [...chipData(item, h), h.Class("h-full w-full")],
-        [thumbnail(item, h)]
-      ),
+const imageChip = (h: H, item: Item) =>
+  h.div
+    .key(item.localId)
+    .attr("data-chat-composer-expanded-image", "true")
+    .class(
+      "group/attachment shrink-0 snap-start bg-background relative h-16 w-16 overflow-hidden rounded-lg border border-border/80"
+    )
+    .children(
+      h.div
+        .attrs(chipData(item))
+        .class("h-full w-full")
+        .children(thumbnail(h, item)),
       Option.match(progressOf(item), {
-        onNone: () => h.empty,
+        onNone: () => null,
         onSome: (progress) =>
-          h.span(
-            [
-              h.Class(
-                "pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 px-1 text-center text-3xs text-foreground"
-              ),
-            ],
-            [formatUploadProgress(progress)]
-          ),
+          h.span
+            .class(
+              "pointer-events-none absolute inset-x-0 bottom-0 bg-background/85 px-1 text-center text-3xs text-foreground"
+            )
+            .children(formatUploadProgress(progress)),
       }),
       Option.match(retryableFailureOf(item), {
-        onNone: () => h.empty,
+        onNone: () => null,
         onSome: (reason) =>
-          retryButton(item, reason, `${OVERLAY} absolute bottom-1 left-1`, h),
+          retryButton(h, item, reason, `${OVERLAY} absolute bottom-1 left-1`),
       }),
-      h.span(
-        [h.Class("absolute right-1 top-1 flex")],
-        [removeButton(item, MEDIA_CLOSE, h)]
-      ),
-    ]
-  );
+      h.span
+        .class("absolute right-1 top-1 flex")
+        .children(removeButton(h, item, MEDIA_CLOSE))
+    );
 
 const fileStatusText = (item: Item): string =>
   AttachmentStatus.match(item.status, {
@@ -239,164 +221,160 @@ const fileStatusText = (item: Item): string =>
     Failed: () => "Not uploaded",
   });
 
-const fileRow = (item: Item, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [
-      ...chipData(item, h),
-      h.Class("flex min-w-0 items-center gap-2 py-1 text-sm text-foreground"),
-    ],
-    [
+const fileRow = (h: H, item: Item) =>
+  h.div
+    .key(item.localId)
+    .attrs(chipData(item))
+    .class("flex min-w-0 items-center gap-2 py-1 text-sm text-foreground")
+    .children(
       icon(h, FileIcon, "file", "size-4 shrink-0 text-muted-foreground"),
-      h.span(
-        [h.Title(item.name), h.Class("min-w-0 flex-1 truncate text-left")],
-        [item.name]
-      ),
-      h.span(
-        [h.Class("shrink-0 text-xs text-secondary-label")],
-        [fileStatusText(item)]
-      ),
+      h.span
+        .attr("title", item.name)
+        .class("min-w-0 flex-1 truncate text-left")
+        .children(item.name),
+      h.span
+        .class("shrink-0 text-xs text-secondary-label")
+        .children(fileStatusText(item)),
       Option.match(retryableFailureOf(item), {
-        onNone: () => h.empty,
-        onSome: (reason) => retryButton(item, reason, GHOST, h),
+        onNone: () => null,
+        onSome: (reason) => retryButton(h, item, reason, GHOST),
       }),
-      removeButton(item, GHOST, h),
-    ]
-  );
+      removeButton(h, item, GHOST)
+    );
 
 const noticeView = (
+  h: H,
   model: Model,
-  draftKey: string,
-  h: HtmlBuilder<Message>
-): Html => {
+  draftKey: string
+): Child<TrayMessage> => {
   if (waitsFor(model, draftKey)) {
-    return h.div(
-      [
-        h.DataAttribute("testid", "attachment-waiting"),
-        h.Role("status"),
-        h.Class("mb-2 text-muted-foreground text-xs"),
-      ],
-      ["Sending when the uploads finish."]
-    );
+    return h.div
+      .attr("data-testid", "attachment-waiting")
+      .attr("role", "status")
+      .class("mb-2 text-muted-foreground text-xs")
+      .children("Sending when the uploads finish.");
   }
 
   return Option.match(noticeFor(model, draftKey), {
-    onNone: () => h.empty,
+    onNone: () => null,
     onSome: (text) =>
-      h.div(
-        [
-          h.DataAttribute("testid", "attachment-notice"),
-          h.Role("status"),
-          h.Class(
-            "mb-2 flex items-start gap-2 text-destructive-foreground text-xs"
-          ),
-        ],
-        [
-          h.span([h.Class("min-w-0 flex-1")], [text]),
-          h.button(
-            [
-              h.Type("button"),
-              h.AriaLabel("Dismiss"),
-              h.Class("shrink-0 underline-offset-4 hover:underline"),
-              h.OnClick(Message.ClickedDismissNotice()),
-            ],
-            ["Dismiss"]
-          ),
-        ]
-      ),
+      h.div
+        .attr("data-testid", "attachment-notice")
+        .attr("role", "status")
+        .class(
+          "mb-2 flex items-start gap-2 text-destructive-foreground text-xs"
+        )
+        .children(
+          h.span.class("min-w-0 flex-1").children(text),
+          h.button
+            .attr("type", "button")
+            .attr("aria-label", "Dismiss")
+            .class("shrink-0 underline-offset-4 hover:underline")
+            .on("click", TrayMessage.ClickedDismissNotice())
+            .children("Dismiss")
+        ),
   });
 };
-
-/** What the composer tells the tray's view: the draft that is open now. */
-export interface TrayInputs {
-  readonly draftKey: Option.Option<string>;
-}
 
 /**
  * The open draft's attachments: image thumbnails in a wrapping row, other files as rows below,
  * then a note (a refusal, or a send waiting on uploads). Nothing when the draft has none.
  */
-export const trayView = Submodel.defineView<Model, Message, TrayInputs>(
-  (model, inputs, h) =>
-    Option.match(inputs.draftKey, {
-      onNone: () => h.empty,
-      onSome: (draftKey) => {
-        const items = itemsOf(model, draftKey);
-        const images = Array.filter(items, (item) => item.isImage);
-        const files = Array.filter(items, (item) => !item.isImage);
+export const trayView = (h: H, model: Model, draftKey: Option.Option<string>) =>
+  Option.match(draftKey, {
+    onNone: () => null,
+    onSome: (key) => {
+      const items = itemsOf(model, key);
+      const images = Array.filter(items, (item) => item.isImage);
+      const files = Array.filter(items, (item) => !item.isImage);
 
-        const hasNote =
-          waitsFor(model, draftKey) ||
-          Option.isSome(noticeFor(model, draftKey));
+      const hasNote =
+        waitsFor(model, key) || Option.isSome(noticeFor(model, key));
 
-        if (items.length === 0 && !hasNote) {
-          return h.empty;
-        }
+      if (items.length === 0 && !hasNote) {
+        return null;
+      }
 
-        return h.div(
-          [h.DataAttribute("testid", "attachment-tray")],
-          [
-            images.length === 0
-              ? h.empty
-              : h.div(
-                  [h.Class("mb-3 flex max-w-full flex-wrap gap-2")],
-                  images.map((item) => imageChip(item, h))
-                ),
-            files.length === 0
-              ? h.empty
-              : h.div(
-                  [h.Class("mb-3 flex flex-col gap-1")],
-                  files.map((item) => fileRow(item, h))
-                ),
-            noticeView(model, draftKey, h),
-          ]
+      return h.div
+        .attr("data-testid", "attachment-tray")
+        .children(
+          images.length === 0
+            ? null
+            : h.div
+                .class("mb-3 flex max-w-full flex-wrap gap-2")
+                .children(...images.map((item) => imageChip(h, item))),
+          files.length === 0
+            ? null
+            : h.div
+                .class("mb-3 flex flex-col gap-1")
+                .children(...files.map((item) => fileRow(h, item))),
+          noticeView(h, model, key)
         );
-      },
-    })
-);
+    },
+  });
+
+/** The tray's props: the draft that is open now. */
+const TrayProps = Schema.Struct({ draftKey: Schema.Option(Schema.String) });
+
+/**
+ * The open draft's tray, drawn between the editor and the footer: it reads the attachments
+ * component above it and sends it each click.
+ */
+export const AttachmentTray = Html.component({
+  name: "AttachmentTray",
+  props: TrayProps,
+  model: Schema.Null,
+  message: TrayMessage,
+  reads: { attachments: AttachmentsComponent },
+}).make({
+  init: () => null,
+  update: ($, message) =>
+    $.send(
+      AttachmentsComponent,
+      TrayMessage.match(message, {
+        ClickedRemove: ({ localId }) => Message.ClickedRemove({ localId }),
+        ClickedRetry: ({ localId }) => Message.ClickedRetry({ localId }),
+        ClickedDismissNotice: () => Message.ClickedDismissNotice(),
+      })
+    ),
+  // A draft with nothing to show draws an empty text node: a component always draws one node.
+  view: (h) =>
+    trayView(h, h.reads.attachments, h.props.draftKey) ?? View.text(""),
+});
 
 /**
  * The footer's Attach button: a label around a visually hidden multi-file input, so a tap opens
- * the picker directly (and keyboard focus reaches the input). `toParentMessage` lifts the picked
- * files into the composer's Messages.
+ * the picker directly (and keyboard focus reaches the input). `onPicked` makes the composer's
+ * Message from the picked files, which it sends on as `Message.PickedFiles` (`pickedFiles`).
  */
-export const attachButtonView = <ParentMessage>(
-  toParentMessage: (message: Message) => ParentMessage,
-  h: HtmlBuilder<ParentMessage>
-): Html =>
-  h.label(
-    [
-      h.DataAttribute("slot", "tooltip-trigger"),
-      h.Title("Attach files"),
-      h.Class(ATTACH_LABEL),
-    ],
-    [
+export const attachButton = <Msg>(
+  h: Html.H<Msg>,
+  onPicked: (files: ReadonlyArray<File>) => Msg
+) =>
+  h.label
+    .attr("data-slot", "tooltip-trigger")
+    .attr("title", "Attach files")
+    .class(ATTACH_LABEL)
+    .children(
       icon(h, Paperclip, "paperclip", ""),
-      h.input([
-        h.Type("file"),
-        h.Multiple(true),
-        h.Accept(ATTACH_ACCEPT),
-        h.AriaLabel("Attach files"),
-        h.Class("sr-only"),
-        h.OnFileChange((files) =>
-          toParentMessage(Message.PickedFiles({ files }))
-        ),
-      ]),
-    ]
-  );
+      h.input
+        .attr("type", "file")
+        .attr("multiple", "")
+        .attr("accept", ATTACH_ACCEPT)
+        .attr("aria-label", "Attach files")
+        .class("sr-only")
+        .value("")
+        .on("change", ({ files }) => onPicked(files))
+    );
 
 /** The Message a pick of `files` in a file input sends (the composer's paperclip). */
 export const pickedFiles = (files: ReadonlyArray<File>): Message =>
   Message.PickedFiles({ files });
 
 /**
- * The attributes the composer's form carries: it accepts dropped files, and its Mount turns pasted
- * files (and long text pastes) into attachments. `toParentMessage` lifts them.
+ * The Message a drop of `files` on the composer's form sends. The form takes drops with
+ * `.dropTarget({ accepts: ATTACH_DROP_ACCEPTS }).on("drop", ({ files }) => ...)`, and mounts
+ * `AttachmentPaste` (`Paste.ts`) for pastes.
  */
-export const attachmentFormAttributes = <ParentMessage>(
-  toParentMessage: (message: Message) => ParentMessage,
-  h: HtmlBuilder<ParentMessage>
-) => [
-  h.AllowDrop(),
-  h.OnDropFiles((files) => toParentMessage(Message.DroppedFiles({ files }))),
-  h.OnMount(Mount.mapMessage(AttachmentPaste(), toParentMessage)),
-];
+export const droppedFiles = (files: ReadonlyArray<File>): Message =>
+  Message.DroppedFiles({ files });

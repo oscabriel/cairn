@@ -3,12 +3,19 @@ import {
   ShellSynchronizedItem,
 } from "@cairn/protocol/Shell";
 import { Option } from "effect";
-import { Command, given, message, model, story } from "foldkit/story";
 import { describe, expect, it } from "vitest";
 
 import { CheckServerBuild, SayHello, WaitForBackoff } from "../Command.ts";
 import { Message } from "../Message.ts";
 import type { Model } from "../Model.ts";
+import {
+  Command,
+  given,
+  message,
+  messageFrom,
+  model,
+  story,
+} from "../RootStory.ts";
 import {
   backingOff,
   connectingModel,
@@ -21,16 +28,27 @@ import { backoffDelayMs, checksBuild, ConnectionState } from "./Reconnect.ts";
 
 const snapshot = ShellSnapshotItem.make({ snapshot: emptySnapshot });
 
+/** The client for the current epoch was built. */
+const acquiredNow = messageFrom((current) =>
+  Message.AcquiredConnection({ epoch: current.connection.epoch })
+);
+
+/** Building the client for the current epoch failed with `reason`. */
+const failedNow = (reason: string) =>
+  messageFrom((current) =>
+    Message.FailedAcquireConnection({ epoch: current.connection.epoch, reason })
+  );
+
 describe("the connection state machine", () => {
   it("goes Connecting, Syncing, Live, and is never Live before the first snapshot", () => {
     story(
       update,
       given(connectingModel),
-      message(Message.AcquiredConnection()),
+      acquiredNow,
       model((current) => {
         expect(current.connection.state._tag).toBe("Syncing");
       }),
-      Command.expectExact(SayHello({ epoch: 0 })),
+      Command.expectExact(SayHello.make({ epoch: 0 })),
       Command.resolve(SayHello, Message.SucceededHello({ epoch: 0, hello })),
       model((current) => {
         expect(current.connection.state._tag).toBe("Syncing");
@@ -48,7 +66,7 @@ describe("the connection state machine", () => {
     story(
       update,
       given(connectingModel),
-      message(Message.AcquiredConnection()),
+      acquiredNow,
       Command.resolve(SayHello, Message.SucceededHello({ epoch: 0, hello })),
       message(
         Message.ReceivedShellItem({
@@ -73,7 +91,7 @@ describe("the connection state machine", () => {
         ...connectingModel,
         connection: { ...connectingModel.connection, epoch: 3 },
       }),
-      message(Message.AcquiredConnection()),
+      acquiredNow,
       Command.resolve(SayHello, Message.SucceededHello({ epoch: 3, hello })),
       message(Message.ReceivedShellItem({ epoch: 2, item: snapshot })),
       model((current) => {
@@ -94,7 +112,7 @@ describe("the connection state machine", () => {
           state: ConnectionState.Backoff({ attempt: 1 }),
         });
       }),
-      Command.expectExact(WaitForBackoff({ epoch: 0, attempt: 1 })),
+      Command.expectExact(WaitForBackoff.make({ epoch: 0, attempt: 1 })),
       Command.resolve(
         WaitForBackoff,
         Message.ElapsedBackoff({ epoch: 0, attempt: 1 })
@@ -105,13 +123,13 @@ describe("the connection state machine", () => {
           state: ConnectionState.Connecting({ attempt: 1 }),
         });
       }),
-      message(Message.FailedAcquireConnection({ reason: "refused" })),
-      Command.expectExact(WaitForBackoff({ epoch: 1, attempt: 2 })),
+      failedNow("refused"),
+      Command.expectExact(WaitForBackoff.make({ epoch: 1, attempt: 2 })),
       Command.resolve(
         WaitForBackoff,
         Message.ElapsedBackoff({ epoch: 1, attempt: 2 })
       ),
-      message(Message.AcquiredConnection()),
+      acquiredNow,
       Command.resolve(
         SayHello,
         Message.LostConnection({ epoch: 2, reason: "hello failed" })
@@ -123,12 +141,12 @@ describe("the connection state machine", () => {
         });
       }),
       // A third failure in a row also asks the server which build it serves.
-      Command.resolve(CheckServerBuild, Message.CheckedServerBuild()),
+      Command.drop(CheckServerBuild),
       Command.resolve(
         WaitForBackoff,
         Message.ElapsedBackoff({ epoch: 2, attempt: 3 })
       ),
-      message(Message.AcquiredConnection()),
+      acquiredNow,
       Command.resolve(SayHello, Message.SucceededHello({ epoch: 3, hello })),
       message(Message.ReceivedShellItem({ epoch: 3, item: snapshot })),
       model((current) => {
@@ -139,7 +157,7 @@ describe("the connection state machine", () => {
       }),
       // Live resets the count: the next failure waits the first step again.
       message(Message.LostConnection({ epoch: 3, reason: "closed" })),
-      Command.expectExact(WaitForBackoff({ epoch: 3, attempt: 1 })),
+      Command.expectExact(WaitForBackoff.make({ epoch: 3, attempt: 1 })),
       Command.resolve(
         WaitForBackoff,
         Message.ElapsedBackoff({ epoch: 3, attempt: 1 })
@@ -157,7 +175,7 @@ describe("the connection state machine", () => {
       }),
       Command.expectNone(),
       message(Message.LostConnection({ epoch: 4, reason: "stream failed" })),
-      Command.expectExact(WaitForBackoff({ epoch: 4, attempt: 1 })),
+      Command.expectExact(WaitForBackoff.make({ epoch: 4, attempt: 1 })),
       Command.resolve(
         WaitForBackoff,
         Message.ElapsedBackoff({ epoch: 4, attempt: 1 })
@@ -241,8 +259,8 @@ describe("a dial refused again and again", () => {
     story(
       update,
       given(refused(1)),
-      message(Message.FailedAcquireConnection({ reason: "426" })),
-      Command.expectExact(WaitForBackoff({ epoch: 1, attempt: 2 })),
+      failedNow("426"),
+      Command.expectExact(WaitForBackoff.make({ epoch: 1, attempt: 2 })),
       Command.resolve(
         WaitForBackoff,
         Message.ElapsedBackoff({ epoch: 1, attempt: 2 })
@@ -252,12 +270,12 @@ describe("a dial refused again and again", () => {
     story(
       update,
       given(refused(2)),
-      message(Message.FailedAcquireConnection({ reason: "426" })),
+      failedNow("426"),
       Command.expectExact(
-        WaitForBackoff({ epoch: 2, attempt: 3 }),
-        CheckServerBuild()
+        WaitForBackoff.make({ epoch: 2, attempt: 3 }),
+        CheckServerBuild.make()
       ),
-      Command.resolve(CheckServerBuild, Message.CheckedServerBuild()),
+      Command.drop(CheckServerBuild),
       Command.resolve(
         WaitForBackoff,
         Message.ElapsedBackoff({ epoch: 2, attempt: 3 })

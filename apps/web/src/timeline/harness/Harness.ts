@@ -1,5 +1,5 @@
 // The transcript alone, for judges/transcript-scroll.ts: two synthetic threads (2,100 rows and a
-// short one) shown through the real transcript submodel, with buttons to switch threads and to
+// short one) shown through the real transcript component (`Timeline.ts`), with buttons to switch threads and to
 // stream replies at the end of the long one. No brain, no socket: the thread views are built here.
 //
 // More buttons change thread A above the reader: `insert-above` puts a turn in front of a prompt a
@@ -18,31 +18,29 @@
 // takes (the nested-wheel check).
 //
 // It draws the app's transcript (look track L7: `timeline/View.ts` and its rows, in the design
-// tokens).
+// tokens), mounted with `BrowserHost` over a connection that is never open.
 
-import { Duration, Effect, Option, Predicate, Schema, Stream } from "effect";
-import { ManagedResource, Runtime, Subscription, Update } from "foldkit";
-import type { Html, HtmlBuilder } from "foldkit/html";
-import { defineMessageUnion } from "foldkit/message";
+import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
+import {
+  Duration,
+  Effect,
+  Function,
+  Layer,
+  Option,
+  Predicate,
+  Schema,
+  Stream,
+} from "effect";
+import { Command, Subscription, UiSchema } from "effect/ui";
+import { BrowserHost, Html } from "effect/ui/html";
 
 import { CairnConnection } from "../../connection/Connection.ts";
-import type { CairnConnectionService } from "../../connection/Connection.ts";
-import { ThreadViewModel } from "../../page/thread/Model.ts";
 import type { BrokenControl } from "../list/Model.ts";
-import { Message as TimelineMessage } from "../Message.ts";
-import {
-  initial as timelineInitial,
-  Model as TimelineModel,
-} from "../Model.ts";
+import { freshUi } from "../Model.ts";
 import { transcriptOf } from "../Rows.ts";
-import {
-  afterView,
-  switchThread,
-  update as updateTimeline,
-} from "../Update.ts";
+import { TimelineComponent } from "../Timeline.ts";
 
 import "../../tokens.css";
-import { view as nextTimelineView } from "../View.ts";
 import {
   commitReply,
   growReply,
@@ -56,11 +54,27 @@ import {
 } from "./Fixture.ts";
 import type { StreamedReply } from "./Fixture.ts";
 
+const ThreadView = Schema.declare(
+  (input): input is ThreadViewState =>
+    Predicate.isObject(input) && Predicate.hasProperty(input, "view")
+);
+
+const ThreadName = Schema.Literals(["a", "b"]);
+
+/** Where a change to thread A lands: a turn's prompt or its answer. */
+const Wanted = Schema.Literals(["prompt", "answer"]);
+
+type Wanted = typeof Wanted.Type;
+
+/** What a change to thread A does: put a turn in front, land a checkpoint, or take a turn out. */
+const Change = Schema.Literals(["insert", "arrive", "remove"]);
+
+type Change = typeof Change.Type;
+
 const Model = Schema.Struct({
-  timeline: TimelineModel,
-  current: Schema.Literals(["a", "b"]),
-  a: ThreadViewModel,
-  b: ThreadViewModel,
+  current: ThreadName,
+  a: ThreadView,
+  b: ThreadView,
   streaming: Schema.Boolean,
   turn: Schema.Int,
   frame: Schema.Int,
@@ -72,13 +86,19 @@ const Model = Schema.Struct({
 
 type Model = typeof Model.Type;
 
-const Message = defineMessageUnion({
-  GotTimelineMessage: { message: TimelineMessage },
-  ClickedThread: { id: Schema.Literals(["a", "b"]) },
+const Message = UiSchema.TaggedEnum({
+  ClickedThread: { id: ThreadName },
   ClickedStream: { on: Schema.Boolean },
   ClickedInsertAbove: { far: Schema.Boolean },
   ClickedArrive: { far: Schema.Boolean },
   ClickedRemoveFar: {},
+  /** The reader's row, read off the scroller, for the change the button asked for. */
+  ReadPlace: {
+    change: Change,
+    wanted: Wanted,
+    far: Schema.Boolean,
+    key: Schema.Option(Schema.String),
+  },
   Ticked: {},
 });
 
@@ -102,10 +122,7 @@ const broken: BrokenControl = Option.getOrElse(
   () => "none" as const
 );
 
-// The design tokens scope to `[data-ui="next"]`; the app marks <html> and its root the same way.
 document.documentElement.dataset.ui = "next";
-
-const timelineView = nextTimelineView;
 
 /** Ids for added entries, clear of the synthetic threads' own. */
 const FIRST_ADDED_ID = 1_000_000;
@@ -138,69 +155,51 @@ const replyOf = (turn: number): StreamedReply => {
 
 const stateOf = (model: Model) => (model.current === "a" ? model.a : model.b);
 
-const readTimeline = (model: Model): Option.Option<Model["timeline"]> =>
-  Option.some(model.timeline);
+/**
+ * Reads the reader's row off the transcript's scroller (`data-place-key`, which the list draws
+ * from its Model) once the click that asked for a change has rendered.
+ */
+const ReadReaderPlace = Command.make(
+  "ReadReaderPlace",
+  { args: { change: Change, wanted: Wanted, far: Schema.Boolean } },
+  ({ change, far, wanted }) =>
+    Effect.sync(() => {
+      const scroller = document.querySelector<HTMLElement>(
+        '[data-testid="timeline-scroll"]'
+      );
 
-const writeTimeline = (model: Model, timeline: Model["timeline"]): Model => ({
-  ...model,
-  timeline,
-});
-
-const toGotTimelineMessage = (message: TimelineMessage): Message =>
-  Message.GotTimelineMessage({ message });
-
-const foldTimeline = (model: Model, message: TimelineMessage): Return =>
-  Update.foldChild({
-    update: updateTimeline,
-    read: readTimeline,
-    write: writeTimeline,
-    toParentMessage: toGotTimelineMessage,
-    // The harness neither pages history nor sends: OutMessages are dropped.
-    foldOutMessage: () => (next: Model) => ({ model: next }),
-  })(model, message);
-
-/** The timeline's update, with the list's broken control the page asked for, if any. */
-const updateChild = (model: Model, message: TimelineMessage): Return => {
-  const next = foldTimeline(model, message);
-  const { list } = next.model.timeline.ui;
-
-  return list.broken === broken
-    ? next
-    : {
-        ...next,
-        model: {
-          ...next.model,
-          timeline: {
-            ...next.model.timeline,
-            ui: { ...next.model.timeline.ui, list: { ...list, broken } },
-          },
-        },
-      };
-};
+      return Message.ReadPlace({
+        change,
+        wanted,
+        far,
+        key: Option.fromUndefinedOr(scroller?.dataset.placeKey),
+      });
+    })
+);
 
 /**
  * The turn a change lands in: the prompt (`prompt`) or answer (`answer`) of thread A's first
- * original turn at least `rowsAbove` rows above the first visible row, walking up.
+ * original turn at least `rowsAbove` rows above the reader's row `key`, walking up. Thread A's
+ * rows are read with nothing opened, as the judge leaves them before it changes thread A.
  */
 const turnAbove = (
   model: Model,
-  wanted: "prompt" | "answer",
+  key: string,
+  wanted: Wanted,
   rowsAbove: number
 ): Option.Option<number> => {
-  const { place } = model.timeline.ui.list;
-
-  if (model.current !== "a" || !Predicate.isTagged(place, "Row")) {
+  if (model.current !== "a") {
     return Option.none();
   }
 
   const { items } = transcriptOf(
     "a",
     Option.some(model.a),
-    model.timeline.ui,
+    freshUi(Option.some("a")),
     Option.none()
   );
 
-  const first = items.findIndex((item) => item.id === place.key);
+  const first = items.findIndex((item) => item.id === key);
 
   for (let index = first - rowsAbove; index >= 0; index -= 1) {
     const item = items[index];
@@ -224,143 +223,130 @@ const turnAbove = (
   return Option.none();
 };
 
+const CHANGES: Readonly<
+  Record<
+    Change,
+    (state: ThreadViewState, turn: number, id: number) => ThreadViewState
+  >
+> = {
+  insert: insertTurn,
+  arrive: landCheckpoint,
+  remove: (state, turn) => removeTurn(state, turn),
+};
+
 const landAbove = (
   model: Model,
-  wanted: "prompt" | "answer",
+  change: Change,
+  wanted: Wanted,
   far: boolean,
-  change: (state: Model["a"], turn: number, id: number) => Model["a"]
-): Return =>
-  Option.match(turnAbove(model, wanted, far ? ROWS_FAR_ABOVE : ROWS_ABOVE), {
-    onNone: () => ({ model }),
-    onSome: (turn) => ({
-      model: {
+  key: Option.Option<string>
+): Model =>
+  Option.match(
+    Option.flatMap(key, (row) =>
+      turnAbove(model, row, wanted, far ? ROWS_FAR_ABOVE : ROWS_ABOVE)
+    ),
+    {
+      onNone: () => model,
+      onSome: (turn) => ({
         ...model,
-        a: change(model.a, turn, model.nextId),
+        a: CHANGES[change](model.a, turn, model.nextId),
         nextId: model.nextId + 2,
         landed: model.landed + 1,
-      },
-    }),
-  });
-
-const show = (model: Model, id: "a" | "b"): Return =>
-  Update.combine<Model, Message, CairnConnectionService>(
-    { ...model, current: id },
-    [
-      Update.foldChildStep({
-        update: (timeline: Model["timeline"]) =>
-          switchThread(timeline, Option.some(id)),
-        read: readTimeline,
-        write: writeTimeline,
-        toParentMessage: toGotTimelineMessage,
       }),
-      (next: Model) =>
-        Update.foldChildStep({
-          update: (timeline: Model["timeline"]) =>
-            afterView(timeline, Option.none(), Option.some(stateOf(next))),
-          read: readTimeline,
-          write: writeTimeline,
-          toParentMessage: toGotTimelineMessage,
-        })(next),
-    ]
+    }
   );
 
-type Return = Update.Return<Model, Message, CairnConnectionService>;
-
-const tick = (model: Model): Return => {
+const tick = (model: Model): Model => {
   const reply = replyOf(model.turn);
   const end = reply.frameEnds[model.frame];
 
   if (end !== undefined && end < reply.text.length) {
     return {
-      model: {
-        ...model,
-        a: growReply(model.a, model.turn, reply.text.slice(0, end)),
-        frame: model.frame + 1,
-      },
+      ...model,
+      a: growReply(model.a, model.turn, reply.text.slice(0, end)),
+      frame: model.frame + 1,
     };
   }
 
   const turn = model.turn + 1;
 
   return {
-    model: {
-      ...model,
-      a: startReply(commitReply(model.a, model.turn, reply.text), turn),
-      turn,
-      frame: 0,
-    },
+    ...model,
+    a: startReply(commitReply(model.a, model.turn, reply.text), turn),
+    turn,
+    frame: 0,
   };
 };
 
-const update = (model: Model, message: Message): Return =>
-  Message.match<Return>(message, {
-    GotTimelineMessage: ({ message: child }) => updateChild(model, child),
-    ClickedThread: ({ id }) => show(model, id),
-    ClickedStream: ({ on }) =>
-      on && !model.streaming
-        ? {
-            model: {
-              ...model,
-              streaming: true,
-              a: startReply(model.a, model.turn),
-            },
-          }
-        : { model: { ...model, streaming: on } },
-    ClickedInsertAbove: ({ far }) =>
-      landAbove(model, "prompt", far, insertTurn),
-    ClickedArrive: ({ far }) => landAbove(model, "answer", far, landCheckpoint),
-    ClickedRemoveFar: () =>
-      landAbove(model, "prompt", true, (state, turn) =>
-        removeTurn(state, turn)
-      ),
-    Ticked: () =>
-      model.streaming && model.current === "a" ? tick(model) : { model },
-  });
-
-const init = (): Return =>
-  show(
-    {
-      timeline: timelineInitial,
-      current: "a",
-      a: syntheticThread(1, LONG_TURNS),
-      b: syntheticThread(2, 40),
-      streaming: false,
-      turn: LONG_TURNS,
-      frame: 0,
-      nextId: FIRST_ADDED_ID,
-      landed: 0,
-    },
-    "a"
-  );
+const BUTTON_CLASS =
+  "rounded-md border border-border px-2 py-1 text-xs hover:bg-accent";
 
 const button = (
-  h: HtmlBuilder<Message>,
+  h: Html.H<Message>,
   testId: string,
   label: string,
   message: Message
-): Html =>
-  h.button(
-    [
-      h.Type("button"),
-      h.DataAttribute("testid", testId),
-      h.OnClick(message),
-      h.Class(
-        "rounded-md border border-border px-2 py-1 text-xs hover:bg-accent"
-      ),
-    ],
-    [label]
-  );
+) =>
+  h.button
+    .attr("type", "button")
+    .attr("data-testid", testId)
+    .on("click", message)
+    .class(BUTTON_CLASS)
+    .children(label);
 
-const view = (model: Model, h: HtmlBuilder<Message>): Html =>
-  h.div(
-    [
-      h.DataAttribute("ui", "next"),
-      h.Class("flex h-dvh flex-col bg-background text-foreground"),
-    ],
-    [
-      h.div(
-        [h.Class("flex gap-2 border-b border-border p-2")],
-        [
+const NO_SHELLS = Option.none();
+
+const Harness = Html.component({
+  name: "TranscriptHarness",
+  model: Model,
+  message: Message,
+  restore: false,
+}).make({
+  init: () => ({
+    current: "a" as const,
+    a: syntheticThread(1, LONG_TURNS),
+    b: syntheticThread(2, 40),
+    streaming: false,
+    turn: LONG_TURNS,
+    frame: 0,
+    nextId: FIRST_ADDED_ID,
+    landed: 0,
+  }),
+  update: {
+    ClickedThread: ($, { id }) => $.evolve({ current: id }),
+    ClickedStream: ($, { on }) =>
+      on && !$.model.streaming
+        ? $.evolve({
+            streaming: true,
+            a: startReply($.model.a, $.model.turn),
+          })
+        : $.evolve({ streaming: on }),
+    ClickedInsertAbove: ($, { far }) =>
+      $.run(ReadReaderPlace.make({ change: "insert", wanted: "prompt", far })),
+    ClickedArrive: ($, { far }) =>
+      $.run(ReadReaderPlace.make({ change: "arrive", wanted: "answer", far })),
+    ClickedRemoveFar: ($) =>
+      $.run(
+        ReadReaderPlace.make({ change: "remove", wanted: "prompt", far: true })
+      ),
+    ReadPlace: ($, { change, far, key, wanted }) =>
+      landAbove($.model, change, wanted, far, key),
+    Ticked: ($) =>
+      $.model.streaming && $.model.current === "a" ? tick($.model) : $.model,
+  },
+  subscriptions: ({ model }) => [
+    model.streaming &&
+      Subscription.make(
+        "tick",
+        Stream.tick(TICK).pipe(Stream.as(Message.Ticked()))
+      ),
+  ],
+  view: (h, model) =>
+    h.div
+      .attr("data-ui", "next")
+      .class("flex h-dvh flex-col bg-background text-foreground")
+      .children(
+        h.div.class("flex gap-2 border-b border-border p-2").children(
           button(h, "switch-a", "Thread A", Message.ClickedThread({ id: "a" })),
           button(h, "switch-b", "Thread B", Message.ClickedThread({ id: "b" })),
           button(h, "stream-on", "Stream", Message.ClickedStream({ on: true })),
@@ -385,64 +371,37 @@ const view = (model: Model, h: HtmlBuilder<Message>): Html =>
             Message.ClickedArrive({ far: true })
           ),
           button(h, "remove-far", "Remove far", Message.ClickedRemoveFar()),
-          h.span(
-            [
-              h.DataAttribute("testid", "landed"),
-              h.DataAttribute("count", String(model.landed)),
-              h.Class("self-center text-xs text-muted-foreground"),
-            ],
-            [`${String(model.landed)} landed`]
-          ),
-        ]
+          h.span
+            .attr("data-testid", "landed")
+            .attr("data-count", String(model.landed))
+            .class("self-center text-xs text-muted-foreground")
+            .children(`${String(model.landed)} landed`)
+        ),
+        // The harness neither pages history nor sends: the transcript's events are dropped.
+        TimelineComponent(h, {
+          props: {
+            threadId: Option.some(model.current),
+            state: Option.some(stateOf(model)),
+            workspaceRoot: Option.none(),
+            subagents: NO_SHELLS,
+            queuedSends: [],
+            broken,
+          },
+          onEmit: {
+            ReceivedHistory: Function.constUndefined,
+            RequestedSend: Function.constUndefined,
+            RequestedDiff: Function.constUndefined,
+          },
+        })
       ),
-      h.submodel({
-        slotId: "timeline",
-        model: model.timeline,
-        view: timelineView,
-        viewInputs: {
-          state: Option.some(stateOf(model)),
-          workspaceRoot: Option.none(),
-          subagents: Option.none(),
-        },
-        toParentMessage: (message) => Message.GotTimelineMessage({ message }),
-      }),
-    ]
+});
+
+const root = document.querySelector("#root");
+
+if (root instanceof HTMLElement) {
+  BrowserHost.mount(Harness, {}, root).pipe(
+    Layer.provide(CairnConnection.layerDisconnected),
+    Layer.launch,
+    Effect.runFork
   );
-
-const subscriptions = Subscription.make<Model, Message>()((entry) => ({
-  tick: entry(
-    { streaming: Schema.Boolean },
-    {
-      modelToDependencies: (model) => ({ streaming: model.streaming }),
-      dependenciesToStream: ({ streaming }) =>
-        streaming
-          ? Stream.tick(TICK).pipe(Stream.map(() => Message.Ticked()))
-          : Stream.empty,
-    }
-  ),
-}));
-
-// The transcript's history Command needs a connection; the harness never pages, so none is made.
-const managedResources = ManagedResource.make<Model, Message>()((entry) => ({
-  connection: entry(Schema.Option(Schema.Struct({})), {
-    resource: CairnConnection,
-    modelToMaybeRequirements: () => Option.none(),
-    acquire: () => Effect.die("The transcript harness has no brain."),
-    release: () => Effect.void,
-    onAcquired: () => Message.Ticked(),
-    onReleased: () => Message.Ticked(),
-    onAcquireError: () => Message.Ticked(),
-  }),
-}));
-
-Runtime.run(
-  Runtime.makeElement({
-    Model,
-    init,
-    update,
-    view,
-    subscriptions,
-    managedResources,
-    container: document.querySelector("#root"),
-  })
-);
+}

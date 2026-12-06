@@ -287,6 +287,12 @@ export const loadSaved: Effect.Effect<
   KeyValueStore.KeyValueStore
 > = loadShared(SAVED_ATTACHMENTS_KEY, persistedSaved);
 
+/** Reads the saved attachments from `store`, for Commands whose Layer captured it. */
+export const loadSavedFrom = (
+  store: KeyValueStore.KeyValueStore
+): Effect.Effect<Stored<SavedAttachments>> =>
+  Effect.provideService(loadSaved, KeyValueStore.KeyValueStore, store);
+
 /**
  * Writes the attachments this tab added or removed since `base` (the saved attachments as it last
  * asked for them to be written, or read them; it last read storage at `read`) into what storage
@@ -323,6 +329,19 @@ export const saveSaved = (
         )
     );
   });
+
+/** Writes the saved attachments to `store`, for Commands whose Layer captured it. */
+export const saveSavedTo = (
+  store: KeyValueStore.KeyValueStore,
+  base: SavedAttachments,
+  read: Option.Option<LastRead>,
+  saved: SavedAttachments
+): Effect.Effect<Option.Option<Synced<SavedAttachments>>> =>
+  Effect.provideService(
+    saveSaved(base, read, saved),
+    KeyValueStore.KeyValueStore,
+    store
+  );
 
 /**
  * This tab's saved attachments once storage holds `stored`: what it added or removed since

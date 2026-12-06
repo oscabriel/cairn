@@ -92,7 +92,7 @@ describe("the feature manifests", () => {
             keys.add(key);
             read.set(target.name, keys);
 
-            // oxlint-disable-next-line anti-slop/no-reflect-get, typescript/no-unsafe-return -- the watch hands every read on to the manifest it watches, unchanged
+            // oxlint-disable-next-line typescript/no-unsafe-return -- the watch hands every read on to the manifest it watches, unchanged
             return Reflect.get(target, key, receiver);
           },
         })

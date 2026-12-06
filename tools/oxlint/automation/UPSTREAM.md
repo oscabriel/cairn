@@ -1,6 +1,6 @@
 # Upstream
 
-Cairn's own Effect rules, under the plugin name `automation` so their ids match the Fold rules they come from. Unlike `../anti-slop/`, this folder is Cairn code: it is formatted, linted and typechecked, and each rule has a RuleTester test beside it.
+Cairn's own Effect rules, under the plugin name `automation` so their ids match the Fold rules they come from. This folder is Cairn code: it is formatted, linted and typechecked, and each rule has a RuleTester test beside it.
 
 ## Sources
 

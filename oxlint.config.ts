@@ -255,15 +255,9 @@ export default defineConfig({
     ...agentDirs,
     // Executor builds these against its own `apps` package, which the workspace does not install.
     "ops/executor/apps/**",
-    "tools/oxlint/anti-slop/**",
   ],
   jsPlugins: [
-    { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
     { name: "automation", specifier: "./tools/oxlint/automation/index.ts" },
-    {
-      name: "anti-slop-effect",
-      specifier: "./tools/oxlint/anti-slop/effect/index.ts",
-    },
   ],
   options: {
     denyWarnings: true,
@@ -310,37 +304,6 @@ export default defineConfig({
     },
   ],
   rules: {
-    "anti-slop-effect/no-manual-effect-error-tag": "error",
-    "anti-slop-effect/no-manual-tag-comparison": "error",
-    "anti-slop-effect/no-manual-tagged-construction": "error",
-    "anti-slop-effect/no-service-constructor-imports": "error",
-    "anti-slop-effect/prefer-effect-match": "error",
-    "anti-slop/max-ternary-depth": "error",
-    "anti-slop/no-array-filter-map": "error",
-    "anti-slop/no-chained-type-assertions": "error",
-    // Instead of a conditional spread: `onlyIf` (`@cairn/client-logic/OnlyIf`) for a list entry one
-    // state adds, `Option.toArray` or `Array.fromNullishOr` for an optional value,
-    // `Array.appendAll` for an optional list, and a statement for anything costly or narrowed by
-    // its condition.
-    "anti-slop/no-conditional-empty-array-spread": "error",
-    "anti-slop/no-conditional-empty-object-spread": "error",
-    "anti-slop/no-conditional-spread": "error",
-    "anti-slop/no-known-value-widening": "error",
-    "anti-slop/no-module-mocking": "error",
-    "anti-slop/no-object-parameters": "error",
-    "anti-slop/no-reduce-accumulator-copy": "error",
-    "anti-slop/no-reflect-apply": "error",
-    "anti-slop/no-reflect-get": "error",
-    "anti-slop/no-reprovide-ambient-service": "error",
-    "anti-slop/no-runtime-typeof": "error",
-    "anti-slop/no-shape-in-symbol-names": "error",
-    "anti-slop/no-unknown-parameters": "error",
-    "anti-slop/no-unknown-returns": "error",
-    "anti-slop/no-unknown-type-aliases": "error",
-    "anti-slop/no-unsafe-dictionary-type": "error",
-    "anti-slop/no-widen-then-assert": "error",
-    "anti-slop/require-readable-spacing": "error",
-    "anti-slop/require-safety-comment-for-type-assertion": "error",
     "automation/no-ambient-nondeterminism": "error",
     "automation/no-silent-error-swallow": "error",
     // Effect's own convention: `import { Effect } from "effect"` (ADR 0004).

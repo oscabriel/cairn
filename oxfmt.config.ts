@@ -10,7 +10,6 @@ export default defineConfig({
     ...ultraciteIgnores,
     ".agents/**",
     ".claude/**",
-    "tools/oxlint/anti-slop/**",
     "pnpm-lock.yaml",
   ],
 });

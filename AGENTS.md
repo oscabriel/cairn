@@ -52,7 +52,7 @@ There is no `judges/` directory any more (ADR 0059): the hand-run judges, their 
 
 ## Spikes
 
-Throwaway code goes under `spikes/<n>-<name>/`, each with a `NOTES.md` of measured numbers against its gate and the decision it made. Read v1's spike notes in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md` before re-measuring anything.
+`spikes/` was removed on 2026-12-06 (ADR 0059). Where an ADR or a comment cites a spike, its code and its `NOTES.md` of measured numbers are in git history: `git show 62377fa:spikes/<n>-<name>/NOTES.md`. Its untracked run logs and `.env` files moved to `~/cairn-spikes/`. Read those notes, and v1's in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md`, before re-measuring anything.
 
 ## The user's machine
 

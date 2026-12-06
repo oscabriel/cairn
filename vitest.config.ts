@@ -79,7 +79,7 @@ export default defineConfig({
         test: {
           name: "root",
           include: ["ops/**/*.test.ts", "tools/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, "spikes/**", ...SLOW],
+          exclude: [...configDefaults.exclude, ...SLOW],
         },
       },
       {

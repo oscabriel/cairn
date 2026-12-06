@@ -253,8 +253,6 @@ export default defineConfig({
   ignorePatterns: [
     ...coreIgnores,
     ...agentDirs,
-    // Spikes are throwaway; their NOTES.md is the deliverable.
-    "spikes/**",
     // Executor builds these against its own `apps` package, which the workspace does not install.
     "ops/executor/apps/**",
     "tools/oxlint/anti-slop/**",

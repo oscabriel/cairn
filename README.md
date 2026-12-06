@@ -13,7 +13,6 @@ Phases 0 to 2 are done: the brain runs on the Beelink as a user unit, the web ap
 - `docs/decisions/`: why it is shaped this way, one ADR per decision.
 - `docs/coding-standards.md`: the standard.
 - `docs/phase-<n>/`: each phase's plan, area notes and integration notes.
-- `spikes/<n>-<name>/NOTES.md`: measured numbers against each spike's gate.
 
 ## Running it
 

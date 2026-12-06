@@ -1,41 +1,9 @@
-// Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
-// apps/web/src/components/Icons.tsx (`ClaudeAI` and `OpenAI`) and
-// apps/web/src/components/chat/ProviderInstanceIcon.tsx (a provider's mark by its driver). Kept:
-// the two marks' paths and view boxes. Changed: the mark is chosen from pi's provider id (the
-// bridge and `anthropic` are Claude, `openai*` OpenAI), a provider with no mark gets its initial on
-// a hairline square instead of a robot, and every mark is drawn in the ink, Claude's too (t3code
-// draws it orange): in Paper and ink the status tones are the only hue (ADR 0056).
-//
-// The OpenCode mark is from github.com/anomalyco/opencode at
-// 743f6410f2e5002723fc5e893039ac49fbfe0de8: packages/console/app/src/asset/brand/
-// opencode-logo-dark-square.svg (MIT, Copyright (c) 2025 opencode), drawn in the ink with its
-// inner block at the logo's lower strength.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import type { Html } from "effect/ui/html";
 
 import { classNames } from "../ui/ClassNames.ts";
 
-/** Which mark a provider draws. */
 export type ProviderMarkKind = "claude" | "openai" | "opencode" | "initial";
 
-/** The mark for pi's provider id: Claude for the bridge and `anthropic`, and so on. */
 export const providerMarkKind = (provider: string): ProviderMarkKind => {
   if (provider === "claude-bridge" || provider.startsWith("anthropic")) {
     return "claude";
@@ -58,7 +26,6 @@ const OPENCODE_OUTER_PATH = "M180 60H60V240H180V60ZM240 300H0V0H240V300Z";
 
 const OPENCODE_INNER_PATH = "M180 240H60V120H180V240Z";
 
-/** One path of a mark, with its fill (`currentColor` is the ink), strength and fill rule. */
 interface MarkPath {
   readonly d: string;
   readonly fill: string;
@@ -66,7 +33,6 @@ interface MarkPath {
   readonly rule: "nonzero" | "evenodd";
 }
 
-/** A drawn mark: its view box and paths. */
 interface DrawnMark {
   readonly viewBox: string;
   readonly paths: ReadonlyArray<MarkPath>;
@@ -105,10 +71,6 @@ const DRAWN: Readonly<Record<Exclude<ProviderMarkKind, "initial">, DrawnMark>> =
     },
   };
 
-/**
- * The mark's own attributes. `focusable` is an SVG 1.2 attribute the builder does not list, so
- * they go as a plain record, which it takes as is.
- */
 const svgAttributes = (viewBox: string) =>
   Object.fromEntries([
     ["viewBox", viewBox],
@@ -117,10 +79,6 @@ const svgAttributes = (viewBox: string) =>
     ["focusable", "false"],
   ]);
 
-/**
- * `provider`'s mark, sized by `className` (`size-4` and the like). Decorative: the name of the
- * provider or its model is always beside it, or in the control's label.
- */
 export const providerMark = <Msg>(
   h: Html.H<Msg>,
   provider: string,

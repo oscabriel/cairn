@@ -1,17 +1,3 @@
-// The boot sweep (ADR 0013): before the Harness resumes, every
-// Executor request the brain recorded (`apr_` id on a `started` approval) and never finished is
-// declined at Executor, so a late accept on the same grant can never run it (spike 3 showed one
-// would). The tool's own rerun then finds `started` and reports "may have run".
-//
-// The sweep waits at most `SWEEP_WAIT` for Executor, so an Executor that is down never holds boot.
-// A decline that could not be sent is retried in the background with a doubling delay (5 s to
-// 60 s) until Executor's own approval window has passed, after which the request has expired there
-// anyway. It runs only over pi-durable; the scripted harness records no Executor requests.
-//
-// Ported from cairn-v1, apps/server/src/Executor.ts at 1a5cd4a (`sweep`, `sweepRow`, `retryLater`),
-// re-cut to the ledger's records: there is no Cairn-side state to settle, because the rerun of the
-// tool settles it.
-
 import { Context, Duration, Effect, Layer, Option, Schedule } from "effect";
 
 import { Brain } from "../brain/Brain.ts";
@@ -20,43 +6,32 @@ import type { UnfinishedRequest } from "./ExecutorExtension.ts";
 import { ExecutorLink } from "./ExecutorLink.ts";
 import { declineOutcome } from "./ExecutorReply.ts";
 
-/** How long boot waits on Executor before it leaves the rest to the background. */
 const SWEEP_WAIT = Duration.seconds(5);
 
-/** Executor's approval window: past it, an unanswered request has expired there. */
 const EXECUTOR_APPROVAL_WINDOW = Duration.minutes(10);
 
-/** What the sweep did, for the log and the tests. */
 export interface SweepReport {
   readonly found: number;
   readonly declined: number;
-  /** Left to the background retry. */
   readonly deferred: number;
 }
 
-/** Declines the Executor requests a restart left unfinished. */
 export class ExecutorSweep extends Context.Service<
   ExecutorSweep,
   {
-    /** Declines the brain's unfinished requests; none without a pi-durable brain. Never fails. */
     readonly sweep: Effect.Effect<SweepReport>;
-    /** Declines `requests`. Never fails. */
     declineEach(
       requests: ReadonlyArray<UnfinishedRequest>
     ): Effect.Effect<SweepReport>;
   }
 >()("cairn/server/executor/ExecutorSweep") {
-  /** Needs `ExecutorLink`; reads the records through `Brain` when the brain is pi-durable. */
   static readonly layerNoDeps = Layer.effect(
     ExecutorSweep,
     Effect.gen(function* () {
       const link = yield* ExecutorLink;
-      // Optional on purpose: the scripted brain (dev, judges) composes no pi-durable `Brain`.
       const brain = yield* Effect.serviceOption(Brain);
       const layerScope = yield* Effect.scope;
 
-      // Logged once, so a composition that lost `Brain` shows in the journal instead of every
-      // boot quietly declining nothing (T61).
       yield* Effect.logInfo("Executor sweep mode").pipe(
         Effect.annotateLogs({
           event: "executor_sweep_mode",
@@ -64,7 +39,6 @@ export class ExecutorSweep extends Context.Service<
         })
       );
 
-      // True once Executor answered the decline (whatever it said): nothing more to send.
       const decline = (request: UnfinishedRequest) =>
         link
           .call("resume", {
@@ -169,11 +143,6 @@ export class ExecutorSweep extends Context.Service<
   );
 }
 
-/**
- * The boot repair's effect. The executor manifest (`ExecutorFeature.ts`) lists it as
- * `bootRepair("executor-sweep", sweepUnfinishedExecutorRequests)`, before any repair that can
- * start scheduling.
- */
 export const sweepUnfinishedExecutorRequests = ExecutorSweep.use(
   (sweeper) => sweeper.sweep
 );

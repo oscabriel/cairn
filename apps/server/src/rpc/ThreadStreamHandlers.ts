@@ -1,12 +1,3 @@
-// The thread stream's RPCs: `thread.subscribe`, `thread.history` and `thread.entry`. Each is a thin call into the harness seam; this module only translates the
-// seam's failures into the protocol's errors. A subagent is a thread of its own (ADR 0028), served
-// by its own thread id like any other.
-//
-// A subscribe to a thread whose launch is still in flight waits for the launch's ensure (or for the
-// launch to end, or `LaunchWait`) before it watches, because the client opens the thread page as
-// soon as it queues the launch. A thread with no launch row answers at once: it exists, it failed,
-// or its launch has not reached the brain yet, which only the client can tell apart.
-
 import { Internal, NotFound, Unavailable } from "@cairn/protocol/Errors";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
@@ -23,10 +14,8 @@ import { LaunchStore } from "../threads/LaunchStore.ts";
 import type { LaunchStoreError } from "../threads/LaunchStore.ts";
 import { LaunchWait } from "../threads/Threads.ts";
 
-/** How often a subscribe waiting on a launch checks whether the launch ended. */
 const LAUNCH_POLL = Duration.millis(100);
 
-/** The resource each seam "not found" names. */
 const MISSING: Partial<Record<HarnessError["reason"], NotFound["resource"]>> = {
   thread_not_found: "thread",
   entry_not_found: "entry",
@@ -34,7 +23,6 @@ const MISSING: Partial<Record<HarnessError["reason"], NotFound["resource"]>> = {
   approval_not_found: "approval",
 };
 
-/** A seam failure as the protocol's lookup errors say it. */
 export const toLookupError = (
   failure: HarnessError,
   id: string
@@ -59,13 +47,10 @@ const launchesUnavailable = (failure: LaunchStoreError) =>
     message: `The thread stream could not read the thread's launch: ${failure.message}`,
   });
 
-/** The four handlers, for the handler group and for tests that call them directly. */
 export const threadStreamHandlers = Effect.gen(function* () {
   const seam = yield* HarnessSeam;
   const launches = yield* LaunchStore;
 
-  // Returns once the thread's launch has ensured it, ended, or outlasted `LaunchWait`; at once
-  // when no launch is in flight. The watch after it answers for itself either way.
   const untilLaunched = Effect.fn("ThreadStreamHandlers.untilLaunched")(
     function* (threadId: ThreadId) {
       const pending = yield* launches
@@ -131,7 +116,6 @@ export const threadStreamHandlers = Effect.gen(function* () {
   };
 });
 
-/** The handlers of the thread stream's RPCs, served through `rpc/Handlers.ts`. */
 export const ThreadStreamHandlers = {
   layer: Layer.mergeAll(
     CairnRpcs.toLayerHandler(

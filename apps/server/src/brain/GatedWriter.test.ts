@@ -1,18 +1,3 @@
-// The briefs note's probe 2 kept as a test (ADR 0031): a gated writer is a replay-safe tool that
-// waits for its approval, commits an effect mark, then runs its effect, so `kill -9` at any point
-// never runs the effect twice. Each case runs `fixtures/gated-writer-brain.ts` (pi-durable over a
-// SQLite file, the production gated `bash`) in its own process and kills it for real:
-//
-// - full access, killed after the mark and before the effect: the rerun says "may have run", and
-//   the command never ran;
-// - full access, killed after the effect: the rerun says "may have run", and the command ran once;
-// - Supervised, killed while the call waits for its approval (kill one), resumed and accepted, then
-//   killed by the command after its effect (kill two): the command ran once, and the last rerun
-//   says "may have run".
-//
-// The broken control (a replay-safe `bash` with no mark) must fail the same checks: its rerun runs
-// the command again.
-
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
@@ -42,16 +27,11 @@ const decodeLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(FixtureLine)
 );
 
-/** How one fixture process ended: killed or not, and the lines it printed. */
 interface Ended {
   readonly killed: boolean;
   readonly results: Option.Option<ReadonlyArray<string>>;
 }
 
-/**
- * Runs the fixture with `args`; with `killOnPending`, sends it SIGKILL once it prints that the call
- * waits for its approval.
- */
 const runFixture = (
   dir: string,
   args: ReadonlyArray<string>,
@@ -98,11 +78,7 @@ const runFixture = (
     return Effect.sync(() => {
       child.kill("SIGKILL");
     });
-  }).pipe(
-    // A fixture that hangs is killed by the finalizer above, and the case fails.
-    Effect.timeout(slackened(Duration.seconds(30))),
-    Effect.orDie
-  );
+  }).pipe(Effect.timeout(slackened(Duration.seconds(30))), Effect.orDie);
 
 const runsIn = (dir: string) => {
   try {
@@ -114,14 +90,11 @@ const runsIn = (dir: string) => {
   }
 };
 
-/** Kills the brain from inside the command, once, then ends the command at once. */
 const killOnce = (dir: string) =>
   `[ -e ${dir}/killed ] || { touch ${dir}/killed; kill -9 $(cat ${dir}/brain.pid); kill -9 $$; }`;
 
-/** The effect: one line in `runs.log` per run of the command. */
 const effect = (dir: string) => `echo ran >> ${dir}/runs.log`;
 
-/** What one case observed after its last resume. */
 interface Observed {
   readonly kills: number;
   readonly runs: number;
@@ -144,7 +117,6 @@ const scratch = () => mkdtempSync(path.join(os.tmpdir(), "cairn-gated-"));
 
 const control = (broken: boolean) => (broken ? ["control"] : []);
 
-/** Full access, killed after the mark and before the effect. */
 const afterMark = (broken: boolean) =>
   Effect.gen(function* () {
     const dir = scratch();
@@ -165,7 +137,6 @@ const afterMark = (broken: boolean) =>
     return observe(dir, [killed], last);
   });
 
-/** Full access, killed after the effect. */
 const afterEffect = (broken: boolean) =>
   Effect.gen(function* () {
     const dir = scratch();
@@ -186,7 +157,6 @@ const afterEffect = (broken: boolean) =>
     return observe(dir, [killed], last);
   });
 
-/** Supervised: killed during the wait, accepted after the restart, killed after the effect. */
 const twoKills = (broken: boolean) =>
   Effect.gen(function* () {
     const dir = scratch();

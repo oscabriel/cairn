@@ -38,7 +38,6 @@ const questions: ReadonlyArray<Question> = [
 
 const questionsJson: Json = { type: "questions", questions };
 
-/** A record as `cairn.approvals` holds it, plain JSON. */
 const record = (fields: { readonly [key: string]: Json }): Json => ({
   id: "call-1",
   toolTaskId: 1,

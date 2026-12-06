@@ -1,13 +1,3 @@
-// The workflows extension as the installed set takes it (ExtensionSet.ts, integrator seam): the
-// plan tool, the node tools, the watcher task and the gate (WorkflowTools.ts), checking the model a
-// node names through `ModelSpecs` right before the commit that creates its child (ADR 0043) and
-// dry-running proposals through `WorkflowPlan` and finding a project recipe named by reference
-// through `Recipes`. pi-durable calls both outside Effect, so they run
-// through the layer's context (S43). The dry run needs nothing of the brain, so the layer builds its
-// own `WorkflowPlan` (the memo map shares it with the app's). The soft line's push task hands its
-// pushes to `WorkflowPushes` when the layer is given one (the integrator provides the reference
-// `AppLayer` drains through `WorkflowBudgetPush`); without one it sends nothing.
-
 import { Context, Effect, FileSystem, Layer, Option, Result } from "effect";
 
 import { runnerOf } from "../brain/Durable.ts";
@@ -30,11 +20,6 @@ import {
 } from "./WorkflowTools.ts";
 import type { ModelResolver, ResolvedNodeModel } from "./WorkflowTools.ts";
 
-/**
- * `WorkflowPlan.validate` for `workflow_plan`, which runs outside Effect: the dry run, or the
- * refusal's words for the model; the project recipes `recipes` finds, none without it; and the
- * server's default budget, `defaults` (ADR 0047). Runs with `context`, the layer's (S43).
- */
 export const planAccess = (
   plan: WorkflowPlan["Service"],
   recipes: Option.Option<Recipes["Service"]>,
@@ -62,21 +47,14 @@ export const planAccess = (
   };
 };
 
-/** The workflows extension, for the installed set. */
 export class Workflows extends Context.Service<
   Workflows,
   { readonly extension: CairnExtension }
 >()("cairn/server/workflows/Workflows") {
-  /**
-   * Over the root's `ModelSpecs` and `SettingsStore` (the default budget), `WorkflowPushes` and the
-   * platform's `FileSystem` when given; no faults, no holds.
-   */
   static readonly layer = Layer.effect(
     Workflows,
     Effect.gen(function* () {
       const specs = yield* ModelSpecs;
-      // Project recipes are read through the platform's file system when the brain has one (the
-      // installed set does); without it a reference names only a built-in.
       const files = yield* Effect.serviceOption(FileSystem.FileSystem);
 
       const recipes = yield* Option.match(files, {

@@ -1,7 +1,3 @@
-// Which model and thinking level the composer shows and sends. A thread runs on what its shell row
-// says; a draft runs on what the user picked, else its project's default, else the server's.
-// Thinking is clamped to the levels the chosen model accepts.
-
 import { condensedModelName } from "@cairn/client-logic/ModelName";
 import {
   modelPickerModelKey,
@@ -18,7 +14,6 @@ import { Array, Option } from "effect";
 import { activeDraft, draftProject, isDraftTarget } from "./Drafts.ts";
 import type { Model } from "./Model.ts";
 
-/** The listing of `ref` in the loaded catalog. */
 export const findListing = (
   model: Model,
   ref: ModelRef
@@ -37,7 +32,6 @@ const serverDefaults = (model: Model) =>
     () => model.context.defaults
   );
 
-/** The model the composer would send on. None until a default is known. */
 export const resolvedModel = (model: Model): Option.Option<ModelRef> => {
   if (!isDraftTarget(model)) {
     return Option.map(model.context.thread, (thread) => ({
@@ -55,7 +49,6 @@ export const resolvedModel = (model: Model): Option.Option<ModelRef> => {
   ]);
 };
 
-/** The levels the resolved model accepts; empty for a model without reasoning or not listed. */
 export const thinkingLevels = (model: Model): ReadonlyArray<ThinkingLevel> =>
   Option.match(
     Option.flatMap(resolvedModel(model), (ref) => findListing(model, ref)),
@@ -65,7 +58,6 @@ export const thinkingLevels = (model: Model): ReadonlyArray<ThinkingLevel> =>
     }
   );
 
-/** `level` when the model accepts it, else the nearest level it does accept. */
 export const clampThinking = (
   level: ThinkingLevel,
   levels: ReadonlyArray<ThinkingLevel>
@@ -77,7 +69,6 @@ export const clampThinking = (
   return levels.includes("medium") ? "medium" : (levels.at(-1) ?? level);
 };
 
-/** The thinking level the composer would send with. */
 export const resolvedThinking = (
   model: Model
 ): Option.Option<ThinkingLevel> => {
@@ -93,7 +84,6 @@ export const resolvedThinking = (
   );
 };
 
-/** The picker trigger's label: the listing's name, else the model id, else a placeholder. */
 export const modelLabel = (model: Model): string =>
   Option.match(resolvedModel(model), {
     onNone: () => "Choose a model",
@@ -104,16 +94,11 @@ export const modelLabel = (model: Model): string =>
       }),
   });
 
-/** A thinking level as the trait control names it. */
 export const thinkingLabel = (level: ThinkingLevel): string =>
   level === "xhigh"
     ? "Extra high"
     : `${level.charAt(0).toUpperCase()}${level.slice(1)}`;
 
-/**
- * The composer pill's label: the model's condensed name and, for a model that thinks, its level
- * ("Opus 5.5 · High"). The full name stays in the picker.
- */
 export const pillLabel = (model: Model): string =>
   Option.match(resolvedModel(model), {
     onNone: () => "Choose a model",
@@ -121,7 +106,6 @@ export const pillLabel = (model: Model): string =>
       const name = condensedModelName(ref.modelId);
 
       return Option.match(
-        // A listed model without levels does not think; an unlisted one shows what it runs at.
         Option.filter(
           resolvedThinking(model),
           () =>
@@ -138,7 +122,6 @@ export const pillLabel = (model: Model): string =>
     },
   });
 
-/** The providers whose names are not their ids title-cased. */
 const PROVIDER_NAMES = new Map([
   ["claude-bridge", "Claude"],
   ["anthropic", "Anthropic API"],
@@ -148,7 +131,6 @@ const PROVIDER_NAMES = new Map([
   ["opencode-go", "OpenCode Go"],
 ]);
 
-/** A provider id as the picker names its group. */
 export const providerLabel = (provider: string): string =>
   PROVIDER_NAMES.get(provider) ??
   provider
@@ -168,17 +150,12 @@ const searchable =
     ),
   });
 
-/** One group of the picker: a provider (or the favourites) and its models in order. */
 export interface ModelGroup {
   readonly id: string;
   readonly label: string;
   readonly models: ReadonlyArray<ModelListing>;
 }
 
-/**
- * The picker's groups for `query`: favourites first, then one group per provider in catalog order.
- * With a query, one ranked list of every match.
- */
 export const modelGroups = (
   model: Model,
   query: string
@@ -219,26 +196,19 @@ export const modelGroups = (
     : [{ id: "favorites", label: "Favorites", models: favorites }, ...groups];
 };
 
-/** The model picker rail's favourites entry. */
 export const FAVORITES_RAIL_ID = "favorites";
 
-/** One entry on the model picker's provider rail. */
 export interface PickerRailItem {
   readonly id: string;
   readonly label: string;
 }
 
-/** The rail: the favourites when there are any, then each provider in catalog order. */
 export const pickerRail = (model: Model): ReadonlyArray<PickerRailItem> =>
   modelGroups(model, "").map((group) => ({
     id: group.id,
     label: group.label,
   }));
 
-/**
- * The rail entry the picker shows: the one picked on the rail, else the current model's provider,
- * else the first entry.
- */
 export const pickerProvider = (
   model: Model,
   picked: Option.Option<string>
@@ -255,15 +225,12 @@ export const pickerProvider = (
   ]);
 };
 
-/** What the picker's list shows: one rail entry's models, or a search across every provider. */
 export interface PickerSection {
   readonly label: string;
   readonly models: ReadonlyArray<ModelListing>;
-  /** True for search results, whose rows name their provider. */
   readonly search: boolean;
 }
 
-/** The picker's list for `query` and the rail's `picked` entry. */
 export const pickerSection = (
   model: Model,
   query: string,

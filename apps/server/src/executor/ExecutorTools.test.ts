@@ -1,11 +1,3 @@
-// The Executor tool suite on the fake Executor: the approval sandwich (accept in one call, decline,
-// expiry, a rerun after `started`, a ledger failure on a program's later pause), a session lost to
-// an Executor restart, `input-required` cancelled, the boot sweep, one refresh shared by concurrent
-// calls, a sign-in after the grant was revoked, a sign-in beside a call or a second sign-in, a
-// sign-in or callback whose OAuth requests stall, a call whose `done` mark fails after it ran, and
-// the status after Executor goes down or answers a server error. Ported in part from cairn-v1,
-// apps/server/test/executor.test.ts at 1a5cd4a.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Effect, Fiber, Layer, Option, Result } from "effect";
 
@@ -29,7 +21,6 @@ const callRequest = (path: string, input: JsonObject) => ({
   acceptedBy: Option.some("full-access" as const),
 });
 
-/** Runs `body` against a fresh fake Executor and a link to it. */
 const withFake = <A, E>(
   body: (fake: FakeExecutorHandle) => Effect.Effect<A, E, ExecutorLink>,
   options: {
@@ -430,7 +421,6 @@ describe("the link", () => {
             Result.isFailure(refused) && refused.failure.sent,
             "a refused grant sent nothing"
           );
-          // The transport refreshed once and was refused again: not "unreachable".
           assert.strictEqual(fake.state.refreshes, 1);
           assert.strictEqual((yield* link.status).state, "needs-sign-in");
 
@@ -485,7 +475,6 @@ describe("the link", () => {
 
         assert.strictEqual(forged.reason, "unknown_state");
 
-        // The forged answer used up the one sign-in in flight: start again.
         const again = fake.consent(yield* link.signIn);
 
         yield* link.callback({
@@ -507,7 +496,6 @@ describe("the link", () => {
   );
 });
 
-/** The memory grant store, refusing every save: a disk that is full or read-only. */
 const refusingSaves = (memory: Layer.Layer<ExecutorGrant>) =>
   Layer.effect(
     ExecutorGrant,
@@ -576,7 +564,6 @@ describe("the link under a failing Executor or store", () => {
   );
 });
 
-/** Consents on `page` as the user's browser would, then answers Cairn's callback. */
 const consentAndCallBack = (fake: FakeExecutorHandle, page: string) =>
   Effect.gen(function* () {
     const link = yield* ExecutorLink;
@@ -593,7 +580,6 @@ const consentAndCallBack = (fake: FakeExecutorHandle, page: string) =>
       .pipe(Effect.result);
   });
 
-/** A link whose grant was revoked and whose sessions Executor forgot: it needs sign-in. */
 const revoked = (fake: FakeExecutorHandle) =>
   Effect.gen(function* () {
     const link = yield* ExecutorLink;
@@ -615,7 +601,6 @@ describe("a sign-in beside other flows", () => {
 
           yield* revoked(fake);
 
-          // The sign-in's registration and any other flow's are held, so the other's lands last.
           fake.state.holdRegisters = 2;
 
           const signingIn = yield* Effect.forkChild(link.signIn);
@@ -664,7 +649,6 @@ describe("a sign-in beside other flows", () => {
 
             yield* Effect.sleep("100 millis");
 
-            // The call waits on the lock the sign-in holds, then gets its own connect budget.
             const [failedSignIn, failedCall] = yield* Effect.all(
               [Fiber.join(signingIn), Effect.flip(link.call("skills", {}))],
               { concurrency: "unbounded" }
@@ -673,7 +657,6 @@ describe("a sign-in beside other flows", () => {
             assert.strictEqual(failedSignIn.reason, "failed");
             assert.isFalse(failedCall.sent);
 
-            // With discovery answering again, a new sign-in still works.
             fake.state.hangDiscovery = false;
             fake.dropStalled();
 
@@ -743,7 +726,6 @@ describe("a sign-in beside other flows", () => {
           concurrency: "unbounded",
         });
 
-        // Every page handed out completes its callback.
         for (const page of new Set(pages)) {
           const answered = yield* consentAndCallBack(fake, page);
 
@@ -786,7 +768,6 @@ describe("the link's status", () => {
           Effect.gen(function* () {
             const link = yield* ExecutorLink;
 
-            // A reboot starts the brain before Executor's container answers.
             yield* eventuallyTrue(
               link.status.pipe(
                 Effect.map((status) => status.state === "unreachable")
@@ -796,7 +777,6 @@ describe("the link's status", () => {
 
             fake.state.hangInitialize = false;
 
-            // No call is made: the link checks again on its own.
             yield* eventuallyTrue(
               link.status.pipe(
                 Effect.map((status) => status.state === "connected")
@@ -870,7 +850,6 @@ describe("the boot sweep", () => {
       Effect.gen(function* () {
         const link = yield* ExecutorLink;
 
-        // A call the brain recorded, then lost before it answered Executor.
         yield* link.call("call", {
           calls: [{ path: "tools.spike.mark", input: { id: "orphan" } }],
         });
@@ -886,7 +865,6 @@ describe("the boot sweep", () => {
         assert.deepStrictEqual(report, { found: 1, declined: 1, deferred: 0 });
         assert.strictEqual(fake.pending.size, 0);
 
-        // A late accept on the same grant finds nothing to run.
         yield* link.call("resume", {
           requestId: "apr_1",
           response: { action: "accept" },

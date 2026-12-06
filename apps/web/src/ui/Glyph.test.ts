@@ -1,6 +1,3 @@
-// Scene tests for the glyphs: each status mark draws its own icon hidden from assistive
-// technology, and the busy mark turns only when motion is allowed.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Locator } from "effect/ui/testing";
 

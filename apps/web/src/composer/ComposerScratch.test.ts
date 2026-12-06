@@ -1,7 +1,3 @@
-// The scratch overlay's composer (U-16), the new-thread hero and the model picker's keyboard: the
-// overlay's own draft, launch and sends, the keyboard's return to the page's editor, the hero's
-// headline, project picker and menu drawer, and the picker's search field and unavailable models.
-
 import { AttachmentRef } from "@cairn/protocol/Attachments";
 import {
   AttachmentId,
@@ -84,7 +80,6 @@ const TurnContent = Schema.Struct({
   skillRefs: TurnInput.fields.skillRefs,
 });
 
-/** The parts of a launch's args these tests read. */
 const LaunchArgs = Schema.Struct({
   draftKey: Schema.String,
   draftId: Schema.Option(Schema.String),
@@ -95,7 +90,6 @@ const LaunchArgs = Schema.Struct({
   content: TurnContent,
 });
 
-/** The parts of a send's args these tests read. */
 const SendArgs = Schema.Struct({
   threadId: ThreadId,
   whenBusy: WhenBusy,
@@ -110,13 +104,11 @@ const StopArgs = Schema.Struct({
   draftKey: Schema.Option(Schema.String),
 });
 
-/** The Commands of `step` made from `definition`. */
 const commandsOf = (step: ComposerStep, definition: Command.Definition.Any) =>
   step.commands.filter(
     (command) => command.name === Command.nameOf(definition)
   );
 
-/** The args of the first Command of `step` made from `definition`, read as `schema`. */
 const argsOf = <S extends Schema.Top>(
   step: ComposerStep,
   definition: Command.Definition.Any,
@@ -128,7 +120,6 @@ const argsOf = <S extends Schema.Top>(
       : Option.none()
   );
 
-/** The launch a send from `model` mints, if any. */
 const launchOf = (model: Model) =>
   argsOf(
     stepOn(model, Message.ClickedSend({ alternate: false })),
@@ -136,10 +127,6 @@ const launchOf = (model: Model) =>
     LaunchArgs
   );
 
-/**
- * Types `value` into the scene's editor, the caret after it, as its input and selection report; the
- * parent hears the user typed.
- */
 const typeWithCaret = (scene: ComposerScene, value: string): ComposerScene =>
   scene
     .type(editor, value)
@@ -149,13 +136,8 @@ const typeWithCaret = (scene: ComposerScene, value: string): ComposerScene =>
       Message.ChangedSelection({ start: value.length, end: value.length })
     );
 
-/** The Runtime mode menu's trigger in the footer. */
 const modeTrigger = Locator.attr("aria-label", "Runtime mode");
 
-/**
- * Runs `steps` on a scene of the composer's popovers for `model`: the composer's own scene leaves
- * them to their lazily loaded chunk.
- */
 const popoversOf = (
   model: Model,
   steps: (scene: HtmlScene.Steps<typeof PopoverComponent>) => void
@@ -173,7 +155,6 @@ const popoversOf = (
   );
 };
 
-/** The parent told the composer edits the draft at `key`. */
 const toldKey = (key: string) =>
   ComposerEvents.ChangedDraftKey({ draftKey: Option.some(key) });
 
@@ -186,7 +167,6 @@ describe("the scratch overlay's composer (U-16)", () => {
     ComposerTarget.Scratch({ threadId: Option.some(threadId) })
   );
 
-  /** The scratch thread with a run working, as its shell row says. */
   const running: Model = {
     ...onScratch,
     context: {
@@ -207,7 +187,6 @@ describe("the scratch overlay's composer (U-16)", () => {
     sha256: "0".repeat(64),
   };
 
-  /** The scratch draft naming a pasted screenshot. */
   const withScreenshot = (model: Model): Model => ({
     ...model,
     drafts: {
@@ -215,7 +194,6 @@ describe("the scratch overlay's composer (U-16)", () => {
     },
   });
 
-  /** The attachments component holding the scratch draft's screenshot, ready to go. */
   const screenshotTray: Attachments.Model = {
     ...loadedAttachments,
     nextLocalId: 2,
@@ -400,7 +378,6 @@ describe("the scratch overlay's composer (U-16)", () => {
       emptied: "",
       text: Option.some("what is this?"),
       draftNames: Option.some([ref.id]),
-      // The tray takes the screenshot back into the scratch draft, ready.
       tray: [
         AttachmentsMessage.RestoredAttachments({
           draftKey: "scratch",
@@ -420,7 +397,6 @@ describe("the scratch overlay's composer (U-16)", () => {
 
     const page = contextFor(ComposerTarget.Thread({ threadId }));
 
-    // Opened from the editor: once the page's editor is painted again, it takes the keyboard.
     composerStory({ ...onThread, focused: true }, (story) => {
       story
         .props(propsFor(scratch))
@@ -436,12 +412,10 @@ describe("the scratch overlay's composer (U-16)", () => {
         .expectExact(HtmlCommand.Focus)
         .resolve(HtmlCommand.Focus, { found: true })
         .check(({ pending }) => {
-          // Nothing the composer started is still in flight.
           assert.lengthOf(pending, 0);
         });
     });
 
-    // Opened from elsewhere: the keyboard stays where the user put it.
     composerStory({ ...onThread, focused: false }, (story) => {
       story
         .props(propsFor(scratch))
@@ -453,7 +427,6 @@ describe("the scratch overlay's composer (U-16)", () => {
         .send(Message.ChangedContext())
         .emitted(toldKey(`thread:${threadId}`))
         .check(({ pending }) => {
-          // Nothing the composer started is still in flight.
           assert.lengthOf(pending, 0);
         });
     });
@@ -465,7 +438,6 @@ describe("the scratch overlay's composer (U-16)", () => {
       Message.ChangedDraft({ value: "what does fsync promise?" }),
     ]);
 
-    // The overlay cannot answer approvals: the request card serves the routed page's thread.
     assert.deepStrictEqual(
       Option.map(launchOf(typed), ({ runtimeMode }) => runtimeMode),
       Option.some("full-access" as const)
@@ -505,7 +477,6 @@ describe("the scratch overlay's composer (U-16)", () => {
           )
         );
 
-        // Each control runs with the connection gone, so it fails.
         const failedFrom = (step: ComposerStep) =>
           Effect.gen(function* () {
             const command = Array.findFirst(step.commands, (each) =>
@@ -571,8 +542,6 @@ describe("the scratch overlay's composer (U-16)", () => {
   );
 
   it("closes an open menu on an Escape from anywhere in the box, so the overlay around it stays", () => {
-    // Focus stays on a menu's trigger, outside the menu: the box takes the Escape (and keeps it
-    // from the dialog) rather than the menu alone. The docked box is the same card.
     composerScene(
       { ...onThread, popover: Option.some(Popover.RuntimeMode()) },
       (scene) => {
@@ -584,7 +553,6 @@ describe("the scratch overlay's composer (U-16)", () => {
           .expect(modeTrigger)
           .toHaveAttribute("aria-expanded", "false")
           .check(({ pending }) => {
-            // Nothing the composer started is still in flight.
             assert.lengthOf(pending, 0);
           });
       }
@@ -621,12 +589,10 @@ describe("the new-thread hero", () => {
         .expect(Locator.testId("hero-project-trigger"))
         .toHaveAttribute("aria-expanded", "true")
         .check(({ pending }) => {
-          // Nothing the composer started is still in flight.
           assert.lengthOf(pending, 0);
         });
     });
 
-    // The picker it opens, drawn by the popovers' own chunk.
     popoversOf(
       {
         ...composerOn(ComposerTarget.Draft({ draftId })),
@@ -643,12 +609,10 @@ describe("the new-thread hero", () => {
   });
 
   it("keeps the menu drawer's list within the room above the box, measured on the page (U-21)", () => {
-    // Box 200 px below the scroller's top, unscrolled: 200 px of room.
     assert.strictEqual(
       drawerRoomOf({ scrollerTop: 56, scrollTop: 0, boxTop: 256 }),
       200
     );
-    // Scrolled 120 px: the room is still counted from the top a scroll reaches.
     assert.strictEqual(
       drawerRoomOf({ scrollerTop: 56, scrollTop: 120, boxTop: 136.6 }),
       200
@@ -662,8 +626,6 @@ describe("the new-thread hero", () => {
       typeWithCaret(mountsRunning(scene, true), "/")
         .expect(menu)
         .toExist()
-        // At most 18rem, at most the room less a margin, so its top never meets the page's top
-        // edge; at least one whole row (a touch row and the list's padding), however little room.
         .expect(Locator.attr("data-chat-composer-stack"))
         .toHaveAttribute(
           "class",
@@ -685,7 +647,6 @@ describe("the new-thread hero", () => {
         typeWithCaret(mountsRunning(scene, true).expect(visible).toExist(), "/")
           .expect(menu)
           .toExist()
-          // The drawer lies over the headline; the headline is not hidden for it.
           .expect(visible)
           .toExist()
           .expect(headline)
@@ -697,7 +658,6 @@ describe("the new-thread hero", () => {
         .expect(visible)
         .toExist()
         .check(({ pending }) => {
-          // Nothing the composer started is still in flight.
           assert.lengthOf(pending, 0);
         });
     });
@@ -727,7 +687,6 @@ describe("the new-thread hero", () => {
       Option.some(myr.id)
     );
 
-    // myr is removed from its menu: the shell no longer holds it.
     const removed = inform(picked, {
       ...contextFor(target),
       projects: [project],
@@ -764,7 +723,6 @@ describe("the new-thread hero", () => {
         .click(Locator.testId("hero-add-project"))
         .emitted(ComposerEvents.RequestedAddProject())
         .check(({ pending }) => {
-          // Nothing the composer started is still in flight.
           assert.lengthOf(pending, 0);
         });
     });
@@ -772,7 +730,6 @@ describe("the new-thread hero", () => {
 });
 
 describe("the model picker and the keyboard", () => {
-  // The catalog with GLM 5 unavailable (no key for its provider).
   const withUnavailable: Model = {
     ...onThread,
     catalog: Option.some({

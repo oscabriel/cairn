@@ -1,41 +1,3 @@
-// One-shot requests to the bridge, the real `ClaudeOneShot` layer: pi-durable's compaction and every
-// other summarizer call arrive with `cacheRetention: "none"`, and a call with no session id has no
-// conversation to join. Each runs in its own Claude Code child with no saved session
-// (`persistSession: false`), no tools and one turn, and never touches a conversation's held query.
-//
-// Ported from elidickinson/pi-claude-bridge, src/index.ts (lines 543-666, `runIsolatedSummary`) at
-// 874fa7c2678456336f23b64e784e2057e608d83e, by way of cairn-v1 apps/server/src/claude/summary.ts at
-// 1a5cd4a56e84bfb187940428d144b584d2e084b0. Behaviour kept: route on the `cacheRetention` marker, not
-// on which summarizer calls; only a real abort (an `AbortError` reason) stops the child, never
-// pi-durable ending the invocation; the caller's reasoning level becomes Claude Code's effort
-// (upstream fix #184). Changed: the child goes through `ClaudeSdk` with the bridge's guards (stripped
-// env, `settingSources: []`, the init assertion, `assertSendablePrompt` on the instructions); the
-// instructions ride as the `claude_code` preset's append instead of replacing it; history before the
-// request, when there is any, is carried as a transcript; every failure is one of the bridge's fixed
-// texts.
-//
-// MIT License
-//
-// Copyright (c) 2026 Eli Dickinson
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
 import type {
   AssistantMessage,
   AssistantMessageEvent,
@@ -71,30 +33,24 @@ import type { TurnSink } from "./ClaudeStream.ts";
 import { applyUsage, emptyUsage } from "./ClaudeTokens.ts";
 import { toBridgeContext } from "./ClaudeTranscript.ts";
 
-/** A one-shot child answered with no text. Not retryable: the same request would get the same answer. */
 export const ONE_SHOT_EMPTY_TEXT =
   "Claude Code answered a one-shot request with no text.";
 
-/** A one-shot child asked for a tool; one-shots serve none. */
 const NO_TOOLS_TEXT = "This request serves no tools.";
 
-/** How a one-shot ended. */
 type Outcome =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "error"; readonly text: string }
   | { readonly kind: "aborted" };
 
-/** What a one-shot child's events add up to while they arrive. */
 interface Progress {
   assistantText: string;
   outcome: Option.Option<Outcome>;
   readonly usage: Usage;
 }
 
-/** How often a one-shot child's silence is checked. */
 const ONE_SHOT_STALL_CHECK = Duration.seconds(1);
 
-/** Folds one event into `progress`; sets the outcome once the child has said all it will. */
 const readEvent = (progress: Progress, event: ClaudeEvent): void => {
   switch (event.type) {
     case "system": {
@@ -120,7 +76,6 @@ const readEvent = (progress: Progress, event: ClaudeEvent): void => {
     }
 
     case "assistant": {
-      // A subagent's message is not the answer; one-shots have no tools, so this is defensive.
       if (Option.isSome(Option.fromNullishOr(event.parent_tool_use_id))) {
         break;
       }
@@ -159,8 +114,6 @@ const readEvent = (progress: Progress, event: ClaudeEvent): void => {
     }
 
     case "result": {
-      // The assistant events carry the opening snapshot (output 1 to 6 tokens); the result has
-      // the request's final counts.
       for (const usage of Option.toArray(Option.fromNullishOr(event.usage))) {
         applyUsage(progress.usage, usage);
       }
@@ -208,13 +161,11 @@ const readEvent = (progress: Progress, event: ClaudeEvent): void => {
   }
 };
 
-/** The fields every reply of a one-shot carries, whatever its outcome. */
 type ReplyFields = Pick<
   AssistantMessage,
   "role" | "api" | "provider" | "model" | "usage" | "timestamp"
 >;
 
-/** The terminal stream event for `outcome`. */
 const outcomeEvent = (
   outcome: Outcome,
   message: ReplyFields
@@ -245,7 +196,6 @@ const outcomeEvent = (
   };
 };
 
-/** The real `ClaudeOneShot`, over `ClaudeSdk` and the bridge's settings. */
 const layerNoDeps = Layer.effect(
   ClaudeOneShot,
   Effect.gen(function* () {
@@ -329,10 +279,6 @@ const layerNoDeps = Layer.effect(
 
       const answer = Effect.scoped(
         Effect.gen(function* () {
-          // The conversation's watchdog, for one-shots (T13): a child silent for `stallAfter`
-          // fails, unless Claude Code said it is waiting out an API retry. It watches the whole of
-          // the start, the prompt's write and the read, so a child that never drains its stdin
-          // fails too.
           let lastEventAt = clock.currentTimeMillisUnsafe();
           let quietUntil = 0;
 
@@ -427,9 +373,7 @@ const layerNoDeps = Layer.effect(
   })
 );
 
-/** One-shot requests in isolated Claude Code children: the layers of the real `ClaudeOneShot`. */
 export const ClaudeSummary = {
   layerNoDeps,
-  /** The real one-shot path on the real Agent SDK. */
   layer: layerNoDeps.pipe(Layer.provide(ClaudeSdk.layer)),
 } as const;

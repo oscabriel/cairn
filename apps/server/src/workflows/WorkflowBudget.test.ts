@@ -1,9 +1,3 @@
-// Workflow budgets and the meter (5B, workflows note W5, ADR 0036): the pure rules (where a run
-// stands, the budget as raised, a response's price), then each rule on a real pi-durable Harness
-// with the code mode, workflows and results extensions over the kit's faux model, the budget
-// reactor driven as the reactor host drives it: admission refuses past the line, each line fires
-// once, the stopper ends running nodes, a raise opens a new epoch, and a usage limit holds a node.
-
 import type { Envelope } from "@cairn/protocol/Policy";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import type { Budget } from "@cairn/protocol/Spend";
@@ -57,7 +51,6 @@ const context = BACKGROUND_CONTEXT;
 
 const WF = "wf-1";
 
-/** Padding after a node prompt's first line: about a thousand tokens of input per response. */
 const PAD = `\n${"lorem ipsum ".repeat(340)}`;
 
 const budgetOf = (patch: Partial<BudgetState>): BudgetState => ({
@@ -93,7 +86,6 @@ describe("where a run stands", () => {
       standingOf(budgetOf({ maxMinutes: 1 }), meter, 60_000).reached,
       Option.some("minutes")
     );
-    // Every token unpriced: a dollar line sees nothing spent.
     assert.isFalse(standingOf(budgetOf({ maxListMicros: 10 }), meter, 0).warn);
   });
 
@@ -116,7 +108,6 @@ describe("where a run stands", () => {
   });
 });
 
-/** A record as the reactor asks a raise; `status` and when it was answered as given. */
 const raiseRecord = (
   workflowId: string,
   epoch: number,
@@ -192,7 +183,6 @@ describe("the budget as raised", () => {
   });
 });
 
-/** A response of 1,000 input and 1,000 output tokens from `provider/m`, recording `cost`. */
 const message = (cost: number, provider: string): AssistantMessage => ({
   role: "assistant",
   content: [],
@@ -217,7 +207,6 @@ const message = (cost: number, provider: string): AssistantMessage => ({
   timestamp: 0,
 });
 
-/** A catalog with `metered/m` at $3 in and $15 out per million tokens, and `free/m` at no price. */
 const catalog = () => {
   const models = createModels();
 
@@ -288,9 +277,6 @@ describe("a response's price", () => {
   });
 });
 
-// On a Harness.
-
-/** What one run leaves behind. */
 interface Outcome {
   readonly row: WorkflowItemState;
   readonly result: string;
@@ -298,9 +284,7 @@ interface Outcome {
   readonly effects: ReadonlyArray<WorkEffect>;
   readonly approvals: Readonly<Record<string, ApprovalRecord>>;
   readonly notices: ReadonlyArray<JsonValue>;
-  /** What the soft line's push task handed to the push sink. */
   readonly pushes: ReadonlyArray<WorkflowBudgetPush>;
-  /** Every node state seen while the run went, by label. */
   readonly seen: ReadonlyMap<string, ReadonlySet<string>>;
   readonly millis: number;
 }
@@ -308,7 +292,6 @@ interface Outcome {
 const workflow = (body: string) =>
   `export const meta = {\n  name: "budgeted",\n  description: "A budgeted kit workflow",\n  phases: [{ title: "Run" }],\n};\n${body}`;
 
-/** Every `cairn.notice` entry's data in the root thread. */
 const noticesOf = async (brain: KitBrain) =>
   await brain.harness.commit(async (tx) => {
     const read = await tx.scanEntries(
@@ -321,24 +304,17 @@ const noticesOf = async (brain: KitBrain) =>
     );
   }, context);
 
-/** How a run's records are answered. */
 interface Answering {
-  /** Accept each raise: once the script's question is asked, or as soon as it is asked. */
   readonly raise?: boolean | "at-once";
-  /** Accept each node's own brief once a raise was accepted. */
   readonly briefsAfterRaise?: boolean;
 }
 
-/** Accepts each pending `approve` record, and each raise when `raise` is set. */
 const answer = async (brain: KitBrain, answering: Answering) => {
   const raise = answering.raise !== undefined && answering.raise !== false;
   await brain.harness.commit(async (tx) => {
     const approvals = await tx.doc(Approvals, brain.root);
     const records = Object.values(approvals.items);
 
-    // With `raise`, the raise is answered once the script's question is asked (so every node
-    // before the question has been admitted or refused at the line), and the question once the
-    // raise is accepted, as a user would answer them.
     const raised = records.some(
       (record) => record.tool === RAISE_TOOL && record.status === "accepted"
     );
@@ -373,14 +349,11 @@ const answer = async (brain: KitBrain, answering: Answering) => {
   }, context);
 };
 
-/** Plants `body` with `budget`, runs it with the budget reactor, and reads it all back. */
 const run = (
   body: string,
   budget: Budget,
   options: Answering & {
-    /** Edits the granted envelope before it is frozen (a node outside it raises its own brief). */
     readonly envelope?: (granted: Envelope) => Envelope;
-    /** Holds node `node` after its reserve until node `until` is seen held on a limit. */
     readonly order?: { readonly node: string; readonly until: string };
   } = {}
 ) =>
@@ -398,7 +371,6 @@ const run = (
           )
         : undefined;
 
-      // A node that ended without a hold releases the wait too, so a case fails rather than hangs.
       return Object.values(ledger?.items[WF]?.nodes ?? {}).some(
         (node) =>
           node.label === label &&
@@ -415,7 +387,7 @@ const run = (
           return;
         }
 
-        // oxlint-disable-next-line no-await-in-loop -- waits for the other node's hold
+        // oxlint-disable-next-line no-await-in-loop
         while (label === order.node && !(await heldYet(order.until))) {
           // oxlint-disable-next-line no-await-in-loop
           await pause(10);
@@ -493,7 +465,6 @@ const run = (
       const millis = performance.now() - started;
 
       await brain.harness.waitForIdle(context);
-      // The stopper and the reactor are background work: let them finish.
       await pause(400);
       await stop();
 
@@ -593,7 +564,6 @@ return { out, remaining: await budget.remaining() };`,
           "budget_warning",
         ]);
 
-        // The soft line pushed once, with the warning's words.
         assert.strictEqual(outcome.pushes.length, 1);
         assert.strictEqual(outcome.pushes[0]?.workflowId, WF);
         assert.match(
@@ -601,7 +571,6 @@ return { out, remaining: await budget.remaining() };`,
           /^Workflow budgeted has used /u
         );
 
-        // The raise was asked once, and cancelled when the run ended.
         const raise = outcome.approvals[workflowRaiseIdOf(WF, 0)];
 
         assert.strictEqual(raise?.status, "cancelled");
@@ -658,8 +627,6 @@ const b = await agent("node:b", { label: "b" });
 await approve({ summary: "Go on?" });
 const c = await agent("node:c", { label: "c" });
 return { a, b, c };`,
-          // Short of what a's first response uses (5,518 tokens on pi-ai 1.5's faux provider), so
-          // a's answer reaches the line.
           { ...DEFAULT_BUDGET, maxTokens: 5000 },
           { raise: true }
         );
@@ -681,15 +648,12 @@ return { a, b, c };`,
     "a node admitted after a raise runs to its end: the stopper of the line before the raise leaves it",
     () =>
       Effect.gen(function* () {
-        // a runs on a model the envelope never granted, so it waits on its own brief (a live node)
-        // while b reaches the line; the raise is accepted, then a's brief, and a starts.
         const outcome = yield* run(
           `const [a, b] = await parallel([
   () => agent("node:a ms=900", { label: "a", model: "${ALT_MODEL}" }),
   () => agent("node:b ms=20${PAD.repeat(3).replaceAll("\n", "\\n")}", { label: "b" }),
 ]);
 return { a, b };`,
-          // b's answer crosses the line; the raise adds at least the line again, more than a uses.
           { ...DEFAULT_BUDGET, maxTokens: 6000 },
           {
             raise: "at-once",
@@ -748,8 +712,6 @@ describe("usage holds on pi-durable", () => {
     "a held node the run's line stops ends with no hold left on its row",
     () =>
       Effect.gen(function* () {
-        // a is held on a limit with no reset (a 400 ms wait), short of the line; b starts once a
-        // is held and crosses the line meanwhile.
         const outcome = yield* run(
           `const [a, b] = await parallel([
   () => agent("node:a limit", { label: "a" }),

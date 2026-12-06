@@ -1,27 +1,3 @@
-// Ported from cairn-v1, apps/server/src/Push.ts (`make`: delivery, retries, the needs-sign-in push)
-// at 1a5cd4a. Kept: every push goes to every stored subscription in parallel; a 2xx records the
-// delivery, a 404 or 410 deletes the subscription (only while its keys are the ones sent to), and a
-// 429, a 5xx or a network failure is resent twice with the delay doubling from one second; a push is
-// claimed in the database before it is sent, so a restart or a replay never sends it twice; every
-// push is shown on the device, collapsed by its tag. Changed: v1 pushed approvals from its approval
-// queue; here pushes follow the shell event log. The notifier reads `thread.activity-updated` events
-// after a durable cursor (`push_cursor`), and for each one looks at the thread's row as it stands: a
-// run that ended (failed, or ran longer than 20 seconds) while no visible page reported showing the
-// thread in the last 30 seconds is pushed once, claimed in `notified_runs` under the thread and the
-// run's end time. A run end the boot reconcile dated itself (`ReconciledEnds`, server-edges.V5)
-// has no known duration, its start to that end counts the downtime in: a failure pushes "Failed."
-// with no time, and any other such end is claimed without a push. Executor's needs-sign-in push is
-// sent once until the link is signed in again.
-// A subagent's run end is never pushed (its result reaches its parent as a note, ADR 0028), and a
-// push is suppressed while a visible page shows its thread or any ancestor of it (`isWatchedTree`).
-// Approval push (briefs note B7, rules in `RequestPush.ts`): the same events push a request the
-// user can answer, once per request and one notification per project thread (`ask:<threadId>`;
-// a subagent's request goes under its root thread, prefixed "<child> asks:"), worded from the
-// thread's records (`RequestRecords`); a sweep every 30 seconds pushes a request whose
-// first push was suppressed or missed once it is 60 seconds old and unwatched, and reminds once 15
-// minutes after its last push. The badge is `@cairn/client-logic/Badge`'s one counting rule, the count
-// the page shows (`badge`; BudgetGuard and the workflow budget pushes read it too).
-
 import {
   hasPendingRequest,
   NO_PAGE,
@@ -70,46 +46,30 @@ import { RequestRecords } from "./RequestRecords.ts";
 import { WebPush } from "./WebPush.ts";
 import type { PushResponse, SendOptions, WebPushError } from "./WebPush.ts";
 
-/** What the service worker shows (`apps/web/public/sw.js`). Encrypted end to end to the device. */
 export const PushMessage = Schema.Struct({
   title: Schema.String,
   body: Schema.String,
-  /** Notifications with the same tag replace each other on the device. */
   tag: Schema.String,
-  /** The same-origin path a tap opens. */
   url: Schema.String,
-  /** The app icon's badge: threads with a result the user has not seen or a request waiting. */
   badge: Schema.Int,
 });
 
-/** A push message. */
 export type PushMessage = typeof PushMessage.Type;
 
 const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(PushMessage));
 
-/** The notifier's timings and limits. */
 export interface NotifierSettings {
-  /** A run that ends without failing is pushed only when it ran longer than this. */
   readonly minRunDuration: Duration.Duration;
-  /** A run that ended longer ago than this is never pushed (a brain that was down for a while). */
   readonly staleAfter: Duration.Duration;
-  /** The first resend's delay; each later one doubles it. */
   readonly retryBase: Duration.Duration;
-  /** Resends after the first attempt. */
   readonly retries: number;
-  /** How long a push service may hold a push for an offline device. */
   readonly ttl: Duration.Duration;
-  /** How long `notified_runs` keeps a claim. */
   readonly claimRetention: Duration.Duration;
-  /** A request no push went out for is pushed once it is this old and no page shows it. */
   readonly lateAfter: Duration.Duration;
-  /** A request still pending this long after its last push is pushed once more. */
   readonly remindAfter: Duration.Duration;
-  /** How often the sweep looks for late pushes and reminders owed. */
   readonly sweepEvery: Duration.Duration;
 }
 
-/** The notifier's settings; tests shorten them. */
 export const NotifierSettings = Context.Reference<NotifierSettings>(
   "cairn/server/push/Notifier/NotifierSettings",
   {
@@ -127,21 +87,18 @@ export const NotifierSettings = Context.Reference<NotifierSettings>(
   }
 );
 
-/** The largest encoded message the notifier sends, well inside one 4 KB record. */
 export const MAX_MESSAGE_BYTES = 3500;
 
 const TITLE_LIMIT = 80;
 
 const BODY_LIMIT = 240;
 
-/** One line, at most `max` characters, ending in an ellipsis when cut. */
 export const cutText = (text: string, max: number): string => {
   const line = text.replaceAll(/\s+/gu, " ").trim();
 
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-/** "45s", "3m 12s", "1h 4m". */
 export const formatRunDuration = (millis: number): string => {
   const seconds = Math.max(0, Math.round(millis / 1000));
 
@@ -158,33 +115,20 @@ export const formatRunDuration = (millis: number): string => {
   return `${String(Math.floor(minutes / 60))}h ${String(minutes % 60)}m`;
 };
 
-/** A run end that may deserve a push. */
 export interface RunEnd {
-  /** The claim key: the thread and the run's end time. */
   readonly key: string;
   readonly threadId: ThreadId;
   readonly failed: boolean;
-  /**
-   * How long the run ran; none when the boot reconcile dated its end itself (`ReconciledEnds`), so
-   * the time from its start counts the downtime in.
-   */
   readonly durationMillis: Option.Option<number>;
   readonly endedAt: DateTime.Utc;
 }
 
-/**
- * The run end a thread row shows, when it may deserve a push at `now`: no run is active, the latest
- * run ended after it started, and it failed or ran longer than `minRunDuration`, and it ended no
- * longer than `staleAfter` ago. `datedByReconcile` says the boot reconcile dated the end itself:
- * its duration is then unknown, and the caller claims an end that did not fail without a push.
- */
 export const runEndToPush = (
   thread: ThreadShell,
   now: DateTime.Utc,
   settings: Pick<NotifierSettings, "minRunDuration" | "staleAfter">,
   datedByReconcile: boolean
 ): Option.Option<RunEnd> => {
-  // A subagent's run end reaches its parent as a note, not the user's phone.
   if (Option.isSome(thread.activeRunId) || Option.isSome(thread.lineage)) {
     return Option.none();
   }
@@ -236,7 +180,6 @@ export const runEndToPush = (
   });
 };
 
-/** The push for a run end. */
 export const runMessage = (
   thread: ThreadShell,
   end: RunEnd,
@@ -265,14 +208,8 @@ export const runMessage = (
   };
 };
 
-/** How many ancestors the presence check walks: the subagent depth cap, with room to spare. */
 const ANCESTOR_HOPS = MAX_SUBAGENT_DEPTH + 2;
 
-/**
- * True while a visible page shows `threadId` or any of its ancestors: a subagent's request shows on
- * every ancestor's thread (ADR 0027), so a page on any of them has it in front of the user.
- * `parentOf` names a thread's parent; a missing row or a loop ends the walk.
- */
 export const watchedTree =
   <E, R>(
     isWatched: (threadId: ThreadId) => Effect.Effect<boolean, E, R>,
@@ -301,7 +238,6 @@ export const watchedTree =
       return false;
     });
 
-/** Executor's needs-sign-in push. */
 export const executorSignInMessage = (badge: number): PushMessage => ({
   title: "Executor needs sign-in",
   body: "Executor refused Cairn's grant, so its tools are off. Sign in again from Settings.",
@@ -310,10 +246,8 @@ export const executorSignInMessage = (badge: number): PushMessage => ({
   badge,
 });
 
-/** The claim key of the needs-sign-in push. */
 export const EXECUTOR_SIGN_IN_KEY = "executor-sign-in";
 
-/** The push for a request waiting on a thread (`RequestPush.ts`). */
 export const requestMessage = (
   push: RequestPush,
   badge: number
@@ -325,17 +259,12 @@ export const requestMessage = (
   badge,
 });
 
-/** A row's request signature: its oldest pending request and count, which change as requests do. */
 const requestSignature = (thread: ThreadShell): string =>
   `${Option.match(thread.pendingRuntimeRequest, {
     onNone: () => "",
     onSome: (request) => request.id,
   })}/${String(thread.pendingCount)}`;
 
-/**
- * The claim key of a follow-up. A late push for a request with no first decision (its event was
- * missed) claims the first key, so the event path replaying that event later finds it taken.
- */
 const followUpKey = (
   request: ApprovalRecord,
   due: FollowUp,
@@ -350,7 +279,6 @@ const followUpKey = (
     : requestKey(request.id);
 };
 
-/** The kind of shell event a run end arrives in. */
 const RUN_EVENT = "thread.activity-updated";
 
 const isRunEvent = (event: StoredShellEvent) =>
@@ -382,47 +310,22 @@ const logStoreFailure = (failure: PushStoreError) =>
     })
   );
 
-/** What one delivery ended in, for tests and logs. */
 export type DeliveryOutcome = "delivered" | "removed" | "failed";
 
-/** Sends run and Executor pushes to every subscribed device, each at most once. */
 export class Notifier extends Context.Service<
   Notifier,
   {
-    /**
-     * Sends `message` to every subscription and waits for every delivery, resends included. Never
-     * fails: a refused subscription is removed, other failures are logged.
-     */
     sendToAll(
       message: PushMessage
     ): Effect.Effect<ReadonlyArray<DeliveryOutcome>>;
-    /**
-     * Handles one shell event as the event loop does: pushes the run end its thread row shows, and
-     * the requests waiting on it that no push was decided for yet.
-     */
     handleEvent(event: StoredShellEvent): Effect.Effect<void>;
-    /** One pass of the sweep: the late pushes and reminders owed now. */
     readonly sweep: Effect.Effect<void>;
-    /** Pushes "Executor needs sign-in" once, until `executorSignedIn` clears it. */
     readonly executorNeedsSignIn: Effect.Effect<void>;
-    /** Executor works again: the next lapse pushes again. */
     readonly executorSignedIn: Effect.Effect<void>;
-    /** Waits until every push started so far has been delivered or given up. */
     readonly settle: Effect.Effect<void>;
-    /**
-     * The app icon's badge every push carries: client-logic's one counting rule over the live
-     * projects and threads (`needsYouCount`), 0 when the store cannot be read. The brain cannot
-     * see the page: a scratch thread that needs the user is not in it, and a result the user
-     * watched land on the open thread is, until the visit is recorded.
-     */
     readonly badge: Effect.Effect<number>;
   }
 >()("cairn/server/push/Notifier") {
-  /**
-   * The notifier and its event loop, which starts with the layer and stops with its scope. Needs
-   * the shell store (`EventStore`, `ThreadRows`, `Projects`, `ReconciledEnds`), `SqlClient`,
-   * `PushSubscriptions`, `WebPush`, `Presence` and `RequestRecords`.
-   */
   static readonly layerNoDeps = Layer.effect(
     Notifier,
     Effect.gen(function* () {
@@ -443,7 +346,6 @@ export class Notifier extends Context.Service<
         urgency: "high",
       };
 
-      /** One attempt: the push service's status, or 0 when nothing came back. */
       const attempt = (subscription: PushSubscriptionInput, json: string) =>
         webPush
           .send(subscription, json, sendOptions)
@@ -545,7 +447,6 @@ export class Notifier extends Context.Service<
         return outcomes;
       });
 
-      /** Records a decision for `key`; false when one was recorded before. */
       const claim = (
         key: string,
         threadId: Option.Option<ThreadId>,
@@ -564,9 +465,6 @@ export class Notifier extends Context.Service<
           return rows.length > 0;
         });
 
-      // The page's rule (C-4): a subagent's request counts on its root, its result never does, and
-      // only a project thread the sidebar lists counts. No page: the brain cannot see the scratch
-      // thread a page holds, nor the thread on its screen.
       const badgeCount = Effect.all({
         projects: projects.listActive,
         threads: threads.listLive,
@@ -593,7 +491,6 @@ export class Notifier extends Context.Service<
           )
       );
 
-      /** Starts `message`'s delivery without waiting for it. */
       const startSend = (message: PushMessage) =>
         FiberSet.run(sends, sendToAll(message)).pipe(Effect.asVoid);
 
@@ -631,8 +528,6 @@ export class Notifier extends Context.Service<
             return;
           }
 
-          // An end the boot reconcile dated that did not fail: how long it ran is unknown, so no
-          // push says it finished; the claim keeps a later commit on the row from pushing it.
           if (
             (!end.value.failed && Option.isNone(end.value.durationMillis)) ||
             (yield* isWatchedTree(threadId))
@@ -669,7 +564,6 @@ export class Notifier extends Context.Service<
           )
       );
 
-      /** The claims recorded under `keys`, by key. */
       const claimsOf = (keys: ReadonlyArray<string>) =>
         sql`
           SELECT key, outcome, created_at FROM notified_runs WHERE ${sql.in("key", keys)}
@@ -686,10 +580,6 @@ export class Notifier extends Context.Service<
           )
         );
 
-      /**
-       * True while a visible page shows the thread, the home thread of any of `requests` (the child
-       * an escalated question came from), or an ancestor of either: the card shows on all of them.
-       */
       const requestsWatched = Effect.fnUntraced(function* (
         threadId: ThreadId,
         requests: ReadonlyArray<ApprovalRecord>
@@ -710,10 +600,6 @@ export class Notifier extends Context.Service<
         return false;
       });
 
-      /**
-       * The asking child's title: for an escalated question's mirror, the child it came from; for
-       * a request on a subagent's own row (a supervised child's approval), that subagent.
-       */
       const askerOf = (thread: ThreadShell, request: ApprovalRecord) =>
         Option.match(Option.fromNullOr(request.mirrorOf), {
           onNone: () =>
@@ -725,11 +611,6 @@ export class Notifier extends Context.Service<
             ),
         });
 
-      /**
-       * The row a request push goes under: a subagent's hidden row is never opened from a push, so
-       * its requests push under its project thread (the root of its lineage), whose card shows them
-       * (ADR 0027). A root that cannot be read leaves the push on the thread itself.
-       */
       const pushHomeOf = (thread: ThreadShell) =>
         Option.match(thread.lineage, {
           onNone: () => Effect.succeed(thread),
@@ -745,7 +626,6 @@ export class Notifier extends Context.Service<
             ),
         });
 
-      /** One push for the newest of `won`, counting every request `open` on the thread. */
       const sendRequestPush = Effect.fnUntraced(function* (
         thread: ThreadShell,
         won: ReadonlyArray<ApprovalRecord>,
@@ -774,12 +654,8 @@ export class Notifier extends Context.Service<
         );
       });
 
-      // The request signature (oldest pending id and count) each row had when its records were last
-      // read, so the events of a busy thread with a request waiting do not read them again.
       const readAt = new Map<ThreadId, string>();
 
-      // The signature each row had when the sweep found every request on it reminded, so nothing
-      // more is owed: the sweep does not read its records again until the signature changes.
       const spentAt = new Map<ThreadId, string>();
 
       const pushRequests = Effect.fn("Notifier.pushRequests")(
@@ -808,8 +684,6 @@ export class Notifier extends Context.Service<
             return;
           }
 
-          // A row that says a request waits but reads as no records is a failed read: the next
-          // event reads again.
           const read = yield* records.of(threadId);
 
           if (read.length > 0) {
@@ -856,7 +730,6 @@ export class Notifier extends Context.Service<
       const handleEvent = (event: StoredShellEvent) =>
         pushRunEnd(event).pipe(Effect.andThen(pushRequests(event)));
 
-      /** The late pushes and reminders one thread's requests are owed at `now`, as one push. */
       const sweepThread = Effect.fnUntraced(function* (
         thread: ThreadShell,
         now: number
@@ -986,7 +859,6 @@ export class Notifier extends Context.Service<
           `;
         });
 
-      // A brain's first start begins at the log's end: runs from before push existed are history.
       const startCursor = Effect.gen(function* () {
         const stored = yield* readCursor;
 
@@ -1010,7 +882,6 @@ export class Notifier extends Context.Service<
         `;
       });
 
-      // The cursor is fixed while the layer builds, so nothing committed after that is missed.
       yield* startCursor.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("push cursor not set at start", cause)

@@ -1,11 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/pendingUserInput.test.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92: the same cases on Cairn's question shape. Dropped
-// with the branches they judged: thread chips in answers, an initial answer kept verbatim, option
-// values apart from labels, and attachment-only answers. Added: picks that are not options are
-// dropped, and every answer the drafts build passes the brain's own check (`answersProblem`).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc. The permission notice is in PendingUserInput.ts.
-
 import type { Question } from "@cairn/protocol/Policy";
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";

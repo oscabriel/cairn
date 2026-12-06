@@ -55,7 +55,6 @@ const failureReason = (result: ReturnType<typeof applyThreadStreamItem>) =>
 
 describe(applyThreadStreamItem, () => {
   it("keeps paged-in history across a snapshot whose window starts where the pages end", () => {
-    // Pages 1 to 3 were read in before a window starting at 4; a reconnect's snapshot starts there.
     const paged = prependHistory(start(snapshot(3, [4, 5])), {
       entries: [entry(1, "one"), entry(2, "two"), entry(3, "three")],
       hasMore: false,
@@ -123,7 +122,6 @@ describe(applyThreadStreamItem, () => {
   });
 
   it("addresses entries from the window's start when the view is a window", () => {
-    // Five older entries are left out; index 0 is entry 6.
     const state = start(snapshot(5, [6, 7]));
 
     const next = Result.getOrThrow(
@@ -201,7 +199,6 @@ describe(applyThreadStreamItem, () => {
 
 describe("history", () => {
   it("drops a page asked from a window a snapshot has since replaced", () => {
-    // Asked before 100; a snapshot then moved the window to start at 180.
     const asked = start(snapshot(99, [100, 101]));
     const moved = Result.getOrThrow(apply(asked, snapshot(179, [180, 181])));
     const page = { entries: [entry(98, "a"), entry(99, "b")], hasMore: true };

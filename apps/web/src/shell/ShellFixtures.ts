@@ -1,7 +1,3 @@
-// A shell for the look catalogue's shell specimens and the shell's tests: three folder projects (one
-// with a project thread managing a thread in each state), the hidden scratch project with a scratch
-// thread, and the shell Model over it on a route. Never imported by the app's own views.
-
 import {
   EARLIER,
   NOW,
@@ -21,22 +17,16 @@ import type { Model } from "./Model.ts";
 import { initial } from "./Model.ts";
 import { syncVisits } from "./Visits.ts";
 
-/** The project with a project thread. */
 export const CAIRN = ProjectId.make("prj_cairn");
 
-/** A project whose favicon the catalogue shows as loaded. */
 export const DEV = ProjectId.make("prj_dev");
 
-/** A project with neither favicon nor project thread. */
 export const MYR = ProjectId.make("prj_myr");
 
-/** The hidden scratch project. */
 export const SCRATCH = ProjectId.make("prj_scratch");
 
-/** The project thread of `CAIRN`. */
 export const PROJECT_THREAD = rowId(1);
 
-/** The scratch thread. */
 export const SCRATCH_THREAD = rowId(90);
 
 const minutesAgo = (minutes: number) => DateTime.subtract(NOW, { minutes });
@@ -79,7 +69,6 @@ const managed = (
     ...overrides,
   });
 
-/** The managed threads, one per state the list shows, newest first by creation. */
 export const MANAGED: ReadonlyArray<ThreadShell> = [
   managed(2, "Pick the budget meter's thresholds", 2, {
     activity: "waiting",
@@ -110,7 +99,6 @@ export const MANAGED: ReadonlyArray<ThreadShell> = [
   }),
 ];
 
-/** The fixture shell. */
 export const SHELL: ShellSnapshot = {
   snapshotSequence: 1,
   projects: [
@@ -131,7 +119,6 @@ export const SHELL: ShellSnapshot = {
   ],
 };
 
-/** The shell Model over the fixture, on `route`, its favicon's number already counted. */
 export const shellModelOn = (route: AppRoute): Model =>
   syncVisits({
     ...initial,
@@ -145,7 +132,6 @@ export const shellModelOn = (route: AppRoute): Model =>
     favicons: { [DEV]: "loaded", [MYR]: "missing", [CAIRN]: "missing" },
   }).model;
 
-/** The shell Model on the project thread. */
 export const onProjectThread: Model = shellModelOn(
   AppRoute.Thread({ params: { threadId: PROJECT_THREAD } })
 );

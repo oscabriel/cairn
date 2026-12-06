@@ -1,9 +1,3 @@
-// Scene tests for a code block in the streaming message, with a highlighter stub that counts what it
-// tokenizes: a fence still growing stays plain and costs nothing; a short one is tokenized once
-// when it closes, and the commit reuses it; a long one is tokenized once, a slice at a time, by its
-// Mount after the message commits, drawn as far as the slices have gone, and never tokenized in one
-// go by a render.
-
 import { onlyIf } from "@cairn/client-logic/OnlyIf";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Schema, Stream } from "effect";
@@ -42,7 +36,6 @@ const countingHighlighter: Highlighter = {
   },
 };
 
-/** The first `count` lines of a fence named `name`; each name gives its own cache entries. */
 const fenceCode = (name: string, count: number): string =>
   Array.from(
     { length: count },
@@ -50,7 +43,6 @@ const fenceCode = (name: string, count: number): string =>
       `export const ${name}${String(line)} = (value: number): number => value * ${String(line)};`
   ).join("\n");
 
-/** The streaming reply: a fence growing to `lines` lines over `FRAMES` frames. */
 interface Reply {
   readonly name: string;
   readonly lines: number;
@@ -59,7 +51,6 @@ interface Reply {
   readonly streaming: boolean;
 }
 
-/** The reply after `frame` of `FRAMES` frames: a TS fence whose lines grow to `reply.lines`. */
 const textOf = (reply: Reply): string =>
   [
     "Here is the module:",
@@ -81,7 +72,6 @@ const propsOf = (reply: Reply): ReplyProps => ({
   streaming: reply.streaming,
 });
 
-/** The message's markdown alone, its grammar loaded, as the transcript draws it. */
 const ReplyView = Html.component({
   name: "Reply",
   props: ReplyProps,
@@ -124,13 +114,11 @@ const code = Locator.inside(
   Locator.tag("code")
 );
 
-/** A scene of `reply`, its block's grammar mount acknowledged. */
 const sceneOf = (reply: Reply) =>
   Effect.map(HtmlScene.make(ReplyView, propsOf(reply)), (scene) =>
     scene.expectMount(plainMount)
   );
 
-/** Every frame after the first, as the reply streams in. */
 const grow = <S extends { readonly props: (next: ReplyProps) => S }>(
   scene: S,
   reply: Reply
@@ -178,8 +166,6 @@ describe("a code block in the streaming message", () => {
 
         assert.strictEqual(tokenized.length, 0);
 
-        // What the block's Mount does once the message has committed: one slice, then (as after an
-        // unmount and a new mount) the rest, going on from where the first stopped.
         const sliced = yield* Stream.runCollect(
           Stream.take(sliceTokens(code300, "typescript"), 1)
         );

@@ -1,45 +1,3 @@
-// Ported from cairn-v1, apps/server/src/Skills.ts at 1a5cd4a (project roots ahead of the user's,
-// first name wins, dedupe by real path, sorted by name, hidden skills kept for completion, skills
-// whose text the Claude bridge refuses left out of the prompt), and from pi, earendil-works
-// pi@4a080252, packages/coding-agent/src/core/package-manager.ts (`findGitRepoRoot` and
-// `collectAncestorAgentsSkillDirs`: a project's `.agents/skills` from the cwd up to its git root).
-// Changed: the user's skills come from `PiConfig`'s read-only resolve; Cairn's own exclude globs
-// and sandbox views are gone; a view is cached per cwd and rebuilt only when a file it read
-// changed; project `.pi/` is never read.
-//
-// MIT License. Copyright (c) 2025 Mario Zechner (pi).
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-//
-// The skills a thread can use, as one view per cwd:
-//
-// - project skills first: `<dir>/.agents/skills` for every directory from the cwd up to its git
-//   root (or the filesystem root outside a repo), nearest first, never the user's own
-//   `~/.agents/skills`; each skill directory under a root is read, loose files directly in a root
-//   are not (pi's "agents" layout);
-// - then the user's skills as pi resolves them (`PiConfig`: settings.json filters, packages);
-// - the first skill of a name wins, a file reached twice through links counts once, and the list
-//   is sorted by name in code unit order, so an unchanged tree always renders the same text;
-// - a `disable-model-invocation` skill stays in the list (the composer completes it) but not in
-//   the prompt, and so does one whose name, description or path the Claude bridge would refuse.
-//
-// Views are synchronous (pi's loader reads with `node:fs`), so a prompt section can render one
-// without a runtime. A view is cached per cwd; `refresh` stats the files and directories it read
-// and rebuilds only when one changed, so the warm path costs a few hundred `stat` calls.
-
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -53,7 +11,6 @@ import type { PiSnapshot } from "../models/PiConfig.ts";
 import { gitRootOf } from "./GitRoot.ts";
 import { isRefused } from "./PromptSafety.ts";
 
-/** pi-coding-agent could not be loaded. Boot stops; reinstall the brain's dependencies. */
 export class SkillCatalogError extends Schema.TaggedError<SkillCatalogError>()(
   "SkillCatalogError",
   {
@@ -62,34 +19,24 @@ export class SkillCatalogError extends Schema.TaggedError<SkillCatalogError>()(
   }
 ) {}
 
-/** Why a listed skill is not in the model's prompt. */
 export type SkillHidden = "user_invoked" | "unsendable";
 
-/** One skill as a thread sees it. */
 export interface CatalogSkill {
   readonly name: string;
   readonly description: string;
-  /** The skill's file (`SKILL.md`, or a loose markdown file). */
   readonly filePath: string;
-  /** The directory the skill's relative paths resolve against. */
   readonly baseDir: string;
   readonly source: "project" | "user";
-  /** Set when the skill is listed for completion but kept out of the prompt. */
   readonly hidden: Option.Option<SkillHidden>;
 }
 
-/** The skills of one cwd. */
 export interface SkillView {
   readonly cwd: Option.Option<string>;
-  /** Every skill, hidden ones included, sorted by name. */
   readonly skills: ReadonlyArray<CatalogSkill>;
-  /** pi's skills prompt over the visible skills, trimmed; empty when none is visible. */
   readonly prompt: string;
-  /** Collisions, unreadable skill files and refused skills, as sentences. */
   readonly problems: ReadonlyArray<string>;
 }
 
-/** pi-coding-agent's skill functions, loaded lazily. */
 type PiSkills = Pick<
   typeof PiCodingAgent,
   "loadSkills" | "formatSkillsForPrompt"
@@ -97,23 +44,18 @@ type PiSkills = Pick<
 
 type PiSkill = PiCodingAgent.Skill;
 
-/** What the catalog reads the user's skills from. */
 interface UserSkillSource {
-  /** The latest resolve, or none when the user's pi setup is not read. */
   current(): Option.Option<PiSnapshot>;
   readonly refresh: Effect.Effect<void>;
   readonly reload: Effect.Effect<void>;
 }
 
-/** Options of a catalog. */
 interface CatalogOptions {
   readonly pi: PiSkills;
   readonly user: UserSkillSource;
-  /** `$HOME`: its `.agents/skills` is the user's root, never a project's. */
   readonly home: string;
 }
 
-/** Cached views kept at once; the oldest goes first. */
 const MAX_VIEWS = 256;
 
 const realpathOf = (file: string): string => {
@@ -132,11 +74,6 @@ const stamp = (file: string): string => {
     : `${String(stat.mtimeMs)}:${String(stat.size)}`;
 };
 
-/**
- * The `.agents/skills` directories a thread in `cwd` reads, nearest first: from `cwd` up to its git
- * root, or to the filesystem root outside a repo, without the user's own `<home>/.agents/skills`.
- * Directories that do not exist are included; callers check.
- */
 export const projectSkillRoots = (
   cwd: string,
   home: string
@@ -164,7 +101,6 @@ export const projectSkillRoots = (
   }
 };
 
-/** The skill directories directly under a project root (pi reads no loose files there). */
 const skillDirsUnder = (root: string): ReadonlyArray<string> => {
   if (!existsSync(root)) {
     return [];
@@ -185,7 +121,6 @@ const skillDirsUnder = (root: string): ReadonlyArray<string> => {
     .toSorted();
 };
 
-/** What a project view read: its roots and their skill directories. */
 const projectInputs = (cwd: Option.Option<string>, home: string) => {
   const roots = Option.match(cwd, {
     onNone: () => [],
@@ -195,7 +130,6 @@ const projectInputs = (cwd: Option.Option<string>, home: string) => {
   return { roots, dirs: roots.flatMap(skillDirsUnder) };
 };
 
-/** One loaded skill and where it came from. */
 interface Loaded {
   readonly skill: PiSkill;
   readonly source: "project" | "user";
@@ -211,13 +145,11 @@ const diagnosticText = (
 ) =>
   `skill ${diagnostic.type}: ${diagnostic.message}${diagnostic.path === undefined ? "" : ` (${diagnostic.path})`}`;
 
-/** A cached view and the stamp of everything it read. */
 interface Cached {
   readonly view: SkillView;
   readonly fingerprint: string;
 }
 
-/** The user part of every view, loaded once per resolve and file stamp. */
 interface UserPart {
   readonly snapshot: Option.Option<PiSnapshot>;
   readonly fingerprint: string;
@@ -225,7 +157,6 @@ interface UserPart {
   readonly problems: ReadonlyArray<string>;
 }
 
-/** The stamp of the user part: pi's resolve and every user skill file. */
 const userFingerprint = (snapshot: Option.Option<PiSnapshot>) =>
   Option.match(snapshot, {
     onNone: () => "none",
@@ -236,11 +167,9 @@ const userFingerprint = (snapshot: Option.Option<PiSnapshot>) =>
       ].join("\n"),
   });
 
-/** The cache key of a cwd. */
 const keyOf = (cwd: Option.Option<string>) =>
   Option.match(cwd, { onNone: () => "", onSome: (dir) => path.resolve(dir) });
 
-/** Why `skill` stays out of the prompt, if it does. */
 const hiddenOf = (
   skill: PiSkill,
   refused: boolean
@@ -252,7 +181,6 @@ const hiddenOf = (
   return refused ? Option.some("unsendable") : Option.none();
 };
 
-/** The catalog's state and its synchronous view building. Module-private. */
 const makeCatalog = (options: CatalogOptions) => {
   const { pi, user, home } = options;
   const views = new Map<string, Cached>();
@@ -431,7 +359,6 @@ const makeCatalog = (options: CatalogOptions) => {
   return { view, refresh, forget };
 };
 
-/** Logs each distinct problem once per process. */
 const makeProblemLog = () => {
   const logged = new Set<string>();
 
@@ -450,7 +377,6 @@ const makeProblemLog = () => {
     );
 };
 
-/** Loads pi-coding-agent's skill functions. Lazy, like `PiConfig`. */
 const loadPiSkills = Effect.tryPromise({
   try: async (): Promise<PiSkills> => {
     const pi = await import("@earendil-works/pi-coding-agent");
@@ -467,22 +393,13 @@ const loadPiSkills = Effect.tryPromise({
     }),
 });
 
-/** What a catalog offers. */
 export interface SkillViews {
-  /** The skills a thread in `cwd` sees, from the cache; built on first use. */
   view(cwd: Option.Option<string>): SkillView;
-  /** The view for `cwd`, rebuilt first when a skill file or root it read has changed. */
   refresh(cwd: Option.Option<string>): SkillView;
-  /**
-   * The turn-start refresh: resolves pi's setup again if a file it read changed, then refreshes
-   * `cwd`'s view, and logs problems not logged before.
-   */
   refreshForTurn(cwd: Option.Option<string>): Effect.Effect<SkillView>;
-  /** Resolves pi's setup again, drops every cached view and returns `cwd`'s view rebuilt. */
   reload(cwd: Option.Option<string>): Effect.Effect<SkillView>;
 }
 
-/** The view of a catalog with no skills at all. */
 const emptyView = (cwd: Option.Option<string>): SkillView => ({
   cwd,
   skills: [],
@@ -490,11 +407,6 @@ const emptyView = (cwd: Option.Option<string>): SkillView => ({
   problems: [],
 });
 
-/**
- * The skills of every thread, per cwd: the project's, then the user's from pi. A reference whose
- * default has no skills, so a brain or a test that composes none runs with an empty `skills`
- * section and expands nothing; the deployed brain provides `layer` (through `Skills.live`).
- */
 export class SkillCatalog extends Context.Reference<SkillViews>(
   "cairn/server/skills/SkillCatalog",
   {
@@ -541,7 +453,6 @@ export class SkillCatalog extends Context.Reference<SkillViews>(
       });
     });
 
-  /** Over the ambient `PiConfig`: the user's skills as pi resolves them. */
   static readonly layerNoDeps = Layer.effect(
     SkillCatalog,
     Effect.gen(function* () {
@@ -558,15 +469,10 @@ export class SkillCatalog extends Context.Reference<SkillViews>(
     })
   );
 
-  /** The brain's catalog over the brain's `PiConfig` (shared with the model runtime's). */
   static readonly layer = SkillCatalog.layerNoDeps.pipe(
     Layer.provide(PiConfig.layer)
   );
 
-  /**
-   * Project skills only, with no user skills and no pi setup read: the scripted dev brain and
-   * tests that must not read the owner's `~/.pi/agent`.
-   */
   static readonly layerProjectOnly = (home: string) =>
     Layer.effect(
       SkillCatalog,

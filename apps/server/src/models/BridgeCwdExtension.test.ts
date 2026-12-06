@@ -1,11 +1,3 @@
-// The `bridge-cwd` extension and the bridge's stop hook under a real pi-durable Harness, over the
-// bridge on a scripted Claude Code (`BridgeProvider.layerTest`):
-//
-// - a thread on a bridge model starts its child in the realpath of the thread's cwd (here reached
-//   through a symlink), and the hook records the thread's provider session id;
-// - a thread on another model is never noted;
-// - the stop hook kills a child held on a tool call, so it does not outlive the stopped run.
-
 import {
   mkdirSync,
   mkdtempSync,
@@ -61,7 +53,6 @@ const HAIKU: ModelRef = {
   modelId: "claude-haiku-5-5",
 };
 
-/** A tool that waits until its call is aborted. */
 const hold = defineExtension({
   name: "test.hold",
   tools: [
@@ -80,7 +71,6 @@ const hold = defineExtension({
   ],
 });
 
-/** Answers "hi". */
 const answersHi: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -89,7 +79,6 @@ const answersHi: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Calls `hold` and waits for its result. */
 const callsHold: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -122,7 +111,6 @@ const scratch = () => {
 
 type OpenHarness = Awaited<ReturnType<typeof Harness.open>>;
 
-/** A Harness over a fresh store with the bridge, the extension and `hold`, closed with the scope. */
 const openHarness = (root: string) =>
   Effect.gen(function* () {
     const bridge = yield* BridgeProvider;
@@ -157,7 +145,6 @@ const openHarness = (root: string) =>
     );
   });
 
-/** A thread's conversation on `model` in `cwd`, named `threadId` in `cairn.thread-meta`. */
 const createThread = async (
   harness: OpenHarness,
   threadId: ThreadId,
@@ -277,7 +264,6 @@ describe("the bridge-cwd extension", () => {
         return { conversation: created, sessionId: provider?.sessionId ?? "" };
       });
 
-      // Wait until the child holds the tool call.
       const before = yield* claude.hasChild(sessionId).pipe(
         Effect.repeat({
           until: (alive) => alive,
@@ -292,7 +278,6 @@ describe("the bridge-cwd extension", () => {
 
       const after = yield* claude.hasChild(sessionId);
 
-      // The child's close lands on its own fiber; give it up to 2 s, before the run is aborted.
       const closed = yield* Effect.map(
         runsOf,
         (runs) => runs[0]?.closed ?? 0

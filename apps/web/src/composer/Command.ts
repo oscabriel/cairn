@@ -1,14 +1,3 @@
-// The composer's Commands: device storage (drafts, settings), the brain's queries (models, skills,
-// file search, branches, the scratch project), the thread controls that are not turn input (stop,
-// withdraw, configure), the two moves of the URL, and the two that turn a draft into a turn: each
-// mints the ids the brain dedupes on, so a resend after a reconnect lands once. Turn input itself
-// goes through the parent's outbox, never straight to the socket. A draft in a project with a live
-// project thread is not launched: it opens that thread (ADR 0048).
-//
-// What reaches a service is a `Command.Service` whose Layer captures it (`composerCommandLayers`),
-// so the composer requires only its Commands; every read of the client goes through `withBoundary`
-// (T19). The rest are `Command.make`.
-
 import { AttachmentRef } from "@cairn/protocol/Attachments";
 import { ProjectId, SubmissionId, ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadLaunchInput } from "@cairn/protocol/Launch";
@@ -53,7 +42,6 @@ const failed =
   (draftKey: Option.Option<string>) => (failure: { readonly _tag: string }) =>
     Message.FailedRequest({ draftKey, message: rpcFailureText(failure) });
 
-/** Reads whether this device is a Mac, for the platform's modifier key. */
 export const DetectPlatform = Command.make(
   "cairn/composer/DetectPlatform",
   {},
@@ -67,7 +55,6 @@ export const DetectPlatform = Command.make(
     )
 );
 
-/** Mints the id of the home hero's draft, which becomes its thread's id. */
 export const MintHomeDraft = Command.make(
   "cairn/composer/MintHomeDraft",
   {},
@@ -75,7 +62,6 @@ export const MintHomeDraft = Command.make(
     Effect.map(mintThreadId, (draftId) => Message.MintedHomeDraft({ draftId }))
 );
 
-/** Reads the drafts saved on this device. */
 export class LoadDrafts extends Command.Service<LoadDrafts>()(
   "cairn/composer/LoadDrafts",
   { success: Message }
@@ -94,10 +80,6 @@ export class LoadDrafts extends Command.Service<LoadDrafts>()(
   );
 }
 
-/**
- * Writes the drafts this tab changed since `base`, the drafts as it last read or wrote them (it
- * last read storage at `read`).
- */
 export class SaveDrafts extends Command.Service<SaveDrafts>()(
   "cairn/composer/SaveDrafts",
   {
@@ -129,7 +111,6 @@ export class SaveDrafts extends Command.Service<SaveDrafts>()(
   );
 }
 
-/** Reads the composer's settings on this device. */
 export class LoadSettings extends Command.Service<LoadSettings>()(
   "cairn/composer/LoadSettings",
   { success: Message }
@@ -146,7 +127,6 @@ export class LoadSettings extends Command.Service<LoadSettings>()(
   );
 }
 
-/** Writes the composer's settings; a refusal leaves the ones in memory. */
 export class SaveSettings extends Command.Service<SaveSettings>()(
   "cairn/composer/SaveSettings",
   { args: { settings: ComposerSettings } }
@@ -161,18 +141,12 @@ export class SaveSettings extends Command.Service<SaveSettings>()(
   );
 }
 
-/** The search and hash of a Router location's URL, which a move of the path keeps. */
 const searchAndHash = (location: Router.Location): string => {
   const at = location.url.indexOf("?");
 
   return `${at === -1 ? "" : location.url.slice(at)}${location.hash}`;
 };
 
-/**
- * Replaces `/` with the hero draft's own URL, `/new/<draftId>`, as t3code's index route does, so
- * a reload of the page restores the draft instead of minting a fresh one. The query and hash carry
- * over, so a switch such as `?busy=` outlives the move.
- */
 export class MoveHeroToDraftUrl extends Command.Service<MoveHeroToDraftUrl>()(
   "cairn/composer/MoveHeroToDraftUrl",
   { args: { draftId: Schema.String } }
@@ -192,10 +166,6 @@ export class MoveHeroToDraftUrl extends Command.Service<MoveHeroToDraftUrl>()(
   );
 }
 
-/**
- * Opens the project thread a draft's send went to instead of launching (ADR 0048), as a launch
- * opens its new thread: the draft's words and attachments are already in its composer, unsent.
- */
 export class OpenProjectThread extends Command.Service<OpenProjectThread>()(
   "cairn/composer/OpenProjectThread",
   { args: { threadId: ThreadId } }
@@ -210,7 +180,6 @@ export class OpenProjectThread extends Command.Service<OpenProjectThread>()(
   );
 }
 
-/** Loads the models the picker offers and the server's defaults. */
 export class FetchModels extends Command.Service<FetchModels>()(
   "cairn/composer/FetchModels",
   { args: { epoch: Schema.Int }, success: Message }
@@ -237,7 +206,6 @@ export class FetchModels extends Command.Service<FetchModels>()(
   );
 }
 
-/** Loads the skills `$` and `/` complete for a project. */
 export class FetchSkills extends Command.Service<FetchSkills>()(
   "cairn/composer/FetchSkills",
   { args: { projectId: ProjectId }, success: Message }
@@ -266,7 +234,6 @@ export class FetchSkills extends Command.Service<FetchSkills>()(
   );
 }
 
-/** Loads the branches a new worktree can start from. */
 export class FetchBranches extends Command.Service<FetchBranches>()(
   "cairn/composer/FetchBranches",
   { args: { projectId: ProjectId }, success: Message }
@@ -296,10 +263,8 @@ export class FetchBranches extends Command.Service<FetchBranches>()(
   );
 }
 
-/** How many matches the `@` menu asks for. */
 export const PATH_SEARCH_LIMIT = 80;
 
-/** Searches a project's files and folders for the `@` menu. */
 export class SearchEntries extends Command.Service<SearchEntries>()(
   "cairn/composer/SearchEntries",
   { args: { projectId: ProjectId, query: Schema.String }, success: Message }
@@ -333,7 +298,6 @@ export class SearchEntries extends Command.Service<SearchEntries>()(
   );
 }
 
-/** Makes (or finds) the scratch project behind "start without a project". */
 export class EnsureScratch extends Command.Service<EnsureScratch>()(
   "cairn/composer/EnsureScratch",
   { args: { draftKey: Schema.Option(Schema.String) }, success: Message }
@@ -357,13 +321,8 @@ export class EnsureScratch extends Command.Service<EnsureScratch>()(
   );
 }
 
-/**
- * The draft a thread control was used from, whose composer shows why it failed: the thread's own
- * on its page, the scratch overlay's while it serves the scratch thread.
- */
 const ThreadControlDraft = Schema.Option(Schema.String);
 
-/** Stops the thread's run; with `clearQueue`, its queued inputs go too. */
 export class StopThread extends Command.Service<StopThread>()(
   "cairn/composer/StopThread",
   {
@@ -398,7 +357,6 @@ export class StopThread extends Command.Service<StopThread>()(
   );
 }
 
-/** Takes back one queued input. */
 export class WithdrawQueued extends Command.Service<WithdrawQueued>()(
   "cairn/composer/WithdrawQueued",
   {
@@ -429,7 +387,6 @@ export class WithdrawQueued extends Command.Service<WithdrawQueued>()(
   );
 }
 
-/** Changes an open thread's model or thinking level. */
 export class ConfigureThread extends Command.Service<ConfigureThread>()(
   "cairn/composer/ConfigureThread",
   {
@@ -472,7 +429,6 @@ const TurnContent = Schema.Struct({
   skillRefs: TurnInput.fields.skillRefs,
 });
 
-/** Mints a request id and hands back the `thread.send` for the outbox. */
 export const PrepareSend = Command.make(
   "cairn/composer/PrepareSend",
   {
@@ -481,7 +437,6 @@ export const PrepareSend = Command.make(
       whenBusy: WhenBusy,
       content: TurnContent,
       attachments: Schema.Array(AttachmentRef),
-      /** The draft it was sent from. */
       draftKey: Schema.String,
     },
   },
@@ -502,7 +457,6 @@ export const PrepareSend = Command.make(
     )
 );
 
-/** What a launch is prepared from. */
 const PrepareLaunchArgs = Schema.Struct({
   draftId: Schema.Option(Schema.String),
   projectId: Schema.Option(ProjectId),
@@ -514,17 +468,11 @@ const PrepareLaunchArgs = Schema.Struct({
   currentBranch: Schema.Option(Schema.String),
   content: TurnContent,
   stay: Schema.Boolean,
-  /** The draft as it was sent and its attachments, handed back when the launch cannot start. */
   draftKey: Schema.String,
   draft: Draft,
   attachments: Schema.Array(AttachmentRef),
 });
 
-/**
- * Mints the launch's ids and hands back the `thread.launch` for the outbox. A draft without a
- * project launches in the scratch project, made here first. A draft id that is a UUIDv7 becomes the
- * thread's id, so the draft's URL turns into the thread's.
- */
 export class PrepareLaunch extends Command.Service<PrepareLaunch>()(
   "cairn/composer/PrepareLaunch",
   { args: PrepareLaunchArgs, success: Message }
@@ -596,7 +544,6 @@ export class PrepareLaunch extends Command.Service<PrepareLaunch>()(
   );
 }
 
-/** Every composer Command that needs a service. */
 export type ComposerCommands =
   | LoadDrafts
   | SaveDrafts
@@ -614,7 +561,6 @@ export type ComposerCommands =
   | ConfigureThread
   | PrepareLaunch;
 
-/** The composer's Command Layers over the live connection, this device's store and the Router. */
 export const composerCommandLayers: Layer.Layer<
   ComposerCommands,
   never,

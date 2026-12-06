@@ -43,10 +43,6 @@ const decodeJson = Schema.decodeUnknownSync(Schema.Json);
 
 const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Json));
 
-/**
- * Fake node tools: `agent` answers its prompt upper-cased, rejects a prompt containing "fail" as a
- * failed node and one containing "stop" as a stopped node does ("Tool node was aborted").
- */
 const fakeTools = (calls: Array<Call>) => {
   let nodes = 0;
 
@@ -92,7 +88,6 @@ const fakeTools = (calls: Array<Call>) => {
   }));
 };
 
-/** Runs `body` behind the prelude with fake node tools; answers the result and every tool call. */
 const runScript = (body: string, bake: PreludeBake = BAKE) =>
   Effect.gen(function* () {
     const script = yield* parseWorkflowScript(`${META}\n${body}`);
@@ -208,8 +203,6 @@ describe(rewriteScript, () => {
   );
 
   it("pins the prelude's text to its version", () => {
-    // Changing the opening or the prelude changes what a stored run replays: bump PRELUDE_VERSION,
-    // then update this pair.
     const hash = createHash("sha256")
       .update(
         `${PRELUDE_OPENING}\n${PRELUDE_SOURCE}\n${BAKE_OPENING}\n${BAKE_CLOSING}`,
@@ -251,7 +244,6 @@ describe("the prelude", () => {
     "records each agent call's site as the script's own line and column",
     () =>
       Effect.gen(function* () {
-        // META is lines 1 to 4; the body starts on line 5.
         const { result, calls } = yield* runScript(
           [
             'const one = await agent("first");',
@@ -267,7 +259,6 @@ describe("the prelude", () => {
           isRecord(args) && Predicate.isString(args.site) ? args.site : ""
         );
 
-        // The column is where QuickJS places the call expression; only the line is the reader's.
         assert.deepStrictEqual(
           sites.map((site) => site.split(":")[0]),
           ["5", "7", "7", "7"]
@@ -325,7 +316,6 @@ return await pipeline(
   }
 );`);
 
-        // A failed node is null and passes on; a stage that throws drops its item.
         assert.deepStrictEqual(valueOf(result), [
           "X:X:0|x|0",
           "null|fail-y|1",
@@ -398,7 +388,6 @@ await agent("y", { role: "@scout" });`);
           resume: null,
           unknownOptions: ["isolation"],
         });
-        // `role` (ADR 0043 removed roles) is an option like any other the prelude does not know.
         assert.deepInclude(legacy, { model: null, unknownOptions: ["role"] });
         assert.isFalse(Predicate.hasProperty(legacy, "role"));
       })
@@ -438,7 +427,6 @@ await agent("y", { role: "@scout" });`);
         );
 
         assert.deepStrictEqual(valueOf(result), [500_000, 1200, null]);
-        // Infinity does not survive the JSON round trip out of the VM; it is null here and Infinity inside.
         assert.strictEqual(named(calls, "budget").length, 2);
       })
   );

@@ -1,10 +1,3 @@
-// The portal tools under a real pi-durable Harness with a faux model, over `Portals` on a fake
-// systemd, the fake porch and an in-memory cairn.sqlite: the model opens a portal named for the
-// thread's branch and repository, lists it and closes it, and a call from a conversation that is not
-// a Cairn thread is refused without touching anything. A Harness closed while `portal_open` is
-// mid-call, after its unit started, reopens over the same store and its rerun of the call ends with
-// the same portal open: one row, one unit started once, one porch.
-
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
@@ -59,7 +52,6 @@ const context = BACKGROUND_CONTEXT;
 
 const MODEL = { provider: "faux-portals", modelId: "small" };
 
-/** The text of the latest tool result the model was shown. */
 const lastToolResult = (transcript: TranscriptContext) => {
   const results = transcript.messages.filter(
     (message) => message.role === "toolResult"
@@ -68,7 +60,6 @@ const lastToolResult = (transcript: TranscriptContext) => {
   return JSON.stringify(results.at(-1)?.content ?? []);
 };
 
-/** A git repository `repo` on branch `feat/Login`, inside a scratch folder removed with the scope. */
 const scratchRepo = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
 
@@ -88,7 +79,6 @@ const scratchRepo = Effect.gen(function* () {
 
 const NO_FAULTS: PortalFaultHooks = { after: () => Effect.void };
 
-/** Fake systemd and porch, a migrated store, `Portals` and the tools over them. */
 const stage = (faults: PortalFaultHooks = NO_FAULTS) =>
   Effect.gen(function* () {
     const dirs = yield* scratchRepo;
@@ -111,7 +101,6 @@ const stage = (faults: PortalFaultHooks = NO_FAULTS) =>
     return { dirs, units, porch, layer };
   });
 
-/** A Harness over `root`'s brain store with the portal tools and a faux model scripted by `steps`. */
 const harnessOver = (
   root: string,
   steps: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0]
@@ -148,16 +137,11 @@ const closeHarness = (harness: OpenHarness) =>
     await harness.close(context);
   });
 
-/** `harnessOver`, closed with the scope. */
 const openHarness = (
   root: string,
   steps: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0]
 ) => Effect.acquireRelease(harnessOver(root, steps), closeHarness);
 
-/**
- * Starts one turn of a conversation in `cwd`, named `threadId` unless none is given, in `mode`
- * (the default, full access, unless given). Answers the conversation's id.
- */
 const submitTurn = (
   harness: OpenHarness,
   cwd: string,
@@ -194,13 +178,11 @@ const submitTurn = (
 
 type ConversationId = Effect.Success<ReturnType<typeof submitTurn>>;
 
-/** The conversation's approval records, by id. */
 const approvalsOf = (harness: OpenHarness, conversationId: ConversationId) =>
   Effect.promise(
     async () => await harness.snapshot(Approvals, conversationId, context)
   ).pipe(Effect.map((doc) => Object.values(doc?.items ?? {})));
 
-/** Waits (at most ten seconds) for a pending approval of `tool`, and answers its id. */
 const pendingApproval = (
   harness: OpenHarness,
   conversationId: ConversationId,
@@ -220,7 +202,6 @@ const pendingApproval = (
     }
   }).pipe(Effect.timeout(slackened(Duration.seconds(10))), Effect.orDie);
 
-/** The user's answer to one approval. */
 const answer = (
   harness: OpenHarness,
   conversationId: ConversationId,
@@ -250,7 +231,6 @@ const waitIdle = (harness: OpenHarness) =>
     await harness.waitForIdle(context);
   });
 
-/** Runs one turn of a conversation in `cwd`, named `threadId` unless none is given. */
 const turn = (
   harness: OpenHarness,
   cwd: string,
@@ -518,8 +498,6 @@ describe("the portal tools", () => {
         const parked = yield* Deferred.make<boolean>();
         const fired = { done: false };
 
-        // After the unit starts, the first open parks until the Harness closes under it, as a
-        // brain killed at `portal:after-unit` would leave it.
         const faults: PortalFaultHooks = {
           after: (step) =>
             Effect.suspend(() => {

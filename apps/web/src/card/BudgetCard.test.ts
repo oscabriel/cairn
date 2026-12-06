@@ -1,12 +1,3 @@
-// Scene tests for the budget on the request card (ADR 0047; review findings U-6, U-7):
-//
-// - a subagent's brief and a workflow's launch take a changed budget with Go: Change budget opens
-//   dollars and tokens fields from the proposal's budget, the Budget line reads what Go will send,
-//   and Go (or Run on 1 first) sends it as the answer's `launch`; a field that is not a budget
-//   holds Go and says why, and Keep proposed sends none;
-// - a budget raise reads as one: the scope by its title, what it spent against its line and the
-//   line proposed, with Decline and Approve only, no tool line and no Allow for this thread.
-
 import { ApprovalId } from "@cairn/protocol/Ids";
 import { DEFAULT_BUDGET, Micros } from "@cairn/protocol/Spend";
 import { assert, describe, it } from "@effect/vitest";
@@ -30,7 +21,6 @@ import { RequestCardMessage } from "./Message.ts";
 
 type Json = Schema.Json;
 
-/** The budget the model proposed: two dollars at list price, no token line. */
 const proposed = {
   ...DEFAULT_BUDGET,
   maxListMicros: Micros.make(2_000_000),
@@ -267,7 +257,6 @@ describe("the budget on the request card", () => {
         );
     });
 
-    // Go is refused by the update too, not only drawn disabled.
     const clicked = run(
       showing(doc(brief)),
       RequestCardMessage.ClickedChangeBudget({ approvalId: bId }),

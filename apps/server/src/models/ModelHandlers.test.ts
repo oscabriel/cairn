@@ -1,8 +1,3 @@
-// Judges the hello defaults that come from the model catalog: a new socket learns the model a new
-// thread starts on from the brain's models (here the faux one), not the fixed fallback, and the
-// settings that hide the bridge reach the catalog. Then `settings.update` over `RpcTest`: the
-// patch's present keys change and the absent ones stay.
-
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";

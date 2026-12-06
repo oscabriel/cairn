@@ -1,6 +1,3 @@
-// Migration 0016 (ADR 0052): the role table a brain seeded into `settings` before ADR 0043 is
-// deleted, every other setting stays, and running the migration again changes nothing.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
@@ -9,7 +6,6 @@ import { Database } from "../Database.ts";
 import { Shell0001 } from "./0001Shell.ts";
 import { RolesRetired0016 } from "./0016RolesRetired.ts";
 
-/** The settings rows, by key. */
 const settingsRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
@@ -26,7 +22,6 @@ describe("migration 0016", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
 
-        // The row the role table's seed wrote on every brain before ADR 0043, as it encoded it.
         const table = JSON.stringify({
           "@worker": {
             model: { provider: "claude-bridge", modelId: "claude-opus-5-5" },

@@ -1,10 +1,3 @@
-// A refused Codex turn marks its window spent on the Codex meter at once: faux `RunTerminal` events
-// on a fake harness, into the real `CodexUsage` over a fake endpoint. A Claude or OpenCode Go limit,
-// and a Codex run that failed for another reason, leave the meter alone. `UsageFeed.layer` gives
-// the signal and the feed one reader, so the feed's Codex row shows the spent window: judged on the
-// deployed layer itself, over a Codex login in a real `OAuthStore` (in-memory database, temporary
-// lock) and a fake `fetch` behind the reader's own fetch client.
-
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +35,6 @@ import { CODEX_USAGE_URL, CodexUsage } from "./CodexUsage.ts";
 import { UsageFeed } from "./UsageFeed.ts";
 import { providersOf } from "./UsageTestKit.ts";
 
-/** A session window at 23 percent resetting at 1_793_178_000 s, and a weekly one at 41. */
 const BODY = JSON.stringify({
   rate_limit: {
     limit_reached: false,
@@ -113,13 +105,11 @@ describe("reading a Codex limit off a run", () => {
   });
 });
 
-/** The harness events the test publishes. */
 class Events extends Context.Service<
   Events,
   { readonly pubsub: PubSub.PubSub<HarnessEvent> }
 >()("cairn/server/usage/CodexSignals.test/Events") {}
 
-/** The address a `fetch` was asked for, whatever form it came in. */
 const urlOf = (input: Parameters<typeof globalThis.fetch>[0]) =>
   new Request(input).url;
 
@@ -167,7 +157,6 @@ const SignedIn = Layer.unwrap(
   ).pipe(Effect.orDie)
 );
 
-/** A `CodexUsage` over an endpoint that always answers `BODY`; the login is the caller's. */
 const UsageOver = CodexUsage.layerNoDeps.pipe(
   Layer.provide(
     Layer.succeed(
@@ -184,7 +173,6 @@ const UsageOver = CodexUsage.layerNoDeps.pipe(
   )
 );
 
-// One `CodexUsage`, shared by the signal and the test, as the root shares it with `UsageFeed`.
 const Usage = UsageOver.pipe(Layer.provideMerge(SignedIn));
 
 const TestLayer = CodexSignals.pipe(
@@ -200,13 +188,11 @@ const spentIds = Effect.gen(function* () {
     .map((window) => window.id);
 });
 
-/** The ids of the windows a frame shows spent. */
 const spentOnFeed = (frame: UsageSnapshot) =>
   frame.providers.flatMap((row) =>
     row.windows.filter((window) => window.exhausted).map((window) => window.id)
   );
 
-/** The next frame off `frames` that `done` accepts. */
 const takeUntil = (
   frames: Queue.Dequeue<UsageSnapshot>,
   done: (frame: UsageSnapshot) => boolean
@@ -221,7 +207,6 @@ const takeUntil = (
     }
   });
 
-/** Lets the signal's fiber and the read it starts run. */
 const settle = Effect.gen(function* () {
   for (const _ of [1, 2, 3, 4, 5]) {
     yield* Effect.yieldNow;
@@ -250,7 +235,6 @@ describe("Codex signals", () => {
         yield* settle;
         assert.deepStrictEqual(yield* spentIds, []);
 
-        // Codex named a reset near the session window's.
         yield* PubSub.publish(
           pubsub,
           terminal(
@@ -261,10 +245,8 @@ describe("Codex signals", () => {
         );
         yield* settle;
         assert.deepStrictEqual(yield* spentIds, ["five_hour"]);
-      }).pipe(
-        Effect.provide(TestLayer),
-        // Near the windows' times, set before the reader starts.
-        (test) => Effect.andThen(TestClock.setTime(1_793_177_000_000), test)
+      }).pipe(Effect.provide(TestLayer), (test) =>
+        Effect.andThen(TestClock.setTime(1_793_177_000_000), test)
       )
   );
 
@@ -293,11 +275,9 @@ describe("Codex signals", () => {
           const usage = yield* CodexUsage;
           const { pubsub } = yield* Events;
 
-          // The last read was for account 1; then the user signs in with account 2.
           yield* usage.read;
           yield* Ref.set(held, second);
 
-          // Account 2's turn is refused, before any read for account 2.
           yield* PubSub.publish(
             pubsub,
             terminal(
@@ -380,7 +360,6 @@ describe("the usage feed with Codex signals", () => {
     () =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        // Whole seconds an hour and a week ahead, so the refusal's mark holds past the read.
         const sessionReset = Math.floor(now / 1000) + 3600;
         const weekReset = Math.floor(now / 1000) + 6 * 86_400;
         const fetched = { count: 0 };
@@ -401,7 +380,6 @@ describe("the usage feed with Codex signals", () => {
           },
         });
 
-        // No network: the reader's own fetch client over a fetch that answers the usage URL alone.
         const fakeFetch: typeof globalThis.fetch = async (input) => {
           fetched.count += 1;
 
@@ -424,7 +402,6 @@ describe("the usage feed with Codex signals", () => {
 
           assert.isTrue(oauth.held);
 
-          // Signed in before anyone watches, as the deployed brain is after the wizard.
           yield* oauth.signIn(CODEX_PROVIDER, {
             type: "oauth",
             access: "test-access-token",
@@ -494,7 +471,6 @@ describe("the usage feed with Codex signals", () => {
 
         assert.deepStrictEqual(Option.getOrNull(first), { providers: [] });
       }).pipe(
-        // The deployed layer: with no `OAuthStore` in reach, the Codex login is not held.
         Effect.provide(
           UsageFeed.layer.pipe(
             Layer.provide(FakeHarness),

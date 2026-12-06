@@ -1,7 +1,3 @@
-// Judges the tools the brain installs (plan D18, D19): the replay policy of every coding tool, the
-// code mode guard against self-set deadlines, and that a thread's shell never sees `CAIRN_*`.
-// The behaviour checks run real tool calls through pi-durable with a scripted model.
-
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +38,6 @@ const harness = testBrain();
 
 const isRunEnd = Predicate.isTagged("RunTerminal");
 
-/** Runs one turn whose model calls `call` and returns the tool result's text. */
 const toolResult = (
   threadId: ThreadId,
   cwd: string,
@@ -106,7 +101,6 @@ const thread = (n: number) =>
     `0190f0c0-0000-7000-8000-0000000000${String(n).padStart(2, "0")}`
   );
 
-/** Starts `code` in `sandbox` with the fewest options a run takes. */
 const startScript = (
   sandbox: WaitingSandbox,
   code: string,

@@ -1,9 +1,3 @@
-// The tray's Commands: fit an image in the browser, upload one item (a fresh signed URL, then the
-// bytes), take back an upload the user removed, release a thumbnail's object URL, and read and
-// write the ready attachments saved on this device. The two that reach the brain and the two that
-// reach storage are `Command.Service`s whose Layers capture the live connection or the store, so
-// the attachments component requires only these Commands (`attachmentsCommandLayers`).
-
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { Effect, Layer, Option, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
@@ -18,7 +12,6 @@ import { rpcFailure, sendBytes } from "./UploadQueue.ts";
 
 const BrowserFile = Schema.instanceOf(File);
 
-/** Fits an image to the long edge for upload and makes its thumbnail URL. */
 export const PrepareImage = Command.make(
   "cairn/attachments/PrepareImage",
   {
@@ -37,17 +30,11 @@ export const PrepareImage = Command.make(
     })
 );
 
-/** Milliseconds since `pastedAt` on the page's performance clock, the clock `event.timeStamp` uses. */
 const sincePaste = (pastedAt: Option.Option<number>) =>
   Effect.sync(() =>
     Option.map(pastedAt, (at) => Math.max(0, performance.now() - at))
   );
 
-/**
- * Uploads one item: asks the brain for a signed one-shot URL, then sends the bytes to it. Grouped
- * by the item, so removing it interrupts that upload alone (`Command.interrupt(UploadAttachment,
- * { localId })`).
- */
 export class UploadAttachment extends Command.Service<UploadAttachment>()(
   "cairn/attachments/UploadAttachment",
   {
@@ -112,7 +99,6 @@ export class UploadAttachment extends Command.Service<UploadAttachment>()(
   );
 }
 
-/** Tells the brain a stored upload will not be sent, so it can drop it before the daily sweep. */
 export class DiscardAttachment extends Command.Service<DiscardAttachment>()(
   "cairn/attachments/DiscardAttachment",
   { args: { attachmentId: AttachmentId }, success: Message }
@@ -128,23 +114,17 @@ export class DiscardAttachment extends Command.Service<DiscardAttachment>()(
 
             yield* client["attachments.discard"]({ attachmentId });
           })
-        ).pipe(
-          // A discard that does not land costs nothing: unclaimed uploads are swept after 24 hours.
-          Effect.ignore,
-          Effect.as(Message.CompletedDiscard())
-        );
+        ).pipe(Effect.ignore, Effect.as(Message.CompletedDiscard()));
     })
   );
 }
 
-/** Releases a thumbnail's object URL. */
 export const RevokePreview = Command.make(
   "cairn/attachments/RevokePreview",
   { args: { url: Schema.String } },
   ({ url }) => Effect.as(revokePreview(url), Message.CompletedRevokePreview())
 );
 
-/** Reads the ready attachments saved on this device. */
 export class LoadSaved extends Command.Service<LoadSaved>()(
   "cairn/attachments/LoadSaved",
   { success: Message }
@@ -163,11 +143,6 @@ export class LoadSaved extends Command.Service<LoadSaved>()(
   );
 }
 
-/**
- * Writes the ready attachments this tab added or removed since `base`, the saved attachments as it
- * last asked for them to be written (or read them, when it asked for no save since); it last read
- * storage at `read`.
- */
 export class SaveReady extends Command.Service<SaveReady>()(
   "cairn/attachments/SaveReady",
   {
@@ -198,14 +173,12 @@ export class SaveReady extends Command.Service<SaveReady>()(
   );
 }
 
-/** Every attachments Command that needs a service. */
 export type AttachmentsCommands =
   | UploadAttachment
   | DiscardAttachment
   | LoadSaved
   | SaveReady;
 
-/** The attachments' Command Layers over the live connection and this device's store. */
 export const attachmentsCommandLayers: Layer.Layer<
   AttachmentsCommands,
   never,

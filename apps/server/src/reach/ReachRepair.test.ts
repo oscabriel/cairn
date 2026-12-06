@@ -1,10 +1,3 @@
-// Porch not set up is a state, not a boot failure. Before the user runs the reach stage of the
-// wizard, the brain's porch binary is missing (spawn ENOENT) or has no machine config: the portal
-// reconcile and the sweep record `porch: not set up`, log it once at info with the stage to run,
-// and the boot repair succeeds. The tools still answer porch's own error. Porch here is the real
-// client over a binary path that does not exist, beside a fake porch the test can switch to; a
-// porch that fails for any other reason is the control that still fails the repair.
-
 import path from "node:path";
 
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -51,7 +44,6 @@ const openInput = (name: string): OpenInput => ({
   readyTimeout: Duration.seconds(5),
 });
 
-/** A porch failure for a reason other than not being set up. */
 const crashed = (operation: string) =>
   new PorchError({
     message: `porch ${operation} exited 2 without a refusal: boom`,
@@ -62,7 +54,6 @@ const crashed = (operation: string) =>
     retryable: false,
   });
 
-/** porch's refusal before `porch init`. */
 const noConfig = (operation: string) =>
   new PorchError({
     message: `porch ${operation} refused (no-config): run porch init`,
@@ -73,7 +64,6 @@ const noConfig = (operation: string) =>
     retryable: false,
   });
 
-/** A client whose every call fails with `failure`. */
 const failingPorch = (
   failure: (operation: string) => PorchError
 ): PorchClient["Service"] => ({
@@ -87,7 +77,6 @@ const failingPorch = (
   doctor: Effect.fail(failure("doctor")),
 });
 
-/** A client that runs whichever client `current` holds at each call. */
 const switching = (
   current: Ref.Ref<PorchClient["Service"]>
 ): PorchClient["Service"] => {
@@ -108,10 +97,8 @@ const switching = (
   };
 };
 
-/** The reach state of porch. */
 const porchState = ReachStatus.use((status) => status.porch);
 
-/** The annotations the tests read off a log line. */
 interface Annotations {
   readonly event?: string;
   readonly porch?: string;
@@ -126,11 +113,6 @@ interface Logged {
   readonly annotations: Annotations;
 }
 
-/**
- * A missing porch (the real client over a binary that does not exist and an empty config home), a
- * fake porch, a switch between them starting on `start`, and `Portals` over it, fake units and a
- * migrated store. Every log line is kept.
- */
 const stage = (start: "missing" | "fake") =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -225,7 +207,6 @@ describe("porch not set up", () => {
             wizard: PORCH_WIZARD_STAGE,
           });
 
-          // Both runs reconciled the rows and units, and said porch was skipped.
           const reconciled = events("portal_reconcile");
           assert.strictEqual(reconciled.length, 2);
           assert.strictEqual(reconciled[0]?.annotations.porch, "not set up");
@@ -283,7 +264,6 @@ describe("porch not set up", () => {
           yield* portals.open(openInput("main--cairn"));
           yield* portals.open(openInput("docs--cairn"));
 
-          // porch goes away (uninstalled), then the thread is archived: the sweep's close meets it.
           yield* Ref.set(current, missing);
           yield* sql`UPDATE threads SET archived_at = 1 WHERE id = ${THREAD}`;
 
@@ -351,7 +331,6 @@ describe("porch not set up", () => {
             "porch's not-set-up error, not a crash"
           );
           assert.include(error.message, "ops/wizards/phase-2.sh");
-          // A tool call answers the model; it does not move the reach state or log it.
           assert.deepStrictEqual(events("reach_porch_not_set_up"), []);
         })
       )

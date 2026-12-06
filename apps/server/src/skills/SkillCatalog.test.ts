@@ -1,9 +1,3 @@
-// Ported in part from cairn-v1, apps/server/test/skills.test.ts at 1a5cd4a (sorted render, hidden
-// skills listed but not rendered, project override, a linked skill read once, refused text left
-// out, a changed skill on the next render). Changed: the outside judge is pi's own
-// `DefaultResourceLoader` over the committed fixture home (`PiSkillsOracle`), and the catalog is
-// cached per cwd.
-
 import { symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -60,7 +54,6 @@ describe("the skill catalog", () => {
   beforeEach(() => {
     fixture = makeFixtureHome();
     savedHome = process.env.HOME;
-    // pi's package manager finds `~/.agents/skills` under $HOME.
     process.env.HOME = fixture.home;
   });
 
@@ -142,7 +135,6 @@ describe("the skill catalog", () => {
 
         assert.strictEqual(first.prompt, second.prompt);
         assert.strictEqual(second.prompt, third.prompt);
-        // Nothing changed, so the cached view itself comes back.
         assert.strictEqual(first, third);
       })
     )
@@ -170,7 +162,6 @@ describe("the skill catalog", () => {
             view.problems.some((problem) => problem.startsWith("skill shared:"))
           );
 
-          // Another cwd sees the user's version.
           const outside = catalog.view(Option.none());
 
           assert.strictEqual(
@@ -196,7 +187,6 @@ describe("the skill catalog", () => {
 
         assert.notStrictEqual(before.prompt, after.prompt);
         assert.isTrue(after.prompt.includes("temperatures, edited."));
-        // The cached view stays as it was until a refresh.
         assert.strictEqual(catalog.view(Option.none()), after);
       })
     )
@@ -217,7 +207,6 @@ describe("the skill catalog", () => {
         const after = catalog.refresh(cwd);
 
         assert.isFalse(names(before).includes("added"));
-        // A linked skill is the same file: read once, under its first name.
         assert.deepStrictEqual(names(after), names(before));
       })
     )

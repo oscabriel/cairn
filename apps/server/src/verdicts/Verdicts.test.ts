@@ -1,5 +1,3 @@
-// The verdict writer (ADR 0026): what a binding, a verdict and a mark do.
-
 import { GoalDocument } from "@cairn/protocol/Policy";
 import type { CriterionProposal, JudgeRef } from "@cairn/protocol/Policy";
 import { assert, describe, it } from "@effect/vitest";
@@ -48,7 +46,6 @@ const verdict = (
   runId,
 });
 
-/** A goal holding `criteria`, bound at `now`. */
 const goalWith = (
   criteria: ReadonlyArray<CriterionProposal>,
   now = 100

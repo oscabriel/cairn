@@ -1,7 +1,3 @@
-// The feature seam (ADR 0053): every manifest in `Features.ts` is folded by every consumer, the
-// order that matters is the one the list and its keys state, and every document a manifest gives
-// the thread stream is one a client may see.
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -31,7 +27,6 @@ import { closeHooksOf, shutdownHooks } from "./ShutdownHooks.ts";
 const source = (file: string) =>
   readFileSync(path.join(import.meta.dirname, file), "utf-8");
 
-/** Every consumer's fold, as the consumer applies it to the list. */
 const FOLDS: ReadonlyArray<{
   readonly consumer: string;
   readonly fold: string;
@@ -57,7 +52,6 @@ const FOLDS: ReadonlyArray<{
   { consumer: "AppLayer.ts", fold: "appLayersOf", run: appLayersOf },
 ];
 
-/** The production set's extensions, in install order (their `ExtensionOrder` keys). */
 const INSTALLED: ReadonlyArray<string> = [
   "coding-tools",
   "cairn",
@@ -92,7 +86,7 @@ describe("the feature manifests", () => {
             keys.add(key);
             read.set(target.name, keys);
 
-            // oxlint-disable-next-line typescript/no-unsafe-return -- the watch hands every read on to the manifest it watches, unchanged
+            // oxlint-disable-next-line typescript/no-unsafe-return
             return Reflect.get(target, key, receiver);
           },
         })
@@ -102,7 +96,6 @@ describe("the feature manifests", () => {
       run(watched);
     }
 
-    // `name` names the feature's folder for the structural tests, and no consumer needs it.
     const unread = FEATURES.flatMap((feature) =>
       Object.keys(feature).flatMap((key) =>
         key === "name" || read.get(feature.name)?.has(key) === true
@@ -185,7 +178,6 @@ describe("the feature manifests", () => {
       ]
     );
 
-    // Every key is used once, so no two repairs tie and none is left without a place.
     assert.sameMembers(
       bootRepairs.map((repair) => repair.at),
       Object.values(RepairOrder)

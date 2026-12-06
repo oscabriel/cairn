@@ -1,33 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, packages/client-runtime/src/state/subagentDisplay.test.ts
-// ("subagentGroupSummary", "subagentDetailPreview"), the plain subagent case of
-// packages/client-runtime/src/state/subagentRuntime.test.ts ("leaves a plain subagent flat": its
-// title) and apps/web/src/components/chat/V2LifecycleRow.logic.test.ts (a live child shows its live
-// state, not the outcome a note reported earlier) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92.
-// Kept: a mixed group stays live while any member is, a settled group with a failed member says it
-// failed, a single member's singular label, a live row previews its progress and a settled one its
-// result, nothing previews nothing, and a child resumed since its note shows what it does now.
-// Changed: Cairn's states (a brief waiting for Go, a started child's own shell row). Added: the
-// tally's order, the group's span, linking spawn calls to their briefs newest first, every state a
-// row takes, and the way back from a child's `cairn.child` document. Not ported: model labels,
-// workspaces and workflow members (5E's `WorkflowSteps.test.ts`).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { ConversationId, EntryId, RunId } from "@cairn/protocol/Ids";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadShell } from "@cairn/protocol/Shell";
@@ -78,7 +48,6 @@ const entry = (kind: string, fields: Partial<Entry> = {}): Entry => {
   };
 };
 
-/** An assistant message calling `subagent_spawn` once per description, at `timestamp`. */
 const spawning = (
   timestamp: number,
   calls: ReadonlyArray<readonly [id: string, description: string]>
@@ -125,7 +94,6 @@ const note = (
     data: { subagent: child, seq, outcome, summary, error },
   });
 
-/** The parent's answer to brief `briefId`, as a note or as the input entry the server wrote. */
 const answer = (briefId: string, started: boolean, text: string): Entry =>
   entry("cairn.brief-answer", {
     data: started
@@ -196,7 +164,6 @@ const registryItem = (fields: { readonly [key: string]: Json }): Json => ({
   ...fields,
 });
 
-/** A child's registry item settled once, with `outcome`. */
 const settled = (outcome: "completed" | "failed" | "stopped"): Json =>
   registryItem({
     status: "settled",
@@ -217,7 +184,6 @@ const contextWith = (
     new Map(requests)
   );
 
-/** The one row of a parent that spawned "Count the files" (call `c1`, brief `call-1`). */
 const onlyRow = (
   briefFields: { readonly [key: string]: Json },
   registry: ReadonlyArray<Json> = [],
@@ -481,7 +447,6 @@ describe("spawn calls and their briefs", () => {
   it("links newest first by description, skipping refusals and calls not asked yet", () => {
     const links = subagentLinksOf({
       entries: [
-        // c0's brief is older than the loaded window's first brief: it pairs with nothing.
         spawning(500, [["c0", "Old work"]]),
         result("c0"),
         spawning(1000, [
@@ -496,17 +461,14 @@ describe("spawn calls and their briefs", () => {
       ],
       docs: {
         "cairn.approvals": items(
-          // One step's calls ask in the same instant; their tool tasks order them, not their ids.
           brief({ id: "call-10", toolTaskId: 10, askedAt: 1001 }),
           brief({ id: "call-9", toolTaskId: 9, askedAt: 1001 }),
-          // A workflow node's brief is not a spawn's.
           brief({
             id: "wf-1",
             tool: "agent",
             summary: "Not asked yet",
             askedAt: 2001,
           }),
-          // A brief whose call is still live: no committed call names it.
           brief({ id: "call-9", summary: "Streaming call", askedAt: 3000 })
         ),
       },
@@ -526,7 +488,6 @@ describe("spawn calls and their briefs", () => {
       entries: [
         spawning(1000, [["c1", "Count the files"]]),
         result("c1"),
-        // The same description again: its tool task has not written its brief yet.
         spawning(2000, [["c2", "Count the files"]]),
       ],
       docs: {
@@ -712,7 +673,6 @@ describe("a child's row", () => {
     assert.deepStrictEqual(row.detail, Option.some(why));
     assert.deepStrictEqual(row.completedAt, Option.some(1500));
 
-    // Told as a follow-up input (the parent was not halted), whose message carries one string.
     const input = answer("call-1", false, why);
 
     const told = onlyRow(
@@ -737,7 +697,6 @@ describe("a child's row", () => {
       Option.some(1500)
     );
 
-    // Another brief's tell, and Go's own answer, leave it working.
     assert.strictEqual(
       onlyRow(accepted, [], [answer("call-2", false, "other")]).state,
       "working"
@@ -766,8 +725,6 @@ describe("a child's row", () => {
   });
 
   it("reads a child whose parent runs on a model id no spec may name", () => {
-    // An OpenRouter alias: `~` is outside `ModelSpec`, and the dispatch records the parent's model
-    // unchecked when the brief names none. The registry reader reads only when it was dispatched.
     const item = registryItem({
       status: "settled",
       settlements: [

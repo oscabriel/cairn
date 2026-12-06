@@ -1,26 +1,6 @@
 #!/usr/bin/env bash
-# deploy.sh [rev]: put code on the live brain. `pnpm ship` runs it.
-#
-#   ops/cairn/deploy.sh         this checkout as it stands, committed or not
-#   ops/cairn/deploy.sh <rev>   that commit
-#
-# With no rev it deploys a snapshot of the working tree: every tracked and untracked file that
-# .gitignore does not exclude, as a commit on no branch. The checkout, its index and its branch are
-# not touched. It works from any worktree of this repository, since they share one object store.
-#
-# The brain runs from its own worktree, ~/Developer/projects/cairn-live (ops/cairn/install.sh makes
-# it once), so editing this checkout never changes the running brain. A deploy checks the commit out
-# there, installs dependencies only when a manifest or the lockfile changed, builds the web app,
-# restarts cairn.service and waits up to 20 s for the brain's own `GET /_cairn/health` to say it is
-# ready. If any step fails, the previous commit and its web build are put back and the brain
-# restarted on them.
-#
-# There are no guards (2026-12-06, the user): a deploy does not wait for judges, tests or idle
-# threads, and a restart cuts off any turn that is running. Nothing here prints a secret. No sudo.
 set -euo pipefail
 
-# Everything runs inside main, so bash has read the whole script before the checkout replaces it
-# (this script may be the live worktree's own copy).
 main() {
 	if [[ $# -gt 1 || ${1:-} == -* ]]; then
 		echo "usage: deploy.sh [rev]" >&2
@@ -60,10 +40,7 @@ main() {
 	exit 1
 }
 
-# A commit holding the working tree of <repo> as it stands: HEAD itself when nothing differs from
-# it, else a new commit on no branch whose parent is HEAD. Built in a scratch index, so the real
-# index is never written.
-snapshot() { # <repo>
+snapshot() {
 	local repo=$1 index tree
 	index=$(mktemp)
 	cp "$(git -C "$repo" rev-parse --path-format=absolute --git-path index)" "$index"
@@ -79,8 +56,7 @@ snapshot() { # <repo>
 	fi
 }
 
-# Moves the live worktree from <from> to <to> and restarts the brain on it; fails if any step does.
-ship() { # <live> <from> <to>
+ship() {
 	local live=$1 from=$2 to=$3
 
 	git -C "$live" checkout --quiet --detach "$to" || return 1
@@ -90,8 +66,6 @@ ship() { # <live> <from> <to>
 		(cd "$live" && pnpm install --frozen-lockfile) || return 1
 	fi
 
-	# Built beside the served folder and swapped in with one rename: the brain reads dist per request,
-	# so it serves the old build or the new, never half of one.
 	rm -rf "$live/apps/web/dist.next"
 	(cd "$live" && pnpm --filter @cairn/web exec vite build --logLevel warn --outDir dist.next --emptyOutDir) || return 1
 	if [[ -d $live/apps/web/dist ]]; then
@@ -101,11 +75,8 @@ ship() { # <live> <from> <to>
 		mv --no-target-directory "$live/apps/web/dist.next" "$live/apps/web/dist" || return 1
 	fi
 
-	# The unit file ships with the commit.
 	systemctl --user daemon-reload || return 1
 	systemctl --user restart cairn.service || return 1
-	# Ready means boot finished and /ws takes sockets. The restart has already stopped the old
-	# process, so an answer can only come from the new one.
 	local _
 	for _ in $(seq 1 80); do
 		if curl -fsS --max-time 2 "http://127.0.0.1:${CAIRN_PORT:-3774}/_cairn/health" 2>/dev/null | grep -q '"ready":true'; then

@@ -36,7 +36,6 @@ const reply = (text: string): AssistantMessage => ({
   timestamp: 3,
 });
 
-/** `text` as the bridge would deliver it after `prior`, stamped. */
 const stamped = (
   prior: ReadonlyArray<ConversationMessage>,
   text: string,

@@ -1,8 +1,3 @@
-// PorchClient on two stages. The fake layer runs the whole porch contract (`PorchScenarios.ts`)
-// and Cairn's publish rule over it, with its broken control failing. The real layer runs against
-// stub binaries that print what porch prints, so its error mapping and receipt decoding are held
-// without porch installed.
-
 import path from "node:path";
 
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -29,7 +24,6 @@ const THREAD = ThreadId.make("0199f0c2-6a4e-7d4c-8a6b-00000000c003");
 
 const reachDatabase = Database.layerTest(migrations);
 
-/** The hash column of every artifacts row named `name`. */
 const hashesOf = (name: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -43,7 +37,6 @@ const hashesOf = (name: string) =>
 
 const BROKEN = "unrecognized directive: cairn_judge_broken";
 
-/** A fresh fake porch over a temp artifacts folder, and the layers built on it. */
 const fakeStage = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "cairn-porch-" });
@@ -110,7 +103,6 @@ describe("PorchClient fake: the porch contract", () => {
   );
 });
 
-/** A stub porch: a shell script that prints `stdout`, `stderr` and exits `code`. */
 const stubPorch = (stdout: string, code: number, stderr = "") =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -529,7 +521,6 @@ describe("ArtifactPublisher: a claim survives anything but a refusal", () => {
           const fake = yield* makeFakePorch({ domain: DOMAIN, artifacts });
           const garbled = yield* Ref.make(true);
 
-          // porch copies the page, then Cairn cannot read what it printed.
           const client: PorchClient["Service"] = {
             ...fake.client,
             publish: (source, project) =>
@@ -610,7 +601,6 @@ describe("ArtifactPublisher: a claim survives anything but a refusal", () => {
           assert.strictEqual(error.reason, "bad-receipt");
           assert.deepStrictEqual(yield* hashesOf("stub.html"), [null]);
 
-          // porch is mended; the rerun records the page in place.
           yield* fs.writeFileString(
             path.join(root, "out"),
             JSON.stringify({

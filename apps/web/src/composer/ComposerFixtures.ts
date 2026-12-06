@@ -1,8 +1,3 @@
-// Values the composer's tests share: a project, a thread row, a model catalog, a Model informed
-// with them, and a scene and a story of the composer started from a Model, with the start-up reads
-// answered and the attachments component's value given. Only tests and the dev-only look catalogue
-// (its scratch overlay specimens) import this module.
-
 import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import type { ModelCatalog } from "@cairn/protocol/Models";
 import {
@@ -38,7 +33,6 @@ import { ComposerNoDeps } from "./View.ts";
 
 const at = DateTime.makeUnsafe("2026-10-22T08:00:00Z");
 
-/** A folder project. */
 export const project: ProjectShell = ProjectShell.make({
   id: ProjectId.make("prj_cairn"),
   title: "cairn",
@@ -51,15 +45,12 @@ export const project: ProjectShell = ProjectShell.make({
   updatedAt: at,
 });
 
-/** The thread the Thread target opens. */
 export const threadId = ThreadId.make("019a0000-0000-7000-8000-000000000a01");
 
-/** A second thread, for draft separation. */
 export const otherThreadId = ThreadId.make(
   "019a0000-0000-7000-8000-000000000a02"
 );
 
-/** An idle thread row in `project`. */
 export const thread = (id: ThreadId = threadId): ThreadShell =>
   ThreadShell.make({
     id,
@@ -100,7 +91,6 @@ export const thread = (id: ThreadId = threadId): ThreadShell =>
     ...BARE_ROW_FIELDS,
   });
 
-/** Two providers' models, the first with thinking levels. */
 export const catalog: ModelCatalog = {
   models: [
     {
@@ -128,7 +118,6 @@ export const catalog: ModelCatalog = {
   },
 };
 
-/** Skills the `$` and `/` menus list. */
 export const skills: ReadonlyArray<SkillSummary> = [
   {
     name: "review",
@@ -144,7 +133,6 @@ export const skills: ReadonlyArray<SkillSummary> = [
   },
 ];
 
-/** A context with the connection live, `project` and the thread row. */
 export const contextFor = (target: ComposerTarget): ComposerContext => ({
   target,
   epoch: 1,
@@ -163,10 +151,6 @@ export const contextFor = (target: ComposerTarget): ComposerContext => ({
   defaults: Option.some(catalog.defaults),
 });
 
-/**
- * A composer on `target` with the catalog, skills and drafts loaded, its attachments reconciled,
- * and its parent told its draft key.
- */
 export const composerOn = (target: ComposerTarget): Model => {
   const { model } = inform(
     {
@@ -186,20 +170,14 @@ export const composerOn = (target: ComposerTarget): Model => {
   };
 };
 
-/** The attachments component's Model once its saved attachments have loaded, with none. */
 export const loadedAttachments: Attachments.Model = {
   ...Attachments.initial,
   loaded: true,
 };
 
-/** The props a parent passes for the composer `model` holds: its context, nothing else yet. */
 export const composerProps = (model: Model): ComposerProps =>
   propsFor(model.context);
 
-/**
- * What the composer's update does with `message` on `model`, with the props `model` stands for and
- * `attachments` as the attachments component's value.
- */
 export const stepOn = (
   model: Model,
   message: Message,
@@ -207,7 +185,6 @@ export const stepOn = (
 ): ComposerStep =>
   update(model, { props: composerProps(model), attachments }, message);
 
-/** `model` after each of `messages` in turn. */
 export const afterAll = (
   model: Model,
   messages: ReadonlyArray<Message>,
@@ -222,7 +199,6 @@ export const afterAll = (
   return current;
 };
 
-/** The steps both a scene and a story take: what starting the composer needs answered. */
 interface StartSteps<S> {
   shared(owner: typeof AttachmentsComponent, value: Attachments.Model): S;
   resolve(
@@ -232,11 +208,6 @@ interface StartSteps<S> {
   emitted(...events: ReadonlyArray<ComposerEvents>): S;
 }
 
-/**
- * A composer started with no target, its start-up reads answered with nothing (this device is not
- * a Mac, no drafts, the default settings) and `attachments` given as the attachments component's
- * value.
- */
 const started = <S extends StartSteps<S>>(
   cursor: S,
   attachments: Attachments.Model
@@ -259,24 +230,13 @@ const started = <S extends StartSteps<S>>(
       Message.LoadedSettings({ settings: defaultSettings })
     );
 
-/**
- * `model` with its parent already told of its drafts (`ReportedDrafts`), as a composer that has run
- * a while would be, so a scene or story given it reports only what its own steps change.
- */
 const toldOf = (model: Model): Model =>
   model.draftsLoaded
     ? { ...model, reportedDrafts: Option.some(reportedDraftsOf(model)) }
     : model;
 
-/** A scene of the composer. */
 export type ComposerScene = HtmlScene.Steps<typeof ComposerNoDeps>;
 
-/**
- * Runs `steps` on a scene of the composer at `model`, with the props it stands for and
- * `attachments` as the attachments component's value. Its Mounts are new work the steps
- * acknowledge first (`mountsRunning`). Anything left pending or unacknowledged when the steps end fails
- * the test.
- */
 export const composerScene = (
   model: Model,
   steps: (scene: ComposerScene) => void,
@@ -300,14 +260,8 @@ export const composerScene = (
   );
 };
 
-/** A story of the composer. */
 export type ComposerStory = Story.Steps<typeof ComposerNoDeps>;
 
-/**
- * Runs `steps` on a story of the composer at `model`, with the props it stands for and
- * `attachments` as the attachments component's value. Anything left pending or unacknowledged when
- * the steps end fails the test.
- */
 export const composerStory = (
   model: Model,
   steps: (story: ComposerStory) => void,
@@ -328,10 +282,6 @@ export const composerStory = (
   );
 };
 
-/**
- * Acknowledges the Mounts of the composer's box as running, as the browser runs them: the editor's,
- * the footer's measuring and the form's paste handling, and on the hero its drawer's room.
- */
 export const mountsRunning = (
   scene: ComposerScene,
   hero = false

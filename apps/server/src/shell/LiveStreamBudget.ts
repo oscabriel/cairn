@@ -1,28 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/orchestration-v2/LiveStreamBudget.ts and
-// apps/server/src/rpcInitialItems.ts at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the budget
-// that charges every item from the moment it is queued until the client acknowledges the batch it
-// rode in, the latest-state coalescing buffer, and the subscribe-before-high-water replay. Changed:
-// limits are a required struct with exported defaults, the failure is an Option, and sizes are
-// measured with the item's JSON form (Options and DateTimes included), which overstates the wire
-// size slightly and so errs on the safe side.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import {
   Array as Arr,
   Deferred,
@@ -38,32 +13,26 @@ import {
 } from "effect";
 import type { Cause } from "effect";
 
-/** A slow subscriber's buffer filled up; it should resubscribe from the last sequence it holds. */
 export class LiveStreamBufferError extends Schema.TaggedError<LiveStreamBufferError>()(
   "LiveStreamBufferError",
   { message: Schema.String }
 ) {}
 
-/** How much one subscription may hold for a client that has not acknowledged it yet. */
 export interface LiveStreamLimits {
   readonly maxItems: number;
   readonly maxSerializedBytes: number;
 }
 
-/** The shell stream's limits: 1,000 items or 8 MiB of serialized items per subscription. */
 export const DEFAULT_LIVE_STREAM_LIMITS: LiveStreamLimits = {
   maxItems: 1000,
   maxSerializedBytes: 8 * 1024 * 1024,
 };
 
-/** One item charged to a budget, with the size it was charged at. */
 export interface RetainedLiveItem<A> {
   readonly value: A;
   readonly serializedBytes: number;
 }
 
-// Published items are immutable and shared across subscriptions. Measure each object once without
-// keeping the item or its serialized copy alive.
 const serializedSizes = new WeakMap<WeakKey, number>();
 
 const serializedSize = (value: WeakKey): number => {
@@ -82,10 +51,6 @@ const serializedSize = (value: WeakKey): number => {
 const overflowMessage =
   "The live event buffer is full. Resume from the last received sequence.";
 
-/**
- * Makes a budget scoped to one subscription. Items are charged by `retain` or `replace`, delivered
- * through `deliver`, and released when the next pull shows the client acknowledged them.
- */
 export const makeLiveStreamBudget = Effect.fnUntraced(function* (
   limits: LiveStreamLimits
 ) {
@@ -218,8 +183,6 @@ export const makeLiveStreamBudget = Effect.fnUntraced(function* (
           Effect.catchTags({
             LiveStreamBufferError: (error) =>
               Effect.sync(() => {
-                // A grouped source can retain its own pending chunk. Close it and release the
-                // pull closure without waiting for an RPC acknowledgement.
                 source.pull = Effect.interrupt;
               }).pipe(
                 Effect.andThen(Scope.close(sourceScope, Exit.fail(error))),
@@ -242,9 +205,7 @@ export const makeLiveStreamBudget = Effect.fnUntraced(function* (
           Effect.forkScoped
         );
 
-        // The RPC server asks for the next batch only after the client acknowledged this one, so
-        // a pull is where the previous batch stops counting against the budget.
-        // @effect-diagnostics-next-line returnEffectInGen:off - Stream.fromPull needs the pull effect as its result.
+        // @effect-diagnostics-next-line returnEffectInGen:off
         return Effect.gen(function* () {
           release(inFlight);
           inFlight = [];
@@ -337,7 +298,6 @@ const retainLiveStream = Effect.fnUntraced(function* <A extends object, E, R>(
   return Stream.fromQueue(queue);
 });
 
-/** Buffers a live source for a slow reader, failing with `LiveStreamBufferError` past the limits. */
 export const bufferLiveStream = <A extends object, E, R>(
   source: Stream.Stream<A, E, R>,
   limits: LiveStreamLimits = DEFAULT_LIVE_STREAM_LIMITS
@@ -350,10 +310,6 @@ export const bufferLiveStream = <A extends object, E, R>(
     })
   );
 
-/**
- * Buffers a stream of whole states, keeping only the newest queued state per `key`. Delivered states
- * stay charged until the next pull shows the client acknowledged them.
- */
 export const bufferLatestLiveStream = <
   A extends { readonly sequence: number },
   E,
@@ -426,8 +382,6 @@ export const bufferLatestLiveStream = <
               const item = yield* budget.replace(previous, value);
               pending.set(identity, item);
 
-              // Only the empty-to-nonempty transition needs a wakeup; replacements must not leave
-              // another token after this batch has drained.
               if (wasEmpty) {
                 yield* Queue.offer(ready, true);
               }
@@ -456,8 +410,6 @@ export const bufferLatestLiveStream = <
         })
       );
 
-      // A wakeup always follows an insertion, so a batch is never empty; the loop only guards the
-      // type.
       const takeBatch = Effect.gen(function* () {
         while (true) {
           yield* Queue.take(ready);
@@ -469,37 +421,24 @@ export const bufferLatestLiveStream = <
         }
       });
 
-      // Moving a batch to delivery keeps its budget charge until the client acknowledges it.
       return budget.deliver(Stream.fromPull(Effect.succeed(takeBatch)));
     })
   );
 
-/** What `replayAndBufferProjectedLiveEvents` needs: a live subscription and a durable replay. */
 export interface ReplayLiveInput<
   A extends { readonly sequence: number },
   B,
   E,
   R,
 > {
-  /** Subscribes to the live tail; called before the high-water mark is read. */
   readonly subscribe: Effect.Effect<PubSub.Subscription<A>, never, Scope.Scope>;
-  /** The newest committed sequence. */
   readonly latestSequence: Effect.Effect<number, E, R>;
-  /** The committed items after `afterSequence` up to `throughSequence`, in order. */
   readonly replay: (throughSequence: number) => Stream.Stream<A, E, R>;
-  /** The sequence the reader already holds. */
   readonly afterSequence: number;
-  /** Drops live items the reader does not want before they are charged. */
   readonly filter: (event: A) => boolean;
-  /** Maps an item to what the reader receives (a thin form, so a body is never retained). */
   readonly project: (event: A) => B;
 }
 
-/**
- * Subscribes and starts draining before reading the high-water mark, replays the durable range up
- * to it, then continues with the live tail past it. A blocked catch-up read or an unacknowledged
- * replay batch cannot strand an unbounded subscription: the budget fails the stream instead.
- */
 export const replayAndBufferProjectedLiveEvents = <
   A extends { readonly sequence: number },
   B extends { readonly sequence: number },
@@ -521,8 +460,6 @@ export const replayAndBufferProjectedLiveEvents = <
       let throughSequence = input.afterSequence;
 
       const live = yield* retainLiveStream(
-        // Taking one event at a time avoids retaining an uncharged batch while the drain charges
-        // events to the budget.
         Stream.fromEffectRepeat(PubSub.take(subscription)).pipe(
           Stream.filter(
             (event) => event.sequence > throughSequence && input.filter(event)
@@ -539,8 +476,6 @@ export const replayAndBufferProjectedLiveEvents = <
             throughSequence = Math.max(highWater, input.afterSequence);
 
             return input.replay(highWater).pipe(
-              // The finite database page is independent of the live tail. Charge only the item
-              // being delivered, so a fast reader can take a page larger than the budget.
               Stream.rechunk(1),
               Stream.mapEffect((event) => budget.retain(input.project(event)))
             );
@@ -567,10 +502,6 @@ export const replayAndBufferProjectedLiveEvents = <
     })
   );
 
-/**
- * Emits `items` once and then forgets them, so a stream concatenated after them does not keep a
- * delivered snapshot alive for the life of the subscription.
- */
 export const initialItems = <A>(items: ReadonlyArray<A>): Stream.Stream<A> => {
   let pending = Option.some(items);
 

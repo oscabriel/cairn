@@ -1,13 +1,6 @@
-// The shell store's tables in `cairn.sqlite`: projects, one row per thread, the shell event log the
-// shell stream resumes from, command receipts that make `shell.dispatch` idempotent, and the
-// server-owned settings. Times are epoch milliseconds. A project's and a thread's sidebar state is
-// stored whole as its encoded wire row (`shell_json`); only the fields queries filter or order on
-// are columns beside it.
-
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 
-/** Creates the shell store's tables. */
 export const Shell0001 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

@@ -1,23 +1,13 @@
-// The server's import graph, for the structural tests: what a module loads at run time (its value
-// imports: `import type` and imports of types only are erased by Node's type stripping, so they
-// load nothing), what an entry point's closure holds, and the graph between the top-level folders
-// of `apps/server/src` with its cycles. Read from the source text, with no TypeScript parser: an
-// import or re-export statement is `import ... from "<specifier>";` or `export ... from ...`, as
-// oxfmt writes them.
-
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-/** `apps/server/src`. */
 export const SERVER_SOURCE = import.meta.dirname;
 
-/** The repository root. */
 export const REPO = path.join(SERVER_SOURCE, "..", "..", "..");
 
 const STATEMENT =
   /^\s*(?<verb>import|export)\s+(?<type>type\s+)?(?<clause>[^;]*?)\s+from\s+"(?<specifier>[^"]+)";/gmu;
 
-/** Whether an import clause names types only (`{ type A, type B }`), which loads nothing. */
 const typesOnly = (clause: string) => {
   const names = /^\{(?<names>[^}]*)\}$/u.exec(clause.trim())?.groups?.names;
 
@@ -33,7 +23,6 @@ const typesOnly = (clause: string) => {
   return named.length > 0 && named.every((name) => name.startsWith("type "));
 };
 
-/** The file a specifier names: a relative path, or a `@cairn/<package>/<module>` import. */
 const resolve = (from: string, specifier: string): string | undefined => {
   if (specifier.startsWith(".")) {
     return path.normalize(path.join(path.dirname(from), specifier));
@@ -56,7 +45,6 @@ const resolve = (from: string, specifier: string): string | undefined => {
   );
 };
 
-/** The files `file` loads at run time from this repository, as absolute paths. */
 export const valueImports = (file: string): ReadonlyArray<string> =>
   [...readFileSync(file, "utf-8").matchAll(STATEMENT)].flatMap((match) => {
     const { type, clause, specifier } = match.groups ?? {};
@@ -75,7 +63,6 @@ export const valueImports = (file: string): ReadonlyArray<string> =>
     return target === undefined ? [] : [target];
   });
 
-/** Every `.ts` file under `directory` that is not a test. */
 export const sourceFiles = (directory: string): ReadonlyArray<string> =>
   readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(directory, entry.name);
@@ -89,7 +76,6 @@ export const sourceFiles = (directory: string): ReadonlyArray<string> =>
       : [];
   });
 
-/** Every file `entry` loads at run time, itself included, with the file that first loaded each. */
 export const closure = (entry: string): ReadonlyMap<string, string> => {
   const loadedBy = new Map<string, string>([[entry, entry]]);
   const pending = [entry];
@@ -106,22 +92,14 @@ export const closure = (entry: string): ReadonlyMap<string, string> => {
   return loadedBy;
 };
 
-/**
- * Test doubles by name: a fake, a faux model, a fixture, a kit, a stub or mock, the scripted
- * harness, a dev-only layer or demo, the conformance suite, or a test. Matched against a path
- * relative to the repository root (`isTestDoubleUnder`), so where the checkout lives never counts.
- */
 const TEST_DOUBLE =
   /(?:Fake|Faux|Fixture|fixtures\/|Kit\.ts$|TestLayer|Stub|Mock|Scripted|\/Dev[A-Z]|Demo|conformance\/|\.test\.ts$)/u;
 
-/** Whether `file`, an absolute path under `root`, is named like a test double. */
 export const isTestDoubleUnder = (root: string) => (file: string) =>
   TEST_DOUBLE.test(path.relative(root, file));
 
-/** Whether `file`, an absolute path in this repository, is named like a test double. */
 export const isTestDouble = isTestDoubleUnder(REPO);
 
-/** A server file's node in the folder graph: its top-level folder, or the file itself at the root. */
 export const folderOf = (file: string) => {
   const relative = path.relative(SERVER_SOURCE, file);
   const [first, ...rest] = relative.split(path.sep);
@@ -129,7 +107,6 @@ export const folderOf = (file: string) => {
   return rest.length === 0 ? relative : (first ?? relative);
 };
 
-/** One value import between two folders. */
 export interface FolderEdge {
   readonly from: string;
   readonly to: string;
@@ -137,7 +114,6 @@ export interface FolderEdge {
   readonly target: string;
 }
 
-/** The value imports between top-level folders of `apps/server/src`, over `files`. */
 export const folderEdges = (
   files: ReadonlyArray<string>
 ): ReadonlyArray<FolderEdge> =>
@@ -159,7 +135,6 @@ export const folderEdges = (
     })
   );
 
-/** The strongly connected components of more than one node (Tarjan), each sorted. */
 export const cycles = (
   edges: ReadonlyArray<FolderEdge>
 ): ReadonlyArray<ReadonlyArray<string>> => {

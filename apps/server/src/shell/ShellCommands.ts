@@ -1,38 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/orchestration-v2/ProjectCommands.ts and the
-// thread inbox branches of apps/server/src/orchestration-v2/Orchestrator.ts (dispatchThreadMutation,
-// dispatchThreadVisit, thread.auto-settle) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: a pure
-// planner over the current rows that returns the events to append and the rows to write, or a
-// rejection; one live project per workspace root; the settle, unsettle, snooze, pin and visit rules
-// and their `updatedAt` stamping; automatic settlement rechecked against the live row. Changed: no
-// pull requests, scripts, icons or provider sessions; rows carry the wire `ThreadShell` with Option
-// fields; project ids derive from the command id; deleting a project tombstones its threads in the
-// same commit; and the server's own commands (create, activity, workspace, auto-settle, snooze
-// expiry, message sent, project registration) sit beside the client's in one union. A message the
-// user sends clears the manual settle state and ends a snooze (dispatchMessage). A subagent's row
-// (one with a `lineage`) is never settled, snoozed, pinned or archived, since its parent's row
-// holds it, and a parent is not settled, by hand or by the sweep, while a child works or asks or
-// its result is still on the way (ADR 0028). A folder project has one project thread (the user,
-// 2026-10-29), marked on the project row: the create that makes it marks it, a refresh (which names
-// the one it replaces, ADR 0048) archives it and moves the mark in the same commit, and archiving or deleting the marked
-// thread clears the mark. Clearing a scratch thread deletes it and its subagents' rows.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { hasLiveChildren } from "@cairn/client-logic/SubagentTally";
 import {
   effectiveSnoozed,
@@ -60,9 +25,6 @@ import type { ProjectRow } from "../projects/Projects.ts";
 import { isLiveThread } from "./ThreadRows.ts";
 import type { ThreadRow } from "./ThreadRows.ts";
 
-// Commands only the server issues.
-
-/** Registers a project the server found or made (the scratch project, a repo identity). */
 export const ProjectRegister = Schema.TaggedStruct("ProjectRegister", {
   commandId: CommandId,
   projectId: ProjectId,
@@ -72,7 +34,6 @@ export const ProjectRegister = Schema.TaggedStruct("ProjectRegister", {
   repository: ProjectShell.fields.repository,
 });
 
-/** Creates a thread's row when it is launched. */
 export const ThreadCreate = Schema.TaggedStruct("ThreadCreate", {
   commandId: CommandId,
   threadId: ThreadId,
@@ -84,15 +45,7 @@ export const ThreadCreate = Schema.TaggedStruct("ThreadCreate", {
   runtimeMode: RuntimeMode,
   branch: ThreadShell.fields.branch,
   worktreePath: ThreadShell.fields.worktreePath,
-  /** A subagent's parent and root (ADR 0028); absent for a thread the user launched. */
   lineage: Schema.optionalKey(Schema.OptionFromNullOr(ThreadLineage)),
-  /**
-   * Present for a launch in a folder project: the thread becomes the project thread. With no live
-   * project thread it marks it (first use); otherwise it refreshes it, archiving the old one in the
-   * same commit. A refresh must name the current project thread in `replaces` (ADR 0048), so a
-   * launch that names none, or a refresh racing another one, is refused instead of archiving a
-   * thread the user did not choose to replace.
-   */
   projectThread: Schema.optionalKey(
     Schema.Struct({ replaces: Schema.OptionFromNullOr(ThreadId) })
   ),
@@ -101,10 +54,6 @@ export const ThreadCreate = Schema.TaggedStruct("ThreadCreate", {
 const patchField = <S extends Schema.Top>(schema: S) =>
   Schema.OptionFromOptionalKey(schema);
 
-/**
- * The fields of a thread row the shell projector derives from pi-durable. An absent key leaves the
- * field as it is.
- */
 export const ThreadActivityPatch = Schema.Struct({
   activity: patchField(ThreadShell.fields.activity),
   activeRunId: patchField(ThreadShell.fields.activeRunId),
@@ -124,24 +73,13 @@ export const ThreadActivityPatch = Schema.Struct({
   modelId: patchField(ThreadShell.fields.modelId),
   thinkingLevel: patchField(ThreadShell.fields.thinkingLevel),
   runtimeMode: patchField(ThreadShell.fields.runtimeMode),
-  /** The spend ledger's figure (`usage/SpendLedger.ts`); a cache, so it never moves `updatedAt`. */
   spend: patchField(ThreadShell.fields.spend),
-  /**
-   * The children's tally, counted from the parent's registry (ADR 0028); derived like `spend`, so
-   * it never moves `updatedAt` either: a child's progress does not reorder its parent.
-   */
   subagents: patchField(ThreadShell.fields.subagents),
-  /**
-   * The goal's criteria counted (ADR 0026), as the verdict writer left them; derived like
-   * `subagents`, so a verdict does not reorder the thread either.
-   */
   goal: patchField(ThreadShell.fields.goal),
 });
 
-/** A thread activity patch. */
 export type ThreadActivityPatch = typeof ThreadActivityPatch.Type;
 
-/** An activity patch that changes nothing; spread it and set the keys that changed. */
 export const emptyActivityPatch: ThreadActivityPatch = {
   activity: Option.none(),
   activeRunId: Option.none(),
@@ -166,7 +104,6 @@ export const emptyActivityPatch: ThreadActivityPatch = {
   goal: Option.none(),
 };
 
-/** Updates the fields of a thread row derived from pi-durable (the shell projector's command). */
 export const ThreadActivityUpdate = Schema.TaggedStruct(
   "ThreadActivityUpdate",
   {
@@ -176,7 +113,6 @@ export const ThreadActivityUpdate = Schema.TaggedStruct(
   }
 );
 
-/** Records a thread's branch and worktree after launch or a branch rename. */
 export const ThreadWorkspaceUpdate = Schema.TaggedStruct(
   "ThreadWorkspaceUpdate",
   {
@@ -187,10 +123,6 @@ export const ThreadWorkspaceUpdate = Schema.TaggedStruct(
   }
 );
 
-/**
- * Settles a quiet thread. Refused when the row changed after `snapshotAt` (the sweep's view) or
- * carries a manual settle state, so a user action always wins over the sweep.
- */
 export const ThreadAutoSettle = Schema.TaggedStruct("ThreadAutoSettle", {
   commandId: CommandId,
   threadId: ThreadId,
@@ -198,23 +130,17 @@ export const ThreadAutoSettle = Schema.TaggedStruct("ThreadAutoSettle", {
   settledAt: Schema.DateTimeUtc,
 });
 
-/** Ends a snooze whose time came. Refused when the snooze changed since it was scheduled. */
 export const ThreadSnoozeExpire = Schema.TaggedStruct("ThreadSnoozeExpire", {
   commandId: CommandId,
   threadId: ThreadId,
   snoozedUntil: Schema.DateTimeUtc,
 });
 
-/**
- * A message the user sent to a thread: clears its manual settle state, so it is back on the active
- * shelf and auto-settle applies to it again, and ends its snooze. Refused when there is neither.
- */
 export const ThreadMessageSent = Schema.TaggedStruct("ThreadMessageSent", {
   commandId: CommandId,
   threadId: ThreadId,
 });
 
-/** Every command the shell store accepts: the client's `ShellCommand`s and the server's own. */
 export const ServerShellCommand = Schema.Union([
   ...ShellCommand.members,
   ProjectRegister,
@@ -226,12 +152,8 @@ export const ServerShellCommand = Schema.Union([
   ThreadMessageSent,
 ]);
 
-/** A command the shell store accepts. */
 export type ServerShellCommand = typeof ServerShellCommand.Type;
 
-// Events.
-
-/** The kinds of shell events. Rows of other kinds (written by a newer build) are skipped on replay. */
 export const ShellEventType = Schema.Literals([
   "project.created",
   "project.updated",
@@ -254,13 +176,10 @@ export const ShellEventType = Schema.Literals([
   "thread.workspace-updated",
 ]);
 
-/** A shell event kind. */
 export type ShellEventType = typeof ShellEventType.Type;
 
-/** Which kind of row an event changed. */
 export const AggregateKind = Schema.Literals(["project", "thread"]);
 
-/** A planned event, before the log gives it a sequence. */
 export type PlannedShellEvent =
   | {
       readonly aggregateKind: "project";
@@ -273,16 +192,12 @@ export type PlannedShellEvent =
       readonly type: ShellEventType;
     };
 
-/** What a command commits: its events in order and the rows they leave behind. */
 export interface ShellPlan {
   readonly events: Arr.NonEmptyReadonlyArray<PlannedShellEvent>;
   readonly projects: ReadonlyArray<ProjectRow>;
   readonly threads: ReadonlyArray<ThreadRow>;
 }
 
-// Rejections. Each is stored in the command's receipt, so a resent command gets the same answer.
-
-/** The command names a project or thread that does not exist (or was deleted). */
 export class ShellTargetNotFound extends Schema.TaggedError<ShellTargetNotFound>()(
   "ShellTargetNotFound",
   {
@@ -293,7 +208,6 @@ export class ShellTargetNotFound extends Schema.TaggedError<ShellTargetNotFound>
   }
 ) {}
 
-/** Another live project already has this folder as its root. */
 export class ProjectWorkspaceConflictError extends Schema.TaggedError<ProjectWorkspaceConflictError>()(
   "ProjectWorkspaceConflictError",
   {
@@ -303,7 +217,6 @@ export class ProjectWorkspaceConflictError extends Schema.TaggedError<ProjectWor
   }
 ) {}
 
-/** A value in the command cannot be used. */
 export class ShellCommandInvalid extends Schema.TaggedError<ShellCommandInvalid>()(
   "ShellCommandInvalid",
   {
@@ -313,7 +226,6 @@ export class ShellCommandInvalid extends Schema.TaggedError<ShellCommandInvalid>
   }
 ) {}
 
-/** The row's current state makes the command meaningless or unsafe. */
 export class ShellCommandConflict extends Schema.TaggedError<ShellCommandConflict>()(
   "ShellCommandConflict",
   {
@@ -323,7 +235,6 @@ export class ShellCommandConflict extends Schema.TaggedError<ShellCommandConflic
   }
 ) {}
 
-/** Why the shell store refused a command. */
 export const ShellCommandRejection = Schema.Union([
   ShellTargetNotFound,
   ProjectWorkspaceConflictError,
@@ -331,50 +242,31 @@ export const ShellCommandRejection = Schema.Union([
   ShellCommandConflict,
 ]);
 
-/** A refused command's reason. */
 export type ShellCommandRejection = typeof ShellCommandRejection.Type;
 
-// Planning.
-
-/** The rows a command reads, loaded by the caller inside the command's transaction. */
 export interface ShellCommandState {
   readonly now: DateTime.Utc;
-  /** The project the command names (or will create). */
   readonly project: Option.Option<ProjectRow>;
-  /** The live project at the command's workspace root, for project creation. */
   readonly workspaceOwner: Option.Option<ProjectRow>;
-  /** The thread the command names. */
   readonly thread: Option.Option<ThreadRow>;
-  /** The project's threads that are not deleted, for project deletion and clearing a thread. */
   readonly projectThreads: ReadonlyArray<ThreadRow>;
-  /** The row the project's `projectThreadId` names, in any state, when the command reads it. */
   readonly projectThread: Option.Option<ThreadRow>;
 }
 
-/** What the caller must load before planning a command. */
 export interface ShellCommandTargets {
   readonly projectId: Option.Option<ProjectId>;
   readonly workspaceRoot: Option.Option<string>;
   readonly threadId: Option.Option<ThreadId>;
-  /** Load the project's threads (of `projectId`, or of the thread's own project). */
   readonly projectThreads: boolean;
-  /** With no `projectId`, load the project of the thread the command names. */
   readonly threadProject: boolean;
-  /** Load the thread the project marks as its project thread. */
   readonly projectThread: boolean;
 }
 
 const commandType = (command: ServerShellCommand) => command._tag;
 
-/** The id a project created by `commandId` gets, so a resent create lands on the same row. */
 export const projectIdFor = (commandId: CommandId) =>
   ProjectId.make(`prj_${commandId.replaceAll("-", "")}`);
 
-/**
- * Normalizes an absolute folder path: no trailing slash, no `.` or `..` segments, no empty
- * segments. Returns none for a relative or unsafe path. Checked segment by segment: the regular
- * expression it replaces backtracked exponentially on a long path with an empty segment (T40).
- */
 export const normalizeWorkspaceRoot = (
   input: string
 ): Option.Option<string> => {
@@ -384,7 +276,6 @@ export const normalizeWorkspaceRoot = (
 
   const segments = input.slice(1).split("/");
 
-  // One trailing slash is allowed; `/` itself is the root.
   if (segments.at(-1) === "") {
     segments.pop();
   }
@@ -415,7 +306,6 @@ const threadTarget = (command: {
   projectThread: false,
 });
 
-/** A thread command that may clear its project's mark, so it reads the thread's project too. */
 const markedThreadTarget = (command: {
   readonly threadId: ThreadId;
 }): ShellCommandTargets => ({
@@ -423,7 +313,6 @@ const markedThreadTarget = (command: {
   threadProject: true,
 });
 
-/** The rows `command` reads. */
 export const commandTargets = (
   command: ServerShellCommand
 ): ShellCommandTargets => {
@@ -490,7 +379,6 @@ export const commandTargets = (
   });
 };
 
-/** The aggregate a command's receipt is filed under. */
 export const commandAggregate = (
   command: ServerShellCommand
 ): {
@@ -576,7 +464,6 @@ const sameTime = Option.makeEquivalence(DateTime.Equivalence);
 const isAfter = (left: DateTime.Utc, right: DateTime.Utc) =>
   DateTime.isGreaterThan(left, right);
 
-/** Whether a thread's agent loop is busy (a run is preparing, running or waiting on the user). */
 export const isThreadBusy = (shell: ThreadShell) =>
   shell.activity === "preparing" ||
   shell.activity === "running" ||
@@ -631,12 +518,6 @@ const unsnooze = (row: ThreadRow, now: DateTime.Utc): ThreadRow => {
   };
 };
 
-/**
- * Whether an activity change ends the row's snooze early: a request for the user (its own or a
- * subagent's below it) or a failure arrived while it was snoozed. The wake is recorded on the row
- * then, as a sent message records one, so answering the request does not put the thread back to
- * sleep. A launch failure counts though it has no run to date it.
- */
 const endsSnoozeEarly = (
   before: ThreadShell,
   after: ThreadShell,
@@ -646,10 +527,6 @@ const endsSnoozeEarly = (
   (!effectiveSnoozed(after, now) ||
     (after.activity === "failed" && before.activity !== "failed"));
 
-/**
- * What a sent message does to a row: the manual settle state goes back to none (keeping the time of
- * a manual unsettle), then the snooze ends. The events name what changed; none when nothing did.
- */
 const messageSent = (
   row: ThreadRow,
   now: DateTime.Utc
@@ -701,8 +578,6 @@ const settleBlocker = (shell: ThreadShell): Option.Option<string> => {
     );
   }
 
-  // A parent stays on the shelf while a child works or asks: its result or question is still to
-  // come (ADR 0028).
   if (hasLiveChildren(shell.subagents)) {
     return Option.some(
       "the thread's subagents are still working. Let them finish or Stop all, then settle."
@@ -778,7 +653,6 @@ const applyPatch = (
   const subagents = Option.getOrElse(patch.subagents, () => shell.subagents);
   const goal = Option.getOrElse(patch.goal, () => shell.goal);
 
-  // A spend figure and the tallies are derived caches: they change the row but are not activity.
   return {
     ...row,
     shell: changed
@@ -879,7 +753,6 @@ const liveThread = (
     }
   );
 
-/** Refuses inbox changes to an archived thread: it is not in the sidebar to change. */
 const unarchivedThread = (
   command: ServerShellCommand,
   state: ShellCommandState,
@@ -895,10 +768,6 @@ const unarchivedThread = (
       : Result.succeed(row)
   );
 
-/**
- * Refuses a shelf change (settle, snooze, pin, archive) to a subagent's row: it has no place in
- * the sidebar, and its parent's row holds it (ADR 0028).
- */
 const ownShelf = (
   command: ServerShellCommand,
   row: ThreadRow
@@ -911,7 +780,6 @@ const ownShelf = (
       )
     : Result.succeed(row);
 
-/** An unarchived thread whose shelf the user may change: not a subagent's. */
 const shelvedThread = (
   command: ServerShellCommand,
   state: ShellCommandState,
@@ -921,7 +789,6 @@ const shelvedThread = (
     ownShelf(command, row)
   );
 
-/** The project row with its mark cleared, when `threadId` is its project thread. */
 const unmarked = (
   state: ShellCommandState,
   threadId: ThreadId
@@ -943,10 +810,6 @@ const unmarked = (
     })
   );
 
-/**
- * A plan that takes `threadId` out of the shell (archive, delete), clearing its project's mark in
- * the same commit when it is the project thread.
- */
 const leavingPlan = (
   state: ShellCommandState,
   row: ThreadRow,
@@ -970,11 +833,6 @@ const leavingPlan = (
     })
   );
 
-/**
- * Brings an archived thread back. A top-level thread in a folder project comes back as its project
- * thread, so the project keeps exactly one: marked again when the project has none live, refused
- * when another one is (a refresh replaces the project thread; an unarchive does not).
- */
 const unarchivePlan = (
   command: ServerShellCommand,
   state: ShellCommandState,
@@ -1027,13 +885,6 @@ const unarchivePlan = (
   });
 };
 
-/**
- * A new top-level thread in a folder project becomes its project thread: it is marked, and the live
- * project thread it replaces (if any) is archived in the same commit, so the project never has two
- * and never none between them. The launch stops the old one's run, queue and working children
- * just before this commit, as an archive does; it leaves the sidebar. Replacing one takes its name
- * in `replaces` (ADR 0048): a create that names nothing while one is live is refused.
- */
 const planProjectThread = (
   command: ServerShellCommand,
   state: ShellCommandState,
@@ -1066,8 +917,6 @@ const planProjectThread = (
       Option.contains(project.shell.projectThreadId, row.shell.id)
   );
 
-  // Replacing a live project thread is a refresh, and a refresh names the thread it replaces
-  // (ADR 0048): a launch that names none while one is live would end it unasked.
   if (Option.isNone(replaces) && Option.isSome(current)) {
     return invalid(
       command,
@@ -1116,11 +965,6 @@ const planProjectThread = (
   });
 };
 
-/**
- * Plans `command` against the rows it reads. Returns the events and the rows to write, or the
- * rejection to store in its receipt. Pure: the caller loads `state` and commits the plan in one
- * transaction.
- */
 export const planShellCommand = (
   command: ServerShellCommand,
   state: ShellCommandState
@@ -1358,8 +1202,6 @@ export const planShellCommand = (
           );
         }
 
-        // Always restamp, even for the same wake time: a snooze after a failure woke the thread
-        // means "I saw it, not now".
         return threadPlan(
           withShell(row, {
             snoozedUntil: Option.some(snooze.until),
@@ -1421,7 +1263,6 @@ export const planShellCommand = (
 
     ThreadVisit: (visit) =>
       Result.flatMap(liveThread(command, state, visit.threadId), (row) => {
-        // A visit changes read state only; it never bumps `updatedAt`.
         const movesForward = Option.match(row.shell.lastVisitedAt, {
           onNone: () => true,
           onSome: (previous) => isAfter(visit.at, previous),
@@ -1617,8 +1458,6 @@ export const planShellCommand = (
           );
         }
 
-        // A tally moves no `updatedAt`, so a child that started after the sweep read the row is
-        // caught here.
         return Option.match(settleBlocker(row.shell), {
           onSome: (detail) => conflict(command, "thread_busy", detail),
           onNone: () =>

@@ -1,7 +1,3 @@
-// The push toggle's streams: the load's re-check of the subscription (once the socket and the key
-// are there), presence reports (at once, every 15 seconds and on every visibility change, for as
-// long as the epoch's client lives), and the service worker's requests to open a path.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Duration, Option, Schema, Stream } from "effect";
 import { Subscription } from "effect/ui";
@@ -13,10 +9,8 @@ import { Message } from "./Message.ts";
 import type { Model, PushContext } from "./Model.ts";
 import { canPush } from "./Update.ts";
 
-/** How often a page says what it shows while nothing changes. */
 export const PRESENCE_INTERVAL = Duration.seconds(15);
 
-/** What the service worker posts when a notification is tapped (`apps/web/public/sw.js`). */
 const OpenRequest = Schema.Struct({
   type: Schema.Literal("open"),
   url: Schema.String,
@@ -24,7 +18,6 @@ const OpenRequest = Schema.Struct({
 
 const decodeOpenRequest = Schema.decodeUnknownOption(OpenRequest);
 
-/** `url` when it is a same-origin path; anything else opens nothing. */
 export const sameOriginPath = (url: string): Option.Option<string> =>
   url.startsWith("/") && !url.startsWith("//")
     ? Option.some(url)
@@ -60,11 +53,6 @@ const presenceReports = (
     Stream.mapEffect(() => reportPresence({ deviceId, threadId }))
   );
 
-/**
- * The push toggle's subscriptions, each keyed on what it depends on: the load's re-check (once due,
- * with the socket and the key), presence reports for the epoch's client and the thread on screen,
- * the badge count the root last said, and the service worker's open requests.
- */
 export const subscriptions = (
   model: Model,
   context: PushContext

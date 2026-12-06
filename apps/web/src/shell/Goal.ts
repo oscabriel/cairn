@@ -1,9 +1,3 @@
-// The goal on a thread (plan wave 6, 6H; surfaces note S1; ADR 0026): a goal is a thread with
-// criteria, the project thread first among them. This module reads the goal from the thread's
-// documents and draws the chat header's goal chip, which counts its criteria as the thread's
-// `cairn.goal` records them ("2 of 4 met") and opens the goal panel. The panel itself is
-// `GoalPanel.ts`, its own chunk: a cold load never draws it (`page/Chunks.ts`).
-
 import type { GoalProgress } from "@cairn/client-logic/GoalProgress";
 import {
   goalOf,
@@ -35,28 +29,20 @@ import type { GoalPanelState } from "./Model.ts";
 
 type H = Html.H<Message>;
 
-/** The panel's id, which the header's chip controls. */
 export const GOAL_PANEL_ID = "goal-panel";
 
-// ---------------------------------------------------------------------------------------------
-// What the chip and the panel read
-
-/** The goal of the open thread, as its documents hold it. */
 export interface GoalInputs {
   readonly threadId: ThreadId;
   readonly goal: GoalDocument;
-  /** The criteria counted from the goal document: what the chip says. */
   readonly tally: GoalTally;
   readonly progress: GoalProgress;
 }
 
-/** The open thread's documents, once the thread page holds the routed thread. */
 export interface ThreadDocsInput {
   readonly threadId: ThreadId;
   readonly docs: Readonly<Record<string, Schema.Json>>;
 }
 
-/** What the goal is read from: the route, the shell, and the open thread's documents. */
 export interface GoalSource {
   readonly route: AppRoute;
   readonly shell: Option.Option<ShellSnapshot>;
@@ -71,9 +57,6 @@ interface Memo {
   readonly inputs: Option.Option<GoalInputs>;
 }
 
-// One entry: the inputs last derived, kept while the shell and the documents they read are the
-// same objects, so a keystroke in the composer derives nothing and the chip keeps its drawing. Held
-// outside the Model on purpose, as the work panel's memo is.
 const memo = new Map<"last", Memo>();
 
 const NO_DOCS: Readonly<Record<string, Schema.Json>> = {};
@@ -105,10 +88,6 @@ const deriveInputs = (
   );
 };
 
-/**
- * The goal the routed thread holds; none off a thread's page, or for a thread with no criteria.
- * The thread page's documents count only once they are the routed thread's.
- */
 export const goalInputsOf = (source: GoalSource): Option.Option<GoalInputs> => {
   const { route } = source;
 
@@ -144,9 +123,6 @@ export const goalInputsOf = (source: GoalSource): Option.Option<GoalInputs> => {
   return inputs;
 };
 
-// ---------------------------------------------------------------------------------------------
-// Pieces
-
 const STATE_LOOK: Readonly<
   Record<CriterionState, { readonly tone: Tone; readonly mark: StatusMark }>
 > = {
@@ -155,7 +131,6 @@ const STATE_LOOK: Readonly<
   open: { tone: "neutral", mark: "todo" },
 };
 
-/** A criterion's or the goal's state as its mark, in its tone: the only colour the panel draws. */
 export const stateMark = (h: H, state: CriterionState) =>
   h.span
     .class(
@@ -163,21 +138,11 @@ export const stateMark = (h: H, state: CriterionState) =>
     )
     .children(statusGlyph(h, STATE_LOOK[state].mark, "regular"));
 
-// ---------------------------------------------------------------------------------------------
-// The header's chip and the panel
-
-/** What the header's chip and the panel are drawn from: the routed thread's goal. */
 export interface GoalViewInputs {
   readonly inputs: Option.Option<GoalInputs>;
-  /** The window is `lg` or wider: the panel is a column beside the chat, not a modal sheet. */
   readonly isWide: boolean;
 }
 
-/**
- * The chat header's goal chip, on a thread with criteria: its met count as the goal document
- * records it ("2 of 4 met"; "2/4" on a phone), its mark summing the goal. It shows or hides the
- * panel.
- */
 export const goalChipView = (
   h: H,
   panel: GoalPanelState,

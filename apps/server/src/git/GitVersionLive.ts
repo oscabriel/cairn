@@ -1,14 +1,8 @@
-// Git's version for the brain's coding tools, asked once through Node's git when the layer is built.
-
 import { Effect, Layer } from "effect";
 
 import { GitVersion } from "../brain/GitVersion.ts";
 import { Git } from "./Git.ts";
 
-/**
- * `git version` through Node's git. A git that cannot run reports its failure in the line, and the
- * coding tools leave the trailer off.
- */
 export const GitVersionLive = Layer.effect(
   GitVersion,
   Effect.gen(function* () {

@@ -1,9 +1,3 @@
-// The `model-health` extension under a real pi-durable Harness over pi-ai's faux provider, with
-// retries on (two retries, a millisecond apart): a request records one outcome however many
-// attempts it took. A transient failure that a retry mends records only the success; a request
-// whose retries run out records one failure, not three; a failure pi-durable does not retry (a
-// revoked key) and a transient one with retries off each record one failure at once.
-
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import {
@@ -35,14 +29,12 @@ const RETRIES_ON: HarnessSettings = {
 
 const RETRIES_OFF: HarnessSettings = { retry: { enabled: false } };
 
-/** A transient failure pi-ai's `isRetryableAssistantError` takes as retryable. */
 const transient = () =>
   fauxAssistantMessage("", {
     stopReason: "error",
     errorMessage: "fetch failed: ECONNRESET",
   });
 
-/** An auth failure pi-ai never retries. */
 const revoked = () =>
   fauxAssistantMessage("", {
     stopReason: "error",
@@ -51,14 +43,8 @@ const revoked = () =>
 
 const answer = () => fauxAssistantMessage("hi");
 
-/** Each outcome's tag, in the order recorded. */
 type Recorded = Array<readonly [provider: string, tag: HealthOutcome["_tag"]]>;
 
-/**
- * Runs one request through a Harness whose model answers `steps` in turn, with the feed installed
- * over a `ModelHealth` that only notes what it is told. Returns what was recorded and how many
- * attempts the provider saw.
- */
 const runRequest = (
   settings: HarnessSettings,
   steps: ReadonlyArray<FauxResponseStep>
@@ -89,7 +75,6 @@ const runRequest = (
       settings: () => settings,
     });
 
-    // Built in the test's scope, so the feed's runtime outlives the Harness.
     const feed = Context.get(
       yield* Layer.build(
         ModelHealthFeed.layer.pipe(Layer.provide([health, source]))

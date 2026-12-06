@@ -1,7 +1,3 @@
-// The reach tables' own rules (migrations 0010 and 0011), on a migrated in-memory cairn.sqlite: an
-// artifact key is held by one row; a live portal holds its name and port until it is removed or
-// stopped; states and stop reasons are closed sets.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit } from "effect";
 import { SqlClient } from "effect/sql";
@@ -70,7 +66,6 @@ describe("reach tables", () => {
           )
         );
 
-        // A stopped portal keeps its name (Start reruns it) but not its port.
         yield* portal("p4", "old--cairn", 3105, "stopped", "expired");
         yield* portal("p5", "new--cairn", 3105, "opening");
         assert.isTrue(

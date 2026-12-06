@@ -1,10 +1,3 @@
-// The shell's logic, over the shell fixture: the rail's projects and marks, the selected
-// project and its project thread's running list with each row's status from the one thread-state
-// function, the header's word for the open thread, and the update's navigation, refresh and scratch
-// flows (what it asks the root for, and the turns and commands it mints). The rail follows the
-// hero's project (U-21), the "Previous" fold reads and opens earlier project threads read only
-// (ADR 0048), and the menus rename and remove (U-10).
-
 import {
   asking,
   NOW,
@@ -77,11 +70,9 @@ const threadOf = (id: string) => {
   return found;
 };
 
-/** Each managed row's status word, the first part of its quiet line. */
 const words = (rows: ReadonlyArray<{ readonly meta: string }>) =>
   rows.map(({ meta }) => meta.split(" · ")[0]);
 
-/** The managed row of `threadId`, drawn as the open one. */
 const openRow = (threadId: string) =>
   Locator.and(
     Locator.attr("data-thread-item", threadId),
@@ -174,7 +165,6 @@ describe("the rail and the project's list", () => {
       }
     );
 
-    // A child that asks is lifted above newer live ones.
     const older = shellModelOn(
       AppRoute.Thread({ params: { threadId: PROJECT_THREAD } })
     );
@@ -201,7 +191,6 @@ describe("the rail and the project's list", () => {
       [rowId(2), rowId(5), rowId(3)]
     );
 
-    // Bounded: each group shows six rows, then twelve more per Show more.
     const many = {
       ...older,
       context: {
@@ -262,7 +251,6 @@ describe("the rail and the project's list", () => {
       Option.some(rowId(6))
     );
 
-    // A finished child opened from the work panel's Previous rests in the fold, folded.
     runDrawn(
       (h) => [sidebarList(h, sidebarContentOf(onResting))],
       (scene) => {
@@ -276,7 +264,6 @@ describe("the rail and the project's list", () => {
       }
     );
 
-    // Eight newer working children push an older working one past the first six.
     const older = shellModelOn(
       AppRoute.Thread({ params: { threadId: rowId(3) } })
     );
@@ -396,8 +383,6 @@ describe("the shell's update", () => {
       Message.ClickedProject({ projectId: MYR })
     );
 
-    // Myr has no project thread: a draft of its own opens with myr as its project, so the first
-    // message launches there and never archives the thread of the project the user came from.
     assert.isUndefined(toMyr.event);
     assert.deepStrictEqual(toMyr.model.selectedProjectId, Option.some(MYR));
 
@@ -514,9 +499,6 @@ describe("the shell's update", () => {
     ).model;
 
     assert.isTrue(shown.scratch.isOpen);
-    // Each overlay is a dialog that moves focus in as it mounts and back as it leaves
-    // (`ui/Sheet.ts`); a focus Command from here would land first and become the place
-    // focus goes back to.
     assert.deepStrictEqual(
       [
         update(onProjectThread, Message.PressedScratchShortcut()),
@@ -565,7 +547,6 @@ describe("the shell's update", () => {
     assert.isTrue(
       Option.isNone(update(withMenu, Message.PressedEscape()).model.menu)
     );
-    // A props change the root made sends `ChangedProps`, which changes nothing by itself.
     assert.strictEqual(update(both, Message.ChangedProps()).model, both);
   });
 
@@ -608,7 +589,6 @@ describe("the shell's update", () => {
       "a send to the held thread changes nothing"
     );
 
-    // A launch that did not start lets its thread go; another thread's failure does not.
     assert.deepStrictEqual(
       forgetScratchLaunch(rowId(92))(adopted.model).model.scratch.threadId,
       Option.some(SCRATCH_THREAD)
@@ -664,7 +644,6 @@ describe("the shell's stale answers and overlays", () => {
       },
     };
 
-    // Another tab pressed Clear: the brain deleted the thread and its row left the shell.
     const cleared = inform(holding, {
       ...holding.context,
       shell: Option.some(withoutScratchRow),
@@ -674,7 +653,6 @@ describe("the shell's stale answers and overlays", () => {
       Option.isNone(cleared.model.scratch.threadId),
       "the overlay still holds the cleared thread, so its composer would send to it"
     );
-    // The fold's first read of the project's earlier project threads goes out beside it.
     assert.deepStrictEqual(
       (cleared.commands ?? [])
         .filter(
@@ -684,7 +662,6 @@ describe("the shell's stale answers and overlays", () => {
       [["cairn/shell/SaveScratch", { threadId: Option.none() }]]
     );
 
-    // A thread launched here whose row has not shown yet (its launch is on its way) is kept.
     const launched = rowId(91);
 
     const launching = inform(
@@ -799,7 +776,6 @@ describe("the shell's stale answers and overlays", () => {
       ({ model: typed } = update(typed, message));
     }
 
-    // Another device archived the project thread: its row left the shell.
     const gone = inform(typed, {
       ...typed.context,
       shell: Option.some({
@@ -848,7 +824,6 @@ describe("the hero and the rail agree on the project (U-21)", () => {
     );
     assert.strictEqual(headerContentOf(told).title, "myr");
 
-    // Off the hero the draft's project no longer leads.
     const onThread = inform(told, {
       ...told.context,
       route: AppRoute.Thread({ params: { threadId: PROJECT_THREAD } }),
@@ -881,14 +856,12 @@ describe("the hero and the rail agree on the project (U-21)", () => {
   });
 });
 
-/** An earlier project thread of cairn's. */
 const earlier = shellRow(40, {
   projectId: CAIRN,
   title: "Last week's project thread",
   archivedAt: Option.some(NOW),
 });
 
-/** The project thread's page once the shell is told it, with the fold's first read asked. */
 const withFoldAsked = () => {
   const told = inform(onProjectThread, onProjectThread.context);
 
@@ -911,14 +884,12 @@ describe("the Previous fold (ADR 0048)", () => {
     });
     assert.isTrue(model.previous.isLoading);
 
-    // Told the same again, nothing more is read.
     assert.isUndefined(
       (inform(model, model.context).commands ?? []).find(
         (command) => command.name === "cairn/shell/FetchPreviousThreads"
       )
     );
 
-    // A refresh moves the mark: the fold reads again.
     const refreshed = inform(model, {
       ...model.context,
       shell: Option.some({
@@ -976,7 +947,6 @@ describe("the Previous fold (ADR 0048)", () => {
       ).isOpen
     );
 
-    // An answer to a read asked before the last one is dropped.
     assert.strictEqual(
       update(
         some,
@@ -1025,7 +995,6 @@ describe("the Previous fold (ADR 0048)", () => {
     assert.deepStrictEqual(header.role, Option.some("earlier project thread"));
     assert.isFalse(header.canRefresh);
     assert.isTrue(Option.isNone(header.menu));
-    // The project it belonged to stays selected, and its row reads as the open page.
     assert.strictEqual(Option.getOrThrow(selectedProjectOf(opened)).id, CAIRN);
     assert.isTrue(
       Option.getOrThrow(sidebarContentOf(opened).previous).rows[0]?.isOpen ===
@@ -1038,7 +1007,6 @@ describe("the Previous fold (ADR 0048)", () => {
       Events.RequestedNavigate({ url: `/t/${PROJECT_THREAD}` })
     );
 
-    // A live thread is never read only.
     assert.isFalse(isEarlierThreadOpen(onProjectThread));
   });
 
@@ -1059,7 +1027,6 @@ describe("the Previous fold (ADR 0048)", () => {
       })
     ).model;
 
-    // Opened `other` from the fold, then Back to `earlier` (the route moves; no click).
     const clicked = update(
       read,
       Message.ClickedPreviousThread({ thread: other })
@@ -1082,7 +1049,6 @@ describe("the Previous fold (ADR 0048)", () => {
       ]
     );
 
-    // A refresh that replaced the project thread, then Back to it: the fold holds it, no click.
     const backFromRefresh = inform(read, {
       ...read.context,
       route: AppRoute.Thread({ params: { threadId: other.id } }),
@@ -1092,7 +1058,6 @@ describe("the Previous fold (ADR 0048)", () => {
   });
 
   it("asks the brain about a thread a reload or a link opened that neither the shell nor the fold holds", () => {
-    // An earlier project thread of myr's, while the fold reads cairn's (the hero's default).
     const myrs = shellRow(44, {
       projectId: MYR,
       title: "myr's last project thread",
@@ -1112,7 +1077,6 @@ describe("the Previous fold (ADR 0048)", () => {
     assert.deepStrictEqual(asked?.args, { threadId: myrs.id });
     assert.isFalse(isEarlierThreadOpen(told.model));
 
-    // Told again before the answer, it is not asked twice.
     assert.isUndefined(
       (inform(told.model, told.model.context).commands ?? []).find(
         (command) => command.name === "cairn/shell/LookUpEarlierThread"
@@ -1131,8 +1095,6 @@ describe("the Previous fold (ADR 0048)", () => {
     assert.strictEqual(headerContentOf(answered).title, myrs.title);
     assert.strictEqual(Option.getOrThrow(selectedProjectOf(answered)).id, MYR);
 
-    // A thread the brain says is not an earlier one (a launch the shell has not shown yet) keeps
-    // its composer.
     const launching = update(
       told.model,
       Message.LookedUpEarlierThread({
@@ -1143,7 +1105,6 @@ describe("the Previous fold (ADR 0048)", () => {
 
     assert.isFalse(isEarlierThreadOpen(launching));
 
-    // A thread the shell holds is never asked about.
     assert.isUndefined(
       (inform(onProjectThread, onProjectThread.context).commands ?? []).find(
         (command) => command.name === "cairn/shell/LookUpEarlierThread"
@@ -1173,7 +1134,6 @@ describe("the Previous fold (ADR 0048)", () => {
     assert.isTrue(reopened.model.previous.isOpen);
     assert.isTrue(Option.isNone(reopened.model.previous.failure));
 
-    // Opening it with nothing wrong reads nothing.
     assert.isUndefined(
       update(model, Message.ClickedPreviousThreads()).commands?.[0]
     );
@@ -1225,7 +1185,6 @@ describe("the Previous fold (ADR 0048)", () => {
   });
 });
 
-/** The rename or remove a step sent to the brain, if any. */
 const dispatched = (result: UpdateReturn) =>
   (result.commands ?? []).find(
     (command) => command.name === "cairn/shell/DispatchManage"
@@ -1250,7 +1209,6 @@ describe("the project and thread menus (U-10)", () => {
     assert.isTrue(Option.isNone(asked.menu));
     assert.strictEqual(Option.getOrThrow(asked.manage).text, "cairn");
 
-    // An empty name is refused here.
     const emptied = update(
       update(asked, Message.ChangedManageText({ value: "  " })).model,
       Message.ClickedConfirmManage()
@@ -1318,7 +1276,6 @@ describe("the project and thread menus (U-10)", () => {
     assert.isTrue(Option.isNone(done.model.manage));
     assert.deepStrictEqual(done.event, Events.RequestedNavigate({ url: "/" }));
 
-    // Removing a project whose page is not open stays where it is.
     const other = update(
       onProjectThread,
       Message.CompletedManage({
@@ -1362,7 +1319,6 @@ describe("the project and thread menus (U-10)", () => {
       dispatched(update(renaming, Message.ClickedConfirmManage())),
       { action: rename, text: threadOf(managedId).title }
     );
-    // Escape reaches the dialog as its Cancel (`ui/Sheet.ts`).
     assert.isTrue(
       Option.isNone(
         update(renaming, Message.ClickedCancelManage()).model.manage
@@ -1380,7 +1336,6 @@ describe("the project and thread menus (U-10)", () => {
     assert.isTrue(
       Option.isNone(update(menu, Message.PressedEscape()).model.menu)
     );
-    // A second click on its button closes it.
     assert.isTrue(
       Option.isNone(
         update(

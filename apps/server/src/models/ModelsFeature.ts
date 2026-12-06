@@ -1,12 +1,3 @@
-// The models feature's manifest (ADR 0053): the models a thread runs on, their health and their
-// sign-ins, and the Claude bridge's place in the brain. Everything it registers with the brain and
-// the app is listed here, and `Features.ts` lists this manifest.
-//
-// `BridgeCwd.layer` is the reference the app gives the bridge stop hook, so the memo map builds
-// one. `ModelHealth` and `SettingsStore`, which the health feed and the `models` tool read, are the
-// root's (`ModelHealthLive`, `SettingsLive`), as is the `BridgeProvider` the plan's windows come
-// from.
-
 import { Layer } from "effect";
 
 import { ExtensionOrder } from "../brain/Extensions.ts";
@@ -22,7 +13,6 @@ import { ModelsTool } from "./ModelsExtension.ts";
 import { ModelSpecs } from "./ModelSpecs.ts";
 import { ResultTool } from "./ResultTool.ts";
 
-/** What the models feature registers. */
 export const ModelsFeature = {
   name: "models",
   extensionSources: [

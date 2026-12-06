@@ -1,10 +1,3 @@
-// A development brain, started by `tools/dev.ts`: a free loopback port unless `CAIRN_PORT` names
-// one, `CAIRN_*` settings only (never the deployed brain's `cairn.json`), and the loopback-owner
-// identity, so the page Vite serves needs no Caddy and no copied header. `CAIRN_ORIGIN` must be the
-// Vite origin (the guard checks Origin and Host against it). Pretty log lines. The harness is the
-// scripted one with a demo thread (`DevDemo.ts`), or with `--models real` pi-durable over the user's
-// API models (pi's model runtime, read-only over `~/.pi/agent`).
-
 import { parseArgs } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
@@ -50,8 +43,6 @@ const DevLayer = App.pipe(
   Layer.provide(PiHost.layerEmpty),
   Layer.provide(ModelHealthLive),
   Layer.provide(SettingsLive),
-  // Portals as `cairn-dev-portal-*` units on ports 38200 to 38299, apart from production's and the
-  // judges'; artifacts and portal porches go to a fake porch in a temp folder.
   Layer.provide(ReachLive),
   Layer.provide(ReachMachine.layerFakePorch),
   Layer.provide(

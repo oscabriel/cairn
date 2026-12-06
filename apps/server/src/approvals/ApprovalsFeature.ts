@@ -1,7 +1,3 @@
-// The approvals feature's manifest (ADR 0053): the approval ledger's records and the `ask_user`
-// tool (ADR 0013, ADR 0029). Everything it registers with the brain and the app is listed here, and
-// `Features.ts` lists this manifest.
-
 import { Layer } from "effect";
 
 import { bootRepair, placed, RepairOrder } from "../BootRepair.ts";
@@ -12,7 +8,6 @@ import {
 } from "./ApprovalLedger.ts";
 import { askUserSource } from "./AskUserTool.ts";
 
-/** What the approvals feature registers. */
 export const ApprovalsFeature = {
   name: "approvals",
   extensionSources: [askUserSource],

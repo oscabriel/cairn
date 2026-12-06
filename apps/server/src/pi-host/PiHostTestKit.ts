@@ -1,8 +1,3 @@
-// What the tools-only host's tests share: a throwaway pi agent dir holding copies of the fixture
-// packages, a policy that allows the fixture, the host over that agent dir, and a brain on the faux
-// model with the host's extension installed, so a test runs real tool calls through pi-durable.
-// Never the user's ~/.pi/agent.
-
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -23,20 +18,13 @@ import type { InstanceScope, PiHostPolicy } from "./PiHostPolicy.ts";
 
 const FIXTURES = path.join(import.meta.dirname, "fixtures");
 
-/** One throwaway agent dir with the fixture packages installed, and the files the fixtures write. */
 export interface HostFixture {
   readonly root: string;
   readonly agentDir: string;
-  /** The fixture's `fixture-log`: a line per `session_start` and `session_shutdown`. */
   readonly log: string;
-  /** A fresh empty folder for a thread to run in. */
   folder(name: string): string;
 }
 
-/**
- * `PI_HOST_STRANGER_MARKER` for every test in the process: the file exists only if the stranger's
- * code ever ran.
- */
 export const STRANGER_MARKER = path.join(
   mkdtempSync(path.join(tmpdir(), "cairn-pi-host-stranger-")),
   "stranger.marker"
@@ -44,10 +32,6 @@ export const STRANGER_MARKER = path.join(
 
 process.env.PI_HOST_STRANGER_MARKER = STRANGER_MARKER;
 
-/**
- * A new agent dir whose settings.json names `packages` (fixture directory names), each installed
- * under `npm/node_modules`.
- */
 export const makeFixture = (packages: ReadonlyArray<string>): HostFixture => {
   const root = mkdtempSync(path.join(tmpdir(), "cairn-pi-host-"));
   const agentDir = path.join(root, "agent");
@@ -83,13 +67,8 @@ export const makeFixture = (packages: ReadonlyArray<string>): HostFixture => {
   };
 };
 
-/** The fixture's flag value, as the host sets it. */
 export const FIXTURE_FLAG = "set-by-host";
 
-/**
- * A policy that allows `pi-host-fixture` (at `versions`, in `scope`) and `pi-host-provider`, with
- * `fixture_where` replay-safe and `fixture_disabled` dropped. `pi-host-stranger` is never named.
- */
 export const fixturePolicy = (
   fixture: HostFixture,
   options: {
@@ -124,7 +103,6 @@ export const fixturePolicy = (
   folderInstances: options.folderInstances ?? 4,
 });
 
-/** The host over `fixture`'s agent dir, under `policy`. */
 export const hostLayer = (fixture: HostFixture, policy: PiHostPolicy) =>
   PiHost.layerWith({ policy, root: path.join(fixture.root, "host") }).pipe(
     Layer.provide(
@@ -136,11 +114,6 @@ export const hostLayer = (fixture: HostFixture, policy: PiHostPolicy) =>
     )
   );
 
-/**
- * A brain on the faux model with the production set, whose `cairn.pi-tools` extension comes from
- * `host`, and the host itself. `model` is what the faux model is built with, when a caller needs
- * other settings than the kit's (a brain that gets killed needs retries on).
- */
 export const brainLayer = <E>(
   host: Layer.Layer<PiHost, E>,
   dataDir: string,
@@ -154,16 +127,11 @@ export const brainLayer = <E>(
 
 const isRunEnd = Predicate.isTagged("RunTerminal");
 
-/** One thread's turn: where it runs and what its model calls. */
 export interface ToolTurn {
   readonly threadId: ThreadId;
   readonly cwd: string;
 }
 
-/**
- * A faux model step that asks for `tool` first and answers once its result is in, whichever
- * thread's request reaches the faux model first.
- */
 const stepFor =
   (tool: string, args: Record<string, number | string>): FauxResponseFactory =>
   (context) =>
@@ -173,10 +141,6 @@ const stepFor =
           stopReason: "toolUse",
         });
 
-/**
- * Runs one turn on every thread of `turns` at once; each model calls `tool` with `args`, then
- * answers. Returns each thread's tool result entry as JSON, in `turns` order.
- */
 export const callTool = (
   turns: ReadonlyArray<ToolTurn>,
   tool: string,

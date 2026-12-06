@@ -13,7 +13,6 @@ describe("a program record's code", () => {
 
   it("counts UTF-8 bytes, so a program the wire would cut is refused at ask time", () => {
     const ascii = "x".repeat(WIRE_STRING_LIMIT_BYTES);
-    // Three bytes each: 10,922 of them fit, 10,923 do not, far below the character count.
     assert.deepStrictEqual(
       [
         fits({ type: "program", code: ascii }),

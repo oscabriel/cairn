@@ -1,9 +1,3 @@
-// Judges the brain's model source: the listing (available models, extra providers shown disabled
-// when signed out, refused and turned-off providers hidden), pi's defaults against what is
-// available with thinking clamps, the catalog over a faux model source, and the real layer over a
-// fixture agent dir with providers arriving through `ExtraProviders` (registered natively, listed,
-// and given D7's compaction override in the run settings).
-
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -148,7 +142,6 @@ describe("PiModelSource over a faux model source", () => {
         [[FAUX_MODEL.provider, FAUX_MODEL.modelId]]
       );
       assert.deepStrictEqual(catalog.defaults.model, FAUX_MODEL);
-      // pi-ai's faux models reason up to `high`.
       assert.isFalse(catalog.models[0]?.thinkingLevels.includes("max"));
     }).pipe(
       Effect.provide(

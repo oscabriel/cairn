@@ -4,7 +4,6 @@ import { Option } from "effect";
 
 import { hasLiveChildren, tallyOf, tallyOfRegistry } from "./SubagentTally.ts";
 
-/** A registry item with only the fields the tally reads; every settlement delivered by default. */
 const item = (
   status: string,
   outcomes: ReadonlyArray<string> = [],

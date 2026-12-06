@@ -70,8 +70,6 @@ describe("ShellStreamItem on the wire", () => {
   });
 
   it("reads a phase 1 row from `threads.shell_json` with the phase 2 defaults and writes their keys back", () => {
-    // A row as phase 1 stored it: no lineage, subagents, goal, spend or pendingCount, and a
-    // pending request with no origin.
     const phase1Row = {
       id: "0199f0c2-6a4e-7d4c-9a6b-2b9a1f3c4d5e",
       projectId: "prj_1",

@@ -1,7 +1,3 @@
-// The load module's rules: when a page reloads for a new build (once per server build, never
-// without boot JSON), what counts as a request before interactive, and the page build read from the
-// boot JSON the server inlines.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { vi } from "vitest";
@@ -17,7 +13,6 @@ import {
   shouldReload,
 } from "./StaleBuild.ts";
 
-/** What `GET /api/build` answers for a server on build `bbbbbbbbbbbb`. */
 const buildAnswer = () => Response.json({ build: "bbbbbbbbbbbb" });
 
 describe("stale build", () => {
@@ -71,7 +66,6 @@ describe("stale build", () => {
         document.head.append(element);
         sessionStorage.removeItem(RELOADED_FOR_KEY);
 
-        // The route's answer, as `apps/server/src/http/Build.ts` writes it (its test asks the same path).
         const fetchBuild = vi
           .fn<typeof fetch>()
           .mockResolvedValueOnce(buildAnswer())
@@ -82,7 +76,6 @@ describe("stale build", () => {
         const reload = vi.spyOn(location, "reload").mockReturnValue();
 
         yield* checkServerBuild;
-        // The page did not reload after all (the tab kept it): the same build never reloads twice.
         yield* checkServerBuild;
 
         const asked = fetchBuild.mock.calls.map(([input]) => input);

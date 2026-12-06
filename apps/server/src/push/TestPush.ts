@@ -1,9 +1,3 @@
-// Ported in intent from cairn-v1, spikes/05-signin/send-push.ts at 1a5cd4a: one test push to every
-// subscribed device, to prove the whole path to a locked phone. Changed: it reads the deployed
-// brain's own files without writing them (`push.json`, which only the brain makes, and
-// `cairn.sqlite` opened read only), waits for the first subscription, and reports each push
-// service's answer by host, never by endpoint path.
-
 import path from "node:path";
 
 import { SqliteClient } from "@effect/sql-sqlite-node";
@@ -23,23 +17,18 @@ import { endpointHost, PushSubscriptions } from "./PushSubscriptions.ts";
 import { Vapid, VAPID_FILE } from "./Vapid.ts";
 import { WebPush } from "./WebPush.ts";
 
-/** How one device's push service answered; status 0 when nothing came back. */
 export interface TestPushResult {
   readonly host: string;
   readonly status: number;
 }
 
-/** The test push could not start: no key yet, or no device subscribed in time. */
 export class TestPushError extends Schema.TaggedError<TestPushError>()(
   "TestPushError",
   { message: Schema.String }
 ) {}
 
-/** Options for one test run. */
 export interface TestPushOptions {
-  /** How long to wait for the first subscription. */
   readonly wait: Duration.Duration;
-  /** The same-origin path a tap opens. */
   readonly url: string;
 }
 
@@ -90,11 +79,6 @@ const sendToEveryDevice = (options: TestPushOptions) =>
     );
   });
 
-/**
- * Sends one test push to every device subscribed in the deployed brain's `cairn.sqlite`, signed with
- * its `push.json`. Writes nothing: `push.json` must exist already (the brain makes it), and the
- * database is opened read only. Needs `ServerConfig` and `FileSystem`.
- */
 export const sendTestPush = Effect.fn("TestPush.sendTestPush")(function* (
   options: TestPushOptions
 ) {
@@ -102,7 +86,6 @@ export const sendTestPush = Effect.fn("TestPush.sendTestPush")(function* (
   const fs = yield* FileSystem.FileSystem;
   const vapidFile = path.join(config.configDir, VAPID_FILE);
 
-  // Checked before `Vapid.layer` builds, because that layer would make a key.
   const hasKey = yield* fs
     .exists(vapidFile)
     .pipe(Effect.orElseSucceed(() => false));

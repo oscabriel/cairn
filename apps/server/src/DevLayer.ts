@@ -1,7 +1,3 @@
-// The development brain's harness: the scripted harness (echoing model, in-memory store) behind
-// the seam, the dev default (`dev-main.ts`), and the scripted brain judges and tests run the app
-// over. A test double: the deployed brain never loads this module.
-
 import { Effect, Layer } from "effect";
 
 import { HarnessBoot, withCatalog } from "./AppLayer.ts";
@@ -14,10 +10,6 @@ import { BudgetSources } from "./usage/BudgetSources.ts";
 import { GoalBook } from "./verdicts/GoalBook.ts";
 import { WorkflowStops } from "./workflows/WorkflowStop.ts";
 
-/**
- * The scripted harness (echoing model, in-memory store) behind the seam: the dev default. The
- * picker's catalog and the title model see the faux model.
- */
 export const ScriptedBrain = Layer.mergeAll(
   Layer.succeed(HarnessBoot, HarnessBoot.of({ resume: Effect.void })),
   EventReactors.layerOff,

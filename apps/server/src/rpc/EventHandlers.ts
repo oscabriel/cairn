@@ -1,15 +1,9 @@
-// `workflow.eventStatus`: each durable event reactor's lag, last success and last failure, for the
-// settings page (ADR 0033). A brain that is reopening or closing answers `Unavailable`, as does a
-// read cut off by the Harness closing; any other failed read is logged and answers `Internal`,
-// without pi-durable's text.
-
 import { Internal, Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { Effect } from "effect";
 
 import { EventReactors } from "../brain/EventReactors.ts";
 
-/** `workflow.eventStatus`'s answer: the host's status, its failures as public errors. */
 export const answerEventStatus = (status: EventReactors["Service"]["status"]) =>
   status.pipe(
     Effect.catchTags({
@@ -40,7 +34,6 @@ export const answerEventStatus = (status: EventReactors["Service"]["status"]) =>
     })
   );
 
-/** `workflow.eventStatus`. Needs `EventReactors`. */
 export const EventHandlers = CairnRpcs.toLayerHandler(
   "workflow.eventStatus",
   EventReactors.useSync((reactors) => () => answerEventStatus(reactors.status))

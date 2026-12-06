@@ -1,38 +1,3 @@
-// Ported from elidickinson/pi-claude-bridge, src/index.ts `streamClaudeAgentSdk` (lines 1766-2212),
-// with `deliverToolResults`, `buildMcpServers` and the orphaned-result path (lines 1035-1089,
-// 1631-1721), at 874fa7c2678456336f23b64e784e2057e608d83e, by way of cairn-v1
-// apps/server/src/claude/conversation.ts at 1a5cd4a56e84bfb187940428d144b584d2e084b0. Behaviour kept:
-// a held query takes the tool results it is waiting for (a steer written first, so Claude Code drains
-// it at the tool boundary); results and handlers meet in two maps whichever arrives first; only a real
-// abort kills a held query; a kill resolves every waiting handler, fails the input, interrupts and
-// closes. Changed: one conversation per pi provider session id with no module state; an Effect state
-// machine whose mutations run under one lock; the resume decision table (`ClaudeResume`) replaces
-// v1's native resume, fork and rebuild; a finished child stays alive and takes the next prompt; a
-// generating child holds a `ClaudeSlots` permit; a stall watchdog fails a silent turn, and a child
-// held on a tool call with no provider call open dies at its own time to live.
-//
-// MIT License
-//
-// Copyright (c) 2026 Eli Dickinson
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
 import type { Api, Message, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 import {
   Clock,
@@ -97,66 +62,38 @@ import { extractToolResults } from "./ClaudeToolResults.ts";
 import type { ConversationMessage } from "./ClaudeTranscript.ts";
 import { toBridgeContext } from "./ClaudeTranscript.ts";
 
-/** One provider call routed to a conversation. */
 export interface ConversationCall {
   readonly model: Model<Api>;
-  /** pi's transcript as it sent it, system messages included. */
   readonly messages: ReadonlyArray<Message>;
   readonly reasoning: Option.Option<ThinkingLevel>;
   readonly signal: Option.Option<AbortSignal>;
   readonly sink: TurnSink;
 }
 
-/** Where a conversation's children run, as the brain noted it. */
 export interface ConversationPlace {
-  /** The realpath of the conversation's working directory. */
   readonly cwd: string;
 }
 
-/** Why a child is being killed. `closing` (shutdown) leaves its session resumable as it is. */
 export type KillKind = "abort" | "closing" | "failed";
 
-/** What a conversation needs from the bridge that owns it. */
 export interface ConversationDeps {
   readonly piSessionId: string;
-  /** The conversation's place, read at each call. */
   readonly place: Effect.Effect<ConversationPlace>;
-  /** Whether shutdown has begun, so an `AbortError` means `closing`. */
   readonly closing: Effect.Effect<boolean>;
-  /** Every plan-window reading a child reports. */
   onRateLimit(info: RateLimitInfo): Effect.Effect<void>;
-  /** Runs an Effect from a platform callback (an abort signal's listener). */
   runCallback(effect: Effect.Effect<void>): void;
-  /**
-   * Records tool calls the bridge answered itself instead of pi (a killed child's calls). A killed
-   * child can write that answer into its transcript, and a resume must not take it for pi's. The
-   * bridge keeps them, not the conversation, which may be let go before pi answers.
-   */
   release(toolUseIds: ReadonlyArray<string>): Effect.Effect<void>;
-  /** The tool calls the bridge answered itself, newest kept. */
   readonly released: Effect.Effect<ReadonlySet<string>>;
 }
 
-/** One pi conversation's side of Claude Code. */
 export interface ClaudeConversation {
-  /**
-   * Runs one provider call into its sink, which it always ends. When the turn ends on a tool call,
-   * it also waits until the held query is answered or dies, so the conversation stays alive.
-   */
   call(call: ConversationCall): Effect.Effect<void>;
-  /**
-   * Kills the child for a run stopped at `stoppedAt` (clock millis), unless a later run has it: a
-   * provider call is open on it (that call ends by its own abort signal), or it has been held on a
-   * tool call since after the stop.
-   */
   stop(stoppedAt: number): Effect.Effect<void>;
-  /** Whether a child is alive now. */
   readonly alive: Effect.Effect<boolean>;
 }
 
 type TurnOutcome = "tool-use" | "done" | "failed";
 
-/** A child's state; every field is read and written under the conversation's lock. */
 interface Child {
   readonly scope: Scope.Closeable;
   readonly query: ClaudeQuery;
@@ -168,61 +105,42 @@ interface Child {
   readonly pendingCalls: Map<string, Deferred.Deferred<ClaudeToolResult>>;
   readonly pendingResults: Map<string, ClaudeToolResult>;
   ccSessionId: Option.Option<string>;
-  /** The instructions the session holds once its last prompt was written. */
   held: HeldState;
-  /** pi's conversation messages before the reply being produced: the stamp's history. */
   prior: ReadonlyArray<ConversationMessage>;
   killed: Option.Option<KillKind>;
   idle: boolean;
   permit: boolean;
   turn: Option.Option<Deferred.Deferred<TurnOutcome>>;
   heldWait: Option.Option<Deferred.Deferred<true>>;
-  /** When the child was last held on a tool call, in clock millis. */
   heldSince: number;
-  /** The current turn's gate in front of pi's sink: it holds a reply's `done` until the entry is written. */
   doneGate: Option.Option<DoneGate>;
   lastActivity: number;
   quietUntil: number;
 }
 
-/** The child a tool handler answers for, set once the child exists. */
 interface ChildHolder {
   child: Option.Option<Child>;
 }
 
-/** How long a fork waits for its stamped entry to reach the transcript: 10 tries, 200 ms apart. */
 const STAMP_WAIT_ATTEMPTS = 10;
 
 const STAMP_WAIT_INTERVAL = Duration.millis(200);
 
-/**
- * How long a reply's `done` waits for Claude Code to write the entry its stamp names. Claude Code
- * flushes its transcript every 100 ms; spike 10 saw the entry 109 to 122 ms after its event. So the
- * first look is at once (a fake, or a flush already done), the second 100 ms later, then every 20 ms
- * for about a second, after which `done` goes on anyway with a warning.
- */
 const DONE_WAIT_FIRST = Duration.millis(100);
 
 const DONE_WAIT_INTERVAL = Duration.millis(20);
 
 const DONE_WAIT_ATTEMPTS = 47;
 
-/**
- * How long a killed child gets to answer its interrupt before it is closed anyway: a wedged child
- * never answers, and its close must not wait on it forever (T13).
- */
 export const INTERRUPT_GRACE = Duration.seconds(3);
 
-/** How long delivering a steer waits for Claude Code to take it from stdin, under the lock. */
 const STEER_WRITE_LIMIT = Duration.seconds(5);
 
-/** A served tool call waiting for pi's result. */
 interface ParkedCall {
   readonly child: Child;
   readonly deferred: Deferred.Deferred<ClaudeToolResult>;
 }
 
-/** What a routed call waits on. */
 interface Routed {
   readonly turn: Deferred.Deferred<TurnOutcome>;
   readonly child: Child;
@@ -261,7 +179,6 @@ const failSink = (
   sink.end();
 };
 
-/** Ends a turn the user stopped before it started. */
 const abortedSink = (sink: TurnSink, model: Model<Api>, timestamp: number) => {
   sink.push({
     type: "error",
@@ -301,7 +218,6 @@ const releasedResult = (text: string): ClaudeToolResult => ({
   isError: true,
 });
 
-/** Succeeds once `signal` aborts; never, without one. */
 const abortOf = (signal: Option.Option<AbortSignal>): Effect.Effect<true> =>
   Option.match(signal, {
     onNone: () => Effect.never,
@@ -327,7 +243,6 @@ const isRealAbort = (signal: Option.Option<AbortSignal>): boolean =>
     onSome: (value) => value.aborted && abortKind(value, false) !== "ended",
   });
 
-/** The tool results in the tail after the reply at `index`. */
 const resultsAfter = (
   messages: ReadonlyArray<ConversationMessage>,
   index: number
@@ -338,10 +253,6 @@ const resultsAfter = (
       message.role === "toolResult" ? [message.toolCallId] : []
     );
 
-/**
- * Opens a conversation for `deps.piSessionId`. Closing the scope kills its child as `closing`, which
- * leaves the session resumable.
- */
 export const openConversation = Effect.fnUntraced(function* (
   deps: ConversationDeps
 ) {
@@ -369,10 +280,6 @@ export const openConversation = Effect.fnUntraced(function* (
       }
     });
 
-  /**
-   * Whether `uuid` is in the transcript of `sessionId` within `attempts` looks, the first at once
-   * and each later one `pause(attempt)` after the one before.
-   */
   const entryWritten = (
     sessionId: string,
     uuid: string,
@@ -398,7 +305,6 @@ export const openConversation = Effect.fnUntraced(function* (
       return false;
     });
 
-  /** Waits, briefly, until `uuid` is in the transcript of `sessionId`; gives up quietly. */
   const stampWritten = (sessionId: string, uuid: string, cwd: string) =>
     Effect.asVoid(
       entryWritten(
@@ -410,12 +316,6 @@ export const openConversation = Effect.fnUntraced(function* (
       )
     );
 
-  /**
-   * Lets the turn's held `done` through once Claude Code has written the entry the reply's stamp
-   * names, so every stamp pi commits names an entry a resume can find. The gate opens whatever
-   * happens: an entry that never shows costs a warning (and, after a crash, a cold rebuild), never
-   * the reply.
-   */
   const releaseDone = (child: Child) =>
     Option.match(
       Option.filter(child.doneGate, (gate) => gate.holding),
@@ -486,7 +386,6 @@ export const openConversation = Effect.fnUntraced(function* (
       }
     });
 
-  /** Kills `child`: settles everything that waits on it, then closes it on another fiber. */
   const killChild = (child: Child, kind: KillKind, text: string) =>
     Effect.gen(function* () {
       if (Option.isSome(child.killed)) {
@@ -540,13 +439,11 @@ export const openConversation = Effect.fnUntraced(function* (
       );
     });
 
-  /** Parked calls pi never received: Claude Code waits on them, and nothing will ever answer. */
   const orphansOf = (child: Child) =>
     [...child.pendingCalls.keys()].filter(
       (id) => !child.stream.toolCallIds.includes(id)
     );
 
-  /** Kills a held child with calls pi never received, so pi's next call resumes it from the stamp. */
   const killOrphaned = (child: Child, orphans: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       yield* Effect.logWarning("claude tool call not delivered to pi").pipe(
@@ -589,7 +486,6 @@ export const openConversation = Effect.fnUntraced(function* (
       } else if (effect.kind === "rate-limit") {
         yield* deps.onRateLimit(effect.info);
 
-        // A subscription turn never spills into paid credits: stop it at the first sign.
         if (effect.info.isUsingOverage === true) {
           yield* Effect.logWarning(
             "claude turn drew on paid usage credits"
@@ -605,8 +501,6 @@ export const openConversation = Effect.fnUntraced(function* (
         effect.kind === "unattached-result" &&
         Option.isSome(child.heldWait)
       ) {
-        // The held round finished without pi (a call Claude Code gave up on): nothing will deliver
-        // into it, so free the held generation and let pi's next call resume from the stamp.
         yield* Effect.logWarning("claude held round ended without pi").pipe(
           Effect.annotateLogs({ sessionId: deps.piSessionId })
         );
@@ -667,7 +561,6 @@ export const openConversation = Effect.fnUntraced(function* (
           Effect.gen(function* () {
             const child = Option.getOrUndefined(holder.child);
 
-            // A call to a child that is gone, or going, is answered at once: nothing will deliver it.
             if (child === undefined || Option.isSome(child.killed)) {
               yield* deps.release([request.toolUseId]);
 
@@ -691,7 +584,6 @@ export const openConversation = Effect.fnUntraced(function* (
               child.stream.toolCallArrived(request.toolUseId)
             );
 
-            // A call that lands after its turn went to pi without it: pi will never answer it.
             if (
               Option.isNone(child.killed) &&
               Option.isSome(child.heldWait) &&
@@ -714,9 +606,6 @@ export const openConversation = Effect.fnUntraced(function* (
 
         const { child, deferred } = waiting.value;
 
-        // Claude Code cancels a call it stopped waiting for (its MCP timeout); forget it, so it
-        // neither silences the watchdog nor waits for a result nobody reads. What Claude Code
-        // records for it is not pi's result either.
         const cancelled = Effect.as(
           abortOf(request.signal),
           releasedResult("Tool call cancelled by Claude Code")
@@ -745,8 +634,6 @@ export const openConversation = Effect.fnUntraced(function* (
           Effect.gen(function* () {
             const at = now();
 
-            // A parked call does not excuse silence while a provider call is open: pi is waiting
-            // on the stream, not running the tool.
             const stalled =
               Option.isNone(child.killed) &&
               child.stream.open &&
@@ -765,9 +652,6 @@ export const openConversation = Effect.fnUntraced(function* (
               return;
             }
 
-            // A child held on a tool call with no provider call open waits on pi alone. Its own
-            // deadline frees it if nothing ever delivers (a stop that missed the bridge); the next
-            // call resumes the session from the stamp.
             const heldTooLong =
               Option.isNone(child.killed) &&
               Option.isSome(child.heldWait) &&
@@ -849,7 +733,6 @@ export const openConversation = Effect.fnUntraced(function* (
     }
   };
 
-  /** Starts a child; under the lock. */
   const startChild = (
     call: ConversationCall,
     options: ChildOptions,
@@ -901,7 +784,6 @@ export const openConversation = Effect.fnUntraced(function* (
           Stream.runForEach(query.events, (event) =>
             onEvent(child, event)
           ).pipe(
-            // The child's own words for why it died; the turn still ends through `onEnded` (T13).
             Effect.tapError((failure) =>
               Effect.logWarning("claude child stream failed").pipe(
                 Effect.annotateLogs({
@@ -921,7 +803,6 @@ export const openConversation = Effect.fnUntraced(function* (
       return child;
     });
 
-  /** Attaches `call` to `child` and returns what the call waits on; under the lock. */
   const attach = (
     child: Child,
     call: ConversationCall,
@@ -934,8 +815,6 @@ export const openConversation = Effect.fnUntraced(function* (
       child.prior = prior;
       child.idle = false;
 
-      // The call took a permit to get here. A child that still holds one from its last turn keeps
-      // that one, so the call's goes back (T13).
       if (child.permit) {
         yield* slots.release(deps.piSessionId);
       }
@@ -952,7 +831,6 @@ export const openConversation = Effect.fnUntraced(function* (
       return { turn, child } satisfies Routed;
     });
 
-  /** The prompt blocks of a resumed session and where it cuts. */
   const resumePlan = (
     found: FoundStamp,
     messages: ReadonlyArray<ConversationMessage>,
@@ -977,9 +855,6 @@ export const openConversation = Effect.fnUntraced(function* (
       const pending = resultsAfter(messages, found.index);
       const released = yield* deps.released;
 
-      // Claude Code may already hold the results it got over MCP before the kill (E2): cut after
-      // its own tool_result entry and only ask it to go on. A result the bridge gave a killed
-      // child in pi's place is not pi's, so then the cut stays at the stamp and pi's are carried.
       const answered = pending.some((id) => released.has(id))
         ? undefined
         : entries
@@ -1011,9 +886,6 @@ export const openConversation = Effect.fnUntraced(function* (
         })
       );
 
-      // `resumeSessionAt` makes Claude Code resend the history without the prompt cache's
-      // breakpoints (measured: a 22K-token prefix rewritten on every resume), so it is passed only
-      // when there is something after the cut to drop.
       return Option.some({
         cut:
           entries.at(-1)?.uuid === cut
@@ -1023,7 +895,6 @@ export const openConversation = Effect.fnUntraced(function* (
       });
     });
 
-  /** Opens a child for a decision other than deliver and reuse; under the lock. */
   const openFor = (
     call: ConversationCall,
     decision: Exclude<ResumeDecision, { readonly kind: "deliver" | "reuse" }>,
@@ -1079,7 +950,6 @@ export const openConversation = Effect.fnUntraced(function* (
       if (decision.kind === "fork-stamped") {
         const { ccSessionId, ccUuid } = decision.found.stamp;
 
-        // A stamp made mid-turn can name an entry Claude Code has not written yet.
         yield* stampWritten(ccSessionId, ccUuid, base.cwd);
 
         const forked = yield* sdk
@@ -1150,7 +1020,6 @@ export const openConversation = Effect.fnUntraced(function* (
       };
     });
 
-  /** Delivers this turn's tool results to the held query, a steer first; under the lock. */
   const deliverTo = (
     child: Child,
     call: ConversationCall,
@@ -1166,10 +1035,6 @@ export const openConversation = Effect.fnUntraced(function* (
       yield* releaseHeld(child);
 
       if (steer.length > 0) {
-        // The steer and the results share Claude Code's stdin; writing the steer first makes
-        // Claude Code drain it at this tool boundary, so this waits for Claude Code to take it.
-        // The wait is bounded, because it holds the lock a child that stopped reading stdin
-        // would otherwise hold forever (T13).
         yield* child.query.input
           .push({ blocks: steer, priority: Option.some("next") })
           .pipe(Effect.timeout(STEER_WRITE_LIMIT), Effect.ignore);
@@ -1189,7 +1054,6 @@ export const openConversation = Effect.fnUntraced(function* (
       return routed;
     });
 
-  /** Writes the new user turn to the idle child; under the lock. */
   const reuseChild = (
     child: Child,
     call: ConversationCall,
@@ -1231,7 +1095,6 @@ export const openConversation = Effect.fnUntraced(function* (
       return Option.some(routed);
     });
 
-  /** Routes one call; under the lock. None when the call was answered or failed here. */
   const route = (call: ConversationCall) =>
     Effect.gen(function* () {
       const place = yield* deps.place;
@@ -1288,8 +1151,6 @@ export const openConversation = Effect.fnUntraced(function* (
         bridge.messages.at(-1)?.role === "toolResult" &&
         isRealAbort(call.signal)
       ) {
-        // An orphaned tool result after an abort: end the turn with no output. Checked before
-        // delivering, or a held child would go on generating a turn the user stopped (T13).
         if (Option.isSome(live)) {
           yield* killChild(live.value, "abort", "Operation aborted");
         }
@@ -1309,7 +1170,6 @@ export const openConversation = Effect.fnUntraced(function* (
         return yield* reuseChild(live.value, call, bridge.messages, state);
       }
 
-      // One child per conversation: a live one that cannot take this call goes.
       if (Option.isSome(live)) {
         yield* killChild(live.value, "abort", "Operation aborted");
       }
@@ -1392,8 +1252,6 @@ export const openConversation = Effect.fnUntraced(function* (
   const call = Effect.fn("ClaudeConversation.call")(function* (
     request: ConversationCall
   ) {
-    // Stop while waiting for a slot ends the turn at once (T13). A call that arrives already
-    // stopped goes on to `route`, which ends an orphaned tool result quietly.
     const takePermit = slots.acquire(deps.piSessionId).pipe(Effect.as(true));
 
     const acquired = isRealAbort(request.signal)
@@ -1409,7 +1267,6 @@ export const openConversation = Effect.fnUntraced(function* (
       return;
     }
 
-    // The permit goes back however routing ends, unless a turn now holds it (T13).
     const routed = yield* locked(route(request)).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && Option.isSome(exit.value)

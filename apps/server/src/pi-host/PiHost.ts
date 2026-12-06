@@ -1,25 +1,3 @@
-// The tools-only pi host (ADR 0039): the user's allowlisted pi TUI extensions (`pi-web-access`,
-// `pi-fff`) offered to every thread as ordinary pi-durable tools, in one `cairn.pi-tools`
-// extension the brain installs once at boot.
-//
-// - Resolve: the extension entries pi resolved and enabled (`PiConfig`), kept only for packages
-//   `PiHostPolicy` names in its version range. A package outside its range loads nothing
-//   (`event: pi_host_skipped`); a package that fails to load, or registers a provider, an MCP server
-//   or a virtual model, is dropped alone (`event: pi_host_failed`) and boot goes on.
-// - Load: pi's own `discoverAndLoadExtensions`, with an empty host-owned directory as both cwd and
-//   agent dir, so no project-local or global extension is discovered. Each instance is its own
-//   load, so it has its own runtime and its own module state.
-// - Instances: a brain-scoped package gets one instance, started at boot. A folder-scoped package
-//   (pi-fff searches the folder of its last `session_start`, not the call's) gets one instance per
-//   cwd, built on its first call and started with that cwd, at most `folderInstances` of them; the
-//   least recently used idle one is shut down first. Concurrent first calls in one cwd share one
-//   build. A boot-time template of each folder-scoped package, never started, gives the tool
-//   definitions the brain installs.
-// - Close: every instance gets `session_shutdown` when the layer closes.
-//
-// Instances live in memory: a restart rebuilds them on the next call. A crash mid-call reruns a
-// `safe` tool and returns an `unsafe` one `interrupted`, like any pi-durable tool.
-
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
@@ -63,13 +41,10 @@ import {
 import { adaptTool, piToolsSection } from "./PiToolAdapter.ts";
 import type { PiToolCall, PiToolRunner } from "./PiToolAdapter.ts";
 
-/** The extension's name in pi-durable's registry. */
 export const PI_TOOLS_EXTENSION = "cairn.pi-tools";
 
-/** The prompt section the surviving tools' snippets and guidelines render into. */
 export const PI_TOOLS_SECTION = "pi-tools";
 
-/** pi-coding-agent could not be loaded. Boot stops; reinstall the brain's dependencies. */
 export class PiHostError extends Schema.TaggedError<PiHostError>()(
   "PiHostError",
   {
@@ -78,7 +53,6 @@ export class PiHostError extends Schema.TaggedError<PiHostError>()(
   }
 ) {}
 
-/** A package the host loaded, and the tools it offers. */
 export interface PiHostPackage {
   readonly name: string;
   readonly version: string;
@@ -86,13 +60,11 @@ export interface PiHostPackage {
   readonly tools: ReadonlyArray<string>;
 }
 
-/** One loaded instance of a package. */
 interface Instance {
   readonly extensions: ReadonlyArray<Extension>;
   readonly runtime: ExtensionRuntime;
 }
 
-/** A package that passed the allowlist: its entries and policy. */
 interface Candidate {
   readonly name: string;
   readonly version: string;
@@ -100,14 +72,12 @@ interface Candidate {
   readonly policy: PiPackagePolicy;
 }
 
-/** How the host reports, from plain callbacks: one log line with its annotations. */
 type Report = (
   level: "info" | "warning",
   message: string,
   annotations: Readonly<Record<string, string | number>>
 ) => void;
 
-/** The packages pi resolved, grouped by root, with each one's name and version. */
 const packagesOf = (
   entries: ReadonlyArray<PiExtensionEntry>
 ): ReadonlyArray<{
@@ -146,7 +116,6 @@ const packagesOf = (
   return [...byRoot.values()];
 };
 
-/** Events of one package's instances, as log lines. */
 const eventsFor = (name: string, report: Report): HostEvents => ({
   notify: (message, level) => {
     report("info", "pi host notice", {
@@ -172,7 +141,6 @@ const eventsFor = (name: string, report: Report): HostEvents => ({
   },
 });
 
-/** One package could not be loaded; the host drops it and boot goes on. */
 export class PiHostLoadError extends Schema.TaggedError<PiHostLoadError>()(
   "PiHostLoadError",
   {
@@ -181,11 +149,6 @@ export class PiHostLoadError extends Schema.TaggedError<PiHostLoadError>()(
   }
 ) {}
 
-/**
- * Loads one instance of `candidate`: its env set, its entries loaded together through pi's loader
- * from `dirs.empty`, its runtime bound and its flags set. Fails with `PiHostLoadError` when an entry
- * fails to load or the package registered something a tools-only host refuses.
- */
 const loadInstance = Effect.fn("PiHost.loadInstance")(function* (
   pi: typeof PiCodingAgent,
   candidate: Candidate,
@@ -243,7 +206,6 @@ const loadInstance = Effect.fn("PiHost.loadInstance")(function* (
   return instance;
 });
 
-/** Logs the failures of one lifecycle event. */
 const logFailures = (
   failures: ReadonlyArray<string>,
   event: string,
@@ -263,7 +225,6 @@ const logFailures = (
     { discard: true }
   );
 
-/** Starts `instance` in `cwd`; handler failures are logged, not failed. */
 const startInstance = Effect.fn("PiHost.startInstance")(function* (
   instance: Instance,
   cwd: string,
@@ -279,7 +240,6 @@ const startInstance = Effect.fn("PiHost.startInstance")(function* (
   yield* logFailures(failures, "session_start", cwd);
 });
 
-/** Shuts `instance` down and makes it stale; handler failures are logged, not failed. */
 const stopInstance = Effect.fn("PiHost.stopInstance")(function* (
   instance: Instance,
   cwd: string,
@@ -298,7 +258,6 @@ const stopInstance = Effect.fn("PiHost.stopInstance")(function* (
   yield* logFailures(failures, "session_shutdown", cwd);
 });
 
-/** Runs `call` on `instance`, with the call's context, as one live call. */
 const runOn = async (
   instance: Instance,
   call: PiToolCall,
@@ -333,7 +292,6 @@ const runOn = async (
   );
 };
 
-/** One folder's instance in the pool. */
 interface Slot {
   readonly cwd: string;
   readonly instance: Promise<Instance>;
@@ -341,10 +299,6 @@ interface Slot {
   lastUsed: number;
 }
 
-/**
- * A folder-scoped package's instances, one per cwd, at most `capacity` idle ones kept. Busy
- * instances are never shut down, so the pool may hold more while every one of them is in a call.
- */
 const folderPool = (
   capacity: number,
   build: (cwd: string) => Promise<Instance>,
@@ -353,7 +307,6 @@ const folderPool = (
   const slots = new Map<string, Slot>();
   let clock = 0;
 
-  /** Stops the slot's instance; a build that failed has nothing to stop (its caller saw why). */
   const shutDown = async (slot: Slot) => {
     let built: Instance;
 
@@ -411,7 +364,6 @@ const folderPool = (
     } catch (error) {
       release();
 
-      // A build that failed leaves the pool, so the next call in that cwd tries again.
       if (slots.get(key) === slot) {
         slots.delete(key);
       }
@@ -422,7 +374,6 @@ const folderPool = (
 
   return {
     acquire,
-    /** The cwds with an instance, oldest use first. */
     folders: () =>
       [...slots.values()]
         .toSorted((a, b) => a.lastUsed - b.lastUsed)
@@ -436,22 +387,14 @@ const folderPool = (
   };
 };
 
-/** The tools-only pi host: the extension the brain installs, and what it loaded. */
 export class PiHost extends Context.Service<
   PiHost,
   {
-    /** The `cairn.pi-tools` extension, for the installed set; empty when nothing loaded. */
     readonly extension: CairnExtension;
-    /** The packages loaded at boot. */
     readonly packages: ReadonlyArray<PiHostPackage>;
-    /** The cwds with a live instance of the folder-scoped package `name`, least recently used first. */
     folders(name: string): ReadonlyArray<string>;
   }
 >()("cairn/server/pi-host/PiHost") {
-  /**
-   * Loads the packages `policy` allows from what `PiConfig` resolved, under `root` (emptied of its
-   * `empty` directory first). Fails with `PiHostError` only when pi-coding-agent cannot be loaded.
-   */
   static readonly layerWith = (options: {
     readonly policy: PiHostPolicy;
     readonly root: string;
@@ -515,7 +458,6 @@ export class PiHost extends Context.Service<
           );
         }
 
-        // What the layer's close runs: `session_shutdown` for every instance still loaded.
         const closers: Array<Effect.Effect<void>> = [];
 
         yield* Effect.addFinalizer(() =>
@@ -666,7 +608,6 @@ export class PiHost extends Context.Service<
       })
     );
 
-  /** The brain's host: `PI_HOST_POLICY` over the brain's `PiConfig`, under `<dataDir>/pi-host`. */
   static readonly layer = Layer.unwrap(
     Effect.gen(function* () {
       const config = yield* ServerConfig;
@@ -678,10 +619,6 @@ export class PiHost extends Context.Service<
     })
   ).pipe(Layer.provide(PiConfig.layer));
 
-  /**
-   * No packages: the same empty `cairn.pi-tools` extension, so a brain without the user's pi setup
-   * (tests, dev) installs the same extension set.
-   */
   static readonly layerEmpty = Layer.succeed(
     PiHost,
     PiHost.of({

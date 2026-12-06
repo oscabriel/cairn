@@ -1,11 +1,3 @@
-// Judges a subagent's workspace on temporary repositories (docs/phase-2/notes/subagents.md
-// section 6): a worktree child starts from the parent's HEAD on a branch named from its id, a
-// shared child stays in the parent's cwd, a spawn a crash interrupted (after its plan row, or after
-// `git worktree add`) reruns into the same worktree and leaves no orphan after the boot repair, and
-// nothing ever deletes a dirty or unmerged worktree. The last judge also runs a broken control (a
-// forced removal with no checks) and requires it to lose the work the real release keeps.
-// `ChildWorkspaceKill.test.ts` repeats the crash cases with a real `kill -9`.
-
 import path from "node:path";
 
 import type { ThreadId } from "@cairn/protocol/Ids";
@@ -47,7 +39,6 @@ const Platform = Layer.mergeAll(Git.layer, NodeServices.layer);
 
 const PARENT = thread(0);
 
-/** A temporary folder holding `repo/` and the brain's data folder `data/`. */
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
@@ -67,7 +58,6 @@ const prepareIn = (repo: string, child: ThreadId) =>
     })
   );
 
-/** `prepare` that dies at `point`, as a process killed there would stop. */
 const crashingAt = (point: ChildWorkspaceCrashPoint) =>
   Effect.provideService(ChildWorkspaceFaults, {
     crashAt: (at) => (at === point ? Effect.die("killed") : Effect.void),
@@ -99,7 +89,6 @@ describe("ChildWorkspaces.prepare", () => {
         const head = (yield* gitIn(repo, ["rev-parse", "HEAD"])).trim();
         const child = thread(1);
 
-        // A dirty edit in the parent is not copied.
         yield* fs.writeFileString(path.join(repo, "README.md"), "dirty\n");
 
         yield* Effect.gen(function* () {
@@ -135,7 +124,6 @@ describe("ChildWorkspaces.prepare", () => {
           assert.isTrue(row.worktreeCreated && row.branchCreated);
           assert.strictEqual(row.baseRef, "main");
 
-          // A second call finds the same worktree and makes nothing.
           assert.deepStrictEqual(yield* prepareIn(repo, child), prepared);
           assert.strictEqual((yield* cairnWorktrees(repo, data)).length, 1);
 
@@ -239,7 +227,6 @@ describe("a spawn interrupted between its plan and the child's commit", () => {
           const { repo, data } = yield* setup;
           const child = thread(6);
 
-          // Life one: dies at the crash point.
           const planned = yield* Effect.gen(function* () {
             yield* Effect.exit(prepareIn(repo, child).pipe(crashingAt(point)));
 
@@ -255,7 +242,6 @@ describe("a spawn interrupted between its plan and the child's commit", () => {
             return row;
           }).pipe(Effect.provide(workspacesAt(data)));
 
-          // Life two: the spawn reruns and lands.
           yield* Effect.gen(function* () {
             const prepared = yield* prepareIn(repo, child);
 
@@ -266,7 +252,6 @@ describe("a spawn interrupted between its plan and the child's commit", () => {
             assert.strictEqual((yield* rowOf(child)).state, "ready");
           }).pipe(Effect.provide(workspacesAt(data)));
 
-          // Another spawn dies at the same point and never lands: the boot repair clears it.
           const lost = thread(7);
 
           yield* Effect.exit(
@@ -287,7 +272,6 @@ describe("a spawn interrupted between its plan and the child's commit", () => {
             );
             assert.deepStrictEqual(yield* orphansOf(repo, data), []);
 
-            // The landed child is untouched.
             assert.deepStrictEqual(yield* cairnWorktrees(repo, data), [
               planned.worktreePath,
             ]);
@@ -334,11 +318,9 @@ describe("a spawn interrupted between its plan and the child's commit", () => {
   );
 });
 
-/** A worktree child, ready, with `work` done in its checkout. */
 interface Scenario {
   readonly name: string;
   readonly settled: boolean;
-  /** Puts work in the worktree (or none). */
   readonly work: (
     worktree: string
   ) => Effect.Effect<
@@ -346,7 +328,6 @@ interface Scenario {
     PlatformError.PlatformError | GitError,
     FileSystem.FileSystem | Git
   >;
-  /** Whether removing the worktree is allowed: settled, clean and merged. */
   readonly removable: boolean;
 }
 
@@ -411,7 +392,6 @@ const scenarios: ReadonlyArray<Scenario> = [
   },
 ];
 
-/** How a release under test treats one child. */
 type Releaser = (
   child: ThreadId,
   settled: boolean
@@ -426,7 +406,6 @@ const realRelease: Releaser = (child, settled) =>
     workspaces.release(child, () => Effect.succeed(settled))
   );
 
-/** The broken control: a forced `Worktrees.remove` with no checks at all. */
 const forcedRemove: Releaser = (child) =>
   Effect.gen(function* () {
     const worktrees = yield* Worktrees;
@@ -435,10 +414,6 @@ const forcedRemove: Releaser = (child) =>
     yield* worktrees.remove(row.repoRoot, row.worktreePath, Option.none());
   });
 
-/**
- * Runs every scenario through `release` and returns the ones it got wrong: a worktree with work
- * (or a working child) that is gone, or a removable one that is still there.
- */
 const judgeRelease = (release: Releaser) =>
   Effect.gen(function* () {
     const { repo, data } = yield* setup;
@@ -505,7 +480,6 @@ describe("release never deletes a dirty or unmerged worktree", () => {
             base: Option.none(),
           });
 
-          // The grandchild's base is the child's branch.
           assert.strictEqual(
             (yield* rowOf(grandchild)).baseRef,
             childBranchName(child, false)
@@ -534,7 +508,6 @@ describe("release never deletes a dirty or unmerged worktree", () => {
           assert.isFalse(yield* exists(sibling.cwd));
           assert.isTrue(yield* hasBranch(repo, childBranchName(clean, false)));
 
-          // The grandchild's work is committed and merged into the child's branch: both go.
           yield* gitIn(below.cwd, ["add", "wip.txt"]);
           yield* gitIn(below.cwd, ["commit", "--quiet", "-m", "wip"]);
           yield* gitIn(own.cwd, [
@@ -544,7 +517,6 @@ describe("release never deletes a dirty or unmerged worktree", () => {
             childBranchName(grandchild, false),
           ]);
 
-          // The child now has a commit main lacks, so only the grandchild is released.
           const second = yield* workspaces.release(PARENT, () =>
             Effect.succeed(true)
           );
@@ -579,7 +551,6 @@ describe("release never deletes a dirty or unmerged worktree", () => {
 
           assert.strictEqual(again.reason, "released");
 
-          // Nothing settled: nothing released.
           const fresh = yield* prepareIn(repo, thread(43));
 
           const none = yield* workspaces.release(PARENT, () =>

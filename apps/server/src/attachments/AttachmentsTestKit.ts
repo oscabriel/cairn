@@ -1,27 +1,16 @@
-// Documents for the attachment tests, made in memory so every fixture is readable in the test that
-// uses it: PDFs with text placed at given points on each page (one column, two columns, or none),
-// ZIP archives (stored or deflated, with sizes that can be made to lie), DOCX files over them, and a
-// real PNG.
-
 import { crc32, deflateRawSync } from "node:zlib";
 
-/** One run of text on a PDF page, at `x`, `y` points from the bottom left of a US Letter page. */
 export interface PdfText {
   readonly x: number;
   readonly y: number;
   readonly text: string;
 }
 
-/** 1 catalog, 2 pages, 3 font, then per page: the page object and its content stream. */
 const pageObject = (index: number) => 4 + index * 2;
 
 const pdfString = (text: string) =>
   `(${text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)")})`;
 
-/**
- * A PDF with one page per entry of `pages`, each drawing its texts in Helvetica 12. A page with no
- * texts has an empty content stream, like a scan's page without its image.
- */
 export const makePdf = (
   pages: ReadonlyArray<ReadonlyArray<PdfText>>
 ): Uint8Array => {
@@ -66,17 +55,13 @@ export const makePdf = (
   return new Uint8Array(Buffer.from(body, "latin1"));
 };
 
-/** One file in a ZIP archive. */
 export interface ZipFile {
   readonly name: string;
   readonly data: Uint8Array;
-  /** Deflate the data (default stored). */
   readonly deflate?: boolean;
-  /** Write this uncompressed size in the headers instead of the true one. */
   readonly claimedSize?: number;
 }
 
-/** A ZIP archive of `files`, with a central directory. */
 export const makeZip = (files: ReadonlyArray<ZipFile>): Uint8Array => {
   const locals: Array<Buffer> = [];
   const centrals: Array<Buffer> = [];
@@ -139,7 +124,6 @@ const utf8 = (text: string) => new Uint8Array(Buffer.from(text, "utf-8"));
 const escapeXml = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-/** The package parts every DOCX carries besides its document. */
 const docxParts = (documentXml: string): ReadonlyArray<ZipFile> => [
   {
     name: "[Content_Types].xml",
@@ -156,7 +140,6 @@ const docxParts = (documentXml: string): ReadonlyArray<ZipFile> => [
   { name: "word/document.xml", data: utf8(documentXml), deflate: true },
 ];
 
-/** A DOCX whose body is one paragraph per entry of `paragraphs`. */
 export const makeDocx = (paragraphs: ReadonlyArray<string>): Uint8Array =>
   makeZip(
     docxParts(
@@ -166,10 +149,6 @@ export const makeDocx = (paragraphs: ReadonlyArray<string>): Uint8Array =>
     )
   );
 
-/**
- * A DOCX that also carries `media/padding.bin`: `bytes` zeros deflated to almost nothing, with
- * its true size in the headers, the shape of a ZIP bomb.
- */
 export const makeDocxBomb = (bytes: number): Uint8Array =>
   makeZip([
     ...docxParts(
@@ -182,7 +161,6 @@ export const makeDocxBomb = (bytes: number): Uint8Array =>
     },
   ]);
 
-/** A 1x1 PNG. */
 export const PNG_1X1 = new Uint8Array(
   Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",

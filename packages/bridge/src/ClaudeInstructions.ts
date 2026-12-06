@@ -1,38 +1,23 @@
-// Ported from cairn-v1, apps/server/src/claude/system-reminder.ts at
-// 1a5cd4a56e84bfb187940428d144b584d2e084b0 (Cairn's own code). Behaviour kept: Claude Code stores a
-// session's whole system prompt when the session starts and reuses it on resume, so a later change
-// reaches the model as one `<system-reminder>` on the next user message, naming exactly the sections
-// that changed or were removed, a long section as a capped line diff. Changed: the effective state is
-// replayed with pi-ai 1.4.0's `getCurrentSystemMessage`; the rebuild-only history renderer is gone.
-//
-// Everything works on the effective (replayed) state, never on raw system messages: a compaction
-// writes a complete baseline that restates unchanged values, and that must produce no reminder.
-
 import { createHash } from "node:crypto";
 
 import type { Message } from "@earendil-works/pi-ai";
 import { contentText, getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { Option } from "effect";
 
-/** The effective instructions: the replayed base content, and each section in replay order. */
 export interface InstructionState {
   readonly base: string;
   readonly sections: ReadonlyMap<string, string>;
 }
 
-/** What a Claude Code session holds of the instructions: a digest of the whole and one per section. */
 export interface HeldState {
   readonly digest: string;
-  /** Hash of the base content. */
   readonly base: string;
-  /** Hash of each section's text, by name. */
   readonly sections: Readonly<Record<string, string>>;
 }
 
 const hash = (text: string): string =>
   createHash("sha256").update(text).digest("hex").slice(0, 16);
 
-/** The effective instructions after replaying every system message in `messages`. */
 export const instructionState = (
   messages: ReadonlyArray<Message>
 ): InstructionState => {
@@ -53,7 +38,6 @@ export const instructionState = (
   return { base: contentText(current.content), sections };
 };
 
-/** The held form of `state`. The digest ignores section order: a reordering changes no instruction. */
 export const heldOf = (state: InstructionState): HeldState => {
   const sections = Object.fromEntries(
     [...state.sections].map(([name, text]) => [name, hash(text)])
@@ -72,7 +56,6 @@ export const heldOf = (state: InstructionState): HeldState => {
   return { digest, base, sections };
 };
 
-/** The text of `state` as the preset's append: the base content, then each section in replay order. */
 export const renderInstructions = (
   state: InstructionState
 ): Option.Option<string> => {
@@ -83,16 +66,11 @@ export const renderInstructions = (
   return parts.length > 0 ? Option.some(parts.join("\n\n")) : Option.none();
 };
 
-/** Finds the text a section had when it hashed to `digest`. */
 export type PriorTexts = (
   name: string,
   digest: string
 ) => Option.Option<string>;
 
-/**
- * Every value each section takes in `messages`, by its hash. Content-addressed, so a resumed session
- * finds the text it holds in any transcript that still carries it.
- */
 export const priorTexts = (messages: ReadonlyArray<Message>): PriorTexts => {
   const texts = new Map<string, string>();
 
@@ -112,16 +90,12 @@ export const priorTexts = (messages: ReadonlyArray<Message>): PriorTexts => {
     Option.fromNullishOr(texts.get(`${name}\0${digest}`));
 };
 
-/** A changed section longer than this goes as a line diff against the text the session holds. */
 export const DIFF_SECTION_BYTES = 4096;
 
-/** A diff longer than this, or than the section itself, goes as the full text instead. */
 export const DIFF_CAP_BYTES = 4096;
 
-/** Lines of unchanged text around each change, so a change inside a block says which block it is in. */
 const DIFF_CONTEXT = 2;
 
-/** The largest middle part, after the common prefix and suffix, worth diffing. */
 const DIFF_MAX_CELLS = 4_000_000;
 
 const bytes = (text: string): number => Buffer.byteLength(text, "utf-8");
@@ -131,7 +105,6 @@ interface DiffOp {
   readonly text: string;
 }
 
-/** The common prefix length and the end of each side before the common suffix. */
 interface Trim {
   readonly start: number;
   readonly endA: number;
@@ -159,7 +132,6 @@ const trimCommon = (
   return { start, endA, endB };
 };
 
-/** Longest common subsequence lengths of the middle parts, filled from the end. */
 const lcsTable = (
   a: ReadonlyArray<string>,
   b: ReadonlyArray<string>,
@@ -213,7 +185,6 @@ const diffOps = (
       i += 1;
       j += 1;
     } else if (i < n && (j === m || at(i + 1, j) >= at(i, j + 1))) {
-      // Removals before additions, as diff prints a replaced line.
       ops.push({ kind: "-", text: left });
       i += 1;
     } else {
@@ -253,7 +224,6 @@ const hunksOf = (
   return hunks;
 };
 
-/** The 1-based line number on each side at each op. */
 interface LineNumbers {
   readonly a: ReadonlyArray<number>;
   readonly b: ReadonlyArray<number>;
@@ -291,7 +261,6 @@ const renderHunks = (ops: ReadonlyArray<DiffOp>): string => {
     const countB = slice.filter((op) => op.kind !== "-").length;
     const firstA = lines.a[from] ?? 1;
     const firstB = lines.b[from] ?? 1;
-    // An empty side starts at the line before, as unified diffs number it.
     const startA = countA === 0 ? firstA - 1 : firstA;
     const startB = countB === 0 ? firstB - 1 : firstB;
 
@@ -305,10 +274,6 @@ const renderHunks = (ops: ReadonlyArray<DiffOp>): string => {
   return out.join("\n");
 };
 
-/**
- * A unified line diff from `before` to `after` (`-` removed, `+` added, ` ` unchanged, a
- * `@@ -a,b +c,d @@` header per hunk), or none when the texts are equal or too far apart to diff.
- */
 export const lineDiff = (
   before: string,
   after: string
@@ -339,11 +304,6 @@ const changedSection = (
   });
 };
 
-/**
- * The `<system-reminder>` that brings a session holding `held` up to `state`, or none when nothing
- * changed. Added sections go in full, changed ones in full or as a capped diff against the text the
- * session holds (found through `prior`), and removed ones by name.
- */
 export const reminderFor = (
   held: HeldState,
   state: InstructionState,

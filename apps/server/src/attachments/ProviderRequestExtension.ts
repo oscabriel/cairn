@@ -1,10 +1,3 @@
-// A Cairn extension that writes one `provider.request` log line before every model request whose
-// newest user message carries images: for each image its media type, base64 length and the sha256
-// of the exact base64 handed to the provider. The paste judge compares that hash with the prepared
-// file's, which proves the model saw the pasted image and not another. The hook reads and returns
-// nothing, so the request is unchanged; its log runs on a runtime built from the brain's layer
-// (S43), so the line goes through the brain's logger.
-
 import { createHash } from "node:crypto";
 
 import type { Message } from "@earendil-works/pi-ai";
@@ -17,18 +10,14 @@ import { Context, Effect, FiberSet, Layer, Predicate } from "effect";
 
 import type { CairnExtension } from "../brain/Extensions.ts";
 
-/** The install order key: after the bridge's cwd hook, before judge extensions. */
 export const PROVIDER_REQUEST_ORDER = 750;
 
-/** One image of a request as the log records it. */
 export interface RequestImage {
   readonly mimeType: string;
   readonly base64Chars: number;
-  /** sha256 of the base64 text exactly as handed to the provider. */
   readonly sha256: string;
 }
 
-/** The images of the newest user message in `messages`, in order. */
 export const requestImages = (
   messages: ReadonlyArray<Message>
 ): ReadonlyArray<RequestImage> => {
@@ -51,7 +40,6 @@ export const requestImages = (
   );
 };
 
-/** The extension's name and install order: production's by default, another for a test's copy. */
 export interface ProviderRequestIdentity {
   readonly name: string;
   readonly order: number;
@@ -62,10 +50,6 @@ const PRODUCTION: ProviderRequestIdentity = {
   order: PROVIDER_REQUEST_ORDER,
 };
 
-/**
- * The `provider.request` hook as a Cairn extension, logging through the context it is built in.
- * A test that runs it beside the production set gives it its own `identity`.
- */
 export const providerRequestExtension = Effect.fn(
   "ProviderRequestLog.extension"
 )(function* (identity: ProviderRequestIdentity = PRODUCTION) {
@@ -96,7 +80,6 @@ export const providerRequestExtension = Effect.fn(
   } satisfies CairnExtension;
 });
 
-/** The `provider.request` hook as the production Cairn extension. */
 export class ProviderRequestLog extends Context.Service<
   ProviderRequestLog,
   { readonly extension: CairnExtension }

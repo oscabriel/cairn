@@ -1,8 +1,3 @@
-// Budgets (ADR 0036): where a scope stands against its budget, read from the real spend ledger over
-// a scripted feed; what `admit` and the `beforeTool` gate refuse in `stop` and `drain` mode, for the
-// scope's own threads, its descendants and a delegating call's target; the row's budget word; the
-// raise a scope proposes; and estimates, which say nothing below five samples.
-
 import { Micros } from "@cairn/protocol/Spend";
 import type { Budget } from "@cairn/protocol/Spend";
 import { assert, describe, it } from "@effect/vitest";
@@ -47,7 +42,6 @@ const spent = (tokens: number, listMicros = 0, unpricedTokens = 0) => ({
   unpricedTokens,
 });
 
-/** Registers `budget` on `threadId`'s subtree in the in-memory documents and loads the book. */
 const scope = (threadId: typeof ROOT, budget: Budget, mode: BudgetMode) =>
   Effect.gen(function* () {
     const script = yield* SourcesScript;
@@ -60,7 +54,6 @@ const scope = (threadId: typeof ROOT, budget: Budget, mode: BudgetMode) =>
     return yield* (yield* Budgets).load;
   });
 
-/** `tokens` unpriced tokens spent by `thread` in its own conversation. */
 const spend = (conversation: number, thread: typeof ROOT, tokens: number) =>
   Effect.gen(function* () {
     const script = yield* SpendScript;
@@ -223,7 +216,6 @@ describe("budgets over the ledger", () => {
           );
         }
 
-        // The root and its other child stand outside the scope.
         assert.isTrue(
           Option.isNone(yield* budgets.gate(ROOT, "bash", Option.none()))
         );
@@ -231,7 +223,6 @@ describe("budgets over the ledger", () => {
           Option.isNone(yield* budgets.gate(OTHER, "bash", Option.none()))
         );
 
-        // Sending the stopped child more work from the root is refused, at the gate and at admit.
         assert.isTrue(
           Option.isSome(
             yield* budgets.gate(ROOT, "subagent_send", Option.some(CHILD))
@@ -293,7 +284,6 @@ describe("budgets over the ledger", () => {
           ),
           Option.some([110, "exhausted"])
         );
-        // A thread heading no scope keeps the word none.
         assert.deepStrictEqual(
           Option.map(
             Option.flatMap(child, (row) => row.shell.spend),

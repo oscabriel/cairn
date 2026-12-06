@@ -1,15 +1,3 @@
-// A pi TUI extension the tools-only host's tests load through pi's own loader. It behaves like
-// the extensions the host serves where that matters to the host:
-//
-// - like pi-fff, `fixture_where` answers from the cwd of the last `session_start`, not the call's,
-//   so a host that shares one instance between folders gives a call the wrong folder;
-// - a tool of each exposure, a tool that asks the user (`ui.confirm`), one that posts a message
-//   (`pi.sendMessage`), one with an output schema, and a snippet and guidelines for the section;
-// - flags the host sets, an `appendEntry` at session start, and a line in the file the
-//   `fixture-log` flag names for each `session_start` and `session_shutdown`.
-//
-// Imports are types only, so a copy of this directory loads anywhere.
-
 import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -22,11 +10,9 @@ const text = (value: string) => ({
   details: { value },
 });
 
-/** The fixture's factory, as pi's loader calls it. */
 const fixture = (pi: ExtensionAPI) => {
   let startedCwd = "(never started)";
 
-  /** Appends `line` to the file the host's `fixture-log` flag names. */
   const log = (line: string) => {
     const file = String(pi.getFlag("fixture-log") ?? "");
 

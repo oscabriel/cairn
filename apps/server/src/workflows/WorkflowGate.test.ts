@@ -1,8 +1,3 @@
-// The gate's choice of row when two calls of one tool round launch the same script (L-2): the n-th
-// call takes the n-th approved row of its run, whichever call reaches the gate first, and a row an
-// earlier call of the round already began keeps its place. The end-to-end case, both calls in one
-// message on the real Harness, is WorkflowLaunchFlow.test.ts's.
-
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
 import { WorkflowLaunch } from "@cairn/protocol/Policy";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
@@ -19,7 +14,6 @@ import type { GateView } from "./WorkflowGate.ts";
 
 const HASH = "sha256-abc";
 
-/** The run both launches were proposed in, by its first entry. */
 const RUN = 40;
 
 const row = (
@@ -59,7 +53,6 @@ const row = (
   codemodeTaskId,
 });
 
-/** Two launches of one script in one run, W1 proposed first; `earlier` as the call sees it. */
 const view = (
   rows: ReadonlyArray<WorkflowItemState>,
   earlier: ReadonlyArray<number>

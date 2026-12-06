@@ -1,15 +1,3 @@
-// The model answers of one scenario, shared by every request a harness makes, across restarts.
-// Both sides take answers from it in request order: pi-durable through pi-ai's faux provider, the
-// scripted harness through its model service. A held answer waits for its `release` line, or for
-// the request to be aborted (a stop, a close), which is how a scenario keeps a run busy.
-//
-// A model line with a `thread` alias answers only that thread's requests; one without answers
-// whichever request comes next. A request from a thread the scenario has not learned yet waits a
-// moment for its alias, since the harness may ask before the runner has read the event naming it.
-// Tool arguments may write `$<alias>` for a thread id, resolved when the answer is given. Each
-// request is kept with the thread that made it (the tools it offered and its first user message),
-// so a scenario can judge what a child was sent.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -26,12 +14,10 @@ interface Step {
   taken: boolean;
 }
 
-/** How long a request from a thread with no alias yet waits for the runner to learn it. */
 const ALIAS_WAIT = Duration.seconds(2);
 
 const ALIAS_POLL = Duration.millis(10);
 
-/** A tool call's arguments with `$<alias>` thread ids resolved. */
 const argumentsOf = (
   line: ModelLine["toolCalls"],
   aliases: ThreadAliases
@@ -52,7 +38,6 @@ const argumentsOf = (
     };
   });
 
-/** The answer a model line stands for. */
 const messageOf = (
   line: ModelLine,
   aliases: ThreadAliases
@@ -75,7 +60,6 @@ const messageOf = (
   return fauxAssistantMessage(line.text ?? "");
 };
 
-/** What every request gets once the script ran out: a failure that names the cause. */
 const exhausted = () =>
   fauxAssistantMessage("", {
     stopReason: "error",
@@ -83,7 +67,6 @@ const exhausted = () =>
       "conformance script exhausted: the scenario has no model line for this request",
   });
 
-/** Completes when `signal` aborts; never without one. */
 const aborted = (request: Option.Option<AbortSignal>) =>
   Effect.callback<true>((resume) => {
     if (Option.isNone(request)) {
@@ -107,32 +90,21 @@ const aborted = (request: Option.Option<AbortSignal>) =>
     );
   });
 
-/** What one model request carried, as a scenario judges it. */
 export interface SeenRequest {
-  /** The names of the tools it offered. */
   readonly tools: ReadonlyArray<string>;
-  /** The text of its first user message; empty without one. */
   readonly firstInput: string;
 }
 
-/** The ordered answers of one scenario. */
 export interface ResponseScript {
-  /**
-   * The next answer for `request` from `thread` (none when the harness cannot say), once its hold
-   * is released or `signal` aborts the request.
-   */
   next(
     signal: Option.Option<AbortSignal>,
     thread: Option.Option<ThreadId>,
     request: SeenRequest
   ): Effect.Effect<AssistantMessage>;
-  /** The requests `thread` made so far, oldest first. */
   requestsOf(thread: ThreadId): ReadonlyArray<SeenRequest>;
-  /** Lets a held answer go; releasing one not taken yet lets it go when it is. */
   release(label: string): Effect.Effect<void>;
 }
 
-/** The script of a scenario's model lines, its thread aliases resolved through `aliases`. */
 export const responseScript = Effect.fnUntraced(function* (
   lines: ReadonlyArray<ModelLine>,
   aliases: ThreadAliases
@@ -148,7 +120,6 @@ export const responseScript = Effect.fnUntraced(function* (
     steps.push({ line, hold, taken: false });
   }
 
-  // The alias of the asking thread, waiting a moment for one the runner has not read yet.
   const aliasOf = (thread: Option.Option<ThreadId>) =>
     Effect.gen(function* () {
       if (Option.isNone(thread)) {
@@ -189,7 +160,6 @@ export const responseScript = Effect.fnUntraced(function* (
 
       const alias = yield* aliasOf(thread);
 
-      // Taken in the same synchronous step it is found, so two askers never share one.
       const step = steps.find(
         (candidate) =>
           !candidate.taken &&

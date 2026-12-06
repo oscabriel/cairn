@@ -1,27 +1,3 @@
-// The work panel (plan wave 6, 6E; surfaces notes S5 and S7): for a thread in a tree, its lineage
-// and its steps, beside the transcript at 1,024 px and up and as a bottom sheet below that, opened
-// from the chat header's work button.
-//
-// - Lineage: the way up (the parent, then its parent, each a link) and the thread's children, the
-//   live ones first with Stop beside each and the resting ones under "Previous", folded, six rows
-//   then twelve more per "Show more" (t3code's lineage panel, `ThreadRelationshipsControl.tsx`).
-//   A child's state is the one thread-state function's (client-logic `ThreadLineage.ts`), drawn in
-//   the one state table's word and mark (`STATE_LOOKS`, U-14). A row's Stop says "Stop" beside the
-//   composer's Stop glyph; nothing undoes it, so its first press asks "Stop?" in place (U-3).
-// - Steps: on a subagent's own page, its steps from Go to its answer (`SubagentSteps.ts`), which the
-//   header's button counts ("2/4 steps").
-// - Workflows: each workflow of the thread's dispatch ledger as the steps panel reads it
-//   (`WorkflowSteps.ts`): its heading, tally and what it spent, its phases with their nodes, each
-//   node with its model and outcome (`WorkflowPanel.ts`, 6F). Stop workflow while it may run
-//   nodes (`workflow.stop`), and Stop on each live node of a running one (`workflow.stopNode`; the
-//   script reads it as `null`); Stopping until the stop answers.
-//
-// The Stone look: colour only on the status marks; every word is ink. The panel is the
-// sheet (`ui/Sheet.ts`): drawn beside the chat column, never over it, from `lg`; under `lg` a
-// modal sheet over a scrim (a dialog: focus moves in and back, Escape closes it, the page behind is
-// inert), at most 85% of the viewport tall, its body scrolling on its own. Nothing in it moves the
-// transcript: on a wide screen it is its own column, on a phone it floats.
-
 import type {
   ChildStep,
   ChildStepState,
@@ -85,14 +61,9 @@ import type { WorkInputs, WorkViewInputs } from "./Work.ts";
 
 type H = Html.H<Message>;
 
-// ---------------------------------------------------------------------------------------------
-// Pieces
-
-/** A state's mark, from the one state table (U-14). */
 const lookMark = (h: H, look: StateLook) =>
   mark(h, toneOfThreadTone(look.tone), look.mark);
 
-/** A subagent's steps in the table's words, sentence case like every row's (U-14). */
 const STEP_LOOK: Readonly<Record<ChildStepState, StateLook>> = {
   done: STATE_LOOKS.done,
   now: STATE_LOOKS.now,
@@ -146,9 +117,6 @@ const title = (h: H, text: string) =>
     .class(classNames("min-w-0 flex-1 truncate", WEIGHT_MEDIUM))
     .children(text);
 
-// ---------------------------------------------------------------------------------------------
-// Lineage
-
 const ancestorRow = (h: H, ancestor: LineageAncestor, index: number) => {
   const relation = index === 0 ? "Parent" : "Above it";
 
@@ -182,11 +150,6 @@ const ancestorRow = (h: H, ancestor: LineageAncestor, index: number) => {
     );
 };
 
-/**
- * A row's Stop (U-3): the word and the one Stop glyph, never a bare square. Nothing undoes a stop,
- * so the first press asks "Stop?" in place and the second stops; leaving the control, any other
- * press in the panel, or a pause of `STOP_ASK_MS` lets it go.
- */
 const rowStop = (
   h: H,
   config: {
@@ -260,7 +223,6 @@ const moreButton = (h: H, hidden: number, group: "active" | "previous") =>
         .class(classNames(LINK_ROW, "text-ink-2"))
         .children(`Show ${String(showMoreCount(hidden))} more`);
 
-/** The way up: the parent first, each a link to its thread. */
 const ancestorsList = (h: H, lineage: Lineage) =>
   lineage.ancestors.length === 0
     ? null
@@ -274,7 +236,6 @@ const ancestorsList = (h: H, lineage: Lineage) =>
           )
         );
 
-/** The thread's children: the live ones, then "Previous", folded; nothing when it has none. */
 const lineageSection = (h: H, lineage: Lineage, work: WorkState) => {
   const active = lineageWindow(lineage.active, work.shownActive);
   const previous = lineageWindow(lineage.previous, work.shownPrevious);
@@ -331,9 +292,6 @@ const lineageSection = (h: H, lineage: Lineage, work: WorkState) => {
     );
 };
 
-// ---------------------------------------------------------------------------------------------
-// Steps
-
 const stepsSection = (h: H, steps: ReadonlyArray<ChildStep>) =>
   h.section
     .attr("data-testid", "work-steps")
@@ -370,10 +328,6 @@ const stepsSection = (h: H, steps: ReadonlyArray<ChildStep>) =>
       )
     );
 
-// ---------------------------------------------------------------------------------------------
-// Workflows
-
-/** A node's state in the table's words: a running node is a working child, "Working" (U-14). */
 const NODE_LOOK: Readonly<Record<NodeStatus, StateLook>> = {
   queued: STATE_LOOKS.queued,
   running: STATE_LOOKS.working,
@@ -385,7 +339,6 @@ const NODE_LOOK: Readonly<Record<NodeStatus, StateLook>> = {
   refused: STATE_LOOKS.refused,
 };
 
-/** A phase's state in the table's words; one not started yet is "To do", as a step is. */
 const PHASE_LOOK: Readonly<Record<PhaseLabel, StateLook>> = {
   running: STATE_LOOKS.working,
   failed: STATE_LOOKS.failed,
@@ -394,7 +347,6 @@ const PHASE_LOOK: Readonly<Record<PhaseLabel, StateLook>> = {
   "not started": STATE_LOOKS.todo,
 };
 
-/** Where a workflow is drawn: its thread, and the panel's Stopping keys. */
 interface WorkflowPlace {
   readonly threadId: ThreadId;
   readonly work: WorkState;
@@ -409,7 +361,6 @@ const nodeRow = (
   const { node } = member;
   const key = stopKeyOf(workflow.id, Option.some(node.id));
 
-  // Stopping the node or its whole workflow: the node's own word waits for the ledger.
   const isStopping =
     isLiveNodeStatus(member.status) &&
     (place.work.stoppingWork.includes(key) ||
@@ -599,10 +550,6 @@ const failureLine = (h: H, failure: string) =>
         .children("Dismiss")
     );
 
-/**
- * The work panel for `shown`, on the sheet: under `lg` a modal sheet (a dialog over a scrim,
- * bottom sheet on the phone), from `lg` a column beside the chat that leaves the page in use.
- */
 export const workPanel = (
   h: H,
   work: WorkState,
@@ -652,9 +599,6 @@ export const workPanel = (
       );
 };
 
-/**
- * The work panel while it is open; nothing while closed, or off a thread with something to show.
- */
 export const workPanelView = (
   h: H,
   work: WorkState,
@@ -669,7 +613,6 @@ const WorkInputsSchema = Schema.declare(
     Predicate.isObject(input) && Predicate.hasProperty(input, "lineage")
 );
 
-/** What the shell gives the panel: its state, the open thread's work, and the window's width. */
 export const WorkPanelProps = Schema.Struct({
   work: WorkState,
   inputs: WorkInputsSchema,
@@ -678,7 +621,6 @@ export const WorkPanelProps = Schema.Struct({
 
 export type WorkPanelProps = typeof WorkPanelProps.Type;
 
-/** The panel, as its own chunk; every Message it sends goes back to the shell. */
 export const WorkPanel = Html.component({
   name: "WorkPanel",
   props: WorkPanelProps,

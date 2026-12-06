@@ -1,10 +1,3 @@
-// The scratch thread (the user, 2026-10-29), end to end over real folders: a launch in the scratch
-// project runs in a throwaway folder of its own; `ThreadClear` through `shell.dispatch` stops its
-// run, deletes its row and removes that folder, leaving every other scratch thread's; the boot
-// repair removes folders whose thread is gone and keeps the rest. The clear, which stops a run, is
-// judged on both harnesses: the scripted one and pi-durable over pi-ai's faux provider. It sits in
-// `brain/` because S42 keeps pi-ai's runtime imports there.
-
 import path from "node:path";
 
 import type { ThreadId } from "@cairn/protocol/Ids";
@@ -50,7 +43,6 @@ const AllowAllFolders = Layer.mock(FolderRules)({
   check: (input) => Effect.succeed(input),
 });
 
-/** The harness a test runs over. */
 type HarnessName = "scripted" | "pi-durable";
 
 const layerFor = (dataDir: string, harness?: Layer.Layer<HarnessSeam>) => {
@@ -73,10 +65,6 @@ const layerFor = (dataDir: string, harness?: Layer.Layer<HarnessSeam>) => {
 
 type Services = Layer.Success<ReturnType<typeof layerFor>>;
 
-/**
- * A pi-durable brain over `dataDir`, resumed, whose faux model streams one long answer to every
- * request, so a run is still going when the test stops it.
- */
 const piDurableBrain = Effect.fn("test.piDurableBrain")(function* (
   dataDir: string
 ) {
@@ -121,7 +109,6 @@ const isRunning = Effect.fn("test.isRunning")(function* (threadId: ThreadId) {
   );
 });
 
-/** The one folder under the scratch root that `threadId` claimed, read from the names. */
 const scratchFolderOf = Effect.fn("test.scratchFolderOf")(function* (
   threadId: ThreadId
 ) {
@@ -140,17 +127,12 @@ const scratchFolderOf = Effect.fn("test.scratchFolderOf")(function* (
   return path.join(root, owned[0] ?? "");
 });
 
-/**
- * Launches a scratch thread and returns its id and the folder it runs in, once its run started (or,
- * with the model gate open, once its launch settled).
- */
 const launchScratch = Effect.fn("test.launchScratch")(function* (
   text: string,
   until: "running" | "settled" = "running"
 ) {
   const scratch = yield* (yield* ScratchProject).ensure;
   const input = yield* launchInput(scratch.id, rootWorkspace, text);
-  // The faux provider answers for this model; the scripted harness takes any.
   const model = FAUX_MODEL;
 
   yield* (yield* ThreadLaunch).launch({ ...input, model }, "owner@test");
@@ -168,7 +150,6 @@ const launchScratch = Effect.fn("test.launchScratch")(function* (
 const exists = (folder: string) =>
   FileSystem.FileSystem.use((fs) => fs.exists(folder));
 
-/** The clear, judged on `harness`. */
 const clearCase = (harness: HarnessName) => {
   it.live(
     `a clear stops its run, deletes it and removes its folder, and only its (${harness})`,
@@ -179,7 +160,6 @@ const clearCase = (harness: HarnessName) => {
             const fs = yield* FileSystem.FileSystem;
             const client = yield* RpcTest.makeClient(ShellRpcs);
 
-            // The seam under judgement is the one asked for: the scripted one runs no real model.
             assert.strictEqual(
               (yield* HarnessSeam).capabilities.live,
               harness === "pi-durable"
@@ -213,11 +193,9 @@ const clearCase = (harness: HarnessName) => {
               Option.exists(row, (found) => Option.isSome(found.deletedAt))
             );
 
-            // The other scratch thread keeps its folder and its run.
             assert.isTrue(yield* exists(kept.folder));
             assert.isTrue(yield* isRunning(kept.threadId));
 
-            // A resend answers the same and removes nothing more.
             const again = yield* client["shell.dispatch"](clear);
 
             assert.strictEqual(again.sequence, first.sequence);
@@ -300,8 +278,6 @@ describe("the scratch thread", () => {
             })
           );
 
-          // A folder a launch claimed for a thread that never came to be, a name the scratch
-          // project never makes, and a file with a claimant's name.
           const orphan = path.join(scratch.root, "2026-10-29-orphan-deadbeef");
           const unknown = path.join(scratch.root, "my-notes");
           const file = path.join(scratch.root, "2026-10-29-file-0123abcd");

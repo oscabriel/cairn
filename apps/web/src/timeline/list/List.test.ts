@@ -1,6 +1,3 @@
-// The measured list's rules (ADR 0041): what counts in the scroll range, what is drawn, parked or
-// measured off-screen, and how measurements land.
-
 import { assert, describe, it } from "@effect/vitest";
 
 import type { Rows } from "./Layout.ts";
@@ -12,7 +9,6 @@ import { keepRows, update } from "./Update.ts";
 
 const ROW_PX = 100;
 
-/** `count` rows keyed `r0`, `r1`..., each estimated at `ROW_PX`, all unchanged since drawn. */
 const rowsOf = (
   count: number,
   changed: ReadonlySet<number> = new Set()
@@ -22,7 +18,6 @@ const rowsOf = (
   current: (index) => !changed.has(index),
 });
 
-/** Heights of `ROW_PX` for rows `from` to `to - 1`. */
 const heightsFor = (from: number, to: number): Record<string, number> =>
   Object.fromEntries(
     Array.from({ length: to - from }, (_, offset) => [
@@ -52,7 +47,6 @@ describe("the scroll range", () => {
   it("holds only the end of a list with nothing measured, drawn, and measures nothing yet", () => {
     const layout = layoutOf(init("list"), rowsOf(100));
 
-    // The 900 px viewport assumed before one is reported, and as much again each side.
     assert.strictEqual(layout.start, 73);
     assert.isTrue(layout.slots.every((slot) => slot.kind === "row"));
     assert.deepStrictEqual(layout.probe, []);
@@ -71,7 +65,6 @@ describe("the scroll range", () => {
     const model = listOf({ heights, place: Place.End() });
     const rows = rowsOf(100);
 
-    // The end at 10,150 px: rows from 9,150 - 1,000 = 8,150 px down are drawn.
     assert.deepStrictEqual(drawnIndices(model, rows).slice(0, 2), [80, 81]);
     assert.deepStrictEqual(gapHeights(model, rows), [80 * ROW_PX + 150]);
   });
@@ -87,7 +80,6 @@ describe("the scroll range", () => {
 
     assert.include(drawnIndices(model, rowsOf(100)), 95);
     assert.notInclude(drawnIndices(model, rowsOf(100)), 5);
-    // The far one takes no room until measured: the gap holds the 79 measured rows above row 80.
     assert.deepStrictEqual(gapHeights(model, rowsOf(100)), [79 * ROW_PX]);
     assert.include(layout.probe, 5);
   });
@@ -116,8 +108,6 @@ describe("the scroll range", () => {
       scrollTop: 0,
     });
 
-    // Twelve rows of 250 px, 3,000 px against a 1,000 px viewport and buffer, land before Place.ts
-    // has moved `scrollTop` down by them.
     const joined = update(
       model,
       Message.MeasuredRows({
@@ -134,7 +124,6 @@ describe("the scroll range", () => {
 
     assert.strictEqual(layoutOf(joined, rows).start, 0);
     assert.include(drawnIndices(joined, rows), 12);
-    // Windowed around the lagging `scrollTop` instead, the reader's row is parked behind a gap.
     assert.notInclude(drawnIndices({ ...joined, broken: "extend" }, rows), 12);
   });
 
@@ -250,7 +239,6 @@ describe("measuring off-screen", () => {
       scrollTop: 1000,
     });
 
-    // The window ends at 3,000 px; a row changed up to a buffer below it (4,000 px) is measured.
     const rows = rowsOf(100, new Set([35, 45, 95]));
 
     assert.deepStrictEqual(layoutOf(model, rows).probe, [35]);
@@ -260,8 +248,6 @@ describe("measuring off-screen", () => {
       place: Place.Row({ key: "r70", offset: 0 }),
       scrollTop: 7000,
     });
-
-    // The window ends at 9,000 px: row 95, parked at 9,500, is within a buffer of it.
 
     assert.include(layoutOf(nearer, rows).probe, 95);
   });
@@ -298,8 +284,6 @@ describe("measurements", () => {
   });
 
   it("dropped under a gesture leave a measured row stale, so it is measured again after", () => {
-    // The reader at row 29, so row 1 is parked: drawn off-screen to be measured, it counts as
-    // current in the view however its measurement fared.
     const model = listOf({
       heights: heightsFor(0, 30),
       place: Place.Row({ key: "r29", offset: 0 }),
@@ -312,7 +296,6 @@ describe("measurements", () => {
 
     assert.isUndefined(dropped.heights.r1);
     assert.deepStrictEqual(dropped.stale, { r1: ROW_PX });
-    // Laid out as before, so the range holds under the gesture.
     assert.strictEqual(layoutOf(dropped, rows).totalHeight, 30 * ROW_PX);
 
     const settled = update(dropped, Message.SettledScroll());

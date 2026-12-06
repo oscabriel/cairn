@@ -1,7 +1,3 @@
-// The brief expiry scenarios (ADR 0030) on both harnesses, with a short brief lifetime: a pending
-// brief expires and its parent is told; a Go after that starts nothing. See `ConformanceSuite.ts`
-// for the judge's other parts.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 

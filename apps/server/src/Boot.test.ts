@@ -1,7 +1,3 @@
-// Boot: its order (repairs, resume, reconcile, then ready), the serving gate on a real socket (`/ws`
-// answers 503 until boot is done, then upgrades), and the one number that matters from the 300-conversation scale probe (plan D1): under 3 s from
-// opening the stores to ready over a brain of 300 threads.
-
 import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -77,7 +73,6 @@ import { shutdownHooks } from "./ShutdownHooks.ts";
 import { BudgetGuard } from "./usage/BudgetGuard.ts";
 import { SpendLedger } from "./usage/SpendLedger.ts";
 
-// The pi-durable brains below build the brain's own pi setup: an empty one, never the user's.
 isolatePiSetup();
 
 describe("boot", () => {
@@ -177,8 +172,6 @@ describe("boot", () => {
   );
 });
 
-// The serving gate, over the real listener and the real `/ws` route.
-
 const OWNER = "oscabriel@github";
 
 const HOST = "code.gneiss.run";
@@ -200,13 +193,10 @@ const TestIdentity = Layer.succeed(
   })
 );
 
-/** Released by the test: until then the resume step, and so boot, does not finish. */
 const resumeGate = Deferred.makeUnsafe<boolean>();
 
 const gateDataDir = mkdtempSync(path.join(os.tmpdir(), "cairn-boot-gate-"));
 
-// The app as `AppLayer` composes it, with boot run in the background so the test can watch the
-// listener while boot waits on its resume.
 const GatedApp = Layer.mergeAll(
   HttpLive,
   Layer.effectDiscard(
@@ -219,7 +209,6 @@ const GatedApp = Layer.mergeAll(
   )
 ).pipe(
   Layer.provide(HandlersLayer),
-  // With `budget.declare`'s guard: this test declares no budget.
   Layer.provide(Layer.merge(Diffs.layer, Layer.mock(BudgetGuard)({}))),
   Layer.provide(SessionHello.layer),
   Layer.provide(BootJson.layerNone),
@@ -271,7 +260,6 @@ const boundPort = Effect.gen(function* () {
   return "port" in address ? address.port : 0;
 });
 
-/** The status a raw WebSocket upgrade to `/ws` gets: 101 when it becomes a socket. */
 const upgradeStatus = Effect.gen(function* () {
   const port = yield* boundPort;
 
@@ -310,7 +298,6 @@ const decodeHealth = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ ready: Schema.Boolean }))
 );
 
-/** Whether `/_cairn/health`, asked from loopback, reports ready. */
 const healthReady = Effect.gen(function* () {
   const port = yield* boundPort;
 
@@ -351,9 +338,6 @@ layer(GatedApp, { excludeTestServices: true })("the serving gate", (gated) => {
   );
 });
 
-// The scale number: a brain holding 300 threads, with their rows in the shell store and a few of
-// them left "running" by a crash, boots to ready in under 3 s.
-
 const THREADS = 300;
 
 const STALE_RUNNING = 10;
@@ -385,7 +369,6 @@ const brainFor = (dataDir: string) =>
     Layer.provide(ServerConfig.layerWith({ dataDir }))
   );
 
-/** Creates the threads in a fresh brain and shell store, then closes both. */
 const seedBrain = (dataDir: string) =>
   Effect.gen(function* () {
     const harness = yield* HarnessSeam;
@@ -428,7 +411,6 @@ const seedBrain = (dataDir: string) =>
     );
   }).pipe(Effect.scoped, Effect.provide(brainFor(dataDir)));
 
-/** Opens everything again and boots, timing from the first layer to ready. */
 const bootBrain = (dataDir: string) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;

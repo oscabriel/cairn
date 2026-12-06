@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Creates or redeploys the Convex app (ops/executor/apps/convex) and connects its account with the
-# stdio relay's key, over Executor's HTTP API.
-#
-#   ops/executor/convex-app.sh <token-file>
-#
-# <token-file> holds an Executor account token (Account settings, Tokens) and nothing else. The
-# token goes in a curl header file, never an argument, and neither it nor the relay key is printed.
-# The app keeps its id across deploys; the account is connected only when the app has none.
 set -euo pipefail
 
 token_file=${1:?usage: ops/executor/convex-app.sh <token-file>}
@@ -20,7 +12,6 @@ trap 'rm -rf "$work"' EXIT
 chmod 700 "$work"
 printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$(tr -d '\n' <"$token_file")" >"$work/headers"
 
-# call METHOD PATH [BODY-FILE]: prints the response body, fails on a non-2xx status.
 call() {
   local args=(-sS -o "$work/body" -w '%{http_code}' -X "$1" -H @"$work/headers")
   [[ $# -ge 3 ]] && args+=(--data-binary @"$3")
@@ -35,7 +26,6 @@ call() {
   cat "$work/body"
 }
 
-# The app must declare the framework version this server runs.
 want=$(call GET /framework/release | jq -r .version)
 have=$(jq -r .dependencies.apps "$src/package.json")
 if [[ $want != "$have" ]]; then
@@ -43,7 +33,6 @@ if [[ $want != "$have" ]]; then
   exit 1
 fi
 
-# Every file, every time: a deploy takes the app's whole source.
 jq -n --rawfile index "$src/index.ts" --rawfile provider "$src/provider.ts" --rawfile package "$src/package.json" \
   '{files: [{path: "index.ts", content: $index}, {path: "provider.ts", content: $provider}, {path: "package.json", content: $package}]}' \
   >"$work/files.json"

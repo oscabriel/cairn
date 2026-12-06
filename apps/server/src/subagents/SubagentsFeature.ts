@@ -1,10 +1,3 @@
-// The subagents feature's manifest (ADR 0053): children with their own threads (ADR 0028), their
-// briefs (ADR 0030) and their questions (ADR 0027). Everything it registers with the brain and the
-// app is listed here, and `Features.ts` lists this manifest.
-//
-// The `Subagents` service the extension reads is the root's (`PiDurableBrain`), over the app's
-// child workspaces; a judge brain gives one with planted faults.
-
 import { Effect, Layer } from "effect";
 
 import { bootRepair, placed, RepairOrder } from "../BootRepair.ts";
@@ -27,7 +20,6 @@ import { answerBrief, steerReporter, Subagents } from "./Subagents.ts";
 import { SUBAGENT_WAIT_TASKS } from "./SubagentTasks.ts";
 import { SUBAGENT_STATUS_TOOL } from "./SubagentTools.ts";
 
-/** What the subagents feature registers. */
 export const SubagentsFeature = {
   name: "subagents",
   extensionSources: [Subagents.useSync((subagents) => subagents.extension)],

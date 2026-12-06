@@ -1,21 +1,3 @@
-// Where a subagent works (docs/phase-2/notes/subagents.md section 6). A child whose brief asks for
-// a worktree (writing roles) gets its own, made from the parent's HEAD (or the brief's base) on a
-// branch named from the child's thread id; a `shared` child works in its parent's cwd. Dirty edits
-// in the parent's checkout are not copied (t3code's rule).
-//
-// The spawn calls `prepare` after Go and before the commit that creates the child, which sets the
-// child's cwd to what `prepare` returned. `prepare` follows ThreadLaunch's T18 pattern: the plan
-// (repository, branch, path, base) is written to `child_workspaces` before `git worktree add` runs,
-// the made flags only after git says it made them, so a spawn a crash interrupted reruns into the
-// same branch and path, and a plan whose spawn never landed is found by the boot repair.
-//
-// Nothing here ever deletes a dirty or unmerged worktree. Release and the boot repair remove a
-// worktree only when it has no uncommitted or untracked file and both its branch tip and its HEAD
-// are reachable from its base, and they remove it with `git worktree remove` unforced, so git
-// refuses too if anything changed in between. Release keeps the branch. Descendants release
-// before ancestors, and a kept descendant keeps its ancestors (after Ultimate's workspaces rule,
-// github.com/HazAT/ultimate extensions/workspaces/README.md at 8b263386; ideas only, no code).
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -52,45 +34,31 @@ import type {
   ChildWorkspaceStoreError,
 } from "./ChildWorkspaceStore.ts";
 
-/** What the spawn asks for. */
 export interface PrepareChildWorkspace {
   readonly child: ThreadId;
   readonly parent: ThreadId;
-  /** The parent's cwd at the spawn: the shared child's cwd, and where a worktree's base is read. */
   readonly parentCwd: string;
   readonly isolation: BriefWorkspace;
-  /** The brief's base revision; none is the parent's HEAD. */
   readonly base: Option.Option<string>;
 }
 
-/** Where the child works: its cwd, and its worktree when it has one. */
 export interface PreparedChildWorkspace {
   readonly cwd: string;
-  /** The `worktree` of the child's `cairn.subagents` record; none for a shared child. */
   readonly worktree: Option.Option<ChildWorktree>;
 }
 
-/** Why a release kept a worktree. */
 export type KeepReason =
-  /** The caller says the child is still working or waiting. */
   | "not_settled"
-  /** A modified, staged or untracked file is in the worktree. */
   | "uncommitted"
-  /** The branch tip or the worktree's HEAD has a commit its base does not. */
   | "unmerged"
-  /** The base ref no longer names a commit, so "merged" cannot be judged. */
   | "base_missing"
-  /** One of the child's own children kept its worktree. */
   | "descendant_kept"
-  /** `git worktree remove` (unforced) refused or failed. */
   | "git_refused";
 
-/** What release did with one child's worktree. */
 export type ReleaseResult =
   | {
       readonly kind: "released";
       readonly child: ThreadId;
-      /** The branch, which stays for the parent or the user to merge or delete. */
       readonly branch: string;
     }
   | {
@@ -100,7 +68,6 @@ export type ReleaseResult =
       readonly detail: string;
     };
 
-/** What the boot repair did with one plan whose spawn never landed. */
 export type RepairResult =
   | { readonly kind: "removed"; readonly child: ThreadId }
   | {
@@ -110,52 +77,36 @@ export type RepairResult =
       readonly detail: string;
     };
 
-/** A child's workspace could not be prepared, released or repaired. */
 export class ChildWorkspaceError extends Schema.TaggedError<ChildWorkspaceError>()(
   "ChildWorkspaceError",
   {
     message: Schema.String,
     operation: Schema.String,
     reason: Schema.Literals([
-      /** The parent's cwd is not inside a git work tree, so no worktree can be made from it. */
       "not_a_repository",
-      /** The brief's base (or the parent's HEAD) is not a commit. */
       "base_not_found",
-      /** The branch named from the child's id already exists and Cairn did not plan it. */
       "branch_taken",
-      /** A planned worktree exists but is not clean: a checkout a crash cut short. */
       "worktree_incomplete",
-      /** The child's worktree was released; a released child is not prepared again. */
       "released",
       "git_failed",
       "store_failed",
     ]),
-    /** True when running the same call again may succeed (the plan is kept). */
     retryable: Schema.Boolean,
     cause: Schema.optional(Schema.Defect()),
   }
 ) {}
 
-/** A step of `prepare` where a fault can be planted, for the kill judges. */
-export type ChildWorkspaceCrashPoint =
-  /** The plan row is committed; `git worktree add` has not run. */
-  | "after_intent"
-  /** git made the worktree; the made flags are not written. */
-  | "after_add";
+export type ChildWorkspaceCrashPoint = "after_intent" | "after_add";
 
-/** Faults planted in `prepare`; production plants none. */
 export interface ChildWorkspaceFaultSet {
-  /** Runs at each crash point; a judge's fixture kills its own process here. */
   crashAt(point: ChildWorkspaceCrashPoint): Effect.Effect<void>;
 }
 
-/** The faults `prepare` runs at its crash points; none unless a judge provides some. */
 export const ChildWorkspaceFaults = Context.Reference<ChildWorkspaceFaultSet>(
   "cairn/server/workspaces/ChildWorkspaces/ChildWorkspaceFaults",
   { defaultValue: () => ({ crashAt: () => Effect.void }) }
 );
 
-/** The branch fragment Cairn gives children: `sub-<8 hex of the thread id's hash>`. */
 export const childBranchName = (child: ThreadId, flat: boolean) => {
   const hex = createHash("sha256").update(child).digest("hex").slice(0, 8);
 
@@ -189,43 +140,24 @@ const worktreeOf = (row: ChildWorkspaceRow): PreparedChildWorkspace => ({
   }),
 });
 
-/** Makes, releases and repairs the worktrees subagents work in. */
 export class ChildWorkspaces extends Context.Service<
   ChildWorkspaces,
   {
-    /**
-     * The child's cwd: the parent's for a shared child; for a worktree child, its worktree, made
-     * on the first call and found on every later one (the same branch and path whatever crashed
-     * in between). Fails with `ChildWorkspaceError`; a retryable failure keeps the plan.
-     */
     prepare(
       input: PrepareChildWorkspace
     ): Effect.Effect<PreparedChildWorkspace, ChildWorkspaceError>;
-    /** The child's worktree row, if it has one. */
     get(
       child: ThreadId
     ): Effect.Effect<Option.Option<ChildWorkspaceRow>, ChildWorkspaceError>;
-    /**
-     * Releases the worktrees of `root`'s descendants, deepest first, then `root`'s own: each one
-     * whose child `isSettled` says is settled, with nothing uncommitted and nothing unmerged into
-     * its base. A kept worktree keeps every ancestor's. Branches stay. Returns one result per
-     * worktree it looked at; a thread with no worktree row has none.
-     */
     release(
       root: ThreadId,
       isSettled: (child: ThreadId) => Effect.Effect<boolean>
     ): Effect.Effect<ReadonlyArray<ReleaseResult>, ChildWorkspaceError>;
-    /**
-     * The boot repair: for every plan whose child `landed` says does not exist (its spawn commit
-     * never committed), removes the worktree and the branch git made for it, then the row, unless
-     * the worktree holds work (then all three stay and the result says why).
-     */
     repair(
       landed: (child: ThreadId) => Effect.Effect<boolean>
     ): Effect.Effect<ReadonlyArray<RepairResult>, ChildWorkspaceError>;
   }
 >()("cairn/server/workspaces/ChildWorkspaces") {
-  /** Over the ambient store, `Worktrees`, `Git` and `ServerConfig` (worktrees under its data dir). */
   static readonly layerNoDeps = Layer.effect(
     ChildWorkspaces,
     Effect.gen(function* () {
@@ -236,7 +168,6 @@ export class ChildWorkspaces extends Context.Service<
 
       const worktreesDir = path.join(config.dataDir, "worktrees");
 
-      // Git writes and plan rows change one at a time, so a release never races a prepare.
       const writes = yield* Semaphore.make(1);
 
       const commitOf = (operation: string, cwd: string, ref: string) =>
@@ -267,8 +198,6 @@ export class ChildWorkspaces extends Context.Service<
         );
       });
 
-      // Plans the worktree on a first call: repository, base, branch and path, refusing a branch
-      // Cairn did not plan. The row it writes is the plan every rerun follows.
       const planFor = Effect.fnUntraced(function* (
         input: PrepareChildWorkspace
       ) {
@@ -318,8 +247,6 @@ export class ChildWorkspaces extends Context.Service<
 
         const branch = childBranchName(input.child, flat);
 
-        // A branch that exists before the plan is someone else's; the plan never adopts it, so
-        // everything at the planned branch and path afterwards is Cairn's.
         if (
           yield* worktrees
             .branchExists(repoRoot, branch)
@@ -406,7 +333,6 @@ export class ChildWorkspaces extends Context.Service<
           })
           .pipe(Effect.mapError(gitFailed(operation)));
 
-        // Found rather than made: an earlier attempt's checkout, which a kill may have cut short.
         if (!made.created && !(yield* isClean(operation, made.worktreePath))) {
           return yield* new ChildWorkspaceError({
             message: `ChildWorkspaces.prepare found ${made.worktreePath} for ${input.child} with changes before the child ever ran: a checkout a crash cut short. Nothing was removed; inspect it, remove it with git worktree remove, then spawn again.`,
@@ -418,8 +344,6 @@ export class ChildWorkspaces extends Context.Service<
 
         yield* faults.crashAt("after_add");
 
-        // The plan refused a branch that existed before it, so what git made or found here is
-        // this plan's own, whichever attempt made it.
         const ready: ChildWorkspaceRow = {
           ...row,
           worktreePath: made.worktreePath,
@@ -451,8 +375,6 @@ export class ChildWorkspaces extends Context.Service<
           .pipe(Effect.mapError(storeFailed("ChildWorkspaces.get")));
       });
 
-      // Why the worktree must stay, if it must: uncommitted files, or a commit on its branch or its
-      // HEAD that its base does not have. None means removing it loses nothing.
       const workAtRisk = Effect.fnUntraced(function* (
         operation: string,
         row: ChildWorkspaceRow,
@@ -504,7 +426,6 @@ export class ChildWorkspaces extends Context.Service<
         return Option.none<{ reason: KeepReason; detail: string }>();
       });
 
-      // `git worktree remove` without --force: git itself refuses a worktree with changes.
       const removeUnforced = Effect.fnUntraced(function* (
         operation: string,
         row: ChildWorkspaceRow
@@ -579,7 +500,6 @@ export class ChildWorkspaces extends Context.Service<
         return released;
       });
 
-      // Post-order over the rows below `parent`: every child's subtree before the child itself.
       const releaseBelow = (
         parent: ThreadId,
         isSettled: (child: ThreadId) => Effect.Effect<boolean>,
@@ -681,7 +601,6 @@ export class ChildWorkspaces extends Context.Service<
           }
         }
 
-        // The branch goes only while it still points at the plan's base: no commit of its own.
         yield* git
           .run(operation, row.repoRoot, [
             "update-ref",
@@ -746,7 +665,6 @@ export class ChildWorkspaces extends Context.Service<
     })
   );
 
-  /** Over `cairn.sqlite`'s `SqlClient` and `ServerConfig` from the root, with Node's git and files. */
   static readonly layer = ChildWorkspaces.layerNoDeps.pipe(
     Layer.provide(ChildWorkspaceStore.layerNoDeps),
     Layer.provide(Worktrees.layerNoDeps),
@@ -754,10 +672,6 @@ export class ChildWorkspaces extends Context.Service<
     Layer.provide(NodeServices.layer)
   );
 
-  /**
-   * For tests and judges that build a brain: a fresh migrated in-memory `cairn.sqlite`, and
-   * worktrees under a fresh temporary data folder.
-   */
   static readonly layerTest = Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

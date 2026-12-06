@@ -18,7 +18,6 @@ import {
 } from "./ThreadTitles.ts";
 import { TitleModel } from "./TitleModel.ts";
 
-/** The thread every naming call is made for. */
 const THREAD = testThreadId(1);
 
 const Faux = FauxModels.layer({ tokensPerSecond: 10_000, settings: {} });
@@ -95,7 +94,6 @@ describe("ThreadTitles and BranchNames", () => {
           "add-a-dark-mode-toggle"
         );
 
-        // A title answer that is not the JSON asked for keeps the placeholder (T34).
         yield* answer("I can't help name this thread.");
         assert.isTrue(
           Option.isNone(

@@ -1,23 +1,3 @@
-// The t3code thread importer (plan 4F): turns a t3code thread's projection into pi-shaped entries,
-// so Cairn's transcript shows the same conversation t3code shows (the judges seed it).
-//
-// The input is the export a since-deleted capture script (plan 7A) wrote from t3code's
-// `orchestration_v2_projection_turn_items` rows (t3code `fe27e8e3`,
-// apps/server/src/orchestration-v2/projection): one record per run, its turn items in order. The
-// mapping reads t3code's item kinds, not its code, so no source is copied.
-//
-// - `user_message` is one `pi.user` entry at the run's request time.
-// - `reasoning` and `assistant_message` are thinking and text blocks of one assistant message; a
-//   tool item adds a tool call to it, and the next item after the tool calls closes it as
-//   `toolUse`, followed by one `pi.tool-result` entry per call.
-// - Tools take the names Cairn's coding tools have: `command_execution` is `bash`,
-//   `file_change` is `write` (a created file) or `edit`, `web_search` is `web_search`, and a
-//   `dynamic_tool` keeps its own name, lower-cased (`Read` is `read`).
-// - The run's last assistant message ends at the run's completion, so "Worked for" reads the
-//   same duration t3code shows.
-// - Checkpoints, notices, interrupts, compactions, approvals and subagents have no entry in a
-//   pi transcript; they are counted in `skipped`.
-
 import type {
   AssistantMessage,
   Message,
@@ -28,33 +8,23 @@ import type {
 } from "@earendil-works/pi-ai";
 import { Option, Schema } from "effect";
 
-/** One t3code turn item, with the fields the importer reads. */
 const T3Item = Schema.Struct({
   type: Schema.String,
   startedAtMs: Schema.Finite,
   completedAtMs: Schema.OptionFromNullOr(Schema.Finite),
-  /** The text of a message or of reasoning. */
   text: Schema.OptionFromNullOr(Schema.String),
-  /** A tool's name, for `dynamic_tool`. */
   toolName: Schema.OptionFromNullOr(Schema.String),
-  /** A tool's title as t3code shows it ("Read /tmp/a.png"). */
   title: Schema.OptionFromNullOr(Schema.String),
-  /** A command line. */
   input: Schema.OptionFromNullOr(Schema.String),
-  /** A dynamic tool's arguments. */
   arguments: Schema.OptionFromNullOr(Schema.Record(Schema.String, Schema.Json)),
-  /** What the tool returned, already cut by the exporter. */
   output: Schema.OptionFromNullOr(Schema.String),
-  /** The path a file change touched. */
   path: Schema.OptionFromNullOr(Schema.String),
-  /** Whether a file change created its file. */
   created: Schema.Boolean,
   isError: Schema.Boolean,
 });
 
 export type T3Item = typeof T3Item.Type;
 
-/** One run of the thread: the prompt that started it and everything it did. */
 const T3Run = Schema.Struct({
   ordinal: Schema.Int,
   requestedAtMs: Schema.Finite,
@@ -64,12 +34,10 @@ const T3Run = Schema.Struct({
 
 export type T3Run = typeof T3Run.Type;
 
-/** A t3code thread as the capture judge exports it. */
 export const T3ThreadExport = Schema.Struct({
   threadId: Schema.String,
   title: Schema.String,
   projectTitle: Schema.String,
-  /** The model t3code ran, for the assistant messages' `model`. */
   model: Schema.String,
   runs: Schema.Array(T3Run),
 });
@@ -78,22 +46,18 @@ export type T3ThreadExport = typeof T3ThreadExport.Type;
 
 const decodeExport = Schema.decodeEffect(Schema.fromJsonString(T3ThreadExport));
 
-/** Parses an export file's text. */
 export const parseT3ThreadExport = (text: string) => decodeExport(text);
 
 const encodeExport = Schema.encodeSync(Schema.fromJsonString(T3ThreadExport));
 
-/** Writes an export as the JSON the capture judge commits. */
 export const formatT3ThreadExport = (thread: T3ThreadExport): string =>
   encodeExport(thread);
 
-/** One entry of the imported transcript, before a store gives it an id. */
 export interface ImportedEntry {
   readonly kind: "pi.user" | "pi.assistant" | "pi.tool-result";
   readonly model: ReadonlyArray<Message>;
 }
 
-/** The imported transcript, and how many t3code items had no pi entry, by type. */
 export interface ImportedThread {
   readonly entries: ReadonlyArray<ImportedEntry>;
   readonly skipped: Readonly<Record<string, number>>;
@@ -117,7 +81,6 @@ const TOOL_ITEMS = new Set([
 
 const TEXT_ITEMS = new Set(["reasoning", "assistant_message"]);
 
-/** The pi tool call a t3code tool item stands for. */
 const toolCallOf = (item: T3Item, id: string): ToolCall => {
   if (item.type === "command_execution") {
     return {
@@ -159,7 +122,6 @@ const toolCallOf = (item: T3Item, id: string): ToolCall => {
 const endOf = (item: T3Item) =>
   Option.getOrElse(item.completedAtMs, () => item.startedAtMs);
 
-/** Imports one run: its prompt, then its assistant messages and tool results in order. */
 const importRun = (
   run: T3Run,
   model: string,
@@ -177,8 +139,6 @@ const importRun = (
       return;
     }
 
-    // A message that calls tools ends when its first call starts, as pi records it: the calls
-    // run after the model stops, so each one's length is its result's time less the message's end.
     const [firstCall] = calls;
 
     const messageEnd =
@@ -247,7 +207,6 @@ const importRun = (
       continue;
     }
 
-    // A text block after tool calls starts the next model call.
     if (isText && calls.length > 0) {
       close("toolUse", item.startedAtMs);
       startedAt = item.startedAtMs;
@@ -284,7 +243,6 @@ const importRun = (
   return entries;
 };
 
-/** Imports a whole export, run by run. */
 export const importT3Thread = (thread: T3ThreadExport): ImportedThread => {
   const skipped = new Map<string, number>();
 

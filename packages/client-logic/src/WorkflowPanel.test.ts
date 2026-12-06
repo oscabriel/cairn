@@ -157,7 +157,6 @@ describe("what the work panel offers to stop", () => {
       isStoppableNode(memberOf(group, "n-stopped"), group.workflow)
     );
 
-    // An ended workflow's live node reads stopped, and offers nothing.
     const ended = groupOf([node("n-run")], { state: "stopped", endedAt: 3 });
 
     assert.isFalse(isStoppableNode(memberOf(ended, "n-run"), ended.workflow));

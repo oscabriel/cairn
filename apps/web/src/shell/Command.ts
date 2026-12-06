@@ -1,22 +1,3 @@
-// The shell's Commands: reading the clock and the platform, the favicon badge, minting a
-// visit's command id, a new draft (with or without its project), a refresh's launch, a scratch
-// thread's clear, and saving which scratch thread this device holds, stopping a child, a workflow
-// or one of its nodes from the work panel, and the user's mark on a goal's criterion from the goal
-// panel. Each answers with one Message. A refresh is `thread.launch` with `replaces` (5H): the new
-// project thread, the old one's archive and the moved mark land in one shell commit. The scratch
-// thread's turns are the composer's, which serves the overlay (U-16). The add-project picker lists
-// folders on the Beelink (`projects.browse`) and adds one with
-// `shell.dispatch` (`ProjectCreate`), so a refused folder answers in the picker itself. The
-// "Previous" fold reads a project's earlier project threads a page at a time
-// (`shell.previousThreads`, ADR 0048), a page opened directly on a thread the shell does not hold
-// asks whether it is one (`shell.earlierThread`), and the menus' renames and removes go straight to
-// `shell.dispatch` too, so a refusal answers in the dialog that asked.
-//
-// Minting, the clock, the platform and the badge need nothing beyond the runtime (`Command.make`).
-// The calls to the brain and the device's storage are `Command.Service`s whose Layers capture the
-// live connection or the key-value store (`shellCommandLayers`), so the shell requires only these
-// Commands and a test fakes each one; every call to the brain goes through `withBoundary` (T19).
-
 import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { RootWorkspace, ThreadLaunchInput } from "@cairn/protocol/Launch";
 import { ModelRef, ThinkingLevel } from "@cairn/protocol/Models";
@@ -42,10 +23,8 @@ import { Message } from "./Message.ts";
 import { ManageAction, PREVIOUS_PAGE } from "./Model.ts";
 import { applyFaviconBadge } from "./Notifications.ts";
 
-/** The localStorage key the scratch thread's id is saved under. */
 export const SCRATCH_STORAGE_KEY = "cairn:next:scratch-thread:v1";
 
-/** A turn's words, with no attachments or skills. */
 const turnOf = (
   requestId: Effect.Success<typeof mintRequestId>,
   text: string
@@ -56,11 +35,6 @@ const turnOf = (
   skillRefs: [],
 });
 
-/**
- * Mints the draft a project's first thread is written in. The root gives it the project, so the
- * launch goes there and not to the draft hero's fallback (the most recently updated project, whose
- * project thread a top-level launch would archive).
- */
 export const PrepareProjectDraft = Command.make(
   "cairn/shell/PrepareProjectDraft",
   { args: { projectId: ProjectId } },
@@ -70,20 +44,14 @@ export const PrepareProjectDraft = Command.make(
     )
 );
 
-/** Mints a new draft with no project picked, for New thread where no project thread opens. */
 export const PrepareDraft = Command.make("cairn/shell/PrepareDraft", {}, () =>
   Effect.map(mintThreadId, (draftId) => Message.PreparedDraft({ draftId }))
 );
 
-/**
- * Reads the clock once at start (T29): the clock Subscription drops its first tick, so without this
- * the shell reads 0 for up to 15 s and ages say "now".
- */
 export const ReadClock = Command.make("cairn/shell/ReadClock", {}, () =>
   Effect.map(Clock.currentTimeMillis, (nowMs) => Message.Ticked({ nowMs }))
 );
 
-/** Reads whether this is an Apple platform, where `mod` is Command. */
 export const DetectPlatform = Command.make(
   "cairn/shell/DetectPlatform",
   {},
@@ -95,7 +63,6 @@ export const DetectPlatform = Command.make(
     )
 );
 
-/** Shows `count` on the favicon. */
 export const SetBadge = Command.make(
   "cairn/shell/SetBadge",
   { args: { count: Schema.Int } },
@@ -107,7 +74,6 @@ export const SetBadge = Command.make(
     })
 );
 
-/** Mints the command id of the open thread's visit (`thread.visit`), for the outbox. */
 export const MintVisit = Command.make(
   "cairn/shell/MintVisit",
   { args: { threadId: ThreadId, at: Schema.DateTimeUtc } },
@@ -119,14 +85,12 @@ export const MintVisit = Command.make(
     )
 );
 
-/** Hands the added folder's project back as a Message, so the rail selects it as a click would. */
 export const SelectAddedProject = Command.make(
   "cairn/shell/SelectAddedProject",
   { args: { projectId: ProjectId } },
   ({ projectId }) => Effect.succeed(Message.FoundAddedProject({ projectId }))
 );
 
-/** Mints the refresh's launch: a new project thread replacing `replaces`, on its model. */
 export const PrepareRefresh = Command.make(
   "cairn/shell/PrepareRefresh",
   {
@@ -165,7 +129,6 @@ export const PrepareRefresh = Command.make(
     })
 );
 
-/** Mints the clear of a scratch thread: its run and its subagents stop, and its folder goes. */
 export const PrepareScratchClear = Command.make(
   "cairn/shell/PrepareScratchClear",
   { args: { threadId: ThreadId } },
@@ -185,7 +148,6 @@ const decodeScratch = Schema.decodeUnknownOption(ScratchJson);
 
 const encodeScratch = Schema.encodeSync(ScratchJson);
 
-/** Reads the scratch thread this device held; nothing saved, or unreadable, is none. */
 export class LoadScratch extends Command.Service<LoadScratch>()(
   "cairn/shell/LoadScratch",
   { success: Message }
@@ -211,7 +173,6 @@ export class LoadScratch extends Command.Service<LoadScratch>()(
   );
 }
 
-/** Saves the scratch thread this device holds, or that it holds none. */
 export class SaveScratch extends Command.Service<SaveScratch>()(
   "cairn/shell/SaveScratch",
   { args: { threadId: Schema.Option(ThreadId) }, success: Message }
@@ -231,7 +192,6 @@ export class SaveScratch extends Command.Service<SaveScratch>()(
   );
 }
 
-/** Lists the folders in `path` (the home folder when none) for the add-project picker. */
 export class BrowseFolders extends Command.Service<BrowseFolders>()(
   "cairn/shell/BrowseFolders",
   {
@@ -265,7 +225,6 @@ export class BrowseFolders extends Command.Service<BrowseFolders>()(
   );
 }
 
-/** Makes `folder` a project; the brain checks the folder and refuses one already a project. */
 export class CreateProject extends Command.Service<CreateProject>()(
   "cairn/shell/CreateProject",
   { args: { folder: Schema.String }, success: Message }
@@ -305,7 +264,6 @@ export class CreateProject extends Command.Service<CreateProject>()(
   );
 }
 
-/** What a call cut off or refused says, for a stop: try again once Cairn is back. */
 const stopFailureWords = {
   reconnecting: "Cairn is reconnecting. Stop again once it is back.",
   cutOff:
@@ -313,11 +271,6 @@ const stopFailureWords = {
   fallback: "The stop did not reach Cairn.",
 } as const;
 
-/**
- * Stops one child's run from the work panel (`thread.stop` on the child): its queued inputs stay,
- * and so do its own children. A call cut off by a dropped connection answers as a failure rather
- * than ending the page (`withBoundary`).
- */
 export class StopChild extends Command.Service<StopChild>()(
   "cairn/shell/StopChild",
   { args: { threadId: ThreadId }, success: Message }
@@ -349,12 +302,6 @@ export class StopChild extends Command.Service<StopChild>()(
   );
 }
 
-/**
- * The work panel's Stop on a workflow (6F; ADR 0012 as amended): `workflow.stop` for the whole of
- * it, `workflow.stopNode` for one node, which the script then reads as `null`. Either answers once
- * the stop is marked; settled results stay. A call cut off by a dropped connection answers as a
- * failure rather than ending the page (`withBoundary`).
- */
 export class StopWorkflow extends Command.Service<StopWorkflow>()(
   "cairn/shell/StopWorkflow",
   {
@@ -398,11 +345,6 @@ export class StopWorkflow extends Command.Service<StopWorkflow>()(
   );
 }
 
-/**
- * The user's own verdict on one criterion a user judge decides (`goal.mark`, plan 6H): the verdict
- * writer records it, and the goal document the thread stream carries says where the criterion
- * stands. A call cut off by a dropped connection answers as a failure, as `StopChild`'s does.
- */
 export class MarkCriterion extends Command.Service<MarkCriterion>()(
   "cairn/shell/MarkCriterion",
   {
@@ -448,7 +390,6 @@ export class MarkCriterion extends Command.Service<MarkCriterion>()(
   );
 }
 
-/** Reads one page of a project's earlier project threads for the "Previous" fold (ADR 0048). */
 export class FetchPreviousThreads extends Command.Service<FetchPreviousThreads>()(
   "cairn/shell/FetchPreviousThreads",
   {
@@ -498,11 +439,6 @@ export class FetchPreviousThreads extends Command.Service<FetchPreviousThreads>(
   );
 }
 
-/**
- * Asks the brain whether a thread a page was opened on directly (a reload, a link, Back) is an
- * earlier project thread (`shell.earlierThread`, ADR 0048). Any failure, its `NotFound` for a
- * thread that is not one included, answers none: the page then stays as it was.
- */
 export class LookUpEarlierThread extends Command.Service<LookUpEarlierThread>()(
   "cairn/shell/LookUpEarlierThread",
   { args: { threadId: ThreadId }, success: Message }
@@ -534,11 +470,6 @@ export class LookUpEarlierThread extends Command.Service<LookUpEarlierThread>()(
   );
 }
 
-/**
- * Sends a menu's rename or remove (`ProjectUpdate`, `ProjectDelete`, `ThreadRename`) straight to the
- * brain, so the dialog that asked shows a refusal. Removing a project stops its threads' runs and
- * takes them out of Cairn; its folder and their transcripts stay.
- */
 export class DispatchManage extends Command.Service<DispatchManage>()(
   "cairn/shell/DispatchManage",
   { args: { action: ManageAction, text: Schema.String }, success: Message }
@@ -588,7 +519,6 @@ export class DispatchManage extends Command.Service<DispatchManage>()(
   );
 }
 
-/** Every shell Command that needs a service: the brain's calls and the device's storage. */
 export type ShellServiceCommands =
   | LoadScratch
   | SaveScratch
@@ -601,13 +531,11 @@ export type ShellServiceCommands =
   | LookUpEarlierThread
   | DispatchManage;
 
-/** A Command the shell's update issues: it never interrupts one. */
 export type ShellCommand = Exclude<
   Command.Command<Message, ShellServiceCommands>,
   Command.Interrupt
 >;
 
-/** The shell's Command Layers over the live connection and the device's key-value store. */
 export const shellCommandLayers: Layer.Layer<
   ShellServiceCommands,
   never,

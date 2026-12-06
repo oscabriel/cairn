@@ -1,7 +1,3 @@
-// The views a cold load never draws, fetched as chunks (W-8, ADR 0021): the warm-up waits for the
-// interactive mark and a second more before it fetches them, every chunk it names loads, and the
-// app draws the settings and usage pages once their chunks are in.
-
 import { assert, describe, it, layer } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option } from "effect";
 import { KeyValueStore } from "effect/persistence";
@@ -26,13 +22,11 @@ describe("the warm-up", () => {
 
         const fiber = yield* Effect.forkChild(WarmChunks.make().effect);
 
-        // No mark yet: however long it waits, it fetches nothing.
         yield* TestClock.adjust("10 seconds");
         assert.isUndefined(fiber.pollUnsafe());
 
         performance.mark(INTERACTIVE_MARK);
 
-        // It sees the mark at its next look, then waits the delay.
         yield* TestClock.adjust("100 millis");
         assert.isUndefined(fiber.pollUnsafe());
 
@@ -49,7 +43,6 @@ describe("the warm-up", () => {
   it.effect("loads every chunk it names", () => Effect.promise(preloadChunks));
 });
 
-/** The whole app's Layers on `url`, offline, over an empty store. */
 const appAt = (url: string) =>
   Layer.mergeAll(
     Router.memory({ routes: AppRoute, url }),

@@ -1,6 +1,3 @@
-// Copy buttons light one check (T33): two list items holding code blocks share a position within
-// their item, so the copy key is the block's path, and copying one marks only that one.
-
 import { describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -30,7 +27,6 @@ const Reply = rowScene((h, copied) =>
 
 const copyCode = Locator.attr("aria-label", "Copy code");
 
-/** The first copy button, in the first list item. */
 const firstCopyCode = Locator.make(
   `the first ${copyCode.description}`,
   (root) => copyCode.all(root).slice(0, 1)

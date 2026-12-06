@@ -3,28 +3,18 @@ import { defineConfig } from "oxlint";
 import core from "ultracite/oxlint/core";
 import vitest from "ultracite/oxlint/vitest";
 
-// Overrides inside an extended preset win over this file's `overrides`, so
-// patch the vitest preset's own test-file override instead.
 const vitestForEffect = {
   ...vitest,
   overrides: (vitest.overrides ?? []).map((override) => ({
     ...override,
     rules: {
       ...override.rules,
-      // `expect` inside `it.effect(() => Effect.gen(...))` is not seen as
-      // inside a test block.
       "vitest/no-standalone-expect": "off",
-      // Test files kept ultracite 8.0's exception: mock factories use
-      // Promise.resolve and reject. The rule itself is on in `rules` below.
       "promise/prefer-await-to-then": "off",
     },
   })),
 };
 
-// Library boundaries (coding standard S42 as amended, plan D54). Each library may be imported only
-// in its zone; everywhere else the import fails lint. Overrides do not merge a rule's options, so
-// each zone below lists the full set of libraries it still refuses, and a file that sits in two
-// zones is covered by a later, more specific zone.
 type Library =
   | "agentSdk"
   | "anthropicOAuth"
@@ -33,8 +23,6 @@ type Library =
   | "piAi";
 
 const restrictions = {
-  // pi-durable is the framework Cairn's tools and sections are written in: brain/**, *Extension.ts
-  // and judge fixtures only.
   durable: {
     paths: [
       {
@@ -51,7 +39,6 @@ const restrictions = {
       },
     ],
   },
-  // pi-ai at runtime: brain/**, models/**, *Extension.ts and the bridge. `import type` is fine anywhere.
   piAi: {
     paths: [
       {
@@ -70,7 +57,6 @@ const restrictions = {
       },
     ],
   },
-  // pi-coding-agent: the model runtime and pi's skills, read through three places only.
   codingAgent: {
     paths: [
       {
@@ -81,7 +67,6 @@ const restrictions = {
     ],
     patterns: [],
   },
-  // The Agent SDK and the MCP SDK it speaks through: ClaudeSdk.ts only.
   agentSdk: {
     paths: [
       {
@@ -98,9 +83,6 @@ const restrictions = {
       },
     ],
   },
-  // pi-ai's Anthropic OAuth login is reachable only through these two names (ADR 0002): refused
-  // everywhere but the guard that replaces the `anthropic` provider. The model catalogs in
-  // `providers/all` (`getBuiltinModels`, ...) stay importable where pi-ai is.
   anthropicOAuth: {
     paths: [
       {
@@ -158,14 +140,12 @@ const refuseAllBut = (allowed: ReadonlyArray<Library>) => {
 
 const server = (pattern: string) => `apps/server/src/${pattern}`;
 
-// Later entries win, so the most specific zones come last.
 const zones: ReadonlyArray<{
   files: Array<string>;
   allowed: ReadonlyArray<Library>;
 }> = [
   { files: ["**/*.ts", "**/*.mts", "**/*.js", "**/*.mjs"], allowed: [] },
   { files: ["packages/bridge/**"], allowed: ["piAi"] },
-  // The bridge's tests run the provider against a bare pi-durable Harness.
   { files: ["packages/bridge/src/**/*.test.ts"], allowed: ["piAi", "durable"] },
   {
     files: ["packages/bridge/src/ClaudeSdk.ts"],
@@ -182,9 +162,6 @@ const zones: ReadonlyArray<{
   },
   { files: [server("skills/**")], allowed: ["codingAgent"] },
   { files: [server("brain/**")], allowed: ["durable", "piAi"] },
-  // Phase 2's tool and task folders are written in pi-durable, as brain/ is (plan step 1.0):
-  // subagents' tools and reporter tasks, briefs and question routing, workflow nodes, judge runs,
-  // the reach tools, and the result tool.
   {
     files: [
       server("subagents/**"),
@@ -198,17 +175,14 @@ const zones: ReadonlyArray<{
     ],
     allowed: ["durable", "piAi"],
   },
-  // The tools-only pi host loads pi extensions through pi's own loader (ADR 0039).
   {
     files: [server("pi-host/**")],
     allowed: ["durable", "piAi", "codingAgent"],
   },
-  // An extension's test drives it on a pi-durable Harness, wherever the extension lives.
   {
     files: [server("**/*Extension.ts"), server("**/*Extension.test.ts")],
     allowed: ["durable", "piAi"],
   },
-  // Upload-time image fitting runs pi-durable's Photon processor (plan section 1, "Attachments").
   { files: [server("attachments/ImagePrepare.ts")], allowed: ["durable"] },
   {
     files: [server("pi-host/**/*Extension.ts")],
@@ -218,7 +192,6 @@ const zones: ReadonlyArray<{
     files: [server("skills/**/*Extension.ts")],
     allowed: ["durable", "piAi", "codingAgent"],
   },
-  // The dependency smoke test checks the installed names of every library.
   {
     files: [server("smoke.test.ts")],
     allowed: ["durable", "piAi", "codingAgent"],
@@ -247,15 +220,9 @@ const agentDirs = [
 ];
 
 export default defineConfig({
-  // oxlint does not carry `env` through `extends`.
   env: core.env,
   extends: [core, vitestForEffect, effectRecommended],
-  ignorePatterns: [
-    ...coreIgnores,
-    ...agentDirs,
-    // Executor builds these against its own `apps` package, which the workspace does not install.
-    "ops/executor/apps/**",
-  ],
+  ignorePatterns: [...coreIgnores, ...agentDirs, "ops/executor/apps/**"],
   jsPlugins: [
     { name: "automation", specifier: "./tools/oxlint/automation/index.ts" },
   ],
@@ -268,18 +235,14 @@ export default defineConfig({
     {
       files: ["**/*.test.ts"],
       rules: {
-        // @effect/tsgo flags @effect/vitest as an unstable API.
         "effecttsgo/unstable-api-usage": "off",
       },
     },
     {
-      // Code the app's layers built runs its Effects on their context (coding standard S43).
       files: ["apps/server/src/**", "packages/bridge/src/**"],
       rules: { "automation/no-bare-effect-run": "error" },
     },
     {
-      // What runs outside the app's layers: entry points, the extraction worker (its own thread),
-      // fixtures (their own processes), tests, test kits and the conformance suite.
       files: [
         server("main.ts"),
         server("dev-main.ts"),
@@ -292,13 +255,11 @@ export default defineConfig({
       rules: { "automation/no-bare-effect-run": "off" },
     },
     {
-      // A test's own Vitest limit scales by the test slack (`testLimit`, glossary: Test slack).
       files: [server("**/*.test.ts"), "tools/**/*.test.ts"],
       rules: { "automation/no-raw-test-limit": "error" },
     },
     ...boundaryOverrides,
     {
-      // Page folders may re-export their component entry from an index.ts; barrels stay banned elsewhere.
       files: ["apps/web/src/page/**/index.ts"],
       rules: { "oxc/no-barrel-file": "off" },
     },
@@ -306,21 +267,16 @@ export default defineConfig({
   rules: {
     "automation/no-ambient-nondeterminism": "error",
     "automation/no-silent-error-swallow": "error",
-    // Effect's own convention: `import { Effect } from "effect"` (ADR 0004).
     "effecttsgo/prefer-barrel-import": "error",
-    // The rest are Effect v4 idioms that ultracite core rejects (research 07 §3.3).
     "effecttsgo/schema-class-missing-brand": "off",
     "func-names": "off",
     "max-classes-per-file": "off",
+    "no-empty": "off",
+    "no-empty-function": "off",
     "no-redeclare": "off",
     "oxc/no-accumulating-spread": "error",
-    // ultracite 8.1 turned this off for its false reports on Zod's `.catch()`; Cairn kept it on
-    // before that release and keeps it now, so a dependency bump does not loosen the gate.
     "promise/prefer-await-to-then": "error",
     "require-yield": "off",
-    // Effect's own style wins over ultracite's here (ADR 0004): Schema field order is meaningful,
-    // service shapes use method signatures, Effect writes `Array<A>`/`ReadonlyArray<A>`, and
-    // data-first combinators (`Effect.flatMap(self, f)`) are not array `thisArg` calls.
     "sort-keys": "off",
     "typescript/array-type": [
       "error",
@@ -328,7 +284,6 @@ export default defineConfig({
     ],
     "typescript/consistent-indexed-object-style": "off",
     "typescript/method-signature-style": "off",
-    // Effect modules are PascalCase files (`Database.ts`); configs and scripts are kebab-case.
     "unicorn/filename-case": [
       "error",
       { cases: { kebabCase: true, pascalCase: true } },

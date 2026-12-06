@@ -1,19 +1,3 @@
-// The selected project's sidebar list (the user, 2026-10-29): the project's name and root, its one
-// project thread on top (the only thread the user talks to), and under it the threads it manages
-// (subagents, brief children, workflow nodes) in the work panel's shape (U-9): the live ones, those
-// that ask the user first, then newest first; the resting and failed ones folded under
-// "Resting", with their count; each group six rows, then twelve more per "Show more", so the list
-// never grows without limit. A row is one line (Ink, the user, 2026-11-14): its status mark, its
-// title, and at its end one word or one age, never both: the status word, in its tone, when the
-// thread waits on the user, is held or failed; its age while it works; nothing while it rests,
-// where the mark alone tells Done from Idle. The open row is on the wash with an ink bar at the
-// sidebar's edge. No Active, Settled, Pinned or Snoozed groups.
-// Every row opens its thread. The project thread's row counts its goal's criteria when it holds one
-// ("2/4 met", from the row's tally; plan 6H). Under them, "Previous (n)" folds the project's earlier
-// project threads, the ones a refresh replaced (ADR 0048), newest first; each opens read only. The
-// project's head carries its menu (rename, remove; U-10). The foot holds Usage and Settings, with no
-// meters.
-
 import {
   goalTallyShort,
   goalTallyText,
@@ -46,37 +30,23 @@ import { Message } from "./Message.ts";
 import { ManageAction, MenuTarget } from "./Model.ts";
 import type { ManagedGroup } from "./Model.ts";
 
-/** A managed thread as its row shows it. */
 export interface ManagedRow {
   readonly thread: ThreadShell;
   readonly row: RowStatus;
-  /** Its status word and its age, as one phrase. */
   readonly meta: string;
-  /** Its age alone. */
   readonly age: string;
   readonly isOpen: boolean;
 }
 
-/**
- * The threads the project thread manages, in the work panel's shape (U-9): the live ones (those
- * that ask the user first) in a window, and the resting and failed ones folded behind their count,
- * in a window of their own, so the list never grows without limit on screen.
- */
 export interface ManagedContent {
-  /** Every thread the project thread manages. */
   readonly count: number;
   readonly live: LineageWindow<ManagedRow>;
   readonly resting: LineageWindow<ManagedRow>;
   readonly restingCount: number;
   readonly isRestingOpen: boolean;
-  /**
-   * The open thread's row while it rests in the closed fold: drawn under the fold's header, so the
-   * list still says where the user is. Each window keeps the open row in it too.
-   */
   readonly openResting: Option.Option<ManagedRow>;
 }
 
-/** The project thread as its row shows it. */
 export interface ProjectThreadRow {
   readonly thread: ThreadShell;
   readonly row: RowStatus;
@@ -84,50 +54,37 @@ export interface ProjectThreadRow {
   readonly isOpen: boolean;
 }
 
-/** An earlier project thread as its row in the "Previous" fold shows it. */
 export interface PreviousRow {
   readonly thread: ThreadShell;
-  /** How long ago a refresh replaced it. */
   readonly age: string;
   readonly isOpen: boolean;
 }
 
-/** The "Previous" fold: the project's earlier project threads read so far. */
 export interface PreviousContent {
   readonly isOpen: boolean;
   readonly rows: ReadonlyArray<PreviousRow>;
-  /** Another page follows the rows shown. */
   readonly hasMore: boolean;
   readonly isLoading: boolean;
   readonly failure: Option.Option<string>;
 }
 
-/** What the sidebar list shows for the selected project. */
 export interface SidebarContent {
   readonly project: Option.Option<ProjectShell>;
   readonly projectThread: Option.Option<ProjectThreadRow>;
   readonly managed: ManagedContent;
-  /** None until the project's earlier project threads are read, and while it has none. */
   readonly previous: Option.Option<PreviousContent>;
-  /** The project's menu is open. */
   readonly isProjectMenuOpen: boolean;
-  /** The route is the usage page or the settings page: its foot button shows as current. */
   readonly current: "usage" | "settings" | "none";
 }
 
 const ROW = classNames(
   "relative flex min-h-8.5 w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) text-start text-ink-2 hover:bg-select-1 aria-[current=page]:bg-select-3 aria-[current=page]:text-ink-1 aria-[current=page]:hover:bg-select-4",
-  // The open row's ink bar, at the sidebar's edge (the list's inline padding is the gap).
   "before:pointer-events-none before:absolute before:inset-y-1.5 before:-start-1.5 before:w-0.5 before:rounded-(--radius-mark) aria-[current=page]:before:bg-ink-1",
   HIT_HEIGHT,
   FOCUS_RING_INSET,
   FEEDBACK_MOTION
 );
 
-/**
- * What ends a row: the status word in its tone when the thread waits on the user, is held or
- * failed; its age while it works; nothing while it rests.
- */
 const aside = (h: Html.H<Message>, row: RowStatus, age: string) => {
   if (row.category === "resting") {
     return null;
@@ -145,7 +102,6 @@ const aside = (h: Html.H<Message>, row: RowStatus, age: string) => {
         .children(row.status.word);
 };
 
-/** A status mark with its word for assistive technology; the word is the row's title attribute. */
 const mark = (h: Html.H<Message>, row: RowStatus) =>
   h.span
     .attr("data-testid", "shell-status")
@@ -270,7 +226,6 @@ const previousRowView = (h: Html.H<Message>, row: PreviousRow) =>
       )
   );
 
-/** "Previous (n)": the project's earlier project threads, folded; each opens read only. */
 const previousSection = (
   h: Html.H<Message>,
   previous: Option.Option<PreviousContent>,
@@ -359,7 +314,6 @@ const noProjectThread = (h: Html.H<Message>, projectId: ProjectShell["id"]) =>
       )
     );
 
-/** "Show N more" under a managed group, while it hides rows. */
 const managedMore = (h: Html.H<Message>, hidden: number, group: ManagedGroup) =>
   hidden <= 0
     ? null
@@ -485,7 +439,6 @@ const footButton = (
     )
     .children(icon, h.span.children(label));
 
-/** The foot: Usage and Settings as two quiet rows, like the list's, with no meters. */
 export const foot = (h: Html.H<Message>, current: SidebarContent["current"]) =>
   h.div
     .attr("data-testid", "shell-foot")
@@ -511,10 +464,6 @@ export const foot = (h: Html.H<Message>, current: SidebarContent["current"]) =>
       )
     );
 
-/**
- * The selected project's list: its head, its project thread, the threads it manages, the earlier
- * ones, the foot. `idSuffix` keeps element ids unique while the phone's sheet draws a second copy.
- */
 export const sidebarList = (
   h: Html.H<Message>,
   content: SidebarContent,

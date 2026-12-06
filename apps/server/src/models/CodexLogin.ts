@@ -1,19 +1,3 @@
-// The Codex sign-in (ADR 0037): pi-ai's own OpenAI Codex OAuth flow, always with its device-code
-// method, so the user can finish it from any device (the browser method needs port 1455 on the
-// machine the browser runs on). The flow's events become `LoginProgress` steps for the
-// `providers.login.start` stream: the code and the page to enter it on, progress, then signed in or
-// failed. The credential goes straight into Cairn's own store (`OAuthStore`); no token is ever in a
-// step, a log line or an error message, and pi-ai's own error texts (which can quote a provider's
-// response) are classified, never forwarded.
-//
-// One sign-in at a time. It lives as long as its stream: `cancel`, or the stream's subscriber going
-// away, aborts the flow, and nothing is stored before the provider's last answer. Once that answer
-// arrives, storing it, resetting the provider's `ModelHealth` and offering `SignedIn` are one
-// uninterruptible step, so the last step says `SignedIn` exactly when the credential was stored. A
-// sign-out resets the health too: a new login mends a broken one and may lift a limit, so the old
-// record says nothing about it. A brain without the OAuth store, one that does not hold its lock, or
-// one whose lock could not be taken at boot answers `Failed` with `unavailable`, and says which.
-
 import { LoginProgress } from "@cairn/protocol/Models";
 import type {
   AuthEvent,
@@ -40,19 +24,15 @@ import { CODEX_PROVIDER } from "./CredentialStore.ts";
 import { ModelHealth } from "./ModelHealth.ts";
 import { OAuthStore } from "./OAuthStore.ts";
 
-/** pi-ai's id of the device-code method in the Codex flow's method prompt. */
 const DEVICE_CODE_METHOD = "device_code";
 
-/** How long pi-ai keeps polling for a device code (`openai-codex.ts`). */
 const DEVICE_CODE_SECONDS = 15 * 60;
 
-/** A sign-in is already running; cancel it or wait for it to end. */
 export class CodexLoginBusy extends Schema.TaggedError<CodexLoginBusy>()(
   "CodexLoginBusy",
   { message: Schema.String }
 ) {}
 
-/** Signing out failed: this brain keeps no sign-ins, or the store could not be written. */
 export class CodexLogoutError extends Schema.TaggedError<CodexLogoutError>()(
   "CodexLogoutError",
   {
@@ -69,10 +49,8 @@ const FailedReason = Schema.Literals([
   "unavailable",
 ]);
 
-/** Why a sign-in ended without one. */
 type FailedReason = typeof FailedReason.Type;
 
-/** pi-ai's flow ended without a credential, classified. */
 class CodexFlowFailed extends Schema.TaggedError<CodexFlowFailed>()(
   "CodexFlowFailed",
   { reason: FailedReason }
@@ -88,14 +66,11 @@ const FAILED_TEXT: Record<FailedReason, string> = {
     "OpenAI's sign-in could not be reached. Nothing was stored; check the network, then start again.",
 };
 
-// The steps by tag. Values from pi-ai's events are vendor data, so each step is built with
-// `makeOption`: one that does not fit the protocol (an http URL, an empty code) is dropped.
 const Steps = LoginProgress.pipe(Schema.toTaggedUnion("_tag"));
 
 const failed = (reason: FailedReason, message = FAILED_TEXT[reason]) =>
   Steps.cases.Failed.makeOption({ reason, message });
 
-/** Offers a sign-in's last step, if any, then ends its stream. */
 const endWith = (
   queue: Queue.Enqueue<LoginProgress, Cause.Done>,
   last: Option.Option<LoginProgress>
@@ -108,13 +83,11 @@ const endWith = (
     yield* Queue.end(queue);
   });
 
-/** A sign-in that cannot start here: one `Failed` step. */
 const unavailable = (message: string) =>
   Stream.fromIterable(
     Option.toArray(failed("unavailable", message.slice(0, 4096)))
   );
 
-/** The step a pi-ai auth event becomes, if it is one the user needs. */
 const progressOf = (event: AuthEvent): Option.Option<LoginProgress> => {
   if (event.type === "device_code") {
     return Steps.cases.DeviceCode.makeOption({
@@ -133,10 +106,6 @@ const progressOf = (event: AuthEvent): Option.Option<LoginProgress> => {
   });
 };
 
-/**
- * pi-ai's error, classified by its fixed wording. Only the class leaves this function: the texts
- * can carry a provider's response body.
- */
 const reasonOf = (cause: unknown): FailedReason => {
   const text =
     Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
@@ -172,10 +141,6 @@ const JwtProfile = Schema.fromJsonString(
 
 const decodeJwtProfile = Schema.decodeOption(JwtProfile);
 
-/**
- * The account a Codex access token belongs to, as the settings card shows it: the email claim of
- * the token's payload, read without verifying it (it is display text, never trusted).
- */
 export const accountOf = (access: string): Option.Option<string> =>
   Option.flatMap(Option.fromUndefinedOr(access.split(".")[1]), (payload) =>
     Option.flatMap(
@@ -187,7 +152,6 @@ export const accountOf = (access: string): Option.Option<string> =>
     )
   );
 
-/** The device-code answer to the flow's method prompt; any other prompt is refused. */
 const answerPrompt = async (prompt: AuthPrompt): Promise<string> =>
   prompt.type === "select" &&
   prompt.options.some((option) => option.id === DEVICE_CODE_METHOD)
@@ -196,10 +160,6 @@ const answerPrompt = async (prompt: AuthPrompt): Promise<string> =>
         new Error("Cairn signs in to Codex with a device code only")
       );
 
-/**
- * Forgets Codex's health after its credential changed. A failed write is only logged: the credential
- * change it follows did happen.
- */
 const resetHealth = (health: ModelHealth["Service"]) =>
   health.reset(CODEX_PROVIDER).pipe(
     Effect.catchTag("ModelHealthError", (failure) =>
@@ -213,37 +173,22 @@ const resetHealth = (health: ModelHealth["Service"]) =>
     )
   );
 
-/** Signs Cairn in to Codex and out again. */
 export class CodexLogin extends Context.Service<
   CodexLogin,
   {
-    /**
-     * Runs one sign-in: the device code, progress, then `SignedIn` (stored, and Codex's health
-     * reset) or `Failed`, then the stream ends. Fails with `CodexLoginBusy` while another sign-in
-     * runs. Ending the stream early cancels the sign-in, unless the credential is already being
-     * stored.
-     */
     readonly start: Stream.Stream<LoginProgress, CodexLoginBusy>;
-    /** Cancels the running sign-in, if any. True when one was running. */
     readonly cancel: Effect.Effect<boolean>;
-    /** Removes the stored sign-in and resets Codex's health. True when there was one. */
     readonly logout: Effect.Effect<boolean, CodexLogoutError>;
   }
 >()("cairn/server/models/CodexLogin") {
-  /**
-   * The sign-in over `OAuthStore` when the brain provides one (the deployed brain), with pi-ai's
-   * Codex flow. Without the store, every sign-in fails with `unavailable`. Needs `ModelHealth`.
-   */
   static readonly layer = Layer.effect(
     CodexLogin,
     Effect.gen(function* () {
       const store = yield* Effect.serviceOption(OAuthStore);
       const health = yield* ModelHealth;
-      // Whether a sign-in holds the one slot, and its fiber once it runs (`cancel` interrupts it).
       const busy = yield* Ref.make(false);
       const running = yield* Ref.make(Option.none<Fiber.Fiber<void>>());
 
-      // pi-ai's Codex provider always has OAuth auth; an Option keeps a future change visible.
       const oauth: Option.Option<OAuthAuth> = Option.fromUndefinedOr(
         openaiCodexProvider().auth.oauth
       );
@@ -272,8 +217,6 @@ export class CodexLogin extends Context.Service<
               )
             );
 
-            // pi-ai's flow, aborted through its signal when the fiber is interrupted (cancel, or
-            // the subscriber going away). Nothing is stored before its last answer.
             const login = Effect.tryPromise({
               try: async (signal) => {
                 const interaction: AuthInteraction = {
@@ -291,8 +234,6 @@ export class CodexLogin extends Context.Service<
               catch: (cause) =>
                 new CodexFlowFailed({ reason: reasonOf(cause) }),
             }).pipe(
-              // Store, reset and answer as one step: a cancel that lands during the write waits
-              // for it, and then finds the stream already ended with `SignedIn`.
               Effect.flatMap((credential) =>
                 Effect.uninterruptible(
                   holder.signIn(CODEX_PROVIDER, credential).pipe(
@@ -320,7 +261,6 @@ export class CodexLogin extends Context.Service<
                   Effect.andThen(endWith(queue, failed(reason)))
                 )
               ),
-              // A no-op when the stream already ended: `endWith` offers to an ended queue.
               Effect.onInterrupt(() => endWith(queue, failed("cancelled")))
             );
 

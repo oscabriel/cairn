@@ -1,17 +1,3 @@
-// The brain-wide cap on live children (subagents note S3, `MAX_LIVE_CHILDREN_PER_BRAIN`): beside a
-// parent's own cap of 8, the whole brain holds at most 32 children working, waiting, or on their
-// way. A child counts from its ask: a brief waiting for Go, an accepted brief whose start task has
-// not run, and every registry item not settled.
-//
-// The count reads every thread that holds children, which `cairn.subagent-parents` (session scope)
-// lists: the spawn adds its parent, and so do the paths that bring a settled child back to work
-// (`subagent_send`, a user's steer), so no live child is ever under an unlisted parent. A spawn's
-// count drops the parents it finds with nothing live, which keeps the list to threads that matter.
-// Parents from before the list existed join it when they next spawn, send or steer.
-//
-// The spawn refuses at the cap; the start task's creating commit counts again (without itself),
-// so a race between spawns of two threads cannot start a 33rd child.
-
 import type { ConversationId, TaskId, Tx } from "@earendil-works/pi-durable";
 
 import { Approvals } from "../brain/CairnDocs.ts";
@@ -19,36 +5,22 @@ import type { ApprovalRecord } from "../brain/CairnDocs.ts";
 import { SubagentParentsDoc, SubagentsDoc } from "../brain/SubagentDocs.ts";
 import { conversationOf } from "./Delivery.ts";
 
-/** The tool whose brief records start a subagent at Go. */
 export const SPAWN_TOOL = "subagent_spawn";
 
-/**
- * Whether a record is a subagent's brief, which Go starts as a child: a workflow's launch and a
- * workflow node's own brief are briefs too, and their workflow acts on them instead.
- */
 export const isSpawnBrief = (record: ApprovalRecord): boolean =>
   record.kind === "brief" && record.tool === SPAWN_TOOL;
 
-/** Task states a start can still run from: everything short of completing or terminal. */
 const RUNNABLE = ["pending", "running", "waiting", "sleeping"] as const;
 
-/** How many task records a scan reads per page. */
 const SCAN_PAGE = 256;
 
-/** The most start tasks a count reads per state: far past the cap, so a runaway scan stops. */
 const SCAN_CEILING = 4096;
 
-/** What the brain holds live, and which listed parents hold nothing. */
 export interface BrainCount {
   readonly live: number;
-  /** Listed parents with no live child, pending brief or start: a spawn may drop them. */
   readonly idle: ReadonlyArray<string>;
 }
 
-/**
- * Lists `parent` among the threads that hold children. A doc write only when it is new, so a
- * parent already listed changes nothing.
- */
 export const listParent = async (tx: Tx, parent: ConversationId) => {
   const parents = await tx.doc(SubagentParentsDoc);
   const key = String(parent);
@@ -58,10 +30,6 @@ export const listParent = async (tx: Tx, parent: ConversationId) => {
   }
 };
 
-/**
- * The start tasks of `kind` that can still run, by their conversation. Table reads: call it before
- * the commit's first table write (a created task or conversation).
- */
 const startsByParent = async (
   tx: Tx,
   kind: string,
@@ -74,7 +42,7 @@ const startsByParent = async (
     let read = 0;
 
     do {
-      // oxlint-disable-next-line no-await-in-loop -- pages of one scan, in order
+      // oxlint-disable-next-line no-await-in-loop
       const page = await tx.scanTasks({ kind, status }, SCAN_PAGE, cursor);
 
       for (const task of page.items) {
@@ -93,11 +61,6 @@ const startsByParent = async (
   return found;
 };
 
-/**
- * How many children the brain holds live: over every listed parent, its registry items not
- * settled and its briefs waiting for Go, plus every start task of `startKind` that can still run
- * (except `except`, the start counting). Table reads first, so call it before any table write.
- */
 export const countLive = async (
   tx: Tx,
   startKind: string,
@@ -110,9 +73,9 @@ export const countLive = async (
 
   for (const key of Object.keys(parents.parents)) {
     const conversation = conversationOf(Number(key));
-    // oxlint-disable-next-line no-await-in-loop -- document reads, in order, in one transaction
+    // oxlint-disable-next-line no-await-in-loop
     const registry = await tx.doc(SubagentsDoc, conversation);
-    // oxlint-disable-next-line no-await-in-loop -- document reads, in order, in one transaction
+    // oxlint-disable-next-line no-await-in-loop
     const ledger = await tx.doc(Approvals, conversation);
 
     const children = Object.values(registry.items).filter(
@@ -133,7 +96,6 @@ export const countLive = async (
   return { live, idle };
 };
 
-/** Drops the parents a count found idle, except `keep` (the thread that is about to add one). */
 export const dropIdle = async (
   tx: Tx,
   count: BrainCount,

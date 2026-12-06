@@ -1,9 +1,3 @@
-// Launches and the project thread (the user's decisions of 2026-10-29): the first launch in a folder
-// project marks its project thread, a later one naming it refreshes it (the old one stopped and
-// archived), a later one naming nothing is refused and stops nothing (ADR 0048), a
-// refresh naming a thread that is no longer the project thread makes nothing, a scratch
-// launch never touches a mark, and a thread the project thread manages takes every thread command.
-
 import type { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { RequestId } from "@cairn/protocol/Ids";
 import { RootWorkspace } from "@cairn/protocol/Launch";
@@ -42,7 +36,6 @@ const layerFor = (dataDir: string) =>
 
 type Services = Layer.Success<ReturnType<typeof layerFor>>;
 
-/** Runs `body` over a fresh folder project; the model holds every answer until `ModelGate.open`. */
 const withProject = <A, E>(
   body: (projectId: ProjectId) => Effect.Effect<A, E, Services>
 ) =>
@@ -123,7 +116,6 @@ describe("launching the project thread", () => {
         assert.isTrue(
           Option.isSome((yield* shellOf(first.threadId)).archivedAt)
         );
-        // Stopped as an archive stops a thread: nothing runs on out of the sidebar's sight.
         assert.isFalse(isRunning(yield* liveState(first.threadId)));
 
         yield* (yield* ModelGate).open;
@@ -177,7 +169,6 @@ describe("launching the project thread", () => {
           assert.isTrue(
             Option.isNone((yield* shellOf(first.threadId)).archivedAt)
           );
-          // The project thread's run goes on: the refusal ended nothing.
           assert.isTrue(isRunning(yield* liveState(first.threadId)));
 
           yield* (yield* ModelGate).open;
@@ -228,7 +219,6 @@ describe("launching the project thread", () => {
             Option.some(second.threadId)
           );
 
-          // A resend of the refused refresh (its answer lost to a reconnect) is refused the same way.
           const resent = yield* Effect.flip(
             (yield* ThreadLaunch).launch(
               { ...stale, replaces: first.threadId },
@@ -287,7 +277,6 @@ describe("a thread the project thread manages", () => {
           const child = (yield* launchInput(projectId, rootWorkspace, "x"))
             .threadId;
 
-          // Created as a subagent's row is: no launch, a lineage, then its conversation.
           yield* sink.commitCommand(
             ThreadCreate.make({
               commandId: yield* sink.mintCommandId,

@@ -1,14 +1,6 @@
-// Written for Cairn from the intent of `no-ambient-nondeterminism` in github.com/typeonce-dev/ai-automation,
-// rules/oxlint/src/rules/no-ambient-nondeterminism.ts at 0bca096fe6fe9878cd15303a623dd2cd85915ddd, as adapted
-// by github.com/humanlayer/fold, tools/oxlint/automation/rules/no-ambient-nondeterminism.ts at 4bd8c58. That
-// repository has no license, so this file takes the idea only: no text. Cairn adds the random helpers
-// imported from `node:crypto`, which are as ambient as the `crypto` global, and lets `crypto.subtle`
-// through: signing and key agreement have no Effect service to move to.
-
 import { defineRule } from "@oxlint/plugins";
 import type { ESTree } from "@oxlint/plugins";
 
-/** The `node:crypto` exports that draw random values. */
 const RANDOM_EXPORTS: ReadonlySet<string> = new Set([
   "getRandomValues",
   "randomBytes",
@@ -21,7 +13,6 @@ const RANDOM_EXPORTS: ReadonlySet<string> = new Set([
 
 const CRYPTO_MODULES: ReadonlySet<string> = new Set(["crypto", "node:crypto"]);
 
-/** The name a member expression reads when it is written out (`a.b`, `a["b"]`), else "". */
 const memberName = (node: ESTree.MemberExpression) => {
   if (!node.computed && node.property.type === "Identifier") {
     return node.property.name;
@@ -39,13 +30,11 @@ const importedName = (specifier: ESTree.ImportSpecifier) =>
     ? specifier.imported.name
     : specifier.imported.value;
 
-/** The member expression `node` is the object of, if any. */
 const memberOf = (node: ESTree.Node) =>
   node.parent?.type === "MemberExpression" && node.parent.object === node
     ? node.parent
     : null;
 
-/** Whether `node` (the `crypto` global) is only read for its `subtle` member. */
 const readsOnlySubtle = (node: ESTree.Node) => {
   const member = memberOf(node);
 
@@ -53,7 +42,6 @@ const readsOnlySubtle = (node: ESTree.Node) => {
     return memberName(member) === "subtle";
   }
 
-  // `const { subtle } = crypto`
   const { parent } = node;
 
   return (
@@ -69,7 +57,6 @@ const readsOnlySubtle = (node: ESTree.Node) => {
   );
 };
 
-/** Bans reading the wall clock, `Math.random` and the platform's random sources outside Effect. */
 export const noAmbientNondeterminismRule = defineRule({
   meta: {
     type: "problem",
@@ -89,7 +76,6 @@ export const noAmbientNondeterminismRule = defineRule({
     },
   },
   createOnce(context) {
-    /** Reports `node` if it uses the global called `name` nondeterministically. */
     const inspect = (node: ESTree.Node, name: string) => {
       const member = memberOf(node);
       const { parent } = node;
@@ -105,8 +91,6 @@ export const noAmbientNondeterminismRule = defineRule({
           context.report({ node: member, messageId: "ambientMathRandom" });
         }
       } else if (name === "Date") {
-        // `Date()` returns the current time whatever its arguments; `new Date(value)` is
-        // deterministic, so only the bare `new Date()` reads the clock.
         const reads =
           (member !== null && memberName(member) === "now") ||
           (parent?.type === "CallExpression" && parent.callee === node) ||
@@ -121,8 +105,6 @@ export const noAmbientNondeterminismRule = defineRule({
     };
 
     return {
-      // Scope analysis decides what is ambient: a reference no declaration in the file resolves is
-      // a global, so `const crypto = yield* Crypto.Crypto` passes and a bare `crypto` does not.
       Program() {
         const { globalScope } = context.sourceCode.scopeManager;
 
@@ -158,7 +140,6 @@ export const noAmbientNondeterminismRule = defineRule({
               });
             }
           } else {
-            // The whole module under a local name: report its random members where they are read.
             for (const variable of context.sourceCode.getDeclaredVariables(
               specifier
             )) {

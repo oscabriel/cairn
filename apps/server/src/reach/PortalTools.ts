@@ -1,21 +1,3 @@
-// The portal tools (ADR 0038, docs/phase-2/notes/reach.md R5): `portal_open`, `portal_close` and
-// `portal_list`, for `ReachExtension.ts` to carry beside the artifact tools. Each runs `Portals`
-// through one runtime made from the layer's scope (S43).
-//
-// `portal_open` is `replay: "safe"`: an open is keyed by the thread and the portal's name, so a
-// rerun after a restart finishes or returns the same portal (`Portals.ts`, "Opening is five
-// steps"). The name is `<branch>--<project>` for the thread's folder (or `<name>--<project>` when
-// the agent names it): the branch git reports for the folder, `main` outside a repository or on a
-// detached head, and the repository's folder name (a worktree counts as its main checkout).
-// `portal_close` is safe too, being idempotent, and `portal_list` only reads.
-//
-// `portal_open` runs a shell command and `portal_close` stops a process, so both are gated by the
-// thread's mode (ADR 0031) as commands: auto-accept edits and Supervised ask first, through the
-// same approval record and wait as the gated `bash`. Neither carries `gatedTool`'s effect mark:
-// both are idempotent by name, so a rerun after a kill must run again, not report "may have run".
-// A rerun finds the call's record (keyed by its tool task) and waits on it, or goes on if it was
-// accepted. `portal_list` only reads and never asks.
-
 import path from "node:path";
 
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -58,16 +40,12 @@ import {
 } from "./Portals.ts";
 import type { PortalError } from "./Portals.ts";
 
-/** `portal_open`. */
 export const PORTAL_OPEN_TOOL = "portal_open";
 
-/** `portal_close`. */
 export const PORTAL_CLOSE_TOOL = "portal_close";
 
-/** `portal_list`. */
 export const PORTAL_LIST_TOOL = "portal_list";
 
-/** The longest a server may take to answer before `portal_open` gives up. */
 const MAX_READY_SECONDS = Duration.toSeconds(MAX_READY_TIMEOUT);
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
@@ -86,17 +64,14 @@ const detailsOf = (row: PortalRow): PortalDetails => ({
   state: row.state,
 });
 
-/** One line per portal, for the model. */
 const lineOf = (row: PortalRow) =>
   `- ${row.name} ${row.state} ${row.url} (port ${Option.match(row.port, { onNone: () => "none", onSome: String })}, \`${row.command}\` in ${row.cwd}, until ${DateTime.formatIso(row.expiresAt)})`;
 
-/** The model-facing words for a failed portal call. */
 const failureText = (error: PortalError | PorchError) =>
   Predicate.isTagged(error, "PorchError")
     ? `porch refused the portal: ${error.message}`
     : error.message;
 
-/** The calling thread and its folder; none outside a Cairn thread or without a folder. */
 const placeOf = async (api: ToolExecutionApi, context: ToolContext) => {
   const meta = await api.snapshot(ThreadMeta, api.conversationId, context);
 
@@ -108,11 +83,6 @@ const placeOf = async (api: ToolExecutionApi, context: ToolContext) => {
   };
 };
 
-/**
- * Asks before `tool` runs when the thread's mode asks for commands and "Allow for this thread" has
- * not covered it: records this call's approval and waits for its answer. Answers the refusal the
- * model reads, or none when the call may run. Never fails.
- */
 const askFirst = (
   api: ToolExecutionApi,
   context: ToolContext,
@@ -152,15 +122,12 @@ const askFirst = (
     )
   );
 
-/** The portal tools, for the reach extension. */
 export class PortalTools extends Context.Service<
   PortalTools,
   {
-    /** `portal_open`, `portal_close` and `portal_list`. */
     readonly tools: ReadonlyArray<ToolRegistration>;
   }
 >()("cairn/server/reach/PortalTools") {
-  /** Over `Portals` and `Git`. */
   static readonly layerNoDeps = Layer.effect(
     PortalTools,
     Effect.gen(function* () {
@@ -168,7 +135,6 @@ export class PortalTools extends Context.Service<
       const git = yield* Git;
       const run = yield* FiberSet.makeRuntimePromise();
 
-      /** The name's two halves for `cwd`: its branch and its repository's folder name. */
       const nameParts = Effect.fn("PortalTools.nameParts")(function* (
         cwd: string
       ) {
@@ -298,7 +264,6 @@ export class PortalTools extends Context.Service<
         },
       });
 
-      /** The thread's portal called `name` (its full name, or the label before `--`). */
       const findOwn = (threadId: ThreadId, name: string) =>
         Effect.map(portals.list(Option.some(threadId)), (rows) =>
           Option.fromUndefinedOr(

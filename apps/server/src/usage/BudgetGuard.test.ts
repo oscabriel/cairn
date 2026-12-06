@@ -1,13 +1,3 @@
-// The budget guard (ADR 0036): on the ledger's changes it stops every thread of a `stop` scope
-// at its line once (queues cleared), writes the stopped notice and a raise once and pushes once,
-// writes a warning once past the warning line, leaves a `drain` scope's threads running, halts
-// instead of stopping at boot (so nothing resumes scheduling before the Harness does), and re-reads
-// a scope when its raise is answered. A raise accepted that leaves the scope at its line is a new
-// epoch at the line, acted on again, and a scope declared past its line is acted on whether or not
-// the caller passed its transitions on. A step that fails drops no other scope's warning, and the
-// failed scope is acted on by a later pass with no new spend under it, one the guard starts itself
-// after its retry wait (on the test clock), even when a pass in between could not read a scope.
-
 import { ApprovalId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Effect, Option, PubSub, Ref, Result } from "effect";
@@ -38,7 +28,6 @@ const CHILD = testThreadId(2);
 
 const GRANDCHILD = testThreadId(3);
 
-/** Puts a scope in the in-memory documents and loads the book, as boot does. */
 const scope = (tokens: number, mode: BudgetMode, epoch = 0) =>
   Effect.gen(function* () {
     const script = yield* SourcesScript;
@@ -63,10 +52,6 @@ const spend = (conversation: number, thread: typeof ROOT, tokens: number) =>
     yield* settle;
   });
 
-/**
- * Moves the test clock in 20 ms steps, up to two seconds scaled by the test slack, until `check`
- * holds.
- */
 const eventuallyOnClock = <R>(check: Effect.Effect<boolean, never, R>) =>
   Effect.gen(function* () {
     for (let tries = 0; tries < slackenedTries(100); tries += 1) {
@@ -80,10 +65,6 @@ const eventuallyOnClock = <R>(check: Effect.Effect<boolean, never, R>) =>
     return false;
   });
 
-/**
- * On the test clock: the child's scope stops at 100 tokens, spend reaches it, and writing its
- * stopped notice fails, so the guard leaves the scope to retry.
- */
 const childStepFails = Effect.gen(function* () {
   yield* withThreads([
     [2, 1],
@@ -139,7 +120,6 @@ describe("the budget guard's retry", () => {
         const sources = yield* SourcesScript;
         const guard = yield* GuardScript;
 
-        // A raise answered elsewhere starts a pass, and its re-read fails before any evaluation.
         yield* Ref.set(sources.failScopeReads, 1);
         yield* PubSub.publish(
           guard.events,
@@ -183,8 +163,6 @@ describe("the budget guard's retry", () => {
         });
         assert.isTrue(yield* eventuallyOnClock(raiseAsked), "no first raise");
 
-        // The raise is accepted but leaves the scope at its line, so a new epoch needs a new raise;
-        // the pass that re-reads the scope for it fails that read.
         yield* scope(100, "stop", 1);
         yield* Ref.set(sources.failScopeReads, 1);
         yield* PubSub.publish(
@@ -226,7 +204,6 @@ describe("the budget guard", () => {
 
         const sources = yield* SourcesScript;
 
-        // The child's scope stops at 100 tokens; the root's warns at 104 of 130.
         yield* Ref.set(
           sources.scopes,
           new Map([
@@ -257,11 +234,9 @@ describe("the budget guard", () => {
           new Set([`${CHILD} budget-stopped-0`])
         );
 
-        // One pass finds the child's scope at its line and the root's past its warning line.
         yield* spend(3, GRANDCHILD, 110);
         yield* Effect.sleep(Duration.millis(100));
 
-        // Spend in the root alone: no new spend under the child.
         yield* spend(1, ROOT, 1);
 
         assert.isTrue(
@@ -320,7 +295,6 @@ describe("the budget guard", () => {
           )
         );
 
-        // More spend after the line changes nothing.
         yield* spend(2, CHILD, 30);
         yield* Effect.sleep(Duration.millis(100));
 
@@ -413,7 +387,6 @@ describe("the budget guard", () => {
 
         assert.strictEqual(refused.scope, CHILD);
 
-        // The user accepts the raise: the documents now hold the raised budget at epoch 1.
         yield* scope(200, "stop", 1);
         yield* PubSub.publish(
           guard.events,
@@ -458,13 +431,11 @@ describe("the budget guard", () => {
             Effect.map(Ref.get(sources.raises), (map) => map.has(`${CHILD} 0`))
           )
         );
-        // Already spent past double the line: the raise proposes the spend plus one more line.
         assert.strictEqual(
           (yield* Ref.get(sources.raises)).get(`${CHILD} 0`)?.maxTokens,
           350
         );
 
-        // The user accepts a raise to 200 (an older proposal): still at the line at epoch 1.
         yield* scope(200, "stop", 1);
         yield* PubSub.publish(
           guard.events,
@@ -496,7 +467,6 @@ describe("the budget guard", () => {
           Result.isFailure(yield* Effect.result(budgets.admit(CHILD)))
         );
 
-        // More spend at the same epoch asks nothing more.
         yield* spend(2, CHILD, 10);
         yield* Effect.sleep(Duration.millis(100));
 
@@ -523,7 +493,6 @@ describe("the budget guard", () => {
         const guard = yield* GuardScript;
         const sources = yield* SourcesScript;
 
-        // Through the guard: acted on at once.
         yield* (yield* BudgetGuard).declare(CHILD, tokenBudget(100), "stop");
 
         assert.isTrue(
@@ -534,7 +503,6 @@ describe("the budget guard", () => {
           [CHILD]
         );
 
-        // Straight on `Budgets`, its transitions dropped: the next evaluation acts.
         yield* budgets.declare(GRANDCHILD, tokenBudget(100), "drain");
 
         assert.isFalse(

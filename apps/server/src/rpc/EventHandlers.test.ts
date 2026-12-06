@@ -1,6 +1,3 @@
-// `workflow.eventStatus`'s failures: a brain that is reopening or closing and a read the closing
-// Harness cut off are `Unavailable`; any other failed read is `Internal`, without pi-durable's text.
-
 import { Internal, Unavailable } from "@cairn/protocol/Errors";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";

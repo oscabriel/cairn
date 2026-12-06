@@ -1,42 +1,3 @@
-// Workflow scripts (ADR 0012 as amended): a `codemode` script whose first statement is
-// `export const meta = {...}`. This module reads that statement without running anything: `meta`
-// must be a pure literal (no names, calls, spreads, computed keys or template interpolation), the
-// rest of the script may export and import nothing and may not declare the prelude's names at its
-// top level (as a `const`, `let` or `var` binding, destructured or not and in any declarator, or as
-// a function or class name), and a script that sets its own `timeout_ms` is refused, because code
-// mode stores the deadline and a rerun after a restart then fails. The source is hashed as submitted, so the gate
-// can match a launched script to the one the user approved byte for byte.
-//
-// The `meta` rules follow Claude Code's workflow scripts (research 06 section 2.5); refusing before
-// launch follows pi-subagents' `validate` action (github.com/nicobailon/pi-subagents,
-// docs/workflows.md at 1a80e24), ideas only: no text was taken. The server does not depend on a
-// JavaScript parser, so a small lexer here skips strings, comments, template literals and regular
-// expressions, which is all the checks need. It tells a regular expression from a division by the
-// token before the `/`, with two known limits. A `/` after the `)` of an `if`, `while`, `for` or
-// `with` head is read as a regular expression, which is right for statements like
-// `if (s) /x/.test(s)`; a division right after such a head is not valid JavaScript anyway. And a
-// `}` counts as closing a block (so a regular expression may follow) when its `{` came after a `)`,
-// `=>`, `else`, `try`, `finally` or `do`, or where a statement starts, so a division right after a
-// function expression's body (`function () {} / 2`) is misread. None of these checks is a security
-// boundary: the node tools check every call again.
-//
-// MIT License. Copyright (c) 2026 Nico Bailon
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { createHash } from "node:crypto";
 
 import { DisplayText } from "@cairn/protocol/Ids";
@@ -52,7 +13,6 @@ import {
   recipeReferenceOf,
 } from "./recipes/BuiltInRecipes.ts";
 
-/** Why a script was refused before it ran; the message tells the model what to change. */
 export const RefusalReason = Schema.Literals([
   "not_a_workflow",
   "source_unreadable",
@@ -73,10 +33,6 @@ export const RefusalReason = Schema.Literals([
 
 export type RefusalReason = typeof RefusalReason.Type;
 
-/**
- * A workflow script that will not be launched as written. Nothing ran outside the dry run's
- * sandbox; fix the script and propose it again.
- */
 export class WorkflowRefusal extends Schema.TaggedError<WorkflowRefusal>()(
   "WorkflowRefusal",
   {
@@ -85,7 +41,6 @@ export class WorkflowRefusal extends Schema.TaggedError<WorkflowRefusal>()(
   }
 ) {}
 
-/** Names the prelude defines; a script may not declare them at its top level. */
 export const PRELUDE_NAMES: ReadonlyArray<string> = [
   "agent",
   "parallel",
@@ -100,14 +55,8 @@ export const PRELUDE_NAMES: ReadonlyArray<string> = [
   "SAMPLE",
 ];
 
-/**
- * Every name the prelude keeps for itself starts with this; scripts may not use it at all. The rule
- * keeps a script's names from colliding with the prelude's, nothing more: the lexer can be fooled
- * and direct `eval` reaches the prelude's locals anyway, so the node tools are the guard.
- */
 export const PRELUDE_PREFIX = "__cairn";
 
-/** The longest a workflow's name may be: it is a recipe name and a label. */
 const NAME_MAX = 64;
 
 const PhaseLiteral = Schema.Struct({
@@ -133,42 +82,28 @@ const decodeMeta = Schema.decodeUnknownEffect(MetaLiteral, {
   errors: "all",
 });
 
-/** What a workflow's `meta` declares. */
 export interface WorkflowMeta {
-  /** Lowercase words joined by `-`: the recipe name and the steps panel's title. */
   readonly name: string;
   readonly description: string;
-  /** Shown beside the name in a recipe list. */
   readonly whenToUse: Option.Option<string>;
-  /** Declared phases in order; phases a run reaches that are not here are appended then. */
   readonly phases: ReadonlyArray<WorkflowPhase>;
 }
 
-/** A parsed workflow script, ready for the dry run and the rewrite. */
 export interface WorkflowScript {
-  /** The source exactly as submitted, options line included. */
   readonly source: string;
-  /** `sha256-<hex>` of `source`, what a launch approval binds. */
   readonly hash: string;
   readonly meta: WorkflowMeta;
-  /** Offset in `source` of the `export` keyword that opens the meta statement. */
   readonly exportAt: number;
-  /** Offset in `source` just past the meta statement (its `;` when it has one). */
   readonly metaEnd: number;
 }
 
-/** `sha256-<hex>` of a script's source as submitted. */
 export const scriptHash = (source: string) =>
   `sha256-${createHash("sha256").update(source, "utf-8").digest("hex")}`;
-
-// ---------------------------------------------------------------------------------------------
-// The lexer: just enough JavaScript to step over what can hide a keyword.
 
 const IDENT_START = /[A-Za-z_$\u0080-￿]/u;
 
 const IDENT_PART = /[\w$\u0080-￿]/u;
 
-/** Keywords after which a `/` starts a regular expression, not a division. */
 const REGEX_AFTER_WORDS = new Set([
   "return",
   "typeof",
@@ -190,21 +125,15 @@ interface Token {
   readonly kind: "word" | "punct" | "literal";
   readonly text: string;
   readonly start: number;
-  /** Curly-brace depth where the token starts, template interpolations included. */
   readonly depth: number;
-  /** For a `)`: it closes the head of an `if`, `while`, `for` or `with`, so a statement follows. */
   readonly closesHead?: boolean;
-  /** For a `}`: it closes a block rather than an object literal, so a statement may follow. */
   readonly closesBlock?: boolean;
 }
 
-/** Keywords after which a `{` opens a block. */
 const BLOCK_AFTER_WORDS = new Set(["else", "try", "finally", "do"]);
 
-/** Keywords whose parenthesised head is followed by a statement, which may open with a regex. */
 const HEAD_WORDS = new Set(["if", "while", "for", "with"]);
 
-/** A place in the source the lexer or the literal reader could not go past. */
 class SourceProblemError extends globalThis.Error {
   readonly offset: number;
   readonly problem: string;
@@ -217,7 +146,6 @@ class SourceProblemError extends globalThis.Error {
   }
 }
 
-/** The 1-based line of `offset` in `text`. */
 const lineOf = (text: string, offset: number) => {
   let line = 1;
 
@@ -230,7 +158,6 @@ const lineOf = (text: string, offset: number) => {
   return line;
 };
 
-/** The offset after any whitespace and comments from `from`. */
 const skipTrivia = (text: string, from: number): number => {
   let at = from;
 
@@ -265,7 +192,6 @@ const skipTrivia = (text: string, from: number): number => {
   return at;
 };
 
-/** True when only spaces, tabs and comments without a line break sit between `from` and the line's end. */
 const restOfLineIsBlank = (text: string, from: number) => {
   let at = from;
 
@@ -293,7 +219,6 @@ const restOfLineIsBlank = (text: string, from: number) => {
   return true;
 };
 
-/** The offset after a quoted string that opens at `from`. */
 const skipString = (text: string, from: number): number => {
   const quote = text[from];
   let at = from + 1;
@@ -315,7 +240,6 @@ const skipString = (text: string, from: number): number => {
   throw new SourceProblemError(from, "a string is never closed");
 };
 
-/** The offset after a regular expression literal that opens at `from`. */
 const skipRegex = (text: string, from: number): number => {
   let at = from + 1;
   let inClass = false;
@@ -349,15 +273,12 @@ const skipRegex = (text: string, from: number): number => {
   throw new SourceProblemError(from, "a regular expression is never closed");
 };
 
-/** Every token of `text` from `from` on, strings, comments and template text stepped over. */
 const tokenize = (text: string, from: number): ReadonlyArray<Token> => {
   const tokens: Array<Token> = [];
-  // One entry per open template interpolation: the brace depth its `${` opened at.
   const templates: Array<number> = [];
   let depth = 0;
   let at = from;
 
-  /** Steps over template text from `at` to its end or its next `${`. */
   const templateText = () => {
     const opened = at;
 
@@ -384,10 +305,8 @@ const tokenize = (text: string, from: number): ReadonlyArray<Token> => {
     throw new SourceProblemError(opened, "a template literal is never closed");
   };
 
-  // One entry per open `(`: whether it opens the head of `if`, `while`, `for` or `with`.
   const parens: Array<boolean> = [];
 
-  /** True when the tokens before end in a postfix `++` or `--`, after which `/` divides. */
   const endsInPostfix = () => {
     const [operand, first, second] = tokens.slice(-3);
 
@@ -407,10 +326,8 @@ const tokenize = (text: string, from: number): ReadonlyArray<Token> => {
     );
   };
 
-  // One entry per open `{` outside template interpolations: whether it opens a block.
   const braces: Array<boolean> = [];
 
-  /** True when a `{` here opens a block: after a `)`, `=>`, a block keyword or a statement's end. */
   const opensBlock = () => {
     const [arrowHead, before] = tokens.slice(-2);
 
@@ -433,7 +350,6 @@ const tokenize = (text: string, from: number): ReadonlyArray<Token> => {
     return [")", ";", "{", "}"].includes(before.text);
   };
 
-  /** Pushes a one-character punctuator, noting which `)` closes a statement head. */
   const punct = (char: string, start: number) => {
     if (char === "(") {
       const before = tokens.at(-1);
@@ -462,7 +378,6 @@ const tokenize = (text: string, from: number): ReadonlyArray<Token> => {
     }
 
     if (last.kind === "word") {
-      // `o.return / 2` names a property; a keyword, or one after a spread's `...`, may start one.
       const [spread, dot] = tokens.slice(-3, -1);
 
       const isProperty =
@@ -557,9 +472,6 @@ const tokenize = (text: string, from: number): ReadonlyArray<Token> => {
   return tokens;
 };
 
-// ---------------------------------------------------------------------------------------------
-// The meta literal.
-
 const ESCAPES = new Map([
   ["n", "\n"],
   ["t", "\t"],
@@ -570,7 +482,6 @@ const ESCAPES = new Map([
   ["0", "\0"],
 ]);
 
-/** Reads one pure literal value at `from`; answers it and the offset after it. */
 class LiteralReader {
   readonly text: string;
   at: number;
@@ -580,7 +491,6 @@ class LiteralReader {
     this.at = from;
   }
 
-  /** Stops reading; past the end of the source the problem is always that the object ends early. */
   fail(problem: string, offset: number = this.at): never {
     throw new SourceProblemError(
       offset,
@@ -889,7 +799,6 @@ class LiteralReader {
   }
 }
 
-/** Characters that, opening the next line, would continue the meta expression instead of ending it. */
 const CONTINUES_EXPRESSION = new Set([
   "(",
   "[",
@@ -913,14 +822,12 @@ const CONTINUES_EXPRESSION = new Set([
 
 const META_OPENING = /^export\s+const\s+meta\s*=/u;
 
-/** Where the meta statement is, in `code` (the source with its options line blanked). */
 interface MetaStatement {
   readonly exportAt: number;
   readonly literal: Schema.Json;
   readonly end: number;
 }
 
-/** Finds and reads the meta statement; null when the first statement is something else. */
 const readMetaStatement = (code: string): MetaStatement | null => {
   const exportAt = skipTrivia(code, 0);
   const opening = META_OPENING.exec(code.slice(exportAt));
@@ -961,9 +868,6 @@ const readMetaStatement = (code: string): MetaStatement | null => {
   return { exportAt, literal, end: afterValue };
 };
 
-// ---------------------------------------------------------------------------------------------
-// Top-level declarations: the names a `const`, `let` or `var` statement binds.
-
 const OPENERS = new Map([
   ["(", ")"],
   ["[", "]"],
@@ -975,7 +879,6 @@ const isCloser = (text: string) => text === ")" || text === "]" || text === "}";
 const isPunct = (token: Token | undefined, text: string) =>
   token?.kind === "punct" && token.text === text;
 
-/** True when a line break separates `token` from the one before it. */
 const startsLine = (
   code: string,
   tokens: ReadonlyArray<Token>,
@@ -991,7 +894,6 @@ const startsLine = (
   );
 };
 
-/** True when `token` can end an expression, so a line break after it may end the statement. */
 const endsExpression = (token: Token | undefined) =>
   token !== undefined &&
   (token.kind === "literal" ||
@@ -1000,7 +902,6 @@ const endsExpression = (token: Token | undefined) =>
     token.text === "]" ||
     token.text === "}");
 
-/** Reads the binding names of one declaration, from the token after its keyword. */
 class DeclarationReader {
   readonly code: string;
   readonly tokens: ReadonlyArray<Token>;
@@ -1013,7 +914,6 @@ class DeclarationReader {
     this.at = from;
   }
 
-  /** Every declarator: `pattern (= init)?`, separated by commas. */
   read(): ReadonlyArray<Token> {
     for (;;) {
       this.pattern();
@@ -1031,7 +931,6 @@ class DeclarationReader {
     }
   }
 
-  /** A binding: a name, or an object or array pattern. */
   pattern() {
     const token = this.tokens[this.at];
 
@@ -1055,7 +954,6 @@ class DeclarationReader {
     }
   }
 
-  /** The elements of a pattern up to `close`, each with an optional default. */
   elements(close: string, element: () => void) {
     while (this.at < this.tokens.length) {
       const token = this.tokens[this.at];
@@ -1081,14 +979,12 @@ class DeclarationReader {
           this.at += 1;
           this.expression(new Set([",", close]), false);
         } else if (this.at === before) {
-          // Something a pattern cannot hold: step over it rather than loop.
           this.at += 1;
         }
       }
     }
   }
 
-  /** One property of an object pattern: `key: pattern`, `[computed]: pattern` or a shorthand name. */
   property() {
     const token = this.tokens[this.at];
 
@@ -1114,10 +1010,6 @@ class DeclarationReader {
     }
   }
 
-  /**
-   * Steps over an expression to the first of `stops` outside any bracket, a `;`, or (when
-   * `statement` is set) a line break after which the statement has ended.
-   */
   expression(stops: ReadonlySet<string>, statement: boolean) {
     const open: Array<string> = [];
 
@@ -1160,7 +1052,6 @@ class DeclarationReader {
   }
 }
 
-/** The names a declaration keyword at `index` binds: one, or several for patterns and lists. */
 const declaredNames = (
   code: string,
   tokens: ReadonlyArray<Token>,
@@ -1182,7 +1073,6 @@ const declaredNames = (
   return new DeclarationReader(code, tokens, next).read();
 };
 
-/** The first problem with the body after the meta statement, or null. */
 const bodyProblem = (
   code: string,
   from: number
@@ -1202,8 +1092,6 @@ const bodyProblem = (
     const before = tokens[index - 1];
     const after = tokens[index + 1];
 
-    // `x.export` and `{ export: 1 }` name a property, not the keyword. A word before `:` is a key
-    // only after `{` or `,`; after `?` or `case` it is a value and the rules below apply.
     const isProperty =
       (before?.kind === "punct" && before.text === ".") ||
       (after?.kind === "punct" &&
@@ -1266,7 +1154,6 @@ const bodyProblem = (
 const refusal = (reason: RefusalReason, message: string) =>
   new WorkflowRefusal({ message, reason });
 
-/** The refusal for a problem found at `offset` of `code`. */
 const refusalAt = (
   code: string,
   reason: RefusalReason,
@@ -1275,7 +1162,6 @@ const refusalAt = (
 ) =>
   refusal(reason, `Workflow script line ${lineOf(code, offset)}: ${problem}.`);
 
-/** The meta literal decoded, or the refusal naming each problem. */
 const metaFrom = (literal: Schema.Json) =>
   decodeMeta(literal).pipe(
     Effect.mapError((issue) =>
@@ -1295,7 +1181,6 @@ const metaFrom = (literal: Schema.Json) =>
     }))
   );
 
-/** True when `source`'s first statement is `export const meta =`, the mark of a workflow script. */
 export const isWorkflowSource = (source: string): boolean => {
   try {
     const { code } = parseCodemodeSource(source);
@@ -1306,13 +1191,6 @@ export const isWorkflowSource = (source: string): boolean => {
   }
 };
 
-/**
- * The script a source stands for: the built-in recipe a recipe reference names
- * (`export const meta = { name: "council" };`, `recipes/BuiltInRecipes.ts`), else the source as
- * written. Only built-ins resolve here: `workflow_plan` and the gate put a project recipe's source
- * in place of its reference before they call this. Fails with `WorkflowRefusal` when the reference
- * names no built-in recipe.
- */
 export const resolveRecipe = (
   source: string
 ): Effect.Effect<string, WorkflowRefusal> =>
@@ -1331,11 +1209,6 @@ export const resolveRecipe = (
       ),
   });
 
-/**
- * Parses a workflow script without running it. Fails with `WorkflowRefusal` when the source is not
- * a workflow, its options line is malformed or sets `timeout_ms`, `meta` is not a pure literal or
- * not a valid meta, or the body exports, imports or redeclares a prelude name.
- */
 export const parseWorkflowScript = Effect.fn("WorkflowScript.parse")(function* (
   source: string
 ) {
@@ -1356,7 +1229,6 @@ export const parseWorkflowScript = Effect.fn("WorkflowScript.parse")(function* (
   }
 
   const { code } = split;
-  // `parseCodemodeSource` drops the options line's text and keeps its newline.
   const shift = source.length - code.length;
 
   const statement = yield* Effect.try({

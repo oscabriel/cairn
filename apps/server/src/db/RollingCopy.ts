@@ -1,25 +1,3 @@
-// The daily rolling copy of a SQLite store (ADR 0016): `brain.sqlite` and `cairn.sqlite` each keep
-// their newest three copies under `<dataDir>/backups`, named `<prefix><time>.sqlite`.
-//
-// Whether a copy is due is read from the files on disk, never from a timer that starts at boot: at
-// boot and then every hour the newest copy's time (from its name) is compared with the clock, and a
-// copy is made when it is a day old or there is none. So a brain restarted many times a day still
-// copies once a day, and one that was down for a day copies as it comes up. A copy stamped after
-// the clock (made while the clock ran ahead) counts as the oldest, so it never holds the next one
-// back. Each copy is written to `<name>.part` by the store's own consistent copy (SQLite's online
-// backup, never a file copy of the live file, folded into one self-contained file by the caller),
-// then renamed, so a copy cut off midway is never counted.
-//
-// A second copy folder (`CAIRN_BACKUP_COPY_DIR`, off the NVMe, say a folder inside a NAS share)
-// gets a file copy of each finished copy, owner-only (0600) since `cairn.sqlite` holds sign-in
-// tokens, with the same retention. The brain never creates that folder, so an unmounted share's
-// subfolder is a failure rather than copies landing on the local disk. Writing there is best
-// effort and never holds the brain: every call that touches it is asynchronous and runs in its own
-// fiber, so a share that hangs instead of failing ties up one of libuv's threads, never the event
-// loop or the local copy. A file call cannot be cancelled, so a write that has not finished is left
-// to finish while each later tick logs it at warning and starts none beside it; a failed write is
-// logged at warning and tried again on the next tick.
-
 import {
   existsSync,
   mkdirSync,
@@ -41,7 +19,6 @@ import {
   Schema,
 } from "effect";
 
-/** A step of a rolling copy failed; logged, and tried again on the next tick. */
 export class RollingCopyError extends Schema.TaggedError<RollingCopyError>()(
   "RollingCopyError",
   {
@@ -58,17 +35,12 @@ export class RollingCopyError extends Schema.TaggedError<RollingCopyError>()(
   }
 ) {}
 
-/** How old the newest copy may grow before the next one is due. */
 export const COPY_EVERY = Duration.hours(24);
 
-/** How often the files are looked at. */
 export const COPY_TICK = Duration.hours(1);
 
-/** Copies kept, in the backups folder and in the second copy folder alike. */
 export const COPIES_KEPT = 3;
 
-// A tick that lands a moment early (the previous one ran late) still copies, so the cadence stays a
-// day instead of slipping a tick each time.
 const DUE_AFTER = Duration.subtract(
   COPY_EVERY,
   Duration.divideUnsafe(COPY_TICK, 2)
@@ -78,32 +50,21 @@ const SUFFIX = ".sqlite";
 
 const PART = ".part";
 
-// Copies in the second folder hold what the stores hold, sign-in tokens included: owner-only.
 const OWNER_ONLY = 0o600;
 
-// The time at the end of a copy's name: `2026-11-09T05-01-10Z.sqlite`. Copies made before the
-// rolling copy moved here carried the date twice (`brain-daily-<date>-<time>.sqlite`); the end
-// still reads.
 const stampAtEnd =
   /(?<date>\d{4}-\d{2}-\d{2})T(?<hours>\d{2})-(?<minutes>\d{2})-(?<seconds>\d{2})Z\.sqlite$/u;
 
-/** A file-name-safe UTC timestamp, to the second. */
 const stamp = (now: DateTime.Utc) =>
   DateTime.formatIso(now)
     .replaceAll(":", "-")
     .replace(/\.\d+Z$/u, "Z");
 
-/** One copy on disk. */
 interface Copy {
   readonly name: string;
   readonly madeAt: DateTime.Utc;
 }
 
-/**
- * The copies under `prefix` among `names`, newest first; other files are left out. A copy stamped
- * after `now` was made while the clock ran ahead, so it is really older than any made since: it
- * sorts last, where it is the first to be pruned and never counts as the newest.
- */
 const copiesIn = (
   names: ReadonlyArray<string>,
   prefix: string,
@@ -143,13 +104,10 @@ const copiesIn = (
   ];
 };
 
-/** Whether a copy is due at `now`, given the copies newest first. */
 const isDue = (copies: ReadonlyArray<Copy>, now: DateTime.Utc) =>
   Option.match(Option.fromNullishOr(copies[0]), {
     onNone: () => true,
     onSome: (copy) =>
-      // A copy stamped after the clock sorts last, so the newest here is never ahead of `now`
-      // unless it is the only kind there is; then no copy made under this clock exists yet.
       DateTime.isGreaterThan(copy.madeAt, now) ||
       Duration.isGreaterThanOrEqualTo(
         Duration.millis(
@@ -159,21 +117,11 @@ const isDue = (copies: ReadonlyArray<Copy>, now: DateTime.Utc) =>
       ),
   });
 
-/** What to copy, where to, and how. */
 export interface RollingCopyOptions<E extends { readonly message: string }> {
-  /** The live store, for the log lines and to skip a store not made yet. */
   readonly source: string;
-  /** The copies' name prefix: `brain-daily-`, `cairn-daily-`. */
   readonly prefix: string;
-  /** The folder the copies live in, beside the store. */
   readonly directory: string;
-  /** A second folder each copy is also written to, off the NVMe. */
   readonly copyDir: Option.Option<string>;
-  /**
-   * Writes a consistent, self-contained copy of the live store to `target`, which does not exist
-   * yet: SQLite's online backup, folded out of WAL mode (`foldIntoOneFile`). The rolling copy
-   * does not fold it again.
-   */
   copy(target: string): Effect.Effect<void, E>;
 }
 
@@ -193,7 +141,6 @@ const syncStep = <A>(
       }),
   });
 
-// The second copy folder may sit on a share that hangs, so every call there is asynchronous.
 const secondFolderStep = <A>(file: string, run: () => Promise<A>) =>
   Effect.tryPromise({
     try: run,
@@ -206,10 +153,6 @@ const secondFolderStep = <A>(file: string, run: () => Promise<A>) =>
       }),
   });
 
-/**
- * The copy inherits the store's WAL mode; this folds it into one self-contained file. A store's
- * `copy` calls it after its online backup.
- */
 export const foldIntoOneFile = (file: string) =>
   syncStep("fold", file, () => {
     const copy = new DatabaseSync(file);
@@ -218,7 +161,6 @@ export const foldIntoOneFile = (file: string) =>
     copy.close();
   });
 
-/** The names in the backups folder, which is made first. */
 const namesInBackups = (directory: string) =>
   syncStep("list", directory, () => {
     mkdirSync(directory, { recursive: true });
@@ -226,7 +168,6 @@ const namesInBackups = (directory: string) =>
     return readdirSync(directory);
   });
 
-/** Removes every copy under `prefix` in the backups folder past the newest `COPIES_KEPT`. */
 const prune = (directory: string, prefix: string, now: DateTime.Utc) =>
   Effect.gen(function* () {
     const copies = copiesIn(yield* namesInBackups(directory), prefix, now);
@@ -240,7 +181,6 @@ const prune = (directory: string, prefix: string, now: DateTime.Utc) =>
     }
   });
 
-/** Makes a copy when one is due. */
 const copyWhenDue = <E extends { readonly message: string }>(
   options: RollingCopyOptions<E>
 ) =>
@@ -260,7 +200,6 @@ const copyWhenDue = <E extends { readonly message: string }>(
       return;
     }
 
-    // Clears `.part` files a copy cut off midway left behind.
     for (const name of names) {
       if (name.startsWith(options.prefix) && name.endsWith(PART)) {
         const file = path.join(options.directory, name);
@@ -292,10 +231,6 @@ const copyWhenDue = <E extends { readonly message: string }>(
     );
   });
 
-/**
- * Writes the newest copy into the second copy folder when it is not there yet, owner-only, then
- * prunes that folder. Every call there is asynchronous.
- */
 const copyNewestToSecondFolder = (
   directory: string,
   prefix: string,
@@ -331,8 +266,6 @@ const copyNewestToSecondFolder = (
     const target = path.join(copyDir, newest.name);
     const part = `${target}${PART}`;
 
-    // The newest copy is a finished, closed file, so a plain file copy is sound here. The mode is
-    // set before the rename, so the copy is never readable by others under its final name.
     yield* secondFolderStep(target, async () => {
       await copyFile(path.join(directory, newest.name), part);
       await chmod(part, OWNER_ONLY);
@@ -354,14 +287,9 @@ const copyNewestToSecondFolder = (
     );
   });
 
-/**
- * Starts the rolling copy for the life of the scope: a look at boot, then one every `COPY_TICK`.
- * Never fails; a failed step is logged and tried again on the next tick.
- */
 export const startRollingCopy = Effect.fnUntraced(function* <
   E extends { readonly message: string },
 >(options: RollingCopyOptions<E>) {
-  // The second folder's write in flight, if any: it outlives the tick that started it.
   const writing = yield* FiberHandle.make();
 
   const tick = Effect.gen(function* () {

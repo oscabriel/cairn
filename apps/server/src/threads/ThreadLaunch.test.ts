@@ -81,7 +81,6 @@ const testLayer = (dataDir: string, options: TestOptions) =>
     launchStore: options.launchStore ?? LaunchStore.layerNoDeps,
   });
 
-/** Runs `body` over a fresh temporary folder holding `data/` and a repository at `repo/`. */
 const withRepo = <A, E>(
   options: TestOptions,
   body: (dirs: {
@@ -97,7 +96,6 @@ const withRepo = <A, E>(
 
     return yield* Effect.gen(function* () {
       yield* makeRepository(repo);
-      // Answers arrive only after the model gate opens; the scripted run stays busy until then.
       yield* (yield* ModelGate).open;
 
       return yield* body({ dataDir, repo });
@@ -141,12 +139,10 @@ const userEntries = Effect.fn("test.userEntries")(function* (
     : thread.entries.filter((entry) => entry.kind === "cairn.user");
 });
 
-/** The annotations of one log line, as `Logger` hands them over. */
 type Annotations = ReturnType<
   typeof References.CurrentLogAnnotations.defaultValue
 >;
 
-/** Turn content that refuses every build: a resumed launch fails at its first message. */
 const refuseEveryBuild = TurnContent.layerFrom([
   textStage,
   {
@@ -423,7 +419,6 @@ describe("launching threads", () => {
             shell.branch,
             Option.some("fix-the-flaky-login-test")
           );
-          // No model title either: the placeholder stays.
           assert.strictEqual(
             shell.title,
             "Fix the flaky login test, then tell me"
@@ -470,7 +465,6 @@ describe("launching threads", () => {
             "Help with the shared work"
           );
 
-          // The second top-level launch in the project is a refresh, so it names the first.
           yield* launcher.launch(
             { ...second, replaces: first.threadId },
             "owner@test"
@@ -561,7 +555,6 @@ describe("launching threads", () => {
               launcher.launch(input, "owner@test")
             );
 
-            // The launch row is written; the socket drops before the thread row.
             yield* inserted.await;
 
             const interrupting = yield* Effect.forkChild(
@@ -588,7 +581,6 @@ describe("launching threads", () => {
   );
 
   it.live("a failure after the worktree is added removes it", () => {
-    // The first build (the launch's check) passes; the second (the first message) fails.
     const failSecond = Effect.gen(function* () {
       const calls = yield* Ref.make(0);
 
@@ -660,7 +652,6 @@ describe("launching threads", () => {
           const projectId = yield* addProject(repo);
           const launcher = yield* ThreadLaunch;
 
-          // `main` is checked out in the repository itself, so git refuses a second worktree on it.
           const input = yield* launchInput(
             projectId,
             NewWorktreeWorkspace.make({
@@ -693,7 +684,6 @@ describe("launching threads", () => {
   it.live(
     "a launch that fails after its conversation exists says why in the transcript",
     () => {
-      // The first build (the launch's check) passes; the second (the first message) fails.
       const failSecond = Effect.gen(function* () {
         const calls = yield* Ref.make(0);
 
@@ -796,7 +786,6 @@ describe("launching threads", () => {
 
         const input = yield* launchInput(projectId, rootWorkspace, "Resume me");
 
-        // What a launch leaves when the brain stops right after its first commit.
         assert.isTrue(yield* launches.insert(input, "owner@test"));
         yield* (yield* EventSink).commitCommand(
           ThreadCreate.make({
@@ -826,7 +815,6 @@ describe("launching threads", () => {
   it.live(
     "a launch resumed after a crash inside git worktree add still owns the worktree it planned",
     () =>
-      // The resumed launch fails at its first message, so it must clean up what it made.
       withRepo(
         { held: false, turnContent: refuseEveryBuild },
         ({ dataDir, repo }) =>
@@ -854,8 +842,6 @@ describe("launching threads", () => {
               })
             );
 
-            // The killed attempt planned its temporary branch and path, and git made both before
-            // the brain died, so the plan's made flags were never written.
             const branch = yield* worktrees.temporaryBranchName(repo);
 
             const worktreePath = worktreePathFor(
@@ -915,7 +901,6 @@ describe("launching threads", () => {
 
           const input = yield* launchInput(projectId, rootWorkspace, "Orphan");
 
-          // What a launch leaves when the brain stops between its two inserts.
           assert.isTrue(yield* launches.insert(input, "owner@test"));
 
           yield* launcher.resumePending;
@@ -993,7 +978,6 @@ describe("launching threads", () => {
 
             yield* launcher.launch(input, "owner@test");
 
-            // The thread is ensured on its folder; the stop lands before the launch records it.
             yield* reached.await;
 
             const stopping = yield* Effect.forkChild(

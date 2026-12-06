@@ -1,8 +1,3 @@
-// `skills.list` and `skills.reload`: the composer's `$` and `/` completion for a project, from
-// `SkillCatalog` at the project's root. `list` refreshes the cached view (a skill added or edited
-// since shows at once); `reload` resolves the owner's pi setup again first (settings.json filters,
-// packages). Both also report the project's context files, so one left out is logged.
-
 import { NotFound, Unavailable } from "@cairn/protocol/Errors";
 import type { ProjectId } from "@cairn/protocol/Ids";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
@@ -14,10 +9,8 @@ import { ProjectContext } from "./ProjectContext.ts";
 import type { SkillView } from "./SkillCatalog.ts";
 import { SkillCatalog } from "./SkillCatalog.ts";
 
-/** The longest description the protocol carries. */
 const MAX_DESCRIPTION = 4096;
 
-/** A view as the protocol lists it: every skill, hidden ones marked not model-invocable. */
 export const skillList = (view: SkillView): SkillList => ({
   skills: view.skills.map((skill): SkillSummary => ({
     name: skill.name,
@@ -27,7 +20,6 @@ export const skillList = (view: SkillView): SkillList => ({
   })),
 });
 
-/** The handlers, for the handler group and for tests that call them directly. */
 export const skillHandlers = Effect.gen(function* () {
   const catalog = yield* SkillCatalog;
   const projects = yield* Projects;
@@ -79,7 +71,6 @@ export const skillHandlers = Effect.gen(function* () {
   };
 });
 
-/** The skill handlers, served through `rpc/Handlers.ts`. */
 export const SkillHandlers = {
   layer: Layer.mergeAll(
     CairnRpcs.toLayerHandler(

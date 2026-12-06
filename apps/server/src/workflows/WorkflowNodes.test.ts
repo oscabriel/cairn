@@ -1,6 +1,3 @@
-// The pure parts of the node tools: which script-call endings are code mode's replay endings, and
-// how row texts are cut to what the protocol decodes.
-
 import { assert, describe, it } from "@effect/vitest";
 
 import {

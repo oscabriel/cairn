@@ -1,8 +1,3 @@
-// The launch approval's pure rules (ADR 0032): what the envelope covers (`briefWithin`, keyed by
-// model per ADR 0043), how a launch's answer moves its row (`applyLaunchAnswer`), the brief a node is dispatched under, and
-// the ledger check's envelope rule (a brief its envelope accepted names this workflow's accepted
-// launch).
-
 import { ApprovalId } from "@cairn/protocol/Ids";
 import type { ModelRef } from "@cairn/protocol/Models";
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
@@ -84,7 +79,6 @@ const launchRecord = (
 const row = (): WorkflowItemState =>
   proposedRecord({ launch, approvalId: "call-7", sample: Option.none() });
 
-/** The launching thread's model. */
 const THREAD: ModelRef = { provider: "faux", modelId: "kit" };
 
 const LUNA: ModelRef = { provider: "opencode-go", modelId: "gpt-6-luna" };
@@ -229,7 +223,6 @@ describe("a node's brief", () => {
 
     const brief = Schema.decodeUnknownSync(Brief)(payload);
 
-    // The named model travels in the node's brief, so the card checks it.
     assert.strictEqual(brief.model, "opencode-go/gpt-6-luna");
 
     assert.strictEqual(brief.title, "Read a.ts");
@@ -290,7 +283,6 @@ const node = (id: string, briefId: string | null): NodeItemState => ({
   error: null,
 });
 
-/** A node brief its envelope (`approvalId`) accepted. */
 const byEnvelope = (id: string, approvalId: string): ApprovalRecord =>
   nodeBriefRecord({
     id,
@@ -302,7 +294,6 @@ const byEnvelope = (id: string, approvalId: string): ApprovalRecord =>
     envelope: Option.some(approvalId),
   });
 
-/** The launch (`call-7`, at `status`) and two node briefs its envelope accepted, one naming another launch. */
 const envelopeRecords = (status: ApprovalRecord["status"]) => ({
   "call-7": launchRecord({ status }),
   "call-1": byEnvelope("call-1", "call-7"),
@@ -315,7 +306,6 @@ describe("the ledger check's envelope rule", () => {
 
     workflow.nodes["n-1"] = node("n-1", "call-1");
     workflow.nodes["n-2"] = node("n-2", "call-2");
-    // A row that waited for its brief and was stopped started nothing: no child, no check.
     workflow.nodes["n-3"] = {
       ...node("n-3", "call-3"),
       conversationId: null,

@@ -1,6 +1,3 @@
-// Test helpers for the Executor tools: an approval ledger in memory (the `cairn.approvals` record of
-// one tool call, without pi-durable) and the link over a fake Executor with a grant in memory.
-
 import type { ApprovalStatus } from "@cairn/protocol/Policy";
 import { Duration, Effect, Layer, Option } from "effect";
 
@@ -22,19 +19,13 @@ import {
 } from "./ExecutorLink.ts";
 import type { FakeExecutorHandle } from "./FakeExecutor.ts";
 
-/** The origin the test link's sign-in redirect is built from. */
 export const TEST_ORIGIN = "http://127.0.0.1:9";
 
-/** An approval ledger in memory, and a look at its one record. */
 export interface MemoryLedger {
   readonly ledger: ApprovalLedger;
   readonly record: () => Option.Option<ApprovalRecord>;
 }
 
-/**
- * A ledger for one call. `prior` is the mark an earlier attempt left (a rerun); `answer` is what
- * the user answers when the record waits (it is not auto-accepted).
- */
 export const memoryLedger = (options: {
   readonly prior: Option.Option<"started" | "done">;
   readonly answer: ApprovalStatus;
@@ -113,14 +104,9 @@ export const memoryLedger = (options: {
   };
 };
 
-/** The full-access ledger of a first attempt. */
 export const firstAttempt = () =>
   memoryLedger({ prior: Option.none(), answer: "accepted" });
 
-/**
- * The link over `fake`, with a grant it issued (or `grant`) in memory and pings every
- * `pingInterval`.
- */
 export const fakeLink = (
   fake: FakeExecutorHandle,
   options: {
@@ -131,7 +117,6 @@ export const fakeLink = (
     readonly connectTimeout?: Duration.Duration;
     readonly signInTimeout?: Duration.Duration;
     readonly recheckInterval?: Duration.Duration;
-    /** Wraps the grant store, to make it fail. */
     readonly grantStore?: (
       memory: Layer.Layer<ExecutorGrant>
     ) => Layer.Layer<ExecutorGrant>;

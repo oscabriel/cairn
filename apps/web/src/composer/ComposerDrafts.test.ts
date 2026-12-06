@@ -1,7 +1,3 @@
-// The composer's drafts: each target keeps its own, the saver writes them once typing pauses, two
-// tabs keep and show each other's drafts through storage, and a reload drops the attachment ids
-// whose tray holds no ready item, whichever store answers first.
-
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Array, Duration, Effect, Layer, Option, Predicate } from "effect";
@@ -55,17 +51,12 @@ import type { Model } from "./Model.ts";
 import { inform } from "./Update.ts";
 import type { ComposerStep } from "./Update.ts";
 
-/** The saved drafts this build can decode. */
 const storedDrafts = Effect.map(readDrafts, ({ value }) => value);
 
 const editor = Locator.testId("composer-editor");
 
 const onThread = composerOn(ComposerTarget.Thread({ threadId }));
 
-/**
- * The composer's Command Layers with no connection and a Router in memory, over the store the test
- * provides.
- */
 const offlineCommands = composerCommandLayers.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -75,7 +66,6 @@ const offlineCommands = composerCommandLayers.pipe(
   )
 );
 
-/** Runs the Commands named `names` among `commands`, as the runtime would, and takes their answers. */
 const runNamed = <Msg, R>(
   commands: ReadonlyArray<Command.Command<Msg | Component.Noop, R>>,
   names: ReadonlyArray<string>
@@ -91,21 +81,17 @@ const runNamed = <Msg, R>(
     Array.filter((answer): answer is Msg => !Component.isNoop(answer))
   );
 
-/** Runs the Commands named `names` the composer's update issued, with no connection. */
 const runCommands = (step: ComposerStep, names: ReadonlyArray<string>) =>
   runNamed(step.commands, names).pipe(Effect.provide(offlineCommands));
 
-/** Runs the draft saves an update issued, and returns their answers. */
 const runSaves = (step: ComposerStep) => runCommands(step, [SaveDrafts.key]);
 
-/** A tab on `target` whose drafts were read from an empty store. */
 const freshTab = (target: ComposerTarget): Model =>
   stepOn(
     composerOn(target),
     Message.LoadedDrafts({ drafts: {}, tell: false, read: Option.none() })
   ).model;
 
-/** Types `value` into `tab`'s open draft, lets the saver's pause run out, and takes its answer. */
 const typeAndSave = (tab: Model, value: string) =>
   Effect.gen(function* () {
     const typed = stepOn(tab, Message.ChangedDraft({ value })).model;
@@ -120,7 +106,6 @@ const typeAndSave = (tab: Model, value: string) =>
     return answer === undefined ? typed : stepOn(typed, answer).model;
   });
 
-/** `tab` told another tab wrote, after its save (which reads storage) answered. */
 const hear = (tab: Model) =>
   Effect.gen(function* () {
     const told = stepOn(tab, Message.ChangedStoredDrafts());
@@ -154,7 +139,6 @@ describe("composer drafts", () => {
     assert.strictEqual(activeDraft(elsewhere).text, "");
     assert.strictEqual(activeDraft(back).text, "half a thought");
 
-    // The saver writes after the pause; a new page reads it back.
     const saved = await Effect.runPromise(
       Effect.gen(function* () {
         yield* saveDrafts({}, Option.none(), back.drafts);
@@ -252,7 +236,6 @@ describe("drafts in two tabs", () => {
       const tabB = freshTab(ComposerTarget.Thread({ threadId: otherThreadId }));
       const wrote = yield* typeAndSave(tabA, "half a thought");
 
-      // Tab B types without pausing, so its draft is not saved yet.
       const typing = stepOn(
         tabB,
         Message.ChangedDraft({ value: "mine" })
@@ -260,7 +243,6 @@ describe("drafts in two tabs", () => {
 
       const heard = yield* hear(typing);
 
-      // Tab A empties its draft, and the saver writes it.
       yield* typeAndSave(wrote, "");
 
       const heardAgain = yield* hear(heard);
@@ -296,7 +278,6 @@ describe("drafts in two tabs", () => {
           "hello"
         );
 
-        // Tab B read storage before tab A's write landed, so its own write leaves A's draft out.
         yield* store.remove(DRAFTS_STORAGE_KEY);
         yield* typeAndSave(
           freshTab(ComposerTarget.Thread({ threadId: otherThreadId })),
@@ -326,7 +307,6 @@ describe("drafts in two tabs", () => {
           "hello"
         );
 
-        // Another tab clears the site's data; the browser tells this one with a `storage` event.
         yield* store.clear;
 
         const heard = yield* hear(tab);
@@ -353,15 +333,12 @@ describe("drafts in two tabs", () => {
           "hello"
         );
 
-        // Tab B reads tab A's draft, then sleeps.
         const tabB = yield* hear(
           freshTab(ComposerTarget.Thread({ threadId: otherThreadId }))
         );
 
-        // Tab A empties its draft (sent, say), and the saver writes it.
         yield* typeAndSave(tabA, "");
 
-        // Tab B wakes a day and an hour later, and the user types in its own draft.
         yield* TestClock.adjust(
           Duration.sum(Duration.millis(REMOVAL_MEMORY_MS), Duration.hours(1))
         );
@@ -382,15 +359,10 @@ describe("drafts in two tabs", () => {
 
 const key = `thread:${threadId}`;
 
-/** The attachments component's context with the thread's draft open. */
 const trayContext: Attachments.AttachmentsContext = {
   draftKey: Option.some(key),
 };
 
-/**
- * `model` and the attachments component after both stores answered with what they hold now, the
- * drafts first or the tray first: the composer hears the tray's change as `ChangedAttachments`.
- */
 const reload = (model: Model, traysFirst: boolean) =>
   Effect.gen(function* () {
     const read = yield* readDrafts;
@@ -434,7 +406,6 @@ describe("drafts after a reload", () => {
     sha256: "0".repeat(64),
   };
 
-  /** A page opened on the thread, before either store answered. */
   const opened: Model = { ...onThread, draftsLoaded: false, reconciled: false };
 
   it.effect(
@@ -481,7 +452,6 @@ describe("drafts after a reload", () => {
 
         const reloaded = yield* reload(opened, false);
 
-        // Another tab rewrites the draft after this page read it.
         yield* saveDrafts({ [key]: old }, Option.none(), {
           [key]: { ...old, text: "newer" },
         });
@@ -530,9 +500,6 @@ describe("drafts after a reload", () => {
           ],
         };
 
-        // Send: the composer tells the tray its draft was sent, and the tray saves at once; the
-        // turn's id is minted. Every save issued runs, but the saver's pause never runs out,
-        // because the page dies here.
         const sent = stepOn(
           typed,
           Message.ClickedSend({ alternate: false }),
@@ -607,7 +574,6 @@ describe("drafts after a reload", () => {
         const draftId = "019a0000-0000-7000-8000-000000000b09";
         const base = composerOn(ComposerTarget.Draft({ draftId }));
 
-        // No project: the launch first asks the brain for the scratch project.
         const projectless: Model = {
           ...base,
           context: { ...base.context, projects: [] },
@@ -620,7 +586,6 @@ describe("drafts after a reload", () => {
 
         const sent = stepOn(typed, Message.ClickedSend({ alternate: false }));
 
-        // The tab closes before the brain answers.
         yield* runSaves(stepOn(sent.model, Message.HidPage()));
 
         assert.deepStrictEqual(

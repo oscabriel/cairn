@@ -1,16 +1,3 @@
-// The `cairn.budgets` gate under a real pi-durable Harness over pi-ai's faux provider, with the
-// book holding scopes as the guard would leave them:
-//
-// - a `stop` scope at its line blocks the next tool call with the refusal text, and lets
-//   `submit_result` through, so a typed child can still hand in what it has;
-// - a `drain` scope at its line lets ordinary tools run and blocks `subagent_spawn`;
-// - a thread below every line is blocked from `subagent_send` to a child whose own scope stopped,
-//   and may send to a child below its line;
-// - a scope below its line blocks nothing.
-//
-// The tools are stand-ins under the real names (the gate reads the name and the `subagent`
-// argument only). Kept under `brain/`, where pi-durable may be imported in a test (S42).
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -54,7 +41,6 @@ const OTHER = testThreadId(3);
 
 const RAN = "ran";
 
-/** Every tool the gate decides on, each answering `ran`. */
 const standIns = defineExtension({
   name: "cairn.test.budget-stand-ins",
   tools: ["noop", "submit_result", "subagent_spawn", "subagent_send"].map(
@@ -77,7 +63,6 @@ const call = (tool: string, id: string, args: Record<string, JsonValue> = {}) =>
     stopReason: "toolUse",
   });
 
-/** Each tool result's id and text, in order. */
 const resultsOf = (messages: ReadonlyArray<Message>) =>
   messages.flatMap((message) =>
     message.role === "toolResult"
@@ -92,7 +77,6 @@ const resultsOf = (messages: ReadonlyArray<Message>) =>
       : []
   );
 
-/** A scope on `threadId` with a 100-token budget in `mode`, standing at `spent` tokens. */
 const scope = (threadId: ThreadId, mode: BudgetMode, spent: number) =>
   Effect.gen(function* () {
     const book = yield* BudgetBook;
@@ -105,7 +89,6 @@ const scope = (threadId: ThreadId, mode: BudgetMode, spent: number) =>
     );
   });
 
-/** Runs `HEAD` through `steps` with the gate installed; returns its tool results. */
 const runHead = (steps: ReadonlyArray<AssistantMessage>) =>
   Effect.gen(function* () {
     const gate = yield* BudgetGate;

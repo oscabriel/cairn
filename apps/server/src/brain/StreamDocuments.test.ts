@@ -1,9 +1,3 @@
-// The thread stream's `cairn.*` documents, the thread's own (`THREAD_DOCUMENTS`) and every feature's
-// manifest's (`featureHooksOf(FEATURES)`, which the extension set gives the harness), are exactly the `cairn.*` kinds a client may see
-// (`VISIBLE_DOCUMENTS`), each with its protocol schema (`DOCUMENT_SCHEMAS`): a visible document no
-// manifest lists would never reach a client, and one listed that is not visible would leak a
-// brain-only document onto the wire.
-
 import { DOCUMENT_SCHEMAS } from "@cairn/protocol/JsonSchema";
 import { VISIBLE_DOCUMENTS } from "@cairn/protocol/Thread";
 import { assert, describe, it } from "@effect/vitest";

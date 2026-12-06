@@ -1,10 +1,3 @@
-// Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
-// apps/web/src/composer-logic.test.ts (isPathSuggestionCurrent, composerSubmissionIntentForKey),
-// packages/client-runtime/src/state/composerDispatch.test.ts and
-// apps/web/src/components/chat/composerMenuHighlight.test.ts. Changed: cases for remapped
-// keybindings are gone (Cairn's composer keys are fixed), environments are gone, `restart` is gone.
-// MIT License, Copyright (c) 2026 T3 Tools Inc.; the full notice is in ComposerLogic.ts.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 
@@ -181,9 +174,6 @@ describe(composerSubmissionIntentForKey, () => {
   });
 
   it("leaves Safari's IME confirm keydown to the input method, and sends on the next Enter", () => {
-    // Safari's sequence for Enter accepting a kana or pinyin conversion: the keydowns while the
-    // composition runs, then, after `compositionend`, the confirming keydown with `isComposing`
-    // false and keyCode 229. Only the Enter after it is the user's.
     const sequence: ReadonlyArray<Partial<ComposerKeyEvent>> = [
       { key: "n", isComposing: true, keyCode: 229 },
       { key: "Enter", isComposing: true, keyCode: 229 },

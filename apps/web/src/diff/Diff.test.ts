@@ -1,9 +1,3 @@
-// Scene and story tests for the diff panel, driven as the user drives it: the panel opens at a
-// turn's file (what a changed-files card's row sends while the panel is on), the patch arrives and
-// shows as files and numbered lines, the scope switch asks again, a failure offers Retry, the
-// whitespace switch asks again and tells the thread page, Close tells the page, and props naming
-// another opening start it over. The thread page's own part (open, toggle, close) is plain state.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
@@ -54,7 +48,6 @@ const patch = [
   "",
 ].join("\n");
 
-/** What a changed-files card's row for `notes/a.txt` in turn 2 opens. */
 const atFile: DiffPanelProps = {
   threadId,
   turn: 2,
@@ -178,7 +171,6 @@ describe("the diff panel", () => {
       };
 
       s.expectExact(fetchFor(1, "turn"))
-        // The same opening, as the Subscription's start delivers it: nothing new.
         .subscription(
           openingSubscriptionKey(atFile),
           DiffPanelMessage.ChangedOpening()
@@ -190,7 +182,6 @@ describe("the diff panel", () => {
           DiffPanelMessage.ChangedOpening()
         )
         .expectExact(fetchFor(2, "turn", false, 3))
-        // The first request is switched out; were its answer to arrive late, it is dropped.
         .send(DiffPanelMessage.SucceededFetchDiff({ version: 1, patch }))
         .check(({ interrupted }) => {
           assert.deepStrictEqual(

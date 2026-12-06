@@ -1,9 +1,3 @@
-// Judges the mapping from a pi TUI extension's tool to a pi-durable tool (ADR 0039): the mapping
-// table on hand-built definitions and on the fixture extension loaded through pi's own loader, the
-// running output and result shapes, and that a tool calling what the host does not support fails
-// with the API named while a tool that asks the user is told no. Fixture packages only: the user's
-// real pi-web-access and pi-fff are not loaded here.
-
 import path from "node:path";
 
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -42,7 +36,6 @@ const textResult = (text: string): AgentToolResult<unknown> => ({
   details: null,
 });
 
-/** A definition with every optional field the mapping reads, which a runner never runs. */
 const definition = (fields: Partial<ToolDefinition>): ToolDefinition => ({
   name: "probe",
   label: "Probe",

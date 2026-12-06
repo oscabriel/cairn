@@ -1,9 +1,3 @@
-// The settings Commands. The settings component's: this device's settings (read, save, apply).
-// The settings page's: one question to the brain per section, `settings.update`, the skills reload
-// and Executor's sign-in. Each answers with one Message; a failure carries the brain's sentence
-// when it sent one. Those that read storage or call the brain are `Command.Service`s whose Layers
-// capture the store or the live connection; every brain call goes through `withBoundary`.
-
 import { ProjectId } from "@cairn/protocol/Ids";
 import { SettingsPatch } from "@cairn/protocol/Settings";
 import { Effect, Layer, Schema } from "effect";
@@ -20,7 +14,6 @@ import {
 } from "./ClientSettings.ts";
 import { Message, OwnerMessage } from "./Message.ts";
 
-/** Reads this device's settings from storage. */
 export class LoadClientSettings extends Command.Service<LoadClientSettings>()(
   "cairn/settings/LoadClientSettings",
   { success: OwnerMessage }
@@ -37,7 +30,6 @@ export class LoadClientSettings extends Command.Service<LoadClientSettings>()(
   );
 }
 
-/** Saves this device's settings. */
 export class SaveClientSettings extends Command.Service<SaveClientSettings>()(
   "cairn/settings/SaveClientSettings",
   { args: { settings: ClientSettings }, success: OwnerMessage }
@@ -54,7 +46,6 @@ export class SaveClientSettings extends Command.Service<SaveClientSettings>()(
   );
 }
 
-/** Writes the theme, font sizes and chat width onto the document. */
 export const ApplyClientSettings = Command.make(
   "ApplyClientSettings",
   { args: { settings: ClientSettings } },
@@ -65,14 +56,12 @@ export const ApplyClientSettings = Command.make(
     )
 );
 
-/** The settings component's Command Layers over this device's store. */
 export const ownerCommandLayers: Layer.Layer<
   LoadClientSettings | SaveClientSettings,
   never,
   KeyValueStore.KeyValueStore
 > = Layer.mergeAll(LoadClientSettings.layer, SaveClientSettings.layer);
 
-/** Asks for the server settings; `request` numbers the read among the page's changes. */
 export class FetchServerSettings extends Command.Service<FetchServerSettings>()(
   "cairn/settings/FetchServerSettings",
   { args: { epoch: Schema.Int, request: Schema.Int }, success: Message }
@@ -107,7 +96,6 @@ export class FetchServerSettings extends Command.Service<FetchServerSettings>()(
   );
 }
 
-/** Asks for every model and the defaults. */
 export class FetchCatalog extends Command.Service<FetchCatalog>()(
   "cairn/settings/FetchCatalog",
   { args: { epoch: Schema.Int }, success: Message }
@@ -141,7 +129,6 @@ export class FetchCatalog extends Command.Service<FetchCatalog>()(
   );
 }
 
-/** Asks which providers have a usable credential. */
 export class FetchProviders extends Command.Service<FetchProviders>()(
   "cairn/settings/FetchProviders",
   { args: { epoch: Schema.Int }, success: Message }
@@ -176,7 +163,6 @@ export class FetchProviders extends Command.Service<FetchProviders>()(
   );
 }
 
-/** Asks where the link to Executor stands. */
 export class FetchExecutorStatus extends Command.Service<FetchExecutorStatus>()(
   "cairn/settings/FetchExecutorStatus",
   { args: { epoch: Schema.Int }, success: Message }
@@ -211,7 +197,6 @@ export class FetchExecutorStatus extends Command.Service<FetchExecutorStatus>()(
   );
 }
 
-/** Asks for a project's skills; `reload` makes the brain read them from disk again. */
 export class FetchSkills extends Command.Service<FetchSkills>()(
   "cairn/settings/FetchSkills",
   {
@@ -251,7 +236,6 @@ export class FetchSkills extends Command.Service<FetchSkills>()(
   );
 }
 
-/** Changes server settings; an absent key is left alone. `request` numbers the change. */
 export class UpdateServerSettings extends Command.Service<UpdateServerSettings>()(
   "cairn/settings/UpdateServerSettings",
   { args: { request: Schema.Int, patch: SettingsPatch }, success: Message }
@@ -284,7 +268,6 @@ export class UpdateServerSettings extends Command.Service<UpdateServerSettings>(
   );
 }
 
-/** Asks the brain where to grant Executor access again, and goes there. */
 export class SignInExecutor extends Command.Service<SignInExecutor>()(
   "cairn/settings/SignInExecutor",
   { success: Message }
@@ -319,7 +302,6 @@ export class SignInExecutor extends Command.Service<SignInExecutor>()(
   );
 }
 
-/** Every settings page Command that calls the brain. */
 export type PageCommands =
   | FetchServerSettings
   | FetchCatalog
@@ -329,7 +311,6 @@ export type PageCommands =
   | UpdateServerSettings
   | SignInExecutor;
 
-/** The settings page's Command Layers over the live connection. */
 export const settingsCommandLayers: Layer.Layer<
   PageCommands,
   never,

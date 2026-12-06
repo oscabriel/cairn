@@ -1,23 +1,3 @@
-// Budgets (ADR 0036, models note section 4): where each scope stands against its budget, the
-// admission check a delegating tool runs before it creates work, the text the `beforeTool` gate
-// blocks with, and per-model estimates from past children.
-//
-// - A budget binds what it can see. A dollar limit (`maxListMicros`) counts priced tokens only, at
-//   list price; a token limit (`maxTokens`) counts every token. `maxTurns`, `maxMinutes` and
-//   `planGuard` are carried by the payload and not enforced here (a workflow's meter, 5B, owns
-//   turns and minutes; the bridge's plan windows already shrink its slots).
-// - The documents are the authority (`BudgetSources`): a scope's budget is its brief's or a
-//   declared one, raised by each accepted `budget_raise` approval. `load` rebuilds the in-memory
-//   `BudgetBook` from them at boot; `refresh` re-reads one scope when a raise is answered.
-// - `evaluate` reads each covering scope's spend from the ledger (a roll-up over the lineage
-//   subtree) and returns the scopes the guard must act on: those whose state moved, and those at
-//   their line at an epoch the guard has not acted on (a raise accepted that did not clear what was
-//   already spent). Spend lands only when a response completes, so a scope passes its line by at
-//   most one response per running conversation before the gate and the guard stop it.
-// - An estimate is the median and 90th percentile of the spend of completed children dispatched as
-//   one model spec (`resolved.spec` of their dispatch record), and none below five samples: "no estimate
-//   yet" is never a made-up figure.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Micros, SpendScope } from "@cairn/protocol/Spend";
 import type { Budget, BudgetState, Spend } from "@cairn/protocol/Spend";
@@ -37,15 +17,12 @@ import type { BudgetSourceError } from "./BudgetSources.ts";
 import { SpendLedger, tokenTotal } from "./SpendLedger.ts";
 import type { SpendLedgerError } from "./SpendLedger.ts";
 
-/** Below this many completed children of a model spec, there is no estimate. */
 export const ESTIMATE_MIN_SAMPLES = 5;
 
-/** The scope a delegating tool would add work to is at its line. Nothing was created. */
 export class BudgetExhausted extends Schema.TaggedError<BudgetExhausted>()(
   "BudgetExhausted",
   {
     message: Schema.String,
-    /** The thread heading the scope that is at its line. */
     scope: Schema.String,
     limit: Schema.Literals(["dollars", "tokens"]),
     spent: Schema.Int,
@@ -53,14 +30,12 @@ export class BudgetExhausted extends Schema.TaggedError<BudgetExhausted>()(
   }
 ) {}
 
-/** What a ledger roll-up says a scope spent, as a budget reads it. */
 export const spentOf = (spend: Spend): ScopeSpent => ({
   listMicros: spend.listMicros,
   tokens: tokenTotal(spend.tokens),
   unpricedTokens: spend.unpricedTokens,
 });
 
-/** How far along each enforced limit a scope is, as fractions of the limit. */
 const fractionsOf = (budget: Budget, spent: ScopeSpent) => {
   const fractions: Array<readonly [BudgetLimit, number]> = [];
 
@@ -80,10 +55,6 @@ const fractionsOf = (budget: Budget, spent: ScopeSpent) => {
   return fractions;
 };
 
-/**
- * Where a scope stands: `none` with no enforced limit, `exhausted` once any limit is reached,
- * `warned` past the warning line, `within` otherwise.
- */
 export const standingOf = (
   budget: Budget,
   spent: ScopeSpent
@@ -109,13 +80,11 @@ export const standingOf = (
   return { state, spent, reached };
 };
 
-/** A dollar figure from micros, to the cent, or "under $0.01". */
 export const dollarsOf = (micros: number): string =>
   micros > 0 && micros < 10_000
     ? "under $0.01"
     : `$${(micros / 1_000_000).toFixed(2)}`;
 
-/** A token count as people read it: 950, 12.3k, 1.2M. */
 export const tokensOf = (tokens: number): string => {
   if (tokens < 1000) {
     return String(tokens);
@@ -126,7 +95,6 @@ export const tokensOf = (tokens: number): string => {
     : `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/u, "")}M`;
 };
 
-/** "$0.42 of $0.40 at API list price" or "120k of 100k tokens", for the limit named. */
 export const figureOf = (
   budget: Budget,
   spent: ScopeSpent,
@@ -136,13 +104,11 @@ export const figureOf = (
     ? `${dollarsOf(spent.listMicros)} of ${dollarsOf(budget.maxListMicros ?? 0)} at API list price`
     : `${tokensOf(spent.tokens)} of ${tokensOf(budget.maxTokens ?? 0)} tokens`;
 
-/** One limit of a budget as words: "$0.80 at API list price" or "200k tokens". */
 export const limitText = (budget: Budget, limit: BudgetLimit): string =>
   limit === "dollars"
     ? `${dollarsOf(budget.maxListMicros ?? 0)} at API list price`
     : `${tokensOf(budget.maxTokens ?? 0)} tokens`;
 
-/** The limit to name for a standing: the one reached, else the furthest along. */
 const namedLimit = (budget: Budget, standing: ScopeStanding): BudgetLimit =>
   Option.getOrElse(standing.reached, () => {
     const fractions = fractionsOf(budget, standing.spent).toSorted(
@@ -152,7 +118,6 @@ const namedLimit = (budget: Budget, standing: ScopeStanding): BudgetLimit =>
     return fractions[0]?.[0] ?? "tokens";
   });
 
-/** The notice a scope's thread shows when it reaches its line. */
 export const stoppedText = (limit: ScopeLimit, standing: ScopeStanding) => {
   const figure = figureOf(
     limit.budget,
@@ -165,7 +130,6 @@ export const stoppedText = (limit: ScopeLimit, standing: ScopeStanding) => {
     : `Budget reached at ${figure}: no new subagent work starts here; running subagents finish under their own budgets. Approve the raise to continue.`;
 };
 
-/** The notice a scope's thread shows when it passes its warning line. */
 export const warningText = (limit: ScopeLimit, standing: ScopeStanding) =>
   `Budget at ${Math.round(limit.budget.warnAt * 100)} percent: ${figureOf(
     limit.budget,
@@ -173,7 +137,6 @@ export const warningText = (limit: ScopeLimit, standing: ScopeStanding) =>
     namedLimit(limit.budget, standing)
   )}.`;
 
-/** What a refused tool call or delegation reads, naming the scope and the figure. */
 export const refusalText = (covering: Covering, delegating: boolean) => {
   const { limit, standing } = covering;
 
@@ -188,18 +151,9 @@ export const refusalText = (covering: Covering, delegating: boolean) => {
     : `Budget reached for thread ${limit.threadId} (${figure}), so this work stops here. Hand in what you have: call submit_result if you were asked for a typed result, otherwise reply in plain text. No other tool calls run.`;
 };
 
-/**
- * The line a raise proposes for one limit at `max` with `spent` already spent: double it, or, when
- * the scope already spent past double (a drain scope's children finishing), what was spent plus one
- * more of the old line, so an accepted raise always leaves room to work.
- */
 const raisedLine = (max: number, spent: number) =>
   Math.max(max * 2, spent + max);
 
-/**
- * The budget a raise proposes: every reached limit raised (all of them when none is) by
- * `raisedLine`, the rest kept.
- */
 export const raisedBudget = (
   budget: Budget,
   standing: Pick<ScopeStanding, "reached" | "spent">
@@ -228,13 +182,11 @@ export const raisedBudget = (
   };
 };
 
-/** A past child's spend, for estimates. */
 export interface EstimateSample {
   readonly listMicros: number;
   readonly tokens: number;
 }
 
-/** A model spec's estimate: its median and 90th percentile, over at least five completed children. */
 export interface ModelEstimate {
   readonly samples: number;
   readonly tokensMedian: number;
@@ -243,11 +195,9 @@ export interface ModelEstimate {
   readonly listMicrosHigh: number;
 }
 
-/** The nearest-rank percentile of sorted values. */
 const percentile = (sorted: ReadonlyArray<number>, fraction: number) =>
   sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)] ?? 0;
 
-/** The estimate over `samples`; none below `ESTIMATE_MIN_SAMPLES`. */
 export const estimateOf = (
   samples: ReadonlyArray<EstimateSample>
 ): Option.Option<ModelEstimate> => {
@@ -272,26 +222,15 @@ export const estimateOf = (
   });
 };
 
-/**
- * One scope the guard must act on: its state moved, or it stands at its line at an epoch the guard
- * has not acted on.
- */
 export interface Transition {
   readonly limit: ScopeLimit;
   readonly before: ScopeStanding;
   readonly after: ScopeStanding;
 }
 
-/** The covering scopes of `threadId` at their line, own first. */
 const exhaustedOf = (coverings: ReadonlyArray<Covering>) =>
   coverings.filter((covering) => covering.standing.state === "exhausted");
 
-/**
- * What the `beforeTool` gate answers for a call of `tool` in a thread covered by `own`, whose
- * delegating call names a subagent covered by `target`: the text to block it with, or none. A scope
- * at its line in `stop` mode blocks every tool but the wind-down ones; in either mode it blocks
- * delegation, its own and to a subagent under it.
- */
 export const gateDecision = (
   tool: string,
   own: ReadonlyArray<Covering>,
@@ -315,30 +254,19 @@ export const gateDecision = (
     : Option.some(refusalText(first, true));
 };
 
-/** Where budgets stand, what may start, and what past children cost. */
 export class Budgets extends Context.Service<
   Budgets,
   {
-    /**
-     * Rebuilds the book from the documents and the lineage, then evaluates every scope: the boot
-     * step, run before the Harness resumes. Returns each scope as it now stands.
-     */
     readonly load: Effect.Effect<
       ReadonlyArray<Transition>,
       BudgetSourceError | SpendLedgerError
     >;
-    /** Re-reads one scope from the documents (a raise answered, a child started) and evaluates it. */
     refresh(
       threadId: ThreadId
     ): Effect.Effect<
       ReadonlyArray<Transition>,
       BudgetSourceError | SpendLedgerError
     >;
-    /**
-     * Gives `threadId`'s subtree a budget of its own (a goal), kept in the thread's documents.
-     * Returns the transitions for the guard to act on: callers use `BudgetGuard.declare`, which
-     * does. Transitions nobody acted on are reported again by the next evaluation.
-     */
     declare(
       threadId: ThreadId,
       budget: Budget,
@@ -347,27 +275,15 @@ export class Budgets extends Context.Service<
       ReadonlyArray<Transition>,
       BudgetSourceError | SpendLedgerError
     >;
-    /** Evaluates every scope covering these threads; returns the ones the guard must act on. */
     evaluate(
       threads: ReadonlyArray<ThreadId>
     ): Effect.Effect<ReadonlyArray<Transition>, SpendLedgerError>;
-    /**
-     * Refuses new work under `threadId` (a spawn from it, a send to it) when a scope covering it is
-     * at its line. Creates nothing either way, so a rerun asks again. The gate refuses the
-     * delegating tool calls; a brief approved after its scope reached the line is refused here, by
-     * the brief task's Go path before the commit that creates the child.
-     */
     admit(threadId: ThreadId): Effect.Effect<void, BudgetExhausted>;
-    /**
-     * The text to block a tool call with, or none. `target` is the subagent a delegating call names,
-     * whose own scopes refuse new work too.
-     */
     gate(
       threadId: ThreadId,
       tool: string,
       target: Option.Option<ThreadId>
     ): Effect.Effect<Option.Option<string>>;
-    /** A model spec's estimate from its completed children; none below five. */
     estimate(
       spec: string
     ): Effect.Effect<
@@ -376,7 +292,6 @@ export class Budgets extends Context.Service<
     >;
   }
 >()("cairn/server/usage/Budgets") {
-  /** Needs `BudgetBook`, `BudgetSources` and `SpendLedger`. */
   static readonly layerNoDeps = Layer.effect(
     Budgets,
     Effect.gen(function* () {
@@ -384,7 +299,6 @@ export class Budgets extends Context.Service<
       const sources = yield* BudgetSources;
       const ledger = yield* SpendLedger;
 
-      /** What `threadId`'s subtree spent; nothing for a thread the shell no longer has. */
       const spentUnder = (threadId: ThreadId) =>
         ledger.rollup(SpendScope.members[0].make({ threadId })).pipe(
           Effect.map(spentOf),
@@ -410,9 +324,6 @@ export class Budgets extends Context.Service<
 
           const before = yield* book.stand(limit.threadId, after);
 
-          // At the line at an epoch not acted on: a raise accepted that did not clear the spend, or
-          // a declared scope whose first transitions nobody acted on. Past the warning line at an
-          // epoch not acted on: a warning whose step failed. Both are reported until acted on.
           const unacted =
             after.state === "exhausted" &&
             !Option.contains(yield* book.actedOf(limit.threadId), limit.epoch);
@@ -483,7 +394,6 @@ export class Budgets extends Context.Service<
 
         if (Option.isNone(found)) {
           yield* book.remove(threadId);
-          // A budget removed (a declare with no limit) leaves the row's word to say so.
           yield* ledger.touch([threadId]);
 
           return [];

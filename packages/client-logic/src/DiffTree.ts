@@ -1,45 +1,15 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/lib/turnDiffTree.ts (`buildTurnDiffTree`,
-// `summarizeTurnDiffStats`) and apps/web/src/components/diffs/diffFileTree.logic.ts (the file
-// status of `toGitStatus`) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92, and from cairn-v1,
-// apps/web/src/patch.ts (`parsePatch`) at 1a5cd4a. Kept: the tree of changed files with each
-// directory's summed stats, single-directory chains compacted, directories before files and both
-// in natural order; the small unified-diff parser whose unknown lines fall back to context. Changed:
-// every file carries numbers (the server counts a binary file as 0 and 0), optional values are
-// `Option`, a parsed file carries its status, and the checkpoint entry's data is decoded here for
-// the changed-files card. Removed: the `@pierre/trees` model glue (Cairn draws its own tree).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import type { Entry } from "@cairn/protocol/Thread";
 import { Option, Schema } from "effect";
 
-/** Lines a file or a directory gained and lost. */
 export interface DiffStat {
   readonly additions: number;
   readonly deletions: number;
 }
 
-/** One changed file of a turn. */
 export interface TurnDiffFile extends DiffStat {
   readonly path: string;
 }
 
-/** A folder of the changed-files tree, with the sum of its files' stats. */
 export interface DiffTreeDirectory {
   readonly kind: "directory";
   readonly name: string;
@@ -48,7 +18,6 @@ export interface DiffTreeDirectory {
   readonly children: ReadonlyArray<DiffTreeNode>;
 }
 
-/** A file of the changed-files tree. */
 export interface DiffTreeFile {
   readonly kind: "file";
   readonly name: string;
@@ -58,10 +27,6 @@ export interface DiffTreeFile {
 
 export type DiffTreeNode = DiffTreeDirectory | DiffTreeFile;
 
-/**
- * The data of a `cairn.checkpoint` transcript entry, as the brain writes it (`git/CheckpointCapture.ts`
- * on the server): the turn, its ref, HEAD at capture, when, and the files the turn authored.
- */
 const CheckpointEntryData = Schema.Struct({
   turn: Schema.Int,
   ref: Schema.String,
@@ -78,20 +43,16 @@ const CheckpointEntryData = Schema.Struct({
   userEntryId: Schema.optionalKey(Schema.Int),
 });
 
-/** A checkpoint as the changed-files card shows it. */
 export interface CheckpointSummary {
   readonly turn: number;
   readonly ref: string;
   readonly files: ReadonlyArray<TurnDiffFile>;
-  /** Files changed beyond the ones listed. */
   readonly moreFiles: number;
-  /** The newest user entry the run answered: the card belongs to that turn. */
   readonly userEntryId: Option.Option<number>;
 }
 
 const decodeEntryData = Schema.decodeUnknownOption(CheckpointEntryData);
 
-/** Reads a `cairn.checkpoint` entry's data; none for data of another shape. */
 export const checkpointSummaryOf = (
   data: Entry["data"]
 ): Option.Option<CheckpointSummary> =>
@@ -117,7 +78,6 @@ const segmentsOf = (path: string) =>
     .split("/")
     .filter((segment) => segment.length > 0);
 
-/** The sum of the files' stats. */
 export const summarizeTurnDiffStats = (
   files: ReadonlyArray<TurnDiffFile>
 ): DiffStat => {
@@ -150,7 +110,6 @@ const building = (name: string, path: string): Building => ({
   files: [],
 });
 
-// A folder whose only child is a folder folds into it: `apps/server` instead of two levels.
 const compact = (node: DiffTreeDirectory): DiffTreeDirectory => {
   let folded: DiffTreeDirectory = node;
 
@@ -184,7 +143,6 @@ const toNodes = (directory: Building): ReadonlyArray<DiffTreeNode> => [
   ...directory.files.toSorted(byName),
 ];
 
-/** The changed files as a tree: folders first, single-folder chains folded, stats summed. */
 export const buildTurnDiffTree = (
   files: ReadonlyArray<TurnDiffFile>
 ): ReadonlyArray<DiffTreeNode> => {
@@ -231,12 +189,9 @@ export const buildTurnDiffTree = (
   return toNodes(root);
 };
 
-/** One line of a hunk. */
 export interface PatchLine {
   readonly kind: "added" | "removed" | "context" | "note";
-  /** The line's number in the old file; none for an added line. */
   readonly oldNumber: Option.Option<number>;
-  /** The line's number in the new file; none for a removed line. */
   readonly newNumber: Option.Option<number>;
   readonly text: string;
 }
@@ -246,14 +201,10 @@ export interface PatchHunk {
   readonly lines: ReadonlyArray<PatchLine>;
 }
 
-/** How a file changed. */
 export type PatchFileStatus = "added" | "deleted" | "renamed" | "modified";
 
-/** One file of a unified diff. */
 export interface PatchFile {
-  /** The new path, or the old one for a deletion. */
   readonly path: string;
-  /** The old path when it differs (a rename). */
   readonly oldPath: Option.Option<string>;
   readonly status: PatchFileStatus;
   readonly binary: boolean;
@@ -263,7 +214,6 @@ export interface PatchFile {
 
 const HUNK = /^@@ -(?<old>\d+)(?:,\d+)? \+(?<new>\d+)(?:,\d+)? @@/u;
 
-/** `a/x` or `"a/x y"`: git quotes a path with odd characters. */
 const unquote = (path: string) =>
   path.startsWith('"') && path.endsWith('"')
     ? path
@@ -368,7 +318,6 @@ const statusOf = (file: BuildingFile): PatchFileStatus => {
   return file.renamed ? "renamed" : "modified";
 };
 
-/** Reads `git diff --patch` into files of hunks of numbered lines. Unknown lines become context. */
 export const parsePatch = (patch: string): ReadonlyArray<PatchFile> => {
   const files: Array<BuildingFile> = [];
   let file: BuildingFile | undefined;
@@ -383,7 +332,6 @@ export const parsePatch = (patch: string): ReadonlyArray<PatchFile> => {
 
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
-      // `diff --git a/x b/x`: a fallback name until ---, +++ or rename lines give the real one.
       const rest = line.slice("diff --git ".length);
       const middle = rest.indexOf(" b/");
 
@@ -462,7 +410,6 @@ export const parsePatch = (patch: string): ReadonlyArray<PatchFile> => {
 
     return {
       path: found.path,
-      // A file whose old path equals its new one is not a rename.
       oldPath: Option.filter(found.oldPath, (old) => old !== found.path),
       status: statusOf(found),
       binary: found.binary,

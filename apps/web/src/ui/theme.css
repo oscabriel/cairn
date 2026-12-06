@@ -1,8 +1,3 @@
-/*
- * The design token colour names and the animations the utilities name, for the dev-only look
- * catalogue's own build (catalogue/catalogue.css), a second Tailwind build. The colour list is the
- * same list as styles.css's `@theme inline`, and a name added to one is added to the other.
- */
 @theme inline {
   --color-ink-1: var(--ink-1);
   --color-ink-2: var(--ink-2);
@@ -35,7 +30,6 @@
   --color-tone-done-wash: var(--tone-done-wash);
   --color-scrim: var(--scrim);
 
-  /* Tailwind's own animations, inlined: the catalogue takes Tailwind's theme by reference only. */
   --animate-spin: spin 1s linear infinite;
   --animate-pulse: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 

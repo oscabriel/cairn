@@ -1,8 +1,3 @@
-// The deployed brain: `node apps/server/src/main.ts` under the `cairn.service` user unit, on
-// 127.0.0.1:3774 behind Caddy at `https://code.gneiss.run`. The real identity rules (Tailscale
-// LocalAPI, then the CLI) and `cairn.json` settings; JSON log lines to the journal. SIGTERM closes
-// the brain in `Shutdown`'s order and exits 130 (`SuccessExitStatus=130` in the unit).
-
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { Layer } from "effect";
 
@@ -25,15 +20,8 @@ import { PorchClient } from "./reach/PorchClient.ts";
 import { portalSettingsLayer } from "./reach/Portals.ts";
 import { PortalUnits } from "./reach/PortalUnits.ts";
 
-// Cairn's own OAuth store (Codex sign-in, ADR 0037) over the same `cairn.sqlite`, holding the
-// OAuth lock. One reference, given to the models and the app alike, so the memo map builds one
-// store and one flock: a second instance would find the lock taken. Only the deployed brain holds
-// it; judge and dev brains go without, so they never take the real lock. A lock that cannot be
-// taken leaves sign-ins unavailable; it never stops the brain from booting.
 const OAuth = OAuthStore.layer.pipe(Layer.provide(DatabaseLive));
 
-// The user's API models through pi's model runtime, read-only over `~/.pi/agent`. One reference,
-// so the harness, the picker and the title model share one runtime.
 const Models = PiModelSource.layer.pipe(
   Layer.provide(BridgeExtraProviders),
   Layer.provide(OAuth),
@@ -42,17 +30,10 @@ const Models = PiModelSource.layer.pipe(
   Layer.orDie
 );
 
-// The one holder of the Executor grant, over the same `cairn.sqlite` the app opens (one layer
-// reference, so one connection). A grant that cannot be opened leaves Executor `disabled`; it never
-// stops the brain from booting.
 const Executor = ExecutorLink.layer.pipe(Layer.provide(DatabaseLive));
 
-// The tools-only pi host (ADR 0039): the allowlisted pi packages the user enabled, loaded once.
 const PiTools = PiHost.layer;
 
-// The deployed composition over the real edges: the user's porch and `cairn-portal-*` units (a unit
-// gets PATH and the locale), the user's pi packages, the bridge, the Executor grant and the OAuth
-// store.
 const Deployed = MainLayer(Models).pipe(
   Layer.provide(PorchClient.layer),
   Layer.provide(PortalUnits.layer),

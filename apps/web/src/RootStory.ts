@@ -1,9 +1,3 @@
-// A story over the root's pure `update` (`Update.ts`): a Model given, Messages sent, the Model
-// checked, and the Commands each step issued checked and resolved with the Message they would have
-// answered. Every Command must be resolved before the next Message and by the story's end (`drop`
-// takes one that answers nothing, such as a navigation), so a story is the full account of what the
-// root asked for. Only tests import this module.
-
 import { Array, Equal, Option, Predicate } from "effect";
 
 import type { RootCommand } from "./Command.ts";
@@ -12,21 +6,15 @@ import type { Model } from "./Model.ts";
 import { connectingModel } from "./TestFixtures.ts";
 import type { Step } from "./Update.ts";
 
-/** A Command definition (`Command.make`) or a `Command.Service` class: matches every run of it. */
 interface Definition {
   readonly make: unknown;
 }
 
-/** What a step matches a pending Command by: its definition, or an issued Command and its args. */
 export type Matcher = Definition | RootCommand;
 
 const isDefinition = (matcher: Matcher): matcher is Definition =>
   Predicate.hasProperty(matcher, "make");
 
-/**
- * The name a definition's Commands carry: a `Command.Service` class's key (its own `name` is the
- * JavaScript class's), or a `Command.make` definition's name.
- */
 export const nameOf = (definition: Definition): string => {
   if (
     Predicate.hasProperty(definition, "key") &&
@@ -56,23 +44,18 @@ const formatAll = (commands: ReadonlyArray<Matcher>): string =>
     ? "    (none)"
     : commands.map((command) => `    ${format(command)}`).join("\n");
 
-/** The root's update, as a story runs it. */
 export type Update = (model: Model, message: Message) => Step;
 
-/** Where a story is: its Model and the Commands still pending. */
 export interface Simulation {
   readonly model: Model;
   readonly commands: ReadonlyArray<RootCommand>;
 }
 
-/** One step of a story, given the update it runs. */
 export type StoryStep = (simulation: Simulation, update: Update) => Simulation;
 
-/** The names of the Commands an update issued. */
 export const names = (step: Step): ReadonlyArray<string> =>
   step.commands.map(({ name }) => name);
 
-/** Sends `message_`; no Command may be pending. */
 export const message =
   (message_: Message): StoryStep =>
   (simulation, update) => {
@@ -87,13 +70,11 @@ export const message =
     return { model: next.model, commands: next.commands };
   };
 
-/** Sends the Message `toMessage` makes of the current Model, such as one naming its epoch. */
 export const messageFrom =
   (toMessage: (current: Model) => Message): StoryStep =>
   (simulation, update) =>
     message(toMessage(simulation.model))(simulation, update);
 
-/** Checks the Model. */
 export const model =
   (check: (current: Model) => void): StoryStep =>
   (simulation) => {
@@ -102,7 +83,6 @@ export const model =
     return simulation;
   };
 
-/** Runs `steps` in order. */
 export const steps =
   (...each: ReadonlyArray<StoryStep>): StoryStep =>
   (simulation, update) =>
@@ -135,7 +115,6 @@ const missing = (simulation: Simulation, matcher: Matcher): Error =>
     `No pending Command matches "${format(matcher)}".\n\nPending Commands:\n${formatAll(simulation.commands)}`
   );
 
-/** Resolves the pending Command `matcher` names with `answer`, which the update then takes. */
 const resolve =
   (matcher: Matcher, answer: Message): StoryStep =>
   (simulation, update) =>
@@ -150,7 +129,6 @@ const resolve =
       },
     });
 
-/** Takes the pending Command `matcher` names, which answers nothing (it sends `Component.noop`). */
 const drop =
   (matcher: Matcher): StoryStep =>
   (simulation) =>
@@ -161,7 +139,6 @@ const drop =
       onSome: (rest) => ({ ...simulation, commands: rest }),
     });
 
-/** Checks that the pending Commands are exactly `matchers`, in any order. */
 const expectExact =
   (...matchers: ReadonlyArray<Matcher>): StoryStep =>
   (simulation) => {
@@ -190,7 +167,6 @@ const expectExact =
     return simulation;
   };
 
-/** Checks that each of `matchers` is pending. */
 const expectHas =
   (...matchers: ReadonlyArray<Matcher>): StoryStep =>
   (simulation) => {
@@ -208,21 +184,14 @@ const expectHas =
     return simulation;
   };
 
-/** Checks that nothing is pending. */
 const expectNone = (): StoryStep => expectExact();
 
-/** The Command steps. */
 export const Command = { resolve, drop, expectExact, expectHas, expectNone };
 
-/** Sets the Model, as the story's first step does. */
 export const given =
   (start: Model): StoryStep =>
   (simulation) => ({ ...simulation, model: start });
 
-/**
- * Runs a story over `update` from `connectingModel` (its first step is usually `given`), then fails
- * if a Command is still pending.
- */
 export const story = (
   update: Update,
   ...each: ReadonlyArray<StoryStep>

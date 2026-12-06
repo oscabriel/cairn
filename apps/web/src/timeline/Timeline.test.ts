@@ -1,5 +1,3 @@
-// The transcript's update and row derivation.
-
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { EntryId, RequestId, ThreadId } from "@cairn/protocol/Ids";
 import { ConversationView, Entry, SendInput } from "@cairn/protocol/Thread";
@@ -251,7 +249,6 @@ describe("paging and Retry", () => {
   it("sends nothing when the failed turn's Retry already waits in the outbox, after a reload or from another tab", () => {
     const threadId = "01890a5d-ac96-774b-bcce-b302099a8057";
 
-    // The page loaded with the retry in the saved outbox; its in-memory retry mark is gone.
     const reloaded = informQueued(shown(threadId), [
       {
         requestId: "req-retry-1",
@@ -335,7 +332,6 @@ describe("a send waiting in the outbox", () => {
   };
 
   it("shows as a pending user row after the thread's rows", () => {
-    // The socket is down: the send waits in the outbox, and the thread page tells the transcript.
     const waiting = informQueued(shown(threadId), [queued]);
 
     const transcript = withPendingSends(
@@ -513,7 +509,6 @@ describe("rows", () => {
   });
 });
 
-/** A turn-1 checkpoint entry whose turn began at `userEntryId`. */
 const checkpointOf = (userEntryId: number) =>
   Schema.decodeSync(Entry)({
     id: 54,
@@ -530,7 +525,6 @@ const checkpointOf = (userEntryId: number) =>
     },
   });
 
-/** The fixture's entry 43, which only calls tools, with a line of text first: an answer, then tools. */
 const answerThenTools = ((): Entry => {
   const raw = coding.entries.find((entry) => entry.id === 43);
   const message = raw?.model?.[0];
@@ -613,7 +607,6 @@ describe("the changed-files card", () => {
   });
 
   it("stays out of the turn before when a brain input started its turn and no answer ends it", () => {
-    // A wake turn that edits a file and ends on a tool call: its card has no answer of its own.
     const wake = Schema.decodeSync(Entry)({
       id: 60,
       conversationId: 3,

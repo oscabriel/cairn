@@ -1,32 +1,9 @@
-/* Ported from github.com/pingdotgg/t3code, apps/web/src/index.css at
- * fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92, by way of spikes/2-foldkit/src/styles.css. Tokens and utilities
- * kept verbatim, so identical class strings give identical pixels. Changed: the nightly stage backdrop utility,
- * the stage artwork palettes and the built-in brand theme's rules are removed (plan D24), and a source list for
- * the project tones is added at the end, and the app frame declares `--workspace-titlebar-content-left`.
- *
- * MIT License. Copyright (c) 2026 T3 Tools Inc.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
- * documentation files (the "Software"), to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
- * to permit persons to whom the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all copies or substantial portions of
- * the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
- * THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
- * CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE. */
 @import "tailwindcss";
 
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
-/* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
 @custom-variant wco (&:is(.wco, .wco *));
 
-/* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {
   @media (any-hover: hover) {
     &:hover {
@@ -35,8 +12,6 @@
   }
 }
 
-/* On mobile, morph the expanded hero composer into the compact docked
-   composer while it moves; the rest of the app remains visually stationary. */
 html[data-mobile-composer-route-transition="true"]::view-transition-old(root),
 html[data-mobile-composer-route-transition="true"]::view-transition-new(root) {
   animation: none;
@@ -63,9 +38,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-new(cairn-mo
   mix-blend-mode: normal;
 }
 
-/* The expanded and compact composers have different internal layouts. Use a
-   brief crossfade while their shared wrapper moves so the layout change does
-   not read as a single-frame cut. */
 @keyframes cairn-mobile-composer-old {
   0%,
   35% {
@@ -117,10 +89,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --appearance-contrast-target: black;
   --app-scrollbar-thumb: rgb(217 217 217);
   --app-scrollbar-thumb-hover: rgb(191 191 191);
-  /*
-   * Compact UI geometry. Keep these values semantic so sidebar, palette,
-   * tooltip, and toolbar controls cannot quietly drift apart.
-   */
   --control-radius: 0.5rem;
   --sidebar-content-inset: 0.5rem;
   --sidebar-control-gap: 0.5rem;
@@ -133,9 +101,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --command-shell-inset: 0.5rem;
   --command-content-inset: 1rem;
   --floating-content-inset: 0.75rem;
-  /* App layer order: the bottom terminal drawer (45, above the timeline minimap),
-     docked sheets, then the floating preview player (47–49, see
-     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up). */
   --z-sheet: 46;
   --glass-blur: 12px;
   --glass-opacity: 80%;
@@ -143,8 +108,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
   --workspace-controls-top: 0px;
-  /* The top inset the app keeps clear. iOS blurs a band under the status bar of an installed
-     app that reaches past the safe area, so standalone adds a little more. */
   --app-safe-top: max(env(safe-area-inset-top), 0px);
 
   @media (display-mode: standalone) {
@@ -158,10 +121,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
   --thread-details-panel-width: 17.5rem;
-  /* The prompt on phones: iOS zooms into any input under 16px on focus. */
   --font-size-prompt-touch: max(var(--font-size-prompt, 1rem), 16px);
-  /* Horizontal gutter shared by the page header and the chat column, clear of
-     the device's safe area. */
   --workspace-gutter: 0.75rem;
   --workspace-gutter-start: calc(
     env(safe-area-inset-left) + var(--workspace-gutter)
@@ -183,9 +143,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   }
 }
 
-/* Cairn: t3code sets this on the sidebar provider's inline style; here the app frame takes it, so
-   the page header clears the sidebar control at the frame's own control size (larger on a phone).
-   The sidebar width stays on the sidebar's root: the phone sheet sizes to its content. */
 [data-slot="sidebar-wrapper"] {
   --workspace-titlebar-content-left: calc(
     var(--workspace-controls-left) + var(--workspace-titlebar-control-size) +
@@ -208,9 +165,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   );
 }
 
-/* The font tokens are declared outside the inline theme so utilities reference
-   the variables and Settings -> Appearance can override them at runtime. The
-   default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
   --font-sans:
     "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
@@ -220,11 +174,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
     Consolas, "Liberation Mono", monospace;
 }
 
-/* The look's two faces (the user, 2026-11-13): Geist Sans for what is read and Geist Mono for what
-   is measured or typed, self-hosted from @fontsource-variable (SIL OFL 1.1), Latin and Latin
-   Extended only, upright only. A browser fetches a file when a page first draws a character in its
-   range, so a cold load takes the two Latin files; other scripts fall through to the system
-   faces after them in the stacks. */
 @font-face {
   font-family: "Geist Variable";
   font-style: normal;
@@ -275,11 +224,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
 }
 
 @theme inline {
-  /* Two steps below Tailwind's text-xs (12px) for dense UI: metadata rows,
-     badges, counters, keyboard hints and diagnostics tables. 2xs is 11px,
-     3xs is 10px. Provider icon overlays use 4xs (8px) and 5xs (7px) to fit
-     their smaller badges. Registered with tailwind-merge in
-     lib/utils.ts so cn() treats them as font sizes, not colours. */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: calc(1 / 0.6875);
   --text-3xs: 0.625rem;
@@ -288,21 +232,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
-  /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
-     (composer context, pills). */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
   --inset-shadow-control-pressed: 0 1px rgb(0 0 0 / 8%);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  /* The composer's elevation: a soft drop pulled in under the surface, shared
-     by the composer, its context strip and attached banners. */
   --shadow-composer: 0 12px 28px -18px rgb(0 0 0 / 40%);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
-  /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
-  /* Dark-mode shade where an attached surface meets the composer: 10px of
-     shadow fading away from the seam. Inline, so the offsets resolve on the
-     element. below: the context strip under the composer (1rem seam, faint
-     white fill). above: an attached banner over it (its tint on top). */
   --background-image-composer-seam-below:
     linear-gradient(
       to bottom,
@@ -324,8 +259,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
     );
   --color-zinc-25: oklch(99.2% 0 0);
   --animate-skeleton: skeleton 2.4s infinite;
-  /* Duty-cycled indicator animations: long holds with stepped ramps, so the
-     compositor updates discrete frames instead of every vsync. */
   --animate-status-pulse: status-pulse 2s infinite;
   --animate-status-ping: status-ping 2s infinite;
   --color-warning-foreground: var(--warning-foreground);
@@ -371,9 +304,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --color-foreground: var(--contrast-foreground);
   --color-background: var(--background);
   --color-surface-raised: var(--surface-raised);
-  /* The views' design tokens (tokens.css), as Tailwind colour names
-     (text-ink-2, bg-select-1, border-stroke-1). They resolve only under
-     [data-ui="next"]; surface-raised above serves both. */
   --color-ink-1: var(--ink-1);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
@@ -423,10 +353,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
   @keyframes skeleton {
-    /* The single loading-bar breath used by every skeleton: one opacity pulse
-       per container, stepped so however many bars sit under it, the compositor
-       draws a handful of discrete frames per cycle rather than one per vsync —
-       which on a 120Hz display is the difference between ~14 and ~288 updates. */
     0%,
     42% {
       opacity: 1;
@@ -457,9 +383,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
     }
   }
   @keyframes status-ping {
-    /* Burst first (immediate feedback for click ripples), then hold
-       invisible for the rest of the cycle. Mirrors animate-ping's
-       75%-scale start. */
     0% {
       opacity: 0.9;
       scale: 0.75;
@@ -525,7 +448,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   }
 }
 
-/* Paint find results without changing rendered markdown or copied text. */
 ::highlight(t3-thread-find) {
   color: var(
     --app-theme-search-match-foreground,
@@ -650,9 +572,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
     var(--app-scrollbar-width) 100%;
 }
 
-/* Virtualizers own their native scroll element, so they cannot use ScrollArea's
-   viewport fade. Keep the scrollbar lane opaque while sharing the same fade
-   contract across those lists. */
 @utility virtualized-scroll-fade {
   -webkit-mask-image:
     var(--virtualized-scroll-fade-mask), linear-gradient(black, black);
@@ -813,7 +732,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   * {
     @apply border-border outline-ring/50;
   }
-  /* The app's 2px outlines stay inside controls at clipped and scrollport edges. */
   *,
   ::before,
   ::after {
@@ -841,9 +759,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
 }
 
 @layer components {
-  /* AnimatedHeight owns resizing for its contents. Nested collapsibles must
-     expose their final layout immediately, otherwise each animation frame
-     restarts the parent's transition and the dialog trails behind its content. */
   [data-slot="animated-height"] [data-slot="collapsible-panel"] {
     height: auto !important;
     transition: none !important;
@@ -872,8 +787,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
     border-radius: 0.75rem;
   }
 
-  /* The pulse is the destination indicator; without it (reduced motion), the
-     focus outline takes over, so exactly one indicator shows at a time. */
   [data-settings-page-scroll] .settings-search-target-pulse:focus {
     outline: none;
   }
@@ -1028,9 +941,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   }
 }
 
-/* Safe-area inset utilities for surfaces that opt into edge-to-edge rendering.
-   Insets resolve to 0 when the browser already constrains the layout viewport
-   to the safe area. */
 @utility pt-safe {
   padding-top: var(--app-safe-top);
 }
@@ -1044,16 +954,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   padding-right: max(env(safe-area-inset-right), 0px);
 }
 
-/* Grain texture for chrome surfaces that float above the body (see the
-   --surface-grain note). Layered over the element's background-color, so it
-   composes with bg-* utilities. */
 @utility surface-grain {
   background-image: var(--surface-grain);
   background-repeat: repeat;
   background-size: var(--surface-grain-size);
 }
 
-/* Suppress all transitions during theme changes */
 .no-transitions,
 .no-transitions *,
 .no-transitions *::before,
@@ -1118,8 +1024,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --update: var(--primary);
   --update-foreground: var(--primary);
   --update-surface: color-mix(in srgb, var(--update) 12%, transparent);
-  /* Keep every sidebar primitive on the same light surface hierarchy, including
-     portaled mobile sheets and settings navigation outside the app sidebar. */
   --sidebar: var(--color-zinc-50);
   --sidebar-foreground: var(--foreground);
   --sidebar-muted-foreground: var(--muted-foreground);
@@ -1137,8 +1041,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
 
   @variant dark {
     color-scheme: dark;
-    /* Keep controls and floating surfaces close to the neutral-black canvas.
-       Borders and hover states provide separation without milky gray fills. */
     --background: var(--color-neutral-950);
     --surface-raised: color-mix(
       in srgb,
@@ -1183,9 +1085,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   }
 }
 
-/* Keep both sidebar implementations (default and legacy) on the same quiet
-   zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
-   surfaces. */
 [data-app-sidebar] {
   --background: var(--color-zinc-25);
   --foreground: var(--color-zinc-800);
@@ -1240,13 +1139,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   }
 }
 
-/* Theme files are expressed in app color roles and mapped to the existing
-   semantic surface tokens here. Keep this block after the sidebar-version
-   compatibility overrides so both navigation implementations receive the
-   same palette. Success, info, provider, and channel identity colors remain
-   independent; error, warning, and update roles are themeable below. */
-/* The non-empty marker adds enough specificity to outrank the generated root
-   dark variant without reintroducing raw `.dark` selectors. */
 html[data-theme-id]:not([data-theme-id=""]) {
   --background: var(--app-theme-canvas);
   --app-chrome-background: var(--app-theme-chrome);
@@ -1262,10 +1154,6 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --card-foreground: var(--app-theme-text);
   --popover: var(--app-theme-surface-overlay);
   --popover-foreground: var(--app-theme-text);
-  /* Solid controls (CTAs, switches, sliders, the send button) all share the
-     theme's action color so every "act now" affordance reads consistently;
-     the accent keeps driving surfaces, selection, and focus. Palettes without
-     a distinct action color make these identical. */
   --primary: var(--app-theme-message-action);
   --primary-foreground: var(--app-theme-message-action-foreground);
   --secondary: var(--app-theme-secondary);
@@ -1315,8 +1203,6 @@ html[data-theme-id]:not([data-theme-id=""]) {
   );
 }
 
-/* Theme-token dependency probes are restored synchronously, before paint. Keep
-   transitions from observing the temporary sentinel color in between. */
 html[data-theme-token-probe],
 html[data-theme-token-probe] *,
 html[data-theme-token-probe] *::before,
@@ -1390,9 +1276,6 @@ html[data-theme-token-probe] *::after {
   top: calc(100% + 0.35rem);
 }
 
-/* Workspace actions use a small, separate chrome hierarchy. Keeping these
-   roles explicit prevents the thread toolbar from falling back to the default
-   dark-mode whites while preserving the same theme file across clients. */
 html[data-theme-id] [data-chat-header] {
   background-color: var(--toolbar-background);
   color: var(--contrast-toolbar-foreground);
@@ -1407,11 +1290,6 @@ html[data-theme-id] [data-chat-header] [data-toolbar-control] {
   color: var(--contrast-toolbar-control-foreground);
 }
 
-/* The panel layout toggles stay ghost: they render both inside the header and
-   in the titlebar strip, so filling them would make them change appearance as
-   the panel opens. They only take the themed foreground; hover and pressed
-   keep the base ghost accent. The tooltip trigger's data-slot wins over the
-   toggle's when the trigger renders the toggle, so match both. */
 html[data-theme-id] [data-panel-layout-controls] [data-slot="toggle"],
 html[data-theme-id] [data-panel-layout-controls] [data-slot="tooltip-trigger"],
 html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="toggle"],
@@ -1457,9 +1335,6 @@ html[data-theme-id] [data-chat-header] [data-slot="separator"] {
   background-color: var(--contrast-toolbar-border);
 }
 
-/* Chat code blocks join the other code surfaces on the code tokens. The
-   default look keeps its secondary/input tints; themed palettes tint those
-   surfaces with the accent, which fights syntax highlighting. */
 html[data-theme-id]
   :is(.chat-markdown, .composer-tiptap)
   .chat-markdown-codeblock {
@@ -1520,7 +1395,6 @@ html[data-theme-id] [data-app-sidebar] {
   }
 }
 
-/* Recompute contrast wherever a subtree owns its own semantic color palette. */
 :root,
 [data-app-sidebar] {
   --contrast-toolbar-foreground: color-mix(
@@ -1688,8 +1562,6 @@ html[data-theme-id] [data-app-sidebar] {
 }
 
 body {
-  /* Reference the theme token (not a literal stack) so the Settings ->
-     Appearance runtime override of --font-sans reaches all interface text. */
   font-family: var(--font-sans);
   margin: 0;
   padding: 0;
@@ -1722,13 +1594,6 @@ body {
   --desktop-window-right-resize-inset: 6px;
 }
 
-/* App-chrome grain. Baked into each surface's own background (behind
-   content) rather than a fixed overlay on top: a full-viewport overlay
-   forces the compositor to re-blend every frame any animation produces,
-   which multiplied idle GPU cost. The overlay's 0.035 opacity lives in the
-   SVG rect instead. Surfaces that float over the body (e.g. the inset main
-   card) must opt in via the surface-grain utility, or they lose the
-   grain's subtle brightening and stand out against the body. */
 :root {
   --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
   --surface-grain-size: 256px 256px;
@@ -1745,36 +1610,21 @@ code {
   font-family: var(--font-mono);
 }
 
-/* Code blocks in chat carry the size preference. Scoped to chat markdown
-   rather than every pre: a global rule would beat text-size utilities and
-   inherited sizes on unrelated pre surfaces (terminal previews, approvals).
-   Inline code stays relative to its sentence so it never towers over prose;
-   diffs and file previews take the size through --diffs-font-size. */
 .chat-markdown .chat-markdown-shiki .shiki,
 .chat-markdown .chat-markdown-codeblock pre,
 :is(.chat-markdown, .composer-tiptap) pre code {
   font-size: var(--font-size-code, inherit);
 }
 
-/* @pierre/diffs surfaces (diffs, file previews, annotatable code, search
-   lines) render inside shadow roots but consult these hooks with their own
-   literal stacks as fallback. Custom properties inherit across the shadow
-   boundary, so defining them once here routes every code surface through the
-   appearance font tokens. */
 :root {
   --diffs-font-family: var(--font-mono);
   --diffs-header-font-family: var(--font-sans);
 }
 
-/* Window drag region (frameless titlebar) */
 .drag-region {
   -webkit-app-region: drag;
 }
 
-/* Electron 44 inherits app-region. Reset children to the initial value so they
-   do not add drag rectangles over fixed controls. Explicit `none` is treated
-   as `no-drag` and breaks titlebar dragging; `initial` emits no rectangle.
-   The base layer lets explicit drag/no-drag utilities take precedence. */
 @layer base {
   .drag-region > * {
     -webkit-app-region: initial;
@@ -1789,7 +1639,6 @@ code {
   -webkit-app-region: no-drag;
 }
 
-/* Scrollbar styling */
 ::-webkit-scrollbar {
   width: var(--app-scrollbar-width);
 }
@@ -1806,8 +1655,6 @@ code {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--app-scrollbar-thumb-hover);
 }
-
-/* Chat markdown rendering */
 
 .chat-markdown > :first-child {
   margin-top: 0;
@@ -1867,19 +1714,11 @@ code {
 }
 
 :is(.chat-markdown, .composer-tiptap) ul {
-  /* Reset for nested uls under a widened ol. --list-gutter is an inherited
-     custom property, so without this a task-list under a multi-digit ordered
-     list would inherit the outer gutter instead of its own default. */
   --list-gutter: 1.25rem;
   padding-left: 1.25rem;
   list-style-type: disc;
 }
 
-/* --list-gutter defaults to the same 1.25rem as .chat-markdown ul, but
-   ChatMarkdown's `ol` renderer widens it (via inline style) for lists whose
-   widest marker has multiple characters so it isn't clipped by list-style-position:
-   outside painting the marker past the padding box. Reset it here too so a
-   nested ol without its own widened marker doesn't inherit the outer one. */
 :is(.chat-markdown, .composer-tiptap) ol {
   --list-gutter: 1.25rem;
   padding-left: var(--list-gutter, 1.25rem);
@@ -1890,14 +1729,10 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
-/* The composer shows the marker the source has, `3)` or a nested `7.`, not the
-   browser counter. Browsers without ::marker content fall back to `start`. */
 .composer-tiptap ol > li[data-marker]::marker {
   content: attr(data-marker) " ";
 }
 
-/* The prompt font and size can differ from the interface, so its gutter must
-   also follow the prompt's font metrics. */
 .composer-tiptap ol {
   --list-gutter: max(1.25rem, 3ch);
 }
@@ -1958,7 +1793,6 @@ code {
   margin-top: 0.25rem;
 }
 
-/* GitHub-style task lists: the checkbox replaces the list marker. */
 .chat-markdown li.task-list-item {
   list-style-type: none;
 }
@@ -1968,8 +1802,6 @@ code {
   vertical-align: middle;
 }
 
-/* Markdown assumes inline images — GitHub comments lay button images out in a row — and the
-   Tailwind preflight's block-level img would stack them one per line. */
 .chat-markdown img {
   display: inline-block;
 }
@@ -1978,7 +1810,6 @@ code {
   text-decoration: none;
 }
 
-/* File links are Chips and own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link) {
   color: var(--info-foreground);
 }
@@ -2003,22 +1834,15 @@ code {
   color: var(--contrast-muted-foreground);
 }
 
-/* A quote in the composer is text the user is still writing; muting it reads
-   as disabled in an input, so the border alone carries the quote. */
 .composer-tiptap blockquote {
   margin: 0.65rem 0;
   color: var(--foreground);
 }
 
-/* Preflight already draws the 1px rule, as it does in chat; only the block
-   spacing needs to match. */
 .composer-tiptap hr {
   margin: 0.65rem 0;
 }
 
-/* Block spacing separates blocks, not the draft from the composer edge. A
-   leading list or quote would otherwise push the first line down, and the
-   one-line resting composer clips it. */
 .composer-tiptap > :first-child {
   margin-top: 0;
 }
@@ -2027,7 +1851,6 @@ code {
   margin-bottom: 0;
 }
 
-/* A heading at the top of a draft should not push the first line down. */
 .composer-tiptap :is(h1, h2, h3, h4, h5, h6):first-child {
   margin-top: 0;
 }
@@ -2120,11 +1943,6 @@ code {
   background: transparent !important;
 }
 
-/* Paragraphs and code blocks arrive in chunks while a response streams. Fade
-   each new block in so the chunk does not pop. @starting-style only applies
-   when an element is first inserted, and the rule is gated on data-streaming,
-   so opening a finished thread never replays the fade. Opacity only, one
-   shot, no layout change. */
 @media (prefers-reduced-motion: no-preference) {
   .chat-markdown[data-streaming] > *,
   .chat-markdown[data-streaming] .chat-markdown-shiki,
@@ -2137,11 +1955,6 @@ code {
   }
 }
 
-/* Diagnostics-style tables: row separators only, uppercase headers, and a
-   scroll-fade container for horizontal overflow. The root chat-markdown
-   wrapping rules (overflow-wrap: anywhere) would let columns shrink to single
-   characters and defeat the overflow — restore word-boundary wrapping so the
-   min column width is the longest word. */
 .chat-markdown table {
   width: 100%;
   min-width: max-content;
@@ -2170,8 +1983,6 @@ code {
     color-mix(in srgb, var(--contrast-border) 60%, transparent);
 }
 
-/* Collapsed (default): single-line cells truncate so arbitrary chat content
-   cannot blow the column out; the footer toggle expands cells to wrap. */
 .chat-markdown .chat-markdown-table-container[data-expanded="false"] th,
 .chat-markdown .chat-markdown-table-container[data-expanded="false"] td {
   overflow: hidden;
@@ -2185,8 +1996,6 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* Fit expanded tables to wide timeline lanes; narrow lanes keep horizontal
-   scrolling so prose columns remain readable. */
 @container chat-lane (min-width: 36rem) {
   .chat-markdown .chat-markdown-table-container[data-expanded="true"] table {
     min-width: 0;
@@ -2201,7 +2010,6 @@ code {
   }
 }
 
-/* Formula cells keep their natural width and scroll with the table. */
 .chat-markdown .chat-markdown-table-container td:has([data-markdown-math]) {
   max-width: none;
   overflow: visible;
@@ -2220,8 +2028,6 @@ code {
   );
 }
 
-/* Chat width setting. Comfortable keeps the default --chat-content-max-width,
-   which sizes the timeline lane, the composer, and ChatCanvas's width probe. */
 :root[data-chat-width="wide"] {
   --chat-content-max-width: 72rem;
 }
@@ -2253,7 +2059,6 @@ code {
   color: var(--code-foreground);
 }
 
-/* Pierre's find panel and match highlights read these. */
 .diff-render-surface {
   --diffs-search-panel-bg: var(--popover);
   --diffs-search-panel-fg: var(--popover-foreground);
@@ -2261,8 +2066,6 @@ code {
   --diffs-search-panel-font: var(--font-sans);
 }
 
-/* Pierre's file renderer owns its own surface tokens. Keep the root of a file
-   preview on the same themeable code surface as the diff panel. */
 .diff-render-surface diffs-container,
 .file-preview-virtualizer diffs-container {
   --diffs-bg: var(--code-background) !important;
@@ -2351,8 +2154,6 @@ code {
   }
 }
 
-/* Let the sortable rows open label clearance before painting the dividers.
-   This runs once per pickup; rows retain dnd-kit's normal 200ms transitions. */
 .sidebar-drag-boundary-label {
   animation: sidebar-drag-label-reveal 200ms step-end;
 }
@@ -2366,9 +2167,6 @@ code {
   }
 }
 
-/* Rich text composer (Tiptap). The stored prompt stays markdown; only the
-   surface renders styled text. Markers (** * ` ~~) appear as non-editable
-   widgets while the caret is on styled text. */
 .composer-tiptap {
   position: relative;
 }
@@ -2400,7 +2198,6 @@ code {
   pointer-events: none;
 }
 
-/* Selected chips (node selection from arrowing into or clicking a chip). */
 .composer-tiptap .ProseMirror-selectednode {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
@@ -2421,10 +2218,6 @@ code {
   pointer-events: none;
 }
 
-/* Rich-text task lists render as real checkboxes. Tiptap's TaskItem NodeView
-   builds the <li> imperatively with only a data-checked attribute (no
-   data-type), so items are targeted that way. Indentation comes from list
-   nesting (two spaces per level from Tab), matching the stored Markdown. */
 .composer-tiptap ul[data-type="taskList"] {
   list-style: none;
   margin: 0;
@@ -2468,9 +2261,6 @@ code {
   margin: 0;
 }
 
-/* What sits on the docked composer is one box with it (Ink): no gap between the two, and the
-   composer's box gives up its upper corners; the thing above gives up its lower ones itself.
-   Outside any layer, so these hold over the lane's and the box's own utilities. */
 [data-chat-column]:has([data-composer-join]) [data-chat-composer-docked] {
   padding-top: 0;
 }
@@ -2527,16 +2317,8 @@ code {
   }
 }
 
-/* Cairn: project tones arrive as data, so Tailwind can't see them in the source. t3code's palette, from
- * apps/web/src/projectIconColors.ts at fe27e8e3. */
 @source inline("text-{amber,blue,cyan,emerald,fuchsia,gray,green,indigo,lime,orange,pink,purple,red,rose,sky,teal,violet,yellow}-600 dark:text-{amber,blue,cyan,emerald,fuchsia,gray,green,indigo,lime,orange,pink,purple,red,rose,sky,teal,violet,yellow}-400");
 
-/* Cairn: one Tailwind build for the whole client. Each folder of the forked views (ADR 0040) once
- * built its own utilities into its own stylesheet; Vite merges every stylesheet into one file and keeps
- * the last copy of a repeated rule, so a later folder's plain `.flex` or `.w-full` landed after an
- * earlier folder's width and container variants and beat them (the settings rows never went two
- * columns). One build puts every plain utility before every variant. Left out: the dev-only look
- * catalogue, which builds its own page (ui/catalogue/catalogue.css), tests and fixtures. */
 @source not "./ui/catalogue";
 @source not "./**/*.test.ts";
 @source not "./ui/SceneFixture.ts";

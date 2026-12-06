@@ -1,19 +1,3 @@
-// The diff panel: a sheet over the right of the thread page with the turn's (or the whole
-// thread's) changes as a unified diff, its files listed as a tree beside it on wide screens and
-// above it on narrow ones. The patch comes from the brain's checkpoint refs and is parsed here
-// (client-logic's `parsePatch`, ported from cairn-v1's apps/web/src/patch.ts at 1a5cd4a); each
-// file's lines are colored by the transcript's lazy shiki grammars once they load.
-// Layout follows t3code's DiffPanel (github.com/pingdotgg/t3code,
-// apps/web/src/components/DiffPanel.tsx at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92) in spirit only:
-// a header with the scope and whitespace switches and a close button; no split view (D31). A patch
-// is parsed once, outside the Model; each file is an `h.lazy` view that redraws only when its own
-// lines, tokens or selection change; a file's shown lines are tokenized together into the
-// transcript's token cache by the file's mount, a slice at a time, never by a render; and the panel
-// shows at most `MAX_TOTAL_LINES` lines across its files.
-//
-// This module is the panel's own chunk (plan D46): the thread page loads `DiffPanelComponent` with
-// `Component.lazy` the first time the panel opens, and imports nothing from here statically.
-
 import { buildTurnDiffTree, parsePatch } from "@cairn/client-logic/DiffTree";
 import type {
   DiffTreeNode,
@@ -47,13 +31,8 @@ type H = Html.H<DiffPanelMessage>;
 
 type Node = Child<DiffPanelMessage>;
 
-/** The most lines one file renders; the rest is summarized, so a huge file cannot stall the page. */
 export const MAX_RENDERED_LINES = 2000;
 
-/**
- * The most lines the panel renders across its files, two files at their limit; files past it show
- * their header and a count, so a patch of many files cannot stall the page either.
- */
 export const MAX_TOTAL_LINES = 4000;
 
 const BASENAMES: ReadonlyMap<string, string> = new Map([
@@ -61,7 +40,6 @@ const BASENAMES: ReadonlyMap<string, string> = new Map([
   ["makefile", "bash"],
 ]);
 
-/** The grammar for a path, from its extension or its name. */
 export const languageOfPath = (path: string): Option.Option<string> => {
   const base = (path.split("/").at(-1) ?? path).toLowerCase();
   const named = BASENAMES.get(base);
@@ -122,21 +100,17 @@ const tokenContent = (
     }
   );
 
-/** A hunk as shown: its lines within the budget, and where its code lines start in the file's code. */
 interface ShownHunk {
   readonly hunk: PatchHunk;
   readonly lines: ReadonlyArray<PatchLine>;
   readonly codeStart: number;
 }
 
-/** A file as the panel shows it, derived once per patch. */
 interface ShownFile {
   readonly file: PatchFile;
   readonly language: Option.Option<string>;
   readonly hunks: ReadonlyArray<ShownHunk>;
-  /** The shown lines that are code (not `\ No newline` notes), one string tokenized together. */
   readonly code: string;
-  /** Lines in the file's hunks, shown or not. */
   readonly total: number;
   readonly shown: number;
 }
@@ -168,19 +142,15 @@ const showFile = (file: PatchFile, budget: number): ShownFile => {
   };
 };
 
-/** A patch parsed for the panel: its files as shown within the budgets, and their tree. */
 interface ParsedPatch {
   readonly patch: string;
-  /** Bumped for every new patch: file elements are keyed by it, so their Mounts run again. */
   readonly generation: number;
   readonly files: ReadonlyArray<ShownFile>;
   readonly tree: ReadonlyArray<DiffTreeNode>;
 }
 
-/** The last patch parsed; the view parses once per patch, not once per render. */
 const parsed = new Map<"last", ParsedPatch>();
 
-/** `patch` parsed for the panel: the same object while the patch is the same. */
 export const parsedPatch = (patch: string): ParsedPatch => {
   const last = parsed.get("last");
 
@@ -263,10 +233,8 @@ const STATUS_LABEL: Readonly<Record<PatchFile["status"], string>> = {
   modified: "Modified",
 };
 
-/** Stands for no tokens yet as a lazy argument, which compares by reference. */
 const NO_TOKENS: TokenLines = [];
 
-/** The mount that loads a file's grammar and tokenizes its shown lines. */
 const highlighting = (language: string, code: string) =>
   LoadDiffHighlighting({
     language,
@@ -283,7 +251,6 @@ const fileView = (
   const { file } = shown;
 
   const section = h.section
-    // A mount runs only when its element is created: a new patch gives new file elements.
     .key(`${String(generation)}:${file.path}`)
     .id(fileElementId(file.path))
     .ref(fileElementRef(file.path))
@@ -391,7 +358,6 @@ const treeView = (
   selected: Option.Option<string>
 ) => h.div.children(...treeRows(h, tree, 0, selected));
 
-/** A file's tokens so far, the same array while they do not change; `NO_TOKENS` before any. */
 const tokensOf = (
   shown: ShownFile,
   highlighted: ReadonlyArray<string>
@@ -486,7 +452,6 @@ const body = (h: H, model: DiffPanelModel) =>
     Loaded: ({ patch }) => loadedBody(h, model, patch),
   });
 
-/** The open diff panel. */
 export const diffPanelView = (h: H, model: DiffPanelModel) =>
   h.aside
     .attr("data-testid", "diff-panel")
@@ -532,7 +497,6 @@ export const diffPanelView = (h: H, model: DiffPanelModel) =>
       body(h, model)
     );
 
-/** The deps of the Subscription that tells the panel its props name another opening. */
 const openingDeps = (
   props: DiffPanelProps
 ): ReadonlyArray<Subscription.Dep> => [
@@ -542,15 +506,9 @@ const openingDeps = (
   Option.getOrNull(props.path),
 ];
 
-/** The key of the Subscription that sends `ChangedOpening` for `props`. */
 export const openingSubscriptionKey = (props: DiffPanelProps): string =>
   Subscription.keyOf("diff-panel/opening", openingDeps(props));
 
-/**
- * The diff panel: a turn's or a thread's changes, opened where its props say. It emits `Closed`
- * when the user closes it and `ChangedWhitespace` when they flip the whitespace switch. Nothing of
- * it is restored on Back: the thread page reopens it from its own state.
- */
 export const DiffPanelComponent = Html.component({
   name: "DiffPanel",
   props: DiffPanelProps,

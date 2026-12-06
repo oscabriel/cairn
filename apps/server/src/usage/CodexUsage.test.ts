@@ -1,16 +1,3 @@
-// Codex plan windows, judged on bodies in `fixtures/wham-usage/` and through the service over a fake
-// `HttpClient`. The endpoint has not been called yet (no Codex login exists), so the bodies are built
-// from the shape MonoCode's parser and its test read (`rate_limit.primary_window` and
-// `secondary_window` with `used_percent`, `limit_window_seconds`, `reset_at` in epoch seconds),
-// with the neighbouring fields the Codex backend sends (`plan_type`, `allowed`, `limit_reached`,
-// `reset_after_seconds`, `credits`). Files named `no-windows-*` are a plan that answered with no
-// windows, read as unsupported. Files named `changed-*` are shapes the endpoint might drift to; each
-// must read as unreadable, never as a number. The live read, the package's second judge, waits on
-// the user's Codex login (`ops/wizards/phase-2.sh 1`). Only the brain holding the OAuth lock
-// (`cairn.service`) can read that login, so a standalone judge would always be signed out: the read
-// goes through the deployed brain's `usage.subscribe`, which must show an `openai-codex` row whose
-// `reading` is `read`, and the body it got is saved here with the tokens and account id removed.
-
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -53,7 +40,6 @@ const BODIES = path.join(import.meta.dirname, "fixtures", "wham-usage");
 
 const body = (file: string) => readFileSync(path.join(BODIES, file), "utf-8");
 
-/** The windows as `[id, usedPercent, resetsAt ms or null, exhausted]`, for one readable comparison. */
 const summary = (windows: ReadonlyArray<CodexWindow>) =>
   windows.map((window) => [
     window.id,
@@ -74,7 +60,6 @@ describe("reading recorded usage bodies", () => {
         ["seven_day", "Weekly", 41, 1_793_512_800_000, false],
       ],
     ],
-    // A weekly primary is weekly, never a session (MonoCode's regression).
     [
       "weekly-primary-only.json",
       [["seven_day", "Weekly", 32, 1_790_700_198_000, false]],
@@ -86,7 +71,6 @@ describe("reading recorded usage bodies", () => {
         ["seven_day", "Weekly", 64, 1_793_512_800_000, false],
       ],
     ],
-    // `limit_reached` with no window at 100: the fullest is the spent one.
     [
       "limit-reached-below-full.json",
       [
@@ -94,9 +78,7 @@ describe("reading recorded usage bodies", () => {
         ["seven_day", "Weekly", 99.6, 1_793_253_600_000, true],
       ],
     ],
-    // Zero is a reading, not a missing one; a null reset is unknown.
     ["fresh-window-no-reset.json", [["five_hour", "Session", 0, null, false]]],
-    // A plan with no windows answers so; it is not a changed shape.
     ["no-windows-free-plan.json", []],
     ["no-windows-both-null.json", []],
   ];
@@ -160,27 +142,17 @@ describe("reading recorded usage bodies", () => {
   });
 });
 
-// --- The service over a fake endpoint ---
-
-/** Marks an answer whose body runs far past the bound. */
 const LONG = Symbol("long");
 
 interface Answer {
   readonly status: number;
-  /** A text body, or `LONG` for a body of `LONG_BODY_BYTES` spaces. */
   readonly body: string | typeof LONG;
 }
 
 const CHUNK_BYTES = 64 * 1024;
 
-/**
- * How long the `LONG` body is: a fixed ceiling, not a multiple of `MAX_BODY_BYTES`, so a reader
- * whose bound is broken (even set to `Infinity`) reads it whole, finishes, and fails the test
- * instead of running out of memory.
- */
 const LONG_BODY_BYTES = 16 * 1024 * 1024;
 
-/** A body that sends 64 KiB chunks of spaces up to `LONG_BODY_BYTES`, counting what it sent. */
 const longBody = (pulled: Ref.Ref<number>) =>
   new ReadableStream<Uint8Array>({
     pull: (controller) => {
@@ -196,21 +168,17 @@ const longBody = (pulled: Ref.Ref<number>) =>
     },
   });
 
-/** One request the reader sent, with the headers it must carry. */
 interface Sent {
   readonly url: string;
   readonly authorization: string;
   readonly account: string;
   readonly userAgent: string;
-  /** Trace headers the client added; a read must send none. */
   readonly trace: ReadonlyArray<string>;
 }
 
 interface Endpoint {
   readonly requests: Ref.Ref<ReadonlyArray<Sent>>;
-  /** What the next request gets; `none` never answers. */
   readonly next: Ref.Ref<Option.Option<Answer>>;
-  /** Bytes of `LONG` bodies handed to the reader. */
   readonly pulled: Ref.Ref<number>;
 }
 
@@ -259,10 +227,6 @@ const clientOver = (endpoint: Endpoint) =>
     })
   );
 
-/**
- * A server on 127.0.0.1 that answers the usage path with a 302 to `/elsewhere`, which would answer
- * a readable body, and keeps the path of every request it gets. Closed with the scope.
- */
 const redirectingServer = Effect.acquireRelease(
   Effect.callback<{
     readonly origin: string;
@@ -304,7 +268,6 @@ const redirectingServer = Effect.acquireRelease(
   (server) => Effect.sync(server.close)
 );
 
-/** The address a `fetch` was asked for, whatever form it came in. */
 const urlOf = (input: Parameters<typeof globalThis.fetch>[0]) =>
   new Request(input).url;
 
@@ -322,7 +285,6 @@ const signedIn = Layer.unwrap(
   )
 );
 
-/** A login the test signs in and out of while the reader runs. */
 const togglingAccess = (held: Ref.Ref<boolean>) =>
   Layer.unwrap(
     Effect.map(testCredential, (credential) =>
@@ -340,7 +302,6 @@ const usageOver = (endpoint: Endpoint, access: Layer.Layer<CodexAccess>) =>
     Layer.provide(access)
   );
 
-/** Watches until a reading satisfies `done`, then stops watching. */
 const watchUntil = (done: (state: string) => boolean) =>
   Effect.gen(function* () {
     const usage = yield* CodexUsage;
@@ -479,7 +440,6 @@ describe("the Codex usage reader", () => {
             [[CODEX_PROVIDER, "unreadable", []]]
           );
 
-          // A later good read shows the windows again.
           yield* Ref.set(
             endpoint.next,
             Option.some({ status: 200, body: body("plus-two-windows.json") })
@@ -572,7 +532,6 @@ describe("the Codex usage reader", () => {
       Effect.gen(function* () {
         const endpoint = yield* makeEndpoint;
 
-        // Start near the windows' times, so moving past a reset is minutes of ticks, not decades.
         yield* TestClock.setTime(1_793_177_000_000);
 
         yield* Effect.gen(function* () {
@@ -580,7 +539,6 @@ describe("the Codex usage reader", () => {
 
           yield* usage.read;
 
-          // The session window resets at 1_793_178_000 s; the refusal names a time near it.
           yield* usage.observeLimit(
             Option.some(1_793_178_060_000),
             Option.some("acct_test")
@@ -597,7 +555,6 @@ describe("the Codex usage reader", () => {
             ]
           );
 
-          // Past the reset, the endpoint's word wins again.
           yield* TestClock.setTime(1_793_178_061_000);
           yield* usage.read;
 
@@ -632,13 +589,11 @@ describe("the Codex usage reader", () => {
 
           yield* usage.read;
 
-          // Account A's turn is refused with a reset three days away.
           yield* usage.observeLimit(
             Option.some(1_793_177_000_000 + 3 * 24 * 60 * 60_000),
             Option.some("acct_test")
           );
 
-          // The user signs in with account B, whose plan has room.
           yield* Ref.set(held, second);
           yield* usage.read;
 
@@ -687,7 +642,6 @@ describe("the Codex usage reader", () => {
       Effect.gen(function* () {
         const endpoint = yield* makeEndpoint;
 
-        // Sixteen times the bound: a reader that held it whole would read every byte of it.
         yield* Ref.set(
           endpoint.next,
           Option.some<Answer>({ status: 200, body: LONG })
@@ -705,7 +659,6 @@ describe("the Codex usage reader", () => {
             Option.getOrElse(after.reason, () => ""),
             `longer than ${MAX_BODY_BYTES} bytes`
           );
-          // The chunk past the bound, and at most one the body queued ahead of it.
           assert.isAtMost(
             yield* Ref.get(endpoint.pulled),
             MAX_BODY_BYTES + 2 * CHUNK_BYTES
@@ -720,8 +673,6 @@ describe("the Codex usage reader", () => {
       Effect.gen(function* () {
         const server = yield* redirectingServer;
 
-        // The reader's own client over the platform fetch; only the host is moved to the local
-        // server, so the redirect handling judged is the reader's request options.
         const toLocal: typeof globalThis.fetch = async (input, init) =>
           await globalThis.fetch(
             urlOf(input).replace("https://chatgpt.com", server.origin),
@@ -815,7 +766,6 @@ describe("the Codex usage reader", () => {
     Effect.gen(function* () {
       const endpoint = yield* makeEndpoint;
 
-      // The endpoint never answers, so the first read is still running when the second starts.
       yield* Ref.set(endpoint.next, Option.none());
 
       yield* Effect.gen(function* () {
@@ -858,7 +808,6 @@ describe("the Codex usage reader", () => {
           yield* TestClock.adjust(Duration.seconds(1));
           assert.isTrue(Option.isNone(yield* Fiber.join(gaveUp)));
 
-          // The read it started still finishes, and the next one goes to the endpoint.
           yield* TestClock.adjust(Duration.seconds(10));
           yield* Ref.set(
             endpoint.next,
@@ -893,12 +842,10 @@ describe("the Codex usage reader", () => {
           );
 
           yield* usage.read;
-          // Naming no reset, the mark would hold for an hour on the fullest window.
           yield* usage.observeLimit(Option.none(), Option.some("acct_test"));
           yield* usage.read;
           assert.deepStrictEqual(yield* spentIds, ["seven_day"]);
 
-          // The endpoint agrees a window is spent: its word replaces the mark.
           yield* Ref.set(
             endpoint.next,
             Option.some<Answer>({
@@ -910,7 +857,6 @@ describe("the Codex usage reader", () => {
           assert.isTrue(Option.isNone((yield* usage.current).limit));
           assert.deepStrictEqual(yield* spentIds, ["five_hour"]);
 
-          // Inside the hour, a later answer with nothing spent shows nothing spent.
           yield* Ref.set(
             endpoint.next,
             Option.some<Answer>({
@@ -970,7 +916,6 @@ describe("the Codex usage reader", () => {
           yield* watchUntil((state) => state === "failed");
           yield* TestClock.adjust(Duration.seconds(30));
           yield* watchUntil((state) => state === "failed");
-          // Time for a read the second watcher might have started to ask for the login.
           yield* TestClock.adjust(Duration.seconds(1));
 
           assert.strictEqual(yield* Ref.get(asked), 1);
@@ -1061,7 +1006,6 @@ describe("the Codex usage reader", () => {
 
           yield* usage.read;
           yield* usage.observeLimit(Option.none(), Option.some("acct_test"));
-          // The read the refusal starts, and one more: the endpoint does not show it spent yet.
           yield* usage.read;
           assert.deepStrictEqual(yield* spentIds, ["seven_day"]);
 
@@ -1117,16 +1061,13 @@ describe("the Codex usage reader", () => {
           yield* watchUntil((state) => state === "read");
           assert.strictEqual(yield* count, 1);
 
-          // A second watcher inside the stale window joins what is known.
           yield* TestClock.adjust(Duration.seconds(30));
           yield* watchUntil((state) => state === "read");
           assert.strictEqual(yield* count, 1);
 
-          // Nobody watches: the tick does not read.
           yield* TestClock.adjust(Duration.minutes(5));
           assert.strictEqual(yield* count, 1);
 
-          // Someone watches across a tick: one read at arrival (stale), one at the tick.
           const started = yield* Deferred.make<boolean>();
 
           const watcher = yield* Effect.forkChild(

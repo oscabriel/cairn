@@ -1,9 +1,3 @@
-// Synthetic threads for the transcript's tests: pi transcripts shaped like the recorded ones
-// (packages/client-logic/fixtures/transcripts), long enough to give thousands of rows, and a reply
-// that streams the way pi-durable's `pi.live` doc grows, then commits and gives way to the next.
-// The streamed reply carries a short fence whose language arrives a frame after its backticks, in
-// a language the history never uses, and a 300-line TypeScript fence.
-
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { ConversationView, Entry } from "@cairn/protocol/Thread";
 import { Schema } from "effect";
@@ -22,26 +16,18 @@ const PARAGRAPHS = [
   "| File | Lines |\n| --- | ---: |\n| a.ts | 12 |\n| b.ts | 40 |",
 ];
 
-/** A reply of one to four paragraphs, varied by `turn`. */
 export const answerText = (turn: number): string =>
   Array.from(
     { length: 1 + (turn % 4) },
     (_, index) => PARAGRAPHS[(turn + index) % PARAGRAPHS.length] ?? ""
   ).join("\n\n");
 
-/** How many characters of prose one streamed frame adds. */
 const PROSE_PER_FRAME = 24;
 
-/** The lines of the streamed reply's TypeScript fence. */
 export const FENCE_LINES = 300;
 
-/** How many fence lines one streamed frame adds. */
 const FENCE_LINES_PER_FRAME = 4;
 
-/**
- * Prose after the TypeScript fence: about eight seconds of frames, so the reply commits after the
- * judge's follow and scroll-up phases, which sample it while it streams.
- */
 const OUTRO_CHARS = 4800;
 
 const fenceLine = (turn: number, line: number): string => {
@@ -58,17 +44,11 @@ const fenceLine = (turn: number, line: number): string => {
   );
 };
 
-/** A streamed reply: its whole text and where each frame ends, as offsets into the text. */
 export interface StreamedReply {
   readonly text: string;
   readonly frameEnds: ReadonlyArray<number>;
 }
 
-/**
- * The reply turn `turn` streams. Prose comes `PROSE_PER_FRAME` characters a frame; each fence's
- * backticks come one frame before its language, and the TypeScript fence `FENCE_LINES_PER_FRAME`
- * lines a frame.
- */
 export const streamedReply = (turn: number): StreamedReply => {
   const parts: Array<string> = [];
 
@@ -122,7 +102,6 @@ const userEntry = (
   decodeEntry({
     id,
     conversationId,
-    // The user's own message, as `TurnContent` records it: a `pi.user` entry is a brain input.
     kind: "cairn.user",
     model: [{ role: "user", content: [{ type: "text", text }], timestamp }],
     data: { from: "owner@github", attachments: [] },
@@ -168,7 +147,6 @@ const toolResultEntry = (
     ],
   });
 
-/** One settled turn: a prompt, a command and its result, then an answer; four entries from `id`. */
 const turnEntries = (conversationId: number, turn: number, id: number) => {
   const callId = `call-${conversationId}-${turn}`;
 
@@ -211,7 +189,6 @@ const turnEntries = (conversationId: number, turn: number, id: number) => {
   ];
 };
 
-/** A thread of `turns` settled turns, about three rows each. */
 export const syntheticThread = (
   conversationId: number,
   turns: number
@@ -236,7 +213,6 @@ export const syntheticThread = (
   };
 };
 
-/** Opens turn `turn` with its prompt: the run starts and the reply is empty. */
 export const startReply = (
   state: ThreadViewState,
   turn: number
@@ -262,7 +238,6 @@ export const startReply = (
   };
 };
 
-/** The reply of turn `turn` so far, streaming in `pi.live`. */
 export const growReply = (
   state: ThreadViewState,
   turn: number,
@@ -289,7 +264,6 @@ export const growReply = (
   },
 });
 
-/** Commits turn `turn`'s reply and ends the run. */
 export const commitReply = (
   state: ThreadViewState,
   turn: number,
@@ -317,17 +291,11 @@ export const commitReply = (
   };
 };
 
-/** The id of turn `turn`'s prompt in a synthetic thread. */
 export const userEntryIdOf = (turn: number): number => 1 + turn * 4;
 
-/** The turn a synthetic thread's prompt `entryId` opens. */
 export const turnOfUserEntry = (entryId: number): number =>
   Math.floor((entryId - 1) / 4);
 
-/**
- * A turn inserted before turn `turn`'s prompt, as a card lands above the reader (an escalated
- * question): a prompt and a three-paragraph answer, with ids from `id`.
- */
 export const insertTurn = (
   state: ThreadViewState,
   turn: number,
@@ -366,7 +334,6 @@ export const insertTurn = (
   };
 };
 
-/** Turn `turn` of a synthetic thread taken out whole, as rows leave the list above the reader. */
 export const removeTurn = (
   state: ThreadViewState,
   turn: number
@@ -385,10 +352,6 @@ export const removeTurn = (
   };
 };
 
-/**
- * A checkpoint for turn `turn` landing after the turn settled, as a late line arrives in a settled
- * row: the turn's answer gains its changed-files card.
- */
 export const landCheckpoint = (
   state: ThreadViewState,
   turn: number,

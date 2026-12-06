@@ -1,10 +1,3 @@
-// The settings updates. The settings component's: this device's settings are read once per load,
-// applied to the document and saved on every change, and the plan windows' frames are kept. The
-// settings page's: the brain is asked for each section when the page mounts on a client, and again
-// on a new epoch; answers from another epoch are dropped. Server settings change through
-// `settings.update`, and the page shows what the brain answered rather than what was asked. Each is
-// a pure function of the Model and the root's context (the component's props).
-
 import { ProjectId } from "@cairn/protocol/Ids";
 import type { ModelRef } from "@cairn/protocol/Models";
 import { ServerSettings } from "@cairn/protocol/Settings";
@@ -33,10 +26,6 @@ import { Message, OwnerMessage } from "./Message.ts";
 import { initialOwner } from "./Model.ts";
 import type { Model, OwnerModel, SettingsContext } from "./Model.ts";
 
-// ---------------------------------------------------------------------------------------------
-// The settings component
-
-/** A step of the settings component: the next Model and the Commands to run. */
 export interface OwnerReturn {
   readonly model: OwnerModel;
   readonly commands: ReadonlyArray<
@@ -44,13 +33,11 @@ export interface OwnerReturn {
   >;
 }
 
-/** The settings component at load: it reads this device's settings, which then apply. */
 export const initOwner = (): OwnerReturn => ({
   model: initialOwner,
   commands: [LoadClientSettings.make()],
 });
 
-/** Applies and saves `settings` when they differ from what the component holds. */
 const changeClient = (
   model: OwnerModel,
   settings: ClientSettings
@@ -65,7 +52,6 @@ const changeClient = (
         ],
       };
 
-/** The settings component's update. */
 export const updateOwner = (
   model: OwnerModel,
   message: OwnerMessage
@@ -110,20 +96,12 @@ export const updateOwner = (
     }),
   });
 
-// ---------------------------------------------------------------------------------------------
-// The settings page
-
-/**
- * A step of the settings page: the next Model, the Commands to run, and the Message it sends on
- * to the settings component above it.
- */
 export interface UpdateReturn {
   readonly model: Model;
   readonly commands: ReadonlyArray<Command.Command<Message, PageCommands>>;
   readonly send: Option.Option<OwnerSend>;
 }
 
-/** The settings component's Messages the page sends it. */
 export type OwnerSend =
   | ReturnType<typeof OwnerMessage.ToggledClientSetting>
   | ReturnType<typeof OwnerMessage.SelectedClientSetting>
@@ -140,13 +118,11 @@ const running = (
   commands: ReadonlyArray<Command.Command<Message, PageCommands>>
 ): UpdateReturn => ({ model, commands, send: Option.none() });
 
-/** The section state to show while asking again: kept data stays on screen. */
 const reloading = <A>(
   data: AsyncData.AsyncData<A, string>
 ): AsyncData.AsyncData<A, string> =>
   Option.getOrElse(AsyncData.revalidateOrLoad(data), () => data);
 
-/** The skills project: the user's pick while it still exists, else the first project. */
 const pickSkillsProject = (
   current: Option.Option<ProjectId>,
   context: SettingsContext
@@ -170,7 +146,6 @@ const skillsCommands = (
     ],
   });
 
-/** Asks the brain for every section of the page; the server settings' read is numbered. */
 const loadSections = (model: Model, context: SettingsContext): UpdateReturn =>
   running(
     UiStruct.evolve(model, {
@@ -195,10 +170,6 @@ const loadSections = (model: Model, context: SettingsContext): UpdateReturn =>
     ]
   );
 
-/**
- * Takes the root's context (the page's props): the first context on a client, a new epoch or a new
- * skills project asks the brain. The same context again asks nothing.
- */
 export const inform = (
   model: Model,
   context: SettingsContext
@@ -233,7 +204,6 @@ const NO_CHANGE: SettingsPatch = {
   defaultBudget: Option.none(),
 };
 
-/** Sends one change, numbered so its answer is only shown while no newer call's answer is. */
 const sendPatch = (model: Model, patch: SettingsPatch): UpdateReturn => {
   const request = model.serverAsked + 1;
 
@@ -260,11 +230,9 @@ const decodeGenerationCap = Schema.decodeUnknownOption(
 
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
 
-/** The select value that names a model; the same text the view writes. */
 export const modelValue = (model: ModelRef): string =>
   `${model.provider}/${model.modelId}`;
 
-/** The model a title-model select value names, among the listed models. */
 const titleModelOf = (model: Model, value: string): Option.Option<ModelRef> =>
   Option.flatMap(AsyncData.getData(model.catalog), (catalog) =>
     Option.map(
@@ -279,7 +247,6 @@ const titleModelOf = (model: Model, value: string): Option.Option<ModelRef> =>
     )
   );
 
-/** The answer for `epoch`, written when it is still the page's epoch. */
 const answer = (
   model: Model,
   context: SettingsContext,
@@ -287,10 +254,6 @@ const answer = (
   write: (model: Model) => Model
 ): UpdateReturn => stay(epoch === context.epoch ? write(model) : model);
 
-/**
- * The Skills section's answer for `projectId`, written when it is still the page's epoch and the
- * section still shows that project: a slower answer for a project the user left is dropped.
- */
 const skillsAnswer = (
   model: Model,
   context: SettingsContext,
@@ -304,7 +267,6 @@ const skillsAnswer = (
       )
     : stay(model);
 
-/** The settings page's update, over the root's current context. */
 export const update = (
   model: Model,
   context: SettingsContext,
@@ -312,7 +274,6 @@ export const update = (
 ): UpdateReturn =>
   Message.match(message, {
     ChangedContext: () => inform(model, context),
-    // This device's settings belong to the settings component above the page.
     ToggledClientSetting: (fields) => ({
       model,
       commands: [],
@@ -451,7 +412,6 @@ export const update = (
     FailedSignIn: ({ message: text }) =>
       stay(UiStruct.evolve(model, { notice: Option.some(text) })),
 
-    // The notice shown is the page's or, after it, the settings component's: dismiss both.
     DismissedNotice: () => ({
       model: UiStruct.evolve(model, { notice: Option.none() }),
       commands: [],

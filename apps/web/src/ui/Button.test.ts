@@ -1,6 +1,3 @@
-// Scene tests for the button and icon button: a click sends its message; disabled and busy
-// buttons stay focusable but send nothing; a toggle says its state; every size is a touch target.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -78,7 +75,6 @@ const draw = (h: Html.H<Message>) => [
   ),
 ];
 
-/** The element `testId` names, when it also carries the class token `name`. */
 const withClass = (testId: string, name: string) =>
   Locator.and(Locator.testId(testId), Locator.className(name));
 

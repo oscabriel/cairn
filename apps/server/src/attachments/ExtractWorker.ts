@@ -1,13 +1,3 @@
-// The worker thread that reads a document's text, so a hostile or huge file costs a thread with a
-// 512 MiB heap and a 15 s deadline (both set by `TextExtract`) instead of the brain. PDFs go through
-// `unpdf` on a copy of the bytes (pdf.js transfers the buffer it is given), one page at a time so
-// page boundaries survive as `--- Page N of M ---` lines. The pdf.js that unpdf 2.1.0 bundles has
-// no font-eval path left (no `isEvalSupported` option, no `new Function` or `eval`), which closes
-// CVE-2024-4367; XFA forms stay off. A DOCX goes through `mammoth` only after its central directory
-// claims at most 50 MiB uncompressed. Both stop at 500 pages and 2,000,000 characters and say so.
-//
-// The worker reads one `ExtractJob` from `workerData`, posts one encoded `ExtractAnswer` and ends.
-
 import { parentPort, workerData } from "node:worker_threads";
 
 import { Effect, Option, Schema } from "effect";
@@ -22,7 +12,6 @@ import {
 } from "./ExtractJob.ts";
 import { readZipDirectory } from "./ZipDirectory.ts";
 
-/** A reader threw: the document is damaged or not what its bytes claimed. */
 class ReadFailed extends Schema.TaggedError<ReadFailed>()("ReadFailed", {
   message: Schema.String,
   cause: Schema.Defect(),
@@ -32,7 +21,6 @@ const decodeJob = Schema.decodeUnknownEffect(ExtractJob);
 
 const encodeAnswer = Schema.encodeEffect(ExtractAnswer);
 
-/** Text pieces kept so far, stopping at `maxChars`. */
 interface Collected {
   readonly parts: Array<string>;
   chars: number;
@@ -92,7 +80,6 @@ const extractPdf = Effect.fnUntraced(function* (job: ExtractJob) {
     pages.push(text);
   }
 
-  // A PDF whose pages carry no text (a scan) answers empty text, which the stage says plainly.
   if (pages.every((text) => text.trim() === "")) {
     return Extracted.make({
       text: "",
@@ -183,6 +170,4 @@ const run = Effect.gen(function* () {
   parentPort?.postMessage(encoded, []);
 });
 
-// The worker's whole life: one job, one answer. A defect ends the thread with an error event,
-// which `TextExtract` reports as a crash.
 await Effect.runPromise(run);

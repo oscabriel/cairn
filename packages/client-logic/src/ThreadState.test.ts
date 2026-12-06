@@ -1,31 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/Sidebar.logic.test.ts
-// (`resolveSidebarThreadStatus`, the "unseen completion with background work" cases) and
-// packages/client-runtime/src/state/threadShell.test.ts ("brings a parent back from Working while a
-// nested subagent waits for approval") at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: approval
-// over a question over busy work, a usage limit reading Limited until the next run, failed only
-// while the latest run failed, Waiting static and Working timed, a finished thread whose background
-// work still runs reading Waiting and receding, and a nested subagent's approval bringing its root
-// back from Working. Changed: Cairn's shell rows and its one `threadState`, which also gives the
-// category, words, tone and hold. Added: a brief's Go, a child asking its parent, queued
-// input, the holds and their order, and the label fallbacks.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { ApprovalId, ProjectId, RunId, ThreadId } from "@cairn/protocol/Ids";
 import type { RuntimeRequestKind } from "@cairn/protocol/Policy";
 import { BARE_ROW_FIELDS, ThreadShell } from "@cairn/protocol/Shell";
@@ -53,7 +25,6 @@ const time = (iso: string) => DateTime.makeUnsafe(iso);
 
 const NOW = time("2026-04-10T12:00:00.000Z");
 
-/** A state's word: sentence case, where Go and Claude are names. */
 const SENTENCE_CASE = /^[A-Z][a-z]+(?: (?:[a-z]+|Go|Claude))*$/u;
 
 const threadId = (suffix: number) =>
@@ -110,7 +81,6 @@ const request = (kind: RuntimeRequestKind) =>
 
 const none = Option.none();
 
-/** The status of a row asking `own`, whose descendants ask `rolled`. */
 const status = (
   own: Option.Option<RuntimeRequestKind>,
   rolled: Option.Option<SubagentRequest>
@@ -450,7 +420,6 @@ describe(threadState, () => {
     assert.deepStrictEqual(asking.label, Option.some(THREAD_LABELS.approval));
     assert.strictEqual(rootState([root, child, grandchild]).status, "waiting");
 
-    // A child's brief reads on its ancestors as the child's own row reads it (U-14).
     const briefing = rootState([
       root,
       { ...child, pendingRuntimeRequest: request("brief") },
@@ -566,8 +535,6 @@ describe(isThreadWoke, () => {
   });
 });
 
-// ADR 0050: the shelf is fenced. Nothing draws settled or pinned, so a settle or a pin a thread
-// still carries from before the cutover changes nothing its state shows.
 describe("the fenced shelf", () => {
   it("leaves a thread's state alone whether it is settled or pinned", () => {
     const woke: ThreadShell = {

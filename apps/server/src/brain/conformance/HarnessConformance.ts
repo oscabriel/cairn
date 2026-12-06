@@ -1,20 +1,3 @@
-// The replay conformance suite of the harness seam (ADR 0024), in the shape of pi-durable's
-// `registerEnvConformance`: `registerHarnessConformance(runner, name, makeTarget, scenarios)`
-// registers one test per scenario against one harness, and `runScenario` runs one scenario and
-// reports how it went, which the mutation check and the drift goldens also use.
-//
-// A run plays the scenario's lines in order. The harness's events are logged as they arrive, and a
-// client built on @cairn/client-logic's ThreadView follows each thread's stream exactly as the web
-// client does (a refused frame means a fresh subscription): the scenario's own thread from its
-// ensure, and each subagent from the event that first names it (ThreadAliases). Expectations wait
-// up to a timeout for the log or a client's normalized view to show what the line says, so the
-// suite judges what a client would see, not internal state. The seam's reads (`history`, `entry`,
-// `entryImage`, `inspect`) are judged by their own expectation lines, each called through the seam
-// until it reads what the line says. For the drift goldens, once the lines have held the run waits
-// for every thread to be at rest (no run live, and the log and each client agree on the last
-// message and on every approval record and child) before it records the events and views: the
-// lines need not wait for a run's last steps, and on a loaded machine either feed lags the other.
-
 import { applyThreadStreamItem } from "@cairn/client-logic/ThreadView";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { ApprovalId, ProjectId, ThreadId } from "@cairn/protocol/Ids";
@@ -84,52 +67,35 @@ import type {
 
 type Json = Schema.Json;
 
-/** The `cairn.*` documents a client may see: what the seam's one-document read takes. */
 const STREAM_DOCUMENT_KINDS = VISIBLE_DOCUMENTS.filter((kind) =>
   kind.startsWith("cairn.")
 );
 
-/** The thread every scenario runs on. */
 const THREAD_ID = ThreadId.make("0190f0c0-0000-7000-8000-000000000001");
 
 const PROJECT_ID = ProjectId.make("conformance");
 
-/** A 1x1 PNG, for scenarios that send an image. */
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
 const POLL = Duration.millis(20);
 
-/** How long a `subscribe` line gives its subscription to start waiting before the next line. */
 const SUBSCRIBE_SETTLE = Duration.millis(100);
 
-/** Why a scenario failed: the line and what was seen instead. */
 class ScenarioFailure extends Schema.TaggedError<ScenarioFailure>()(
   "ScenarioFailure",
   { message: Schema.String }
 ) {}
 
-/** How one scenario went. */
 export interface ScenarioOutcome {
   readonly scenario: string;
-  /** None when every line passed. */
   readonly failure: Option.Option<string>;
-  /** The masked events and final views, for the drift goldens. */
   readonly record: Json;
 }
 
-/** How to run scenarios. */
 export interface RunOptions {
-  /** How long an expectation may wait. */
   readonly timeout: Duration.Duration;
-  /** Breaks applied to every instance of the harness (the mutation check). */
   readonly mutations: ReadonlySet<Mutation>;
-  /**
-   * Whether the record waits, once the lines have held, for every thread to be at rest: no run
-   * live, and the events and its client's view agreeing. The run fails when they are not within
-   * `timeout`. On for the drift goldens, whose scenarios all end at rest; the suite judges the
-   * lines alone, and a tuned scenario may end mid-run.
-   */
   readonly awaitAtRest: boolean;
 }
 
@@ -140,7 +106,6 @@ const decodeApprovalId = Schema.decodeEffect(ApprovalId);
 const isModelLine = (line: TranscriptLine): line is ModelLine =>
   line.type === "model";
 
-/** A guard for the harness events tagged `tag`. */
 const isEvent =
   <K extends HarnessEvent["_tag"]>(tag: K) =>
   (event: HarnessEvent): event is Extract<HarnessEvent, { readonly _tag: K }> =>
@@ -152,19 +117,16 @@ const isRunTerminal = isEvent("RunTerminal");
 
 const isMessageCommitted = isEvent("MessageCommitted");
 
-/** Two records-to-status maps hold the same records with the same statuses. */
 const sameStatuses = (
   a: ReadonlyMap<string, string>,
   b: ReadonlyMap<string, string>
 ) =>
   a.size === b.size && [...a].every(([key, status]) => b.get(key) === status);
 
-/** A masked event: a JSON object. */
 interface Masked {
   readonly [key: string]: Json;
 }
 
-/** An event with ids and times masked, for the goldens; none for noisy bookkeeping events. */
 const maskEvent = (
   event: HarnessEvent,
   aliasOf: (threadId: ThreadId) => string
@@ -218,7 +180,6 @@ const maskEvent = (
 
   const thread = aliasOf(event.threadId);
 
-  // The scenario's own thread stays unnamed, so single-thread goldens read as they always did.
   return thread === PARENT_ALIAS
     ? masked
     : Option.map(masked, (found) => ({ thread, ...found }));
@@ -227,7 +188,6 @@ const maskEvent = (
 const describeLine = (index: number, line: TranscriptLine) =>
   `line ${index + 1} (${JSON.stringify(line)})`;
 
-/** The user input a message line sends. */
 const turnInput = (line: InputLine): HarnessTurnInput => {
   const text = {
     type: "text" as const,
@@ -253,10 +213,6 @@ const turnInput = (line: InputLine): HarnessTurnInput => {
   };
 };
 
-/**
- * The answer a respond line gives: its decision and reason, and a question's answers (in full, as
- * the picked labels and custom text of the first question, or as one custom answer to it).
- */
 const answerOf = (line: InputLine): ApprovalAnswerInput => ({
   decision: line.decision ?? "accept",
   reason: Option.fromUndefinedOr(line.reason),
@@ -274,7 +230,6 @@ const answerOf = (line: InputLine): ApprovalAnswerInput => ({
   launch: Option.none(),
 });
 
-/** Waits until `check` finds nothing wrong, or fails with its last complaint. */
 const eventually = <A>(
   timeout: Duration.Duration,
   where: string,
@@ -300,21 +255,18 @@ const eventually = <A>(
     return outcome.success;
   });
 
-/** A check that holds or names what it saw instead. */
 const holds = (complaint: Option.Option<string>) =>
   Option.match(complaint, {
     onNone: () => Result.succeedNone,
     onSome: (text) => Result.fail(text),
   });
 
-/** A read the seam refused, as a complaint. */
 const refused = (call: string, failure: HarnessError) =>
   Result.fail(`${call} failed with ${failure.reason}: ${failure.message}`);
 
 const fromSeam = (where: string) => (failure: HarnessError) =>
   new ScenarioFailure({ message: `${where}: ${failure.message}` });
 
-/** Applies one stream item to a client's view; a refused frame fails the follow. */
 const applyFrame =
   (client: Ref.Ref<Option.Option<ThreadViewState>>) =>
   (item: ThreadStreamItem) =>
@@ -330,8 +282,6 @@ const applyFrame =
       return yield* Ref.set(client, Option.some(next.success));
     });
 
-// A named client: subscribes to the thread, and subscribes afresh after a refused frame or an
-// ended stream, as a second page on another device does.
 const followDevice = (
   seam: HarnessSeam["Service"],
   threadId: ThreadId,
@@ -348,7 +298,6 @@ const followDevice = (
 const deviceKey = (alias: string | undefined, device: string) =>
   `${alias ?? PARENT_ALIAS}/${device}`;
 
-/** Runs one scenario against one harness. Never fails: a failure is in the outcome. */
 export const runScenario = (
   scenario: Scenario,
   makeTarget: MakeTarget,
@@ -366,14 +315,11 @@ export const runScenario = (
       const target = yield* makeTarget(script, faultsOf(options.mutations));
       const events: Array<HarnessEvent> = [];
 
-      // One client per thread the scenario met, each holding the view it follows.
       const views = new Map<
         ThreadId,
         Ref.Ref<Option.Option<ThreadViewState>>
       >();
 
-      // Named clients on a thread (`open_device`), by `<thread alias>/<device>`, and the record each
-      // last looked at.
       const devices = new Map<
         string,
         {
@@ -386,11 +332,8 @@ export const runScenario = (
       const submissions = new Map<string, SubmissionId>();
       const feeds: Array<Fiber.Fiber<void>> = [];
       const mutationState: MutationState = { inputs: new Map() };
-      // `subscribed`: a `subscribe` line opened the client's one subscription, so `follow` stands
-      // down and a subscription that fails is not quietly reopened.
       const progress = { cursor: 0, ensured: false, subscribed: false };
 
-      // One wrapper per open instance, so a mutation's counts hold across calls.
       let wrapped = Option.none<{
         readonly inner: HarnessSeam["Service"];
         readonly seam: HarnessSeam["Service"];
@@ -422,9 +365,6 @@ export const runScenario = (
         return created;
       });
 
-      // A client following one thread: a refused frame or an ended stream means a fresh
-      // subscription. The scenario's own thread waits for its ensure and stands down for a
-      // `subscribe` line; a subagent is followed from the event that named it.
       const follow = (seam: HarnessSeam["Service"], threadId: ThreadId) =>
         Effect.gen(function* () {
           const client = yield* clientOf(threadId);
@@ -474,7 +414,6 @@ export const runScenario = (
           );
         }
 
-        // Let the subscriptions start, then let the harness run what a restart left.
         yield* Effect.sleep(Duration.millis(30));
         yield* target.resume;
       });
@@ -500,7 +439,6 @@ export const runScenario = (
           );
         });
 
-      /** The thread an alias names, once the harness reported it. */
       const threadOf = (where: string, alias: string | undefined) =>
         eventually(
           options.timeout,
@@ -633,11 +571,8 @@ export const runScenario = (
         return yield* Effect.void;
       });
 
-      // The records this run answered, by `<thread>:<id>`: a client view can lag the answer's
-      // commit, so the next respond must not take a record it already answered for a pending one.
       const answered = new Set<string>();
 
-      /** The client a line reads or acts through: a named device, or the thread's own client. */
       const clientFor = (where: string, line: InputLine) =>
         Effect.gen(function* () {
           const threadId = yield* threadOf(where, line.thread);
@@ -657,7 +592,6 @@ export const runScenario = (
           return { threadId, client: device.view };
         });
 
-      /** The oldest pending approval this run has not answered in a client's view, waited for. */
       const pendingIn = (
         where: string,
         threadId: ThreadId,
@@ -725,7 +659,6 @@ export const runScenario = (
           seam.respond(threadId, approvalId, answerOf(line))
         );
 
-        // A refused answer leaves the record pending for the next respond.
         if (Result.isSuccess(result)) {
           answered.add(`${threadId}:${approvalId}`);
         }
@@ -781,7 +714,6 @@ export const runScenario = (
         looked.set(deviceKey(line.thread, line.device ?? ""), approvalId);
       });
 
-      // Each thread's oldest pending record, then every answer at once.
       const respondRaceStep = Effect.fn("Conformance.respondRace")(function* (
         where: string,
         line: InputLine
@@ -1020,7 +952,6 @@ export const runScenario = (
           );
         });
 
-      /** What the `index`th request of a thread offered and asked, against a line's wants. */
       const requestAt = (
         alias: string | undefined,
         index: number,
@@ -1071,7 +1002,6 @@ export const runScenario = (
       const aliasOf = (threadId: ThreadId) =>
         Option.getOrElse(aliases.aliasOf(threadId), () => "unknown");
 
-      /** The thread an alias names and the id of the visible entry at `at` in its client's view. */
       const entryAt = (alias: string | undefined, at: number) =>
         Effect.gen(function* () {
           const threadId = aliases.idOf(alias ?? PARENT_ALIAS);
@@ -1105,7 +1035,6 @@ export const runScenario = (
           });
         });
 
-      /** A read's result against what the line wants. */
       const compared = (read: Json, wanted: Json) =>
         jsonEquals(read, resolveAliases(wanted, aliases))
           ? Result.succeedNone
@@ -1210,7 +1139,6 @@ export const runScenario = (
 
           const order = aliases.threads();
 
-          // A thread the scenario never met sorts last, as `unknown`.
           const rank = (threadId: ThreadId) => {
             const at = order.indexOf(threadId);
 
@@ -1269,11 +1197,6 @@ export const runScenario = (
           })
         );
 
-      /**
-       * The seam's one-document read agrees with what a followed thread's client holds: every
-       * `cairn.*` document the stream carries reads the same through `document`, and one the client
-       * lacks reads as none. Checked once the scenario's lines have all held.
-       */
       const documentsAgree = (threadId: ThreadId) =>
         Effect.gen(function* () {
           const seam = yield* seamNow;
@@ -1308,11 +1231,6 @@ export const runScenario = (
           return Result.succeedNone;
         });
 
-      /**
-       * Where the events and a thread's client disagree, or a run is still live: none once both
-       * show no live run, agree on the thread's last committed message, and agree on the status of
-       * each of its approval records and children. Either feed may lag the other.
-       */
       const notAtRest = (threadId: ThreadId) =>
         Effect.gen(function* () {
           const client = views.get(threadId);
@@ -1394,10 +1312,6 @@ export const runScenario = (
           return Option.none<string>();
         });
 
-      /**
-       * Every thread the scenario met is at rest at once. The lines need not wait for a run's last
-       * steps, and on a loaded machine either feed lags the other, so the record waits for this.
-       */
       const allAtRest = Effect.gen(function* () {
         for (const threadId of aliases.threads()) {
           const complaint = yield* notAtRest(threadId);
@@ -1436,8 +1350,6 @@ export const runScenario = (
         })
       );
 
-      // Each thread's events in the order they came, the scenario's own first, so a golden does
-      // not depend on how two threads' work interleaved.
       const order = aliases.threads();
 
       const ranked = events
@@ -1469,7 +1381,6 @@ export const runScenario = (
           onFailure: (failure) => Option.some(failure.message),
           onSuccess: () => Option.none<string>(),
         }),
-        // Texts name a child by alias: each harness mints child ids its own way.
         record: maskThreadIds(
           order.length > 1 ? { ...record, children } : record,
           aliases
@@ -1478,16 +1389,11 @@ export const runScenario = (
     })
   );
 
-/** The part of the test framework the suite needs: vitest's `describe` and `it`. */
 export interface ConformanceRunner {
   readonly describe: typeof describe;
   readonly it: typeof it;
 }
 
-/**
- * Registers one test per scenario against the harness `makeTarget` builds. Each test fails with
- * the line that did not hold and what the client saw instead.
- */
 export const registerHarnessConformance = (
   runner: ConformanceRunner,
   name: string,

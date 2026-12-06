@@ -1,12 +1,3 @@
-// The input and textarea shells: a visible label, the shell around the control (its stroke,
-// ground and focus ring, with an optional leading glyph and trailing actions), and below it a hint
-// or, when the value is refused, an error with its mark. The control draws no ring of its own; the
-// shell draws one while the control has focus. States: rest, hover, focus, disabled, invalid.
-//
-// The composer is not built on these: its editor and its keys are its own (`composer/Editor.ts`).
-// These are for the short fields phase 2 asks for: a question's custom answer, a budget, a
-// workflow's run-on-one item.
-
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
 
@@ -21,25 +12,17 @@ import {
 import { classNames } from "./ClassNames.ts";
 import { statusGlyph } from "./Glyph.ts";
 
-/** A field's words and state, shared by the input and textarea shells. */
 export interface FieldConfig<Msg = never, R = never> {
-  /** The control's id; the label, hint and error ids derive from it. Unique on the page. */
   readonly id: string;
   readonly label: string;
-  /** Help under the shell, shown while there is no error. */
   readonly hint: Option.Option<string>;
-  /** Why the value is refused; some marks the field invalid. */
   readonly error: Option.Option<string>;
   readonly isDisabled: boolean;
-  /** A glyph inside the shell before the control. */
   readonly leading: Option.Option<Child<Msg, R>>;
-  /** Actions inside the shell after the control: a clear or a send button. */
   readonly trailing: ReadonlyArray<Child<Msg, R>>;
-  /** More attributes on the shell: `data-hover` and `data-focus` in the catalogue. */
   readonly shellAttributes?: Html.Attributes | undefined;
 }
 
-/** A field with no hint, error, glyph or actions. Spread over it to configure one. */
 export const fieldDefaults = <Msg = never, R = never>(
   id: string,
   label: string
@@ -53,7 +36,6 @@ export const fieldDefaults = <Msg = never, R = never>(
   trailing: [],
 });
 
-/** The control's value and what typing sends. */
 export interface ControlConfig<Msg> {
   readonly value: string;
   readonly placeholder: Option.Option<string>;
@@ -133,7 +115,6 @@ const frame = <Msg, R = never>(
     );
 };
 
-/** A one-line field: label, shell with an input, and its hint or error. */
 export const inputField = <Msg, R = never>(
   h: Html.H<Msg>,
   field: FieldConfig<Msg, R>,
@@ -158,7 +139,6 @@ export const inputField = <Msg, R = never>(
   return frame(h, field, "", input);
 };
 
-/** A multi-line field: label, shell with a textarea of `rows` lines, and its hint or error. */
 export const textareaField = <Msg, R = never>(
   h: Html.H<Msg>,
   field: FieldConfig<Msg, R>,

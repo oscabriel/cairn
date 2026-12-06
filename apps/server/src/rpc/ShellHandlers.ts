@@ -1,16 +1,3 @@
-// `shell.subscribe`, `shell.dispatch`, `shell.previousThreads` and `shell.earlierThread`: thin calls
-// into the shell store that translate its failures into the protocol's public errors, carrying the
-// RPC request id. A `ProjectCreate` first
-// passes `FolderRules` (the deny list, dot folders, links escaping the home) and is committed with
-// the folder's real path. Deleting, archiving or clearing a thread, or deleting a project, first
-// stops the runs it removes and their working subagents (queue cleared, stop hooks run; ADR 0028
-// as amended on 2026-11-09), so a hung thread that is deleted frees its Claude Code child instead
-// of holding it for hours, and no child goes on working under a parent whose row is gone with its
-// Stop all. A resent command whose id already has a receipt stops nothing: its first send did,
-// and the thread may have a newer run since. Clearing a scratch thread then removes its folder
-// once the clear is committed; a crash between the two leaves the folder to the scratch boot
-// repair.
-
 import {
   Conflict,
   InvalidInput,
@@ -39,7 +26,6 @@ const unavailable = (requestId: string) => (failure: ShellStoreError) =>
     requestId: Option.some(requestId),
   });
 
-/** The shell stream handler: snapshot or replay, then live rows. */
 export const ShellSubscribeHandler = CairnRpcs.toLayerHandler(
   "shell.subscribe",
   Effect.gen(function* () {
@@ -62,7 +48,6 @@ export const ShellSubscribeHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** The shell command handler: idempotent by command id, rejections as typed errors. */
 export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
   "shell.dispatch",
   Effect.gen(function* () {
@@ -74,7 +59,6 @@ export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
     const projects = yield* Projects;
     const scratch = yield* ScratchProject;
 
-    /** Whether `threadId` is a scratch thread a clear would remove; the planner refuses others. */
     const isScratchThread = Effect.fnUntraced(function* (threadId: ThreadId) {
       const row = yield* rows.get(threadId);
 
@@ -87,7 +71,6 @@ export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
       return Option.exists(project, (found) => found.shell.kind === "scratch");
     });
 
-    /** The threads whose runs `command` removes from the shell. */
     const removedRuns = (
       command: ShellCommand
     ): Effect.Effect<ReadonlyArray<ThreadId>, ShellStoreError> => {
@@ -113,10 +96,6 @@ export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
       return Effect.succeed([]);
     };
 
-    /**
-     * The threads whose runs `command` removes from the shell; none for a resent command, whose
-     * receipt holds the first answer.
-     */
     const runsEndedBy = Effect.fnUntraced(function* (
       command: ShellCommand
     ): Effect.fn.Return<ReadonlyArray<ThreadId>, ShellStoreError> {
@@ -127,11 +106,6 @@ export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
       return yield* removedRuns(command);
     });
 
-    /**
-     * Stops each run and its working subagents' runs (Stop all): a removed thread leaves no row to
-     * stop its children from. A thread the brain never ensured has none, and any other failure is
-     * logged.
-     */
     const stopRuns = (threadIds: ReadonlyArray<ThreadId>) =>
       Effect.forEach(
         threadIds,
@@ -162,10 +136,6 @@ export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
         { concurrency: "unbounded", discard: true }
       );
 
-    /**
-     * Removes a cleared scratch thread's folder. A failure is logged and left to the scratch boot
-     * repair: the thread is already gone from the shell.
-     */
     const releaseFolders = (threadId: ThreadId) =>
       scratch.releaseThread(threadId).pipe(
         Effect.tap((removed) =>
@@ -189,7 +159,6 @@ export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
         Effect.asVoid
       );
 
-    /** The command as it is committed: a new project's folder checked and made real. */
     const admitted = (
       command: ShellCommand,
       id: Option.Option<string>
@@ -264,10 +233,6 @@ export const ShellDispatchHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/**
- * A project's earlier project threads, a page at a time (ADR 0048): its archived top-level rows,
- * newest archive first. A project that is gone or deleted is `NotFound`.
- */
 export const ShellPreviousThreadsHandler = CairnRpcs.toLayerHandler(
   "shell.previousThreads",
   Effect.gen(function* () {
@@ -287,7 +252,6 @@ export const ShellPreviousThreadsHandler = CairnRpcs.toLayerHandler(
           });
         }
 
-        // One row past the page says whether another page follows.
         const found = yield* rows.listPrevious(
           input.projectId,
           input.after,
@@ -314,12 +278,6 @@ export const ShellPreviousThreadsHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/**
- * One earlier project thread by its id (ADR 0048), for a page opened on it directly: an archived
- * top-level row, not deleted, of a folder project that is not deleted. Any other thread, live ones
- * included, is `NotFound`, so a client asking about a thread it has not seen yet learns nothing
- * wrong.
- */
 export const ShellEarlierThreadHandler = CairnRpcs.toLayerHandler(
   "shell.earlierThread",
   Effect.gen(function* () {
@@ -367,10 +325,6 @@ export const ShellEarlierThreadHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/**
- * The shell handlers. Needs `ShellStream`, `EventSink`, `CommandReceipts`, `FolderRules`,
- * `ThreadRows`, `Projects`, `ScratchProject` and `Threads`.
- */
 export const ShellHandlers = Layer.mergeAll(
   ShellSubscribeHandler,
   ShellDispatchHandler,

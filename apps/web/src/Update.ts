@@ -1,9 +1,3 @@
-// The root update: routing, the connection's state machine (Reconnect.ts), the shell, and the
-// outbox, as one pure function of the root Model and a Message (`update`), which the root component
-// (`View.ts`) runs. The page components keep their own state; what they report arrives as Messages
-// (`FrameEvents`), and what the root asks of the composer and the shell goes out as numbered
-// requests in their props (`ComposerRequest`, `ShellRequest`), each handled once.
-
 import { applyShellStreamItem } from "@cairn/client-logic/ShellReducer";
 import { userPromptsAfter } from "@cairn/client-logic/TimelineEntries";
 import type { ThreadId } from "@cairn/protocol/Ids";
@@ -66,18 +60,15 @@ import { clearedSince, laterRead } from "./storage/TabChanges.ts";
 import type { QueuedSend } from "./timeline/Model.ts";
 import { promptKey } from "./timeline/Model.ts";
 
-/** What the root does for one Message: its next Model and the Commands to run. */
 export interface Step {
   readonly model: Model;
   readonly commands: ReadonlyArray<RootCommand>;
 }
 
-/** One part of an update, run on the Model the parts before it left. */
 type Stepper = (model: Model) => Step;
 
 const stay = (model: Model): Step => ({ model, commands: [] });
 
-/** Runs `steppers` in order from `model`, gathering their Commands. */
 const combine = (model: Model, steppers: ReadonlyArray<Stepper>): Step =>
   Array.reduce(steppers, stay(model), (done, stepper) => {
     const next = stepper(done.model);
@@ -94,7 +85,6 @@ const issue =
   (...commands: ReadonlyArray<RootCommand>): Stepper =>
   (model) => ({ model, commands });
 
-/** The thread the route names. */
 export const routedThreadId = (route: AppRoute): Option.Option<ThreadId> =>
   AppRoute.match(route, {
     Hero: () => Option.none(),
@@ -105,18 +95,12 @@ export const routedThreadId = (route: AppRoute): Option.Option<ThreadId> =>
     NotFound: () => Option.none(),
   });
 
-/** The thread the scratch overlay shows: its scratch thread while open, none while hidden. */
 export const scratchThreadId = (model: Model): Option.Option<ThreadId> =>
   model.scratch.isOpen ? model.scratch.threadId : Option.none();
 
-/**
- * The outbox items this tab still sends: every queued item except those it was refused and left
- * for the tab that queued them.
- */
 const outboxSent = (model: Model): ReadonlyArray<OutboxItem> =>
   model.outbox.filter((item) => !model.outboxLeft.includes(outboxKey(item)));
 
-/** Whether `threadId`'s launch is on its way: queued in the outbox, or its shell row is preparing. */
 export const isLaunching = (model: Model, threadId: ThreadId): boolean =>
   outboxSent(model).some(
     (item) =>
@@ -128,7 +112,6 @@ export const isLaunching = (model: Model, threadId: ThreadId): boolean =>
     )
   );
 
-/** The turn an outbox item sends to `threadId`: a send's, or a launch's first message. */
 const turnTo = (
   item: OutboxItem,
   threadId: ThreadId
@@ -142,7 +125,6 @@ const turnTo = (
     : Option.none();
 };
 
-/** The thread an outbox item sends a turn to, with that turn; none for a shell command. */
 const turnOf = (
   item: OutboxItem
 ): Option.Option<{ readonly threadId: ThreadId; readonly turn: TurnInput }> =>
@@ -154,7 +136,6 @@ const turnOf = (
     Dispatch: () => Option.none(),
   });
 
-/** A turn as the transcript draws it, with the names of the attachments this tab knows. */
 const queuedSendOf = (
   item: OutboxItem,
   turn: TurnInput,
@@ -175,20 +156,11 @@ const queuedSendOf = (
   };
 };
 
-/**
- * Where a queued turn's own row will come after: a launch's anywhere in its new thread, a send's
- * past the newest entry its thread showed when this tab first saw it queued (`outboxSince`); none
- * for a send this page did not queue, or queued while no page showed its thread's view.
- */
 const sinceOf = (model: Model, item: OutboxItem): Option.Option<number> =>
   Predicate.isTagged(item, "Launch")
     ? Option.some(0)
     : Option.flatten(Record.get(model.outboxSince, outboxKey(item)));
 
-/**
- * `since` with the items this page did not queue (read from storage at start, or adopted from
- * another tab) noted as having no entry to come after: the brain may already hold their rows.
- */
 const notQueuedHere = (
   since: Model["outboxSince"],
   keys: ReadonlyArray<string>
@@ -197,7 +169,6 @@ const notQueuedHere = (
     Record.set(noted, key, Option.none())
   );
 
-/** The view `page` shows of `threadId`, when it shows that thread and its view arrived. */
 const shownView = (
   page: ShownThread,
   threadId: string
@@ -206,13 +177,6 @@ const shownView = (
     ? page.view
     : Option.none();
 
-/**
- * Whether `send`'s own row has come in `view`: a user row past `since` with its words,
- * attachments and skills, or, once the brain acknowledged it, its words in the brain's queue
- * (`pi.inbox`), which the composer lists from then on. A send first seen before its thread's view
- * arrived, or one this page did not queue, has no `since`: it is matched only once acknowledged,
- * then against any row, so it never waits for a row that came before it was seen.
- */
 const hasCome = (
   view: ConversationView,
   send: QueuedSend,
@@ -239,10 +203,6 @@ const hasCome = (
   );
 };
 
-/**
- * The sends to `threadId` whose own row `page` does not show yet: those the brain acknowledged
- * (`outboxEchoes`), then those still in the outbox.
- */
 export const queuedSendsFor = (
   model: Model,
   page: ShownThread,
@@ -277,7 +237,6 @@ export const queuedSendsFor = (
     },
   });
 
-/** The newest entry of `threadId`'s view as a page of `model` shows it, when one does. */
 const newestShown = (model: Model, threadId: string): Option.Option<number> =>
   Array.findFirst([model.thread, model.scratchThread], (page) =>
     Option.flatMap(shownView(page, threadId), (view) =>
@@ -285,21 +244,12 @@ const newestShown = (model: Model, threadId: string): Option.Option<number> =>
     )
   );
 
-/** The thread `page` shows while its route or the overlay names another: the page is leaving it. */
 const leaving = (
   page: ShownThread,
   target: Option.Option<ThreadId>
 ): Option.Option<ThreadId> =>
   Option.filter(page.threadId, (id) => !Option.contains(target, id));
 
-/**
- * Keeps the pending rows' bookkeeping: notes where each send this page queued starts
- * (`outboxSince`) in the update that first sees it, as none for good when no page showed its
- * thread's view then (a view that comes later may already hold its row), forgets the records of
- * items gone from the outbox, and drops the acknowledged sends whose row came or whose launch
- * failed. A thread a page is leaving (it reports one thread while its route or the overlay names
- * another) has its acknowledged sends dropped: their rows show as the brain's once the page is back.
- */
 const trackSends: Stepper = (model) => {
   const left = new Set<string>([
     ...Option.toArray(leaving(model.thread, routedThreadId(model.route))),
@@ -355,11 +305,6 @@ const trackSends: Stepper = (model) => {
   );
 };
 
-/**
- * Keeps an acknowledged send (or launch) to a thread a page shows as a pending row, marked sent,
- * until its own row comes (`hasCome`): the acknowledgement and the row reach the page in either
- * order, and a launch's first message waits behind its workspace for as long as that takes.
- */
 const awaitEcho = (model: Model, key: string): Model["outboxEchoes"] => {
   const awaited = Option.flatMap(
     Array.findFirst(model.outbox, (item) => outboxKey(item) === key),
@@ -385,7 +330,6 @@ const awaitEcho = (model: Model, key: string): Model["outboxEchoes"] => {
     : model.outboxEchoes;
 };
 
-/** Saves what this tab changed in the outbox since it last read or wrote it. */
 const persist: Stepper = (model) => ({
   model,
   commands: [
@@ -397,10 +341,6 @@ const persist: Stepper = (model) => ({
   ],
 });
 
-/**
- * Sends each lane's head when the connection is live, unless that lane has an item in flight or
- * waiting out its resend backoff (`readyToSend`).
- */
 const sendNext: Stepper = (model) => {
   const ready = readyToSend(
     outboxSent(model),
@@ -421,13 +361,11 @@ const sendNext: Stepper = (model) => {
       };
 };
 
-/** `keys` without `key`. */
 const without = (
   keys: ReadonlyArray<string>,
   key: string
 ): ReadonlyArray<string> => Array.filter(keys, (other) => other !== key);
 
-/** Queues `item` in the outbox, saves it and sends what is ready. */
 const queue =
   (item: OutboxItem): Stepper =>
   (model) =>
@@ -436,7 +374,6 @@ const queue =
       [persist, sendNext]
     );
 
-/** Opens `url` inside the app, when there is one. */
 const navigateTo =
   (url: Option.Option<string>): Stepper =>
   (model) => ({
@@ -447,7 +384,6 @@ const navigateTo =
     }),
   });
 
-/** The current epoch failed: back off, and forget what was in flight on it. */
 const enterBackoff: Stepper = (model) => {
   const next = lost(model.connection);
 
@@ -456,12 +392,10 @@ const enterBackoff: Stepper = (model) => {
       connection: () => next.connection,
       hello: () => Option.none(),
       outboxInFlight: () => [],
-      // The next connection sends each lane's head at once.
       outboxResend: () => [],
     }),
     commands: Option.match(next.wait, {
       onNone: () => [],
-      // Dials refused a few times in a row may be a server that moved to another protocol.
       onSome: (wait) =>
         checksBuild(wait.attempt)
           ? [WaitForBackoff.make(wait), CheckServerBuild.make()]
@@ -473,7 +407,6 @@ const enterBackoff: Stepper = (model) => {
 const isCurrentEpoch = (model: Model, epoch: number): boolean =>
   model.connection.epoch === epoch;
 
-/** Asks the composer for `request`, once. */
 const askComposer =
   (request: ComposerRequest): Stepper =>
   (model) =>
@@ -483,14 +416,11 @@ const askComposer =
       })
     );
 
-/** The number of the newest shell request, or 0 for none. */
 const lastShellSeq = (requests: ReadonlyArray<QueuedShellRequest>): number =>
   Math.max(0, ...requests.map(({ seq }) => seq));
 
-/** How many numbered shell requests the root keeps: more than one render's worth. */
 const SHELL_REQUESTS_KEPT = 32;
 
-/** Asks the shell for `request`, once. */
 const askShell =
   (request: ShellRequest): Stepper =>
   (model) =>
@@ -503,32 +433,20 @@ const askShell =
       })
     );
 
-/**
- * The notice raised when storage holds drafts or outbox items this build cannot decode (another
- * build saved them), once for each (`readShared` in `storage/TabChanges.ts`).
- */
 export const UNREAD_STORED_NOTICE =
   "Some drafts or unsent changes were saved by another version of Cairn and cannot be used here. They stay on this device, though writing in one of those threads replaces its old draft.";
 
-/** The text of the notice raised when the outbox cannot be saved; it clears once a save works. */
 const UNSAVED_NOTICE =
   "Unsent changes could not be saved on this device. Keep this page open until they are sent.";
 
-/**
- * The notice raised when site data was cleared before the brain acknowledged a turn this tab held:
- * the clear stands, and the turn goes back to the composer. One sent on a connection that dropped
- * before its answer may have reached the brain, and the tab cannot tell.
- */
 export const CLEARED_NOTICE =
   "Site data was cleared, so your message may not have been sent. It is back in the composer: check the thread before sending it again.";
 
-/** The thread a sent launch makes, when `sent` is a launch. */
 const launchedThread = (sent: SentTurn): Option.Option<ThreadId> =>
   Predicate.isTagged(sent.item, "Launch")
     ? Option.some(sent.item.input.threadId)
     : Option.none();
 
-/** The thread a turn goes to; none for a shell command. */
 const turnThread = (item: SentTurn["item"]): Option.Option<ThreadId> =>
   OutboxItem.match(item, {
     Send: ({ input }) => Option.some(input.threadId),
@@ -536,16 +454,9 @@ const turnThread = (item: SentTurn["item"]): Option.Option<ThreadId> =>
     Dispatch: () => Option.none(),
   });
 
-/** True when `threadId` is the scratch overlay's thread. */
 const isScratchThread = (model: Model, threadId: ThreadId): boolean =>
   Option.contains(model.scratch.threadId, threadId);
 
-/**
- * Restores the turn `key` names and forgets it. A refused launch the user is waiting on, on its
- * thread's page, opens its draft again. A turn with no record (the page reloaded since it was
- * queued, and records live in memory) comes back from `refused`, the outbox item itself, which
- * keeps its words, settings and attachments' refs.
- */
 const restoreSent =
   (key: string, refused: Option.Option<SentTurn["item"]>): Stepper =>
   (model) =>
@@ -554,7 +465,6 @@ const restoreSent =
         Option.map(refused, (item): SentTurn => ({
           item,
           acknowledged: false,
-          // With no record the origin is unknown; the scratch thread's turns go back to the overlay.
           fromScratch: Option.exists(turnThread(item), (threadId) =>
             isScratchThread(model, threadId)
           ),
@@ -603,11 +513,6 @@ const restoreSent =
       }
     );
 
-/**
- * The record of the turn `key` once the brain acknowledged it, here or in the tab whose answer
- * removed it from the outbox (a tab leaves another's refused turn queued): a launch waits for its
- * shell row, and a send is done.
- */
 const settleAcknowledged = (
   turns: Model["sentTurns"],
   key: string
@@ -620,10 +525,6 @@ const settleAcknowledged = (
         : Record.remove(turns, key),
   });
 
-/**
- * Follows acknowledged launches in the shell: a thread that started forgets its launch, and one
- * whose row failed puts its first message back in a new draft (the thread page links to it).
- */
 const followLaunches: Stepper = (model) =>
   Option.match(model.shell, {
     onNone: () => stay(model),
@@ -665,12 +566,6 @@ const followLaunches: Stepper = (model) =>
     },
   });
 
-/**
- * A turn the composer submitted: into the outbox with its attachments' refs, kept until the brain
- * has it, and the page opened where the composer asked. A scratch turn (by the draft it was sent
- * from, whether the overlay still shows or not) goes back to the overlay if refused, and the thread
- * its first message launches is the overlay's from now on (U-16).
- */
 const submitted =
   (
     draftKey: string,
@@ -714,11 +609,9 @@ const submitted =
     );
   };
 
-/** Whether a thread is open, so the request card's typing guard hears keystrokes even before a request lands. */
 const cardWatchesTyping = (model: Model): boolean =>
   Predicate.isTagged(model.route, "Thread");
 
-/** What the composer reports: a turn to send, and what the shell, the card and the notice follow. */
 const composerStep = (
   reported: Extract<Message, { _tag: "GotComposerEvent" }>["event"]
 ): Stepper =>
@@ -730,7 +623,6 @@ const composerStep = (
         event.attachments,
         event.navigateTo
       ),
-    // The shell owns the add-project picker, and its rail follows the draft's project.
     RequestedAddProject: () => askShell(ShellRequest.OpenAddProject()),
     ChoseDraftProject: ({ projectId }) =>
       askShell(ShellRequest.FollowDraftProject({ projectId })),
@@ -759,8 +651,6 @@ const composerStep = (
             })
           : model
       ),
-    // A keystroke reaches the request card only while the thread has decision records to hold
-    // back, so typing elsewhere changes nothing the card or the page reads.
     Typed: () => (model: Model) =>
       stay(
         cardWatchesTyping(model)
@@ -787,7 +677,6 @@ const composerStep = (
         ),
   });
 
-/** A thread page's report: what it shows, or a Retry from its transcript for the outbox. */
 const threadStep =
   (
     event: Extract<Message, { _tag: "GotThreadEvent" }>["event"],
@@ -812,7 +701,6 @@ const threadStep =
     );
   };
 
-/** What the shell asks of the root. */
 const shellStep = (
   asked: Extract<Message, { _tag: "GotShellEvent" }>["event"]
 ): Stepper =>
@@ -830,7 +718,6 @@ const shellStep = (
           }),
           [persist, sendNext]
         ),
-    // The draft holds its project before its page opens, so the hero launches where the rail says.
     RequestedProjectDraft:
       ({ draftId, projectId }) =>
       (model: Model) =>
@@ -844,7 +731,6 @@ const shellStep = (
         stay(UiStruct.evolve(model, { scratch: () => ({ isOpen, threadId }) })),
   });
 
-/** The answer to a save of the outbox: rebase on what storage holds now (`rebaseOutbox`). */
 const savedOutbox = (
   written: ReadonlyArray<OutboxItem>,
   stored: Option.Option<ReadonlyArray<OutboxItem>>,
@@ -856,9 +742,6 @@ const savedOutbox = (
       const cleared = clearedSince(model.outboxRead, read);
       const rebased = rebaseOutbox(written, model.outbox, saved);
 
-      // Storage was cleared under this tab. An item in flight has left the browser: it stays,
-      // the head of its lane, for its own answer to settle or resend it with the same id (a
-      // turn sent again from its draft would get new ids, and the brain would admit it twice).
       const inFlight = cleared
         ? Array.filter(
             model.outbox,
@@ -874,10 +757,6 @@ const savedOutbox = (
       const gone = Array.filter(held, (key) => !keys.includes(key));
       const adopting = Array.filter(keys, (key) => !held.includes(key));
 
-      // Every other turn this tab holds and the brain has not acknowledged was taken by the
-      // clear, not settled by another tab, so it goes back to its draft, unsent: from its
-      // record, or from the item itself when the page reloaded since (records live in memory).
-      // Another tab's turn is that tab's to put back.
       const taken = cleared
         ? Array.filter(
             model.outbox,
@@ -933,7 +812,6 @@ const savedOutbox = (
   });
 };
 
-/** A send that failed: kept for a resend, left to the tab that queued it, or put back. */
 const failedItem =
   (failure: Extract<Message, { _tag: "FailedOutboxItem" }>): Stepper =>
   (model) => {
@@ -944,7 +822,6 @@ const failedItem =
     }
 
     if (retryable && transport) {
-      // Left at its lane's head; the connection reports the loss and the next live one sends it.
       return stay(
         UiStruct.evolve(model, {
           outboxInFlight: (inFlight) => without(inFlight, key),
@@ -953,8 +830,6 @@ const failedItem =
     }
 
     if (retryable) {
-      // The brain answered "not now" on a socket that stays up: sent again after a backoff
-      // (or by the next connection, if this one drops first); its lane waits, the others go on.
       const attempt = (model.outboxAttempt[key] ?? 0) + 1;
 
       return {
@@ -972,7 +847,6 @@ const failedItem =
       (item) => outboxKey(item) === key
     );
 
-    // Another tab's turn stays queued for that tab, to put back in the tab it was written in.
     if (
       model.outboxAdopted.includes(key) &&
       Option.exists(refused, (item) => !Predicate.isTagged(item, "Dispatch"))
@@ -1068,7 +942,6 @@ const step = (received: Message): Stepper =>
 
         const shell = applyShellStreamItem(model.shell, item);
 
-        // Live needs both: the stream says the replay is done, and there is a shell to be current.
         const next = UiStruct.evolve(model, {
           shell: () => shell,
           connection: (connection) =>
@@ -1084,7 +957,6 @@ const step = (received: Message): Stepper =>
     AcknowledgedOutboxItem:
       ({ epoch, key }) =>
       (model: Model) =>
-        // An acknowledgement from an earlier epoch still means the brain has the item.
         combine(
           UiStruct.evolve(model, {
             outbox: (outbox) => remove(outbox, key),
@@ -1093,7 +965,6 @@ const step = (received: Message): Stepper =>
             outboxAttempt: (attempts) => Record.remove(attempts, key),
             outboxResend: (waiting) => without(waiting, key),
             sentTurns: (turns) => settleAcknowledged(turns, key),
-            // Its pending row stays until its own row comes, not only until this answer.
             outboxEchoes: () => awaitEcho(model, key),
           }),
           [persist, sendNext, followLaunches]
@@ -1102,8 +973,6 @@ const step = (received: Message): Stepper =>
     ElapsedResend:
       ({ epoch, key }) =>
       (model: Model) =>
-        // A timer from an earlier epoch, or for an item no longer waiting, sends nothing; the wait
-        // over, the head goes (this item, unless another tab's answer removed it meanwhile).
         isCurrentEpoch(model, epoch) && model.outboxResend.includes(key)
           ? sendNext(
               UiStruct.evolve(model, {
@@ -1111,7 +980,6 @@ const step = (received: Message): Stepper =>
               })
             )
           : stay(model),
-    // Saving merges into what the other tab wrote, and its answer brings those items here.
     ChangedStoredOutbox: () => persist,
     CompletedSaveOutbox: ({ read, stored, written }) =>
       savedOutbox(written, stored, read),
@@ -1139,7 +1007,6 @@ const step = (received: Message): Stepper =>
     GotThreadEvent: ({ event }) => threadStep(event, "thread"),
     GotScratchThreadEvent: ({ event }) => threadStep(event, "scratchThread"),
     GotShellEvent: ({ event }) => shellStep(event),
-    // The words typed on a request that closed under them go into the thread's draft (look L7).
     GotRequestCardEvent: ({ event }) =>
       askComposer(
         ComposerRequest.CarryIntoDraft({
@@ -1157,14 +1024,12 @@ const step = (received: Message): Stepper =>
       ),
   });
 
-/** The root update: the Message's own step, then the pending rows' bookkeeping. */
 export const update = (model: Model, message: Message): Step => {
   burnBusyBudget();
 
   return combine(model, [step(message), trackSends]);
 };
 
-/** The first Model: the route, the boot shell and the saved outbox; the connection starts now. */
 export const init = ({ flags, route }: AppProps): Step => ({
   model: {
     route,

@@ -1,9 +1,3 @@
-// The shell's keyboard (U-11, ADR 0050): the bindings are the table's and nothing else, so settle,
-// pin, undo and the classic sidebar's toggle are not bound; Previous and Next thread walk only the
-// rows the sidebar list draws, as a click on each would open it; New thread opens the project
-// thread of the project the sidebar shows (ADR 0048), or a draft of that project where it has none;
-// and the settings page's Keyboard section lists every key the shell answers.
-
 import { NOW, shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { Option, Predicate } from "effect";
@@ -39,10 +33,6 @@ const managedAt = (index: number): ThreadShell => {
   return found;
 };
 
-/**
- * The live group, in the order it is drawn: the row that asks first, the running one, then the one
- * held by its plan's limit. The two failed and the two resting rows are folded.
- */
 const asking = managedAt(0);
 
 const running = managedAt(1);
@@ -55,7 +45,6 @@ const onThread = (thread: Pick<ThreadShell, "id">) =>
 const press = (model: Model, command: ShortcutCommand) =>
   update(model, Message.PressedShortcut({ command }));
 
-/** Where a press sends the user: the path asked of the root, if any. */
 const destination = (
   model: Model,
   command: ShortcutCommand
@@ -69,7 +58,6 @@ const destination = (
 
 const pathOf = (threadId: string) => `/t/${threadId}`;
 
-/** A row's chord as the table spells it: its modifiers, then the key the browser reports. */
 const chordOf = (row: HtmlKeyboard.Shortcut<Message>): string =>
   [
     row.mod === true ? "Mod" : null,
@@ -82,7 +70,6 @@ const chordOf = (row: HtmlKeyboard.Shortcut<Message>): string =>
     .filter(Predicate.isNotNull)
     .join("+");
 
-/** A keydown on the page with `key` and its modifiers, as the browser reports it. */
 const keydown = (
   key: string,
   modifiers: Partial<Record<"ctrl" | "meta" | "shift" | "alt", boolean>>,
@@ -116,8 +103,6 @@ describe("the key bindings", () => {
       "Mod+Shift+}",
     ]);
 
-    // Settle, pin, undo, the classic sidebar's toggle, and the diff, palette and model picker
-    // toggles nothing answers.
     for (const unbound of [
       "Mod+Shift+s",
       "Mod+Shift+p",
@@ -216,7 +201,6 @@ describe("Previous and Next thread", () => {
   it("stop at the last row drawn, never reaching a folded row or a thread no list shows", () => {
     assert.isTrue(Option.isNone(destination(onThread(held), "thread.next")));
 
-    // The scratch thread has no row in the list, so the keys do nothing from it.
     const onScratch = shellModelOn(
       AppRoute.Thread({ params: { threadId: SCRATCH_THREAD } })
     );
@@ -231,7 +215,6 @@ describe("Previous and Next thread", () => {
       Message.ClickedRestingThreads()
     ).model;
 
-    // The first resting row follows the project thread and the three live rows.
     const firstResting = drawnRowsOf(opened).at(4);
 
     assert.isDefined(firstResting);
@@ -299,7 +282,6 @@ describe("New thread", () => {
   it("stays in the project the sidebar shows, never jumping to the hero's default", () => {
     const draftId = asking.id;
 
-    // A draft of a project with no project thread: the sidebar shows that project.
     const onMyrDraft = inform(
       shellModelOn(AppRoute.Draft({ params: { draftId } })),
       {
@@ -308,7 +290,6 @@ describe("New thread", () => {
       }
     ).model;
 
-    // Settings, with a project picked on the rail that has no project thread.
     const onSettings: Model = {
       ...shellModelOn(AppRoute.Settings()),
       selectedProjectId: Option.some(DEV),

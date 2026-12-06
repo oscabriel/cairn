@@ -1,6 +1,3 @@
-// A goal's progress line, its row tally, and the strip's chips and evidence (briefs note section 3),
-// over plain JSON documents as the thread stream carries them.
-
 import { RunId } from "@cairn/protocol/Ids";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
@@ -135,7 +132,6 @@ describe("a goal's progress", () => {
       childOf(3, rowId(2), running),
       childOf(4, GOAL_THREAD, asking("call-9")),
       childOf(5, GOAL_THREAD),
-      // Another thread's child counts for that thread, not this goal.
       childOf(6, rowId(7), running),
     ];
 
@@ -194,7 +190,6 @@ describe("a goal's progress", () => {
   });
 });
 
-/** Whether a command judge of `argv` is warned as deciding nothing. */
 const warned = (argv: ReadonlyArray<string>, expectExit = 0) =>
   Option.isSome(
     judgeWarning({

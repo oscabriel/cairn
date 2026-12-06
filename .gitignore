@@ -8,5 +8,4 @@ coverage/
 !.env.example
 .DS_Store
 .claude/worktrees/
-# tsgo incremental output; no tsconfig here asks for it, so a one-off build leaves it behind.
 *.tsbuildinfo

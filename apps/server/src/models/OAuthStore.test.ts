@@ -1,7 +1,3 @@
-// Cairn's OAuth store on temporary paths (never the deployed database or lock): sign-in and refresh
-// times, one holder, one write at a time, a write that outlives its caller's interruption, and the
-// pi-ai-facing source refusing an API key. Assertions read tokens the test minted, never real ones.
-
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -70,7 +66,6 @@ describe("the OAuth store", () => {
 
       assert.strictEqual(refreshOf(next), "rt_2");
       assert.strictEqual(refreshOf(yield* store.read("openai-codex")), "rt_2");
-      // pi-ai's extra fields survive the round trip.
       assert.strictEqual(
         Option.getOrThrow(yield* store.read("openai-codex")).accountId,
         "acct_test"
@@ -101,7 +96,6 @@ describe("the OAuth store", () => {
 
       assert.isTrue(first.held);
       assert.isFalse(second.held);
-      // Another brain holds it: not a lock that failed.
       assert.isTrue(Option.isNone(second.lockFailure));
       assert.isTrue(Option.isNone(yield* second.read("openai-codex")));
       assert.isTrue(Option.isNone(yield* second.signedIn("openai-codex")));
@@ -146,7 +140,6 @@ describe("the OAuth store", () => {
     "degrades to unavailable when the lock cannot be taken, instead of failing boot",
     () =>
       Effect.gen(function* () {
-        // The lock's folder cannot be made: its parent is a file.
         const blocked = path.join(lockPath(), "under-a-file", "oauth.lock");
 
         writeFileSync(path.dirname(path.dirname(blocked)), "");
@@ -220,7 +213,6 @@ describe("the OAuth store", () => {
 
         yield* store.signIn("openai-codex", credential("rt_1"));
 
-        // The provider has already rotated the token when the caller gives up.
         const refresh = yield* store
           .modify("openai-codex", (current) =>
             Effect.gen(function* () {

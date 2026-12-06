@@ -1,24 +1,3 @@
-// `workflow_plan` (ADR 0032, workflows note W4 "Launching"): the model proposes a workflow, the user
-// sees its plan and says Go, Run on 1 first, Send back (with notes) or Decline, and only then may
-// the same script run.
-//
-// The tool is replay-safe and its task is the wait (ADR 0013). It parses and dry-runs the script
-// (`WorkflowPlan`, no model called) with the thread's own model and level as what a call that names
-// no model runs on (ADR 0043) and the budget the call asks over the server's default (ADR 0047),
-// estimates it from the thread's own past nodes on each model, and in
-// one commit writes the `proposed` ledger row, the launch approval (a
-// `brief` record whose frozen payload is the plan and its envelope, id `call-<task id>`), the run
-// it was proposed in (`LaunchRunsDoc`: the gate runs it from that run only) and the
-// `workflow.proposed` event. Then it waits for the answer like any gated call; boot retries a task
-// whose approval is pending. A rerun after `kill -9` finds its row and record and waits again
-// without dry-running twice.
-//
-// The answering commit moves the row (`launchAnswered`); an expiry is applied here, once the wait
-// ends, and a stop (or the boot repair after one a crash cut off) declines it in the commit that
-// cancels the record (`heldByRun` counts a launch as its task's), so a row never stays `proposed`
-// after its record settled. Go tells the model to call `codemode` with exactly the same script: the
-// gate runs only the row the user approved, from the run that proposed it.
-
 import type { ThinkingLevel } from "@cairn/protocol/Models";
 import { WorkflowLaunch } from "@cairn/protocol/Policy";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
@@ -77,29 +56,21 @@ import type {
   ThreadModel,
 } from "./WorkflowPlan.ts";
 
-/**
- * Parses and dry-runs a proposed script: the run, or the refusal's words for the model; and finds a
- * project recipe a reference names under the thread's folder.
- */
 export interface PlanAccess {
   readonly dryRun: (
     source: string,
     input: PlanInput
   ) => Promise<Result.Result<DryRun, string>>;
-  /** The source of the project recipe `name` under `root`; none when it has none by that name. */
   readonly projectRecipe: (
     root: string,
     name: string
   ) => Promise<Option.Option<string>>;
-  /** The server's default budget a proposal starts from (ADR 0047). */
   readonly defaults: DefaultBudgetAccess;
 }
 
-/** For a brain with no project recipes: every reference names a built-in or nothing. */
 export const NO_PROJECT_RECIPES: PlanAccess["projectRecipe"] = async () =>
   await Promise.resolve(Option.none());
 
-/** What the model is told when a reference names no recipe it can launch. */
 export const UNKNOWN_RECIPE_REFUSAL = (
   name: string,
   root: Option.Option<string>
@@ -109,7 +80,6 @@ export const UNKNOWN_RECIPE_REFUSAL = (
     onSome: (dir) => `under ${dir}/${PROJECT_RECIPES_DIR}`,
   })} is named \`${name}\`. Built-ins: ${[...BUILT_IN_RECIPES.keys()].map((known) => `\`${known}\``).join(", ")}; workflow.list gives the project's. Otherwise write the whole script.`;
 
-/** What the tool tells the model about writing and launching a workflow. */
 export const PLAN_DESCRIPTION = [
   "Propose a workflow script for the user's Go before running it. A workflow fans work out to subagent nodes from code: the script starts with `export const meta = { name, description, phases: [{ title }] };` and then calls agent(prompt, { model, schema, label, phase, readonly }), verify(result, { claim, model }), parallel([...thunks]), pipeline(items, ...stages), phase(title), log(text), approve({ summary }) and reads args and budget.",
   'A node runs on this thread\'s model and thinking level unless it names another as model: "provider/modelId[:level]" (the models tool lists what is ready); name one only when the user asks for it. There are no roles.',
@@ -122,10 +92,6 @@ const decodeLaunch = Schema.decodeUnknownOption(WorkflowLaunch);
 
 const encodeLaunch = Schema.encodeSync(WorkflowLaunch);
 
-/**
- * The settled nodes of the thread's past workflows the estimate rests on, each with the model it
- * ran on, oldest first; `estimateRun` reads those on each call site's model.
- */
 const historyOf = (
   ledger: Readonly<WorkflowsState> | undefined
 ): ReadonlyArray<NodeHistory> =>
@@ -147,7 +113,6 @@ const historyOf = (
           ]
     );
 
-/** The model and level the thread runs on; none when it names no model. */
 export const threadModelOf = (agent: {
   readonly model?: { readonly provider: string; readonly modelId: string };
   readonly thinkingLevel?: ThinkingLevel;
@@ -157,7 +122,6 @@ export const threadModelOf = (agent: {
     thinkingLevel: Option.fromUndefinedOr(agent.thinkingLevel),
   }));
 
-/** The launch approval record for `launch`, pending, as the plan's commit writes it. */
 const launchRecord = (
   api: ToolExecutionApi,
   launch: WorkflowLaunch
@@ -184,7 +148,6 @@ const launchRecord = (
   };
 };
 
-/** A detached copy of a row, safe to read after its transaction ends. */
 const copyRow = (row: Readonly<WorkflowItemState>): WorkflowItemState => ({
   ...row,
   budget: {
@@ -194,7 +157,6 @@ const copyRow = (row: Readonly<WorkflowItemState>): WorkflowItemState => ({
   },
 });
 
-/** What the model reads once the user answered. */
 const answerText = (
   row: Readonly<WorkflowItemState>,
   record: Readonly<ApprovalRecord>
@@ -225,7 +187,6 @@ const answerText = (
   return `The user declined workflow ${row.name}${reason}. Nothing ran; do not run the script.`;
 };
 
-/** Applies a settled record to a row still `proposed` (an expiry, a stop); reads both back. */
 const settle = async (api: ToolExecutionApi, context: ChordContext) =>
   await api.commit(async (tx) => {
     const rows = await tx.doc(WorkflowsDoc, api.conversationId);
@@ -242,10 +203,6 @@ const settle = async (api: ToolExecutionApi, context: ChordContext) =>
       : Option.some({ row: copyRow(row), record: copyRecord(record) });
   }, context);
 
-/**
- * Binds the launch `workflowId` to the live run when nothing bound it yet (a row proposed before
- * launches were bound to runs); nothing when it is bound or no run is live.
- */
 const bindToLiveRun = async (
   api: ToolExecutionApi,
   workflowId: string,
@@ -266,9 +223,7 @@ const bindToLiveRun = async (
   }, context);
 };
 
-/** `workflow_plan`, over the dry run. */
 export const planTool = (plan: PlanAccess, runner: DurableRunner) => {
-  /** Dry-runs, then writes the row, the record and the event once; the refusal's words otherwise. */
   const propose = async (
     api: ToolExecutionApi,
     args: {
@@ -288,9 +243,6 @@ export const planTool = (plan: PlanAccess, runner: DurableRunner) => {
       context
     );
 
-    // A rerun finds what its first attempt proposed, and dry-runs nothing again. A launch proposed
-    // before launches were bound to runs (a card that waited across the deploy) is bound here: the
-    // rerun is inside the run that proposed it.
     if (ledger?.items[workflowId] !== undefined) {
       await bindToLiveRun(api, workflowId, context);
 
@@ -299,8 +251,6 @@ export const planTool = (plan: PlanAccess, runner: DurableRunner) => {
 
     const launchArgs: Schema.Json = args.args ?? {};
 
-    // The tokens and list-price dollars the call asks, the server's default for the rest; the
-    // launch approval freezes it, and a rerun that found its row returned above.
     const fallback = await plan.defaults.read();
 
     if (Result.isFailure(fallback)) {
@@ -318,8 +268,6 @@ export const planTool = (plan: PlanAccess, runner: DurableRunner) => {
 
     const budget = asked.success;
 
-    // A reference to a project recipe proposes the recipe's own script, kept for the gate; one to a
-    // built-in is resolved by the dry run and the gate alike.
     const named = Option.filter(
       recipeReferenceOf(args.script),
       (name) => !BUILT_IN_RECIPES.has(name)
@@ -356,8 +304,6 @@ export const planTool = (plan: PlanAccess, runner: DurableRunner) => {
     const history = historyOf(ledger);
     const { mode } = await readPermissions(api, context);
 
-    // The run this call is part of, by its first entry, which every tool round of the run keeps:
-    // the gate runs the launch only from this run.
     const live = await api.snapshot(LiveDoc, api.conversationId, context);
     const proposingRun = live?.run?.first;
 
@@ -369,7 +315,6 @@ export const planTool = (plan: PlanAccess, runner: DurableRunner) => {
 
     const launch = toLaunch(run.success, {
       workflowId,
-      // The script stays in this call's own arguments.
       scriptRef: resultRefOf(api.taskId),
       args: launchArgs,
       budget,

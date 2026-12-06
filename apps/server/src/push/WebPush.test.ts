@@ -1,9 +1,3 @@
-// Judges the Web Push sender against outside references: RFC 8291's Appendix A example (the same
-// keys, salt and plaintext must give the same octets), a receiver written with `node:crypto` rather
-// than WebCrypto (it decrypts what the sender sent and verifies the VAPID JWT against the key in
-// `k=`), and the push service's answer passed through. Ported in part from cairn-v1
-// apps/server/test/webpush.test.ts at 1a5cd4a (the receiver and the checks on headers and claims).
-
 import {
   createDecipheriv,
   createECDH,
@@ -30,7 +24,6 @@ import {
   WebPush,
 } from "./WebPush.ts";
 
-// RFC 8291, Appendix A (whitespace removed).
 const RFC = {
   plaintext: "When I grow up, I want to be a watermelon",
   asPublic:
@@ -60,7 +53,6 @@ const rfcEntropy = {
   }),
 };
 
-/** A browser's side of a subscription, in `node:crypto`. */
 interface Browser {
   readonly ecdh: ReturnType<typeof createECDH>;
   readonly auth: Buffer;
@@ -72,7 +64,6 @@ const browser = (): Browser => {
 
   ecdh.generateKeys();
 
-  // Any 16 octets do; a fixed secret keeps the test deterministic.
   const auth = Buffer.alloc(16, 0x2a);
 
   return {
@@ -97,7 +88,6 @@ const rfcBrowser = (): Browser => {
   };
 };
 
-/** RFC 8291 and RFC 8188, receiver side, in `node:crypto`. */
 const decrypt = (body: Buffer, ua: Browser): string => {
   const salt = body.subarray(0, 16);
   const recordSize = body.readUInt32BE(16);
@@ -166,7 +156,6 @@ const decodeHeader = Schema.decodeUnknownSync(
   )
 );
 
-/** Verifies the VAPID header with `node:crypto` against the key it names, and returns its claims. */
 const checkVapid = (authorization: string, vapid: VapidKeys) => {
   const match = /^vapid t=(?<token>[^,]+), k=(?<key>.+)$/u.exec(authorization);
   const token = match?.groups?.token ?? "";
@@ -212,7 +201,6 @@ interface Received {
   readonly body: Buffer;
 }
 
-/** A local push service: records each POST and answers with `status`. */
 const pushService = (status: number) =>
   Effect.acquireRelease(
     Effect.callback<{
@@ -259,7 +247,6 @@ const pushService = (status: number) =>
     (service) => Effect.sync(service.close)
   );
 
-/** 2026-10-22T12:00:00Z. */
 const NOW = 1_792_670_400_000;
 
 const withSender = (keys: VapidKeys) =>

@@ -1,10 +1,3 @@
-// The server-owned settings (`settings.get`, `settings.update`), kept in `cairn.sqlite`'s
-// `settings` table so every device sees the same values: one row per setting, its value as the
-// setting's encoded JSON. A row that no longer decodes (a setting whose shape changed) reads as the
-// default and is logged; the next update writes it again. A row whose key is no setting any more is
-// never read; one that held retired data goes in a numbered migration (ADR 0052), as the role
-// table's `roleBindings` did (0016).
-
 import type { SettingsPatch } from "@cairn/protocol/Settings";
 import { ServerSettings } from "@cairn/protocol/Settings";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
@@ -16,7 +9,6 @@ import { Database } from "../db/Database.ts";
 import { DatabaseLive } from "../db/DatabaseLive.ts";
 import { migrations } from "../db/Migrations.ts";
 
-/** The settings table could not be read or written. Nothing changed; retry. */
 export class SettingsStoreError extends Schema.TaggedError<SettingsStoreError>()(
   "SettingsStoreError",
   {
@@ -26,7 +18,6 @@ export class SettingsStoreError extends Schema.TaggedError<SettingsStoreError>()
   }
 ) {}
 
-/** An update's storage failure, as the store reports it. */
 const updateFailed = (cause: SqlError.SqlError | Schema.SchemaError) =>
   Effect.fail(
     new SettingsStoreError({
@@ -37,7 +28,6 @@ const updateFailed = (cause: SqlError.SqlError | Schema.SchemaError) =>
     })
   );
 
-/** The settings a fresh brain starts with. */
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   autoSettleDays: 3,
   titleModel: Option.none(),
@@ -48,7 +38,6 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
 
 const { fields } = ServerSettings;
 
-/** Each setting's stored JSON codec, as the `settings` table holds it. */
 export const ServerSettingsCodecs = {
   autoSettleDays: Schema.fromJsonString(fields.autoSettleDays),
   titleModel: Schema.fromJsonString(fields.titleModel),
@@ -61,7 +50,6 @@ const Row = Schema.Struct({ key: Schema.String, value_json: Schema.String });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
 
-/** One stored value, or `fallback` when it is absent or no longer decodes. */
 const readValue = <A>(
   key: string,
   codec: Schema.Codec<A, string>,
@@ -81,7 +69,6 @@ const readValue = <A>(
       ),
   });
 
-/** Every setting as its row: key and encoded JSON. */
 const encodeRows = Effect.fnUntraced(function* (settings: ServerSettings) {
   const rows: ReadonlyArray<readonly [string, string]> = [
     [
@@ -119,7 +106,6 @@ const encodeRows = Effect.fnUntraced(function* (settings: ServerSettings) {
   return rows;
 });
 
-/** The patch's present values over `current`. */
 export const applySettingsPatch = (
   current: ServerSettings,
   patch: SettingsPatch
@@ -143,19 +129,15 @@ export const applySettingsPatch = (
   ),
 });
 
-/** The server-owned settings in `cairn.sqlite`. */
 export class SettingsStore extends Context.Service<
   SettingsStore,
   {
-    /** The current settings, defaults filling any that were never set. */
     readonly get: Effect.Effect<ServerSettings, SettingsStoreError>;
-    /** Applies the patch's present keys in one transaction and returns the result. */
     update(
       patch: SettingsPatch
     ): Effect.Effect<ServerSettings, SettingsStoreError>;
   }
 >()("cairn/server/models/SettingsStore") {
-  /** Reads and writes `settings` through the ambient `SqlClient`. */
   static readonly layerNoDeps = Layer.effect(
     SettingsStore,
     Effect.gen(function* () {
@@ -254,18 +236,11 @@ export class SettingsStore extends Context.Service<
     })
   );
 
-  /** Over a fresh migrated in-memory `cairn.sqlite`, for tests and judges that build a brain. */
   static readonly layerTest = SettingsStore.layerNoDeps.pipe(
     Layer.provide(Database.layerTest(migrations))
   );
 }
 
-/**
- * The brain's settings, over `DatabaseLive`: the reference the brain's tools, the settings RPCs
- * and the entry points provide. `SettingsStore.layerNoDeps` is for assemblies over their own
- * `SqlClient` (the shell store, test brains); over the one production database the memo map builds
- * its one reference once, so both are one store.
- */
 export const SettingsLive = SettingsStore.layerNoDeps.pipe(
   Layer.provide(DatabaseLive)
 );

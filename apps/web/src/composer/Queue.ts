@@ -1,9 +1,3 @@
-// The inputs waiting in a thread's queue, read from pi-durable's `pi.inbox` document in the
-// projected view. An item is a steer or a follow-up with the user's content; writes (display-only
-// entries) are not the user's and are not shown, nor are the parts the brain added for
-// attachments. Anything this build cannot read is skipped, so a newer brain never breaks the
-// composer.
-
 import { isAddedUserPart } from "@cairn/protocol/Attachments";
 import { SubmissionId } from "@cairn/protocol/Ids";
 import { Array, Option, Schema } from "effect";
@@ -29,11 +23,9 @@ const decodeItem = Schema.decodeUnknownOption(InboxItem);
 
 const decodeTextPart = Schema.decodeUnknownOption(TextPart);
 
-/** One queued input as the composer lists it. */
 export interface QueuedInput {
   readonly submissionId: SubmissionId;
   readonly mode: "steer" | "followUp";
-  /** The input's text, or a note when it carries only attachments. */
   readonly text: string;
 }
 
@@ -48,7 +40,6 @@ const contentText = (content: typeof UserContent.Type): string => {
     .join("\n");
 };
 
-/** The user inputs waiting in a thread's `pi.inbox` document, oldest first. */
 export const queuedInputs = (
   inbox: Option.Option<Schema.Json>
 ): ReadonlyArray<QueuedInput> =>

@@ -1,9 +1,3 @@
-// Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
-// packages/shared/src/searchRanking.test.ts, apps/web/src/components/chat/modelPickerSearch.test.ts
-// and modelPickerKeys.test.ts. Changed: a model is a pi provider and model id, so the catalog's
-// sub-provider became the provider's name; legacy section keys are gone. MIT License, Copyright
-// (c) 2026 T3 Tools Inc.; the full notice is in ModelSearch.ts.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 

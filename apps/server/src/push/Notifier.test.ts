@@ -1,11 +1,3 @@
-// Judges the notifier on a migrated in-memory cairn.sqlite with the real shell store, against a fake
-// push service that answers each endpoint as the test scripts it: a run that ends is pushed once to
-// every device (201), 429 and 5xx are resent with a doubling delay, 404 and 410 delete the
-// subscription, the same run seen twice (or after a restart) is pushed once, a page showing the
-// thread suppresses the push, short successful runs stay quiet, the payload stays under 3.5 KB, and
-// Executor's needs-sign-in push goes out once per lapse. Ported in part from cairn-v1
-// apps/server/test/push.test.ts at 1a5cd4a (the retry and removal cases).
-
 import { EntryId, RunId } from "@cairn/protocol/Ids";
 import type { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import type { PushSubscriptionInput } from "@cairn/protocol/Push";
@@ -57,10 +49,8 @@ import { PushEndpointRule, PushSubscriptions } from "./PushSubscriptions.ts";
 import { RequestRecords } from "./RequestRecords.ts";
 import { WebPush } from "./WebPush.ts";
 
-/** 2026-10-22T12:00:00Z. */
 const NOW = 1_792_670_400_000;
 
-/** Creates thread `n` in `projectId` as its project thread, a root the badge counts. */
 const projectThreadIn = (projectId: ProjectId, n: number) =>
   ThreadCreate.make({
     ...createThread(projectId, n),
@@ -71,7 +61,6 @@ const decodeMessage = Schema.decodeUnknownSync(
   Schema.fromJsonString(PushMessage)
 );
 
-/** One POST the fake push service saw. */
 interface Attempt {
   readonly endpoint: string;
   readonly at: number;
@@ -79,7 +68,6 @@ interface Attempt {
   readonly message: string;
 }
 
-/** A push service that answers each endpoint's `n`th attempt as `answer` says, and records it. */
 const fakePushService = (
   answer: (endpoint: string, attempt: number) => number
 ) => {
@@ -143,7 +131,6 @@ const subscribe = (...names: ReadonlyArray<string>) =>
     }
   }).pipe(allowTestEndpoints);
 
-/** Lets the notifier's fibers run until `done` holds (no time passes). */
 const waitUntil = (done: () => boolean) =>
   Effect.gen(function* () {
     for (let turn = 0; turn < 2000 && !done(); turn += 1) {
@@ -155,7 +142,6 @@ const waitUntil = (done: () => boolean) =>
     }
   });
 
-/** Lets the notifier's fibers run a while without waiting for anything. */
 const idle = waitUntil(() => false);
 
 const at = (millis: number) => DateTime.makeUnsafe(millis);
@@ -176,7 +162,6 @@ const nextCommandId = () => {
   return testCommandId(50_000 + commandCounter);
 };
 
-/** Makes thread `n` in a fresh project `n`, as its project thread, so the badge counts it. */
 const makeThread = (n: number) =>
   Effect.gen(function* () {
     const sink = yield* EventSink;
@@ -199,7 +184,6 @@ const patchThread = (threadId: ThreadId, patch: Partial<ThreadActivityPatch>) =>
     )
   );
 
-/** The projector's commits for a run: it starts at `startedAt`, then ends at `endedAt`. */
 const runOnce = (
   threadId: ThreadId,
   options: {
@@ -243,7 +227,6 @@ const runOnce = (
     });
   });
 
-/** Runs `body` at NOW with the store, the fake push service and a running notifier. */
 const withNotifier = <A, E, R>(
   service: ReturnType<typeof fakePushService>,
   body: Effect.Effect<A, E, R>
@@ -311,7 +294,6 @@ const messagesTo = (attempts: ReadonlyArray<Attempt>, endpoint: string) =>
       : []
   );
 
-/** When each attempt to `name` happened, in milliseconds after NOW. */
 const attemptTimes = (attempts: ReadonlyArray<Attempt>, name: string) =>
   attempts.flatMap((attempt) =>
     attempt.endpoint.endsWith(`/${name}`) ? [attempt.at - NOW] : []
@@ -497,8 +479,6 @@ describe(Notifier, () => {
           const failed = yield* makeThread(2);
           const reconciled = yield* ReconciledEnds;
 
-          // Both runs started an hour ago and ended unseen before a crash; the boot reconcile, with
-          // no time kept for either end, dates both now.
           yield* reconciled.record(ended, at(NOW));
           yield* reconciled.record(failed, at(NOW));
           yield* runOnce(ended, { startedAt: NOW - 3_600_000, endedAt: NOW });
@@ -509,12 +489,10 @@ describe(Notifier, () => {
           });
           yield* waitUntil(() => service.attempts.length >= 1);
 
-          // A later commit on the thread that did not fail still shows the same end.
           yield* patchThread(ended, { queueLength: Option.some(1) });
           yield* idle;
           yield* Notifier.use((notifier) => notifier.settle);
 
-          // The failure pushes as a failure, with no duration; the other end does not push.
           assert.deepStrictEqual(
             messagesTo(service.attempts, "phone").map((message) => [
               message.title,
@@ -556,11 +534,9 @@ describe(Notifier, () => {
           yield* runOnce(threadId, { startedAt: NOW - 60_000, endedAt: NOW });
           yield* waitUntil(() => service.attempts.length >= 1);
 
-          // A later commit on the same thread (the queue changed) shows the same run end.
           yield* patchThread(threadId, { queueLength: Option.some(1) });
           yield* idle;
 
-          // And the event log replayed by hand, as after a crash before the cursor moved.
           const events = yield* EventStore;
           const notifier = yield* Notifier;
           const latest = yield* events.latestSequence;
@@ -612,7 +588,6 @@ describe(Notifier, () => {
 
           assert.strictEqual(service.attempts.length, 0);
 
-          // The page goes away; a later change on the thread must not push the old result.
           yield* presence.report({
             deviceId: "laptop-device-1",
             visible: false,
@@ -843,7 +818,6 @@ describe(Notifier, () => {
         yield* TestClock.setTime(NOW);
         yield* subscribe("phone");
 
-        // A run that ended before push existed.
         const old = yield* makeThread(1);
 
         yield* runOnce(old, { startedAt: NOW - 60_000, endedAt: NOW - 1000 });
@@ -884,7 +858,6 @@ describe(Notifier, () => {
 
         assert.strictEqual(cursor[0]?.sequence, yield* events.latestSequence);
 
-        // While the notifier is down a third run ends; the restarted notifier pushes it, and only it.
         const later = yield* makeThread(3);
 
         yield* runOnce(later, { startedAt: NOW - 60_000, endedAt: NOW });

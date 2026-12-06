@@ -1,10 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, packages/shared/src/composerTrigger.test.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Changed: the currency-symbol skill cases are now a
-// literal `$` only (the other symbols must not trigger), and Cairn's own cases for `/` at a line
-// start, `@` searches and the stale-range refusal are added, and the price cases of t3code's later
-// fix (1ee02417, ported from the review's description; see ComposerTrigger.ts). MIT License, Copyright (c) 2026 T3
-// Tools Inc.; the full notice is in ComposerTrigger.ts.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 

@@ -1,14 +1,3 @@
-// The Claude bridge as one Effect service: the `claude-bridge` pi-ai provider, the conversations
-// behind it, and the controls the brain needs. Ported in intent from cairn-v1 apps/server/src/Claude.ts
-// and the ClaudeBridge class of apps/server/src/claude/conversation.ts at
-// 1a5cd4a56e84bfb187940428d144b584d2e084b0 (Cairn's own code). Changed: conversations live in an
-// `RcMap` keyed by pi's provider session id, with a cap on live children and an idle time to live;
-// the cwd arrives through `noteConversation` (a `beforeRequest` hook) instead of stream metadata;
-// generation permits come from `ClaudeSlots`; plan-window readings are a stream for `ClaudeUsage`.
-//
-// Cairn never reads, copies or proxies Claude Code's OAuth token: the login is whatever the `claude`
-// binary has in `~/.claude`.
-
 import { realpath } from "node:fs/promises";
 
 import type { Message, Provider } from "@earendil-works/pi-ai";
@@ -44,65 +33,40 @@ import { ClaudeSettings } from "./ClaudeSettings.ts";
 import { ClaudeSlots } from "./ClaudeSlots.ts";
 import { emptyUsage } from "./ClaudeTokens.ts";
 
-/** Where a conversation runs, and which thread it belongs to, as the brain noted it. */
-
-/** How many conversations' working folders are remembered; older notes are dropped first. */
 export const PLACES_KEPT = 500;
 
-/** How many tool calls the bridge answered itself are remembered; older ones are dropped first. */
 const RELEASED_KEPT = 500;
 
 export interface ConversationNote {
-  /** The conversation's working directory; the bridge resolves it to its realpath. */
   readonly cwd: string;
   readonly threadId: Option.Option<string>;
 }
 
-/** A conversation started or stopped waiting for a generation permit. */
 export interface OfferedSlot {
   readonly sessionId: string;
   readonly threadId: Option.Option<string>;
   readonly waiting: boolean;
 }
 
-/** The Claude bridge. */
 export class Claude extends Context.Service<
   Claude,
   {
-    /** The `claude-bridge` provider, for `ModelRuntime.registerNativeProvider`. */
     readonly provider: Provider;
-    /**
-     * Records where pi's conversation `sessionId` runs. Called before every request attempt; a cwd
-     * that differs from a reply's stamp opens a fresh session.
-     */
     noteConversation(
       sessionId: string,
       note: ConversationNote
     ): Effect.Effect<void>;
-    /**
-     * Kills the child of `sessionId` for a run stopped at `stoppedAt` (epoch millis), unless a
-     * later run has it: a provider call is open on it (that call ends by its own abort signal), or
-     * it has been held on a tool call since after the stop. A held tool call outlives its
-     * generation, so a stop reaches a held child only this way, or by the held time to live. The
-     * session is forked on its next call.
-     */
     abortConversation(
       sessionId: string,
       stoppedAt: number
     ): Effect.Effect<void>;
-    /** Shutdown has begun: an `AbortError` from now on means close, leaving sessions resumable. */
     readonly beginClosing: Effect.Effect<void>;
-    /** Every plan-window reading a child reports; `ClaudeUsage` merges them. */
     readonly rateLimits: Stream.Stream<RateLimitInfo>;
-    /** Who waits for a generation permit, with the thread when the brain noted it. */
     readonly offered: Stream.Stream<OfferedSlot>;
-    /** Whether `sessionId` has a live child now. */
     hasChild(sessionId: string): Effect.Effect<boolean>;
-    /** The pinned Agent SDK's version. */
     readonly sdkVersion: string;
   }
 >()("cairn/bridge/Claude") {
-  /** The bridge over the services it reads; the composition root provides them. */
   static readonly layerNoDeps = Layer.effect(
     Claude,
     Effect.gen(function* () {
@@ -117,7 +81,6 @@ export class Claude extends Context.Service<
         new Map()
       );
 
-      // Tool calls the bridge answered in pi's place, kept here so they outlive their conversation.
       const released = yield* Ref.make<ReadonlySet<string>>(new Set());
 
       const closing = yield* Ref.make(false);
@@ -156,17 +119,10 @@ export class Claude extends Context.Service<
         capacity: settings.liveChildren,
       });
 
-      // Calls in flight per conversation, and when each was last used. The map's capacity counts
-      // idle entries too (a conversation keeps its child for `idleTimeToLive`), so a new
-      // conversation at the cap evicts the least recently used idle one instead of failing, as
-      // the idle time to live would have later. A held tool call keeps its call in flight, so it
-      // is never evicted; its child's held time to live ends it instead (`ClaudeSettings`).
       const usage = yield* Ref.make(
         new Map<string, { readonly inFlight: number; readonly at: number }>()
       );
 
-      // An idle entry whose conversation the map already let go of is dropped, so the map holds
-      // live conversations only, not every session id ever seen (T52).
       const touch = (sessionId: string, delta: number) =>
         Effect.gen(function* () {
           const live = new Set(yield* RcMap.keys(conversations));
@@ -275,9 +231,6 @@ export class Claude extends Context.Service<
 
           const sessionId = options?.sessionId;
 
-          // Summarizer calls, and calls with no session to join, are one-shots in their own child.
-          // Each holds a one-shot permit while it runs (`ClaudeSlots`); a stop while it waits
-          // for one ends it at once, with no child started.
           if (options?.cacheRetention === "none" || sessionId === undefined) {
             const place = yield* placeOf(sessionId ?? "");
 
@@ -345,9 +298,6 @@ export class Claude extends Context.Service<
           );
         });
 
-      // Nobody joins the call's fiber, so whatever ends it early (a defect before a child is
-      // attached, or the bridge closing) must still end pi's stream, or the generation waits
-      // forever with no child for the stall watchdog to watch. An ended stream ignores the push.
       const call: ClaudeCall = (model, context, options, sink) => {
         run(
           handle(model, context, options, sink).pipe(
@@ -373,7 +323,6 @@ export class Claude extends Context.Service<
           async () => await realpath(note.cwd)
         ).pipe(Effect.orElseSucceed(() => note.cwd));
 
-        // The newest notes, at most `PLACES_KEPT`: a conversation is noted again before each call.
         yield* Ref.update(places, (all) => {
           const next = new Map(all);
 
@@ -458,7 +407,6 @@ export class Claude extends Context.Service<
     })
   );
 
-  /** The bridge on the real Agent SDK, with the default slots, login, and one-shot layers. */
   static readonly layer = this.layerNoDeps.pipe(
     Layer.provide([
       ClaudeSdk.layer,
@@ -468,7 +416,6 @@ export class Claude extends Context.Service<
     ])
   );
 
-  /** The bridge on a scripted Claude Code; needs `ClaudeSdkScripts`. */
   static readonly layerTest = this.layerNoDeps.pipe(
     Layer.provide([
       ClaudeSdk.layerTest,

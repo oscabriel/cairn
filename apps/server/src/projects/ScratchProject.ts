@@ -1,33 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/project/ManagedProjectFolders.ts
-// (`folderWords`, `claimFreeFolder`, `ensureScratchProject`, `folderForThread`) at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the hidden "No project" project rooted at
-// `<data>/scratch`, created on first need and reused when a racing creator won; one folder per
-// thread named `<YYYY-MM-DD>-<first five words>-<id suffix>`, claimed by a non-recursive mkdir so two
-// racers never share one (fallbacks: the full id, then a random suffix). Changed: the project is
-// registered through the shell store with a fixed command id, so concurrent callers collapse onto
-// one receipt, and a fresh id only when the user deleted the first; no icon; no named projects;
-// no `git init` (scratch threads get no per-turn diff); no work-tree probe, because the data folder
-// lives under `~/.local/share` and never inside a checkout. Added for the scratch thread (the user,
-// 2026-10-29): clearing a thread removes the folders its id claims, and a boot repair removes every
-// folder whose thread is gone, both read from the folder's name, since the shell keeps no cwd.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import path from "node:path";
 
 import { CommandId, ProjectId } from "@cairn/protocol/Ids";
@@ -51,18 +21,14 @@ import { ProjectRegister } from "../shell/ShellCommands.ts";
 import { ThreadRows } from "../shell/ThreadRows.ts";
 import { Projects } from "./Projects.ts";
 
-/** The title the scratch project carries; the sidebar shows its threads as "no project". */
 export const SCRATCH_PROJECT_TITLE = "No project";
 
-/** The command that registers the first scratch project. Every caller sends this one id. */
 export const SCRATCH_COMMAND_ID = CommandId.make(
   "019a0000-0000-7000-8000-000005c7a7c0"
 );
 
-/** The id of the first scratch project. */
 export const SCRATCH_PROJECT_ID = ProjectId.make("prj_scratch");
 
-/** The scratch project or a thread's scratch folder could not be made. */
 export class ScratchError extends Schema.TaggedError<ScratchError>()(
   "ScratchError",
   {
@@ -73,7 +39,6 @@ export class ScratchError extends Schema.TaggedError<ScratchError>()(
   }
 ) {}
 
-/** Up to five lowercase words of `text`, joined by `-`, at most 48 characters. */
 export const folderWords = (text: string) =>
   text
     .toLowerCase()
@@ -84,7 +49,6 @@ export const folderWords = (text: string) =>
     .slice(0, 48)
     .replace(/-+$/u, "");
 
-/** The id part a thread puts in its folder's name: its id, lowercase, with no dashes. */
 const idPartOf = (threadId: ThreadId) =>
   threadId.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
 
@@ -94,11 +58,6 @@ const SHORT_ID = /^[0-9a-f]{8}$/u;
 
 const COLLISION_SUFFIX = /^[0-9a-f]{6}$/u;
 
-/**
- * Which thread a folder `folderForThread` named was claimed for, read from its name: the full id
- * part (`...-<32 hex>`, or `...-<32 hex>-<6 hex>` after a collision) or its last eight characters
- * (`...-<8 hex>`). None for a name it never makes, which is left alone.
- */
 export const folderClaimant = (
   name: string
 ): Option.Option<{ readonly kind: "full" | "short"; readonly id: string }> => {
@@ -121,7 +80,6 @@ export const folderClaimant = (
   return Option.none();
 };
 
-/** Whether the thread whose id part is `idPart` could have claimed a folder with this claimant. */
 const claims = (
   idPart: string,
   claimant: { readonly kind: "full" | "short"; readonly id: string }
@@ -130,7 +88,6 @@ const claims = (
     ? idPart === claimant.id
     : idPart.endsWith(claimant.id);
 
-/** Whether any of the `kept` id parts could have claimed a folder with this claimant. */
 const keptBy =
   (kept: ReadonlySet<string>) =>
   (claimant: { readonly kind: "full" | "short"; readonly id: string }) =>
@@ -144,46 +101,22 @@ const folderFailure = (folder: string) => (cause: unknown) =>
     cause,
   });
 
-/** The hidden project behind threads that have no project, and their folders. */
 export class ScratchProject extends Context.Service<
   ScratchProject,
   {
-    /** `<data>/scratch`, the scratch project's root. */
     readonly root: string;
-    /**
-     * The live scratch project, registered on first need. Concurrent callers get the same one.
-     * Fails with `ScratchError` when its folder or its row cannot be made.
-     */
     readonly ensure: Effect.Effect<ProjectShell, ScratchError>;
-    /**
-     * Claims a new folder under the scratch root for a thread, named from the date, the first words
-     * of `text` and the thread id. Racing threads never get the same folder.
-     */
     folderForThread(
       threadId: ThreadId,
       text: string
     ): Effect.Effect<string, ScratchError>;
-    /**
-     * Removes a folder `folderForThread` claimed for a thread that never came to be. Only a folder
-     * directly under the scratch root is removed; any other path, or one already gone, is left.
-     */
     releaseFolder(folder: string): Effect.Effect<void, ScratchError>;
-    /**
-     * Removes the folders `threadId` claimed (read from their names) that no thread still in the
-     * shell could have claimed: a cleared scratch thread's folder. Returns the folders removed.
-     */
     releaseThread(
       threadId: ThreadId
     ): Effect.Effect<ReadonlyArray<string>, ScratchError>;
-    /**
-     * The boot repair: removes every folder under the scratch root whose thread is gone (deleted,
-     * cleared, or never made), keeping any a live or archived scratch thread could have claimed and
-     * any whose name `folderForThread` never makes. Returns the folders removed.
-     */
     readonly repair: Effect.Effect<ReadonlyArray<string>, ScratchError>;
   }
 >()("cairn/server/projects/ScratchProject") {
-  /** Needs `ServerConfig`, `FileSystem`, `Projects`, `ThreadRows` and `EventSink`. */
   static readonly layerNoDeps = Layer.effect(
     ScratchProject,
     Effect.gen(function* () {
@@ -220,8 +153,6 @@ export class ScratchProject extends Context.Service<
           ? SCRATCH_PROJECT_ID
           : ProjectId.make(`prj_scratch_${commandId.replaceAll("-", "")}`);
 
-        // A refusal means another caller registered a scratch project first (or the fixed command
-        // was answered before); the caller looks the live one up again either way.
         yield* sink
           .commitCommand(
             ProjectRegister.make({
@@ -235,9 +166,9 @@ export class ScratchProject extends Context.Service<
           )
           .pipe(
             Effect.catchTags({
-              // oxlint-disable-next-line automation/no-silent-error-swallow -- another caller registered first; see above
+              // oxlint-disable-next-line automation/no-silent-error-swallow
               ProjectWorkspaceConflictError: () => Effect.void,
-              // oxlint-disable-next-line automation/no-silent-error-swallow -- the fixed command was answered before; see above
+              // oxlint-disable-next-line automation/no-silent-error-swallow
               ShellCommandConflict: () => Effect.void,
               ShellCommandInvalid: (failure) =>
                 Effect.fail(storeFailure(failure)),
@@ -251,8 +182,6 @@ export class ScratchProject extends Context.Service<
       const ensure = Effect.gen(function* () {
         yield* makeRoot;
 
-        // The first attempt sends the fixed command; a deleted scratch project has spent it, so a
-        // second attempt registers a fresh one.
         for (const first of [true, false, false]) {
           const found = yield* active;
 
@@ -338,8 +267,6 @@ export class ScratchProject extends Context.Service<
         }
       );
 
-      // The id parts of the live scratch project's threads that are not deleted (archived ones
-      // included, since they can come back); none when the scratch project itself was deleted.
       const keptIdParts = Effect.gen(function* () {
         const project = yield* active;
 
@@ -354,7 +281,6 @@ export class ScratchProject extends Context.Service<
         return new Set(rows.map((row) => idPartOf(row.shell.id)));
       });
 
-      // Removes each folder directly under the root whose name names a claimant `remove` picks.
       const removeFolders = Effect.fnUntraced(function* (
         remove: (claimant: {
           readonly kind: "full" | "short";
@@ -432,10 +358,6 @@ export class ScratchProject extends Context.Service<
   );
 }
 
-/**
- * The boot repair (a `bootRepair` entry in `BootRepairs.ts`): removes scratch folders whose thread
- * is gone, as a clear that a crash cut off between its commit and its folder removal would leave.
- */
 export const repairScratchFoldersAtBoot = Effect.gen(function* () {
   const removed = yield* (yield* ScratchProject).repair;
 

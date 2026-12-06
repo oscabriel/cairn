@@ -1,39 +1,3 @@
-// Claude's plan windows and the Claude Code login, from two sources: the usage probe (`ClaudeSdk.probe`,
-// a child that sends no prompt) and every `rate_limit_event` a turn reports. Windows merge by id, so a
-// sparse event leaves the windows it does not name as they were. The service also provides the real
-// `ClaudeAccount` (the login the probe read) and resizes `ClaudeSlots` from the weekly window.
-//
-// Ported from cairn-v1 apps/server/src/{ClaudeUsage.ts, Usage.ts} at
-// 1a5cd4a56e84bfb187940428d144b584d2e084b0 (Cairn's own code): the normalization (fraction versus
-// percent, epoch seconds versus ISO), the login rules, "unknown, never zero", and the probe cadence.
-// Window ids, labels, `windowDurationMins`, the overage-included naming rule and the `monthly_spend`
-// window are ported from pingdotgg/t3code apps/server/src/provider/claudeUsageLimits.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Changed: Effect Schema decoding of the probe's answer
-// (a shape change reads as unknown), times as epoch milliseconds from `Clock`, single flight as a
-// shared `Deferred`, the slot policy, and the wire projection onto `@cairn/protocol`'s `ProviderUsage`.
-//
-// MIT License
-//
-// Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
 import type {
   PlanWindow,
   ProviderUsage,
@@ -68,44 +32,30 @@ import { ClaudeSettings } from "./ClaudeSettings.ts";
 import { ClaudeSlots, DEFAULT_SLOTS } from "./ClaudeSlots.ts";
 import { ClaudeSummary } from "./ClaudeSummary.ts";
 
-/** How long one probe may take, start to close. v1 measured about 450 ms. */
 export const PROBE_TIMEOUT = Duration.seconds(10);
 
-/** A watcher arriving this long after the last probe started starts a new one. */
 export const STALE_PROBE = Duration.seconds(60);
 
-/** The probe's period while a client watches or a Claude turn ran within it. */
 export const PROBE_EVERY = Duration.minutes(5);
 
-/** While no probe could read the login, the first retry waits this long, doubling up to `PROBE_EVERY`. */
 export const RETRY_UNKNOWN_LOGIN = Duration.seconds(10);
 
-/** Above this weekly use (percent), fewer children may generate at once. */
 export const WEEKLY_SLOT_THRESHOLD = 80;
 
-/** The generation permits while the weekly window is above the threshold. */
 export const REDUCED_SLOTS = 2;
 
-/** The account-wide weekly window the slot policy reads. */
 const WEEKLY_WINDOW_ID = "seven_day";
 
-// --- Windows ---
-
-/** What a window measures. */
 export type UsageWindowKind = "session" | "weekly" | "monthly";
 
-/** One plan window as the bridge knows it. Percent is 0 to 100; times are epoch milliseconds. */
 export interface UsageWindow {
-  /** A stable key: `five_hour`, `seven_day`, `seven_day_<model>` or `monthly_spend`. */
   readonly id: string;
   readonly kind: UsageWindowKind;
   readonly label: string;
   readonly windowDurationMins: Option.Option<number>;
   readonly usedPercent: number;
   readonly resetsAt: Option.Option<number>;
-  /** When the reading that set this window was taken. */
   readonly observedAt: number;
-  /** True once Claude refused a request because this window is spent. */
   readonly exhausted: boolean;
 }
 
@@ -125,21 +75,14 @@ const ACCOUNT_WINDOWS: ReadonlyMap<
   ["seven_day", { kind: "weekly", label: "Weekly", mins: WEEK_MINS }],
 ]);
 
-/**
- * The event names the overage-included bucket by type, while the probe names it by the model's
- * display name; the probe records the name and the event mapper reuses it.
- */
 const OVERAGE_INCLUDED_EVENT_TYPE = "seven_day_overage_included";
 
-/** The display name of the overage-included model bucket, as the last probe saw it. */
 export interface ScopedNames {
   readonly overageIncluded: Option.Option<string>;
 }
 
-/** No probe has named a bucket yet. */
 export const NO_SCOPED_NAMES: ScopedNames = { overageIncluded: Option.none() };
 
-/** A utilization as 0 to 100 from a known unit, clamped. */
 export const usedPercent = (
   value: number,
   unit: "fraction" | "percent"
@@ -149,16 +92,11 @@ export const usedPercent = (
   return Math.min(100, Math.max(0, percent));
 };
 
-/**
- * A reset time in epoch milliseconds from an epoch number: seconds unless it is too large to be (the
- * magnitude rule; seconds stay below 1e12 until the year 33658).
- */
 export const resetsAtFromEpoch = (value: number): Option.Option<number> =>
   Number.isFinite(value) && value > 0
     ? Option.some(Math.round(value < 1e12 ? value * 1000 : value))
     : Option.none();
 
-/** A reset time in epoch milliseconds from an ISO 8601 string. */
 export const resetsAtFromIso = (
   value: string | null | undefined
 ): Option.Option<number> =>
@@ -204,11 +142,6 @@ const scopedWindow = (
   exhausted: false,
 });
 
-/**
- * Merges windows by id: an update replaces the window it names unless the known one was observed
- * later (a probe that started before a rejection never undoes it), and leaves the others, in
- * first-seen order.
- */
 export const mergeWindows = (
   current: ReadonlyArray<UsageWindow>,
   update: ReadonlyArray<UsageWindow>
@@ -225,8 +158,6 @@ export const mergeWindows = (
 
   return [...byId.values()];
 };
-
-// --- The probe's answer ---
 
 const Utilization = Schema.optional(Schema.NullOr(Schema.Finite));
 
@@ -264,7 +195,6 @@ const ProbeUsage = Schema.Struct({
           })
         )
       ),
-      // Untyped in the pinned SDK; decoded on its own below so a change drops only the spend row.
       spend: Schema.optional(Schema.Unknown),
     })
   ),
@@ -298,7 +228,6 @@ const decodeSpendBudget = Schema.decodeUnknownOption(SpendBudget);
 
 const decodeProbeAccount = Schema.decodeUnknownOption(ProbeAccount);
 
-/** A decoded number that is present (the schemas already refuse non-finite ones). */
 const isFiniteNumber = (value: number | null | undefined): value is number =>
   Predicate.isNumber(value) && Number.isFinite(value);
 
@@ -310,7 +239,6 @@ const percentOfAmounts = (
     ? Option.some(usedPercent((used / limit) * 100, "percent"))
     : Option.none();
 
-/** The monthly spend as a percent of its limit: the spend budget first, then extra usage. */
 const spendPercent = (limits: ProbeLimits): Option.Option<number> => {
   const fromBudget = Option.flatMap(decodeSpendBudget(limits.spend), (spend) =>
     spend.enabled &&
@@ -340,14 +268,12 @@ const spendPercent = (limits: ProbeLimits): Option.Option<number> => {
   );
 };
 
-/** Which login the `claude` binary has, as the probe read it. */
 export type UsageLogin =
   | { readonly kind: "firstParty"; readonly plan: Option.Option<string> }
   | { readonly kind: "none" }
   | { readonly kind: "thirdParty"; readonly apiProvider: string }
   | { readonly kind: "unknown"; readonly reason: string };
 
-/** The login as `ClaudeAccount` reports it: only a definite answer refuses turns. */
 export const accountLogin = (login: UsageLogin): ClaudeLogin => {
   if (login.kind === "firstParty") {
     return "loggedIn";
@@ -356,10 +282,6 @@ export const accountLogin = (login: UsageLogin): ClaudeLogin => {
   return login.kind === "unknown" ? "unknown" : "loggedOut";
 };
 
-/**
- * The login in the probe's account. Threads need a first-party Anthropic login: `apiProvider`
- * `firstParty` (or absent, from a CLI that predates it) with some token. Silence is not disproof.
- */
 export const loginOf = ({ account }: RawProbe): UsageLogin => {
   if (account === null || account === undefined) {
     return {
@@ -404,25 +326,18 @@ export const loginOf = ({ account }: RawProbe): UsageLogin => {
   });
 };
 
-/** What the plan windows read as. `unknown` is a value, never zero. */
 export type UsageState = "ok" | "limited" | "unavailable" | "unknown";
 
-/** Everything the bridge knows about Claude's plan and login. */
 export interface ClaudeUsageReading {
   readonly login: UsageLogin;
-  /** The child's API key source as the probe's account reported it; `none` on a subscription login. */
   readonly apiKeySource: Option.Option<string>;
   readonly state: UsageState;
-  /** Why the state is unknown or unavailable. */
   readonly reason: Option.Option<string>;
-  /** The subscription: `pro`, `max`, `team`, `enterprise`. */
   readonly plan: Option.Option<string>;
   readonly windows: ReadonlyArray<UsageWindow>;
-  /** When a probe last answered. */
   readonly checkedAt: Option.Option<number>;
 }
 
-/** Before any probe. */
 export const INITIAL_READING: ClaudeUsageReading = {
   login: { kind: "unknown", reason: "no probe has read the login yet" },
   apiKeySource: Option.none(),
@@ -433,7 +348,6 @@ export const INITIAL_READING: ClaudeUsageReading = {
   checkedAt: Option.none(),
 };
 
-/** One probe's answer, read. */
 export interface ProbeReading {
   readonly login: UsageLogin;
   readonly apiKeySource: Option.Option<string>;
@@ -449,10 +363,8 @@ const stateOf = (windows: ReadonlyArray<UsageWindow>): UsageState =>
     ? "limited"
     : "ok";
 
-/** The windows of a probe's `rate_limits`, and the overage-included bucket's display name. */
 interface ProbeWindows {
   readonly windows: ReadonlyArray<UsageWindow>;
-  /** The overage-included bucket's display name, when the probe listed one. */
   readonly overageIncluded: Option.Option<string>;
 }
 
@@ -482,8 +394,6 @@ const probeWindows = (
     }
   }
 
-  // The CLI filters `model_scoped` to the overage-included allowlist (one model today), so the first
-  // entry that drew a row is the one the event's `seven_day_overage_included` refers to.
   let overageIncluded = Option.none<string>();
 
   for (const entry of limits.model_scoped ?? []) {
@@ -519,7 +429,6 @@ const probeWindows = (
   return { windows, overageIncluded };
 };
 
-/** The probe's raw answer, read. A shape it does not know is unknown, never an empty or zero reading. */
 export const readProbe = (raw: RawProbe, observedAt: number): ProbeReading => {
   const fromAccount = loginOf(raw);
 
@@ -530,7 +439,6 @@ export const readProbe = (raw: RawProbe, observedAt: number): ProbeReading => {
 
   const decoded = Option.flatMap(raw.usage, decodeProbeUsage);
 
-  // Plan windows are a claude.ai subscription's, so an answer that has them proves a first-party login.
   const login: UsageLogin =
     fromAccount.kind === "unknown" &&
     Option.isSome(decoded) &&
@@ -594,8 +502,6 @@ export const readProbe = (raw: RawProbe, observedAt: number): ProbeReading => {
     () => accountPlan
   );
 
-  // A claude.ai subscription has plan windows; an answer that names one and still says none is a
-  // CLI that has not read its profile yet, so the windows already known stand.
   if (
     !usage.rate_limits_available &&
     Predicate.isString(usage.subscription_type)
@@ -641,7 +547,6 @@ export const readProbe = (raw: RawProbe, observedAt: number): ProbeReading => {
   };
 };
 
-/** The windows one `rate_limit_event` reports: at most the one it names. Utilization is a fraction. */
 export const eventWindows = (
   info: RateLimitInfo,
   names: ScopedNames,
@@ -675,11 +580,6 @@ export const eventWindows = (
   );
 };
 
-/**
- * A probe reading applied to what is known. An unknown reading keeps windows already known (they show
- * as stale); a reading with windows merges them by id; unavailable replaces everything. A probe that
- * could not tell the login keeps the login known before.
- */
 export const applyReading = (
   current: ClaudeUsageReading,
   reading: ProbeReading,
@@ -724,7 +624,6 @@ export const applyReading = (
   };
 };
 
-/** A probe that answered nothing: the login and the windows are unknown. */
 const failedProbe = (reason: string): ProbeReading => ({
   login: { kind: "unknown", reason },
   apiKeySource: Option.none(),
@@ -735,7 +634,6 @@ const failedProbe = (reason: string): ProbeReading => ({
   names: NO_SCOPED_NAMES,
 });
 
-/** A `rate_limit_event` applied. A rejection marks the state limited until a later reading says otherwise. */
 export const applyEvent = (
   current: ClaudeUsageReading,
   info: RateLimitInfo,
@@ -769,12 +667,6 @@ export const applyEvent = (
   };
 };
 
-/**
- * Whether the windows were read, from the state rather than the check time: a failed probe and an
- * `unavailable` answer both set `checkedAt` with no windows. `unavailable` is `unsupported` when a
- * login answered and has no plan windows (an API key or a third-party provider), and `unreadable`
- * when the CLI is not logged in.
- */
 const readingOf = (reading: ClaudeUsageReading): UsageReading => {
   if (reading.state === "ok" || reading.state === "limited") {
     return "read";
@@ -785,7 +677,6 @@ const readingOf = (reading: ClaudeUsageReading): UsageReading => {
     : "unreadable";
 };
 
-/** The reading as the wire's `ProviderUsage`: a fraction per window, resets and checks as `DateTime`. */
 export const toProviderUsage = (
   reading: ClaudeUsageReading
 ): ProviderUsage => ({
@@ -801,10 +692,6 @@ export const toProviderUsage = (
   checkedAt: Option.map(reading.checkedAt, (at) => DateTime.makeUnsafe(at)),
 });
 
-/**
- * The generation permits the plan allows now: `REDUCED_SLOTS` above `WEEKLY_SLOT_THRESHOLD` percent of
- * the weekly window, else `DEFAULT_SLOTS`; none (leave them) while the weekly window is unknown.
- */
 export const slotsFor = (reading: ClaudeUsageReading): Option.Option<number> =>
   Option.map(
     Option.fromNullishOr(
@@ -819,30 +706,16 @@ const windowsText = (windows: ReadonlyArray<UsageWindow>) =>
     .map((window) => `${window.id}=${Math.round(window.usedPercent)}`)
     .join(" ");
 
-// --- The service ---
-
-/** Claude's plan windows and login. */
 export class ClaudeUsage extends Context.Service<
   ClaudeUsage,
   {
-    /** What is known now. */
     readonly current: Effect.Effect<ClaudeUsageReading>;
-    /** The current reading, then each change. Counts as a watcher while it runs. */
     readonly changes: Stream.Stream<ClaudeUsageReading>;
-    /** The current usage on the wire (`usage.subscribe`), then each change. Counts as a watcher. */
     readonly watch: Stream.Stream<ReadonlyArray<ProviderUsage>>;
-    /** Merges a turn's `rate_limit_event`; a rejection starts one probe. */
     observe(info: RateLimitInfo): Effect.Effect<void>;
-    /** Probes now, or joins the probe already running, and waits until it is applied. */
     readonly probe: Effect.Effect<void>;
   }
 >()("cairn/bridge/ClaudeUsage") {
-  /**
-   * The usage service and the real `ClaudeAccount`. Probes at boot (again while the login stays
-   * unknown), when a watcher arrives and the last probe is stale, every `PROBE_EVERY` while a client
-   * watches or a Claude turn ran within it, and once after a rejection; never on an idle timer.
-   * Resizes `ClaudeSlots` from the weekly window.
-   */
   static readonly layerNoDeps = Layer.effectContext(
     Effect.gen(function* () {
       const sdk = yield* ClaudeSdk;
@@ -855,13 +728,11 @@ export class ClaudeUsage extends Context.Service<
       const inFlight = yield* Ref.make(Option.none<Deferred.Deferred<true>>());
       const lastStartedAt = yield* Ref.make(Option.none<number>());
       const lastTurnAt = yield* Ref.make(Option.none<number>());
-      // When a turn was last rejected: a probe that started before it cannot lift the limit.
       const lastRejectedAt = yield* Ref.make(Option.none<number>());
       const watchers = yield* Ref.make(0);
 
       const probeOptions = {
         cwd: settings.fallbackCwd,
-        // Not quiet: with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC the windows never come back.
         env: childEnv(settings.env, false),
         executable: settings.executable,
       };
@@ -885,7 +756,6 @@ export class ClaudeUsage extends Context.Service<
                 failedProbe(
                   `timed out after ${Duration.toMillis(PROBE_TIMEOUT)} ms`
                 ),
-              // Stamped when the CLI was asked, so a window an event reported since stays newer.
               onSome: (raw) => readProbe(raw, started),
             }),
         });
@@ -899,8 +769,6 @@ export class ClaudeUsage extends Context.Service<
           (at) => at > started
         );
 
-        // A rejection marks the state limited until a later reading says otherwise, and this one
-        // was read before it.
         const next = yield* SubscriptionRef.updateAndGet(
           ref,
           (current): ClaudeUsageReading => {
@@ -941,7 +809,6 @@ export class ClaudeUsage extends Context.Service<
         const [flight, mine] = yield* Ref.modify(inFlight, join);
 
         if (mine) {
-          // In the layer's scope, so a caller that stops waiting never cancels a probe others joined.
           yield* Effect.forkIn(
             runProbe.pipe(
               Effect.ensuring(
@@ -960,8 +827,6 @@ export class ClaudeUsage extends Context.Service<
 
       const probeInBackground = Effect.asVoid(Effect.forkIn(probe, scope));
 
-      // A probe that starts after the one in flight, if any, ends: joining a probe that started
-      // earlier would read the windows from before whatever made the caller ask.
       const probeAfterInFlight = Effect.asVoid(
         Effect.forkIn(
           Effect.gen(function* () {
@@ -1003,7 +868,6 @@ export class ClaudeUsage extends Context.Service<
         );
       });
 
-      // Boot: probe, and keep asking with a growing pause while no probe could read the login.
       yield* Effect.forkIn(
         Effect.gen(function* () {
           let pause = RETRY_UNKNOWN_LOGIN;
@@ -1019,7 +883,6 @@ export class ClaudeUsage extends Context.Service<
         scope
       );
 
-      // The tick: only while someone watches or Claude turns run.
       yield* Effect.forkIn(
         Effect.forever(
           Effect.gen(function* () {
@@ -1033,7 +896,6 @@ export class ClaudeUsage extends Context.Service<
         scope
       );
 
-      // The slot policy: follow the weekly window; a shrink lets running generations finish.
       yield* Effect.forkIn(
         Stream.runForEach(SubscriptionRef.changes(ref), (reading) =>
           Option.match(slotsFor(reading), {
@@ -1072,7 +934,6 @@ export class ClaudeUsage extends Context.Service<
           yield* Ref.set(lastRejectedAt, Option.some(now));
         }
 
-        // Once per rejection: the probe reads the windows around the spent one and when it resets.
         if (info.status === "rejected" && before.state !== "limited") {
           yield* probeAfterInFlight;
         }
@@ -1114,7 +975,6 @@ export class ClaudeUsage extends Context.Service<
     })
   );
 
-  /** Feeds every plan-window reading the bridge's children report into `ClaudeUsage`. */
   static readonly feed = Layer.effectDiscard(
     Effect.gen(function* () {
       const claude = yield* Claude;
@@ -1126,10 +986,6 @@ export class ClaudeUsage extends Context.Service<
     })
   );
 
-  /**
-   * The whole bridge over a `ClaudeSdk`: `Claude` with the real login, one-shot summaries, the usage
-   * service and its feed, sharing one `ClaudeSlots`.
-   */
   static readonly layerBridgeNoDeps = ClaudeUsage.feed.pipe(
     Layer.provideMerge(Claude.layerNoDeps),
     Layer.provideMerge(
@@ -1138,7 +994,6 @@ export class ClaudeUsage extends Context.Service<
     Layer.provideMerge(ClaudeSlots.layer)
   );
 
-  /** The whole bridge on the real Agent SDK: what a composition root provides. */
   static readonly layerBridge = ClaudeUsage.layerBridgeNoDeps.pipe(
     Layer.provideMerge(ClaudeSdk.layer)
   );

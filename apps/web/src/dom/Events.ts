@@ -1,8 +1,3 @@
-// Browser DOM event streams and imperative selector helpers for Subscriptions and Commands.
-// Used where `HtmlSubscription` does not expose a specific target event (such as `window`
-// `storage` / `pageshow`, `visualViewport`, or `navigator.serviceWorker`) or where a Command
-// focuses or scrolls an element reached by selector across components.
-
 import { Effect, Option, Queue, Stream } from "effect";
 
 interface TypedEventTarget<Map> {
@@ -63,7 +58,6 @@ const subscribeTarget = <T, K extends keyof EventMapFor<T> & string, A>(
     );
   });
 
-/** Streams filtered messages from a DOM EventTarget listener, removing it on stream close. */
 export const streamFromEventFilterMap = <
   T extends
     | Window
@@ -87,10 +81,6 @@ export const streamFromEventFilterMap = <
     options.filterMapEvent
   );
 
-/**
- * Streams filtered messages from a DOM EventTarget listener and calls `preventDefault()` whenever
- * `filterMapEvent` returns `Some`.
- */
 export const streamFromEventFilterMapPreventDefault = <
   T extends
     | Window
@@ -114,7 +104,6 @@ export const streamFromEventFilterMapPreventDefault = <
     options.filterMapEvent
   );
 
-/** Focuses the first `HTMLElement` matching `selector`, if present in the document. */
 export const focusSelector = (selector: string): Effect.Effect<void> =>
   Effect.sync(() => {
     const element = document.querySelector(selector);
@@ -126,7 +115,6 @@ export const focusSelector = (selector: string): Effect.Effect<void> =>
 
 const DEFAULT_SCROLL_INTO_VIEW: ScrollIntoViewOptions = { block: "start" };
 
-/** Scrolls the first element matching `selector` into view, if present in the document. */
 export const scrollIntoViewSelector = (
   selector: string,
   options: ScrollIntoViewOptions = DEFAULT_SCROLL_INTO_VIEW

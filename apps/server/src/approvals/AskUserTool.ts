@@ -1,15 +1,3 @@
-// The `ask_user` tool on pi-durable (briefs note, section 4): it writes a `user-input` record with
-// the questions frozen in its payload, waits for it like any approval, and returns the numbered
-// answers. The rules (arguments, record, result text) are `AskUser.ts`, which the scripted harness
-// shares.
-//
-// It is `replay: "safe"`: the record is keyed by the tool task (`call-<taskId>`), so a rerun after
-// a restart finds its record and waits again, or reads the answer that landed meanwhile (ADR
-// 0013). It is offered to the model only (`callers: ["model"]`): a codemode script that waited on
-// the user would hold its sandbox for as long as the user takes. A stop cancels the record with
-// the run that asked. Routing a child's question to its parent first (ADR 0027) is the question
-// router's; here every question is the user's.
-
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Effect, Option, Result } from "effect";
@@ -35,7 +23,6 @@ import {
 } from "./AskUser.ts";
 import type { QuestionAsk } from "./AskUser.ts";
 
-/** The extension's name in pi-durable's registry. */
 export const ASK_USER_EXTENSION = "cairn.ask-user";
 
 const parameters = Type.Object({
@@ -65,7 +52,6 @@ const refusal = (text: string) => ({
   isError: true,
 });
 
-/** Asks, waits, and reads the settled record back with its answers. */
 const askAndWait = (api: ToolExecutionApi, ask: QuestionAsk) =>
   Effect.gen(function* () {
     const ledger = approvalLedger(api);
@@ -114,7 +100,6 @@ const askAndWait = (api: ToolExecutionApi, ask: QuestionAsk) =>
     })
   );
 
-/** `ask_user` as a pi-durable tool, waiting through `run`. */
 export const askUserTool = (run: DurableRunner) =>
   defineTool({
     name: ASK_USER_TOOL,
@@ -135,10 +120,6 @@ export const askUserTool = (run: DurableRunner) =>
     },
   });
 
-/**
- * The `ask_user` extension, installed at `order` and running through `run`; production passes
- * `ExtensionOrder.askUser` and the extension set's runner.
- */
 export const askUserExtension = (
   order: number,
   run: DurableRunner
@@ -150,10 +131,6 @@ export const askUserExtension = (
   }),
 });
 
-/**
- * The installed set's `ask_user`: at its order key, running on the context of the layer that
- * builds it.
- */
 export const askUserSource: Effect.Effect<CairnExtension> = Effect.map(
   durableRunner,
   (run) => askUserExtension(ExtensionOrder.askUser, run)

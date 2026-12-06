@@ -1,7 +1,3 @@
-// The transcript adapter, judged on real pi transcripts: pi-durable over opencode-go models, recorded
-// in `packages/client-logic/fixtures/transcripts/` (markdown, every coding tool, a failing tool, a
-// stop during a tool, a thought, and three streamed runs kept frame by frame).
-
 import { attachmentPathLine } from "@cairn/protocol/Attachments";
 import { AttachmentId, ConversationId, EntryId } from "@cairn/protocol/Ids";
 import {
@@ -46,7 +42,6 @@ const toolsOf = (timeline: Timeline, turnId: string) =>
     (entry) => entry.kind === "tool" && entry.turnId === turnId
   );
 
-/** Replays recorded frames as the client does, reading the timeline after every item. */
 const replay = (
   frames: ReadonlyArray<ThreadStreamItem>
 ): ReadonlyArray<{
@@ -387,7 +382,6 @@ describe("entries the recorder cannot provoke", () => {
     model: [{ role: "user", content, timestamp }],
   });
 
-  /** The user's own message, as `TurnContent` records it: a `cairn.user` entry naming its sender. */
   const said = (id: number, content: Json, timestamp = 1000) => ({
     ...user(id, content, timestamp),
     kind: "cairn.user",
@@ -428,7 +422,6 @@ describe("entries the recorder cannot provoke", () => {
     assert.strictEqual(error?.id, "error:msg:turn:1:0");
   });
 
-  /** The one message `entry` reads as. */
   const onlyMessage = (entry: Json) => {
     const [message] = messages(entriesFromPi(view([entry])));
 
@@ -535,7 +528,6 @@ describe("entries the recorder cannot provoke", () => {
     });
   });
 
-  /** A brief's answer in the parent's transcript, as the brain writes it. */
   const briefAnswer = (id: number, started: boolean, text: string) => ({
     id,
     conversationId,
@@ -740,7 +732,6 @@ describe("entries the recorder cannot provoke", () => {
   });
 });
 
-/** An image as the wire projects it: an attachment's points at the attachment. */
 const projectedImage = (ref: { readonly id: string } | number) => ({
   type: "image",
   mimeType: "image/jpeg",
@@ -792,7 +783,6 @@ describe("a cairn.user turn with attachments, as the brain stores it", () => {
     return message;
   };
 
-  /** What the bubble draws a chip for: each attachment, each name, each image. */
   const chipSources = (message: ReturnType<typeof only>) =>
     message.attachments.length +
     message.attachmentNames.length +
@@ -896,7 +886,6 @@ describe("a cairn.user turn with attachments, as the brain stores it", () => {
   });
 });
 
-/** True when every entry the two readings share by id is the same object. */
 const sameObjects = (left: Timeline, right: Timeline) => {
   const byId = new Map(right.entries.map((entry) => [entry.id, entry]));
 

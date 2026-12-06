@@ -1,18 +1,3 @@
-// `spend.get` (ADR 0036): what a thread and its lineage subtree, a goal, a workflow run or the whole
-// brain spent, by model, for the detail panel. Dollar figures are list prices with their basis, and
-// unpriced tokens are counted apart, never as zero. A scope naming a thread or run the brain does
-// not hold answers `NotFound`; a ledger that cannot be read is logged and answers `Internal`.
-//
-// `budget.declare` (ADR 0047): the user's budget on a thread and its lineage subtree, from the usage
-// page, through the budget guard, so a thread already past the new line is stopped and told so at
-// once. It is a `stop` scope: at its line every thread in it stops. A thread the shell does not hold
-// (or no longer does) answers `NotFound`; one the brain has not started yet, or a store that cannot
-// be reached, `Unavailable` with the guard's words; a ledger that cannot be read, `Internal`.
-//
-// `budget.get` (ADR 0047): the line a thread's own scope stands at now, read from the documents, so
-// the usage page's form starts from it and a save never drops a limit the user did not see. A
-// thread the shell does not hold answers `NotFound`; a store that cannot be reached, `Unavailable`.
-
 import { Internal, NotFound, Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import type {
@@ -27,7 +12,6 @@ import { isLiveThread, ThreadRows } from "../shell/ThreadRows.ts";
 import { BudgetGuard } from "./BudgetGuard.ts";
 import { SpendLedger } from "./SpendLedger.ts";
 
-/** `spend.get`'s answer from the ledger, its failures as public errors. */
 export const answerSpend = (
   ledger: SpendLedger["Service"],
   input: SpendGetInput
@@ -60,7 +44,6 @@ export const answerSpend = (
     })
   );
 
-/** Fails `NotFound`, naming what was not done, unless the shell holds `threadId` live. */
 const liveThread = (
   rows: ThreadRows["Service"],
   threadId: BudgetGetInput["threadId"],
@@ -80,7 +63,6 @@ const liveThread = (
     )
   );
 
-/** `budget.get`'s answer: the line the thread's own scope stands at, through the guard. */
 export const readBudget = (
   guard: BudgetGuard["Service"],
   rows: ThreadRows["Service"],
@@ -112,7 +94,6 @@ export const readBudget = (
     })
   );
 
-/** `budget.declare`'s answer: the thread's own budget, declared through the guard. */
 export const declareBudget = (
   guard: BudgetGuard["Service"],
   rows: ThreadRows["Service"],
@@ -159,10 +140,6 @@ export const declareBudget = (
     })
   );
 
-/**
- * `spend.get`, `budget.declare` and `budget.get`. Needs `SpendLedger`, `BudgetGuard` and
- * `ThreadRows`.
- */
 export const SpendHandlers = Layer.mergeAll(
   CairnRpcs.toLayerHandler(
     "spend.get",

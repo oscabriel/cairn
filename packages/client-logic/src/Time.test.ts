@@ -1,27 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/timestampFormat.test.ts ("relative time
-// boundaries", "formatShortTimestamp") and packages/shared/src/orchestrationTiming.test.ts
-// ("formatDuration") at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the boundary and duration
-// cases. Removed: the host-locale and 12 or 24 hour setting cases (not ported), the invalid-input
-// cases (Cairn's times are decoded `DateTime`s), and the locale cases with the calendar labels they
-// read (ADR 0050). Added: the sidebar's compact age and working duration labels.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime } from "effect";
 
@@ -40,32 +16,26 @@ const nowMs = Date.parse("2026-04-07T12:00:00.000Z");
 
 describe("relative time boundaries", () => {
   it("waits for the label to change instead of the next second", () => {
-    // "just now" turns into "1m ago" at the one-minute mark.
     assert.strictEqual(
       msUntilRelativeTimeChange(time("2026-04-07T11:59:40.000Z"), nowMs),
       40_000
     );
-    // "2m ago" turns into "3m ago" a minute after the 2m mark.
     assert.strictEqual(
       msUntilRelativeTimeChange(time("2026-04-07T11:57:30.000Z"), nowMs),
       30_000
     );
-    // "3h ago" holds until the 4h mark.
     assert.strictEqual(
       msUntilRelativeTimeChange(time("2026-04-07T08:30:00.000Z"), nowMs),
       30 * 60_000
     );
-    // "2d ago" holds until the 3d mark.
     assert.strictEqual(
       msUntilRelativeTimeChange(time("2026-04-05T00:00:00.000Z"), nowMs),
       12 * 3_600_000
     );
-    // A future time reads "just now" until a minute after it.
     assert.strictEqual(
       msUntilRelativeTimeChange(time("2026-04-07T12:00:10.000Z"), nowMs),
       70_000
     );
-    // A far-future time stays within a day.
     assert.strictEqual(
       msUntilRelativeTimeChange(time("2026-06-01T00:00:00.000Z"), nowMs),
       86_400_000

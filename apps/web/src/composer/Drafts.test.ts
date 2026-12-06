@@ -1,7 +1,3 @@
-// The saved drafts across builds: a draft this build cannot decode is kept as stored beside the ones
-// it can, a save writes it back untouched, a value unreadable as a whole is never written over, and
-// the page says once when it holds drafts it cannot show.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Schema } from "effect";
@@ -43,7 +39,6 @@ const draftJson = Schema.encodeSync(
   Schema.fromJsonString(Schema.toCodecJson(Draft))
 );
 
-/** The keys of the stored drafts object, whatever its drafts hold. */
 const storedKeys = (text: string | undefined) =>
   Object.keys(
     Schema.decodeSync(
@@ -51,10 +46,6 @@ const storedKeys = (text: string | undefined) =>
     )(text ?? "{}")
   ).toSorted();
 
-/**
- * A composer started on `target`, its drafts loaded with `tell` (storage holds drafts this build
- * cannot decode that no load told about), then given `steps`.
- */
 const loadedOn = (
   target: ComposerTarget,
   tell: boolean,
@@ -70,7 +61,6 @@ const loadedOn = (
 
         const shared = story.shared(AttachmentsComponent, loadedAttachments);
 
-        // The parent hears which draft the composer edits as soon as it starts, when it edits one.
         const told = Option.match(shared.model.reportedDraftKey, {
           onNone: () => shared,
           onSome: (key) =>
@@ -103,7 +93,6 @@ describe("the saved drafts", () => {
       Effect.gen(function* () {
         const store = yield* KeyValueStore.KeyValueStore;
 
-        // `thread:b` as a build with one field fewer saved it.
         const older = draftJson(two).replace(/,?"envMode":"local"/u, "");
 
         yield* store.set(
@@ -132,7 +121,6 @@ describe("the saved drafts", () => {
           "thread:c",
         ]);
         assert.include(after, `"thread:b":${older}`);
-        // The next load does not tell again about the draft the last one told about.
         assert.deepStrictEqual(
           { value: reread.value, tell: reread.tell },
           { value: { "thread:a": one, "thread:c": three }, tell: false }
@@ -198,7 +186,6 @@ describe("the saved drafts", () => {
   it("keep saying so on a load of `/`, where the hero's new draft moves the URL", () => {
     const draftId = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057");
 
-    // The parent holds the notice: moving the hero to its draft's URL withdraws nothing.
     loadedOn(ComposerTarget.Home(), true, (story) => {
       story
         .emitted(

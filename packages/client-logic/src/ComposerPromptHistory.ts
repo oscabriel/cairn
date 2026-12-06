@@ -1,46 +1,17 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/chat/composerPromptHistory.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: ArrowUp in an empty composer walks back through
-// what the user sent in this thread, ArrowDown walks forward and past the newest empties the
-// composer, an edited recall is a fresh draft, consecutive duplicates collapse onto the newest, and
-// the walk follows an entry by id when the list changes under it. Changed: a Cairn user message is
-// pi-ai text parts, so recall drops the parts the brain added (attachment text blocks, path lines
-// and expanded `<skill>` blocks) instead of t3code's terminal, review and citation blocks; positions
-// are `Option` values.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { isAddedUserPart } from "@cairn/protocol/Attachments";
 import { Array, Option, Schema } from "effect";
 
-/** One message of the thread, reduced to what recall reads: its id, role and text parts. */
 export interface ComposerPromptHistoryMessage {
   readonly id: string;
   readonly role: string;
   readonly texts: ReadonlyArray<string>;
 }
 
-/** One prompt the user can recall, under the id of the message that sent it. */
 export interface ComposerPromptHistoryEntry {
   readonly id: string;
   readonly prompt: string;
 }
 
-/** Where a walk through the history stands: the entry shown and the text it put in the composer. */
 export const ComposerPromptHistoryPosition = Schema.Struct({
   entryId: Schema.String,
   recalled: Schema.String,
@@ -49,7 +20,6 @@ export const ComposerPromptHistoryPosition = Schema.Struct({
 export type ComposerPromptHistoryPosition =
   typeof ComposerPromptHistoryPosition.Type;
 
-/** One step of a walk: the new position (none past the newest) and the composer's new text. */
 export interface ComposerPromptHistoryStep {
   readonly position: Option.Option<ComposerPromptHistoryPosition>;
   readonly prompt: string;
@@ -57,11 +27,9 @@ export interface ComposerPromptHistoryStep {
 
 const SKILL_BLOCK = /^<skill name="[^"]*"/u;
 
-/** True for text parts the brain added to a turn: attachment parts and expanded skills. */
 const isAddedPart = (text: string): boolean =>
   isAddedUserPart(text) || SKILL_BLOCK.test(text.trim());
 
-/** What the user typed in a sent message, without the parts the brain added. */
 export const recallableComposerPrompt = (
   texts: ReadonlyArray<string>
 ): string =>
@@ -69,7 +37,6 @@ export const recallableComposerPrompt = (
     .join("\n")
     .trim();
 
-/** The user's prompts, oldest first, consecutive duplicates collapsed onto the newest message. */
 export const buildComposerPromptHistoryEntries = (
   messages: ReadonlyArray<ComposerPromptHistoryMessage>
 ): ReadonlyArray<ComposerPromptHistoryEntry> => {
@@ -111,10 +78,6 @@ const stepTo = (
   prompt: entry.prompt,
 });
 
-/**
- * One step through the history, or none when the key should move the caret instead: a walk back
- * never starts from a non-empty draft, and the oldest entry is the end.
- */
 export const stepComposerPromptHistory = (
   direction: "backward" | "forward",
   entries: ReadonlyArray<ComposerPromptHistoryEntry>,

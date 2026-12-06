@@ -1,29 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/Sidebar.logic.test.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the section and adjacent-thread cases; the status
-// and top status cases moved to ThreadState.test.ts and the lineage cases to SubagentRollup.test.ts
-// (package 1E). Changed: rows are Cairn's shell rows. Removed: drag, sweep, multi-select, pull
-// request, fork, prewarm, jump hint, stage badge, project sort and Working shelf cases (not
-// ported), and the recede, accessibility, search, preferred-order, paging, monogram and
-// leaving-a-thread cases, which went with the classic sidebar (ADR 0050). Added: the partition
-// into shelves and the managed list's groups.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { BARE_ROW_FIELDS, ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";

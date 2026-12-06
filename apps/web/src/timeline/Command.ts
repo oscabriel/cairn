@@ -1,7 +1,3 @@
-// The transcript's effects: paging in older turns through `thread.history`, preparing a Retry for
-// the outbox, the clipboard, and loading a code block's grammar when it mounts, then tokenizing a
-// long block a slice at a time.
-
 import { AttachmentId, EntryId, ThreadId } from "@cairn/protocol/Ids";
 import { SendInput } from "@cairn/protocol/Thread";
 import { Duration, Effect, Layer, Option, Schema, Stream } from "effect";
@@ -13,15 +9,12 @@ import { OutboxItem } from "../connection/Outbox.ts";
 import { highlightStages } from "./markdown/Highlight.ts";
 import { Message } from "./Message.ts";
 
-/** How many entries one "Load earlier turns" asks for. */
 export const HISTORY_PAGE_LIMIT = 200;
 
-/** How long a copy button shows its check. */
 const COPIED_FOR = Duration.millis(1500);
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/** Pages in the entries before `before`; the answer carries `request`, the request's number. */
 export class LoadEarlier extends Command.Service<LoadEarlier>()(
   "cairn/web/timeline/LoadEarlier",
   {
@@ -29,7 +22,6 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()(
     success: Message,
   }
 ) {
-  /** Calls `thread.history` on the live connection, through the client boundary. */
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const connection = yield* CairnConnection;
@@ -58,7 +50,6 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()(
   );
 }
 
-/** Mints a request id and hands back the failed turn's prompt as a `thread.send`. */
 export const PrepareRetry = Command.make(
   "PrepareRetry",
   {
@@ -88,7 +79,6 @@ export const PrepareRetry = Command.make(
     )
 );
 
-/** Writes `text` to the clipboard. */
 export class CopyText extends Command.Service<CopyText>()(
   "cairn/web/timeline/CopyText",
   {
@@ -96,7 +86,6 @@ export class CopyText extends Command.Service<CopyText>()(
     success: Message,
   }
 ) {
-  /** The browser's clipboard; a refused write answers `copied: false`. */
   static readonly layer = this.toLayer(({ rowId, text, version }) =>
     Effect.tryPromise(async () => {
       await navigator.clipboard.writeText(text);
@@ -111,7 +100,6 @@ export class CopyText extends Command.Service<CopyText>()(
   );
 }
 
-/** Ends a copy button's check after a moment. */
 export const ExpireCopied = Command.make(
   "ExpireCopied",
   { args: { version: Schema.Int } },
@@ -119,7 +107,6 @@ export const ExpireCopied = Command.make(
     Effect.sleep(COPIED_FOR).pipe(Effect.as(Message.ExpiredCopied({ version })))
 );
 
-/** The transcript's Command services, over the live connection. */
 export const timelineCommandLayers: Layer.Layer<
   LoadEarlier | CopyText,
   never,
@@ -130,12 +117,6 @@ const markHighlight = (element: HTMLElement, state: string): void => {
   element.dataset.highlight = state;
 };
 
-/**
- * Loads a code block's grammar when the block mounts (already loaded answers at once). `code` is
- * the settled text of a block too long to tokenize while rendering; it is tokenized into the
- * shared cache a slice at a time, each slice answered with `HighlightedCode` so the rows draw the
- * lines done so far. Marks the block `data-highlight` "loading", then "ready" or "failed".
- */
 export const LoadHighlighting = Mount.makeStream(
   "LoadHighlighting",
   {

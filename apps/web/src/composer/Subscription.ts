@@ -1,10 +1,3 @@
-// The composer's streams: the parent's changes (its context, attachment events and requests, each
-// keyed on what it depends on, so a change sends one Message), the brain's lists the context newly
-// needs (models, skills, branches) and the home draft's id, the soft keyboard, the draft saver's
-// 300 ms pause, the `@` search's 120 ms debounce, the `pagehide` flush, another tab's draft writes,
-// and type-to-focus (a printable key pressed with focus on no field starts typing into the
-// composer, from t3code's composerFocusRedirect.ts).
-
 import { isTypeToFocusKey } from "@cairn/client-logic/ComposerLogic";
 import type { ModelDefaults } from "@cairn/protocol/Models";
 import type { ThreadShell } from "@cairn/protocol/Shell";
@@ -30,7 +23,6 @@ import { ComposerTarget, lastSeq } from "./Model.ts";
 import type { ComposerContext, ComposerProps, Model } from "./Model.ts";
 import { softwareKeyboardChanges } from "./SoftwareKeyboard.ts";
 
-/** How long the `@` search waits for typing to pause. */
 export const PATH_SEARCH_DEBOUNCE_MS = 120;
 
 const EDITABLE =
@@ -49,11 +41,6 @@ const pathContains = (event: Event, selector: string): boolean =>
       (target) => target instanceof Element && target.closest(selector) !== null
     );
 
-/**
- * Whether the editor is drawn. On the phone the request card takes the composer's slot and the
- * editor is hidden (`card/card.css`): a key then lands nowhere rather than in a draft the user
- * cannot see (W-1).
- */
 const editorShown = (): boolean =>
   Option.exists(
     Option.fromNullishOr(
@@ -62,10 +49,6 @@ const editorShown = (): boolean =>
     (editor) => editor.getClientRects().length > 0
   );
 
-/**
- * t3code's rule: only keys that land on nothing editable or interactive, with no popup open, and
- * only while the editor is drawn.
- */
 const shouldRedirect = (event: KeyboardEvent): boolean =>
   !event.defaultPrevented &&
   isTypeToFocusKey({
@@ -75,7 +58,7 @@ const shouldRedirect = (event: KeyboardEvent): boolean =>
     ctrlKey: event.ctrlKey,
     metaKey: event.metaKey,
     isComposing: event.isComposing,
-    // oxlint-disable-next-line typescript/no-deprecated -- Safari marks its IME confirm keydown only by keyCode 229
+    // oxlint-disable-next-line typescript/no-deprecated
     keyCode: event.keyCode,
     repeat: event.repeat,
   }) &&
@@ -106,20 +89,16 @@ const pageHides = Stream.suspend(() =>
 const after = <A>(millis: number, message: A): Stream.Stream<A> =>
   Stream.fromEffect(Effect.as(Effect.sleep(Duration.millis(millis)), message));
 
-/** The draft's folder project, whose branches the context strip offers. */
 const branchProject = (model: Model) =>
   Option.filter(
     isDraftTarget(model) ? draftProject(model) : Option.none(),
     (project) => project.kind === "folder"
   );
 
-// Each object a context carried, by the number its Subscription key names it by: the parent passes
-// rows, arrays and documents through untouched (`Context.ts`), so a new number means a new value.
 const objectNumbers = new WeakMap<object, number>();
 
 let nextObjectNumber = 1;
 
-/** A part of the context its Subscription key names: a row, an array or a document. */
 type ContextPart =
   | ComposerContext["projects"]
   | ComposerContext["prompts"]
@@ -127,7 +106,6 @@ type ContextPart =
   | ModelDefaults
   | Schema.Json;
 
-/** The Subscription dep that stands for `value`: itself when plain, else one number per object. */
 const identityDep = (value: ContextPart): Subscription.Dep => {
   if (!Predicate.isObject(value)) {
     return Predicate.isString(value) ||
@@ -151,7 +129,6 @@ const identityDep = (value: ContextPart): Subscription.Dep => {
   return number;
 };
 
-/** The target as one dep: its tag and the id it names. */
 const targetDep = (target: ComposerTarget): string =>
   ComposerTarget.match(target, {
     None: () => "None",
@@ -162,7 +139,6 @@ const targetDep = (target: ComposerTarget): string =>
       `Scratch:${Option.getOrElse(threadId, () => "")}`,
   });
 
-/** The deps of the Subscription that tells the composer its context changed. */
 const contextDeps = (
   context: ComposerContext
 ): ReadonlyArray<Subscription.Dep> => [
@@ -177,19 +153,12 @@ const contextDeps = (
   identityDep(Option.getOrNull(context.defaults)),
 ];
 
-/** The key of the Subscription that sends `ChangedContext` for `props`. */
 export const contextSubscriptionKey = (props: ComposerProps): string =>
   Subscription.keyOf("composer/context", contextDeps(props.context));
 
-/** `message` once, when `fire`, else nothing. */
 const once = <A>(fire: boolean, message: A): Stream.Stream<A> =>
   fire ? Stream.make(message) : Stream.empty;
 
-/**
- * The composer's subscriptions. The brain's lists (models, skills, branches) are asked for from
- * here, keyed on what they depend on, so a new connection or project fetches again and nothing
- * asks twice.
- */
 export const subscriptions = (
   model: Model,
   props: ComposerProps

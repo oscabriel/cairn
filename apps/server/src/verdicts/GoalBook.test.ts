@@ -1,10 +1,3 @@
-// The user's side of a goal (`goal.setCriteria` and the user's mark) over a real Harness: the user
-// binds criteria in one host commit, the rules `goal_criteria` keeps hold (a subagent's thread, a
-// model judge on the Claude bridge, a verification judge), a model judge may be of the thread's
-// own family, or the thread's own model when the user names it, but never names no model (ADR
-// 0055), a mark lands only on a criterion the user judges,
-// and each refusal reaches the client as the public error it can act on.
-
 import {
   ConversationId as ProtocolConversationId,
   ThreadId,
@@ -50,7 +43,6 @@ const modelJudge = (spec: string | null): JudgeRef => ({
   rubric: "Shows the output",
 });
 
-/** A thread in the brain with a receipt, as `ensureThread` leaves it; a child when `child`. */
 const threadIn = (kit: GoalKit, threadId: ThreadId, child: boolean) =>
   Effect.promise(async () => {
     const conversation = await kit.harness.createConversation(
@@ -79,7 +71,6 @@ const threadIn = (kit: GoalKit, threadId: ThreadId, child: boolean) =>
     return conversation;
   });
 
-/** The goal service over `kit`'s Harness, with every literal `provider/modelId` resolving. */
 const bookOver = (kit: GoalKit) =>
   GoalBook.layerNoDeps.pipe(
     Layer.provide(
@@ -165,7 +156,6 @@ describe("the user's side of a goal", () => {
               judge: modelJudge("opencode-go/gpt-6-luna"),
             },
             {
-              // The user may name the thread's own model for a judge: that is their pick.
               text: "The tone is calm",
               judge: modelJudge("anthropic/claude-test"),
             },
@@ -228,7 +218,6 @@ describe("the user's side of a goal", () => {
 
         assert.include(verification.message, "phase 4");
 
-        // A judge that names no model would run on the thread's own and grade its own work.
         const unnamed = yield* refused({
           threadId: GOAL,
           objective: Option.none(),
@@ -259,7 +248,6 @@ describe("the user's side of a goal", () => {
         assert.strictEqual(goalErrorOf(missing, "req-1")._tag, "NotFound");
         assert.strictEqual(goalErrorOf(bridge, "req-1")._tag, "InvalidInput");
 
-        // A refused binding changed nothing.
         const after = yield* Effect.promise(
           async () =>
             await kit.harness.snapshot(GoalDoc, conversation.id, context)

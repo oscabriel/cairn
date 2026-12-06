@@ -1,10 +1,3 @@
-// Pricing (ADR 0036): tiers apply by a request's whole input as pi-ai prices them, a bridge model is
-// priced as its `anthropic` twin and labelled at API list price, plan providers are `list_on_plan`
-// and keyed ones `metered`, and a model whose rates are all zero, or that the catalog lacks, is
-// unpriced: no figure at all, never $0. The catalog rows are copied from pi-ai 1.4.0's
-// `providers/data/*.json`, and one test reads the runtime catalog with the guarded anthropic provider,
-// as the brain registers it; pi-ai's own `calculateCost` is the outside judge of the arithmetic.
-
 import { claudeModels, DEFAULT_LONG_CONTEXT } from "@cairn/bridge/ClaudeModels";
 import type { Usage } from "@earendil-works/pi-ai";
 import { calculateCost, fauxProvider } from "@earendil-works/pi-ai";
@@ -44,13 +37,11 @@ const haikuCost = {
 
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-/** A slice of pi-ai's catalog, keyed `provider/modelId`. */
 const CATALOG = {
   "anthropic/claude-haiku-5-5": { cost: haikuCost },
   "anthropic/claude-opus-5-5": {
     cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   },
-  // The bridge registers its models at zero (`packages/bridge/src/ClaudeModels.ts`).
   "claude-bridge/claude-haiku-5-5": { cost: zero },
   "claude-bridge/claude-opus-5-5": { cost: zero },
   "claude-bridge/claude-unlisted-9": { cost: zero },
@@ -79,7 +70,6 @@ const CATALOG = {
   "openrouter/deepseek/deepseek-v4-pro": {
     cost: { input: 1.74, output: 3.48, cacheRead: 0.145, cacheWrite: 0 },
   },
-  // Zero base rates with a priced tier still has a price.
   "openrouter/odd/tier-only": {
     cost: {
       ...zero,
@@ -104,7 +94,6 @@ const use = (partial: Partial<TokenUse>): TokenUse => ({
   ...partial,
 });
 
-/** pi-ai's own figure for `tokens` at `cost`, in micros. */
 const piMicros = (cost: CatalogEntry["cost"], tokens: TokenUse) => {
   const faux = fauxProvider({ provider: "judge", models: [{ id: "m" }] });
 
@@ -128,7 +117,6 @@ const micros = (provider: string, modelId: string, tokens: TokenUse) =>
 
 describe("model prices", () => {
   it("prices a response at the base rates below the first tier", () => {
-    // 10k in at $0.1, 2k out at $0.5, per Mtok: 1,000 + 1,000 micros.
     const tokens = use({ input: 10_000, output: 2000 });
 
     assert.deepStrictEqual(
@@ -139,9 +127,7 @@ describe("model prices", () => {
   });
 
   it("switches to a tier by the whole input, cache reads and writes included", () => {
-    // 60k fresh + 50k cache read = 110k input, over the 100k tier: $0.5 in, $2.5 out, $0.05 read.
     const tokens = use({ input: 60_000, cacheRead: 50_000, output: 1000 });
-    // 0.5 × 60,000 + 0.05 × 50,000 + 2.5 × 1,000
     const expected = 35_000;
 
     assert.deepStrictEqual(
@@ -150,7 +136,6 @@ describe("model prices", () => {
     );
     assert.strictEqual(piMicros(haikuCost, tokens), expected);
 
-    // Exactly at the threshold is not above it.
     const atLine = use({ input: 100_000 });
 
     assert.deepStrictEqual(
@@ -161,7 +146,6 @@ describe("model prices", () => {
 
   it("charges a one-hour cache write at twice the input rate", () => {
     const tokens = use({ input: 1000, cacheWrite: 3000, cacheWrite1h: 1000 });
-    // 4 × 1,000 in + 5 × 2,000 five-minute writes + 8 × 1,000 one-hour writes
     const expected = 22_000;
 
     assert.deepStrictEqual(
@@ -218,7 +202,6 @@ describe("model prices", () => {
       Option.some(ref("anthropic", "claude-opus-5-5"))
     );
 
-    // The twin's tiers come along.
     assert.deepStrictEqual(
       micros("claude-bridge", "claude-haiku-5-5", use({ input: 200_000 })),
       Option.some(100_000)

@@ -1,32 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/chat/ChatComposer.tsx (the
-// expanded image row, lines 6760 to 6930, the other-files list, lines 7015 to 7090, and the Attach
-// button with its hidden file input, lines 7285 to 7322) and apps/web/src/components/ui/button.tsx
-// (the `media-close`, `overlay` and `ghost` variants) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92.
-// Kept: images as 64 px thumbnails with the remove button in the corner, the progress strip along
-// the bottom and the retry button bottom left; other files as rows with their name, size or
-// progress, retry and remove; their class strings. Changed: no snap-shot frames, video previews,
-// preview dialog or tooltips (the failure reason is the retry button's title); the Attach button is
-// a label around the file input, so the picker opens without script (the iOS paste menu is
-// unreliable, notes/edges.md); a ready image restored after a reload is shown from the brain. The
-// tray is `AttachmentTray`, which reads the attachments component above it and sends it each click.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import {
   formatFileSize,
   formatUploadProgress,
@@ -44,13 +15,10 @@ import { AttachmentStatus } from "./Model.ts";
 import type { Item, Model } from "./Model.ts";
 import { itemsOf, noticeFor, readyRef, waitsFor } from "./Update.ts";
 
-/** What accepts the Attach button's picker offers (plan section 3, 3B). */
 export const ATTACH_ACCEPT = "image/*,application/pdf,.docx,text/*";
 
-/** The variant of the brain's attachment route a restored thumbnail is read from. */
 export const ATTACHMENT_PREVIEW_VARIANT = "original";
 
-/** Where the brain serves one variant of a stored attachment. */
 export const attachmentUrl = (attachmentId: string, variant: string): string =>
   `/api/attachments/${encodeURIComponent(attachmentId)}/${variant}`;
 
@@ -66,13 +34,10 @@ const OVERLAY = `${BUTTON_BASE} ${ICON_XS} [--control-icon-color:currentColor] b
 
 const GHOST = `${BUTTON_BASE} ${ICON_XS} [--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent`;
 
-/** t3code's footer button look (ghost, icon-sm), on the label that opens the picker. */
 const ATTACH_LABEL = `${BUTTON_BASE} size-8 sm:size-7 [--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring`;
 
-/** What a drag must carry for the composer's form to take it: files. */
 export const ATTACH_DROP_ACCEPTS: ReadonlyArray<string> = ["Files"];
 
-/** The tray's own Messages: the clicks it sends on to the attachments component. */
 export const TrayMessage = UiSchema.TaggedEnum({
   ClickedRemove: { localId: Schema.String },
   ClickedRetry: { localId: Schema.String },
@@ -101,19 +66,16 @@ const progressOf = (item: Item): Option.Option<number> =>
     Failed: () => Option.none(),
   });
 
-/** Why the item failed, when it did. */
 const failureOf = (item: Item): Option.Option<string> =>
   AttachmentStatus.is("Failed")(item.status)
     ? Option.some(item.status.reason)
     : Option.none();
 
-/** The reason of a failure another attempt may fix, which earns a retry button. */
 const retryableFailureOf = (item: Item): Option.Option<string> =>
   AttachmentStatus.is("Failed")(item.status) && item.status.retryable
     ? Option.some(item.status.reason)
     : Option.none();
 
-/** The attributes judges and the paste timing read off every chip; an absent one is left out. */
 const chipData = (item: Item): Html.Attributes => ({
   "data-testid": "attachment-chip",
   "data-attachment-state": stateName(item),
@@ -147,7 +109,6 @@ const retryButton = (h: H, item: Item, reason: string, className: string) =>
     .on("click", TrayMessage.ClickedRetry({ localId: item.localId }))
     .children(icon(h, RefreshCw, "refresh-cw", ""));
 
-/** The thumbnail's source: the local preview, else the brain's copy of a ready image. */
 const thumbnailSource = (item: Item): Option.Option<string> =>
   Option.orElse(item.previewUrl, () =>
     AttachmentStatus.is("Ready")(item.status)
@@ -169,18 +130,12 @@ const thumbnail = (h: H, item: Item): Child<TrayMessage> =>
       h.img
         .attr("src", src)
         .attr("alt", item.name)
-        // A restored chip loads the whole original for a 64 px tile; at least not before it is
-        // shown, and not on the main thread (T54).
         .attr("loading", "lazy")
         .attr("decoding", "async")
         .attr("draggable", "false")
         .class("h-full w-full object-cover"),
   });
 
-/**
- * An image's tile: t3code's expanded-image tile, with the chip's judge attributes on the picture
- * inside it (where t3code has its preview button), so the tile keeps t3code's landmark.
- */
 const imageChip = (h: H, item: Item) =>
   h.div
     .key(item.localId)
@@ -276,10 +231,6 @@ const noticeView = (
   });
 };
 
-/**
- * The open draft's attachments: image thumbnails in a wrapping row, other files as rows below,
- * then a note (a refusal, or a send waiting on uploads). Nothing when the draft has none.
- */
 export const trayView = (h: H, model: Model, draftKey: Option.Option<string>) =>
   Option.match(draftKey, {
     onNone: () => null,
@@ -313,13 +264,8 @@ export const trayView = (h: H, model: Model, draftKey: Option.Option<string>) =>
     },
   });
 
-/** The tray's props: the draft that is open now. */
 const TrayProps = Schema.Struct({ draftKey: Schema.Option(Schema.String) });
 
-/**
- * The open draft's tray, drawn between the editor and the footer: it reads the attachments
- * component above it and sends it each click.
- */
 export const AttachmentTray = Html.component({
   name: "AttachmentTray",
   props: TrayProps,
@@ -337,16 +283,10 @@ export const AttachmentTray = Html.component({
         ClickedDismissNotice: () => Message.ClickedDismissNotice(),
       })
     ),
-  // A draft with nothing to show draws an empty text node: a component always draws one node.
   view: (h) =>
     trayView(h, h.reads.attachments, h.props.draftKey) ?? View.text(""),
 });
 
-/**
- * The footer's Attach button: a label around a visually hidden multi-file input, so a tap opens
- * the picker directly (and keyboard focus reaches the input). `onPicked` makes the composer's
- * Message from the picked files, which it sends on as `Message.PickedFiles` (`pickedFiles`).
- */
 export const attachButton = <Msg>(
   h: Html.H<Msg>,
   onPicked: (files: ReadonlyArray<File>) => Msg
@@ -367,14 +307,8 @@ export const attachButton = <Msg>(
         .on("change", ({ files }) => onPicked(files))
     );
 
-/** The Message a pick of `files` in a file input sends (the composer's paperclip). */
 export const pickedFiles = (files: ReadonlyArray<File>): Message =>
   Message.PickedFiles({ files });
 
-/**
- * The Message a drop of `files` on the composer's form sends. The form takes drops with
- * `.dropTarget({ accepts: ATTACH_DROP_ACCEPTS }).on("drop", ({ files }) => ...)`, and mounts
- * `AttachmentPaste` (`Paste.ts`) for pastes.
- */
 export const droppedFiles = (files: ReadonlyArray<File>): Message =>
   Message.DroppedFiles({ files });

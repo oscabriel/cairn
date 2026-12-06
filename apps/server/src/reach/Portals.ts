@@ -1,43 +1,3 @@
-// Portals (ADR 0038, docs/phase-2/notes/reach.md R5): a dev server served at
-// `https://<name>.<domain>` through a porch of the same name, its process a transient systemd user
-// unit (`PortalUnits`) so it outlives any brain restart. Cairn owns each portal through its
-// `portals` row and moves it `opening` → `open` → `stopped` → `removed`.
-//
-// Opening is five steps, each safe to run again, so a rerun after a crash at any point finishes the
-// same portal, keyed by its name, and the tool built on it is `replay: "safe"`:
-//
-// 1. claim the row `opening` with a port Cairn picked (the installed porch has no lease command;
-//    the `portals_live_port` index keeps two live portals off one port, and a stopped portal's
-//    port is never handed to another, since its porch still points there);
-// 2. register the porch `<name>` → `http://127.0.0.1:<port>`, unless a rerun on the same port finds
-//    it listed (each porch change reloads Caddy, cutting every portal's WebSockets). porch refuses
-//    `exists` for a porch already there, whose upstream Cairn cannot read back, so that answer
-//    re-registers it; a row that moves to a new port loses its old porch first;
-// 3. start the unit `<prefix><id>`, unless it already runs;
-// 4. probe the port until the server answers HTTP (on a timeout the row stays `opening`, for the
-//    agent to retry or close, and the error carries the end of the unit's journal);
-// 5. mark the row `open`.
-//
-// Every write that moves a row is conditional on the row as it was read (its state and
-// `updated_at`), and a write that makes a portal live also on the limit, so a claim, a close and a
-// sweep racing over one row never act on a stale copy: the loser reads again or leaves it. A crash
-// after any step of an open or a close is planted through `PortalFaults`.
-//
-// A portal ends by `close` (the row `removed` first, then its unit stopped and porch removed, so a
-// crash anywhere in between still ends removed), by its time-to-live (the unit's `RuntimeMaxSec`
-// stops it even while the brain is down; the sweep marks the row `stopped`, `expired`), by its unit
-// exiting (`stopped`, `exited`), or by its thread being archived or deleted (closed by the sweep).
-// `stopped` keeps the porch, the port and the command, so the name shows porch's dark page and
-// `start` runs the same portal again. An `opening` row left past the grace (above the longest
-// readiness wait) is ended by the sweep unless its server answers. Settling a thread closes
-// nothing. Six portals may be open at once; a seventh is refused naming the oldest.
-//
-// `reconcile` is the boot repair: rows whose unit is gone become `stopped` (`lost`), an `opening`
-// row whose unit answers becomes `open`, an `opening` row left past the grace becomes `stopped`,
-// units and porches with no row are stopped and removed, and a row whose porch went missing gets
-// it back. A porch that is not set up yet (`ReachStatus.ts`) skips the porch half and is recorded as
-// the reach state, logged once; the sweep records it the same way. Times are epoch milliseconds.
-
 import path from "node:path";
 
 import type { ThreadId } from "@cairn/protocol/Ids";
@@ -76,32 +36,18 @@ import {
   unlessPorchNotSetUp,
 } from "./ReachStatus.ts";
 
-// ── Settings and faults ──────────────────────────────────────────────────────────────────────────
-
-/** Where portals run on this brain. */
 export interface PortalConfig {
-  /** A portal's unit is `<unitPrefix><id>`; judges use their own prefix, so they never touch real units. */
   readonly unitPrefix: string;
-  /** The loopback ports Cairn hands out, both ends included. */
   readonly firstPort: number;
   readonly lastPort: number;
-  /** How long an `opening` row with no running unit is left for its tool to rerun. */
   readonly openingGrace: Duration.Duration;
-  /** How often the sweep runs. */
   readonly sweepEvery: Duration.Duration;
-  /** How often an opening portal's port is probed. */
   readonly probeEvery: Duration.Duration;
-  /** The brain's variables a unit gets (PATH and the locale); the user manager supplies the rest. */
   readonly env: Readonly<Record<string, string>>;
 }
 
-/** The brain's variables a portal unit inherits: enough to find toolchains, nothing secret. */
 const INHERITED = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ"] as const;
 
-/**
- * The longest a portal's server may take to answer (`portal_open`'s `readyTimeoutSec` bound). The
- * opening grace stays above it, so neither the sweep nor the boot repair ends a probe in flight.
- */
 export const MAX_READY_TIMEOUT = Duration.minutes(2);
 
 const DEFAULT_PORTAL_CONFIG: PortalConfig = {
@@ -114,21 +60,11 @@ const DEFAULT_PORTAL_CONFIG: PortalConfig = {
   env: {},
 };
 
-/**
- * Portal settings. Ports 3100 to 3699 sit clear of the hand-written dev table (3001 to 3032), the
- * brain's 3774 to 3777 and Executor's 4400 (reach note, "Machine setup"). Read once, when `Portals`
- * is built, so the composition root decides them for every caller. The default hands a unit no
- * variables of the brain's; a root gives them with `portalSettingsLayer`.
- */
 export const PortalSettings = Context.Reference<PortalConfig>(
   "cairn/server/reach/PortalSettings",
   { defaultValue: () => DEFAULT_PORTAL_CONFIG }
 );
 
-/**
- * The default settings with the variables a unit inherits taken from `source`, the brain's
- * environment, which the composition root passes once (S11): PATH and the locale, never `CAIRN_*`.
- */
 export const portalSettingsLayer = (
   source: Readonly<Record<string, string | undefined>>
 ) => {
@@ -144,10 +80,6 @@ export const portalSettingsLayer = (
   });
 };
 
-/**
- * The steps of opening a portal, in order, then those of closing one (`close-<step>`: the row
- * marked removed, the unit stopped, the porch removed); a fault names the step it crashes after.
- */
 export const PortalStep = Schema.Literals([
   "row",
   "porch",
@@ -161,15 +93,10 @@ export const PortalStep = Schema.Literals([
 
 export type PortalStep = typeof PortalStep.Type;
 
-/** A hook that runs after each step of an open or a close; a judge brain kills itself there. */
 export interface PortalFaultHooks {
   after(step: PortalStep): Effect.Effect<void>;
 }
 
-/**
- * No fault: production and dev never plant one. Judge brains set it from `CAIRN_JUDGE_FAULT`
- * (`portalFaultStep`). Read once, when `Portals` is built.
- */
 export const PortalFaults = Context.Reference<PortalFaultHooks>(
   "cairn/server/reach/PortalFaults",
   { defaultValue: () => ({ after: () => Effect.void }) }
@@ -177,22 +104,11 @@ export const PortalFaults = Context.Reference<PortalFaultHooks>(
 
 const decodeStep = Schema.decodeUnknownOption(PortalStep);
 
-/**
- * The step a judge brain's `CAIRN_JUDGE_FAULT` names, `portal:after-<step>` (such as
- * `portal:after-unit` or `portal:after-close-row`); none for any other value, which belongs to
- * another fault family.
- */
 export const portalFaultStep = (spec: string): Option.Option<PortalStep> =>
   spec.startsWith("portal:after-")
     ? decodeStep(spec.slice("portal:after-".length))
     : Option.none();
 
-/**
- * Faults for a brain run to be killed: for `spec` a `portal:after-<step>`, the brain kills itself
- * with SIGKILL right after that step of an open or a close, as a `kill -9` there would, once per
- * `marker` file, so the life systemd restarts runs clean. Any other `spec` plants none. Production
- * and dev roots never provide it.
- */
 export const judgePortalFaults = (spec: string, marker: string) =>
   Layer.effect(
     PortalFaults,
@@ -213,8 +129,6 @@ export const judgePortalFaults = (spec: string, marker: string) =>
                 return;
               }
 
-              // Without its marker the fault would fire again in every life systemd restarts, a crash
-              // loop; a marker that cannot be written plants nothing.
               const written = yield* fs.writeFileString(marker, step).pipe(
                 Effect.as(true),
                 Effect.catchTag("PlatformError", (cause) =>
@@ -246,15 +160,6 @@ export const judgePortalFaults = (spec: string, marker: string) =>
     })
   );
 
-// ── Errors ───────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * Why a portal could not be opened, started, closed or read. `taken`: another thread's portal
- * holds the name. `limit`: six are open. `not-ready`: the server did not answer in time or its
- * process exited (the row stays `opening`). `no-port`: every port in the range is held.
- * `not-found`: no such portal. `removed`: the portal was closed for good. `unit`: systemd refused.
- * `store`: `cairn.sqlite` failed. `bad-input`: a name, folder, command or lifetime Cairn refuses.
- */
 export const PortalErrorReason = Schema.Literals([
   "taken",
   "limit",
@@ -269,22 +174,18 @@ export const PortalErrorReason = Schema.Literals([
 
 export type PortalErrorReason = typeof PortalErrorReason.Type;
 
-/** A portal operation was refused or failed; `porch` failures stay `PorchError`. */
 export class PortalError extends Schema.TaggedError<PortalError>()(
   "PortalError",
   {
     message: Schema.String,
-    /** `open`, `start`, `close`, `list`, `reconcile` or `sweep`. */
     operation: Schema.String,
     reason: PortalErrorReason,
-    /** The portal's name or id, as the caller gave it. */
     portal: Schema.String,
     retryable: Schema.Boolean,
     cause: Schema.optional(Schema.Defect()),
   }
 ) {}
 
-/** A portal error; a store failure and a server that has not answered yet may be retried. */
 const fail = (
   operation: string,
   reason: PortalErrorReason,
@@ -301,15 +202,11 @@ const fail = (
     cause: Option.getOrUndefined(cause),
   });
 
-// ── Rows ─────────────────────────────────────────────────────────────────────────────────────────
-
 const StoredPortal = Schema.Struct({
   id: Schema.String,
   thread_id: Schema.String,
   name: Schema.String,
   url: Schema.String,
-  // Inside Cairn a port is an Option from here on (S22): a host row without one is refused where
-  // it is used (`portOf`), never read as port 0.
   port: Schema.OptionFromNullOr(Schema.Int),
   command: Schema.String,
   cwd: Schema.String,
@@ -352,12 +249,8 @@ const rowOf = (stored: StoredPortal) =>
     stopReason: Option.fromNullOr(stored.stop_reason),
   });
 
-// ── Names ────────────────────────────────────────────────────────────────────────────────────────
-
-/** The longest part on either side of a portal name's `--`. */
 const PART_CHARS = 30;
 
-/** `text` as one DNS label part: lowercase letters, digits and single dashes, at most 30 long. */
 const slugOf = (text: string, fallback: string) => {
   const slug = text
     .toLowerCase()
@@ -369,35 +262,23 @@ const slugOf = (text: string, fallback: string) => {
   return slug === "" ? fallback : slug;
 };
 
-/**
- * A portal's name, `<label>--<project>`: one DNS label, so the wildcard certificate covers it, and
- * always holding `--`, the mark the owner-only guard matches and no hand-written route has. The
- * label is the branch (or a name the agent chose), the project the repository's folder name.
- */
 export const portalName = (label: string, project: string) =>
   `${slugOf(label, "main")}--${slugOf(project, "project")}`;
 
-/** A portal name as `portalName` makes them. */
 const PORTAL_NAME =
   /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?--[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 
-/** Whether `name` is a portal name: one DNS label of at most 63 characters, holding `--`. */
 export const isPortalName = (name: string) =>
   name.length <= 63 && PORTAL_NAME.test(name);
 
-/** The longest command a portal keeps (the row's `DisplayText`). */
 const COMMAND_CHARS = 4096;
 
-/** The longest a portal may live (the row's bound). */
 const MAX_TTL_HOURS = 72;
 
-/** How many journal lines a `not-ready` error carries. */
 const JOURNAL_LINES = 40;
 
-/** How many times a claim retries after another claim took its port at the same moment. */
 const CLAIM_ATTEMPTS = 4;
 
-/** A `cairn.sqlite` failure during `operation`. */
 const storeFailure =
   (operation: string, portal: string) =>
   (cause: SqlError.SqlError | Schema.SchemaError) =>
@@ -409,7 +290,6 @@ const storeFailure =
       Option.some(cause)
     );
 
-/** A systemd failure during `operation`. */
 const unitFailure =
   (operation: string, portal: string) => (cause: PortalUnitError) =>
     fail(
@@ -420,7 +300,6 @@ const unitFailure =
       Option.some(cause)
     );
 
-/** Why `input` cannot be opened, before anything runs. */
 const refuseInput = (input: OpenInput) => {
   const refuse = (message: string) =>
     Effect.fail(fail("open", "bad-input", input.name, message));
@@ -454,7 +333,6 @@ const refuseInput = (input: OpenInput) => {
   return Effect.void;
 };
 
-/** Runs a SELECT and decodes its rows. */
 const query = (
   operation: string,
   portal: string,
@@ -465,7 +343,6 @@ const query = (
     Effect.mapError(storeFailure(operation, portal))
   );
 
-/** Runs a write. */
 const write = (
   operation: string,
   portal: string,
@@ -476,11 +353,6 @@ const write = (
     Effect.mapError(storeFailure(operation, portal))
   );
 
-/**
- * Runs a conditional write ending `RETURNING id`; answers whether it changed a row. A write whose
- * condition no longer holds (another writer moved the row first), or that a unique index refused,
- * changed nothing.
- */
 const writeIf = (
   operation: string,
   portal: string,
@@ -495,7 +367,6 @@ const writeIf = (
     )
   );
 
-/** A host row's port; a row without one is refused rather than served on port 0. */
 const portOf = (operation: string, stored: StoredPortal) =>
   Effect.fromOption(stored.port).pipe(
     Effect.mapError(() =>
@@ -508,39 +379,27 @@ const portOf = (operation: string, stored: StoredPortal) =>
     )
   );
 
-/** The protocol row of a stored row. */
 const toRow = (operation: string, stored: StoredPortal) =>
   rowOf(stored).pipe(Effect.mapError(storeFailure(operation, stored.name)));
 
-// ── The service ──────────────────────────────────────────────────────────────────────────────────
-
-/** What to open: a dev server for a thread, under a portal name. */
 export interface OpenInput {
   readonly threadId: ThreadId;
-  /** A portal name (`portalName`). */
   readonly name: string;
-  /** The dev server's command, run by `/bin/sh -c` with `PORT` and `HOST` set. */
   readonly command: string;
-  /** An absolute folder the command runs in. */
   readonly cwd: string;
   readonly ttlHours: number;
-  /** The path the readiness probe asks for. */
   readonly readyPath: string;
-  /** How long the server has to answer. */
   readonly readyTimeout: Duration.Duration;
 }
 
-/** What `start` uses when it runs a stopped portal again. */
 export const DEFAULT_READY_TIMEOUT = Duration.seconds(60);
 
-/** What a boot reconcile or a sweep changed, for its log line. */
 export interface PortalRepairReport {
   readonly opened: number;
   readonly stopped: number;
   readonly closed: number;
   readonly unitsStopped: number;
   readonly porchesRemoved: number;
-  /** Porches put back in front of a row that had lost its own. */
   readonly porchesRestored: number;
 }
 
@@ -555,53 +414,33 @@ const NO_REPAIRS: PortalRepairReport = {
 
 type PortalFailure = PortalError | PorchError;
 
-/** Opens, starts, closes, lists and reconciles portals (ADR 0038). */
 export class Portals extends Context.Service<
   Portals,
   {
-    /**
-     * Opens `input.name` for its thread, or finishes or restarts that thread's portal of the name:
-     * the same name again is the same portal. Fails `taken`, `limit`, `no-port`, `not-ready`
-     * (the row stays `opening`), `unit`, `store` or `bad-input`, or with porch's `PorchError`.
-     */
     open(input: OpenInput): Effect.Effect<PortalRow, PortalFailure>;
-    /** Runs a stopped (or failed) portal again with its own command. Fails `not-found`, `removed`, or as `open`. */
     start(portalId: PortalId): Effect.Effect<PortalRow, PortalFailure>;
-    /** Stops the unit, removes the porch, marks the row `removed`. Idempotent; fails `not-found`. */
     close(portalId: PortalId): Effect.Effect<PortalRow, PortalFailure>;
-    /** A thread's portals, or every thread's, without removed ones, newest first. */
     list(
       threadId: Option.Option<ThreadId>
     ): Effect.Effect<ReadonlyArray<PortalRow>, PortalError>;
-    /** The boot repair: rows, units and porches made to agree. */
     readonly reconcile: Effect.Effect<PortalRepairReport, PortalFailure>;
-    /** One sweep: lifetimes, exited units, archived threads. */
     readonly sweep: Effect.Effect<PortalRepairReport, PortalFailure>;
-    /** Starts the periodic sweep; idempotent. */
     readonly startSweeper: Effect.Effect<void>;
-    /** Stops it; units keep running, so pages keep answering while the brain is down. */
     readonly stopSweeper: Effect.Effect<void>;
   }
 >()("cairn/server/reach/Portals") {
-  /**
-   * Over the ambient `PorchClient`, `PortalUnits` and `SqlClient`; gives out its own `ReachStatus`
-   * beside it, which the reconcile and the sweep record porch's state in.
-   */
   static readonly layerNoDeps = Layer.effect(
     Portals,
     Effect.gen(function* () {
       const porch = yield* PorchClient;
       const units = yield* PortalUnits;
       const sql = yield* SqlClient.SqlClient;
-      // Fixed by the composition root when the layer is built, never read per call: a call runs on
-      // whatever fiber made it (a tool, an RPC), which need not carry the root's settings.
       const settings = yield* PortalSettings;
       const faults = yield* PortalFaults;
       const sweeper = yield* FiberSet.make();
       const porchStatus = yield* ReachStatus;
       let sweeping = false;
 
-      /** Removes a porch; one already gone is fine. */
       const removePorch = (name: string) =>
         porch.remove(name).pipe(
           Effect.asVoid,
@@ -642,10 +481,6 @@ export class Portals extends Context.Service<
           return found.value;
         });
 
-      /**
-       * Ports other portals hold, `except`'s aside: a live one's, and a stopped one's too, since
-       * its porch still points there for the dark page. Only a removed portal gives its port back.
-       */
       const heldPorts = (operation: string, except: string) =>
         Effect.map(
           query(
@@ -656,7 +491,6 @@ export class Portals extends Context.Service<
           (rows) => new Set(rows.flatMap((row) => Option.toArray(row.port)))
         );
 
-      /** A free port: `preferred` when it still is, else the first in the range. */
       const pickPort = Effect.fnUntraced(function* (
         operation: string,
         portal: string,
@@ -688,7 +522,6 @@ export class Portals extends Context.Service<
         );
       });
 
-      /** Live portals other than `except`, oldest first; a seventh is refused naming the oldest. */
       const refuseOverLimit = Effect.fnUntraced(function* (
         operation: string,
         portal: string,
@@ -714,7 +547,6 @@ export class Portals extends Context.Service<
         return yield* Effect.void;
       });
 
-      /** Mints a portal id: 16 hex digits, so a unit name stays one systemd word. */
       const mintId = Effect.gen(function* () {
         const high = yield* Random.nextIntBetween(0, 0xff_ff_ff_ff);
         const low = yield* Random.nextIntBetween(0, 0xff_ff_ff_ff);
@@ -722,18 +554,9 @@ export class Portals extends Context.Service<
         return `${high.toString(16).padStart(8, "0")}${low.toString(16).padStart(8, "0")}`;
       });
 
-      /** The live-portal count a claim's write compares against the limit, `except`'s row aside. */
       const liveCount = (except: string) =>
         sql`(SELECT COUNT(*) FROM portals WHERE state IN ('opening', 'open') AND id <> ${except})`;
 
-      /**
-       * Step 1: the row this open runs on, `opening`, holding a port. A live row of the name from
-       * this thread is reused: `open` and still running is returned as done; `opening` continues;
-       * `stopped`, or `open` with its unit gone, is restarted with the new command. Every write is
-       * conditional on the row as read (and a write that makes a portal live, on the limit), so a
-       * claim that loses a race to another claim, a close or a sweep reads again. `samePort` says
-       * the row's porch, if it has one, already points at its port.
-       */
       const claim = Effect.fnUntraced(function* (
         input: OpenInput,
         url: string
@@ -767,8 +590,6 @@ export class Portals extends Context.Service<
               row.command === input.command &&
               row.cwd === input.cwd
             ) {
-              // A rerun of the same open (after a crash, or a server that answered late). Its
-              // grace starts again, so no sweep ends the probe this rerun is about to run.
               const renewed = yield* writeIf(
                 "open",
                 input.name,
@@ -791,8 +612,6 @@ export class Portals extends Context.Service<
             }
 
             if (row.state === "opening") {
-              // The agent fixed its command after `not-ready`: the row keeps its port and
-              // lifetime but runs the new command, and the old process goes once the row says so.
               const changed = yield* writeIf(
                 "open",
                 input.name,
@@ -828,14 +647,10 @@ export class Portals extends Context.Service<
               return { stored: row, done: true, samePort: true };
             }
 
-            // Stopped, or open with its process gone: run it again, on its old port if still free.
             yield* refuseOverLimit("open", input.name, row.id);
 
             const port = yield* pickPort("open", input.name, row.id, row.port);
 
-            // On a new port the old porch points at the wrong place: it goes before the row moves,
-            // so a porch that lists the name always points at its row's port (a kill in between
-            // leaves a row without its porch, which the boot repair puts back).
             if (!Option.contains(row.port, port)) {
               yield* removePorch(row.name);
             }
@@ -870,7 +685,6 @@ export class Portals extends Context.Service<
           const id = yield* mintId;
           const port = yield* pickPort("open", input.name, id, Option.none());
 
-          // The limit is part of the write, so two opens at once cannot make a seventh.
           const inserted = yield* writeIf(
             "open",
             input.name,
@@ -897,7 +711,6 @@ export class Portals extends Context.Service<
           }
         }
 
-        // Another claim took the name or the port each time: say so rather than loop.
         return yield* fail(
           "open",
           "store",
@@ -906,7 +719,6 @@ export class Portals extends Context.Service<
         );
       });
 
-      /** Step 2: the porch in front of the row's port. */
       const register = Effect.fnUntraced(function* (
         operation: string,
         stored: StoredPortal
@@ -914,8 +726,6 @@ export class Portals extends Context.Service<
         const upstream = `http://127.0.0.1:${String(yield* portOf(operation, stored))}`;
 
         yield* porch.add(stored.name, upstream).pipe(
-          // Registered before (a rerun, or a stopped portal's porch): its upstream may be an older
-          // port, which porch cannot report, so `exists` puts it back with this one.
           Effect.catchTag("PorchError", (failure) =>
             failure.reason === "exists"
               ? porch.remove(stored.name).pipe(
@@ -931,7 +741,6 @@ export class Portals extends Context.Service<
         );
       });
 
-      /** Step 3: the unit, unless it already runs. */
       const launch = Effect.fnUntraced(function* (
         stored: StoredPortal,
         domain: string
@@ -968,7 +777,6 @@ export class Portals extends Context.Service<
           .pipe(Effect.mapError(toUnit));
       });
 
-      /** Step 4: waits for the server to answer, or for its process to exit. */
       const awaitReady = Effect.fnUntraced(function* (
         stored: StoredPortal,
         readyPath: string,
@@ -1033,8 +841,6 @@ export class Portals extends Context.Service<
 
         yield* faults.after("row");
 
-        // Each porch add or remove reloads Caddy, which cuts every portal's WebSockets: a rerun on
-        // the same port whose porch is there already leaves it be.
         const porched =
           claimed.samePort &&
           (yield* porch.list).some((row) => row.name === stored.name);
@@ -1060,7 +866,6 @@ export class Portals extends Context.Service<
         const opened = yield* mustGet("open", stored.id);
 
         if (opened.state !== "open") {
-          // Its unit may have started after the close or sweep stopped the old one: it goes too.
           yield* units
             .stop(opened.unit)
             .pipe(Effect.mapError(unitFailure("open", input.name)));
@@ -1121,11 +926,6 @@ export class Portals extends Context.Service<
         });
       });
 
-      /**
-       * Marks a live row `stopped` with `reason`, only if it is still the row the caller read (same
-       * state, same `updated_at`): a claim that restarted or renewed it since wins. Answers whether
-       * it changed the row; a caller stops the unit only then.
-       */
       const markStopped = (
         operation: string,
         stored: StoredPortal,
@@ -1160,7 +960,6 @@ export class Portals extends Context.Service<
           return changed;
         });
 
-      /** Marks an `opening` row `open`, only if it is still the row the caller read. */
       const markOpen = (operation: string, stored: StoredPortal) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
@@ -1176,13 +975,6 @@ export class Portals extends Context.Service<
           );
         });
 
-      /**
-       * Closes a portal: the row is marked `removed` first, then the unit is stopped and the porch
-       * removed, so a crash anywhere in between ends removed (the boot repair stops units and
-       * removes portal porches no live row names) and never comes back as a stopped portal. Run
-       * again on a removed row, it finishes what a crash left; a porch whose name a newer portal
-       * holds is that portal's and stays.
-       */
       const closeStored = (operation: string, stored: StoredPortal) =>
         Effect.gen(function* () {
           if (stored.state !== "removed") {
@@ -1260,7 +1052,6 @@ export class Portals extends Context.Service<
         return yield* Effect.forEach(stored, (row) => toRow("list", row));
       });
 
-      /** Whether a row's server answers on its port; a row without one does not. */
       const answersOn = (row: StoredPortal) =>
         Option.match(row.port, {
           onNone: () => Effect.succeed(false),
@@ -1289,7 +1080,6 @@ export class Portals extends Context.Service<
 
           const pastGrace = row.updated_at + grace <= now;
 
-          // Each change is made only if the row is still as read; its unit is stopped only then.
           if (row.expires_at <= now) {
             if (yield* markStopped("reconcile", row, "expired")) {
               yield* units.stop(row.unit).pipe(Effect.mapError(toUnit));
@@ -1312,7 +1102,6 @@ export class Portals extends Context.Service<
           }
         }
 
-        // A unit is kept only while its row is live; any other is stopped.
         const live = new Set(
           (yield* liveRows("reconcile")).map((row) => row.unit)
         );
@@ -1329,10 +1118,6 @@ export class Portals extends Context.Service<
             .pipe(Effect.mapError(unitFailure("reconcile", unit)));
         }
 
-        // A portal porch (a service porch whose name holds `--`) is kept while any row holds the
-        // name; `stopped` keeps it on purpose, for the dark page. A row whose porch is missing (a
-        // kill between `register`'s remove and add) gets it back, so its name never falls to the
-        // catch-all 404.
         const kept = yield* query(
           "reconcile",
           "*",
@@ -1341,8 +1126,6 @@ export class Portals extends Context.Service<
 
         const named = new Set(kept.map((row) => row.name));
 
-        // Before the user installs porch there are no porches to agree with: the rows and units
-        // above are reconciled, and the porch half waits for the next boot after the wizard.
         const listed = yield* unlessPorchNotSetUp(
           porchStatus,
           "portal reconcile",
@@ -1417,8 +1200,6 @@ export class Portals extends Context.Service<
         for (const row of yield* liveRows("sweep")) {
           const toUnit = unitFailure("sweep", row.name);
 
-          // Each change is made only if the row is still as read (a claim may have restarted or
-          // renewed it since), and a unit is stopped only after its row's change took effect.
           if (row.expires_at <= now) {
             if (yield* markStopped("sweep", row, "expired")) {
               yield* units.stop(row.unit).pipe(Effect.mapError(toUnit));
@@ -1428,7 +1209,6 @@ export class Portals extends Context.Service<
             continue;
           }
 
-          // An `opening` row inside its grace may have a probe in flight: left to its open.
           if (row.state === "opening" && row.updated_at + grace > now) {
             continue;
           }
@@ -1442,8 +1222,6 @@ export class Portals extends Context.Service<
               stopped += 1;
             }
           } else if (row.state === "opening") {
-            // Past the grace, as the boot repair does: open if its server answers, else ended, so
-            // a server that never answers does not hold a slot until its lifetime.
             if (yield* answersOn(row)) {
               if (yield* markOpen("sweep", row)) {
                 opened += 1;
@@ -1455,7 +1233,6 @@ export class Portals extends Context.Service<
           }
         }
 
-        // Archiving or deleting a thread closes its portals.
         const orphaned = yield* query(
           "sweep",
           "*",
@@ -1523,7 +1300,6 @@ export class Portals extends Context.Service<
         yield* Effect.logInfo("portal sweep stopped").pipe(
           Effect.annotateLogs({
             event: "portal_sweep_stopped",
-            // Their units keep running: pages answer while the brain is down.
             portalsLeftRunning: left.length,
           })
         );
@@ -1542,7 +1318,6 @@ export class Portals extends Context.Service<
     })
   ).pipe(Layer.provideMerge(ReachStatus.layer));
 
-  /** With the real porch and systemd; needs `SqlClient`. */
   static readonly layer = this.layerNoDeps.pipe(
     Layer.provide(PorchClient.layer),
     Layer.provide(PortalUnits.layer)

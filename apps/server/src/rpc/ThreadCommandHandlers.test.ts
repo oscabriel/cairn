@@ -1,11 +1,3 @@
-// The phase 2 inputs this brain could not act on were refused with `InvalidInput` naming the field
-// and reached no service; each package that built one lifted its guard and turned its test here
-// around. 1A lifted `reason` and `answers`; 5A lifted `accept_sample` and `launch` (the record
-// refuses them on anything but a workflow's launch); permission modes lifted `runtimeMode` (all but
-// `auto`, which is not offered) and `accept_for_thread`; 4C lifted `thread.stop`'s
-// `subagents: "stop"` (Stop all); 6B lifted `revise` (Send back: the record refuses it on anything
-// but a subagent's brief, and without notes).
-
 import { InvalidInput } from "@cairn/protocol/Errors";
 import { ApprovalId } from "@cairn/protocol/Ids";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
@@ -18,7 +10,6 @@ import { ThreadLaunch } from "../threads/ThreadLaunch.ts";
 import { Threads } from "../threads/Threads.ts";
 import { threadCommandHandlers } from "./ThreadCommandHandlers.ts";
 
-/** The calls that reached `Threads`, by method. */
 const reached: Array<string> = [];
 
 const RecordingThreads = Layer.mock(Threads)({
@@ -55,7 +46,6 @@ const respond = (fields: Partial<RespondInput> = {}): RespondInput => ({
   ...fields,
 });
 
-/** The field a refusal names, or `ok` when the call reached `Threads`. */
 const outcome = <A, E extends { readonly _tag: string }>(
   call: Effect.Effect<A, E>
 ) =>

@@ -1,9 +1,3 @@
-// Judges the brain's credential store over pi's auth.json: only literal API keys pass, `anthropic`
-// and `openai-codex` are never read from it, every OAuth credential and every subscription token is
-// ignored, and nothing is ever written to it. `openai-codex` is served and written only by Cairn's
-// own OAuth source. Assertions are on provider ids and types only, never on a key's value. Every
-// case reads a fixture file in a temporary folder, never the user's real auth.json.
-
 import {
   existsSync,
   mkdtempSync,
@@ -68,7 +62,6 @@ const storeWith = (
   return { authPath, store: new CairnCredentialStore(authPath, oauth) };
 };
 
-/** Cairn's own sign-ins in memory, recording every write it took. */
 const memorySource = (
   held: boolean,
   initial: Option.Option<OAuthCredential>,
@@ -165,7 +158,6 @@ describe("the credential store over pi's auth.json", () => {
           ["env-template", "api_key", "not_literal"],
           ["kimi-coding", "api_key", "subscription_token"],
           ["broken", "unknown", "malformed"],
-          // Cairn's own sign-in, not pi's entry; without an OAuth store this brain holds none.
           ["openai-codex", "oauth", "not_holder"],
         ]
       );
@@ -222,7 +214,6 @@ describe("the credential store over pi's auth.json", () => {
   );
 });
 
-/** The OAuth providers' verdicts over an empty pi file and `source`. */
 const refusalOf = async (source: OAuthCredentialSource) => {
   const { store } = storeWith("{}", Option.some(source));
   const entries = await store.entries();
@@ -249,7 +240,6 @@ describe("the credential store with Cairn's own sign-ins", () => {
           async () => await store.read("openai-codex")
         );
 
-        // The fixture's pi entry has `fake-access`; Cairn's own has `cairn-access`.
         assert.strictEqual(
           read?.type === "oauth" ? read.access : "",
           "cairn-access"

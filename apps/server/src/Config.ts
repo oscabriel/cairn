@@ -1,9 +1,3 @@
-// The brain's settings: where it listens, who it admits, where its data lives. Read once at boot.
-// The deployed brain reads `~/.config/cairn/cairn.json` (written by `ops/cairn/install.sh`) and
-// `CAIRN_*` variables, a variable winning over the file and the file over the defaults. Dev and
-// judge brains read only `CAIRN_*`, with loopback defaults, so they never pick up the deployed
-// brain's host or data dir.
-
 import os from "node:os";
 import path from "node:path";
 
@@ -17,7 +11,6 @@ import {
   Schema,
 } from "effect";
 
-/** The settings `cairn.json` may carry. Every key is optional; unknown keys are ignored. */
 const CairnFile = Schema.Struct({
   owner: Schema.optionalKey(Schema.String),
   host: Schema.optionalKey(Schema.String),
@@ -36,7 +29,6 @@ const isListenPort = Schema.is(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 }))
 );
 
-/** A settings file or variable that cannot be used. Boot stops; fix the named setting. */
 export class ServerConfigError extends Schema.TaggedError<ServerConfigError>()(
   "ServerConfigError",
   {
@@ -45,35 +37,18 @@ export class ServerConfigError extends Schema.TaggedError<ServerConfigError>()(
   }
 ) {}
 
-/** The values every part of the brain reads; parsed once, never re-read. */
 export interface ServerSettings {
-  /** The `Host` header every request must carry (`code.gneiss.run`); otherwise 421. */
   readonly host: string;
-  /** The exact `Origin` of Cairn's page (`https://code.gneiss.run`). */
   readonly origin: string;
-  /** The one Tailscale login Cairn admits, exactly (`oscabriel@github`). */
   readonly owner: string;
-  /** The address the listener binds; loopback only, Caddy is the way in. */
   readonly listenHost: string;
-  /** The listener's port; 0 asks the kernel for a free one (dev and judges). */
   readonly port: number;
-  /** The NVMe directory holding `cairn.sqlite`, `brain.sqlite` and attachments. */
   readonly dataDir: string;
-  /**
-   * A second folder for the daily rolling copies of both stores, off the NVMe (a folder inside a
-   * NAS share, say): `CAIRN_BACKUP_COPY_DIR`, unset by default. Copies only; the live stores stay
-   * in `dataDir`. The copies hold sign-in tokens, so the folder must be readable by the owner only.
-   */
   readonly backupCopyDir: Option.Option<string>;
-  /** The directory holding `cairn.json`, signing keys and `brain.env`. */
   readonly configDir: string;
-  /** The user's state directory (`$XDG_STATE_HOME`, else `~/.local/state`): the Executor lock. */
   readonly stateDir: string;
-  /** The built web client (`apps/web/dist`), served as static files. */
   readonly webRoot: string;
-  /** tailscaled's socket, for LocalAPI `whois`. */
   readonly tailscaleSocket: string;
-  /** The `tailscale` CLI, the fallback when LocalAPI does not answer. */
   readonly tailscaleCli: string;
 }
 
@@ -81,7 +56,6 @@ const home = os.homedir();
 
 const defaultConfigDir = path.join(home, ".config", "cairn");
 
-/** The web build beside this app, anchored to this file rather than the working directory. */
 const defaultWebRoot = path.join(
   import.meta.dirname,
   "..",
@@ -90,11 +64,8 @@ const defaultWebRoot = path.join(
   "dist"
 );
 
-/** What a brain falls back to when neither a variable nor the file sets a value. */
 interface Defaults {
-  /** Whether `cairn.json` is read at all. */
   readonly readFile: boolean;
-  /** `None`: boot fails without an owner. */
   readonly owner: Option.Option<string>;
   readonly origin: string;
   readonly port: number;
@@ -119,7 +90,6 @@ const local: Defaults = {
 
 const optionalString = (name: string) => Config.option(Config.String(name));
 
-/** The user's home directory: `HOME` when set and not empty, else the platform's answer. */
 export const homeDirectory: Effect.Effect<string> = Effect.gen(function* () {
   const fromEnv = yield* optionalString("HOME");
 
@@ -129,7 +99,6 @@ export const homeDirectory: Effect.Effect<string> = Effect.gen(function* () {
   );
 }).pipe(Effect.orElseSucceed(() => home));
 
-/** `$XDG_STATE_HOME` when set and not empty, else `~/.local/state`. */
 const stateDirectory = Effect.gen(function* () {
   const fromEnv = (yield* optionalString("XDG_STATE_HOME")).pipe(
     Option.filter((dir) => dir !== "")
@@ -281,28 +250,14 @@ const readSettings = Effect.fn("ServerConfig.readSettings")(
   )
 );
 
-/** The brain's settings. */
 export class ServerConfig extends Context.Service<
   ServerConfig,
   ServerSettings
 >()("cairn/server/Config/ServerConfig") {
-  /**
-   * The deployed brain's settings: `$CAIRN_CONFIG_DIR/cairn.json` (default `~/.config/cairn`), then
-   * `CAIRN_HOST`, `CAIRN_ORIGIN`, `CAIRN_OWNER`, `CAIRN_LISTEN_HOST`, `CAIRN_PORT`,
-   * `CAIRN_DATA_DIR`, `CAIRN_BACKUP_COPY_DIR`, `CAIRN_WEB_ROOT`. Port 3774, origin
-   * `https://code.gneiss.run`, the host from the origin. Fails with `ServerConfigError` when no
-   * owner is set or a value is unusable.
-   */
   static readonly layer = Layer.effect(ServerConfig, readSettings(deployed));
 
-  /**
-   * A dev or judge brain's settings: the same variables, no file. A free port, origin
-   * `http://127.0.0.1` unless `CAIRN_ORIGIN` says otherwise, the host taken from the origin, owner
-   * `owner@loopback` unless `CAIRN_OWNER` names one, data under `~/.local/share/cairn-dev`.
-   */
   static readonly layerLocal = Layer.effect(ServerConfig, readSettings(local));
 
-  /** Fixed settings for tests: a loopback listener on a free port and a temporary data dir. */
   static readonly layerWith = (overrides: Partial<ServerSettings>) =>
     Layer.succeed(
       ServerConfig,

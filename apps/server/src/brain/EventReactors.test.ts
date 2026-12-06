@@ -1,12 +1,3 @@
-// Durable events and the reactor host over a real pi-durable store (ADR 0033): an event exists
-// exactly when the commit that emitted it does; a reactor handles each of its events once, oldest
-// first, skipping other kinds; a throwing handler rolls back its writes with its cursor and is
-// retried; an event a handler keeps failing on, or cannot read, is dead-lettered once, pushed, and
-// the reactor goes on (the 7B incident replayed on the production budget reactor); the log rotates monthly and a reactor follows the marker into the next log, and `cairn.events` decodes with the protocol's `EventsDocument`; a task a
-// handler creates runs once; the status counts what is pending; an entry is the protocol's
-// envelope; a new reactor starts where its `from` says; a Session reopen wakes the reactors; `stop`
-// waits for the step in flight; and a bad reactor name kills the layer.
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -76,17 +67,12 @@ import { Extensions } from "./Extensions.ts";
 import { FauxModels } from "./FauxModels.ts";
 import { piConversationId, piEntryId } from "./PiIds.ts";
 
-/** What the test reactors write, through `tx` only. */
 interface Seen {
   [key: string]: JsonValue;
-  /** Handled event ids per reactor, in handling order. */
   handled: { [reactor: string]: Array<number> };
-  /** Handler attempts per reactor and event, rolled back with a failed step. */
   attempts: { [key: string]: number };
-  /** Tasks a handler created, by event id, and the times each ran to its end. */
   created: { [eventId: string]: number };
   ran: { [eventId: string]: number };
-  /** The conversation the created tasks live in; 0 until the first. */
   home: number;
 }
 
@@ -98,7 +84,6 @@ const SeenDoc = defineDoc<Seen>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-/** A task a handler creates: it records that it ran, once, in its terminal commit. */
 const RecordRun = defineTask<
   { readonly eventId: number },
   { readonly phase: "run" },
@@ -132,7 +117,6 @@ const RecordRun = defineTask<
 
 const TestTasks = defineExtension({
   name: "cairn.test-events",
-  // The budget reactor's soft line creates its push task, which the workflows extension carries.
   tasks: [RecordRun, budgetPushTask(NO_BUDGET_PUSH)],
 });
 
@@ -151,13 +135,11 @@ const record = async (tx: Tx, name: string, id: number) => {
   seen.handled[name] = handled;
 };
 
-/** A handler that records each event it is given under `name`. */
 const recorder =
   (name: string) => async (tx: Tx, event: { readonly id: number }) => {
     await record(tx, name, event.id);
   };
 
-/** A reactor that does nothing, under `name`. */
 const named = (name: string) =>
   reactor(
     name,
@@ -167,13 +149,10 @@ const named = (name: string) =>
     }
   );
 
-/** Whether the reopen reactor has failed its Session yet. */
 const armed = { done: false };
 
-/** Events the flaky reactor lets through; it throws on every other one after writing. */
 const passing = new Set<number>();
 
-/** Counts its attempt and records the event, then throws unless let through: both writes roll back. */
 const flaky = (name: string) =>
   reactor(
     name,
@@ -192,7 +171,6 @@ const flaky = (name: string) =>
     }
   );
 
-/** Set it and the store's next commit rejects, failing the Session as a platform reset would. */
 const failNext = { value: false };
 
 const failing = (storage: Storage): Storage => {
@@ -323,7 +301,6 @@ const readLetters = (brain: Brain["Service"]) =>
     )
   );
 
-/** A push sink that keeps what it is handed. */
 const pushesInto =
   (kept: Array<string>): DeadLetterPush =>
   (letter) =>
@@ -333,7 +310,6 @@ const pushesInto =
 
 const encodeBudget = Schema.encodeSync(Budget);
 
-/** True once every reactor has nothing pending. */
 const caughtUp = (reactors: EventReactors["Service"]) =>
   Effect.map(reactors.status, (status) =>
     status.reactors.every((each) => each.lag === 0)
@@ -449,8 +425,6 @@ describe("durable events", () => {
             ids.push(yield* emitOne(brain, settled(OCTOBER, n)));
           }
 
-          // Every attempt throws after writing, and the rollback takes the writes and the cursor
-          // with it: nothing recorded, no attempt counted, every event still pending.
           yield* Effect.sleep(Duration.millis(400));
 
           const stuck = yield* readSeen(brain);
@@ -466,7 +440,6 @@ describe("durable events", () => {
             `injected fault on ${ids[0]}`
           );
 
-          // Let every event pass: the next retry handles each once, in order.
           for (const id of ids) {
             passing.add(id);
           }
@@ -555,8 +528,6 @@ describe("durable events", () => {
 
             yield* reactors.start;
 
-            // The events judge's producer before 7B: `workflow.budget.soft` with its own data,
-            // not the meter's. Each held the budget reactor for ever, at lag 50.
             const bad: Array<number> = [];
 
             for (let n = 1; n <= 50; n += 1) {
@@ -570,7 +541,6 @@ describe("durable events", () => {
               );
             }
 
-            // Then a real soft line, in a thread of its own.
             const thread = yield* commit(brain, async (tx) => {
               const created = await tx.createConversation({
                 ownership: { kind: "ownerless" },
@@ -628,8 +598,6 @@ describe("durable events", () => {
             assert.strictEqual(notices, 1, "the next line was handled");
             assert.strictEqual(status.reactors[0]?.lag, 0);
             assert.strictEqual(status.reactors[0]?.failuresInARow, 0);
-            // Every letter is handed to the outbox, which gathers the run into one push
-            // (WorkflowPushes.test.ts).
             assert.deepStrictEqual(
               pushed,
               bad.map((id) => deadLetterKey(workflowBudgetReactor.name, id))
@@ -680,7 +648,6 @@ describe("durable events", () => {
             })
           );
 
-          // The next life has seen no failure of its own.
           const status = yield* life(
             (context) => Context.get(context, EventReactors).status
           );
@@ -726,16 +693,12 @@ describe("durable events", () => {
             const brain = Context.get(context, Brain);
             const reactors = Context.get(context, EventReactors);
 
-            // Registered and stopped before any event: its cursor waits at the start of the first
-            // log, opened in the current month. The test months lie far ahead, so the October event
-            // rotates once and November once more, whenever the test runs.
             yield* reactors.start;
             yield* reactors.stop;
 
             const october = yield* emitOne(brain, settled(OCTOBER, 1));
             const first = yield* readEvents(brain);
             const november = yield* emitOne(brain, settled(NOVEMBER, 2));
-            // A late clock never rotates back.
             const late = yield* emitOne(brain, settled(OCTOBER, 3));
             const second = yield* readEvents(brain);
 
@@ -761,7 +724,6 @@ describe("durable events", () => {
               logConversationId: second.logConversationId ?? 0,
               entryId: late,
             });
-            // What the host committed is the protocol's `cairn.events`.
             assert.isTrue(
               Option.isSome(Schema.decodeOption(EventsDocument)(state))
             );
@@ -906,7 +868,6 @@ describe("durable events", () => {
     "a reactor that starts now skips what came before it; one that starts at the start does not",
     () =>
       Effect.gen(function* () {
-        // A first life with no reactors writes two events; a later deploy adds both reactors.
         const dataDir = mkdtempSync(path.join(tmpdir(), "cairn-events-test-"));
 
         const life = <A, E>(
@@ -993,7 +954,6 @@ describe("durable events", () => {
             "reopen",
             { events: ["workflow.node.settled"], from: "start" },
             async (tx, event) => {
-              // The first step's commit fails the store under it: the Session reopens.
               if (!armed.done) {
                 armed.done = true;
                 failNext.value = true;
@@ -1056,7 +1016,6 @@ describe("durable events", () => {
             { events: ["workflow.node.settled"], from: "start" },
             async (tx, event) => {
               gate.entered = true;
-              // A test-only stall inside the commit: what stop must wait out.
               await held.promise;
               await record(tx, "slow", event.id);
             }

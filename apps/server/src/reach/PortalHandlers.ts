@@ -1,10 +1,3 @@
-// `portal.close` and `portal.start` (ADR 0038): the user's Close and Start on a portal row. Close
-// stops the dev server and takes the name down for good; Start runs a stopped portal again with its
-// own command, as `portal_open` would. A portal the brain does not hold answers `NotFound`; one
-// closed for good, or a seventh open, answers `Conflict`; a server that did not answer, or a store
-// or porch failure a retry may mend, answers `Unavailable`; systemd refusing, or porch refusing for
-// good, is logged and answers `Internal`.
-
 import {
   Conflict,
   Internal,
@@ -21,7 +14,6 @@ import type { PorchError } from "./PorchClient.ts";
 import { Portals } from "./Portals.ts";
 import type { PortalError } from "./Portals.ts";
 
-/** A public error for a portal the user's command cannot act on. */
 type PortalPublicError =
   | Conflict
   | Internal
@@ -29,7 +21,6 @@ type PortalPublicError =
   | NotFound
   | Unavailable;
 
-/** A refused or failed portal command as the public error a client can act on. */
 export const publicPortalError = (error: PortalError): PortalPublicError => {
   const message = publicText(error.message);
 
@@ -54,7 +45,6 @@ export const publicPortalError = (error: PortalError): PortalPublicError => {
     : new Unavailable({ message });
 };
 
-/** A porch failure as a public error: retryable ones are `Unavailable`. */
 export const publicPorchError = (error: PorchError): PortalPublicError => {
   const message = publicText(error.message);
 
@@ -63,7 +53,6 @@ export const publicPorchError = (error: PorchError): PortalPublicError => {
     : new Internal({ message });
 };
 
-/** Logs a failure the page cannot explain by itself, so the journal has its cause. */
 const logFailure = (operation: string, portalId: string, message: string) =>
   Effect.logError("portal command failed").pipe(
     Effect.annotateLogs({
@@ -74,7 +63,6 @@ const logFailure = (operation: string, portalId: string, message: string) =>
     })
   );
 
-/** Runs one portal command and answers its failures as public errors. */
 const answer = (
   operation: string,
   portalId: string,
@@ -95,19 +83,16 @@ const answer = (
     })
   );
 
-/** `portal.close`'s answer. */
 export const answerPortalClose = (
   portals: Portals["Service"],
   input: PortalInput
 ) => answer("close", input.portalId, portals.close(input.portalId));
 
-/** `portal.start`'s answer. */
 export const answerPortalStart = (
   portals: Portals["Service"],
   input: PortalInput
 ) => answer("start", input.portalId, portals.start(input.portalId));
 
-/** `portal.close` and `portal.start`. Needs `Portals`. */
 export const PortalHandlers = Layer.mergeAll(
   CairnRpcs.toLayerHandler(
     "portal.close",

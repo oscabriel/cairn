@@ -1,16 +1,3 @@
-// The artifact rules as scenarios: `Artifacts.test.ts` runs them over the fake porch. Each
-// scenario uses its own page names, so one stage runs them all in turn over one database and
-// folder.
-//
-// They hold what docs/phase-2/notes/reach.md R4 asks of the artifact tools: a publish answers the
-// page's URL with the source's bytes on disk; the same bytes again are `changed: false` at the
-// same URL; an edit is `changed: true` at the same URL; another thread's name is refused; a file
-// Cairn did not publish is never overwritten; secrets, links out of the thread's folder and paths
-// outside it are refused before anything is copied; a project that climbs is refused before it
-// names a path; a revoke removes the page, revoking again touches nothing, and a republish brings
-// it back. `overwriteControl` is the broken control: it publishes straight through porch
-// over a hand-written file, as Cairn would without its rule, and must fail.
-
 import path from "node:path";
 
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -20,22 +7,15 @@ import { Artifacts, outcomeOf } from "./Artifacts.ts";
 import type { PublishRequest } from "./Artifacts.ts";
 import { PorchClient } from "./PorchClient.ts";
 
-/** Where one stage's porch and thread live. */
 export interface ArtifactStage {
   readonly domain: string;
-  /** porch's artifacts folder. */
   readonly artifacts: string;
-  /** Thread A's folder (an empty folder the scenarios write into). */
   readonly cwd: string;
-  /** Thread B's folder. */
   readonly otherCwd: string;
-  /** A folder outside both threads' folders. */
   readonly outside: string;
-  /** The brain's data folder (`ServerConfig.dataDir`), which holds the staging folder. */
   readonly data: string;
 }
 
-/** A scenario's check did not hold. */
 export class ArtifactScenarioFailure extends Schema.TaggedError<ArtifactScenarioFailure>()(
   "ArtifactScenarioFailure",
   { message: Schema.String }
@@ -46,7 +26,6 @@ const expect = (condition: boolean, message: string) =>
     ? Effect.void
     : Effect.fail(new ArtifactScenarioFailure({ message }));
 
-/** Runs `effect` and answers its failure, failing the scenario if it succeeded. */
 const refusal = <A, E, R>(effect: Effect.Effect<A, E, R>, what: string) =>
   effect.pipe(
     Effect.flip,
@@ -58,16 +37,12 @@ const refusal = <A, E, R>(effect: Effect.Effect<A, E, R>, what: string) =>
     )
   );
 
-/** The project every scenario publishes under. */
 export const SCENARIO_PROJECT = "judge";
 
-/** The thread most scenarios publish from, in `ArtifactStage.cwd`. */
 export const THREAD_A = ThreadId.make("0199f0c2-6a4e-7d4c-8a6b-0000000a3e01");
 
-/** The other thread, in `ArtifactStage.otherCwd`, whose names collide with thread A's. */
 export const THREAD_B = ThreadId.make("0199f0c2-6a4e-7d4c-8a6b-0000000b3e02");
 
-/** One check; any unexpected failure becomes an `ArtifactScenarioFailure` naming it. */
 export interface ArtifactScenario<R> {
   readonly name: string;
   run(
@@ -122,7 +97,6 @@ const servedExists = (stage: ArtifactStage, relative: string) =>
     );
   });
 
-/** A request from thread A (or `thread`) for `relative`, under the scenario project. */
 const ask = (
   stage: ArtifactStage,
   relative: string,
@@ -146,7 +120,6 @@ const ask = (
 const urlOf = (stage: ArtifactStage, name: string) =>
   `https://plans.${stage.domain}/${SCENARIO_PROJECT}/${name}`;
 
-/** The artifact rules over `Artifacts`. */
 export const artifactScenarios: ReadonlyArray<
   ArtifactScenario<Artifacts | PorchClient>
 > = [
@@ -175,7 +148,6 @@ export const artifactScenarios: ReadonlyArray<
         `the same bytes again are ${outcomeOf(again)} at ${again.row.url}`
       );
 
-      // Written somewhere else in the thread's folder: the same name updates the same page.
       yield* write(stage.cwd, "elsewhere/report.html", "<p>two</p>\n");
 
       const edited = yield* artifacts.publish(
@@ -241,7 +213,6 @@ export const artifactScenarios: ReadonlyArray<
         "the hand-written page is intact"
       );
 
-      // Under another name it goes ahead.
       const renamed = yield* artifacts.publish(
         ask(stage, "plan.html", { name: "agent-plan.html" })
       );
@@ -384,7 +355,6 @@ export const artifactScenarios: ReadonlyArray<
           "revoking again still answers the revoked row"
         );
 
-        // Once revoked, a file at the target is somebody else's: revoking again leaves it.
         const fs = yield* FileSystem.FileSystem;
         const hand = "<p>the user's own gone.html</p>\n";
 
@@ -430,7 +400,6 @@ export const artifactScenarios: ReadonlyArray<
       const fs = yield* FileSystem.FileSystem;
       yield* write(stage.cwd, "climb.html", "<p>climb</p>\n");
 
-      // Where the staging path would land if the project were joined in unchecked.
       const threadStaging = path.join(stage.data, "artifacts", THREAD_A);
       const planted = yield* write(stage.outside, "victim/keep.txt", "keep\n");
       const climb = path.relative(threadStaging, stage.outside);
@@ -464,11 +433,6 @@ export const artifactScenarios: ReadonlyArray<
   ),
 ];
 
-/**
- * The broken control: a hand-written page published over straight through porch, as a Cairn
- * without its overwrite rule would. It fails when porch overwrote the page; a pass would mean
- * porch itself refused, and Cairn's rule is no longer what protects the user's pages.
- */
 export const overwriteControl: ArtifactScenario<PorchClient> = scenario(
   "control: porch alone overwrites a hand-written page",
   (stage) =>

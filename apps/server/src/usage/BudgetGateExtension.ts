@@ -1,16 +1,3 @@
-// The `cairn.budgets` extension (ADR 0036, models note section 4, enforcement point b): a
-// `beforeTool` hook in every conversation that blocks the next tool call of work a budget stopped,
-// so a run winds down without calling what it cannot afford.
-//
-// It asks the `BudgetBook` (`gateDecision`) with the call's thread and tool, and the subagent a delegating call names
-// (`subagent` in `subagent_send`), and blocks with the text it answers: in a scope at its line in
-// `stop` mode every tool but `submit_result`, in `drain` mode the delegating tools. A hook runs
-// before intent, so a call blocked once is a committed result and a rerun never asks again; a call
-// that passed is never re-gated. The book is in memory, so the hook is cheap on every call.
-//
-// The hook runs Effects through one runtime from the layer's scope (S43). A gate that cannot answer
-// lets the call through and logs: the guard's stop still bounds the overshoot.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
 import { Context, Effect, FiberSet, Layer, Option, Schema } from "effect";
@@ -21,23 +8,16 @@ import type { CairnExtension } from "../brain/Extensions.ts";
 import { BudgetBook, DELEGATING_TOOLS } from "./BudgetBook.ts";
 import { gateDecision } from "./Budgets.ts";
 
-/** The extension's name in pi-durable's registry. */
 export const BUDGETS_EXTENSION = "cairn.budgets";
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/** The `cairn.budgets` extension. */
 export class BudgetGate extends Context.Service<
   BudgetGate,
   {
-    /** The extension, for the installed set. */
     readonly extension: CairnExtension;
   }
 >()("cairn/server/usage/BudgetGateExtension/BudgetGate") {
-  /**
-   * Over the `BudgetBook` (the same one `Budgets` fills), at `ExtensionOrder.budgets`. It needs nothing that
-   * needs the brain, so the brain's extension set can be built with it.
-   */
   static readonly layer = Layer.effect(
     BudgetGate,
     Effect.gen(function* () {

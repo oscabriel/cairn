@@ -1,11 +1,3 @@
-// Scene and play tests for the sheet: in a pane it is a dialog named by its title, not modal,
-// closed by its close button or a tap on its scrim, and with no close button when nothing closes
-// it; over the page it is the kit's `Dialog` drawn as a sheet, modal, its scrim, title and close
-// button the dialog's own, and nothing while the dialog is closed; as a modal sheet its caller
-// keeps whether it is open, each dialog is keyed by its id, and Escape, the scrim and Close come
-// back as the caller's close while the dialog's other news changes nothing; as a column it is a
-// named region, not modal. A bottom sheet on the phone; from `sm` or `md` its kind.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Schema } from "effect";
 import { Html } from "effect/ui/html";
@@ -71,11 +63,9 @@ const draw = (h: Html.H<Message>) => [
   ),
 ];
 
-/** `locator`'s matches inside the element `testId` names. */
 const within = (testId: string, locator: Locator.Locator) =>
   Locator.inside(Locator.testId(testId), locator);
 
-/** `locator`'s matches when they also carry the class token `name`. */
 const withClass = (locator: Locator.Locator, name: string) =>
   Locator.and(locator, Locator.className(name));
 
@@ -213,7 +203,6 @@ describe("the sheet over the page", () => {
   });
 });
 
-/** A caller that keeps whether its modal sheet is open, as the shell keeps its overlays'. */
 const Overlay = Html.component({
   name: "SheetOverlayFixture",
   model: Schema.Struct({
@@ -249,7 +238,6 @@ const Overlay = Html.component({
     ),
 });
 
-/** A modal sheet named and identified by `id`, with nothing in it. */
 const plainModal = (h: Html.H<Message>, id: string) =>
   modalSheet(
     h,
@@ -293,9 +281,6 @@ describe("the sheet as a modal over the page", () => {
   );
 
   it("keys each dialog by its id, so one opened beside another is never patched into it", () => {
-    // Two overlays drawn as siblings, the second opened while the first is open: unkeyed, the
-    // renderer would patch the open dialog's element into the new one, whose mount then never
-    // runs, so it never takes the keyboard.
     runScene(
       (h) => [plainModal(h, "scratch-overlay"), plainModal(h, "add-project")],
       (scene) => {

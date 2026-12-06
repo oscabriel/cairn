@@ -1,15 +1,3 @@
-// The thread page's update. Items go through client-logic's `applyThreadStreamItem`, which checks
-// every op before applying it; a refused item opens a fresh subscription, whose first item is
-// always a snapshot. A stream that ends is opened again after a short, growing wait (`Command.ts`),
-// except a NotFound for a thread with no launch on its way, which is Missing until the shell learns
-// of the thread. The hero opens the page in the same update that queues the launch, so the first
-// subscribe can reach the brain before the launch does.
-//
-// Both functions are pure: `inform` brings the Model up to the props (run by `init` and by the
-// `ChangedProps` Message a keyed Subscription sends on every change, `Subscription.ts`), and
-// `update` answers each Message with the Model, the Commands to run and the Events for the root.
-// Every step that changes what the root reads of the page ends with `ChangedThreadState`.
-
 import {
   applyThreadStreamItem,
   prependHistoryAt,
@@ -33,7 +21,6 @@ import type { ThreadPageModel, ThreadPageProps } from "./Model.ts";
 
 type Model = ThreadPageModel;
 
-/** What the page does for one Message: its next Model, the Commands to run and the Events to emit. */
 export interface ThreadPageStep {
   readonly model: Model;
   readonly commands: ReadonlyArray<ThreadPageCommand>;
@@ -46,16 +33,11 @@ const stay = (model: Model): ThreadPageStep => ({
   events: [],
 });
 
-/** The props `inform` reads; the rest go to the view alone. */
 export type PageContext = Pick<
   ThreadPageProps,
   "threadId" | "epoch" | "hasClient" | "launching" | "toggleDiffSeq"
 >;
 
-/**
- * The parked views once the page leaves its thread: that thread's view joins them, last, when it
- * holds paged-in history; the least recently left go past `PARKED_VIEW_LIMIT`.
- */
 const park = (model: Model): Model["parked"] => {
   const others = Array.filter(
     model.parked,
@@ -74,10 +56,6 @@ const park = (model: Model): Model["parked"] => {
   });
 };
 
-/**
- * What a snapshot is applied over: the view on screen, or, right after coming back to a thread, the
- * view it was left with, so the pages it held can be kept.
- */
 const snapshotBase = (model: Model): Model["view"] =>
   Option.orElse(model.view, () =>
     Option.map(
@@ -88,7 +66,6 @@ const snapshotBase = (model: Model): Model["view"] =>
     )
   );
 
-/** The route, connection and launch half of `inform`. */
 const informStream = (model: Model, context: PageContext): Model => {
   if (!Equal.equals(model.threadId, context.threadId)) {
     return {
@@ -131,10 +108,6 @@ const informStream = (model: Model, context: PageContext): Model => {
   return model;
 };
 
-/**
- * The header's toggle: closes an open panel, or opens the thread's whole diff up to its newest
- * checkpointed turn; a closed panel stays closed while the thread has no checkpoint yet.
- */
 const toggledDiff = (model: Model): DiffPanelState => {
   if (isDiffOpen(model.diff)) {
     return closeDiff(model.diff);
@@ -154,13 +127,6 @@ const toggledDiff = (model: Model): DiffPanelState => {
   });
 };
 
-/**
- * Brings the page in line with its props. A different thread starts from nothing but the history
- * paged into it when it was last shown (`park`), with the diff panel closed; a new connection keeps
- * the view on screen until its fresh snapshot replaces it. A thread shown as Missing is subscribed
- * again once its launch is known to be on its way. A new `toggleDiffSeq` toggles the diff panel,
- * once. The same Model when nothing changed, so it may run on every props change.
- */
 export const inform = (model: Model, context: PageContext): Model => {
   const streamed = informStream(model, context);
 
@@ -173,7 +139,6 @@ export const inform = (model: Model, context: PageContext): Model => {
       };
 };
 
-/** What the root reads of the page, as the Event that tells it. */
 export const threadStateOf = (model: Model): ThreadPageEvents =>
   ThreadPageEvents.ChangedThreadState({
     threadId: model.threadId,
@@ -185,7 +150,6 @@ export const threadStateOf = (model: Model): ThreadPageEvents =>
     diffOpen: DIFF_PANEL_ENABLED && isDiffOpen(model.diff),
   });
 
-/** Whether two views hold the same projected view and the same older entries, by reference. */
 const sameShownView = (left: Model["view"], right: Model["view"]): boolean =>
   Option.match(left, {
     onNone: () => Option.isNone(right),
@@ -196,13 +160,11 @@ const sameShownView = (left: Model["view"], right: Model["view"]): boolean =>
       ),
   });
 
-/** Whether the root reads anything different of `after` than of `before`. */
 const threadStateChanged = (before: Model, after: Model): boolean =>
   !Equal.equals(before.threadId, after.threadId) ||
   isDiffOpen(before.diff) !== isDiffOpen(after.diff) ||
   !sameShownView(before.view, after.view);
 
-/** `step`, with `ChangedThreadState` after its Events when it changed what the root reads. */
 const reportingThreadState = (
   before: Model,
   step: ThreadPageStep
@@ -211,7 +173,6 @@ const reportingThreadState = (
     ? { ...step, events: [...step.events, threadStateOf(step.model)] }
     : step;
 
-/** Waits, then subscribes again; the wait grows with each attempt since the last snapshot. */
 const resubscribeLater = (
   model: Model,
   status: ThreadStatus
@@ -258,7 +219,6 @@ const step = (
               view: Option.some(view),
               status: ThreadStatus.Ready(),
               retries: snapshot ? 0 : model.retries,
-              // The thread is on screen again: its parked view is the view now.
               parked: snapshot
                 ? Array.filter(
                     model.parked,
@@ -266,7 +226,6 @@ const step = (
                   )
                 : model.parked,
             }),
-          // The item could not be applied: resubscribe for a fresh snapshot.
           onFailure: () =>
             stay({
               ...model,
@@ -288,7 +247,6 @@ const step = (
         );
       }
 
-      // The launch may not have reached the brain yet: "not yet", not "never".
       if (model.launching) {
         return resubscribeLater(model, ThreadStatus.Loading());
       }
@@ -309,7 +267,6 @@ const step = (
               : ThreadStatus.Loading(),
           })
         : stay(model),
-    // A page asked from a window a snapshot has since replaced is dropped (T41).
     ReceivedHistory: ({ before, page }) =>
       Option.match(
         Option.flatMap(model.view, (state) =>
@@ -336,7 +293,6 @@ const step = (
       stay({ ...model, diff: { ...model.diff, ignoreWhitespace } }),
   });
 
-/** The thread page's update, given the props it is mounted with. */
 export const update = (
   model: Model,
   message: ThreadPageMessage,
@@ -344,10 +300,6 @@ export const update = (
 ): ThreadPageStep =>
   reportingThreadState(model, step(inform(model, props), message, props));
 
-/**
- * The page's first Model: `initial` brought up to `props`, holding the toggle press they carry as
- * already acted on, and the Event that tells the root what it shows.
- */
 export const init = (props: PageContext): ThreadPageStep => {
   const model = inform(
     { ...initial, toggleDiffSeq: props.toggleDiffSeq },

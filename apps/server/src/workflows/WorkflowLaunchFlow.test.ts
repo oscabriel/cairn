@@ -1,13 +1,3 @@
-// A workflow's launch approval end to end on pi-durable (ADR 0032, workflows note W4, briefs note
-// B8): the kit's model proposes its script with `workflow_plan`, the user answers the launch card
-// through the host's answer path (`answerApproval` with `launchAnswered`, as `thread.respond`
-// does), and on Go the model runs the same script with `codemode`. The scenario
-// `workflow_node_within_envelope` is this package's: five nodes, of which four fit the envelope
-// the launch granted (accepted with `decidedBy` envelope) and one raises its own brief card.
-//
-// The scripted harness does not model workflows (4D's ledger conformance runs on pi-durable only),
-// so these scenarios run here, on the real Harness, rather than in the seam's NDJSON suite.
-
 import { ConversationId } from "@cairn/protocol/Ids";
 import { Brief, WorkflowLaunch } from "@cairn/protocol/Policy";
 import type { ApprovalDecision, LaunchEdits } from "@cairn/protocol/Policy";
@@ -56,10 +46,8 @@ import type { WorkflowFaultSet } from "./WorkflowTools.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** When the user answers, on the record: any fixed time, as the kit plants its records. */
 const ANSWERED_AT = 2;
 
-/** The words a Decline or a Send back carries; the other answers carry none. */
 const REASONS: Partial<Record<ApprovalDecision, string>> = {
   decline: "not this one",
   revise: "fewer nodes",
@@ -69,27 +57,22 @@ const decodeLaunch = Schema.decodeUnknownSync(WorkflowLaunch);
 
 const decodeBrief = Schema.decodeUnknownSync(Brief);
 
-/** How the user answers one launch card. */
 interface LaunchAnswer {
   readonly decision: ApprovalDecision;
   readonly edits: Option.Option<LaunchEdits>;
 }
 
-/** What one flow leaves behind. */
 interface Flow {
   readonly reply: string;
   readonly ledger: Readonly<WorkflowsState>;
   readonly rows: ReadonlyArray<WorkflowItemState>;
   readonly records: Readonly<Record<string, ApprovalRecord>>;
   readonly effects: ReadonlyArray<WorkEffect>;
-  /** Node brief cards that were pending at some point, by id. */
   readonly cards: ReadonlySet<string>;
-  /** Event names in the log, in order. */
   readonly events: ReadonlyArray<string>;
   readonly problems: ReadonlyArray<string>;
 }
 
-/** Answers one record from the host side, as `thread.respond` does. */
 const answer = async (
   brain: KitBrain,
   record: ApprovalRecord,
@@ -114,13 +97,8 @@ const answer = async (
   );
 };
 
-/** When the stop lands, on the records it cancels. */
 const STOPPED_AT = 3;
 
-/**
- * Stops the thread's run as the host's stop does (`abortAndCancel`): aborts the run's task, waits
- * for it to end, then cancels the records it held in one commit.
- */
 const stopRun = async (brain: KitBrain): Promise<void> => {
   const live = await brain.harness.snapshot(LiveDoc, brain.root, context);
   const run = live?.run;
@@ -136,7 +114,6 @@ const stopRun = async (brain: KitBrain): Promise<void> => {
   );
 };
 
-/** The names of the events in the log, oldest first. */
 const eventsOf = async (brain: KitBrain): Promise<ReadonlyArray<string>> => {
   const state = await brain.harness.snapshot(EventsDoc, context);
 
@@ -159,32 +136,19 @@ const eventsOf = async (brain: KitBrain): Promise<ReadonlyArray<string>> => {
   }, context);
 };
 
-/**
- * The kit's model proposes `script`; each launch card is answered by the next of `launches`, and
- * every node's own card with `briefs`. Reads it all back once the thread is idle.
- */
 const flow = (
   script: string,
   options: {
     readonly launches: ReadonlyArray<LaunchAnswer>;
     readonly briefs?: "accept" | "decline";
     readonly faults?: WorkflowFaultSet;
-    /** Stops the thread instead of answering the first launch or node card that waits. */
     readonly stopAt?: "launch" | "card";
-    /** Project recipes a reference may name, source by name. */
     readonly projectRecipes?: Readonly<Record<string, string>>;
-    /** The server's default budget; no limit when absent. */
     readonly defaultBudget?: Budget;
-    /** What the thread holds before the model proposes: launches planted on its ledger. */
     readonly before?: (
       brain: KitBrain
     ) => Effect.Effect<void, never, WorkflowPlan>;
-    /** How the model proposes: `PLAN_PREFIX` unless a case says otherwise. */
     readonly prefix?: string;
-    /**
-     * An earlier run on the thread, whose launch cards take the first answers: sent and run to its
-     * end before the case's own input, with `between` run between the two (a recipe file edited).
-     */
     readonly earlier?: { readonly input: string; readonly between: () => void };
   }
 ) =>
@@ -247,7 +211,7 @@ const flow = (
               cards.add(waiting.id);
             }
 
-            // oxlint-disable-next-line no-await-in-loop -- one stop
+            // oxlint-disable-next-line no-await-in-loop
             await stopRun(brain);
             answering.running = false;
           }
@@ -259,13 +223,13 @@ const flow = (
               if (next !== undefined) {
                 answering.launches += 1;
                 answered.add(record.id);
-                // oxlint-disable-next-line no-await-in-loop -- one answer at a time
+                // oxlint-disable-next-line no-await-in-loop
                 await answer(brain, record, next.decision, next.edits);
               }
             } else if (isNodeBrief(record) && options.briefs !== undefined) {
               cards.add(record.id);
               answered.add(record.id);
-              // oxlint-disable-next-line no-await-in-loop -- one answer at a time
+              // oxlint-disable-next-line no-await-in-loop
               await answer(brain, record, options.briefs, Option.none());
             } else if (isNodeBrief(record)) {
               cards.add(record.id);
@@ -304,7 +268,6 @@ const flow = (
       answering.running = false;
       await answerer;
 
-      // The watchers record each script call's end in their own commits.
       await pause(300);
 
       const ledger: Readonly<WorkflowsState> = (await brain.harness.snapshot(
@@ -347,10 +310,8 @@ const workflow = (body: string, name = "kit-flow") =>
 
 const GO: LaunchAnswer = { decision: "accept", edits: Option.none() };
 
-/** A project recipe launched by reference, as the model proposes and runs it. */
 const RECIPE_REFERENCE = `export const meta = { name: "kit-recipe" };`;
 
-/** The recipe's file before an edit, and after it. */
 const OLD_RECIPE = workflow(
   `return await agent("node:old", { label: "old" });`,
   "kit-recipe"
@@ -361,7 +322,6 @@ const NEW_RECIPE = workflow(
   "kit-recipe"
 );
 
-/** A recipe whose one node is named by its launch's arguments. */
 const ASKING_RECIPE = workflow(
   `return await agent("node:" + args.question, { label: args.question });`,
   "kit-recipe"
@@ -372,11 +332,6 @@ const starts = (effects: ReadonlyArray<WorkEffect>) =>
     .flatMap((line) => (line.what === "start" ? [line.node] : []))
     .toSorted();
 
-/**
- * Five nodes: four on the launching thread's model in a fan-out, then a fifth whose model the data
- * decides. The dry run's placeholder answers leave it on the thread's model, so the plan shows one
- * model and five nodes; the live answers send it to `ALT_MODEL`, which the envelope never granted.
- */
 const FIVE = workflow(`phase("Fan");
 const found = await parallel(["a", "b", "c", "d"].map((item) => () => agent("node:" + item, { label: item })));
 const live = !String(found[0]).startsWith("(dry run");
@@ -402,7 +357,6 @@ describe("launch approval and the envelope on pi-durable", () => {
         assert.strictEqual(launch?.status, "accepted");
         assert.deepStrictEqual(launch?.decidedBy, { kind: "user" });
 
-        // The plan the user said Go to: five nodes, one model, and Go covers five.
         const plan = decodeLaunch(launch?.payload);
 
         assert.deepStrictEqual(plan.nodes, { count: 5, unbounded: false });
@@ -444,7 +398,6 @@ describe("launch approval and the envelope on pi-durable", () => {
           `did not show model ${ALT_MODEL}`
         );
 
-        // Events: the launch's answer, each accepted brief, the card's answer.
         const count = (name: Parameters<typeof eventKind>[0]) =>
           outcome.events.filter((kind) => kind === eventKind(name)).length;
 
@@ -532,8 +485,6 @@ describe("launch approval and the envelope on pi-durable", () => {
     "a second Go on a script with an approved launch left over runs the newer launch and supersedes the older",
     () =>
       Effect.gen(function* () {
-        // A launch the user said Go to whose run stopped before it called codemode: its record is
-        // accepted, so the stop's cancel leaves its row approved.
         const script =
           workflow(`const a = await agent("node:a", { label: "a" });
 return { a, args, total: budget.total };`);
@@ -574,8 +525,6 @@ return { a, args, total: budget.total };`);
     "a Go whose run ends before codemode ends with it, and a newer Go of the recipe, its file since changed, runs the new file",
     () =>
       Effect.gen(function* () {
-        // The first run proposes the project recipe, gets Go and answers without running it; the
-        // file is edited; the second run proposes it again, gets Go and runs it.
         const recipes = { "kit-recipe": OLD_RECIPE };
 
         const outcome = yield* flow(RECIPE_REFERENCE, {
@@ -608,8 +557,6 @@ return { a, args, total: budget.total };`);
     "an approved launch of a recipe left over from an ended run never runs, and the newer Go runs the new file",
     () =>
       Effect.gen(function* () {
-        // The leftover row as an earlier run left it, bound to that run, with the old file's
-        // source kept beside the ledger.
         const outcome = yield* flow(RECIPE_REFERENCE, {
           launches: [GO],
           projectRecipes: { "kit-recipe": NEW_RECIPE },
@@ -662,7 +609,6 @@ return { a, args, total: budget.total };`);
         });
 
         assert.deepStrictEqual(outcome.problems, []);
-        // The two proposals run in parallel, so either may be written first.
         assert.sameDeepMembers(
           outcome.rows.map((row) => [row.state, row.args]),
           TWICE_ARGS.map((args) => ["finished", args])
@@ -895,7 +841,6 @@ return { a, total: budget.total };`),
           Object.values(all?.nodes ?? {}).map((node) => node.label),
           ["a", "b", "c"]
         );
-        // No cache: item a ran in both launches.
         assert.deepStrictEqual(starts(outcome.effects), ["a", "a", "b", "c"]);
         assert.strictEqual(
           outcome.records[sample?.approvalId ?? ""]?.answer?.decision,

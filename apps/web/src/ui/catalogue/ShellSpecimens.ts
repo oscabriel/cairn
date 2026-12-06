@@ -1,15 +1,3 @@
-// The shell's specimens in the look catalogue (plan look track L6): the rail, the project's
-// sidebar list with its project thread and managed threads, the list of a project with no project
-// thread, the chat header on the project thread and on a managed thread, the hold banners, the
-// scratch overlay empty and holding a thread (with the real composer, U-16), the refresh confirm
-// and the usage page, each over the shell fixture (`shell/ShellFixtures.ts`). Their Messages go
-// nowhere: the catalogue shows states, it does not run the shell.
-//
-// The shell's views send the shell's Messages and the composer's the composer's, so each is drawn
-// by a small component of its own (`ShellSpecimen`, `ScratchComposer`) whose `update` keeps
-// nothing. The composer's tray reads the attachments component, so each scratch specimen places
-// one above its composer; whoever mounts the catalogue provides its Commands' Layers.
-
 import { shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { Option, Schema } from "effect";
@@ -66,7 +54,6 @@ import { TYPE } from "../Classes.ts";
 import { classNames } from "../ClassNames.ts";
 import { sheet } from "../Sheet.ts";
 
-/** The favicon the catalogue shows for the project with one: Cairn's own icon, served by Vite. */
 const CATALOGUE_FAVICON = "/icons/icon.svg";
 
 type SH = Html.H<ShellMessage>;
@@ -95,7 +82,6 @@ const header = (h: SH, model: ShellModel) => {
     );
 };
 
-/** The scratch overlay's Model, empty or holding the scratch thread. */
 const scratchShell = (hasThread: boolean): ShellModel => ({
   ...onProjectThread,
   scratch: hasThread
@@ -109,7 +95,6 @@ const scratchHead = (h: SH, hasThread: boolean) => {
   return scratchHeadExtras(h, shell.scratch, scratchKeysOf(shell));
 };
 
-/** What a shell specimen draws, by name. */
 const DRAW_NAMES = [
   "rail",
   "rail-row",
@@ -179,7 +164,6 @@ const DRAWS: Readonly<Record<DrawName, (h: SH) => View.Content<ShellMessage>>> =
     "scratch-thread-head": (h) => scratchHead(h, true),
   };
 
-/** One shell view over the fixture, by name; what it sends is dropped. */
 const ShellSpecimen = Html.component({
   name: "LookShellSpecimen",
   props: Schema.Struct({ draw: DrawName }),
@@ -192,10 +176,6 @@ const ShellSpecimen = Html.component({
   view: (h) => DRAWS[h.props.draw](h),
 });
 
-/**
- * The real composer on the scratch target, with the catalog, skills and drafts loaded and no
- * attachments; what it sends is dropped, so it shows its first state.
- */
 const ScratchComposer = Html.component({
   name: "LookScratchComposer",
   props: Schema.Struct({ hasThread: Schema.Boolean }),
@@ -236,7 +216,6 @@ const transcript = <M>(h: Html.H<M>) =>
         )
     );
 
-/** The scratch overlay as a specimen: the sheet in a box, its transcript, and the real composer. */
 const scratchSpecimen = <M>(
   h: Html.H<M>,
   ignore: M,
@@ -317,7 +296,6 @@ const HOLDS: ReadonlyArray<{
   },
 ];
 
-/** The shell's specimens drawn by `ShellSpecimen`, with their captions, in order. */
 const DRAWN: ReadonlyArray<{
   readonly state: DrawName;
   readonly caption: string;
@@ -347,7 +325,6 @@ const DRAWN: ReadonlyArray<{
   },
 ];
 
-/** Every shell specimen, for the catalogue to frame; `ignore` is where their closes go. */
 export const shellSpecimens = <M>(h: Html.H<M>, ignore: M) => [
   ...DRAWN.map(({ caption, state }) => ({
     state: `shell/${state}`,

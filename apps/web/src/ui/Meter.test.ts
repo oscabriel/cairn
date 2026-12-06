@@ -1,7 +1,3 @@
-// Scene tests for progress, meters and key hints: progress reads as a percent or as working; a
-// meter takes the waiting tone past its warning share and the failed tone at its limit, and an
-// unknown reading reads Unknown, never zero; a shortcut hides on a coarse pointer.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -29,7 +25,6 @@ const draw = (h: Html.H<Message>) => [
   shortcut(h, ["Ctrl", "K"]),
 ];
 
-/** `locator`'s matches inside the element `testId` names. */
 const within = (testId: string, locator: Locator.Locator) =>
   Locator.inside(Locator.testId(testId), locator);
 

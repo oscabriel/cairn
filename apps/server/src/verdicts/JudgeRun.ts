@@ -1,26 +1,3 @@
-// A judge run (briefs note section 3): the durable task `goal_check` queues for one criterion
-// (`cairn.judge-run`, conversation-owned, background). It judges, then records in one completing
-// commit: the verdict (through the verdict writer), the run's place in `cairn.judge-runs`, and a
-// note telling the thread's model what the judge said. The model reads that note on its next turn;
-// the tool that asked returned "queued" and never a result.
-//
-// Judges:
-// - `command` runs `argv` (no shell) in the goal thread's folder, through the thread's own arms,
-//   with the judge's timeout, and records the exit code, the output's tail and `HEAD`'s sha; met
-//   when the exit code is the one expected (`CommandRun.ts`, which a brief's check runs too).
-// - `model` runs on the model it names, checked now. It refuses the Claude bridge, and the goal
-//   thread's own model unless the user named it, so one that names none records no verdict and says
-//   why (`ModelJudge.ts`, ADR 0055). It asks the model once over the transcript's end, each message
-//   a fenced turn, and records the model and reply.
-// - `user` and `verification` never run here: a user's mark is the user's (`Goals.ts`), and a
-//   verification recipe waits for phase 4.
-//
-// Replay: the run is safe to rerun (a command judge reruns its command, a model judge asks again),
-// and nothing is written before the completing commit, so a `kill -9` anywhere before it reruns the
-// judge and still records one verdict; a kill after it finds the task terminal. The run's id is
-// `judge-<task id>`, stable across reruns, and the writer records a run once (`duplicate`). A run
-// whose criterion changed since it was queued records nothing (`stale`) and says so.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import type { ModelRef } from "@cairn/protocol/Models";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
@@ -58,46 +35,35 @@ import {
 import { recordVerdict } from "./Verdicts.ts";
 import type { VerdictOutcome } from "./Verdicts.ts";
 
-/** The judge-run task's name. */
 export const JUDGE_RUN_TASK = "cairn.judge-run";
 
-/** The entry kind of the note a run leaves for the thread's model. */
 export const VERDICT_NOTE = "cairn.verdict";
 
-/** How much of a verdict's tail the note quotes to the model. */
 const NOTE_TAIL_LIMIT = 1500;
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/** The run id of the task `taskId`. */
 export const judgeRunId = (taskId: number): string => `judge-${String(taskId)}`;
 
-/** The request id of a run's note, so a rerun lands it once. */
 export const verdictNoteId = (taskId: number): string =>
   `verdict-${String(taskId)}`;
 
-/** One judge run's input, written by `goal_check`'s commit. */
 export interface JudgeRunInput {
   [key: string]: JsonValue;
   criterionId: string;
-  /** The criterion's `changedAt` when queued: a later change makes the run stale. */
   changedAt: number;
-  /** The `goal_check` tool task that queued it, its key in `cairn.judge-runs`. */
   toolTaskId: number;
 }
 
-/** The run's one checkpoint. */
 export interface JudgeRunState {
   [key: string]: JsonValue;
   phase: "judge";
 }
 
-/** The model a judge's named spec resolves to, or why it is not ready. */
 export type JudgeModelResolver = (
   spec: string
 ) => Promise<Result.Result<ModelRef, string>>;
 
-/** One request to a judge model: its reply's text, or why there is none. */
 export type JudgeModelCall = (
   model: ModelRef,
   system: string,
@@ -105,41 +71,23 @@ export type JudgeModelCall = (
   call: { readonly runId: string; readonly threadId: Option.Option<ThreadId> }
 ) => Promise<Result.Result<string, string>>;
 
-/** What the model judge needs from outside pi-durable (S43). */
 export interface JudgeModels {
   readonly resolve: JudgeModelResolver;
   readonly ask: JudgeModelCall;
 }
 
-/**
- * Where the kill judge kills the brain: `queued` after `goal_check`'s commit created the run and
- * before the tool's result; `judged` after judging, before the run's completing commit.
- */
 export type JudgeFaultPoint = "queued" | "judged";
 
-/**
- * Planted faults; production has none. `split` is the kill judge's broken control: the verdict is
- * recorded in a commit of its own under a run id minted per attempt, before the run ends in a
- * second commit, so a kill between them records a second verdict on the rerun.
- */
 export interface JudgeFaults {
   at(point: JudgeFaultPoint): void;
   readonly control: "none" | "split";
 }
 
-/** No faults. */
 export const NO_JUDGE_FAULTS: JudgeFaults = {
-  at: () => {
-    // Production plants nothing.
-  },
+  at: () => {},
   control: "none",
 };
 
-/**
- * A judge run's judging threw rather than returning (a judge model's defect, a broken env, a
- * planted fault). `aborted` when it is the rejection of an aborted `exec`: the run is being
- * aborted or the brain is closing, and the abort path settles the run instead.
- */
 class JudgeRunThrew extends Schema.TaggedError<JudgeRunThrew>()(
   "JudgeRunThrew",
   {
@@ -150,7 +98,6 @@ class JudgeRunThrew extends Schema.TaggedError<JudgeRunThrew>()(
   }
 ) {}
 
-/** What judging found: a verdict to record, or a reason there is none. */
 type Judged = Data.TaggedEnum<{
   Verdict: { readonly verdict: VerdictState };
   None: { readonly why: string };
@@ -158,7 +105,6 @@ type Judged = Data.TaggedEnum<{
 
 const Judged = Data.taggedEnum<Judged>();
 
-/** The verdict a judging found, if it found one. */
 const verdictOf = (judged: Judged): Option.Option<VerdictState> =>
   Judged.$match(judged, {
     Verdict: ({ verdict }) => Option.some(verdict),
@@ -170,7 +116,6 @@ const completed = <S>(): NextTaskState<S, null> => ({
   outcome: { status: "completed", result: null },
 });
 
-/** The verdict a command's run made. */
 const commandVerdict = (
   judge: Extract<JudgeRefState, { kind: "command" }>,
   runId: string,
@@ -193,7 +138,6 @@ const commandVerdict = (
   runId,
 });
 
-/** The note's words for what a run did. */
 const noteText = (
   runId: string,
   criterion: Option.Option<CriterionStateDoc>,
@@ -234,7 +178,6 @@ const noteText = (
   return `Judge run ${runId}: ${name} ${said} (${detail}).`;
 };
 
-/** Reads a goal's criterion and checks it is the one a run was queued for. */
 const criterionOf = (
   goal: Readonly<GoalState> | undefined,
   input: JudgeRunInput
@@ -247,10 +190,6 @@ const criterionOf = (
     )
   );
 
-/**
- * The judge-run task over `models` and `faults`. Defined per extension so its model calls and its
- * own Effects run through the layer's context (`run`); pi-durable runs a task by its registered name.
- */
 export const judgeRunTask = (
   models: JudgeModels,
   faults: JudgeFaults,
@@ -305,8 +244,6 @@ export const judgeRunTask = (
       })
     );
 
-    // A judge that names no model would run on the goal thread's own, as it is now (ADR 0043),
-    // which the refusal below turns down (ADR 0055).
     const resolved = await Option.match(named, {
       onNone: async () =>
         await Promise.resolve(
@@ -325,8 +262,6 @@ export const judgeRunTask = (
       return Judged.None({ why: resolved.failure });
     }
 
-    // A bound criterion's named model is the user's pick: the user set it, or accepted the
-    // proposal that named it.
     const refusal = judgeModelRefusal(
       resolved.success,
       Option.isSome(named) ? "user" : "none",
@@ -421,7 +356,6 @@ export const judgeRunTask = (
     );
   };
 
-  /** The completing commit: the verdict, the run's place in the index, the note, the end. */
   const complete = async (
     tx: Tx,
     conversationId: ConversationId,
@@ -434,7 +368,6 @@ export const judgeRunTask = (
   ): Promise<NextTaskState<JudgeRunState, null>> => {
     const runId = judgeRunId(taskId);
     const requestId = verdictNoteId(taskId);
-    // Table reads first: pi-durable refuses one after a table write.
     const reads = await readNote(tx, conversationId, requestId);
 
     const verdict = verdictOf(judged);
@@ -458,7 +391,6 @@ export const judgeRunTask = (
       item.settledAt = at;
     }
 
-    // A rerun that finds its verdict already recorded leaves the note that commit admitted.
     if (outcome !== "duplicate") {
       await applyNote(
         tx,
@@ -506,7 +438,6 @@ export const judgeRunTask = (
             () => faults.control === "split"
           );
 
-          // The broken control only: the verdict in a commit of its own, under a fresh run id.
           if (Option.isSome(early)) {
             await runtime.commit(async (tx) => {
               await recordVerdict(tx, conversationId, {
@@ -525,10 +456,6 @@ export const judgeRunTask = (
           return { judged, recordedEarly: Option.isSome(early) };
         };
 
-        // A throw that is not the run's abort (a judge model's defect, a broken env) would fault
-        // the task with its index item unsettled, and goal_check would wait on it for good: the
-        // run completes instead, with no verdict and a note that says why. An abort rethrows, so
-        // the abort handler settles the item and a rerun judges again.
         const attempt = await run.promise(
           Effect.result(
             Effect.tryPromise({
@@ -591,5 +518,4 @@ export const judgeRunTask = (
   });
 };
 
-/** The judge-run task definition. */
 export type JudgeRunTask = ReturnType<typeof judgeRunTask>;

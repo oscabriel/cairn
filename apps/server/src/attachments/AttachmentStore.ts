@@ -1,17 +1,3 @@
-// Uploaded attachments on the NVMe and in `cairn.sqlite`. Files live under `<dataDir>/attachments/`:
-// `<id>` (the original), `<id>.prepared` (an image fitted for the model) and `<id>.txt` (a
-// document's text). An upload streams to `.tmp/<id>.<random>.part` while it is hashed and counted,
-// and is renamed into place only when its length matches the signed claim; derived files are
-// written to `.tmp` and renamed too, so a reader never sees half a file. The row in `attachments`
-// is written last, so a row always names files that exist. A send claims its attachments
-// (`INSERT OR IGNORE`, so a retried send is idempotent); unclaimed uploads, leftover `.part` files
-// and files with no row are swept after a day, at boot (a `BootRepairs` entry) and once a day.
-//
-// The pending sweep follows github.com/pingdotgg/t3code, apps/server/src/attachmentStore.ts
-// (`sweepStalePendingAttachments`) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92 (MIT, T3 Tools Inc.);
-// the table design, claims and atomic writes are Cairn's, the writes after cairn-v1,
-// apps/server/src/Files.ts at 1a5cd4a (`writeAtomic`).
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -35,52 +21,36 @@ import { SqlClient } from "effect/sql";
 import type { BootRepair } from "../BootRepair.ts";
 import { ServerConfig } from "../Config.ts";
 
-/** How long an unclaimed upload, a `.part` file or a file with no row is kept. */
 export const UNCLAIMED_TTL = Duration.hours(24);
 
-/** How often the running brain sweeps. */
 const SWEEP_EVERY = Duration.hours(24);
 
-/** A suffix that keeps concurrent scratch files for one attachment apart. */
 const scratchSuffix = Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER).pipe(
   Effect.map((value) => value.toString(36))
 );
 
-/** The files an attachment may have. */
 export const AttachmentVariant = Schema.Literals([
-  /** The bytes as uploaded. */
   "original",
-  /** An image fitted for the model. */
   "prepared",
-  /** A document's text. */
   "text",
 ]);
 
-/** One of an attachment's files. */
 export type AttachmentVariant = typeof AttachmentVariant.Type;
 
-/** An attachment as stored: its reference and what preparation learned. */
 export interface StoredAttachment {
   readonly ref: AttachmentRef;
-  /** The prepared image's format; none for anything but images. */
   readonly preparedMimeType: Option.Option<string>;
-  /** A PDF's page count. */
   readonly pages: Option.Option<number>;
-  /** Characters of extracted or plain text; none for images and other files. */
   readonly textChars: Option.Option<number>;
-  /** True when the extracted text left pages or characters out. */
   readonly textTruncated: boolean;
 }
 
-/** What an upload's bytes came to. */
 export interface ReceivedUpload {
-  /** The whole body, as stored; preparation reads it from here rather than from disk. */
   readonly bytes: Uint8Array;
   readonly sha256: string;
   readonly sizeBytes: number;
 }
 
-/** Reading or writing an attachment's files or rows failed. Nothing half-written is visible. */
 export class AttachmentStoreError extends Schema.TaggedError<AttachmentStoreError>()(
   "AttachmentStoreError",
   {
@@ -90,7 +60,6 @@ export class AttachmentStoreError extends Schema.TaggedError<AttachmentStoreErro
   }
 ) {}
 
-/** The upload body did not match its signed length. Nothing was kept. */
 export class UploadBodyMismatch extends Schema.TaggedError<UploadBodyMismatch>()(
   "UploadBodyMismatch",
   {
@@ -99,7 +68,6 @@ export class UploadBodyMismatch extends Schema.TaggedError<UploadBodyMismatch>()
   }
 ) {}
 
-/** The upload URL was already used (or is in use) for this attachment. */
 export class UploadAlreadyReceived extends Schema.TaggedError<UploadAlreadyReceived>()(
   "UploadAlreadyReceived",
   {
@@ -154,7 +122,6 @@ const failure =
     effect: Effect.Effect<A, E, R>
   ) =>
     effect.pipe(
-      // The cause can name files on disk, so it goes to the log, and the message stays fixed (T19).
       Effect.tapError((cause) =>
         Effect.logWarning("attachments store failed").pipe(
           Effect.annotateLogs({
@@ -180,7 +147,6 @@ const SUFFIX: Record<AttachmentVariant, string> = {
   text: ".txt",
 };
 
-/** True when a file was last written before `cutoff`; a file with no time is kept. */
 const olderThan = (info: FileSystem.File.Info, cutoff: DateTime.Utc) =>
   Option.match(info.mtime, {
     onNone: () => false,
@@ -188,19 +154,10 @@ const olderThan = (info: FileSystem.File.Info, cutoff: DateTime.Utc) =>
       DateTime.isLessThan(DateTime.fromDateUnsafe(mtime), cutoff),
   });
 
-/** The attachments on disk and in `cairn.sqlite`. */
 export class AttachmentStore extends Context.Service<
   AttachmentStore,
   {
-    /** The absolute path of one of an attachment's files (which may not exist). */
     path(id: AttachmentId, variant: AttachmentVariant): string;
-    /**
-     * Streams an upload's body to a private `.part` file while hashing it, then renames it to the
-     * attachment's original. Fails with `UploadAlreadyReceived` when the attachment already has a
-     * row or another upload of it is running, and with `UploadBodyMismatch` when the body is
-     * shorter or longer than `sizeBytes` or breaks off; nothing is kept then. On success the id
-     * stays reserved until `record` or `forget` ends the upload, so the caller must call one.
-     */
     receive<E>(
       id: AttachmentId,
       sizeBytes: number,
@@ -209,38 +166,26 @@ export class AttachmentStore extends Context.Service<
       ReceivedUpload,
       UploadAlreadyReceived | UploadBodyMismatch | AttachmentStoreError
     >;
-    /** Writes a derived file (`prepared` or `text`) atomically. */
     writeVariant(
       id: AttachmentId,
       variant: "prepared" | "text",
       data: Uint8Array
     ): Effect.Effect<void, AttachmentStoreError>;
-    /** Records a fully prepared upload and ends its reservation. Its files must already be in place. */
     record(stored: StoredAttachment): Effect.Effect<void, AttachmentStoreError>;
-    /** Removes an upload that was refused after `receive`: its files, never a row; ends its reservation. */
     forget(id: AttachmentId): Effect.Effect<void, AttachmentStoreError>;
-    /** The attachment recorded under `id`, if any. */
     get(
       id: AttachmentId
     ): Effect.Effect<Option.Option<StoredAttachment>, AttachmentStoreError>;
-    /** One of its files' bytes; none when the attachment or that file does not exist. */
     read(
       id: AttachmentId,
       variant: AttachmentVariant
     ): Effect.Effect<Option.Option<Uint8Array>, AttachmentStoreError>;
-    /** Ties `ids` to the turn that sent them, once; a retried send changes nothing. */
     claim(
       ids: ReadonlyArray<AttachmentId>,
       threadId: ThreadId,
       requestId: RequestId
     ): Effect.Effect<void, AttachmentStoreError>;
-    /** Removes an unclaimed attachment and its files; a claimed or unknown one is left alone. */
     discard(id: AttachmentId): Effect.Effect<void, AttachmentStoreError>;
-    /**
-     * Removes unclaimed uploads, `.part` files and files with no row older than a day. At boot
-     * (`atBoot`) the whole `.tmp` directory goes, since nothing can be writing there yet. Answers
-     * how many attachments and stray files were removed.
-     */
     sweep(options: {
       readonly atBoot: boolean;
     }): Effect.Effect<
@@ -249,10 +194,6 @@ export class AttachmentStore extends Context.Service<
     >;
   }
 >()("cairn/server/attachments/AttachmentStore") {
-  /**
-   * Under `<dataDir>/attachments`, through the ambient `SqlClient`; sweeps once a day while the
-   * layer lives. Needs `ServerConfig`, `FileSystem` and `SqlClient`.
-   */
   static readonly layerNoDeps = Layer.effect(
     AttachmentStore,
     Effect.gen(function* () {
@@ -341,7 +282,6 @@ export class AttachmentStore extends Context.Service<
             .pipe(failure("AttachmentStore.receive"));
 
           return {
-            // `Buffer.concat` is already a Uint8Array: wrapping it would copy the upload again (T53).
             bytes: Buffer.concat(chunks, received),
             sha256: hash.digest("hex"),
             sizeBytes: received,
@@ -372,11 +312,6 @@ export class AttachmentStore extends Context.Service<
 
         inFlight.add(id);
 
-        // The id stays reserved after the body lands, until `record` or `forget` ends the upload:
-        // another upload to the same URL while this one is prepared would otherwise rename its own
-        // body over these files, fail to record and then forget the files this one's row names.
-        // Until `receive` returns, the caller cannot end it, so a failure or an interrupt here
-        // releases it.
         return yield* Effect.gen(function* () {
           const received = yield* writeBody(id, sizeBytes, body);
 
@@ -553,7 +488,6 @@ export class AttachmentStore extends Context.Service<
           }
         }
 
-        // Files with no row: an upload refused or cut off between its rename and its row.
         const known = new Set(
           (yield* sql`SELECT id FROM attachments`.pipe(
             Effect.flatMap(decodeIds)
@@ -597,8 +531,6 @@ export class AttachmentStore extends Context.Service<
             })
           )
         ),
-        // The boot repair sweeps at boot; this one waits a day, sweeps, and again each day. One
-        // wait per round (not `delay` inside `repeat`, which waits twice and sweeps every other day).
         Effect.schedule(Schedule.spaced(SWEEP_EVERY)),
         Effect.forkScoped
       );
@@ -619,10 +551,6 @@ export class AttachmentStore extends Context.Service<
   );
 }
 
-/**
- * The boot repair that clears `.tmp` and sweeps stale uploads (`BootRepairs.ts`). A failed sweep is
- * logged; boot goes on, and the daily sweep tries again.
- */
 export const sweepAttachmentUploads: BootRepair<AttachmentStore> = {
   name: "sweep attachment uploads",
   repair: AttachmentStore.use((store) => store.sweep({ atBoot: true })).pipe(

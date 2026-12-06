@@ -1,31 +1,3 @@
-// The seven subagent tools (ADR 0028, ADR 0027; docs/phase-2/notes/subagents.md, section 2): five
-// for the parent and two for the child, one verb each, flat parameters (Fold's rule: unions confuse
-// models), and every text the model reads from `SubagentToolText`, which the scripted harness
-// writes too.
-//
-// - `subagent_spawn` records a brief (kind `brief`, its payload frozen) and its brief task (the
-//   brief's expiry) in one commit, and returns at once; Go's commit creates the start. It refuses
-//   past the caps: 8 children working or waiting for Go per parent, 32 across the brain
-//   (BrainCap.ts), and depth 2. Its brief's budget is the call's `max_tokens` and `max_usd` over
-//   the server's default (ADR 0047).
-// - `subagent_send` gives a child one more input through its own reporter.
-// - `subagent_status` lists each child's status, never its result (that arrives once, as a note),
-//   and with `wait_seconds` waits, bounded, until one reports or asks.
-// - `subagent_stop` stops a child's run and withdraws its queue; `unsafe`, since a repeat could stop
-//   newer work.
-// - `subagent_reply` answers or escalates a child's `ask_parent` question; never an approval.
-// - `ask_parent` (child) records a question routed to the parent, offers it to the parent model as
-//   an input, and waits like a gated call; a parent run that ends with it open escalates it, as
-//   does a parent left idle after a failed or stopped run with the question still queued (it is
-//   withdrawn there), and a question that expires unanswered ends its parent's mirror and registry
-//   mark too.
-// - `report` (child) finishes a brief with a summary, the divergence of a text result and a commit.
-//   A typed result goes through `submit_result` (models/ResultTool.ts), which a typed child's
-//   creating commit also offers: two attempts, the real schema in the request, first valid wins.
-//
-// The child's two tools are deferred, so only a child, whose creating commit adds them to its
-// `modelTools`, is offered them; the same change takes the parent's five away.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import {
@@ -112,13 +84,8 @@ import { START_TASK } from "./SubagentTasks.ts";
 import type { ModelAccess, SubagentTasks } from "./SubagentTasks.ts";
 import { awaitDoc, runWait } from "./Waits.ts";
 
-/**
- * `subagent_status`: with `wait_seconds` it waits on its children and holds no record, so boot's
- * crash accounting keeps it by name (`CrashLimit.ts`, `BootRepairs.ts`).
- */
 export const SUBAGENT_STATUS_TOOL = "subagent_status";
 
-/** The longest bounded wait `subagent_status` takes. */
 const MAX_WAIT_SECONDS = 600;
 
 const said = (text: string): ToolExecutionResult => ({
@@ -130,11 +97,9 @@ const refused = (text: string): ToolExecutionResult => ({
   isError: true,
 });
 
-/** A string argument a model sent, with an empty one read as absent (Fold). */
 const textOf = (value: string | undefined): Option.Option<string> =>
   Option.filter(Option.fromUndefinedOr(value), (text) => text.trim() !== "");
 
-/** The child named by a parent's tool call, from its registry; none for one it does not own. */
 const childNamed = async (
   api: ToolExecutionApi,
   name: string | undefined,
@@ -159,10 +124,8 @@ const childNamed = async (
   );
 };
 
-/** The memo a `report` call keeps its verdict in, so a rerun answers the same. */
 const REPORT_MEMO = "cairn.subagent-report";
 
-/** A report verdict, as its memo keeps it. */
 interface ReportVerdict {
   [key: string]: JsonValue;
   text: string;
@@ -170,12 +133,6 @@ interface ReportVerdict {
   terminate: boolean;
 }
 
-/**
- * What a child is doing, as its parent reads it: its registry status, except that a settled child
- * whose brief's `done_when` command Cairn is running (ADR 0055) is `checking`, naming the command,
- * since its result's note has not reached the parent yet. The work panel's check (`cairn.child`)
- * is its latest run's.
- */
 const statusOf = async (
   api: ToolExecutionApi,
   item: Readonly<SubagentItemState>,
@@ -198,7 +155,6 @@ const statusOf = async (
     : item.status;
 };
 
-/** One line per child, or the bare word when there are none. */
 const statusText = async (
   api: ToolExecutionApi,
   items: ReadonlyArray<SubagentItemState>,
@@ -215,7 +171,7 @@ const statusText = async (
       SubagentToolText.statusLine(
         item.threadId,
         item.description,
-        // oxlint-disable-next-line no-await-in-loop -- one snapshot per settled child, in order
+        // oxlint-disable-next-line no-await-in-loop
         await statusOf(api, item, context),
         Object.values(item.questions).some(
           (question) => question.state === "pending"
@@ -227,15 +183,9 @@ const statusText = async (
   return lines.join("\n");
 };
 
-/**
- * Where `items`' delivered results stand: the sum of each child's last settlement whose note
- * reached its parent. It grows when a result's note lands, its check's verdict included, never
- * when a run merely settles.
- */
 const deliveredMark = (items: ReadonlyArray<SubagentItemState>) =>
   items.reduce((sum, item) => sum + item.delivered, 0);
 
-/** Whether any of `items` waits on a question to its parent. */
 const asking = (items: ReadonlyArray<SubagentItemState>) =>
   items.some((item) =>
     Object.values(item.questions).some(
@@ -243,7 +193,6 @@ const asking = (items: ReadonlyArray<SubagentItemState>) =>
     )
   );
 
-/** The link of a child calling one of its own tools; none outside a subagent. */
 const linkOf = async (
   api: ToolExecutionApi,
   context: ChordContext
@@ -253,36 +202,16 @@ const linkOf = async (
   return isLinked(link) ? Option.some(link) : Option.none();
 };
 
-/** What a test may tune in the tools; production keeps the defaults. */
 export interface SubagentToolOptions {
-  /** How long a child's question waits before it expires: a gated call's day. */
   readonly questionTtlMillis: number;
-  /** How long a parent's model may hold a child's question it was shown (ADR 0027): 15 minutes. */
   readonly questionWindowMillis: number;
-  /**
-   * How long a reporter waits, once its input's run ended, before it settles, by whether its
-   * input is quiet: none in production. A test delays the waking reporters to make a quiet one
-   * settle a shared run first.
-   */
   readonly settleDelayMillis: (quiet: boolean) => number;
-  /**
-   * How long a reporter waits, once it decided to wake its parent, before it submits the wake, and
-   * a brief's tell before it reads the parent and submits: none in production. A test holds a
-   * wake or a tell there to land a stop or another settlement first.
-   */
   readonly wakeDelayMillis: number;
-  /**
-   * How long a reporter waits, once it submitted a wake, before the commit that ends it: none in
-   * production. A test holds a reporter there to land another settlement while its wake runs.
-   */
   readonly wokenDelayMillis: number;
-  /** How long a brief stays answerable before it expires and its parent is told: a week. */
   readonly briefTtlMillis: number;
-  /** How many children the whole brain may hold live (`MAX_LIVE_CHILDREN_PER_BRAIN`). */
   readonly maxLivePerBrain: number;
 }
 
-/** The tools' production options. */
 export const DEFAULT_TOOL_OPTIONS: SubagentToolOptions = {
   questionTtlMillis: GATED_APPROVAL_TTL_MILLIS,
   questionWindowMillis: QUESTION_WINDOW_MILLIS,
@@ -293,15 +222,10 @@ export const DEFAULT_TOOL_OPTIONS: SubagentToolOptions = {
   maxLivePerBrain: MAX_LIVE_CHILDREN_PER_BRAIN,
 };
 
-/** Why a spawn's commit refused: the parent's cap or the brain's, with the count it found. */
 type CapRefusal =
   | { readonly cap: "parent"; readonly live: number }
   | { readonly cap: "brain"; readonly live: number };
 
-/**
- * A route's view of a replay-safe tool call: its commits, its clock and its memo; `offered` runs
- * once the question's input to the parent is admitted.
- */
 export const routeIo = (
   api: ToolExecutionApi,
   context: ChordContext,
@@ -320,7 +244,6 @@ export const routeIo = (
   offered,
 });
 
-/** What a child's `ask_parent` returns once its record settled: the answer, or why there is none. */
 const answerOf = async (
   api: Pick<ToolExecutionApi, "snapshot" | "conversationId">,
   approvalId: string,
@@ -346,10 +269,6 @@ const answerOf = async (
   );
 };
 
-/**
- * The tools, closed over the extension's faults, tasks and options, and the server's default
- * budget a spawn's brief starts from (ADR 0047).
- */
 export const subagentToolSet = (
   faults: SubagentFaultSet,
   tasks: SubagentTasks,
@@ -441,9 +360,6 @@ export const subagentToolSet = (
 
       const asked = await api.snapshot(Approvals, api.conversationId, context);
 
-      // The default fills each limit the call does not name, read only while the brief is not
-      // asked yet: the brief freezes the result, so a rerun that finds its brief keeps what was
-      // frozen, whatever the default is now.
       const fallback =
         asked?.items[approvalId] === undefined
           ? await defaults.read()
@@ -474,9 +390,6 @@ export const subagentToolSet = (
         return refused(brief.failure);
       }
 
-      // A named model is checked at the ask, so the card never offers Go on one that is not
-      // ready; it is checked again at Go, which decides (ADR 0043). A replayed call that already
-      // asked is not checked again: its brief is pending whatever the model's readiness is now.
       if (
         brief.success.model !== null &&
         asked?.items[approvalId] === undefined
@@ -493,18 +406,15 @@ export const subagentToolSet = (
       }
 
       const committed = await api.commit(async (tx) => {
-        // The brain's count reads tables, so it comes before the brief task is created.
         const brain = await countLive(tx, START_TASK, null);
         const approvals = await tx.doc(Approvals, api.conversationId);
 
-        // A replayed call finds its brief before the cap, which may have filled since.
         if (approvals.items[approvalId] !== undefined) {
           return Option.none<CapRefusal>();
         }
 
         const registry = await tx.doc(SubagentsDoc, api.conversationId);
 
-        // Briefs still waiting for Go count: Go starts each without asking again.
         const proposed = Object.values(approvals.items).filter(
           (record) => isSpawnBrief(record) && record.status === "pending"
         ).length;
@@ -543,8 +453,6 @@ export const subagentToolSet = (
           payload: briefPayload(brief.success),
         };
 
-        // Go is answered by the user, never by a mode (ADR 0026), and its commit creates the start;
-        // the brief task only expires the brief if no answer comes in time.
         await tx.createTask(
           tasks.Brief,
           { approvalId },
@@ -605,7 +513,6 @@ export const subagentToolSet = (
         const item = registry.items[key];
 
         if (item !== undefined && item.inputs[requestId] === undefined) {
-          // A settled child works again: its parent is listed for the brain's count.
           await listParent(tx, api.conversationId);
           await tasks.newReporter(tx, item, {
             key,
@@ -657,8 +564,6 @@ export const subagentToolSet = (
         return said(await statusText(api, now, context));
       }
 
-      // A bounded wait that ends early when a child's result note lands (after its `done_when`
-      // check, when its brief names one) or a child asks; a restart reruns it with a fresh bound.
       const before = deliveredMark(now);
 
       const later = await runWait(
@@ -691,7 +596,6 @@ export const subagentToolSet = (
     description:
       "Stop a subagent's current work and drop its queued messages. It stays usable; its result note says it was stopped.",
     parameters: Type.Object({ subagent: Type.String() }),
-    // A repeat after a restart could stop newer work: an interrupted call reports so instead.
     replay: "unsafe",
     execute: async (args, api, context) => {
       const named = await childNamed(api, args.subagent, context);
@@ -705,13 +609,10 @@ export const subagentToolSet = (
 
       await conversation?.abort(context);
 
-      // A `done_when` check of the child that is running stops too, and reads "not run" (ADR 0055);
-      // before the held records are cancelled, whose ends may settle a run and start a new check.
       await api.commit(async (tx) => {
         await stopChecks(tx, child);
       }, context);
 
-      // The stopped run's held records can never be answered now (ADR 0029).
       await run.promise(
         cancelAbandonedApprovals(api, child, api.now(), "run-stopped").pipe(
           Effect.catchTag("DurableCallError", (failure) =>
@@ -782,15 +683,12 @@ export const subagentToolSet = (
         return refused(SubagentToolText.escalateTooLong(MAX_ESCALATE_REASON));
       }
 
-      // Which of the reply's commits landed, for the kill judge's crash points after them.
       let landed: Option.Option<"answered" | "escalated"> = Option.none();
 
       const text = await api.commit(async (tx) => {
         const meta = await tx.doc(ThreadMeta, api.conversationId);
         const { items } = await tx.doc(Approvals, child);
 
-        // The child's questions for its parent, whatever their status: a second call, or a replay
-        // after the answer committed, finds its question settled.
         const questions = Object.values(items)
           .filter(
             (record) =>
@@ -934,7 +832,6 @@ export const subagentToolSet = (
       const registry = await api.snapshot(SubagentsDoc, parent, context);
       const description = registry?.items[link.value.key]?.description ?? "";
 
-      // Records the question; a rerun finds it.
       await api.commit(async (tx) => {
         const { items } = await tx.doc(Approvals, api.conversationId);
 
@@ -1004,8 +901,6 @@ export const subagentToolSet = (
 
       const settlement = await settled;
 
-      // A question that ended unanswered (its record expired) ends its parent's side too: each
-      // pending mirror takes the record's status and the registry stops counting it as open.
       if (settlement.status !== "accepted") {
         await api.commit(async (tx) => {
           await endUnanswered(tx, {
@@ -1067,14 +962,10 @@ export const subagentToolSet = (
         child.report = {
           summary: Option.getOrElse(textOf(args.summary), () => ""),
           divergence: Option.getOrElse(textOf(args.divergence), () => "None"),
-          // A typed payload is `submit_result`'s, kept in `cairn.result`.
           payload: null,
           commit: Option.getOrNull(textOf(args.commit)),
         };
 
-        // A typed child is sent to `submit_result`: from code mode (a nested call, whose
-        // `terminate` pi-durable drops) the report would otherwise leave the run going on with no
-        // word of the result, as J-typed saw.
         return {
           text:
             child.resultSchema === null
@@ -1095,7 +986,6 @@ export const subagentToolSet = (
   };
 };
 
-/** The tools `offerResultTool` adds: `modelTools` replaces the filter whole, so a spawn merges them. */
 const resultTools = (() => {
   const offered = offerResultTool.modelTools;
 
@@ -1104,10 +994,6 @@ const resultTools = (() => {
     : [];
 })();
 
-/**
- * The tools a child's creating commit offers it: its two instead of a parent's five, and
- * `submit_result` for a typed brief (2E's rule).
- */
 export const childAgentOf =
   (tools: ReturnType<typeof subagentToolSet>) =>
   (typed: boolean): AgentChange => ({
@@ -1117,11 +1003,6 @@ export const childAgentOf =
     },
   });
 
-/**
- * The tools a workflow node's child is offered (4D's hand-off): none of a parent's five, so a node
- * cannot spawn children, nor a child's two, since a node has no subagent parent to ask or report
- * to; `submit_result` for a typed node.
- */
 export const nodeAgentOf =
   (tools: ReturnType<typeof subagentToolSet>) =>
   (typed: boolean): AgentChange => ({

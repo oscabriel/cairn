@@ -1,9 +1,3 @@
-// `cairn.approvals` version 2 (ADR 0029). The migration judge: a store written by phase 1's version 1
-// definition (the records in `fixtures/approvals-v1.json`, as phase 1's ledger wrote them) is opened
-// by this brain, read back with the version 2 fields, decoded by the protocol's schema, answered,
-// and stays version 2 on disk. Then the record's own rules: an answer moves only the answer fields
-// and never the payload, a status leaves `pending` once, and a stop cancels only what a run held.
-
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -74,7 +68,6 @@ const decodeFixture = Schema.decodeUnknownSync(
   )
 );
 
-/** The version 1 records, as phase 1's ledger stored them. */
 const v1 = decodeFixture(
   readFileSync(
     path.join(import.meta.dirname, "fixtures", "approvals-v1.json"),
@@ -87,7 +80,6 @@ const copied = copyJson(v1);
 const fixture: JsonRecord =
   Predicate.isObject(copied) && !Array.isArray(copied) ? copied : {};
 
-/** Phase 1's definition of the document, unchanged: version 1, no `migrate`. */
 const ApprovalsV1 = defineDoc<JsonRecord>({
   kind: "cairn.approvals",
   version: 1,
@@ -100,7 +92,6 @@ const ApprovalsV1 = defineDoc<JsonRecord>({
 
 const decodeDocument = Schema.decodeUnknownResult(ApprovalsDocument);
 
-/** A task that only has to exist: no Harness runs it, so it stays live and unmarked. */
 const IdleTask = defineTask<Record<string, never>, { phase: "idle" }, null>({
   name: "cairn.test.idle",
   version: 1,
@@ -115,7 +106,6 @@ const IdleTask = defineTask<Record<string, never>, { phase: "idle" }, null>({
   },
 });
 
-/** Opens a Session over the store at `file`, runs `use`, and closes it. */
 const withSession = async <A>(
   file: string,
   use: (session: ReturnType<typeof createSession>) => Promise<A>
@@ -129,7 +119,6 @@ const withSession = async <A>(
   }
 };
 
-/** A version 1 store: one conversation whose approvals are the fixture's. */
 const writeV1Store = async (file: string): Promise<ConversationId> =>
   await withSession(
     file,
@@ -174,7 +163,6 @@ const record = (fields: Partial<ApprovalRecord> = {}): ApprovalRecord => ({
   ...fields,
 });
 
-/** A workflow's launch, as `workflow_plan` freezes it. */
 const LAUNCH = WorkflowLaunch.make({
   type: "workflow",
   workflowId: "wf-7",
@@ -204,7 +192,6 @@ const LAUNCH = WorkflowLaunch.make({
   },
 });
 
-/** A workflow launch approval's frozen payload. */
 const LAUNCH_PAYLOAD = plainCopy(Schema.encodeSync(WorkflowLaunch)(LAUNCH));
 
 describe("cairn.approvals version 1 to 2", () => {
@@ -226,7 +213,6 @@ describe("cairn.approvals version 1 to 2", () => {
 
           const items = migrated?.items ?? {};
 
-          // Every version 1 field is kept as it was.
           for (const [id, before] of Object.entries(v1.items)) {
             const after: JsonRecord = { ...items[id] };
 
@@ -272,11 +258,8 @@ describe("cairn.approvals version 1 to 2", () => {
             });
           }
 
-          // The protocol's schema reads the migrated document as the thread stream carries it.
           assert.isTrue(Result.isSuccess(decodeDocument(migrated)));
 
-          // Answering the pending record writes a version 2 base, so phase 1's definition can no
-          // longer read the document.
           const outcome = await withSession(
             file,
             async (session) =>
@@ -335,7 +318,6 @@ describe("cairn.approvals version 1 to 2", () => {
       answeredAt: 1200,
     });
     assert.include(migrated.items.bad?.summary, '"askedAt":1200');
-    // The kept record is one the protocol reads.
     assert.isTrue(Result.isSuccess(decodeDocument(migrated)));
 
     const kept: ApprovalsState = migrateApprovals(fixture, 1);
@@ -461,8 +443,6 @@ describe("an answer to a record", () => {
       { index: 0, picks: ["Postgres"], custom: null },
     ]);
 
-    // Answers must fit the questions asked: an option the question does not offer, two picks on a
-    // single-select question, a question that is not there, or an empty answer are all refused.
     for (const misfit of [
       [{ index: 0, picks: ["MySQL"], custom: null }],
       [{ index: 0, picks: ["Postgres", "SQLite"], custom: null }],
@@ -495,7 +475,6 @@ describe("an answer to a record", () => {
     );
     assert.strictEqual(brief.status, "revised");
 
-    // A workflow's launch is sent back to its model, which proposes the script again (6F).
     const launch = record({
       kind: "brief",
       tool: "workflow_plan",
@@ -509,8 +488,6 @@ describe("an answer to a record", () => {
     assert.strictEqual(launch.status, "revised");
     assert.strictEqual(launch.reason, "fewer nodes");
 
-    // A node's own brief has no one to revise it, nor has a record that is not a launch: they
-    // refuse Send back and stay pending.
     for (const tool of ["workflow_plan", "agent", "verify"]) {
       const other = record({ kind: "brief", tool });
 
@@ -522,7 +499,6 @@ describe("an answer to a record", () => {
       assert.strictEqual(other.status, "pending");
     }
 
-    // Send back says what to change: no notes, or blank ones, are refused.
     for (const reason of [Option.none(), Option.some("  ")]) {
       const unsaid = record({ kind: "brief", tool: "subagent_spawn" });
 
@@ -541,7 +517,6 @@ describe("an answer to a record", () => {
       budget: { ...DEFAULT_BUDGET, maxTokens: 5000 },
     });
 
-    // Neither on a node's own brief, a question or a tool call.
     for (const other of [
       record({ kind: "brief", tool: "agent" }),
       record({ payload: questions }),
@@ -558,8 +533,6 @@ describe("an answer to a record", () => {
       assert.strictEqual(other.status, "pending");
     }
 
-    // A subagent's brief takes the budget edit with Go (ADR 0047), never Run on 1 first, and
-    // never with Decline or Send back.
     const spawned = record({ kind: "brief", tool: "subagent_spawn" });
 
     assert.strictEqual(
@@ -587,7 +560,6 @@ describe("an answer to a record", () => {
       budget: { ...DEFAULT_BUDGET, maxTokens: 5000 },
     });
 
-    // Edits come with Go or Run on 1 first, never with Decline.
     const declined = record({ kind: "brief", tool: "workflow_plan", payload });
 
     assert.strictEqual(
@@ -607,14 +579,12 @@ describe("an answer to a record", () => {
     assert.deepStrictEqual(sampled.answer?.launch, {
       budget: { ...DEFAULT_BUDGET, maxTokens: 5000 },
     });
-    // The frozen payload stays as the model proposed it.
     assert.deepStrictEqual(sampled.payload, before.payload);
   });
 });
 
 describe("an answer after a record's expiry", () => {
   it("expires a record nothing waits on, and takes no answer", () => {
-    // Proposed criteria: goal_propose_criteria returns at once, so no task waits on them.
     const lapsed = record({
       kind: "criteria",
       tool: "goal_propose_criteria",
@@ -631,7 +601,6 @@ describe("an answer after a record's expiry", () => {
   });
 
   it("takes an answer to a budget raise past its expiresAt, since a raise never lapses", () => {
-    // The raise is the way out of a halted scope, and it is asked once per epoch (ADR 0029).
     const raise = record({
       toolTaskId: 0,
       kind: "tool-call",
@@ -646,7 +615,6 @@ describe("an answer after a record's expiry", () => {
   });
 
   it("takes no answer for a record a task waits on, and leaves its expiry to that task", () => {
-    // The waiting task commits the expiry and what goes with it (a brief's tell to its parent).
     const brief = record({ kind: "brief", tool: "subagent_spawn" });
 
     assert.strictEqual(
@@ -721,8 +689,6 @@ describe("what a stop cancels", () => {
 
         try {
           await withSession(file, async (session) => {
-            // Two runs of one conversation, each with a tool task waiting on its own record, and
-            // a record whose tool task the store no longer has.
             const { conversationId, stopped } = await session.commit(
               async (tx) => {
                 const conversation = await tx.createConversation({
@@ -779,7 +745,6 @@ describe("what a stop cancels", () => {
 
             assert.deepStrictEqual(cancelled, ["call-a"]);
 
-            // Run B's tool task is live and unmarked, so its record still waits.
             const abandoned = await Effect.runPromise(
               cancelAbandonedApprovals(session, conversationId, 1600, "boot")
             );
@@ -887,7 +852,6 @@ describe("a question a child's final answer became", () => {
 
         try {
           await withSession(file, async (session) => {
-            // The reporter that waits on it is a live task of another conversation (the parent).
             const conversationId = await session.commit(async (tx) => {
               const conversation = await tx.createConversation({
                 ownership: { kind: "ownerless" },
@@ -923,7 +887,6 @@ describe("a question a child's final answer became", () => {
               []
             );
 
-            // A stop of the child with no run: nothing it stopped held the record.
             assert.deepStrictEqual(
               await Effect.runPromise(
                 cancelStoppedApprovals(session, conversationId, [], 1600)
@@ -949,11 +912,6 @@ describe("a question a child's final answer became", () => {
   );
 });
 
-/**
- * A parent and its child, linked as the subagents extension links them, with the child's
- * `ask_parent` question `call-9` held by a live tool task and escalated to the user: the parent
- * holds its mirror and an open escalation entry. Returns the ids.
- */
 const escalatedChildQuestion = async (
   session: ReturnType<typeof createSession>
 ) => {
@@ -1087,7 +1045,6 @@ describe("an escalated question's mirror", () => {
               )
             );
 
-          // No entry: it was never escalated here.
           assert.strictEqual(await answer(), "not_found");
 
           await session.commit(async (tx) => {
@@ -1096,7 +1053,6 @@ describe("an escalated question's mirror", () => {
             index.items["call-9"] = { ...entry, status: "resolved" };
           }, context);
 
-          // A resolved entry: the question already ended.
           assert.strictEqual(await answer(), "not_found");
 
           await session.commit(async (tx) => {
@@ -1133,7 +1089,6 @@ describe("an escalated question's mirror", () => {
 
         try {
           await withSession(file, async (session) => {
-            // A parent and its child, linked as the subagents extension links them.
             const { parentId, childId } = await session.commit(async (tx) => {
               const parent = await tx.createConversation({
                 ownership: { kind: "ownerless" },
@@ -1185,7 +1140,6 @@ describe("an escalated question's mirror", () => {
                 inputs: {},
               };
 
-              // The child's ask_parent question, still with its parent.
               const asked = await tx.doc(Approvals, child.id);
 
               asked.items["call-9"] = record({
@@ -1198,7 +1152,6 @@ describe("an escalated question's mirror", () => {
               return { parentId: parent.id, childId: child.id };
             }, context);
 
-            // Escalated to the user, then the child's wait expires: only the child's record moves.
             await session.commit(async (tx) => {
               await escalateIn(tx, {
                 parentConversationId: parentId,
@@ -1279,7 +1232,6 @@ describe("an escalated question's mirror", () => {
             escalatedChildQuestion
           );
 
-          // The stop's abort mark lands on the child's `ask_parent` task; its cancel has not yet.
           const storage = await openNodeSqliteStorage(file);
 
           const task = await storage.task(

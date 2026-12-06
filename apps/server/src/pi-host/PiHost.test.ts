@@ -1,15 +1,3 @@
-// Judges the tools-only pi host (ADR 0039) over fixture packages in a throwaway agent dir, with real
-// tool calls through pi-durable on the faux model:
-//
-// - cwd isolation: two threads in two folders calling at once each see the folder their own
-//   instance started in. The mutation control runs the same calls on a host that shares one
-//   instance between folders and must fail them, which proves the judge can fail.
-// - the allowlist: a package no policy names never runs its code, one outside its version ranges
-//   loads nothing, one inside any of them loads, and one that registers a provider is dropped
-//   while boot goes on.
-// - the pool: concurrent first calls in one folder share one start, the least recently used idle
-//   folder is shut down past the limit, and closing the host shuts every instance down.
-
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -36,7 +24,6 @@ const thread = (n: number) =>
     `0190f0c0-0000-7000-8000-0000000002${String(n).padStart(2, "0")}`
   );
 
-/** The fixture's lifecycle log, one line each. */
 const logLines = (fixture: HostFixture) =>
   readFileSync(fixture.log, "utf-8")
     .split("\n")
@@ -45,7 +32,6 @@ const logLines = (fixture: HostFixture) =>
 const count = (lines: ReadonlyArray<string>, line: string) =>
   lines.filter((each) => each === line).length;
 
-/** Two threads in two folders call `fixture_where` at once; returns each one's folder and result. */
 const whereAtOnce = (fixture: HostFixture, first: number) =>
   Effect.gen(function* () {
     const a = fixture.folder(`a${String(first)}`);
@@ -129,7 +115,6 @@ layer(
   );
 });
 
-// The mutation control: one shared instance, so the same calls cannot both see their own folder.
 const shared = makeFixture(ALL);
 
 layer(
@@ -178,7 +163,6 @@ layer(
           );
         }
 
-        // The shutdown runs after the third call returned its instance.
         yield* Effect.sleep("100 millis");
 
         assert.deepStrictEqual(

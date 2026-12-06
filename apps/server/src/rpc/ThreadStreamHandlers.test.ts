@@ -1,7 +1,3 @@
-// The thread stream's RPC handlers and the entry image route over the scripted harness: a fresh
-// snapshot first, history paging, full entries, image bytes by reference, the protocol error each
-// seam failure becomes, and a subscribe that arrives while its thread is still launching.
-
 import path from "node:path";
 
 import { EntryId, ProjectId, RequestId, ThreadId } from "@cairn/protocol/Ids";
@@ -51,7 +47,6 @@ isolateGitEnvironment();
 
 const isNotFound = Predicate.isTagged("NotFound");
 
-/** The scripted harness with an empty `thread_launches`: no thread is launching. */
 const HarnessNoLaunches = Layer.mergeAll(
   ScriptedHarness.layer,
   LaunchStore.layerNoDeps.pipe(
@@ -67,10 +62,6 @@ const launchLayer = (dataDir: string, gate: Latch.Latch) =>
     worktrees: heldWorktrees(gate),
   });
 
-/**
- * Runs `body` over the launch services and a repository at `repo/`, with worktree creation held
- * until `gate` opens.
- */
 const withHeldLaunches = <A, E>(
   body: (repo: string, gate: Latch.Latch) => Effect.Effect<A, E, LaunchServices>
 ) =>
@@ -97,7 +88,6 @@ const worktree = (baseRef: string) =>
     startFromOrigin: false,
   });
 
-/** Whether `fiber` is still running after a moment. */
 const stillWaiting = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Effect.gen(function* () {
     yield* Effect.sleep(Duration.millis(200));
@@ -112,7 +102,6 @@ const UNKNOWN = ThreadId.make("0190f0c0-0000-7000-8000-0000000000a2");
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-/** One thread with a turn that carried an image, answered. */
 const seeded = Effect.gen(function* () {
   const seam = yield* HarnessSeam;
 
@@ -201,7 +190,6 @@ describe("thread stream handlers", () => {
         "entry"
       );
 
-      // The handler group builds over the seam.
       const built = yield* Layer.build(ThreadStreamHandlers.layer).pipe(
         Effect.exit
       );
@@ -371,7 +359,6 @@ describe("thread stream handlers", () => {
 
         assert.strictEqual(failure._tag, "NotFound");
 
-        // Let the launch finish, so the test's scope closes over a quiet fiber.
         yield* gate.open;
         yield* (yield* ThreadLaunch).settled(input.threadId);
       })

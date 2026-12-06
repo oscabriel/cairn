@@ -1,17 +1,3 @@
-// Model specs (ADR 0043): what a child runs on when a brief, a workflow script, a recipe or a goal's
-// model judge names a model. A spec is `provider/modelId[:level]`; naming none means the parent's
-// model and level, which the caller supplies. A named model is checked, never replaced: it must be
-// in pi's catalog, have a usable credential, and be neither failing nor behind a spent plan window.
-// `resolve` runs the check for the commit that creates a child, `check` previews it for the brief
-// card and `models.check`, and `list` answers the `models` tool.
-//
-// A role name (`@worker`) is no spec: it fails as `invalid_spec`, as any other text that is not
-// `provider/modelId[:level]` does (ADR 0052 retired the records that held one).
-//
-// Every call reads the world as it is then: pi's catalog, which models have a usable credential,
-// `ModelHealth`, and the Claude plan's windows. The pure half (`parseModelSpec`, `resolveIn`,
-// `checkIn`, `listIn`) takes that world as a value, so tests and judges drive it without a brain.
-
 import type { ModelRef, ThinkingLevel } from "@cairn/protocol/Models";
 import type {
   ModelCheck,
@@ -38,7 +24,6 @@ import {
 } from "./PiModelSource.ts";
 import { SettingsStore } from "./SettingsStore.ts";
 
-/** The thinking levels a spec may end in (`opencode-go/gpt-6-luna:low`). */
 const LEVELS: ReadonlySet<string> = new Set([
   "off",
   "minimal",
@@ -52,14 +37,11 @@ const LEVELS: ReadonlySet<string> = new Set([
 const isThinkingLevel = (word: string): word is ThinkingLevel =>
   LEVELS.has(word);
 
-/** The Claude bridge's provider id; its plan windows can be spent before any request fails. */
 const BRIDGE_PROVIDER = "claude-bridge";
 
-/** `provider/modelId`. */
 export const modelText = (model: ModelRef): string =>
   `${model.provider}/${model.modelId}`;
 
-/** A model and level as a spec: `provider/modelId`, with `:level` when there is one. */
 export const specOf = (
   model: ModelRef,
   level: Option.Option<ThinkingLevel>
@@ -69,7 +51,6 @@ export const specOf = (
     onSome: (found) => `${modelText(model)}:${found}`,
   });
 
-/** A spec parsed: the model it names, with an optional level. */
 export interface ParsedSpec {
   readonly spec: ModelSpec;
   readonly model: ModelRef;
@@ -78,11 +59,6 @@ export interface ParsedSpec {
 
 const decodeSpec = Schema.decodeOption(ModelSpec);
 
-/**
- * Parses what a tool, script or brief passes where a model goes: `provider/modelId[:level]`. A
- * trailing `:level` is always read as the thinking level, so a model id that itself ends in `:high`
- * cannot be named. None for anything else.
- */
 export const parseModelSpec = (text: string): Option.Option<ParsedSpec> =>
   Option.flatMap(decodeSpec(text.trim()), (spec) => {
     const colon = spec.lastIndexOf(":");
@@ -101,33 +77,22 @@ export const parseModelSpec = (text: string): Option.Option<ParsedSpec> =>
       : Option.some({ spec, model: { provider, modelId }, level });
   });
 
-/** The model a spec names, without its level; none for no spec. */
 export const modelOfSpec = (text: string): Option.Option<ModelRef> =>
   Option.map(parseModelSpec(text), (parsed) => parsed.model);
 
-/**
- * Everything one check reads, taken at the call: pi's catalog, whether a model's credential is
- * usable, each provider's health, and whether a plan window in front of a model is spent.
- */
 export interface ModelWorld {
-  /** The model's catalog entry; none when pi's catalog does not list it. */
   readonly catalog: (model: ModelRef) => Option.Option<Model<Api>>;
-  /** The models offered with a usable credential, in the picker's order. */
   readonly offered: ReadonlyArray<Model<Api>>;
-  /** Whether the model is offered with a usable credential (the picker's `available`). */
   readonly available: (model: ModelRef) => boolean;
   readonly health: (provider: string) => HealthState;
-  /** Whether a plan window in front of the model is spent (the Claude plan's, today). */
   readonly planLimited: (model: ModelRef) => boolean;
 }
 
-/** Why a spec did not resolve: the reasons a brief card blocks Go on. */
 export type Unresolved = Extract<
   ModelCheck["resolution"],
   { readonly _tag: "Unresolved" }
 >;
 
-/** The two outcomes of a spec's check, with their constructors and guards. */
 const Resolution = ModelCheckSchema.fields.resolution.pipe(
   Schema.toTaggedUnion("_tag")
 );
@@ -135,7 +100,6 @@ const Resolution = ModelCheckSchema.fields.resolution.pipe(
 const unresolved = (reason: ModelCheckFailure): Unresolved =>
   Resolution.cases.Unresolved.make({ reason });
 
-/** Why `model` cannot take a child now, or none when it can. */
 export const unreadyOf = (
   world: ModelWorld,
   model: ModelRef
@@ -159,10 +123,6 @@ export const unreadyOf = (
     : Option.none();
 };
 
-/**
- * `model` at `level` as a dispatch records it, the level held to the levels the model takes and
- * priced from the catalog.
- */
 const resolvedOn = (
   world: ModelWorld,
   spec: ModelSpec,
@@ -186,11 +146,6 @@ const resolvedOn = (
   };
 };
 
-/**
- * Resolves `text` against `world`: a named model that is in the catalog, has a usable credential
- * and is neither failing nor limited, at the spec's level held to the levels it takes. Fails with
- * the reason a brief card blocks Go on: not a spec, or why the model is not ready.
- */
 export const resolveIn = (
   world: ModelWorld,
   text: string
@@ -209,7 +164,6 @@ export const resolveIn = (
   });
 };
 
-/** Each spec's preview for the brief card, without side effects: resolved, or why Go is blocked. */
 export const checkIn = (
   world: ModelWorld,
   specs: ReadonlyArray<string>
@@ -223,7 +177,6 @@ export const checkIn = (
     }),
   }));
 
-/** The words for each reason a spec did not resolve, for errors and the brief card. */
 export const FAILURE_WORDS: Readonly<Record<ModelCheckFailure, string>> = {
   invalid_spec: "it is not provider/modelId[:level]",
   unknown_model: "it is not in the model catalog",
@@ -232,65 +185,42 @@ export const FAILURE_WORDS: Readonly<Record<ModelCheckFailure, string>> = {
   failing: "its provider is failing",
 };
 
-/** The caller of the `models` tool: the model and level it runs on, when it has one. */
 export interface ModelsCaller {
   readonly model: Option.Option<ModelRef>;
   readonly thinkingLevel: Option.Option<ThinkingLevel>;
 }
 
-/** One model a child can run on, as the `models` tool lists it. */
 export interface ListedModel {
   readonly model: ModelRef;
-  /** The catalog's name; none when it only restates the id. */
   readonly label: Option.Option<string>;
-  /** The levels it takes, `off` first; empty for a model without reasoning. */
   readonly levels: ReadonlyArray<ThinkingLevel>;
-  /** Its list price, as `priceLabel` words it. */
   readonly price: string;
-  /** Whether it is the caller's own model. */
   readonly own: boolean;
 }
 
-/** One provider's part of the listing. */
 export interface ProviderModels {
   readonly provider: string;
-  /** Why no child can start on its models now; none when they are ready. */
   readonly unready: Option.Option<ModelUnready>;
   readonly models: ReadonlyArray<ListedModel>;
-  /** Models of the provider left out: past the short list, or matches past it with a search. */
   readonly omitted: number;
 }
 
-/** What the `models` tool answers. */
 export interface ModelListing {
   readonly caller: ModelsCaller;
   readonly providers: ReadonlyArray<ProviderModels>;
-  /** The search terms the listing was filtered by; empty for the short list. */
   readonly search: ReadonlyArray<string>;
 }
 
-/**
- * How many models a provider lists without a search, and how many matches with one. A catalog can
- * hold hundreds of models (OpenCode Go, OpenRouter), so the agent gets a short list and searches
- * for the rest; the caller's own model is always listed.
- */
 export const LISTED_MODEL_LIMIT = 8;
 
-/** The text a search matches a model on: its provider, id and name. */
 const searchTextOf = (model: Model<Api>) =>
   `${model.provider}/${model.id} ${model.name}`.toLowerCase();
 
-/** One provider's models as the listing cuts them. */
 interface ProviderCut {
   readonly listed: ReadonlyArray<Model<Api>>;
   readonly omitted: number;
 }
 
-/**
- * One provider's models, short or searched. Without model terms: its first `LISTED_MODEL_LIMIT`
- * models plus the caller's own. With them: the models whose text holds every term, cut to the
- * limit.
- */
 const listProvider = (
   models: ReadonlyArray<Model<Api>>,
   modelTerms: ReadonlyArray<string>,
@@ -312,7 +242,6 @@ const listProvider = (
   return { listed, omitted: models.length - listed.length };
 };
 
-/** Why no child starts on a provider's models now, from its health; none when they are ready. */
 const unreadyProvider = (health: HealthState): Option.Option<ModelUnready> => {
   if (health === "failing") {
     return Option.some("failing");
@@ -321,7 +250,6 @@ const unreadyProvider = (health: HealthState): Option.Option<ModelUnready> => {
   return health === "limited" ? Option.some("limited") : Option.none();
 };
 
-/** One model as the listing shows it. */
 const listedOf = (
   world: ModelWorld,
   model: Model<Api>,
@@ -341,13 +269,6 @@ const listedOf = (
   };
 };
 
-/**
- * The models a child can be named onto now, by provider, after t3code's `orchestrator_capabilities`:
- * every model offered with a usable credential, short by default and searched with `search`. A
- * search term that is a whole provider id picks that provider; the other terms filter models by
- * provider, id and name, and a provider with no match is left out. Each provider says when it is
- * failing or limited, since no child starts there then.
- */
 export const listIn = (
   world: ModelWorld,
   caller: ModelsCaller,
@@ -406,7 +327,6 @@ export const listIn = (
   return { caller, providers, search: terms };
 };
 
-/** A model's thinking levels in a line: `levels off to high`, or that it does not reason. */
 const levelsText = (levels: ReadonlyArray<ThinkingLevel>) => {
   const [first] = levels;
   const last = levels.at(-1);
@@ -418,7 +338,6 @@ const levelsText = (levels: ReadonlyArray<ThinkingLevel>) => {
   return first === last ? `level ${first}` : `levels ${levels.join(", ")}`;
 };
 
-/** The `models` tool's text: the caller's model, then each provider's models, then how to name one. */
 export const modelsText = (listing: ModelListing): string => {
   const own = Option.match(listing.caller.model, {
     onNone: () =>
@@ -469,7 +388,6 @@ export const modelsText = (listing: ModelListing): string => {
   ].join("\n");
 };
 
-/** A named spec could not be resolved; the message says why and what to do. */
 export class ModelSpecError extends Schema.TaggedError<ModelSpecError>()(
   "ModelSpecError",
   {
@@ -485,7 +403,6 @@ export class ModelSpecError extends Schema.TaggedError<ModelSpecError>()(
   }
 ) {}
 
-/** The error for `text` that failed with `failure`. */
 const specErrorOf = (text: string, failure: Unresolved): ModelSpecError =>
   new ModelSpecError({
     message: `ModelSpecs.resolve refused "${text}": ${FAILURE_WORDS[failure.reason]}. Call models to see what a child can run on now, or leave the model out to run on your own.`,
@@ -493,7 +410,6 @@ const specErrorOf = (text: string, failure: Unresolved): ModelSpecError =>
     reason: failure.reason,
   });
 
-/** The catalog or the provider list could not be read. Nothing was resolved; retry. */
 export class ModelSpecsUnavailable extends Schema.TaggedError<ModelSpecsUnavailable>()(
   "ModelSpecsUnavailable",
   {
@@ -507,7 +423,6 @@ export class ModelSpecsUnavailable extends Schema.TaggedError<ModelSpecsUnavaila
   }
 ) {}
 
-/** The failure of a read `operation` needed. */
 const unavailable =
   (operation: ModelSpecsUnavailable["operation"]) =>
   (cause: { readonly message: string }) =>
@@ -517,24 +432,14 @@ const unavailable =
       cause,
     });
 
-/** The parts of a Claude plan window that say whether it is spent now. */
 export interface PlanWindowReading {
   readonly id: string;
   readonly usedPercent: number;
   readonly exhausted: boolean;
-  /** When the window resets, in epoch milliseconds; none when Claude did not say. */
   readonly resetsAt: Option.Option<number>;
-  /** When the reading that set this window was taken, in epoch milliseconds. */
   readonly observedAt: number;
 }
 
-/**
- * Whether a Claude plan window that applies to `modelId` is spent at `now`. A spent window counts
- * only until its `resetsAt`, or, when Claude named no reset, for `UNSTATED_LIMIT_MS` after it was
- * observed, as `ModelHealth` holds an unstated limit: the usage service probes only while someone
- * watches or a bridge turn runs, so a reading taken before the reset would otherwise hold every
- * bridge model limited, and keep the turns that would refresh it from running.
- */
 export const windowSpentFor = (
   windows: ReadonlyArray<PlanWindowReading>,
   modelId: string,
@@ -543,7 +448,6 @@ export const windowSpentFor = (
   windows.some((window) => {
     const spent = window.exhausted || window.usedPercent >= 100;
 
-    // `monthly_spend` is extra usage past the plan; spending it does not stop the plan's windows.
     if (!spent || window.id === "monthly_spend") {
       return false;
     }
@@ -568,37 +472,21 @@ export const windowSpentFor = (
     );
   });
 
-/**
- * Model specs over the brain's catalog, provider health and plan windows. Each call reads them
- * afresh, so a check always sees the world as it is at that moment.
- */
 export class ModelSpecs extends Context.Service<
   ModelSpecs,
   {
-    /**
-     * Resolves a named spec for the commit that creates a child. Fails with `ModelSpecError` when
-     * the spec is not one, or names a model that is not ready.
-     */
     resolve(
       spec: string
     ): Effect.Effect<ResolvedModel, ModelSpecError | ModelSpecsUnavailable>;
-    /** Each spec's preview for the brief card and `models.check`; writes nothing. */
     check(
       specs: ReadonlyArray<string>
     ): Effect.Effect<ReadonlyArray<ModelCheck>, ModelSpecsUnavailable>;
-    /** The models a child can run on now, short or searched, for the `models` tool. */
     list(
       caller: ModelsCaller,
       search: Option.Option<string>
     ): Effect.Effect<ModelListing, ModelSpecsUnavailable>;
   }
 >()("cairn/server/models/ModelSpecs") {
-  /**
-   * Over `SettingsStore`, `PiModelSource`, the brain's `ModelSource` and `ModelHealth`. Reads the
-   * Claude plan's windows from `BridgeProvider`, a reference that defaults to no bridge: build it
-   * where the root's `BridgeProvider.layer` is in context, or only `ModelHealth` marks the bridge
-   * limited.
-   */
   static readonly layerNoDeps = Layer.effect(
     ModelSpecs,
     Effect.gen(function* () {
@@ -606,8 +494,6 @@ export class ModelSpecs extends Context.Service<
       const catalog = yield* PiModelSource;
       const source = yield* ModelSource;
       const health = yield* ModelHealth;
-      // A reference whose default is off: a root that composes no bridge sees no plan windows, so
-      // the root that runs the bridge must build this layer where `BridgeProvider.layer` is given.
       const claudeUsage = (yield* BridgeProvider).usage;
 
       const world = Effect.gen(function* () {

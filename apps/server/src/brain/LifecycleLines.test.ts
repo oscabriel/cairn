@@ -1,10 +1,3 @@
-// The lifecycle lines the review of D4 found missing (coding standard S57). The approval ledger's
-// host-side settlements (an answer, a stop's cancel, an abandoned record's cancel) each leave a
-// line, taken or not, so a record's `approval_asked` is never the last word in the journal. And the
-// journal maps a thread to its conversation once, where the brain binds them: a launched thread at
-// `ensureThread`, a subagent at its start, so a line that names a conversation can be traced to
-// the thread the user sees. Kept under `brain/`, where pi-durable may be imported by tests (S42).
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -35,18 +28,15 @@ import { piTaskId } from "./PiIds.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** The annotations of one log line, as `Logger` hands them over. */
 type Annotations = ReturnType<
   typeof References.CurrentLogAnnotations.defaultValue
 >;
 
-/** One logged line: its message and its annotations. */
 interface Line {
   readonly message: string;
   readonly annotations: Annotations;
 }
 
-/** A logger that keeps every line in `lines`, as the app's JSON logger would write it. */
 const keeping = (lines: Array<Line>) =>
   Logger.layer(
     [
@@ -60,11 +50,9 @@ const keeping = (lines: Array<Line>) =>
     { mergeWithExisting: false }
   );
 
-/** The annotations of every kept line whose `event` is `event`. */
 const eventsOf = (lines: ReadonlyArray<Line>, event: string) =>
   lines.filter((line) => line.annotations.event === event);
 
-/** A task that only has to exist: no Harness runs it, so it stays live and unmarked. */
 const IdleTask = defineTask<Record<string, never>, { phase: "idle" }, null>({
   name: "cairn.test.lifecycle-idle",
   version: 1,
@@ -103,11 +91,6 @@ const accept: RecordAnswer = {
   launch: Option.none(),
 };
 
-/**
- * A session over a memory store with one conversation: a run task, a tool task it owns, and three
- * pending gated calls: `call-run` held by that tool task, `call-gone` whose tool task the store no
- * longer has, and `call-free` for the answers.
- */
 const seeded = Effect.promise(async () => {
   const session = createSession(new MemoryStorage());
 
@@ -269,7 +252,6 @@ describe("the approval ledger's host-side settlements", () => {
       const lines: Array<Line> = [];
       const { session, conversationId } = yield* seeded;
 
-      // A stop whose run held no record, then a boot repair that finds nothing left to cancel.
       const stopped = yield* cancelStoppedApprovals(
         session,
         conversationId,
@@ -312,7 +294,6 @@ describe("the approval ledger's host-side settlements", () => {
 
 const scenarios = path.join(import.meta.dirname, "conformance", "scenarios");
 
-/** Runs `scenarios/<name>.ndjson` on pi-durable, keeping every line it logged in `lines`. */
 const runKeeping = (name: string, lines: Array<Line>) =>
   Effect.gen(function* () {
     const scenario = Result.getOrThrow(
@@ -356,7 +337,6 @@ describe("the journal's map from a thread to its conversation", () => {
 
         const child = started[0]?.annotations;
 
-        // The parent's ids, as the binding wrote them, and the child's own pair.
         assert.strictEqual(child?.conversationId, parent?.conversationId);
         assert.strictEqual(child?.parentThreadId, parent?.threadId);
         assert.isString(child?.childThreadId);
@@ -375,8 +355,6 @@ describe("the journal's map from a thread to its conversation", () => {
       Effect.gen(function* () {
         const lines: Array<Line> = [];
 
-        // The scenario's `gate` asks on the conformance suite's own runner, so only the host
-        // side's line is kept here; the ask's line is `DurableRunner.test.ts`'s.
         yield* runKeeping("approval_cancelled_on_stop", lines);
 
         assert.deepStrictEqual(

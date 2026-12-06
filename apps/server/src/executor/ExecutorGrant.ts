@@ -1,25 +1,3 @@
-// Cairn's one Executor grant: where it is kept and who may hold it.
-//
-// - Import. `ops/executor/grant.ts` (stage 9 of `ops/wizards/phase-0.sh`) leaves the grant in `~/.config/cairn/executor-grant.json`.
-//   The first brain that holds the lock and finds no row imports it into `executor_grant` in one
-//   transaction, then renames the file `executor-grant.json.imported`; the renamed file is deleted
-//   after the first tokens the brain saves itself (a refresh or a sign-in), so a grant that never
-//   worked here can still be found by hand. A file found beside a stored row is left alone and
-//   logged (`executor_grant_file_ignored`): the stored grant wins, and the user is told how to
-//   replace it.
-// - One holder. Executor rotates the refresh token on every refresh and treats a reused one as
-//   theft, so only one process may refresh. The holder keeps an exclusive `flock` on
-//   `~/.local/state/cairn/executor.lock` for its whole life, through a `flock` child whose stdin is
-//   a pipe from the brain: when the brain exits, even by `kill -9`, the pipe closes, the child exits
-//   and the lock is free. A brain that finds the lock taken never reads or writes the grant.
-// - Storage. What outlives one sign-in (server URL, client, tokens, their expiry) and the two
-//   sign-in fields are written to the row; pi-mcp's discovery cache is kept in memory only, as
-//   `grant.ts` did.
-//
-// The sign-in Cairn starts from `executor.signIn` keeps its OAuth `state` here, single use, for
-// `SIGN_IN_TTL` (ported from cairn-v1, apps/server/src/Executor.ts at 1a5cd4a, `connect` and
-// `callback`; the row shape is v1's `executor_grant`, re-cut to one grant and its import).
-
 import path from "node:path";
 
 import type { McpOAuthState } from "@earendil-works/pi-mcp/oauth";
@@ -40,13 +18,10 @@ import { SqlClient } from "effect/sql";
 
 import { ServerConfig } from "../Config.ts";
 
-/** How long a sign-in's `state` stays good for the callback. */
 export const SIGN_IN_TTL = Duration.minutes(10);
 
-/** The exit status `flock -n` uses here when another process holds the lock. */
 const LOCK_BUSY = 75;
 
-/** Reading or writing the grant failed. Nothing about the grant changed unless it says so. */
 export class ExecutorGrantError extends Schema.TaggedError<ExecutorGrantError>()(
   "ExecutorGrantError",
   {
@@ -56,8 +31,6 @@ export class ExecutorGrantError extends Schema.TaggedError<ExecutorGrantError>()
   }
 ) {}
 
-// What `ops/executor/grant.ts` wrote, plus the sign-in fields. Encoding keeps only these keys, so
-// pi-mcp's discovery cache never reaches the disk.
 const StoredState = Schema.Struct({
   serverUrl: Schema.String,
   clientInformation: Schema.optionalKey(
@@ -100,15 +73,11 @@ const PendingRow = Schema.Struct({ pending_at: Schema.Finite });
 
 const decodePendingRows = Schema.decodeUnknownEffect(Schema.Array(PendingRow));
 
-/** Where the grant file and the holder lock are. */
 export interface ExecutorGrantPaths {
-  /** The grant file `ops/executor/grant.ts` writes, imported once. */
   readonly grantFile: string;
-  /** The holder lock. */
   readonly lockFile: string;
 }
 
-/** The default paths: the config directory's grant file and the state directory's lock. */
 export const defaultGrantPaths = (
   configDir: string,
   stateDir: string
@@ -126,7 +95,6 @@ const failure =
       cause,
     });
 
-/** Holds the grant lock until the scope closes. True when this process holds it. */
 const holdLock = (lockFile: string) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -175,38 +143,25 @@ const holdLock = (lockFile: string) =>
     )
   );
 
-/** The grant: kept in `cairn.sqlite`, held by one process. */
 export class ExecutorGrant extends Context.Service<
   ExecutorGrant,
   {
-    /** False when another process holds the grant: then nothing here reads or writes it. */
     readonly held: boolean;
-    /** The stored grant, if any. */
     readonly load: Effect.Effect<
       Option.Option<McpOAuthState>,
       ExecutorGrantError
     >;
-    /** Stores the grant (pi-mcp saves after every refresh and sign-in step). */
     save(state: McpOAuthState): Effect.Effect<void, ExecutorGrantError>;
-    /** The redirect URL the stored client was registered with, when known. */
     readonly clientRedirect: Effect.Effect<
       Option.Option<string>,
       ExecutorGrantError
     >;
-    /** Records the redirect a new client was registered with. */
     setClientRedirect(url: string): Effect.Effect<void, ExecutorGrantError>;
-    /** Records the `state` of a sign-in Cairn started. */
     beginSignIn(oauthState: string): Effect.Effect<void, ExecutorGrantError>;
-    /** Takes a sign-in's `state` back, once: true when it was Cairn's and is still fresh. */
     takeSignIn(oauthState: string): Effect.Effect<boolean, ExecutorGrantError>;
-    /** Records a finished sign-in. */
     readonly signedIn: Effect.Effect<void, ExecutorGrantError>;
   }
 >()("cairn/server/executor/ExecutorGrant") {
-  /**
-   * The grant in `cairn.sqlite` (`executor_grant`, migration 0004), imported once from `paths`,
-   * behind the holder lock. Needs `SqlClient`, `FileSystem` and `ChildProcessSpawner`.
-   */
   static readonly layerWith = (paths: ExecutorGrantPaths) =>
     Layer.effect(
       ExecutorGrant,
@@ -234,7 +189,6 @@ export class ExecutorGrant extends Context.Service<
           ).pipe(Effect.annotateLogs({ event: "executor_grant_busy" }));
         }
 
-        // The one-time import, only for the holder.
         if (held) {
           const row = yield* readRow;
 
@@ -365,7 +319,6 @@ export class ExecutorGrant extends Context.Service<
                 previous.tokens?.access_token !== state.tokens?.access_token,
             });
 
-          // Tokens the brain got itself: the imported file has served its purpose.
           if (newTokens) {
             yield* fs.remove(importedFile).pipe(Effect.ignore);
           }
@@ -417,7 +370,6 @@ export class ExecutorGrant extends Context.Service<
             Effect.mapError(failure("sign-in", "the sign-in could not be read"))
           );
 
-          // Single use, whatever happens next.
           yield* sql`
             UPDATE executor_grant SET pending_state = NULL, pending_at = NULL WHERE id = 1
           `.pipe(
@@ -455,7 +407,6 @@ export class ExecutorGrant extends Context.Service<
       })
     );
 
-  /** The deployed grant: the config directory's grant file and the state directory's lock. */
   static readonly layer = Layer.unwrap(
     Effect.gen(function* () {
       const config = yield* ServerConfig;
@@ -466,10 +417,6 @@ export class ExecutorGrant extends Context.Service<
     })
   );
 
-  /**
-   * A grant in memory, held: for the fake Executor (dev and judges) and tests. Never touches the
-   * deployed grant or its lock.
-   */
   static readonly layerMemory = (initial: Option.Option<McpOAuthState>) =>
     Layer.effect(
       ExecutorGrant,

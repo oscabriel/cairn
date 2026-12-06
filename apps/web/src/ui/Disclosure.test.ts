@@ -1,8 +1,3 @@
-// Scene and play tests for the disclosure: its header says whether it is open and which body it
-// controls, toggles from a click (Enter and Space are a native button's own click), sends nothing
-// while disabled, and holds its body only while open. The toggle crosses into the kit's
-// `Collapsible`, so it runs as an `HtmlPlay`; what the view shows runs as an `HtmlScene`.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -73,7 +68,6 @@ const draw = (h: Html.H<Message>) => [
   ),
 ];
 
-/** `locator`'s matches inside the element `testId` names. */
 const within = (testId: string, locator: Locator.Locator) =>
   Locator.inside(Locator.testId(testId), locator);
 

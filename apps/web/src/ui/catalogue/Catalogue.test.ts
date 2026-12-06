@@ -1,10 +1,3 @@
-// Tests for the look catalogue: it opens in the theme its address names (dark otherwise), its
-// switch changes it, it offers no look switch (one look, Stone revised), it has a section for
-// every primitive, its live specimens work (a toggle chip, the field, the disclosures, and the
-// sheet over the page through the kit's dialog), and every state has a name a judge can point at.
-// What the view shows runs as an `HtmlScene`; the disclosures and the sheet cross into the kit's
-// `Collapsible` and `Dialog`, so they run as an `HtmlPlay`.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { KeyValueStore } from "effect/persistence";
@@ -33,7 +26,6 @@ const PRIMITIVES = [
   "meter",
 ];
 
-/** The catalogue's scene: the address names no theme. */
 type CatalogueScene = HtmlScene.Steps<typeof Catalogue>;
 
 const runScene = (steps: (scene: CatalogueScene) => void): void => {
@@ -48,10 +40,6 @@ const runScene = (steps: (scene: CatalogueScene) => void): void => {
   );
 };
 
-/**
- * The test host beneath what the scratch overlay's composers need: the attachments' Commands over
- * a connection that is never open and a store in memory.
- */
 const playLayer = attachmentsCommandLayers.pipe(
   Layer.provideMerge(
     Layer.mergeAll(CairnConnection.layerDisconnected, KeyValueStore.layerMemory)

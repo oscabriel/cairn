@@ -1,12 +1,3 @@
-// Block markdown: headings, paragraphs, fenced and indented code, lists with task items, block
-// quotes with GitHub alerts, tables and rules. New code (see Inline.ts for why the parse is not
-// remark's). Two rules are ports of intent: a blockquote opening with `[!NOTE]`, `[!TIP]`,
-// `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is an alert (github.com/pingdotgg/t3code,
-// packages/shared/src/markdownGithubAlerts.ts at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92), and text
-// over-indented inside a list item stays text instead of turning into code
-// (packages/shared/src/markdownListIndentation.ts at the same commit). An unclosed fence runs to the
-// end, so a streaming code block renders as code while it grows.
-
 import { Option } from "effect";
 
 import type {
@@ -47,7 +38,6 @@ const ALERT_KINDS: ReadonlyArray<AlertKind> = [
   "caution",
 ];
 
-/** Parses nested lines (a quote's or a list item's); `parseBlockList` passes itself. */
 type ParseBlocks = (
   lines: ReadonlyArray<string>,
   options: Options
@@ -72,7 +62,6 @@ const indentOf = (line: string): number => {
   return width;
 };
 
-/** Removes up to `width` columns of leading whitespace. */
 const dedent = (line: string, width: number): string => {
   let removed = 0;
   let index = 0;
@@ -95,7 +84,6 @@ const dedent = (line: string, width: number): string => {
 };
 
 interface Options {
-  /** Indented code blocks are off inside list items, where over-indented text stays text. */
   readonly indentedCode: boolean;
 }
 
@@ -262,7 +250,6 @@ const tableAt = (
   });
 };
 
-/** True when `line` starts a block that ends a paragraph. */
 const interruptsParagraph = (line: string): boolean => {
   if (
     FENCE.test(line) ||
@@ -405,7 +392,6 @@ const sameListKind = (a: string, b: string): boolean => {
 interface ParsedItem {
   readonly item: ListItem;
   readonly next: number;
-  /** A blank line between two of the item's blocks, which makes its list loose. */
   readonly blankInside: boolean;
 }
 
@@ -549,7 +535,6 @@ const indentedCodeAt = (lines: ReadonlyArray<string>, at: number): Parsed => {
   };
 };
 
-/** Tried in order; the first that matches parses the block, else it is a paragraph. */
 const BLOCK_PARSERS: ReadonlyArray<
   (
     lines: ReadonlyArray<string>,
@@ -585,7 +570,6 @@ const blockAt = (
   return paragraphAt(lines, at);
 };
 
-/** Parses lines into blocks, each with the line it started on. */
 const TOP_LEVEL: Options = { indentedCode: true };
 
 export const parseBlockList = (

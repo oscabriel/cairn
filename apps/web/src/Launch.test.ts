@@ -1,8 +1,3 @@
-// The root's side of a launch: a thread is launching while its launch waits in the outbox or its
-// shell row is preparing; a launch the brain refuses puts its first message back in the thread's
-// retry draft and opens that draft when the thread is on screen; and a failed launch's banner links
-// the retry draft only once the composer reports that it holds one.
-
 import { rowId, shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import { assert, describe, it } from "@effect/vitest";
 import { Equal, Option } from "effect";
@@ -22,7 +17,6 @@ const THREAD = rowId(41);
 
 const launch = launchItem(THREAD);
 
-/** A live page on the thread's route, its shell holding `rows`. */
 const onThread = (rows: Model["shell"]): Model => ({
   ...liveModel(1),
   route: AppRoute.Thread({ params: { threadId: THREAD } }),
@@ -49,11 +43,9 @@ describe("a launching thread", () => {
     assert.isFalse(
       isLaunching(onThread(withRow({ activity: "running" })), THREAD)
     );
-    // A launch another tab took over is not this tab's to wait on.
     assert.isFalse(
       isLaunching({ ...queued, outboxLeft: [outboxKey(launch)] }, THREAD)
     );
-    // The thread page hears it as a prop, so a NotFound means "not yet".
     assert.isTrue(routedThreadPropsOf(queued).launching);
   });
 });

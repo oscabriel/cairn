@@ -1,10 +1,3 @@
-// `providers.login.start`, `providers.login.cancel` and `providers.logout` (ADR 0037): thin calls
-// into `CodexLogin`. Codex is the one provider Cairn signs in to itself; any other provider is
-// `InvalidInput` on `provider`. A second sign-in while one runs is `Conflict` (`limit_reached`), and
-// a brain that keeps no sign-ins answers the stream with one `Failed` step (`unavailable`) and
-// `providers.logout` with `Unavailable`. No answer carries a token. `CodexLogin` itself resets the
-// provider's `ModelHealth` with each credential change, in the same step as the change.
-
 import {
   Conflict,
   Internal,
@@ -24,7 +17,6 @@ const notSignedInHere = (provider: string, requestId: string) =>
     requestId: Option.some(requestId),
   });
 
-/** `providers.login.start`: the sign-in's steps, until it signs in or fails. */
 export const LoginStartHandler = CairnRpcs.toLayerHandler(
   "providers.login.start",
   Effect.gen(function* () {
@@ -46,7 +38,6 @@ export const LoginStartHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `providers.login.cancel`: cancels the running sign-in, if any; nothing else to cancel. */
 export const LoginCancelHandler = CairnRpcs.toLayerHandler(
   "providers.login.cancel",
   Effect.gen(function* () {
@@ -57,7 +48,6 @@ export const LoginCancelHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `providers.logout`: removes Cairn's stored sign-in. */
 export const LogoutHandler = CairnRpcs.toLayerHandler(
   "providers.logout",
   Effect.gen(function* () {
@@ -83,7 +73,6 @@ export const LogoutHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** Every handler this module owns. Needs `CodexLogin`. */
 export const LoginHandlers = Layer.mergeAll(
   LoginStartHandler,
   LoginCancelHandler,

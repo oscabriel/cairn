@@ -1,22 +1,3 @@
-// A brief's model and the brain's cap over a real pi-durable brain (the conformance suite's
-// composition, with model health in reach so a test can mark a provider limited), ADR 0043:
-//
-// - a brief that names no model runs its child on the parent's model and level, and its dispatch
-//   record names them, and the registry decodes when that model's id holds `~` (an OpenRouter
-//   alias);
-// - a named `provider/modelId:level` is the child's model and level (`pi.agent`), as its dispatch
-//   record names;
-// - a named model that is not ready is refused at the ask with its reason, and a role name
-//   (`@worker`) is refused as no model;
-// - a model that was ready at the ask but not at Go starts nothing, and the parent is told once,
-//   with a lifecycle line whose failure says `model` (the stored literal `role` is ADR 0052's shim);
-// - the brain-wide cap (`maxLivePerBrain`, 32 in production, 2 here) counts every thread's
-//   children: a second thread's spawn past it is refused, while its own cap of 8 is far off;
-// - a budget covering the parent at its line when the user says Go starts nothing (ADR 0036, the
-//   check wave 4 left for Go's start task), and the parent is told once.
-//
-// Kept under `brain/`, where pi-durable may be imported in a test (S42).
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -76,7 +57,6 @@ import { renderBriefAnswer, SubagentToolText } from "./SubagentText.ts";
 
 const PARENT = testThreadId(1);
 
-/** A default budget set in the server settings: a dollar line and a token line. */
 const SET_DEFAULT = {
   ...DEFAULT_BUDGET,
   maxListMicros: Micros.make(1_000_000),
@@ -85,19 +65,16 @@ const SET_DEFAULT = {
 
 const OTHER_PARENT = testThreadId(2);
 
-/** The faux model the brain runs on unless a test names another. */
 const fauxModels = FauxModels.layer({
   tokensPerSecond: 2000,
   settings: { retry: { enabled: false } },
 });
 
-/** An OpenRouter alias as pi-ai lists one: its id holds `~` and `/`. */
 const ALIAS_MODEL: ModelRef = {
   provider: "openrouter",
   modelId: "~anthropic/claude-haiku-latest",
 };
 
-/** The alias as the only model, on a faux provider of its own, scripted through `FauxModels`. */
 const aliasModels = Layer.effectContext(
   Effect.sync(() => {
     const faux = fauxProvider({
@@ -126,7 +103,6 @@ const aliasModels = Layer.effectContext(
   })
 );
 
-/** The brain the conformance suite runs, with `ModelHealth` left in reach. */
 const brainLayer = (
   dataDir: string,
   tuning: SubagentToolOptions,
@@ -139,7 +115,6 @@ const brainLayer = (
         subagents: Subagents.layerWith(NO_SUBAGENT_FAULTS, tuning),
       })
     ),
-    // The book the production set's gate and Go's start task read (one, by the memo map).
     Layer.provideMerge(BudgetBook.layer),
     Layer.provideMerge(ModelHealth.layerTest),
     Layer.provideMerge(SettingsStore.layerTest),
@@ -150,13 +125,11 @@ const brainLayer = (
 
 type Services = Layer.Success<ReturnType<typeof brainLayer>>;
 
-/** What a test body gets: the brain's events so far and the parent's conversation. */
 interface Running {
   readonly events: Ref.Ref<ReadonlyArray<HarnessEvent>>;
   readonly parent: ConversationId;
 }
 
-/** A spawn of `description` naming `model`, as the faux model calls it. */
 const spawnCall = (description: string, model: string | null, id: string) => {
   const brief = `${description}, please.`;
 
@@ -167,7 +140,6 @@ const spawnCall = (description: string, model: string | null, id: string) => {
   return fauxToolCall("subagent_spawn", { description, brief, model }, { id });
 };
 
-/** Ensures `threadId` on `model` (the faux one unless named) at level `off`. */
 const ensure = (threadId: ThreadId, model: ModelRef = FAUX_MODEL) =>
   Effect.flatMap(HarnessSeam, (seam) =>
     seam.ensureThread({
@@ -181,10 +153,6 @@ const ensure = (threadId: ThreadId, model: ModelRef = FAUX_MODEL) =>
     })
   );
 
-/**
- * Over a fresh brain: the parent thread at level `off` on the faux model, or on the alias when
- * `onAlias` says so, resumed.
- */
 const withBrain = <A, E>(
   tuning: SubagentToolOptions,
   responses: ReadonlyArray<ReturnType<typeof fauxAssistantMessage>>,
@@ -241,7 +209,6 @@ const ask = (threadId: ThreadId, requestId: string) =>
     })
   );
 
-/** Waits for the `count`th completed run of `threadId`. */
 const runsEnded = (
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>,
   threadId: ThreadId,
@@ -259,7 +226,6 @@ const runsEnded = (
     )
   );
 
-/** The pending briefs of `threadId`, from the brain's events. */
 const pendingBriefs = (
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>,
   threadId: ThreadId
@@ -275,7 +241,6 @@ const pendingBriefs = (
     )
   );
 
-/** Reads through the brain's Harness. */
 const read = <A>(
   name: string,
   body: (
@@ -294,7 +259,6 @@ const read = <A>(
     );
   }).pipe(Effect.orDie);
 
-/** Every entry of `conversation`, as one JSON text, to search for what the model read. */
 const transcriptOf = (conversation: ConversationId) =>
   read("test.entries", async (harness, context) => {
     const page = await harness.commit(
@@ -312,7 +276,6 @@ const transcriptOf = (conversation: ConversationId) =>
     return JSON.stringify(page.items);
   });
 
-/** Marks the faux provider limited, as a plan's usage limit would. */
 const limitFaux = Effect.gen(function* () {
   const health = yield* ModelHealth;
 
@@ -326,7 +289,6 @@ const limitFaux = Effect.gen(function* () {
   );
 }).pipe(Effect.orDie);
 
-/** The first pending brief of `threadId`, once there is one. */
 const firstBrief = (
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>,
   threadId: ThreadId
@@ -337,7 +299,6 @@ const firstBrief = (
     )
   );
 
-/** The first child the brain ensured, once there is one. */
 const firstChild = (events: Ref.Ref<ReadonlyArray<HarnessEvent>>) =>
   waitFor(
     Effect.map(Ref.get(events), (all) =>
@@ -352,7 +313,6 @@ const firstChild = (events: Ref.Ref<ReadonlyArray<HarnessEvent>>) =>
     )
   );
 
-/** The child's `pi.agent` and the parent's registry item for it. */
 const dispatchOf = (parent: ConversationId, child: ConversationId) =>
   read("test.child", async (harness, context) => {
     const agent = await harness.snapshot(
@@ -377,12 +337,10 @@ const dispatchOf = (parent: ConversationId, child: ConversationId) =>
     };
   });
 
-/** The annotations of every logged line, as the app's JSON logger would write them. */
 type Annotations = ReturnType<
   typeof References.CurrentLogAnnotations.defaultValue
 >;
 
-/** A logger that keeps the annotations of every line in `lines`. */
 const keeping = (lines: Array<Annotations>) =>
   Logger.layer(
     [
@@ -426,10 +384,8 @@ describe("brief models and the brain's cap over a pi-durable brain", () => {
             const found = yield* dispatchOf(parent, child);
 
             assert.deepStrictEqual(found.model, FAUX_MODEL);
-            // The parent runs at `off`, and so does its child.
             assert.strictEqual(found.thinkingLevel, "off");
             assert.strictEqual(found.dispatch?.spec, null);
-            // The fields roles had are gone from new records.
             assert.deepStrictEqual(
               Object.keys(found.dispatch?.resolved ?? {}),
               ["spec", "model", "thinkingLevel", "priced"]
@@ -513,7 +469,6 @@ describe("brief models and the brain's cap over a pi-durable brain", () => {
             const found = yield* dispatchOf(parent, child);
 
             assert.deepStrictEqual(found.model, FAUX_MODEL);
-            // The parent runs at `off`; the spec's `high` is the child's.
             assert.strictEqual(found.thinkingLevel, "high");
             assert.strictEqual(found.dispatch?.spec, "faux/scripted:high");
             assert.deepInclude(found.dispatch?.resolved ?? {}, {
@@ -659,7 +614,6 @@ describe("brief models and the brain's cap over a pi-durable brain", () => {
 
             yield* runsEnded(events, PARENT, 1);
 
-            // The provider reaches its plan's limit while the brief waits.
             yield* limitFaux;
             yield* go(PARENT, brief);
             yield* runsEnded(events, PARENT, 2);
@@ -699,7 +653,6 @@ describe("brief models and the brain's cap over a pi-durable brain", () => {
               )
             );
 
-            // The journal says why in today's words, not the retired `role`.
             assert.deepStrictEqual(
               lines.flatMap((line) =>
                 line.event === "subagent_brief_told" ? [line.failure] : []
@@ -776,7 +729,6 @@ describe("brief models and the brain's cap over a pi-durable brain", () => {
 
             yield* runsEnded(events, PARENT, 1);
 
-            // The parent's scope reaches its line while the brief waits for Go.
             const book = yield* BudgetBook;
 
             yield* book.set({

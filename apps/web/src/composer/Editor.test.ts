@@ -1,17 +1,10 @@
-// The editor's focus report (W-1): the request card's typing guard lets a held request show when
-// the user leaves the composer, and on the phone that card takes the composer's slot. A mouse press
-// on Send blurs the editor before the click lands, so the editor reports leaving only once the press
-// ends; a blur with no press under way is reported at once.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Stream } from "effect";
 
 import { editorInput } from "./Editor.ts";
 
-/** Waits a few tasks on the real clock, for a report deferred past a press's end to reach the stream. */
 const settle = Effect.sleep("10 millis");
 
-/** Runs the editor's Mount on a fresh textarea beside a Send button, collecting what it reports. */
 const mounted = Effect.gen(function* () {
   const editor = document.createElement("textarea");
   const send = document.createElement("button");
@@ -28,7 +21,6 @@ const mounted = Effect.gen(function* () {
     )
   );
 
-  // Let the Mount add its listeners.
   yield* settle;
 
   return { editor, send, reports, fiber };
@@ -53,7 +45,6 @@ describe("the editor's focus report", () => {
       const { editor, send, reports, fiber } = yield* mounted;
 
       editor.focus();
-      // A mouse press on Send: the pointer goes down, the press moves focus off the editor.
       send.dispatchEvent(
         new PointerEvent("pointerdown", {
           bubbles: true,

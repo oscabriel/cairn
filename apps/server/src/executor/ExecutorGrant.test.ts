@@ -1,5 +1,3 @@
-// The grant's import and its one holder, on temporary paths (never the deployed grant or lock).
-
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,7 +35,6 @@ const grant = {
     token_type: "Bearer",
     refresh_token: "rt_one",
   },
-  // pi-mcp's discovery cache is not a grant field and never reaches the row.
   discoveryState: { authorizationServerUrl: "http://127.0.0.1:9/auth" },
 };
 

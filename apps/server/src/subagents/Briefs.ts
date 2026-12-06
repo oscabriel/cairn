@@ -1,18 +1,3 @@
-// The brief a `subagent_spawn` call proposes (ADR 0030): built from the call's flat arguments,
-// frozen into its approval record as plain JSON, and read back from that record when Go starts the
-// child, so the child's first input is the approved brief and never the call's own arguments.
-//
-// A result schema is checked when the brief is asked (`checkResultSchema`), so a schema the result
-// tool cannot hold a child to comes back to the parent at once, naming what to change. A model must
-// be `provider/modelId[:level]` by its form here (ADR 0043); whether it is ready is the tool's check
-// at the ask, and the start task checks it again at Go. The budget is what the
-// call asks (`max_tokens`, `max_usd`) over the server's default, frozen with the rest (ADR 0047).
-//
-// How the result will be judged (`doneWhen`, ADR 0055): the command the parent names in
-// `done_when`, frozen as a command criterion the card shows before Go and the child is told to run,
-// which Cairn runs as an outside judge once the child's run completes (DoneWhenCheck.ts), or,
-// without one, the parent accepting the result, which is no outside judge.
-
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
 import { Brief } from "@cairn/protocol/Policy";
 import type { RuntimeMode } from "@cairn/protocol/Policy";
@@ -26,7 +11,6 @@ import { SubagentToolText } from "../brain/SubagentText.ts";
 import { checkResultSchema } from "../models/ResultTool.ts";
 import { budgetAsked } from "../usage/DefaultBudget.ts";
 
-/** What `subagent_spawn` was called with, after its flat arguments are read. */
 export interface SpawnArguments {
   readonly description: string;
   readonly brief: string;
@@ -34,23 +18,16 @@ export interface SpawnArguments {
   readonly isolation: Option.Option<string>;
   readonly resultSchema: Option.Option<JsonRecord>;
   readonly wake: Option.Option<string>;
-  /** The `provider/modelId[:level]` the child runs on; none for the parent's model and level. */
   readonly model: Option.Option<string>;
-  /** `done_when`: the command, as an argv list, that exits 0 once the work is done. */
   readonly doneWhen: Option.Option<ReadonlyArray<string>>;
-  /** The token budget the call asks; none for the server's default (ADR 0047). */
   readonly maxTokens: Option.Option<number>;
-  /** The list-price dollar budget the call asks; none for the server's default. */
   readonly maxUsd: Option.Option<number>;
 }
 
-/** How long a brief's `done_when` command may run when Cairn checks it; longer is not met. */
 export const DONE_WHEN_TIMEOUT_SEC = 600;
 
-/** What a brief says when the parent named no command: it accepts the result itself. */
 export const PARENT_ACCEPTS = "The parent accepts the result.";
 
-/** A brief's `doneWhen` from `done_when`; fails when it is not a command. */
 export const doneWhenOf = (
   argv: Option.Option<ReadonlyArray<string>>
 ): Result.Result<Brief["doneWhen"], string> => {
@@ -83,12 +60,6 @@ const decodeBrief = Schema.decodeUnknownOption(Brief);
 
 const decodeModelSpec = Schema.decodeOption(ModelSpec);
 
-/**
- * The brief a spawn proposes, in `mode` (the parent's effective mode, which a child never widens),
- * with the budget the call asks over `fallback`, the server's default (ADR 0047); fails with the
- * text the model reads when `result_schema` is not a JSON Schema object, or a budget it names is out
- * of range.
- */
 export const briefOf = (
   args: SpawnArguments,
   mode: RuntimeMode,
@@ -114,8 +85,6 @@ export const briefOf = (
     return Result.fail(doneWhen.failure);
   }
 
-  // A schema the result tool cannot hold the child to is refused now, while the parent can fix
-  // it, rather than at the child's first request (2E's rule).
   for (const named of Option.toArray(
     Option.flatMap(schema, Option.fromNullOr)
   )) {
@@ -158,16 +127,13 @@ export const briefOf = (
   });
 };
 
-/** A brief as its approval record's payload holds it. */
 export const briefPayload = (brief: Brief): ApprovalPayloadState =>
   plainCopy(encodeBrief(brief));
 
-/** The brief a record's payload froze; none when it holds no brief. */
 export const briefOfPayload = (
   payload: Readonly<ApprovalPayloadState> | null
 ): Option.Option<Brief> =>
   payload === null ? Option.none() : decodeBrief(payload);
 
-/** The model a brief names, as a spec; none when it names none and runs on its parent's. */
 export const namedSpecOf = (brief: Brief): Option.Option<string> =>
   Option.fromNullOr(brief.model);

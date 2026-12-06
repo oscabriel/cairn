@@ -1,11 +1,3 @@
-// J1: pi-ai's built-in Anthropic OAuth is refused in every layer (ADR 0002, plan "How the bridge
-// plugs in"). The brain's model runtime is built over a fixture agent dir whose auth.json holds an
-// `anthropic` OAuth credential and a fake `sk-ant-oat01-` key under another provider, with every
-// Anthropic auth variable set to a fake token. A spy `fetch` fails the test if any request leaves.
-// Judged: the variables are gone from `process.env`, `anthropic` resolves no auth, no `anthropic`
-// model is available or listed, the registered `anthropic` provider has no `auth.oauth`, and a
-// request carrying a subscription token or a Bearer header ends in an error without a fetch.
-
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -38,7 +30,6 @@ const spyFetch: typeof fetch = async (input) => {
   );
 };
 
-/** The process state the judge changes, restored afterwards. */
 const saved = {
   env: new Map<string, Option.Option<string>>(),
   fetch: globalThis.fetch,
@@ -79,7 +70,6 @@ const seed = () => {
     process.env[name] = FAKE_OAT;
   }
 
-  // No catalog refresh over the network in a test; the spy would see it.
   process.env.PI_OFFLINE = "1";
   process.env.HOME = dirs.home;
   globalThis.fetch = spyFetch;
@@ -161,7 +151,6 @@ describe("J1: pi-ai's Anthropic OAuth is refused", () => {
         assert.fail("pi-ai still knows anthropic's catalog");
       }
 
-      // Through the runtime: unconfigured, then a caller-supplied token, then a Bearer header.
       for (const options of [
         {},
         { apiKey: FAKE_OAT },
@@ -179,7 +168,6 @@ describe("J1: pi-ai's Anthropic OAuth is refused", () => {
         assert.deepStrictEqual(fetchCalls, [], "no request left the brain");
       }
 
-      // The direct `completeSimple` refuses the model as not offered.
       const direct = yield* Effect.flip(
         source.completeSimple(
           { provider: "anthropic", modelId: model.id },
@@ -190,7 +178,6 @@ describe("J1: pi-ai's Anthropic OAuth is refused", () => {
 
       assert.strictEqual(direct.reason, "unknown_model");
 
-      // The provider itself, bypassing the runtime: neither a token nor a Bearer header reaches fetch.
       const guarded = guardedAnthropicProvider();
 
       for (const options of [

@@ -1,36 +1,3 @@
-// Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
-// packages/shared/src/git.ts (`WORKTREE_BRANCH_PREFIX`, `sanitizeBranchFragment`,
-// `buildTemporaryWorktreeBranchName`, `flattenTemporaryWorktreeBranchName`,
-// `isTemporaryWorktreeBranch`) and apps/server/src/vcs/GitVcsDriverCore.ts (`createWorktree`, lines
-// 3686 to 3800; `branchExists` and `resolveAvailableBranchName`, 1199 to 1236; the rename behind
-// `renameBranch`). Kept: a thread's worktree gets a temporary `<prefix>/<8 hex>` branch, flattened to
-// `<prefix>-<8 hex>` when a plain `<prefix>` branch blocks the folder form;
-// `git worktree add -b <branch> -- <path> <start>`
-// with the repository's `checkout.workers`; a rename takes the first free name of `name`,
-// `name-1` ... `name-100`. Changed: the prefix is `cairn`; Linux only; no progress parsing,
-// submodules or project scripts; every call goes through Cairn's `Git` with its safe options; and
-// the legacy `t3code` temporary names are not recognised. The worktree folder is
-// `<worktrees>/<repo>-<8 hex of the repo's path>/<branch with / as ->`, so two repositories with
-// one folder name never share a folder, and `remove` deletes a folder only when git lists it as a
-// worktree of that repository (T18).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -49,13 +16,10 @@ import {
 import { Git, GIT_DEFAULTS } from "../git/Git.ts";
 import type { GitError } from "../git/Git.ts";
 
-/** The namespace of the temporary branches Cairn gives new worktrees. */
 export const WORKTREE_BRANCH_PREFIX = "cairn";
 
-/** How long `git worktree add` may take: a large checkout is slow on a cold cache. */
 const WORKTREE_ADD_TIMEOUT = Duration.minutes(10);
 
-/** How long a fetch of the base branch may take. */
 const FETCH_TIMEOUT = Duration.minutes(2);
 
 const TEMPORARY_BRANCH = new RegExp(
@@ -63,10 +27,6 @@ const TEMPORARY_BRANCH = new RegExp(
   "u"
 );
 
-/**
- * A branch fragment from free text: lowercase, runs of anything but letters, digits, `/`, `_` and
- * `-` as one `-`, at most 64 characters, `update` when nothing is left.
- */
 export const sanitizeBranchFragment = (raw: string) => {
   const normalized = raw
     .trim()
@@ -85,17 +45,12 @@ export const sanitizeBranchFragment = (raw: string) => {
   return fragment.length > 0 ? fragment : "update";
 };
 
-/** `cairn/<hex>` from eight hex characters. */
 export const buildTemporaryWorktreeBranchName = (hex: string) =>
   `${WORKTREE_BRANCH_PREFIX}/${hex
     .toLowerCase()
     .replaceAll(/[^0-9a-f]/gu, "")
     .slice(0, 8)}`;
 
-/**
- * Git stores refs as paths, so a plain `cairn` branch makes every `cairn/<hex>` ref impossible.
- * This moves a temporary name to the flat `cairn-<hex>` sibling.
- */
 export const flattenTemporaryWorktreeBranchName = (refName: string) => {
   const normalized = refName.trim().toLowerCase();
   const tokenStart = normalized.search(/[-/]/u) + 1;
@@ -103,11 +58,9 @@ export const flattenTemporaryWorktreeBranchName = (refName: string) => {
   return `${WORKTREE_BRANCH_PREFIX}-${normalized.slice(tokenStart, tokenStart + 8)}`;
 };
 
-/** Whether `refName` is a temporary branch Cairn made, which a rename may replace. */
 export const isTemporaryWorktreeBranch = (refName: string) =>
   TEMPORARY_BRANCH.test(refName.trim().toLowerCase());
 
-/** The folder name a repository's worktrees live under: its name and a short hash of its path. */
 export const worktreeRepoKey = (repoRoot: string) => {
   const resolved = path.resolve(repoRoot);
   const hash = createHash("sha256").update(resolved).digest("hex").slice(0, 8);
@@ -115,27 +68,21 @@ export const worktreeRepoKey = (repoRoot: string) => {
   return `${path.basename(resolved)}-${hash}`;
 };
 
-/** Where a worktree for `branch` of the repository keyed `repoName` lives. */
 export const worktreePathFor = (
   worktreesDir: string,
   repoName: string,
   branch: string
 ) => path.join(worktreesDir, repoName, branch.replaceAll("/", "-"));
 
-/** A worktree operation failed. Nothing it would have made is left behind, unless it says so. */
 export class WorktreeError extends Schema.TaggedError<WorktreeError>()(
   "WorktreeError",
   {
     message: Schema.String,
     operation: Schema.String,
     reason: Schema.Literals([
-      /** The base ref does not resolve to a commit. */
       "base_not_found",
-      /** The branch name is not one git accepts. */
       "invalid_branch",
-      /** The path is not a worktree of the repository. */
       "not_a_worktree",
-      /** Every candidate branch name is taken. */
       "no_free_branch",
       "git_failed",
     ]),
@@ -143,32 +90,23 @@ export class WorktreeError extends Schema.TaggedError<WorktreeError>()(
   }
 ) {}
 
-/** A worktree as `git worktree list` reports it. */
 export interface WorktreeEntry {
   readonly path: string;
   readonly branch: Option.Option<string>;
 }
 
-/** What `create` asks for. */
 export interface CreateWorktree {
-  /** The repository's own checkout (the project root). */
   readonly repoRoot: string;
-  /** The folder holding every repository's worktrees. */
   readonly worktreesDir: string;
   readonly baseRef: string;
-  /** Fetch `origin <baseRef>` first and start from `origin/<baseRef>`. */
   readonly startFromOrigin: boolean;
-  /** The branch the worktree checks out: a new one from the base, or an existing one. */
   readonly branch: string;
 }
 
-/** A worktree `create` made or found. */
 export interface CreatedWorktree {
   readonly worktreePath: string;
   readonly branch: string;
-  /** False when the worktree was already there (a resumed launch). */
   readonly created: boolean;
-  /** True when `create` made the branch (so removing the worktree removes it too). */
   readonly branchCreated: boolean;
 }
 
@@ -209,59 +147,43 @@ const aheadOf = (track: string) =>
     Number
   );
 
-/** Creates, finds, renames and removes the worktrees threads run in. */
 export class Worktrees extends Context.Service<
   Worktrees,
   {
-    /** Whether `cwd` is inside a git work tree. */
     isRepository(cwd: string): Effect.Effect<boolean>;
-    /** The checked-out branch of `cwd`; none when detached or not a checkout. */
     currentBranch(cwd: string): Effect.Effect<Option.Option<string>>;
-    /** Whether a local branch named `name` exists in the repository at `cwd`. */
     branchExists(
       cwd: string,
       name: string
     ): Effect.Effect<boolean, WorktreeError>;
-    /** `desired`, or the first of `desired-1` ... `desired-100` no branch has. */
     availableBranchName(
       cwd: string,
       desired: string
     ): Effect.Effect<string, WorktreeError>;
-    /** A fresh `cairn/<8 hex>` (or `cairn-<8 hex>`) branch name no branch has yet. */
     temporaryBranchName(cwd: string): Effect.Effect<string, WorktreeError>;
-    /**
-     * Makes the worktree for `input.branch` at its standard path, or finds it already there.
-     * Fails with `base_not_found` when the base ref is no commit; a failed add leaves nothing.
-     */
     create(
       input: CreateWorktree
     ): Effect.Effect<CreatedWorktree, WorktreeError>;
-    /** Removes a worktree (forced), and its branch when `deleteBranch`. Missing ones are fine. */
     remove(
       repoRoot: string,
       worktreePath: string,
       deleteBranch: Option.Option<string>
     ): Effect.Effect<void, WorktreeError>;
-    /** Renames `from` to the first free name for `desired`; returns the name it took. */
     renameBranch(
       cwd: string,
       from: string,
       desired: string
     ): Effect.Effect<string, WorktreeError>;
-    /** The worktrees of the repository at `repoRoot`, its own checkout first. */
     list(
       repoRoot: string
     ): Effect.Effect<ReadonlyArray<WorktreeEntry>, WorktreeError>;
-    /** Whether `worktreePath` is a checkout of the same repository as `repoRoot`. */
     isWorktreeOf(
       repoRoot: string,
       worktreePath: string
     ): Effect.Effect<boolean>;
-    /** The branches a new worktree can start from, local first, with the default marked. */
     branches(cwd: string): Effect.Effect<BranchesResult, WorktreeError>;
   }
 >()("cairn/server/projects/Worktrees") {
-  /** Over the ambient `Git` and `FileSystem`. */
   static readonly layerNoDeps = Layer.effect(
     Worktrees,
     Effect.gen(function* () {
@@ -438,7 +360,6 @@ export class Worktrees extends Context.Service<
         const worktrees = yield* list(repoRoot);
         const ownDir = `${path.resolve(input.worktreesDir)}${path.sep}`;
 
-        // The planned folder, or this branch's worktree in Cairn's folder under an older layout.
         const existing =
           worktrees.find((entry) => path.resolve(entry.path) === plannedPath) ??
           worktrees.find(
@@ -582,8 +503,6 @@ export class Worktrees extends Context.Service<
             .pipe(Effect.mapError(gitFailed("Worktrees.remove")));
         }
 
-        // Only a folder git lists for this repository is deleted: one it does not list may be
-        // another repository's, or the user's (T18).
         if (known) {
           yield* fs
             .remove(worktreePath, { recursive: true, force: true })

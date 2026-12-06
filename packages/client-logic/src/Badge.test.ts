@@ -31,7 +31,6 @@ const seen: Partial<ThreadShell> = {
   lastVisitedAt: Option.some(NOW),
 };
 
-/** A folder project whose project thread is thread `n`, and its rows' project. */
 const projectOf = (
   n: number,
   kind: ProjectShell["kind"] = "folder"
@@ -41,7 +40,6 @@ const projectOf = (
   projectThreadId: kind === "folder" ? Option.some(id(n)) : Option.none(),
 });
 
-/** Thread `n` in the project of project thread `project`. */
 const inProject = (project: number, n: number, overrides = {}) =>
   row(n, { projectId: ProjectId.make(`prj_${String(project)}`), ...overrides });
 
@@ -53,13 +51,11 @@ const shellOf = (
   threads,
 });
 
-/** A page showing thread `n`. */
 const watching = (n: number): NeedsYouPage => ({
   ...NO_PAGE,
   openThreadId: Option.some(id(n)),
 });
 
-/** A page holding scratch thread `n`. */
 const holding = (n: number): NeedsYouPage => ({
   ...NO_PAGE,
   scratchThreadId: Option.some(id(n)),
@@ -214,7 +210,6 @@ describe(needsYouCount, () => {
 
     assert.strictEqual(needsYouCount(asked, watching(1)), 1);
 
-    // Watching a child leaves its root's own result counted, and its own request too.
     const tree = shellOf(
       [1],
       [

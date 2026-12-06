@@ -1,9 +1,3 @@
-// Fixtures for the budget tests: the real spend ledger over the scripted feed and a migrated
-// in-memory `cairn.sqlite`, the real book and `Budgets`, and budget sources held in memory that keep
-// the documents' contract (a scope as raised, a notice and a raise written once per id, `halt`
-// recorded); plus a harness seam that records stops and plays events, and a notifier that records
-// pushes, for the guard.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import type { Budget } from "@cairn/protocol/Spend";
@@ -45,34 +39,25 @@ import { Budgets } from "./Budgets.ts";
 import { BudgetSources, BudgetSourceError } from "./BudgetSources.ts";
 import { SpendLedger } from "./SpendLedger.ts";
 
-/** A budget of `tokens` tokens, warning at 80 percent. */
 export const tokenBudget = (tokens: number): Budget => ({
   ...DEFAULT_BUDGET,
   maxTokens: tokens,
 });
 
-/** What the in-memory sources were asked to write. */
 export interface SourcesRecord {
   readonly scopes: Ref.Ref<ReadonlyMap<ThreadId, ScopeLimit>>;
-  /** Notices by `<thread> <request id>`. */
   readonly notices: Ref.Ref<ReadonlyMap<string, NoticeEntryData>>;
-  /** Raises by `<thread> <epoch>`, with the budget proposed. */
   readonly raises: Ref.Ref<ReadonlyMap<string, Budget>>;
-  /** Every `halt` call's threads. */
   readonly halted: Ref.Ref<ReadonlyArray<ReadonlyArray<ThreadId>>>;
-  /** Notices, by `<thread> <request id>`, whose next write fails, as a store failure would. */
   readonly failNotices: Ref.Ref<ReadonlySet<string>>;
-  /** How many of the next `scopeOf` reads fail, as a store failure would. */
   readonly failScopeReads: Ref.Ref<number>;
 }
 
-/** The in-memory sources' record. */
 export class SourcesScript extends Context.Service<
   SourcesScript,
   SourcesRecord
 >()("cairn/server/usage/BudgetTestKit/SourcesScript") {}
 
-/** Sets `key` once: true when this call set it. */
 const once = <A>(ref: Ref.Ref<ReadonlyMap<string, A>>, key: string, value: A) =>
   Ref.modify(ref, (current) =>
     current.has(key)
@@ -80,7 +65,6 @@ const once = <A>(ref: Ref.Ref<ReadonlyMap<string, A>>, key: string, value: A) =>
       : [true, new Map(current).set(key, value)]
   );
 
-/** `BudgetSources` in memory, and its `SourcesScript`. */
 export const SourcesMemory = Layer.effectContext(
   Effect.gen(function* () {
     const record: SourcesRecord = {
@@ -92,7 +76,6 @@ export const SourcesMemory = Layer.effectContext(
       failScopeReads: yield* Ref.make(0),
     };
 
-    /** True once for a notice set to fail, which no longer fails after. */
     const failsNow = (key: string) =>
       Ref.modify(record.failNotices, (failing) => {
         if (!failing.has(key)) {
@@ -122,7 +105,6 @@ export const SourcesMemory = Layer.effectContext(
             });
           }
 
-          // A budget with no enforced limit is no scope, as the documents read it.
           return Option.filter(
             Option.fromUndefinedOr(
               (yield* Ref.get(record.scopes)).get(threadId)
@@ -130,7 +112,6 @@ export const SourcesMemory = Layer.effectContext(
             (scope) => hasLimits(scope.budget)
           );
         }),
-      // A declare starts an epoch of its own, as the documents count it (`BudgetSources`).
       declare: (threadId: ThreadId, budget: Budget, mode: BudgetMode) =>
         Ref.update(record.scopes, (map) =>
           new Map(map).set(threadId, {
@@ -176,10 +157,6 @@ const Models = Layer.mock(ModelSource)({
   settings: () => ({}),
 });
 
-/**
- * `Budgets` over the real book and ledger (scripted feed, in-memory database, shell store) and the
- * in-memory sources. The book is given to the ledger too, as in the app.
- */
 export const BudgetsWorld = Budgets.layerNoDeps.pipe(
   Layer.provideMerge(SourcesMemory),
   Layer.provideMerge(SpendLedger.layerNoDeps),
@@ -192,7 +169,6 @@ export const BudgetsWorld = Budgets.layerNoDeps.pipe(
   )
 );
 
-/** What the guard's fakes recorded. */
 export interface GuardRecord {
   readonly stops: Ref.Ref<
     ReadonlyArray<{ threadId: ThreadId; options: StopOptions }>
@@ -201,7 +177,6 @@ export interface GuardRecord {
   readonly events: PubSub.PubSub<HarnessEvent>;
 }
 
-/** The guard's fakes' record. */
 export class GuardScript extends Context.Service<GuardScript, GuardRecord>()(
   "cairn/server/usage/BudgetTestKit/GuardScript"
 ) {}
@@ -219,7 +194,6 @@ const GuardRecordLayer = Layer.effect(
   })
 );
 
-/** A seam that records stops and plays `events`, and a notifier that records pushes. */
 const GuardFakes = Layer.unwrap(
   Effect.gen(function* () {
     const record = yield* GuardScript;
@@ -245,7 +219,6 @@ const GuardFakes = Layer.unwrap(
   })
 ).pipe(Layer.provideMerge(GuardRecordLayer));
 
-/** The guard over `BudgetsWorld` and the fakes. */
 export const GuardWorld = BudgetGuard.layerNoDeps.pipe(
   Layer.provideMerge(GuardFakes),
   Layer.provideMerge(BudgetsWorld)
@@ -253,10 +226,6 @@ export const GuardWorld = BudgetGuard.layerNoDeps.pipe(
 
 const decodeLineage = Schema.decodeEffect(ThreadLineage);
 
-/**
- * A project with thread 1 and, for each `[child, parent]` pair, a thread whose lineage names its
- * parent. Returns the thread ids by number.
- */
 export const withThreads = (tree: ReadonlyArray<readonly [number, number]>) =>
   Effect.gen(function* () {
     const sink = yield* EventSink;
@@ -289,7 +258,6 @@ export const withThreads = (tree: ReadonlyArray<readonly [number, number]>) =>
     }
   });
 
-/** Lets the ledger take every reading offered so far, then commits pending row figures. */
 export const settle = Effect.gen(function* () {
   yield* Effect.sleep("20 millis");
   yield* (yield* SpendLedger).flush;

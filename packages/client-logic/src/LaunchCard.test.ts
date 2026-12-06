@@ -90,7 +90,6 @@ describe("the launch card's numbers", () => {
       estimateText(Option.none()),
       "No estimate yet: cost unknown"
     );
-    // An estimate with no tokens in it is no estimate.
     assert.strictEqual(
       estimateText(
         Option.some(
@@ -104,7 +103,6 @@ describe("the launch card's numbers", () => {
       ),
       "No estimate yet: cost unknown"
     );
-    // A model with no list price: tokens known, dollars unknown.
     assert.strictEqual(
       estimateText(
         Option.some(estimate({ listMicrosLow: null, listMicrosHigh: null }))

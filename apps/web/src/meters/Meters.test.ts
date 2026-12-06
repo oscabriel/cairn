@@ -1,8 +1,3 @@
-// Scene tests for the meters (plan 6G): the usage page never draws an unknown as zero (an unpriced
-// model, an unread window, Codex with no login, OpenCode Go's unreadable plan, a thread with no
-// spend); and the page asks the brain once per epoch, and again when the rows show new spend. The
-// page's update is tested as a pure function of its context, and its view through `HtmlScene`.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import type { ServerSettings } from "@cairn/protocol/Settings";
 import { DEFAULT_BUDGET, Micros } from "@cairn/protocol/Spend";
@@ -141,10 +136,8 @@ const SETTINGS: ServerSettings = {
   defaultBudget: { ...DEFAULT_BUDGET, maxTokens: 200_000 },
 };
 
-/** Zero as a reading prints it. */
 const ZERO = /(?:^|\D)0%|\$0\.00/u;
 
-/** The names of the Commands a step runs. */
 const names = (next: UpdateReturn): ReadonlyArray<string> =>
   next.commands.map((command) => command.name);
 
@@ -152,11 +145,9 @@ const FETCH_SPEND = Command.nameOf(FetchSpend);
 
 const FETCH_SETTINGS = Command.nameOf(FetchMetersSettings);
 
-/** Matches text that contains `text`. */
 const containing = (text: string): RegExp =>
   new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u");
 
-/** An element with test id `id` whose `data-<name>` is `value`. */
 const tagged = (id: string, name: string, value: string) =>
   Locator.and(Locator.testId(id), Locator.attr(`data-${name}`, value));
 
@@ -171,7 +162,6 @@ const tokensField = HtmlLocator.label("Tokens");
 
 const saveBudget = HtmlLocator.role("button", { name: "Save budget" });
 
-/** The pending Commands, as each one's name and args. */
 const pendingOf = (s: {
   readonly pending: ReadonlyArray<{
     readonly command: { readonly name: string; readonly args: unknown };
@@ -179,7 +169,6 @@ const pendingOf = (s: {
 }): ReadonlyArray<readonly [string, unknown]> =>
   s.pending.map(({ command }) => [command.name, command.args] as const);
 
-/** Mounts the usage page on `fields` and answers its two questions with SPEND and SETTINGS. */
 const loadedPage = (fields: Partial<MetersContext>) =>
   Effect.map(HtmlScene.make(UsagePageNoDeps, context(fields)), (s) =>
     s
@@ -190,7 +179,6 @@ const loadedPage = (fields: Partial<MetersContext>) =>
       )
   );
 
-/** The usage page's model after both sections answered. */
 const loaded = (fields: Partial<MetersContext>): Model => {
   const ctx = context(fields);
 
@@ -209,7 +197,6 @@ const loaded = (fields: Partial<MetersContext>): Model => {
   ).model;
 };
 
-/** The usage page's context with one row at `totalTokens`. */
 const row = (totalTokens: number) => ({
   threads: [
     {
@@ -230,7 +217,6 @@ describe("the usage page", () => {
 
     assert.deepStrictEqual(names(opened), [FETCH_SPEND, FETCH_SETTINGS]);
 
-    // The same context again asks nothing; new spend on a row asks for the roll-up again.
     const again = inform(
       update(
         opened.model,
@@ -257,7 +243,6 @@ describe("the usage page", () => {
 
     assert.deepStrictEqual(names(more), [FETCH_SPEND]);
 
-    // A new epoch asks every section again.
     const reconnected = inform(more.model, context({ epoch: 2 }));
 
     assert.deepStrictEqual(names(reconnected), [FETCH_SPEND, FETCH_SETTINGS]);
@@ -394,7 +379,6 @@ describe("the usage page", () => {
       "a second spend.get went out while the first was still out"
     );
 
-    // The first answer is older than the rows: the newer spend is asked for now.
     const answered = update(
       second.model,
       context(row(150_000)),
@@ -561,7 +545,6 @@ describe("the usage page's budgets (ADR 0047)", () => {
           [Command.nameOf(FetchThreadBudget), { threadId: threadA }],
         ]);
 
-        // Nothing can be saved over a line not read yet.
         s.expect(saveBudget)
           .toHaveAttribute("aria-disabled", "true")
           .expect(Locator.testId("usage-budget-form-hint"))
@@ -710,7 +693,6 @@ describe("the usage page's budgets (ADR 0047)", () => {
 
     assert.deepStrictEqual(names(saving), [Command.nameOf(SaveBudget)]);
 
-    // Another row's Set budget, and Cancel, wait for the save's answer.
     const other = update(
       saving.model,
       ctx,
@@ -725,7 +707,6 @@ describe("the usage page's budgets (ADR 0047)", () => {
       Option.some(threadTarget)
     );
 
-    // An answer for another form never closes this one or writes its error here.
     const stray = update(
       cancelled.model,
       ctx,

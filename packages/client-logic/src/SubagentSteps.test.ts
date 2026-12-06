@@ -1,5 +1,3 @@
-// A subagent's steps: each state a child's row passes through, and the steps it reads as.
-
 import {
   ApprovalId,
   ConversationId,
@@ -51,7 +49,6 @@ const answered: Partial<ThreadShell> = {
   }),
 };
 
-/** A child at rest after it committed a tool-call step and was stopped before answering. */
 const stoppedAfterAStep: Partial<ThreadShell> = {
   ...started,
   latestRunCompletedAt: Option.some(NOW),
@@ -70,7 +67,6 @@ const NO_CONTEXT = {
   check: Option.none(),
 } as const;
 
-/** Each step as `kind:state`, with its meta when it has one. */
 const read = (
   row: ThreadShell,
   hasReport = false,
@@ -220,7 +216,6 @@ describe("a subagent's steps", () => {
   });
 });
 
-/** Each step as `kind:state(meta)` and the checked step's title, for `check` on `row`. */
 const checked = (row: ThreadShell, check: ChildCheck) => {
   const steps = childStepsOf(row, {
     ...NO_CONTEXT,

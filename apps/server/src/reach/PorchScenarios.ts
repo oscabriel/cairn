@@ -1,12 +1,3 @@
-// The porch contract as scenarios: `PorchClient.test.ts` runs them on the fake layer. The fake was
-// measured against the real binary (porch 0.0.0) with the same scenarios, so every receipt and
-// refusal a later package's tests rely on was also seen from porch itself.
-//
-// The publisher scenarios hold Cairn's own rule (porch overwrites a file it did not publish, so
-// `ArtifactPublisher` refuses from the `artifacts` table). `unmanagedControl` is their broken
-// control: it publishes the same file straight through porch, as a publisher without the rule
-// would, and the judge expects it to fail the "hand-written file intact" check.
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -17,32 +8,23 @@ import { SqlClient } from "effect/sql";
 import { ArtifactPublisher, artifactIdOf } from "./ArtifactPublisher.ts";
 import { PorchClient } from "./PorchClient.ts";
 
-/** Where one stage's porch lives and how to break its proxy. */
 export interface PorchStage {
   readonly domain: string;
-  /** porch's artifacts folder. */
   readonly artifacts: string;
-  /** An empty folder the scenarios write their sources into. */
   readonly sources: string;
-  /** Every reload from now on is refused by the proxy. */
   readonly breakProxy: Effect.Effect<void>;
-  /** Reloads succeed again. */
   readonly mendProxy: Effect.Effect<void>;
-  /** Words the broken proxy's refusal contains, which porch must pass on. */
   readonly brokenProxyText: string;
 }
 
-/** A scenario's check did not hold. */
 export class ScenarioFailure extends Schema.TaggedError<ScenarioFailure>()(
   "ScenarioFailure",
   { message: Schema.String }
 ) {}
 
-/** Fails the scenario with `message` unless `condition` holds. */
 const expect = (condition: boolean, message: string) =>
   condition ? Effect.void : Effect.fail(new ScenarioFailure({ message }));
 
-/** Runs `effect` and answers its failure, failing the scenario if it succeeded. */
 const refusal = <A, E, R>(effect: Effect.Effect<A, E, R>, what: string) =>
   effect.pipe(
     Effect.flip,
@@ -63,7 +45,6 @@ const THREAD_A = ThreadId.make("0199f0c2-6a4e-7d4c-8a6b-00000000a001");
 
 const THREAD_B = ThreadId.make("0199f0c2-6a4e-7d4c-8a6b-00000000b002");
 
-/** One check of the contract; any unexpected failure becomes a `ScenarioFailure` naming it. */
 export interface PorchScenario<R> {
   readonly name: string;
   run(
@@ -105,7 +86,6 @@ const readTarget = (stage: PorchStage, relative: string) =>
     return yield* fs.readFileString(path.join(stage.artifacts, relative));
   });
 
-/** The porch client's own contract: receipts, refusals and the proxy's words. */
 export const clientScenarios: ReadonlyArray<PorchScenario<PorchClient>> = [
   scenario("version and machine config", (stage) =>
     Effect.gen(function* () {
@@ -312,8 +292,6 @@ export const clientScenarios: ReadonlyArray<PorchScenario<PorchClient>> = [
         `refused ${twice.reason}, expected exists`
       );
 
-      // The owner-only guard covers only `plans` and `<a>--<b>`, so a name without `--` (porch's
-      // reserved names among them) is refused before porch runs, never served to the tailnet.
       for (const open of ["plans", "myapp"]) {
         const unguarded = yield* refusal(
           porch.add(open, "http://127.0.0.1:3102"),
@@ -373,7 +351,6 @@ export const clientScenarios: ReadonlyArray<PorchScenario<PorchClient>> = [
   ),
 ];
 
-/** Cairn's own publish rule over porch, through `ArtifactPublisher` and the `artifacts` table. */
 export const publisherScenarios: ReadonlyArray<
   PorchScenario<PorchClient | ArtifactPublisher | SqlClient.SqlClient>
 > = [
@@ -481,7 +458,6 @@ export const publisherScenarios: ReadonlyArray<
           "<p>crash</p>\n"
         );
 
-        // The claim committed and porch published, then the brain died before the row update.
         yield* sql`
           INSERT INTO artifacts (id, thread_id, project_slug, name, claimed_at, updated_at)
           VALUES (${artifactIdOf(PROJECT, "crash.html")}, ${THREAD_A}, ${PROJECT}, ${"crash.html"}, 1, 1)
@@ -514,7 +490,6 @@ export const publisherScenarios: ReadonlyArray<
           "<p>claimed</p>\n"
         );
 
-        // The claim committed, then the brain died before porch ran.
         yield* sql`
           INSERT INTO artifacts (id, thread_id, project_slug, name, claimed_at, updated_at)
           VALUES (${artifactIdOf(PROJECT, "claimed.html")}, ${THREAD_A}, ${PROJECT}, ${"claimed.html"}, 1, 1)
@@ -563,7 +538,6 @@ export const publisherScenarios: ReadonlyArray<
           "<p>agent</p>\n"
         );
 
-        // The claim committed and the brain died before porch ran; then someone wrote the file.
         yield* sql`
           INSERT INTO artifacts (id, thread_id, project_slug, name, claimed_at, updated_at)
           VALUES (${artifactIdOf(PROJECT, "dangling.html")}, ${THREAD_A}, ${PROJECT}, ${"dangling.html"}, 1, 1)
@@ -640,10 +614,6 @@ export const publisherScenarios: ReadonlyArray<
   ),
 ];
 
-/**
- * The broken control for "Cairn refuses to overwrite a file it did not publish": the same publish
- * straight through porch. It fails its check while porch still overwrites unmanaged files.
- */
 export const unmanagedControl: PorchScenario<PorchClient> = scenario(
   "control: porch alone overwrites a hand-written file",
   (stage) =>

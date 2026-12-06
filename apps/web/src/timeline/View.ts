@@ -1,11 +1,3 @@
-// The transcript (plan look track L7): classic's transcript, with the rows (`RowView.ts`), the
-// subagent groups and the way back in place (6C), and the scroll-to-end pill in the Stone look. The
-// list is classic's measured list (ADR 0041): every row is measured before it counts, the end is
-// followed within 1 px, and the reader's place holds through changes above it. Each row is an
-// `h.lazy` view over reference-stable arguments, keyed by its thread, its place (the list, or the
-// off-screen measuring box) and its id, so streaming one row redraws no other and a row and its
-// off-screen copy never share a drawing.
-
 import { historyCursor } from "@cairn/client-logic/ThreadView";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { Option } from "effect";
@@ -26,10 +18,6 @@ import { rowView } from "./RowView.ts";
 import { withSubagentItems } from "./Subagents.ts";
 import type { SubagentShells } from "./Subagents.ts";
 
-/**
- * What the thread page passes: its view of the thread, the thread's working directory, and the
- * shell rows its subagent rows read.
- */
 export interface ViewInputs {
   readonly state: Option.Option<ThreadViewState>;
   readonly workspaceRoot: Option.Option<string>;
@@ -40,10 +28,6 @@ type H = Html.H<Message>;
 
 type RowPosition = "list" | "offScreen";
 
-/**
- * One row, drawn again only when an argument changes. `key` comes first: `h.lazy` tells calls
- * apart by it, so it names the thread, the place the row is drawn and the row.
- */
 const renderRow = (
   h: H,
   _key: string,
@@ -73,7 +57,6 @@ const renderRow = (
     subagents,
   });
 
-/** The copy feedback only for the row it belongs to, so other rows keep their lazy views. */
 const copiedFor = (
   copied: Option.Option<string>,
   rowId: string
@@ -88,7 +71,6 @@ const NO_CURSOR: RowContext["historyCursor"] = Option.none();
 
 const NO_SHELLS: RowContext["subagents"] = Option.none();
 
-/** The first row's top space: the user message's bottom gap, which rows keep between them. */
 const FIRST_ROW_CLASS = "min-w-0 pt-(--space-4)";
 
 const itemView = (
@@ -102,7 +84,6 @@ const itemView = (
 ) => {
   const copied = copiedFor(model.copiedRowId, item.id);
 
-  // A turn whose Retry already went out, here or waiting in the shared outbox, shows no second Retry.
   const prompt =
     item.kind === "error" &&
     !Option.contains(model.ui.retriedTurnId, item.entry.turnId)
@@ -139,21 +120,16 @@ const itemView = (
     prompt,
     item.kind === "history" ? model.history : "idle",
     cursor,
-    // Only the subagent items read the shell, so a shell change redraws no other row.
     item.kind === "subagents" || item.kind === "parent-link"
       ? inputs.subagents
       : NO_SHELLS
   );
 
-  // The first row clears the header by the gap the rows keep between them (the user's phone
-  // notes): its own top space, drawn in the list and in the off-screen copy alike, so the row is
-  // measured at the height it shows.
   return transcript.items[0] === item
     ? h.div.class(FIRST_ROW_CLASS).children(row)
     : row;
 };
 
-/** Each derived transcript with its subagent items, so the same transcript keeps one copy. */
 const withItems = new WeakMap<
   Transcript,
   { readonly items: ReadonlyArray<ListItem>; readonly transcript: Transcript }
@@ -190,7 +166,6 @@ const PILL_CLASS = classNames(
   FEEDBACK_MOTION
 );
 
-/** The scroll-to-end pill, shown once the list stops following its end (after 150 ms). */
 const pill = (h: H, visible: boolean) =>
   h.div
     .class(
@@ -209,12 +184,10 @@ const pill = (h: H, visible: boolean) =>
         .children(icon(h, ArrowDown, "arrow-down", ""))
     );
 
-/** Wraps the list's own messages in the transcript's. */
 const fromList = Message.GotListMessage;
 
 const TIMELINE_STYLE: Html.Style = { "--chat-timeline-gutter": "6px" };
 
-/** The transcript: the measured list of rows and the scroll-to-end pill. */
 export const view = (h: H, model: Model, inputs: ViewInputs) => {
   const threadId = Option.getOrElse(model.threadId, () => "");
 
@@ -225,7 +198,6 @@ export const view = (h: H, model: Model, inputs: ViewInputs) => {
     inputs.workspaceRoot
   );
 
-  // The sends still in the outbox come last, as pending rows, until the brain has them.
   const transcript: Transcript = withPendingSends(
     Option.isSome(inputs.subagents)
       ? withSubagents(derived, inputs.state, model)
@@ -257,10 +229,6 @@ export const view = (h: H, model: Model, inputs: ViewInputs) => {
           itemView(h, model, threadId, inputs, transcript, item, "offScreen"),
         itemToEstimatedHeightPx: (item) =>
           estimatedHeightOf(item, expandedRows),
-        // Each row is a grid of one implicit column, which grows to its row's min-content (a long
-        // unbroken path, a wide code block), and the list's inline `overflow: auto` beats a class:
-        // the column is held to the list's width and sideways scroll is shut, so a wide row cuts or
-        // scrolls inside itself and never moves the transcript (the phone run).
         className:
           "messages-timeline-scroll min-h-0 [scrollbar-gutter:stable_both-edges] flex-1 overflow-x-hidden! overscroll-y-contain [&>*]:grid-cols-[minmax(0,1fr)]",
         attributes: { "data-testid": "timeline-scroll" },

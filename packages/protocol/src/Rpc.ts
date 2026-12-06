@@ -1,8 +1,3 @@
-// The one RPC group the browser, the judges and any later client speak over `GET /ws?protocol=1`
-// (ADR 0007): two streams (the shell and a thread) plus unary calls. Errors cross the socket typed.
-// The identity Caddy and the guard decided at the upgrade reaches every handler as `Viewer`,
-// through `ViewerMiddleware` reading the upgrade headers each request carries.
-
 import { Context, Schema } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware } from "effect/rpc";
 
@@ -97,37 +92,26 @@ import {
   WorkflowStopNodeInput,
 } from "./Workflows.ts";
 
-/** The wire protocol this package describes. Bumped on any change an older client cannot read. */
 export const PROTOCOL_VERSION = 3;
 
-/** The query parameter that carries the protocol version on the WebSocket upgrade. */
 export const PROTOCOL_QUERY_PARAM = "protocol";
 
-/** `session.hello` result: what a page needs to notice it talks to a rebuilt server. */
 export const Hello = Schema.Struct({
   protocol: Schema.Literal(PROTOCOL_VERSION),
-  /** The id of the web build the server serves; a page holding another id reloads. */
   build: TrimmedNonEmptyString,
   serverTime: Schema.DateTimeUtc,
-  /** The Tailscale login the socket was admitted as. */
   viewer: TrimmedNonEmptyString,
   defaults: ModelDefaults,
-  /** None until push is configured. */
   vapidPublicKey: Schema.OptionFromNullOr(VapidKey),
 });
 
 export type Hello = typeof Hello.Type;
 
-/** Who is on the other end of the socket: the Tailscale login the guard admitted. */
 export class Viewer extends Context.Service<
   Viewer,
   { readonly login: string }
 >()("cairn/protocol/Viewer") {}
 
-/**
- * Provides `Viewer` to every handler from the upgrade's headers, and refuses a request whose
- * identity is missing or no longer the owner's.
- */
 export class ViewerMiddleware extends RpcMiddleware.Service<
   ViewerMiddleware,
   { provides: Viewer }
@@ -154,11 +138,9 @@ const Turn = Schema.Union([
   AttachmentRejected,
 ]);
 
-/** Every RPC of phases 1 and 2. Tags are dotted, as t3code's are. */
 export const CairnRpcs = RpcGroup.make(
   Rpc.make("session.hello", { success: Hello, error: Common }),
 
-  // Stream 1: Cairn's own state, event-sourced and resumable from a sequence.
   Rpc.make("shell.subscribe", {
     payload: SubscribeShellInput,
     success: ShellStreamItem,
@@ -170,15 +152,11 @@ export const CairnRpcs = RpcGroup.make(
     success: DispatchResult,
     error: Change,
   }),
-  // A project's earlier project threads, a page at a time (ADR 0048); archived rows stay out of
-  // the stream.
   Rpc.make("shell.previousThreads", {
     payload: PreviousThreadsInput,
     success: PreviousThreadsPage,
     error: Lookup,
   }),
-  // One earlier project thread by its id, for a page opened on it directly (ADR 0048); `NotFound`
-  // when the thread is not one: live, a child, deleted or missing.
   Rpc.make("shell.earlierThread", {
     payload: EarlierThreadInput,
     success: ThreadShell,
@@ -204,7 +182,6 @@ export const CairnRpcs = RpcGroup.make(
   Rpc.make("thread.configure", { payload: ConfigureInput, error: Change }),
   Rpc.make("thread.respond", { payload: RespondInput, error: Change }),
 
-  // Stream 2: pi-durable's view of one conversation; a fresh snapshot on every subscribe.
   Rpc.make("thread.subscribe", {
     payload: SubscribeThreadInput,
     success: ThreadStreamItem,
@@ -299,8 +276,6 @@ export const CairnRpcs = RpcGroup.make(
     error: Change,
   }),
 
-  // Phase 2. Steering, stopping and answering a subagent are thread.send, thread.stop and
-  // thread.respond on the child's own thread id (ADR 0028); no RPC is added for them.
   Rpc.make("models.check", {
     payload: ModelsCheckInput,
     success: Schema.Array(ModelCheck),
@@ -311,9 +286,7 @@ export const CairnRpcs = RpcGroup.make(
     success: Spend,
     error: Lookup,
   }),
-  // A thread's own budget, a `stop` scope over its lineage subtree (ADR 0047).
   Rpc.make("budget.declare", { payload: BudgetDeclareInput, error: Change }),
-  // The line a thread's own scope stands at, for the form that changes it (ADR 0047).
   Rpc.make("budget.get", {
     payload: BudgetGetInput,
     success: ThreadBudget,
@@ -356,5 +329,4 @@ export const CairnRpcs = RpcGroup.make(
   Rpc.make("portal.start", { payload: PortalInput, error: Change })
 ).middleware(ViewerMiddleware);
 
-/** The RPC group's type, for handler layers and clients. */
 export type CairnRpcs = typeof CairnRpcs;

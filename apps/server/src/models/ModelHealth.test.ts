@@ -1,11 +1,3 @@
-// J-health (docs/phase-2/notes/models.md): one auth failure turns a provider failing until a
-// success; three transient failures within five minutes do, until fifteen minutes after the newest
-// of them, two do not, and three spread wider do not; pi-ai's credential errors are auth failures;
-// capacity and request failures never count; a Codex limit holds until the reset it names and
-// an OpenCode Go limit or a spent quota or bill until the next success or for an hour; the stored
-// error holds only the fixed vocabulary; `reset` forgets a provider and ignores outcomes of requests
-// made before it; and the record survives a restart, on a migrated in-memory cairn.sqlite.
-
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -49,7 +41,6 @@ const failed = (minutes: number, message: string) =>
 
 const TRANSIENT = "fetch failed: ECONNRESET";
 
-/** Records `outcomes` for `provider`, sets the clock to `nowMinutes` and reads the state. */
 const stateAfter = (
   provider: string,
   outcomes: ReadonlyArray<HealthOutcome>,
@@ -71,7 +62,6 @@ const StoredRow = Schema.Array(
   Schema.Struct({ error: Schema.NullOr(Schema.String) })
 );
 
-/** Every outcome folded into an empty record, in the order given. */
 const fold = (list: ReadonlyArray<HealthOutcome>) => {
   let record = EMPTY_HEALTH;
 
@@ -110,7 +100,6 @@ describe("provider health", () => {
 
       assert.strictEqual(broken.state, "failing");
 
-      // Still failing hours later: a broken login does not mend itself.
       yield* TestClock.setTime(BASE + 600 * MINUTE);
       assert.strictEqual(
         (yield* health.stateOf("openai-codex")).state,
@@ -153,7 +142,6 @@ describe("provider health", () => {
         const health = yield* ModelHealth;
         const hold = TRANSIENT_HOLD_MS / MINUTE;
 
-        // One request whose three retries each failed with a 503, recorded one per attempt.
         const state = yield* stateAfter(
           "opencode-go",
           [
@@ -173,11 +161,9 @@ describe("provider health", () => {
           "failing"
         );
 
-        // With no success to clear it, the streak lapses so role resolution sends one request.
         yield* TestClock.setTime(BASE + (2 + hold) * MINUTE);
         assert.strictEqual((yield* health.stateOf("opencode-go")).state, "ok");
 
-        // A week on it still reads as before the streak, across a restart too.
         const restarted = yield* ModelHealth.pipe(
           Effect.provide(ModelHealth.layerNoDeps)
         );
@@ -188,7 +174,6 @@ describe("provider health", () => {
           "ok"
         );
 
-        // One more failure does not mark it again; a fresh streak does.
         yield* restarted.record("opencode-go", failed(hold + 3, TRANSIENT));
         yield* TestClock.setTime(BASE + (hold + 4) * MINUTE);
         assert.strictEqual(
@@ -373,7 +358,6 @@ describe("provider health", () => {
 
       assert.strictEqual(limited.state, "limited");
       assert.deepStrictEqual(limited.limitedUntil, Option.some(at(31)));
-      // The sentence holds no known word, so the stored error names the limit.
       assert.deepStrictEqual(limited.error, Option.some("usage_limit"));
 
       yield* TestClock.setTime(BASE + 31 * MINUTE);
@@ -410,8 +394,6 @@ describe("provider health", () => {
         yield* health.record("opencode-go", ok(hour));
         assert.strictEqual((yield* health.stateOf("opencode-go")).state, "ok");
 
-        // A limit that names no reset lapses after an hour, so one request can find out; another
-        // limited answer marks the provider again.
         yield* health.record(
           "opencode-go",
           failed(hour + 1, "Monthly usage limit reached")
@@ -498,7 +480,6 @@ describe("provider health", () => {
         yield* TestClock.setTime(BASE + 2 * MINUTE);
         yield* before.reset("openai-codex");
 
-        // Requests that started on the old login end after the new login's reset.
         yield* before.record("openai-codex", failed(1, "401 unauthorized"));
         yield* before.record("openai-codex", failed(1, limit));
         yield* TestClock.setTime(BASE + 3 * MINUTE);
@@ -516,7 +497,6 @@ describe("provider health", () => {
           "unknown"
         );
 
-        // A request on the new login still counts.
         yield* after.record("openai-codex", failed(2, "401 unauthorized"));
         assert.strictEqual(
           (yield* after.stateOf("openai-codex")).state,

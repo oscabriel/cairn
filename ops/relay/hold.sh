@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# hold.sh <server> [port] [host]: open a relay session for one stdio server and leave it open, as a client
-# killed mid-session would (port of spikes/5-stdio-bridges/hold.ts, in curl so the relay needs no MCP
-# SDK). The gateway spawns the server's child on `initialize`; the session then lives until the relay's
-# 10 minute timeout. Prints the session id.
-#
-# The key is read from ~/.config/cairn/bridges.key and handed to curl on stdin as a header, so it never
-# appears in argv or output.
 set -euo pipefail
 server=${1:?usage: hold.sh <server> [port] [host]}
 port=${2:-3776}

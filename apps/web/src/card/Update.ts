@@ -1,50 +1,3 @@
-// The request card's update (plan wave 6, 6A). The behaviour is t3code's composer panels at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92 (`ComposerPendingApprovalPanel.tsx`,
-// `ComposerPendingUserInputPanel.tsx`), with Cairn's additions from the briefs note, section 4:
-//
-// - One request at a time, the first in card order (`pendingRequests`: approvals, then questions,
-//   briefs and criteria), with its place among them ("2/3").
-// - A question card shows one question at a time. A pick on a single-select question advances
-//   after `ADVANCE_MS` (200 ms) unless the user picks again, goes back or the card moves; a
-//   multi-select pick toggles. The last question's advance, or Send, opens an undo window of
-//   `UNDO_MS` (3 s, Ultimate's undo bar) before `thread.respond`, so an answer taken back never
-//   reaches the brain. The answers are checked with `answersProblem` first, as the brain checks
-//   them. A window that ends while Cairn is reconnecting, or while another answer is in flight,
-//   leaves its answers due, and they go as soon as neither holds.
-// - Approve, Allow for this thread and Go answer at once; Decline (on every body, a question's
-//   too) opens a reason field first, and the reason (when there is one) reaches the model.
-// - A brief or a workflow's launch (6B, `BriefGo.ts`): the models it names are checked with
-//   `models.check` when it shows, again when the connection comes back (a brain restart) and on
-//   Check again. Go and Run on 1 first are held while the check is out and blocked while a named
-//   model does not resolve; a check that could not be made holds nothing, since the brain checks
-//   again at Go. A request that names no model runs on its parent's and is not checked. Send back
-//   (a subagent's brief only) opens a notes field and needs notes; Run on 1 first (a launch of more
-//   than one node only) answers `accept_sample`.
-// - A subagent's brief or a workflow's launch takes a changed budget (ADR 0047): Change budget
-//   opens dollars and tokens fields from the proposal's budget, and Go (or Run on 1 first) sends
-//   the changed budget as the answer's `launch`; a field that is not a budget sends nothing and
-//   says why. Keep proposed closes the fields.
-// - One answer in flight at a time. An answer the brain took is hidden at once and stays hidden
-//   until the stream shows it settled, so a slow stream never shows it twice.
-// - A request that leaves the card without this device answering it (another device, the parent,
-//   a stop) closes with its settled line, keeps any words the user typed on it in the closed
-//   notice, and hands them to the parent (`CarriedTypedWords`), which puts them in the thread's
-//   composer draft (t3code's `carryDisplacedCustomAnswerIntoPrompt`; look track L7), so nothing
-//   typed is lost.
-// - A request that arrives while the user is typing in the focused composer waits (t3code's
-//   composer typing guard, `ComposerTypingGuard.ts`; W-1): the card shows it once the user pauses
-//   for `COMPOSER_TYPING_IDLE_MS` (1.5 s), sends or leaves the composer, so it never takes the
-//   composer's slot mid-word on the phone. Only the card waits: the thread's row and header show
-//   the request from the stream at once. A request that showed once is never held again while its
-//   thread stays open. The composer leaves only once a press on it ends (`Editor.ts`), so a press
-//   on Send is not lost to a card that takes the slot under the pointer.
-//
-// Every transition is a pure function from the Model to a `CardStep` (the Model, the Commands to
-// run and the Events for the parent), so the component's `update` (`View.ts`) only adapts it, and
-// a test can drive the logic without a runtime. The parent's context and the composer's activity
-// arrive as props (`RequestCardProps`): a change of either sends `ChangedContext` or
-// `ChangedComposer`, which run `inform` and the composer hooks on the props as they are now.
-
 import {
   goBlockOf,
   modelQuestionOf,
@@ -118,29 +71,24 @@ import type {
 
 type Model = RequestCardModel;
 
-/** A Command the card runs. */
 export type CardCommand = Command.Command<
   RequestCardMessage,
   RequestCardCommands
 >;
 
-/** What a transition returns: the Model, the Commands to run, and the Events for the parent. */
 export interface CardStep {
   readonly model: Model;
   readonly commands: ReadonlyArray<CardCommand>;
   readonly events: ReadonlyArray<RequestCardEvents>;
 }
 
-/** `model` with no Commands and no Events. */
 const stay = (model: Model): CardStep => ({ model, commands: [], events: [] });
 
-/** `model` with `commands` to run. */
 const running = (
   model: Model,
   ...commands: ReadonlyArray<CardCommand>
 ): CardStep => ({ model, commands, events: [] });
 
-/** Runs `step` on `result`'s model, keeping both steps' Commands and Events in order. */
 const andThen = (
   result: CardStep,
   step: (model: Model) => CardStep
@@ -156,11 +104,8 @@ const andThen = (
 
 const NO_RECORDS: ReadonlyArray<ApprovalRecord> = [];
 
-// Decoded records by the document object they came from: the thread's stream replaces a document
-// only when it changes, so a streamed token decodes nothing.
 const decoded = new WeakMap<object, ReadonlyArray<ApprovalRecord>>();
 
-/** The decision records of a `cairn.approvals` document, oldest first; the same array while unchanged. */
 export const recordsOf = (
   approvals: Schema.Json
 ): ReadonlyArray<ApprovalRecord> => {
@@ -181,10 +126,6 @@ export const recordsOf = (
   return records;
 };
 
-/**
- * The requests the card can show, in card order, numbered among themselves: not one this device
- * answered, nor one the typing guard holds back while the user types.
- */
 export const visibleRequests = (
   model: Pick<Model, "approvals" | "answered" | "typing">
 ): ReadonlyArray<PendingRequest> => {
@@ -201,7 +142,6 @@ export const visibleRequests = (
   }));
 };
 
-/** The request the card shows: the first one the user can answer. */
 export const shownRequest = (
   model: Pick<Model, "approvals" | "answered" | "typing">
 ): Option.Option<PendingRequest> =>
@@ -225,24 +165,16 @@ const requestById = (
     visibleRequests(model).find((request) => request.record.id === approvalId)
   );
 
-/** A request's question drafts. */
 export const draftsOf = (model: Model, approvalId: ApprovalId): DraftAnswers =>
   model.drafts[approvalId] ?? {};
 
-/** The question a question card is on. */
 export const questionIndexOf = (model: Model, approvalId: ApprovalId): number =>
   model.questionIndex[approvalId] ?? 0;
 
-/** Whether the card takes an answer to `approvalId` now: none in flight, none waiting to send. */
 export const isAnswerable = (model: Model, approvalId: ApprovalId): boolean =>
   Option.isNone(model.sending) &&
   !Option.exists(model.undo, (undo) => undo.approvalId === approvalId);
 
-/**
- * Whether Go (and Run on 1 first) waits on the models a request names: not checked yet, being
- * checked, or checked with one that does not resolve. A request that names no model never waits; a
- * check that could not be made does not hold Go, since the brain checks the model again at Go.
- */
 export const goHeld = (model: Model, request: PendingRequest): boolean => {
   if (Option.isNone(modelQuestionOf(request.record, request.body))) {
     return false;
@@ -260,7 +192,6 @@ export const goHeld = (model: Model, request: PendingRequest): boolean => {
       });
 };
 
-/** The words the user typed on a request: its own-words answers, its Decline reason and its notes. */
 const typedWords = (model: Model, approvalId: ApprovalId): string =>
   [
     ...Object.values(draftsOf(model, approvalId)).map((draft) => draft.custom),
@@ -274,12 +205,6 @@ const typedWords = (model: Model, approvalId: ApprovalId): string =>
     })
     .join("\n\n");
 
-/**
- * The time the card hands the typing guard. The card times the pause itself (`WaitTypingPause`
- * after every keystroke, of which only the last one's end counts), so the guard needs no clock: in
- * its terms every event happens at one instant, and typing lasts from a keystroke until the pause,
- * a send or a blur releases it.
- */
 const GUARD_NOW = 0;
 
 interface Answer {
@@ -290,10 +215,6 @@ interface Answer {
   readonly launch: Option.Option<LaunchEdits>;
 }
 
-/**
- * Sends one answer, unless one is in flight or there is no thread. It closes the undo window only
- * when the window holds this request's answers: another request's waiting answers stay due.
- */
 const respond = (model: Model, answer: Answer): CardStep => {
   if (Option.isSome(model.sending)) {
     return stay(model);
@@ -336,11 +257,6 @@ const respond = (model: Model, answer: Answer): CardStep => {
   });
 };
 
-/**
- * Sends the answers whose undo window ended, once nothing holds them: a client to send with and no
- * other answer in flight. Every transition that can lift a hold (an answer settling, the
- * connection coming back) ends here, so a due window never waits on a timer that already fired.
- */
 const sendDue = (model: Model): CardStep =>
   Option.match(
     Option.filter(
@@ -361,7 +277,6 @@ const sendDue = (model: Model): CardStep =>
     }
   );
 
-/** Opens the undo window over a question card's answers, when they are complete and fit. */
 const startSend = (model: Model, approvalId: ApprovalId): CardStep =>
   Option.match(requestById(model, approvalId), {
     onNone: () => stay(model),
@@ -403,7 +318,6 @@ const startSend = (model: Model, approvalId: ApprovalId): CardStep =>
     },
   });
 
-/** Moves past the question the card is on, or opens the undo window after the last one. */
 const advance = (model: Model, approvalId: ApprovalId): CardStep =>
   Option.match(requestById(model, approvalId), {
     onNone: () => stay(model),
@@ -498,7 +412,6 @@ const pick = (
   );
 };
 
-/** Asks `models.check` about the models one request names, superseding any check still out for it. */
 const askModels = (model: Model, request: PendingRequest): CardStep =>
   Option.match(modelQuestionOf(request.record, request.body), {
     onNone: () => stay(model),
@@ -519,11 +432,6 @@ const askModels = (model: Model, request: PendingRequest): CardStep =>
     },
   });
 
-/**
- * Asks about the shown request's models when nothing was asked for it yet, or `again` (the
- * connection came back): only while there is a client, so a check asked offline is asked on
- * reconnecting instead.
- */
 const checkShown = (result: CardStep, again: boolean): CardStep => {
   const { model } = result;
 
@@ -541,7 +449,6 @@ const checkShown = (result: CardStep, again: boolean): CardStep => {
   );
 };
 
-/** Takes `models.check`'s answer (or why there is none) for the check still out, if it is that one. */
 const settleCheck = (
   model: Model,
   approvalId: ApprovalId,
@@ -564,16 +471,11 @@ const settleCheck = (
     : stay(model);
 };
 
-/** A brief's or a launch's payload; none for any other body. */
 const briefPayloadOf = (
   body: RequestBody
 ): Option.Option<Brief | WorkflowLaunch> =>
   RequestBody.$is("Brief")(body) ? Option.some(body.payload) : Option.none();
 
-/**
- * What the budget field of `request` says Go sends: none when it has no field, the field is closed
- * or says what was proposed; the changed budget; or why the field is not a budget (ADR 0047).
- */
 export const budgetEdit = (
   model: Pick<Model, "budgets">,
   request: PendingRequest
@@ -592,11 +494,6 @@ export const budgetEdit = (
     }
   );
 
-/**
- * Go, Run on 1 first, Approve or Allow for this thread, when the shown request takes it now. Go
- * carries the budget field's budget when it changed; a field that is not a budget sends nothing
- * and says why.
- */
 const accept = (
   model: Model,
   approvalId: ApprovalId,
@@ -632,7 +529,6 @@ const accept = (
     },
   });
 
-/** Changes one field of a request's open budget field. */
 const typeBudget = (
   model: Model,
   approvalId: ApprovalId,
@@ -650,7 +546,6 @@ const typeBudget = (
       );
 };
 
-/** Sends a brief back with the notes typed; refuses without notes, as the brain does. */
 const sendBack = (model: Model, approvalId: ApprovalId): CardStep => {
   const notes = (model.notes[approvalId] ?? "").trim();
 
@@ -671,10 +566,6 @@ const sendBack = (model: Model, approvalId: ApprovalId): CardStep => {
   });
 };
 
-/**
- * The card after the composer's `event`. A request the guard lets go of shows now: the card notes it
- * as shown and asks about its models, as it does for a request that shows on arrival.
- */
 const guard = (model: Model, event: TypingGuardEvent): CardStep => {
   const typing = updateTypingGuard(model.typing, event);
   const next = UiStruct.evolve(model, { typing });
@@ -693,19 +584,15 @@ const guard = (model: Model, event: TypingGuardEvent): CardStep => {
   );
 };
 
-/** The composer's editor gained focus. */
 export const composerFocused = (model: Model): CardStep =>
   guard(model, TypingGuardEvent.cases.Focused.make({}));
 
-/** The composer's editor lost focus: a request held back shows now. */
 export const composerBlurred = (model: Model): CardStep =>
   guard(model, TypingGuardEvent.cases.Blurred.make({}));
 
-/** The composer sent a turn: a request held back shows now. */
 export const composerSent = (model: Model): CardStep =>
   guard(model, TypingGuardEvent.cases.Sent.make({}));
 
-/** The user typed in the composer: typing counts until the pause after this keystroke. */
 export const composerTyped = (model: Model): CardStep => {
   const typingTimer = model.typingTimer + 1;
 
@@ -722,10 +609,6 @@ export const composerTyped = (model: Model): CardStep => {
   );
 };
 
-/**
- * The card after the composer's activity became `composer`: focus gained first, then a keystroke,
- * then a sent turn, then focus lost, which is the order they can happen in between two looks.
- */
 export const composerChanged = (
   model: Model,
   composer: ComposerActivity
@@ -759,28 +642,14 @@ export const composerChanged = (
 
 const sameThreadId = Option.makeEquivalence<ThreadId>(Equal.equals);
 
-/** Whether `context` is what the card already holds. */
 export const sameContext = (model: Model, context: CardContext): boolean =>
   model.approvals === context.approvals &&
   model.hasClient === context.hasClient &&
   sameThreadId(model.threadId, context.threadId);
 
-/**
- * Takes the open thread's records. Another thread starts the card over. Drafts, reasons, notes,
- * model checks and question places of requests no longer pending are dropped; a request that left
- * the card without this device answering it closes with its settled line and the words typed on
- * it. The shown request's models are asked about when it first shows and again when the connection
- * comes back, since the table or a model's readiness may have changed meanwhile (a brain restart).
- */
 export const inform = (model: Model, context: CardContext): CardStep => {
   const sameThread = sameThreadId(model.threadId, context.threadId);
 
-  // The check generation and the timer carry over, so an answer to another thread's check is never
-  // taken, and a pause or an undo window's wait from before the switch, which keeps running, never
-  // ends a later one. The composer's focus and typing carry over, since the composer is where it
-  // was, but the requests the guard saw do not: a request's id is unique only in its own thread (a
-  // budget raise is `budget-raise-<epoch>` from epoch 0 in every thread), so another thread's
-  // request seen here must not let this thread's request past the guard.
   const base: Model = sameThread
     ? model
     : {
@@ -807,9 +676,6 @@ export const inform = (model: Model, context: CardContext): CardStep => {
 
   const isPending = (id: ApprovalId) => pendingIds.includes(id);
 
-  // A request the card showed or this device answered, now settled by someone else: not by this
-  // device, by this device's answer losing to another device's different one, or with no answer
-  // at all (stopped or expired).
   const candidates = new Set<string>([
     ...Option.toArray(base.shown),
     ...base.answered,
@@ -839,7 +705,6 @@ export const inform = (model: Model, context: CardContext): CardStep => {
 
   const answered = base.answered.filter(isPending);
 
-  // A request new to the card while the user types waits for the pause.
   const typing = updateTypingGuard(
     base.typing,
     TypingGuardEvent.cases.Requests.make({
@@ -875,7 +740,6 @@ export const inform = (model: Model, context: CardContext): CardStep => {
     closed,
   });
 
-  // The words typed on a request that just closed go back into the thread's composer draft.
   const carried = Option.flatMap(
     Option.filter(
       Option.filter(closed, (found) => found.typed !== ""),
@@ -891,7 +755,6 @@ export const inform = (model: Model, context: CardContext): CardStep => {
       )
   );
 
-  // Answers whose window ended while Cairn was reconnecting go once it is back.
   const informed = andThen(checkShown(stay(next), reconnected), sendDue);
 
   return {
@@ -900,10 +763,6 @@ export const inform = (model: Model, context: CardContext): CardStep => {
   };
 };
 
-/**
- * The card's first step from its props: the composer's activity as the guard's starting point (so
- * the counts the parent had before the card mounted are no keystrokes), then `inform`.
- */
 export const initFromProps = (props: RequestCardProps): CardStep =>
   inform(
     {
@@ -915,7 +774,6 @@ export const initFromProps = (props: RequestCardProps): CardStep =>
     contextOf(props)
   );
 
-/** The card's update, given the props as they are now. */
 export const update = (
   model: Model,
   message: RequestCardMessage,
@@ -1107,8 +965,6 @@ export const update = (
         launch: Option.none(),
       });
     },
-    // An answer settles only the request in flight: one for a request the card let go of (another
-    // thread opened meanwhile) is the stream's to show.
     SucceededRespondToRequest: ({ approvalId }) => {
       if (!Option.contains(model.sending, approvalId)) {
         return stay(model);
@@ -1118,7 +974,6 @@ export const update = (
         (record) => record.id === approvalId && record.status === "pending"
       );
 
-      // The next request shows now, so its models are asked about now; answers due go now.
       return andThen(
         checkShown(
           stay(

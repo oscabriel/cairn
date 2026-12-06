@@ -1,12 +1,3 @@
-// Judges the wire projection of the dispatch ledger (`cairn.workflows`) the way the steps panel
-// meets it: random revisions of a launching thread's ledger (workflows proposed and started, nodes
-// dispatched and ended, phases appended, log lines, meters, results and arguments over the wire's
-// string limit, whole-view replacements) go through the projector, and a client built on
-// @cairn/client-logic's ThreadView applies the frames. After every frame the client must hold the
-// projection of the newest revision, every workflow and node in it must still decode, and the
-// steps panel read from the client must match the panel read from the brain's own document: the
-// cut of a long result or argument changes no status, phase or count.
-
 import { applyThreadStreamItem } from "@cairn/client-logic/ThreadView";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import {
@@ -32,7 +23,6 @@ import { piConversationId } from "./PiIds.ts";
 import { projectView, wireProjector } from "./ThreadWire.ts";
 import type { WorkflowItemState, WorkflowsState } from "./WorkflowsDoc.ts";
 
-/** A small deterministic generator (Park and Miller), so a failure reproduces from its seed. */
 const random = (seed: number) => {
   let state = seed % 2_147_483_647 || 1;
 
@@ -43,7 +33,6 @@ const random = (seed: number) => {
   };
 };
 
-/** Longer than the wire's 32 KiB string limit. */
 const LONG = "r".repeat(40_000);
 
 const NODE_STATES: ReadonlyArray<NodeState> = [
@@ -136,7 +125,6 @@ const workflowRow = (id: string): WorkflowItemState => ({
 const pick = <A>(items: ReadonlyArray<A>, draw: () => number): A | undefined =>
   items[Math.floor(draw() * items.length)];
 
-/** One random change to the ledger; like pi-durable, never mutates a revision it handed out. */
 const change = (
   ledger: WorkflowsState,
   draw: () => number,
@@ -194,7 +182,6 @@ const change = (
     }
 
     case 4: {
-      // A result or an argument over the wire's limit: the stream cuts it.
       if (node === undefined) {
         row.args = { brief: LONG };
       } else {
@@ -234,7 +221,6 @@ const change = (
     }
 
     default: {
-      // An overflowed watch delivers `["r", view]`: the same content as all-new objects.
       return next;
     }
   }
@@ -246,7 +232,6 @@ const BASE_DOCS: PiConversationView["docs"] = {
   "pi.inbox": { items: [] },
 };
 
-/** The launching thread's view: no ledger until its first workflow is proposed. */
 const viewOf = (ledger: WorkflowsState | null): PiConversationView => ({
   conversation: { id: piConversationId(ConversationId.make(1)) },
   entries: [],
@@ -262,7 +247,6 @@ const unwrap = <A, E>(result: Result.Result<A, E>): A => {
   return Result.getOrThrow(result);
 };
 
-/** What the panel shows of a ledger, without the results and arguments the stream may cut. */
 const panelOf = (groups: ReadonlyArray<WorkflowGroup>) =>
   groups.map((group) => ({
     id: group.workflow.id,
@@ -288,7 +272,6 @@ const countNodes = (ledger: WorkflowsState) =>
     0
   );
 
-/** Eight seeds of 150 frames: under three seconds idle, many times that on a busy machine. */
 const SLOW_TEST_TIMEOUT = testLimit(60_000);
 
 describe("ThreadWire with the dispatch ledger", () => {
@@ -301,7 +284,6 @@ describe("ThreadWire with the dispatch ledger", () => {
         const draw = random(seed);
         const projector = wireProjector();
 
-        // The thread has no ledger until its first workflow is proposed.
         let ledger: WorkflowsState | null = null;
 
         let client: ThreadViewState = unwrap(
@@ -372,14 +354,12 @@ describe("ThreadWire with the dispatch ledger", () => {
           );
         }
 
-        // A fresh subscription starts from a snapshot that equals what the client converged on.
         assert.deepStrictEqual(
           unwrap(wireProjector().snapshot(viewOf(ledger))),
           client.view
         );
       }
 
-      // The cut must actually have been exercised.
       assert.isAbove(cuts, 0, "no frame carried a cut string");
     },
     SLOW_TEST_TIMEOUT

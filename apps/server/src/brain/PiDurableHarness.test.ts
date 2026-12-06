@@ -1,9 +1,3 @@
-// The pi-durable seam's stop when `pi.live.run` moves between the stop's read and its abort. Each
-// test holds the stop's first `abortTask` until the run moved on, so the stop aborts a task that is
-// already terminal: a run handed over to the next generation (a tool round ended) must still end
-// interrupted, and a run pi-durable started for a queued follow-up (the first one answered) must
-// carry on; Cairn's events count that one as the same run.
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -52,7 +46,6 @@ import { ChildDoc, EscalationsDoc, SubagentsDoc } from "./SubagentDocs.ts";
 
 const THREAD_ID = ThreadId.make("0190f0c0-0000-7000-8000-0000000000c1");
 
-/** How long a later generation's answer waits for an abort before it answers on its own. */
 const CARRY_ON_AFTER = Duration.seconds(3);
 
 type FauxMessage = ReturnType<typeof fauxAssistantMessage>;
@@ -66,7 +59,6 @@ const harnessLayer = (dataDir: string) =>
     model: { tokensPerSecond: 2000, settings: { retry: { enabled: false } } },
   });
 
-/** Waits until at least `count` events tagged `tag` arrived for the thread; returns them all. */
 const waitForEvents = <Tag extends HarnessEvent["_tag"]>(
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>,
   tag: Tag,
@@ -85,7 +77,6 @@ const waitForEvents = <Tag extends HarnessEvent["_tag"]>(
     })
   );
 
-/** Answers `message` once `after` passed, or an aborted answer as soon as `signal` aborts. */
 const answerUnlessAborted = (
   signal: AbortSignal | undefined,
   after: Duration.Duration,
@@ -111,22 +102,15 @@ const answerUnlessAborted = (
 interface Fixture {
   readonly seam: HarnessSeam["Service"];
   readonly brain: Brain["Service"];
-  /** The ensured thread's pi-durable conversation. */
   readonly conversationId: ReturnType<typeof piConversationId>;
   readonly faux: FauxModels["Service"]["faux"];
   readonly events: Ref.Ref<ReadonlyArray<HarnessEvent>>;
-  /** Runs an Effect from a faux response. */
   readonly run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
-  /**
-   * Holds the next `abortTask` until `pi.live.run` belongs to another task than the one asked to
-   * be aborted, after `move` ran to make it so; the ref turns true when that abort was asked for.
-   */
   readonly holdNextAbort: (
     move: Effect.Effect<void>
   ) => Effect.Effect<Ref.Ref<boolean>>;
 }
 
-/** Runs `body` over a fresh brain with one ensured thread and the conformance tools. */
 const withHarness = <A, E>(
   body: (fixture: Fixture) => Effect.Effect<A, E, Scope.Scope>
 ) =>
@@ -221,8 +205,6 @@ describe("PiDurableHarness stop", () => {
     () =>
       withHarness(({ seam, faux, events, run, holdNextAbort }) =>
         Effect.gen(function* () {
-          // The first generation calls `gate`, which waits for an approval; the next one (after
-          // the round hands over) answers only if nothing aborts it first.
           faux.setResponses([
             async () =>
               await Promise.resolve(
@@ -253,8 +235,6 @@ describe("PiDurableHarness stop", () => {
             1
           );
 
-          // The stop has read the run's task; before its abort lands, the approval ends the tool
-          // round and the run hands over to the next generation.
           const aborted = yield* holdNextAbort(
             seam
               .respond(THREAD_ID, asked.id, {
@@ -287,8 +267,6 @@ describe("PiDurableHarness stop", () => {
         Effect.gen(function* () {
           const firstAnswer = yield* Latch.make(false);
 
-          // The first run answers once released; the follow-up's run takes a second, so the stop
-          // still finds it running when it looks again.
           faux.setResponses([
             async () =>
               await run(
@@ -318,13 +296,10 @@ describe("PiDurableHarness stop", () => {
             whenBusy: "followUp",
           });
 
-          // The stop has read the first run's task; before its abort lands, that run answers and
-          // its final boundary starts a new run for the queued follow-up.
           const aborted = yield* holdNextAbort(firstAnswer.open);
 
           yield* seam.stop(THREAD_ID, { clearQueue: false, subagents: "keep" });
 
-          // The follow-up's run is the same run to Cairn: one RunTerminal, after its answer.
           const [terminal] = yield* waitForEvents(events, "RunTerminal", 1);
 
           const answers = (yield* waitForEvents(events, "MessageCommitted", 1))
@@ -342,7 +317,6 @@ describe("PiDurableHarness stop", () => {
     testLimit(30_000)
   );
 
-  // A Stop all holds the thread's wakes until a run starts after the one it stopped (ADR 0028).
   it.live(
     "a Stop all that keeps the queue holds the stopped run's wakes, not those of the follow-up's run that started as it stopped",
     () =>
@@ -380,8 +354,6 @@ describe("PiDurableHarness stop", () => {
               whenBusy: "followUp",
             });
 
-            // The stop has read the first run's task; before its abort lands, that run answers and
-            // a run starts for the queued follow-up, before the stop writes its wake hold.
             yield* holdNextAbort(firstAnswer.open);
             yield* seam.stop(THREAD_ID, {
               clearQueue: false,
@@ -417,7 +389,6 @@ describe("PiDurableHarness stop", () => {
           Effect.gen(function* () {
             const nextAnswer = yield* Latch.make(false);
 
-            // The first generation calls `gate`; the next one answers once released.
             faux.setResponses([
               async () =>
                 await Promise.resolve(
@@ -447,7 +418,6 @@ describe("PiDurableHarness stop", () => {
               1
             );
 
-            // Before the first abort lands, the approval ends the tool round and the run hands over.
             yield* holdNextAbort(
               seam
                 .respond(THREAD_ID, asked.id, {
@@ -459,8 +429,6 @@ describe("PiDurableHarness stop", () => {
                 .pipe(Effect.orDie)
             );
 
-            // The stop follows the handover; before that abort lands, the next generation answers
-            // and the run completes.
             const { harness } = yield* Effect.orDie(brain.session);
             const abortTask = harness.abortTask.bind(harness);
             const calls = yield* Ref.make(0);
@@ -520,7 +488,6 @@ describe("PiDurableHarness stop", () => {
   );
 });
 
-/** One brain over `dataDir` in the caller's scope, not yet resumed. */
 const openBrain = (dataDir: string) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(harnessLayer(dataDir));
@@ -541,7 +508,6 @@ const openBrain = (dataDir: string) =>
     return { seam, brain, pending, faux, run, events };
   });
 
-/** Ensures the thread and returns its pi-durable conversation id. */
 const ensure = (seam: HarnessSeam["Service"]) =>
   Effect.map(
     seam.ensureThread({
@@ -556,7 +522,6 @@ const ensure = (seam: HarnessSeam["Service"]) =>
     ({ conversationId }) => piConversationId(conversationId)
   );
 
-/** The thread's decision records as `[status, decidedBy]`. */
 const decisions = (
   brain: Brain["Service"],
   conversationId: ReturnType<typeof piConversationId>
@@ -574,7 +539,6 @@ const decisions = (
     );
   });
 
-/** The first generation calls `gate`; a later one answers only if nothing aborts it first. */
 const gateThenAnswer = (
   faux: FauxModels["Service"]["faux"],
   run: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>
@@ -597,7 +561,6 @@ const gateThenAnswer = (
   ]);
 };
 
-/** Sends the message that makes the run wait on `gate`, and waits for its pending record. */
 const askGate = (
   seam: HarnessSeam["Service"],
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>
@@ -613,7 +576,6 @@ const askGate = (
     return yield* waitForEvents(events, "RuntimeRequestUpdated", 1);
   });
 
-/** Runs `body` with a fresh data directory, removed afterwards. */
 const withDataDir = <A, E>(body: (dataDir: string) => Effect.Effect<A, E>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => mkdtempSync(path.join(tmpdir(), "cairn-harness-cut-"))),
@@ -624,17 +586,12 @@ const withDataDir = <A, E>(body: (dataDir: string) => Effect.Effect<A, E>) =>
       })
   );
 
-// The stop's crash window: its abort marks are committed before it cancels the records the run
-// held. A process that goes in between, or a caller that goes away, must not leave a request
-// pending that nobody can answer (ADR 0029).
 describe("PiDurableHarness stop, cut off between its abort and its cancellation", () => {
   it.live(
     "a crash after the abort mark leaves the record pending, and the boot repair cancels it",
     () =>
       withDataDir((dataDir) =>
         Effect.gen(function* () {
-          // First life: the run waits on `gate`; the stop's abort mark lands, then the process
-          // goes before the stop cancels the record.
           const conversationId = yield* Effect.scoped(
             Effect.gen(function* () {
               const { seam, brain, faux, run, events } =
@@ -666,7 +623,6 @@ describe("PiDurableHarness stop, cut off between its abort and its cancellation"
             })
           );
 
-          // Second life: before the repair the record is the ghost; after it, cancelled at boot.
           yield* Effect.scoped(
             Effect.gen(function* () {
               const { seam, brain } = yield* openBrain(dataDir);
@@ -716,7 +672,6 @@ describe("PiDurableHarness stop, cut off between its abort and its cancellation"
 
             yield* askGate(seam, events);
 
-            // The stop's abort lands, then holds until its caller has gone away.
             const { harness } = yield* Effect.orDie(brain.session);
             const abortTask = harness.abortTask.bind(harness);
             const marked = yield* Latch.make(false);
@@ -772,7 +727,6 @@ describe("PiDurableHarness answer during a stop", () => {
             const conversationId = yield* ensure(seam);
             const [asked] = yield* askGate(seam, events);
 
-            // The stop's abort mark lands, then holds while the phone answers the card.
             const { harness } = yield* Effect.orDie(brain.session);
             const abortTask = harness.abortTask.bind(harness);
             const marked = yield* Latch.make(false);
@@ -810,7 +764,6 @@ describe("PiDurableHarness answer during a stop", () => {
   );
 });
 
-/** Proposed criteria as goal_propose_criteria leaves them: pending, and nothing waits on them. */
 const proposedCriteria = (id: string, expiresAt: number): ApprovalRecord => ({
   id,
   toolTaskId: 0,
@@ -826,8 +779,6 @@ const proposedCriteria = (id: string, expiresAt: number): ApprovalRecord => ({
   ...UNDECIDED,
 });
 
-// The boot reconcile reads `inspect` to put each thread's pending requests on its row, so a thread
-// waiting on the user with no live task (a criteria proposal, a halted scope's raise) must be named.
 describe("PiDurableHarness inspect", () => {
   it.live(
     "names an idle thread's pending record that no task waits on",
@@ -839,7 +790,6 @@ describe("PiDurableHarness inspect", () => {
             const conversationId = yield* ensure(seam);
             const { harness } = yield* Effect.orDie(brain.session);
 
-            // As goal_propose_criteria leaves it: asked, and nothing waits on it.
             yield* Effect.promise(async () => {
               await harness.commit(async (tx) => {
                 const { items } = await tx.doc(Approvals, conversationId);
@@ -891,7 +841,6 @@ describe("PiDurableHarness inspect", () => {
                   "criteria-open",
                   now + 60_000
                 );
-                // A budget raise never lapses: it is the way out of a halted scope.
                 items["budget-raise-0"] = {
                   ...proposedCriteria("budget-raise-0", 10),
                   tool: "budget_raise",
@@ -927,8 +876,6 @@ describe("PiDurableHarness inspect", () => {
             const parentId = yield* ensure(seam);
             const { harness } = yield* Effect.orDie(brain.session);
 
-            // A child's escalated question that expired, then a stop of the child's run before
-            // `ask_parent` ended the parent's side: the stop skips the expired record.
             const childId = yield* Effect.promise(
               async () =>
                 await harness.commit(async (tx) => {
@@ -1085,7 +1032,6 @@ describe("the boot's approval reads", () => {
 
             const { harness } = yield* Effect.orDie(brain.session);
 
-            // Every read of `cairn.approvals`, whoever reads it.
             const reads = vi.spyOn(harness, "snapshot");
 
             const approvalReads = () =>
@@ -1105,7 +1051,6 @@ describe("the boot's approval reads", () => {
 
             const afterBoot = approvalReads();
 
-            // A record that lands after the scan, in an idle thread: the commits keep the scan.
             const target = conversations.at(-1);
 
             assert.isDefined(target);

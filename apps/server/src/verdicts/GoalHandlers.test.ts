@@ -1,10 +1,3 @@
-// `goal.setCriteria` and `goal.mark` over the stubs, as `Handlers.ts` layers them, with the goal
-// service over the scripted harness's goals (`ScriptedGoalBook`): the user binds a goal, marks
-// the criterion a user judge decides, and the thread's `cairn.goal` and its GoalUpdated tally follow
-// from the verdict writer; a mark on a criterion a command decides, on one the goal does not hold,
-// or on a thread the brain does not hold, is refused with the public error a client acts on, and
-// changes nothing. A model judge on the Claude bridge is refused at binding.
-
 import { goalOf, goalTallyOf } from "@cairn/client-logic/GoalProgress";
 import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
@@ -65,7 +58,6 @@ const CRITERIA: ReadonlyArray<CriterionProposal> = [
   },
 ];
 
-/** The goal thread, on a Claude model. */
 const ensureGoalThread = Effect.gen(function* () {
   const seam = yield* HarnessSeam;
 
@@ -80,7 +72,6 @@ const ensureGoalThread = Effect.gen(function* () {
   });
 });
 
-/** The goal thread's `cairn.goal` as the thread stream shows it now. */
 const goalNow = Effect.gen(function* () {
   const seam = yield* HarnessSeam;
 
@@ -113,7 +104,6 @@ describe("goal RPCs", () => {
           const seam = yield* HarnessSeam;
           const client = yield* makeClient;
 
-          // Every GoalUpdated from here on, so the tally the shell row is set from is checked too.
           const updates = yield* seam.events.pipe(
             Stream.filter(
               (event: HarnessEvent): event is typeof GoalUpdated.Type =>
@@ -126,7 +116,6 @@ describe("goal RPCs", () => {
 
           yield* Effect.sleep("10 millis");
 
-          // Before any binding, the thread has no goal document at all.
           assert.isTrue(Option.isNone(yield* goalNow));
 
           yield* client["goal.setCriteria"]({
@@ -170,7 +159,6 @@ describe("goal RPCs", () => {
             Option.some({ total: 3, met: 1, failed: 0 })
           );
 
-          // The user changes their mind: a later mark wins, and the criterion is not met.
           yield* client["goal.mark"]({
             threadId: GOAL,
             criterionId: "c2",
@@ -215,7 +203,6 @@ describe("goal RPCs", () => {
 
           assert.strictEqual(missing._tag, "NotFound");
 
-          // None of the refused marks changed the goal.
           assert.deepStrictEqual(yield* statesNow, ["open", "failed", "open"]);
         })
       )

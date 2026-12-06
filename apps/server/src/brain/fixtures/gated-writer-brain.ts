@@ -1,19 +1,3 @@
-// A brain of one conversation for `GatedWriter.test.ts`, the briefs note's probe 2 kept as a test:
-// pi-durable over a SQLite file, a faux model that calls `bash` once with `CAIRN_FIXTURE_COMMAND`,
-// and the production gated `bash` (`gatedBash`, ADR 0031) in the mode the run names. The command
-// may `kill -9` this process (its pid is in `<dir>/brain.pid`), and the test may kill it while the
-// call waits for its approval; `resume` opens the same file and finishes the turn.
-//
-//   node gated-writer-brain.ts <dir> run <mode> [control]
-//   node gated-writer-brain.ts <dir> resume [accept] [control]
-//
-// `accept` answers the call's pending approval (as the user) once it shows. `control` installs a
-// broken `bash` instead: replay-safe, gated the same way, but with no effect mark, so a rerun runs
-// the command again; the test requires it to fail where the real one passes.
-//
-// Prints JSON lines: `{"event":"pending"}` when the approval shows, then
-// `{"event":"done","results":[...]}` with every tool result's text once the conversation is idle.
-
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -63,7 +47,6 @@ const mode = Schema.decodeUnknownSync(RuntimeMode)(
 
 const context = BACKGROUND_CONTEXT;
 
-/** One line the fixture prints. */
 type FixtureLine =
   | { readonly event: "pending" }
   | { readonly event: "done"; readonly results: ReadonlyArray<string> };
@@ -74,7 +57,6 @@ const print = (line: FixtureLine) => {
 
 writeFileSync(path.join(dir, "brain.pid"), String(process.pid));
 
-/** The broken control: gated like the real one, but with no effect mark before the effect. */
 const unmarkedBash = (): ReturnType<typeof createBashTool> => {
   const bash = createBashTool();
 
@@ -143,8 +125,6 @@ const registry = createRegistry();
 registry.install(
   defineExtension({
     name: "gated-writer",
-    // This script is its own entry point, with no app layer: its gated `bash` runs on Effect's
-    // defaults, as the script's own `Effect.runPromise` calls do.
     tools: [control ? unmarkedBash() : gatedBash(runnerOf(Context.empty()))],
   })
 );
@@ -171,10 +151,8 @@ const root = await harness.root(context, {
   },
 });
 
-/** The first pending approval's id, once one shows. */
 const pendingApproval = async () => {
   for (;;) {
-    // Polls the store, as a client's view would show the card.
     // oxlint-disable-next-line no-await-in-loop
     const approvals = await harness.snapshot(Approvals, root.id, context);
 

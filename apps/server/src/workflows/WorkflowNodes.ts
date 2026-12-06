@@ -1,9 +1,3 @@
-// The parts of the workflow node tools that close over nothing (WorkflowTools.ts builds the
-// extension from them): who is calling a node tool, how a node asks its child and reads the answer,
-// how a node's row settles, and how its watcher records a node or a script call that ended without
-// settling. Each runs inside one tool or task invocation and commits only through that
-// invocation's own `commit`.
-
 import { EntryId as ProtocolEntryId } from "@cairn/protocol/Ids";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -63,28 +57,18 @@ import type {
 } from "./WorkflowDocs.ts";
 import { GATE_MEMO } from "./WorkflowGate.ts";
 
-/** The largest result a row keeps inline, written out; a larger one keeps a reference to its child. */
 export const ROW_RESULT_LIMIT_BYTES = 16_384;
 
-/** The longest one-line summary a row keeps. */
 const SUMMARY_LIMIT = 200;
 
-/** The protocol's `DisplayText` limit: the longest error or label a row may hold and still decode. */
 export const DISPLAY_TEXT_LIMIT = 4096;
 
-/** The words a node stopped at its workflow's budget carries. */
 export const BUDGET_STOP_TEXT =
   "stopped at the workflow's budget before it answered";
 
-/** The words a node whose child's run was stopped (by the budget's stopper or a person) carries. */
 export const CHILD_STOPPED_TEXT =
   "its child's run was stopped before it answered";
 
-/**
- * The words a node that ended without an answer is `stopped` with, or none when it failed: a run
- * at its line stops every unanswered node, and a child whose run was stopped stops its node (with
- * the budget's words once the run ever reached its line, since the stopper is what stops them).
- */
 export const stoppedText = (
   ending: Result.Result<unknown, string>,
   atLineNow: boolean,
@@ -105,7 +89,6 @@ export const stoppedText = (
   return Option.none();
 };
 
-/** Entries of a child a settle reads to count its tool calls. */
 const TOOL_SCAN_LIMIT = 1000;
 
 const decodeMark = Schema.decodeUnknownOption(
@@ -116,16 +99,13 @@ const decodeToolTaskResult = Schema.decodeUnknownOption(
   Schema.Struct({ kind: Schema.String, entryId: Schema.Int })
 );
 
-/** An entry id from its stored number. */
 export const entryOf = (id: number) => piEntryId(ProtocolEntryId.make(id));
 
-/** A refused call: the script's `await` rejects with `text`. */
 export const refused = (text: string): ToolExecutionResult => ({
   output: [{ type: "text", text }],
   isError: true,
 });
 
-/** The words a node's outcome shows the model in the script's details. */
 const outcomeText = (outcome: NodeOutcome): string => {
   const node = outcome.nodeId ?? "";
 
@@ -134,7 +114,6 @@ const outcomeText = (outcome: NodeOutcome): string => {
     : `Node ${node} ${outcome.status}: ${outcome.reason ?? ""}`;
 };
 
-/** A node's answer to the script: its outcome, never its usage. */
 export const outcomeResult = (outcome: NodeOutcome): ToolExecutionResult => ({
   output: [{ type: "text", text: outcomeText(outcome) }],
   structuredOutput: {
@@ -145,7 +124,6 @@ export const outcomeResult = (outcome: NodeOutcome): ToolExecutionResult => ({
   },
 });
 
-/** The first line of `text`, cut to the summary's length. */
 export const summaryOf = (text: string): string => {
   const [line = ""] = text.trim().split("\n");
 
@@ -154,11 +132,9 @@ export const summaryOf = (text: string): string => {
     : line;
 };
 
-/** `text` cut to `limit` characters, marked when cut. */
 export const cutText = (text: string, limit = DISPLAY_TEXT_LIMIT): string =>
   text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 
-/** What a row keeps of a result: the value, or a reference to its child when it is large. */
 const rowResultOf = (value: JsonValue, conversationId: number): JsonValue => {
   const written = JSON.stringify(value);
 
@@ -170,7 +146,6 @@ const rowResultOf = (value: JsonValue, conversationId: number): JsonValue => {
       };
 };
 
-/** A node's result schema, which must be a JSON Schema with an object root. */
 export const nodeSchemaOf = (
   schema: Option.Option<Schema.Json>
 ): Result.Result<Option.Option<JsonRecord>, string> => {
@@ -187,19 +162,12 @@ export const nodeSchemaOf = (
       );
 };
 
-// The caller.
-
-/** The workflow a nested call belongs to, read from its calling task's gate mark. */
 export interface Caller {
   readonly workflowId: string;
   readonly scriptHash: string;
   readonly codemodeTaskId: TaskId;
 }
 
-/**
- * The caller of a node tool: the `codemode` task that owns this nested call, and the workflow the
- * gate marked it with. A model's own script carries no mark, so it gets the refusal's text.
- */
 export const callerOf = async (
   api: Pick<ToolExecutionApi, "getTask" | "taskId">,
   context: ChordContext
@@ -234,7 +202,6 @@ export const callerOf = async (
   });
 };
 
-/** Why `row` does not take nodes from `caller` now; none when it does. */
 export const runningProblem = (
   row: Readonly<WorkflowItemState> | undefined,
   caller: Caller
@@ -254,7 +221,6 @@ export const runningProblem = (
   return Option.none();
 };
 
-/** Checks the caller of `tool` and that its workflow is running from it; the caller or the refusal. */
 export const runningCaller = async (
   api: ToolExecutionApi,
   workflowId: string,
@@ -282,33 +248,22 @@ export const runningCaller = async (
   });
 };
 
-// Asking a child and reading its answer.
-
-/** Text of an answer entry's assistant message. */
 const answerTextOf = (model: ReadonlyArray<Message> | undefined): string => {
   const [message] = model ?? [];
 
   return message === undefined ? "" : messageText(message);
 };
 
-/** A child's answer to one input: the answer entry and the submission that got it. */
 export interface Answered {
   readonly answer: EntryId;
   readonly submission: SubmissionId;
 }
 
-/** Why an input went unanswered: the words for the row, and the run's own failure text. */
 export interface Unanswered {
   readonly text: string;
-  /** The settlement's detail or reason, where a provider's usage limit is named. */
   readonly detail: string;
 }
 
-/**
- * Submits `content` to the child under `requestId` (first submission wins) and waits for it,
- * answering why it went unanswered when it did. `submitted` runs between the two (a judge's hold
- * point; production passes nothing).
- */
 export const askChildFully = async (
   api: ToolExecutionApi,
   child: ConversationId,
@@ -355,7 +310,6 @@ export const askChildFully = async (
   });
 };
 
-/** `askChildFully` with the failure's words only. */
 export const askChild = async (
   api: ToolExecutionApi,
   child: ConversationId,
@@ -369,7 +323,6 @@ export const askChild = async (
     (unanswered) => unanswered.text
   );
 
-/** The final text of a child's answer entry. */
 export const answerText = async (
   api: Pick<ToolExecutionApi, "commit">,
   answer: EntryId,
@@ -380,25 +333,17 @@ export const answerText = async (
   return answerTextOf(entry?.model);
 };
 
-/** A typed child's accepted value and how many attempts it took. */
 export interface TypedValue {
   readonly value: JsonValue;
   readonly attempts: number;
 }
 
-/**
- * The child's typed result, nudging it once when it ended without one (2E's rule). A rerun that
- * finds the nudge already sent (a `kill -9` while the child answered it) asks again under the
- * nudge's request id, which pi-durable answers with the first submission, so it waits for that
- * answer instead of failing a child that is still working.
- */
 export const typedResult = async (
   api: ToolExecutionApi,
   requestId: string,
   child: ConversationId,
   context: ChordContext,
   nudgeSubmitted?: (submission: SubmissionId) => Promise<void>,
-  /** Whether the child may be sent more work now; false when its workflow is at its budget. */
   mayContinue: () => Promise<boolean> = async () => await Promise.resolve(true)
 ): Promise<Result.Result<TypedValue, string>> => {
   const first = await readResult(api, child, context);
@@ -423,7 +368,6 @@ export const typedResult = async (
     );
   }
 
-  // A nudge already sent is asked again below and answers with its first submission: no new work.
   if (!attempts.nudged && !(await mayContinue())) {
     return Result.fail(BUDGET_STOP_TEXT);
   }
@@ -453,7 +397,6 @@ export const typedResult = async (
   });
 };
 
-/** The outcome an ended row answers on a rerun, its value read again from its child. */
 export const endedOutcome = async (
   api: ToolExecutionApi,
   row: NodeItemState,
@@ -500,9 +443,6 @@ export const endedOutcome = async (
   return { status: "ok", value, reason: null, nodeId: row.id };
 };
 
-// Settling.
-
-/** How a node's child ended: its value, or why it failed. */
 export type NodeEnding = Result.Result<
   {
     readonly value: JsonValue;
@@ -513,7 +453,6 @@ export type NodeEnding = Result.Result<
   string
 >;
 
-/** The stage a settled node reached: verified, validated against a schema, or answered. */
 const stageOf = (
   value: JsonValue,
   schemaAttempts: number,
@@ -531,7 +470,6 @@ const stageOf = (
   return verdict === "verified" ? "verified" : "answered";
 };
 
-/** Writes the ending into a running row. */
 const applyEnding = (
   node: NodeItemState,
   ending: NodeEnding,
@@ -557,7 +495,6 @@ const applyEnding = (
   node.stage = stageOf(ended.value, ended.schemaAttempts, verify);
 };
 
-/** What a settle writes: whose node, its child and how it ended. */
 export interface Settling {
   readonly caller: Caller;
   readonly nodeId: string;
@@ -566,17 +503,11 @@ export interface Settling {
   readonly verify: boolean;
 }
 
-/** What the meter needs to price a response: the model runtime's catalog, and the scan cache. */
 export interface Pricing {
   readonly models: Pick<Models, "getModel">;
   readonly cache: SpendCache;
 }
 
-/**
- * A receipt from a child's usage totals, its spend as the meter reads it (WorkflowBudget.ts) and
- * what the settle counted. Its tokens and dollars are the meter's, so the receipts sum to the row's
- * `spent`.
- */
 const receiptOf = (
   totals: UsageTotals,
   spend: NodeSpend,
@@ -588,33 +519,22 @@ const receiptOf = (
   cacheRead: totals.cacheRead,
   cacheWrite: totals.cacheWrite,
   totalTokens: spend.tokens,
-  // Unknown is never zero: a node with no priced response has no dollar figure.
   listMicros: spend.pricedResponses > 0 ? spend.listMicros : null,
   toolCalls: counted.toolCalls,
   durationMs: counted.durationMs,
 });
 
-/** Tool calls among a child's latest entries (up to `TOOL_SCAN_LIMIT`); a table read. */
 const toolCallsOf = async (tx: Tx, child: ConversationId): Promise<number> => {
   const entries = await tx.scanEntries(
     { conversationId: child, order: "descending" },
     TOOL_SCAN_LIMIT
   );
 
-  // Only the child's own entries: a resumed node's child is a fork, which sees the calls of the
-  // node it resumes, and those are that node's receipt's.
   return entries.items.filter(
     (entry) => entry.conversationId === child && ToolResultEntry.is(entry)
   ).length;
 };
 
-/**
- * Settles the row in one commit: receipt, result, state and the `workflow.node.settled` event,
- * written only by the row's own task and only while it runs. Failing settles `failed` the same way,
- * or `stopped` (with `workflow.node.stopped`) when the run is at its budget's line, since the
- * stopper ended its child. The same commit recomputes the run's meter. Answers the row's state
- * after the commit; none when the row was not this task's to settle.
- */
 export const settleNode = async (
   api: ToolExecutionApi,
   settling: Settling,
@@ -624,7 +544,6 @@ export const settleNode = async (
   const { caller, nodeId, child, ending, verify } = settling;
 
   return await api.commit(async (tx) => {
-    // Table reads first: pi-durable refuses a table read after a table write.
     const toolCalls = await toolCallsOf(tx, child);
 
     const ledger = await tx.doc(WorkflowsDoc, api.conversationId);
@@ -668,7 +587,6 @@ export const settleNode = async (
 
     node.receipt = receipt;
     node.endedAt = at;
-    // An ended node holds for nothing, whichever state it waited in.
     node.held = null;
 
     if (Option.isSome(stoppedWith)) {
@@ -702,15 +620,6 @@ export const settleNode = async (
   }, context);
 };
 
-// The watcher's records.
-
-/**
- * A node's row after its task ended without settling it: stopped, or failed. Its receipt records
- * what its child used up to then, so a stopped node's spend still counts against the workflow's
- * budget (W6), at its spend in `spends` (`readSpends`, read before the commit's first write). Call
- * it before any table write in the commit: it scans the child's entries. The caller then runs the
- * meter (`applyMeter`), which owns `row.spent`.
- */
 export const endNode = async (
   tx: Tx,
   row: WorkflowItemState,
@@ -759,15 +668,12 @@ export const endNode = async (
   });
 };
 
-/** How a workflow's script call ended, read from its task and its result entry. */
 export interface ScriptEnding {
   readonly status: TaskOutcome<unknown>["status"];
   readonly isError: boolean;
-  /** The result's text, where a replay's divergence is named. */
   readonly text: string;
 }
 
-/** How a script call ended: its task's outcome, and whether its result entry is an error. */
 export const scriptEnding = async (
   runtime: Pick<TaskRuntime<never, never, never, object>, "entry">,
   outcome: TaskOutcome<unknown>,
@@ -777,7 +683,6 @@ export const scriptEnding = async (
     return { status: outcome.status, isError: true, text: "" };
   }
 
-  // A tool task's result names the entry its result went to.
   const reference = decodeToolTaskResult(outcome.result);
 
   if (Option.isNone(reference)) {
@@ -801,17 +706,14 @@ export const scriptEnding = async (
   };
 };
 
-/** The words pi-durable's code mode ends a script with when its replay cannot go on. */
 const REPLAY_ENDINGS = [
   "The script cannot resume:",
   "The script took a different path when resumed after a restart",
 ] as const;
 
-/** Whether a script call's error text is code mode's replay ending, not the script's own error. */
 export const isReplayEnding = (text: string): boolean =>
   REPLAY_ENDINGS.some((prefix) => text.includes(prefix));
 
-/** The row's state and outcome for how its script call ended. */
 const endingState = (
   ending: ScriptEnding,
   atLine: boolean
@@ -830,7 +732,6 @@ const endingState = (
     };
   }
 
-  // A run stopped at its budget's line is partial whether or not its script coped with the nulls.
   if (atLine) {
     return {
       state: ending.isError ? "failed" : "finished",
@@ -846,10 +747,6 @@ const endingState = (
     : { state: "finished", outcome: { kind: "complete" } };
 };
 
-/**
- * A workflow's row after its script call ended: finished, failed or stopped; `partial`,
- * `budget_spent` when it reached its budget's line. A raise still pending for it is cancelled.
- */
 export const endWorkflow = async (
   tx: Tx,
   row: WorkflowItemState,
@@ -883,7 +780,6 @@ export const endWorkflow = async (
   });
 };
 
-/** Tokens a workflow spent so far: its settled receipts and its running children's usage. */
 export const spentTokens = async (
   api: Pick<ToolExecutionApi, "snapshot">,
   row: Readonly<WorkflowItemState>,

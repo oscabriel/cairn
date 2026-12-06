@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# caddy-route.sh [--check]: add code.gneiss.run -> 127.0.0.1:3774 to the live Caddyfile, above the static
-# folders, behind forward_auth to the brain's /_cairn/auth (ADR 0008 as amended; plan "Sign-in").
-#
-# Writes a candidate beside the live file, validates it with Caddy and checks it is `caddy fmt` clean,
-# then (without --check) backs the live file up with a timestamp, replaces it and reloads Caddy. --check
-# stops after validation and leaves the live file untouched. Idempotent on `@cairn host code.gneiss.run`.
-# Caddy runs in Docker (`docker exec caddy`), which mounts ~/caddy/conf at /etc/caddy. No sudo.
-#
-# The proxied request drops any X-Cairn-Peer the client sent: only forward_auth's subrequest names the
-# peer, so an admitted device cannot ask /_cairn/auth whether some other address is the owner's.
-#
-# The lb_try_* lines make Caddy retry the connection for up to 3 s instead of answering 502, which hides
-# a brain restart (about a second) from page loads, uploads and the auth subrequest.
 set -euo pipefail
 
 main() {
@@ -40,7 +27,6 @@ main() {
 	}
 
 	local candidate=$conf/Caddyfile.cairn-candidate
-	# Expanded now: the EXIT trap runs after main returns, when the local is gone.
 	# shellcheck disable=SC2064
 	trap "rm -f '$candidate'" EXIT
 	awk -v marker="$marker" '

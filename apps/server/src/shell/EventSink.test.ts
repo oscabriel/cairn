@@ -72,7 +72,6 @@ const thread = Effect.fnUntraced(function* (n: number) {
   return Option.getOrThrow(row).shell;
 });
 
-/** One project with thread 1 in it. */
 const seed = Effect.gen(function* () {
   const { projectId, command } = createProject(1);
 
@@ -305,7 +304,6 @@ describe("thread inbox commands", () => {
           const sent = () =>
             ThreadMessageSent.make({ commandId: nextCommandId(), threadId });
 
-          // Nothing to clear: refused, so a send writes no event of its own.
           assert.strictEqual(yield* refusal(sent()), "ShellCommandConflict");
 
           yield* commit(
@@ -419,7 +417,6 @@ describe("thread inbox commands", () => {
   );
 });
 
-/** Sets thread 1's tally of working and asking children. */
 const tally = (working: number, asking: number) =>
   ThreadActivityUpdate.make({
     commandId: nextCommandId(),
@@ -430,7 +427,6 @@ const tally = (working: number, asking: number) =>
     },
   });
 
-/** Snoozes thread 1 for an hour. */
 const snooze = () =>
   commit(
     ThreadSnooze.make({
@@ -440,7 +436,6 @@ const snooze = () =>
     })
   );
 
-/** Commits an activity patch to thread 1. */
 const update = (patch: Partial<typeof emptyActivityPatch>) =>
   commit(
     ThreadActivityUpdate.make({
@@ -450,7 +445,6 @@ const update = (patch: Partial<typeof emptyActivityPatch>) =>
     })
   );
 
-/** Thread 1's stored row, with its server-only wake time. */
 const wokeRow = Effect.gen(function* () {
   const row = yield* (yield* ThreadRows).get(threadId);
 
@@ -575,7 +569,6 @@ describe("a snooze that ends early", () => {
 });
 
 describe("subagents on the shelf", () => {
-  /** Thread 2, a subagent of thread 1. */
   const seedChild = Effect.gen(function* () {
     const projectId = yield* seed;
 
@@ -644,7 +637,6 @@ describe("subagents on the shelf", () => {
         Effect.gen(function* () {
           yield* seedChild;
 
-          /** The parent's tally as its registry reads, one child settled and `delivered` of 1. */
           const fromRegistry = (delivered: number) =>
             ThreadActivityUpdate.make({
               commandId: nextCommandId(),
@@ -888,7 +880,6 @@ describe("the event log", () => {
 
           const start = yield* Clock.currentTimeMillis;
 
-          // The clock runs a year ahead for more commits than one prune looks at, then is set right.
           yield* TestClock.setTime(
             start + Duration.toMillis(Duration.days(365))
           );

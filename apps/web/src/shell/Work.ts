@@ -1,9 +1,3 @@
-// The work panel's inputs and the chat header's work button (plan wave 6, 6E; surfaces notes S5
-// and S7): for a thread in a tree, its lineage, its steps and its workflows, derived once per change
-// of the shell or the thread's documents, and the button that counts them ("2/4 steps",
-// "3 subagents") and opens the panel. The panel itself is `WorkPanel.ts`, its own chunk: a cold
-// load never draws it (`page/Chunks.ts`).
-
 import { pendingSubagentRequests } from "@cairn/client-logic/SubagentRollup";
 import type { ChildStep } from "@cairn/client-logic/SubagentSteps";
 import {
@@ -44,31 +38,22 @@ import type { WorkState } from "./Model.ts";
 
 type H = Html.H<Message>;
 
-/** The panel's id, which the header's button controls. */
 export const WORK_PANEL_ID = "work-panel";
 
-// ---------------------------------------------------------------------------------------------
-// What the panel reads
-
-/** What the work panel shows for the open thread. */
 export interface WorkInputs {
   readonly threadId: ThreadId;
   readonly lineage: Lineage;
-  /** The open thread's own steps, when it is a subagent with its row. */
   readonly steps: Option.Option<ReadonlyArray<ChildStep>>;
   readonly workflows: ReadonlyArray<WorkflowGroup>;
 }
 
-/** What the panel reads of a `cairn.child` document, as the protocol's `ChildDocument` has it. */
 const ChildStepsOf = ChildDocument.mapFields(Struct.pick(["report", "check"]));
 
 const decodeChildSteps = Schema.decodeUnknownOption(ChildStepsOf);
 
-/** True when a `cairn.child` document holds the child's `report`. */
 const hasReportIn = (document: Schema.Json | undefined): boolean =>
   Option.exists(decodeChildSteps(document), ({ report }) => report !== null);
 
-/** The brief's `done_when` check a `cairn.child` document holds (ADR 0055), if it names one. */
 const checkIn = (document: Schema.Json | undefined) =>
   Option.flatMap(decodeChildSteps(document), ({ check }) =>
     Option.fromUndefinedOr(check)
@@ -84,27 +69,21 @@ interface Memo {
   readonly inputs: Option.Option<WorkInputs>;
 }
 
-// One entry: the inputs last derived, kept while the shell and the documents they read are the
-// same objects, so a keystroke in the composer derives nothing and the panel's view keeps its
-// drawing. Held outside the Model on purpose, as `timeline/Subagents.ts` holds its memo.
 const memo = new Map<"last", Memo>();
 
 const NO_DOCS: Readonly<Record<string, Schema.Json>> = {};
 
 const NO_ENTRIES: ReadonlyArray<Entry> = [];
 
-/** The routed thread's documents and transcript, empty until its view is the routed thread's. */
 interface ThreadRecords {
   readonly docs: Readonly<Record<string, Schema.Json>>;
   readonly entries: ReadonlyArray<Entry>;
 }
 
-/** The open thread's documents and transcript, once the thread page holds the routed thread. */
 export interface WorkThreadInput extends ThreadRecords {
   readonly threadId: ThreadId;
 }
 
-/** What the work panel is read from: the route, the shell, and the open thread's records. */
 export interface WorkSource {
   readonly route: AppRoute;
   readonly shell: Option.Option<ShellSnapshot>;
@@ -147,11 +126,6 @@ const deriveInputs = (
     : Option.none();
 };
 
-/**
- * What the panel shows for the routed thread; none off a thread's page, or for a thread with no
- * parent, no child and no workflow. The thread page's documents count only once they are the
- * routed thread's.
- */
 export const workInputsOf = (source: WorkSource): Option.Option<WorkInputs> => {
   const { route } = source;
 
@@ -200,16 +174,11 @@ export const workInputsOf = (source: WorkSource): Option.Option<WorkInputs> => {
   return inputs;
 };
 
-// ---------------------------------------------------------------------------------------------
-// Pieces
-
-/** A status mark in its tone: the only colour the panel and the button draw. */
 export const mark = (h: H, tone: Tone, which: StatusMark = markOfTone(tone)) =>
   h.span
     .class(classNames("inline-flex shrink-0", TONE_TEXT[tone]))
     .children(statusGlyph(h, which, "regular"));
 
-/** What the steps sum to: failed if one failed, at work while one is now, done when all are. */
 const stepsTone = (steps: ReadonlyArray<ChildStep>): Tone => {
   if (steps.some((step) => step.state === "failed")) {
     return "failed";
@@ -222,21 +191,14 @@ const stepsTone = (steps: ReadonlyArray<ChildStep>): Tone => {
   return steps.every((step) => step.state === "done") ? "done" : "neutral";
 };
 
-/** The header button's count: "2/4 steps" for a subagent's own page. */
 export const stepsCountText = (steps: ReadonlyArray<ChildStep>): string =>
   `${String(doneStepCount(steps))}/${String(steps.length)} steps`;
 
-// ---------------------------------------------------------------------------------------------
-// The header's button and the panel
-
-/** What the header's button and the panel are drawn from: the routed thread's inputs. */
 export interface WorkViewInputs {
   readonly inputs: Option.Option<WorkInputs>;
-  /** The window is `lg` or wider: the panel is a column beside the chat, not a modal sheet. */
   readonly isWide: boolean;
 }
 
-/** The header's button words: a subagent's steps, else its children, else its workflows. */
 export const workToggleText = (inputs: WorkInputs): string => {
   if (Option.isSome(inputs.steps)) {
     return stepsCountText(inputs.steps.value);
@@ -254,14 +216,12 @@ export const workToggleText = (inputs: WorkInputs): string => {
   return `${String(count)} ${count === 1 ? "workflow" : "workflows"}`;
 };
 
-/** The header's tone for the button's mark: the steps' sum, else whether any child is live. */
 const toggleTone = (inputs: WorkInputs): Tone =>
   Option.match(inputs.steps, {
     onSome: stepsTone,
     onNone: () => (inputs.lineage.active.length > 0 ? "working" : "neutral"),
   });
 
-/** The chat header's work button, for a thread with something to show; it shows or hides the panel. */
 export const workToggleView = (
   h: H,
   work: WorkState,

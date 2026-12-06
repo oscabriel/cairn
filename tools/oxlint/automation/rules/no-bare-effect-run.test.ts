@@ -1,8 +1,3 @@
-// Judges `automation/no-bare-effect-run` on every way a bare run can be written (`Effect.runPromise`
-// through the barrel, a renamed `Effect`, the `effect/Effect` namespace, the barrel as a namespace,
-// a named import, a reference passed on, a context form or `runnerOf` over `Context.empty()`) and on
-// the runs it must leave alone: the `*With` forms over a real context, and other modules' `run*`.
-
 import { assert, describe, it } from "@effect/vitest";
 import { RuleTester } from "oxlint/plugins-dev";
 
@@ -19,16 +14,13 @@ const cases: RuleTester.TestCases = {
     `${effect}const run = Effect.runPromiseWith(context);\nconst p = run(e, { signal });`,
     `${effect}const f = Effect.runForkWith(context)(e);`,
     `${effect}const x = Effect.runSyncExitWith(context)(e);`,
-    // Not Effect's module.
     'import { Effect } from "./Local.ts";\nconst p = Effect.runPromise(e);',
     "const p = runtime.runPromise(e);",
     "const p = ManagedRuntime.runPromise(e);",
     'import { runPromiseWith } from "effect/Effect";\nconst p = runPromiseWith(context)(e);',
-    // A context that is not empty, and another module's `empty`.
     "const run = runnerOf(context);",
     `${effect}import { Option } from "effect";\nconst run = Effect.runPromiseWith(Option.empty());`,
     'import { Context } from "./Local.ts";\nconst run = runnerOf(Context.empty());',
-    // A property named like a bare run, on something that is not Effect's module.
     "const run = { runPromise: 1 };\nconst x = run.runPromise;",
   ],
   invalid: [
@@ -68,7 +60,6 @@ const cases: RuleTester.TestCases = {
       code: 'import { runPromise as go } from "effect/Effect";\nconst p = go(e);',
       errors: [{ messageId: "bareRun", data: { method: "runPromise" } }],
     },
-    // A bare run passed on rather than called, by reference or by name.
     {
       code: `${effect}const go = Effect.runPromise;\nawait go(e);`,
       errors: [{ messageId: "bareRun", data: { method: "runPromise" } }],
@@ -81,12 +72,10 @@ const cases: RuleTester.TestCases = {
       code: 'import { runFork } from "effect/Effect";\npromise.then(runFork);',
       errors: [{ messageId: "bareRun", data: { method: "runFork" } }],
     },
-    // Through the barrel as a namespace.
     {
       code: 'import * as Fx from "effect";\nconst p = Fx.Effect.runPromise(e);',
       errors: [{ messageId: "bareRun", data: { method: "runPromise" } }],
     },
-    // A context form, or Cairn's runner, over an empty context.
     {
       code: 'import { Context, Effect } from "effect";\nconst p = Effect.runPromiseWith(Context.empty())(e);',
       errors: [

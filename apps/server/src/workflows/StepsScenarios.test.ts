@@ -1,13 +1,3 @@
-// The steps scenarios (workflows note W8, surfaces note S7): a workflow runs on a real pi-durable
-// Harness over the kit's faux model (WorkflowTestKit.ts) while its launching thread is watched the
-// way the thread stream watches it (the conversation plus its `cairn.workflows` document, as
-// `PiDurableHarness.watch` merges them). Every revision goes through the wire projector and a
-// client built on @cairn/client-logic's ThreadView applies the frames; after each frame the client
-// must hold the projection of that revision, its ledger must decode whole, and the steps panel read
-// from it (`WorkflowSteps.ts`) must keep the panel's rules: phases only grow and keep their order, a
-// phase moves pending, running, done and never back, and a node never leaves an ended status.
-// The scripted harness has no workflows, so these run on pi-durable only, as the ledger suite does.
-
 import { applyThreadStreamItem } from "@cairn/client-logic/ThreadView";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import {
@@ -50,7 +40,6 @@ const context = BACKGROUND_CONTEXT;
 
 const WF = "wf-1";
 
-/** What the client's steps panel showed after one frame. */
 interface Frame {
   readonly seq: number;
   readonly groups: ReadonlyArray<WorkflowGroup>;
@@ -62,13 +51,11 @@ const unwrap = <A, E>(result: Result.Result<A, E>, what: string): A => {
   return Result.getOrThrow(result);
 };
 
-/** One revision the watches delivered: the merged view and the brain's own ledger in it. */
 interface Revision {
   readonly view: PiConversationView;
   readonly ledger: Readonly<WorkflowsState> | null;
 }
 
-/** How many nodes the brain's ledger holds. */
 const ledgerNodeCount = (ledger: Readonly<WorkflowsState> | null): number => {
   let count = 0;
 
@@ -79,7 +66,6 @@ const ledgerNodeCount = (ledger: Readonly<WorkflowsState> | null): number => {
   return count;
 };
 
-/** Every node row of a group: phased, then unphased. */
 const nodesOf = (group: WorkflowGroup) => [
   ...group.phases.flatMap((phase) => phase.members),
   ...group.unphasedNodes,
@@ -88,10 +74,6 @@ const nodesOf = (group: WorkflowGroup) => [
 const panelNodeCount = (groups: ReadonlyArray<WorkflowGroup>) =>
   groups.flatMap(nodesOf).length;
 
-/**
- * Runs `source` as an approved launch while watching the root thread, then replays every revision
- * the watches delivered through the wire projector into a client, checking it after each frame.
- */
 const playSteps = (source: string) =>
   Effect.gen(function* () {
     const parts = yield* kitParts({
@@ -134,7 +116,6 @@ const playSteps = (source: string) =>
       let latest = watch.value;
       let ledger = docWatch.value;
 
-      // As `PiDurableHarness.watch` merges them: the newest view with the newest ledger beside it.
       const merged = (): Revision => ({
         view:
           ledger === null
@@ -169,7 +150,6 @@ const playSteps = (source: string) =>
       await runScript(brain, source, "run-1", context);
       await brain.harness.waitForIdle(context);
 
-      // The node watcher may end the row after the thread is idle; wait for it.
       const until = performance.now() + testLimit(5000);
 
       while (performance.now() < until) {
@@ -265,7 +245,6 @@ const PHASE_RANK: Record<PhaseState, number> = {
   done: 2,
 };
 
-/** Ranks a node's status: queued, then live, then ended; an ended status is final. */
 const nodeRank = (status: NodeStatus) => {
   if (status === "queued") {
     return 0;
@@ -274,7 +253,6 @@ const nodeRank = (status: NodeStatus) => {
   return isEndedNodeStatus(status) ? 2 : 1;
 };
 
-/** Every rule a frame must keep against the frame before it; the broken ones, as text. */
 const ruleBreaks = (frames: ReadonlyArray<Frame>): ReadonlyArray<string> => {
   const breaks: Array<string> = [];
 
@@ -350,7 +328,6 @@ const ruleBreaks = (frames: ReadonlyArray<Frame>): ReadonlyArray<string> => {
 const workflow = (phases: ReadonlyArray<string>, body: string) =>
   `export const meta = {\n  name: "steps-flow",\n  description: "A steps scenario",\n  phases: [${phases.map((title) => `{ title: "${title}" }`).join(", ")}],\n};\n${body}`;
 
-/** The panel's phases of the one workflow on the last frame: title, state, label, settled of all. */
 const lastPhases = (frames: ReadonlyArray<Frame>) =>
   (frames.at(-1)?.groups[0]?.phases ?? []).map((phase) => [
     phase.title,
@@ -359,7 +336,6 @@ const lastPhases = (frames: ReadonlyArray<Frame>) =>
     `${String(phase.settledCount)}/${String(phase.members.length)}`,
   ]);
 
-/** Whether some frame showed `title` in `state`. */
 const sawPhase = (
   frames: ReadonlyArray<Frame>,
   title: string,
@@ -396,7 +372,6 @@ return { found, review, wrap };`
         assert.deepStrictEqual(ruleBreaks(frames), []);
         assert.isAbove(frames.length, 10, "too few frames to judge");
 
-        // The declared phases show before anything runs, the run-time one only once reached.
         assert.deepStrictEqual(
           (frames[0]?.groups[0]?.phases ?? []).map((phase) => [
             phase.title,
@@ -434,7 +409,6 @@ return { found, review, wrap };`
 
         assert.isDefined(group);
         assert.strictEqual(group.workflow.state, "finished");
-        // Parallel nodes take their index in dispatch order, which the race decides.
         const gathered = group.phases[0]?.members ?? [];
 
         assert.deepStrictEqual(

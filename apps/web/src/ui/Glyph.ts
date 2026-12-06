@@ -1,8 +1,3 @@
-// Glyphs: the status marks (the surfaces note's StatusMark: a busy spinner, a needs-you dot, a check,
-// a failure, a dashed todo) and any Phosphor icon, drawn in the current ink so the caller's tone
-// colours them. A glyph is decoration: it is hidden from assistive technology, so its meaning must
-// also be in words beside it (a status chip's word, a button's label or `aria-label`).
-
 import type { Html } from "effect/ui/html";
 
 import { icon } from "../composer/Icon.ts";
@@ -20,7 +15,6 @@ import {
 } from "./Phosphor.ts";
 import type { Tone } from "./Tone.ts";
 
-/** A status mark. */
 export type StatusMark =
   | "busy"
   | "needs"
@@ -31,7 +25,6 @@ export type StatusMark =
   | "info"
   | "warning";
 
-/** Every status mark, in the order the catalogue shows them. */
 export const STATUS_MARKS: ReadonlyArray<StatusMark> = [
   "busy",
   "needs",
@@ -43,7 +36,6 @@ export const STATUS_MARKS: ReadonlyArray<StatusMark> = [
   "warning",
 ];
 
-/** A glyph's size: `small` sits in 12 px text, `regular` in 13 to 14 px text, `large` alone. */
 export type GlyphSize = "small" | "regular" | "large";
 
 const SIZE: Readonly<Record<GlyphSize, string>> = {
@@ -74,13 +66,8 @@ const MARK_OF_TONE: Readonly<Record<Tone, StatusMark>> = {
   done: "done",
 };
 
-/** The mark a tone shows when its caller names none. */
 export const markOfTone = (tone: Tone): StatusMark => MARK_OF_TONE[tone];
 
-/**
- * A Phosphor icon as a glyph: `name` is its icon name (`circle-check`), carried as `icon-<name>`.
- * Hidden from assistive technology.
- */
 export const glyph = <Msg>(
   h: Html.H<Msg>,
   node: IconNode,
@@ -91,11 +78,6 @@ export const glyph = <Msg>(
 const STOP_PATH =
   "M3.5 2h5A1.5 1.5 0 0 1 10 3.5v5A1.5 1.5 0 0 1 8.5 10h-5A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2Z";
 
-/**
- * The one Stop glyph (U-3): a filled rounded square, 12 px, in the current ink. The composer's Stop
- * and the work panel's row Stops draw it, so Stop looks alike wherever it is offered. Hidden from
- * assistive technology: its button says Stop in words.
- */
 export const stopGlyph = <Msg>(h: Html.H<Msg>) =>
   h.svg
     .attrs({
@@ -109,10 +91,6 @@ export const stopGlyph = <Msg>(h: Html.H<Msg>) =>
     .class("shrink-0")
     .children(h.path.attr("d", STOP_PATH));
 
-/**
- * A status mark. The busy spinner turns only when motion is allowed; under reduced motion it is a
- * still ring with its gap, which reads as busy beside its word.
- */
 export const statusGlyph = <Msg>(
   h: Html.H<Msg>,
   mark: StatusMark,

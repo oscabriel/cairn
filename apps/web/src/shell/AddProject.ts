@@ -1,13 +1,3 @@
-// The add-project picker, opened by the rail's + bubble and the hero's Add project: a folder on the
-// Beelink, typed or browsed to, becomes a project. It is the sheet in its dialog shape: a
-// sheet from the bottom edge on a phone, from `md` a dialog under the top of the window, which
-// takes focus on its first control (not the field, so a phone's keyboard stays down while the user
-// browses). The listing comes from `projects.browse` (folders only, under the home folder); a folder
-// entered (a row) or Up lists it and makes it the one to add. Every row and button is at
-// least `--hit-target` tall on a coarse pointer. Its own chunk: the shell loads
-// `AddProjectDialog` with `Component.lazy` (`Layout.ts`), and it hands every Message back to the
-// shell.
-
 import type { BrowseResult } from "@cairn/protocol/Projects";
 import { Option, Schema } from "effect";
 import { Html, HtmlKeyboard } from "effect/ui/html";
@@ -30,7 +20,6 @@ import { folderOf } from "./Derived.ts";
 import { Message } from "./Message.ts";
 import { AddProjectState, FolderListing } from "./Model.ts";
 
-/** The picker's id; its dialog's and its title's ids derive from it. */
 const ADD_PROJECT_ID = "add-project";
 
 const FIELD_ID = "add-project-folder";
@@ -135,7 +124,6 @@ const listing = (h: Html.H<Message>, state: AddProjectState) =>
       })
     );
 
-/** Enter in the field adds the folder typed. */
 const SUBMIT_KEYS = HtmlKeyboard.shortcuts([
   { key: "Enter", message: Message.SubmittedAddProject(), whileTyping: true },
 ]);
@@ -223,7 +211,6 @@ const actions = (h: Html.H<Message>, state: AddProjectState) => [
   ),
 ];
 
-/** The picker for `state`, at `placement`. */
 export const addProjectSheet = (
   h: Html.H<Message>,
   state: AddProjectState,
@@ -235,7 +222,6 @@ export const addProjectSheet = (
     {
       ...sheetDefaults<Message>(ADD_PROJECT_ID, "Add project"),
       kind: "dialog",
-      // The listing scrolls on its own inside the sheet's body.
       layout: "fill",
       role: "dialog",
       onClose: Message.ClickedCancelAddProject(),
@@ -250,7 +236,6 @@ export const addProjectSheet = (
     actions(h, state)
   );
 
-/** The picker, while it is open; nothing otherwise. */
 export const addProjectPicker = (
   h: Html.H<Message>,
   addProject: Option.Option<AddProjectState>,
@@ -261,12 +246,10 @@ export const addProjectPicker = (
     onSome: (state) => addProjectSheet(h, state, placement),
   });
 
-/** What the shell gives the picker: its state while it is open. */
 export const AddProjectProps = Schema.Struct({ state: AddProjectState });
 
 export type AddProjectProps = typeof AddProjectProps.Type;
 
-/** The picker over the page, as its own chunk; every Message it sends goes back to the shell. */
 export const AddProjectDialog = Html.component({
   name: "AddProjectPicker",
   props: AddProjectProps,

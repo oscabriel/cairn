@@ -1,29 +1,3 @@
-# Cairn's brain as a user unit (ADR 0022). Linked into ~/.config/systemd/user by ops/cairn/install.sh;
-# ops/cairn/deploy.sh checks a commit out into the live worktree and restarts it.
-#
-# KillMode=mixed sends SIGTERM to the brain alone, which closes the pi-durable Harness before it exits;
-# only then does systemd SIGKILL what is left in the cgroup (claude children, tool commands). With
-# control-group, SIGTERM would reach the children first and their turns would fail mid-close.
-# StartLimitIntervalSec=0 keeps kill judges and crash loops from parking the unit; the stepped
-# RestartSec is the back-off for a brain that cannot boot, and pi-durable's own guard parks tasks.
-# Node exits 130 on SIGTERM (NodeRuntime.runMain), which is a clean stop.
-# MemoryHigh is a soft ceiling: past it the kernel reclaims harder and records pressure, nothing is
-# killed. There is no MemoryMax, because an OOM kill of the brain or a claude child mid-turn is a
-# worse hang than the memory. The brain logs `brain memory peak` (MemoryWatch.ts) to time a peak.
-# PATH here is a floor for a machine without brain.env: install.sh writes the user's login PATH there,
-# and EnvironmentFile comes after Environment, so thread tools see the user's toolchains (T28).
-# CAIRN_BACKUP_COPY_DIR, unset by default, is set in brain.env when wanted: a second copy folder off
-# the NVMe that each daily rolling copy of brain.sqlite and cairn.sqlite is also written to, newest
-# three kept (ADR 0016). Name a subfolder inside the NAS share, never the share's mount point: the
-# brain never makes the folder, so while the share is not mounted the subfolder is missing and the
-# write fails, where an empty mount point would take the copies onto the NVMe. The copies hold the
-# sign-in tokens (Claude, Codex, the Executor grant), so the brain writes them 0600 and the folder
-# must be readable by the owner only; many NAS shares ignore file modes, so set it on the share.
-# Only copies go there, never a live store. A failed write is logged at warning and tried again
-# within the hour; a write that hangs is left to finish in the background, logged each hour it
-# still runs, and never holds the brain or its local copies.
-# Executor runs in Docker (stacks/home.ts, ADR 0057), which a user unit cannot be ordered after.
-# The brain does not wait for it: Executor's link checks again every 30 s while it is unreachable.
 [Unit]
 Description=Cairn brain
 After=network-online.target

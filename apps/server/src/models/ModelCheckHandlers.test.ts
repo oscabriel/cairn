@@ -1,8 +1,3 @@
-// `models.check` over the stubs, as `Handlers.ts` layers them, against the faux brain's catalog and
-// a migrated in-memory `cairn.sqlite`: a model the faux brain offers resolves at its level; a model
-// the catalog lacks is blocked as unknown; a role name is blocked as removed (ADR 0043); a spec that
-// is no spec is blocked as invalid; a failed read of the catalog answers `Unavailable`.
-
 import { ModelCheck } from "@cairn/protocol/ModelSpecs";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { assert, describe, it } from "@effect/vitest";
@@ -34,7 +29,6 @@ const Resolution = ModelCheck.fields.resolution.pipe(
   Schema.toTaggedUnion("_tag")
 );
 
-/** Specs whose catalog cannot be read. */
 const Broken = Layer.mock(ModelSpecs)({
   check: () =>
     Effect.fail(

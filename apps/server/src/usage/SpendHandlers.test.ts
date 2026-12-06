@@ -1,9 +1,3 @@
-// `budget.declare` (ADR 0047) over the budget guard's test world (`BudgetTestKit.ts`: the real book,
-// ledger, `Budgets` and guard, in-memory sources, a seam that records stops): a thread budget the
-// user sets stops the thread and its subtree at its line, as a brief's budget does, and asks a
-// raise; a thread the shell does not hold is `NotFound`. `budget.get` reads the line a declare would
-// replace, so the form that changes it starts from it.
-
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Ref, Result } from "effect";
@@ -50,14 +44,12 @@ describe("budget.declare", () => {
         const sources = yield* SourcesScript;
         const feed = yield* SpendScript;
 
-        // Under the line nothing stops.
         yield* feed.commit(2, Option.some(CHILD), {
           responses: [{ modelKey: FREE_KEY, usage: usageOf({ input: 60 }) }],
         });
         yield* settle;
         assert.deepStrictEqual(yield* Ref.get(guard.stops), []);
 
-        // The child's next response crosses the root's line: both stop, once, and a raise is asked.
         yield* feed.commit(2, Option.some(CHILD), {
           responses: [
             { modelKey: FREE_KEY, usage: usageOf({ input: 60 }) },
@@ -68,7 +60,6 @@ describe("budget.declare", () => {
 
         assert.isTrue(
           yield* eventually(
-            // The declare is the scope's first epoch.
             Effect.map(Ref.get(sources.raises), (raises) =>
               raises.has(`${ROOT} 1`)
             )
@@ -132,7 +123,6 @@ describe("budget.get", () => {
           Result.succeed({ budget: Option.some(tokenBudget(100)) })
         );
 
-        // The child has no line of its own: the root's binds it.
         assert.deepStrictEqual(
           yield* read(CHILD),
           Result.succeed({ budget: Option.none() })

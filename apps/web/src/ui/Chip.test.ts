@@ -1,7 +1,3 @@
-// Scene tests for the chips: a plain chip shows its tone, label and count; a toggle chip says
-// whether it is pressed, sends its message and is a touch target; a status chip always carries its
-// mark and its word, and thread labels map onto the token tones.
-
 import { THREAD_LABELS } from "@cairn/client-logic/ThreadState";
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
@@ -56,11 +52,9 @@ const draw = (h: Html.H<Message>) => [
   }),
 ];
 
-/** The element `testId` names, when it also carries the class token `name`. */
 const withClass = (testId: string, name: string) =>
   Locator.and(Locator.testId(testId), Locator.className(name));
 
-/** `locator`'s matches inside the element `testId` names. */
 const within = (testId: string, locator: Locator.Locator) =>
   Locator.inside(Locator.testId(testId), locator);
 

@@ -1,10 +1,3 @@
-// Stopping a workflow or one node (ADR 0012 as amended, workflows note W6), on a real pi-durable
-// Harness with the code mode, workflows and results extensions over the kit's faux model
-// (WorkflowTestKit.ts): the stopped node is null to the script and keeps a receipt of its spend, a
-// whole-workflow stop ends the row `stopped` with nothing more dispatched, an approved workflow
-// stopped before its script runs never runs, and a node held in a wait deaf to its signal stops at
-// once because the node tools poll it (the deaf control waits the hold out).
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage } from "@earendil-works/pi-durable";
@@ -51,7 +44,6 @@ const THREAD = ThreadId.make("01900000-0000-7000-8000-000000000001");
 const workflow = (body: string) =>
   `export const meta = {\n  name: "stop-kit",\n  description: "A kit workflow to stop",\n  phases: [{ title: "Fan" }],\n};\n${body}`;
 
-/** Three nodes at once, b the longest, then d. */
 const FAN = workflow(`phase("Fan");
 const [a, b, c] = await parallel([
   () => agent("node:a ms=300", { label: "a" }),
@@ -62,7 +54,6 @@ const d = await agent("node:d ms=100", { label: "d" });
 const spent = await budget.spent();
 return { a, b, c, d, spent };`);
 
-/** One brain over memory storage, with the launch of `source` planted on its root thread. */
 const kit = (
   source: string,
   options: {
@@ -123,7 +114,6 @@ const ledgerOf = async (brain: KitBrain): Promise<Readonly<WorkflowsState>> =>
     items: {},
   };
 
-/** The workflow's row, if planted. */
 const rowOf = async (
   brain: KitBrain
 ): Promise<WorkflowItemState | undefined> => {
@@ -132,7 +122,6 @@ const rowOf = async (
   return ledger.items[WF];
 };
 
-/** Waits until `found` answers something for the ledger, within `eventually`'s deadline. */
 const waitFor = async <A>(
   brain: KitBrain,
   found: (row: Readonly<WorkflowItemState> | undefined) => A | undefined
@@ -152,7 +141,6 @@ const nodeNamed = (
 ): NodeItemState | undefined =>
   Object.values(row?.nodes ?? {}).find((node) => node.label === label);
 
-/** Waits until node `label` runs, and answers its row. */
 const running = async (brain: KitBrain, label: string) =>
   await waitFor(brain, (row) => {
     const node = nodeNamed(row, label);
@@ -160,7 +148,6 @@ const running = async (brain: KitBrain, label: string) =>
     return node?.state === "running" ? node : undefined;
   });
 
-/** Waits until the workflow ended and the thread is idle, and answers its row. */
 const ended = async (brain: KitBrain): Promise<WorkflowItemState> => {
   await brain.harness.waitForIdle(context);
 
@@ -174,10 +161,8 @@ const starts = (effects: ReadonlyArray<WorkEffect>, what: WorkEffect["what"]) =>
 
 const kindOf = (outcome: StopOutcome) => outcome.kind;
 
-/** A stop's signal, made outside Effect code: a node tool's `context.abortSignal` stands in here. */
 const stopper = () => new AbortController();
 
-/** How `untilStopped` ended: `settled`, or the message it rejected with. */
 const endingOf = (signal: AbortSignal, work: Promise<number>) =>
   Effect.flatMap(durableRunner, (run) =>
     Effect.tryPromise({
@@ -284,7 +269,6 @@ describe("workflow stop on pi-durable", () => {
         });
 
         assert.strictEqual(kindOf(outcome.stopped), "aborted");
-        // A second stop is harmless: the row has ended, or its task carries the mark already.
         assert.include(["ended", "aborted"], outcome.again.kind);
 
         const { row, result } = outcome;
@@ -301,8 +285,6 @@ describe("workflow stop on pi-durable", () => {
         assert.deepStrictEqual(starts(effects, "start"), ["a", "b", "c", "d"]);
         assert.deepStrictEqual(starts(effects, "done"), ["a", "c", "d"]);
 
-        // The stopped node's child spoke before the stop: its receipt keeps that, and the
-        // workflow's spend and the script's budget reading count it.
         const receipt = b?.receipt ?? null;
 
         assert.isNotNull(receipt);
@@ -477,7 +459,6 @@ describe("workflow stop on pi-durable", () => {
 describe("abort polling in the node tools", () => {
   const HOLD_MS = 3000;
 
-  /** Stops node b while it is held after its reserve; answers how long the stop took. */
   const stopHeld = (faults: WorkflowFaultSet) =>
     Effect.gen(function* () {
       const { brain, effects } = yield* kit(FAN, {

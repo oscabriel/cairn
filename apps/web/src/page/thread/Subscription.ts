@@ -1,10 +1,3 @@
-// The thread page's Subscriptions. The stream: `thread.subscribe` for the shown thread, opened while
-// the root's client exists and opened again for every new epoch, every new watch number and every
-// new thread; each subscription starts with a fresh snapshot. The props: a props change never
-// reaches `update`, so a Subscription keyed on the props `inform` reads sends `ChangedProps` once
-// per change, and `inform` brings the Model up to them. Its first run, at mount, finds the Model
-// `init` already informed, so it changes nothing.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Cause, Effect, Option, Predicate, Stream } from "effect";
 import { Subscription } from "effect/ui";
@@ -27,7 +20,6 @@ const isMissing = (cause: Cause.Cause<unknown>): boolean =>
     Predicate.isTagged(failure, "NotFound")
   );
 
-/** One subscription to `threadId`'s stream, its Messages stamped with `epoch` and `watch`. */
 const threadStream = (
   threadId: ThreadId,
   epoch: number,
@@ -61,14 +53,12 @@ const threadStream = (
         )
       )
     ).pipe(
-      // No client for this epoch yet: the next epoch or watch opens the stream again.
       Effect.catchTag("ConnectionUnavailable", () =>
         Effect.succeed(Stream.empty)
       )
     )
   );
 
-/** The deps of the stream Subscription: the shown thread, the epoch, its client and the watch. */
 const streamDeps = (
   model: ThreadPageModel
 ): ReadonlyArray<Subscription.Dep> => [
@@ -78,7 +68,6 @@ const streamDeps = (
   model.watch,
 ];
 
-/** The deps of the props Subscription: every prop `inform` reads. */
 const propsDeps = (props: PageContext): ReadonlyArray<Subscription.Dep> => [
   Option.getOrNull(props.threadId),
   props.epoch,
@@ -87,15 +76,12 @@ const propsDeps = (props: PageContext): ReadonlyArray<Subscription.Dep> => [
   props.toggleDiffSeq,
 ];
 
-/** The key of the Subscription that streams the thread `model` shows. */
 export const streamSubscriptionKey = (model: ThreadPageModel): string =>
   Subscription.keyOf("thread-page/stream", streamDeps(model));
 
-/** The key of the Subscription that sends `ChangedProps` for `props`. */
 export const propsSubscriptionKey = (props: PageContext): string =>
   Subscription.keyOf("thread-page/props", propsDeps(props));
 
-/** The page's Subscriptions: the thread stream, and its props' changes. */
 export const subscriptions = (
   model: ThreadPageModel,
   props: PageContext

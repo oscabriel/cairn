@@ -1,6 +1,3 @@
-// A looped workflow for the dry-run judge: each round hunts for bugs the earlier rounds missed and
-// verifies what it found, until a round comes back empty. How many rounds run depends on what the
-// nodes answer, so a dry run cannot count them: it must stop at its cap and say "at least".
 export const meta = {
   name: "hunt-until-dry",
   description: "Hunt for bugs round after round until a round finds nothing new",

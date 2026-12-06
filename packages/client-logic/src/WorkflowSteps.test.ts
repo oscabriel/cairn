@@ -1,32 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, packages/client-runtime/src/state/subagentRuntime.test.ts
-// ("projectedSubagentsToRuntime workflow expansion", "deriveWorkflowGroups over a dynamic workflow",
-// and the headline case of "resolveWorkflowOpening") at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92.
-// Kept: members grouped under their phases with settled counts, a run-time phase, one phase per
-// title whichever names it first, unphased members kept with their workflow and prototype names as
-// ids, a member's end apart from its duration, unfinished members taking an ended workflow's ending,
-// and the headline's tally. Changed: Cairn's ledger rows read from a `cairn.workflows` document, an
-// ended workflow ends live nodes `stopped` or `failed`, never `done`. Added: the phase label of
-// ThreadLineageWorkflowRow.tsx, refused nodes, lenient decoding, workflow order, totals and the
-// log. Not ported: plain subagents, the retry count (the record's `attempt` is shown as is), the
-// workflow opening's script detection.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import type { NodeState, WorkflowState } from "@cairn/protocol/Workflows";
 import { assert, describe, it } from "@effect/vitest";
 import { Option, Predicate } from "effect";
@@ -41,23 +12,19 @@ import {
 } from "./WorkflowSteps.ts";
 import type { WorkflowGroup } from "./WorkflowSteps.ts";
 
-/** A JSON object, as a document holds one. */
 interface Json {
   [key: string]: Schema.Json;
 }
 
-/** A ledger row: a JSON object keyed by its id. */
 interface Row extends Json {
   id: string;
 }
 
-/** The id `overrides` set, else `fallback`. */
 const idOf = (overrides: Json, fallback: string): string =>
   Predicate.isString(overrides.id) ? overrides.id : fallback;
 
 const START = Date.UTC(2026, 7, 1, 10, 0, 0);
 
-/** A ledger node row as the brain writes it; `overrides` replace fields. */
 const node = (index: number, overrides: Json = {}): Row => ({
   workflowId: "wf-1",
   key: null,
@@ -104,7 +71,6 @@ const receipt = (durationMs: number): Json => ({
   durationMs,
 });
 
-/** A ledger workflow row; `overrides` replace fields. */
 const workflow = (nodes: ReadonlyArray<Row>, overrides: Json = {}): Row => ({
   name: "probe-wf",
   description: "Run the alpha workflow",
@@ -380,7 +346,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
   it.each([false, true])(
     "keeps one phase per title, a node's phase landing first=%s",
     (nodeFirst) => {
-      // The prelude does not wait for phase(), so a node may name a phase the ledger lists later.
       const listed = workflow([node(1, { phase: "Review" })], {
         phases: nodeFirst
           ? phases("Alpha")
@@ -490,8 +455,6 @@ describe("reading the document", () => {
   });
 
   it("keeps a node whose asked model is no spec, showing the model it resolved to", () => {
-    // The brain writes the launching thread's model unchecked, and a catalog refreshed from a
-    // provider can hold an id the spec pattern does not take (here with a space).
     const group = only(
       groupsOf(
         workflow([

@@ -1,7 +1,3 @@
-// The goal service over the scripted harness's goals (`ScriptedGoals`): the same rules and the same
-// verdict writer as the deployed brain's (`goalBookOver`), a model judge on the model it names, or
-// the goal thread's. For the judges' scripted brains; a test double the deployed brain never loads.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Clock, Effect, Layer, Option } from "effect";
 
@@ -9,13 +5,11 @@ import { ScriptedGoals } from "../brain/ScriptedHarness.ts";
 import { GoalBook, goalBookOver, missing } from "./GoalBook.ts";
 import { applyBind, applyMark } from "./Verdicts.ts";
 
-/** The goal service over the scripted harness's goals. Needs `ScriptedGoals`. */
 export const ScriptedGoalBook = Layer.effect(
   GoalBook,
   Effect.gen(function* () {
     const goals = yield* ScriptedGoals;
 
-    /** One change through the verdict writer; a thread gone since it was read is missing. */
     const change = <A>(
       threadId: ThreadId,
       apply: (goal: Parameters<typeof applyBind>[0], at: number) => A

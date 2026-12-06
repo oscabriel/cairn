@@ -1,7 +1,3 @@
-// The upload stack for tests: every attachment service over a temporary directory and an in-memory
-// `cairn.sqlite` migrated through `0003_Attachments`, and a web handler that serves the upload and
-// attachment routes from the same services, so a test's requests and its direct calls see one store.
-
 import path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
@@ -25,14 +21,12 @@ import { UploadRoute } from "./UploadRoute.ts";
 import { UploadKeyFromFile } from "./UploadTokens.ts";
 import type { UploadTokens } from "./UploadTokens.ts";
 
-/** The migrations `cairn.sqlite` has once this package is wired, in their order. */
 export const attachmentMigrations = {
   "0001_Shell": Shell0001,
   "0002_Launches": Launches0002,
   "0003_Attachments": Attachments0003,
 };
 
-/** The services the upload routes and the attachment stage read. */
 export type AttachmentServices =
   | AttachmentIntake
   | AttachmentStore
@@ -40,16 +34,10 @@ export type AttachmentServices =
   | ImagePrepare
   | TextExtract;
 
-/** The attachment services alone, over whatever provides their config, files and database. */
 export const attachmentServices = AttachmentsLayer.pipe(
   Layer.provide(Layer.succeed(PhotonInWorker, false))
 );
 
-/**
- * The upload stack over `dir` (data under `dir/data`, the signing key under `dir/config`), with an
- * in-memory database. Photon runs on the calling thread. The key is file-backed, as the deployed
- * brain's is: `dir` is a temporary directory.
- */
 export const attachmentsTestLayer = (dir: string) =>
   attachmentServices.pipe(
     Layer.provide(UploadKeyFromFile),
@@ -63,7 +51,6 @@ export const attachmentsTestLayer = (dir: string) =>
     Layer.provideMerge(NodeServices.layer)
   );
 
-/** A finished boot: the upload route refuses uploads until `Health` is ready. */
 const bootedHealth = Layer.effect(
   Health,
   Effect.gen(function* () {
@@ -75,10 +62,8 @@ const bootedHealth = Layer.effect(
   })
 ).pipe(Layer.provide(Health.layer));
 
-/** A web request handler. */
 export type WebHandler = (request: Request) => Promise<Response>;
 
-/** The upload and attachment routes over the services in scope; disposed with the scope. */
 export const uploadHandler = Effect.gen(function* () {
   const context = yield* Effect.context<AttachmentServices>();
 
@@ -95,7 +80,6 @@ export const uploadHandler = Effect.gen(function* () {
   return handler satisfies WebHandler;
 });
 
-/** A route's answer: its status, headers and JSON body (none when empty or not JSON). */
 export interface RouteAnswer {
   readonly status: number;
   readonly headers: Headers;
@@ -121,10 +105,6 @@ const answer = async (response: Response): Promise<RouteAnswer> => {
   };
 };
 
-/**
- * POSTs `body` to `uploadPath`. By default the body is sent whole with its true length; a number
- * claims that `Content-Length` instead, and `"stream"` sends it as a stream with no length.
- */
 export const postUpload = (
   handler: WebHandler,
   uploadPath: string,
@@ -164,7 +144,6 @@ export const postUpload = (
     );
   });
 
-/** GETs `address` from the handler. */
 export const getAttachment = (handler: WebHandler, address: string) =>
   Effect.promise(
     async () =>

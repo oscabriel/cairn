@@ -1,9 +1,3 @@
-// A run whose end pi-durable committed while the shell row never heard of it (a kill between the
-// run's end and the projector's flush): the next boot's reconcile dates the row's end by the run's
-// own end, as the projector would have, so the boot after it never reads the turn's end checkpoint
-// as missed and adds an empty repair turn (after-review D1). A turn whose end checkpoint never
-// landed is still read as missed.
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,7 +49,6 @@ const isRunTerminal = (
 ): event is Extract<HarnessEvent, { readonly _tag: "RunTerminal" }> =>
   Predicate.isTagged(event, "RunTerminal");
 
-/** The production seam and brain over a temporary store, and the shell store beside them. */
 const brainLayer = (dataDir: string) =>
   PiDurableHarness.layerNoDeps.pipe(
     Layer.provide(CommitFeed.layerNoDeps),
@@ -77,7 +70,6 @@ const brainLayer = (dataDir: string) =>
     Layer.provideMerge(ProjectorSignals.layer)
   );
 
-/** An end checkpoint captured at `seconds`, epoch seconds. */
 const endCheckpoint = (
   turn: number,
   seconds: number,
@@ -160,8 +152,6 @@ describe("a run end the shell never committed", () => {
 
             const { runId, at } = ended.value;
 
-            // No projector ran: the row holds the run as started, as one whose end flush a kill
-            // cut off does, and the turn's end checkpoint landed when the run ended.
             const row = yield* rows.get(THREAD);
 
             assert.isTrue(Option.isSome(row));
@@ -181,12 +171,10 @@ describe("a run end the shell never committed", () => {
             const endedMillis = DateTime.toEpochMillis(at);
             const endedSeconds = Math.floor(endedMillis / 1000);
 
-            // The next boot comes later than the run's end, in a later second.
             const sinceSecond = (yield* Clock.currentTimeMillis) % 1000;
 
             yield* Effect.sleep(Duration.millis(2050 - sinceSecond));
 
-            // The next boot's projector, which never saw the run's events, reconciles the row.
             const projector = yield* Layer.build(ShellProjector.layer).pipe(
               Effect.provide(context),
               Effect.map((built) => Context.get(built, ShellProjector))
@@ -222,7 +210,6 @@ describe("a run end the shell never committed", () => {
               "a run end pi-durable dated was recorded as dated by the reconcile"
             );
 
-            // The boot after: the turn's end checkpoint covers the run, so no repair turn.
             assert.isFalse(
               missedRunEnd(
                 [endCheckpoint(1, endedSeconds, String(runId))],
@@ -231,8 +218,6 @@ describe("a run end the shell never committed", () => {
               "the turn whose end checkpoint landed would get an empty repair turn"
             );
 
-            // A turn whose end checkpoint never landed (the newest is the turn before, captured
-            // seconds earlier) is still repaired.
             assert.isTrue(
               missedRunEnd(
                 [endCheckpoint(1, endedSeconds - 2, "0")],

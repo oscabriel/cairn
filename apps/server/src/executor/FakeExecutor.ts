@@ -1,24 +1,3 @@
-// A fake Executor on 127.0.0.1, for the Executor tests and for every brain that must not hold the
-// real grant (`FakeExecutorLink`: dev and judges). It serves Executor's OAuth surface
-// (protected-resource and authorization-server metadata, dynamic registration, PKCE code and
-// rotating refresh grants, where a reused refresh token is `invalid_grant`) and its MCP endpoint in
-// model mode, answering JSON. Sessions and pending requests live in memory, as in Executor, so
-// `restart()` loses both. Apps:
-//
-// - `spike`: `mark {id}` asks for approval and appends a mark on accept; `marks` lists them;
-//   `form` asks for input; `hang` answers only when `release()` is called.
-// - `github`: `repos.get {path: {owner, repo}}` answers the repo's name at once;
-//   `issues.create {path, body}` asks for approval first.
-// - `executor` (only with `executorApp: true`): `apps.list`, Executor's own management tool.
-//
-// `execute` runs no code: it asks for one approval (a `spike.mark` of `from-program`) and
-// completes with the program echoed once accepted. With `programPauses` above 1, each accept runs
-// that round's mark and pauses again (`from-program-2`, ...) until the last round completes.
-//
-// Ported from cairn-v1, apps/server/test/fake-executor.ts at 1a5cd4a. Changed: a `github`
-// stand-in app, a hanging tool, counters for refreshes and refused refresh tokens, a grant seeded
-// without the consent page, the clock and randomness injected, and an Effect resource around the server.
-
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -49,7 +28,6 @@ interface Pending {
   readonly expiresAt: number;
 }
 
-/** A grant as `ops/executor/grant.ts` would have stored it. */
 export interface FakeGrant {
   serverUrl: string;
   clientInformation: { client_id: string };
@@ -61,73 +39,38 @@ export interface FakeGrant {
   };
 }
 
-/** What one fake Executor exposes to a test. */
 export interface FakeExecutorHandle {
-  /** `http://127.0.0.1:<port>`. */
   readonly origin: string;
-  /** The MCP URL of the scoped connection the grant is for. */
   readonly serverUrl: string;
   readonly state: {
-    /** How long an approval request stays answerable. */
     ttlMs: number;
-    /** Whether the connection includes Executor's own app. */
     executorApp: boolean;
-    /** Successful refresh grants. */
     refreshes: number;
-    /** Refresh tokens refused (`invalid_grant`), which Executor treats as theft. */
     invalidGrants: number;
-    /** When set, the next refresh answers this HTTP status instead: a token endpoint hiccup. */
     failTokenOnce: number | undefined;
-    /** When set, `initialize` requests are never answered: a connect that hangs. */
     hangInitialize: boolean;
-    /** When set, the next tool call answers this HTTP status instead: an Executor that is up but failing. */
     failCallOnce: number | undefined;
-    /** When set, OAuth discovery (`/.well-known/...`) is never answered: a sign-in that stalls. */
     hangDiscovery: boolean;
-    /** When set, the token endpoint is never answered: a code exchange or refresh that stalls. */
     hangToken: boolean;
-    /** How many approvals an `execute` program asks for, one after another (1 by default). */
     programPauses: number;
-    /** How many of the next client registrations are held, each until `releaseRegister()`. */
     holdRegisters: number;
-    /** Client registrations being held. */
     registersHeld: number;
-    /** `initialize` requests: one per MCP session opened. */
     sessionsOpened: number;
-    /** Content blocks every tool result carries after its JSON text, as Executor sends images and audio. */
     extraContent: Array<JsonRecord>;
-    /** Every tool call, in order. */
     readonly log: Array<{ tool: string; args: JsonRecord }>;
   };
-  /** The `spike.mark` calls that ran. */
   readonly marks: Array<string>;
-  /** Requests still waiting for an answer. */
   readonly pending: Map<string, Pending>;
-  /** A grant made without the consent page. */
   issueGrant(): FakeGrant;
-  /** What the user's browser does on the consent page: the code and state Executor redirects with. */
   consent(authorizationUrl: string): { code: string; state: string };
-  /** Executor restarts: every session and pending request is gone; grants stay. */
   restart(): void;
-  /** Executor goes down: it stops listening and drops every open connection. */
   stop(): void;
-  /** Revokes every access token, so the next request needs a refresh. */
   expireAccess(): void;
-  /** Revokes every refresh token too: the grant is gone and needs a sign-in. */
   revoke(): void;
-  /**
-   * The browser session that approved every grant so far expires. Executor ties each token to its
-   * approving session and refuses it at `/mcp` once that session expires, though a refresh still
-   * hands out new tokens, which carry the same session; only a new consent works again.
-   */
   endSessions(): void;
-  /** Answers every `spike.hang` call waiting. */
   release(): void;
-  /** Answers the oldest client registration being held. */
   releaseRegister(): void;
-  /** Drops every request `hangDiscovery` or `hangToken` stalled. */
   dropStalled(): void;
-  /** Calls to one tool. */
   calls(tool: string): ReadonlyArray<{ tool: string; args: JsonRecord }>;
 }
 
@@ -139,7 +82,6 @@ const decodeBody = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.MutableJson))
 );
 
-/** The value as a JSON object, or an empty one. */
 const recordOf = (value: Json | undefined): JsonRecord =>
   Option.getOrElse(decodeRecord(value), () => ({}));
 
@@ -194,7 +136,6 @@ const build = (now: () => number, mintToken: () => string) => {
   const ended = new Map<string, "answered" | "expired">();
   const marks: Array<string> = [];
 
-  /** Each authorization code's PKCE challenge, redirect and client. */
   const codes = new Map<
     string,
     { challenge: string; redirect: string; clientId: string }
@@ -202,7 +143,6 @@ const build = (now: () => number, mintToken: () => string) => {
 
   const accessTokens = new Set<string>();
   const refreshTokens = new Set<string>();
-  /** Each token's approving browser session, and the sessions that have expired. */
   const tokenSessions = new Map<string, number>();
   const endedSessions = new Set<number>();
   let approvals = 0;
@@ -230,7 +170,6 @@ const build = (now: () => number, mintToken: () => string) => {
     log: [],
   };
 
-  /** Tokens for `inherited`, the approval a refresh descends from, or for a new approval. */
   const issueTokens = (inherited?: number) => {
     if (inherited === undefined) {
       approvals += 1;
@@ -843,7 +782,7 @@ const build = (now: () => number, mintToken: () => string) => {
   };
 
   const server = createServer((request, response) => {
-    // oxlint-disable-next-line promise/prefer-await-to-then -- a listener cannot await; a request that fails is dropped
+    // oxlint-disable-next-line promise/prefer-await-to-then
     handle(request, response).catch(() => {
       response.destroy();
     });
@@ -927,7 +866,6 @@ const build = (now: () => number, mintToken: () => string) => {
   };
 };
 
-/** Starts a fake Executor on a free loopback port; it closes with the scope. */
 export const startFakeExecutor: Effect.Effect<
   FakeExecutorHandle,
   never,
@@ -936,7 +874,6 @@ export const startFakeExecutor: Effect.Effect<
   const clock = yield* Clock.Clock;
   const random = yield* Random.Random;
 
-  // Two draws of base-36 digits: unique enough for a fake's tokens, and fixed by `Random.withSeed`.
   const mintToken = () =>
     [random.nextDoubleUnsafe(), random.nextDoubleUnsafe()]
       .map((draw) => draw.toString(36).slice(2))
@@ -978,10 +915,6 @@ export const startFakeExecutor: Effect.Effect<
   };
 });
 
-/**
- * A link to a fake Executor on a free loopback port, with a grant in memory: dev and judge
- * brains. Never touches the deployed grant. Needs `ServerConfig`.
- */
 export const FakeExecutorLink = Layer.unwrap(
   Effect.gen(function* () {
     const fake = yield* startFakeExecutor;

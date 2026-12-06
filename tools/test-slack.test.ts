@@ -1,14 +1,9 @@
-// The test slack against a stand-in load: the load's value when no one names one, and the larger of
-// a named value and the load's otherwise, so load that arrives after the gate read it still
-// stretches the tests when Vitest reads it again.
-
 import os from "node:os";
 
 import { afterEach, assert, describe, it, vi } from "@effect/vitest";
 
 import { SLACK_VARIABLE, slackFromLoad, testSlack } from "./test-slack.ts";
 
-/** Pretends the one-minute load average is `perCore` times the cores. */
 const loadPerCore = (perCore: number) => {
   vi.spyOn(os, "loadavg").mockReturnValue([
     perCore * os.availableParallelism(),
@@ -47,7 +42,6 @@ describe("the test slack", () => {
   });
 
   it("rises to the load's when the load has passed the named value", () => {
-    // The gate named 1 at a quiet start; the load rose before the tests began.
     vi.stubEnv(SLACK_VARIABLE, "1");
     loadPerCore(3.2);
 

@@ -1,7 +1,3 @@
-// pi-ai's faux provider as the brain's models, for tests, judges and the dev server: the layer
-// (`FauxModels.layer`) gives a `ModelSource` whose only model is `faux/scripted`, and its handle,
-// through which a test scripts the answers. A test double: the deployed brain never loads it.
-
 import type { ModelRef } from "@cairn/protocol/Models";
 import type {
   Context as ModelContext,
@@ -24,27 +20,16 @@ import {
   ModelSource,
 } from "./ModelSource.ts";
 
-/** The provider and model the faux layer serves. */
 export const FAUX_MODEL: ModelRef = { provider: "faux", modelId: "scripted" };
 
-/** The faux provider behind `FauxModels.layer`, for scripting its answers. */
 export class FauxModels extends Context.Service<
   FauxModels,
   { readonly faux: FauxProviderHandle }
 >()("cairn/server/brain/FauxModels") {
-  /**
-   * pi-ai's faux provider as the only model, `faux/scripted`, streaming at `tokensPerSecond`, as
-   * the brain's `ModelSource`. Its handle is `FauxModels`, so a test scripts the answers.
-   */
   static readonly layer = (options: {
     readonly tokensPerSecond: number;
     readonly settings: HarnessSettings;
-    /** The model's display name; pi-ai shows the id when it is absent. */
     readonly name?: string;
-    /**
-     * The tokens each streamed delta carries; pi-ai's default is 3 to 5. A long answer then takes
-     * as long to stream but in fewer, larger deltas.
-     */
     readonly tokensPerDelta?: number;
   }) =>
     Layer.effectContext(

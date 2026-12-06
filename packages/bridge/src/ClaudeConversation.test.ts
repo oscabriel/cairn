@@ -1,8 +1,3 @@
-// The bridge end to end on a scripted Claude Code (`ClaudeSdk.layerTest`): tool-result routing,
-// steering, aborts, resume, fresh sessions, refusals, the watchdog, plan windows and the semaphore.
-// Ported in intent from cairn-v1 apps/server/test/{claude.test.ts, claude-resume.test.ts} at
-// 1a5cd4a56e84bfb187940428d144b584d2e084b0 (Cairn's own code).
-
 import type {
   AssistantMessage,
   Message,
@@ -154,7 +149,6 @@ const entry = (
   toolResultIds: ids.results ?? [],
 });
 
-/** The bridge on `scripts`, with transcripts already on disk when given. */
 const bridge = (
   scripts: ReadonlyArray<FakeScript>,
   sessions: ReadonlyMap<string, ReadonlyArray<SessionEntry>> = new Map()
@@ -211,7 +205,6 @@ const runs = Effect.gen(function* () {
 
 const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
 
-/** Gives the scheduler turns until `done` holds; the bridge's off-clock work (the realpath) ends. */
 const until = (done: Effect.Effect<boolean, never, ClaudeSdkScripts>) =>
   Effect.gen(function* () {
     while (!(yield* done)) {
@@ -225,7 +218,6 @@ const textOf = (prompt: Option.Option<PromptMessage>): string =>
     onSome: (message) => blocksText(message.blocks),
   });
 
-/** Answers its first prompt with "hi". */
 const answersHi: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -237,7 +229,6 @@ const answersHi: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Starts, then says nothing. */
 const goesQuiet: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -246,7 +237,6 @@ const goesQuiet: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Answers "hello" as chain entry u0, recorded in its transcript. */
 const saysHello: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -256,7 +246,6 @@ const saysHello: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Answers "again". */
 const saysAgain: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -265,7 +254,6 @@ const saysAgain: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Starts with an API key source: not a subscription child. */
 const paidChild: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -286,7 +274,6 @@ const paidChild: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Hits a spent five-hour window. */
 const planSpent: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -306,7 +293,6 @@ const planSpent: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Opens a message and stalls inside it. */
 const stalls: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -318,12 +304,6 @@ const stalls: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/**
- * Calls `mark` and writes the call's entry 110 ms later. Claude Code writes its transcript on a
- * 100 ms timer, after it has emitted the event and called the tool (spike 10); pi commits the stamp
- * on `done` and then runs the tool, so a `done` that went first left a window where a `kill -9`
- * stranded the stamp.
- */
 const writesLate: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -340,7 +320,6 @@ const writesLate: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Calls `mark` and never writes the call's entry. */
 const neverWrites: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -628,16 +607,11 @@ const blockB: ToolBlock = {
   uuid: "u1b",
 };
 
-/** pi's results for every call of `held`, in order. */
 const resultsFor = (held: AssistantMessage): ReadonlyArray<Message> =>
   held.content.flatMap((block) =>
     block.type === "toolCall" ? [toolResult(block.id, `r-${block.id}`)] : []
   );
 
-/**
- * Runs one turn of two parallel calls on `script`: pi's held reply, then its answer once both results
- * are delivered, and what each MCP call received.
- */
 const parallelTurn = (
   script: (
     io: Parameters<FakeScript>[0],
@@ -705,7 +679,6 @@ const parallelTurn = (
   );
 };
 
-/** Calls both tools at once, as Claude Code does, and records what each received in call order. */
 const callBoth = (
   io: Parameters<FakeScript>[0],
   received: Array<ClaudeToolResult>,
@@ -729,7 +702,6 @@ describe("parallel tool calls (seed 1)", () => {
           yield* io.emit(messageStart("m1"), ...toolBlock("m1", 0, blockA));
           yield* settle;
 
-          // Claude Code starts the first call as its block closes, before the next block streams.
           const first = yield* Effect.forkChild(io.callTool("mark", "toolu_a"));
 
           yield* settle;
@@ -779,7 +751,6 @@ describe("parallel tool calls (seed 1)", () => {
   );
 });
 
-/** Calls a tool, then gives up on it (Claude Code's MCP timeout) and answers without it. */
 const givesUpOnTheCall: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -841,7 +812,6 @@ describe("held rounds pi is not in", () => {
           yield* settle;
           yield* Effect.forkChild(io.callTool("mark", "toolu_a"));
           yield* settle;
-          // The second block only shows up after the first call ended the turn.
           yield* io.emit(...fallbackToolBlocks("m1", [blockB]));
           late.push(yield* io.callTool("mark", "toolu_b"));
 
@@ -912,7 +882,6 @@ describe("held rounds pi is not in", () => {
   });
 });
 
-/** Calls `mark` as chain entry u1, then waits on pi for good. */
 const holdsMark: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -951,7 +920,6 @@ describe("a held child with no provider call open", () => {
 
         const before = yield* claude.hasChild("conv-1");
 
-        // Steps, not one jump: the watchdog's 5 second sleep may not be registered yet.
         for (let step = 0; step < 29; step += 1) {
           yield* TestClock.adjust("1 minute");
           yield* settle;
@@ -1007,7 +975,6 @@ describe("a held child with no provider call open", () => {
 
         const killed = !(yield* claude.hasChild("conv-1"));
 
-        // The killed child flushed the bridge's own answer to the call into its transcript.
         yield* Ref.update(fake.sessions, (all) =>
           new Map(all).set(SCRIPT_SESSION, [
             entry("u1", "assistant", { uses: ["toolu_1"] }),
@@ -1015,7 +982,6 @@ describe("a held child with no provider call open", () => {
           ])
         );
 
-        // Past the idle time to live: the conversation itself is let go before pi answers.
         for (let step = 0; step < 11; step += 1) {
           yield* TestClock.adjust("1 minute");
           yield* settle;
@@ -1259,7 +1225,6 @@ const heldReply = () =>
     "u1"
   );
 
-/** A new process whose one child continues from `sessions`, recording its first prompt. */
 const afterRestart = (sessions: ReadonlyArray<SessionEntry>) => {
   const prompts: Array<string> = [];
 
@@ -1492,7 +1457,6 @@ describe("resume", () => {
           prompt.includes("[assistant]\nhello"),
           prompt.endsWith("</conversation-history>\nagain"),
         ]).toStrictEqual([true, true, true, true]);
-        // The only transcript is the one the new child's Claude Code wrote itself.
         expect([
           yield* Ref.get(fake.forks),
           [...(yield* Ref.get(fake.sessions)).keys()],
@@ -1546,9 +1510,6 @@ describe("refusals and failures", () => {
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(call([system, user("hi")]));
 
-      // The child has started once the fake records its run; from there everything runs on the
-      // test clock. One jump past the 90 second stall limit wakes the watchdog's 5 second ticks
-      // in order and ends the turn.
       yield* until(Effect.map(runs, (started) => started.length === 1));
       yield* settle;
       yield* TestClock.adjust("100 seconds");
@@ -1566,10 +1527,6 @@ describe("refusals and failures", () => {
   );
 });
 
-/**
- * One generic script per child, since children start in any order: a parent turn calls `mark` and
- * checks the result is its own; a child turn just answers. `active` counts scripts generating.
- */
 const generic =
   (
     active: Ref.Ref<number>,
@@ -1659,7 +1616,6 @@ describe("generation permits (J8)", () => {
 
           const permitsWhileHeld = yield* slots.generating;
 
-          // Every parent is held on its tool call; children must still get permits.
           const answers = yield* Effect.forEach(
             children,
             (name) => call([system, user(name)], {}, name),
@@ -1768,7 +1724,6 @@ describe("the live-child cap", () => {
   );
 });
 
-/** Starts, then exits mid-run. */
 const dies: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -1851,7 +1806,6 @@ describe("a tool result that arrives after a real abort", () => {
   );
 });
 
-/** Calls `mark` once, then answers "done" once pi sends the result. */
 const marksThenDone: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -1880,7 +1834,6 @@ describe("slot permits", () => {
         call([system, user("hi")], { signal: stopped.signal }, "conv-2")
       );
 
-      // The second call reaches the slot wait after off-clock work; wait for it, boundedly.
       for (
         let turn = 0;
         turn < 10_000 && (yield* slots.waiting).length === 0;
@@ -1923,7 +1876,6 @@ describe("slot permits", () => {
   );
 });
 
-/** Answers "hi", then stops reading its stdin. */
 const answersThenWedges: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -1944,7 +1896,6 @@ describe("a child that stops reading its stdin", () => {
           call([system, user("hi"), hi, user("more")])
         );
 
-        // Steps, not one jump: the watchdog's sleep may not be registered yet under load.
         for (
           let step = 0;
           step < 30 && next.pollUnsafe() === undefined;

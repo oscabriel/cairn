@@ -1,8 +1,3 @@
-// The model spec pattern: a `provider/model` whose model id may hold `@` (a Workers AI id such as
-// `@cf/meta/...`), `~`, `/` and `:` (OpenRouter's aliases and tiers, Bedrock's versions), with an
-// optional thinking suffix. The server's `ModelSpecs.test.ts` reads back every id pi-ai lists. A role name (`@worker`) is no spec: the
-// records that held one were migrated when roles were retired (ADR 0052), so nothing decodes one.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Schema } from "effect";
 

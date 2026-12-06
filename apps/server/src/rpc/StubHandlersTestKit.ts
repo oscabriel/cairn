@@ -1,8 +1,3 @@
-// A handler for every RPC that fails with a typed `Unavailable`, for tests that serve one domain's
-// handlers over a complete group: `Layer.mergeAll` keeps the last handler for a tag, so the domain's
-// layer, listed after `StubHandlers`, replaces its entries. Production never serves a stub: the
-// group in `Handlers.ts` is built from the real handlers only, so a missing one is a compile error.
-
 import { Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { Effect, Stream } from "effect";
@@ -16,7 +11,6 @@ const unary = (tag: string) => () => Effect.fail(unavailable(tag));
 
 const stream = (tag: string) => () => Stream.fail(unavailable(tag));
 
-/** Every RPC in `CairnRpcs`, each failing with `Unavailable`. */
 export const stubHandlers = {
   "session.hello": unary("session.hello"),
   "shell.subscribe": stream("shell.subscribe"),
@@ -71,7 +65,6 @@ export const stubHandlers = {
   "portal.start": unary("portal.start"),
 } as const;
 
-/** The stub table as a handler layer, to merge a domain's handlers over. */
 export const StubHandlers = CairnRpcs.toLayer(
   Effect.succeed(CairnRpcs.of(stubHandlers))
 );

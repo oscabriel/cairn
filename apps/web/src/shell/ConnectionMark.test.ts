@@ -1,8 +1,3 @@
-// Scene tests for the connection mark: its word and its waiting tone while the socket is not live,
-// and, while live, a visually hidden mark browser automation can still wait on, its state read
-// from `data-state` as the durability page reads it. The shell draws it in the chat header on every
-// page that has one.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -74,7 +69,6 @@ describe("the connection mark", () => {
   });
 });
 
-/** The shell on `route`, its connection in `state`. */
 const shellOn = (route: AppRoute, state: ConnectionState): ShellProps => ({
   shell: Option.some(SHELL),
   route,

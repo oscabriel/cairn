@@ -1,51 +1,3 @@
-// An independent, in-memory implementation of the harness seam that plays scripted model answers
-// (plan D14, ADR 0024). It is the deterministic backend for UI tests, screenshots and the dev
-// client, and the second side the replay conformance suite judges: it shares no code with
-// pi-durable's loop, only the seam, the wire projection and the shapes of pi-durable's view (entry
-// kinds, `pi.live`, `pi.inbox`, `pi.agent`, `pi.usage`, `cairn.approvals`, `cairn.subagents`,
-// `cairn.child`, `cairn.escalations`), so a client cannot tell the backends apart.
-//
-// Semantics it keeps, as the seam's contract states them:
-// - A run starts when an input arrives at an idle thread; inputs that arrive while it runs queue as
-//   steers (placed after the next tool round) or follow-ups (placed when the answer is final), or
-//   are refused with `thread_busy`.
-// - A stop ends the run as interrupted and keeps the queue; stop with `clearQueue` withdraws it too.
-// - A failed answer ends the run as failed and leaves the queue for the next input; `inspect`
-//   reports the failure until the next run starts, as pi-durable keeps `pi.live.runFailure`.
-// - A request id is admitted once per thread. Tools run in call order; a tool may ask for approval.
-// - A note (a write the model reads) is placed at once on an idle thread and at the next boundary
-//   of a running one, ahead of queued inputs; a run that ends by a stop or a failure places it too.
-// - State lives in `ScriptedStore`, which outlives a harness instance: a new instance over the same
-//   store is a restart, and resumes an interrupted run by asking the model again.
-// - `whenEnsured` subscribes to the events before it looks in the store, so an ensure that lands in
-//   between still wakes it.
-//
-// Subagents (ADR 0028, ADR 0027, docs/phase-2/notes/subagents.md sections 1 to 5):
-// - `subagent_spawn` records a brief (kind `brief`) and returns at once. Go starts the child in the
-//   answering critical section: a thread with a `cairn.child` link, an item in the parent's
-//   `cairn.subagents`, and a reporter for the rendered brief. Decline or Send back starts nothing
-//   and tells the parent with an input; Go tells it with a note.
-// - One reporter per input to a child: it admits the input under its request id, waits for the
-//   run that answers it, settles once per run, then writes the note and, by the parent's state,
-//   the wake, each under ids derived from the child and the settlement's `seq`. Reporters live in
-//   the store, so a restart resumes them where they stood and every write lands once.
-// - Wakes obey the parent: none for a quiet spawn or a user's steer to the child (unless the run
-//   that answered it also answered the parent's own input), none for a parent the user stopped or
-//   whose run failed, at most one queued while the parent runs. A typed result goes with the
-//   settlement of the run that accepted it only.
-// - A final answer settles the inputs its run placed, and a queued input it places goes on in a
-//   new segment of the same run, as pi-durable's final boundary settles them.
-// - A child's `ask_parent` question goes to the parent model as an input; `subagent_reply`
-//   answers or escalates it, and a parent run that ends with it still open escalates it. An
-//   escalation writes the child's record and a mirror in the parent in one critical section, and
-//   an answer to either settles both once. A child's approvals are never routed to the parent.
-// - A child's permission mode is the narrower of its own and its parent's, read at each ask, and
-//   `configure` refuses a child's widening.
-// - Stopping a parent leaves its children working unless the stop says `subagents: "stop"`, which
-//   also halts the parent while its last run had completed, so no stopped child wakes it.
-// The pi-durable side builds the same behaviour as its subagents extension; `SubagentFaults` can
-// break this one on purpose for the conformance suite's mutation check.
-
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 
@@ -243,18 +195,12 @@ import type { ProjectionMode } from "./ThreadWire.ts";
 
 type RunStatus = (typeof RunTerminal.Type)["status"];
 
-/** What the scripted model is asked: the thread and its model context. */
 export interface ScriptedRequest {
   readonly threadId: ThreadId;
   readonly messages: ReadonlyArray<Message>;
-  /**
-   * The subagent tools the thread is offered: a parent's five, or a child's two and
-   * `submit_result` when its brief is typed. The scripted harness has no other per-thread tools.
-   */
   readonly tools: ReadonlyArray<string>;
 }
 
-/** An answer of the scripted model with only text. */
 export const scriptedAnswer = (
   text: string,
   timestamp: number
@@ -276,12 +222,10 @@ export const scriptedAnswer = (
   timestamp,
 });
 
-/** The scripted model: the next answer for a request. Interrupting the request abandons it. */
 export class ScriptedModel extends Context.Service<
   ScriptedModel,
   { answer(request: ScriptedRequest): Effect.Effect<AssistantMessage> }
 >()("cairn/server/brain/ScriptedModel") {
-  /** Repeats the last user message after a short pause: the dev client's backend. */
   static readonly layerEcho = Layer.succeed(
     ScriptedModel,
     ScriptedModel.of({
@@ -304,50 +248,24 @@ export class ScriptedModel extends Context.Service<
   );
 }
 
-/** What a scripted tool may ask of the harness. */
 export interface ScriptedToolApi {
-  /**
-   * Records an approval for this call (once; a rerun finds it) and waits for its settlement. With
-   * `autoAccept` the record is accepted at once by the thread's permission mode.
-   */
   ask(summary: string, autoAccept: boolean): Effect.Effect<ApprovalSettlement>;
-  /** The thread's effective permission mode: its own, narrowed by every ancestor's. */
   readonly mode: Effect.Effect<RuntimeMode>;
-  /**
-   * The thread's permissions now (`cairn.permissions`), read at call time as gated tools do, with
-   * the effective mode.
-   */
   permissions(): ThreadPermissions;
-  /**
-   * Records a brief for this call (kind `brief`, once; a rerun finds it) whose frozen payload is
-   * `payload`, and waits for its answer: the settled record, with the decision and any launch
-   * edits. A scripted tool plays a workflow's launch approval this way (the launch judges, 6F);
-   * none when the record is gone.
-   */
   askBrief(
     summary: string,
     payload: ApprovalPayloadState
   ): Effect.Effect<Option.Option<ApprovalRecord>>;
-  /**
-   * Replaces one of the thread's documents the stream carries (`cairn.workflows`, as a scripted
-   * tool that plays a workflow's ledger writes it), whole, and publishes the view.
-   */
   writeDocument(kind: string, value: JsonRecord): Effect.Effect<void>;
 }
 
-/**
- * The documents a scripted tool may write with `writeDocument`: the ones the thread stream carries
- * and no harness code of this module writes itself.
- */
 export const TOOL_DOCUMENTS: ReadonlySet<string> = new Set(["cairn.workflows"]);
 
-/** The result a scripted tool gives the model. */
 export interface ScriptedToolResult {
   readonly text: string;
   readonly isError: boolean;
 }
 
-/** The tools a scripted model may call. */
 export class ScriptedTools extends Context.Service<
   ScriptedTools,
   {
@@ -357,7 +275,6 @@ export class ScriptedTools extends Context.Service<
     ): Effect.Effect<ScriptedToolResult>;
   }
 >()("cairn/server/brain/ScriptedTools") {
-  /** `echo` returns its `text`; any other tool fails as unknown. */
   static readonly layerEcho = Layer.succeed(
     ScriptedTools,
     ScriptedTools.of({
@@ -374,7 +291,6 @@ export class ScriptedTools extends Context.Service<
   );
 }
 
-/** A tool's result inside the harness: a terminating result ends the run after its round. */
 interface ToolOutcome extends ScriptedToolResult {
   readonly terminate: boolean;
 }
@@ -387,26 +303,21 @@ interface QueuedInput {
   readonly entry: Option.Option<InputEntry>;
 }
 
-/** How the run that took a submission ended; `runId` none when it was withdrawn unplaced. */
 interface SubmissionEnd {
   readonly runId: Option.Option<number>;
-  /** The thread's last entry when the run's segment ended: the run's end, past which nothing is its. */
   readonly lastEntry: Option.Option<number>;
   readonly status: RunStatus;
   readonly failure: Option.Option<RunFailureInfo>;
-  /** A failed run's own words: the provider's error message. */
   readonly detail: Option.Option<string>;
 }
 
 interface Submission {
   readonly id: number;
   status: "queued" | "placed" | "done" | "unanswered";
-  /** The entry it became, once placed. */
   placedAs: Option.Option<number>;
   ended: Option.Option<SubmissionEnd>;
 }
 
-/** A note waiting for a running thread's next boundary. */
 interface PendingWrite {
   readonly id: number;
   readonly kind: string;
@@ -415,14 +326,8 @@ interface PendingWrite {
 }
 
 interface Run {
-  /** The run's id: the first task id it got. */
   readonly runId: number;
   readonly inputs: Array<number>;
-  /**
-   * The id its inputs settle under. pi-durable settles a run's inputs with each final answer that
-   * places queued inputs and goes on with them (its `answer` ends the run and starts the next in
-   * one commit, which Cairn's events show as one run), so a new segment starts there.
-   */
   segment: number;
 }
 
@@ -432,7 +337,6 @@ interface Agent {
   cwd: string;
 }
 
-/** A child's report, with the run it was made in. */
 interface ChildReport {
   readonly runId: number;
   readonly summary: string;
@@ -440,7 +344,6 @@ interface ChildReport {
   readonly commit: Option.Option<string>;
 }
 
-/** A subagent's link to its parent: the `cairn.child` document. */
 interface ChildLink {
   readonly key: string;
   readonly parentThreadId: ThreadId;
@@ -450,14 +353,11 @@ interface ChildLink {
   readonly description: string;
   readonly resultSchema: JsonRecord | null;
   report: Option.Option<ChildReport>;
-  /** `cairn.result`: the first value `submit_result` accepted, kept for good. */
   result: Option.Option<ResultState>;
-  /** The brief's `done_when` command (ADR 0055), and its latest check, as `cairn.child` holds it. */
   readonly command: Option.Option<CheckCommand>;
   check: Option.Option<ChildCheckState>;
 }
 
-/** One child in its parent's `cairn.subagents`. */
 interface SubagentItem {
   readonly threadId: ThreadId;
   readonly conversationId: number;
@@ -473,7 +373,6 @@ interface SubagentItem {
     readonly outcome: SettlementOutcome;
     readonly answerEntry: number | null;
     readonly reportedAt: number;
-    /** The request ids of every input the settled run ended. */
     readonly inputs: ReadonlyArray<string>;
   }>;
   delivered: number;
@@ -485,65 +384,43 @@ interface SubagentItem {
     }
   >;
   readonly inputs: Map<string, number>;
-  /**
-   * `cairn.subagents`' run marks: each run segment nudged or settled, so a run settles once and a
-   * nudged run's inputs are settled by the nudge's run.
-   */
   readonly runs: Array<ScriptedRunMark>;
 }
 
-/** A question offered to this thread's model, by `<child>:<approvalId>`. */
 interface OfferedQuestion {
   readonly child: ThreadId;
   readonly approvalId: string;
   readonly requestId: string;
 }
 
-/** One thread as the scripted store keeps it. */
 interface ScriptedThread {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly conversationId: number;
   agent: Agent;
   readonly entries: Array<EntryRecord>;
-  /** Index into `entries` where the active range starts (after a compaction). */
   head: number;
   readonly queue: Array<QueuedInput>;
   readonly pendingWrites: Array<PendingWrite>;
   readonly byRequest: Map<string, Submission>;
-  /** Request ids of passive entries already written. */
   readonly writes: Set<string>;
   readonly byId: Map<number, Submission>;
   run: Option.Option<Run>;
   readonly approvals: Map<string, ApprovalRecord>;
-  /** Tool call id to the task id its approval is keyed by, so a rerun finds its record. */
   readonly toolTasks: Map<string, number>;
-  /** `cairn.permissions`: the mode gated tools read at call time, and the tools allowed. */
   permissions: ThreadPermissions;
   usage: { input: number; output: number };
-  /** The user stopped the last run, or it failed, and no user input came since. */
   halted: boolean;
-  /**
-   * How the newest run failed, kept until the next run starts, as pi-durable keeps
-   * `pi.live.runFailure` (`inspect` reports it).
-   */
   lastRunFailure: Option.Option<LastRunFailure>;
   readonly link: Option.Option<ChildLink>;
-  /** Briefs this thread proposed, by approval id, as their records froze them. */
   readonly briefs: Map<string, Brief>;
   readonly subagents: Map<string, SubagentItem>;
   readonly escalations: Map<string, JsonRecord>;
   readonly offered: Map<string, OfferedQuestion>;
-  /** Documents scripted tools wrote (`TOOL_DOCUMENTS`), by kind. */
   readonly documents: Map<string, JsonRecord>;
-  /**
-   * `cairn.goal`, once anything opened it (ADR 0026). Only the verdict writer's functions change
-   * it, through `ScriptedGoals.change`.
-   */
   goal: Option.Option<GoalState>;
 }
 
-/** One input to a child and the delivery of its result. */
 interface Reporter {
   readonly id: number;
   readonly parent: ThreadId;
@@ -553,40 +430,26 @@ interface Reporter {
   readonly content: ReadonlyArray<TextContent | ImageContent>;
   readonly entry: Option.Option<InputEntry>;
   readonly whenBusy: "steer" | "followUp";
-  /** A user's own steer to the child: its result is a note with no wake. */
   readonly quiet: boolean;
-  /**
-   * Whether the run this reporter settled goes without a wake: only when every input that run
-   * answered was quiet, so a user's steer and the parent's send settled by one run still wake it.
-   */
   quietRun: boolean;
   phase: "deliver" | "nudge" | "ask" | "answer" | "report" | "done";
-  /**
-   * The seq a nudge was sent for, in the `nudge` phase, or the mark seq of the question a final
-   * answer became, in `ask` and `answer`; its run mark lists the run's inputs.
-   */
   nudgeSeq: number;
   settlement: Option.Option<SubagentSettlement>;
-  /** In `ask`: the question record a final answer became, and that answer's entry. */
   asked: Option.Option<{
     readonly approvalId: string;
     readonly answerEntry: number | null;
   }>;
-  /** In `answer`: the answer the child gets as the run's next input. */
   answerText: string;
 }
 
-/** The submission a reporter waits on in its continuing phases: its nudge, or its answer. */
 const continuationOf = (reporter: Reporter, child: ThreadId) =>
   reporter.phase === "answer"
     ? SubagentRequestIds.answer(child, reporter.nudgeSeq)
     : SubagentRequestIds.nudge(child, reporter.nudgeSeq);
 
-/** Whether a reporter waits on a continuation of the run it settled: a nudge or an answer. */
 const continues = (reporter: Reporter) =>
   reporter.phase === "nudge" || reporter.phase === "answer";
 
-/** A settled run's outcome, from how it ended and whether a typed result is missing. */
 const outcomeOf = (status: RunStatus, noResult: boolean): SettlementOutcome => {
   if (status === "interrupted") {
     return "stopped";
@@ -595,7 +458,6 @@ const outcomeOf = (status: RunStatus, noResult: boolean): SettlementOutcome => {
   return status === "failed" || noResult ? "failed" : "completed";
 };
 
-/** The nudge mark `reporter` wrote for its nudge, listing the inputs of the run it nudged. */
 const nudgeMarkOf = (item: SubagentItem, reporter: Reporter) =>
   item.runs.findLast(
     (mark): mark is Extract<ScriptedRunMark, { phase: "nudge" }> =>
@@ -604,10 +466,6 @@ const nudgeMarkOf = (item: SubagentItem, reporter: Reporter) =>
       mark.inputs.includes(reporter.requestId)
   );
 
-/**
- * One run mark, as `cairn.subagents` keeps it (`RunMark`), keyed by the run's segment: a nudge mark
- * with the nudged run's inputs, or a settled mark whose inputs are its settlement's.
- */
 type ScriptedRunMark =
   | {
       readonly run: string;
@@ -618,7 +476,6 @@ type ScriptedRunMark =
     }
   | { readonly run: string; readonly phase: "settled"; readonly seq: number };
 
-/** The inputs a run mark names: a nudge mark's own, a settled mark's settlement's. */
 const markInputs = (
   item: SubagentItem,
   mark: ScriptedRunMark
@@ -628,10 +485,6 @@ const markInputs = (
     : (item.settlements.find((settled) => settled.seq === mark.seq)?.inputs ??
       []);
 
-/**
- * What a live peer reporter of `child` waits on, when the run segment `end` names ended it: its
- * input, or the nudge it sent with that nudge's inputs.
- */
 const peerOf = (
   other: Reporter,
   child: ScriptedThread,
@@ -670,7 +523,6 @@ const peerOf = (
   });
 };
 
-/** Settles the inputs the run's current segment placed, as the run's end leaves them. */
 const settleInputs = (
   thread: ScriptedThread,
   run: Run,
@@ -694,7 +546,6 @@ const settleInputs = (
   }
 };
 
-/** Everything a scripted harness remembers; it outlives one instance, as a store does. */
 export class ScriptedStore extends Context.Service<
   ScriptedStore,
   {
@@ -724,13 +575,10 @@ const failure = (
     threadId: Option.some(threadId),
   });
 
-/** A day: scripted records never expire on their own. */
 const RECORD_TTL_MILLIS = 86_400_000;
 
-/** The two tools a child has instead of a parent's five (subagents note, section 2). */
 const CHILD_TOOLS: ReadonlySet<string> = new Set(["ask_parent", "report"]);
 
-/** The parent's five subagent tools. */
 const PARENT_TOOLS: ReadonlyArray<string> = [
   "subagent_spawn",
   "subagent_send",
@@ -739,7 +587,6 @@ const PARENT_TOOLS: ReadonlyArray<string> = [
   "subagent_reply",
 ];
 
-/** The subagent tools a thread is offered, as a request names them. */
 const offeredTools = (thread: ScriptedThread): ReadonlyArray<string> =>
   Option.match(thread.link, {
     onNone: () => PARENT_TOOLS,
@@ -749,10 +596,8 @@ const offeredTools = (thread: ScriptedThread): ReadonlyArray<string> =>
         : [...CHILD_TOOLS, RESULT_TOOL_NAME],
   });
 
-/** The longest bounded wait `subagent_status` takes, as on pi-durable. */
 const MAX_WAIT_SECONDS = 600;
 
-/** A child's thread id, from a store counter: a valid UUIDv7 no other thread uses. */
 const childThreadIdOf = (n: number) =>
   ThreadId.make(`0190f0c0-0000-7000-9000-${n.toString(16).padStart(12, "0")}`);
 
@@ -855,20 +700,16 @@ const childDocument = (
   }),
 });
 
-/** A detached copy of a JSON object a brief or a goal holds. */
 const copyRecordJson = (value: Schema.JsonObject): JsonRecord => {
   const copied = isJsonValue(value) ? copyJson(value) : null;
 
   return isJsonRecord(copied) ? copied : {};
 };
 
-/** The thread's view in pi-durable's shape: active entries and the visible documents. */
 const viewOf = (
   thread: ScriptedThread,
   parentConversation: Option.Option<number>
 ): PiConversationView => {
-  // The cairn.* documents a thread has, as pi-durable keeps them: only once there is one. A
-  // thread's permissions are written when it is created, so they are always there.
   const cairnDocs: Array<readonly [string, JsonRecord]> = [
     [
       "cairn.permissions",
@@ -883,8 +724,6 @@ const viewOf = (
     cairnDocs.push(["cairn.approvals", { items: approvalItems(thread) }]);
   }
 
-  // Written at ensure on pi-durable, so a thread the host ensured has its registry, empty until a
-  // child starts; a subagent, which ensure never made, has one only once it starts a child.
   if (Option.isNone(thread.link) || thread.subagents.size > 0) {
     cairnDocs.push([
       "cairn.subagents",
@@ -896,7 +735,6 @@ const viewOf = (
     ]);
   }
 
-  // pi-durable keeps a goal from the first commit that opened it for writing.
   if (Option.isSome(thread.goal)) {
     cairnDocs.push([GOAL_DOCUMENT, copyRecordJson(thread.goal.value)]);
   }
@@ -948,22 +786,17 @@ const viewOf = (
     conversation: {
       id: piConversationId(ConversationId.make(thread.conversationId)),
     },
-    // pi-durable 1.5's view: the whole history in entry id order, a compaction's summary where it
-    // was written (the newest), not cutting the entries before it.
     entries: thread.entries.toSorted((a, b) => a.id - b.id),
     docs,
   };
 };
 
-/** The model context: the active entries' messages, in order. */
 const contextOf = (thread: ScriptedThread): ReadonlyArray<Message> =>
   thread.entries.slice(thread.head).flatMap((entry) => entry.model ?? []);
 
-/** Whether any record of the thread's own is pending. */
 const anyPending = (thread: ScriptedThread) =>
   [...thread.approvals.values()].some((record) => record.status === "pending");
 
-/** Tool calls of the newest answer that have no result yet. */
 const pendingCalls = (thread: ScriptedThread): ReadonlyArray<ToolCall> => {
   const active = thread.entries.slice(thread.head);
   const lastAnswer = active.findLast((entry) => entry.kind === "pi.assistant");
@@ -989,11 +822,9 @@ const pendingCalls = (thread: ScriptedThread): ReadonlyArray<ToolCall> => {
   );
 };
 
-/** Whether `entry` lies within `until` (a run's last entry; the whole transcript without one). */
 const within = (entry: EntryRecord, until: Option.Option<number>): boolean =>
   !Option.exists(until, (last) => entry.id > last);
 
-/** The newest assistant entry after `after` and up to `until`, with its text. */
 const lastAnswerAfter = (
   thread: ScriptedThread,
   after: Option.Option<number>,
@@ -1013,7 +844,6 @@ const lastAnswerAfter = (
     : Option.some({ id: found.id, text: messageText(message) });
 };
 
-/** The newest answer of a thread up to `until` that says something; empty for none. */
 const lastSpokenIn = (
   thread: ScriptedThread,
   until: Option.Option<number>
@@ -1038,11 +868,6 @@ const lastSpokenIn = (
   return "";
 };
 
-/**
- * Where the child's accepted result lies against the run from `from` (its first input) to `end`
- * (its last entry), as pi-durable's `resultPlace` says: in it, so its settlement carries it once;
- * before it, delivered with an earlier run; after it, a later run's; or none yet.
- */
 const resultPlace = (
   child: ScriptedThread,
   from: Option.Option<number>,
@@ -1064,10 +889,6 @@ const resultPlace = (
   return Option.exists(end, (last) => at > last) ? "after" : "in";
 };
 
-/**
- * How many answers a thread gave after the entry `after` (its whole transcript without one) and up
- * to `until` (a run's last entry, when given).
- */
 const answersAfter = (
   thread: ScriptedThread,
   after: Option.Option<number>,
@@ -1081,40 +902,24 @@ const answersAfter = (
   ).length;
 };
 
-/** Starts the runs a restart interrupted; boot calls it once its subscribers are in place. */
 export class ScriptedBoot extends Context.Service<
   ScriptedBoot,
   { readonly resume: Effect.Effect<void> }
 >()("cairn/server/brain/ScriptedBoot") {}
 
-/** A scripted thread as its goal reads it: whether it is a subagent, and the model it runs on. */
 export interface ScriptedGoalThread {
   readonly child: boolean;
   readonly model: ModelRef;
 }
 
-/**
- * The scripted store's goals (ADR 0026), for the goal service over a scripted brain: the thread a
- * goal belongs to, what a model judge's named spec resolves to, and one
- * change to a thread's `cairn.goal` made in the harness's line by the verdict writer's own
- * functions (`verdicts/Verdicts.ts`), published as pi-durable's commit would be: the view, and
- * GoalUpdated when the goal's tally moved.
- */
 export class ScriptedGoals extends Context.Service<
   ScriptedGoals,
   {
-    /** The thread a goal belongs to; none when the store does not hold it. */
     thread(
       threadId: ThreadId
     ): Effect.Effect<Option.Option<ScriptedGoalThread>>;
-    /** The model a model judge's named spec resolves to, or why it does not resolve. */
     resolveJudge(spec: string): Result.Result<ModelRef, string>;
-    /** A detached copy of the thread's goal; none before anything opened it. */
     read(threadId: ThreadId): Effect.Effect<Option.Option<GoalState>>;
-    /**
-     * Runs `change` on the thread's goal (opened empty the first time) in the harness's line and
-     * publishes it; none when the thread does not exist.
-     */
     change<A>(
       threadId: ThreadId,
       change: (goal: GoalState) => A
@@ -1128,7 +933,6 @@ const queueChanged = (thread: ScriptedThread) =>
     length: thread.queue.length,
   });
 
-/** What one critical section changed: events to publish, views to refresh, work to start. */
 interface Changes {
   readonly events: Array<HarnessEvent>;
   readonly touched: Set<ScriptedThread>;
@@ -1143,7 +947,6 @@ const noChanges = (): Changes => ({
   reporters: [],
 });
 
-/** One input admitted inside the harness: a user's, a reporter's, a wake or a question. */
 interface AdmitInput {
   readonly requestId: string;
   readonly content: ReadonlyArray<TextContent | ImageContent>;
@@ -1164,7 +967,6 @@ const decodeModelRef = Schema.decodeUnknownOption(ModelRef);
 
 const decodeThinkingLevel = Schema.decodeUnknownOption(ThinkingLevel);
 
-/** A resolution as the dispatch record keeps it. */
 const resolvedJson = (
   spec: string,
   model: ModelRef,
@@ -1176,10 +978,6 @@ const resolvedJson = (
   priced: false,
 });
 
-/**
- * What a named model runs a child on in the scripted harness, which has no catalog: the model as
- * named, at its level. Nothing is checked for readiness, and nothing is priced.
- */
 const scriptedResolve = (
   spec: string
 ): Result.Result<DocumentState<typeof ResolvedModel>, string> =>
@@ -1191,7 +989,6 @@ const scriptedResolve = (
 
 const decodeArgv = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
-/** A call's `done_when` as the spawn tool reads it: none when absent, empty when not a list. */
 const doneWhenArgument = (
   call: ToolCall
 ): Option.Option<ReadonlyArray<string>> =>
@@ -1201,7 +998,6 @@ const doneWhenArgument = (
         Option.some([])
       );
 
-/** The brief a `subagent_spawn` call proposes, frozen into its record. */
 const briefOf = (
   call: ToolCall,
   description: string,
@@ -1226,14 +1022,12 @@ const briefOf = (
     return Result.fail(SubagentToolText.modelInvalid(model.value));
   }
 
-  // A `done_when` that is not a command is refused at the ask, as pi-durable does.
   const doneWhen = doneWhenOf(doneWhenArgument(call));
 
   if (Result.isFailure(doneWhen)) {
     return Result.fail(doneWhen.failure);
   }
 
-  // A schema the result tool cannot hold the child to is refused at the ask, as pi-durable does.
   if (isJsonRecord(resultSchema)) {
     const checked = checkResultSchema(resultSchema);
 
@@ -1265,18 +1059,14 @@ const briefOf = (
 
 const encodeBrief = Schema.encodeSync(BriefSchema);
 
-/** A brief as its record's payload holds it. */
 const briefPayload = (brief: Brief): ApprovalPayloadState =>
   plainCopy(encodeBrief(brief));
 
-/** A child's check as `cairn.child` holds it. */
 type ChildCheckState = DocumentState<typeof ChildCheck>;
 
-/** The end of a command's output a check keeps, as pi-durable's check task keeps it. */
 const scriptedTail = (text: string): string =>
   text.length > TAIL_LIMIT ? text.slice(-TAIL_LIMIT) : text;
 
-/** Why a scripted check has no exit code: it timed out, or could not start. */
 const scriptedNote = (
   command: CheckCommand,
   error: Error | undefined
@@ -1285,12 +1075,6 @@ const scriptedNote = (
     ? `timed out after ${String(command.timeoutSec)} s`
     : `${command.argv.join(" ")} could not run: ${error.message}`;
 
-/**
- * A brief's `done_when` check as the check task makes it (`subagents/DoneWhenCheck.ts`): not run
- * for a run that did not complete or a mode where a command asks first, otherwise the command run
- * once in the child's folder with no shell, within its timeout. The scripted brain runs it
- * synchronously; a judge's commands are quick.
- */
 const scriptedCheck = (
   command: CheckCommand,
   outcome: SubagentSettlement["outcome"],
@@ -1347,14 +1131,11 @@ const scriptedCheck = (
 
 const encodeSettlement = Schema.encodeSync(SubagentSettlementSchema);
 
-/** A settlement as a note's `data` holds it, its check only when it has one. */
 const settlementData = (settlement: SubagentSettlement): JsonValue =>
   plainCopy(encodeSettlement(settlement));
 
-/** An `ask_parent` call's options, when it gave a list of labels. */
 const decodeOptions = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 
-/** Marks a submission withdrawn before any run placed it. */
 const endUnplaced = (submission: Submission) => {
   submission.status = "unanswered";
   submission.ended = Option.some({
@@ -1366,7 +1147,6 @@ const endUnplaced = (submission: Submission) => {
   });
 };
 
-/** Applies an answer to one record in place, with its event; the outcome says if it landed. */
 const answerOne = (
   thread: ScriptedThread,
   approvalId: string,
@@ -1399,7 +1179,6 @@ const answerOne = (
   return outcome;
 };
 
-/** A refused tool call: an error result the model reads. */
 const refused = (text: string): ToolOutcome => ({
   text,
   isError: true,
@@ -1412,7 +1191,6 @@ const said = (text: string): ToolOutcome => ({
   terminate: false,
 });
 
-/** A refusal naming a subagent this thread does not own. */
 const notYours = (call: ToolCall) =>
   refused(
     SubagentToolText.notYours(
@@ -1420,7 +1198,6 @@ const notYours = (call: ToolCall) =>
     )
   );
 
-/** Whether any of `items` waits on a question to its parent. */
 const asking = (items: ReadonlyArray<SubagentItem>) =>
   items.some((item) =>
     [...item.questions.values()].some(
@@ -1428,7 +1205,6 @@ const asking = (items: ReadonlyArray<SubagentItem>) =>
     )
   );
 
-/** `subagent_status`'s text for `items`: one line per child, or the bare word without any. */
 const statusText = (items: ReadonlyArray<SubagentItem>) =>
   items.length === 0
     ? SubagentToolText.noSubagents
@@ -1443,14 +1219,9 @@ const statusText = (items: ReadonlyArray<SubagentItem>) =>
         )
         .join("\n");
 
-/** How many settlements `items` have had. */
 const settledCount = (items: ReadonlyArray<SubagentItem>) =>
   items.reduce((sum, item) => sum + item.settlements.length, 0);
 
-/**
- * The attempt state of a child, from its transcript's `submit_result` results and nudge: up to
- * `through` when given (a run's last entry, so a later run's result does not count for it).
- */
 const attemptStateIn = (
   thread: ScriptedThread,
   through: Option.Option<number> = Option.none()
@@ -1463,13 +1234,11 @@ const attemptStateIn = (
     )
   );
 
-/** Starts a run's fiber and a reporter's fiber; filled in once the harness defines both. */
 interface Starters {
   run: (thread: ScriptedThread) => Effect.Effect<void>;
   reporter: (reporter: Reporter) => Effect.Effect<void>;
 }
 
-/** The scripted harness over a store, a model and tools. */
 const layerNoDeps = Layer.effectContext(
   Effect.gen(function* () {
     const store = yield* ScriptedStore;
@@ -1478,11 +1247,8 @@ const layerNoDeps = Layer.effectContext(
     const faults = yield* SubagentFaults;
     const briefTtlMillis = yield* BriefTtl;
     const events = yield* PubSub.unbounded<HarnessEvent>();
-    /** Each parent's last published tally, as JSON. */
     const tallies = new Map<ThreadId, string>();
-    /** Each goal thread's last published goal tally, as JSON. */
     const goalTallies = new Map<ThreadId, string>();
-    // One mutation at a time, as pi-durable's Session line.
     const line = yield* Semaphore.make(1);
 
     const revisions = new Map<
@@ -1491,14 +1257,8 @@ const layerNoDeps = Layer.effectContext(
     >();
 
     const runs = new Map<ThreadId, Fiber.Fiber<void>>();
-    /**
-     * Runs this instance resumed and has not announced yet. pi-durable's commit feed reports a run
-     * it never saw start once the run hands over to its next generation, after a tool round; a run
-     * that ends in the request it was making when the brain stopped is never announced.
-     */
     const unannounced = new Set<ThreadId>();
     const reporting = new Set<number>();
-    // Briefs whose expiry this instance watches, by thread and approval id.
     const expiring = new Set<string>();
     const scope = yield* Effect.scope;
 
@@ -1569,7 +1329,6 @@ const layerNoDeps = Layer.effectContext(
       return entry;
     };
 
-    /** The child's place in its parent's registry, when both still exist. */
     const linkOf = (child: ScriptedThread) =>
       Option.flatMap(child.link, (link) =>
         Option.flatMap(
@@ -1582,7 +1341,6 @@ const layerNoDeps = Layer.effectContext(
         )
       );
 
-    /** The thread's mode, narrowed by every ancestor's (ADR 0031). */
     const effectiveMode = (thread: ScriptedThread): RuntimeMode =>
       Option.match(linkOf(thread), {
         onNone: () => thread.permissions.mode,
@@ -1604,7 +1362,6 @@ const layerNoDeps = Layer.effectContext(
               threadId: parent.threadId,
               child: child.threadId,
               status,
-              // Counted when the change commits (`commit`), after every write it holds.
               tally: NO_SUBAGENTS,
             })
           );
@@ -1612,7 +1369,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /** Whether a reporter of the child has a parent's answer to a relayed question to hand it. */
     const answerAhead = (child: ScriptedThread) =>
       [...store.reporters.values()].some(
         (reporter) =>
@@ -1626,11 +1382,6 @@ const layerNoDeps = Layer.effectContext(
               )))
       );
 
-    /**
-     * A child waits while any record of its own is pending, and works again once none is, while
-     * it has work: a run of its own, or a parent's answer on its way to it. A child with neither
-     * (stopped, or idle) keeps its status until its settlement.
-     */
     const recordsChanged = (child: ScriptedThread, changes: Changes) => {
       const pending = anyPending(child);
 
@@ -1646,7 +1397,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /** Places one input as an entry. */
     const place = (
       thread: ScriptedThread,
       input: QueuedInput,
@@ -1681,8 +1431,6 @@ const layerNoDeps = Layer.effectContext(
 
       changes.touched.add(thread);
 
-      // A user's message only: an input of another kind (a brief's answer) is no message, as
-      // pi-durable's commit feed reports none for it.
       if (entry.kind === "pi.user" || entry.kind === "cairn.user") {
         changes.events.push(
           MessageCommitted.make({
@@ -1696,7 +1444,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /** Places the notes a running thread queued: writes go first at every boundary. */
     const placeWrites = (
       thread: ScriptedThread,
       at: number,
@@ -1717,7 +1464,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /** Writes a note once per request id: at once when idle, at the next boundary when running. */
     const writeNote = (
       thread: ScriptedThread,
       note: {
@@ -1754,7 +1500,6 @@ const layerNoDeps = Layer.effectContext(
       });
     };
 
-    /** Admits one input, idempotent by request id; an idle thread starts a run with it. */
     const admit = (
       thread: ScriptedThread,
       input: AdmitInput,
@@ -1791,9 +1536,6 @@ const layerNoDeps = Layer.effectContext(
         return submission;
       }
 
-      // Idle: a run starts with what pi-durable's final boundary places in this one commit (queue
-      // modes one at a time): the first queued steer and the first queued follow-up, in queue
-      // order, so an input a failed run kept goes in one run with the input that arrives next.
       const firstOf = (mode: QueuedInput["mode"]) =>
         thread.queue.findIndex((item) => item.mode === mode);
 
@@ -1834,10 +1576,6 @@ const layerNoDeps = Layer.effectContext(
       return submission;
     };
 
-    /**
-     * Escalates a child's question to the user (ADR 0027): the child's record turns to the user and
-     * a mirror lands in the parent, both in this critical section, so no half state exists.
-     */
     const escalate = (
       parent: ScriptedThread,
       child: ScriptedThread,
@@ -1906,11 +1644,6 @@ const layerNoDeps = Layer.effectContext(
       );
     };
 
-    /**
-     * A parent run that ends with a question it was shown still open escalates it. A halted parent
-     * (stopped or failed) also escalates the questions still queued for it, withdrawn from its
-     * queue first, since no run will place them until the user writes again (ADR 0027).
-     */
     const escalateUnanswered = (
       parent: ScriptedThread,
       at: number,
@@ -1952,7 +1685,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /** Ends the run, settling its inputs, placing its notes and escalating what it left open. */
     const endRun = (
       thread: ScriptedThread,
       status: RunStatus,
@@ -1993,11 +1725,6 @@ const layerNoDeps = Layer.effectContext(
       escalateUnanswered(thread, at, changes);
     };
 
-    /**
-     * At a final answer: notes first, then the next queued input (a steer first) or the end. Either
-     * way the inputs placed so far settle with this answer, as pi-durable's final boundary settles
-     * them (a new segment of the run takes the next input).
-     */
     const continueOrEnd = (
       thread: ScriptedThread,
       at: number,
@@ -2028,7 +1755,6 @@ const layerNoDeps = Layer.effectContext(
       changes.events.push(queueChanged(thread));
     };
 
-    /** Offers a child's pending record to its parent's model as an input. */
     const offerToParent = (
       child: ScriptedThread,
       record: ApprovalRecord,
@@ -2073,7 +1799,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /** After a child's record settled: its question is answered and the child works again. */
     const questionSettled = (
       child: ScriptedThread,
       approvalId: string,
@@ -2137,7 +1862,6 @@ const layerNoDeps = Layer.effectContext(
       goal: Option.none(),
     });
 
-    /** Records a reporter for one input to a child; the commit starts its fiber. */
     const newReporter = (
       parent: ScriptedThread,
       child: ScriptedThread,
@@ -2171,10 +1895,6 @@ const layerNoDeps = Layer.effectContext(
       setChildStatus(child, "working", changes);
     };
 
-    /**
-     * Tells a parent how its brief ended without a child: as an input, or as a note when the
-     * parent is halted, under the answer's request id.
-     */
     const tellNothingStarted = (
       parent: ScriptedThread,
       record: ApprovalRecord,
@@ -2186,7 +1906,6 @@ const layerNoDeps = Layer.effectContext(
       const text = renderBriefAnswer(brief.title, answer);
       const requestId = SubagentRequestIds.briefAnswer(record.id);
 
-      // Nothing started, as the client reads it from the entry, a note's or an input's alike.
       const data = {
         briefId: record.id,
         decision: record.status,
@@ -2215,7 +1934,6 @@ const layerNoDeps = Layer.effectContext(
       );
     };
 
-    /** Starts a brief's child once, in the critical section that accepted it (ADR 0030). */
     const startChild = (
       parent: ScriptedThread,
       record: ApprovalRecord,
@@ -2227,8 +1945,6 @@ const layerNoDeps = Layer.effectContext(
         return;
       }
 
-      // The named model is checked again at Go (ADR 0043); one that no longer resolves starts
-      // nothing.
       const named = Option.fromNullOr(brief.model);
 
       const dispatch = Option.match(named, {
@@ -2379,7 +2095,6 @@ const layerNoDeps = Layer.effectContext(
       );
     };
 
-    /** A brief's answer: Go starts its child; Decline and Send back tell the parent. */
     const briefAnswered = (
       parent: ScriptedThread,
       record: ApprovalRecord,
@@ -2415,11 +2130,6 @@ const layerNoDeps = Layer.effectContext(
       );
     };
 
-    /**
-     * Answers one record and everything linked to it, in the caller's critical section: an
-     * escalated question and its mirror settle together, a child's question frees the child, and a
-     * brief's answer starts or refuses its child.
-     */
     const answerRecord = (
       thread: ScriptedThread,
       approvalId: string,
@@ -2429,7 +2139,6 @@ const layerNoDeps = Layer.effectContext(
     ): AnswerOutcome => {
       const asked = thread.approvals.get(approvalId);
 
-      // A mirror is answered through its open escalation entry, its authorization (ADR 0027).
       if (
         asked?.mirrorOf !== null &&
         asked?.mirrorOf !== undefined &&
@@ -2482,13 +2191,7 @@ const layerNoDeps = Layer.effectContext(
       return outcome;
     };
 
-    /**
-     * Marks a child settled unless it still works: a run of its own, or a reporter whose input it
-     * has not admitted yet. A new input that started a run before an earlier settle landed keeps
-     * the child working.
-     */
     const settledUnlessWorking = (child: ScriptedThread, changes: Changes) => {
-      // A reporter in its nudge phase whose nudge is not admitted yet still works too.
       const undelivered = [...store.reporters.values()].some(
         (reporter) =>
           reporter.child === child.threadId &&
@@ -2499,7 +2202,6 @@ const layerNoDeps = Layer.effectContext(
               !child.byRequest.has(continuationOf(reporter, child.threadId))))
       );
 
-      // With no run, a child whose question to its parent is pending waits on it.
       if (Option.isSome(child.run)) {
         return;
       }
@@ -2511,12 +2213,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /**
-     * Every input the run segment that ended `submission` (`current`, the input or nudge `reporter`
-     * waited on) ended: with the nudged run's inputs when it waited on a nudge, and each live peer
-     * whose own submission (its input, or the nudge it sent, with that nudge's inputs) the same
-     * segment ended, answered or not. `quiet` when all were; `from` is the earliest placed.
-     */
     const runInputsOf = (
       reporter: Reporter,
       child: ScriptedThread,
@@ -2564,12 +2260,6 @@ const layerNoDeps = Layer.effectContext(
       };
     };
 
-    /**
-     * The relay (ADR 0027), in the settling critical section: a run whose final answer asks for a
-     * decision (`needsDecision`) becomes a question record (`source: "answer"`, route parent) in
-     * the child's ledger, offered to the parent, with a run mark listing the run's inputs, and the
-     * reporter goes on to `ask`. False for an answer that asks nothing, which settles as usual.
-     */
     const relayQuestion = (
       reporter: Reporter,
       child: ScriptedThread,
@@ -2579,9 +2269,7 @@ const layerNoDeps = Layer.effectContext(
         readonly inputs: ReadonlyArray<string>;
         readonly quiet: boolean;
         readonly outcome: SettlementOutcome;
-        /** The child called `report` in the run. */
         readonly reported: boolean;
-        /** The brief asked for a typed result. */
         readonly typed: boolean;
         readonly answered: Option.Option<{
           readonly id: number;
@@ -2599,7 +2287,6 @@ const layerNoDeps = Layer.effectContext(
         onSome: (found) => found.text,
       });
 
-      // Only a completed plain answer: no report, no typed result due, not a user's own steer.
       if (
         relayed.outcome !== "completed" ||
         relayed.reported ||
@@ -2658,7 +2345,6 @@ const layerNoDeps = Layer.effectContext(
       return true;
     };
 
-    /** Settles one reporter's input once its run ended: one settlement per run. */
     const settle = (
       reporter: Reporter,
       submission: Submission,
@@ -2677,7 +2363,6 @@ const layerNoDeps = Layer.effectContext(
 
       const { link, parent, item } = linked.value;
 
-      // The run's key: its segment, or the submission alone when it ran in no run.
       const key = Option.match(end.runId, {
         onNone: () => `input:${submission.id}`,
         onSome: (runId) => `seg:${runId}`,
@@ -2687,8 +2372,6 @@ const layerNoDeps = Layer.effectContext(
         ? continuationOf(reporter, child.threadId)
         : reporter.requestId;
 
-      // A run settles once: whichever of its reporters gets here first marks it. A nudge mark names
-      // the inputs whose run its nudge's run settles; the nudge's reporter settles the child then.
       const marked = item.runs.filter(
         (mark) => mark.run === key || markInputs(item, mark).includes(current)
       );
@@ -2708,11 +2391,8 @@ const layerNoDeps = Layer.effectContext(
 
       reporter.quietRun = quiet;
 
-      // The report of the run being settled: a settlement spends it, so the next run has none.
       const { report } = link;
 
-      // The run's own entries only, up to its end, as pi-durable reads them: a reporter that settles
-      // late never takes a later run's words or turns.
       const answered = lastAnswerAfter(
         child,
         submission.placedAs,
@@ -2722,9 +2402,6 @@ const layerNoDeps = Layer.effectContext(
       const seq = item.settlements.length + 1;
       const where = resultPlace(child, run.from, end.lastEntry, link.result);
 
-      // A typed child whose run completed without a result, and none before it: nudged once while
-      // its attempts up to the run's end allow (the nudge's run settles the run's inputs), failed
-      // otherwise.
       const missing =
         link.resultSchema !== null &&
         end.status === "completed" &&
@@ -2754,7 +2431,6 @@ const layerNoDeps = Layer.effectContext(
           : Option.none()
       );
 
-      // A typed result goes to the parent once: with the run that accepted it.
       const result = where === "in" ? link.result : Option.none();
 
       const worded = Option.match(report, {
@@ -2766,7 +2442,6 @@ const layerNoDeps = Layer.effectContext(
         onSome: (found) => found.summary,
       });
 
-      // A typed result's summary when the run ended on `submit_result` with no words of its own.
       const spoken = lastSpokenIn(child, end.lastEntry);
       const typedSummary = spoken.trim() === "" ? TYPED_RESULT_SUMMARY : spoken;
 
@@ -2806,9 +2481,6 @@ const layerNoDeps = Layer.effectContext(
         ),
       };
 
-      // The relay (ADR 0027): an untyped child's completed plain answer that asks for a decision
-      // becomes a question to its parent instead of a result; a user's own steer is answered to
-      // the user, in the child's thread.
       if (
         relayQuestion(reporter, child, {
           item,
@@ -2840,16 +2512,11 @@ const layerNoDeps = Layer.effectContext(
       link.report = Option.none();
       reporter.settlement = Option.some(settlement);
       reporter.phase = "report";
-      // The spent report leaves the child's `cairn.child`, as pi-durable's settle commit writes it.
       changes.touched.add(child);
       changes.touched.add(parent);
       settledUnlessWorking(child, changes);
     };
 
-    /**
-     * After the question a child's final answer became settled: accepted, the reporter gives the
-     * child the answer next; otherwise the run settles with its own answer, once.
-     */
     const questionAnswered = (
       reporter: Reporter,
       child: ScriptedThread,
@@ -2910,7 +2577,6 @@ const layerNoDeps = Layer.effectContext(
       settledUnlessWorking(child, changes);
     };
 
-    /** Writes a settlement's note and, by the parent's state, its wake (ADR 0028). */
     const report = (reporter: Reporter, at: number, changes: Changes) => {
       const parent = store.threads.get(reporter.parent);
       const child = store.threads.get(reporter.child);
@@ -2929,7 +2595,6 @@ const layerNoDeps = Layer.effectContext(
 
       const { item, link } = found.value;
 
-      // The brief's `done_when` check, once per settlement, before its note (ADR 0055).
       const decided = reporter.settlement.value;
 
       const settlement: SubagentSettlement =
@@ -3002,7 +2667,6 @@ const layerNoDeps = Layer.effectContext(
       };
 
       if (faults.deliverTwice) {
-        // A reporter that mints its ids per attempt: every rerun lands again.
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const fresh = nextId();
 
@@ -3020,14 +2684,11 @@ const layerNoDeps = Layer.effectContext(
       changes.touched.add(parent);
     };
 
-    // The run loop and the reporters commit through `commit`, which starts runs and reporters:
-    // the starters are filled in once both are defined, before any commit can run.
     const starters: Starters = {
       run: () => Effect.void,
       reporter: () => Effect.void,
     };
 
-    /** A parent's tally as its registry stands. */
     const tallyNow = (threadId: ThreadId) =>
       Option.match(Option.fromUndefinedOr(store.threads.get(threadId)), {
         onNone: () => NO_SUBAGENTS,
@@ -3044,7 +2705,6 @@ const layerNoDeps = Layer.effectContext(
           ),
       });
 
-    /** Publishes what one critical section changed and starts the work it created. */
     const commit = Effect.fn("ScriptedHarness.commit")(function* (
       changes: Changes
     ) {
@@ -3054,9 +2714,6 @@ const layerNoDeps = Layer.effectContext(
         yield* SubscriptionRef.set(ref, currentView(thread));
       }
 
-      // A child's status event carries its parent's tally as the change leaves the registry, as
-      // pi-durable's commit feed counts it after the commit; a parent whose tally changed with no
-      // child's status (a settlement delivered) gets SubagentTallyUpdated.
       const published = changes.events.map((event) => {
         if (!Predicate.isTagged(event, "SubagentUpdated")) {
           return event;
@@ -3094,7 +2751,6 @@ const layerNoDeps = Layer.effectContext(
       }
     });
 
-    /** Runs `change` in the line and commits what it changed. */
     const locked = <A, E>(
       change: (at: number, changes: Changes) => Effect.Effect<A, E>
     ) =>
@@ -3109,7 +2765,6 @@ const layerNoDeps = Layer.effectContext(
         })
       );
 
-    /** Waits until `ready` holds for the thread's view, rechecking at every change. */
     const awaitThread = <A>(
       thread: ScriptedThread,
       ready: () => Option.Option<A>
@@ -3125,12 +2780,6 @@ const layerNoDeps = Layer.effectContext(
         );
       });
 
-    /**
-     * Ends the parent's side of a child's question that ended unanswered (cancelled by a stop, or
-     * expired), in the caller's critical section: its pending mirror in the parent takes `end`,
-     * the registry marks it `cancelled` and its escalation entry resolves (ADR 0027). Nothing for a
-     * record that is not a question to the parent.
-     */
     const endParentSide = (
       thread: ScriptedThread,
       record: ApprovalRecord,
@@ -3188,7 +2837,6 @@ const layerNoDeps = Layer.effectContext(
       }
     };
 
-    /** Expires a record still pending at its expiry, in the caller's critical section. */
     const expireRecord = (
       thread: ScriptedThread,
       approvalId: string,
@@ -3220,7 +2868,6 @@ const layerNoDeps = Layer.effectContext(
       recordsChanged(thread, changes);
     };
 
-    /** Waits until a record leaves `pending`; none when the instance closes first. */
     const settledRecord = (thread: ScriptedThread, approvalId: string) =>
       awaitThread(thread, () =>
         Option.filter(
@@ -3229,10 +2876,6 @@ const layerNoDeps = Layer.effectContext(
         )
       );
 
-    /**
-     * Admits `input` to the child and settles the run that ends it, in two critical sections;
-     * false when the submission never ended.
-     */
     const deliverAndSettle = (
       reporter: Reporter,
       child: ScriptedThread,
@@ -3256,10 +2899,6 @@ const layerNoDeps = Layer.effectContext(
         return Option.isSome(end);
       });
 
-    /**
-     * One step of a reporter, by its phase; false when it cannot go on. Each step moves the phase
-     * on in its last critical section, and the answer's run may ask again (`ask`).
-     */
     const reporterStep = (
       reporter: Reporter,
       child: ScriptedThread
@@ -3271,7 +2910,6 @@ const layerNoDeps = Layer.effectContext(
           return yield* deliverAndSettle(reporter, child, reporter);
         }
 
-        // A typed child that ended without a result: its one nudge, and the run that answers it.
         if (phase === "nudge") {
           return yield* deliverAndSettle(reporter, child, {
             requestId: SubagentRequestIds.nudge(
@@ -3284,9 +2922,6 @@ const layerNoDeps = Layer.effectContext(
           });
         }
 
-        // A question the child's final answer became: answered, the child gets the answer as the
-        // run's next input; otherwise (expired at its expiry, declined or cancelled) the run's own
-        // answer settles as its result after all.
         if (phase === "ask") {
           const asked = Option.getOrUndefined(reporter.asked);
 
@@ -3338,7 +2973,6 @@ const layerNoDeps = Layer.effectContext(
         return false;
       });
 
-    /** One reporter, from wherever it stood, step by step until it is done. */
     const runReporter = (reporter: Reporter): Effect.Effect<void> =>
       Effect.gen(function* () {
         const child = store.threads.get(reporter.child);
@@ -3441,7 +3075,6 @@ const layerNoDeps = Layer.effectContext(
               if (!autoAccept) {
                 recordsChanged(thread, changes);
 
-                // Approvals are the user's (ADR 0027); this fault offers them to the parent.
                 if (faults.routeApprovalToParent) {
                   offerToParent(thread, record, askedAt, changes);
                 }
@@ -3521,11 +3154,6 @@ const layerNoDeps = Layer.effectContext(
         ),
     });
 
-    /**
-     * Watches a pending brief until its `expiresAt` (ADR 0030): one still pending then expires,
-     * decided by `expiry`, and its parent is told in the same critical section. Once per brief and
-     * instance; a restart watches again from `resume`.
-     */
     const watchExpiry = (thread: ScriptedThread, briefId: string) =>
       Effect.gen(function* () {
         const key = `${thread.threadId}:${briefId}`;
@@ -3575,7 +3203,6 @@ const layerNoDeps = Layer.effectContext(
         yield* expire.pipe(Effect.forkIn(scope));
       });
 
-    /** `subagent_spawn`: records the brief and returns at once; Go starts the child. */
     const spawnTool = (thread: ScriptedThread, call: ToolCall) =>
       locked((askedAt, changes) =>
         Effect.sync((): ToolOutcome => {
@@ -3594,12 +3221,10 @@ const layerNoDeps = Layer.effectContext(
 
           const briefId = `brief-${taskOf(thread, call)}`;
 
-          // A replayed call finds its brief before the cap, which may have filled since.
           if (thread.approvals.has(briefId)) {
             return said(SPAWN_WAITING);
           }
 
-          // Briefs still waiting for Go count too: Go starts each without asking again.
           const proposed = [...thread.approvals.values()].filter(
             (record) => record.kind === "brief" && record.status === "pending"
           ).length;
@@ -3664,7 +3289,6 @@ const layerNoDeps = Layer.effectContext(
         Effect.tap(() => watchExpiry(thread, `brief-${taskOf(thread, call)}`))
       );
 
-    /** The child a parent's tool names, by its thread id. */
     const childNamed = (thread: ScriptedThread, call: ToolCall) =>
       Option.flatMap(textArgument(call, "subagent"), (name) =>
         Option.flatMap(
@@ -3681,7 +3305,6 @@ const layerNoDeps = Layer.effectContext(
         )
       );
 
-    /** `subagent_reply`: answers or escalates a child's question; never an approval. */
     const replyTool = (thread: ScriptedThread, call: ToolCall) =>
       locked((at, changes) =>
         Effect.sync((): ToolOutcome => {
@@ -3712,8 +3335,6 @@ const layerNoDeps = Layer.effectContext(
             );
           }
 
-          // The child's questions for its parent, whatever their status: a second call, or a
-          // replay after the answer committed, finds its question settled.
           const questions = [...child.approvals.values()]
             .filter(
               (record) =>
@@ -3793,7 +3414,6 @@ const layerNoDeps = Layer.effectContext(
         })
       );
 
-    /** `subagent_send`: one more input to a child, delivered by its own reporter. */
     const sendTool = (thread: ScriptedThread, call: ToolCall) =>
       locked((_at, changes) =>
         Effect.sync((): ToolOutcome => {
@@ -3832,7 +3452,6 @@ const layerNoDeps = Layer.effectContext(
         })
       );
 
-    /** `ask_parent`: a child's question to its parent model (ADR 0027), waited on like a gate. */
     const askParentTool = (thread: ScriptedThread, call: ToolCall) =>
       Effect.gen(function* () {
         const question = textArgument(call, "question");
@@ -3918,10 +3537,6 @@ const layerNoDeps = Layer.effectContext(
         });
       });
 
-    /**
-     * `ask_user`: questions for the user (briefs note, section 4), a `user-input` record with the
-     * questions frozen in its payload, waited on like a gate; the answers come back numbered.
-     */
     const askUserTool = (thread: ScriptedThread, call: ToolCall) =>
       Effect.gen(function* () {
         const ask = questionAskOf(call.arguments);
@@ -3979,7 +3594,6 @@ const layerNoDeps = Layer.effectContext(
         });
       });
 
-    /** `report`: a child's summary, divergence and commit; the first one of a run stands. */
     const reportTool = (thread: ScriptedThread, call: ToolCall) =>
       locked((_at, _changes) =>
         Effect.sync((): ToolOutcome => {
@@ -4008,7 +3622,6 @@ const layerNoDeps = Layer.effectContext(
             commit: textArgument(call, "commit"),
           });
 
-          // A typed child is sent to `submit_result` (SubagentTools.ts's `report`).
           return {
             text:
               link.resultSchema === null
@@ -4020,11 +3633,6 @@ const layerNoDeps = Layer.effectContext(
         })
       );
 
-    /**
-     * `submit_result` (models/ResultTool.ts): the value checked against the brief's schema, two
-     * attempts counted from the transcript (a nudge before any call uses the first), the first
-     * valid one kept as the child's `cairn.result` and the run ended on it.
-     */
     const submitResultTool = (thread: ScriptedThread, call: ToolCall) =>
       locked((_at, _changes) =>
         Effect.sync((): ToolOutcome => {
@@ -4069,10 +3677,6 @@ const layerNoDeps = Layer.effectContext(
         })
       );
 
-    /**
-     * `subagent_status`: each child's status, never its result (the result is the note). With
-     * `wait_seconds` it waits, bounded, until a child settles again or asks.
-     */
     const statusTool = (thread: ScriptedThread, call: ToolCall) =>
       Effect.gen(function* () {
         const name = textArgument(call, "subagent");
@@ -4138,15 +3742,12 @@ const layerNoDeps = Layer.effectContext(
               changes.events.push(queueChanged(thread));
             }
 
-            // A question the thread's final answer became ends with any stop, run or not.
             const held = [...thread.approvals.values()].filter(
               (record) =>
                 relayedQuestion(record) ||
                 (Option.isSome(thread.run) && heldByRun(record))
             );
 
-            // Every call of the stopped round gets its aborted result, as pi-durable writes it, so
-            // no later run executes it again.
             if (Option.isSome(thread.run)) {
               for (const call of pendingCalls(thread)) {
                 appendEntry(thread, "pi.tool-result", {
@@ -4180,7 +3781,6 @@ const layerNoDeps = Layer.effectContext(
               changes
             );
 
-            // The run's tools waited on these; nobody can answer them now (ADR 0029).
             for (const record of held) {
               const cancelled = copyRecord(record);
 
@@ -4196,8 +3796,6 @@ const layerNoDeps = Layer.effectContext(
               );
             }
 
-            // A question to the parent ends with the call that asked it: its mirror in the parent
-            // is cancelled too, and the parent's registry marks it (ADR 0027).
             for (const record of held) {
               endParentSide(thread, record, at, changes, (mirror) => {
                 cancelRecord(mirror, at, "run-stopped");
@@ -4211,16 +3809,12 @@ const layerNoDeps = Layer.effectContext(
           })
         );
 
-        // Stop all: every working child stops too, and their own children with them; an idle
-        // child, and anything under it, is left as it is. The children stopped, nearest first.
         const stopped: Array<ThreadId> = [];
 
         if (options.subagents !== "stop") {
           return stopped;
         }
 
-        // The user stopped this thread with its children, so their stopped results wake no one,
-        // even when its last run had completed (ADR 0028); its next user input clears the hold.
         thread.halted = true;
 
         for (const item of thread.subagents.values()) {
@@ -4243,7 +3837,6 @@ const layerNoDeps = Layer.effectContext(
         return stopped;
       }).pipe(Effect.withSpan("ScriptedHarness.stop"));
 
-    /** `subagent_stop`: stops one child's run and withdraws its queue. */
     const stopTool = (thread: ScriptedThread, call: ToolCall) =>
       Effect.gen(function* () {
         const named = childNamed(thread, call);
@@ -4271,7 +3864,6 @@ const layerNoDeps = Layer.effectContext(
         return said(SubagentToolText.stopped(child.threadId));
       });
 
-    /** The parent's five subagent tools by name (subagents note, section 2). */
     const parentTools = new Map<
       string,
       (thread: ScriptedThread, call: ToolCall) => Effect.Effect<ToolOutcome>
@@ -4283,7 +3875,6 @@ const layerNoDeps = Layer.effectContext(
       ["subagent_status", statusTool],
     ]);
 
-    /** One tool call: the subagent tools are the harness's own, the rest the tools service's. */
     const runTool = (
       thread: ScriptedThread,
       call: ToolCall
@@ -4318,7 +3909,6 @@ const layerNoDeps = Layer.effectContext(
       }));
     };
 
-    /** One run: answers, tool rounds and boundaries until the answer is final and nothing waits. */
     const runLoop = (thread: ScriptedThread): Effect.Effect<void> =>
       Effect.gen(function* () {
         while (Option.isSome(thread.run)) {
@@ -4352,8 +3942,6 @@ const layerNoDeps = Layer.effectContext(
               );
             }
 
-            // After the tool round: notes first, then queued steers, before the next request. A
-            // round of terminating results ends the run as a final answer does.
             yield* locked((at, changes) =>
               Effect.sync(() => {
                 if (terminated) {
@@ -4472,10 +4060,7 @@ const layerNoDeps = Layer.effectContext(
     starters.run = startRun;
     starters.reporter = startReporter;
 
-    // After a restart, runs the store left in progress ask the model again, and reporters carry
-    // on from the phase they reached, once resumed.
     const resume = Effect.gen(function* () {
-      // A resumed run is announced at its next tool round's end (`unannounced`).
       const resumed = [...store.threads.values()].filter(
         (thread) => Option.isSome(thread.run) && !runs.has(thread.threadId)
       );
@@ -4488,7 +4073,6 @@ const layerNoDeps = Layer.effectContext(
       yield* Effect.forEach(store.reporters.values(), startReporter, {
         discard: true,
       });
-      // Pending briefs expire on time across a restart, as pi-durable's sleeping expiry task does.
       yield* Effect.forEach(
         [...store.threads.values()].flatMap((thread) =>
           [...thread.briefs.keys()].map((briefId) => ({ thread, briefId }))
@@ -4636,12 +4220,10 @@ const layerNoDeps = Layer.effectContext(
             whenBusy: input.whenBusy === "steer" ? "steer" : "followUp",
           };
 
-          // A user's input clears a stop's hold on wakes.
           thread.halted = false;
 
           const submission = admit(thread, admitted, at, changes);
 
-          // A user's steer to a subagent is delivered to its parent as a quiet note.
           for (const { parent, item } of Option.toArray(linkOf(thread))) {
             newReporter(parent, thread, item, admitted, true, changes);
           }
@@ -4816,8 +4398,6 @@ const layerNoDeps = Layer.effectContext(
             data: { reason: "manual" },
           });
 
-          // The model's context starts at the summary and keeps the newest entry verbatim, as
-          // pi-durable's does; the view keeps every entry in id order (`viewOf`).
           const withHead: EntryRecord =
             kept === undefined ? entry : { ...entry, head: kept.id };
 
@@ -4972,7 +4552,6 @@ const layerNoDeps = Layer.effectContext(
 
       const full = yield* projected("full");
 
-      // Past the full-entry limit the entry is read as the stream cuts it, as pi-durable's is.
       if (
         new TextEncoder().encode(JSON.stringify(full)).length <=
         FULL_ENTRY_LIMIT_BYTES
@@ -5132,10 +4711,8 @@ const layerNoDeps = Layer.effectContext(
   })
 );
 
-/** The scripted harness: `layerNoDeps` over a given store, model and tools; `layer` for dev. */
 export const ScriptedHarness = {
   layerNoDeps,
-  /** An echoing model and an `echo` tool over a fresh store: the dev client's backend. */
   layer: Layer.effectDiscard(ScriptedBoot.use((boot) => boot.resume)).pipe(
     Layer.provideMerge(layerNoDeps),
     Layer.provide(ScriptedStore.layer),
@@ -5144,5 +4721,4 @@ export const ScriptedHarness = {
   ),
 };
 
-/** Internal ids exposed for tests that need a pi-durable task id. */
 export const scriptedTaskId = (id: number) => piTaskId(TaskId.make(id));

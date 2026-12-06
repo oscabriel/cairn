@@ -1,11 +1,3 @@
-// The settings page as the frame places it (plan look track L7): the settings page's own Model
-// (the brain's sections) drawn with the view (`View.ts`), with this device's settings and the plan
-// windows read from the settings component above it (`Settings.ts`), and the push toggle
-// (`push/View.ts`) in its notifications section. This module is the `settings` chunk, loaded when
-// the route first needs it, so import it only through the chunk: a static import pulls the
-// settings view back into the entry. Its props are the root's context (`SettingsContext`); a
-// changed context reaches the page's update through its one subscription.
-
 import { Option } from "effect";
 import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -19,7 +11,6 @@ import { pageSubscriptions } from "./Subscription.ts";
 import { inform, update } from "./Update.ts";
 import { view, viewModelOf } from "./View.ts";
 
-/** The settings page, before its Commands are provided (for tests that answer them by hand). */
 export const SettingsPageNoDeps = Html.component({
   name: "SettingsPage",
   props: SettingsContext,
@@ -50,7 +41,6 @@ export const SettingsPageNoDeps = Html.component({
     }),
 });
 
-/** The settings page: requires `CairnConnection` and the settings and push components above it. */
 export const SettingsPageComponent = SettingsPageNoDeps.pipe(
   Component.provide(settingsCommandLayers)
 );

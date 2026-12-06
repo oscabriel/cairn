@@ -1,44 +1,23 @@
-// The `thread_launches` rows of `cairn.sqlite`: a launch's request and the phase it reached, from
-// its first commit until the thread's first message reaches the brain. ThreadLaunch writes them;
-// boot reads them to resume launches a restart interrupted.
-
 import type { CommandId, ThreadId } from "@cairn/protocol/Ids";
 import { ThreadLaunchInput } from "@cairn/protocol/Launch";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
-/** How far a launch got. Each phase's work is done and recorded before the next begins. */
-export const LaunchPhase = Schema.Literals([
-  /** The thread's row exists; the workspace may be planned (branch and path) but is not made. */
-  "created",
-  /** The workspace exists: `cwd` is final. */
-  "workspace",
-  /** The brain holds the thread's conversation; only the first message is left. */
-  "ensured",
-]);
+export const LaunchPhase = Schema.Literals(["created", "workspace", "ensured"]);
 
-/** A launch phase. */
 export type LaunchPhase = typeof LaunchPhase.Type;
 
-/** One launch in flight. */
 export interface LaunchRow {
   readonly input: ThreadLaunchInput;
-  /** Who launched the thread: the viewer's login, recorded on its first message. */
   readonly from: string;
   readonly phase: LaunchPhase;
-  /** Where the thread runs, once the workspace phase chose it. */
   readonly cwd: Option.Option<string>;
-  /** The branch the workspace checks out, planned before a worktree is made. */
   readonly branch: Option.Option<string>;
-  /** The worktree folder, planned before it is made. */
   readonly worktreePath: Option.Option<string>;
-  /** Whether this launch made the worktree (so a failure removes it). */
   readonly worktreeCreated: boolean;
-  /** Whether this launch made the branch (so a failure deletes it). */
   readonly branchCreated: boolean;
 }
 
-/** Reading or writing `thread_launches` failed. Nothing was half-written: each call is one statement. */
 export class LaunchStoreError extends Schema.TaggedError<LaunchStoreError>()(
   "LaunchStoreError",
   {
@@ -92,35 +71,27 @@ const storeFailure =
       )
     );
 
-/** The launches in flight. */
 export class LaunchStore extends Context.Service<
   LaunchStore,
   {
-    /** Records a new launch in phase `created`; false when its command id was already recorded. */
     insert(
       input: ThreadLaunchInput,
       from: string
     ): Effect.Effect<boolean, LaunchStoreError>;
-    /** The launch recorded for `commandId`, if it is still in flight. */
     get(
       commandId: CommandId
     ): Effect.Effect<Option.Option<LaunchRow>, LaunchStoreError>;
-    /** The launch in flight for `threadId`, if any. */
     byThread(
       threadId: ThreadId
     ): Effect.Effect<Option.Option<LaunchRow>, LaunchStoreError>;
-    /** Every launch in flight, oldest first. */
     readonly listPending: Effect.Effect<
       ReadonlyArray<LaunchRow>,
       LaunchStoreError
     >;
-    /** Writes the row's phase and workspace fields. */
     update(row: LaunchRow): Effect.Effect<void, LaunchStoreError>;
-    /** Forgets the launch: it finished, or failed for good. */
     remove(commandId: CommandId): Effect.Effect<void, LaunchStoreError>;
   }
 >()("cairn/server/threads/LaunchStore") {
-  /** Reads and writes through the ambient `SqlClient`. */
   static readonly layerNoDeps = Layer.effect(
     LaunchStore,
     Effect.gen(function* () {

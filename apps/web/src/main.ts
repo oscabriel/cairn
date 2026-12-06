@@ -1,9 +1,3 @@
-// The PWA's entry: one effect/ui app over the protocol at /ws (`View.ts`). Its props are read before
-// the first update: the route the Router opened at, the shell the server inlined as boot data, and
-// the outbox saved on this device. The socket is opened before anything else loads
-// (`openEarlySocket`), and the page marks itself interactive once the app's first frame is drawn.
-// A dev build logs every view that takes over a frame (`SLOW_VIEW_PREFIX`).
-
 import { BrowserKeyValueStore } from "@effect/platform-browser";
 import { Effect, Layer } from "effect";
 import { Renderer, Router } from "effect/ui";
@@ -19,7 +13,6 @@ import { AppComponent } from "./View.ts";
 
 openEarlySocket();
 
-/** The root's props: the route, the boot shell and the saved outbox. */
 const props = Effect.gen(function* () {
   const { route } = yield* Router.props(AppRoute);
   const boot = yield* readBootData;
@@ -36,12 +29,10 @@ const props = Effect.gen(function* () {
   };
 });
 
-/** How a slow view's log line starts. */
 const SLOW_VIEW_PREFIX = "[effect/ui] Slow view:";
 
 const SLOW_FLUSH_PREFIX = "[effect/ui] Slow flush:";
 
-/** In a dev build, a log line for each view or flush over a frame's 16 ms. */
 const slowViews = import.meta.env.DEV
   ? Renderer.slowPhases({
       view: "16 millis",

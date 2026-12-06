@@ -1,8 +1,3 @@
-// A scripted demo thread for the dev brain, until threads launch from the page (wave 2): a scratch
-// project and one thread in the shell store, and a message sent to the scripted harness every few
-// seconds, so `pnpm dev` shows a thread whose transcript grows live. Only `dev-main.ts` composes
-// it. The ids are fixed, so a restart lands on the same rows (the command receipts dedupe them).
-
 import os from "node:os";
 
 import { CommandId, ProjectId, ThreadId } from "@cairn/protocol/Ids";
@@ -22,7 +17,6 @@ import { HarnessSeam } from "./brain/HarnessSeam.ts";
 import { EventSink } from "./shell/EventSink.ts";
 import { ProjectRegister, ThreadCreate } from "./shell/ShellCommands.ts";
 
-/** The demo thread's id, for judges and the dev smoke. */
 export const DEV_DEMO_THREAD_ID = ThreadId.make(
   "019a0000-0000-7000-8000-00000000d3e0"
 );
@@ -33,10 +27,8 @@ const REGISTER_COMMAND = CommandId.make("019a0000-0000-7000-8000-00000000d3e1");
 
 const CREATE_COMMAND = CommandId.make("019a0000-0000-7000-8000-00000000d3e2");
 
-/** How often the demo sends its next message. */
 const TICK = Duration.seconds(4);
 
-/** Registers the demo rows, opens the thread in the harness, then sends a message every `TICK`. */
 export const DevDemo = Layer.effectDiscard(
   Effect.gen(function* () {
     const sink = yield* EventSink;

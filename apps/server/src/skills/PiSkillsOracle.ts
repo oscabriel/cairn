@@ -1,11 +1,3 @@
-// The outside judge of `SkillCatalog`'s user skills: pi's own `DefaultResourceLoader`, run against a
-// given agent dir and home, so a test can compare Cairn's skills section with the skills pi itself
-// would load there. Never pointed at the owner's real `~/.pi/agent`: the loader's defaults lock and
-// write `settings.json` and install missing packages, so this oracle gives it a read-only settings
-// storage, answers "skip" for every missing package, and refuses every process its package manager
-// would start. Extensions, prompt templates, themes and context files are not loaded. Judge code:
-// nothing in the brain calls it.
-
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -14,7 +6,6 @@ import { Effect, Order, Schema } from "effect";
 
 import { errorText } from "../brain/Durable.ts";
 
-/** pi's loader failed; the message says where. */
 export class PiSkillsOracleError extends Schema.TaggedError<PiSkillsOracleError>()(
   "PiSkillsOracleError",
   {
@@ -23,7 +14,6 @@ export class PiSkillsOracleError extends Schema.TaggedError<PiSkillsOracleError>
   }
 ) {}
 
-/** One skill as pi's loader reports it. */
 export interface OracleSkill {
   readonly name: string;
   readonly description: string;
@@ -31,11 +21,8 @@ export interface OracleSkill {
   readonly disableModelInvocation: boolean;
 }
 
-/** What pi's loader gives a session in this agent dir. */
 export interface OracleResult {
-  /** Every skill, sorted by name. */
   readonly skills: ReadonlyArray<OracleSkill>;
-  /** `formatSkillsForPrompt` over the skills sorted by name, trimmed; the `keep` filter applied. */
   readonly prompt: string;
   readonly diagnostics: ReadonlyArray<string>;
 }
@@ -46,7 +33,6 @@ type SettingsStorage = Parameters<
 
 type SettingsScope = Parameters<SettingsStorage["withLock"]>[0];
 
-/** Reads the global settings without a lock; any write throws. */
 class ReadOnlyStorage implements SettingsStorage {
   readonly settingsPath: string;
 
@@ -69,7 +55,6 @@ class ReadOnlyStorage implements SettingsStorage {
   }
 }
 
-/** Every package manager method that starts a process (pi 1.4.0). */
 const SPAWNS = [
   "spawnCommand",
   "spawnCaptureCommand",
@@ -78,7 +63,6 @@ const SPAWNS = [
   "runCommandCapture",
 ] as const;
 
-/** Refuses every process `packages` would start, and skips every missing package. */
 const fence = (packages: PiCodingAgent.DefaultPackageManager) => {
   for (const name of SPAWNS) {
     Reflect.set(packages, name, (command: string) => {
@@ -90,18 +74,12 @@ const fence = (packages: PiCodingAgent.DefaultPackageManager) => {
 
   const resolve = packages.resolve.bind(packages);
 
-  // Every missing package is skipped, never installed.
   packages.resolve = async () =>
     await resolve(async () => await Promise.resolve("skip" as const));
 };
 
 const byName = Order.mapInput(Order.String, (skill: OracleSkill) => skill.name);
 
-/**
- * The skills pi's `DefaultResourceLoader` loads for a session in `agentDir`, with project settings
- * untrusted. `keep` picks the skills that go into `prompt` besides pi's own
- * `disable-model-invocation` rule (Cairn also leaves out text the Claude bridge refuses).
- */
 export const piSkillsOracle = Effect.fn("PiSkillsOracle")(function* (options: {
   readonly agentDir: string;
   readonly cwd: string;
@@ -126,7 +104,6 @@ export const piSkillsOracle = Effect.fn("PiSkillsOracle")(function* (options: {
         noContextFiles: true,
       });
 
-      // The loader's package manager is private; it is read once here, by name.
       const packages: unknown = Object.getOwnPropertyDescriptor(
         loader,
         "packageManager"

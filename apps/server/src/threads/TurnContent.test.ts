@@ -27,7 +27,6 @@ const input = (text: string): TurnInput => ({
   skillRefs: [],
 });
 
-/** A stage that appends `text` as one more content block. */
 const appending = (text: string): TurnContentStage<never> => ({
   name: `append-${text}`,
   run: (draft) =>

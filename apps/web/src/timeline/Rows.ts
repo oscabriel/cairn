@@ -1,11 +1,3 @@
-// The list the transcript scrolls: client-logic's timeline rows for the page's thread view, kept
-// stable across derivations (an unchanged row keeps its object, so its keyed lazy view is reused),
-// with the "Load earlier turns" control first while older entries remain and the sends whose own
-// row has not come yet last, each a pending row. Also each row's estimated
-// height before it is measured, bucketed by length as t3code's `getItemType` does
-// (github.com/pingdotgg/t3code, apps/web/src/components/chat/MessagesTimeline.tsx:1616-1627 at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92), so one long reply does not skew every estimate.
-
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import type {
   Timeline,
@@ -29,41 +21,27 @@ import type { QueuedSend, ThreadUi } from "./Model.ts";
 import { SAVED_THREAD_LIMIT } from "./Model.ts";
 import type { ParentLinkItem, SubagentsItem } from "./Subagents.ts";
 
-/** The control at the top of a thread with older entries to page in. */
 export interface HistoryItem {
   readonly kind: "history";
   readonly id: "history-control";
 }
 
-/** A turn's changed-files row. */
 export type ChangedFilesRow = Extract<
   TimelineRow,
   { readonly kind: "changed-files" }
 >;
 
-/**
- * A message row; an answer that ends its turn carries the turn's changed-files card, which t3code
- * draws inside the answer's row rather than as a row of its own.
- */
 export type MessageItem = Extract<TimelineRow, { readonly kind: "message" }> & {
   readonly changedFiles: Option.Option<ChangedFilesRow>;
 };
 
-/**
- * A send whose own row has not come yet, drawn as the user's message it will become: marked not yet
- * sent while it waits in the outbox, and sent once the brain acknowledged it, until the thread's own
- * row (or the brain's queue) takes its place.
- */
 export interface PendingItem {
   readonly kind: "pending";
-  /** `pending:<requestId>`. */
   readonly id: string;
-  /** The brain acknowledged it. */
   readonly sent: boolean;
   readonly message: TimelineMessage;
 }
 
-/** One item of the scroll list, the subagent items (`Subagents.ts`) among them. */
 export type ListItem =
   | Exclude<TimelineRow, { readonly kind: "message" }>
   | MessageItem
@@ -72,11 +50,9 @@ export type ListItem =
   | SubagentsItem
   | ParentLinkItem;
 
-/** The derived transcript: the list and the timeline it came from. */
 export interface Transcript {
   readonly items: ReadonlyArray<ListItem>;
   readonly timeline: Timeline;
-  /** Each turn's prompt, for Retry. */
   readonly prompts: ReadonlyMap<string, TimelineMessage>;
 }
 
@@ -106,10 +82,8 @@ interface Memo {
   readonly transcript: Transcript;
 }
 
-/** The merged items, by message row and then by card row, so a stable row keeps its item. */
 const mergedRows = new WeakMap<TimelineRow, WeakMap<object, MessageItem>>();
 
-/** Stands for "no card" in `mergedRows`. */
 const NO_CARD = {};
 
 const messageItem = (
@@ -134,12 +108,6 @@ const messageItem = (
   return item;
 };
 
-/**
- * The answer a changed-files row belongs to: the last assistant message of its turn, found walking
- * back from the card and stopping at the turn's input (the user's message or a brain input). t3code
- * keys the card by its turn's assistant message, so tool rows between that answer and the card do
- * not separate them.
- */
 const answerIndexOf = (
   rows: ReadonlyArray<TimelineRow>,
   cardIndex: number
@@ -161,7 +129,6 @@ const answerIndexOf = (
   return Option.none();
 };
 
-/** Moves each changed-files row into its turn's answer, as t3code draws the card. */
 const attachCards = (
   rows: ReadonlyArray<TimelineRow>
 ): ReadonlyArray<ListItem> => {
@@ -190,10 +157,6 @@ const attachCards = (
   });
 };
 
-/**
- * Sets `threadId`'s value as the most recent, and forgets the least recently set threads beyond
- * `SAVED_THREAD_LIMIT` (T50): a per-thread cache kept every thread opened for the page's life.
- */
 export const setRecent = <V>(
   map: Map<string, V>,
   threadId: string,
@@ -213,18 +176,14 @@ export const setRecent = <V>(
   return value;
 };
 
-/** The last derivation, so a view whose inputs did not change reuses it. */
 const memo = new Map<"last", Memo>();
 
 const stableByThread = new Map<string, StableTimelineRows>();
 
-/** Each thread's settled turns' rows, reused while a turn's entries and toggles are unchanged. */
 const turnRowsByThread = new Map<string, TurnRowsCache>();
 
-/** The working directory each thread's transcript was last derived with (see `transcriptKeys`). */
 const rootByThread = new Map<string, Option.Option<string>>();
 
-/** One set per toggle list, so an unchanged list keeps its set and the turn cache keeps its rows. */
 const toggleSets = new WeakMap<ReadonlyArray<string>, ReadonlySet<string>>();
 
 const toggleSet = (ids: ReadonlyArray<string>): ReadonlySet<string> => {
@@ -268,7 +227,6 @@ const sameInputs = (
   Option.getOrUndefined(previous.workspaceRoot) ===
     Option.getOrUndefined(workspaceRoot);
 
-/** The transcript of `state` as `ui` opens it; the same object while nothing it reads changed. */
 export const transcriptOf = (
   threadId: string,
   state: Option.Option<ThreadViewState>,
@@ -333,7 +291,6 @@ export const transcriptOf = (
   return transcript;
 };
 
-/** One pending item per queued send, kept by request id so an unchanged send keeps its item. */
 const pendingItems = new Map<string, PendingItem>();
 
 const pendingItemOf = (send: QueuedSend): PendingItem => {
@@ -356,7 +313,6 @@ const pendingItemOf = (send: QueuedSend): PendingItem => {
       text: send.text,
       turnId: id,
       entryId: Option.none(),
-      // Not sent yet, so it has no time: the row says so instead.
       createdAt: 0,
       updatedAt: 0,
       streaming: false,
@@ -372,7 +328,6 @@ const pendingItemOf = (send: QueuedSend): PendingItem => {
   return item;
 };
 
-/** Each transcript with the sends it was last shown with, so an unchanged pair keeps one copy. */
 const withPending = new WeakMap<
   Transcript,
   {
@@ -381,11 +336,6 @@ const withPending = new WeakMap<
   }
 >();
 
-/**
- * The transcript with the sends whose own row has not come yet after its rows, each a pending row.
- * The root takes a send out of the list when its own row or the brain's queue shows it, not when the
- * brain acknowledges it, so the row never blinks out between the two.
- */
 export const withPendingSends = (
   transcript: Transcript,
   sends: ReadonlyArray<QueuedSend>
@@ -416,15 +366,9 @@ export const withPendingSends = (
   return pending;
 };
 
-/** Every item's key, in order. */
 export const itemKeys = (transcript: Transcript): ReadonlyArray<string> =>
   transcript.items.map((item) => item.id);
 
-/**
- * The transcript of `state` as `ui` opens it, for the list's keys outside the view. Keys do not
- * depend on the working directory, so this derives with the one the thread's view last used: the
- * view then finds the transcript memoized instead of deriving it a second time with its own.
- */
 export const transcriptForKeys = (
   threadId: string,
   state: Option.Option<ThreadViewState>,
@@ -441,11 +385,9 @@ const LINE_PX = 22;
 
 const CHARS_PER_LINE = 90;
 
-/** Rounds a line count up to a power of two, so similar lengths share one estimate. */
 const bucketLines = (lines: number): number =>
   2 ** Math.ceil(Math.log2(Math.max(1, lines)));
 
-/** Each message's wrapped line count; a stable message is counted once, not every render. */
 const lineCounts = new WeakMap<TimelineMessage, number>();
 
 const textLines = (message: TimelineMessage): number => {
@@ -468,7 +410,6 @@ const textLines = (message: TimelineMessage): number => {
   return lines;
 };
 
-/** A changed-files card: one summary line until it is opened, then its file rows. */
 const cardHeight = (card: ChangedFilesRow, expanded: boolean): number =>
   expanded ? 56 + 28 * Math.min(card.files.length, 12) : 44;
 
@@ -482,7 +423,6 @@ const messageHeight = (message: TimelineMessage, expanded: boolean): number => {
   return 24 + LINE_PX * lines;
 };
 
-/** One subagent row's height, and a group header's. */
 const SUBAGENT_ROW_PX = 48;
 
 const FIXED_HEIGHTS: Readonly<
@@ -507,10 +447,6 @@ const FIXED_HEIGHTS: Readonly<
   "parent-link": 44,
 };
 
-/**
- * A row's height before it is measured. `expandedRows` holds the rows the user opened: a long user
- * message, or a changed-files card.
- */
 export const estimatedHeightOf = (
   item: ListItem,
   expandedRows: ReadonlySet<string>

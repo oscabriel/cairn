@@ -1,7 +1,3 @@
-// Tests for the app's frame, mounted whole on `TestHost`: it draws the regions a page needs, once,
-// inside the wrapper the judges read (`#root`, the sidebar wrapper and inset slots, the sidebar
-// state), marked `data-ui="next"`, and places one composer.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import type { ShellSnapshot } from "@cairn/protocol/Shell";
 import { assert, layer } from "@effect/vitest";
@@ -21,7 +17,6 @@ import { AppComponent } from "./View.ts";
 
 const THREAD_ID = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057");
 
-/** The whole app's Layers on `url`, offline, over an empty store. */
 const appAt = (url: string) =>
   Layer.mergeAll(
     Router.memory({ routes: AppRoute, url }),
@@ -29,7 +24,6 @@ const appAt = (url: string) =>
     CairnConnection.layerDisconnected
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
-/** The root's props on the Router's route, with a boot shell holding `projects`. */
 const propsWith = (projects: ShellSnapshot["projects"]) =>
   Effect.map(Router.props(AppRoute), ({ route }) => ({
     route,
@@ -43,7 +37,6 @@ const propsWith = (projects: ShellSnapshot["projects"]) =>
 
 const props = propsWith([]);
 
-/** A class list holding `name` among its classes. */
 const hasClass = (name: string): RegExp =>
   new RegExp(
     `(?:^|\\s)${name.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?:\\s|$)`,
@@ -67,7 +60,6 @@ layer(appAt(AppRoute.Settings.href()), { buildPerTest: true })(
           yield* play
             .expect(Locator.attr("id", "root"))
             .toHaveAttribute("data-sidebar-state", "expanded");
-          // The settings page draws no composer, and the frame places none for it.
           yield* play.expect(Locator.testId("composer-editor")).toBeAbsent();
 
           const hooks = hooksOf(play.root.container);
@@ -82,7 +74,6 @@ layer(appAt(AppRoute.Settings.href()), { buildPerTest: true })(
             assert.include(hooks, hook);
           }
 
-          // The load mark waits for one of these, so a frame without them never reports a load.
           const ready = [
             ...READY_SELECTOR.matchAll(/data-testid="(?<id>[^"]+)"/gu),
           ].map((match) => `data-testid=${match.groups?.id ?? ""}`);
@@ -108,7 +99,6 @@ layer(appAt(AppRoute.Thread.href({ params: { threadId: THREAD_ID } })), {
         yield* play
           .expect(Locator.testId("composer-send"))
           .toHaveAttribute("class", hasClass("bg-accent-fill"));
-        // The diff panel is off until it is fixed (diff/Panel.ts), so the header has no toggle.
         yield* play.expect(Locator.testId("diff-toggle")).toBeAbsent();
 
         assert.include(hooksOf(play.root.container), "data-chat-column");
@@ -127,7 +117,6 @@ layer(appAt(AppRoute.Hero.href()), { buildPerTest: true })(
 
           yield* play.expect(Locator.testId("composer-editor")).toHaveCount(1);
           yield* play.expect(Locator.testId("hero-headline")).toExist();
-          // The hero mints its new draft and moves to the draft's URL.
           yield* play
             .expect(Locator.attr("data-ui", "next"))
             .toHaveAttribute("data-route", "Draft");

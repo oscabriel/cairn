@@ -1,44 +1,28 @@
-// The `child_workspaces` rows of `cairn.sqlite` (migration 0012): one per writing subagent, from
-// the intent written before `git worktree add` until the worktree is released. `ChildWorkspaces`
-// writes them; the boot repair reads them to find worktrees whose spawn never landed.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
-/** How far a child's worktree got. */
 export const ChildWorkspaceState = Schema.Literals([
-  /** Branch and path are chosen and recorded; git may not have made them yet. */
   "planned",
-  /** git made (or found) the worktree; the child works in it. */
   "ready",
-  /** The worktree folder is gone; the branch stays. */
   "released",
 ]);
 
-/** A child workspace's state. */
 export type ChildWorkspaceState = typeof ChildWorkspaceState.Type;
 
-/** One child's worktree as the store keeps it. */
 export interface ChildWorkspaceRow {
   readonly child: ThreadId;
   readonly parent: ThreadId;
-  /** The checkout `git worktree add` ran in: the top level of the parent's cwd. */
   readonly repoRoot: string;
   readonly worktreePath: string;
   readonly branch: string;
-  /** The commit the worktree started from. */
   readonly baseSha: string;
-  /** What "merged" is judged against at release: a branch name, or `baseSha` itself. */
   readonly baseRef: string;
   readonly state: ChildWorkspaceState;
-  /** git made the worktree folder (set only after it said so). */
   readonly worktreeCreated: boolean;
-  /** git made the branch (set only after it said so). */
   readonly branchCreated: boolean;
 }
 
-/** Reading or writing `child_workspaces` failed. Each call is one statement, so nothing is half-written. */
 export class ChildWorkspaceStoreError extends Schema.TaggedError<ChildWorkspaceStoreError>()(
   "ChildWorkspaceStoreError",
   {
@@ -90,45 +74,34 @@ const storeFailure =
       )
     );
 
-/** The child workspaces Cairn planned or made. */
 export class ChildWorkspaceStore extends Context.Service<
   ChildWorkspaceStore,
   {
-    /**
-     * Records `row` as the child's plan unless the child already has one, and returns the row the
-     * store holds: the new plan, or the earlier one a rerun must follow.
-     */
     plan(
       row: ChildWorkspaceRow
     ): Effect.Effect<ChildWorkspaceRow, ChildWorkspaceStoreError>;
-    /** The child's row, if it has one. */
     get(
       child: ThreadId
     ): Effect.Effect<
       Option.Option<ChildWorkspaceRow>,
       ChildWorkspaceStoreError
     >;
-    /** Every row not yet released, oldest first. */
     readonly listOpen: Effect.Effect<
       ReadonlyArray<ChildWorkspaceRow>,
       ChildWorkspaceStoreError
     >;
-    /** The rows of `parent`'s direct children, oldest first, released ones included. */
     children(
       parent: ThreadId
     ): Effect.Effect<
       ReadonlyArray<ChildWorkspaceRow>,
       ChildWorkspaceStoreError
     >;
-    /** Writes the row's state and made flags. */
     update(
       row: ChildWorkspaceRow
     ): Effect.Effect<void, ChildWorkspaceStoreError>;
-    /** Forgets the child's row (its spawn never landed and nothing of it is left). */
     remove(child: ThreadId): Effect.Effect<void, ChildWorkspaceStoreError>;
   }
 >()("cairn/server/workspaces/ChildWorkspaceStore") {
-  /** Reads and writes through the ambient `SqlClient`. */
   static readonly layerNoDeps = Layer.effect(
     ChildWorkspaceStore,
     Effect.gen(function* () {

@@ -1,39 +1,3 @@
-// Ported from elidickinson/pi-claude-bridge, src/index.ts (lines 1139-1610: processStreamEvent,
-// processAssistantMessage, the drop helpers and consumeQuery's result handling) and src/query-state.ts
-// at 874fa7c2678456336f23b64e784e2057e608d83e, by way of cairn-v1 apps/server/src/claude/{stream.ts,
-// query-state.ts} at 1a5cd4a56e84bfb187940428d144b584d2e084b0. Behaviour kept: stream events map onto
-// pi-ai's event protocol; a tool call is dispatched only once its block closes; a stream Claude Code
-// abandoned mid-message has its unfinished blocks dropped; a `<synthetic>` assistant message is a
-// report, not output; Claude Code's non-streaming fallback is delivered; a rate-limit rejection
-// names the failure that follows it. Changed: it reads decoded `ClaudeEvent`s, not SDK types; it
-// records each assistant message's chain uuid (the stamp's resume point) and ends a tool-use turn
-// only once that uuid is known; a streamed tool-use turn ends on `message_stop`, never on the
-// first served tool call, because Claude Code starts a call as its block closes while sibling
-// blocks are still streaming; `pending` and `deferred` stop reasons and `cacheWrite1h` are new in
-// pi-ai 1.4.0; there are no module singletons; the bash timeout default is gone (pi-durable owns it).
-//
-// MIT License
-//
-// Copyright (c) 2026 Eli Dickinson
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
 import type {
   Api,
   AssistantMessage,
@@ -55,16 +19,12 @@ import type { ToolDeclaration } from "./ClaudeMcp.ts";
 import { piToolName } from "./ClaudeMcp.ts";
 import { applyUsage, emptyUsage } from "./ClaudeTokens.ts";
 
-/** Where a turn's pi events go: the stream one provider call returned. */
 export type TurnSink = AssistantMessageEventStream;
 
-/** What a turn writes to: a sink, or a writer that forwards to one (the conversation's done gate). */
 export type TurnWriter = Pick<TurnSink, "push" | "end">;
 
-/** Called with the final message of a delivered reply, just before its `done` event, to stamp it. */
 export type StampReply = (message: AssistantMessage) => void;
 
-/** How a turn ended, for the conversation that owns the child. */
 export type TurnEnd =
   | { readonly kind: "tool-use"; readonly toolCallIds: ReadonlyArray<string> }
   | { readonly kind: "done" }
@@ -73,19 +33,16 @@ export type TurnEnd =
       readonly rejected: Option.Option<RateLimitInfo>;
     };
 
-/** What handling one event did. */
 export type EventEffect =
   | { readonly kind: "none" }
   | { readonly kind: "init"; readonly sessionId: string }
   | { readonly kind: "rate-limit"; readonly info: RateLimitInfo }
   | { readonly kind: "api-retry"; readonly delayMs: number }
   | { readonly kind: "ended"; readonly end: TurnEnd }
-  /** A successful `result` with no provider call open: the query finished a round pi was not in. */
   | { readonly kind: "unattached-result" };
 
 const NONE: EventEffect = { kind: "none" };
 
-/** Renames for Claude Code argument names that differ from pi's own; other keys pass through. */
 const argumentRenames = (toolName: string, key: string): string => {
   const tool = toolName.toLowerCase();
 
@@ -109,7 +66,6 @@ const argumentRenames = (toolName: string, key: string): string => {
   return key;
 };
 
-/** Tool arguments in pi's names; the first alias of a key wins. */
 export const mapToolArguments = (
   toolName: string,
   args: JsonObject
@@ -148,7 +104,6 @@ const parseArguments = (text: string, fallback: JsonObject): JsonObject =>
     ? fallback
     : Option.getOrElse(decodeArguments(text), () => fallback);
 
-/** A block of the turn still open in the stream: its stream index and the tool JSON received so far. */
 interface OpenBlock {
   readonly streamIndex: number;
   partialJson: string;
@@ -171,19 +126,11 @@ const stopReasonOf = (reason: string): AssistantMessage["stopReason"] => {
   }
 };
 
-/**
- * One Claude Code query's event mapping. It survives across the pi provider calls of one held query:
- * `begin` swaps in the next call's sink, and the query-scoped state (the session id, the last chain
- * uuid, the turn's tool call ids) carries over.
- */
 export class ClaudeStream {
-  /** Claude Code's session id, from `system:init`. */
   sessionId: Option.Option<string> = Option.none();
 
-  /** The chain uuid of the newest top-level assistant message: where a resume of this reply cuts. */
   lastUuid: Option.Option<string> = Option.none();
 
-  /** The tool_use ids of the current assistant message; a delivered result routes by them. */
   toolCallIds: ReadonlyArray<string> = [];
 
   readonly #model: Model<Api>;
@@ -201,9 +148,7 @@ export class ClaudeStream {
   #streamBlockStart = 0;
   #messageStopped = false;
   #toolUseSeen = new Set<string>();
-  /** The message id of a non-streaming fallback message being delivered block by block. */
   #fallbackId: Option.Option<string> = Option.none();
-  /** Served tool calls Claude Code has made during this turn. */
   #callsArrived = new Set<string>();
   #rejection: Option.Option<RateLimitInfo> = Option.none();
 
@@ -218,12 +163,10 @@ export class ClaudeStream {
     this.#output = this.#freshOutput(0);
   }
 
-  /** The reply being assembled. */
   get output(): AssistantMessage {
     return this.#output;
   }
 
-  /** Whether a provider call is waiting on this query. */
   get open(): boolean {
     return Option.isSome(this.#sink);
   }
@@ -241,10 +184,7 @@ export class ClaudeStream {
     };
   }
 
-  /** Starts a turn on `sink`; `timestamp` is epoch milliseconds from the caller's clock. */
   begin(sink: TurnWriter, timestamp: number): void {
-    // A rejection belongs to the turn it arrived in: a stale one would label a later, unrelated
-    // failure a spent plan window (T13).
     this.#rejection = Option.none();
     this.#sink = Option.some(sink);
     this.#output = this.#freshOutput(timestamp);
@@ -282,7 +222,6 @@ export class ClaudeStream {
     this.#sink = Option.none();
   }
 
-  /** Ends the turn as a failure: `aborted` for an abort, `error` otherwise. */
   fail(reason: "aborted" | "error", text: string): void {
     if (Option.isNone(this.#sink)) {
       return;
@@ -295,7 +234,6 @@ export class ClaudeStream {
     this.#end();
   }
 
-  /** Ends the turn as delivered: stamps the reply, then `done`. */
   #done(reason: "stop" | "length" | "toolUse"): void {
     if (Option.isNone(this.#sink)) {
       return;
@@ -325,11 +263,6 @@ export class ClaudeStream {
     };
   }
 
-  /**
-   * Ends a streamed tool-use turn once its message has stopped and every call's own `assistant` event
-   * (which carries the chain uuid the stamp cuts at) has arrived. Unfinished blocks were dropped at
-   * `message_stop`, so no call reaches pi with partial arguments.
-   */
   #endToolUse(): EventEffect {
     const allSeen = this.toolCallIds.every((id) => this.#toolUseSeen.has(id));
 
@@ -340,12 +273,6 @@ export class ClaudeStream {
     return this.#endedToolUse();
   }
 
-  /**
-   * Ends a fallback tool-use turn. A fallback message has no `message_stop`, so the turn ends once
-   * Claude Code has called one of its delivered tools: it dispatches a call only after emitting the
-   * call's block. A block emitted after that call is lost to this turn; the conversation treats its
-   * call as an orphan.
-   */
   #endFallback(): EventEffect {
     if (
       !this.open ||
@@ -357,10 +284,6 @@ export class ClaudeStream {
     return this.#endedToolUse();
   }
 
-  /**
-   * Claude Code called the served tool `toolUseId`. A streamed message keeps going (the call is
-   * parked until pi delivers its result); a fallback message ends here.
-   */
   toolCallArrived(toolUseId: string): EventEffect {
     this.#callsArrived.add(toolUseId);
 
@@ -410,7 +333,6 @@ export class ClaudeStream {
     this.#sawStreamEvent = true;
 
     if ("message" in event && event.type === "message_start") {
-      // Still open from an earlier message_start: Claude Code gave up on that stream and retries it.
       if (this.#streamOpen) {
         this.#dropAbandoned();
       }
@@ -498,7 +420,6 @@ export class ClaudeStream {
     if ("id" in block && block.type === "tool_use") {
       const name = piToolName(block.name, this.#tools);
 
-      // An unserved name is the model reaching for a builtin; Claude Code rejects it and retries.
       if (Option.isNone(name)) {
         return NONE;
       }
@@ -554,8 +475,6 @@ export class ClaudeStream {
         partial: this.#output,
       });
     } else if ("partial_json" in delta && block.type === "toolCall") {
-      // Parsed once, at the block's stop: the JSON only decodes whole, so parsing the growing
-      // text on every delta was quadratic and never yielded anything earlier (T52).
       open.partialJson += delta.partial_json;
       this.#push({
         type: "toolcall_delta",
@@ -615,7 +534,6 @@ export class ClaudeStream {
   #onAssistant(
     event: Extract<ClaudeEvent, { readonly type: "assistant" }>
   ): EventEffect {
-    // Subagent frames belong to Claude Code's own Agent tool, which a child never has.
     if (
       event.parent_tool_use_id !== undefined &&
       event.parent_tool_use_id !== null
@@ -637,8 +555,6 @@ export class ClaudeStream {
 
     const { usage } = event.message;
 
-    // A `<synthetic>` message is Claude Code's report of a failure, not model output: keep its words
-    // for the failed turn, emit nothing.
     if (event.message.model === "<synthetic>") {
       if (this.#sawStreamEvent && this.#streamOpen) {
         this.#dropAbandoned();
@@ -648,8 +564,6 @@ export class ClaudeStream {
     }
 
     if (this.#sawStreamEvent) {
-      // The same id was streamed already. A new id while the stream is open is Claude Code's
-      // non-streaming fallback for a stalled stream: deliver it.
       const id = Option.fromNullishOr(event.message.id);
 
       const fallback =
@@ -666,8 +580,6 @@ export class ClaudeStream {
       }
     }
 
-    // Claude Code emits one `assistant` event per block, so a message's calls arrive over several
-    // events that share its id.
     const messageId = event.message.id ?? event.uuid;
 
     if (
@@ -826,7 +738,6 @@ export class ClaudeStream {
     return { kind: "ended", end: { kind: "done" } };
   }
 
-  /** Handles one event of the query; the effect says what the conversation must do about it. */
   handle(event: ClaudeEvent): EventEffect {
     switch (event.type) {
       case "system": {

@@ -1,7 +1,3 @@
-// The workflows extension as the installed set takes it: `workflow_plan` for the model, and every
-// node tool the prelude calls, callable by tools alone (the model is never offered one), all
-// replay-safe, with the gate hook and the watcher tasks.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 

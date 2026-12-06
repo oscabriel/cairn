@@ -1,9 +1,3 @@
-// Scene tests for the menu panel and tooltip: the panel is a labelled menu of menuitem
-// buttons in groups with a separator between them; the active item is marked, a disabled item
-// sends nothing, a destructive one takes the failed tone, and hints hide on a coarse pointer. A
-// tooltip bubble has its role and the id its trigger names; a control's hover tooltip repeats its
-// name hidden from assistive technology and shows only from `md` while hovered or focused.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -65,7 +59,6 @@ const move = HtmlLocator.role("menuitem", { name: "Move" });
 
 const archive = HtmlLocator.role("menuitem", { name: "Archive" });
 
-/** `locator`'s matches when they also carry the class token `name`. */
 const withClass = (locator: Locator.Locator, name: string) =>
   Locator.and(locator, Locator.className(name));
 

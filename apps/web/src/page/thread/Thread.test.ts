@@ -1,8 +1,3 @@
-// The thread page: its pure update over stream frames, parking, reconnects and resubscribes; the
-// component's props, Subscriptions, Events and diff panel through a Story; and what it draws through
-// an HtmlScene. The root's side (the launch it marks `launching`, the draft a failed launch goes
-// back to) is the root's to test.
-
 import { prependHistory } from "@cairn/client-logic/ThreadView";
 import { EntryId, ProjectId, RequestId, ThreadId } from "@cairn/protocol/Ids";
 import { BARE_ROW_FIELDS, ThreadShell } from "@cairn/protocol/Shell";
@@ -39,7 +34,6 @@ const otherThreadId = Schema.decodeSync(ThreadId)(
   "01890a5d-ac96-774b-bcce-b302099a80ff"
 );
 
-// Items arrive as JSON text, as the socket carries them.
 const decodeItem = Schema.decodeSync(
   Schema.fromJsonString(Schema.toCodecJson(ThreadStreamItem))
 );
@@ -70,7 +64,6 @@ const checkpointEntry = {
   },
 };
 
-/** A snapshot whose thread has a checkpoint at turn 4: the header's toggle can open its diff. */
 const checkpointed = decodeItem(
   `{"_tag":"Snapshot","seq":0,"view":{"conversation":{"id":1},"entries":[${JSON.stringify(userEntry)},${JSON.stringify(checkpointEntry)}],"docs":{}},"entriesOffset":0,"hasMoreHistory":false}`
 );
@@ -96,7 +89,6 @@ const appendAssistant = decodeItem(
   `{"_tag":"Ops","seq":1,"ops":[["p",["entries"],1,0,[${JSON.stringify(assistantEntry)}]]]}`
 );
 
-/** A Retry's send, as the transcript hands it to the page. */
 const retryOf = (text: string): OutboxItem =>
   OutboxItem.Send({
     input: SendInput.make({
@@ -111,7 +103,6 @@ const retryOf = (text: string): OutboxItem =>
     }),
   });
 
-/** What the root passes a live page routed to the thread, with `overrides`. */
 const propsWith = (
   overrides: Partial<ThreadPageProps> = {}
 ): ThreadPageProps => ({
@@ -133,7 +124,6 @@ const launchingProps = propsWith({ launching: true });
 
 const page = init(props).model;
 
-/** The same page while the thread's launch is on its way to the brain. */
 const launchingPage = inform(page, launchingProps);
 
 const received = (
@@ -341,7 +331,6 @@ describe("the thread page's update", () => {
     assert.strictEqual(third.watch, 2);
     assert.strictEqual(third.retries, 2);
 
-    // The launch landed: the third subscription's snapshot resets the waits.
     const ready = received(third, snapshot, 2);
 
     assert.strictEqual(ready.status._tag, "Ready");
@@ -388,7 +377,6 @@ describe("the thread page's update", () => {
       2
     );
 
-    // After a snapshot the next failure waits the shortest time again.
     assert.deepStrictEqual(
       commandsOf(ready, failed(2)).map(([, args]) => args),
       [{ epoch: 2, watch: 2, attempt: 0 }]
@@ -597,7 +585,6 @@ describe("ThreadPageComponent", () => {
 
         s.props(moved);
 
-        // The props key follows the props at once; the stream follows the Model, once it is told.
         assert.include(s.subscriptions, propsSubscriptionKey(moved));
         assert.isTrue(Option.contains(s.model.threadId, threadId));
 

@@ -12,7 +12,6 @@ import { Option } from "effect";
 
 import { pushContextOf } from "./Context.ts";
 
-/** One folder project per row, each row its project thread. */
 const contextOf = (
   threads: Array<Parameters<typeof shellRow>[1]>,
   scratchThreadId: Option.Option<ThreadId> = Option.none()

@@ -1,42 +1,3 @@
-// Cairn's one link to Executor (plan "Executor tools"): one long-lived pi-mcp `McpClient` over
-// `StreamableHttpTransport({url, authProvider, openGetStream: false})` and one shared
-// `adaptOAuthProvider`, so concurrent 401s share one refresh: Executor treats a reused rotated
-// refresh token as theft. The client declares no `elicitation` capability, so Executor runs in
-// model mode and every pause comes back as a result (ExecutorReply.ts).
-//
-// - Sessions. Executor keeps MCP sessions and pending requests in memory. A session it no longer
-//   knows (404, `McpSessionExpiredError`) means it restarted: Executor refused that request before
-//   doing anything, so it is the only failure resent, once, on a new session. Any other failure
-//   of a sent request leaves its outcome unknown. A request's own failure retires its session
-//   (the next call opens another) without failing its siblings: each sibling's own reply says
-//   whether it ran.
-// - Pings. While a call is in flight the link pings Executor every 15 s, so a restart that loses a
-//   long call's session shows without waiting for the request timeout: the call fails as lost, and
-//   it may have run.
-// - Status. `connected`, `needs-sign-in` (the grant was refused; `push/ExecutorSignInPush.ts`
-//   follows `statusChanges` and tells the user once per lapse), `unreachable`, or `disabled` (no
-//   grant, a grant that cannot be read, or another process holds it). A grant layer that fails
-//   (a bad grant file, no `flock`, an unwritable state directory) leaves the link `disabled` with
-//   the error as its detail: Executor is a service the brain can lose, never a reason not to boot.
-//   A call whose connection breaks on the current session moves the status to `unreachable`; a
-//   request timeout or an HTTP error Executor answered itself leaves it.
-// - Sign-in. `signIn` starts an OAuth authorization from Cairn's own callback
-//   (`/oauth/executor/callback`) when the grant no longer works, and `callback` finishes it. Both
-//   run their OAuth flow holding the lock sessions open under, and a 401 elsewhere during one asks
-//   for sign-in rather than starting a flow, so the consent page's client, verifier and state stay
-//   the stored ones. Each flow gives up after `signInTimeout` (aborting its requests), so a stalled
-//   Executor never holds that lock for longer. A second `signIn` while one runs gets the same
-//   consent page.
-//
-// Only `main.ts` composes `ExecutorLink.layer`; dev and judge brains compose `FakeExecutorLink`
-// (`FakeExecutor.ts`), a fake Executor on a loopback port with a grant in memory, and tests that
-// need no Executor compose `layerDisabled`.
-//
-// Ported from cairn-v1, apps/server/src/Executor.ts at 1a5cd4a (`makeConnection`, `call`, `lose`,
-// `ping`, `check`, `connect`, `callback`, `CairnOAuthProvider`). Changed: one grant from the
-// database (no `mcp.json` declaration, `redeclare` or `confirm`), Effect state instead of closures,
-// and the scoped resource metadata URL derived from the grant's own server URL.
-
 import type { ExecutorStatus } from "@cairn/protocol/Executor";
 import {
   McpAuthRequiredError,
@@ -81,35 +42,18 @@ import { ExecutorGrant } from "./ExecutorGrant.ts";
 import { parseReply } from "./ExecutorReply.ts";
 import type { ExecutorReply, JsonObject } from "./ExecutorReply.ts";
 
-/** The path of the OAuth redirect Executor sends a sign-in back to. */
 export const CALLBACK_PATH = "/oauth/executor/callback";
 
-/** Per MCP request. An approved call runs inside `resume`, and Executor allows a program 5 minutes. */
 const REQUEST_TIMEOUT_MS = 6 * 60_000;
 
-/**
- * How long opening a session may take. The open holds the one-session lock every call waits on,
- * so a connect that hangs must give up long before a call would (T20).
- */
 export const CONNECT_TIMEOUT = Duration.seconds(20);
 
-/**
- * How long a sign-in's OAuth flow (the consent page's, or the callback's code exchange) may take.
- * It holds the lock every session open waits on, and pi-mcp's flow requests have no limit of
- * their own.
- */
 export const SIGN_IN_TIMEOUT = Duration.seconds(30);
 
-/**
- * How often the link checks again while Executor cannot be reached. A reboot starts the brain
- * before Executor's container answers, and nothing else checks until a call is made.
- */
 export const RECHECK_INTERVAL = Duration.seconds(30);
 
-/** A ping's own limit. */
 const PING_TIMEOUT_MS = 5000;
 
-/** Executor's MCP tools Cairn calls. `resume` is never offered to a model. */
 export type ExecutorTool =
   | "skills"
   | "search"
@@ -118,14 +62,10 @@ export type ExecutorTool =
   | "execute"
   | "resume";
 
-/** How the link behaves: how often it pings while calls are in flight. */
 export const ExecutorLinkOptions = Context.Reference<{
   readonly pingInterval: Duration.Duration;
-  /** How long opening a session may take. */
   readonly connectTimeout: Duration.Duration;
-  /** How long a sign-in's OAuth flow may hold the session lock. */
   readonly signInTimeout: Duration.Duration;
-  /** How often to check again while Executor cannot be reached. */
   readonly recheckInterval: Duration.Duration;
 }>("cairn/server/executor/ExecutorLink/ExecutorLinkOptions", {
   defaultValue: () => ({
@@ -136,22 +76,16 @@ export const ExecutorLinkOptions = Context.Reference<{
   }),
 });
 
-/** One Executor call failed. `sent` is true when Executor may have received it (it may have run). */
 export class ExecutorCallError extends Schema.TaggedError<ExecutorCallError>()(
   "ExecutorCallError",
   {
     message: Schema.String,
     tool: Schema.String,
     reason: Schema.Literals([
-      /** The grant was refused or there is none: nothing was sent. */
       "sign_in_required",
-      /** Executor could not be reached to open a session: nothing was sent. */
       "unreachable",
-      /** Executor lost the session (it restarted). */
       "session_lost",
-      /** Executor answered the request with a protocol error: it did not run. */
       "rejected",
-      /** The request failed after it was sent. */
       "transport",
     ]),
     sent: Schema.Boolean,
@@ -159,7 +93,6 @@ export class ExecutorCallError extends Schema.TaggedError<ExecutorCallError>()(
   }
 ) {}
 
-/** A sign-in could not start or finish. */
 export class ExecutorSignInError extends Schema.TaggedError<ExecutorSignInError>()(
   "ExecutorSignInError",
   {
@@ -175,7 +108,6 @@ export class ExecutorSignInError extends Schema.TaggedError<ExecutorSignInError>
   }
 ) {}
 
-/** The query Executor's redirect carries back to the callback. */
 export interface CallbackQuery {
   readonly state: Option.Option<string>;
   readonly code: Option.Option<string>;
@@ -184,13 +116,10 @@ export interface CallbackQuery {
   readonly errorDescription: Option.Option<string>;
 }
 
-/** pi-mcp's provider, holding back the PKCE verifier and redirect outside a sign-in Cairn started. */
 class CairnOAuthProvider extends McpOAuthProvider {
   signingIn = false;
   redirect: Option.Option<URL> = Option.none();
 
-  // A refresh that fails mid-call runs the redirect half of the flow; saving its verifier would
-  // break a sign-in the user is in the middle of.
   override async saveCodeVerifier(verifier: string) {
     if (this.signingIn) {
       await super.saveCodeVerifier(verifier);
@@ -206,13 +135,11 @@ class CairnOAuthProvider extends McpOAuthProvider {
   }
 }
 
-/** One MCP session. `lost` completes when Executor turned out to have forgotten it. */
 interface Session {
   readonly client: McpClient;
   readonly lost: Deferred.Deferred<boolean>;
 }
 
-/** What a failed MCP request threw, kept whole for classification. */
 class RawFailure extends Schema.TaggedError<RawFailure>()("RawFailure", {
   cause: Schema.Defect(),
   lost: Schema.Boolean,
@@ -226,27 +153,15 @@ const errorText = (cause: unknown) =>
 const SIGN_IN_TEXT =
   "Executor needs sign-in: Cairn's grant was refused. Open Cairn's settings and connect Executor again, then sign out of Executor in that browser so the grant outlives its session.";
 
-/**
- * Whether `cause` says Executor refused Cairn's grant: the OAuth flow wants a new authorization,
- * or Executor still answered 401 after the one refresh the transport makes. The second is how a
- * grant whose approving browser session expired looks: Executor ties each token to that session,
- * so a refresh still issues tokens and `/mcp` refuses every one (ops/executor/NOTES.md).
- */
 const grantRefused = (cause: unknown) =>
   cause instanceof McpOAuthAuthorizationRequiredError ||
   cause instanceof McpAuthRequiredError;
 
-/**
- * Whether `cause` says Executor itself could not be reached: the connection failed or closed, or
- * a proxy in front of it answered that it is down. A request timeout or an HTTP error Executor
- * answered itself (a 500) comes from an Executor that is up.
- */
 const connectionLost = (cause: unknown) =>
   cause instanceof McpHttpError
     ? cause.status === 502 || cause.status === 503 || cause.status === 504
     : !(cause instanceof McpTimeoutError);
 
-/** A call refused before anything was sent: there is no usable grant. */
 const disabledCall = (detail: string) =>
   Effect.fail(
     new ExecutorCallError({
@@ -265,10 +180,6 @@ const signInFailure =
       cause,
     });
 
-/**
- * Bounds a sign-in's OAuth flow, which holds the session lock: past `limit` it is interrupted,
- * which aborts its requests through the signal `tryPromise` hands it.
- */
 const withinSignInBudget =
   (limit: Duration.Duration) =>
   <A, R>(flow: Effect.Effect<A, ExecutorSignInError, R>) =>
@@ -285,13 +196,11 @@ const withinSignInBudget =
       })
     );
 
-/** Closes a client, ignoring a failure: the session is being dropped either way. */
 const closeQuietly = (client: McpClient) =>
   Effect.tryPromise(async () => {
     await client.close();
   }).pipe(Effect.ignore);
 
-/** What a link without a usable grant answers: every call and sign-in refused, nothing sent. */
 const disabledParts = (detail: string) => ({
   call: () => disabledCall(detail),
   signIn: Effect.fail(
@@ -306,7 +215,6 @@ const disabledParts = (detail: string) => ({
     ),
 });
 
-/** A link that refuses everything with `detail`: no grant, or none this brain may use. */
 const disabledLink = (detail: string) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -324,7 +232,6 @@ const disabledLink = (detail: string) =>
     };
   });
 
-/** Why a link with no usable grant is `disabled`. */
 const disabledDetail = (held: boolean, unreadable: boolean) => {
   if (!held) {
     return "Another process holds Cairn's Executor grant, so this brain does not use Executor.";
@@ -335,12 +242,10 @@ const disabledDetail = (held: boolean, unreadable: boolean) => {
     : "Cairn has no Executor grant. Run `ops/wizards/phase-0.sh 9` to make one, then restart the brain.";
 };
 
-/** pi-mcp's redirect hook: the consent page URL is kept by `CairnOAuthProvider` instead. */
 const ignoreRedirect = async () => {
   await Promise.resolve();
 };
 
-/** The scoped resource metadata URL: Executor names the scoped resource only when it carries the query. */
 const resourceMetadataUrlOf = (serverUrl: string) => {
   const parsed = new URL(serverUrl);
 
@@ -349,29 +254,19 @@ const resourceMetadataUrlOf = (serverUrl: string) => {
   );
 };
 
-/** The brain's link to Executor. */
 export class ExecutorLink extends Context.Service<
   ExecutorLink,
   {
-    /**
-     * One Executor tool call. A session Executor no longer knows is reopened and the request resent
-     * once. Interrupting the effect aborts the request. Fails with `ExecutorCallError`.
-     */
     call(
       tool: ExecutorTool,
       args: JsonObject
     ): Effect.Effect<ExecutorReply, ExecutorCallError>;
-    /** Where the link stands now. */
     readonly status: Effect.Effect<ExecutorStatus>;
-    /** The status, then every change. */
     readonly statusChanges: Stream.Stream<ExecutorStatus>;
-    /** Starts a sign-in; returns Executor's consent page. Refused while the grant still works. */
     readonly signIn: Effect.Effect<string, ExecutorSignInError>;
-    /** Finishes a sign-in from the redirect's query. */
     callback(query: CallbackQuery): Effect.Effect<void, ExecutorSignInError>;
   }
 >()("cairn/server/executor/ExecutorLink") {
-  /** The link over the grant `ExecutorGrant` holds. Needs `ExecutorGrant` and `ServerConfig`. */
   static readonly layerNoDeps = Layer.effect(
     ExecutorLink,
     Effect.gen(function* () {
@@ -440,7 +335,6 @@ export class ExecutorLink extends Context.Service<
       const serverUrl = String(new URL(initial.value.serverUrl));
       const resourceMetadataUrl = resourceMetadataUrlOf(serverUrl);
 
-      // The newest state pi-mcp saved, whether or not the store took it.
       let latest = Option.none<McpOAuthState>();
       const persisting = yield* Semaphore.make(1);
 
@@ -468,7 +362,6 @@ export class ExecutorLink extends Context.Service<
           Effect.asVoid
         );
 
-      // The store pi-mcp reads and writes; the grant's address is normalised as pi-mcp's own is.
       const store = {
         load: async () =>
           Option.getOrUndefined(
@@ -480,10 +373,6 @@ export class ExecutorLink extends Context.Service<
                   : state
             )
           ),
-        // Never rejects (T20): pi-mcp's provider breaks for the process's lifetime on one
-        // rejected save, and then spends the rotated refresh token. The newest state is kept in
-        // memory first, so the next load sees it whatever the store does, and written behind,
-        // one write at a time, each writing the newest state, with retries.
         save: async (state: McpOAuthState) => {
           latest = Option.some(state);
           await run(persistLatest);
@@ -498,9 +387,6 @@ export class ExecutorLink extends Context.Service<
         onRedirect: ignoreRedirect,
       });
 
-      // One adapter for every session: concurrent 401s share one refresh. While a sign-in runs
-      // its flow, a 401 elsewhere asks for sign-in instead of starting a flow of its own, which
-      // could register another client or save another verifier under the consent page's feet.
       const adapter = adaptOAuthProvider(provider);
 
       const authProvider: typeof adapter = {
@@ -521,7 +407,6 @@ export class ExecutorLink extends Context.Service<
       const closeClient = (client: McpClient) =>
         closeQuietly(client).pipe(Effect.forkIn(layerScope), Effect.asVoid);
 
-      /** Stops handing `session` to new calls, if it is still current; true when it was. */
       const forget = Effect.fnUntraced(function* (session: Session) {
         const now = yield* Ref.get(current);
 
@@ -534,22 +419,12 @@ export class ExecutorLink extends Context.Service<
         return false;
       });
 
-      /**
-       * Executor lost `session` with requests in it (the ping saw it, or a sign-in resets it):
-       * forgets it, fails every request still waiting on it as lost, and closes it.
-       */
       const lose = Effect.fnUntraced(function* (session: Session) {
         yield* forget(session);
         yield* Deferred.succeed(session.lost, true);
         yield* closeClient(session.client);
       });
 
-      /**
-       * One request on `session` failed: new calls get a new session, and the client is closed
-       * once its siblings had their request timeout to finish. Their own replies classify them,
-       * so a refused sibling is resent rather than reported as possibly run. True when `session`
-       * was current.
-       */
       const retire = Effect.fnUntraced(function* (session: Session) {
         const wasCurrent = yield* forget(session);
 
@@ -578,7 +453,6 @@ export class ExecutorLink extends Context.Service<
           const transport = new StreamableHttpTransport({
             url: serverUrl,
             authProvider,
-            // Model mode puts every pause in a result: no server-to-client stream.
             openGetStream: false,
           });
 
@@ -703,7 +577,6 @@ export class ExecutorLink extends Context.Service<
         }
 
         if (grantRefused(cause)) {
-          // The session's grant is refused: drop it, so the next call or a sign-in starts clean.
           yield* retire(session);
           yield* setStatus("needs-sign-in", Option.some(SIGN_IN_TEXT));
 
@@ -726,9 +599,6 @@ export class ExecutorLink extends Context.Service<
           });
         }
 
-        // The transport broke after the request left: drop the session, the next call opens one.
-        // When the connection itself was lost, Executor stopped answering, so the status leaves
-        // connected until an open reaches it again.
         if ((yield* retire(session)) && connectionLost(cause)) {
           yield* setStatus(
             "unreachable",
@@ -781,7 +651,6 @@ export class ExecutorLink extends Context.Service<
         );
       });
 
-      // While calls are in flight, a ping notices a restart that lost their session.
       const ping = Effect.gen(function* () {
         const waiting = yield* Ref.get(inFlight);
         const session = yield* Ref.get(current);
@@ -806,7 +675,6 @@ export class ExecutorLink extends Context.Service<
           );
           yield* lose(session.value);
         }
-        // Unreachable: it may be restarting. The next ping that reaches it shows the loss.
       });
 
       yield* ping.pipe(
@@ -825,8 +693,6 @@ export class ExecutorLink extends Context.Service<
         )
       );
 
-      // While Executor cannot be reached, opens a session now and then, so the status recovers
-      // without waiting for a call. Only `unreachable` retries: a refused grant waits for sign-in.
       const recheck = Effect.gen(function* () {
         const { state } = yield* SubscriptionRef.get(status);
 
@@ -835,8 +701,6 @@ export class ExecutorLink extends Context.Service<
         }
       });
 
-      // Proves the grant at boot without holding boot up, then keeps checking while Executor is
-      // down: a reboot starts the brain before Executor's container answers.
       yield* open.pipe(
         Effect.ignore,
         Effect.andThen(
@@ -845,7 +709,6 @@ export class ExecutorLink extends Context.Service<
         Effect.forkScoped
       );
 
-      /** Drops the sign-in-only fields (`oauthState`, the verifier) from the stored grant. */
       const forgetSignIn = Effect.gen(function* () {
         const stored = Option.isSome(latest) ? latest : yield* grant.load;
 
@@ -869,7 +732,6 @@ export class ExecutorLink extends Context.Service<
         }
       });
 
-      // The consent page of a new sign-in; the caller holds `opening`.
       const consentPage = Effect.gen(function* () {
         yield* reset;
 
@@ -882,8 +744,6 @@ export class ExecutorLink extends Context.Service<
 
         const authorizeUrl = yield* Effect.tryPromise({
           try: async (signal) => {
-            // A fresh `state` and verifier for each sign-in; a client registered for another
-            // redirect (`grant.ts`'s local one) is replaced.
             await provider.invalidateCredentials("verifier");
             await provider.invalidateCredentials("discovery");
 
@@ -961,8 +821,6 @@ export class ExecutorLink extends Context.Service<
       });
 
       const startSignIn = Effect.gen(function* () {
-        // The grant still works: nothing to sign in to, and closing a live session would cut
-        // calls in flight.
         const working = yield* open.pipe(Effect.result);
 
         if (Result.isSuccess(working)) {
@@ -980,13 +838,9 @@ export class ExecutorLink extends Context.Service<
           });
         }
 
-        // The rest holds `opening`, so no session opens (and no 401 runs a flow of its own) between
-        // invalidating the client and verifier and recording the consent page's state.
         return yield* opening.withPermits(1)(consentPage);
       });
 
-      // The sign-in in flight: a second one joins it and gets its consent page, rather than
-      // replacing the state and verifier the first page was built from.
       const signingIn = yield* Ref.make(
         Option.none<Deferred.Deferred<string, ExecutorSignInError>>()
       );
@@ -1012,9 +866,6 @@ export class ExecutorLink extends Context.Service<
           );
 
           if (mine) {
-            // In the layer's scope, so a caller that stops waiting never cancels a sign-in others
-            // joined. The flight ends before its answer is out, so a sign-in started after the
-            // answer is a new one.
             yield* Effect.forkIn(
               Effect.onExit(startSignIn, (exit) =>
                 Ref.set(signingIn, Option.none()).pipe(
@@ -1060,7 +911,6 @@ export class ExecutorLink extends Context.Service<
         const code = query.code.value;
         const iss = Option.getOrUndefined(query.iss);
 
-        // Under `opening`, as a sign-in's start is: no other flow runs while the code is exchanged.
         yield* Effect.tryPromise({
           try: async (signal) => {
             provider.signingIn = true;
@@ -1095,8 +945,6 @@ export class ExecutorLink extends Context.Service<
         yield* grant.signedIn.pipe(Effect.ignore);
         yield* reset;
 
-        // The grant is saved; a probe that fails for another reason leaves it, with the error
-        // in the status. Only a refused grant means signing in again.
         const probe = yield* open.pipe(Effect.result);
 
         if (
@@ -1124,10 +972,6 @@ export class ExecutorLink extends Context.Service<
     })
   );
 
-  /**
-   * A link with no grant: status `disabled`, every call refused before anything is sent. For tests
-   * and brains that compose the production extension set but are not about Executor.
-   */
   static readonly layerDisabled = Layer.effect(
     ExecutorLink,
     Effect.map(disabledLink("This brain has no Executor link."), (parts) =>
@@ -1135,13 +979,8 @@ export class ExecutorLink extends Context.Service<
     )
   );
 
-  /**
-   * The deployed link: the grant in `cairn.sqlite`, imported once and held under the lock. Only
-   * `main.ts` composes it. Needs `SqlClient`, `ServerConfig` and the Node platform services.
-   */
   static readonly layer = this.layerNoDeps.pipe(
     Layer.provide(ExecutorGrant.layer),
-    // A grant that cannot be opened leaves Executor off, never the brain down.
     Layer.catchTag("ExecutorGrantError", (grantError) =>
       Layer.effect(
         ExecutorLink,

@@ -1,16 +1,3 @@
-// The workspace step under a real `kill -9` (docs/phase-2/notes/subagents.md section 10, the
-// "worktree intent row or git worktree add" row). Each case runs `fixtures/child-workspace-kill.ts`
-// in its own process, which kills itself with SIGKILL at a crash point inside
-// `ChildWorkspaces.prepare`; this process then opens the same `cairn.sqlite` and repository as the
-// next boot would:
-//
-// - killed after the plan row, before `git worktree add`: the boot repair leaves no orphan, and a
-//   rerun of the spawn makes the planned worktree once;
-// - killed after `git worktree add`, before the made flags: the same.
-//
-// The broken control runs `git worktree add` with no plan row first and dies the same way; the
-// orphan check must find what it left, which proves the check can fail.
-
 import { spawn } from "node:child_process";
 import path from "node:path";
 
@@ -52,7 +39,6 @@ const Printed = Schema.Struct({
 
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(Printed));
 
-/** How one fixture run ended: killed by its own SIGKILL or not, and the cwd it printed. */
 interface Ended {
   readonly killed: boolean;
   readonly cwd: Option.Option<string>;
@@ -131,7 +117,6 @@ describe("kill -9 inside the workspace step", () => {
 
           assert.isTrue(killedAgain.killed);
 
-          // The next boot: `lost` never landed; `resumed`'s spawn reruns after the repair.
           yield* Effect.gen(function* () {
             const planned = yield* rowOf(resumed);
 
@@ -179,7 +164,6 @@ describe("kill -9 inside the workspace step", () => {
       Effect.gen(function* () {
         const { repo, data } = yield* setup;
 
-        // The real fixture first, so the database exists and is migrated.
         yield* runFixture(data, repo, thread(93), "none");
 
         const killed = yield* runFixture(data, repo, thread(94), "control");

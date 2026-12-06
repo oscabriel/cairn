@@ -1,12 +1,3 @@
-// The root component: the route, the connection, the shell and the outbox (`Update.ts`), and around
-// the app the headless owners that live for the page's whole life: this device's settings, push and
-// the attachments every draft's tray holds. The frame (`Frame.ts`) sits inside them, so the
-// components it binds read them, and what it reports comes back as the root's own Messages.
-//
-// The root's Commands, and the owners' and the request card's, which take no `Component.provide`
-// of their own, are provided here (`AppComponent`) over the connection, this device's store and the
-// Router, which the page's host provides (`main.ts`); `AppNoDeps` leaves them to a test.
-
 import { Layer } from "effect";
 import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -26,7 +17,6 @@ import { subscriptions } from "./Subscription.ts";
 import { init, update } from "./Update.ts";
 import type { Step } from "./Update.ts";
 
-/** The root with its Commands still to provide: tests fake them. */
 export const AppNoDeps = Html.component({
   name: "App",
   props: AppProps,
@@ -66,7 +56,6 @@ export const AppNoDeps = Html.component({
     }),
 });
 
-/** Every Command Layer the root provides: its own, the owners' and the request card's. */
 export const appCommandLayers = Layer.mergeAll(
   rootCommandLayers,
   ownerCommandLayers,
@@ -75,8 +64,4 @@ export const appCommandLayers = Layer.mergeAll(
   requestCardCommandLayers
 );
 
-/**
- * The app: its Commands over the connection (`CairnConnection`), this device's store
- * (`KeyValueStore`) and the Router, which the host provides.
- */
 export const AppComponent = AppNoDeps.pipe(Component.provide(appCommandLayers));

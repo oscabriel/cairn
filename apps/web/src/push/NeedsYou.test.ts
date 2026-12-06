@@ -1,7 +1,3 @@
-// "Needs you" is counted one way (C-4): the review's five cases of rows give the same number on the
-// favicon, the app icon and the push (the server counts with the same client-logic rule), and the
-// rail lights its project exactly when that number counts the project's thread.
-
 import { NO_PAGE, needsYouCount } from "@cairn/client-logic/Badge";
 import {
   asking,
@@ -65,7 +61,6 @@ const approval = (id: string): Partial<ThreadShell> => ({
   }),
 });
 
-/** A run that ended before the user's last look. */
 const seen: Partial<ThreadShell> = {
   latestRunCompletedAt: Option.some(EARLIER),
   lastVisitedAt: Option.some(NOW),
@@ -77,7 +72,6 @@ const shellOf = (threads: ReadonlyArray<ThreadShell>): ShellSnapshot => ({
   threads: [...threads],
 });
 
-/** The review's five cases of rows (C-4), each with the number every producer must give. */
 const REVIEW_CASES: ReadonlyArray<{
   readonly name: string;
   readonly shell: ShellSnapshot;
@@ -101,7 +95,6 @@ const REVIEW_CASES: ReadonlyArray<{
     needsYou: 1,
   },
   {
-    // pi 1.5.1 parks nothing (ADR 0046); a spent plan window is the held row that replaced it.
     name: "a project thread held by a spent plan window, already seen",
     shell: shellOf([
       shellRow(1, {
@@ -137,7 +130,6 @@ const REVIEW_CASES: ReadonlyArray<{
   },
 ];
 
-/** The favicon's number, as the shell's update sets it for this shell. */
 const faviconOf = (
   shell: ShellSnapshot,
   openThreadId: Option.Option<ThreadShell["id"]> = none
@@ -171,7 +163,6 @@ describe("needs you", () => {
         scratchThreadId: Option.none(),
       }).badge;
 
-      // The brain's notifier counts the live projects and rows with no scratch thread.
       const push = needsYouCount(shell, NO_PAGE);
 
       const shellModel = {
@@ -227,9 +218,6 @@ describe("needs you", () => {
   });
 
   it("leaves out the result the user is watching on the page's producers, never a request", () => {
-    // The project thread is open and its run has just finished: the user sees it as it lands,
-    // before the visit round-trips, so the favicon, the app icon and the rail stay quiet. A request
-    // on it still counts. The brain sees no page, so its number counts the result.
     const open = Option.some(PROJECT_THREAD);
 
     const unseen: Partial<ThreadShell> = {

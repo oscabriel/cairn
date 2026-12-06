@@ -1,13 +1,6 @@
-// Written for Cairn from the intent of `no-silent-error-swallow` in github.com/typeonce-dev/ai-automation,
-// rules/oxlint/src/rules/no-silent-error-swallow.ts at 0bca096fe6fe9878cd15303a623dd2cd85915ddd, as adapted
-// by github.com/humanlayer/fold, tools/oxlint/automation/rules/no-silent-error-swallow.ts at 4bd8c58. That
-// repository has no license, so this file takes the idea only: no text. Cairn covers every `Effect.catch*`
-// combinator and resolves the `Effect` name from its import.
-
 import { defineRule } from "@oxlint/plugins";
 import type { ESTree } from "@oxlint/plugins";
 
-/** Bans `Effect.catch*` handlers that only return `Effect.void`, which drop the failure unseen. */
 export const noSilentErrorSwallowRule = defineRule({
   meta: {
     type: "problem",
@@ -21,10 +14,8 @@ export const noSilentErrorSwallowRule = defineRule({
     },
   },
   createOnce(context) {
-    // Local names bound to Effect's `Effect` module in the current file.
     const effectNames = new Set<string>();
 
-    /** The member an expression reads from `Effect` (`"void"` for `Effect.void`), else "". */
     const effectMember = (node: ESTree.Node | null) =>
       node?.type === "MemberExpression" &&
       !node.computed &&
@@ -37,7 +28,6 @@ export const noSilentErrorSwallowRule = defineRule({
     const isEffectVoid = (node: ESTree.Node | null) =>
       effectMember(node) === "void";
 
-    /** Whether a handler is a function whose only result is `Effect.void`. */
     const onlyReturnsVoid = (node: ESTree.Node) => {
       if (
         node.type !== "ArrowFunctionExpression" &&
@@ -46,7 +36,6 @@ export const noSilentErrorSwallowRule = defineRule({
         return false;
       }
 
-      // A bodiless signature has a null body; an arrow's may be a bare expression.
       if (node.body === null || node.body.type !== "BlockStatement") {
         return isEffectVoid(node.body);
       }
@@ -90,7 +79,6 @@ export const noSilentErrorSwallowRule = defineRule({
           return;
         }
 
-        // A handler is an argument (`catch(f)`, `catchTag("A", f)`) or a value of `catchTags({ A: f })`.
         const handlers = node.arguments.flatMap(
           (argument): ReadonlyArray<ESTree.Node> =>
             argument.type === "ObjectExpression"

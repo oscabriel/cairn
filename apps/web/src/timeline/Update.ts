@@ -1,11 +1,3 @@
-// The transcript's update, and the two calls the thread page makes into it: `switchThread` when the
-// routed thread changes (the old thread's list and open folds are kept, the new one's restored)
-// and `afterView` after the page's view changed shape (a first snapshot or a page of history: the
-// list forgets the heights of rows that are gone; list/Place.ts keeps what is on screen still).
-// Per-thread scroll memory follows t3code's `rememberTimelinePosition` (github.com/pingdotgg/t3code,
-// apps/web/src/components/chat/timelineScrollAnchoring.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92) by keeping each thread's whole list Model.
-
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import type { EntryId } from "@cairn/protocol/Ids";
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -33,16 +25,13 @@ import {
 import { itemKeys, transcriptForKeys } from "./Rows.ts";
 import { subagentKeysOf } from "./Subagents.ts";
 
-/** A Command the transcript's update issues; its services are `timelineCommandLayers`. */
 export type TimelineCommand = Command.Command<Message, LoadEarlier | CopyText>;
 
-/** What a call into the transcript returns: the next Model and the Commands it issues. */
 export interface Return {
   readonly model: Model;
   readonly commands?: ReadonlyArray<TimelineCommand>;
 }
 
-/** What the transcript's update returns: a `Return`, and what it asks of the thread page. */
 export interface UpdateReturn extends Return {
   readonly outMessage?: Events;
 }
@@ -77,7 +66,6 @@ const copy = (model: Model, rowId: string, text: string): Return => {
   };
 };
 
-// A refused clipboard write shows no check (T33).
 const completedCopy = (
   model: Model,
   rowId: string,
@@ -116,14 +104,12 @@ const loadEarlier = (
 const isCurrent = (model: Model, threadId: string): boolean =>
   Option.contains(model.threadId, threadId);
 
-/** True for the answer to the latest page request of the thread shown. */
 const answersLatest = (
   model: Model,
   threadId: string,
   request: number
 ): boolean => isCurrent(model, threadId) && request === model.historyRequest;
 
-/** The transcript's update. */
 export const update = (model: Model, message: Message): UpdateReturn =>
   Message.match(message, {
     GotListMessage: ({ message: listMessage }) => ({
@@ -247,7 +233,6 @@ const saveCurrent = (model: Model): Pick<Model, "saved" | "savedOrder"> => {
   };
 };
 
-/** The transcript told which sends wait in the outbox for the shown thread. */
 export const informQueued = (
   model: Model,
   queuedSends: ReadonlyArray<QueuedSend>
@@ -256,10 +241,6 @@ export const informQueued = (
     ? model
     : UiStruct.evolve(model, { queuedSends: () => queuedSends });
 
-/**
- * Shows `threadId`: the current thread's list and open folds are saved, and the new thread's saved
- * ones come back (or a fresh list at its end). A no-op for the thread already shown.
- */
 export const switchThread = (
   model: Model,
   threadId: Option.Option<string>
@@ -280,24 +261,18 @@ export const switchThread = (
       saved: () => saved,
       savedOrder: () => savedOrder,
       history: () => "idle" as const,
-      // A page still on its way for the thread left answers a request that is no longer latest.
       historyRequest: (request) => request + 1,
       copiedRowId: () => Option.none(),
     }),
   };
 };
 
-/**
- * The parts of the page's view whose change replaces rows: how many older entries are paged in
- * front, and whether more remain. None before the first snapshot.
- */
 export const HistoryReach = Schema.Option(
   Schema.Struct({ older: Schema.Int, hasMoreHistory: Schema.Boolean })
 );
 
 export type HistoryReach = typeof HistoryReach.Type;
 
-/** The shape of the page's view `state`. */
 export const historyReachOf = (
   state: Option.Option<ThreadViewState>
 ): HistoryReach =>
@@ -306,7 +281,6 @@ export const historyReachOf = (
     hasMoreHistory: view.hasMoreHistory,
   }));
 
-/** True when the view went from `before` to `after` by a snapshot or a page of history. */
 export const rowsReplaced = (
   before: HistoryReach,
   after: HistoryReach
@@ -320,10 +294,6 @@ export const rowsReplaced = (
     })
   );
 
-/**
- * After the page's view changed shape (its first snapshot, or a page of history in front), the list
- * forgets the heights of rows that are gone. Streaming needs nothing: rows keep their keys.
- */
 export const afterView = (
   model: Model,
   before: Option.Option<ThreadViewState>,
@@ -336,7 +306,6 @@ export const afterView = (
     return { model };
   }
 
-  // The subagent items' keys too, so their rows keep their heights.
   const keys = new Set([
     ...itemKeys(transcriptForKeys(model.threadId.value, after, model.ui)),
     ...subagentKeysOf(after),

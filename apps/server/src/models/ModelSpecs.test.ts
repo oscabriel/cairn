@@ -1,16 +1,3 @@
-// Model specs (ADR 0043), the pure half over a world built from pi-ai's faux providers: parsing a
-// spec (a model with or without a level, a model id holding `@`, junk, a role name among it); a
-// named model resolving when it is ready, its level held to the levels the model takes and priced
-// from the catalog; each reason a model is not ready refusing it; a role name refused as no spec.
-// Then the `models` listing: the caller's own model first, a short list per
-// provider that always keeps the caller's model, a search by provider id or by model words, an
-// unready provider said. Then the service over a migrated in-memory `cairn.sqlite`, real
-// `ModelHealth` and the picker's catalog: a health limit refuses with a message that says what to
-// do, and the bridge's models are unready when the bridge is off. Then the Claude plan's windows
-// through `BridgeProvider` over a fixed `ClaudeUsage` reading: a spent window refuses a bridge
-// model until its reset (or, unstated, for `UNSTATED_LIMIT_MS`), a `seven_day_<model>` window stops
-// only its model, and `monthly_spend` stops nothing.
-
 import { ClaudeUsage, INITIAL_READING } from "@cairn/bridge/ClaudeUsage";
 import type { UsageWindow } from "@cairn/bridge/ClaudeUsage";
 import type { ModelRef, ThinkingLevel } from "@cairn/protocol/Models";
@@ -61,13 +48,11 @@ import { SettingsStore } from "./SettingsStore.ts";
 
 const PRICE = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
 
-/** Twelve priced models of one provider, more than the short list holds. */
 const MANY = Array.from({ length: 12 }, (_, index) => ({
   id: `kimi-k${String(index + 1)}`,
   cost: PRICE,
 }));
 
-/** One collection holding the providers the tests name, as faux providers. */
 const makeModels = () => {
   const models = createModels();
 
@@ -121,10 +106,8 @@ const ref = (provider: string, modelId: string): ModelRef => ({
   modelId,
 });
 
-/** Every model of the faux catalog, in its order. */
 const ALL: ReadonlyArray<Model<Api>> = MODELS.getModels();
 
-/** A world over the faux catalog: every model available unless named, every provider ok. */
 const worldOf = (
   options: {
     readonly unavailable?: ReadonlyArray<string>;
@@ -201,9 +184,6 @@ describe("parsing a model spec", () => {
   });
 
   it("reads back every model of pi-ai's catalog, with and without a level", () => {
-    // Each model id pi-ai lists (OpenRouter's `~` aliases and `:free` ids, Bedrock's `:0`, Workers
-    // AI's `@cf/...`): the first `/` ends the provider, and a trailing `:level` is the level, which
-    // no listed id ends in.
     const unread = getBuiltinProviders().flatMap((provider) =>
       getBuiltinModels(provider).flatMap((model) => {
         const named = ref(provider, model.id);
@@ -278,7 +258,6 @@ describe("resolving against a world", () => {
       spec: resolved.spec,
       model: ref("claude-bridge", "claude-opus-5-5"),
       thinkingLevel: "medium",
-      // A bridge model is priced as its anthropic twin.
       priced: true,
     });
     assert.strictEqual(resolved.spec, "claude-bridge/claude-opus-5-5:medium");
@@ -291,13 +270,11 @@ describe("resolving against a world", () => {
   });
 
   it("holds a spec's level to the levels the model takes", () => {
-    // The faux models map no xhigh or max, so max is held to high.
     assert.strictEqual(
       resolvedOrFail(worldOf(), "claude-bridge/claude-sonnet-5-5:max")
         .thinkingLevel,
       "high"
     );
-    // A model without reasoning takes only off.
     assert.strictEqual(
       resolvedOrFail(worldOf(), "opencode-go/claude-haiku-5-5:high")
         .thinkingLevel,
@@ -374,7 +351,6 @@ describe("checking specs for the brief card", () => {
   });
 });
 
-/** A caller on `model` at `level`. */
 const callerOn = (model: ModelRef, level?: "low" | "high") => ({
   model: Option.some(model),
   thinkingLevel: Option.fromUndefinedOr(level),
@@ -415,7 +391,6 @@ describe("the models listing", () => {
       text,
       "- opencode-go/beam-free; no thinking levels; no price listed"
     );
-    // A model with no usable credential is not offered at all.
     assert.notInclude(text, "moonshot/kimi-k1;");
   });
 
@@ -509,7 +484,6 @@ describe("the models listing", () => {
   });
 });
 
-/** The service over a migrated in-memory database, real health, and the picker's faux catalog. */
 const ServiceLayer = ModelSpecs.layerNoDeps.pipe(
   Layer.provideMerge(SettingsStore.layerNoDeps),
   Layer.provideMerge(ModelHealth.layerNoDeps),
@@ -599,7 +573,6 @@ describe("the model spec service", () => {
 
 const HOUR_MS = 60 * 60_000;
 
-/** A spent plan window, observed at time zero. */
 const spentWindow = (
   id: string,
   resetsAt: Option.Option<number>
@@ -614,7 +587,6 @@ const spentWindow = (
   exhausted: true,
 });
 
-/** The service with a bridge whose `ClaudeUsage` always answers `windows`, read at time zero. */
 const withWindows = (windows: ReadonlyArray<UsageWindow>) => {
   const reading = {
     ...INITIAL_READING,
@@ -645,7 +617,6 @@ const SONNET_ON_BRIDGE = key(ref("claude-bridge", "claude-sonnet-5-5"));
 
 const OPUS_ON_BRIDGE = key(ref("claude-bridge", "claude-opus-5-5"));
 
-/** Each spec's resolved model, or why not. */
 const outcomes = (specs: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const checks = yield* (yield* ModelSpecs).check(specs);
@@ -673,7 +644,6 @@ describe("the Claude plan's windows", () => {
           "limited",
         ]);
 
-        // At the named reset the stale reading stops counting, with no new probe.
         yield* TestClock.adjust(1);
 
         assert.deepStrictEqual(yield* outcomes([SONNET_ON_BRIDGE]), [

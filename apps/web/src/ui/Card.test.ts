@@ -1,7 +1,3 @@
-// Scene tests for the card and banner: a card's rule takes its tone and its header carries
-// the title and aside, the record lines pair labels with values in order, actions appear only when
-// there are some; a banner is announced (an alert when failed), with its mark, words and actions.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -89,11 +85,9 @@ const draw = (h: Html.H<Message>) => [
   ),
 ];
 
-/** The element `testId` names, when it also carries the class token `name`. */
 const withClass = (testId: string, name: string) =>
   Locator.and(Locator.testId(testId), Locator.className(name));
 
-/** `locator`'s matches inside the element `testId` names. */
 const within = (testId: string, locator: Locator.Locator) =>
   Locator.inside(Locator.testId(testId), locator);
 

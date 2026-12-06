@@ -1,36 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, packages/client-runtime/src/work-log/presentation.ts
-// (`summarizeToolGroup`, `toolGroupSummaryKind`, the action labels and priorities,
-// `workEntryIndicatesToolFailure`, `workEntryIndicatesToolSuccess`, `normalizeCompactToolLabel`,
-// `liveThoughtLine`), packages/client-runtime/src/work-log/commandLabel.ts (`commandProgramName`,
-// `commandDisplayText`), packages/shared/src/toolActivity.ts (`formatReadToolLabel`) and the label
-// helpers of apps/web/src/components/chat/MessagesTimeline.logic.ts (`workEntryDisplayLabel`,
-// `liveWorkEntryLabel`, `workEntryIsVisibleInGroup`, the single-call label) at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the group summary sentence ("Ran 2 commands and
-// read 1 file", the two highest-priority groups, "Used <app> integration", "Performed N other
-// actions"), the failure and success rules, the live verbs, and the thought line. Changed: entries are
-// Cairn's work entries, whose action and status come from pi's tool names and results, so the
-// heuristics that guess a tool's kind or failure from free text are gone (a pi tool result says
-// `isError`); integrations are the Executor apps a call reached; the shell wrapper parser is reduced
-// to environment assignments, `env`, `sudo`, `time` and a leading `cd ... &&`. Removed: T3 MCP tools,
-// pull requests, browser, device and thread actions.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Option } from "effect";
 
 import type {
@@ -40,26 +7,21 @@ import type {
   WorkStatus,
 } from "./TimelineEntries.ts";
 
-/** The icon family a group's summary shows. */
 export type ToolGroupSummaryKind =
   | ToolAction
   | "reasoning"
   | "dynamic-tool"
   | "mixed";
 
-/** Drops a trailing "complete" or "completed" from a tool label. */
 export const normalizeCompactToolLabel = (value: string): string =>
   value.replace(/\s+(?:complete|completed)\s*$/iu, "").trim();
 
-/** True for every work entry that stands for model work: tools, thoughts and errors. */
 export const workEntryIsToolLike = (entry: WorkEntry): boolean =>
   entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "error";
 
-/** True when the entry failed, was refused, or is an error. */
 export const workEntryIndicatesToolFailure = (entry: WorkEntry): boolean =>
   entry.kind === "error" || entry.status === "failed";
 
-/** True for a tool that finished well; never for a thought, a running call or a stopped one. */
 export const workEntryIndicatesToolSuccess = (entry: WorkEntry): boolean =>
   workEntryIsToolLike(entry) &&
   !workEntryIndicatesToolFailure(entry) &&
@@ -67,7 +29,6 @@ export const workEntryIndicatesToolSuccess = (entry: WorkEntry): boolean =>
   entry.status !== "inProgress" &&
   entry.status !== "stopped";
 
-/** Neither success nor failure: a thought, a running call or a stopped one. */
 export const workEntryIndicatesToolNeutralStatus = (
   entry: WorkEntry
 ): boolean =>
@@ -75,10 +36,6 @@ export const workEntryIndicatesToolNeutralStatus = (
   !workEntryIndicatesToolFailure(entry) &&
   !workEntryIndicatesToolSuccess(entry);
 
-/**
- * Whether an entry shows inside its group: a thought with text, a failure, a success, a stopped
- * call, and (in the live group) a call still running.
- */
 export const workEntryIsVisibleInGroup = (
   entry: WorkEntry,
   expandedToolGroupEntry = false
@@ -94,7 +51,6 @@ export const workEntryIsVisibleInGroup = (
   );
 };
 
-/** The action a work entry counts as in its group. */
 export const toolGroupAction = (entry: WorkEntry): ToolAction => entry.action;
 
 const toolGroupActionCount = (
@@ -160,16 +116,11 @@ const joinNames = (names: ReadonlyArray<string>): string => {
   return `${names.slice(0, -1).join(", ")}, and ${names.at(-1) ?? ""}`;
 };
 
-/** A tool group's one-line summary and whether any call in it failed. */
 export interface ToolGroupSummary {
   readonly summary: string;
   readonly hasFailure: boolean;
 }
 
-/**
- * The one-line summary of a tool group: "Thought" for thoughts alone, else the integrations used,
- * the two highest-priority actions with their counts, and how many other actions there were.
- */
 export const summarizeToolGroup = (
   entries: ReadonlyArray<WorkEntry>
 ): ToolGroupSummary => {
@@ -258,7 +209,6 @@ export const summarizeToolGroup = (
   };
 };
 
-/** The icon family for a group: one action, thoughts alone, integrations, or mixed. */
 export const toolGroupSummaryKind = (
   entries: ReadonlyArray<WorkEntry>
 ): ToolGroupSummaryKind => {
@@ -281,9 +231,6 @@ export const toolGroupSummaryKind = (
   return actions.size === 1 && only !== undefined ? only : "mixed";
 };
 
-// ---------------------------------------------------------------------------------------------
-// Labels
-
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=\S*$/u;
 
 const WRAPPERS: ReadonlySet<string> = new Set([
@@ -295,7 +242,6 @@ const WRAPPERS: ReadonlySet<string> = new Set([
   "nohup",
 ]);
 
-/** A command as one line: its first non-empty line, with a marker when more follow. */
 export const commandDisplayText = (command: string): string => {
   const lines = command
     .trim()
@@ -308,7 +254,6 @@ export const commandDisplayText = (command: string): string => {
   return lines.length > 1 ? `${first} …` : first;
 };
 
-/** The program a shell command runs, past assignments, wrappers and a leading `cd <dir> &&`. */
 export const commandProgramName = (command: string): Option.Option<string> => {
   let rest = command.trim();
   const cdPrefix = /^cd\s+\S+\s*&&\s*/u.exec(rest);
@@ -337,7 +282,6 @@ export const commandProgramName = (command: string): Option.Option<string> => {
   return Option.none();
 };
 
-/** "Read <path>", with "+N more" when the call named more files. */
 export const formatReadToolLabel = (path: string, extraCount = 0): string => {
   const trimmed = path.trim();
   const suffix = extraCount > 0 ? ` +${extraCount} more` : "";
@@ -345,7 +289,6 @@ export const formatReadToolLabel = (path: string, extraCount = 0): string => {
   return trimmed === "" ? `Read file${suffix}` : `Read ${trimmed}${suffix}`;
 };
 
-/** A path relative to the workspace root when it lies inside it. */
 export const formatWorkspaceRelativePath = (
   path: string,
   workspaceRoot: Option.Option<string>
@@ -364,11 +307,6 @@ const oneLine = (text: string) => text.trim().replaceAll(/\s+/gu, " ");
 const capitalize = (text: string) =>
   `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-/**
- * Cairn's own tools in words, the verbs a user most needs to read (the brain's tool names:
- * `SubagentTools.ts`, `AskUser.ts`, `WorkflowLaunch.ts`, `GoalCriteria.ts`, `ResultTool.ts`,
- * `BudgetSources.ts`, `ModelsExtension.ts`). Any other tool shows its name.
- */
 const CAIRN_TOOL_LABELS = new Map([
   ["workflow_plan", "Planned a workflow"],
   ["ask_user", "Asked you"],
@@ -386,7 +324,6 @@ const CAIRN_TOOL_LABELS = new Map([
   ["models", "Listed the models"],
 ]);
 
-/** The label of a settled work entry. */
 export const workEntryDisplayLabel = (
   entry: WorkEntry,
   workspaceRoot: Option.Option<string>
@@ -450,7 +387,6 @@ export const workEntryDisplayLabel = (
   );
 };
 
-/** The label of a group of one call: an edit names its group summary, other calls their own label. */
 export const singleToolCallLabel = (
   entry: WorkEntry,
   workspaceRoot: Option.Option<string>
@@ -466,10 +402,6 @@ const SETTLED_VERBS: Readonly<Record<WorkStatus, string>> = {
   stopped: "Stopped",
 };
 
-/**
- * The live row's label: a command in the present or past tense ("Running vitest", "Ran vitest"), a
- * thought's text or "Thinking", else the settled label.
- */
 export const liveWorkEntryLabel = (
   entry: WorkEntry,
   workspaceRoot: Option.Option<string>,
@@ -496,10 +428,6 @@ export const liveWorkEntryLabel = (
   return workEntryDisplayLabel(entry, workspaceRoot);
 };
 
-/**
- * The first sentence of a thought, or its bold opening line, with markdown flattened: the line the
- * live row shows while the model thinks.
- */
 export const liveThoughtLine = (markdown: string): string => {
   const heading = /^\s*\*\*(?<heading>[^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/u.exec(
     markdown

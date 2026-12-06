@@ -1,7 +1,3 @@
-// Scene tests for the hold banner above an open thread: a thread waiting for a Claude slot says
-// so, a spent plan window reads "Limited" with its reset, and a thread nothing holds shows nothing.
-// The banner sends nothing.
-
 import { shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import type { ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";
@@ -13,7 +9,6 @@ import { holdBanner } from "./Hold.ts";
 import { containing, runDrawn, sentBy } from "./ShellTestKit.ts";
 import type { DrawnScene } from "./ShellTestKit.ts";
 
-/** The banner for `thread`, drawn alone. */
 const showing = (thread: ThreadShell, steps: (scene: DrawnScene) => void) => {
   runDrawn((h) => [holdBanner(h, Option.some(thread))], steps);
 };

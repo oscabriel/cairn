@@ -1,19 +1,3 @@
-// The `bridge-cwd` extension: before every request attempt (recovery included) of a conversation on
-// a `claude-bridge` model, it tells the bridge where that conversation runs and which thread it is,
-// so the Claude Code child starts in the realpath of the thread's own cwd (plan D6) and the bridge
-// can report the thread waiting for a generation slot. pi's provider call carries no cwd, and one
-// Harness serves every thread, so a per-request hook is the only place that knows both the
-// conversation's `pi.agent` cwd and its `pi.provider` session id.
-//
-// It also remembers which provider session ids each thread used since boot, which is how a stop
-// reaches the bridge: `BridgeStopHook` kills those sessions' children, because a Claude Code query
-// held on a tool call outlives the generation pi-durable aborted.
-//
-// The extension is installed whether or not the bridge is on, so switching the bridge off never
-// changes the extension set (footgun "moving default selections"); off, the hook does nothing.
-// The hook runs Effects through one runtime made from the layer's scope (S43): interrupted when the
-// brain closes, and logging through the brain's logger.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { HookApi } from "@earendil-works/pi-durable";
@@ -32,22 +16,16 @@ import type { CairnExtension } from "../brain/Extensions.ts";
 import { BridgeProvider } from "./BridgeProvider.ts";
 import { BRIDGE_PROVIDER } from "./HarnessSettings.ts";
 
-/** The extension's name in pi-durable's registry. */
 export const BRIDGE_CWD_EXTENSION = "cairn.bridge-cwd";
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/** Where one bridge request runs, as the conversation's documents say. */
 export interface BridgePlace {
   readonly sessionId: string;
   readonly cwd: string;
   readonly threadId: Option.Option<ThreadId>;
 }
 
-/**
- * Reads the place of the conversation `api` belongs to: none unless its model is a bridge model
- * and it has a cwd and a provider session id.
- */
 const placeOf = async (
   api: HookApi,
   context: ChordContext
@@ -77,16 +55,10 @@ const placeOf = async (
   });
 };
 
-/** How many provider sessions a thread keeps: a compaction or a fork starts a new one. */
 export const SESSIONS_PER_THREAD = 8;
 
-/** How many threads keep their sessions; the least recently used is dropped first. */
 export const THREADS_KEPT = 256;
 
-/**
- * Records `sessionId` as `threadId`'s most recent session, bounded on both axes, so a brain that
- * runs for months does not grow the map or the stop hook's abort list.
- */
 export const rememberSession = (
   all: ReadonlyMap<ThreadId, ReadonlyArray<string>>,
   threadId: ThreadId,
@@ -100,7 +72,6 @@ export const rememberSession = (
 
   const next = new Map(all);
 
-  // Deleted and set again, so the map's order is least recently used first.
   next.delete(threadId);
   next.set(
     threadId,
@@ -120,22 +91,14 @@ export const rememberSession = (
   return next;
 };
 
-/** The `bridge-cwd` extension and the sessions it has seen. */
 export class BridgeCwd extends Context.Service<
   BridgeCwd,
   {
-    /** The extension, for the installed set. */
     readonly extension: CairnExtension;
-    /** Records `place` with the bridge: what the hook does before each bridge request. */
     note(place: BridgePlace): Effect.Effect<void>;
-    /**
-     * The provider session ids `threadId` ran bridge requests under since boot, oldest first: the
-     * last `SESSIONS_PER_THREAD`, for the last `THREADS_KEPT` threads that used the bridge.
-     */
     sessionsOf(threadId: ThreadId): Effect.Effect<ReadonlyArray<string>>;
   }
 >()("cairn/server/models/BridgeCwdExtension/BridgeCwd") {
-  /** Over the brain's `BridgeProvider`. */
   static readonly layer = Layer.effect(
     BridgeCwd,
     Effect.gen(function* () {

@@ -1,10 +1,3 @@
-// The reach services for tests and the judge and dev brains (moved out of `ReachLayer.ts` and
-// `Artifacts.ts`, so the deployed brain, which loads those, loads no fake; ADR 0053): a fake porch
-// in a temp folder with fake or real units, the portal settings a judge or dev brain runs its
-// units under, and the reach services or artifacts over a fresh migrated in-memory `cairn.sqlite`.
-// Nothing outside the temp folders is touched, and no root reaches the user's porch or the
-// production `cairn-portal-*` units through this file.
-
 import path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
@@ -21,12 +14,7 @@ import { PortalSettings } from "./Portals.ts";
 import { PortalUnits } from "./PortalUnits.ts";
 import { ReachServices } from "./ReachLayer.ts";
 
-/** The fake porch, and fake or real units, a test, judge or dev root gives the reach services. */
 export const ReachMachine = {
-  /**
-   * A fake porch serving `plans.example.test` from a temp folder and in-memory units, removed
-   * with the layer's scope. For tests and roots that must not touch the machine.
-   */
   layerTest: Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -42,10 +30,6 @@ export const ReachMachine = {
     })
   ).pipe(Layer.provide(NodeServices.layer), Layer.orDie),
 
-  /**
-   * A fake porch in a temp folder with the real units, for judge and dev brains: portals run as
-   * units under the root's own `PortalSettings` prefix, which its reconcile and sweep keep to.
-   */
   layerFakePorch: Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -62,11 +46,6 @@ export const ReachMachine = {
   ).pipe(Layer.provide(NodeServices.layer), Layer.orDie),
 };
 
-/**
- * Portal settings for a judge or dev brain: units named `<prefix><id>` and ports 38100 to 38199
- * (`offset` 0) or above, clear of production's `cairn-portal-` and 3100 to 3699. Only `PATH`,
- * which the root reads from its environment, is passed to a unit.
- */
 export const judgePortalSettings = (
   prefix: string,
   offset: number,
@@ -82,11 +61,6 @@ export const judgePortalSettings = (
     env: { PATH: unitPath },
   });
 
-/**
- * The reach services over `ReachMachine.layerTest`, a fresh migrated in-memory `cairn.sqlite` and a
- * temp data folder: for tests that build the extension set without a database of their own. The
- * fake porch is given out too, since the `cairn.reach` tools ask it whether porch is set up.
- */
 export const ReachServicesTest = Layer.unwrap(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -105,11 +79,6 @@ export const ReachServicesTest = Layer.unwrap(
   })
 ).pipe(Layer.provide(NodeServices.layer), Layer.orDie);
 
-/**
- * `Artifacts` for tests and judge brains that build the extension set: a fake porch serving
- * `plans.example.test` from a temp folder, a fresh migrated in-memory `cairn.sqlite`, and a temp
- * data folder, all removed with the layer's scope.
- */
 export const ArtifactsTest = Layer.unwrap(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

@@ -1,29 +1,18 @@
-// `POST /api/load-report`: the page's own account of one load, written as one `load.report` log line
-// (plan D46: a log line, no table). The page posts it once it is interactive (`load/LoadMark.ts` in
-// the web app); the route adds the path the peer took (direct or DERP, `PeerPath`), the user agent
-// and the brain's time. The guard runs first, as for every `/api` request, so a report needs the
-// owner's identity and the exact Origin.
-
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { forwardedPeer } from "../http/Request.ts";
 import { PeerPath } from "./PeerPath.ts";
 
-/** The route's path. */
 export const LOAD_REPORT_PATH = "/api/load-report";
 
-/** What the page reports. */
 export const LoadReport = Schema.Struct({
-  /** Navigation start to the `cairn:interactive` mark. */
   interactiveMs: Schema.Finite.check(
     Schema.isBetween({ minimum: 0, maximum: 600_000 })
   ),
-  /** The document, every resource fetched before the mark, and the socket if it had opened. */
   requestsBeforeInteractive: Schema.Int.check(
     Schema.isBetween({ minimum: 0, maximum: 1000 })
   ),
-  /** Opened from the Home Screen (iOS `navigator.standalone` or `display-mode: standalone`). */
   standalone: Schema.Boolean,
 });
 
@@ -31,7 +20,6 @@ export type LoadReport = typeof LoadReport.Type;
 
 const noStore = { "cache-control": "no-store" };
 
-/** Logs one load report; answers 204, or 400 for a body that is not a report. Needs `PeerPath`. */
 export const LoadRoute = Layer.effectDiscard(
   Effect.gen(function* () {
     const router = yield* HttpRouter.HttpRouter;

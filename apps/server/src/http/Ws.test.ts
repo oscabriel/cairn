@@ -1,7 +1,3 @@
-// The whole HTTP stack on a real socket: the app layer on an ephemeral loopback port, a Node RPC
-// client sending Caddy's headers and Cairn's Origin, raw upgrade requests for the refusals, and an
-// identity that the test revokes to watch the socket close.
-
 import { mkdtempSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -47,11 +43,8 @@ const HOST = "code.gneiss.run";
 
 const ORIGIN = "https://code.gneiss.run";
 
-/** Whether the test's one device is still admitted; flipped by the revocation test. */
 const admitted = Ref.makeUnsafe(true);
 
-// The real header rule, with a re-check the test controls (the real re-check asks tailscaled
-// through a 30 s cache, which `Identity.test.ts` covers).
 const TestIdentity = Layer.succeed(
   Identity,
   Identity.of({
@@ -111,8 +104,6 @@ const connect = Effect.fnUntraced(function* (headers: Record<string, string>) {
   const port = yield* boundPort;
 
   const context = yield* Layer.build(
-    // No reconnect: a reconnect still opening when the test's scope closes makes `ws` throw
-    // "closed before the connection was established" outside any fiber.
     RpcClient.layerProtocolSocket({
       retryTransientErrors: false,
       retryPolicy: Schedule.recurs(0),
@@ -130,7 +121,6 @@ const connect = Effect.fnUntraced(function* (headers: Record<string, string>) {
   return yield* RpcClient.make(CairnRpcs).pipe(Effect.provideContext(context));
 });
 
-/** The status a raw WebSocket upgrade gets: 101 when it becomes a socket. */
 const upgradeStatus = (pathname: string, headers: Record<string, string>) =>
   Effect.gen(function* () {
     const port = yield* boundPort;
@@ -164,7 +154,6 @@ const upgradeStatus = (pathname: string, headers: Record<string, string>) =>
     });
   });
 
-/** A plain GET on the listener: status, one header and the body. */
 const plainGet = (pathname: string, headers: Record<string, string>) =>
   Effect.gen(function* () {
     const port = yield* boundPort;
@@ -245,7 +234,6 @@ layer(TestServer, { excludeTestServices: true })("the /ws socket", (it) => {
     Effect.gen(function* () {
       const client = yield* connect(caddyHeaders);
 
-      // `skills.list` for a project that does not exist answers NotFound.
       const error = yield* Effect.flip(
         client["skills.list"]({ projectId: ProjectId.make("prj_test") })
       );
@@ -302,8 +290,6 @@ layer(TestServer, { excludeTestServices: true })("the /ws socket", (it) => {
       yield* Ref.set(admitted, false);
       yield* Effect.sleep("700 millis");
 
-      // The bound only keeps a regression from hanging the suite: the call must fail because the
-      // socket closed, well inside it, not because the bound ran out.
       const [elapsed, after] = yield* client["session.hello"]().pipe(
         Effect.timeout(slackened("2 seconds")),
         Effect.exit,

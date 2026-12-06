@@ -1,7 +1,3 @@
-// The verdicts feature's manifest (ADR 0053): a thread's goal, its criteria and their judges (ADR
-// 0026). Everything it registers with the brain and the app is listed here, and `Features.ts` lists
-// this manifest.
-
 import { Effect, Layer } from "effect";
 
 import type { CairnFeature } from "../brain/Feature.ts";
@@ -12,7 +8,6 @@ import { GoalHandlers } from "./GoalHandlers.ts";
 import { Goals } from "./Goals.ts";
 import { criteriaAnswered } from "./Verdicts.ts";
 
-/** What the verdicts feature registers. */
 export const VerdictsFeature = {
   name: "verdicts",
   extensionSources: [Goals.useSync((goals) => goals.extension)],

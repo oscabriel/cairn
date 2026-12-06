@@ -12,12 +12,10 @@ const META = `export const meta = {
   phases: [{ title: "Read" }, { title: "Verify", detail: "Fresh eyes" }],
 };`;
 
-/** A template literal interpolation, written so this file's own strings stay plain. */
 const INTERPOLATION = ["$", "{n}"].join("");
 
 const script = (body: string, meta = META) => `${meta}\n${body}`;
 
-/** The reason a source is refused with, failing the test if it parses. */
 const refusedWith = (source: string) =>
   parseWorkflowScript(source).pipe(
     Effect.flip,
@@ -42,7 +40,6 @@ const expectRefusal = (
     }
   });
 
-/** A refusal's reason and the decoder's part of its message: the advice after it names every field. */
 const issue = (source: string) =>
   refusedWith(source).pipe(
     Effect.map(({ reason, message }) => ({
@@ -102,7 +99,6 @@ export const meta = {
 }
 return 1;`).pipe(Effect.flip);
 
-      // `null === null ? ...` is an expression, not a literal.
       assert.strictEqual(parsed.reason, "meta_not_literal");
 
       const plain = yield* parseWorkflowScript(`// a header comment
@@ -376,7 +372,6 @@ return [a, b, c, d, e, log2, f, g, h];`)
           "reserved_name",
           "__cairn"
         );
-        // A keyword used as a property does not hide the rest of the line from the checks.
         yield* expectRefusal(
           script(
             "const o = { return: 4 };\nconst r = o.return / 2; const agent = 1;"
@@ -384,7 +379,6 @@ return [a, b, c, d, e, log2, f, g, h];`)
           "reserved_name",
           "`agent`"
         );
-        // A word before `:` is a key only inside an object literal.
         yield* expectRefusal(
           script("const f = true ? __cairnBake : 0;"),
           "reserved_name",
@@ -404,7 +398,6 @@ return [a, b, c, d, e, log2, f, g, h];`)
 
         assert.strictEqual(nested.meta.name, "review-modules");
 
-        // Names a declaration reads, not binds: keys, defaults, initialisers, the next statement.
         const reads = yield* parseWorkflowScript(
           script(
             "const { agent: worker = budget, [args.key]: value } = { agent: 1 };\nlet x = { phase: log }, y = parallel([])\nlog(x, y);\nreturn [worker, value];"

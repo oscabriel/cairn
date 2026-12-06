@@ -1,17 +1,3 @@
-// The parent banner (plan wave 6, 6D; surfaces note S6; ADR 0027): above a thread's composer, while
-// any of its subagents (or theirs) asks the user something, one line says so in the rows' own words
-// from the one state table ("Subagent · Approval", "2 subagents · Waiting for Go", or "3 subagents
-// need you" with each child's word after its name; U-14), names each asking child as a link to its
-// thread, and offers Open for the first, whose own card answers it. It hides
-// while the thread asks the user something itself, since its request card then has the lane (an
-// escalated question is the parent's own mirror, answered on that card). The rows' rollup is the
-// one thread-state function's; this banner reads the same rollup (`parentBannerOf`).
-//
-// The behaviour is t3code's `childInputBannerItem` (ChatView.tsx at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92), drawn in the Stone look with L3's banner frame. It
-// draws no state of its own: the shell rows decide it, so a reload or a second device shows the
-// same banner.
-
 import {
   askingLabelOf,
   parentBannerOf,
@@ -30,13 +16,11 @@ import { classNames } from "../ui/ClassNames.ts";
 import { statusGlyph } from "../ui/Glyph.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
 
-/** What the banner reads of the root Model: the open route and the shell rows. */
 export interface ParentBannerModel {
   readonly route: AppRoute;
   readonly shell: Option.Option<ShellSnapshot>;
 }
 
-/** What the banner shows for the open thread, if anything. */
 export const parentBannerFor = (
   model: ParentBannerModel
 ): Option.Option<ParentBanner<ThreadShell>> => {
@@ -65,22 +49,14 @@ const childLink = <Msg>(
         href: threadHref(child.id),
       })
       .class(
-        // A phone finger needs the hit target the look rules ask of every control (look round 4).
         "rounded-(--radius-small) text-ink-2 underline decoration-stroke-2 underline-offset-2 hover:text-ink-1 pointer-coarse:inline-flex pointer-coarse:min-h-(--hit-target) pointer-coarse:items-center",
         FOCUS_RING
       )
       .children(child.title),
-    // Children asking for different things each say what, in their row's word.
     showsWord && ` (${askingLabelOf(child).word})`,
     !isLast && ","
   );
 
-/**
- * The banner, or nothing; a sibling of the request card in the composer's lane. It sits on the
- * docked composer as one box with it (Ink, the user, 2026-11-14): the composer's width, a hairline
- * round it and its tone's bar at its edge, its lower corners square, and the box under it gives up
- * its upper corners and the gap between them (`data-composer-join`, styles.css).
- */
 export const parentBanner = <Msg>(model: ParentBannerModel, h: Html.H<Msg>) =>
   Option.match(parentBannerFor(model), {
     onNone: () => null,

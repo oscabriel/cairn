@@ -4,7 +4,6 @@ import { Option } from "effect";
 import { foldTally, foldTallyText } from "./FoldTally.ts";
 import type { ToolAction, WorkEntry } from "./TimelineEntries.ts";
 
-/** A finished call named `tool`, with `action`; a thought, an error or a compaction by `kind`. */
 const call = (
   tool: string,
   action: ToolAction,

@@ -1,8 +1,3 @@
-// The load report route through the router, as the page's beacon reaches it behind Caddy: one
-// `load.report` line with the peer's path read from the last `X-Forwarded-For` entry, and a 400
-// that logs nothing for a body that is not a report. `pathFromStatus` against recorded
-// `tailscale status --json` shapes.
-
 import { NodeHttpServer } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Logger, References } from "effect";
@@ -15,7 +10,6 @@ const PHONE = "100.101.102.103";
 
 const LAPTOP = "100.90.1.2";
 
-/** The annotations of one log line, as `Logger` hands them over. */
 type Annotations = ReturnType<
   typeof References.CurrentLogAnnotations.defaultValue
 >;

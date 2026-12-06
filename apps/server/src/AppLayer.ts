@@ -1,12 +1,3 @@
-// The brain's layer graph: the brain's own layers and every feature's, folded from `Features.ts`
-// (ADR 0053): the RPC handlers, the services a feature runs over pi-durable and what the app runs
-// for it. Each entry point provides what it chooses itself: the identity rules, the settings
-// source, logging, the harness behind the seam (`PiDurableBrain`, or `ScriptedBrain` from
-// `DevLayer.ts`) and the Executor link (`ExecutorLink.layer`, `FakeExecutorLink` or
-// `layerDisabled`). Build order is shutdown order reversed: whatever the close hooks need is built
-// before `Shutdown`, and the HTTP server after it, so on SIGTERM the sockets close first, then the
-// hooks run, then the stores and the Harness close.
-
 import { NodeServices } from "@effect/platform-node";
 import { Context, Effect, Layer } from "effect";
 
@@ -76,40 +67,26 @@ import { SpendLedger } from "./usage/SpendLedger.ts";
 import { WorkflowPushes } from "./workflows/WorkflowPushes.ts";
 import { ChildWorkspaces } from "./workspaces/ChildWorkspaces.ts";
 
-/** The services every feature runs over pi-durable, beside the harness. */
 export const harnessLayersOf = (features: ReadonlyArray<Feature>) =>
   features.map((feature): Feature["harnessLayer"] => feature.harnessLayer);
 
-/** What the app runs for every feature: its fibers and the services only it gives the app. */
 export const appLayersOf = (features: ReadonlyArray<Feature>) =>
   features.map((feature): Feature["appLayer"] => feature.appLayer);
 
-/**
- * Every RPC handler, the brain's own and every feature's, held to the whole group of `CairnRpcs`:
- * a feature whose handlers are missing from its manifest is a compile error here.
- */
 export const HandlersLayer = servesEveryRpc(handlersOf(FEATURES));
 
-/**
- * How boot hands the harness its work after the repairs. pi-durable does not resume on open, so
- * `PiDurableBrain` resumes the `Brain` here; the scripted harness resumes itself.
- */
 export class HarnessBoot extends Context.Service<
   HarnessBoot,
   { readonly resume: Effect.Effect<void> }
 >()("cairn/server/AppLayer/HarnessBoot") {}
 
-// Boot (`Boot.ts`): the repairs in order, the harness resumed, every thread row reconciled, then
-// ready. The listener serves static files meanwhile and answers `/ws` with 503 until then.
 const Boot = BootLayer({
   repairs: runBootRepairs,
   resume: HarnessBoot.use((boot) => boot.resume),
 });
 
-/** The shell store with settlement and the default projector signals, over the database. */
 const ShellLive = ShellLayer.pipe(Layer.provideMerge(DatabaseLive));
 
-/** Folders, the scratch project, worktrees, child workspaces and file search, over git. */
 const ProjectsLive = Layer.mergeAll(
   FolderRules.layer,
   ScratchProject.layerNoDeps,
@@ -121,20 +98,11 @@ const ProjectsLive = Layer.mergeAll(
   Layer.provide(NodeServices.layer)
 );
 
-/**
- * The subagents extension (3A) over the app's child workspaces: `ChildWorkspaces.layer`, the
- * reference `ProjectsLive` uses, so the memo map builds one `ChildWorkspaces` for the brief task's
- * `prepare` and the boot repair. `SubagentFaults` keeps its default, no faults.
- */
 const SubagentsLive = Subagents.layer.pipe(
   Layer.provide(ChildWorkspaces.layer),
   Layer.provide(DatabaseLive)
 );
 
-/**
- * Thread launch and thread commands, with their stages, stop hooks and the title model that the
- * `titleModel` server setting names.
- */
 export const ThreadsLive = Threads.layerNoDeps.pipe(
   Layer.provideMerge(ThreadLaunch.layerNoDeps),
   Layer.provideMerge(
@@ -152,7 +120,6 @@ export const ThreadsLive = Threads.layerNoDeps.pipe(
   Layer.provideMerge(ProjectsLive)
 );
 
-/** The brain's directory, from the server's config. */
 const BrainConfigLive = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
@@ -161,23 +128,9 @@ const BrainConfigLive = Layer.unwrap(
   })
 );
 
-/**
- * A model source with the picker's catalog over it (`PiModelSource.layerFromModelSource`), for
- * brains that do not run pi's model runtime: the faux and scripted ones.
- */
 export const withCatalog = <E, R>(models: Layer.Layer<ModelSource, E, R>) =>
   PiModelSource.layerFromModelSource.pipe(Layer.provideMerge(models));
 
-/**
- * pi-durable behind the harness seam, with the given models and extension set (the production
- * set unless a judge adds its tools) and the durable event reactors (`ReactorSet.ts`). Boot resumes
- * it after the repairs. The `cairn.reach` tools' `Artifacts` and `PortalTools` are the entry
- * point's too: `ReachLive`, as `AppLayer` uses. `ModelHealth`, which the set's health feed records
- * into, is left to the entry point: `ModelHealthLive`, the reference `AppLayer` uses, so one
- * store serves both; so is `SettingsStore` (`SettingsLive`), which the brain's tools read.
- * The models layer is also
- * exposed, so the app's catalog and title model read the same runtime the harness does.
- */
 export const PiDurableBrain = <Models = never>(options: {
   readonly models: Layer.Layer<ModelSource | Models>;
   readonly extraExtensions?: ReadonlyArray<CairnExtension>;
@@ -218,7 +171,6 @@ export const PiDurableBrain = <Models = never>(options: {
   );
 };
 
-/** Checkpoint entries written through the harness as passive `cairn.checkpoint` entries. */
 const CheckpointEntriesLive = Layer.effect(
   CheckpointEntries,
   HarnessSeam.useSync((harness) =>
@@ -244,24 +196,10 @@ const CheckpointEntriesLive = Layer.effect(
   )
 );
 
-/**
- * Budgets (4E, ADR 0036) over one `BudgetBook`: `BudgetBook.layer` is the reference the brain's
- * extension set gives the `cairn.budgets` gate (`ExtensionSet.ts`), so the memo map builds one book
- * for the gate, the spend ledger (each row's budget word), `Budgets` and the guard. The guard's
- * fiber acts on the ledger's readings; `BudgetSources` is the harness's (`PiDurableBrain` or
- * `ScriptedBrain`).
- */
 const BudgetsLive = BudgetGuard.layerNoDeps.pipe(
   Layer.provideMerge(Budgets.layerNoDeps)
 );
 
-/**
- * Everything but the entry point's choices. Needs `ServerConfig`, `Identity`, the platform's
- * `FileSystem`, a harness (`HarnessSeam` and `HarnessBoot`) and its models (`ModelSource` and the
- * picker's `PiModelSource`): `PiDurableBrain` and `ScriptedBrain` provide all four. Also the porch
- * and portal units (`PorchClient`, `PortalUnits`): the real ones in `main.ts`, a fake porch in
- * judge and dev brains (`ReachMachine` in `reach/ReachTestKit.ts`).
- */
 export const AppLayer = Layer.mergeAll(
   HttpLive,
   Boot,

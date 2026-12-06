@@ -1,7 +1,3 @@
-// The thread stream coalesces for a slow client (T49): commits made while the subscriber reads
-// nothing reach it as a few frames, not one per revision, and applying them lands on the same view
-// a fresh snapshot shows.
-
 import { tmpdir } from "node:os";
 
 import { applyThreadStreamItem } from "@cairn/client-logic/ThreadView";
@@ -22,7 +18,6 @@ const THREAD = ThreadId.make("0190f0c0-0000-7000-8000-0000000000c1");
 
 const WRITES = 100;
 
-/** The id of the newest entry a client holds. */
 const newest = (current: Option.Option<ThreadViewState>) =>
   Option.match(current, {
     onNone: () => -2,
@@ -54,14 +49,12 @@ describe("the thread stream for a slow client", () => {
           Result.getOrThrow(applyThreadStreamItem(state, snapshot))
         );
 
-        // The client reads nothing while these commit.
         for (let n = 0; n < WRITES; n += 1) {
           yield* seam.write(THREAD, {
             requestId: `note-${n}`,
             kind: "cairn.notice",
             data: { reason: "test", text: `note ${n}` },
           });
-          // Spaced like a streaming run's commits, so the stream sees each one.
           yield* Effect.sleep("5 millis");
         }
 
@@ -71,7 +64,6 @@ describe("the thread stream for a slow client", () => {
           .watch(THREAD)
           .pipe(Stream.take(1), Stream.runCollect);
 
-        // The newest entry: a fresh snapshot is windowed, so lengths differ.
         const wanted =
           fresh?._tag === "Snapshot"
             ? (fresh.view.entries.at(-1)?.id ?? -1)
@@ -89,7 +81,6 @@ describe("the thread stream for a slow client", () => {
         }
 
         assert.strictEqual(newest(state), wanted);
-        // One frame per commit before (100); a few fixed one-frame buffers remain.
         assert.isAtMost(frames, 10, `${frames} frames for ${WRITES} commits`);
       }).pipe(Effect.scoped, Effect.provide(harness))
   );

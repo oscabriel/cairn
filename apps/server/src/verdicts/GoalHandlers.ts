@@ -1,11 +1,3 @@
-// The user's goal RPCs (ADR 0026). `goal.setCriteria`: the user binds a thread's objective and
-// criteria directly, decided by the user. The goal service refuses what the model's `goal_criteria`
-// would (a subagent's thread, a verification judge, a model judge of the thread model's family) as
-// `InvalidInput`, naming the field. `goal.mark`: the user's own verdict on a criterion a `user` judge
-// decides, recorded by the verdict writer; a criterion the goal does not hold, or one a command or
-// model judge decides, is `InvalidInput` on `criterionId`. A thread the brain does not hold is
-// `NotFound`; a brain that is down is `Unavailable`.
-
 import {
   Internal,
   InvalidInput,
@@ -19,7 +11,6 @@ import { publicText } from "../rpc/PublicText.ts";
 import { GoalBook } from "./GoalBook.ts";
 import type { GoalError } from "./GoalBook.ts";
 
-/** A goal service failure as the public error a client acts on. */
 export const goalErrorOf = (error: GoalError, requestId: string) =>
   Match.value(error.reason).pipe(
     Match.when(
@@ -69,7 +60,6 @@ export const goalErrorOf = (error: GoalError, requestId: string) =>
     Match.exhaustive
   );
 
-/** `goal.setCriteria` and `goal.mark`. Needs `GoalBook`. */
 export const GoalHandlers = Layer.mergeAll(
   CairnRpcs.toLayerHandler(
     "goal.setCriteria",
@@ -89,8 +79,6 @@ export const GoalHandlers = Layer.mergeAll(
     Effect.gen(function* () {
       const goals = yield* GoalBook;
 
-      // A mark the writer found already recorded (the same mark again) or stale is no error: the
-      // goal document the client watches says where the criterion stands.
       return (input, { requestId }) =>
         goals.mark(input).pipe(
           Effect.asVoid,

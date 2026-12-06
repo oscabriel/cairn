@@ -1,84 +1,3 @@
-// Ported in intent from github.com/earendil-works/pi, packages/durable/test/examples/
-// 23-subagent-background.ts at 4a080252 (the anchor that owns a child conversation, the reporter
-// task the parent owns), and from github.com/HazAT/ultimate, extensions/subagents/server.ts at
-// 8b263386 (one reporter per input to a child, a child that ends without a report is not an empty
-// success). The code is rewritten for Cairn.
-//
-// MIT License. Copyright (c) 2025 Mario Zechner (pi). Copyright (c) 2026 Daniel Griesser
-// (Ultimate).
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions: The above copyright notice and this
-// permission notice shall be included in all copies or substantial portions of the Software. THE
-// SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
-// LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-//
-// The subagents' pi-durable tasks (ADR 0028, ADR 0030): each a background task owned by the
-// parent's conversation, so a Stop on the parent ends neither them nor the children they serve.
-//
-// - Anchor (`cairn.subagent-anchor`) completes at once; a child conversation is owned by one, so
-//   the parent's run is never held by its children.
-// - Brief (`cairn.subagent-brief`), one per `subagent_spawn`: the brief's expiry. It sleeps on
-//   pi-durable's clock until the record's `expiresAt` and holds nothing in memory; a brief still
-//   pending then expires in one commit with the task that tells the parent, and an answered one
-//   ends it. Go never waits on it (ADR 0030).
-// - StartChild (`cairn.subagent-start`), created by the Go commit itself (`briefAnswered`, inside
-//   the answering transaction), so a brief is accepted and its start exists together or not at
-//   all. Idempotent by brief id: it mints the child's thread id from the brief (the same on a
-//   rerun), checks the model the brief names (`ModelSpecs.resolve`, ADR 0043), makes the child's
-//   workspace (`ChildWorkspaces.prepare`: a worktree of its own for a writer, its parent's
-//   cwd for a shared child), then starts the child in one commit (`startChild`): anchor, child
-//   conversation in that cwd with Cairn's thread identity and its `cairn.child` link, the registry
-//   item with its worktree and dispatch record, the first reporter and the parent's note that it
-//   started. A record already started changes nothing. A named model that is not ready or a
-//   workspace that cannot be made starts nothing, and the parent is told why. Crashes never end it
-//   (`CrashLimit.ts` keeps it, ADR 0046): however often the brain dies, a Go'd brief starts once.
-// - BriefTell (`cairn.subagent-brief-tell`), created by the commit that settles a brief without a
-//   child (Decline, Send back, expiry, or a start that could not start): tells the parent as a
-//   follow-up input, or as a note when the parent is halted, under the answer's request id.
-// - Reporter (`cairn.subagent-reporter`), one per input to a child (the brief, `subagent_send`, a
-//   user's steer typed into the child): `deliver` submits the input under its request id (the
-//   whole input: its text and images, its entry, its `whenBusy`), mirrors the child's pending
-//   records into its registry status while it works, and settles the run that ended it once, in
-//   one commit. A run is keyed by its identity (its answer entry; when it ended unanswered, the
-//   entry of its first input, found in the committed transcript by how each input was placed: a
-//   steer shares the `byTaskId` of the tool-calling entry before it, and inputs one commit placed
-//   have adjacent ids), never by a failure's reason or detail; the first reporter to settle it
-//   gathers every live peer whose submission the same run ended and writes one settlement listing
-//   them all, with a run mark naming it, waking the parent unless all were a user's steers. A
-//   reporter whose run or input a mark already names settles nothing.
-//   `nudge` sends a typed child that ended without a result its one nudge (`NUDGE_TEXT`); the
-//   commit that decides it writes a `nudge` run mark listing every input the nudged run ended, so
-//   their reporters settle nothing and the nudge's run settles them all.
-//   The relay (ADR 0027): an untyped child's run that completed with a plain answer whose last line
-//   asks for a decision (`needsDecision`), with no `report` and not a user's own steer, settles
-//   nothing yet. Its commit writes a question record (`source: "answer"`, route parent) in the
-//   child's ledger and the same kind of run mark, and `ask` routes it (QuestionRoute.ts):
-//   answered, `answer` gives the child the answer as the run's next input, whose run settles them
-//   all; declined, expired or cancelled, the run's own answer settles as its result after all.
-//   A brief that names a `done_when` command (ADR 0055) has a completed run checked first: the
-//   settling commit creates the check task in the child's conversation (DoneWhenCheck.ts), and
-//   `check` waits on it and puts its verdict on the settlement and the child's `cairn.child`. A run
-//   that did not complete is not checked, and its settlement says why. `report` writes the
-//   settlement's note and decides the wake by the parent's state; `wake` submits the wake and marks
-//   the settlement delivered. Nudge, note and wake request ids derive from the child and the
-//   settlement's `seq`, so a rerun after `kill -9` lands each once.
-//
-// A typed child's result is `submit_result`'s (models/ResultTool.ts): the payload and divergence of
-// the settlement of the run that accepted it come from its `cairn.result` (`readResult`), the
-// transcript read only up to that run's end; later runs settle as an untyped child's do. A child
-// whose run ends without one, none having come before, gets the nudge while `nudgeDue` says so, and
-// otherwise settles `failed`, with `CAP_TEXT` once its attempts are spent. `report` carries the
-// summary, the divergence of a text result and a commit.
-//
-// `SubagentFaults` breaks the delivery on purpose for the conformance suite's mutation check; the
-// production layer plants none.
-
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { narrowerMode } from "@cairn/client-logic/EffectiveMode";
@@ -221,27 +140,16 @@ import { failsVisibly } from "./TaskFailures.ts";
 import type { FailedPhase } from "./TaskFailures.ts";
 import { awaitDoc, runWait } from "./Waits.ts";
 
-/** The anchor task's name. */
 export const ANCHOR_TASK = "cairn.subagent-anchor";
 
-/** The brief task's name: a brief's expiry. */
 export const BRIEF_TASK = "cairn.subagent-brief";
 
-/** The start task's name: Go's start of a child (ADR 0030). */
 export const START_TASK = "cairn.subagent-start";
 
-/** The name of the task that tells a parent how a brief ended without a child. */
 export const BRIEF_TELL_TASK = "cairn.subagent-brief-tell";
 
-/** The reporter task's name. */
 export const REPORTER_TASK = "cairn.subagent-reporter";
 
-/**
- * The subagent tasks boot's crash accounting never ends (`CrashLimit.ts`, ADR 0046): the brief and
- * tell tasks sleep on pi-durable's clock and the reporter waits on its child, so a crash cuts them
- * off without fault of their own, and the start task makes a Go'd child once however often the
- * brain dies (ADR 0030). The anchor completes in its first phase and waits on nothing.
- */
 export const SUBAGENT_WAIT_TASKS: ReadonlySet<string> = new Set([
   BRIEF_TASK,
   BRIEF_TELL_TASK,
@@ -249,7 +157,6 @@ export const SUBAGENT_WAIT_TASKS: ReadonlySet<string> = new Set([
   START_TASK,
 ]);
 
-/** A conversation-owned background task: a parent's Stop and idle waits never reach it. */
 const BACKGROUND = {
   ownership: { kind: "conversation" },
   background: true,
@@ -260,7 +167,6 @@ const completed = <S>(): NextTaskState<S, null> => ({
   outcome: { status: "completed", result: null },
 });
 
-/** The anchor: owns a child conversation and ends at once (example 23). */
 export const Anchor = defineTask<null, { phase: "done" }, null>({
   name: ANCHOR_TASK,
   version: 1,
@@ -278,94 +184,49 @@ export const Anchor = defineTask<null, { phase: "done" }, null>({
   },
 });
 
-/** One content part of an input, as a task's input keeps it: plain JSON. */
 export type InputPartState =
   | { [key: string]: JsonValue; type: "text"; text: string }
   | { [key: string]: JsonValue; type: "image"; data: string; mimeType: string };
 
-/** The entry an input is placed as instead of `pi.user` (an attachment's author, say). */
 export interface InputEntryState {
   [key: string]: JsonValue;
   kind: string;
   data: JsonValue;
 }
 
-/** One input to a child, as its reporter delivers it: the whole draft, so any submitter admits it. */
 export interface ReporterInput {
   [key: string]: JsonValue;
-  /** The child's registry key (its brief's approval id). */
   key: string;
   child: number;
   childThreadId: string;
   requestId: string;
-  /** Its text, or its text and image parts as the user sent them. */
   content: string | Array<InputPartState>;
   entry: InputEntryState | null;
   whenBusy: "steer" | "followUp" | "reject";
-  /** A user's own steer to the child: its result is a note, with no wake. */
   quiet: boolean;
 }
 
-/** What a settling reporter reads about the run it settles, from every input that run ended. */
 interface RunInputs {
-  /**
-   * Whether the run goes without a wake: every input it ended was quiet (a user's own steer). The
-   * first reporter to settle a run settles it for all of them, so a user's steer and the parent's
-   * send ended together still wake the parent.
-   */
   readonly quiet: boolean;
-  /** The earliest entry an input of this run (not a nudged one) was placed as. */
   readonly from: EntryId | undefined;
-  /** The request ids of every submission the run ended, the waited one first, then any nudged. */
   readonly inputs: Array<string>;
 }
 
-/** A child run's identity and extent, from one submission it ended (table reads). */
 interface RunSpan {
-  /**
-   * The run's key in the registry's run marks: `answer:<entry>` for an answered run (every input it
-   * answered names that answer); `run:<entry>` for one that ended unanswered, the entry its first
-   * input was placed as (`runStart`), read from the committed transcript, so every reporter of the
-   * run finds the same key whenever it settles; `input:<submission>` for an input that ran in no
-   * run, or whose run's start lies past `RUN_SCAN` entries; such an input settles alone.
-   */
   readonly key: string;
-  /** The submission's placed entry, when it was placed. */
   readonly start: EntryId | undefined;
-  /**
-   * The run's last entry: its answer (with the results of the tool round it ended on); for an
-   * unanswered run its terminal entry, or the entry before the next run's first input, or the
-   * transcript's last entry when nothing came after it; none when not found within `RUN_SCAN`
-   * entries, or for an input that settles alone, and then reads of the run are unbounded.
-   */
   readonly end: EntryId | undefined;
 }
 
-/**
- * How many entries from an input its run's first input and terminal entry are looked for. An input
- * whose run's first input lies further back settles alone. A run whose end lies further on keeps
- * its `run:` key with no end, and its settlement reads its words, turns and typed result to the end
- * of the transcript: unbounded, for a run longer than this.
- */
 const RUN_SCAN = 4096;
 
-/** How many entries a run scan reads per page. */
 const RUN_PAGE = 256;
 
-/**
- * Entries a run goes on with after an assistant message: a retry, a tool round. A compaction goes on
- * with it only when its generation waited for it (`midRun`).
- */
 const RUN_CONTINUES: ReadonlySet<string> = new Set([
   "pi.assistant",
   "pi.tool-result",
 ]);
 
-/**
- * Whether a run goes on with `entry` after an assistant message (table read): a retry or a tool
- * round, or a compaction a generation owned and waited for (an overflow's). A conversation-owned
- * compaction's summary is a write, placed while the child is idle, after the run's end.
- */
 const midRun = async (tx: Tx, entry: EntryRecord): Promise<boolean> => {
   if (RUN_CONTINUES.has(entry.kind)) {
     return true;
@@ -380,7 +241,6 @@ const midRun = async (tx: Tx, entry: EntryRecord): Promise<boolean> => {
   return task?.owner !== undefined;
 };
 
-/** Whether `entry` is an assistant message that asks for no tool: a run may end on it. */
 const mayEnd = (entry: EntryRecord): boolean => {
   const [message] = entry.model ?? [];
 
@@ -391,7 +251,6 @@ const mayEnd = (entry: EntryRecord): boolean => {
   );
 };
 
-/** Whether `entry` is an assistant message that calls tools: its generation's tool round follows. */
 const callsTools = (entry: EntryRecord): boolean => {
   const [message] = entry.model ?? [];
 
@@ -403,15 +262,9 @@ const callsTools = (entry: EntryRecord): boolean => {
   );
 };
 
-/** Whether `entry` is a reset write: it starts the context at itself, so no run goes on past it. */
 const isReset = (entry: EntryRecord): boolean =>
   entry.head !== undefined && entry.head === entry.id;
 
-/**
- * Whether `entry` was placed as an input, or reads as one: an input the registry knows (`placed`),
- * or an entry that gives the model a user message (an input another sender placed, such as a
- * wake from the child's own subagents). Compactions and resets are neither.
- */
 const isInput = (
   entry: EntryRecord,
   placed: ReadonlyMap<EntryId, SubmissionRecord>
@@ -429,34 +282,12 @@ const isInput = (
   );
 };
 
-/**
- * Whether the input `entry` goes on the run that wrote `before`, the nearest assistant message
- * before it with no reset between, read from pi-durable's committed attribution (`byTaskId`, the
- * task whose commit appended an entry; none for a commit outside a task, such as
- * `Conversation.submit`'s). A steer is placed by the generation that called the tools, in the
- * commit that ends its tool round (the `postTools` boundary), so it shares that assistant entry's
- * `byTaskId`. Anything else starts a run: an input `submit` placed (attributed to no task), or one
- * a final or failure boundary placed (after the run's answer or failure, under a generation that
- * called no tools after it). Cairn installs no `onYield` continuation, whose user message would go
- * on its answer's run.
- */
 const goesOn = (entry: EntryRecord, before: EntryRecord | undefined): boolean =>
   before !== undefined &&
   before.byTaskId !== undefined &&
   before.byTaskId === entry.byTaskId &&
   callsTools(before);
 
-/**
- * Whether `entry` was placed in the same commit as `previous`, the input right before it with no
- * assistant message between: one boundary placing several inputs. That is a run's first inputs (an
- * idle `submit` that places the inputs a failed run kept with its own, a final boundary, a failure
- * boundary) or a tool round's steers. pi-durable mints every id from one counter, on one commit line,
- * and a boundary appends its inputs back to back, so one placement's inputs have adjacent ids and
- * one attribution. Every commit that places an input then mints the generation that runs it (or
- * the successor that goes on with a tool round's steers) before it ends, so inputs two commits
- * placed are never adjacent, even under one task or none: two runs that each ended with no entry of
- * their own are never read as one.
- */
 const placedWith = (
   entry: EntryRecord,
   previous: EntryRecord | undefined
@@ -465,16 +296,6 @@ const placedWith = (
   entry.id - previous.id === 1 &&
   entry.byTaskId === previous.byTaskId;
 
-/**
- * Where the first input of the unanswered run that the input placed at `from` was in was placed
- * (table reads), found from committed state alone: from `from` back, each input that goes
- * on the run before it (`goesOn`, `placedWith`) leads to the inputs before it, and the first that
- * does not is the run's first. None past `RUN_SCAN` entries.
- *
- * An input placed after a tool round that ended the run (`submit_result`'s `terminate`) reads as
- * that round's steer, so the run it started is keyed by the answered run's first input: a key no
- * unanswered run of its own takes, the same for every input of the run.
- */
 const runStart = async (
   tx: Tx,
   child: ConversationId,
@@ -487,14 +308,12 @@ const runStart = async (
     return undefined;
   }
 
-  // The input whose standing is read now; none while the run's earlier inputs are looked for.
   let pending: EntryRecord | undefined = own;
   let earliest = own;
   let read = 0;
   let cursor: Cursor | undefined;
 
   do {
-    // Pages are read one after another: each cursor comes from the page before.
     // oxlint-disable-next-line no-await-in-loop
     const page: Awaited<ReturnType<Tx["scanEntries"]>> = await tx.scanEntries(
       { conversationId: child, maxEntryId: from, order: "descending" },
@@ -547,14 +366,6 @@ const runStart = async (
   return cursor === undefined ? earliest.id : undefined;
 };
 
-/**
- * The last entry of the unanswered run an input placed at `from` was in (table reads): the run goes on
- * up to its terminal entry, the first assistant message at or after `from` that asks for no tool
- * and that the run does not go on from (a retried error is followed by the retry), and never past
- * a reset or an input that does not go on the run (`goesOn`, `placedWith`), the next run's first:
- * a run that ended with no entry of its own ends on the entry before it. None when it is not
- * found within `RUN_SCAN` entries.
- */
 const runExtent = async (
   tx: Tx,
   child: ConversationId,
@@ -563,14 +374,12 @@ const runExtent = async (
 ): Promise<EntryId | undefined> => {
   let candidate: EntryId | undefined;
   let last = from;
-  // The nearest assistant message, and the input placed since it with no assistant message between.
   let before: EntryRecord | undefined;
   let previous: EntryRecord | undefined;
   let read = 0;
   let cursor: Cursor | undefined;
 
   do {
-    // Pages are read one after another: each cursor comes from the page before.
     // oxlint-disable-next-line no-await-in-loop
     const page: Awaited<ReturnType<Tx["scanEntries"]>> = await tx.scanEntries(
       { conversationId: child, minEntryId: from, order: "ascending" },
@@ -579,7 +388,7 @@ const runExtent = async (
     );
 
     for (const entry of page.items) {
-      // oxlint-disable-next-line no-await-in-loop -- entries are read in order
+      // oxlint-disable-next-line no-await-in-loop
       if (candidate !== undefined && !(await midRun(tx, entry))) {
         return candidate;
       }
@@ -614,10 +423,6 @@ const runExtent = async (
   return last;
 };
 
-/**
- * The last entry of a run answered by `answer` (table reads): the answer itself, or, for a run a
- * tool round ended (`submit_result`'s `terminate`), the round's results after it.
- */
 const answerEnd = async (
   tx: Tx,
   child: ConversationId,
@@ -627,7 +432,6 @@ const answerEnd = async (
   let cursor: Cursor | undefined;
 
   do {
-    // Pages are read one after another: each cursor comes from the page before.
     // oxlint-disable-next-line no-await-in-loop
     const page: Awaited<ReturnType<Tx["scanEntries"]>> = await tx.scanEntries(
       { conversationId: child, minEntryId: answer, order: "ascending" },
@@ -649,16 +453,10 @@ const answerEnd = async (
   return end;
 };
 
-/** What every run identity of a child is read against: its placed inputs. */
 interface RunContext {
-  /** Each input the registry knows (a reporter's or a nudge's) by the entry it was placed as. */
   readonly placed: ReadonlyMap<EntryId, SubmissionRecord>;
 }
 
-/**
- * A child's run context (table reads): every input its registry item knows (each reporter's
- * request, each nudge's) that was placed, by its entry.
- */
 const runContext = async (
   tx: Tx,
   child: ConversationId,
@@ -679,7 +477,7 @@ const runContext = async (
   const placed = new Map<EntryId, SubmissionRecord>();
 
   for (const requestId of requestIds) {
-    // oxlint-disable-next-line no-await-in-loop -- reads, before any table write
+    // oxlint-disable-next-line no-await-in-loop
     const submission = await tx.submissionByRequest(child, requestId);
 
     if (submission?.entry !== undefined) {
@@ -690,14 +488,6 @@ const runContext = async (
   return { placed };
 };
 
-/**
- * The run `submission` was ended by (table reads). An answered run is keyed by its answer. An
- * unanswered run is keyed by its first input (`runStart`) and bounded by its terminal entry or by
- * the next run's first input (`runExtent`), both read from pi-durable's committed transcript and
- * its attribution, never from what a reporter saw live: a steer placed and stopped before any
- * reporter ran finds its run all the same, and a late reporter never reads a later run's entries
- * as its own.
- */
 const runOf = async (
   tx: Tx,
   child: ConversationId,
@@ -737,10 +527,6 @@ const runOf = async (
   return { key: `run:${first}`, start: submission.entry, end };
 };
 
-/**
- * Whether `other` was ended by the run `mine` names: the same run key, and for an unanswered run
- * the settlement one run end gives all its inputs (a guard only; the key decides).
- */
 const inRun = (
   mine: RunSpan,
   settled: SettledSubmissionRecord,
@@ -754,10 +540,8 @@ const inRun = (
       JSON.stringify(other.detail ?? null) ===
         JSON.stringify(settled.detail ?? null)));
 
-/** A nudge mark: the inputs of the run a nudge was sent for. */
 type NudgeMarkState = Extract<RunMarkState, { phase: "nudge" }>;
 
-/** The nudge mark a reporter in its `nudge` phase wrote for `seq`, listing `requestId`. */
 const nudgeMarkOf = (
   item: SubagentItemState,
   seq: number,
@@ -770,18 +554,13 @@ const nudgeMarkOf = (
       mark.inputs.includes(requestId)
   );
 
-/** What a live peer reporter waits on: its input, or the nudge it sent with that nudge's mark. */
 interface PeerWait {
-  /** The request id of the submission it waits on. */
   readonly waitsOn: string;
   readonly submission: SubmissionRecord;
-  /** Whether its input, or every input its nudge carries, was quiet. */
   readonly quiet: boolean;
-  /** The inputs of the run its nudge was sent for; none for an input. */
   readonly carried: ReadonlyArray<string>;
 }
 
-/** What the reporter of `requestId` (task `taskId`) waits on now, if it is live (table reads). */
 const peerWait = async (
   tx: Tx,
   item: SubagentItemState,
@@ -818,8 +597,6 @@ const peerWait = async (
         };
   }
 
-  // A reporter in `answer` waits on the answer it gave the child after a question, under a mark
-  // of the same kind as a nudge's.
   const nudge =
     (phase === "nudge" || phase === "answer") && Predicate.isNumber(seq)
       ? nudgeMarkOf(item, seq, requestId)
@@ -841,7 +618,6 @@ const peerWait = async (
     : { waitsOn, submission, quiet: nudge.quiet, carried: nudge.inputs };
 };
 
-/** Whether the run `mine` ended what `peer` waits on (table reads). */
 const peerInRun = async (
   tx: Tx,
   child: ConversationId,
@@ -859,12 +635,6 @@ const peerInRun = async (
     await runOf(tx, child, peer.submission, context)
   );
 
-/**
- * Every input the run `mine` ended (table reads): the submission the settling reporter waited on
- * (`current`), with the nudged run's inputs when it waited on a nudge (`own`, its nudge mark), and
- * each other live reporter whose own submission (its input, or the nudge it sent, with that
- * nudge's inputs) the same run ended.
- */
 const runInputs = async (
   tx: Tx,
   input: ReporterInput,
@@ -895,12 +665,12 @@ const runInputs = async (
       continue;
     }
 
-    // oxlint-disable-next-line no-await-in-loop -- reads, before any table write
+    // oxlint-disable-next-line no-await-in-loop
     const peer = await peerWait(tx, item, child, requestId, taskId);
 
     const joined =
       peer !== undefined &&
-      // oxlint-disable-next-line no-await-in-loop -- reads, before any table write
+      // oxlint-disable-next-line no-await-in-loop
       (await peerInRun(tx, child, mine, settled, peer, context));
 
     if (joined) {
@@ -923,13 +693,11 @@ const runInputs = async (
   return { quiet, from, inputs };
 };
 
-/** Whether an accepted `submit_result` (not a call answered `already`) lies in `range`. */
 const acceptedIn = async (
   tx: Tx,
   child: ConversationId,
   range: { readonly minEntryId: EntryId; readonly maxEntryId?: EntryId }
 ): Promise<boolean> => {
-  // Pages are read one after another: each cursor comes from the page before.
   const scan = async (cursor?: Cursor): Promise<boolean> => {
     const page = await tx.scanEntries(
       { conversationId: child, order: "ascending", ...range },
@@ -949,15 +717,8 @@ const acceptedIn = async (
   return await scan();
 };
 
-/** Where a child's one accepted result lies against the run being settled. */
 type ResultPlace = "none" | "before" | "in" | "after";
 
-/**
- * Where the accepted result (`accepted`, read before the commit) lies against the run from `from`
- * to `end` (table reads): in it, so its settlement carries it; before it, delivered with an earlier
- * run; after it, a later run's (a reporter that settles late); or none yet. A run whose end is not
- * in the transcript reaches to its end.
- */
 const resultPlace = async (
   tx: Tx,
   child: ConversationId,
@@ -985,13 +746,11 @@ const resultPlace = async (
     return "in";
   }
 
-  // The run's own entries hold no accepted result (read above), so the scan may start on its end.
   return end !== undefined && (await acceptedIn(tx, child, { minEntryId: end }))
     ? "after"
     : "before";
 };
 
-/** `content` as a task input keeps it. */
 export const inputPartsOf = (
   content: InputSubmissionDraft["content"]
 ): string | Array<InputPartState> =>
@@ -1003,7 +762,6 @@ export const inputPartsOf = (
           : { type: "image", data: part.data, mimeType: part.mimeType }
       );
 
-/** The draft a reporter submits for `input`. */
 const draftOf = (input: ReporterInput): InputSubmissionDraft => {
   const content = Predicate.isString(input.content)
     ? input.content
@@ -1033,24 +791,20 @@ const draftOf = (input: ReporterInput): InputSubmissionDraft => {
       };
 };
 
-/** One wake a reporter submits. */
 interface WakeState {
   [key: string]: JsonValue;
   requestId: string;
   text: string;
 }
 
-/** Where a reporter stands. */
 type ReporterState =
   | { phase: "deliver" }
   | { phase: "nudge"; seq: number }
   | {
       phase: "ask";
-      /** The run mark's `seq`, which the question's record and answer ids derive from. */
       seq: number;
       approvalId: string;
       question: string;
-      /** The run's own result, settled after all when the question ends unanswered. */
       settlement: SettlementState;
       answerEntry: number | null;
       quiet: boolean;
@@ -1060,70 +814,46 @@ type ReporterState =
       phase: "check";
       settlement: SettlementState;
       quiet: boolean;
-      /** The brief's `done_when` command, and the check task running it in the child. */
       command: CheckCommand;
       checkTask: number;
     }
   | { phase: "report"; settlement: SettlementState; quiet: boolean }
   | { phase: "wake"; settlement: SettlementState; wakes: Array<WakeState> };
 
-/** A reporter following a question its child's answer became. */
 type AskState = Extract<ReporterState, { phase: "ask" }>;
 
-/** The answer to a child's relayed question, as the child's next input reads it. */
 const answerTextOf = (record: Readonly<ApprovalRecord>): string =>
   renderAnswer(
     record.decidedBy?.kind === "thread" ? "parent" : "user",
     record.answer?.answers?.[0]
   );
 
-/** What a brief's tasks act on: its approval record in the parent's `cairn.approvals`. */
 export interface BriefInput {
   [key: string]: JsonValue;
   approvalId: string;
 }
 
-/**
- * Where a brief task stands: sleeping until the brief expires, or (a task a brain from before the
- * Go commit left there) telling the parent a Decline or Send back. `legacy` marks a `wait` a brain
- * from before the Go commit left (version 1), whose answer may have created nothing.
- */
 type BriefState =
   | { phase: "wait"; legacy?: boolean }
   | {
       phase: "tell";
       halted: boolean;
-      /** Why an accepted brief started nothing: its workspace could not be made. */
       failure: string | null;
     };
 
-/** A start task's one phase. */
 interface StartState {
   [key: string]: JsonValue;
   phase: "start";
-  /** How many times the model catalog could not be read at Go; absent before the first. */
   unread?: number;
 }
 
-/**
- * Why an accepted brief started nothing: the model it names is not ready (`role`), the model
- * catalog could not be read however long it was retried (`roles`), the brain already had its most
- * children live (`room`), no workspace could be made (`workspace`), or the start task threw
- * (`fault`, O-3). The literals are kept from before ADR 0043 because start and tell tasks persist
- * them.
- */
 export interface StartFailure {
   [key: string]: JsonValue;
   at: "budget" | "fault" | "role" | "roles" | "room" | "workspace";
   why: string;
-  /** For `room`: how many children the brain had live. */
   live?: number;
 }
 
-/**
- * A start failure as a lifecycle line says it: the stored `role` and `roles` (kept by ADR 0052's
- * shim) in the words used since roles were retired, the rest as stored.
- */
 const failureWord = (at: StartFailure["at"]): string => {
   if (at === "role") {
     return "model";
@@ -1132,29 +862,22 @@ const failureWord = (at: StartFailure["at"]): string => {
   return at === "roles" ? "models" : at;
 };
 
-/** How long a start waits before it reads a model catalog it could not read again. */
 export const MODEL_REREAD_MILLIS = 30_000;
 
-/** How many times a start reads an unreadable catalog before it tells the parent (ten minutes). */
 export const MODEL_REREADS = 20;
 
-/** What a tell task says, fixed by the commit that settled the brief. */
 export interface BriefTellInput {
   [key: string]: JsonValue;
   approvalId: string;
-  /** Whether the parent was halted (stopped or failed) when the brief settled. */
   halted: boolean;
-  /** Why an accepted brief started nothing; none for a declined, revised or expired one. */
   failure: StartFailure | null;
 }
 
-/** A tell task's one phase. */
 interface BriefTellState {
   [key: string]: JsonValue;
   phase: "tell";
 }
 
-/** What the parent is told of a brief that started nothing. */
 const answerOf = (
   record: ApprovalRecord,
   failure: StartFailure | null
@@ -1182,11 +905,6 @@ const answerOf = (
   };
 };
 
-/**
- * A tell whose phase threw (O-3): what it had to say lands as a note under the answer's request id,
- * which wakes no one but reaches the parent's model on its next turn, and the brief's card shows it
- * ended. A record that holds no brief tells nothing.
- */
 const tellFailed = async (
   tx: Tx,
   failed: FailedPhase<BriefTellInput, BriefTellState>
@@ -1220,18 +938,15 @@ const tellFailed = async (
   return completed();
 };
 
-/** A cwd to configure; none for the empty one a parent with no cwd gives a shared child. */
 const nonEmptyCwd = (cwd: string): Option.Option<string> =>
   cwd === "" ? Option.none() : Option.some(cwd);
 
-/** The text of an entry's first message; empty for none. */
 const entryText = (model: ReadonlyArray<Message> | undefined) => {
   const [message] = model ?? [];
 
   return message === undefined ? "" : messageText(message);
 };
 
-/** A scan of a child's entries from `from` (when given) up to `until` (when given), in `order`. */
 const entriesBetween = (
   conversationId: ConversationId,
   from: EntryId | undefined,
@@ -1249,10 +964,6 @@ const entriesBetween = (
     : { conversationId, minEntryId: from, maxEntryId: until, order };
 };
 
-/**
- * The newest answer after `after` and up to `until` (the run's end, when known) in a child's
- * transcript (table read), for a run cut short.
- */
 const answerAfter = async (
   tx: Tx,
   conversationId: ConversationId,
@@ -1269,7 +980,6 @@ const answerAfter = async (
   return entryText(found?.model);
 };
 
-/** `work`'s value, after `cleanup` ran whether it settled or threw. */
 const withCleanup = async <A>(
   work: Promise<A>,
   cleanup: () => Promise<void>
@@ -1281,14 +991,12 @@ const withCleanup = async <A>(
   }
 };
 
-/** How a settled input ended, in the run vocabulary, and the failure's words. */
 interface InputEnd {
   readonly outcome: SettlementOutcome;
   readonly error: string | null;
   readonly usageLimit: boolean;
 }
 
-/** How a settled input ended, in the run vocabulary, and the failure's words. */
 const endOf = (
   settled: SettledSubmissionRecord,
   noResult: Option.Option<string>,
@@ -1323,19 +1031,12 @@ const endOf = (
   };
 };
 
-/** A reporter's phases that still hand the child an input: a nudge, or a question's answer. */
 const HANDING_PHASES: ReadonlySet<JsonValue> = new Set([
   "nudge",
   "ask",
   "answer",
 ]);
 
-/**
- * Whether the child still has work ahead of it besides `mine` (table reads): another input of its
- * registry item not admitted yet, or another live reporter that will hand it an input (a nudge, or
- * the answer to a relayed question). Crashes never end a reporter (`CrashLimit.ts` keeps it), and
- * one marked for abort still ends on its own.
- */
 export const workAhead = async (
   tx: Tx,
   child: ConversationId,
@@ -1347,12 +1048,12 @@ export const workAhead = async (
       continue;
     }
 
-    // oxlint-disable-next-line no-await-in-loop -- reads, before any table write
+    // oxlint-disable-next-line no-await-in-loop
     if ((await tx.submissionByRequest(child, requestId)) === undefined) {
       return true;
     }
 
-    // oxlint-disable-next-line no-await-in-loop -- reads, before any table write
+    // oxlint-disable-next-line no-await-in-loop
     const task = await tx.task(taskOf(taskId));
     const state = task?.state;
 
@@ -1370,18 +1071,11 @@ export const workAhead = async (
   return false;
 };
 
-/** Whether a question the child put to its parent is still open: pending or escalated. */
 const questionOpen = (item: SubagentItemState): boolean =>
   Object.values(item.questions).some(
     (question) => question.state === "pending" || question.state === "escalated"
   );
 
-/**
- * Sets a child's status once a run of it settled (registry, in the caller's commit), unless a run
- * of its own goes on (whose reporter follows it): `waiting` while a question it asked is open,
- * else `settled` unless it has work ahead (`workAhead`, read before the commit's first table
- * write).
- */
 const settleUnlessWorking = (
   item: SubagentItemState,
   running: boolean,
@@ -1398,12 +1092,6 @@ const settleUnlessWorking = (
   }
 };
 
-/**
- * Whether a wake from any child is still queued in the parent (table reads). Nothing is read while
- * the parent's inbox holds no input. Otherwise each waking child's settlements are read newest
- * first, and only until a wake that was placed: wakes are follow-ups, placed in order, so every
- * older one was placed too. Reads stay bounded by what is queued, not by the parent's history.
- */
 const wakeQueued = async (
   tx: Tx,
   parent: ConversationId,
@@ -1421,7 +1109,7 @@ const wakeQueued = async (
     }
 
     for (const mark of item.settlements.toReversed()) {
-      // oxlint-disable-next-line no-await-in-loop -- a few reads, before any table write
+      // oxlint-disable-next-line no-await-in-loop
       const found = await tx.submissionByRequest(
         parent,
         SubagentRequestIds.wake(item.threadId, mark.seq)
@@ -1440,28 +1128,17 @@ const wakeQueued = async (
   return false;
 };
 
-/** How many live reporters of a parent `wakeFrozen` reads; a parent holds at most a few. */
 const REPORTER_SCAN = 256;
 
-/**
- * Whether another reporter of the parent decided on a wake it has not submitted yet: its task
- * waits in the `wake` phase with wakes to send, and the parent holds no submission of its first
- * (table reads). Report commits run one at a time, so a reporter that reads one here leaves the
- * wake to it, and two children settling together queue one wake. A wake already submitted counts
- * here no longer: a queued one is `wakeQueued`'s, and one that started a run may have started it
- * past the point that reads a note landing now.
- */
 const wakeFrozen = async (
   tx: Tx,
   parent: ConversationId,
   mine: number
 ): Promise<boolean> => {
-  // A live reporter is running, or pending again after a restart.
   for (const status of ["running", "pending"] as const) {
     let cursor: Parameters<Tx["scanTasks"]>[2];
 
     do {
-      // Each page continues from the last one's cursor.
       // oxlint-disable-next-line no-await-in-loop
       const page = await tx.scanTasks(
         { conversationId: parent, kind: REPORTER_TASK, status },
@@ -1483,7 +1160,7 @@ const wakeFrozen = async (
         if (
           isJsonRecord(first) &&
           Predicate.isString(first.requestId) &&
-          // oxlint-disable-next-line no-await-in-loop -- a few reads, before any table write
+          // oxlint-disable-next-line no-await-in-loop
           (await tx.submissionByRequest(parent, first.requestId)) === undefined
         ) {
           return true;
@@ -1497,10 +1174,8 @@ const wakeFrozen = async (
   return false;
 };
 
-/** How many entries after an input the turn count reads; a longer run counts this many. */
 const TURN_SCAN = 500;
 
-/** How many answers the child gave in the run that answered an input placed at `from`. */
 const turnsAfter = async (
   tx: Tx,
   conversationId: ConversationId,
@@ -1519,10 +1194,8 @@ const turnsAfter = async (
   return page.items.filter((entry) => entry.kind === "pi.assistant").length;
 };
 
-/** The most entries a child's total turn count reads; a longer history counts this many. */
 const TOTAL_TURN_SCAN = 4 * TURN_SCAN;
 
-/** How many answers a child gave over its whole transcript (table reads, bounded). */
 const turnsTotal = async (
   tx: Tx,
   conversationId: ConversationId
@@ -1532,7 +1205,6 @@ const turnsTotal = async (
   let cursor: Parameters<Tx["scanEntries"]>[2];
 
   do {
-    // Each page continues from the last one's cursor.
     // oxlint-disable-next-line no-await-in-loop
     const page = await tx.scanEntries(
       { conversationId, order: "ascending" },
@@ -1548,7 +1220,6 @@ const turnsTotal = async (
   return total;
 };
 
-/** The newest answer in a child's transcript that says something (table read); empty for none. */
 const lastSpoken = async (
   tx: Tx,
   conversationId: ConversationId,
@@ -1570,51 +1241,28 @@ const lastSpoken = async (
   return "";
 };
 
-/** What starting a child needs from outside its commit: read once, before it. */
 export interface StartReads {
-  /** The parent's own link, when the parent is itself a subagent. */
   readonly parentLink: Option.Option<{
     readonly depth: number;
     readonly rootThreadId: string;
   }>;
-  /**
-   * The model and thinking level the parent runs on: a child whose brief names no model runs on
-   * them too, and its dispatch record names them.
-   */
   readonly model: Option.Option<{
     readonly provider: string;
     readonly modelId: string;
   }>;
   readonly thinkingLevel: Option.Option<Agent["thinkingLevel"]>;
-  /** The child's thread id, minted from the brief before its workspace (`childThreadIdOf`). */
   readonly childThreadId: ThreadId;
-  /** What the brief's model resolved to at Go; none for a brief that names no model. */
   readonly dispatch: Option.Option<ResolvedModel>;
-  /**
-   * For a brief with no model, the parent's model resolved as a spec at Go, which prices the
-   * dispatch record; none when it did not resolve (its provider down).
-   */
   readonly literal: Option.Option<ResolvedModel>;
-  /** Where the child works: its cwd (empty: the default) and its worktree, when it has one. */
   readonly workspace: PreparedChildWorkspace;
 }
 
-/**
- * Where a child works, made before its creating commit (`ChildWorkspaces.prepare`, idempotent per
- * child): its cwd and worktree, or the words the parent is told when none could be made.
- */
 export interface ChildWorkspaceAccess {
   readonly prepare: (
     input: PrepareChildWorkspace
   ) => Promise<Result.Result<PreparedChildWorkspace, string>>;
 }
 
-/**
- * Tells the parent how a brief ended without a child: declined, sent back, expired, or accepted
- * with no workspace (`failure`). As a follow-up input under the answer's request id, or as a note
- * under it when the parent was halted as the brief settled or is halted now, so a rerun lands it
- * once. Then ends the task. `delayMillis` holds the tell before it reads the parent (tests only).
- */
 const tellParent = async <I, S, H extends object>(
   runtime: TaskRuntime<I, S, null, H>,
   approvalId: string,
@@ -1641,22 +1289,15 @@ const tellParent = async <I, S, H extends object>(
 
     const requestId = SubagentRequestIds.briefAnswer(approvalId);
 
-    // Nothing started: a declined, revised or expired brief, or an accepted one whose start was
-    // refused. The note and the input carry the same entry, so the client reads either alike.
     const data = {
       briefId: approvalId,
       decision: record.status,
       started: false,
     };
 
-    // `halted` was read when the tell was decided; a parent the user stopped since is not started
-    // either (ADR 0028), so it is read again and the input admitted in the same commit
-    // (`submit(tx, draft)`, pi-durable 1.5), which also ends the task: a stop lands either before
-    // the read or after the input. The note and the input share one request id.
     const conversation = await runtime.conversation(parent, context);
 
     await runtime.commit(async (tx): Promise<NextTaskState<S, null>> => {
-      // Table reads, before any write.
       const stopped = halted || (await parentHalted(tx, parent));
 
       await (stopped
@@ -1688,92 +1329,54 @@ const tellParent = async <I, S, H extends object>(
   await runtime.commit(() => completed(), context);
 };
 
-/**
- * Why a spec did not resolve: the model is not ready or the spec is none (`retry` false: a
- * `ModelSpecError`, final), or the catalog or providers could not be read (`retry` true:
- * `ModelSpecsUnavailable`, which says nothing about the model and passes). `why` is the error's
- * words for the parent.
- */
 export interface ModelFailure {
   readonly retry: boolean;
   readonly why: string;
 }
 
-/**
- * A named model checked for the commit that creates a child (`ModelSpecs.resolve`, ADR 0043): the
- * resolution, or why it did not resolve.
- */
 export interface ModelAccess {
   readonly resolve: (
     spec: string
   ) => Promise<Result.Result<ResolvedModel, ModelFailure>>;
 }
 
-/**
- * Whether a budget lets a parent start new work now (ADR 0036, `Budgets.admit`): nothing, or the
- * words the parent is told when a scope covering it is at its line.
- */
 export interface BudgetAccess {
   readonly admit: (
     parentThreadId: string
   ) => Promise<Result.Result<void, string>>;
 }
 
-/** The parts of the extension a task builds with. */
 export interface TaskDependencies {
-  /** Runs the tasks' Effects and writes their lifecycle lines, on the extension layer's context. */
   readonly run: DurableRunner;
   readonly faults: SubagentFaultSet;
-  /**
-   * The agent change a child gets at creation: its tools instead of a parent's, and
-   * `submit_result` when its brief asked for a typed result.
-   */
   readonly childAgent: (typed: boolean) => AgentChange;
-  /** Makes a child's workspace after Go and before the commit that creates the child. */
   readonly workspaces: ChildWorkspaceAccess;
-  /** How long a reporter waits before it settles, by whether its input is quiet (tests only). */
   readonly settleDelayMillis: (quiet: boolean) => number;
-  /** How long a reporter waits before it submits a wake it decided on, and a tell (tests only). */
   readonly wakeDelayMillis: number;
-  /** How long a reporter waits after it submitted a wake, before the commit that ends it (tests only). */
   readonly wokenDelayMillis: number;
-  /** The fault points of a brief's Go (`BriefFaults.ts`), which a test can set; none elsewhere. */
   readonly briefFaults: BriefFaultHooks;
-  /** Checks a brief's model at Go, right before the commit that creates its child (ADR 0043). */
   readonly models: ModelAccess;
-  /** Checks the parent's budgets at Go, before the child's workspace is made (ADR 0036). */
   readonly budgets: BudgetAccess;
-  /** How many children the whole brain may hold live (`MAX_LIVE_CHILDREN_PER_BRAIN`). */
   readonly maxLivePerBrain: number;
-  /** How long a question a child's answer became waits before it expires. */
   readonly questionTtlMillis: number;
-  /** How long its parent's model may hold that question (ADR 0027). */
   readonly questionWindowMillis: number;
-  /** A judge brain's crash points (`SubagentCrashes`); production's do nothing. */
   readonly crashAt: (point: SubagentCrashPoint) => void;
 }
 
-/** A stored brief task's input, whatever version stored it. */
 const StoredBriefInput = Schema.Struct({ approvalId: Schema.String });
 
-/** A version 1 brief task's `tell` checkpoint. */
 const LegacyTell = Schema.Struct({
   phase: Schema.Literal("tell"),
   halted: Schema.Boolean,
   failure: Schema.optionalKey(Schema.Unknown),
 });
 
-/** A stored brief task's approval id, whatever version stored it; empty when it holds none. */
 const briefInputId = (input: JsonValue): string =>
   Option.match(Schema.decodeUnknownOption(StoredBriefInput)(input), {
     onNone: () => "",
     onSome: (found) => found.approvalId,
   });
 
-/**
- * A version 1 brief task's checkpoint as version 2 reads it: a `wait` is marked `legacy` (its
- * answer may have created nothing), and a `tell` carries on as it was.
- */
 const legacyCheckpoint = (checkpoint: JsonValue): BriefState =>
   Option.match(Schema.decodeUnknownOption(LegacyTell)(checkpoint), {
     onNone: (): BriefState => ({ phase: "wait", legacy: true }),
@@ -1786,13 +1389,8 @@ const legacyCheckpoint = (checkpoint: JsonValue): BriefState =>
     }),
   });
 
-/** The most answer tasks of one kind a legacy check reads in a conversation: a runaway stops. */
 const ANSWER_SCAN_CEILING = 4096;
 
-/**
- * Whether `parent` already holds a start or tell task for `approvalId`, in any state: the answering
- * commit created it. Table reads: call it before the commit's first table write.
- */
 const answerTaskExists = async (
   tx: Tx,
   parent: ConversationId,
@@ -1803,7 +1401,7 @@ const answerTaskExists = async (
     let read = 0;
 
     do {
-      // oxlint-disable-next-line no-await-in-loop -- pages of one scan, in order
+      // oxlint-disable-next-line no-await-in-loop
       const page = await tx.scanTasks(
         { conversationId: parent, kind },
         256,
@@ -1824,11 +1422,9 @@ const answerTaskExists = async (
   return false;
 };
 
-/** The answer entry of a settled input, when a run answered it. */
 const answerEntryOf = (settled: SettledSubmissionRecord) =>
   settled.type === "input" && settled.status === "done" ? settled.answer : null;
 
-/** A route's view of a reporter task: its commits, its clock and its memo. */
 const taskRouteIo = (
   runtime: TaskRuntime<ReporterInput, ReporterState, null, object>,
   context: Parameters<typeof runWait>[2],
@@ -1846,32 +1442,18 @@ const taskRouteIo = (
       await change(tx);
     }, context);
   },
-  // The kill judge's window after a relayed question's offer to the parent is admitted.
   offered: () => {
     crashAt("relayed-routed");
   },
 });
 
-/** The first reason that applies, for a lifecycle line; `none` when none does. */
 const firstReason = (
   reasons: ReadonlyArray<readonly [applies: boolean, why: string]>
 ): string => reasons.find(([applies]) => applies)?.[1] ?? "none";
 
-/**
- * Whether `seq` is `item`'s latest settlement, the one whose check `cairn.child` shows (ADR 0055):
- * an earlier settlement's check, ending later, never overwrites a later run's.
- */
 const isLatest = (item: Readonly<SubagentItemState>, seq: number): boolean =>
   item.settlements.at(-1)?.seq === seq;
 
-/**
- * What follows a settled run, in the commit that settled it (ADR 0055). A brief that names a
- * `done_when` command and a run that completed: the check task, created in the child's
- * conversation so the command runs in the child's folder through its arms, and the `check`
- * phase that waits on it. A run that did not complete is not checked, and its settlement says
- * why. A brief that names no command goes straight to `report`, its settlement with no check.
- * Writes only, after the settling commit's table reads.
- */
 const afterSettled = async (
   tx: Tx,
   checkDefinition: CheckTaskDefinition,
@@ -1940,7 +1522,6 @@ const afterSettled = async (
   };
 };
 
-/** The task definitions, closed over the extension's faults and the child's agent change. */
 export const subagentTaskSet = (dependencies: TaskDependencies) => {
   const {
     run: runner,
@@ -1954,22 +1535,11 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     questionWindowMillis,
   } = dependencies;
 
-  /** The `done_when` check task, crashing where `crashAt` plants (ADR 0055). */
   const Check = checkTaskWith(crashAt);
 
-  /**
-   * A submit's request id: `requestId` itself, or with `freshIds` planted one minted again on every
-   * attempt, so a rerun after a crash submits again (the kill judge's broken control).
-   */
   const submitId = (requestId: string, now: number) =>
     faults.freshIds ? `${requestId}-${String(now)}` : requestId;
 
-  /**
-   * While a child works, its pending records set its registry status: `waiting` while any is
-   * pending, `working` again once none is. Never over a settled child or one with no run (its
-   * settlement decides then). With `routeApprovalToParent` planted, a pending approval is also
-   * offered to the parent model, which approvals never are (ADR 0027).
-   */
   const followChild = async (
     runtime: TaskRuntime<ReporterInput, ReporterState, null, object>,
     input: ReporterInput,
@@ -1986,7 +1556,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         (record) => record.status === "pending"
       );
 
-      // What the commit decided to offer the parent, and the child's description.
       const offered: Array<ApprovalRecord> = [];
       let description = Option.none<string>();
 
@@ -2027,7 +1596,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const conversation = await runtime.conversation(parent, context);
 
         for (const record of offered) {
-          // oxlint-disable-next-line no-await-in-loop -- offered in the order asked
+          // oxlint-disable-next-line no-await-in-loop
           await conversation?.submit(
             {
               type: "input",
@@ -2054,7 +1623,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     watch.start(async (call) => {
       for (const value of Option.toArray(documentCall(call))) {
         try {
-          // oxlint-disable-next-line no-await-in-loop -- one value per call
+          // oxlint-disable-next-line no-await-in-loop
           await apply(value);
         } catch (error) {
           runtime.report(error);
@@ -2067,10 +1636,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     };
   };
 
-  /**
-   * Resolves once the question `approvalId` in the child's ledger left `pending`, committing
-   * `expired` (decided by expiry) when its `expiresAt` comes first.
-   */
   const settledOrExpired = async (
     runtime: TaskRuntime<ReporterInput, ReporterState, null, object>,
     child: ConversationId,
@@ -2110,11 +1675,9 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     }
   };
 
-  /** What the relay reads of the run it may turn into a question. */
   interface RelayedRun {
     readonly input: ReporterInput;
     readonly item: SubagentItemState;
-    /** The run's key in the registry's run marks. */
     readonly key: string;
     readonly run: RunInputs;
     readonly answer: EntryRecord | undefined;
@@ -2123,18 +1686,10 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     readonly reporterTask: number;
     readonly now: number;
     readonly outcome: SettlementOutcome;
-    /** The child called `report` in the run. */
     readonly reported: boolean;
-    /** The brief asked for a typed result. */
     readonly typed: boolean;
   }
 
-  /**
-   * The relay (ADR 0027), inside the settling commit: a run whose final answer asks for a decision
-   * (`needsDecision`) writes a question record (`source: "answer"`, route parent) in the child's
-   * ledger and a run mark listing the run's inputs, and the reporter goes on to `ask`. None for an
-   * answer that asks nothing, which settles as usual.
-   */
   const relayQuestion = async (
     tx: Tx,
     relayed: RelayedRun
@@ -2144,7 +1699,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     const asked =
       relayed.answer === undefined ? "" : entryText(relayed.answer.model);
 
-    // Only a completed plain answer: no report, no typed result due, not a user's own steer.
     if (
       relayed.outcome !== "completed" ||
       relayed.reported ||
@@ -2202,21 +1756,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     });
   };
 
-  /**
-   * Settles the run that ended the submission a reporter waited on (`current`: its input, or the
-   * nudge it sent), in one commit: one settlement per run, answered or not. The run is keyed by its
-   * identity (`runOf`), and a run mark already naming that run or `current` (a peer settled the
-   * run, or nudged it) means this reporter settles nothing. Otherwise every input the run ended is
-   * gathered (`runInputs`) and marked with it. The settlement is built from the child's `report`
-   * when it made one, else from its last answer with `not reported`.
-   *
-   * A typed child's payload and divergence are its accepted result (`accepted`, read before the
-   * commit) on the settlement of the run that accepted it only, the transcript read up to that
-   * run's end. A typed child whose run completed without one, none having come before, is nudged
-   * once (`nudge` phase, with a nudge mark listing every input the run ended) while `nudgeDue`
-   * allows, its attempts counted up to the run's end; it settles `failed` otherwise. A run after
-   * the one that delivered the result settles as an untyped child's does.
-   */
   const settle = async (
     tx: Tx,
     parent: ConversationId,
@@ -2230,7 +1769,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
   ): Promise<NextTaskState<ReporterState, null>> => {
     const child = conversationOf(input.child);
 
-    // Table reads first.
     const answerEntry = answerEntryOf(settled);
 
     const answer =
@@ -2251,8 +1789,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     const context = await runContext(tx, child, item);
     const mine = await runOf(tx, child, settled, context);
 
-    // The run's own entries only, up to its end: a reporter that settles late never reads a later
-    // run's words or turns.
     const cutShort =
       settled.status === "unanswered" && settled.entry !== undefined
         ? await answerAfter(tx, child, settled.entry, mine.end)
@@ -2260,14 +1796,10 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
     const turns = await turnsAfter(tx, child, settled.entry, mine.end);
 
-    // A typed result's summary when the run ended on `submit_result` with no words of its own.
     const spoken = Option.isSome(accepted)
       ? await lastSpoken(tx, child, mine.end)
       : "";
 
-    // A run settles once: whichever of its reporters gets here first marks it. A nudge mark names
-    // the inputs whose run its nudge's run settles: the child still works on the nudge, and the
-    // nudge's reporter settles it then.
     const marked = item.runs.filter(
       (mark) =>
         mark.run === mine.key || markInputs(item, mark).includes(current)
@@ -2303,8 +1835,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     const place = await resultPlace(tx, child, run.from, mine.end, accepted);
     const result = place === "in" ? accepted : Option.none<ResultState>();
 
-    // A typed child whose run completed without a result, and none before it: its attempts, from
-    // its transcript up to the run's end.
     const missing =
       link.resultSchema !== null &&
       settled.status === "done" &&
@@ -2316,8 +1846,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
     const seq = item.settlements.length + 1;
 
-    // The nudge's mark lists every input the run ended: any of their reporters that settles later
-    // finds it, and the nudge's run settles them all, waking the parent unless all were quiet.
     if (Option.isSome(missing) && nudgeDue(missing.value)) {
       item.runs.push({
         run: mine.key,
@@ -2376,9 +1904,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       usageLimit: end.usageLimit,
     };
 
-    // The relay (ADR 0027): an untyped child's completed plain answer that asks for a decision
-    // becomes a question to its parent instead of a result. A user's own steer is answered to the
-    // user, who reads it in the child's thread.
     const asked = await relayQuestion(tx, {
       input,
       item,
@@ -2408,7 +1933,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
     item.runs.push({ run: mine.key, phase: "settled", seq });
 
-    // The run's report is spent; the next run starts with none.
     link.report = null;
     settleUnlessWorking(item, running, ahead);
 
@@ -2424,10 +1948,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     );
   };
 
-  /**
-   * Follows a child while `submission` (`current`, the input or the nudge) runs, then settles it in
-   * one commit with the child's result, read once the run that could have written it ended.
-   */
   const deliverAndSettle = async (
     runtime: TaskRuntime<ReporterInput, ReporterState, null, object>,
     input: ReporterInput,
@@ -2470,11 +1990,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     );
   };
 
-  /**
-   * Settles the run whose answer became a question that ended unanswered (the `ask` phase's commit):
-   * the question's ending reaches its mirror and the registry (`endUnanswered`), and the run's own
-   * answer is its result after all, once, reported next.
-   */
   const settleUnanswered = async (
     tx: Tx,
     parent: ConversationId,
@@ -2484,7 +1999,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
   ): Promise<NextTaskState<ReporterState, null>> => {
     const child = conversationOf(input.child);
 
-    // Table reads first.
     const live = await tx.doc(LiveDoc, child);
     const current = await tx.doc(SubagentsDoc, parent);
     const item = current.items[input.key];
@@ -2532,13 +2046,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     );
   };
 
-  /**
-   * An `ask` phase that threw (O-3): its run's settlement is decided already, and nothing follows
-   * the question any more. An answer that took goes to the child as the `answer` phase would send
-   * it. Otherwise a question still pending is cancelled with the failure as its reason, and the
-   * run settles as an unanswered question's does, its own answer reported next: the row leaves
-   * `waiting` and no answer is taken that nothing would deliver.
-   */
   const askFailed = async (
     tx: Tx,
     failed: FailedPhase<ReporterInput, ReporterState>,
@@ -2571,14 +2078,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     return await settleUnanswered(tx, parent, input, asked, at);
   };
 
-  /**
-   * A reporter whose phase threw (O-3). Once its run settled (`report`, `wake`), the settlement's
-   * note is made sure of and marked delivered: a throw can lose the wake, never the result. A
-   * relayed question's run is settled too (`askFailed`). Before that, the input settles `failed` in
-   * one commit, its note saying the child's result was not read, so the parent sees the failure,
-   * the child's row leaves `working`, and the parent can send the work again. An input a settlement
-   * already names settles nothing more.
-   */
   const reporterFailed = async (
     tx: Tx,
     failed: FailedPhase<ReporterInput, ReporterState>
@@ -2595,14 +2094,12 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     if (checkpoint.phase === "report" || checkpoint.phase === "wake") {
       decided = Option.some(checkpoint.settlement);
     } else if (checkpoint.phase === "check") {
-      // The run settled and its check was under way: the result is reported, its check not run.
       decided = Option.some({
         ...checkpoint.settlement,
         check: checkNotRun(checkpoint.command, CheckWhy.threw(why), at),
       });
     }
 
-    // Table reads first.
     const registry = await tx.doc(SubagentsDoc, parent);
     const item = registry.items[input.key];
 
@@ -2647,7 +2144,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         reportedAt: at,
         inputs: [input.requestId],
       });
-      // Nothing follows the child's run now, so its row leaves `working` whether or not it runs.
       settleUnlessWorking(item, false, ahead);
     }
 
@@ -2720,8 +2216,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
             briefFaults.at("submitted");
           }
         } catch (error) {
-          // A `reject` input the child refused as busy: the user was told `thread_busy`, so the
-          // input is dropped from the registry and a resend gets a reporter again.
           if (!(error instanceof ConversationBusy)) {
             throw error;
           }
@@ -2795,8 +2289,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
           Option.some(seq)
         );
       }),
-      // A question the child's final answer became: routed to the parent (ADR 0027), then the
-      // answer goes to the child, or the run's own answer settles when none came.
       ask: reporterPhase(async (task, runtime, context) => {
         const { input } = task;
 
@@ -2809,8 +2301,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const child = conversationOf(input.child);
         const registry = await runtime.snapshot(SubagentsDoc, parent, context);
 
-        // Settled by an answer, a decline or a cancellation, or expired at its expiry, as
-        // `ask_parent`'s ledger and the brief task expire theirs.
         const settled = settledOrExpired(runtime, child, approvalId, context);
 
         await routeQuestion(
@@ -2849,7 +2339,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
           return;
         }
 
-        // Unanswered: the run's own answer is its result after all, once.
         await runtime.commit(
           async (tx) =>
             await settleUnanswered(
@@ -2862,7 +2351,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
           context
         );
       }),
-      // The answer to the child's question, as the run's next input, settled as a nudge's is.
       answer: reporterPhase(async (task, runtime, context) => {
         const { input } = task;
         const { seq, text } = task.state.checkpoint;
@@ -2909,8 +2397,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
         crashAt("reporter-checking");
 
-        // The check task runs the command in the child once; a rerun of this phase waits on it
-        // again (`DoneWhenCheck.ts`).
         const settled = await runtime.waitForTask(taskOf(checkTask), context);
 
         const check = checkOfOutcome(
@@ -2923,7 +2409,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
           const registry = await tx.doc(SubagentsDoc, parent);
           const item = registry.items[input.key];
 
-          // The work panel shows the latest run's check, never an earlier one ending later.
           if (item !== undefined && isLatest(item, settlement.seq)) {
             const link = await tx.doc(ChildDoc, conversationOf(input.child));
 
@@ -2956,7 +2441,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
         crashAt("reporter-settled");
 
-        // A reporter that mints its ids per attempt lands every rerun again (a planted fault).
         const fresh = runtime.now();
 
         const deliveries = faults.deliverTwice
@@ -2977,12 +2461,10 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
               },
             ];
 
-        // What the report's commit decided, for its lifecycle line.
         let reported = { noted: false, wakes: false, withheld: "child-gone" };
 
         await runtime.commit(
           async (tx): Promise<NextTaskState<ReporterState, null>> => {
-            // Table reads first.
             const halted = await parentHalted(tx, parent);
             const registry = await tx.doc(SubagentsDoc, parent);
 
@@ -2993,7 +2475,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
             const notes = [];
 
             for (const ids of faults.dropNote ? [] : deliveries) {
-              // oxlint-disable-next-line no-await-in-loop -- reads, before any table write
+              // oxlint-disable-next-line no-await-in-loop
               const reads = await readNote(tx, parent, ids.note);
 
               notes.push({ id: ids.note, reads });
@@ -3008,7 +2490,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
             }
 
             for (const note of notes) {
-              // oxlint-disable-next-line no-await-in-loop -- notes land in order
+              // oxlint-disable-next-line no-await-in-loop
               await applyNote(
                 tx,
                 parent,
@@ -3101,23 +2583,16 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
             ? await runtime.conversation(parent, context)
             : undefined;
 
-        // The wake was decided in the report's commit; a parent the user stopped since is not woken
-        // (ADR 0028). Each wake reads that again and is admitted in the same commit
-        // (`submit(tx, draft)`, pi-durable 1.5), so a stop lands either before the read or after
-        // the wake. A stop found is kept in the checkpoint, so a rerun submits nothing either; a
-        // rerun after a wake submits it again under its request id, which lands once. pi-durable
-        // admits one submission per commit.
         let woke = false;
 
         for (const wake of wakes) {
           let stopped = false;
 
-          // oxlint-disable-next-line no-await-in-loop -- in order, one admission per commit
+          // oxlint-disable-next-line no-await-in-loop
           await runtime.commit(
             async (
               tx
             ): Promise<NextTaskState<ReporterState, null> | undefined> => {
-              // A table read, before the admission's writes.
               stopped =
                 !faults.wakeStoppedParent && (await parentHalted(tx, parent));
 
@@ -3187,7 +2662,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     },
   });
 
-  /** One reporter for `input`, recorded in the item (the caller's commit). */
   const newReporter = async (
     tx: Tx,
     item: SubagentItemState,
@@ -3199,12 +2673,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     setStatus(item, "working");
   };
 
-  /**
-   * Starts a brief's child in one commit, once (ADR 0030): its anchor, its conversation with the
-   * child's tools, its thread identity, link and mode, the registry item, the reporter of its first
-   * input, and the parent's note that it started. A record already started changes nothing.
-   * Returns the child's conversation, or null when it started none.
-   */
   const startChild = async (
     tx: Tx,
     runtime: { readonly now: () => number },
@@ -3242,8 +2710,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       modelId: "unknown",
     }));
 
-    // The child runs on what its dispatch record names (2D's rule): the model the brief named,
-    // checked at Go, or for a brief that names none the parent's model and thinking level.
     const resolved: DocumentState<typeof ResolvedModel> = Option.match(
       reads.dispatch,
       {
@@ -3254,8 +2720,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
             modelId: parentModel.modelId,
           },
           thinkingLevel: Option.getOrNull(reads.thinkingLevel),
-          // The parent's model as a spec, resolved at Go, prices it; unresolved, it runs anyway (the
-          // parent's model) and the record says unpriced.
           priced: Option.exists(reads.literal, (found) => found.priced),
         }),
         onSome: (found) => ({
@@ -3287,7 +2751,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         onNone: () => ({}),
         onSome: (level) => ({ thinkingLevel: level }),
       }),
-      // The worktree `prepare` made, or the parent's cwd for a shared child.
       ...Option.match(nonEmptyCwd(workspace.cwd), {
         onNone: () => ({}),
         onSome: (cwd) => ({ cwd }),
@@ -3308,7 +2771,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     meta.projectId = parentMeta.projectId;
 
     await tx.doc(Approvals, child.id);
-    // Created now, so the child's stream can watch the index of its own children's escalations.
     await tx.doc(EscalationsDoc, child.id);
     await writeMode(tx, child.id, mode);
 
@@ -3335,7 +2797,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         : jsonRecordOf(brief.value.resultSchema);
     link.permissionMode = mode;
 
-    // The brief's `done_when` command, checked once a run of the child completes (ADR 0055).
     for (const command of Option.toArray(doneWhenCommandOf(brief.value))) {
       link.check = {
         verdict: "pending",
@@ -3376,8 +2837,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       inputs: {},
     };
 
-    // The first reporter is recorded in `item.inputs` before the item enters the draft: a later
-    // change to the plain object, once it is in the registry, would not be committed.
     await newReporter(tx, item, {
       key: approvalId,
       child: child.id,
@@ -3416,7 +2875,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     return child.id;
   };
 
-  /** The task that tells the parent how a brief ended without a child. */
   const BriefTell = defineTask<BriefTellInput, BriefTellState, null>({
     name: BRIEF_TELL_TASK,
     version: 1,
@@ -3454,10 +2912,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     },
   });
 
-  /**
-   * Creates the tell task for a brief settled without a child, inside the settling commit. Reads
-   * whether the parent is halted before it writes (pi-durable refuses a table read after a write).
-   */
   const newTell = async (
     tx: Tx,
     parent: ConversationId,
@@ -3473,12 +2927,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     );
   };
 
-  /**
-   * Starts an accepted brief's child: its thread id minted from the brief (from the moment it was
-   * answered, so a rerun mints the same), its workspace made (`prepare` lands on the same worktree
-   * on a rerun), then the creating commit, which ends the task. A workspace that cannot be made
-   * starts nothing: the same commit ends the task and creates the one that tells the parent why.
-   */
   const start = async (
     runtime: TaskRuntime<BriefInput, StartState, null, object>,
     record: ApprovalRecord,
@@ -3497,11 +2945,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       record.id
     );
 
-    /**
-     * The start's lifecycle line: the child started, or why it did not (yet). It names both
-     * threads with their conversations (`childConversationId` once one was made), so the journal
-     * maps a subagent's thread to its conversation where it is born.
-     */
     const decided = (
       outcome: string,
       childConversationId: number | null = null
@@ -3523,8 +2966,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
     const named = Option.flatMap(brief, namedSpecOf);
 
-    // The named model is checked now, at Go, as well as at the ask (ADR 0043); one that is not
-    // ready starts nothing, and the parent is told why.
     const dispatch = Option.isNone(named)
       ? Result.succeed(Option.none<ResolvedModel>())
       : Result.map(await dependencies.models.resolve(named.value), Option.some);
@@ -3533,9 +2974,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       const { retry, why } = dispatch.failure;
       const unread = (checkpoint.unread ?? 0) + 1;
 
-      // A catalog that could not be read says nothing about the model: the start reads it again
-      // in a while, on pi-durable's clock, and tells the parent only once that failed for ten
-      // minutes. A model that is not ready is final.
       if (retry && unread < MODEL_REREADS) {
         await runtime.sleepUntil(
           runtime.now() + MODEL_REREAD_MILLIS,
@@ -3563,8 +3001,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       return;
     }
 
-    // A budget at its line starts no new work (ADR 0036): Go on a brief asked before the line was
-    // reached starts nothing, and the parent is told, before any workspace is made.
     const admitted = await dependencies.budgets.admit(
       parentMeta?.threadId ?? ""
     );
@@ -3586,8 +3022,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       return;
     }
 
-    // A brief with no model runs on its parent's model and level; resolved as a spec, the
-    // dispatch record says whether it is priced. Any failure here leaves the record unpriced.
     const literal =
       Option.isSome(named) || agent.model === undefined
         ? Option.none<ResolvedModel>()
@@ -3609,7 +3043,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
     briefFaults.at("prepared");
 
-    // What the creating commit decided, and the child it made, for its lifecycle line.
     let outcome = "started";
     let childConversationId: number | null = null;
 
@@ -3618,9 +3051,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         outcome = "started";
         childConversationId = null;
 
-        // The brain's count again, without this start (BrainCap.ts): table reads, so first. The
-        // spawn's own count keeps it under the cap; this catches two threads' spawns racing. A
-        // worktree made for a brief refused here is removed by the boot's child workspace repair.
         const brain = await countLive(tx, START_TASK, runtime.taskId);
 
         if (Result.isFailure(prepared)) {
@@ -3671,11 +3101,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     briefFaults.at("created");
   };
 
-  /**
-   * A start whose phase threw (O-3): an accepted brief that started no child ends as a refused start
-   * does, with the tell that names the throw, so the parent hears and the card shows it ended. A
-   * worktree made before the throw is removed by the boot's child workspace repair.
-   */
   const startFailed = async (
     tx: Tx,
     failed: FailedPhase<BriefInput, StartState>
@@ -3694,11 +3119,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     return completed();
   };
 
-  /**
-   * Go's start of a child (ADR 0030): created by the answering commit, so it exists exactly when
-   * the brief is accepted. A record that is not accepted, or already started a child, ends it with
-   * nothing done, so a second start (a race, a rerun) changes nothing.
-   */
   const StartChild = defineTask<BriefInput, StartState, null>({
     name: START_TASK,
     version: 1,
@@ -3736,16 +3156,8 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     },
   });
 
-  /**
-   * A brief's expiry (ADR 0030). It sleeps on pi-durable's clock until the record's `expiresAt`, so
-   * nothing waits in memory and a restart changes nothing; then a brief still pending expires, in
-   * one commit with the task that tells the parent, and an answered one ends the task. Its `tell`
-   * phase only finishes a task a brain from before the Go commit left there.
-   */
   const Brief = defineTask<BriefInput, BriefState, null>({
     name: BRIEF_TASK,
-    // Version 2: Go's commit creates the start (ADR 0030). A version 1 task (3A's) started the
-    // child itself after Go, and told the parent of a Decline itself.
     version: 2,
     initial: () => ({ phase: "wait" }),
     migrate: (input, checkpoint) => ({
@@ -3759,9 +3171,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const approvals = await runtime.snapshot(Approvals, parent, context);
         const record = approvals?.items[approvalId];
 
-        // A version 1 brief answered before this brain ran it: its answer created no start and no
-        // tell, so this commit does, once. A brief this brain answered while the old task still
-        // waited already has its start or tell from the answering commit, which the scan finds.
         if (
           task.state.checkpoint.legacy === true &&
           record !== undefined &&
@@ -3769,7 +3178,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         ) {
           await runtime.commit(
             async (tx): Promise<NextTaskState<BriefState, null>> => {
-              // Table reads, so before the commit's first table write.
               if (await answerTaskExists(tx, parent, approvalId)) {
                 return completed();
               }
@@ -3821,7 +3229,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
             expired = false;
 
-            // Answered meanwhile: the answering commit started the child or told the parent.
             if (expiring?.status !== "pending") {
               return completed();
             }
@@ -3868,12 +3275,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     },
   });
 
-  /**
-   * What a brief's answer starts, inside the answering transaction (ADR 0030): Go creates the start
-   * task, so the brief is accepted and its start exists together or not at all; Decline and Send
-   * back create the task that tells the parent. A record that is not a subagent's brief (a gated
-   * call, a question, a workflow's launch) starts nothing. `record` has just left `pending`.
-   */
   const briefAnswered = async (
     tx: Tx,
     parent: ConversationId,
@@ -3909,5 +3310,4 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
   };
 };
 
-/** The subagent task definitions. */
 export type SubagentTasks = ReturnType<typeof subagentTaskSet>;

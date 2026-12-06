@@ -1,6 +1,3 @@
-// Judges `automation/no-ambient-nondeterminism` on its code shapes: shadowed globals, `globalThis` access, WebCrypto's
-// `subtle` and every way `node:crypto` randomness can be imported.
-
 import { assert, describe, it } from "@effect/vitest";
 import { RuleTester } from "oxlint/plugins-dev";
 
@@ -12,22 +9,18 @@ const tester = new RuleTester({
 
 const cases: RuleTester.TestCases = {
   valid: [
-    // Effect's capabilities, bound locally, share the globals' names.
     'import { Crypto, Effect } from "effect";\nconst f = Effect.gen(function* () {\n  const crypto = yield* Crypto.Crypto;\n  return yield* crypto.randomUUIDv4();\n});',
     "const Date = { now: () => 0 };\nconst t = Date.now();",
     "const f = (Math: { random(): number }) => Math.random();",
-    // A fixed instant and date arithmetic are deterministic.
     'const d = new Date("2026-01-01T00:00:00Z");',
     "const d = new Date(0);",
     "const n = Date.parse(s);",
     "const r = Math.max(1, 2);",
-    // Names that only look like the globals.
     "const o = { crypto: 1, Date: 2 };",
     "const n = o.crypto;",
     "type T = { now: Date };",
     'import { createHash, timingSafeEqual } from "node:crypto";',
     'import * as nodeCrypto from "node:crypto";\nconst h = nodeCrypto.createHash("sha256");',
-    // WebCrypto's signing and key agreement have no Effect service.
     "const { subtle } = globalThis.crypto;",
     'const key = crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveBits"]);',
   ],
@@ -82,7 +75,6 @@ const cases: RuleTester.TestCases = {
   ],
 };
 
-// RuleTester runs every case itself and throws at the first that fails, naming it.
 describe("automation/no-ambient-nondeterminism", () => {
   it("flags ambient time and randomness and passes Effect's capabilities", () => {
     assert.doesNotThrow(() => {

@@ -1,12 +1,5 @@
-// The tones a primitive can carry, and their class strings. Four are the status tones the
-// design tokens name (working, waiting, failed, done: the surfaces note's closed set "working,
-// needs you, done, failed"); `neutral` is ink on the selection ladder and `accent` the look's one
-// action colour. A status is never colour alone: a status chip, banner or card rule always comes
-// with its word, and with its glyph (`Glyph.ts`).
-
 import type { ThreadTone } from "@cairn/client-logic/ThreadState";
 
-/** A primitive's tone. */
 export type Tone =
   | "neutral"
   | "accent"
@@ -15,7 +8,6 @@ export type Tone =
   | "failed"
   | "done";
 
-/** Every tone, in the order the catalogue shows them. */
 export const TONES: ReadonlyArray<Tone> = [
   "neutral",
   "accent",
@@ -25,7 +17,6 @@ export const TONES: ReadonlyArray<Tone> = [
   "done",
 ];
 
-/** The tone's ink: text and glyphs in it. */
 export const TONE_TEXT: Readonly<Record<Tone, string>> = {
   neutral: "text-ink-2",
   accent: "text-accent-text",
@@ -35,7 +26,6 @@ export const TONE_TEXT: Readonly<Record<Tone, string>> = {
   done: "text-tone-done",
 };
 
-/** The tone's wash: a chip's or banner's ground. Every ink and the tone itself read on it (AA). */
 export const TONE_WASH: Readonly<Record<Tone, string>> = {
   neutral: "bg-select-2",
   accent: "bg-accent-wash",
@@ -45,7 +35,6 @@ export const TONE_WASH: Readonly<Record<Tone, string>> = {
   done: "bg-tone-done-wash",
 };
 
-/** The tone as a left rule, for a card or banner. */
 export const TONE_RULE: Readonly<Record<Tone, string>> = {
   neutral: "border-l-stroke-2",
   accent: "border-l-accent-fill",
@@ -55,7 +44,6 @@ export const TONE_RULE: Readonly<Record<Tone, string>> = {
   done: "border-l-tone-done",
 };
 
-/** The tone as a fill, for a meter's bar or a dot. */
 export const TONE_FILL: Readonly<Record<Tone, string>> = {
   neutral: "bg-ink-3",
   accent: "bg-accent-fill",
@@ -75,10 +63,5 @@ const BY_THREAD_TONE: Readonly<Record<ThreadTone, Tone>> = {
   success: "done",
 };
 
-/**
- * The tone a thread label's tone draws in (`THREAD_LABELS`, `HOLD_LABELS`). An approval, a question
- * and something to look at all need the user, so all three are `waiting`; their glyphs and words
- * tell them apart.
- */
 export const toneOfThreadTone = (tone: ThreadTone): Tone =>
   BY_THREAD_TONE[tone];

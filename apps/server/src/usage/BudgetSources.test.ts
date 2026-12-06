@@ -1,9 +1,3 @@
-// Budget sources over a real pi-durable Harness (memory storage): a subagent's scope is its brief's
-// budget (read through `cairn.child` and its parent's `cairn.approvals`) in `stop` mode; a declared
-// budget keeps its mode; a budget with no enforced limit is no scope; each accepted raise replaces
-// the budget and counts an epoch; a raise is asked and a notice written once per id, the notice
-// landing in the transcript without starting a run.
-
 import {
   ConversationId as StoredConversationId,
   ThreadId,
@@ -54,7 +48,6 @@ const BRIEF_BUDGET: Budget = {
   maxListMicros: Micros.make(500_000),
 };
 
-/** A record as the ledger would store it, past the fields each test sets. */
 const record = (
   id: string,
   fields: Pick<ApprovalRecord, "tool" | "kind" | "status" | "payload">
@@ -71,7 +64,6 @@ const record = (
   ...fields,
 });
 
-/** A brief payload that decodes as the protocol's `Brief`, with `budget`. */
 const briefPayload = (budget: Budget): ApprovalPayloadState => ({
   type: "brief",
   title: "Count the files in the repo",
@@ -92,7 +84,6 @@ const briefPayload = (budget: Budget): ApprovalPayloadState => ({
   decisions: [],
 });
 
-/** A Harness over fresh memory storage, and the storage, for one test. */
 const openHarness = Effect.gen(function* () {
   const storage = new MemoryStorage();
 
@@ -114,7 +105,6 @@ const openHarness = Effect.gen(function* () {
   return { harness, storage };
 });
 
-/** A thread's conversation with its receipt and metadata. */
 const createThread = async (harness: Harness, threadId: ThreadId) => {
   const conversation = await harness.createConversation(
     { ownership: { kind: "ownerless" } },
@@ -137,7 +127,6 @@ const createThread = async (harness: Harness, threadId: ThreadId) => {
   return conversation.id;
 };
 
-/** A parent thread whose brief record names `budget`, and a child linked to it. */
 const family = (harness: Harness, budget: Budget) =>
   Effect.promise(async () => {
     const parent = await createThread(harness, PARENT);
@@ -165,7 +154,6 @@ const family = (harness: Harness, budget: Budget) =>
     return { parent, child };
   });
 
-/** The kinds of the events in the log, oldest first. */
 const eventsOf = (harness: Harness) =>
   Effect.promise(async () => {
     const state = await harness.snapshot(EventsDoc, context);
@@ -202,7 +190,6 @@ const sourcesOver = (harness: Harness, storage: MemoryStorage) =>
     )
   );
 
-/** Accepts a raise to `to` on `conversation`, as the user's answer would. */
 const acceptRaise = (
   harness: Harness,
   conversation: ConversationId,
@@ -259,7 +246,6 @@ describe("budget sources over a Harness", () => {
 
           yield* acceptRaise(harness, child, 0, raised);
 
-          // A workflow's raise in the same records raises that run only, never the thread (5B).
           yield* Effect.promise(async () => {
             await harness.commit(async (tx) => {
               const { items } = await tx.doc(Approvals, child);
@@ -362,7 +348,6 @@ describe("budget sources over a Harness", () => {
 
         yield* acceptRaise(harness, child, 0, raised);
 
-        // The next epoch's raise, still pending when the user sets a new budget.
         yield* Effect.promise(async () => {
           await harness.commit(async (tx) => {
             const { items } = await tx.doc(Approvals, child);
@@ -416,7 +401,6 @@ describe("budget sources over a Harness", () => {
         assert.deepStrictEqual(stale?.decidedBy, { kind: "user" });
         assert.strictEqual(stale?.reason, RAISE_REPLACED);
 
-        // The user's decline is an answer, so its commit carries the answer's event (ADR 0033).
         assert.deepStrictEqual(
           (yield* eventsOf(harness)).filter(
             (kind) => kind === eventKind("approval.answered")
@@ -424,7 +408,6 @@ describe("budget sources over a Harness", () => {
           1
         );
 
-        // A raise asked after the declare, accepted, raises the declared budget.
         const later: Budget = { ...declared, maxTokens: 10_000 };
 
         yield* acceptRaise(harness, child, 2, later);
@@ -515,7 +498,6 @@ describe("budget sources over a Harness", () => {
         assert.strictEqual(raise?.status, "pending");
         assert.strictEqual(raise?.tool, RAISE_TOOL);
         assert.strictEqual(raise?.toolTaskId, 0);
-        // The card names the scope by its title and reads what it spent (ADR 0047).
         assert.deepInclude(raise?.payload ?? {}, {
           scope: CHILD,
           title: "Fan out the review",

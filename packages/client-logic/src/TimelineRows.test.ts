@@ -1,29 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/chat/MessagesTimeline.logic.test.ts
-// at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the cases for the rows Cairn keeps (folds and
-// their labels, trailing work after the answer, the working header and the live activity row, single
-// tool calls, separated running tools, the answer's metadata, expanded groups, integration sources,
-// stable rows, message duration starts and the user message collapse) with their expected ids and
-// labels. Changed: entries are Cairn timeline entries (turn ids for run ids, epoch milliseconds for
-// ISO times), and a turn's duration comes from its turn record. Removed: cases for superseded
-// attempts, subagents, steering, worktree setup, plans, citations, T3 tools, diffs and the minimap.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { ConversationView, ThreadStreamItem } from "@cairn/protocol/Thread";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Option, Result, Schema } from "effect";
@@ -171,7 +145,6 @@ const timelineOf = (
       : Option.none(),
 });
 
-/** The rows of `timeline`, checked against the per-turn cached derivation on the way. */
 const rowsOf = (
   timeline: Timeline,
   options: Partial<Omit<TimelineRowsInput, "timeline">> = {}
@@ -375,7 +348,6 @@ describe(deriveTimelineRows, () => {
       fold?.kind === "turn-fold" ? fold.label : "",
       "Worked for 22s"
     );
-    // The fold counts the work it hides: the one bash call.
     assert.deepStrictEqual(fold?.kind === "turn-fold" ? fold.tally : [], [
       { count: 1, word: "command" },
     ]);
@@ -1184,7 +1156,6 @@ describe(deriveTimelineRowsCached, () => {
 
   const decodeView = Schema.decodeUnknownSync(ConversationView);
 
-  /** Every recorded run as the client sees it, one view per frame; whole transcripts are one frame. */
   const recorded: ReadonlyArray<ReadonlyArray<ThreadViewState["view"]>> = [
     ...[streamingFrames, streamingToolsFrames, interruptedFrames].map(
       (frames) => {
@@ -1244,10 +1215,8 @@ describe(deriveTimelineRowsCached, () => {
     assert.isDefined(first);
     assert.isDefined(last);
 
-    // Two turns of history in front: the recorded transcript, then the streaming run's frames.
     const older = decodeView(coding).entries;
 
-    // The caller keeps the toggles' sets while they do not change, as the web app's memo does.
     const closed = new Set<string>();
 
     const derive = (view: ThreadViewState["view"], cache: TurnRowsCache) =>

@@ -1,21 +1,3 @@
-// The transcript's rows (plan look track L7, surfaces note S12), in Paper and ink (the user,
-// 2026-11-13): the user's words on the wash with their time, the model's answer as plain prose, the
-// work as quiet lines in the faint ink with their glyphs, an input the brain wrote (a wake, a
-// subagent's question) as one more quiet line, never a bubble, a send whose own row has not come
-// yet as the user's bubble marked "Not sent yet" (or "Sent", once the brain has it), and a settled
-// turn folded behind one line that says how
-// long it worked and what it did ("Worked for 3m 41s · 4 edits · 9 reads · 2 commands"). Colour
-// is left to status: a failed call's glyph and words take the failed tone, and nothing else has a
-// hue. The rows are classic's (a port of t3code's
-// `MessagesTimeline.tsx` and `WorkLog.tsx`): the same items, Messages and hooks
-// (`data-timeline-row-kind`, `data-message-role`, the test ids), so the list, the judges and the
-// update read them unchanged.
-//
-// Every control in a row (a fold, a tool group, a call with output, copy, Retry) is at least
-// `--hit-target` tall on a coarse pointer and shows the `--stroke-focus` ring on keyboard focus
-// only. A row is drawn twice, in the list and in its off-screen measuring box (ADR 0041), so it
-// keeps no state of its own.
-
 import type { FoldTallyKind } from "@cairn/client-logic/FoldTally";
 import type { FoldTraceSegment } from "@cairn/client-logic/FoldTrace";
 import { formatDuration } from "@cairn/client-logic/Time";
@@ -83,15 +65,6 @@ import "./timeline.css";
 
 type H = Html.H<Message>;
 
-/**
- * The row frame: the full-width frame inset like the chat canvas, the centred lane (classic's
- * `chat-content-lane`, so the chat width setting holds), and the row element with its hooks.
- *
- * The transcript is a ledger (Ink, the user, 2026-11-14): where the chat column is wide enough
- * (`@4xl/chat`, the container `shell/Layout.ts` names), every row starts after a gutter, and a
- * row's time stands in it, level with its first line. Narrower (a phone, the scratch overlay, a
- * column squeezed by the work panel), there is no gutter and a row's time sits under it.
- */
 const FRAME_CLASS =
   "messages-timeline-row-frame px-[calc(var(--space-3)-var(--chat-timeline-gutter,0px))] sm:px-[calc(var(--space-12)-var(--chat-timeline-gutter,0px))]";
 
@@ -117,13 +90,8 @@ const frame = (
       )
   );
 
-/** Hides a row's own time where the gutter shows it. */
 const UNDER_ROW = "@4xl/chat:hidden";
 
-/**
- * A row's time in the gutter, level with the row's first line (`className` lowers it past a
- * box's padding). Drawn only where the gutter is; `UNDER_ROW` hides the row's own time there.
- */
 const gutterTime = (h: H, at: number, className = "") =>
   h.span
     .attr("data-timeline-gutter-time", "true")
@@ -135,7 +103,6 @@ const gutterTime = (h: H, at: number, className = "") =>
     )
     .children(formatClock(at));
 
-/** A line's time, in the faint ink and the measured face; its full date on hover. */
 const time = (h: H, at: number, className = "") =>
   h.span
     .attr("title", formatFull(at))
@@ -188,7 +155,6 @@ const userChips = (h: H, message: TimelineMessage) => [
   ...message.skills.map((skill) => chip(h, Sparkles, "sparkles", skill)),
 ];
 
-/** A screen-reader heading naming who wrote a message. */
 const author = (h: H, name: string) =>
   h.h3.class("sr-only select-none").children(name);
 
@@ -200,17 +166,10 @@ const TEXT_BUTTON_CLASS = classNames(
   FOCUS_RING
 );
 
-/** Under a send still in the outbox, in place of its time and copy button. */
 const NOT_SENT = "Not sent yet";
 
-/** Under a send the brain acknowledged whose own row has not come yet. */
 const SENT = "Sent";
 
-/**
- * The user's message in its bubble, with its time and copy button below; a send whose own row has
- * not come yet draws the same bubble, dimmed, with `pendingLabel` ("Not sent yet" while it waits in
- * the outbox, "Sent" once the brain has it) in their place.
- */
 const userMessageView = (
   h: H,
   rowId: string,
@@ -289,13 +248,11 @@ const userMessageView = (
             )
         ),
     ],
-    // A pending send is not yet the thread's: the judges' user rows are the ones the brain echoed.
     pending ? Option.none() : Option.some("user"),
     !pending && gutterTime(h, message.createdAt, "top-(--space-2)")
   );
 };
 
-/** The copy button and time under an answer. */
 const metaView = (
   h: H,
   rowId: string,
@@ -317,7 +274,6 @@ const metaView = (
       !message.streaming && time(h, message.updatedAt, UNDER_ROW)
     );
 
-/** A turn's changed-files card; `rowId` is the row it sits in, which keeps it open or folded. */
 const filesCard = (
   h: H,
   rowId: string,
@@ -403,7 +359,6 @@ const entryGlyph = (entry: WorkEntry): readonly [IconNode, string] => {
   return ACTION_ICONS[entry.action];
 };
 
-/** A work line's glyph: the faint ink, or the failed tone for a call that failed. */
 const glyph = (
   h: H,
   [node, name]: readonly [IconNode, string],
@@ -416,7 +371,6 @@ const glyph = (
     )
     .children(icon(h, node, name, "size-3.5 shrink-0"));
 
-/** One work line: the glyph, the one-line label, and what trails it. */
 const workLine = (
   h: H,
   mark: Child<Message>,
@@ -441,7 +395,6 @@ const workLine = (
       ...trailing
     );
 
-/** A row that opens or folds something: a work line as a control, a finger tall on a phone. */
 const INTERACTIVE_CLASS = classNames(
   "flex w-full min-w-0 cursor-pointer items-center rounded-(--radius-small) px-(--space-1) hover:bg-select-1 [&:hover_*]:text-ink-1",
   HIT_HEIGHT,
@@ -460,7 +413,6 @@ const WORK_LOG_PADDING: Readonly<Record<WorkLogLayout, string>> = {
   "group-content": "pb-(--space-1)",
 };
 
-/** Each part of a work log owns its trailing space, so a log that continues runs on unbroken. */
 const workLogBlock = (
   h: H,
   layout: WorkLogLayout,
@@ -482,7 +434,6 @@ const disclosureChevron = (h: H) =>
     )
     .children(icon(h, ChevronRight, "chevron-right", "size-3"));
 
-/** A fold's or a group's chevron: right while folded, down while open. */
 const chevron = (h: H, expanded: boolean) =>
   h.span
     .attr("aria-hidden", "true")
@@ -492,7 +443,6 @@ const chevron = (h: H, expanded: boolean) =>
     )
     .children(icon(h, ChevronRight, "chevron-right", "size-3"));
 
-/** One work entry: a call with output opens it in place (a native `<details>`), else a line. */
 const workEntryRow = (h: H, entry: WorkEntry, context: RowContext) => {
   const label = workEntryDisplayLabel(entry, context.workspaceRoot);
   const failed = workEntryIndicatesToolFailure(entry);
@@ -611,7 +561,6 @@ const toggleView = (
 
 const SHINE = "live-tool-shine [--visible-animation-state:running]";
 
-/** The live activity: one work line sized to its words, with the shine while it works. */
 const liveActivity = (
   h: H,
   mark: readonly [IconNode, string],
@@ -713,7 +662,6 @@ const thinkingView = (
   ]);
 };
 
-/** The working line: the working glyph and how long the turn has run, ticking each second. */
 const workingView = (
   h: H,
   row: Extract<TimelineRow, { readonly kind: "working" }>
@@ -743,7 +691,6 @@ const workingView = (
       ),
   ]);
 
-/** The ink each kind of call takes on the trace bar: three depths, no hue (the look brief). */
 const TRACE_INK: Readonly<Record<FoldTallyKind, string>> = {
   edit: "bg-ink-1",
   command: "bg-ink-2",
@@ -753,10 +700,6 @@ const TRACE_INK: Readonly<Record<FoldTallyKind, string>> = {
   tool: "bg-ink-3/45",
 };
 
-/**
- * A fold's trace bar: a segment per hidden call, as wide as the call was long, under the fold
- * line and inset to its words. It is decoration: the tally beside it says the same in words.
- */
 const traceBar = (h: H, trace: ReadonlyArray<FoldTraceSegment>) =>
   h.div
     .attr("data-testid", "fold-trace")
@@ -771,11 +714,6 @@ const traceBar = (h: H, trace: ReadonlyArray<FoldTraceSegment>) =>
       )
     );
 
-/**
- * A settled turn's fold line: the chevron, how long it worked, then what the hidden work was (its
- * tally), and the turn's time at the end, with the trace bar under it when the calls' lengths are
- * known. One line: on a phone the tally truncates from the right.
- */
 const foldView = (
   h: H,
   row: Extract<TimelineRow, { readonly kind: "turn-fold" }>
@@ -832,11 +770,6 @@ const compactionView = (
       ),
   ]);
 
-/**
- * An input the brain wrote on its own (a wake, a subagent's question, a brief): a quiet line in
- * the notice row's frame, with its time and no copy button, never the user's bubble. A long one
- * folds as a long user message does.
- */
 const brainInputView = (
   h: H,
   row: Extract<TimelineRow, { readonly kind: "brain-input" }>,
@@ -891,7 +824,6 @@ const RETRY_CLASS = classNames(
   FEEDBACK_MOTION
 );
 
-/** A failed turn: a work line in the failed tone, then Retry. */
 const errorView = (
   h: H,
   row: Extract<TimelineRow, { readonly kind: "error" }>,
@@ -957,7 +889,6 @@ const HISTORY_LABEL: Readonly<Record<HistoryState, string>> = {
   failed: "Could not load earlier turns. Try again",
 };
 
-/** The history control: a hairline with its words in the middle. */
 const historyView = (h: H, context: RowContext) => {
   const button = h.button
     .attr("type", "button")
@@ -1002,7 +933,6 @@ const historyView = (h: H, context: RowContext) => {
     );
 };
 
-/** One item of the transcript. */
 export const rowView = (
   h: H,
   item: ListItem,

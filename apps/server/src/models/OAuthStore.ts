@@ -1,24 +1,3 @@
-// Cairn's own OAuth sign-ins (ADR 0009, ADR 0037): kept in `cairn.sqlite`, held by one process.
-//
-// - Storage. One `oauth_credentials` row per provider (migration 0007): pi-ai's `OAuthCredential`
-//   as JSON, with the sign-in and refresh times. Tokens never reach a log, an event or an error
-//   message; what is reported is the provider id, the operation and a classified reason.
-// - One holder. A provider that rotates its refresh token on every refresh (Codex does) treats a
-//   reused one as theft, so only one process may refresh. The holder keeps an exclusive `flock` on
-//   `~/.local/state/cairn/oauth.lock` for its whole life, through a `flock` child whose stdin is a
-//   pipe from the brain, as the Executor grant does with its own lock file (`ExecutorGrant.ts`):
-//   when the brain exits, even by `kill -9`, the pipe closes, the child exits and the lock is free.
-//   A brain that finds the lock taken never reads or writes a credential: its providers read as
-//   unavailable, and every write is refused. A lock that cannot be taken at all (no `flock`, a state
-//   or data directory it cannot write) leaves the store the same way, unavailable, with an error
-//   line: like the Executor grant, it never stops the brain from booting.
-// - One write at a time. `modify` runs its update and the row's write under one permit, and a
-//   `read` waits for that permit, so a rotated refresh token is on disk before anyone reads the
-//   provider again. Once an update has started it runs to its write uninterrupted: the provider
-//   may already have rotated the token, and dropping the answer would strand the grant.
-//
-// `source` is the same store as pi-ai's `CredentialStore` methods, for `CairnCredentialStore`.
-
 import path from "node:path";
 
 import type { Credential, OAuthCredential } from "@earendil-works/pi-ai";
@@ -41,23 +20,17 @@ import { ServerConfig } from "../Config.ts";
 import type { OAuthCredentialSource } from "./CredentialStore.ts";
 import { OAUTH_PROVIDERS } from "./CredentialStore.ts";
 
-/** The exit status `flock -n` uses here when another process holds the lock. */
 const LOCK_BUSY = 75;
 
-/** Reading or writing a sign-in failed. Nothing stored changed unless the message says so. */
 export class OAuthStoreError extends Schema.TaggedError<OAuthStoreError>()(
   "OAuthStoreError",
   {
     message: Schema.String,
     operation: Schema.Literals(["lock", "read", "write", "remove"]),
     reason: Schema.Literals([
-      /** Another process holds the OAuth lock; this one never touches a credential. */
       "not_holder",
-      /** The OAuth lock could not be taken at boot; this brain keeps no sign-ins until it restarts. */
       "unavailable",
-      /** `cairn.sqlite` could not be read or written. */
       "storage",
-      /** A stored row or a credential to store is not an OAuth credential. */
       "malformed",
     ]),
     provider: Schema.optional(Schema.String),
@@ -65,8 +38,6 @@ export class OAuthStoreError extends Schema.TaggedError<OAuthStoreError>()(
   }
 ) {}
 
-// pi-ai's `OAuthCredential`: the three fields every provider has, plus whatever else the provider
-// keeps (Codex: `accountId`), kept as JSON.
 const StoredCredential = Schema.StructWithRest(
   Schema.Struct({
     type: Schema.Literal("oauth"),
@@ -81,8 +52,6 @@ const StoredCredentialJson = Schema.fromJsonString(StoredCredential);
 
 const decodeStoredCredential = Schema.decodeEffect(StoredCredentialJson);
 
-// A credential pi-ai handed over (a login's or a refresh's result) is vendor data: validated and
-// encoded in one step.
 const encodeCredential = Schema.encodeUnknownEffect(StoredCredentialJson);
 
 const CredentialRow = Schema.Struct({
@@ -95,15 +64,11 @@ const decodeCredentialRows = Schema.decodeUnknownEffect(
   Schema.Array(CredentialRow)
 );
 
-/** When a provider was signed in and last refreshed. Never a token. */
 export interface OAuthSignIn {
-  /** Epoch milliseconds of the last sign-in. */
   readonly signedInAt: number;
-  /** Epoch milliseconds of the last refresh, none before the first. */
   readonly refreshedAt: Option.Option<number>;
 }
 
-/** The default lock: `oauth.lock` in Cairn's state directory, beside the Executor grant's. */
 export const defaultOAuthLock = (stateDir: string): string =>
   path.join(stateDir, "cairn", "oauth.lock");
 
@@ -118,10 +83,8 @@ const storageFailure =
       cause,
     });
 
-/** Where the lock stands: this process holds it, another does, or it could not be taken. */
 type LockState = "held" | "busy" | OAuthStoreError;
 
-/** Why a store that does not hold the lock refuses `operation`. */
 const refusal = (
   lock: LockState,
   operation: OAuthStoreError["operation"],
@@ -141,7 +104,6 @@ const refusal = (
         provider,
       });
 
-/** Holds the OAuth lock until the scope closes. True when this process holds it. */
 const holdLock = (lockFile: string) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -198,11 +160,6 @@ const holdLock = (lockFile: string) =>
     )
   );
 
-/**
- * pi-ai's update, run inside `modify`. Its rejection (a failed refresh) becomes a defect here, so
- * the source's promise rejects with the very same error: pi-ai tells its errors apart by class. An
- * API key is refused, never stored.
- */
 const piUpdate = (
   provider: string,
   update: (current: Credential | undefined) => Promise<Credential | undefined>,
@@ -229,10 +186,6 @@ const piUpdate = (
     return Option.some(next);
   });
 
-/**
- * Where the lock stands once `take` ran. A lock that could not be taken is logged and kept as the
- * reason this brain's store refuses, never as a boot failure.
- */
 const lockState = <R>(take: Effect.Effect<boolean, OAuthStoreError, R>) =>
   take.pipe(
     Effect.map((held): LockState => (held ? "held" : "busy")),
@@ -256,52 +209,31 @@ const lockState = <R>(take: Effect.Effect<boolean, OAuthStoreError, R>) =>
     )
   );
 
-/** Cairn's own OAuth credentials: kept in `cairn.sqlite`, written by one process at a time. */
 export class OAuthStore extends Context.Service<
   OAuthStore,
   {
-    /**
-     * False when another process holds the OAuth lock, or when it could not be taken at boot: then
-     * nothing here reads or writes.
-     */
     readonly held: boolean;
-    /**
-     * Why the OAuth lock could not be taken when the brain started, when it could not: then every
-     * refusal is `unavailable`, not `not_holder`, since no other brain holds it.
-     */
     readonly lockFailure: Option.Option<string>;
-    /** The stored credential of `provider`, if any; none when this process is not the holder. */
     read(
       provider: string
     ): Effect.Effect<Option.Option<OAuthCredential>, OAuthStoreError>;
-    /**
-     * Runs `update` on the stored credential under the store's one permit and writes what it
-     * returns before the permit is released (none leaves the row as it is). A write over an
-     * existing row is a refresh; a first write is a sign-in. Fails with `not_holder` when another
-     * process holds the lock. Interrupting it after `update` started does not stop the write.
-     */
     modify<E>(
       provider: string,
       update: (
         current: Option.Option<OAuthCredential>
       ) => Effect.Effect<Option.Option<OAuthCredential>, E>
     ): Effect.Effect<Option.Option<OAuthCredential>, OAuthStoreError | E>;
-    /** Stores a credential a new sign-in produced, replacing any earlier one. */
     signIn(
       provider: string,
       credential: OAuthCredential
     ): Effect.Effect<void, OAuthStoreError>;
-    /** Removes a provider's credential (sign out). True when there was one. */
     remove(provider: string): Effect.Effect<boolean, OAuthStoreError>;
-    /** When `provider` was signed in and refreshed, if it is; never a token. */
     signedIn(
       provider: string
     ): Effect.Effect<Option.Option<OAuthSignIn>, OAuthStoreError>;
-    /** The same store for pi-ai's credential store (`CairnCredentialStore`). */
     readonly source: OAuthCredentialSource;
   }
 >()("cairn/server/models/OAuthStore") {
-  /** The store over the lock `takeLock` takes. Needs `SqlClient` and what `takeLock` needs. */
   private static readonly storeOver = <R>(
     takeLock: Effect.Effect<LockState, never, R>
   ) =>
@@ -462,7 +394,6 @@ export class OAuthStore extends Context.Service<
               return yield* notHolder("write", provider);
             }
 
-            // Waiting for the permit can be interrupted; the update and its write cannot.
             return yield* permit.withPermits(1)(
               Effect.uninterruptible(
                 Effect.gen(function* () {
@@ -581,19 +512,9 @@ export class OAuthStore extends Context.Service<
       })
     );
 
-  /**
-   * The store in `cairn.sqlite` (`oauth_credentials`, migration 0007), behind the lock at
-   * `lockFile`. Needs `SqlClient`, `FileSystem` and `ChildProcessSpawner`.
-   */
   static readonly layerWith = (lockFile: string) =>
     OAuthStore.storeOver(lockState(holdLock(lockFile)));
 
-  /**
-   * The deployed store: `cairn.sqlite`'s table behind `oauth.lock` in the state directory. The
-   * data directory is kept owner-only (0700), since the database and its backups hold tokens; a
-   * data directory that cannot be made owner-only leaves the store unavailable, as a lock that
-   * cannot be taken does.
-   */
   static readonly layer = Layer.unwrap(
     Effect.gen(function* () {
       const config = yield* ServerConfig;

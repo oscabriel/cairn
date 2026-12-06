@@ -1,8 +1,4 @@
 #!/bin/sh
-# Claude Code PostToolUse hook: autofix the file just written. Paths oxfmt or oxlint ignore are
-# skipped, because `ultracite fix --hook` fails when it finds no file to fix. Only the edited path is
-# matched, never the content written (which may well mention `/.claude/`). Keep the list in step with
-# `oxfmt.config.ts` and `oxlint.config.ts`.
 input=$(cat)
 file=$(printf '%s' "$input" | jq -r '.tool_input.file_path // empty')
 case "$file" in

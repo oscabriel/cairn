@@ -15,11 +15,6 @@ const rules = {
 const reasonOf = (found: Option.Option<{ readonly reason: string }>) =>
   Option.map(found, (failure) => failure.reason);
 
-/**
- * Runs `body` over a temporary home holding: `code/app` (a git checkout), `code/notes`, a file,
- * `.hidden/inner`, the denied `secrets`, `data/cairn` (denied, inside `data`), a link to `code`
- * and a link escaping the home.
- */
 const withHome = <A, E>(
   body: (
     home: string,

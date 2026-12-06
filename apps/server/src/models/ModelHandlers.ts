@@ -1,7 +1,3 @@
-// `models.list`, `providers.status`, `settings.get` and `settings.update`: thin calls into the model
-// catalog and the settings store that translate their failures into the protocol's `Unavailable`,
-// carrying the RPC request id. Also the `session.hello` defaults, from the same catalog.
-
 import { Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { Effect, Layer, Option } from "effect";
@@ -19,7 +15,6 @@ const unavailable =
       requestId: Option.some(requestId),
     });
 
-/** `models.list`: the picker's models (the bridge's hidden when it is off) and the defaults. */
 export const ModelsListHandler = CairnRpcs.toLayerHandler(
   "models.list",
   Effect.gen(function* () {
@@ -35,7 +30,6 @@ export const ModelsListHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `providers.status`: each provider's state, never a credential value. */
 export const ProvidersStatusHandler = CairnRpcs.toLayerHandler(
   "providers.status",
   Effect.gen(function* () {
@@ -46,7 +40,6 @@ export const ProvidersStatusHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `settings.get`: the server-owned settings. */
 export const SettingsGetHandler = CairnRpcs.toLayerHandler(
   "settings.get",
   Effect.gen(function* () {
@@ -57,7 +50,6 @@ export const SettingsGetHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `settings.update`: applies the present keys, returns the result. */
 export const SettingsUpdateHandler = CairnRpcs.toLayerHandler(
   "settings.update",
   Effect.gen(function* () {
@@ -70,7 +62,6 @@ export const SettingsUpdateHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** Every handler this module owns. Needs `PiModelSource` and `SettingsStore`. */
 export const ModelHandlers = Layer.mergeAll(
   ModelsListHandler,
   ProvidersStatusHandler,
@@ -78,12 +69,6 @@ export const ModelHandlers = Layer.mergeAll(
   SettingsUpdateHandler
 );
 
-/**
- * `SessionHello` with the new-thread defaults from the model catalog (the bridge's models skipped
- * when the setting turns it off). A catalog or settings failure falls back to the fixed defaults,
- * so a socket always gets its hello. Needs the base `SessionHello`, `PiModelSource` and
- * `SettingsStore`.
- */
 export const SessionHelloWithModels = Layer.effect(
   SessionHello,
   Effect.gen(function* () {

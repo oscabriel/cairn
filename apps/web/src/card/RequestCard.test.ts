@@ -1,12 +1,3 @@
-// Scene and story tests for the request card (plan 6A): what it shows for an approval, a question
-// and a brief; that a question advances only after its pause and only for the pick that armed it;
-// that Send waits out the undo window and Undo sends nothing; that one answer is in flight at a
-// time and an answered request hides until the stream settles it; that a request settled elsewhere
-// closes with its line and keeps what the user typed, carrying it to the parent once; that an
-// answer's lifecycle survives a dropped connection, a thread switch and another request answered
-// during its undo window; and that the card hears its context and the composer's activity through
-// its props.
-
 import { ApprovalId, ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Array, Option } from "effect";
@@ -170,7 +161,6 @@ const card = Locator.testId("request-card");
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
-/** The option at `index` (1-based) on the question shown. */
 const optionAt = (index: number) =>
   Locator.attr("data-option-index", String(index));
 
@@ -178,7 +168,6 @@ describe("the request card", () => {
   it("shows an approval with its tool and detail, and approves it once", () => {
     cardScene(showing(doc(approval, question)), (s) => {
       s.expect(card).toHaveAttribute("data-request-kind", "tool-call");
-      // No left rule on a request (the user, 2026-11-10).
       expectClass(s, card, "border-l-3", false);
       s.expect(Locator.testId("request-card-position")).toHaveText("1/2");
       expectContains(s, Locator.testId("request-card-tool"), "gate");
@@ -199,7 +188,6 @@ describe("the request card", () => {
           }),
           Message.SucceededRespondToRequest({ approvalId: aId })
         )
-        // Hidden at once, though the stream still shows it pending: the question is next.
         .expect(card)
         .toHaveAttribute("data-request-kind", "user-input");
       assert.lengthOf(s.pending, 0);
@@ -240,7 +228,6 @@ describe("the request card", () => {
       s.keydown(Locator.testId("request-card-options"), "2")
         .expect(optionAt(2))
         .toHaveAttribute("aria-pressed", "true")
-        // Not yet: the card moves only when the pause ends.
         .expect(Locator.testId("request-card-header"))
         .toHaveText("Database")
         .resolve(
@@ -288,7 +275,6 @@ describe("the request card", () => {
   it("sends nothing when Undo is pressed, and a stale pause does not advance", () => {
     cardScene(showing(doc(question)), (s) => {
       s.click(optionAt(1)).click(optionAt(2));
-      // The second pick's pause switches the first one's out.
       s.check(({ interrupted }) => {
         assert.deepStrictEqual(interrupted.map(argsOf(WaitToAdvanceArgs)), [
           { approvalId: qId, index: 0, timer: 1 },
@@ -315,7 +301,6 @@ describe("the request card", () => {
             timer: 4,
           })
         )
-        // The last question's advance opens the undo window.
         .expect(Locator.testId("request-card-undo"))
         .toExist()
         .click(button("Undo"))
@@ -330,7 +315,6 @@ describe("the request card", () => {
         .toExist();
     });
 
-    // Should the first pick's pause end anyway, after the second pick, it is stale.
     const stale = run(
       showing(doc(question)),
       Message.PickedOption({ approvalId: qId, index: 0, label: "Postgres" }),
@@ -343,7 +327,6 @@ describe("the request card", () => {
   });
 
   it("draws a brief's fields in reading order with Go", () => {
-    // Its model resolves (6B holds Go until `models.check` says so: `BriefCard.test.ts`).
     const checked = step(
       showing(doc(brief)),
       Message.SucceededCheckModels({
@@ -420,7 +403,6 @@ describe("the request card", () => {
 
     const settled = informed.model;
 
-    // The typed words go back into the thread's composer draft, once (look track L7).
     assert.deepStrictEqual(informed.events, [
       RequestCardEvents.CarriedTypedWords({
         threadId,
@@ -539,7 +521,6 @@ describe("the request card", () => {
       cardScene(settled, (s) => {
         s.expect(card).toBeAbsent();
         expectContains(s, Locator.testId("request-card-closed"), line);
-        // Each typed field keeps its own paragraph.
         assert.strictEqual(
           Locator.textOf(s.get(Locator.testId("request-card-closed-typed"))),
           "MariaDB\n\nnot yet"
@@ -633,7 +614,6 @@ const respondArgs = argsOf(RespondToRequestArgs);
 const responds = (result: CardStep) =>
   result.commands.filter((command) => command.name === RespondToRequest.key);
 
-/** A one-question card picked "SQLite", with its undo window open (timer 2). */
 const inUndoWindow = (approvals: Json): Model =>
   run(
     showing(approvals),
@@ -656,7 +636,6 @@ describe("the request card's answer lifecycle", () => {
 
     assert.lengthOf(responds(elapsed), 0);
 
-    // The bar says when they go now, and Undo still takes them back.
     cardScene(elapsed.model, (s) => {
       expectContains(
         s,
@@ -722,7 +701,6 @@ describe("the request card's answer lifecycle", () => {
       })
     ).model;
 
-    // The first window's wait, which no thread switch stops, ends now.
     const early = step(
       advanced,
       Message.CompletedWaitToSend({ approvalId: qId, timer: 2 })
@@ -810,18 +788,15 @@ describe("the request card's answer lifecycle", () => {
   );
 });
 
-/** Runs the composer's reports (`composerFocused`, `composerTyped`, ...) on the card from `model`. */
 const report = (
   model: Model,
   ...reports: ReadonlyArray<(card: Model) => CardStep>
 ): CardStep =>
   Array.reduce(reports, nothingYet(model), (last, told) => told(last.model));
 
-/** The card with the composer focused and typed in once (its pause timer 1), and no request. */
 const typingInComposer = (): CardStep =>
   report(showing(null), composerFocused, composerTyped);
 
-/** The request the card shows, by id; what `data-request-card-up` and the card draw from. */
 const shownId = (model: Model) =>
   Option.map(shownRequest(model), (request) => request.record.id);
 
@@ -858,7 +833,6 @@ describe("the request card while the user types in the composer (W-1)", () => {
 
     cardWaits(arrived.model);
 
-    // Another keystroke starts the pause over, so the first one's end is stale.
     const more = report(arrived.model, composerTyped);
 
     assert.deepStrictEqual(more.commands.map(argsOf(WaitTypingPauseArgs)), [
@@ -924,7 +898,6 @@ describe("the request card while the user types in the composer (W-1)", () => {
 
     cardIsUp(shown, qId);
 
-    // An approval sorts first, but it arrived mid-word: the question stays until the pause.
     const arrived = informed(shown, doc(approval, question)).model;
 
     assert.deepStrictEqual(shownId(arrived), Option.some(qId));
@@ -950,17 +923,13 @@ describe("the request card while the user types in the composer (W-1)", () => {
   });
 
   it("holds a request in a second thread whose id repeats one shown in the first", () => {
-    // A budget raise is keyed `budget-raise-<epoch>` in its own thread's approvals, from epoch 0 in
-    // every thread, so two threads' first raises share an id.
     const raiseId = ApprovalId.make("budget-raise-0");
     const raise = record({ id: raiseId });
 
-    // Thread A's raise shows while the user is idle.
     const shownInA = informed(showing(null), doc(raise)).model;
 
     cardIsUp(shownInA, raiseId);
 
-    // The user opens thread B, focuses the composer and types; B's first raise lands mid-word.
     const typingInB = report(
       informed(shownInA, null, true, threadY).model,
       composerFocused,
@@ -1060,7 +1029,6 @@ describe("the card's props: its context and the composer's activity", () => {
         Option.some("Answered by you")
       );
 
-      // The same context again, as the subscription's start delivers it: nothing new.
       s.subscription(
         contextSubscriptionKey(settledProps),
         Message.ChangedContext()
@@ -1138,7 +1106,6 @@ describe("the card's props: its context and the composer's activity", () => {
       tell(left);
       const afterLeave = read();
 
-      // The typing pause still runs; its end, after the send, changes nothing.
       s.resolve(
         WaitTypingPause,
         Message.CompletedWaitTypingPause({ timer: 1 })
@@ -1169,7 +1136,6 @@ describe("the card's props: its context and the composer's activity", () => {
       assert.deepStrictEqual(s.model.typing.held, [aId]);
       assert.isTrue(Option.isNone(s.model.shown));
 
-      // The same keystroke count again, as the subscription's start delivers it: no new pause.
       s.subscription(
         composerSubscriptionKey(arrived),
         Message.ChangedComposer()
@@ -1296,7 +1262,6 @@ const multiQuestion = record({
   },
 });
 
-/** The mark (`radio` or `check`) of the option at `index`, picked or not. */
 const markOf = (index: number, mark: "radio" | "check", picked: boolean) =>
   Locator.inside(
     optionAt(index),
@@ -1335,7 +1300,6 @@ describe("the card's options, marked as choices (U-17)", () => {
         .toExist()
         .expect(markOf(2, "check", true))
         .toExist();
-      // Several answers: a pick toggles and waits for Send, with no pause to advance.;
       assert.lengthOf(s.pending, 0);
     });
   });

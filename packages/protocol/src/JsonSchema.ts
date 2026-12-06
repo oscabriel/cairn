@@ -1,7 +1,3 @@
-// JSON Schema documents for every RPC's payload, success and error, describing the JSON each one
-// takes on the wire. A client in another language (the GPUI client later) builds from these; the
-// golden files in `packages/protocol/schema/` record them, and a test fails when they drift.
-
 import { Schema } from "effect";
 import type { JsonSchema } from "effect";
 import { RpcSchema } from "effect/rpc";
@@ -37,7 +33,6 @@ import {
   WorkflowsDocument,
 } from "./Workflows.ts";
 
-/** The JSON Schema documents of one RPC. A stream RPC's `success` and `error` describe one chunk. */
 export interface RpcJsonSchema {
   readonly tag: string;
   readonly stream: boolean;
@@ -46,7 +41,6 @@ export interface RpcJsonSchema {
   readonly error: JsonSchema.Document<"draft-2020-12">;
 }
 
-/** The documents for every RPC in `CairnRpcs`, in declaration order. */
 export const rpcJsonSchemas = (): ReadonlyArray<RpcJsonSchema> =>
   Array.from(CairnRpcs.requests.values(), (rpc) => {
     const stream = RpcSchema.isStreamSchema(rpc.successSchema);
@@ -70,14 +64,11 @@ export const rpcJsonSchemas = (): ReadonlyArray<RpcJsonSchema> =>
     };
   });
 
-/** The JSON Schema of one pi-durable document or entry payload the brain writes and clients read. */
 export interface DocumentJsonSchema {
-  /** The document kind, the entry kind, or `<tool> details`. */
   readonly kind: string;
   readonly schema: JsonSchema.Document<"draft-2020-12">;
 }
 
-/** Every document and entry payload schema, by kind. */
 export const DOCUMENT_SCHEMAS: ReadonlyArray<readonly [string, Schema.Top]> = [
   [APPROVALS_DOCUMENT, ApprovalsDocument],
   [PERMISSIONS_DOCUMENT, PermissionsDocument],
@@ -95,10 +86,6 @@ export const DOCUMENT_SCHEMAS: ReadonlyArray<readonly [string, Schema.Top]> = [
   ["subagent_spawn details", SubagentSpawnDetails],
 ];
 
-/**
- * The documents Cairn keeps inside pi-durable's store and the entry payloads it writes, as JSON
- * Schema. They reach a client through the thread stream as plain JSON, so their shape is wire too.
- */
 export const documentJsonSchemas = (): ReadonlyArray<DocumentJsonSchema> =>
   DOCUMENT_SCHEMAS.map(([kind, schema]) => ({
     kind,

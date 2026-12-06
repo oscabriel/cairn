@@ -1,35 +1,3 @@
-// Where budgets come from, read from pi-durable's documents (ADR 0036: the approval document is the
-// authority), and the two writes the budget guard makes there.
-//
-// A scope's base budget is, first, one declared on its thread (`cairn.budget`, written by
-// `declare`: `budget.declare` from the usage page, ADR 0047), else its brief's: a subagent's
-// `cairn.child` names the brief's approval in its parent's `cairn.approvals`, whose answer carries
-// the budget the user set on the card with Go, else its frozen payload the budget the brief asked.
-// Each accepted `budget_raise` record in the scope's own `cairn.approvals` replaces it with its
-// `to`, oldest first; the count of accepted raises plus the count of declares is the scope's epoch.
-// A declare replaces the raises accepted before it and declines one still pending, in its commit.
-// A brief's budget stops (`stop`); a declared one keeps its mode. A budget with no enforced limit is
-// no scope. A declared budget with no limit is still the thread's declared budget: it stands over
-// the brief's too, so a subagent whose budget the user removes on the usage page (which showed
-// the line it removes) runs with no line of its own, its parent's scope still binding it.
-//
-// The guard asks a raise as a pending record of its own (`toolTaskId` 0, tool `budget_raise`, kind
-// `tool-call`), keyed `budget-raise-<epoch>`, so asking again after a crash finds it; its payload
-// names the scope's title and what it had spent, for the card. No run holds it, so a stop or the
-// boot repair never cancels it; the user answers it like any approval.
-//
-// `notice` writes a display-only notice (`cairn.notice`) under a request id, once, in a host commit
-// that never starts a run. Nothing the model reads changes, so it lands at once, mid-run too, as
-// pi-durable admits a display-only write; only behind a queued reset does it wait, admitted as a
-// note is (`NoteAdmission.ts`). It answers whether this call wrote it, so the guard pushes at most
-// once per notice.
-//
-// `halt` is the guard's boot half: before the Harness resumes, it marks the runs of a stopped
-// scope aborted and withdraws their queued inputs, neither of which starts scheduling, so a scope
-// stopped before a crash does not run again after it. Then it cancels the approvals those runs
-// held (`cancelAbandonedApprovals`, as the live stop's `cancelHeld` does), so none stays pending
-// for a run that will never wait on it.
-
 import {
   ConversationId as StoredConversationId,
   ThreadId,
@@ -75,16 +43,12 @@ import {
 import { hasLimits } from "./BudgetBook.ts";
 import type { BudgetMode, ScopeLimit } from "./BudgetBook.ts";
 
-/** The tool name a raise record carries. */
 export const RAISE_TOOL = "budget_raise";
 
-/** The `expiresAt` a raise carries; a raise never lapses (`neverLapses` in `CairnDocs.ts`, ADR 0029). */
 const RAISE_TTL_MILLIS = 7 * 24 * 3_600_000;
 
-/** The approval id of the raise asked at `epoch`. */
 export const raiseIdOf = (epoch: number) => `budget-raise-${epoch}`;
 
-/** A brain read or write for budgets failed. Nothing partial was committed; it runs again. */
 export class BudgetSourceError extends Schema.TaggedError<BudgetSourceError>()(
   "BudgetSourceError",
   {
@@ -94,26 +58,16 @@ export class BudgetSourceError extends Schema.TaggedError<BudgetSourceError>()(
   }
 ) {}
 
-/**
- * What a raise's card reads beside its two budgets (ADR 0047): the scope's thread by its title, and
- * what the scope had spent when the raise was asked.
- */
 export interface RaiseFacts {
   readonly title: Option.Option<string>;
   readonly spent: { readonly tokens: number; readonly listMicros: number };
 }
 
-/** A completed child and the model spec its dispatch resolved (`resolved.spec`), for estimates. */
 export interface ChildSample {
   readonly spec: string;
   readonly threadId: ThreadId;
 }
 
-/**
- * `cairn.budget` state: a budget declared on a thread's subtree, null until one is. `declares`
- * counts the declares, and `raisesBefore` the thread's accepted raises when the last one landed,
- * which that declare replaced; both are null on a document written before they existed (read as 0).
- */
 interface DeclaredState {
   [key: string]: JsonValue;
   budget: JsonRecord | null;
@@ -122,13 +76,11 @@ interface DeclaredState {
   raisesBefore: number | null;
 }
 
-/** `cairn.budget`: a budget declared on a thread (`budget.declare`), never on the wire. */
 const BudgetDoc = defineDoc<DeclaredState>({
   kind: "cairn.budget",
   version: 1,
   scope: "conversation",
   history: "latest",
-  // A fork is another thread, with no budget of its own.
   fork: "initial",
   initial: () => ({
     budget: null,
@@ -139,7 +91,6 @@ const BudgetDoc = defineDoc<DeclaredState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
-/** The reason a raise pending when a new budget is declared is declined with. */
 export const RAISE_REPLACED =
   "A new budget was set for this thread, so this raise no longer applies.";
 
@@ -155,18 +106,11 @@ const encodeBudget = Schema.encodeSync(Budget);
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/** How many conversations one page of the scan reads. */
 const SCAN_PAGE = 200;
 
-/** A budget as a document holds it. */
 export const budgetJson = (budget: Budget): DocumentState<typeof Budget> =>
   plainCopy(encodeBudget(budget));
 
-/**
- * The accepted raises of one conversation's records, oldest first. A workflow's raise (5B, its
- * scope a workflow id `wf-<n>`) sits in the launching thread's records too and raises only that
- * run, never the thread's scope.
- */
 const acceptedRaises = (records: ReadonlyArray<ApprovalRecord>) =>
   records
     .filter(
@@ -176,7 +120,6 @@ const acceptedRaises = (records: ReadonlyArray<ApprovalRecord>) =>
     .flatMap((record) => Option.toArray(decodeRaise(record.payload)))
     .filter((raise) => !raise.scope.startsWith("wf-"));
 
-/** A brain call for budgets failed, naming the operation. */
 const failed = (operation: string) => (failure: DurableCallError) =>
   new BudgetSourceError({
     message: `${operation} could not reach the brain's store (${failure.message}). Nothing partial was committed; it runs again.`,
@@ -184,7 +127,6 @@ const failed = (operation: string) => (failure: DurableCallError) =>
     cause: failure,
   });
 
-/** The conversation a thread lives in, from its receipt. */
 const conversationOf = (open: BrainSession, threadId: ThreadId) =>
   durable(
     "receipt.read",
@@ -200,7 +142,6 @@ const conversationOf = (open: BrainSession, threadId: ThreadId) =>
     )
   );
 
-/** One conversation's scope, read from its documents. */
 const scopeIn = (harness: Harness, conversationId: ConversationId) =>
   durable("budget.read", async (context) => {
     const meta = await harness.snapshot(ThreadMeta, conversationId, context);
@@ -234,7 +175,6 @@ const scopeIn = (harness: Harness, conversationId: ConversationId) =>
 
         const record = parent?.items[child.briefApprovalId];
 
-        // The budget the user set on the card with Go, else the one the brief froze (ADR 0047).
         const edited = Option.flatMap(
           Option.fromNullishOr(record?.answer?.launch),
           decodeEdits
@@ -253,8 +193,6 @@ const scopeIn = (harness: Harness, conversationId: ConversationId) =>
     const own = await harness.snapshot(Approvals, conversationId, context);
     const raises = acceptedRaises(Object.values(own?.items ?? {}));
 
-    // A declare replaces the raises accepted before it, and counts an epoch of its own, so the
-    // raise asked after it has an id none asked before it had.
     const replaced = Option.isSome(decodeBudget(declared?.budget ?? null))
       ? (declared?.raisesBefore ?? 0)
       : 0;
@@ -275,7 +213,6 @@ const scopeIn = (harness: Harness, conversationId: ConversationId) =>
     });
   });
 
-/** Every conversation id, page by page. */
 const everyConversation = (open: BrainSession) =>
   Effect.gen(function* () {
     const ids: Array<ConversationId> = [];
@@ -300,60 +237,41 @@ const everyConversation = (open: BrainSession) =>
     return ids;
   });
 
-/** Where budgets come from, and the guard's writes beside them. */
 export class BudgetSources extends Context.Service<
   BudgetSources,
   {
-    /** Every scope the documents name, as raised. */
     readonly scopes: Effect.Effect<
       ReadonlyArray<ScopeLimit>,
       BudgetSourceError
     >;
-    /** The scope `threadId` heads, as raised; none when it has no enforced budget. */
     scopeOf(
       threadId: ThreadId
     ): Effect.Effect<Option.Option<ScopeLimit>, BudgetSourceError>;
-    /** Declares a budget on `threadId`'s subtree, replacing one declared before. */
     declare(
       threadId: ThreadId,
       budget: Budget,
       mode: BudgetMode
     ): Effect.Effect<void, BudgetSourceError>;
-    /**
-     * Asks the user to raise `limit`'s budget to `to`, once per epoch: true when this call asked,
-     * false when the raise for this epoch was asked before. `facts` is what its card reads beside
-     * the two budgets.
-     */
     askRaise(
       limit: ScopeLimit,
       to: Budget,
       summary: string,
       facts: RaiseFacts
     ): Effect.Effect<boolean, BudgetSourceError>;
-    /**
-     * Writes a notice into `threadId`'s transcript under `requestId`, once: true when this call
-     * wrote it. Never starts a run.
-     */
     notice(
       threadId: ThreadId,
       requestId: string,
       data: NoticeEntryData
     ): Effect.Effect<boolean, BudgetSourceError>;
-    /** Every settled child with the model spec it was dispatched as. */
     readonly samples: Effect.Effect<
       ReadonlyArray<ChildSample>,
       BudgetSourceError
     >;
-    /**
-     * Before the Harness resumes: marks every run of these threads aborted and withdraws their
-     * queued inputs, without starting scheduling. Returns how many runs it marked.
-     */
     halt(
       threads: ReadonlyArray<ThreadId>
     ): Effect.Effect<number, BudgetSourceError>;
   }
 >()("cairn/server/usage/BudgetSources") {
-  /** Over the brain's Harness. */
   static readonly layer = Layer.effect(
     BudgetSources,
     Effect.gen(function* () {
@@ -427,10 +345,6 @@ export class BudgetSources extends Context.Service<
         const id = conversation.value;
         const now = brain.now();
 
-        // One commit: the budget, the raises it replaces, and the decline of a raise still pending
-        // for the scope (a workflow's raise is the run's, and stays), so the card never offers a
-        // raise of a line that no longer holds. The user set the new line, so the decline is the
-        // user's answer, and carries the answer's event (`emitAnswered`, ADR 0033).
         return yield* durable("budget.declare", async (context) => {
           await open.harness.commit(async (tx) => {
             const doc = await tx.doc(BudgetDoc, id);
@@ -468,7 +382,7 @@ export class BudgetSources extends Context.Service<
             doc.raisesBefore = acceptedRaises(records).length;
 
             for (const record of declined) {
-              // oxlint-disable-next-line no-await-in-loop -- one event per record, in order
+              // oxlint-disable-next-line no-await-in-loop
               await emitAnswered(tx, id, record, now);
             }
           }, context);
@@ -571,7 +485,6 @@ export class BudgetSources extends Context.Service<
 
               const inbox = await tx.doc(InboxDoc, id);
 
-              // Display-only: appended at once, mid-run too, as pi-durable admits one.
               if (!hasQueuedReset(inbox)) {
                 const appended = await tx.appendEntry(id, draft);
 
@@ -608,7 +521,6 @@ export class BudgetSources extends Context.Service<
             const { spec } = item.dispatch.resolved;
             const threadId = decodeThreadId(item.threadId);
 
-            // A child that failed or was stopped says nothing of what its model's work costs.
             const completed =
               item.settlements.length > 0 &&
               item.settlements.every(
@@ -688,7 +600,6 @@ export class BudgetSources extends Context.Service<
           }
         }
 
-        // The approvals the aborted runs held: their tasks are under abort marks now.
         for (const id of conversations) {
           yield* cancelAbandonedApprovals(
             open.harness,
@@ -713,7 +624,6 @@ export class BudgetSources extends Context.Service<
     })
   );
 
-  /** No brain (the scripted harness): no scopes from documents; writes do nothing. */
   static readonly layerNone = Layer.succeed(
     BudgetSources,
     BudgetSources.of({

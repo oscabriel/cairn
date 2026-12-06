@@ -1,12 +1,3 @@
-// The shell's keyboard (U-11, ADR 0050). The key binding table (`@cairn/client-logic/Keybindings`)
-// holds only what the shell answers: New thread, and Previous and Next thread, which walk the rows
-// the sidebar list draws in the order it draws them (the project thread, the managed threads it
-// shows, the resting ones while their fold is open, the earlier project threads while theirs is),
-// each opening its row as a click would (`Update.ts`). The scratch thread's Cmd+J or Ctrl+J and
-// Escape are the shell's own (`Subscription.ts`; an open overlay is a dialog that takes its Escape,
-// `ui/Sheet.ts`). The settings page's Keyboard section lists every
-// one of them from here, so no key acts unlisted.
-
 import {
   formatShortcutLabel,
   KEYBINDINGS,
@@ -26,21 +17,15 @@ import { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
 import { sidebarContentOf } from "./View.ts";
 
-/**
- * The key `KeyboardEvent.key` reports for `shortcut`: a shifted punctuation key is the character
- * Shift types on a US layout, and a shifted letter is its capital.
- */
 export const pressedKeyOf = (shortcut: KeybindingShortcut): string => {
   const key = shiftedShortcutKey(shortcut);
 
   return shortcut.shiftKey && /^[a-z]$/u.test(key) ? key.toUpperCase() : key;
 };
 
-/** Both letter cases for a letter key (CapsLock and macOS Cmd+Shift vary case), else `[key]`. */
 const letterCases = (key: string): ReadonlyArray<string> =>
   /^[a-z]$/iu.test(key) ? [key.toLowerCase(), key.toUpperCase()] : [key];
 
-/** The table as rows of `HtmlSubscription.shortcuts`; every binding fires while the user types. */
 export const keyBindings: ReadonlyArray<HtmlKeyboard.Shortcut<Message>> =
   KEYBINDINGS.flatMap((binding) =>
     letterCases(pressedKeyOf(binding.shortcut)).map((key) => ({
@@ -55,10 +40,6 @@ export const keyBindings: ReadonlyArray<HtmlKeyboard.Shortcut<Message>> =
     }))
   );
 
-/**
- * A row the sidebar list draws: its thread, and the earlier project thread it opens read only when
- * it is a row of the "Previous" fold.
- */
 export interface DrawnRow {
   readonly threadId: ThreadId;
   readonly earlier: Option.Option<ThreadShell>;
@@ -69,7 +50,6 @@ const toThread = (threadId: ThreadId): DrawnRow => ({
   earlier: Option.none(),
 });
 
-/** The rows the sidebar list draws for the selected project, top to bottom. */
 export const drawnRowsOf = (model: Model): ReadonlyArray<DrawnRow> => {
   const content = sidebarContentOf(model);
   const { managed } = content;
@@ -98,12 +78,10 @@ export const drawnRowsOf = (model: Model): ReadonlyArray<DrawnRow> => {
   ];
 };
 
-/** One line of the settings page's Keyboard section. */
 export interface KeyboardRow {
   readonly id: string;
   readonly title: string;
   readonly description: string;
-  /** Each chord that does it, as the platform prints it. */
   readonly keys: ReadonlyArray<string>;
 }
 
@@ -113,7 +91,6 @@ const labelsFor = (
 ): ReadonlyArray<string> =>
   shortcutsFor(command).map((shortcut) => formatShortcutLabel(shortcut, isMac));
 
-/** Every key the shell answers, for the settings page. */
 export const keyboardRowsOf = (isMac: boolean): ReadonlyArray<KeyboardRow> => [
   {
     id: "new-thread",

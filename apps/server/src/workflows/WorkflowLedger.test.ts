@@ -1,9 +1,3 @@
-// Ledger conformance (workflows note judge 3, ADR 0032): each rule of the dispatch ledger as one
-// scenario, run on a real pi-durable Harness with the code mode, workflows and results extensions
-// over the kit's faux model (WorkflowTestKit.ts). Every scenario also runs the ledger check: no
-// dispatched row without a brief naming an accepted approval, one child conversation per dispatched
-// row, and a node's tool result never carrying usage.
-
 import { ApprovalId, ThreadId } from "@cairn/protocol/Ids";
 import type { ModelRef } from "@cairn/protocol/Models";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
@@ -53,7 +47,6 @@ import type { WorkflowFaultSet } from "./WorkflowTools.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** When the user answers, on the record: any fixed time, as the kit plants its records. */
 const ANSWERED_AT = 2;
 
 const isWorkflowsDocument = Schema.is(WorkflowsDocument);
@@ -62,37 +55,27 @@ const decodeWorkflows = Schema.decodeUnknownOption(WorkflowsDocument);
 
 const WF = "wf-1";
 
-/** What one scenario leaves behind. */
 interface Outcome {
   readonly result: string;
   readonly ledger: WorkflowsState;
   readonly row: Option.Option<WorkflowItemState>;
   readonly effects: ReadonlyArray<WorkEffect>;
-  /** Conversations a node created, by the node id their `cairn.child` link names. */
   readonly children: ReadonlyMap<string, number>;
-  /** Each node child's thread identity and cwd, by node id. */
   readonly identities: ReadonlyMap<string, Identity>;
-  /** The summaries of the thread's `approve` records. */
   readonly approveSummaries: ReadonlyArray<string>;
-  /** Every record of the thread, by id. */
   readonly records: Readonly<Record<string, ApprovalRecord>>;
   readonly problems: ReadonlyArray<string>;
 }
 
-/** A node child's thread identity: its meta's thread id, whether its receipt names it, its cwd. */
 interface Identity {
   readonly threadId: string;
   readonly receipted: boolean;
   readonly cwd: string | null;
-  /** The tools the child's filter removes, by name. */
   readonly removed: ReadonlyArray<string>;
-  /** The thinking level the child was configured at; null for the model's default. */
   readonly thinkingLevel: string | null;
-  /** The child's `provider/modelId`; null with none. */
   readonly model: string | null;
 }
 
-/** Waits until the workflow row has ended (its watcher wrote it), at most `ms` scaled by the slack. */
 const settledRow = async (
   brain: KitBrain,
   ms: number
@@ -121,7 +104,6 @@ const settledRow = async (
   return ledger;
 };
 
-/** Every conversation a node created, by its link's node id. */
 const childrenOf = async (brain: KitBrain): Promise<Map<string, number>> =>
   await brain.harness.commit(async (tx) => {
     const found = new Map<string, number>();
@@ -143,7 +125,6 @@ const childrenOf = async (brain: KitBrain): Promise<Map<string, number>> =>
     return found;
   }, context);
 
-/** The tool names a stored `modelTools` filter removes: none for a list or no filter. */
 const removedOf = (
   filter:
     | Array<string>
@@ -152,7 +133,6 @@ const removedOf = (
 ): ReadonlyArray<string> =>
   filter === undefined || Array.isArray(filter) ? [] : (filter.remove ?? []);
 
-/** Each node child's thread identity and cwd, by its link's node id. */
 const identitiesOf = async (brain: KitBrain): Promise<Map<string, Identity>> =>
   await brain.harness.commit(async (tx) => {
     const found = new Map<string, Identity>();
@@ -197,7 +177,6 @@ const identitiesOf = async (brain: KitBrain): Promise<Map<string, Identity>> =>
     return found;
   }, context);
 
-/** Answers every node's own pending brief with `decision`, as the user would from its card. */
 const answerNodeBriefs = async (
   brain: KitBrain,
   decision: "accept" | "decline" | undefined
@@ -217,7 +196,7 @@ const answerNodeBriefs = async (
   );
 
   for (const record of pending) {
-    // oxlint-disable-next-line no-await-in-loop -- one answer at a time, as a user gives them
+    // oxlint-disable-next-line no-await-in-loop
     await Effect.runPromise(
       answerApproval(
         brain.harness,
@@ -237,21 +216,14 @@ const answerNodeBriefs = async (
   }
 };
 
-/** Plants `source` (unless `planted` is none), runs `run` on the root thread, and reads it all back. */
 const scenario = (
   source: string,
   options: {
     readonly planted?: Option.Option<Partial<PlantInput>>;
     readonly run?: string;
     readonly faults?: WorkflowFaultSet;
-    /** Answers every pending `approve` record so, once it appears. */
     readonly answer?: "accepted" | "declined";
-    /** Answers every node's own pending brief so, through the host's answer path. */
     readonly briefs?: "accept" | "decline";
-    /**
-     * The root thread's model in place of the kit's, served by a faux provider of its own that
-     * answers as the kit's does.
-     */
     readonly rootModel?: ModelRef;
   } = {}
 ) =>
@@ -589,7 +561,6 @@ return { a, b };`),
         const [a, b] = nodes;
         const card = outcome.records[a?.briefId ?? ""];
 
-        // a's own card, declined by the user; b's brief, accepted by the launch's envelope.
         assert.strictEqual(card?.status, "declined");
         assert.deepStrictEqual(card?.decidedBy, { kind: "user" });
         assert.include(card?.summary ?? "", "Run node");
@@ -910,7 +881,6 @@ return [a, b];`)
 
         const nodes = Object.values(Option.getOrThrow(outcome.row).nodes);
 
-        // `LOW_MODEL` names `low`; `a`'s effort wins over it, `b` takes it.
         assert.deepStrictEqual(
           nodes.map((node) => [
             node.label,
@@ -968,7 +938,6 @@ return [a, b];`)
     "runs a node that names no model on a launching thread's model whose id holds ~ and /, and the ledger decodes",
     () =>
       Effect.gen(function* () {
-        // An OpenRouter alias as pi-ai lists it; the launch did not show it, so the node asks first.
         const alias = { provider: "openrouter", modelId: "~kit/kit-latest" };
 
         const outcome = yield* scenario(
@@ -1016,8 +985,6 @@ return [a, b];`)
         const long = "L".repeat(5000);
 
         const outcome = yield* scenario(
-          // The dry run refuses these values, so the script passes them only when it runs live (a
-          // node's real answer is not the dry run's placeholder): what a script can always do.
           workflow(`const x = await agent("node:x", { label: "x" });
 const live = !String(x).startsWith("(dry run");
 const a = await agent("node:a", { label: "a", model: live ? "reader" : undefined });
@@ -1026,12 +993,10 @@ const c = await agent("node:c", live ? { label: "c", effort: "loud" } : { label:
 return { a, b, c };`)
         );
 
-        // The ledger still decodes as the protocol's document (the scenario's first check).
         assert.deepStrictEqual(outcome.problems, []);
 
         const nodes = Object.values(Option.getOrThrow(outcome.row).nodes);
 
-        // A bad model or effort writes no row; the script sees null and goes on.
         assert.strictEqual(nodes.length, 2);
 
         const b = nodes.find((node) => node.label.startsWith("L"));
@@ -1059,7 +1024,6 @@ return [d.status, d.reason];`)
         );
 
         assert.deepStrictEqual(outcome.problems, []);
-        // The node tool refuses the call before any row: the script's `agent.full` sees it failed.
         assert.include(outcome.result, '["failed"');
         assert.include(outcome.result, "is not provider/modelId[:level]");
         assert.deepStrictEqual(starts(outcome.effects), ["x"]);

@@ -1,7 +1,3 @@
-// The tray's queue: three uploads at a time, eager start, one automatic retry with a new URL,
-// removal aborts, and a send pressed during uploads waits for the last one. Then the attachments
-// component as a Story, and the tray through `HtmlScene` over its shared Model.
-
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";

@@ -1,8 +1,3 @@
-// Judges the VAPID key file and the subscription table: the key is made once at 0600 and read back
-// after that, two brains racing to make it agree on one key, a loose file mode is narrowed, and only
-// a known push service's https endpoint is stored (upserted by endpoint, removed only while its keys
-// are the ones refused). Ported in part from cairn-v1 apps/server/test/push.test.ts at 1a5cd4a.
-
 import {
   chmod,
   mkdir,
@@ -54,10 +49,6 @@ const vapidIn = (configDir: string) =>
     )
   );
 
-/**
- * Node's file system, except that a write which may not replace a file (`wx`) creates it empty and
- * fills it a while later, as `fs.writeFile` does in two steps; under load that gap is wide.
- */
 const SlowFirstWrite = Layer.effect(
   FileSystem.FileSystem,
   Effect.map(FileSystem.FileSystem, (fs) =>
@@ -76,7 +67,6 @@ const SlowFirstWrite = Layer.effect(
   )
 ).pipe(Layer.provide(NodeServices.layer));
 
-/** The key a brain over `SlowFirstWrite` reads or makes in `configDir`. */
 const slowWriterIn = (configDir: string) =>
   Vapid.use((vapid) => Effect.succeed(vapid.keys)).pipe(
     Effect.provide(
@@ -199,7 +189,6 @@ describe(Vapid, () => {
 
 const P256DH = "B".padEnd(87, "A");
 
-/** A valid 16-byte auth secret, distinct per label. */
 const authOf = (label: string) =>
   Buffer.from(label.padEnd(16, "-")).toString("base64url");
 
@@ -259,7 +248,6 @@ describe(PushSubscriptions, () => {
           { endpoint, keys: { p256dh: P256DH, auth: authOf("new") } },
         ]);
 
-        // A refusal for the old keys must not delete the row the device sent again since.
         yield* subscriptions.removeRefused({
           endpoint,
           keys: { p256dh: P256DH, auth: authOf("old") },

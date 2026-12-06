@@ -1,15 +1,3 @@
-// Judges the `Cairn-Thread` commit trailer (docs/phase-2/notes/subagents.md section 6): a commit a
-// thread's `bash` makes carries the thread's id, an existing `Cairn-Thread` line is replaced, the
-// user's own process-level git config keeps its slots, and git older than 2.54 gets no hook. The
-// first case runs a real `bash` call through pi-durable with a scripted model; the hook cases run
-// git on a temporary repository with and without the hook's environment (the control: no hook, no
-// trailer, which the same check must reject).
-//
-// The gate may run inside a Cairn thread, whose `bash` hands git its own trailer hook through
-// `GIT_CONFIG_*`. Every git this file starts inherits the brain's environment, so the file isolates
-// it first (`isolateGitEnvironment`, which `BrainTestKit` runs on import); otherwise the control
-// commit carries the outer thread's id.
-
 import path from "node:path";
 
 import { ProjectId, RequestId, ThreadId } from "@cairn/protocol/Ids";
@@ -47,7 +35,6 @@ const THREAD = ThreadId.make("0190f0c0-0000-7000-8000-000000000301");
 
 const OTHER = ThreadId.make("0190f0c0-0000-7000-8000-000000000302");
 
-/** The `Cairn-Thread` values of the commit at `ref`, as git parses its trailers. */
 const trailersOf = (repo: string, ref: string) =>
   Git.use((git) =>
     git.stdout("test", repo, [
@@ -76,7 +63,6 @@ const makeRepo = Effect.gen(function* () {
   return repo;
 });
 
-/** Commits in `repo` with `env`, the way a `bash` call's git would see it. */
 const commitWith = (
   repo: string,
   env: Readonly<Record<string, string>>,
@@ -157,12 +143,9 @@ describe("the commit trailer hook", () => {
           (yield* Git.use((git) =>
             git.stdout("test", repo, ["log", "-1", "--format=%an"])
           )).trim(),
-          // `-c user.name` in COMMIT_OPTIONS outranks the environment's pair, which git still
-          // parsed: a bad numbering would have failed the commit instead.
           "Cairn Test"
         );
 
-        // The control: no hook in the environment, no trailer.
         yield* commitWith(repo, {}, "fourth");
         assert.deepStrictEqual(yield* trailersOf(repo, "HEAD"), []);
       }).pipe(Effect.scoped, Effect.provide(Platform))

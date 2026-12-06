@@ -1,6 +1,3 @@
-// Decision records for the approval push tests: a pending record of each kind the card answers, as
-// `cairn.approvals` holds them, with the fields a test cares about named.
-
 import { ApprovalId } from "@cairn/protocol/Ids";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ApprovalRecord, Question } from "@cairn/protocol/Policy";
@@ -9,7 +6,6 @@ import { Option, Result } from "effect";
 
 import { briefOf } from "../subagents/Briefs.ts";
 
-/** A pending tool-call record routed to the user, asked at `askedAt`; `fields` override the rest. */
 export const pendingRecord = (
   id: string,
   askedAt: number,
@@ -39,7 +35,6 @@ export const pendingRecord = (
   ...fields,
 });
 
-/** A pending brief titled `title`, as `subagent_spawn` proposes one. */
 export const pendingBrief = (
   id: string,
   askedAt: number,
@@ -69,7 +64,6 @@ export const pendingBrief = (
     ),
   });
 
-/** One single-select question with two options. */
 export const question = (header: string, text: string): Question => ({
   header,
   question: text,
@@ -81,7 +75,6 @@ export const question = (header: string, text: string): Question => ({
   allowCustomAnswer: true,
 });
 
-/** A pending `ask_user` question record, routed to `route`. */
 export const pendingQuestion = (
   id: string,
   askedAt: number,
@@ -96,16 +89,11 @@ export const pendingQuestion = (
     ...fields,
   });
 
-/** A child's escalated question: its own record and its mirror in the parent. */
 export interface EscalatedQuestion {
   readonly child: ApprovalRecord;
   readonly mirror: ApprovalRecord;
 }
 
-/**
- * A child's question escalated to the user at `at`: the child's own record (route turned to the
- * user, `escalatedAt` set) and its mirror in the parent, as both harnesses write them.
- */
 export const escalatedQuestion = (
   id: string,
   askedAt: number,

@@ -1,35 +1,3 @@
-// Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
-// apps/web/src/components/chat/{ModelPickerContent,ProviderModelPicker}.tsx (the picker's search
-// field, grouped rows with name, provider and favourite star), TraitsPicker.tsx, the runtime-mode
-// select and BranchToolbar.tsx's workspace and branch menus. Kept: the popup glass, search field
-// and row class strings and the favourites-first grouping. Changed: one popover is open at a time
-// and it is the composer's own state (Base UI's popovers portal and anchor themselves; this one
-// opens beside the composer card); the provider rail is a heading per provider; keyboard moves
-// through the rows from the search field.
-// The hero's project combobox is ported from apps/web/src/components/chat/DraftHeroHeadline.tsx
-// (the "Search projects..." field, folder marks and "Add project" with FolderPlus) and
-// apps/web/src/components/ui/combobox.tsx (the positioner and popup). Kept: the popup and row
-// class strings and the row order. Changed: the popup is positioned by hand, `-top-11` against
-// the composer card where Base UI anchors it to the headline's project button; the first row is
-// always the highlighted one, so Enter picks it (Base UI highlights on keyboard or hover only).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { modelPickerModelKey } from "@cairn/client-logic/ModelSearch";
 import type { ProjectId } from "@cairn/protocol/Ids";
 import type { ModelListing } from "@cairn/protocol/Models";
@@ -81,13 +49,11 @@ const STAR_CLASS = `relative inline-flex cursor-pointer items-center justify-cen
 
 const SEARCH_INPUT_CLASS = `w-full min-w-0 rounded-[inherit] bg-transparent placeholder:text-ink-3 h-7.5 ps-5 leading-7.5 text-sm sm:h-6.5 sm:leading-6.5 pointer-coarse:h-11 ${FOCUS_RING_INSET}`;
 
-/** The rows of the open model picker, in display order, for keyboard movement. */
 export const pickerRows = (model: Model): ReadonlyArray<ModelListing> =>
   Option.match(model.popover, {
     onNone: () => [],
     onSome: (popover) =>
       Popover.match(popover, {
-        // Only models that can run: the keyboard must not pick one with no key (T30).
         ModelPicker: ({ query, provider }) =>
           pickerSection(model, query, provider).models.filter(
             (listing) => listing.available
@@ -104,7 +70,6 @@ export const pickerRows = (model: Model): ReadonlyArray<ModelListing> =>
 const listingKey = (listing: ModelListing): string =>
   modelPickerModelKey(listing.provider, listing.modelId);
 
-/** The row the keyboard is on: the one moved to, else the current model, else the first. */
 const highlightedKey = (
   model: Model,
   highlighted: Option.Option<string>
@@ -124,7 +89,6 @@ const highlightedKey = (
   );
 };
 
-/** The key a picker's arrow or Enter acts on. */
 export const pickerKeyMessage = (
   model: Model,
   key: string
@@ -179,10 +143,6 @@ export const pickerKeyMessage = (
   }
 };
 
-/**
- * Puts the keyboard in an opened picker's search field once it mounts (T30), so typing filters,
- * Enter picks and Escape closes. Runs after commit and after the lazy popovers chunk loads.
- */
 export const FocusPopoverInput = Mount.make(
   "cairn/composer/FocusPopoverInput",
   {},
@@ -250,7 +210,6 @@ const modelRow = (
 
   const favorite = model.settings.favoriteModels.includes(key);
 
-  // Under a provider's own heading the row needs no provider line; a search result names it.
   const provider = search
     ? Option.some(providerLabel(listing.provider))
     : Option.none<string>();
@@ -350,14 +309,12 @@ const railButton = (h: H, item: PickerRailItem, picked: boolean) =>
         : providerMark(h, item.id, item.label, "size-4.5")
     );
 
-/** The provider rail down the picker's left edge: the favourites, then one mark per provider. */
 const providerRail = (
   model: Model,
   query: string,
   provider: Option.Option<string>,
   h: H
 ) => {
-  // While a search runs every provider is listed, so no rail entry reads as picked.
   const picked =
     query.trim().length > 0 ? Option.none() : pickerProvider(model, provider);
 
@@ -379,11 +336,6 @@ const providerRail = (
 
 const THINKING_CHOICE_CLASS = `inline-flex min-h-7 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-[calc(var(--radius)-2px)] px-1 text-xs text-ink-2 hover:text-ink-1 aria-pressed:bg-surface-raised aria-pressed:font-medium aria-pressed:text-ink-1 pointer-coarse:min-h-11 ${FOCUS_RING_INSET}`;
 
-/**
- * The picker's thinking levels: their own band under the models, one segmented choice for the
- * model the composer runs on. The pill names the model and its level together, so the one popover
- * sets both.
- */
 const thinkingChoices = (model: Model, h: H): Child<Message> => {
   const levels = thinkingLevels(model);
   const current = resolvedThinking(model);
@@ -526,7 +478,6 @@ const projectKeyMessage = (
 const COMBOBOX_INPUT_CLASS =
   "w-full min-w-0 rounded-[inherit] outline-none placeholder:text-ink-3 [transition:background-color_5000000s_ease-in-out_0s] h-7.5 px-[calc(--spacing(2.5)-1px)] leading-7.5 sm:h-6.5 sm:leading-6.5";
 
-/** One project row, t3code's combobox item: a folder mark and the title on up to two lines. */
 const projectItem = (
   h: H,
   key: string,
@@ -540,7 +491,6 @@ const projectItem = (
     .attrs({
       role: "option",
       "aria-selected": highlighted ? "true" : "false",
-      // Enter picks the first row, so it is the highlighted one, as in t3code.
       "data-highlighted": highlighted ? "" : undefined,
       "data-slot": "combobox-item",
     })
@@ -619,10 +569,6 @@ const projectSearch = (
       )
   );
 
-/**
- * The hero's project picker, drawn as t3code's project combobox: a search field over a scrolling
- * list of projects, then "Add project".
- */
 const projectPicker = (model: Model, query: string, h: H) => {
   const needle = query.trim().toLowerCase();
 
@@ -744,17 +690,12 @@ const envModeMenu = (model: Model, h: H) => {
   );
 };
 
-/**
- * Where the open popover sits: above the card for a docked composer and the scratch overlay's, at
- * the foot of their panes; below it in the hero.
- */
 export const popoverSide = (model: Model): "top" | "bottom" =>
   isDraftTarget(model) && !isScratchTarget(model) ? "bottom" : "top";
 
 const closeOnEscape = ({ key }: { readonly key: string }) =>
   key === "Escape" ? Message.ClosedPopover() : undefined;
 
-/** The open popover's panel, with a backdrop that closes it, or nothing. */
 export const popoverView = (model: Model, h: H) =>
   Option.match(model.popover, {
     onNone: () => null,
@@ -771,15 +712,11 @@ export const popoverView = (model: Model, h: H) =>
         Branch: ({ query }) => branchPicker(model, query, h),
       });
 
-      // The model picker opens above the card even in the hero: its list is taller than the
-      // room under the hero's composer.
       const side = Predicate.isTagged(popover, "ModelPicker")
         ? "top"
         : popoverSide(model);
 
       const anchored = Popover.match(popover, {
-        // On a phone the picker is a sheet along the bottom of the screen: under the hero's
-        // composer there is room for three rows, and the thinking band would fall off it.
         ModelPicker: () =>
           "left-0 max-sm:fixed max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-[max(0.5rem,env(safe-area-inset-bottom))] max-sm:mt-0 max-sm:mb-0",
         Thinking: () => "left-0",
@@ -802,8 +739,6 @@ export const popoverView = (model: Model, h: H) =>
                 "data-slot": "combobox-positioner",
                 "data-side": side,
               })
-              // t3code opens it 4 px under the headline's project button, which sits 44 px
-              // above the card (the hero's pb-4, then the "or start without a project" line).
               .class(`absolute z-50 select-none ${anchored} -top-11`)
               .children(
                 h.span
@@ -831,14 +766,8 @@ export const popoverView = (model: Model, h: H) =>
     },
   });
 
-/** What the popovers draw from: the composer's Model as it is now. */
 export const PopoverProps = Schema.Struct({ composer: Model });
 
-/**
- * The composer's open popover, as its own chunk: the composer's card loads it with
- * `Component.lazy` (`Card.ts`) when a popover opens, and every Message it sends goes back to the
- * composer as an event.
- */
 export const PopoverComponent = Html.component({
   name: "ComposerPopovers",
   props: PopoverProps,

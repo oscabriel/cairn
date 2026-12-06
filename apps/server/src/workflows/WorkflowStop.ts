@@ -1,44 +1,3 @@
-// Stopping a workflow or one of its nodes (ADR 0012 as amended, workflows note W6), and the abort
-// polling every node tool runs so a stop lands at once.
-//
-// - Whole workflow (`workflow.stop`). A `running` workflow's script call is aborted
-//   (`abortTask` on its `codemode` task). The abort flows down to every node it owns; each node's
-//   watcher records it `stopped`, the script call's watcher records the workflow `stopped` with
-//   `partial: stopped`, and the launching thread's run goes on with the call's aborted result.
-//   Settled results stay. An `approved` workflow (Go given, the `codemode` call not made yet) is
-//   ended `stopped` in one commit, so `workflow_begin` and the gate refuse its script later. A
-//   `proposed` one has not started: its launch card's Decline is the way to end it.
-// - One node (`workflow.stopNode`). The node's own nested task is aborted (the row keeps its id).
-//   The script's `await` rejects, the prelude turns that into `null` and the script goes on; the
-//   watcher records the row `stopped` with a receipt of what its child used, so the stopped node's
-//   spend still counts against the budget. A node is never restarted: a rerun is a new call, which
-//   a journaled script cannot make.
-// - Both are idempotent: a stop of an ended workflow or node changes nothing. pi-durable commits
-//   the abort mark before it waits, so a `kill -9` after the mark still stops the task on the next
-//   life, and nothing reruns (the probe's `mark-kill`).
-// - Abort polling. `abortTask` waits for the aborted tool's invocation to end, so a node tool that
-//   waits on something deaf to its signal (a model check, a judge's hold) keeps the stop pending.
-//   Every such wait in a node tool goes through `untilStopped`, and each tool checks
-//   `throwIfStopped` between its steps.
-//
-// The RPC shape (a stop answers once the stop is marked, and says `not-running` rather than
-// failing for work that is not running) follows t3code's `stopWorkflow`
-// (github.com/pingdotgg/t3code, apps/server/src/orchestration-v2/ThreadManagementService.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92). Ideas only; the code is Cairn's.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions: The above copyright notice and this
-// permission notice shall be included in all copies or substantial portions of the Software. THE
-// SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
-// LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import {
   Conflict,
   Internal,
@@ -65,19 +24,10 @@ import { WorkflowsDoc } from "../brain/WorkflowsDoc.ts";
 import { conversationOf, taskOf } from "../subagents/Delivery.ts";
 import { isNodeEnded, isWorkflowEnded, resultRefOf } from "./WorkflowDocs.ts";
 
-// Abort polling.
-
-/** Rejects with the signal's reason when it has aborted; a step boundary in a node tool. */
 export const throwIfStopped = (signal: AbortSignal | undefined): void => {
   signal?.throwIfAborted();
 };
 
-/**
- * Settles as `work` does, or rejects with the signal's reason as soon as it aborts. `work` itself
- * is not cancelled: what it does after the stop cannot commit (pi-durable rejects a run
- * invocation's commit once its task carries an abort mark), and a late rejection of it is held by
- * the abandoned wait, never left unhandled. The wait runs through `run`.
- */
 export const untilStopped = async <A>(
   run: DurableRunner,
   signal: AbortSignal | undefined,
@@ -87,7 +37,6 @@ export const untilStopped = async <A>(
     return await work;
   }
 
-  // The signal interrupts the wait (and only the wait) the moment it aborts.
   const exit = await run.promiseExit(
     Effect.promise(async () => await work),
     { signal }
@@ -95,43 +44,28 @@ export const untilStopped = async <A>(
 
   throwIfStopped(signal);
 
-  // Settled before any stop: its value, or its own rejection again.
   return Exit.isSuccess(exit) ? exit.value : await work;
 };
 
-// Stopping, over a pi-durable Harness.
-
-/** What a stop did. */
 export type StopOutcome =
-  /** The workflow, or the node, is not in the thread's ledger. */
   | { readonly kind: "not_found"; readonly resource: "workflow" | "node" }
-  /** The workflow is `proposed`: nothing started, its launch card is still open. */
   | { readonly kind: "not_started" }
-  /** It had ended already; nothing changed. */
   | { readonly kind: "ended"; readonly state: string }
-  /** An `approved` workflow ended `stopped` before its script ran. */
   | { readonly kind: "stopped_before_start" }
-  /**
-   * The task was aborted: `terminal` when pi-durable saw it end, `marked` when the mark is
-   * committed and the task ends on its own (its abort handler runs after its owned work ended).
-   */
   | {
       readonly kind: "aborted";
       readonly taskId: number;
       readonly result: "marked" | "terminal";
     };
 
-/** The Harness calls a stop makes. */
 export type StopHarness = Pick<Harness, "commit" | "abortTask" | "snapshot">;
 
-/** What the deciding commit found: an outcome, or a task to abort outside the commit. */
 type Decision =
   | { readonly kind: "done"; readonly outcome: StopOutcome }
   | { readonly kind: "abort"; readonly taskId: number };
 
 const done = (outcome: StopOutcome): Decision => ({ kind: "done", outcome });
 
-/** Aborts the decided task outside any commit (spec 12: never wait inside one). */
 const settle = async (
   harness: StopHarness,
   decision: Decision,
@@ -146,10 +80,6 @@ const settle = async (
   return { kind: "aborted", taskId: decision.taskId, result };
 };
 
-/**
- * Stops a whole workflow of the thread in `conversation`. Decides in one commit (an `approved` row
- * ends there), then aborts a running one's script call outside it.
- */
 export const stopWorkflowIn = async (
   harness: StopHarness,
   conversation: ConversationId,
@@ -177,7 +107,6 @@ export const stopWorkflowIn = async (
       return { kind: "abort", taskId: row.codemodeTaskId };
     }
 
-    // Approved: Go was given and nothing runs yet. Ended here, `workflow_begin` refuses it.
     const stopped: WorkflowState = "stopped";
 
     row.state = stopped;
@@ -203,7 +132,6 @@ export const stopWorkflowIn = async (
   return await settle(harness, decision, context);
 };
 
-/** Stops one node of a workflow of the thread in `conversation`: its nested task is aborted. */
 export const stopNodeIn = async (
   harness: StopHarness,
   conversation: ConversationId,
@@ -235,21 +163,13 @@ export const stopNodeIn = async (
   return await settle(harness, decision, context);
 };
 
-// The service behind the RPCs.
-
-/**
- * How long a stop's answer waits for the aborted task to end. The mark is committed before the
- * wait, so a stop that outlasts it still lands; the answer just does not wait for it.
- */
 export const STOP_ANSWER_WAIT = Duration.seconds(10);
 
-/** The public errors a stop answers with (the RPCs' `Change` union). */
 export type StopError = Unavailable | Internal | NotFound | Conflict;
 
 const brainDown = (failure: BrainUnavailable) =>
   new Unavailable({ message: failure.message });
 
-/** A failed pi-durable call as a public error: the brain closing is `Unavailable`, else logged. */
 const fromDurable =
   (operation: string) =>
   (failure: DurableCallError): Effect.Effect<never, Unavailable | Internal> =>
@@ -276,7 +196,6 @@ const fromDurable =
           )
         );
 
-/** The public answer to a stop's outcome: success, or the error that names why nothing changed. */
 const answerOf = (
   outcome: StopOutcome,
   input: WorkflowStopInput | WorkflowStopNodeInput
@@ -305,24 +224,16 @@ const answerOf = (
     );
   }
 
-  // Stopped, being stopped, or ended already: a stop is idempotent.
   return Effect.void;
 };
 
-/** Whole-workflow and single-node stop, by thread. */
 export class WorkflowStops extends Context.Service<
   WorkflowStops,
   {
-    /** `workflow.stop`: stops a whole workflow; settled results stay. */
     stop(input: WorkflowStopInput): Effect.Effect<void, StopError>;
-    /** `workflow.stopNode`: stops one node; the script sees `null` for it. */
     stopNode(input: WorkflowStopNodeInput): Effect.Effect<void, StopError>;
   }
 >()("cairn/server/workflows/WorkflowStops") {
-  /**
-   * Over the open Harness `harness` gives. `now` is the Harness clock, for the commit that ends an
-   * approved workflow.
-   */
   static readonly make = (
     harness: Effect.Effect<StopHarness, BrainUnavailable>,
     now: () => number
@@ -347,7 +258,6 @@ export class WorkflowStops extends Context.Service<
       }
     );
 
-    /** Runs one stop; the answer waits at most `STOP_ANSWER_WAIT` for the task to end. */
     const run = Effect.fn("WorkflowStops.run")(function* (
       input: WorkflowStopInput | WorkflowStopNodeInput,
       operation: string,
@@ -368,8 +278,6 @@ export class WorkflowStops extends Context.Service<
         Effect.timeoutOption(STOP_ANSWER_WAIT)
       );
 
-      // Timed out: the mark is committed (pi-durable commits it before it waits), and the task
-      // ends on its own.
       if (Option.isNone(outcome)) {
         yield* Effect.logInfo("workflow stop still ending").pipe(
           Effect.annotateLogs({
@@ -415,7 +323,6 @@ export class WorkflowStops extends Context.Service<
     });
   };
 
-  /** Over the root's `Brain`. */
   static readonly layer = Layer.effect(
     WorkflowStops,
     Brain.useSync((brain) =>
@@ -426,7 +333,6 @@ export class WorkflowStops extends Context.Service<
     )
   );
 
-  /** For brains with no pi-durable Harness (the scripted dev brain), which run no workflows. */
   static readonly layerOff = Layer.succeed(
     WorkflowStops,
     WorkflowStops.of({

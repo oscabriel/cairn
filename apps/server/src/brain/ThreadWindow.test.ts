@@ -1,10 +1,3 @@
-// Judges the windowed thread stream the way a client meets it: random revisions of a conversation
-// view (appends, streaming, tool images, prompt deltas, compactions that move the head, resets,
-// whole-view replacements) go through the windowed projector with a small policy, so windows open
-// and move often, and a client built on @cairn/client-logic's ThreadView applies every frame. After
-// every frame the client's window must equal the matching slice of the full projection, and what it
-// keeps before the window must be the full projection's entries right before it.
-
 import { applyThreadStreamItem } from "@cairn/client-logic/ThreadView";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { ConversationId, EntryId } from "@cairn/protocol/Ids";
@@ -27,7 +20,6 @@ import {
 import type { WindowedView, WindowPolicy } from "./ThreadWindow.ts";
 import { projectView } from "./ThreadWire.ts";
 
-/** A small deterministic generator (Park and Miller), so a failure reproduces from its seed. */
 const random = (seed: number) => {
   let state = seed % 2_147_483_647 || 1;
 
@@ -122,7 +114,6 @@ const append = (view: PiConversationView, ...added: Array<EntryRecord>) => ({
   entries: [...view.entries, ...added],
 });
 
-/** One random change; pi-durable never mutates a revision, so neither does this. */
 const step = (
   view: PiConversationView,
   draw: () => number
@@ -146,7 +137,6 @@ const step = (
   }
 
   if (choice < 26) {
-    // Streaming: the partial answer in pi.live grows.
     const text = JSON.stringify(view.docs["pi.live"] ?? {});
 
     return {
@@ -159,7 +149,6 @@ const step = (
   }
 
   if (choice === 26) {
-    // A compaction moves the head: a summary, then the newest entries kept.
     return {
       ...view,
       entries: [compactionEntry(), ...view.entries.slice(-12)],
@@ -168,17 +157,14 @@ const step = (
   }
 
   if (choice === 27 && draw() < 0.3) {
-    // A reset: a new path from a new first entry.
     return { ...view, entries: [userEntry("fresh start")] };
   }
 
   if (choice === 28) {
-    // An overflowed watch delivers `["r", view]`: the same content as all-new objects.
     return structuredClone(view);
   }
 
   if (choice < 32) {
-    // Several appends at once, as a slow tick sees them.
     return append(
       view,
       userEntry("burst"),
@@ -208,7 +194,6 @@ const snapshotItem = (seq: number, windowed: WindowedView) =>
 const apply = (state: Option.Option<ThreadViewState>, item: ThreadStreamItem) =>
   unwrap(applyThreadStreamItem(state, item));
 
-/** The client holds exactly the full projection's slice from `offset`, and the entries before it. */
 const assertSlice = (
   client: ThreadViewState,
   offset: number,
@@ -238,13 +223,11 @@ const assertSlice = (
 
 const SMALL: WindowPolicy = { maxUserTurns: 3, maxEntries: 8, maxBytes: 6000 };
 
-/** What a client holds and the window offset the brain last announced. */
 interface Following {
   readonly client: ThreadViewState;
   readonly offset: number;
 }
 
-/** Applies one frame the way the harness sends it. */
 const follow = (held: Following, seq: number, frame: WindowFrame): Following =>
   WindowFrame.$match(frame, {
     Snapshot: (windowed) => ({
@@ -285,13 +268,11 @@ describe(windowStart, () => {
   it("holds at most the entry limit, starting at a turn when that keeps most of it", () => {
     const entries = thread(40, 5);
 
-    // The last 8 entries start mid-turn at 32; the turn at 35 keeps 5 of them.
     assert.strictEqual(
       windowStart(entries, { ...SMALL, maxUserTurns: 10 }),
       35
     );
 
-    // A turn too far in is not worth the loss: 2 of 8 would remain.
     const late = thread(40, 19);
 
     assert.strictEqual(windowStart(late, { ...SMALL, maxUserTurns: 10 }), 32);
@@ -363,7 +344,6 @@ describe(windowedProjector, () => {
         );
       }
 
-      // A fresh subscription's window is a slice of what the client converged on.
       const fresh = unwrap(windowedProjector(SMALL).snapshot(view));
       const full = unwrap(projectView(view));
 
@@ -373,7 +353,6 @@ describe(windowedProjector, () => {
       });
     }
 
-    // The random walk exercised windows and in-stream snapshots, not only offset 0.
     assert.isAbove(windows, 1000);
     assert.isAbove(inStream, 30);
   });
@@ -418,8 +397,6 @@ describe(windowedProjector, () => {
       offset: first.entriesOffset,
     };
 
-    // The harness keeps only the newest revision while a client withholds acks (a sliding queue of
-    // one tick), so a slow client sees one frame for many revisions.
     for (let seq = 1; seq <= 10; seq += 1) {
       for (let skipped = 0; skipped < 37; skipped += 1) {
         view = step(view, draw);

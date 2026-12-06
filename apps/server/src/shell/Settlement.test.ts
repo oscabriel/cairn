@@ -87,7 +87,6 @@ const row = (
 const settleAt = (thread: ThreadRow, autoSettleDays = 3) =>
   resolveAutoSettlementAt({ row: thread, nowMs: NOW, autoSettleDays });
 
-/** A parent's tally with one settled child, `delivered` of its one settlement. */
 const oneSettledChild = (delivered: number) =>
   tallyOfRegistry({
     items: {
@@ -303,7 +302,6 @@ describe(threadHasQueuedTurnStart, () => {
   });
 });
 
-/** The server settings with `autoSettleDays` set; the rest at their defaults. */
 const settingsWith = (autoSettleDays: number) =>
   Layer.succeed(
     SettingsStore,
@@ -331,7 +329,6 @@ const run = <A, E>(
     )
   );
 
-/** Whether thread 1 is settled now. */
 const isSettled = Effect.gen(function* () {
   const threads = yield* ThreadRows;
   const found = yield* threads.get(testThreadId(1));
@@ -341,7 +338,6 @@ const isSettled = Effect.gen(function* () {
   );
 });
 
-/** Thread 1, created now, then `days` of quiet, then a sweep when `sweeps`; whether it settled. */
 const settledAfterQuiet = (days: number, sweeps = true) =>
   Effect.gen(function* () {
     const sink = yield* EventSink;
@@ -360,8 +356,6 @@ const settledAfterQuiet = (days: number, sweeps = true) =>
   });
 
 describe("Settlement fibers", () => {
-  // Nothing draws the settled shelf since the 7A cutover, so nothing may settle a thread out of
-  // sight (ADR 0050): the layer runs only the snooze timer, and the sweep waits to be called.
   it.effect("settles nothing on its own, however long a thread is quiet", () =>
     Effect.gen(function* () {
       expect(yield* run(settledAfterQuiet(10, false), 1)).toBeFalsy();

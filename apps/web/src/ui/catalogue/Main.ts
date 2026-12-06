@@ -1,8 +1,3 @@
-// The look catalogue's entry (`/__look`, dev builds only; `index.html` beside it loads it). The
-// catalogue is its own small component, mounted with `BrowserHost`, with no brain and no socket:
-// the scratch overlay's composers sit on the attachments component, whose Commands run over a
-// connection that is never open and a store in memory. It takes its first theme from the address.
-
 import "../../tokens.css";
 import "./catalogue.css";
 import { Effect, Layer } from "effect";

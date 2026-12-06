@@ -1,10 +1,3 @@
-// `cairn.sqlite`: Cairn's own tables (the shell store, launches, attachments, the Executor grant,
-// push) on one `node:sqlite` connection through Effect SQL. Opening it sets the pragmas, backs the
-// file up when a migration is pending (so a bad migration never costs the inbox), and migrates.
-// `Database.layerRollingCopy` adds the daily rolling copy (`RollingCopy.ts`, ADR 0016), which the
-// app's root installs and tests leave out. pi-durable's transcripts live in their own store,
-// `brain.sqlite`, never here.
-
 import path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
@@ -22,19 +15,15 @@ import type { SqlClient, SqlError } from "effect/sql";
 
 import { foldIntoOneFile, startRollingCopy } from "./RollingCopy.ts";
 
-/** The migrations `cairn.sqlite` runs, keyed `<NNNN>_<Name>` (`db/Migrations.ts` owns the list). */
 export type MigrationRecord = Readonly<
   Record<string, Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>>
 >;
 
-/** Where the database lives and which migrations bring it up to date. */
 export interface DatabaseOptions {
-  /** The SQLite file, or `:memory:` for tests. */
   readonly filename: string;
   readonly migrations: MigrationRecord;
 }
 
-/** Opening, backing up or migrating `cairn.sqlite` failed; the brain cannot start without it. */
 export class DatabaseOpenError extends Schema.TaggedError<DatabaseOpenError>()(
   "DatabaseOpenError",
   {
@@ -68,10 +57,7 @@ const latestKnownMigration = (migrations: MigrationRecord) => {
 
 const openError =
   (filename: string, operation: DatabaseOpenError["operation"]) =>
-  (
-    // Every failure on this path (SQL, schema, migration, file system) is an Error subclass.
-    cause: Error
-  ) =>
+  (cause: Error) =>
     new DatabaseOpenError({
       message: `Cairn's database ${filename} failed during ${operation}. Nothing after the failing step ran; check the file, its folder and the disk, then restart the brain.`,
       operation,
@@ -79,20 +65,13 @@ const openError =
       cause,
     });
 
-/** The open `cairn.sqlite`: its file name and an online backup. */
 export class Database extends Context.Service<
   Database,
   {
-    /** The file the database was opened from (`:memory:` in tests). */
     readonly filename: string;
-    /** Copies the live database to `destination` with SQLite's online backup. */
     backup(destination: string): Effect.Effect<void, DatabaseOpenError>;
   }
 >()("cairn/server/db/Database") {
-  /**
-   * Opens and migrates the database, providing `Database`, `SqlClient` and `SqliteClient`. Needs
-   * a file system for the backup directory.
-   */
   static readonly layerNoDeps = (options: DatabaseOptions) =>
     Layer.effect(
       Database,
@@ -115,8 +94,6 @@ export class Database extends Context.Service<
           yield* sqlite`PRAGMA foreign_keys = ON`;
           yield* sqlite`PRAGMA synchronous = NORMAL`;
 
-          // SQLite prepares a whole statement before running it, so the ledger's existence is
-          // checked before the ledger is read.
           const ledger = yield* sqlite`
             SELECT 1 AS id FROM sqlite_master WHERE type = 'table' AND name = ${MIGRATIONS_TABLE}
           `.pipe(Effect.flatMap(decodeLatestMigration));
@@ -167,7 +144,6 @@ export class Database extends Context.Service<
       })
     ).pipe(
       Layer.provideMerge(SqliteClient.layer({ filename: options.filename })),
-      // SQLite creates the file but not its folder: a first boot on a fresh data directory makes it.
       Layer.provide(
         Layer.effectDiscard(
           options.filename === ":memory:"
@@ -186,11 +162,6 @@ export class Database extends Context.Service<
       )
     );
 
-  /**
-   * The daily rolling copy of the open file (`cairn-daily-<time>.sqlite` under `backups/`, newest
-   * three kept) through SQLite's online backup, folded into one file, for the life of the layer;
-   * each copy also goes to `copyDir` when one is set. Nothing for an in-memory database.
-   */
   static readonly layerRollingCopy = (copyDir: Option.Option<string>) =>
     Layer.effectDiscard(
       Effect.gen(function* () {
@@ -213,11 +184,9 @@ export class Database extends Context.Service<
       })
     );
 
-  /** `layerNoDeps` with Node's file system. */
   static readonly layer = (options: DatabaseOptions) =>
     Database.layerNoDeps(options).pipe(Layer.provide(NodeServices.layer));
 
-  /** A fresh, migrated in-memory database. */
   static readonly layerTest = (migrations: MigrationRecord) =>
     Database.layer({ filename: ":memory:", migrations });
 }

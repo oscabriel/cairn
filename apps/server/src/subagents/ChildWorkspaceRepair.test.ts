@@ -1,7 +1,3 @@
-// Judges the child workspace boot repair against a real pi-durable brain: a plan whose child has a
-// `cairn.thread` receipt (its spawn landed) is left alone, and a plan whose child has none (the
-// spawn died before its commit) loses its worktree, branch and row.
-
 import path from "node:path";
 
 import { ProjectId } from "@cairn/protocol/Ids";
@@ -25,10 +21,6 @@ import {
 import { repairChildWorkspacesAtBoot } from "./ChildWorkspaceRepair.ts";
 import { Subagents } from "./Subagents.ts";
 
-/**
- * The brain over the children's workspaces `workspaces`, which its subagents extension makes
- * children in too.
- */
 const harnessOver = (workspaces: ReturnType<typeof workspacesAt>) =>
   testBrain({ subagents: Subagents.layer.pipe(Layer.provide(workspaces)) });
 

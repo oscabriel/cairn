@@ -1,12 +1,3 @@
-// The page and its files from the web build. Hashed `/assets/*` are cached for a year (a new build
-// means new names); everything else (index.html, sw.js, the manifest, icons) is `no-cache`, so a
-// deploy shows on the next load. A path with no extension whose request accepts HTML (a reload on
-// `/t/<id>`) gets the page and the client routes it; `/api`, `/ws`, `/_cairn` and `/oauth` never fall
-// back to the page, and a miss under `/api` is a JSON 404. The page carries the boot JSON a
-// `BootJson` layer renders (none until the load package provides one, plan D46).
-// Static routes and the Content-Security-Policy are ported from cairn-v1 `apps/server/src/Http.ts`
-// at 1a5cd4a; the passkey and artifact paths are gone and the boot JSON hook is new.
-
 import path from "node:path";
 
 import { Context, Effect, FileSystem, Layer, Option } from "effect";
@@ -22,31 +13,20 @@ import { ServerConfig } from "../Config.ts";
 import { routedPath } from "./Guard.ts";
 import { pathnameOf } from "./Request.ts";
 
-/** Renders the JSON the page reads before its socket opens; `None` injects nothing. */
 export class BootJson extends Context.Service<
   BootJson,
   {
-    /** The boot data as JSON text, rendered for one page load. */
     readonly render: Effect.Effect<Option.Option<string>>;
   }
 >()("cairn/server/http/Static/BootJson") {
-  /** Injects nothing: the page fetches everything over the socket. */
   static readonly layerNone = Layer.succeed(
     BootJson,
     BootJson.of({ render: Effect.succeedNone })
   );
 }
 
-/** The id of the script element carrying the boot JSON. */
 export const BOOT_JSON_ELEMENT_ID = "cairn-boot";
 
-/**
- * The page's Content-Security-Policy. Scripts, styles, fonts and workers come only from Cairn
- * itself and nothing inline runs (the boot JSON is `application/json`, which is data, not script).
- * effect/ui and shiki set inline styles through the CSSOM, which CSP does not govern. Images may be
- * Cairn's own files, composer thumbnails (blob:) and user images (data:). The socket is
- * same-origin; the ws: source is named too, for browsers whose 'self' does not cover it.
- */
 export const contentSecurityPolicy = (origin: string) =>
   [
     "default-src 'self'",
@@ -67,10 +47,8 @@ export const contentSecurityPolicy = (origin: string) =>
 
 const IMMUTABLE = "private, max-age=31536000, immutable";
 
-/** Paths that belong to the server; the page never answers for them. */
 const RESERVED_PREFIXES = ["/api", "/ws", "/_cairn", "/oauth"];
 
-/** The reserved prefix a path falls under, read as the router reads it (`routedPath`). */
 const reservedPrefixOf = (pathname: string) => {
   const routed = routedPath(pathname);
 
@@ -84,7 +62,6 @@ const reservedPrefixOf = (pathname: string) => {
 const acceptsHtml = (request: HttpServerRequest.HttpServerRequest) =>
   request.headers.accept?.toLowerCase().includes("text/html") === true;
 
-/** A JSON 404 in the shape of the protocol's `NotFound` codes. */
 const apiNotFound = HttpServerResponse.jsonUnsafe(
   {
     code: "not_found",
@@ -99,7 +76,6 @@ const LINE_SEPARATOR = String.fromCodePoint(0x20_28);
 
 const PARAGRAPH_SEPARATOR = String.fromCodePoint(0x20_29);
 
-/** Escapes JSON for an HTML script element, so no `</script>` or `<!--` can close it. */
 const escapeForScript = (json: string) =>
   json
     .replaceAll("<", "\\u003c")
@@ -108,7 +84,6 @@ const escapeForScript = (json: string) =>
     .replaceAll(LINE_SEPARATOR, "\u2028")
     .replaceAll(PARAGRAPH_SEPARATOR, "\u2029");
 
-/** Puts the boot JSON just before `</head>`; a page without a head gets it first. */
 export const injectBootJson = (html: string, json: string) => {
   const element = `<script id="${BOOT_JSON_ELEMENT_ID}" type="application/json">${escapeForScript(json)}</script>`;
   const head = html.indexOf("</head>");
@@ -118,10 +93,6 @@ export const injectBootJson = (html: string, json: string) => {
     : `${html.slice(0, head)}${element}${html.slice(head)}`;
 };
 
-/**
- * `GET /*` for the web build, and a JSON 404 for any method under `/api`. Needs `ServerConfig`,
- * `BootJson` and the platform's `FileSystem`, `Path` and `HttpPlatform`.
- */
 export const StaticRoutes = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig;

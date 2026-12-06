@@ -1,8 +1,3 @@
-// Text extraction in its worker: a text PDF keeps its pages in order, a two-column page keeps both
-// columns, a PDF with no text layer answers empty text, a DOCX is read, a ZIP bomb DOCX is refused
-// before `mammoth` opens it, a damaged PDF is unreadable, and an extraction past its deadline ends
-// with its worker terminated.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -120,7 +115,6 @@ describe("text extraction", () => {
         Effect.forkChild
       );
 
-      // The worker cannot answer before the clock moves: the test clock passes 15 s at once.
       yield* Effect.yieldNow;
       yield* TestClock.adjust(Duration.seconds(16));
 

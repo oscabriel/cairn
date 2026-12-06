@@ -1,25 +1,3 @@
-// A subagent's shell row (ADR 0028). The child's conversation is created inside pi-durable's commit,
-// but its `ThreadShell` row lives in `cairn.sqlite`, another store, so the row is a repair, not part
-// of that commit: one fiber answers each `ThreadEnsured` that names a parent with `ThreadCreate`, and
-// a boot repair does the same for every child conversation without a row. The command id is the
-// child's thread id, so a repeat (the fiber after a crash, then the boot repair) lands once; a row
-// that exists already is left as it is. The row takes its project from the parent's row, its
-// branch and worktree from the child's own worktree when it has one (else the parent's row's), a
-// fallback title (the brief's description, else its workflow node's label), its model from the dispatch record (a workflow node, which
-// has no registry item, from its node in the parent's `cairn.workflows`, which gives its thinking
-// level too), its mode from the child's link, and a `lineage` naming the parent and the root. The
-// sidebar hides a row with a lineage (`isSubagentThread`), the projector sets its parent's tally
-// from the registry, and the shell refuses to settle, snooze, pin or archive it, or to settle its
-// parent while it works.
-//
-// A child is named as a launched thread is (`ThreadTitles`): the same fiber answers a child's first
-// user `MessageCommitted` (its brief, or its node's prompt with the node's label as context) by
-// asking the title model off the event loop and committing one `ThreadRename` under a command id
-// derived from the child's thread id (`titleChild`). A receipt for it, or a title that is no longer
-// the fallback, asks nothing, so a child is named at most once and a user's rename wins; a kill
-// mid-generation commits nothing and the fallback stays. A second boot repair names the rows made
-// before children were titled, still titled `CHILD_TITLE`, from their first user message.
-
 import { CommandId, EntryId, ThreadId } from "@cairn/protocol/Ids";
 import { ModelRef, ThinkingLevel } from "@cairn/protocol/Models";
 import type { RuntimeMode } from "@cairn/protocol/Policy";
@@ -65,27 +43,19 @@ import { derivedCommandId } from "../threads/ThreadLaunch.ts";
 import { placeholderTitle, ThreadTitles } from "../threads/ThreadTitles.ts";
 import { conversationOf } from "./Delivery.ts";
 
-/** How many conversations the boot repair reads per page. */
 const SCAN_PAGE = 200;
 
-/** What a child's row is made from, read from pi-durable. */
 export interface ChildRowSource {
   readonly threadId: ThreadId;
   readonly lineage: ThreadLineage;
-  /** Shown until the generated title arrives (`fallbackTitle`). */
   readonly title: string;
-  /** A workflow node's label, which its generated title is asked with. */
   readonly label: Option.Option<string>;
-  /** The dispatched model; none when the record names none, and the parent's is used. */
   readonly model: Option.Option<ModelRef>;
-  /** A workflow node's own level; none takes the parent's (a dispatched subagent's row). */
   readonly thinkingLevel: Option.Option<ThinkingLevel>;
   readonly runtimeMode: RuntimeMode;
-  /** The child's own worktree (a writer's); none for a shared child, on its parent's. */
   readonly worktree: Option.Option<ChildWorktree>;
 }
 
-/** The title of a child row with nothing better to show, and of the rows made before titles. */
 export const CHILD_TITLE = "Subagent";
 
 const nonEmpty = (value: string | undefined): Option.Option<string> =>
@@ -93,11 +63,6 @@ const nonEmpty = (value: string | undefined): Option.Option<string> =>
     ? Option.some(value)
     : Option.none();
 
-/**
- * The part of a registry item's `dispatch` record a row reads: the protocol's `DispatchRecord`'s
- * resolved model, and only that, so a record whose other fields a client could not read still
- * gives the row its model.
- */
 const DispatchedModel = DispatchRecord.mapFields(
   Struct.pick(["resolved"])
 ).mapFields(
@@ -110,20 +75,14 @@ const decodeDispatched = Schema.decodeUnknownOption(DispatchedModel);
 
 const decodeWorktree = Schema.decodeUnknownOption(ChildWorktree);
 
-/** The model a decoded dispatch names, when it is a real one. */
 const realModel = (dispatched: typeof DispatchedModel.Type) =>
   Option.some(dispatched.resolved.model).pipe(
     Option.filter((model) => model.provider !== "unknown")
   );
 
-/** The dispatched model, when the record names a real one. */
 const dispatchedModel = (dispatch: Schema.Json | undefined) =>
   Option.flatMap(decodeDispatched(dispatch), realModel);
 
-/**
- * The part of a parent's `cairn.workflows` a row reads: each node's child, model, level, effort
- * and label, as the protocol's `NodeRecord` has them.
- */
 const NodeLedger = Schema.Struct({
   items: Schema.Record(
     Schema.String,
@@ -153,7 +112,6 @@ const decodeModel = Schema.decodeUnknownOption(ModelRef);
 
 const isThinkingLevel = Schema.is(ThinkingLevel);
 
-/** The node in `ledger` whose child is `threadId`. */
 const nodeOf = (ledger: Option.Option<NodeLedger>, threadId: ThreadId) =>
   Option.flatMap(ledger, ({ items }) =>
     Option.fromUndefinedOr(
@@ -163,18 +121,11 @@ const nodeOf = (ledger: Option.Option<NodeLedger>, threadId: ThreadId) =>
     )
   );
 
-/** What a workflow node's child runs on: its model and thinking level. */
 export interface NodeRun {
   readonly model: ModelRef;
   readonly thinkingLevel: ThinkingLevel;
 }
 
-/**
- * What a workflow node's child runs on: its node's resolved model and the level its row recorded,
- * from the parent's `cairn.workflows` (`ledger`); a row written before the level was recorded falls
- * back to its effort, and one with neither runs at the model's default level, pi's
- * (`PI_DEFAULT_THINKING`), as a new thread does. None when no node names `threadId` as its child.
- */
 export const workflowNodeRun = (
   ledger: Option.Option<NodeLedger>,
   threadId: ThreadId
@@ -191,15 +142,9 @@ export const workflowNodeRun = (
     )
   );
 
-/** A workflow node's label, the context its child's title is generated with. */
 const nodeLabel = (ledger: Option.Option<NodeLedger>, threadId: ThreadId) =>
   Option.flatMap(nodeOf(ledger, threadId), (node) => nonEmpty(node.label));
 
-/**
- * The title a child's row shows until its generated title arrives, and keeps when none does: the
- * brief's description, else its workflow node's label, cut as a thread's placeholder is; else
- * `CHILD_TITLE`.
- */
 const fallbackTitle = (
   description: Option.Option<string>,
   label: Option.Option<string>
@@ -212,7 +157,6 @@ const fallbackTitle = (
     }
   );
 
-/** The row's model and level: the dispatch record's model, else its workflow node's run. */
 const modelAndLevel = (
   dispatched: Option.Option<ModelRef>,
   node: () => Option.Option<NodeRun>
@@ -232,7 +176,6 @@ const modelAndLevel = (
     },
   });
 
-/** A child conversation's row source; none for a conversation that is not a subagent. */
 export const childRowSource = (
   session: BrainSession,
   conversationId: ConversationId
@@ -290,14 +233,12 @@ export const childRowSource = (
     });
   });
 
-/** What a seam-read row source reads of a child's `cairn.child`: the protocol's `ChildDocument`. */
 const decodeLink = Schema.decodeUnknownOption(
   ChildDocument.mapFields(
     Struct.pick(["key", "parentThreadId", "rootThreadId", "permissionMode"])
   )
 );
 
-/** What a seam-read row source reads of the parent's registry item; of its dispatch, the model. */
 const decodeItem = Schema.decodeUnknownOption(
   SubagentRecord.mapFields(
     Struct.pick(["description", "dispatch", "worktree"])
@@ -308,11 +249,6 @@ const decodeItems = Schema.decodeUnknownOption(
   Schema.Struct({ items: Schema.Record(Schema.String, Schema.Json) })
 );
 
-/**
- * A child's row source read through the seam (`HarnessSeam.document`), as the stream projects its
- * `cairn.child` and its parent's `cairn.subagents`: the scripted harness's, which has no pi-durable
- * session to read. None for a thread that is not a subagent.
- */
 export const seamRowSource = Effect.fn("SubagentRows.seamRowSource")(function* (
   threadId: ThreadId
 ) {
@@ -368,10 +304,6 @@ export const seamRowSource = Effect.fn("SubagentRows.seamRowSource")(function* (
   });
 });
 
-/**
- * Makes a child's row once. Nothing for a child that has a row, or whose parent has none (a parent
- * deleted from the shell keeps its children out of it too).
- */
 export const ensureChildRow = Effect.fn("SubagentRows.ensureChildRow")(
   function* (source: ChildRowSource) {
     const rows = yield* ThreadRows;
@@ -391,7 +323,6 @@ export const ensureChildRow = Effect.fn("SubagentRows.ensureChildRow")(
 
     yield* sink.commitCommand(
       ThreadCreate.make({
-        // Derived from the thread, so a repeat lands on the stored receipt.
         commandId: CommandId.make(source.threadId),
         threadId: source.threadId,
         projectId: shell.projectId,
@@ -425,10 +356,6 @@ export const ensureChildRow = Effect.fn("SubagentRows.ensureChildRow")(
   }
 );
 
-/**
- * Logs a row or a title that could not be made (the boot repair tries a row again at the next
- * boot): none then.
- */
 const logged = <A, E extends { readonly message: string }, R>(
   threadId: string,
   effect: Effect.Effect<A, E, R>,
@@ -447,19 +374,9 @@ const logged = <A, E extends { readonly message: string }, R>(
     Effect.option
   );
 
-/** The rename a child's generated title commits under: one per child, so a repeat lands once. */
 const titleCommandId = (threadId: ThreadId) =>
   derivedCommandId(CommandId.make(threadId), "title");
 
-/**
- * Names a child from what it was asked to do (`message`, its first input), as a launch names a
- * thread from its first message (`ThreadTitles`), with its workflow node's label as context. At
- * most once per child: nothing once its title rename has a receipt, or when the row's title is
- * neither its fallback nor `CHILD_TITLE` (a user's rename wins). No model title leaves the
- * fallback; a row still titled `CHILD_TITLE` (one made before titles) takes the fallback then,
- * under the same rename, so it is not asked again. A kill mid-generation commits nothing, and the
- * row keeps the title it had. True when it renamed the row.
- */
 export const titleChild = Effect.fn("SubagentRows.titleChild")(function* (
   threadId: ThreadId,
   message: string
@@ -523,7 +440,6 @@ export const titleChild = Effect.fn("SubagentRows.titleChild")(function* (
   return true;
 });
 
-/** A projected user entry's text: its text parts. */
 const decodeUserMessage = Schema.decodeUnknownOption(
   Schema.Struct({
     role: Schema.Literal("user"),
@@ -541,10 +457,8 @@ const decodeUserMessage = Schema.decodeUnknownOption(
 
 const USER_KINDS: ReadonlySet<string> = new Set(["pi.user", "cairn.user"]);
 
-/** How many entries the title repair reads per history page. */
 const HISTORY_PAGE = 200;
 
-/** The text of a child's first user message, read back through its history; "" when none. */
 const firstUserMessage = Effect.fn("SubagentRows.firstUserMessage")(function* (
   threadId: ThreadId
 ) {
@@ -586,13 +500,8 @@ const firstUserMessage = Effect.fn("SubagentRows.firstUserMessage")(function* (
   }
 });
 
-/** How many rows the title repair names at once. */
 const RETITLE_CONCURRENCY = 4;
 
-/**
- * The boot repair for rows made before children were titled: every child row still titled
- * `CHILD_TITLE` is named from its first user message (`titleChild`), at most once each.
- */
 export const retitleSubagentRows = Effect.gen(function* () {
   const rows = yield* ThreadRows;
 
@@ -624,10 +533,6 @@ export const retitleSubagentRows = Effect.gen(function* () {
   );
 });
 
-/**
- * The boot repair: a row for every child conversation that has none. Nothing without pi-durable
- * (the scripted brain's children never outlive a process).
- */
 export const repairSubagentRows = Effect.gen(function* () {
   const found = yield* Effect.serviceOption(Brain);
 
@@ -668,12 +573,6 @@ export const repairSubagentRows = Effect.gen(function* () {
   );
 });
 
-/**
- * The fiber that makes each child's row as its creating commit lands: it answers every
- * `ThreadEnsured` naming a parent, for as long as the scope lives; without pi-durable (the scripted
- * harness) it reads each child through the seam (`seamRowSource`). Leaves
- * `HarnessSeam`, `ThreadRows` and `EventSink` to the composition root.
- */
 export const SubagentRows = Layer.effectDiscard(
   Effect.gen(function* () {
     const harness = yield* HarnessSeam;
@@ -684,7 +583,6 @@ export const SubagentRows = Layer.effectDiscard(
     >();
 
     const naming = yield* FiberMap.make<ThreadId>();
-    // Children this process has asked a title for, so a later input does not ask again.
     const asked = new Set<ThreadId>();
 
     const sourceOf = (event: {
@@ -692,7 +590,6 @@ export const SubagentRows = Layer.effectDiscard(
       readonly conversationId: number;
     }) =>
       Option.match(brain, {
-        // The scripted harness has no pi-durable session: its child reads through the seam.
         onNone: () => seamRowSource(event.threadId),
         onSome: (found) =>
           Effect.flatMap(found.session, (session) =>
@@ -715,7 +612,6 @@ export const SubagentRows = Layer.effectDiscard(
         })
       ).pipe(Effect.provideContext(context));
 
-    // A child's first input names it, off the event loop: the title model takes seconds.
     const onUserMessage = (event: {
       readonly threadId: ThreadId;
       readonly text: string;
@@ -760,8 +656,6 @@ export const SubagentRows = Layer.effectDiscard(
         ? onUserMessage(event)
         : Effect.void;
     }).pipe(
-      // The brain's shutdown interrupts the fiber with its scope: that end is expected, and only
-      // an end the scope did not ask for (the event stream failed or completed) is a warning.
       Effect.onExit((exit) =>
         Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
           ? Effect.logDebug("subagent row fiber stopped with the brain").pipe(

@@ -1,9 +1,3 @@
-// The spend feed and ledger over a real pi-durable Harness (pi-ai's faux provider, registered as
-// the Claude bridge, so every response records zero cost and is priced as its `anthropic` twin):
-// each commit's reading carries the response it appended; `responses` cut at a commit leaves out
-// later ones; and a fork starts at zero and is not double counted (J-spend). Its parent's
-// responses, which the fork's history shows, are the parent's alone.
-
 import { ConversationId, EntryId, ThreadId } from "@cairn/protocol/Ids";
 import { SpendScope } from "@cairn/protocol/Spend";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -38,7 +32,6 @@ const context = BACKGROUND_CONTEXT;
 
 const MODEL = { provider: "claude-bridge", modelId: "claude-haiku-5-5" };
 
-/** A Harness whose bridge model answers every request, over memory storage. */
 const openHarness = Effect.gen(function* () {
   const models = spendCatalog();
 
@@ -78,7 +71,6 @@ const openHarness = Effect.gen(function* () {
   return { harness, storage, models };
 });
 
-/** `Brain` over one open Harness, as the feed reads it. */
 const brainOver = (session: BrainSession) =>
   Layer.mock(Brain)({
     session: Effect.succeed(session),
@@ -187,12 +179,10 @@ describe("SpendFeed over a real Harness", () => {
           forkResponses.every((response) => response.modelKey === BRIDGE_KEY)
         );
 
-        // A fork's `pi.usage` holds its own response only.
         const forkTotals = current.get(forkId)?.totals.models.get(BRIDGE_KEY);
 
         assert.strictEqual(forkTotals?.input, forkResponses[0]?.usage.input);
 
-        // Cut at the first response's commit, the second is left out.
         const [first] = parentResponses;
 
         assert.isDefined(first);
@@ -214,7 +204,6 @@ describe("SpendFeed over a real Harness", () => {
           [first.entryId]
         );
 
-        // The ledger: every response priced once, the fork's parent's not again.
         const ledger = Context.get(services, SpendLedger);
 
         yield* Effect.sleep("30 millis");
@@ -237,13 +226,11 @@ describe("SpendFeed over a real Harness", () => {
         );
         assert.strictEqual(spend.byModel[BRIDGE_KEY]?.basis, "list_on_plan");
 
-        // A reconcile over the same store changes nothing.
         assert.strictEqual((yield* ledger.reconcile).rebuilt, 0);
       }).pipe(Effect.scoped)
   );
 });
 
-/** A ledger node with a child thread, as the brain writes it; `model` is what it asked for. */
 const ledgerNode = (
   id: string,
   model: string,
@@ -281,7 +268,6 @@ const ledgerNode = (
   error: null,
 });
 
-/** A `cairn.workflows` ledger with one running workflow over `nodes`. */
 const ledgerOf = (
   nodes: ReadonlyArray<WorkflowItemState["nodes"][string]>
 ): WorkflowsState => ({
@@ -327,8 +313,6 @@ describe(workflowChildThreads, () => {
     const first = "019a0000-0000-7000-8000-000000000001";
     const second = "019a0000-0000-7000-8000-000000000002";
 
-    // The brain writes the launching thread's model unchecked, and a catalog refreshed from a
-    // provider can hold an id the spec pattern does not take (here with a space).
     const ledger = ledgerOf([
       ledgerNode("n-1", "faux/scripted", first),
       ledgerNode("n-2", "lmstudio/qwen 2.5:high", second),

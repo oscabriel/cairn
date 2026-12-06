@@ -1,9 +1,3 @@
-// The card (the surfaces note's Card: a header line, a body and a semantic left rule): the
-// frame a brief, a question, a launch approval, a subagent and an artifact are drawn in. The rule's
-// tone says what the card is waiting on; the header carries the same meaning in words (a status
-// chip), so the rule is never the only sign. A card can go without the rule (`rule: false`): the
-// request card does (the user, 2026-11-10), and its status chip says what it waits on.
-
 import type { Html } from "effect/ui/html";
 
 import type { Child } from "./Child.ts";
@@ -12,28 +6,21 @@ import { classNames } from "./ClassNames.ts";
 import type { Tone } from "./Tone.ts";
 import { TONE_RULE } from "./Tone.ts";
 
-/** What a card shows. */
 export interface CardContent<Msg = never, R = never> {
-  /** The rule's tone; `neutral` for a card that waits on nothing. */
   readonly tone: Tone;
-  /** Whether the tone's left rule is drawn; drawn unless `false`. */
   readonly rule?: boolean | undefined;
   readonly title: string;
-  /** Beside the title: a status chip, a time, a menu button. */
   readonly aside: ReadonlyArray<Child<Msg, R>>;
   readonly body: ReadonlyArray<Child<Msg, R>>;
-  /** Actions at the foot, primary last; none for a card that only informs. */
   readonly actions: ReadonlyArray<Child<Msg, R>>;
 }
 
-/** The class string of a card with a `tone` rule, or with none when `rule` is false. */
 export const cardClass = (tone: Tone, rule = true): string =>
   classNames(
     "flex w-full min-w-0 flex-col gap-(--space-3) rounded-(--radius-medium) border border-stroke-1 bg-surface-raised p-(--space-4) text-ink-1 shadow-(--elevation-1)",
     rule ? `border-l-3 ${TONE_RULE[tone]}` : ""
   );
 
-/** A card: header line, body and actions, with its tone's left rule. */
 export const card = <Msg, R = never>(
   h: Html.H<Msg>,
   content: CardContent<Msg, R>,
@@ -64,7 +51,6 @@ export const card = <Msg, R = never>(
     );
 };
 
-/** The card's body as label and value pairs (the brief's fields), in order. */
 export const recordLines = <Msg>(
   h: Html.H<Msg>,
   lines: ReadonlyArray<readonly [string, string]>
@@ -81,5 +67,4 @@ export const recordLines = <Msg>(
       ])
     );
 
-/** The card's body text as one paragraph. */
 export const cardText = <Msg>(h: Html.H<Msg>, text: string) => h.p(text);

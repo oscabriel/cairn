@@ -1,8 +1,3 @@
-// The wave 3 turn-content order, end to end on a real pi-durable brain over the faux model: one
-// turn carrying a `$skill` reference and a 3-page PDF runs the production stages (text, skill
-// expansion, attachments) and reaches the model as pi's skill block followed by the PDF's text,
-// recorded as exactly one `cairn.user` entry.
-
 import os from "node:os";
 
 import {
@@ -58,7 +53,6 @@ import { makeFixtureHome } from "../skills/SkillsTestKit.ts";
 import { TurnContent } from "./TurnContent.ts";
 import { TurnContentLive } from "./TurnContentStages.ts";
 
-// The pi-durable brain below builds the brain's own pi setup: an empty one, never the user's.
 isolatePiSetup();
 
 const NONCES = ["heron-5821", "quartz-1907", "lantern-4466"];
@@ -81,7 +75,6 @@ const reply = (text: string): AssistantMessage => ({
   timestamp: 0,
 });
 
-/** The production stages over the brain, the shell store, the upload stack and the fixture's project skills. */
 const stack = (dir: string, userSkills: string) =>
   TurnContentLive.pipe(
     Layer.provideMerge(attachmentServices),
@@ -248,8 +241,6 @@ describe("turn content, every stage in order", () => {
 
           const [skillText = "", pdfText = ""] = texts;
 
-          // pi's skill block (judged byte for byte by SkillExpansionStage.test.ts), the project's
-          // `shared` skill, with the typed text after it.
           assert.isTrue(
             skillText.startsWith(
               `<skill name="shared" location="${fixture.project}/.agents/skills/shared/SKILL.md">`

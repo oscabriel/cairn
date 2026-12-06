@@ -1,10 +1,3 @@
-// Judges the brain store's guard against pi-durable's one-way migrations: a store last opened by
-// another pi-durable version is copied before this one opens it, the copy is a sound SQLite file
-// holding the old data, and an unchanged version copies nothing. Then the daily rolling copy's
-// cadence on the `TestClock`: a copy at the first boot and one a day after, three kept, and a
-// restart that finds a fresh copy on disk waits for it to age while one that finds a stale copy
-// copies at once.
-
 import {
   mkdirSync,
   mkdtempSync,
@@ -34,7 +27,6 @@ const decodeSidecar = Schema.decodeUnknownSync(
 const storeIn = (dataDir: string) =>
   BrainStore.layer.pipe(Layer.provide(BrainConfig.layerFrom(dataDir)));
 
-/** Opens the store, writes one conversation through pi-durable and closes it. */
 const seed = (dataDir: string) =>
   Effect.gen(function* () {
     const store = yield* BrainStore;
@@ -55,19 +47,16 @@ const seed = (dataDir: string) =>
     });
   }).pipe(Effect.provide(storeIn(dataDir)));
 
-/** The copies made before a version change; the daily rolling copies are left out. */
 const backups = (dataDir: string) =>
   readdirSync(path.join(dataDir, "backups"))
     .filter((name) => !name.startsWith("brain-daily-"))
     .toSorted();
 
-/** The daily rolling copies, oldest first. */
 const dailies = (dataDir: string) =>
   readdirSync(path.join(dataDir, "backups"))
     .filter((name) => name.startsWith("brain-daily-"))
     .toSorted();
 
-/** A daily copy's name for a moment `hours` after `start`. */
 const dailyAt = (start: DateTime.Utc, hours: number) =>
   `brain-daily-${DateTime.formatIso(
     DateTime.addDuration(start, Duration.hours(hours))
@@ -75,7 +64,6 @@ const dailyAt = (start: DateTime.Utc, hours: number) =>
     .replaceAll(":", "-")
     .replace(/\.\d+Z$/u, "Z")}.sqlite`;
 
-/** A data folder holding a small SQLite store and a sidecar for the installed pi-durable. */
 const storeWithoutCopies = () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), "cairn-store-daily-"));
   const store = new DatabaseSync(path.join(dataDir, "brain.sqlite"));
@@ -87,17 +75,12 @@ const storeWithoutCopies = () => {
   return dataDir;
 };
 
-/**
- * Waits, in real time, for the daily copies to be `expected`: a copy is a real SQLite backup, which
- * the `TestClock` does not wait for. Answers what is there when they match or after two seconds times the test slack.
- */
 const dailiesBecome = (dataDir: string, expected: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     for (let attempt = 0; attempt < slackenedTries(200); attempt += 1) {
       const found = dailies(dataDir);
 
       if (found.join("\n") === expected.join("\n")) {
-        // One more beat, so the tick that wrote them has pruned and gone back to sleep.
         yield* TestClock.withLive(Effect.sleep("20 millis"));
 
         return dailies(dataDir);
@@ -109,7 +92,6 @@ const dailiesBecome = (dataDir: string, expected: ReadonlyArray<string>) =>
     return dailies(dataDir);
   });
 
-/** Moves the clock on `hours` an hour at a time, each tick settling before the next. */
 const passHours = (hours: number) =>
   Effect.gen(function* () {
     for (let hour = 0; hour < hours; hour += 1) {
@@ -129,7 +111,6 @@ describe("brain store", () => {
         "a new store has nothing to copy"
       );
 
-      // As if the store was last opened by pi-durable 1.3.0 on schema 1.
       writeFileSync(
         path.join(dataDir, SIDECAR_FILE),
         JSON.stringify({ piDurableVersion: "1.3.0", sqliteSchemaVersion: 1 })
@@ -171,7 +152,6 @@ describe("brain store", () => {
         copy.close();
       }
 
-      // The sidecar now names the installed version, so the next open copies nothing.
       const sidecar = decodeSidecar(
         readFileSync(path.join(dataDir, SIDECAR_FILE), "utf-8")
       );
@@ -232,7 +212,6 @@ describe("brain store", () => {
         );
 
         const start = yield* DateTime.now;
-        // A copy from before the rolling copy moved to `db/RollingCopy.ts`, and a fresh one.
         const older = "brain-daily-2026-11-08-2026-11-08T05-01-10Z.sqlite";
         const fresh = dailyAt(start, -2);
 

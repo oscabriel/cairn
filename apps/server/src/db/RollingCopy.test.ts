@@ -1,7 +1,3 @@
-// Judges the rolling copy's own edges on the `TestClock`: a second copy folder that hangs instead of
-// failing (as a NAS share that stopped answering does) holds neither the event loop nor the local
-// daily copy, and a copy stamped ahead of the clock never holds the next one back.
-
 import { execFileSync } from "node:child_process";
 import {
   closeSync,
@@ -23,7 +19,6 @@ import { startRollingCopy } from "./RollingCopy.ts";
 
 const PREFIX = "store-daily-";
 
-/** A copy's name for a moment `hours` after `start`. */
 const copyAt = (start: DateTime.Utc, hours: number) =>
   `${PREFIX}${DateTime.formatIso(
     DateTime.addDuration(start, Duration.hours(hours))
@@ -31,7 +26,6 @@ const copyAt = (start: DateTime.Utc, hours: number) =>
     .replaceAll(":", "-")
     .replace(/\.\d+Z$/u, "Z")}.sqlite`;
 
-/** A data folder with a store and an empty backups folder. */
 const dataFolder = () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), "cairn-rolling-copy-"));
 
@@ -41,16 +35,11 @@ const dataFolder = () => {
   return dataDir;
 };
 
-/** The finished copies in `folder`, oldest first. */
 const copiesIn = (folder: string) =>
   readdirSync(folder)
     .filter((name) => name.startsWith(PREFIX) && name.endsWith(".sqlite"))
     .toSorted();
 
-/**
- * Waits, in real time, up to two seconds times the test slack for `check` to hold; answers
- * whether it did.
- */
 const eventually = (check: () => boolean) =>
   Effect.gen(function* () {
     for (let attempt = 0; attempt < slackenedTries(200); attempt += 1) {
@@ -64,7 +53,6 @@ const eventually = (check: () => boolean) =>
     return check();
   });
 
-/** Moves the clock on `hours` an hour at a time, each tick settling before the next. */
 const passHours = (hours: number) =>
   Effect.gen(function* () {
     for (let hour = 0; hour < hours; hour += 1) {
@@ -73,7 +61,6 @@ const passHours = (hours: number) =>
     }
   });
 
-/** The rolling copy of `<dataDir>/store.sqlite`, whose copy writes a plain file. */
 const rollingCopyOf = (dataDir: string, copyDir: Option.Option<string>) =>
   startRollingCopy({
     source: path.join(dataDir, "store.sqlite"),
@@ -100,15 +87,11 @@ describe("rolling copy", () => {
         );
 
         const start = yield* DateTime.now;
-        // The newest copy is a FIFO with no writer: copying it into the second folder blocks in the
-        // file call, as a hard-mounted share that stopped answering does.
         const hanging = path.join(dataDir, "backups", copyAt(start, -1));
 
         mkdirSync(secondFolder);
         execFileSync("mkfifo", [hanging]);
 
-        // Lets the blocked copy finish once the test is over, so no thread stays stuck: on Linux a
-        // FIFO opened read-write never blocks and counts as its writer (fifo(7)).
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             closeSync(openSync(hanging, "r+"));
@@ -163,7 +146,6 @@ describe("rolling copy", () => {
         );
 
         const start = yield* DateTime.now;
-        // Made at a boot whose clock ran ahead, before time sync set it back.
         const ahead = `${PREFIX}2027-01-01T00-00-00Z.sqlite`;
 
         writeFileSync(path.join(backups, ahead), "copy");

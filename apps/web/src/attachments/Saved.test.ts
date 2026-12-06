@@ -1,7 +1,3 @@
-// Saved attachments and upload retries (T38): an attachment saved longer ago than the brain's sweep
-// of unclaimed uploads is not restored, and an upload URL that expired, is unknown or was already
-// used is worth a new one, while a refusal of the file itself is final.
-
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { describe, expect, it } from "@effect/vitest";
 import { Array, Duration, Effect, Layer, Option, Predicate } from "effect";
@@ -37,10 +33,8 @@ const ref = (id: string) => ({
   sha256: "a".repeat(64),
 });
 
-/** The saved attachments as a tab reads them. */
 const storedSaved = Effect.map(loadSaved, ({ value }) => value);
 
-/** A save of `saved` over `base` by a tab that read storage just now; what storage holds after. */
 const save = (base: SavedAttachments, saved: SavedAttachments) =>
   Effect.flatMap(loadSaved, ({ read }) =>
     Effect.map(
@@ -58,7 +52,6 @@ describe("saved attachments", () => {
 
         yield* save({}, { "thread:t1": [ref("att_a"), ref("att_b")] });
 
-        // `att_b` as a build with another kind of attachment saved it.
         const text = (yield* store.get(SAVED_ATTACHMENTS_KEY)) ?? "";
 
         const newer = text.replace(
@@ -74,7 +67,6 @@ describe("saved attachments", () => {
 
         const kept = yield* store.get(SAVED_ATTACHMENTS_KEY);
 
-        // A removal by id takes it out, though this build cannot decode it.
         yield* save(
           { ...read, "thread:t1": [ref("att_a"), ref("att_b")] },
           read
@@ -118,7 +110,6 @@ describe("saved attachments", () => {
         (yield* storedSaved)["thread:t1"]?.map(({ id }) => id)
       ).toStrictEqual(["att_new"]);
 
-      // A tab still holding the swept one does not write it back.
       const held = {
         "thread:t1": [ref("att_old"), ref("att_new")],
       };
@@ -132,7 +123,6 @@ describe("saved attachments", () => {
   );
 });
 
-/** The storage Commands as they run, and the brain's two as fakes that reach nothing. */
 const commandLayers = Layer.mergeAll(
   SaveReady.layer,
   LoadSaved.layer,
@@ -149,20 +139,17 @@ const commandLayers = Layer.mergeAll(
   )
 );
 
-/** One Command's Message, as the runtime would answer it; an interrupt answers none. */
 const answerOf = (command: UpdateReturn["commands"][number]) =>
   Predicate.isTagged(command, "Effect")
     ? Effect.asSome(command.effect)
     : Effect.succeedNone;
 
-/** Runs every Command the tray issued (its saves among them), as the runtime would, in order. */
 const runSaves = (result: { readonly commands: UpdateReturn["commands"] }) =>
   Effect.forEach(result.commands, answerOf).pipe(
     Effect.map(Array.getSomes),
     Effect.provide(commandLayers)
   );
 
-/** The store as it is now, but refusing every write, as a full localStorage does. */
 const refusingStore = Effect.gen(function* () {
   const store = yield* KeyValueStore.KeyValueStore;
 
@@ -179,7 +166,6 @@ const refusingStore = Effect.gen(function* () {
   });
 });
 
-/** `tab` once `answers` arrived, in order, with `context`'s draft open. */
 const answeredIn = (
   tab: Model,
   answers: ReadonlyArray<Message>,
@@ -194,7 +180,6 @@ const answeredIn = (
   return model;
 };
 
-/** The local id of the ready item holding attachment `id`. */
 const localIdOf = (tab: Model, id: string) =>
   tab.items.find(
     ({ status }) => AttachmentStatus.is("Ready")(status) && status.ref.id === id
@@ -222,7 +207,6 @@ describe("saved attachments in two tabs", () => {
     "show the attachments another tab saved, and drop the ones it removed",
     () =>
       Effect.gen(function* () {
-        /** `tab` told another tab wrote, after its save (which reads storage) answered. */
         const hear = (tab: Model) =>
           Effect.gen(function* () {
             const told = update(
@@ -281,7 +265,6 @@ describe("saved attachments in two tabs", () => {
             ? restored.model
             : update(restored.model, { draftKey: Option.none() }, answer).model;
 
-        // Tab B read storage before tab A's write landed, so its own write leaves A's out.
         yield* store.remove(SAVED_ATTACHMENTS_KEY);
         yield* runSaves(
           restore({ ...initial, loaded: true }, "thread:b", [ref("att_b")])
@@ -321,7 +304,6 @@ describe("saved attachments in one tab", () => {
       Effect.gen(function* () {
         const inA = { draftKey: Option.some("thread:a") };
 
-        /** `tab` once `answers` arrived, in order. */
         const answered = (tab: Model, answers: ReadonlyArray<Message>) => {
           let model = tab;
 
@@ -332,15 +314,12 @@ describe("saved attachments in one tab", () => {
           return model;
         };
 
-        // One attachment ready and saved: the tab and storage agree.
         const first = restore({ ...initial, loaded: true }, "thread:a", [
           ref("att_a"),
         ]);
 
         const saved = answered(first.model, yield* runSaves(first));
 
-        // A second one is ready, and its save is on its way when the send clears the tray (the
-        // upload that releases a waiting send does both in one update).
         const second = restore(saved, "thread:a", [ref("att_b")]);
         const sent = clearSent(second.model, "thread:a");
 
@@ -357,7 +336,6 @@ describe("saved attachments in one tab", () => {
       }).pipe(Effect.provide(KeyValueStore.layerMemory))
   );
 
-  /** The tray without its one attachment: sent, or removed with its x. */
   const leaves = {
     sent: (tab: Model) => clearSent(tab, "thread:a"),
     removed: (tab: Model) =>
@@ -375,7 +353,6 @@ describe("saved attachments in one tab", () => {
         const inA = { draftKey: Option.some("thread:a") };
         const store = yield* KeyValueStore.KeyValueStore;
 
-        /** Storage that refuses every write, as a full localStorage does. */
         const full = KeyValueStore.make({
           ...store,
           set: (key) =>
@@ -388,7 +365,6 @@ describe("saved attachments in one tab", () => {
             ),
         });
 
-        /** `tab` once `answers` arrived, in order. */
         const answered = (tab: Model, answers: ReadonlyArray<Message>) => {
           let model = tab;
 
@@ -399,14 +375,12 @@ describe("saved attachments in one tab", () => {
           return model;
         };
 
-        // One attachment ready and saved: the tab and storage agree.
         const first = restore({ ...initial, loaded: true }, "thread:a", [
           ref("att_a"),
         ]);
 
         const saved = answered(first.model, yield* runSaves(first));
 
-        // The save that takes it out is refused.
         const left = leaves[how](saved);
 
         const refused = answered(
@@ -416,7 +390,6 @@ describe("saved attachments in one tab", () => {
           )
         );
 
-        // Any later save, here one asked because another tab wrote, writes the removal again.
         const told = update(refused, inA, Message.ChangedStoredAttachments());
         const tab = answered(told.model, yield* runSaves(told));
         const stored = yield* storedSaved;
@@ -435,7 +408,6 @@ describe("saved attachments in one tab", () => {
         const inA = { draftKey: Option.some("thread:a") };
         const store = yield* KeyValueStore.KeyValueStore;
 
-        /** Storage that refuses every write, as a full localStorage does. */
         const full = KeyValueStore.make({
           ...store,
           set: (key) =>
@@ -448,7 +420,6 @@ describe("saved attachments in one tab", () => {
             ),
         });
 
-        /** `tab` once `answers` arrived, in order. */
         const answered = (tab: Model, answers: ReadonlyArray<Message>) => {
           let model = tab;
 
@@ -459,15 +430,12 @@ describe("saved attachments in one tab", () => {
           return model;
         };
 
-        // One attachment ready and saved: the tab and storage agree.
         const first = restore({ ...initial, loaded: true }, "thread:a", [
           ref("att_a"),
         ]);
 
         const saved = answered(first.model, yield* runSaves(first));
 
-        // S1 takes it out and is refused; S2, asked before S1 answers, adds another and is written,
-        // so storage holds both.
         const left = leaves[how](saved);
         const added = restore(left.model, "thread:a", [ref("att_b")]);
 
@@ -479,7 +447,6 @@ describe("saved attachments in one tab", () => {
 
         const tab = answered(added.model, [...refusedAnswers, ...addedAnswers]);
 
-        // Any later save writes the removal again.
         const told = update(tab, inA, Message.ChangedStoredAttachments());
         const later = answered(told.model, yield* runSaves(told));
         const stored = yield* storedSaved;
@@ -503,7 +470,6 @@ describe("saved attachments in one tab", () => {
         const inA = { draftKey: Option.some("thread:a") };
         const store = yield* KeyValueStore.KeyValueStore;
 
-        /** Storage that refuses every write, as a full localStorage does. */
         const full = KeyValueStore.make({
           ...store,
           set: (key) =>
@@ -516,7 +482,6 @@ describe("saved attachments in one tab", () => {
             ),
         });
 
-        /** `tab` once `answers` arrived, in order. */
         const answered = (tab: Model, answers: ReadonlyArray<Message>) => {
           let model = tab;
 
@@ -527,15 +492,12 @@ describe("saved attachments in one tab", () => {
           return model;
         };
 
-        // One attachment ready and saved: the tab and storage agree.
         const first = restore({ ...initial, loaded: true }, "thread:a", [
           ref("att_a"),
         ]);
 
         const saved = answered(first.model, yield* runSaves(first));
 
-        // The send clears the tray and its save is refused; the turn does not reach the brain, so
-        // the composer puts its attachment back into the same draft. That save changes nothing.
         const sent = clearSent(saved, "thread:a");
 
         const sentAnswers = yield* runSaves(sent).pipe(
@@ -556,7 +518,6 @@ describe("saved attachments in one tab", () => {
           when === "before" ? [...sentAnswers, ...backAnswers] : backAnswers
         );
 
-        // A later save keeps it too.
         const told = update(tab, inA, Message.ChangedStoredAttachments());
         const later = answered(told.model, yield* runSaves(told));
         const stored = yield* storedSaved;
@@ -580,15 +541,12 @@ describe("saved attachments in one tab", () => {
         const inA = { draftKey: Option.some("thread:a") };
         const full = yield* refusingStore;
 
-        // One attachment ready and saved: the tab and storage agree.
         const first = restore({ ...initial, loaded: true }, "thread:a", [
           ref("att_a"),
         ]);
 
         const saved = answeredIn(first.model, yield* runSaves(first), inA);
 
-        // S1 adds `att_b`; before it answers, S2 takes `att_a` out. S1 is refused, S2 is taken
-        // and writes `att_b` back, so storage holds `att_b` alone.
         const added = restore(saved, "thread:a", [ref("att_b")]);
 
         const removedA = update(
@@ -609,7 +567,6 @@ describe("saved attachments in one tab", () => {
           inA
         );
 
-        // Removing `att_b` takes it out of storage too, and its answer does not bring it back.
         const removedB = update(
           tab,
           inA,

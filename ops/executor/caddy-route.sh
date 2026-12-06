@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# caddy-route.sh [--check]: add exec.gneiss.run -> 127.0.0.1:4400 to the live Caddyfile, above the static folders.
-# Backs the Caddyfile up first, validates with Caddy, and reloads. --check validates a candidate without touching the live file.
 set -euo pipefail
 conf=~/caddy/conf
 live=$conf/Caddyfile

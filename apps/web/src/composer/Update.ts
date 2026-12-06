@@ -1,9 +1,3 @@
-// The composer's update. Typing edits the active draft (saved 300 ms after the last change); the
-// selection drives the `/`, `@` and `$` menus; a send validates the draft, empties it at once and
-// hands the turn to the root's outbox once its ids are minted. `inform` is how the root keeps the
-// composer's context current, and it is also where the composer asks the brain for what the
-// context newly needs (models, skills, branches).
-
 import { resolveComposerDispatchMode } from "@cairn/client-logic/ComposerLogic";
 import type {
   FollowUpBehavior,
@@ -92,13 +86,11 @@ import {
 } from "./Models.ts";
 import { MenuAction, menuContents, menuSearchKey } from "./TriggerMenu.ts";
 
-/** A Command the composer runs. */
 export type ComposerCommand = Command.Command<
   Message | Component.Noop,
   ComposerCommands
 >;
 
-/** What the composer sends the attachments component above it. */
 export type ToAttachments = Extract<
   AttachmentsMessage,
   {
@@ -114,10 +106,6 @@ export type ToAttachments = Extract<
   }
 >;
 
-/**
- * What a transition returns: the Model, the Commands to run, the Events for the parent, and the
- * Messages for the attachments component above the composer, in order.
- */
 export interface ComposerStep {
   readonly model: Model;
   readonly commands: ReadonlyArray<ComposerCommand>;
@@ -125,7 +113,6 @@ export interface ComposerStep {
   readonly toAttachments: ReadonlyArray<ToAttachments>;
 }
 
-/** A transition as the helpers below build it: anything but the Model may be left out. */
 interface Out {
   readonly model: Model;
   readonly commands?: ReadonlyArray<ComposerCommand> | undefined;
@@ -133,7 +120,6 @@ interface Out {
   readonly toAttachments?: ReadonlyArray<ToAttachments> | undefined;
 }
 
-/** `out` with every part present. */
 const settled = (out: Out): ComposerStep => ({
   model: out.model,
   commands: out.commands ?? [],
@@ -141,7 +127,6 @@ const settled = (out: Out): ComposerStep => ({
   toAttachments: out.toAttachments ?? [],
 });
 
-/** `first`'s Commands, Events and Messages for the attachments, then `second`'s, on `second`'s Model. */
 const andThen = (first: Out, second: Out): Out => {
   const before = settled(first);
   const after = settled(second);
@@ -154,7 +139,6 @@ const andThen = (first: Out, second: Out): Out => {
   };
 };
 
-/** What the update reads besides the Model: the props as they are now and the attachments. */
 export interface UpdateInputs {
   readonly props: ComposerProps;
   readonly attachments: Attachments.Model;
@@ -162,11 +146,6 @@ export interface UpdateInputs {
 
 const keep = (model: Model): Out => ({ model });
 
-/**
- * Gives the draft `/new/<draftId>` the project its first message launches in (the shell's
- * rail, for a project with no project thread yet). An empty draft starts over with that project's
- * default model, as the hero's project menu does. The debounced saver writes the change.
- */
 export const pickDraftProject = (
   model: Model,
   draftId: string,
@@ -194,12 +173,6 @@ export const pickDraftProject = (
     draftsVersion: (version) => version + 1,
   });
 
-/**
- * Puts words the user typed elsewhere for `threadId` (on a request card that closed under them)
- * into that thread's draft, below what is already there and never over it, so nothing typed is
- * lost (t3code's `carryDisplacedCustomAnswerIntoPrompt`; look track L7). The debounced saver
- * writes the change, and an open editor shows it on its next draw.
- */
 export const carryIntoDraft = (
   model: Model,
   threadId: string,
@@ -225,10 +198,6 @@ export const carryIntoDraft = (
         draftsVersion: (version) => version + 1,
       });
 
-/**
- * Puts a turn that did not reach the brain back into the draft at `key`: its settings when the draft
- * is empty, its text (below what the user has typed since, never over it) and its attachments.
- */
 const restoreDraft = (
   model: Model,
   key: string,
@@ -244,7 +213,6 @@ const restoreDraft = (
           drafts,
           key,
           Option.match(Record.get(drafts, key), {
-            // The draft names only attachments the tray holds again.
             onNone: () => ({ ...sent, attachments: ids }),
             onSome: (current) => ({
               ...current,
@@ -270,10 +238,8 @@ const restoreDraft = (
   };
 };
 
-/** The draft id a refused launch of `threadId` comes back as; not a UUID, so it launches anew. */
 export const retryDraftId = (threadId: string): string => `retry-${threadId}`;
 
-/** The workspace choice of a draft that launched with `workspace`. */
 const envOf = (
   workspace: ThreadLaunchInput["workspace"]
 ): Pick<Draft, "envMode" | "baseBranch"> =>
@@ -287,10 +253,6 @@ const envOf = (
       }
     : { envMode: "local", baseBranch: Option.none() };
 
-/**
- * Puts a turn the brain refused, or a launch that failed, back where it was written: a send into its
- * thread's draft, a launch into a new draft (`retryDraftId`) with the model and place it chose.
- */
 export const restoreTurn = (
   model: Model,
   item: OutboxItem,
@@ -327,11 +289,6 @@ export const restoreTurn = (
     Dispatch: () => ({ model }),
   });
 
-/**
- * Puts a scratch turn the brain refused, or a scratch launch that failed, back in the scratch
- * overlay's draft (`SCRATCH_DRAFT_KEY`): its text below what is typed there now, and its
- * attachments; a launch's model and thinking too, while the draft is empty.
- */
 export const restoreScratchTurn = (
   model: Model,
   item: OutboxItem,
@@ -366,7 +323,6 @@ export const restoreScratchTurn = (
     Dispatch: () => ({ model }),
   });
 
-/** True while the open thread has a run the composer can stop or steer into. */
 export const isThreadRunning = (model: Model): boolean =>
   Option.exists(
     model.context.thread,
@@ -395,11 +351,6 @@ const samePrompts = (
       );
     }));
 
-/**
- * True when `next` differs from the context the composer holds. Large parts (the projects, the
- * thread row and inbox) compare by identity and the prompts by value, so it is cheap to ask on
- * every change of the props.
- */
 export const contextChanged = (
   model: Model,
   next: ComposerContext
@@ -425,10 +376,6 @@ export const contextChanged = (
   );
 };
 
-/**
- * Closes every transient surface, as switching targets does. A notice about another draft than the
- * one left (an answer that came while the user was elsewhere) waits to show on its own draft.
- */
 const resetTransient = (model: Model, left: Option.Option<string>): Model =>
   UiStruct.evolve(model, {
     triggerMenu: () => Option.none(),
@@ -443,7 +390,6 @@ const resetTransient = (model: Model, left: Option.Option<string>): Model =>
       ),
   });
 
-/** At `/` with the hero's draft id known, the command that moves the URL to `/new/<id>`. */
 const moveHeroToDraftUrl = (model: Model) =>
   Predicate.isTagged(model.context.target, "Home")
     ? Option.match(model.homeDraftId, {
@@ -454,7 +400,6 @@ const moveHeroToDraftUrl = (model: Model) =>
       })
     : [];
 
-/** True for a target whose page draws the composer's editor. */
 const drawsEditor = (target: ComposerTarget): boolean =>
   ComposerTarget.match(target, {
     None: () => false,
@@ -464,19 +409,11 @@ const drawsEditor = (target: ComposerTarget): boolean =>
     Scratch: () => false,
   });
 
-/**
- * Brings the composer in line with the app: the route's target, the connection, the shell and the
- * open thread's view. A new target closes every menu and puts the caret at the end of its draft.
- * The scratch overlay shown takes the page's editor away; hidden again, the keyboard goes back to
- * that editor when it held it before.
- */
 export const inform = (model: Model, context: ComposerContext): Out => {
   const retargeted = !sameTarget(model.context.target, context.target);
   const wasScratch = Predicate.isTagged(model.context.target, "Scratch");
   const isScratch = Predicate.isTagged(context.target, "Scratch");
 
-  // The overlay, as it opens, notes whether the page's editor held the keyboard, and keeps that
-  // while it shows.
   const refocusAfterScratch =
     isScratch && !wasScratch
       ? model.focused
@@ -503,8 +440,6 @@ export const inform = (model: Model, context: ComposerContext): Out => {
 
   const moved = retargeted ? moveHeroToDraftUrl(next) : [];
 
-  // The overlay opened: focus the scratch editor after commit. The overlay gave the page back:
-  // once the page's editor is drawn again and painted, it takes the keyboard (`PaintedAfterScratch`).
   let commands: Array<ComposerCommand> = [...moved];
 
   if (focusScratch) {
@@ -524,10 +459,6 @@ export const inform = (model: Model, context: ComposerContext): Out => {
   };
 };
 
-/**
- * The composer's first Model, informed of the props it starts with, and the reads it starts with.
- * Attachment events and requests already in the props were meant for an earlier composer.
- */
 export const init = (props: ComposerProps): ComposerStep => {
   const informed = inform(
     {
@@ -538,7 +469,6 @@ export const init = (props: ComposerProps): ComposerStep => {
     props.context
   );
 
-  // The drafts have not loaded yet, so `settle` reads no attachments: it only reports the key.
   return settle(
     settled(
       andThen(
@@ -560,7 +490,6 @@ export const init = (props: ComposerProps): ComposerStep => {
 const setText = (model: Model, text: string): Model =>
   modifyActiveDraft(model, (draft) => ({ ...draft, text }));
 
-/** The trigger under the caret, or none; a trigger the user dismissed stays closed. */
 const refreshTriggerMenu = (model: Model): Out => {
   const { text } = activeDraft(model);
 
@@ -607,7 +536,6 @@ const refreshTriggerMenu = (model: Model): Out => {
   const query = current.query.trim();
   const project = targetProject(withMenu);
 
-  // A failed search is not an answer: typing again asks again.
   const answered =
     withMenu.pathSearch.query === query &&
     Option.isNone(withMenu.pathSearch.pending) &&
@@ -616,7 +544,6 @@ const refreshTriggerMenu = (model: Model): Out => {
       Option.contains(withMenu.pathSearch.projectId, candidate.id)
     );
 
-  // With no project there is nothing to search: the menu asks for one instead of spinning.
   return answered ||
     Option.isNone(project) ||
     Option.contains(withMenu.pathSearch.pending, query)
@@ -634,7 +561,6 @@ const refreshTriggerMenu = (model: Model): Out => {
 
 const SKILL_REFERENCE = /(?:^|\s)(?:\$|\/skill:)(?<name>[A-Za-z0-9][\w.-]*)/gu;
 
-/** The skills a draft names with `$name` or `/skill:name`, known ones only, at most 20. */
 const skillRefs = (model: Model, text: string): ReadonlyArray<string> => {
   const known: ReadonlyArray<string> = Option.match(model.skills, {
     onNone: () => [],
@@ -673,7 +599,6 @@ const notice = (model: Model, text: string): Out => ({
   }),
 });
 
-/** Hands a validated turn to the Command that mints its ids, emptying the draft at once. */
 const dispatchTurn = (
   model: Model,
   tray: Attachments.Model,
@@ -689,7 +614,6 @@ const dispatchTurn = (
 
   const content = {
     text,
-    // The tray is what the user sees; the draft's ids follow it.
     attachments: Option.match(draftKey(model), {
       onNone: () => draft.attachments,
       onSome: (key) => Tray.readyIds(tray, key),
@@ -730,8 +654,6 @@ const dispatchTurn = (
     );
   }
 
-  // One scratch thread at a time: a second first message waits until the first one's launch is in
-  // the outbox, and so the overlay's thread, after which it is a send to that thread.
   if (isScratchTarget(model) && Record.has(model.sending, SCRATCH_DRAFT_KEY)) {
     return notice(
       model,
@@ -746,7 +668,6 @@ const dispatchTurn = (
         notice(model, "The models are still loading. Send again in a moment."),
       onSome: ([chosen, thinkingLevel]) => {
         const project = draftProject(model);
-        // The scratch thread's first message launches it where it is, in the overlay.
         const stay = intent === "background" || isScratchTarget(model);
         const launched = clearSentDraft(model);
 
@@ -771,7 +692,6 @@ const dispatchTurn = (
               projectId: Option.map(project, ({ id }) => id),
               model: chosen,
               thinkingLevel,
-              // The draft's mode, or full access for the scratch thread (`runtimeModeOf`).
               runtimeMode: runtimeModeOf(model),
               envMode: draft.envMode,
               baseBranch: draft.baseBranch,
@@ -792,10 +712,6 @@ const dispatchTurn = (
   );
 };
 
-/**
- * The save of what this tab changed in its drafts since it last read or wrote them. A draft still
- * `sending` is written as sent, unless the user has typed into its key since.
- */
 const saveDraftsCommand = (model: Model) =>
   SaveDrafts.make({
     version: model.draftsVersion,
@@ -804,11 +720,6 @@ const saveDraftsCommand = (model: Model) =>
     drafts: { ...model.sending, ...model.drafts },
   });
 
-/**
- * The composer once storage holds `stored`, read at `read`: it becomes the base of the next save,
- * and the drafts take every draft this tab did not change since `written`, so other tabs' drafts
- * show here, and one storage no longer holds goes.
- */
 const syncDrafts = (
   model: Model,
   written: Model["drafts"],
@@ -821,13 +732,6 @@ const syncDrafts = (
     drafts: (drafts) => rebaseDrafts(written, drafts, stored),
   });
 
-/**
- * Drops from every draft the attachment ids its tray holds no ready item for: one the brain swept
- * after a day, or one removed just before the page died. Run once, when the second of the two
- * stores answers at start. The drafts as last read lose the same ids, so this is no edit of this
- * tab's: a save does not write these drafts over another tab's newer words, and a draft's stale
- * ids leave storage with the next edit of it.
- */
 export const reconcileAttachments = (
   model: Model,
   tray: Attachments.Model
@@ -853,7 +757,6 @@ export const reconcileAttachments = (
   });
 };
 
-/** Changes the ready attachment ids of the draft at `key`, open or not. */
 const changeDraftAttachments = (
   model: Model,
   key: string,
@@ -874,11 +777,6 @@ const changeDraftAttachments = (
     draftsVersion: (version) => version + 1,
   });
 
-/**
- * An attachments component's event: a ready upload joins its draft's ids, a removed one leaves
- * them, and a send the tray released fires when its draft is still open. A send whose draft is no
- * longer open is not fired from another page; its draft says it was not sent.
- */
 const receiveAttachmentEvent = (
   model: Model,
   tray: Attachments.Model,
@@ -906,11 +804,6 @@ const receiveAttachmentEvent = (
           },
   });
 
-/**
- * A draft whose project has a live project thread is not launched (ADR 0048): its words and its
- * attachments move into the project thread's draft, unsent, and the project thread opens. Only the
- * header's Refresh replaces a project thread.
- */
 const openProjectThread = (
   model: Model,
   tray: Attachments.Model,
@@ -950,7 +843,6 @@ const openProjectThread = (
       }),
   });
 
-  // The tray drops the draft's items first: it holds one item per attachment.
   return {
     model: told,
     commands: [saveDraftsCommand(told), OpenProjectThread.make({ threadId })],
@@ -961,11 +853,6 @@ const openProjectThread = (
   };
 };
 
-/**
- * Sends the turn, and lets the tray forget the attachments it carried. The draft as sent is kept in
- * `sending` until the outbox holds its turn, so a save in between still writes its words. A draft
- * whose project has a live project thread opens it instead (ADR 0048).
- */
 const dispatch = (
   model: Model,
   tray: Attachments.Model,
@@ -997,10 +884,6 @@ const dispatch = (
   );
 };
 
-/**
- * Sends the draft when it validates; a refusal keeps it and says why. A draft whose attachments
- * are still uploading (or failed) waits in the tray, which releases the send once they answer.
- */
 const submit = (
   model: Model,
   tray: Attachments.Model,
@@ -1009,7 +892,6 @@ const submit = (
   const draft = activeDraft(model);
   const key = draftKey(model);
 
-  // The tray is what the user sees and what the turn carries; the draft's ids only follow it.
   const submission = submitComposerDraft(
     draft.text,
     "turn",
@@ -1024,7 +906,6 @@ const submit = (
         Option.filter(key, (current) => Tray.mustWait(tray, current)),
         {
           onNone: () => dispatch(model, tray, intent, text),
-          // A send that must wait never comes straight back ready: something is in flight.
           onSome: (current) => ({
             model,
             toAttachments: [
@@ -1036,7 +917,6 @@ const submit = (
   });
 };
 
-/** Switches the model: a draft remembers it, an open thread is reconfigured. */
 const chooseModel = (
   model: Model,
   chosen: { readonly provider: string; readonly modelId: string }
@@ -1076,7 +956,6 @@ const chooseModel = (
   });
 };
 
-/** Applies a picked suggestion to the trigger it belongs to. */
 const pickMenuItem = (model: Model, id: string): Out =>
   Option.match(
     Option.flatMap(menuContents(model), (contents) =>
@@ -1258,7 +1137,6 @@ const popoverHides = (model: Model, popover: Popover): boolean => {
   return Popover.match(popover, {
     ModelPicker: () => !model.footer.layout.visible,
     Thinking: () => hiddenCount >= 2,
-    // The footer draws the mode control whenever it draws the cluster (icon-only when tight).
     RuntimeMode: () => !model.footer.layout.visible,
     Overflow: () => hiddenCount === 0,
     Project: () => false,
@@ -1301,7 +1179,6 @@ const withHighlight = (popover: Popover, id: string): Popover =>
     EnvMode: () => popover,
   });
 
-/** True when `id` is the popover's highlighted row already. */
 const isHighlighted = (popover: Popover, id: string): boolean =>
   Popover.match(popover, {
     ModelPicker: ({ highlighted }) => Option.contains(highlighted, id),
@@ -1328,10 +1205,6 @@ const saveSettingsStep = (model: Model): Out => ({
   commands: [SaveSettings.make({ settings: model.settings })],
 });
 
-/**
- * True for a search of the pending query in the target project. An answer for another project (the
- * user picked a new one meanwhile) leaves the query pending for the new project's answer.
- */
 const answersPathSearch = (
   model: Model,
   projectId: ProjectId,
@@ -1342,8 +1215,6 @@ const answersPathSearch = (
 
 const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
   Message.match(message, {
-    // Typing dismisses the notice shown on this draft, not one waiting on another draft. Focus and
-    // keystrokes are reported to the root for the request card's typing guard.
     ChangedDraft: ({ value }) => ({
       model: UiStruct.evolve(setText(model, value), {
         notice: (current) =>
@@ -1445,7 +1316,6 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
     ClosedPopover: () => ({ model: closePopover(model) }),
     ChangedPopoverQuery: ({ query }) =>
       updatePopover(model, (popover) => withQuery(popover, query)),
-    // A provider on the rail shows its models; a search in progress gives way to it.
     PickedPickerProvider: ({ provider }) =>
       updatePopover(model, (popover) =>
         Predicate.isTagged(popover, "ModelPicker")
@@ -1456,12 +1326,10 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
             })
           : popover
       ),
-    // The pointer moves over a row many times a second; the same row keeps the same Model.
     MovedPopoverHighlight: ({ id }) =>
       Option.exists(model.popover, (popover) => isHighlighted(popover, id))
         ? keep(model)
         : updatePopover(model, (popover) => withHighlight(popover, id)),
-    // A model the catalog lists as unavailable (no key, no login) is not picked (T30).
     PickedModel: ({ model: chosen }) =>
       Option.exists(findListing(model, chosen), (listing) => !listing.available)
         ? keep(model)
@@ -1512,7 +1380,6 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
       const retargeted = modifyActiveDraft(closePopover(model), (current) => ({
         ...current,
         projectId: Option.some(projectId),
-        // An empty draft starts over in the chosen project, with its default model.
         model: isEmptyDraft ? Option.none() : current.model,
         baseBranch: Option.none(),
       }));
@@ -1574,15 +1441,11 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
       model: UiStruct.evolve(model, { isMac: () => isMac }),
     }),
     LoadedDrafts: ({ drafts, read, tell }) => {
-      // Edits made before storage answered win over what was saved.
       const loaded = UiStruct.evolve(
         syncDrafts(model, model.storedDrafts, drafts, read),
         { draftsLoaded: () => true }
       );
 
-      // The parent's notice says so: the composer's own closes when its target changes, as a load
-      // of `/` changes it at once (the hero's new draft moves the URL). The drafts lose stale
-      // attachment ids once the attachments have loaded too (`settle`).
       return {
         model: loaded,
         events: tell ? [ComposerEvents.FoundUnreadDrafts()] : [],
@@ -1606,7 +1469,6 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
       model.draftsVersion > model.savedVersion
         ? { model, commands: [saveDraftsCommand(model)] }
         : keep(model),
-    // Saving merges into what the other tab wrote, and its answer brings those drafts here.
     ChangedStoredDrafts: () => ({
       model,
       commands: [saveDraftsCommand(model)],
@@ -1682,8 +1544,6 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
       })),
       commands: [focusEditor()],
     }),
-    // The root queues and saves the turn in this same update, so the emptied draft is saved now
-    // rather than after the pause: a page that dies next has the words in exactly one store.
     PreparedTurn: ({ attachments, draftKey: key, item, navigateTo }) => {
       const sent = UiStruct.evolve(model, {
         sending: (sending) => Record.remove(sending, key),
@@ -1740,7 +1600,6 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
         };
       }
 
-      // An unreadable list counts as empty, so the menus stop waiting and nothing asks again.
       return Option.match(projectId, {
         onNone: () => keep(model),
         onSome: (id) =>
@@ -1802,7 +1661,6 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
         ),
         (done, { request }) => andThen(done, answer(done.model, request))
       ),
-    // The Model is read as it is now after every step (`settle`).
     ChangedAttachments: () => keep(model),
     ChangedSettings: ({ followUpBehavior, sendShortcut }) =>
       keep(syncSettings(model, { followUpBehavior, sendShortcut })),
@@ -1822,16 +1680,11 @@ const step = (model: Model, inputs: UpdateInputs, message: Message): Out =>
     PaintedAfterScratch: () => ({ model, commands: [focusEditor()] }),
   });
 
-/** The Send shortcut and Follow-up behaviour the settings page chose. */
 export interface ClientChoices {
   readonly sendShortcut: SendShortcut;
   readonly followUpBehavior: FollowUpBehavior;
 }
 
-/**
- * The composer with the settings page's Send shortcut and Follow-up behaviour: Settings owns them
- * once this device's have loaded; the composer's own saved copy only stands in until then.
- */
 export const syncSettings = (model: Model, choices: ClientChoices): Model =>
   model.settings.sendShortcut === choices.sendShortcut &&
   model.settings.followUpBehavior === choices.followUpBehavior
@@ -1844,7 +1697,6 @@ export const syncSettings = (model: Model, choices: ClientChoices): Model =>
           }),
       });
 
-/** A request of the parent's, answered. */
 const answer = (model: Model, request: ComposerRequest): Out =>
   ComposerRequest.match(request, {
     RestoreTurn: ({ attachments, item }) =>
@@ -1857,11 +1709,6 @@ const answer = (model: Model, request: ComposerRequest): Out =>
       keep(pickDraftProject(model, draftId, projectId)),
   });
 
-/**
- * What every step ends with: once the drafts and the attachments have both loaded, the drafts lose
- * the attachment ids their tray holds no ready item for (once), and the parent hears of a new
- * draft key (`ChangedDraftKey`), which it passes to the attachments component.
- */
 export const settle = (
   next: ComposerStep,
   tray: Attachments.Model
@@ -1874,7 +1721,6 @@ export const settle = (
   return reportDrafts(reportDraftKey({ ...next, model }));
 };
 
-/** The parent hears of a new draft key (`ChangedDraftKey`). */
 const reportDraftKey = (next: ComposerStep): ComposerStep => {
   const key = draftKey(next.model);
 
@@ -1889,19 +1735,15 @@ const reportDraftKey = (next: ComposerStep): ComposerStep => {
   };
 };
 
-/** The key prefix of a launch's retry draft (`retryDraftId`). */
 const RETRY_DRAFT_PREFIX = `draft:${retryDraftId("")}`;
 
-/** The retry drafts the composer holds, by draft id, in key order. */
 const retryDraftIdsOf = (model: Model): ReadonlyArray<string> =>
   Object.keys(model.drafts)
     .filter((key) => key.startsWith(RETRY_DRAFT_PREFIX))
     .map((key) => key.slice("draft:".length));
 
-/** What the parent was last told of the drafts. */
 type ReportedDrafts = Option.Option.Value<Model["reportedDrafts"]>;
 
-/** What the parent hears of the drafts (`ReportedDrafts`): the open draft's project, the retry drafts. */
 export const reportedDraftsOf = (model: Model): ReportedDrafts => ({
   projectId: isDraftTarget(model)
     ? Option.map(draftProject(model), (project) => project.id)
@@ -1909,10 +1751,6 @@ export const reportedDraftsOf = (model: Model): ReportedDrafts => ({
   retryDraftIds: retryDraftIdsOf(model),
 });
 
-/**
- * The parent hears of the open draft's project and of the retry drafts held (`ReportedDrafts`),
- * once the drafts have loaded and whenever either changes.
- */
 const reportDrafts = (next: ComposerStep): ComposerStep => {
   const { model } = next;
 
@@ -1946,7 +1784,6 @@ const reportDrafts = (next: ComposerStep): ComposerStep => {
   };
 };
 
-/** The composer's update: `inputs` are its props and the attachments as they are now. */
 export const update = (
   model: Model,
   inputs: UpdateInputs,

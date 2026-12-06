@@ -1,8 +1,3 @@
-// Judges the wizard's test push and the key choice: `sendTestPush` reads a brain's `push.json` and
-// `cairn.sqlite` without writing either and reports each push service's answer by host; it refuses
-// to start without a key rather than making one; and every brain but the deployed one gets its
-// VAPID key in memory, so dev brains, judges and tests never touch `push.json`.
-
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -31,7 +26,6 @@ const tempDir = Effect.acquireRelease(
     })
 );
 
-/** A push service on loopback that answers every POST with 201 and counts them. */
 const fakePushService = Effect.acquireRelease(
   Effect.promise(async () => {
     const received: Array<number> = [];
@@ -65,7 +59,6 @@ const fakePushService = Effect.acquireRelease(
     })
 );
 
-/** A browser's subscription keys: a P-256 point and a 16-octet auth secret. */
 const receiverKeys = Effect.promise(async () => {
   const pair = await globalThis.crypto.subtle.generateKey(
     { name: "ECDH", namedCurve: "P-256" },
@@ -77,7 +70,6 @@ const receiverKeys = Effect.promise(async () => {
 
   return {
     p256dh: Buffer.from(raw).toString("base64url"),
-    // Any 16 octets do; a fixed secret keeps the test deterministic.
     auth: Buffer.alloc(16, 0x2a).toString("base64url"),
   };
 });
@@ -95,7 +87,6 @@ describe(sendTestPush, () => {
       const config = ServerConfig.layerWith({ configDir, dataDir });
       const service = yield* fakePushService;
 
-      // The brain's side: its key file and its database with one subscription.
       yield* Vapid.use((vapid) => Effect.succeed(vapid.keys)).pipe(
         Effect.provide(Vapid.layer.pipe(Layer.provide(config)))
       );

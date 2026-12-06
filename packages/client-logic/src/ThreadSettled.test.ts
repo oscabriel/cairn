@@ -1,28 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, packages/client-runtime/src/state/threadSnoozed.test.ts and
-// apps/web/src/components/Sidebar.snooze.test.ts at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept:
-// the snooze, early wake and queued start cases. Changed: rows are Cairn's shell rows, a session
-// error is `activity: "failed"`, an approval or question is `pendingRuntimeRequest`, and a
-// subagent's request reaches its parent through the row's tally. Removed: malformed date cases, the
-// 12 or 24 hour setting, and the wake label and preset cases, which went with the classic sidebar's
-// snooze menu (ADR 0050).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { ApprovalId, ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { BARE_ROW_FIELDS, ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";
@@ -211,7 +186,6 @@ describe(effectiveSnoozed, () => {
 
 describe("a snooze and the server's rule", () => {
   it("stays snoozed on a launch failure seen before the snooze, however late the row changes", () => {
-    // The launch failed with no run, was snoozed after, then renamed: only `updatedAt` moved.
     const renamed: ThreadShell = {
       ...snoozed(FUTURE_WAKE),
       activity: "failed",

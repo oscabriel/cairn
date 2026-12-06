@@ -1,8 +1,3 @@
-// The chip: a short label on a tone's wash, with an optional leading glyph and a count in
-// tabular figures. A plain chip only shows; a toggle chip is a button that filters (`aria-pressed`)
-// and is a full touch target on a coarse pointer. Status chips, which always carry a word and a
-// mark, are `StatusChip.ts`.
-
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
 import { Button } from "effect/ui/kit";
@@ -32,16 +27,12 @@ const TOGGLE = classNames(
   FEEDBACK_MOTION
 );
 
-/** The class string of a plain chip in `tone`. */
 export const chipClass = (tone: Tone): string =>
   classNames(BASE, TONE_WASH[tone], TONE_TEXT[tone]);
 
-/** What a chip shows. */
 export interface ChipContent<Msg = never, R = never> {
-  /** Drawn before the label, in the chip's ink. */
   readonly glyph: Option.Option<Child<Msg, R>>;
   readonly label: string;
-  /** A count after the label, in tabular figures. */
   readonly count: Option.Option<number>;
 }
 
@@ -58,7 +49,6 @@ const contentOf = <Msg, R = never>(
       .children(String(content.count.value)),
 ];
 
-/** A chip that only shows: a label in a tone. */
 export const chip = <Msg, R = never>(
   h: Html.H<Msg>,
   tone: Tone,
@@ -72,14 +62,12 @@ export const chip = <Msg, R = never>(
     .children(...contentOf(h, content));
 };
 
-/** A toggle chip's state and click. */
 export interface ToggleChipConfig<Msg> {
   readonly isPressed: boolean;
   readonly onClick: Option.Option<Msg>;
   readonly attributes?: Html.Attributes | undefined;
 }
 
-/** A chip that filters: a button whose pressed state is `aria-pressed`. */
 export const toggleChip = <Msg, R = never>(
   h: Html.H<Msg>,
   config: ToggleChipConfig<Msg>,

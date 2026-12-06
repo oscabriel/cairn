@@ -1,31 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/chat/MessagesTimeline.logic.ts
-// (`deriveTurnFolds`, `deriveTerminalAssistantMessageIds`, `computeMessageDurationStart`) at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92 (durations are `Time.ts`'s `formatDuration`). Kept: a settled turn's intermediate messages and work
-// fold behind one row anchored right under its prompt, labelled "Worked for <duration>"; the
-// terminal answer stays visible; trailing settled work after it folds too, failures and running
-// work never do; a turn that is still working, failed, or streaming never folds; the duration
-// rules. Changed: a turn is Cairn's (a user message to the next one, `TimelineEntries.ts`), so the
-// run id is the turn id, the duration is the turn's own elapsed time, and every interrupted turn
-// (not only the latest) reads "You stopped after <duration>". Removed: superseded attempts,
-// subagents, resource cards, questions and runless imported turns.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Option } from "effect";
 
 import { foldTally } from "./FoldTally.ts";
@@ -41,10 +13,6 @@ import type {
 import { turnElapsedMs } from "./TimelineEntries.ts";
 import { workEntryIndicatesToolFailure } from "./ToolSummary.ts";
 
-/**
- * For each message, when its duration starts: the turn's prompt for the first answer, the previous
- * settled answer's end for later ones. A streaming answer does not move the boundary.
- */
 export const computeMessageDurationStart = (
   messages: ReadonlyArray<TimelineMessage>
 ): ReadonlyMap<string, number> => {
@@ -69,7 +37,6 @@ export const computeMessageDurationStart = (
   return result;
 };
 
-/** The last assistant message of each turn: the one the answer's metadata and copy belong to. */
 export const terminalAssistantMessageIds = (
   entries: ReadonlyArray<TimelineEntry>
 ): ReadonlySet<string> => {
@@ -84,7 +51,6 @@ export const terminalAssistantMessageIds = (
   return new Set(lastByTurn.values());
 };
 
-/** The turn an entry folds with; none for prompts and checkpoints. */
 export const entryFoldTurnId = (
   entry: TimelineEntry
 ): Option.Option<string> => {
@@ -99,17 +65,13 @@ export const entryFoldTurnId = (
     : Option.none();
 };
 
-/** One folded turn: the entries it hides and the row's label. */
 export interface TurnFold {
   readonly turnId: string;
-  /** The entry the fold row is placed before: the first entry after the prompt. */
   readonly anchorEntryId: string;
   readonly createdAt: number;
   readonly hiddenEntryIds: ReadonlySet<string>;
   readonly label: string;
-  /** What the hidden work was, counted by kind (`FoldTally.ts`); the fold line shows it. */
   readonly tally: ReadonlyArray<FoldTallyPart>;
-  /** The hidden calls in order, each with how long it ran (`FoldTrace.ts`); the trace bar. */
   readonly trace: ReadonlyArray<FoldTraceSegment>;
 }
 
@@ -121,15 +83,12 @@ interface TurnGroup {
   readonly anchorEntryId: string;
 }
 
-/** What the fold rules read. */
 export interface TurnFoldInput {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly turns: ReadonlyArray<TimelineTurn>;
-  /** Turns that never fold: the working one and failed ones. */
   readonly unfoldedTurnIds: ReadonlySet<string>;
 }
 
-/** The label a folded turn shows. */
 export const foldLabel = (turn: Option.Option<TimelineTurn>): string => {
   const duration = Option.map(
     Option.flatMap(turn, turnElapsedMs),
@@ -157,7 +116,6 @@ export const foldLabel = (turn: Option.Option<TimelineTurn>): string => {
 const isCompactionEntry = (entry: TimelineEntry): boolean =>
   entry.kind === "work" && entry.entry.kind === "compaction";
 
-/** Groups the entries after each prompt by turn, with the place each turn's fold row goes. */
 const groupTurns = (
   entries: ReadonlyArray<TimelineEntry>
 ): ReadonlyMap<string, TurnGroup> => {
@@ -224,10 +182,6 @@ const groupTurns = (
   return groups;
 };
 
-/**
- * What a settled turn's fold hides: everything before its answer, and after it the settled work
- * that did not fail; compactions always.
- */
 const hiddenEntryIdsOf = (group: TurnGroup): ReadonlySet<string> => {
   const terminalIndex = Option.match(group.terminalEntryId, {
     onNone: () => group.entries.length,
@@ -256,7 +210,6 @@ const hiddenEntryIdsOf = (group: TurnGroup): ReadonlySet<string> => {
   return hidden;
 };
 
-/** Every turn that folds, keyed by the entry its row is placed before. */
 export const deriveTurnFolds = (
   input: TurnFoldInput
 ): ReadonlyMap<string, TurnFold> => {
@@ -269,7 +222,6 @@ export const deriveTurnFolds = (
   for (const [turnId, group] of groupTurns(input.entries)) {
     const turn = turnsById.get(turnId);
 
-    // Only a settled turn folds: one with no record (no prompt yet) or still running stays open.
     const settled =
       turn !== undefined &&
       turn.status !== "running" &&

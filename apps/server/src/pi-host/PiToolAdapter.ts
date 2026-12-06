@@ -1,21 +1,3 @@
-// A pi TUI extension's tool definition as a pi-durable tool registration (ADR 0039). The mapping:
-//
-// | pi `ToolDefinition`                                     | pi-durable `ToolRegistration`            |
-// | ------------------------------------------------------- | ---------------------------------------- |
-// | `name`, `description`, `parameters`, `prepareArguments` | the same                                 |
-// | `exposure` direct / model-only                          | `callers` model and tools / model        |
-// | `exposure` codemode / deferred                          | `callers` tools                          |
-// | `exposure` hidden                                       | the tool is dropped                      |
-// | `executionMode`                                         | `executionMode`                          |
-// | `outputSchema`                                          | `structuredOutputSchema`                 |
-// | `promptSnippet`, `promptGuidelines`                     | the one static `pi-tools` section        |
-// | renderers, annotations, namespace, `prepareLoadout`     | dropped                                  |
-// | replay                                                  | from `PiHostPolicy`, never the extension |
-//
-// Running a call is the host's business: the adapter resolves the conversation's cwd and hands the
-// call to a `PiToolRunner`, which picks the extension instance and its context. Partial results
-// become running output; `details` is cloned to plain JSON, or dropped when it has no JSON form.
-
 import { isJsonValue } from "@earendil-works/chord/json";
 import type {
   AgentToolResult,
@@ -29,7 +11,6 @@ import type {
 import { Option, Predicate } from "effect";
 import type { Types } from "effect";
 
-/** Who may call a tool, as pi-durable says it. */
 export type ToolCallers = ReadonlyArray<"model" | "tools">;
 
 const CALLERS: Readonly<Record<ToolExposure, Option.Option<ToolCallers>>> = {
@@ -40,40 +21,29 @@ const CALLERS: Readonly<Record<ToolExposure, Option.Option<ToolCallers>>> = {
   hidden: Option.none(),
 };
 
-/** The pi-durable callers for a pi exposure (`direct` when unset); none for a hidden tool. */
 export const callersOf = (
   exposure: ToolExposure | undefined
 ): Option.Option<ToolCallers> => CALLERS[exposure ?? "direct"];
 
-/** One call of an adapted tool, as the host's runner receives it. */
 export interface PiToolCall {
   readonly name: string;
-  /** The arguments pi-durable validated against the tool's own `parameters`. */
   readonly args: unknown;
   readonly callId: string;
-  /** The calling conversation's cwd. */
   readonly cwd: string;
   readonly conversationId: string;
   readonly signal: AbortSignal | undefined;
-  /** pi's partial results, for the call's running output. */
   readonly onUpdate: (partial: AgentToolResult<unknown>) => void;
 }
 
-/** Runs one call on the right extension instance. A throw is the tool's error. */
 export type PiToolRunner = (
   call: PiToolCall
 ) => Promise<AgentToolResult<unknown>>;
 
-/** The text of a result's text parts, joined. */
 const textOf = (result: AgentToolResult<unknown>): string =>
   result.content
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
     .join("\n");
 
-/**
- * Turns pi's partial results, each the whole text so far, into running output chunks: what a
- * partial adds to the one before, or the whole text on a new line when it does not extend it.
- */
 export const partialOutput = () => {
   let previous = "";
 
@@ -90,7 +60,6 @@ export const partialOutput = () => {
   };
 };
 
-/** The pi-durable result for pi's result: `details` as plain JSON, or left out without a JSON form. */
 export const resultOf = (
   definition: ToolDefinition,
   result: AgentToolResult<unknown>
@@ -126,10 +95,6 @@ export const resultOf = (
   return adapted;
 };
 
-/**
- * The registration for `definition`, replaying as `replay` says and run by `run`; none for a
- * hidden tool. A call from a conversation with no cwd fails, because every pi tool works in one.
- */
 export const adaptTool = (
   definition: ToolDefinition,
   replay: "safe" | "unsafe",
@@ -189,10 +154,6 @@ export const adaptTool = (
     return registration;
   });
 
-/**
- * The `pi-tools` prompt section for the tools that survived adaptation: each tool's
- * `promptSnippet`, then every `promptGuidelines` bullet. None when no tool brings either.
- */
 export const piToolsSection = (
   definitions: ReadonlyArray<ToolDefinition>
 ): Option.Option<string> => {

@@ -1,7 +1,3 @@
-// Judges `cairn.sqlite`'s open: migrations, the backup before a pending migration, a first boot's
-// missing folder, and the daily rolling copy (through SQLite's online backup, with a second copy
-// folder that gets each copy owner-only and whose failure never stops the brain).
-
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -50,16 +46,11 @@ const tableNames = Effect.gen(function* () {
   )).map((row) => row.name);
 });
 
-/** `cairn.sqlite` at `filename` with its rolling copy, also written to `copyDir`. */
 const withRollingCopy = (filename: string, copyDir: Option.Option<string>) =>
   Database.layerRollingCopy(copyDir).pipe(
     Layer.provideMerge(Database.layer({ filename, migrations: shellOnly }))
   );
 
-/**
- * Waits, in real time, up to two seconds times the test slack for `folder` to hold a daily copy;
- * answers its names.
- */
 const dailyCopiesIn = (folder: string) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -155,7 +146,6 @@ describe(Database, () => {
         const filename = path.join(directory, "data", "cairn.sqlite");
         const secondFolder = path.join(directory, "nas", "cairn-copies");
 
-        // The user makes the second copy folder; the brain never does.
         yield* fileSystem.makeDirectory(secondFolder, { recursive: true });
 
         const [copies, copiedOut] = yield* Effect.gen(function* () {
@@ -213,8 +203,6 @@ describe(Database, () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const directory = yield* fileSystem.makeTempDirectoryScoped();
         const filename = path.join(directory, "cairn.sqlite");
-        // A file where the second folder's parent should be, like a share that is not mounted: every
-        // write there fails, and nothing is made in its place.
         const blocked = path.join(directory, "not-a-folder");
         const events: Array<unknown> = [];
 

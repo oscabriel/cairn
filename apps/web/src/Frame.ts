@@ -1,23 +1,4 @@
-// The app's frame (ADR 0040, plan look track L0; the only views since the cutover, plan 7A), drawn
-// under the headless owners the root places around it (settings, push, attachments), so every
-// component it binds reads them: a bound child resolves its reads and Layers from its parent, so the
-// frame, not the root above the owners, binds the composer, the two thread pages and the request
-// card. Its props are the root Model; it keeps no state, and what its children and its own markup
-// report goes up as `FrameEvents`, each the root Message of the same name.
-//
-// The shell (L6, `shell/Layout.ts`) places the frame's slots: the notice bar, the routed page (the
-// hero and the composer, the settings page, or not found), the usage page, the thread page with the
-// chat header's diff toggle and the composer's lane under it, and the scratch overlay's thread and
-// composer. The one composer is placed in at most one slot: at the scratch overlay's foot while that
-// is shown (U-16), else on the hero and a draft's page or in a thread's lane. The settings page and
-// the usage page are their own chunks (`Component.lazy`), so a cold load never fetches them.
-//
-// Each child's props are built from the root Model and kept the same object while what they say is
-// unchanged, so a streamed frame of the transcript does not draw the composer again and a keystroke
-// does not draw the thread page again (`View.test.ts`).
-
 import "./tokens.css";
-// The transcript's subagent rows (plan 6C), registered with the transcript as this chunk loads.
 import "./timeline/SubagentRows.ts";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Equal, Option, Predicate, Schema } from "effect";
@@ -61,10 +42,6 @@ import {
   scratchThreadId,
 } from "./Update.ts";
 
-// ---------------------------------------------------------------------------------------------
-// Props kept the same object while unchanged
-
-/** True when every field of `left` and `right` is the same value: `===`, or `Equal.equals`. */
 const sameFields = <A extends object>(left: A, right: A): boolean => {
   const fields = Object.entries(left);
   const others = new Map<string, unknown>(Object.entries(right));
@@ -79,10 +56,6 @@ const sameFields = <A extends object>(left: A, right: A): boolean => {
   );
 };
 
-/**
- * Hands back the last value it was given while the next one says the same (`sameFields`), so a
- * child's props stay one object, and its parent's comparison ends at `===`.
- */
 const keepSame = <A extends object>() => {
   const last = new Map<"last", A>();
 
@@ -115,14 +88,12 @@ const keepOwner = keepSame<OwnerContext>();
 
 const keepPush = keepSame<PushContext>();
 
-/** What the settings owner is told: the connection. */
 export const ownerContextOf = (model: Model): OwnerContext =>
   keepOwner({
     epoch: model.connection.epoch,
     hasClient: hasClient(model.connection),
   });
 
-/** What the push owner is told: the connection, the hello, the badge and the open threads. */
 export const pushPropsOf = (model: Model): PushContext =>
   keepPush(
     pushContextOf({
@@ -135,10 +106,8 @@ export const pushPropsOf = (model: Model): PushContext =>
     })
   );
 
-/** The view of the thread `page` shows, as the composer reads it. */
 const viewOf = (page: ShownThread) => page.view;
 
-/** The composer's props: its context, and the attachments' events and the root's requests. */
 export const composerPropsOf = (model: Model): ComposerProps =>
   keepComposerProps({
     context: keepComposerContext(
@@ -150,7 +119,6 @@ export const composerPropsOf = (model: Model): ComposerProps =>
         shell: model.shell,
         threadView: viewOf(model.thread),
         defaults: Option.map(model.hello, (hello) => hello.defaults),
-        // The shown scratch overlay's composer is the one composer (U-16).
         scratch: model.scratch.isOpen
           ? Option.some({
               threadId: model.scratch.threadId,
@@ -163,7 +131,6 @@ export const composerPropsOf = (model: Model): ComposerProps =>
     requests: model.composerRequests,
   });
 
-/** The working directory of `threadId`: its worktree, or its project's root. */
 const workspaceRootOf = (model: Model, threadId: Option.Option<ThreadId>) => {
   const row = Option.flatMap(threadId, (id) => threadRowOf(model.shell, id));
 
@@ -177,7 +144,6 @@ const workspaceRootOf = (model: Model, threadId: Option.Option<ThreadId>) => {
   );
 };
 
-/** A thread page's props for `threadId`, as the page `page` last reported it. */
 const threadPropsOf = (
   model: Model,
   threadId: Option.Option<ThreadId>,
@@ -203,7 +169,6 @@ const threadPropsOf = (
   toggleDiffSeq,
 });
 
-/** The routed thread's page's props. */
 export const routedThreadPropsOf = (model: Model): ThreadPageProps =>
   keepRoutedThread(
     threadPropsOf(
@@ -214,16 +179,11 @@ export const routedThreadPropsOf = (model: Model): ThreadPageProps =>
     )
   );
 
-/** The scratch thread's page's props: its thread while the overlay shows it. */
 export const scratchThreadPropsOf = (model: Model): ThreadPageProps =>
   keepScratchThread(
     threadPropsOf(model, scratchThreadId(model), model.scratchThread, 0)
   );
 
-/**
- * The request card's props. It counts a client only once the connection is Live, so a reconnect
- * re-checks the shown request's models on a socket that is up, not while it is still Syncing.
- */
 export const requestCardPropsOf = (model: Model): RequestCardProps =>
   keepRequestCard({
     threadId: model.thread.threadId,
@@ -234,7 +194,6 @@ export const requestCardPropsOf = (model: Model): RequestCardProps =>
     composer: model.composerActivity,
   });
 
-/** What the shell is told: the root's context, the routed thread, and the root's requests. */
 export const shellPropsOf = (model: Model): ShellProps => {
   const threadId = routedThreadId(model.route);
 
@@ -262,15 +221,8 @@ export const shellPropsOf = (model: Model): ShellProps => {
   });
 };
 
-// ---------------------------------------------------------------------------------------------
-// The view
-
 type H = Html.H<FrameEvents>;
 
-/**
- * The notice bar above the page (U-13): what did not go or could not be kept (a turn the brain
- * refused, changes this device could not save), in the waiting tone, with Dismiss.
- */
 const noticeBar = (h: H, notice: Option.Option<string>) =>
   Option.match(notice, {
     onNone: () => null,
@@ -308,7 +260,6 @@ const placeholder = (h: H, text: string) =>
 
 const NO_ENTRIES: ReadonlyArray<never> = [];
 
-/** The chat header's controls over the routed thread: the diff toggle. */
 const threadControls = (h: H, thread: ShownThread) =>
   headerControls(h, {
     diffOpen: thread.diffOpen,
@@ -321,16 +272,11 @@ const threadControls = (h: H, thread: ShownThread) =>
     onToggle: FrameEvents.ClickedDiffToggle(),
   });
 
-/** True while the composer is wanted on the routed page: the hero, or a draft's page. */
 const isComposerPage = (route: AppRoute): boolean =>
   Predicate.isTagged(route, "Hero") || Predicate.isTagged(route, "Draft");
 
 const FrameModel = Schema.Struct({});
 
-/**
- * The frame: the root Model as props, the composer, the two thread pages and the request card
- * bound, the shell placed with its slots. Its events are the root's own Messages.
- */
 export const FrameComponent = Html.component({
   name: "Frame",
   props: ModelSchema,
@@ -372,7 +318,6 @@ export const FrameComponent = Html.component({
     const scratchOpen = model.scratch.isOpen;
     const onThread = Predicate.isTagged(route, "Thread");
 
-    // The one composer, placed once: the overlay's foot, the routed page, or the thread's lane.
     const composerOnPage = !scratchOpen && isComposerPage(route);
     const composerInLane = !scratchOpen && onThread;
 
@@ -427,8 +372,6 @@ export const FrameComponent = Html.component({
         })
       : null;
 
-    // A local first: passed inline, the placements' requirements read as `any` (`slots` is
-    // checked against the shell's slot names as it is inferred).
     const slots = {
       notice: noticeBar(h, model.notice),
       page,
@@ -439,9 +382,6 @@ export const FrameComponent = Html.component({
             .children(h.children.thread())
         : null,
       threadControls: onThread ? threadControls(h, model.thread) : null,
-      // The parent banner while a subagent asks the user (plan 6D), the request card (plan 6A),
-      // then the composer, which gives the card its slot on the phone while a request shows
-      // (`card/card.css`).
       composerLane: onThread
         ? [
             parentBanner({ route, shell: model.shell }, h),

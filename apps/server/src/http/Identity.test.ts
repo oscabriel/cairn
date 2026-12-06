@@ -1,6 +1,3 @@
-// Identity's admission table (edges note, "Gate: identity and Origin"): the owner's nodes in, every
-// other kind of peer out, the login compared exactly, and the whois cache timed on `TestClock`.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Logger, Option, Ref } from "effect";
 import { HttpRouter, HttpServerRequest } from "effect/http";
@@ -112,7 +109,6 @@ describe("Identity.admit", () => {
   );
 });
 
-/** A tailnet whose answers the test changes, counting every lookup. */
 const countingTailnet = Effect.gen(function* () {
   const lookups = yield* Ref.make(0);
   const peers = yield* Ref.make(new Map(table));
@@ -326,7 +322,6 @@ const capture = Logger.make((options) => {
   logged.push(String(options.message));
 });
 
-/** Asks the real auth route, as Caddy would, and returns its status and what it logged. */
 const askAuth = Effect.fnUntraced(function* (headers: Record<string, string>) {
   logged.length = 0;
 
@@ -349,7 +344,6 @@ const askAuth = Effect.fnUntraced(function* (headers: Record<string, string>) {
   return { status: response.status, logged: [...logged] };
 });
 
-/** What Caddy's `forward_auth` sends, from a logged subrequest (2026-10-23). */
 const subrequest = (peer: string) => ({
   "x-cairn-peer": peer,
   via: "3.0 Caddy",
@@ -378,7 +372,6 @@ describe("the auth route", () => {
 
   it.effect("asks for a resend when the subrequest came in early data", () =>
     Effect.gen(function* () {
-      // The shape of the 16 refused page loads logged in the week to 2026-10-25.
       const answer = yield* askAuth({ ...subrequest(""), "early-data": "1" });
 
       assert.deepStrictEqual(answer, {

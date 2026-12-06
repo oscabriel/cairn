@@ -1,8 +1,3 @@
-// `reach.list` (ADR 0038, docs/phase-2/notes/reach.md R3): one thread's artifacts and portals, or
-// every thread's, as the work panel and the artifact and portal entries show them. Artifacts come
-// from `Artifacts.list`; portals are read here from the `portals` table (migration 0011) as they
-// stand, every state but `removed`, so the list answers before and after the portal tools land.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { PortalRow } from "@cairn/protocol/Reach";
 import type { ReachList } from "@cairn/protocol/Reach";
@@ -36,17 +31,14 @@ const decodePortal = Schema.decodeUnknownEffect(Schema.toType(PortalRow));
 
 const at = (millis: number) => DateTime.makeUnsafe(millis);
 
-/** Answers `reach.list`. */
 export class ReachLister extends Context.Service<
   ReachLister,
   {
-    /** Artifacts and portals, newest first: one thread's, or every thread's. */
     list(
       threadId: Option.Option<ThreadId>
     ): Effect.Effect<ReachList, ArtifactsError>;
   }
 >()("cairn/server/reach/ReachLister") {
-  /** Over the ambient `Artifacts` and `SqlClient`. */
   static readonly layerNoDeps = Layer.effect(
     ReachLister,
     Effect.gen(function* () {

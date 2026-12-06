@@ -1,15 +1,6 @@
-// The spend ledger (`usage/SpendLedger.ts`, ADR 0036). `spend_totals` is a derived cache of each
-// conversation's `pi.usage` document, one row per model (or tool) key: replaced from the document,
-// never added to blindly, and rebuilt at boot, so a `kill -9` cannot double count. `spend_events`
-// holds model calls outside any conversation (a thread's title, its branch name), each written once
-// under its `(source, key, model_key)`. `list_micros` is null when the model has no list price;
-// `unpriced_tokens` counts the tokens no price covers, so unknown is never shown as zero. Money is
-// integer millionths of a dollar; times are epoch milliseconds.
-
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 
-/** Creates `spend_totals` and `spend_events`. */
 export const Spend0009 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

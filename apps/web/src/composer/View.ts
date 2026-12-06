@@ -1,19 +1,3 @@
-// The composer's view and its component (plan look track L7), drawn in the Stone look. A draft's
-// page is the hero; an open thread docks the box under its transcript; with no target it draws
-// nothing. One instance serves every target: the parent places it at one path for the page's whole
-// life, so its drafts, its measurements and its uploads' tray survive a move between pages.
-//
-// While the scratch overlay is shown the one composer serves it (U-16): the scratch target draws
-// the same box at the overlay's foot, so its model pill, mode, attachments, queue or steer and Stop
-// come with it, and the page under the overlay draws none, since only one editor may be live at a
-// time. The overlay's editor takes the keyboard as it is drawn (`autofocus`).
-//
-// The composer reads the attachments component above it (`AttachmentsComponent`), which holds
-// every draft's tray, and sends it the files and sends it is handed; it reads the settings
-// component, when one is above it, for the Send shortcut and Follow-up behaviour. `ComposerNoDeps`
-// requires its Commands; `ComposerComponent` provides them over the live connection, this device's
-// store and the Router (`composerCommandLayers`).
-
 import { Array } from "effect";
 import { Component, View } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -33,7 +17,6 @@ import { init, inform, syncSettings, update } from "./Update.ts";
 
 type H = Html.H<Message>;
 
-/** The composer for its target: the hero, the docked lane, the scratch overlay's lane or nothing. */
 export const view = (
   model: Model,
   attachments: Attachments.Model,
@@ -63,7 +46,6 @@ export const view = (
               )
             )
         ),
-    // The box with no context strip, since the scratch thread runs in a throwaway folder of its own.
     Scratch: () =>
       h.div
         .attr("data-testid", "scratch-composer")
@@ -77,11 +59,6 @@ export const view = (
         ),
   });
 
-/**
- * The composer, without its Commands' Layers: tests drive it with a scene or a story, and
- * `ComposerComponent` provides them. Nothing of it is restored on Back: its drafts are in storage
- * and its uploads in the attachments component.
- */
 export const ComposerNoDeps = Html.component({
   name: "Composer",
   props: ComposerProps,
@@ -137,7 +114,6 @@ export const ComposerNoDeps = Html.component({
       .run(...step.commands)
       .emit(...step.events);
 
-    // Then its sends to the attachments component, in order.
     const [first, ...rest] = step.toAttachments;
 
     return first === undefined
@@ -153,11 +129,6 @@ export const ComposerNoDeps = Html.component({
     view(inform(model, h.props.context).model, h.reads.attachments, h),
 });
 
-/**
- * The composer with its Commands over the live connection, this device's store and the Router: the
- * parent provides `CairnConnection`, `KeyValueStore` and `Router`, and places the attachments
- * component above it.
- */
 export const ComposerComponent = ComposerNoDeps.pipe(
   Component.provide(composerCommandLayers)
 );

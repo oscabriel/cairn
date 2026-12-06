@@ -1,26 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/ui/button.tsx (buttonVariants)
-// at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the base, variant and size class strings, so
-// identical classes give identical pixels. Changed: cva becomes class tables and a view over
-// `effect/ui/kit`'s `Button`; the media and glass variants and the micro sizes are left out until a
-// surface needs them.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
 import { Button } from "effect/ui/kit";
@@ -31,7 +8,6 @@ import { classNames } from "../ui/ClassNames.ts";
 const BASE =
   "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] border font-medium text-base outline-none transition-[box-shadow,scale] [&:not([aria-haspopup]):not(:disabled):not([aria-disabled=true])]:will-change-[scale] [&:active:not([aria-haspopup])]:scale-[0.97] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--control-radius)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0";
 
-/** The button looks t3code's controls use. */
 export type ButtonVariant =
   | "default"
   | "outline"
@@ -40,7 +16,6 @@ export type ButtonVariant =
   | "secondary"
   | "link";
 
-/** The button sizes t3code's controls use. */
 export type ButtonSize =
   | "default"
   | "compact"
@@ -80,14 +55,12 @@ const SIZE: Readonly<Record<ButtonSize, string>> = {
   "icon-lg": "size-10 sm:size-9",
 };
 
-/** The class string of a button with `variant` and `size`, plus the caller's classes. */
 export const buttonClass = (
   variant: ButtonVariant,
   size: ButtonSize,
   extra = ""
 ): string => classNames(BASE, VARIANT[variant], SIZE[size], extra);
 
-/** A button's look and behaviour. */
 export interface ButtonConfig<Msg> {
   readonly variant: ButtonVariant;
   readonly size: ButtonSize;
@@ -97,7 +70,6 @@ export interface ButtonConfig<Msg> {
   readonly className: string;
 }
 
-/** A plain button: default look, no click. Spread over it to configure one. */
 export const buttonDefaults = <Msg>(): ButtonConfig<Msg> => ({
   variant: "default",
   size: "default",
@@ -107,7 +79,6 @@ export const buttonDefaults = <Msg>(): ButtonConfig<Msg> => ({
   className: "",
 });
 
-/** A t3code-styled button, always `type="button"`. */
 export const button = <Msg, R = never>(
   h: Html.H<Msg>,
   config: ButtonConfig<Msg>,

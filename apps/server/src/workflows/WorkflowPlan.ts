@@ -1,20 +1,3 @@
-// The dry run behind a workflow's launch card (ADR 0012 as amended, ADR 0032): the rewritten script
-// runs in a QuickJS sandbox of its own whose node tools are stubs. Each `agent` or `verify` call
-// resolves at once with a value built from its schema, and is recorded with its call site (the
-// script's `line:column`), the model it runs on (the script's `model`, else the launching thread's
-// model and level, ADR 0043), label, phase, schema name and whether it may write. The calls
-// become the call-site table and the node count; a script that reaches the node cap is `unbounded`
-// ("at least N, depends on the data"), and it keeps running past the cap with every further node
-// refused, so sites it reaches only after its loop still reach the table. Nothing outside the
-// sandbox runs, no model is called, and a script the run refuses never reaches the user.
-//
-// Only the node tools exist in the dry run's sandbox: a workflow script that calls any other tool
-// (`tools.read`, say) fails here, so the run's gate must refuse the same call.
-//
-// `validate` is parse plus dry run, never a launch. The estimate multiplies each model's call count
-// by the spread of the thread's past settled nodes on that model, with a labelled fallback for a
-// model with no history; it is a range and says what it rests on.
-
 import { DisplayText } from "@cairn/protocol/Ids";
 import { ThinkingLevel } from "@cairn/protocol/Models";
 import type { ModelRef } from "@cairn/protocol/Models";
@@ -66,7 +49,6 @@ import {
 } from "./WorkflowScript.ts";
 import type { WorkflowScript } from "./WorkflowScript.ts";
 
-/** The dry run could not run at all (the sandbox would not start). Nothing was decided; retry. */
 export class DryRunUnavailable extends Schema.TaggedError<DryRunUnavailable>()(
   "DryRunUnavailable",
   {
@@ -75,19 +57,13 @@ export class DryRunUnavailable extends Schema.TaggedError<DryRunUnavailable>()(
   }
 ) {}
 
-/** How far a dry run may go before it stops. */
 export interface DryRunLimits {
-  /** Nodes recorded before the run calls the script `unbounded` and refuses every further node. */
   readonly nodeCap: number;
-  /** Tool calls of any kind before the run stops; a script looping on `log` ends here. */
   readonly callCap: number;
-  /** Wall time before the run is refused as not finishing. */
   readonly timeoutMs: number;
-  /** The VM's memory. */
   readonly memoryLimitBytes: number;
 }
 
-/** The limits a dry run runs under unless a test sets others. */
 export const DryRunLimits = Context.Reference<DryRunLimits>(
   "cairn/server/workflows/WorkflowPlan/DryRunLimits",
   {
@@ -100,67 +76,40 @@ export const DryRunLimits = Context.Reference<DryRunLimits>(
   }
 );
 
-/** What the dry run is given: what the launch would bake into the script. */
 export interface PlanInput {
-  /** The launch arguments, plain JSON, at most the wire's string limit when written out. */
   readonly args: Schema.Json;
   readonly budget: Budget;
-  /** Run on N first; none runs on all. */
   readonly sample: Option.Option<number>;
-  /**
-   * The launching thread's model and level: what a call that names no model runs on (ADR 0043).
-   * None when the thread has no model, which refuses every such call.
-   */
   readonly threadModel: Option.Option<ThreadModel>;
 }
 
-/** The model and level a thread runs on. */
 export interface ThreadModel {
   readonly model: ModelRef;
   readonly thinkingLevel: Option.Option<ThinkingLevel>;
 }
 
-/** The spec a node that names no model runs on: the thread's model at its level. */
 export const threadSpecOf = (thread: ThreadModel): string =>
   specOf(thread.model, thread.thinkingLevel);
 
-/** The dry run's answer: the script, its call sites and how many nodes it dispatched. */
 export interface DryRun {
   readonly script: WorkflowScript;
-  /** In order of each site's first call. */
   readonly callSites: ReadonlyArray<CallSite>;
-  /** Nodes dispatched; with `unbounded`, the run reached the cap and the real count is higher. */
   readonly nodes: { readonly count: number; readonly unbounded: boolean };
-  /**
-   * False when an unbounded run was stopped (by the call cap, its time or a throw) before the
-   * script ended: sites after that point are missing from `callSites`, so the card should say the
-   * table may be incomplete. Always true for a bounded run.
-   */
   readonly sitesComplete: boolean;
-  /** Nodes per model, in order of each model's first node: what the estimate multiplies. */
   readonly byModel: ReadonlyArray<{
     readonly model: ModelRef;
     readonly count: number;
   }>;
-  /** Phases the run reached that `meta` does not declare, in order. */
   readonly undeclaredPhases: ReadonlyArray<string>;
-  /** What the script wrote with `log()`, `text()` and `console.*`, for the card's fold. */
   readonly output: ReadonlyArray<string>;
 }
 
-/** One settled node of a past ledger: the model it ran on and what it spent. */
 export interface NodeHistory {
   readonly model: ModelRef;
-  /** Every token it used, cache reads and writes included (`historyTokens`). */
   readonly totalTokens: number;
-  /** None when its model has no list price (ADR 0036). */
   readonly listMicros: Option.Option<number>;
 }
 
-/**
- * A settled node's tokens for its history: its receipt's total, or the sum of its parts when that is
- * more, so a provider whose total leaves out cache reads cannot shrink the estimate.
- */
 export const historyTokens = (receipt: {
   readonly input: number;
   readonly output: number;
@@ -173,38 +122,22 @@ export const historyTokens = (receipt: {
     receipt.input + receipt.output + receipt.cacheRead + receipt.cacheWrite
   );
 
-/** Settled nodes per model an estimate reads, newest last. */
 export const HISTORY_WINDOW = 20;
 
-/**
- * Tokens a node on a model with no history is assumed to use, low and high, cache reads included: a
- * node re-reads its context every turn, so most of its tokens are cache reads. The 2026-10-30
- * council's nodes used 110k to 1.29M each (median about 300k).
- */
 export const FALLBACK_NODE_TOKENS = { low: 100_000, high: 1_000_000 } as const;
 
-/**
- * Above this many nodes, or this many estimated tokens, the card says "Large workflow". Claude
- * Code's line is 25 agents or 1.5M projected tokens; these estimates count cache reads, so the
- * token line sits ten times higher, as the no-history node assumption does.
- */
 export const LARGE_WORKFLOW = { nodes: 25, tokens: 15_000_000 } as const;
 
-/** What `toLaunch` needs besides the dry run. */
 export interface LaunchInput {
   readonly workflowId: string;
   readonly scriptRef: string;
   readonly args: Schema.Json;
   readonly budget: Budget;
   readonly estimate: Option.Option<WorkflowEstimate>;
-  /** The envelope's node cap; none takes the dry run's count, or the workflow cap when unbounded. */
   readonly maxNodes: Option.Option<number>;
   readonly modes: ReadonlyArray<RuntimeMode>;
   readonly writes: ReadonlyArray<string>;
 }
-
-// ---------------------------------------------------------------------------------------------
-// The recorder: the stub node tools and what they saw.
 
 const decodeAgentCall = Schema.decodeUnknownOption(AgentCall);
 
@@ -222,16 +155,12 @@ const isDisplayText = Schema.is(DisplayText);
 
 const ARMS: NodeArms = "host";
 
-/** Longest label a call site shows; a prompt used as the label is cut here. */
 const LABEL_MAX = 80;
 
-/** Longest phase title the protocol carries (`WorkflowPhase.title`). */
 const PHASE_TITLE_MAX = 120;
 
-/** What a node without a schema answers in the dry run. */
 const NO_ANSWER = "(dry run: no answer)";
 
-/** The parts of a JSON Schema the dry run reads to build a placeholder value. */
 interface SchemaNode {
   readonly const?: Schema.Json;
   readonly default?: Schema.Json;
@@ -271,13 +200,11 @@ const SchemaNode: Schema.Codec<SchemaNode> = Schema.Struct({
 
 const decodeSchemaNode = Schema.decodeUnknownOption(SchemaNode);
 
-/** The first type a node names that is not `null`. */
 const typeOf = (node: SchemaNode) =>
   Predicate.isString(node.type)
     ? node.type
     : node.type?.find((entry) => entry !== "null");
 
-/** A placeholder for a node whose type alone decides it. */
 const stubOfType = (
   node: SchemaNode,
   depth: number,
@@ -321,7 +248,6 @@ const stubOfType = (
   }
 };
 
-/** A value that satisfies `node` well enough for the script to go on with it. */
 const stubOf = (node: SchemaNode, depth: number): Schema.Json => {
   if (depth > 8) {
     return null;
@@ -347,13 +273,11 @@ const stubOf = (node: SchemaNode, depth: number): Schema.Json => {
     : stubOf(branch, depth + 1);
 };
 
-/** A placeholder value for a node's result schema; null when the schema cannot be read. */
 const stubValue = (schema: Schema.Json): Schema.Json =>
   decodeSchemaNode(schema).pipe(
     Option.match({ onNone: () => null, onSome: (node) => stubOf(node, 0) })
   );
 
-/** A result schema's `title`, trimmed: the call-site table's name for it. None when blank. */
 const schemaTitle = (schema: Schema.Json) =>
   decodeSchemaNode(schema).pipe(
     Option.flatMap((node) => Option.fromUndefinedOr(node.title)),
@@ -361,7 +285,6 @@ const schemaTitle = (schema: Schema.Json) =>
     Option.filter((title) => title !== "")
   );
 
-/** One recorded node call before the table groups it. */
 interface RecordedNode {
   readonly site: string;
   readonly spec: ModelSpec;
@@ -371,11 +294,9 @@ interface RecordedNode {
   readonly readonly: boolean;
 }
 
-/** What makes two calls one row of the table. */
 const siteKey = (node: RecordedNode) =>
   `${node.site}|${node.spec}|${node.readonly}`;
 
-/** The first line of `prompt`, cut to a label. */
 const labelFrom = (prompt: string) => {
   const line = (
     prompt.split("\n").find((part) => part.trim() !== "") ?? ""
@@ -384,7 +305,6 @@ const labelFrom = (prompt: string) => {
   return line.length > LABEL_MAX ? `${line.slice(0, LABEL_MAX - 1)}…` : line;
 };
 
-/** What a node past the cap answers: refused, so its value is null as for any status but `ok`. */
 const refusedPastCap: NodeOutcome = {
   status: "refused",
   value: null,
@@ -392,17 +312,14 @@ const refusedPastCap: NodeOutcome = {
   nodeId: null,
 };
 
-/** The stub tools of one dry run and what they recorded. */
 class Recorder {
   readonly nodes: Array<RecordedNode> = [];
-  /** Nodes asked for past the cap and refused: the first of each site, model and mutability. */
   readonly late = new Map<string, RecordedNode>();
   readonly problems: Array<string> = [];
   readonly phases: Array<string> = [];
   readonly logs: Array<string> = [];
   readonly stop = new AbortController();
   calls = 0;
-  /** A node without a schema answered with `NO_ANSWER`, which a script may fail to parse. */
   answeredText = false;
   capReached = false;
   callCapReached = false;
@@ -415,7 +332,6 @@ class Recorder {
     this.threadModel = threadModel;
   }
 
-  /** Counts a call; stops the run past the call cap. */
   count(): boolean {
     this.calls += 1;
 
@@ -429,10 +345,6 @@ class Recorder {
     return true;
   }
 
-  /**
-   * Records a node unless the cap is reached. Past the cap the node is refused and only its site
-   * is kept, so the run goes on (bounded by the call cap) to sites it reaches after its loop.
-   */
   node(entry: RecordedNode): Option.Option<string> {
     if (this.nodes.length >= this.limits.nodeCap) {
       this.capReached = true;
@@ -450,7 +362,6 @@ class Recorder {
     return Option.some(`dry-${this.nodes.length}`);
   }
 
-  /** True when `nodeId` is one this run has answered. */
   issued(nodeId: string) {
     const match = /^dry-(?<index>\d+)$/u.exec(nodeId);
 
@@ -463,7 +374,6 @@ class Recorder {
     }
   }
 
-  /** The phase a call runs in, or the problem with it: the protocol carries 120 characters. */
   phase(where: string, phase: Option.Option<string>): Option.Option<string> {
     return Option.filter(phase, (title) => {
       if (title.length <= PHASE_TITLE_MAX) {
@@ -478,10 +388,6 @@ class Recorder {
     });
   }
 
-  /**
-   * The model spec a call runs on, or the problem with it: the script's `model`, else the launching
-   * thread's model and level (ADR 0043).
-   */
   spec(
     site: string,
     tool: string,
@@ -617,7 +523,6 @@ class Recorder {
     };
   }
 
-  /** The stub tools the sandbox exposes as `tools.*`. */
   tools(): Array<CodemodeTool> {
     const malformed = (name: string) => {
       this.problem(
@@ -718,14 +623,6 @@ class Recorder {
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// From the recording to the table.
-
-/**
- * Groups recorded nodes by site, spec and mutability, in order of first call, then the sites first
- * reached past the cap. The values come from the script, so the rows are decoded, not asserted: a
- * row the protocol would not carry fails as a refusal, not a defect.
- */
 const callSitesOf = (
   nodes: ReadonlyArray<RecordedNode>,
   late: ReadonlyMap<string, RecordedNode>,
@@ -747,8 +644,6 @@ const callSitesOf = (
     }
   }
 
-  // A site asked for again past the cap is in the loop, and one first reached there is after it:
-  // neither count is known.
   for (const [key, node] of late) {
     const group = groups.get(key);
 
@@ -767,13 +662,11 @@ const callSitesOf = (
       schemaName: Option.getOrNull(first.schemaName),
       readonly: first.readonly,
       arms: ARMS,
-      // A site called more than once in a run that hit the cap may be the loop: its count is open.
       maxCount: open || (unbounded && count > 1) ? null : count,
     }))
   );
 };
 
-/** Nodes per model (its level aside), in order of first use. */
 const byModelOf = (nodes: ReadonlyArray<RecordedNode>) => {
   const counts = new Map<string, { model: ModelRef; count: number }>();
 
@@ -790,11 +683,6 @@ const byModelOf = (nodes: ReadonlyArray<RecordedNode>) => {
   return [...counts.values()];
 };
 
-/**
- * The script line a failed run's stack points at: its first frame before `preludeLine`, so an error
- * thrown inside the prelude names the script's line that called it, never a line the model did not
- * write.
- */
 const failedLine = (result: CodemodeResult, preludeLine: number) => {
   if (result.ok) {
     return Option.none<number>();
@@ -815,24 +703,16 @@ const outputOf = (result: CodemodeResult, logs: ReadonlyArray<string>) => [
   ...result.output.flatMap((item) => (item.type === "text" ? [item.text] : [])),
 ];
 
-/** Nearest-rank quantile of sorted numbers. */
 const quantile = (sorted: ReadonlyArray<number>, q: number) =>
   sorted[
     Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))
   ] ?? 0;
 
-/** "300k" or "1.3M". */
 const tokenText = (tokens: number) =>
   tokens >= 1_000_000
     ? `${Math.round(tokens / 100_000) / 10}M`
     : `${Math.round(tokens / 1000)}k`;
 
-/**
- * The pre-launch estimate: each model's node count times the spread (first to third quartile) of
- * the last `HISTORY_WINDOW` settled nodes on that model (`NodeHistory.totalTokens`, cache reads
- * included), or `FALLBACK_NODE_TOKENS` for a model with none. Dollars only when every model's
- * history is priced. For an unbounded run it is the floor of the estimate.
- */
 export const estimateRun = (
   run: DryRun,
   history: ReadonlyArray<NodeHistory>
@@ -898,7 +778,6 @@ export const estimateRun = (
   };
 };
 
-/** True when the card should say "Large workflow". */
 export const isLargeWorkflow = (
   run: DryRun,
   estimate: WorkflowEstimate,
@@ -912,9 +791,7 @@ export const isLargeWorkflow = (
     estimate.listMicrosHigh !== null &&
     estimate.listMicrosHigh > budget.maxListMicros);
 
-/** The launch approval's payload for a dry run: the plan the user says Go to. */
 export const toLaunch = (run: DryRun, input: LaunchInput): WorkflowLaunch => {
-  // The envelope grants each model a call site runs on (ADR 0043), as a reader or a writer.
   const models = new Map<string, { spec: ModelSpec; readonly: boolean }>();
 
   for (const site of run.callSites) {
@@ -959,21 +836,13 @@ export const toLaunch = (run: DryRun, input: LaunchInput): WorkflowLaunch => {
 const refuse = (reason: WorkflowRefusal["reason"], message: string) =>
   new WorkflowRefusal({ reason, message });
 
-/** Dry-runs and validates workflow scripts; nothing it does reaches a model or the ledger. */
 export class WorkflowPlan extends Context.Service<
   WorkflowPlan,
   {
-    /**
-     * Runs `script` with stub nodes and answers its call sites and node count. Fails with
-     * `WorkflowRefusal` when the script throws, does not finish, passes bad `agent()` options, hands
-     * `parallel`/`pipeline` too many items or dispatches no node; with `DryRunUnavailable` when the
-     * sandbox would not start.
-     */
     dryRun(
       script: WorkflowScript,
       input: PlanInput
     ): Effect.Effect<DryRun, WorkflowRefusal | DryRunUnavailable>;
-    /** Parses `source` and dry-runs it: everything a launch would refuse, without launching. */
     validate(
       source: string,
       input: PlanInput

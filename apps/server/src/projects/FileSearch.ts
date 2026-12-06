@@ -1,31 +1,3 @@
-// The composer's `@` search: files and folders under a project root whose path matches what the
-// user typed. A git checkout lists its tracked and untracked, not ignored, files with
-// `git ls-files`; any other folder falls back to `fd`, which honours `.gitignore` files and skips
-// hidden ones. Folders are the parents of the listed files.
-//
-// Drawn from github.com/pingdotgg/t3code, apps/server/src/workspace/WorkspaceEntries.ts (the
-// `git ls-files --cached --others --exclude-standard` listing and the folder entries derived from
-// file paths) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Changed: no persistent search index;
-// each search lists afresh and ranks with a small fixed order (exact name, name prefix, name
-// substring, path substring, then in-order letters), capped at 80 results.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import type {
   SearchEntriesResult,
   SearchEntry,
@@ -45,15 +17,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Git, GIT_DEFAULTS } from "../git/Git.ts";
 import { Worktrees } from "./Worktrees.ts";
 
-/** The most results one search returns, whatever the request asks for. */
 export const MAX_SEARCH_RESULTS = 80;
 
-/** The most files one listing reads; a larger tree is searched in its first files only. */
 const MAX_LISTED_FILES = 50_000;
 
 const LIST_TIMEOUT = Duration.seconds(10);
 
-/** Listing a project's files failed. */
 export class FileSearchError extends Schema.TaggedError<FileSearchError>()(
   "FileSearchError",
   {
@@ -63,7 +32,6 @@ export class FileSearchError extends Schema.TaggedError<FileSearchError>()(
   }
 ) {}
 
-/** One candidate with its rank; a lower rank sorts first. */
 interface Ranked {
   readonly entry: SearchEntry;
   readonly rank: number;
@@ -88,7 +56,6 @@ const isSubsequence = (needle: string, haystack: string) => {
   return needle.length === 0;
 };
 
-/** How well `entryPath` matches `query` (lowercase): 0 is best; none when it does not match. */
 export const matchRank = (
   entryPath: string,
   query: string
@@ -119,7 +86,6 @@ export const matchRank = (
   return isSubsequence(query, lowerPath) ? Option.some(4) : Option.none();
 };
 
-/** Every file in `files` and every folder above one, as search entries. */
 export const entriesOf = (
   files: ReadonlyArray<string>
 ): ReadonlyArray<SearchEntry> => {
@@ -152,7 +118,6 @@ export const entriesOf = (
   ];
 };
 
-/** Ranks `entries` against `query` and keeps the best `limit`, shortest paths first within a rank. */
 export const rankEntries = (
   entries: ReadonlyArray<SearchEntry>,
   query: string,
@@ -195,14 +160,9 @@ const split = (out: string) =>
     .filter((entry) => entry !== "")
     .slice(0, MAX_LISTED_FILES);
 
-/** Searches a project's files for the composer's `@` completion. */
 export class FileSearch extends Context.Service<
   FileSearch,
   {
-    /**
-     * Files and folders under `root` matching `query`, at most `min(limit, 80)`, paths relative to
-     * the root. Fails with `FileSearchError` when neither git nor fd can list the folder.
-     */
     search(
       root: string,
       query: string,
@@ -210,7 +170,6 @@ export class FileSearch extends Context.Service<
     ): Effect.Effect<SearchEntriesResult, FileSearchError>;
   }
 >()("cairn/server/projects/FileSearch") {
-  /** Over the ambient `Git`, `Worktrees` and `ChildProcessSpawner`. */
   static readonly layerNoDeps = Layer.effect(
     FileSearch,
     Effect.gen(function* () {
@@ -284,7 +243,6 @@ export class FileSearch extends Context.Service<
     })
   );
 
-  /** With Node's process spawner; needs `Git` and `Worktrees`. */
   static readonly layer = this.layerNoDeps.pipe(
     Layer.provide(NodeServices.layer)
   );

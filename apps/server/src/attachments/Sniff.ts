@@ -1,18 +1,7 @@
-// What an uploaded file is, decided from its bytes and never from its name or the type the client
-// claimed: a PNG, JPEG, GIF or WebP image; a PDF; a DOCX (a ZIP holding `word/document.xml`); an
-// XLSX or PPTX, kept as a file the agent opens with a tool; or strict UTF-8 text with no NUL. HEIC
-// and video (an ISO `ftyp` box) are refused with a plain message, because iOS converts photos to
-// JPEG when they are picked or pasted (plan D32). Anything else is refused. Pure.
-//
-// Ported from cairn-v1, apps/server/src/Files.ts at 1a5cd4a (`sniff`). Changed: PDF, DOCX and the
-// Office files that stay files, the text type taken from the client when it names a text format,
-// and a refusal that names what to attach instead.
-
 import { Option } from "effect";
 
 import { looksLikeZip, readZipDirectory } from "./ZipDirectory.ts";
 
-/** The DOCX media type. */
 export const DOCX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -22,7 +11,6 @@ const XLSX_MIME_TYPE =
 const PPTX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
-/** Media types besides `text/*` whose bytes are text, kept when the client names one. */
 const TEXT_APPLICATION_TYPES: ReadonlySet<string> = new Set([
   "application/json",
   "application/xml",
@@ -36,7 +24,6 @@ const TEXT_APPLICATION_TYPES: ReadonlySet<string> = new Set([
   "application/x-ndjson",
 ]);
 
-/** What the bytes are, or why they were refused. */
 export type Sniffed =
   | {
       readonly kind: "image";
@@ -61,14 +48,12 @@ const ascii = (text: string) =>
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
 
-/** The bytes as text when they are strict UTF-8 with no NUL; none otherwise. */
 export const decodeText = (bytes: Uint8Array): Option.Option<string> => {
   const text = Option.liftThrowable(() => strictUtf8.decode(bytes))();
 
   return Option.filter(text, (value) => !value.includes("\u0000"));
 };
 
-/** The client's type without parameters, lowercased. */
 const bareType = (mimeType: string) =>
   (mimeType.split(";")[0] ?? "").trim().toLowerCase();
 
@@ -111,10 +96,6 @@ const sniffZip = (bytes: Uint8Array): Sniffed => {
   return { kind: "refused", message: REFUSED_ARCHIVE };
 };
 
-/**
- * What `bytes` (a whole upload) are. `claimedMimeType` is consulted only to name a text file's
- * format (`text/markdown`, `application/json`); it never makes bytes count as text.
- */
 export const sniff = (bytes: Uint8Array, claimedMimeType: string): Sniffed => {
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
     return { kind: "image", mimeType: "image/png" };

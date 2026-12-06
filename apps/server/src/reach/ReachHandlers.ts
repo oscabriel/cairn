@@ -1,9 +1,3 @@
-// `reach.list` and `artifact.revoke` (ADR 0038): the work panel's list of a thread's artifacts and
-// portals, and the owner stopping an artifact from being served. Revoke answers `NotFound` for an
-// id with no published artifact, `Unavailable` when porch's machine config cannot be read (the
-// file's place is unknown), and `Internal`, logged, when the table or the folder fails. Revoking
-// twice succeeds twice.
-
 import { Internal, NotFound, Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { Effect, Layer, Option } from "effect";
@@ -13,7 +7,6 @@ import type { ArtifactsError } from "./Artifacts.ts";
 import { Artifacts } from "./Artifacts.ts";
 import { ReachLister } from "./ReachLister.ts";
 
-/** A store or folder failure, logged under `event` and answered without its cause. */
 const internal = (event: string, what: string) => (failure: ArtifactsError) =>
   Effect.logError(`${what} failed`).pipe(
     Effect.annotateLogs({ event, error: failure.message }),
@@ -26,7 +19,6 @@ const internal = (event: string, what: string) => (failure: ArtifactsError) =>
     )
   );
 
-/** `reach.list`. Needs `ReachLister`. */
 export const ReachListHandler = CairnRpcs.toLayerHandler(
   "reach.list",
   ReachLister.useSync(
@@ -42,7 +34,6 @@ export const ReachListHandler = CairnRpcs.toLayerHandler(
   )
 );
 
-/** `artifact.revoke`. Needs `Artifacts`. */
 export const ArtifactRevokeHandler = CairnRpcs.toLayerHandler(
   "artifact.revoke",
   Artifacts.useSync(
@@ -71,7 +62,6 @@ export const ArtifactRevokeHandler = CairnRpcs.toLayerHandler(
   )
 );
 
-/** Both handlers. Needs `Artifacts` and `ReachLister`. */
 export const ReachHandlers = Layer.mergeAll(
   ReachListHandler,
   ArtifactRevokeHandler

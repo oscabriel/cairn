@@ -1,13 +1,3 @@
-// What happens to an upload between its signed URL and its chip: the body is stored and hashed, its
-// type is decided from the bytes, and it is prepared once, here, so a send only reads files (ADR
-// 0019): an image is fitted for the model, a PDF or DOCX has its text read into `<id>.txt`, text is
-// checked as UTF-8. Only then is the row written and the `AttachmentRef` returned. A refused upload
-// leaves no files and no row.
-//
-// A document whose text cannot be read (damaged, past the deadline, a reader crash) is still kept,
-// as a file the agent can open with a tool, because the user meant to share it; only a DOCX that
-// unpacks past 50 MiB is refused outright.
-
 import { createHash } from "node:crypto";
 
 import type { AttachmentRef, UploadClaims } from "@cairn/protocol/Attachments";
@@ -29,7 +19,6 @@ import type { ImagePrepareError } from "./ImagePrepare.ts";
 import { decodeText, sniff } from "./Sniff.ts";
 import { TextExtract } from "./TextExtract.ts";
 
-/** The upload arrived whole but Cairn will not keep it. */
 export class UploadRejected extends Schema.TaggedError<UploadRejected>()(
   "UploadRejected",
   {
@@ -38,7 +27,6 @@ export class UploadRejected extends Schema.TaggedError<UploadRejected>()(
   }
 ) {}
 
-/** Preparation could not run (the image processor would not start). Nothing was kept; retry. */
 export class IntakeUnavailable extends Schema.TaggedError<IntakeUnavailable>()(
   "IntakeUnavailable",
   {
@@ -46,7 +34,6 @@ export class IntakeUnavailable extends Schema.TaggedError<IntakeUnavailable>()(
   }
 ) {}
 
-/** An image that could not be prepared, as the upload reports it. */
 const imageFailure = (
   name: string,
   failure: ImagePrepareError
@@ -61,16 +48,9 @@ const imageFailure = (
 const sha256 = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** Receives and prepares uploads. */
 export class AttachmentIntake extends Context.Service<
   AttachmentIntake,
   {
-    /**
-     * Stores `body` for the attachment `claims` name, prepares it and records it. Fails with
-     * `UploadAlreadyReceived` (the URL was used), `UploadBodyMismatch` (wrong length),
-     * `UploadRejected` (a type or size Cairn refuses, or an image Photon cannot decode),
-     * `IntakeUnavailable` or `AttachmentStoreError`; nothing is kept then.
-     */
     ingest<E>(
       claims: UploadClaims,
       body: Stream.Stream<Uint8Array, E>
@@ -84,7 +64,6 @@ export class AttachmentIntake extends Context.Service<
     >;
   }
 >()("cairn/server/attachments/AttachmentIntake") {
-  /** Needs `AttachmentStore`, `ImagePrepare` and `TextExtract`. */
   static readonly layerNoDeps = Layer.effect(
     AttachmentIntake,
     Effect.gen(function* () {
@@ -92,7 +71,6 @@ export class AttachmentIntake extends Context.Service<
       const images = yield* ImagePrepare;
       const extractor = yield* TextExtract;
 
-      /** Prepares the stored original; answers what the row records besides the reference. */
       const prepare = Effect.fnUntraced(function* (
         claims: UploadClaims,
         received: ReceivedUpload,
@@ -228,10 +206,6 @@ export class AttachmentIntake extends Context.Service<
       ) {
         const id = claims.attachmentId;
 
-        // A received upload holds its id until `record` or `forget`; the mask keeps an interrupt
-        // from landing between the steps, where neither would run. Only receiving and preparing
-        // can be interrupted: an interrupt inside `record` could land after its row commits, and
-        // then `forget` would delete the files that row names.
         const stored = yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const received = yield* restore(

@@ -1,7 +1,3 @@
-// `modelAccess` keeps a read that failed apart from a model that is not ready: a
-// `ModelSpecsUnavailable` is marked `retry` (the start rereads, the spawn says to call again), a
-// `ModelSpecError` is final.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Context, Effect, Result } from "effect";
 

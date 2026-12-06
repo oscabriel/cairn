@@ -1,27 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/persistence/OrchestrationEventStore.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: one sequence space for projects and threads, paged
-// replay (`READ_PAGE_SIZE = 500`) that skips rows of unknown kinds, the latest sequence, the replay
-// payload statistics, and a PubSub of committed events. Changed: one small table of thin events
-// (the stream refetches rows rather than replaying payloads), pruning to the newest 5,000 events,
-// and no import or prompt-hint machinery.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { SHELL_COMMAND_RESEND_WINDOW } from "@cairn/protocol/ShellCommands";
 import {
@@ -49,29 +25,17 @@ import type { PlannedShellEvent } from "./ShellCommands.ts";
 import { shellStoreFailure } from "./ShellStoreError.ts";
 import type { ShellStoreError } from "./ShellStoreError.ts";
 
-/** Rows read per replay page. */
 export const READ_PAGE_SIZE = 500;
 
-/** The log keeps this many newest events; a resume from before them gets a snapshot. */
 export const SHELL_EVENT_RETENTION = 5000;
 
-/**
- * Receipts are kept this long after their command was answered, however many events follow: four
- * times the window a client resends an unanswered command in (`SHELL_COMMAND_RESEND_WINDOW`), so a
- * resend always finds its first answer.
- */
 export const COMMAND_RECEIPT_RETENTION = Duration.times(
   SHELL_COMMAND_RESEND_WINDOW,
   4
 );
 
-/**
- * At most this many receipts past the retention are deleted per prune, oldest first. Each commit
- * writes one, so the table still shrinks, and a prune's delete stays small.
- */
 const RECEIPT_PRUNE_BATCH = 100;
 
-/** A committed shell event. Thin: which row changed and how, never the row itself. */
 export type StoredShellEvent = PlannedShellEvent & {
   readonly sequence: number;
   readonly occurredAt: DateTime.Utc;
@@ -85,7 +49,6 @@ const StoredRowFields = {
   command_id: Schema.String,
 };
 
-// The aggregate id is decoded with the id schema its kind names, so readers get branded ids.
 const StoredRow = Schema.Union([
   Schema.Struct({
     ...StoredRowFields,
@@ -111,7 +74,6 @@ const decodeStats = Schema.decodeUnknownEffect(
 
 const isKnownType = Schema.is(ShellEventType);
 
-/** Turns a stored row into an event, or none for a kind this build does not know. */
 const toEvent = (
   row: typeof StoredRow.Type
 ): Option.Option<StoredShellEvent> => {
@@ -135,68 +97,49 @@ const toEvent = (
   );
 };
 
-/** The size of a replay range, so a resume can choose a snapshot instead. */
 export interface ReplayStats {
   readonly events: number;
   readonly payloadBytes: number;
 }
 
-/** The shell event log: append inside a command's transaction, publish after it commits. */
 export class EventStore extends Context.Service<
   EventStore,
   {
-    /** Appends `events` in order for one command. Call only inside the event sink's transaction. */
     append(input: {
       readonly commandId: string;
       readonly occurredAt: DateTime.Utc;
       readonly events: Arr.NonEmptyReadonlyArray<PlannedShellEvent>;
-      /** The command, encoded; stored for diagnosis, never replayed. */
       readonly payloadJson: string;
     }): Effect.Effect<
       Arr.NonEmptyReadonlyArray<StoredShellEvent>,
       ShellStoreError
     >;
-    /**
-     * Deletes all but the newest `SHELL_EVENT_RETENTION` events, and the oldest receipts answered
-     * more than `COMMAND_RECEIPT_RETENTION` ago.
-     */
     readonly prune: Effect.Effect<void, ShellStoreError>;
-    /** The newest committed sequence; 0 before the first event. Never goes down. */
     readonly latestSequence: Effect.Effect<number, ShellStoreError>;
-    /** The oldest sequence still in the log; none when the log is empty. */
     readonly earliestRetainedSequence: Effect.Effect<
       Option.Option<number>,
       ShellStoreError
     >;
-    /** The events in `(afterSequence, throughSequence]`, in order, skipping unknown kinds. */
     readRange(input: {
       readonly afterSequence: number;
       readonly throughSequence: number;
     }): Stream.Stream<StoredShellEvent, ShellStoreError>;
-    /** How many events and payload bytes `(afterSequence, throughSequence]` holds. */
     replayStats(input: {
       readonly afterSequence: number;
       readonly throughSequence: number;
     }): Effect.Effect<ReplayStats, ShellStoreError>;
-    /** Hands committed events to live subscribers. Call after the commit, in commit order. */
     publish(events: ReadonlyArray<StoredShellEvent>): Effect.Effect<void>;
-    /** A live subscription to committed events, for as long as the scope lasts. */
     readonly subscribe: Effect.Effect<
       PubSub.Subscription<StoredShellEvent>,
       never,
       Scope.Scope
     >;
-    /**
-     * Every committed event after `afterSequence` that passes `filter`: the stored ones first, then
-     * live ones, buffered under the live stream budget.
-     */
     eventsAfter(
       afterSequence: number,
       filter: (event: StoredShellEvent) => boolean
     ): Stream.Stream<StoredShellEvent, ShellStoreError | LiveStreamBufferError>;
   }
 >()("cairn/server/shell/EventStore") {
-  /** Reads and writes `shell_events` through the ambient `SqlClient`. */
   static readonly layerNoDeps = Layer.effect(
     EventStore,
     Effect.gen(function* () {
@@ -266,10 +209,6 @@ export class EventStore extends Context.Service<
           );
         }
 
-        // A receipt outlives its events: a resend must find it until clients stop resending. The
-        // batch is the oldest expired receipts by age, found through the `accepted_at` index
-        // (migration 0014), so receipts a clock that ran ahead stamped in the future never hold
-        // back older ones, and a prune reads only the rows it deletes.
         const cutoff =
           DateTime.toEpochMillis(yield* DateTime.now) -
           Duration.toMillis(COMMAND_RECEIPT_RETENTION);

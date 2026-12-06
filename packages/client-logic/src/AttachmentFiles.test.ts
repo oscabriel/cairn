@@ -1,11 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/chat/composerAttachmentFiles.test.ts
-// and apps/web/src/lib/attachmentUploadState.test.ts at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92.
-// Kept: the classification and paste-claim cases. Changed: HEIC is an unsupported image here
-// (plan D32), so its cases expect a refusal; the cases for video previews, inline file chips and
-// the server's upload capability are dropped with those features. Added: admission against Cairn's
-// limits and the image encode plan.
-// MIT License, Copyright (c) 2026 T3 Tools Inc.; the full notice is in AttachmentFiles.ts.
-
 import {
   MAX_ATTACHMENTS_PER_TURN,
   MAX_FILE_BYTES,

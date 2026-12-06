@@ -1,20 +1,3 @@
-// The goal on a thread (plan wave 6, 6H; surfaces note S1; ADR 0026): a goal is a thread with
-// criteria, the project thread first among them. The chat header's goal chip counts its criteria as
-// the thread's `cairn.goal` records them ("2 of 4 met"), and opens the goal panel: the objective,
-// the progress line (client-logic `GoalProgress.ts`), then each criterion with its state as mark
-// and word, the judge that decides it, the verdict's evidence, and, on a criterion the user judges,
-// Met and Not met, which send `goal.mark`.
-//
-// Nothing here decides a criterion: a state comes only from the verdict writer's record (a command
-// run, a model of another family, or the user's own mark through `goal.mark`), read from the goal
-// document the thread stream carries. A mark on its way shows its button busy, never the state it
-// asks for.
-//
-// The Stone look, as the work panel draws it: colour only on the status marks; on the sheet,
-// beside the chat column from `lg`, a modal sheet over a scrim below (a dialog), rows at least
-// 44 px on a coarse pointer. Its own chunk: the shell loads `GoalPanel` with `Component.lazy`
-// (`Layout.ts`), and it hands every Message back to the shell.
-
 import {
   criterionStateLabel,
   evidenceLines,
@@ -41,16 +24,12 @@ import { GoalPanelState } from "./Model.ts";
 
 type H = Html.H<Message>;
 
-// ---------------------------------------------------------------------------------------------
-// Pieces
-
 const small = (h: H, text: string, slot: string) =>
   h.span
     .attr("data-slot", slot)
     .class(classNames("min-w-0 text-ink-3", TYPE.small))
     .children(text);
 
-/** Met and Not met on a criterion the user judges; the one its verdict holds is pressed. */
 const markButtons = (
   h: H,
   threadId: ThreadId,
@@ -94,7 +73,6 @@ const markButtons = (
     );
 };
 
-/** The verdict's evidence: who decided and how, the command's exit and output, the model's reply. */
 const evidence = (h: H, criterion: Criterion) =>
   Option.match(Option.fromNullOr(criterion.verdict), {
     onNone: () => null,
@@ -188,13 +166,6 @@ const failureLine = (h: H, failure: string) =>
         .children("Dismiss")
     );
 
-// ---------------------------------------------------------------------------------------------
-// The panel
-
-/**
- * The goal panel for `inputs`, on the sheet as the work panel is: under `lg` a modal sheet over a
- * scrim, from `lg` a column beside the chat.
- */
 export const goalPanel = (
   h: H,
   panel: GoalPanelState,
@@ -260,9 +231,6 @@ export const goalPanel = (
       );
 };
 
-/**
- * The goal panel while it is open; nothing while closed, or off a thread with criteria.
- */
 export const goalPanelView = (
   h: H,
   panel: GoalPanelState,
@@ -277,7 +245,6 @@ const GoalInputsSchema = Schema.declare(
     Predicate.isObject(input) && Predicate.hasProperty(input, "tally")
 );
 
-/** What the shell gives the panel: its state, the open thread's goal, and the window's width. */
 export const GoalPanelProps = Schema.Struct({
   panel: GoalPanelState,
   inputs: GoalInputsSchema,
@@ -286,7 +253,6 @@ export const GoalPanelProps = Schema.Struct({
 
 export type GoalPanelProps = typeof GoalPanelProps.Type;
 
-/** The panel, as its own chunk; every Message it sends goes back to the shell. */
 export const GoalPanel = Html.component({
   name: "GoalPanel",
   props: GoalPanelProps,

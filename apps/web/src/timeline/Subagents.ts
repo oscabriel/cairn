@@ -1,14 +1,3 @@
-// The transcript's subagent rows (plan 6C; surfaces note S4): a group of
-// the children a parent spawned between two of its messages, placed after the work that spawned
-// them, and at the top of a child's transcript the way back to its parent. The thread page passes
-// the shell rows these rows read.
-//
-// The items come from the thread's own view (its spawn calls, briefs, registry and notes), so their
-// keys never depend on the shell; each row's live state comes from the children's shell rows,
-// which `subagentShellsOf` narrows to the open thread's children and keeps as one object while
-// none of them changed, so an unrelated shell change redraws no row. The rows themselves are drawn
-// by `timeline/SubagentRows.ts`, which registers them here when the frame (`Frame.ts`) loads it.
-
 import type { SubagentRequest } from "@cairn/client-logic/SubagentRollup";
 import { pendingSubagentRequests } from "@cairn/client-logic/SubagentRollup";
 import type { SubagentLink } from "@cairn/client-logic/SubagentRuntime";
@@ -23,43 +12,32 @@ import type { Message } from "./Message.ts";
 import type { ThreadUi } from "./Model.ts";
 import type { ListItem } from "./Rows.ts";
 
-/** A group of the children one step of the parent spawned, as one list item. */
 export interface SubagentsItem {
   readonly kind: "subagents";
-  /** `subagents:<first call id>`; also the id its open state is kept under. */
   readonly id: string;
   readonly createdAt: number;
   readonly links: ReadonlyArray<SubagentLink>;
   readonly expanded: boolean;
 }
 
-/** The way back from a subagent's transcript to its parent's, at the top of the list. */
 export interface ParentLinkItem {
   readonly kind: "parent-link";
   readonly id: typeof PARENT_LINK_ID;
   readonly parentThreadId: ThreadId;
 }
 
-/** The way back's key. */
 export const PARENT_LINK_ID = "subagent-parent";
 
-/** A group's key. */
 export const subagentGroupId = (callId: string): string =>
   `subagents:${callId}`;
 
-/** What the rows read from the shell: the open thread's children and its parent's title. */
 export interface SubagentShells {
-  /** The open thread's children's rows, by thread id. */
   readonly children: ReadonlyMap<ThreadId, ThreadShell>;
-  /** What each child's own descendants ask of the user. */
   readonly requests: ReadonlyMap<ThreadId, SubagentRequest>;
-  /** The open thread's parent's title, when the open thread is a subagent with its parent's row. */
   readonly parentTitle: Option.Option<string>;
 }
 
-/** The rows' views, from `SubagentRows.ts`. */
 export interface SubagentRowViews {
-  /** `toggle` folds or opens the group: the transcript's own Message, made by its row view. */
   readonly group: (
     h: Html.H<Message>,
     item: SubagentsItem,
@@ -71,33 +49,24 @@ export interface SubagentRowViews {
     item: ParentLinkItem,
     shells: SubagentShells
   ) => Child<Message>;
-  /** The transcript's items with the subagent groups and the way back in place. */
   readonly items: (
     items: ReadonlyArray<ListItem>,
     state: Option.Option<ThreadViewState>,
     ui: ThreadUi
   ) => ReadonlyArray<ListItem>;
-  /** Every key a subagent item of `state` can take. */
   readonly keys: (
     state: Option.Option<ThreadViewState>
   ) => ReadonlyArray<string>;
 }
 
-// Held outside the Model on purpose, as `page/Chunks.ts` holds its chunks: a module is code, not
-// state. One key, set once when `SubagentRows.ts` loads.
 const registered = new Map<"views", SubagentRowViews>();
 
-/** Registers the rows' views; `SubagentRows.ts` calls it as it loads. */
 export const registerSubagentRowViews = (views: SubagentRowViews): void => {
   registered.set("views", views);
 };
 
-/** The rows' views, once `SubagentRows.ts` registered them. */
 export const subagentRowViews = (): Option.Option<SubagentRowViews> =>
   Option.fromUndefinedOr(registered.get("views"));
-
-// ---------------------------------------------------------------------------------------------
-// Shell rows
 
 interface ShellsMemo {
   readonly snapshot: ShellSnapshot;
@@ -168,10 +137,6 @@ const deriveShells = (
   return { children, requests, parentTitle };
 };
 
-/**
- * The shell rows the open thread's subagent rows read. The same object while its children's rows,
- * their requests and the parent's title are unchanged, so a row's lazy view keeps its drawing.
- */
 export const subagentShellsOf = (
   shell: Option.Option<ShellSnapshot>,
   threadId: string
@@ -203,13 +168,6 @@ export const subagentShellsOf = (
   return shells;
 };
 
-// ---------------------------------------------------------------------------------------------
-// Items, placed by `timeline/SubagentItems.ts` once `SubagentRows.ts` registered
-
-/**
- * The transcript's items with the open thread's subagent groups and, for a subagent, the way back
- * to its parent; `items` itself until `SubagentRows.ts` registered its placing.
- */
 export const withSubagentItems = (
   items: ReadonlyArray<ListItem>,
   state: Option.Option<ThreadViewState>,
@@ -220,10 +178,6 @@ export const withSubagentItems = (
     onSome: (views) => views.items(items, state, ui),
   });
 
-/**
- * Every key a subagent item of `state` can take, for the list to keep their heights when the view
- * changes shape; none until `SubagentRows.ts` registered.
- */
 export const subagentKeysOf = (
   state: Option.Option<ThreadViewState>
 ): ReadonlyArray<string> =>
@@ -234,11 +188,6 @@ export const subagentKeysOf = (
 
 const someShells = new WeakMap<SubagentShells, Option.Option<SubagentShells>>();
 
-/**
- * What the thread page passes its transcript for the subagent rows: the open thread's shell rows,
- * one Option per shells object, so the page's lazy view compares it by reference and keeps its
- * drawing while nothing changed.
- */
 export const subagentRowsInput = (
   shell: Option.Option<ShellSnapshot>,
   threadId: string

@@ -1,8 +1,3 @@
-// The bridge under a bare pi-durable Harness (no server): a reply's stamp commits with the assistant
-// entry, survives closing and reopening the store, and drives a native resume in a new process (J4).
-// pi-durable is a dev dependency of this package for exactly this judge; it is imported nowhere in
-// the bridge's own modules.
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,7 +5,6 @@ import path from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai";
-// The bridge is tested against a bare Harness here; only this judge imports pi-durable.
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { describe, expect, it } from "@effect/vitest";
@@ -69,7 +63,6 @@ const stampOfReply = (reply: Option.Option<Message>) =>
     Option.map(stampOf(message), (stamp) => [stamp.ccSessionId, stamp.ccUuid])
   );
 
-/** Answers the first turn with "hello", chain entry u0. */
 const saysHello: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;
@@ -79,7 +72,6 @@ const saysHello: FakeScript = (io) =>
     return yield* Effect.never;
   });
 
-/** Opens the store at `file` with the bridge in context, runs `use` on it, and closes it. */
 const withHarness = <A>(
   file: string,
   use: (harness: Awaited<ReturnType<typeof Harness.open>>) => Promise<A>
@@ -173,7 +165,6 @@ describe("the bridge under pi-durable", () => {
           return conversation.id;
         }).pipe(Effect.provide(bridge([saysHello], new Map())));
 
-        // A new process: a new bridge with no memory, and Claude Code's transcript on disk.
         const replies = yield* withHarness(file, async (harness) => {
           const conversation = await harness.conversation(
             conversationId,

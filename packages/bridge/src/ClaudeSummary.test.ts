@@ -1,8 +1,3 @@
-// One-shot requests on a scripted Claude Code: summarizer calls and calls with no session run in an
-// isolated child (no saved session, no tools, one turn), only a real abort stops them, the reasoning
-// level becomes effort, and instructions Anthropic reads as a third-party app are refused before any
-// child starts (`assertSendablePrompt`, J7's unit half).
-
 import type { Message, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import {
   isContextOverflow,
@@ -93,7 +88,6 @@ const runs = Effect.gen(function* () {
   return yield* Ref.get(fake.runs);
 });
 
-/** Lets other fibers run until `done` holds; the scripted child is pure Effect, so this is deterministic. */
 const until = (done: Effect.Effect<boolean, never, ClaudeSdkScripts>) =>
   Effect.gen(function* () {
     for (let turn = 0; turn < 1000; turn += 1) {
@@ -107,7 +101,6 @@ const until = (done: Effect.Effect<boolean, never, ClaudeSdkScripts>) =>
     return yield* Effect.die(new Error("condition never held"));
   });
 
-/** Records its prompt, then answers it in one text turn. */
 const answers =
   (text: string, prompts: Array<string> = []): FakeScript =>
   (io) =>
@@ -123,7 +116,6 @@ const answers =
       yield* io.emit(initEvent(SCRIPT_SESSION), ...textTurn("m1", "u1", text));
     });
 
-/** Takes its prompt and never answers. */
 const hangs: FakeScript = (io) => Effect.andThen(io.nextPrompt, Effect.never);
 
 describe("one-shot requests", () => {
@@ -386,7 +378,6 @@ describe("a silent one-shot", () => {
   );
 });
 
-/** Takes its prompt, then answers once `gate` opens. */
 const gated =
   (gate: Deferred.Deferred<true>): FakeScript =>
   (io) =>
@@ -412,7 +403,6 @@ describe("one-shot permits", () => {
 
         yield* until(Effect.map(runs, (all) => all.length === ONE_SHOT_SLOTS));
 
-        // A conversation's turn is not held up by the one-shots holding their permits.
         const turn = yield* call([user("hi")], { sessionId: "conv-1" });
 
         yield* Effect.repeat(Effect.yieldNow, { times: 100 });

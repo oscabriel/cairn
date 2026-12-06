@@ -1,33 +1,3 @@
-// How pi-durable's state reaches the sidebar. The shell projector folds the harness events of every
-// thread (and the projector signals from outside pi-durable) into the derived fields of each thread
-// row, and commits them as `thread.activity-updated` commands through the event sink. Derived fields
-// are recomputed, never replayed: at boot, `reconcile` reads `inspect()` and the rows, so an event
-// lost to a crash (the feed never replays across a restart) cannot leave a row wrong.
-//
-// Rules:
-// - One fiber consumes the events; one lock serializes applying an event, flushing a thread and
-//   reconciling, so a flush never reads a row another flush is still writing.
-// - At most one commit per thread per 50 ms window (the first change in a quiet thread commits at
-//   once, later ones wait for the window to close), and only when the patch differs from the row.
-// - A thread's state is loaded from its row when an event first touches it and dropped after the
-//   flush. The projection remembers which fields its events set; a flush rebases those on the row
-//   as it stands then and recomputes `activity` over the result, so a field another writer changed
-//   in the meantime (a launch marking `idle` or `failed`) is never overwritten from a stale copy.
-//
-// The field mapping follows notes/server.md, "Shell store and the projector". A parent's
-// `subagents` tally is set from each SubagentUpdated and SubagentTallyUpdated, which carry the
-// registry counted after their commit, and the boot reconcile counts the registry again for every
-// row with a child row (ADR 0028). A goal thread's `goal` tally is set from each GoalUpdated, which
-// carries the goal counted after its commit, and the boot reconcile counts the goal document again
-// for every row with no lineage (a subagent holds no goal; ADR 0026) whose goal can have moved: one
-// running at the crash or named by `inspect()`, or one that holds a goal already (a judge or a
-// user's mark changes it while the thread is idle). Those reads are one document each
-// (`seam.document`); only a row that can have changed mounts its view, for its newest message.
-//
-// For the durability judge only: `CAIRN_JUDGE_HOLD_PROJECTOR_MS` makes the projector log
-// `projector_holding` and wait that long before committing a run's end, so a `kill -9` can land
-// after pi-durable committed the run and before the shell did. Unset, nothing waits.
-
 import { goalOf, goalTallyOf } from "@cairn/client-logic/GoalProgress";
 import { byCardOrder } from "@cairn/client-logic/PendingRequests";
 import type { RequestOrderKey } from "@cairn/client-logic/PendingRequests";
@@ -83,16 +53,12 @@ import type { ThreadActivityPatch } from "./ShellCommands.ts";
 import type { ShellStoreError } from "./ShellStoreError.ts";
 import { isLiveThread, ThreadRows } from "./ThreadRows.ts";
 
-/** The debounce window: at most one activity commit per thread inside it. */
 export const PROJECTOR_WINDOW = Duration.millis(50);
 
-/** How long a flush the store refused waits before it tries again. */
 const FLUSH_RETRY_DELAY = Duration.seconds(1);
 
-/** The longest preview text a row holds (`DisplayText`). */
 const PREVIEW_LIMIT = 4096;
 
-/** The row fields the projector derives from pi-durable and the projector signals. */
 export type DerivedFields = Pick<
   ThreadShell,
   | "activity"
@@ -113,22 +79,15 @@ export type DerivedFields = Pick<
   | "goal"
 >;
 
-/** How the newest run this projection saw ended. */
 export type RunOutcome = "completed" | "interrupted" | "failed";
 
-/** One thread as the projector folds it: the derived fields and what they are computed from. */
 export interface ThreadProjection {
-  /** The derived fields; `activity` is the row's until `activityOf` recomputes it. */
   readonly fields: DerivedFields;
-  /** The fields events set since the projection was loaded; a flush writes only these. */
   readonly changed: Partial<DerivedFields>;
-  /** How the newest run ended, when one ended since the projection was loaded. */
   readonly outcome: Option.Option<RunOutcome>;
-  /** Every pending approval, oldest first; the row shows the first and counts them (`pendingCount`). */
   readonly approvals: ReadonlyArray<PendingRuntimeRequest>;
 }
 
-/** What `lastError` says for each failure class; the harness event carries the class, not the text. */
 export const FAILURE_TEXT: Readonly<Record<RunFailureClass, string>> = {
   usage_limit:
     "The model plan's usage limit was reached. The thread can run again when the limit resets.",
@@ -143,7 +102,6 @@ export const FAILURE_TEXT: Readonly<Record<RunFailureClass, string>> = {
 
 const BUSY: ReadonlySet<ThreadActivity> = new Set(["running", "waiting"]);
 
-/** A thread's projection as its row stands. */
 export const projectionOf = (
   shell: ThreadShell,
   approvals: Option.Option<ReadonlyArray<PendingRuntimeRequest>> = Option.none()
@@ -173,11 +131,6 @@ export const projectionOf = (
   ),
 });
 
-/**
- * The activity the fields mean: a live run (waiting while an approval is pending), then how the
- * newest run ended; with neither, a busy row has gone idle and any other row (idle, preparing,
- * failed) keeps its activity.
- */
 export const activityOf = (projection: ThreadProjection): ThreadActivity => {
   const { fields, outcome } = projection;
 
@@ -205,14 +158,12 @@ const withFields = (
   return { ...next, fields: { ...next.fields, activity: activityOf(next) } };
 };
 
-/** A row request's place in the card's order, keyed as the card keys its records. */
 const orderKeyOf = (request: PendingRuntimeRequest): RequestOrderKey => ({
   id: request.id,
   kind: request.kind,
   askedAt: DateTime.toEpochMillis(request.createdAt),
 });
 
-/** Sets the row's requests; its head is the one the card shows first (`byCardOrder`). */
 const withApprovals = (
   projection: ThreadProjection,
   approvals: ReadonlyArray<PendingRuntimeRequest>
@@ -229,12 +180,6 @@ const withApprovals = (
     }
   );
 
-/**
- * `waitingFor` after a question's update (ADR 0027): `parent` while a subagent's question waits for
- * its parent's model, and nothing once a question of the thread is answered, ends or turns to the
- * user. A subagent asks one question at a time (its run waits in the asking tool), so the newest
- * question's update decides. Other kinds leave it alone, and so does a Claude slot.
- */
 const withQuestion = (
   projection: ThreadProjection,
   update: Pick<typeof RuntimeRequestUpdated.Type, "kind" | "status" | "route">
@@ -286,7 +231,6 @@ const failureFields = (
   };
 };
 
-/** One harness event folded into a thread's projection; `now` dates a newly pending approval. */
 export const applyHarnessEvent = (
   projection: ThreadProjection,
   event: HarnessEvent,
@@ -294,13 +238,10 @@ export const applyHarnessEvent = (
 ): ThreadProjection =>
   Match.valueTags(event, {
     ThreadEnsured: () => projection,
-    // The parent's tally as the registry stands after the commit: set, never counted, so a repeat
-    // after a restart changes nothing.
     SubagentUpdated: (updated) =>
       withFields(projection, { subagents: updated.tally }),
     SubagentTallyUpdated: (updated) =>
       withFields(projection, { subagents: updated.tally }),
-    // The goal as its commit left it: set, never counted, like the subagent tallies.
     GoalUpdated: (updated) => withFields(projection, { goal: updated.tally }),
     RunStarted: (started) =>
       withFields(
@@ -363,7 +304,6 @@ export const applyHarnessEvent = (
         (approval) => approval.id !== update.id
       );
 
-      // A subagent's question with its parent's model is not the user's yet (ADR 0027).
       if (update.status !== "pending" || update.route === "parent") {
         return withQuestion(withApprovals(projection, others), update);
       }
@@ -388,13 +328,11 @@ export const applyHarnessEvent = (
     CompactionEnded: () => projection,
   });
 
-/** One projector signal folded in: a none leaves the field alone. */
 export const applySignal = (
   projection: ThreadProjection,
   signal: ProjectorSignal
 ): ThreadProjection =>
   withFields(projection, {
-    // A question with the parent outranks a Claude slot: the run waits in the question's tool.
     waitingFor:
       projection.fields.waitingFor === "parent"
         ? "parent"
@@ -408,16 +346,11 @@ export const applySignal = (
     ),
   });
 
-/** Whether `inspect()` names the thread for a run, a queue or an approval, not only a failure. */
 const hasLiveWork = (state: LiveThreadState): boolean =>
   Option.isSome(state.runId) ||
   state.queueLength > 0 ||
   state.pendingApprovals.length > 0;
 
-/**
- * Whether the boot reconcile ends the row's run: the row was busy and no run is live, so the run
- * ended while nothing watched it.
- */
 export const endedUnseen = (
   projection: ThreadProjection,
   live: Option.Option<LiveThreadState>
@@ -426,15 +359,6 @@ export const endedUnseen = (
   (BUSY.has(projection.fields.activity) ||
     Option.isSome(projection.fields.activeRunId));
 
-/**
- * The failure the boot reconcile ends an ended-unseen row with: the harness's kept failure of the
- * newest run, unless it is dated before the row's own run was requested. Such a failure is an older
- * run's, which pi-durable would keep past a later run only under `afterFailedRun: "continue"` (Cairn
- * sets "keep", `RunFailure.ts`); the row then ends `idle` as before, so the setting is not relied
- * on. The request, not the start: the projector stamps a run's start when it sees it, and a run
- * that fails within milliseconds ends before that stamp (the durability judge's mid-commit-failed
- * window: ended .223, start stamped .229, requested .203).
- */
 export const unseenFailureOf = (
   projection: ThreadProjection,
   live: Option.Option<LiveThreadState>
@@ -451,14 +375,6 @@ export const unseenFailureOf = (
       )
     : Option.none();
 
-/**
- * When the boot reconcile ends a run nobody saw end: when it failed (`unseenFailureOf`), if the
- * harness kept that time; else when it ended, if the harness kept that (`runEnd`, `RunEnds`), the
- * time RunTerminal would have carried; otherwise now, the reconcile's own time (`ReconciledEnds`).
- * Dated by the run, the row's end precedes the turn's end checkpoint, so a later boot's checkpoint
- * repair never takes that checkpoint for a missed one; dated now, it may. Only an ended-unseen row
- * has one.
- */
 export const reconciledEndOf = (
   failure: Option.Option<LastRunFailure>,
   runEnd: Option.Option<DateTime.Utc>,
@@ -475,17 +391,6 @@ export const reconciledEndOf = (
     }
   );
 
-/**
- * A thread's projection set from what pi-durable holds now. `live` is the thread's entry in
- * `inspect()`; none means no run, no queue, no approval and no failure kept. A row that was busy
- * with no live run left ends: the run ended while nothing watched it. It ends `failed`, with the
- * failure's class and words, when the harness kept the newest run's failure (server-edges.V5), and
- * `idle` otherwise; it is dated by `reconciledEndOf`, with `runEnd` the harness's end of the run
- * the row names. A run that started and failed inside one projector window, with the kill in that
- * window too, left the row idle, so it stays idle though the harness kept the failure: the same gap
- * as a goal's within one window. An approval the row does not name yet (its event was lost to a
- * crash) is named from `inspect()`'s record: its kind and when it was asked.
- */
 export const reconcileProjection = (
   projection: ThreadProjection,
   live: Option.Option<LiveThreadState>,
@@ -583,10 +488,6 @@ const diff = <A>(
 ): Option.Option<A> =>
   equivalent(before, after) ? Option.none() : Option.some(after);
 
-/**
- * The projection rebased on `row` as it stands now: the fields its events set laid over the row's,
- * and `activity` recomputed over them. A projection that set nothing is the row unchanged.
- */
 export const rebase = (
   row: ThreadShell,
   projection: ThreadProjection
@@ -608,7 +509,6 @@ export const rebase = (
   };
 };
 
-/** The patch that brings `row` to the projection's fields; none when nothing differs. */
 export const patchFor = (
   row: ThreadShell,
   projection: ThreadProjection
@@ -693,8 +593,6 @@ export const patchFor = (
   return changes.includes(true) ? Option.some(patch) : Option.none();
 };
 
-// The newest message of a projected view, for the boot reconcile. Entries are pi-durable's JSON;
-// only the fields the preview needs are read.
 const PreviewMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   content: Schema.Union([
@@ -717,7 +615,6 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "pi.assistant",
 ]);
 
-/** The newest user or assistant message in a projected view, as the sidebar previews it. */
 export const latestMessageOf = (
   view: ConversationView
 ): Option.Option<LatestVisibleMessage> => {
@@ -730,7 +627,6 @@ export const latestMessageOf = (
       if (Option.isSome(message)) {
         const { content, role, timestamp } = message.value;
 
-        // A user turn's attachment parts are the brain's, not the user's words.
         const text = Schema.is(Schema.String)(content)
           ? content
           : content
@@ -756,13 +652,9 @@ export const latestMessageOf = (
   return Option.none();
 };
 
-/** What one boot reconcile did. */
 export interface ReconcileReport {
-  /** Thread rows read. */
   readonly threads: number;
-  /** Threads `inspect()` named as busy, queued or waiting, or with a failed newest run. */
   readonly live: number;
-  /** Rows the reconcile changed. */
   readonly patched: number;
 }
 
@@ -776,10 +668,6 @@ const readFailed = (failure: ShellStoreError) =>
 
 const emptyReport: ReconcileReport = { threads: 0, live: 0, patched: 0 };
 
-/**
- * One event or signal the projector cannot apply (a defect) is logged and skipped, so the loop goes
- * on and every other row keeps updating; the boot reconcile repairs the row.
- */
 const skipDefect =
   (tag: string, threadId: ThreadId) =>
   <E, R>(effect: Effect.Effect<void, E, R>) =>
@@ -809,24 +697,13 @@ const failedReconcile =
       Effect.as(emptyReport)
     );
 
-/** Keeps every thread row's derived fields equal to what pi-durable holds. */
 export class ShellProjector extends Context.Service<
   ShellProjector,
   {
-    /**
-     * Recomputes every row from `inspect()` and the rows themselves: the boot reconcile. Failures
-     * are logged and reported as zero changes; boot goes on.
-     */
     readonly reconcile: Effect.Effect<ReconcileReport>;
-    /** Commits every pending change now, ignoring the window. */
     readonly flushAll: Effect.Effect<void>;
   }
 >()("cairn/server/shell/ShellProjector") {
-  /**
-   * Subscribes to the harness events and projector signals while the layer builds (before boot
-   * resumes the harness), and consumes them for the layer's lifetime. Needs the harness seam, the
-   * shell store (`EventSink`, `ThreadRows`) and `ProjectorSignals` from the composition root.
-   */
   static readonly layer = Layer.effect(
     ShellProjector,
     Effect.gen(function* () {
@@ -844,15 +721,11 @@ export class ShellProjector extends Context.Service<
         Config.Int("CAIRN_JUDGE_HOLD_PROJECTOR_MS")
       ).pipe(Effect.orElseSucceed(() => Option.none<number>()));
 
-      /** Threads touched since their last flush. */
       const pending = new Map<ThreadId, ThreadProjection>();
 
-      /** Threads with a flush scheduled. */
       const scheduled = new Set<ThreadId>();
-      /** When each thread last committed, in clock millis. */
       const lastCommit = new Map<ThreadId, number>();
 
-      /** Pending approvals beyond the one the row shows, kept across flushes. */
       const approvalMemory = new Map<
         ThreadId,
         ReadonlyArray<PendingRuntimeRequest>
@@ -865,7 +738,6 @@ export class ShellProjector extends Context.Service<
             Effect.map(Option.filter((row) => Option.isNone(row.deletedAt)))
           );
 
-      /** The thread's pending projection, else one loaded from its row; none for a missing row. */
       const load = Effect.fnUntraced(function* (threadId: ThreadId) {
         const held = pending.get(threadId);
 
@@ -904,7 +776,6 @@ export class ShellProjector extends Context.Service<
         lastCommit.set(threadId, yield* Clock.currentTimeMillis);
       });
 
-      /** Writes one projection to its row when it differs. Returns whether it committed. */
       const write = Effect.fnUntraced(function* (
         threadId: ThreadId,
         projection: ThreadProjection
@@ -947,8 +818,6 @@ export class ShellProjector extends Context.Service<
           })
         );
 
-      // Leaves `scheduled` alone: only the retry loop in `schedule` owns it, so a flush from
-      // `flushAll` cannot make `schedule` fork a second loop for the same thread (T15).
       const flushUnlocked = Effect.fnUntraced(function* (threadId: ThreadId) {
         const held = pending.get(threadId);
 
@@ -967,7 +836,6 @@ export class ShellProjector extends Context.Service<
           yield* Effect.sleep(Duration.millis(hold.value));
         }
 
-        // True when the store failed and the flush must run again.
         return yield* ignoreRejection(write(threadId, projection), false).pipe(
           Effect.as(false),
           Effect.catchTag("ShellStoreError", (failure) =>
@@ -990,10 +858,6 @@ export class ShellProjector extends Context.Service<
         );
       });
 
-      /**
-       * Runs the thread's flush after `delay`, unless one is already scheduled, and again every
-       * second while the store refuses it.
-       */
       const schedule = (
         threadId: ThreadId,
         delay: Duration.Duration
@@ -1048,7 +912,6 @@ export class ShellProjector extends Context.Service<
           );
         });
 
-      /** Schedules a flush at the end of the thread's window, or at once in a quiet thread. */
       const touch = Effect.fnUntraced(function* (threadId: ThreadId) {
         const now = yield* Clock.currentTimeMillis;
         const last = lastCommit.get(threadId);
@@ -1099,9 +962,6 @@ export class ShellProjector extends Context.Service<
           skipDefect("ProjectorSignal", signal.threadId)
         );
 
-      // One pass over the threads pending now: a failed flush puts its thread back in `pending`,
-      // and walking the live map would meet it again, forever while the store refuses (T15).
-      // `schedule` owns the retries.
       const flushAllUnlocked = Effect.gen(function* () {
         for (const threadId of Arr.fromIterable(pending.keys())) {
           if (yield* flushUnlocked(threadId)) {
@@ -1110,7 +970,6 @@ export class ShellProjector extends Context.Service<
         }
       });
 
-      /** A fresh snapshot of a thread's view; none when it cannot be read within two seconds. */
       const snapshotOf = (threadId: ThreadId) =>
         harness.watch(threadId).pipe(
           Stream.take(1),
@@ -1126,17 +985,11 @@ export class ShellProjector extends Context.Service<
           Effect.orElseSucceed(() => Option.none<ConversationView>())
         );
 
-      /**
-       * One document of a thread, read once with no watch (the inner option is none while the
-       * thread never wrote it); none when it cannot be read within two seconds, and the row's
-       * field is left as it is.
-       */
       const documentOf = (threadId: ThreadId, kind: string) =>
         harness
           .document(threadId, kind)
           .pipe(Effect.timeout("2 seconds"), Effect.option);
 
-      /** When the run a row names ended, read only for a run that ended unseen. */
       const unseenRunEnd = (
         threadId: ThreadId,
         projection: ThreadProjection,
@@ -1169,10 +1022,6 @@ export class ShellProjector extends Context.Service<
         const targets = yield* all;
         let patched = 0;
 
-        // At boot, rows with a child row, whose tally the registry may have moved past (the feed
-        // never replays a change a crash cut off). A refresh reads no tally: while the brain runs,
-        // SubagentUpdated and SubagentTallyUpdated carry every change, and a parent's snapshot
-        // under the projector's lock on each subscribe would hold up every other row.
         const boot = Option.isNone(only);
 
         const parents = new Set(
@@ -1202,7 +1051,6 @@ export class ShellProjector extends Context.Service<
 
           let projection = reconcileProjection(before, state, runEnd, now);
 
-          // Recorded before the end is committed, so the notifier never reads it unrecorded.
           if (
             ended &&
             reconciledEndOf(unseenFailureOf(before, state), runEnd, now)
@@ -1211,7 +1059,6 @@ export class ShellProjector extends Context.Service<
             yield* reconciled.record(threadId, now);
           }
 
-          // A failure the row saw already, with nothing live since, changed nothing to read.
           const mayHaveMissed =
             BUSY.has(row.shell.activity) || Option.exists(state, hasLiveWork);
 
@@ -1222,10 +1069,6 @@ export class ShellProjector extends Context.Service<
             (parents.has(threadId) ||
               !sameTally(row.shell.subagents, NO_SUBAGENTS));
 
-          // A goal a crash cut off from its row: only a thread with no lineage holds one, and only
-          // one that ran, or holds a goal a judge or a mark can move, can have changed. Accepted
-          // gap: a goal first set on an idle thread with none, then cut off by a crash inside the
-          // projector's flush delay, shows on the row only when the goal next moves.
           const readGoal =
             boot &&
             Option.isNone(row.shell.lineage) &&
@@ -1290,8 +1133,6 @@ export class ShellProjector extends Context.Service<
         Effect.withSpan("ShellProjector.reconcile")
       );
 
-      // Started at once, so each subscription exists before boot resumes the harness. A stream
-      // that merges others subscribes from fibers of its own, so give those a turn as well.
       yield* Stream.runForEach(harness.events, onEvent).pipe(
         Effect.forkScoped({ startImmediately: true })
       );

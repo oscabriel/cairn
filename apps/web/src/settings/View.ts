@@ -1,17 +1,3 @@
-// The settings page (plan look track L7), over the settings Submodel, its Messages and update, in
-// the Stone look, under L6's chat header, which already says "Settings", so the page draws no
-// header of its own. Sections are titled groups of
-// rows on one raised box with hairlines between rows; each row has its title, what it does, and
-// its control (a select or a switch, `Controls.ts`) at its own width on the right, wrapping under
-// the text only when the row has no room for both. Statuses are status chips (a provider ready, a
-// credential missing); plan windows are grey bars, with the waiting tone only on a spent one. The
-// model list is folded until opened, so the page reads as settings, not as a catalog
-// (the user, 2026-11-01: too dense, and every select ran the row's full width). A setting whose
-// feature has no surface is hidden while that is so, and its stored value kept (U-10, ADR 0050):
-// Confirm thread deletion (no view deletes a thread), Auto-settle (no view draws the settled
-// shelf) and Diff layout (the diff panel is off). The Keyboard section lists every key the shell
-// answers (U-11), from the shell's own table.
-
 import { BRIDGE_PROVIDER } from "@cairn/client-logic/Meters";
 import { skillsPromptTokens } from "@cairn/client-logic/SkillsPrompt";
 import type { ExecutorStatus } from "@cairn/protocol/Executor";
@@ -56,10 +42,6 @@ import { modelValue } from "./Update.ts";
 
 type H = Html.H<Message>;
 
-/**
- * What the page draws from: its own Model, with this device's settings and the plan windows from
- * the settings component, the root's context, and its notice or, after it, the component's.
- */
 export interface ViewModel extends Model {
   readonly clientLoaded: boolean;
   readonly client: ClientSettings;
@@ -67,7 +49,6 @@ export interface ViewModel extends Model {
   readonly context: SettingsContext;
 }
 
-/** The view's Model from the page's Model, the settings component's and the root's context. */
 export const viewModelOf = (
   model: Model,
   owner: OwnerModel,
@@ -81,18 +62,11 @@ export const viewModelOf = (
   context,
 });
 
-/** What the page places in its sections: the push toggle, and whether keys read as Apple's. */
 export interface SettingsViewInputs<R = never> {
   readonly notifications: Child<Message, R>;
   readonly isMac: boolean;
 }
 
-/**
- * Whether each setting whose feature can lack a surface is drawn now (U-10, ADR 0050). No view
- * deletes a thread (only the scratch thread's Clear), so Confirm thread deletion has nothing to
- * ask; no view draws the settled shelf and the sweep is off, so Auto-settle moves nothing; Diff
- * layout lays out the diff panel, off while `DIFF_PANEL_ENABLED` is.
- */
 const SURFACED: Readonly<
   Record<"confirm-delete" | "auto-settle" | "diff-layout", boolean>
 > = {
@@ -103,10 +77,6 @@ const SURFACED: Readonly<
 
 const none = Option.none<string>();
 
-// ---------------------------------------------------------------------------------------------
-// Layout
-
-/** The page: its own scroll, a readable column, the sections apart. */
 const page = <R>(
   h: H,
   children: ReadonlyArray<Child<Message, R>>
@@ -124,7 +94,6 @@ const page = <R>(
       )
   );
 
-/** A titled section whose rows share one raised box, a hairline between rows. */
 const section = <R = never>(
   h: H,
   config: {
@@ -157,20 +126,14 @@ const section = <R = never>(
         .children(...rows)
     );
 
-/**
- * A row's line: the text and the control side by side, the control wrapping under the text when
- * the row is too narrow for both. The text gives up width first, down to 12rem.
- */
 const ROW_LINE =
   "flex flex-wrap items-center justify-between gap-x-(--space-4) gap-y-(--space-2)";
 
 const ROW_TEXT = "flex min-w-0 flex-[1_1_12rem] flex-col gap-(--space-0-5)";
 
-/** The control at its own width, never wider than the row. */
 const ROW_CONTROL =
   "flex min-w-0 max-w-full shrink-0 items-center justify-end gap-(--space-2)";
 
-/** A row: its title, what it does and its status on the left, its control on the right. */
 const settingsRow = (
   h: H,
   config: {
@@ -226,9 +189,6 @@ const row = (
 ): Child<Message> =>
   settingsRow(h, { id, title, description, status, control });
 
-// ---------------------------------------------------------------------------------------------
-// Controls
-
 const choice = (
   h: H,
   id: string,
@@ -283,7 +243,6 @@ const sizes = (from: number, to: number): ReadonlyArray<SelectOption> =>
     label: `${size}px`,
   }));
 
-/** What a section says while its answer is missing. */
 const loading = (h: H, id: string): ReadonlyArray<Child<Message>> => [
   row(
     h,
@@ -294,7 +253,6 @@ const loading = (h: H, id: string): ReadonlyArray<Child<Message>> => [
   ),
 ];
 
-/** What a section says while its answer is missing, or why it failed. */
 const pending = <A>(
   h: H,
   id: string,
@@ -315,9 +273,6 @@ const pending = <A>(
     ],
     onData,
   });
-
-// ---------------------------------------------------------------------------------------------
-// Sections
 
 const AUTO_SETTLE_DAYS = [0, 1, 3, 7, 14, 30] as const;
 
@@ -536,7 +491,6 @@ const appearanceSection = (model: ViewModel, h: H): Child<Message> => {
   );
 };
 
-/** Every key the shell answers, each with what it does and its chords (U-11). */
 const keyboardSection = (isMac: boolean, h: H): Child<Message> =>
   section(
     h,
@@ -795,10 +749,6 @@ const titleModelRow = (
     )
   );
 
-/**
- * Every model pi's configuration lists, folded under one row until opened: the model picker is
- * where a model is chosen, so this list is for looking something up.
- */
 const modelList = (h: H, catalog: ModelCatalog): Child<Message> =>
   h.details
     .attr("data-slot", "settings-row")
@@ -878,7 +828,6 @@ const modelList = (h: H, catalog: ModelCatalog): Child<Message> =>
         )
     );
 
-/** The providers, with Claude's plan windows and the subscription bridge's switches. */
 const providersSection = (model: ViewModel, h: H): Child<Message> =>
   section(
     h,
@@ -894,7 +843,6 @@ const providersSection = (model: ViewModel, h: H): Child<Message> =>
     ]
   );
 
-/** The model that names threads, and every model pi lists. */
 const modelsSection = (model: ViewModel, h: H): Child<Message> =>
   section(h, { id: "models", title: "Models", headerAction: Option.none() }, [
     ...pending(h, "catalog", model.catalog, (catalog) => [
@@ -1003,11 +951,6 @@ const EXECUTOR_STATUS: Readonly<
   disabled: { tone: "neutral", mark: "idle", word: "Off" },
 };
 
-/**
- * Executor's state as a chip, and Sign in only while the grant is refused: a sign-in while
- * connected would make a new grant that lapses with the browser session that approved it
- * (ops/executor/NOTES.md), so the page does not offer one then.
- */
 const executorSection = (model: ViewModel, h: H): Child<Message> =>
   section(
     h,
@@ -1078,7 +1021,6 @@ const noticeView = (model: ViewModel, h: H): Child<Message> =>
         ),
   });
 
-/** The settings page's view. */
 export const view = <R>(
   h: H,
   model: ViewModel,

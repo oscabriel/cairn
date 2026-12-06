@@ -59,7 +59,6 @@ const question: Question = {
   allowCustomAnswer: true,
 };
 
-/** A brief's "Done when" and "Judged by" lines. */
 const judgedLines = (found: Brief) =>
   briefLines(found).filter(([label]) =>
     ["Done when", "Judged by"].includes(label)
@@ -211,7 +210,6 @@ describe("the request card's words", () => {
       ]
     );
 
-    // A raise asked before it carried its title and spend never shows a raw id or a zero.
     const older = {
       type: "budget-raise" as const,
       from: DEFAULT_BUDGET,
@@ -241,7 +239,6 @@ describe("the request card's words", () => {
     assert.isTrue(
       takesBudgetEdit({ kind: "brief", tool: "subagent_spawn" }, briefBody)
     );
-    // A node's own brief is the workflow's envelope's to bound.
     assert.isFalse(
       takesBudgetEdit({ kind: "brief", tool: "agent" }, briefBody)
     );
@@ -265,7 +262,6 @@ describe("the request card's words", () => {
       tokens: "",
     });
 
-    // Unchanged: Go sends no edit.
     assert.deepStrictEqual(
       budgetEditOf(proposed, Option.some(budgetDraftOf(proposed))),
       Result.succeed(Option.none())
@@ -289,7 +285,6 @@ describe("the request card's words", () => {
       )
     );
 
-    // Both empty is no limit, said so.
     assert.deepStrictEqual(
       budgetEditOf(proposed, Option.some({ dollars: " ", tokens: "" })),
       Result.succeed(

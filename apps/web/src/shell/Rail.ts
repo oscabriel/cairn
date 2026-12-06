@@ -1,13 +1,3 @@
-// The project rail (the user, 2026-10-29): one bubble per folder project, at the far left on a
-// desktop and across the top of the sidebar sheet on a phone. A bubble is a small tile with the
-// look's tight corner, filled edge to edge by the project's favicon (found on the server as t3code
-// finds it, `/api/projects/<id>/favicon`), or the project's first letter in the code face when it
-// has none. The selected project's letter tile is filled with the ink; a favicon cannot be, so it
-// is ringed instead (Ink, the user, 2026-11-14). A small mark on a bubble says a thread in that
-// project needs the user or is working. No global inbox. Below the last bubble (after it, in the
-// sheet's row), a bare + of the same size adds a project. Cairn's mark, three stacked stones in the
-// ink, heads the rail (the user, 2026-11-14); the favicon and app icons draw the same three.
-
 import type { ProjectId } from "@cairn/protocol/Ids";
 import type { ProjectShell } from "@cairn/protocol/Shell";
 import { Option } from "effect";
@@ -23,21 +13,16 @@ import { projectLetterOf } from "./Derived.ts";
 import { Message } from "./Message.ts";
 import type { FaviconState } from "./Model.ts";
 
-/** The address of a project's favicon on the brain. */
 export const projectFaviconUrl = (projectId: ProjectId): string =>
   `/api/projects/${encodeURIComponent(projectId)}/favicon`;
 
-/** Which way the rail runs: a column at the left edge, or a row across the sheet's top. */
 export type RailDirection = "column" | "row";
 
-/** One bubble as the rail draws it. */
 export interface RailBubble {
   readonly project: ProjectShell;
   readonly isSelected: boolean;
   readonly mark: ProjectMark;
-  /** How its favicon request ended; none while it loads. */
   readonly favicon: Option.Option<FaviconState>;
-  /** Where its favicon is asked for (`projectFaviconUrl` in the app). */
   readonly faviconUrl: string;
 }
 
@@ -47,16 +32,12 @@ const MARK_WORDS: Readonly<Record<ProjectMark, string>> = {
   none: "",
 };
 
-// What every tile shares: its size (a finger's on a coarse pointer), corner and feedback.
 const TILE = classNames(
   "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-(--radius-small) text-ink-2 hover:text-ink-1 pointer-coarse:size-(--hit-target)",
   FOCUS_RING,
   FEEDBACK_MOTION
 );
 
-// A project's tile: a hairline square. Selected, a letter tile fills with the ink; a favicon tile
-// is ringed, outside the box on a pseudo-element, so the focus ring (an outline) stays the only
-// ring the button itself draws.
 const BUBBLE = classNames(
   TILE,
   "border border-stroke-2 hover:border-ink-3",
@@ -64,7 +45,6 @@ const BUBBLE = classNames(
   "after:pointer-events-none after:absolute after:-inset-[3px] after:rounded-[calc(var(--radius-small)+3px)] after:border-[1.5px] after:border-transparent data-[face=favicon]:aria-current:after:border-ink-1"
 );
 
-// The + tile: bare until the pointer is on it.
 const ADD_TILE = classNames(TILE, "hover:bg-select-2");
 
 const pip = (h: Html.H<Message>, mark: ProjectMark) =>
@@ -102,7 +82,6 @@ const face = (h: Html.H<Message>, bubble: RailBubble) => {
 
   return [
     letter,
-    // Shown once it loads; until then, and when the project has none, the letter shows.
     h.img
       .attr("data-testid", "rail-favicon")
       .attr("src", bubble.faviconUrl)
@@ -140,7 +119,6 @@ const bubbleView = (h: Html.H<Message>, bubble: RailBubble) => {
     .children(...face(h, bubble), pip(h, bubble.mark));
 };
 
-/** Cairn's mark: three stones, stacked, in the ink. Decoration: the page's title names the app. */
 const brandMark = (h: Html.H<Message>, direction: RailDirection) =>
   h.svg
     .attr("viewBox", "0 0 14 14")
@@ -175,7 +153,6 @@ const brandMark = (h: Html.H<Message>, direction: RailDirection) =>
         .attr("rx", "0.5")
     );
 
-/** The + tile: a project tile's size, with a plus and no box. */
 const addBubble = (h: Html.H<Message>) =>
   h.button
     .attr("type", "button")
@@ -186,7 +163,6 @@ const addBubble = (h: Html.H<Message>) =>
     .class(ADD_TILE)
     .children(glyph(h, Plus, "plus", "regular"));
 
-/** The rail: Cairn's mark, a bubble per folder project, the selected one marked, then the +. */
 export const rail = (
   h: Html.H<Message>,
   direction: RailDirection,

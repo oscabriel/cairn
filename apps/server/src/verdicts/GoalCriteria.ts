@@ -1,8 +1,3 @@
-// The rules of `goal_criteria`'s arguments and the goal's text for the model (briefs note section 3):
-// flat parameters, one boundary parse into the protocol's `CriterionProposal`, and refusals that
-// name the field. A judge is `command`, `user` or `model`; `verification` waits for phase 4. A
-// command judge's argv runs without a shell, as the user will read it on the criteria card.
-
 import { CriterionProposal } from "@cairn/protocol/Policy";
 import type { JudgeRef } from "@cairn/protocol/Policy";
 import { Match, Option, Result, Schema } from "effect";
@@ -11,28 +6,20 @@ import { FAILURE_WORDS, parseModelSpec } from "../models/ModelSpecs.ts";
 import type { GoalState, JudgeRefState } from "./GoalDocs.ts";
 import { judgeSpecOf } from "./ModelJudge.ts";
 
-/** The `goal_criteria` tool's name. */
 export const GOAL_CRITERIA_TOOL = "goal_criteria";
 
-/** The `goal_check` tool's name. */
 export const GOAL_CHECK_TOOL = "goal_check";
 
-/** The most criteria one proposal carries. */
 export const MAX_PROPOSED = 16;
 
-/** The longest criterion text. */
 export const MAX_CRITERION_TEXT = 1000;
 
-/** The longest rubric. */
 export const MAX_RUBRIC = 2000;
 
-/** A command judge's timeout when the proposal gives none. */
 export const DEFAULT_TIMEOUT_SEC = 600;
 
-/** How long a criteria proposal waits for the user: as long as a brief (ADR 0030). */
 export const CRITERIA_TTL_MILLIS = 7 * 24 * 60 * 60 * 1000;
 
-/** One proposed criterion as the model passes it. */
 export interface CriterionArgs {
   readonly text: string;
   readonly judge: string;
@@ -45,7 +32,6 @@ export interface CriterionArgs {
 
 const decodeProposal = Schema.decodeUnknownResult(CriterionProposal);
 
-/** The judge one proposed criterion names, or the refusal naming its field. */
 const judgeOf = (
   args: CriterionArgs,
   at: string
@@ -92,11 +78,6 @@ const judgeOf = (
   );
 };
 
-/**
- * The proposals `goal_criteria` asks the user to bind, or the refusal naming the field. The model
- * judge's spec is decoded here, null when it names none (the thread's own model, ADR 0043), and
- * checked by the tool (it needs the catalog).
- */
 export const proposalsOf = (
   criteria: ReadonlyArray<CriterionArgs>
 ): Result.Result<ReadonlyArray<CriterionProposal>, string> => {
@@ -153,7 +134,6 @@ export const proposalsOf = (
   return Result.succeed(proposals);
 };
 
-/** A judge as one short line: what the card's chip and the model's listing say. */
 export const judgeLine = (judge: JudgeRef | JudgeRefState): string =>
   Match.value<JudgeRef | JudgeRefState>(judge).pipe(
     Match.discriminatorsExhaustive("kind")({
@@ -169,7 +149,6 @@ export const judgeLine = (judge: JudgeRef | JudgeRefState): string =>
     })
   );
 
-/** The one-line summary of a criteria proposal, for its record. */
 export const criteriaSummary = (
   proposals: ReadonlyArray<CriterionProposal>
 ): string => {
@@ -179,7 +158,6 @@ export const criteriaSummary = (
   return `Criteria: ${first}${more > 0 ? ` (and ${String(more)} more)` : ""}`;
 };
 
-/** The goal as `goal_check` lists it to the model. */
 export const goalListing = (goal: Readonly<GoalState>): string => {
   if (goal.criteria.length === 0) {
     return "This thread has no criteria yet. Propose them with goal_criteria; the user approves them before they bind.";

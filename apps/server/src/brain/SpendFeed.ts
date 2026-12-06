@@ -1,21 +1,3 @@
-// What the spend ledger (`usage/SpendLedger.ts`, ADR 0036) reads from pi-durable, as plain values:
-// each conversation's `pi.usage` document (its own spend, keyed `provider/modelId` and by tool, in
-// the commit that records each response; a fork starts at zero) and the usage of each assistant
-// response it records. The ledger prices responses one at a time, because a price tier is chosen
-// by one request's whole input, so it needs both.
-//
-// - `readings`: one reading per commit that changed a conversation's `pi.usage`, in commit order,
-//   with the responses that commit appended. The commit listener is attached while the layer
-//   builds, so before boot resumes the Harness, and it only enqueues (pi-durable calls it on its
-//   own stack). One consumer: the ledger.
-// - `current`: every conversation's thread and `pi.usage` now, for the boot reconcile.
-// - `responses`: a conversation's own assistant responses (not a fork parent's), optionally only
-//   those committed at or before a commit sequence, so a reading and its responses describe one
-//   point in time.
-// - `workflowThreads`: the child threads of a workflow run's nodes, from `cairn.workflows`.
-//
-// `layerOff` is for the scripted brain, which has no pi-durable store and records no spend.
-
 import { ConversationId, ThreadId } from "@cairn/protocol/Ids";
 import { NodeRecord } from "@cairn/protocol/Workflows";
 import type { AssistantMessage, Message, Usage } from "@earendil-works/pi-ai";
@@ -38,54 +20,39 @@ import { piConversationId } from "./PiIds.ts";
 import { WorkflowsDoc } from "./WorkflowsDoc.ts";
 import type { WorkflowsState } from "./WorkflowsDoc.ts";
 
-/** How many records one page of a scan reads. */
 const SCAN_PAGE = 200;
 
-/** The entry kind pi-durable writes each provider response under, with its usage. */
 const ASSISTANT_ENTRY = "pi.assistant";
 
-/** One response's usage, or a sum of them, as recorded. */
 export interface RecordedUsage {
   readonly input: number;
   readonly output: number;
   readonly cacheRead: number;
-  /** Every cache write, the one-hour ones included. */
   readonly cacheWrite: number;
-  /** The part of `cacheWrite` written with one-hour retention. */
   readonly cacheWrite1h: number;
-  /** None when the provider does not report it. */
   readonly reasoning: Option.Option<number>;
-  /** The dollars pi-ai recorded at response time: a list price, zero for the bridge. */
   readonly costTotal: number;
 }
 
-/** A conversation's `pi.usage`: per model key (`provider/modelId`) and per tool name. */
 export interface UsageTotals {
   readonly models: ReadonlyMap<string, RecordedUsage>;
   readonly tools: ReadonlyMap<string, RecordedUsage>;
 }
 
-/** One assistant response a conversation recorded. */
 export interface ResponseUsage {
   readonly entryId: number;
-  /** `provider/modelId`, the key `pi.usage` adds it under. */
   readonly modelKey: string;
   readonly usage: RecordedUsage;
 }
 
-/** A conversation's spend as of one commit. */
 export interface UsageReading {
   readonly conversationId: ConversationId;
-  /** None for a conversation that is not a thread. */
   readonly threadId: Option.Option<ThreadId>;
-  /** The commit's sequence; 0 for a read of the current state. */
   readonly seq: number;
   readonly totals: UsageTotals;
-  /** The responses this commit appended; empty for a read of the current state. */
   readonly responses: ReadonlyArray<ResponseUsage>;
 }
 
-/** Reading pi-durable for the spend ledger failed; nothing was written. Retry the read. */
 export class SpendFeedError extends Schema.TaggedError<SpendFeedError>()(
   "SpendFeedError",
   {
@@ -118,11 +85,6 @@ const decodeUsageDoc = Schema.decodeUnknownOption(UsageDocJson);
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/**
- * The leaves of a `cairn.workflows` ledger the feed reads: each node's child thread. Nothing else
- * is decoded, so a field it never reads (a node's asked model, written unchecked from the launching
- * thread's) cannot hide a run's children from the spend ledger.
- */
 const WorkflowChildren = Schema.Struct({
   items: Schema.Record(
     Schema.String,
@@ -137,7 +99,6 @@ const WorkflowChildren = Schema.Struct({
 
 const decodeWorkflows = Schema.decodeUnknownOption(WorkflowChildren);
 
-/** The child threads of workflow `workflowId`'s nodes in a `cairn.workflows` ledger. */
 export const workflowChildThreads = (
   ledger: Readonly<WorkflowsState> | undefined,
   workflowId: string
@@ -162,7 +123,6 @@ const recorded = (usage: typeof UsageJson.Type): RecordedUsage => ({
   costTotal: usage.cost.total,
 });
 
-/** A response's usage as pi-ai typed it. */
 export const recordedUsageOf = (usage: Usage): RecordedUsage => ({
   input: usage.input,
   output: usage.output,
@@ -173,7 +133,6 @@ export const recordedUsageOf = (usage: Usage): RecordedUsage => ({
   costTotal: usage.cost.total,
 });
 
-/** A `pi.usage` value, decoded; none when it does not have the document's shape. */
 const totalsOf = (
   value: Readonly<JsonObject> | Readonly<UsageState>
 ): Option.Option<UsageTotals> =>
@@ -191,7 +150,6 @@ const isAssistant = (
 ): message is AssistantMessage =>
   message !== undefined && message.role === "assistant";
 
-/** The response an assistant entry records; none for any other entry. */
 const responseOf = (entry: EntryRecord): Option.Option<ResponseUsage> => {
   if (entry.kind !== ASSISTANT_ENTRY) {
     return Option.none();
@@ -212,7 +170,6 @@ const responseOf = (entry: EntryRecord): Option.Option<ResponseUsage> => {
 
 const usageKind = UsageDoc.definition.kind;
 
-/** What `readings` reads off one publication before naming each conversation's thread. */
 interface Pending {
   readonly conversationId: PiConversationId;
   readonly seq: number;
@@ -220,7 +177,6 @@ interface Pending {
   readonly responses: ReadonlyArray<ResponseUsage>;
 }
 
-/** Each conversation whose `pi.usage` this publication changed, with the responses it appended. */
 const pendingOf = (publication: CommitPublication): Array<Pending> => {
   const responses = new Map<PiConversationId, Array<ResponseUsage>>();
 
@@ -262,7 +218,6 @@ const pendingOf = (publication: CommitPublication): Array<Pending> => {
   return pending;
 };
 
-/** Thread ids named in this publication's `cairn.thread-meta` writes. */
 const threadsNamedIn = (publication: CommitPublication) => {
   const named = new Map<PiConversationId, ThreadId>();
 
@@ -290,36 +245,21 @@ const threadOfMeta = (meta: Readonly<JsonObject> | undefined) =>
     decodeThreadId(found.threadId)
   );
 
-/** The spend ledger's view of pi-durable. */
 export class SpendFeed extends Context.Service<
   SpendFeed,
   {
-    /**
-     * Each commit that changed a conversation's `pi.usage`, from the first commit after the layer
-     * built, in commit order. Read by one consumer only.
-     */
     readonly readings: Stream.Stream<UsageReading>;
-    /** Every conversation's thread and `pi.usage` now (sequence 0, no responses). */
     readonly current: Stream.Stream<UsageReading, SpendFeedError>;
-    /**
-     * The conversation's own assistant responses in entry order: a fork's parent's are left out.
-     * With `atSeq`, only those committed at or before that commit.
-     */
     responses(
       conversationId: ConversationId,
       atSeq: Option.Option<number>
     ): Effect.Effect<ReadonlyArray<ResponseUsage>, SpendFeedError>;
-    /**
-     * The child threads of the nodes of workflow `workflowId` launched in `threadId`; none when
-     * that thread holds no such workflow.
-     */
     workflowThreads(
       threadId: ThreadId,
       workflowId: string
     ): Effect.Effect<Option.Option<ReadonlyArray<ThreadId>>, SpendFeedError>;
   }
 >()("cairn/server/brain/SpendFeed") {
-  /** Over the brain's Harness and store; attaches its commit listener while it builds. */
   static readonly layer = Layer.effect(
     SpendFeed,
     Effect.gen(function* () {
@@ -330,8 +270,6 @@ export class SpendFeed extends Context.Service<
         readonly publication: CommitPublication;
       }>();
 
-      // Conversation to thread; only a thread's id is final, so other conversations are asked
-      // again (a conversation can be seen before its metadata is written).
       const threads = new Map<PiConversationId, ThreadId>();
 
       const threadOf = Effect.fnUntraced(function* (
@@ -476,8 +414,6 @@ export class SpendFeed extends Context.Service<
           const id = piConversationId(conversationId);
           const found: Array<ResponseUsage> = [];
           let cursor: Option.Option<Cursor> = Option.none();
-          // Entry ids grow with commit order, so once one entry is at or before `atSeq`, every
-          // older one is too and needs no lookup.
           let settled = Option.isNone(atSeq);
 
           do {
@@ -558,8 +494,6 @@ export class SpendFeed extends Context.Service<
             ConversationId.make(receipt.conversationId)
           );
 
-          // Through the document's token, so a ledger stored at an older version is migrated
-          // (ADR 0052) before it is decoded.
           const ledger = yield* durable(
             "workflows.read",
             async (context) =>
@@ -581,7 +515,6 @@ export class SpendFeed extends Context.Service<
           )
       );
 
-      // Attached now, and to each reopened Session before it resumes.
       yield* brain.subscribeCommits((open, publication) => {
         Queue.offerUnsafe(inbox, { session: open, publication });
       });
@@ -595,7 +528,6 @@ export class SpendFeed extends Context.Service<
     })
   );
 
-  /** No store and no readings: for the scripted brain, which records no spend. */
   static readonly layerOff = Layer.succeed(
     SpendFeed,
     SpendFeed.of({

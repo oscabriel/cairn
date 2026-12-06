@@ -86,7 +86,6 @@ describe(managedThreadsOf, () => {
   });
 });
 
-/** A project of `kind`, updated at `updatedAt`, with its project thread when marked. */
 const shellProject = (
   id: string,
   kind: "folder" | "scratch",

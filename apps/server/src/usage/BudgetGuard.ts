@@ -1,40 +1,3 @@
-// The budget guard (ADR 0036, models note section 4, enforcement point c): a fiber on the spend
-// ledger's changes that evaluates every scope covering the threads whose spend moved, and acts once
-// on each scope whose state moved.
-//
-// - Past the warning line: a `budget_warning` notice in the scope's thread and a push.
-// - At the line: in `stop` mode every thread of the scope's subtree is stopped, queue cleared (its
-//   children are in the subtree, so each is stopped by itself); in `drain` mode nothing running is
-//   touched, and the gate and `Budgets.admit` refuse new subagent work. Then a `budget_stopped`
-//   notice ("stopped at $X of $Y"), a pending `budget_raise` approval proposing each reached limit
-//   raised to the larger of double the line and what was spent plus one more line, and a push. The row's `budget` word follows through the ledger.
-// - A raise answered (`budget-raise-*` settled) re-reads that scope from its documents; accepted,
-//   the scope stands below its line again and its children can be sent work again. A raise accepted
-//   that leaves the scope at its line (more was spent than it added) is a new epoch at the line, so
-//   the guard acts again: a new notice and a new raise.
-// - A child that starts (`SubagentUpdated` working) is read as a scope of its own (its brief's).
-//
-// The guard acts on a scope at its line once per epoch (its count of accepted raises plus its
-// count of declares, ADR 0047), and records the epoch in the book when it has; an evaluation that
-// finds a scope at its line at an epoch not acted on reports it again, so a declared scope or a
-// failed step is acted on by the next one. A warning is recorded the same way. Each scope's step runs on its own, so one that fails never
-// drops another's, and a scope whose step failed is evaluated again by every pass until it is
-// acted on, with a pass started for it after `RETRY_AFTER` when no spend moves. A pass whose reads
-// fail keeps the scopes it was retrying.
-// Each notice is written once under a request id keyed by the epoch, and the push goes out only
-// when this guard wrote the notice: a crash between the two loses the push, never doubles it. Stops
-// are idempotent.
-//
-// The ledger's changes are coalesced: while the guard works, the threads of every change that
-// arrives are gathered, and the next pass evaluates them once, so a burst of responses costs one
-// lineage read and one roll-up per scope, and the guard never falls behind the line.
-//
-// `boot` is the boot repair, run after the spend reconcile and before any repair that can start
-// scheduling (`BootRepairs.ts` states the rule) and before the Harness resumes: it rebuilds the book from the documents and, for each scope at its
-// line in `stop` mode, marks its runs aborted, withdraws their queued inputs and cancels the
-// approvals they held, without starting scheduling, so a guard killed while stopping does not let
-// a stopped child run again after the restart, and the gate has a full book from the first call.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { Budget } from "@cairn/protocol/Spend";
 import {
@@ -74,22 +37,17 @@ import type { BudgetSourceError } from "./BudgetSources.ts";
 import { SpendLedger } from "./SpendLedger.ts";
 import type { SpendLedgerError } from "./SpendLedger.ts";
 
-/** The prefix of the request id a raise's approval carries. */
 const RAISE_PREFIX = "budget-raise-";
 
-/** How long a scope whose guard step failed waits for a pass before one is started for it. */
 const RETRY_AFTER = Duration.seconds(30);
 
-/** How long a push's title and body may be. */
 const TITLE_LIMIT = 80;
 
 const BODY_LIMIT = 240;
 
-/** The request id of a scope's notice of `reason` at `epoch`. */
 export const noticeIdOf = (reason: "warning" | "stopped", epoch: number) =>
   `budget-${reason}-${epoch}`;
 
-/** Every thread under `root` by `parents`, `root` first; a cycle is cut where it closes. */
 export const membersOf = (
   root: ThreadId,
   parents: Parents
@@ -106,7 +64,6 @@ export const membersOf = (
   const seen = new Set<ThreadId>([root]);
   const order = [root];
 
-  // The loop reaches what it appends: an array iterator reads the length at each step.
   for (const node of order) {
     for (const child of children.get(node) ?? []) {
       if (!seen.has(child)) {
@@ -119,15 +76,10 @@ export const membersOf = (
   return order;
 };
 
-/** What the guard does next for one event: evaluate threads, or re-read one scope. */
 export type Work =
   | { readonly kind: "evaluate"; readonly threads: ReadonlyArray<ThreadId> }
   | { readonly kind: "refresh"; readonly threadId: ThreadId };
 
-/**
- * One pass over a batch of work: each scope to re-read once, then every thread to evaluate,
- * together.
- */
 export const coalesce = (batch: ReadonlyArray<Work>) => {
   const refresh = new Set<ThreadId>();
   const evaluate = new Set<ThreadId>();
@@ -145,7 +97,6 @@ export const coalesce = (batch: ReadonlyArray<Work>) => {
   return { refresh: [...refresh], evaluate: [...evaluate] };
 };
 
-/** The work an event asks for, if any. */
 const workOf = (event: HarnessEvent): Option.Option<Work> => {
   if (
     Predicate.isTagged(event, "RuntimeRequestUpdated") &&
@@ -161,40 +112,24 @@ const workOf = (event: HarnessEvent): Option.Option<Work> => {
     : Option.none();
 };
 
-/** Acts on budgets crossing their lines. */
 export class BudgetGuard extends Context.Service<
   BudgetGuard,
   {
-    /** The boot repair (module header). Logs its failures; never fails boot. */
     readonly boot: Effect.Effect<void>;
-    /** Acts on scopes whose state moved; `live` stops through the seam, otherwise it halts. */
     act(
       transitions: ReadonlyArray<Transition>,
       live: boolean
     ): Effect.Effect<void>;
-    /**
-     * Gives `threadId`'s subtree a budget of its own (`Budgets.declare`: the user's, from
-     * `budget.declare`, ADR 0047), replacing the line it stood at, and acts at once on where it
-     * stands: a scope declared already past its line is stopped and told so.
-     */
     declare(
       threadId: ThreadId,
       budget: Budget,
       mode: BudgetMode
     ): Effect.Effect<void, BudgetSourceError | SpendLedgerError>;
-    /**
-     * The line `threadId`'s own scope stands at, read from the documents (declared, else its
-     * brief's, as raised); none when it has no line of its own.
-     */
     line(
       threadId: ThreadId
     ): Effect.Effect<Option.Option<Budget>, BudgetSourceError>;
   }
 >()("cairn/server/usage/BudgetGuard") {
-  /**
-   * The guard and its fiber, for the layer's lifetime. Needs `Budgets`, `BudgetBook`,
-   * `BudgetSources`, `SpendLedger`, `HarnessSeam`, `Notifier` and `ThreadRows`.
-   */
   static readonly layerNoDeps = Layer.effect(
     BudgetGuard,
     Effect.gen(function* () {
@@ -207,11 +142,8 @@ export class BudgetGuard extends Context.Service<
       const threadRows = yield* ThreadRows;
       const layerScope = yield* Effect.scope;
 
-      // The feed only gathers; the worker takes everything gathered at each pass (module header).
       const work = yield* Queue.unbounded<Work>();
 
-      // Scopes whose last guard step failed: every pass evaluates them again, and a pass is
-      // started for them after `RETRY_AFTER` if nothing else starts one.
       const unfinished = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
 
       const retryLater = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -254,7 +186,6 @@ export class BudgetGuard extends Context.Service<
         yield* notifier.sendToAll(message);
       });
 
-      /** Writes one notice, and pushes it when this call wrote it. */
       const notify = Effect.fnUntraced(function* (
         limit: ScopeLimit,
         reason: "warning" | "stopped",
@@ -274,7 +205,6 @@ export class BudgetGuard extends Context.Service<
         }
       });
 
-      /** Stops every thread of a scope, in parallel; a thread that cannot be stopped is logged. */
       const stopAll = Effect.fnUntraced(function* (
         members: ReadonlyArray<ThreadId>
       ) {
@@ -349,17 +279,14 @@ export class BudgetGuard extends Context.Service<
           spent: standing.spent,
         });
 
-        // Last, so a step that failed above is acted on again by the next evaluation.
         yield* book.markActed(limit.threadId, limit.epoch);
       });
 
-      /** Acts on one transition; a failed step is logged, and its scope is retried later. */
       const step = Effect.fnUntraced(
         function* ({ limit, before, after }: Transition, live: boolean) {
           if (after.state === "exhausted") {
             yield* reached(limit, after, live);
           } else if (after.state === "warned") {
-            // A raise that brings a scope back below its line but past its warning says nothing.
             if (before.state !== "exhausted") {
               yield* notify(limit, "warning", warningText(limit, after));
             }
@@ -383,7 +310,6 @@ export class BudgetGuard extends Context.Service<
           )
       );
 
-      // Each transition on its own, so a failed step never drops another scope's.
       const act = Effect.fn("BudgetGuard.act")(function* (
         transitions: ReadonlyArray<Transition>,
         live: boolean
@@ -409,9 +335,6 @@ export class BudgetGuard extends Context.Service<
               yield* act(yield* budgets.evaluate(threads), true);
             }
           }).pipe(
-            // A read that fails drops nothing this pass came for: the scopes it took to retry and
-            // the ones it was asked to evaluate wait for the next pass, and each scope it was asked
-            // to read again is read again after `RETRY_AFTER`.
             Effect.onError(() =>
               Effect.gen(function* () {
                 yield* Effect.forEach(
@@ -516,8 +439,4 @@ export class BudgetGuard extends Context.Service<
   );
 }
 
-/**
- * The boot repair `BootRepairs.ts` lists right after the spend reconcile, both ahead of
- * `cancel abandoned approvals` and every repair that can start scheduling (module header).
- */
 export const budgetBootRepair = BudgetGuard.use((guard) => guard.boot);

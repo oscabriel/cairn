@@ -1,12 +1,3 @@
-// What pi-durable calls back runs on the app's context (coding standard S43): a line logged inside a
-// production tool handler reaches the app's events log, the JSON file `Observability.ts` appends to
-// when `CAIRN_EVENTS_LOG` is set, with the thread's conversation as its annotation. The probe is
-// `ask_user`, built as the installed set builds it (`askUserSource`), whose approval ledger writes
-// `approval_asked` inside the tool's `execute`; run on Effect's default runtime, that line printed
-// in Effect's pretty format and never reached the file. Every pi-durable call also opens a span
-// named by its operation (`durable`). Kept under `brain/`, where pi-durable may be imported by
-// tests (S42).
-
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -47,14 +38,12 @@ const PROVIDER = "faux";
 
 const MODEL = { provider: PROVIDER, modelId: "small" };
 
-/** The annotations of one events log line, or none for a line that is not one. */
 const decodeLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ annotations: Schema.Record(Schema.String, Schema.Json) })
   )
 );
 
-/** The annotations of every line in `file` whose `event` is `event`. */
 const linesOf = (file: string, event: string) =>
   readFileSync(file, { encoding: "utf-8", flag: "a+" })
     .split("\n")
@@ -63,7 +52,6 @@ const linesOf = (file: string, event: string) =>
       decoded.annotations.event === event ? [decoded.annotations] : []
     );
 
-/** The `event` lines of `file`, once there is one (`eventually`'s deadline, scaled by the slack). */
 const awaitLines = (file: string, event: string) =>
   eventually(
     Effect.sync(() => linesOf(file, event)),
@@ -71,7 +59,6 @@ const awaitLines = (file: string, event: string) =>
     `a ${event} line in the events log`
   );
 
-/** The installed `ask_user` over the app's logging, which appends to `events`. */
 const askUserIn = (events: string) =>
   Extensions.fromSources([askUserSource]).pipe(
     Layer.provide(observabilityLayer("json")),
@@ -83,7 +70,6 @@ const askUserIn = (events: string) =>
     )
   );
 
-/** Opens a Harness with `built`'s extensions over a faux model that calls `ask_user` once. */
 const openAsking = (built: Context.Context<Extensions>) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
@@ -151,7 +137,6 @@ describe("the runner pi-durable callbacks run on", () => {
               return created;
             });
 
-            // The tool waits for the user's answer; the line is written with its record.
             const asked = yield* awaitLines(events, "approval_asked");
 
             assert.lengthOf(

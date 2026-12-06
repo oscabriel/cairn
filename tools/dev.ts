@@ -1,14 +1,3 @@
-// `pnpm dev`: a dev brain and the web client's Vite server, both on ephemeral loopback ports, so the
-// deployed brain's 3774 is never touched (plan D49).
-//
-//   node tools/dev.ts [--models real] [--data-dir <path>]
-//
-// Vite's port is chosen first, because the brain must know the page's origin (CAIRN_ORIGIN) for its
-// Origin guard. The brain starts from apps/server/src/dev-main.ts with CAIRN_PORT=0 and prints the
-// address it bound; Vite then proxies /ws, /api and /_cairn to it. The dev brain keeps its data
-// under ~/.local/share/cairn-dev unless --data-dir says otherwise, never in production's store.
-// Ctrl-C stops both.
-
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -36,7 +25,6 @@ const { values } = parseArgs({
 
 const LOOPBACK = "127.0.0.1";
 
-/** A port the kernel just handed out on loopback, free again by the time it is returned. */
 const freePort = async (): Promise<number> => {
   const server = createNetServer().listen(0, LOOPBACK);
 
@@ -54,7 +42,6 @@ const freePort = async (): Promise<number> => {
   return address.port;
 };
 
-/** The port in a log line that says the brain listens, as Effect's `HttpServer.logAddress` writes it. */
 const listeningPort = (line: string): number | undefined => {
   const match =
     /listening\b.*?(?:127\.0\.0\.1|localhost|\[::1\]):(?<port>\d+)/iu.exec(
@@ -66,9 +53,6 @@ const listeningPort = (line: string): number | undefined => {
     : Number(match.groups.port);
 };
 
-/**
- * Echoes the brain's output and resolves with the port it binds; rejects if it exits first.
- */
 const brainListening = async (brain: ChildProcess): Promise<number> => {
   const listening = Promise.withResolvers<number>();
 
@@ -133,7 +117,6 @@ const brainPort = await brainListening(brain);
 
 const brainUrl = `http://${LOOPBACK}:${String(brainPort)}`;
 
-// vite.config.ts reads this when Vite loads it, just below.
 process.env.CAIRN_DEV_BRAIN = brainUrl;
 
 const vite = await createViteServer({

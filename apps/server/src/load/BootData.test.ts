@@ -1,7 +1,3 @@
-// The boot JSON as the page receives it: rendered by `BootData`, injected by `Static.ts`, then read
-// back the way a browser reads a script element's text. A project titled with `</script>` must not
-// close the element, and an unreadable shell store must inject nothing rather than fail the page.
-
 import { ProjectId } from "@cairn/protocol/Ids";
 import { PROTOCOL_VERSION } from "@cairn/protocol/Rpc";
 import type { ShellSnapshot as ShellSnapshotValue } from "@cairn/protocol/Shell";
@@ -53,7 +49,6 @@ const renderWith = (shell: Layer.Layer<ShellSnapshot>) =>
     Effect.provide(BootData.pipe(Layer.provide([shell, Hello])))
   );
 
-/** What a browser's `textContent` of the injected element gives back. */
 const scriptText = (html: string) => {
   const match =
     /<script id="cairn-boot" type="application\/json">(?<json>.*?)<\/script>/su.exec(
@@ -79,7 +74,6 @@ describe("boot data", () => {
         Option.getOrThrow(json)
       );
 
-      // The title's `</script>` did not end the element early: the first close tag is ours.
       const text = Option.getOrThrow(scriptText(html));
       const boot = decodeBoot(text);
 

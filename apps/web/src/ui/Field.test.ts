@@ -1,7 +1,3 @@
-// Scene tests for the input and textarea shells: the label names the control, typing sends
-// its message, a hint describes the control until an error replaces it, an invalid field says so on
-// the control and the shell, and a disabled one is disabled.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";

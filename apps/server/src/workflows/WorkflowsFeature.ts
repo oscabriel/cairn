@@ -1,11 +1,3 @@
-// The workflows feature's manifest (ADR 0053): durable scripts and their nodes (ADR 0012 as
-// amended), launched through an approved envelope (ADR 0032). Everything it registers with the
-// brain and the app is listed here, and `Features.ts` lists this manifest.
-//
-// The workflow tools check the models a script names through `ModelSpecs.layerNoDeps`, as the
-// `models` tool does, and hand the soft line's pushes to `WorkflowPushes.layer`, the outbox the app
-// drains through `WorkflowBudgetPush` and the reactor host's dead letters share.
-
 import { Effect, Layer } from "effect";
 
 import type { CairnFeature } from "../brain/Feature.ts";
@@ -21,7 +13,6 @@ import { Workflows } from "./Workflows.ts";
 import { WorkflowStops } from "./WorkflowStop.ts";
 import { AGENT_TOOL, VERIFY_TOOL, WATCH_TASK } from "./WorkflowTools.ts";
 
-/** What the workflows feature registers. */
 export const WorkflowsFeature = {
   name: "workflows",
   extensionSources: [Workflows.useSync((workflows) => workflows.extension)],

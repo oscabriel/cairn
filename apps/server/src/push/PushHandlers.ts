@@ -1,7 +1,3 @@
-// `push.subscribe`, `push.unsubscribe` and `presence.report`: thin calls into the push services that
-// translate their failures into the protocol's errors, carrying the RPC request id. Also the VAPID
-// public key in `session.hello`, which a page needs before it can subscribe.
-
 import { InvalidInput, Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs, Viewer } from "@cairn/protocol/Rpc";
 import { Effect, Layer, Option } from "effect";
@@ -28,7 +24,6 @@ const refused = (requestId: string) => (failure: PushEndpointRefused) =>
     requestId: Option.some(requestId),
   });
 
-/** `push.subscribe`: stores this device's subscription for the admitted login. */
 export const PushSubscribeHandler = CairnRpcs.toLayerHandler(
   "push.subscribe",
   Effect.gen(function* () {
@@ -50,7 +45,6 @@ export const PushSubscribeHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `push.unsubscribe`: forgets a device's subscription. */
 export const PushUnsubscribeHandler = CairnRpcs.toLayerHandler(
   "push.unsubscribe",
   Effect.gen(function* () {
@@ -63,7 +57,6 @@ export const PushUnsubscribeHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `presence.report`: what a page shows, so a push skips the thread on screen. */
 export const PresenceReportHandler = CairnRpcs.toLayerHandler(
   "presence.report",
   Effect.gen(function* () {
@@ -73,14 +66,12 @@ export const PresenceReportHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** Every handler this module owns. Needs `PushSubscriptions` and `Presence`. */
 export const PushHandlers = Layer.mergeAll(
   PushSubscribeHandler,
   PushUnsubscribeHandler,
   PresenceReportHandler
 );
 
-/** `SessionHello` with the VAPID public key. Needs the base `SessionHello` and `Vapid`. */
 export const SessionHelloWithPush = Layer.effect(
   SessionHello,
   Effect.gen(function* () {

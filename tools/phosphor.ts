@@ -1,30 +1,10 @@
-// Writes the client's icon set, apps/web/src/ui/Phosphor.ts, from the installed
-// `@phosphor-icons/core` (the look's icons are Phosphor, regular weight: the user, 2026-11-13).
-//
-//   node tools/phosphor.ts [--check]
-//
-// The package ships one SVG per icon and no data an effect/ui view can draw, so this reads each SVG
-// the client uses and writes its one path as an `IconNode` (apps/web/src/composer/Icon.ts). `ICONS`
-// is the whole set: the name a view imports, the name its `icon-<name>` class carries, and the
-// Phosphor icon that draws it. The view names are the ones the views had before the swap, so a
-// view says what the icon is for and this file alone says which Phosphor icon that is. Adding an
-// icon is one row here and a run.
-//
-// `--check` writes nothing and exits 1 when the file on disk is not what this would write.
-// tools/phosphor.test.ts holds the same in `pnpm check`, so the file cannot drift from the package
-// the catalog pins or be edited by hand.
-
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { Schema } from "effect";
-
 const root = path.join(import.meta.dirname, "..");
 
-/** The generated file, from the repository root. */
 export const OUTPUT = "apps/web/src/ui/Phosphor.ts";
 
-/** One icon: the view's name for it, its class name, the Phosphor icon, and whether to mirror it. */
 export interface IconSource {
   readonly view: string;
   readonly name: string;
@@ -32,7 +12,6 @@ export interface IconSource {
   readonly mirror?: true;
 }
 
-/** Every icon the client draws, by the name its views import. */
 export const ICONS: ReadonlyArray<IconSource> = [
   { view: "ArrowDown", name: "arrow-down", phosphor: "arrow-down" },
   { view: "ArrowUp", name: "arrow-up", phosphor: "arrow-up" },
@@ -129,28 +108,15 @@ export const ICONS: ReadonlyArray<IconSource> = [
   { view: "X", name: "x", phosphor: "x" },
 ];
 
-/** The formatter's line width (oxfmt.config.ts). */
 const LINE_WIDTH = 80;
 
-/** Phosphor draws on a 256 unit square; a mirrored icon is flipped across its vertical middle. */
 const MIRROR = "matrix(-1 0 0 1 256 0)";
 
 const SVG =
   /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 256 256" fill="currentColor"><path d="(?<d>[^"]+)"\/><\/svg>\s*$/u;
 
-/** The installed package: the web app depends on it, so pnpm links it there. */
 const packageRoot = (): string =>
   path.join(root, "apps/web/node_modules/@phosphor-icons/core");
-
-/** The one field read from the package's manifest. */
-const Manifest = Schema.fromJsonString(
-  Schema.Struct({ version: Schema.String })
-);
-
-const versionOf = (folder: string): string =>
-  Schema.decodeSync(Manifest)(
-    readFileSync(path.join(folder, "package.json"), "utf-8")
-  ).version;
 
 const pathOf = (folder: string, phosphor: string): string => {
   const file = path.join(folder, "assets/regular", `${phosphor}.svg`);
@@ -163,10 +129,8 @@ const pathOf = (folder: string, phosphor: string): string => {
   return d;
 };
 
-/** The file's text, as oxfmt leaves it. */
 export const generate = (): string => {
   const folder = packageRoot();
-  const version = versionOf(folder);
 
   const icons = ICONS.map(({ view, phosphor, mirror }) => {
     const d = pathOf(folder, phosphor);
@@ -176,7 +140,6 @@ export const generate = (): string => {
         ? `{ d: ${view}_PATH, transform: "${MIRROR}" }`
         : `{ d: ${view}_PATH }`;
 
-    // The formatter's own wrapping, so the file it would leave is the file written here.
     const oneLine = `export const ${view}: IconNode = [["path", ${attributes}]];`;
 
     const declaration =
@@ -184,38 +147,10 @@ export const generate = (): string => {
         ? `export const ${view}: IconNode = [\n  ["path", ${attributes}],\n];`
         : oneLine;
 
-    return [
-      `const ${view}_PATH =\n  "${d}";`,
-      "",
-      `/** Phosphor's \`${phosphor}\`${mirror === true ? ", mirrored" : ""}. */`,
-      declaration,
-    ].join("\n");
+    return [`const ${view}_PATH =\n  "${d}";`, "", declaration].join("\n");
   });
 
   return [
-    "// The client's icons: Phosphor, regular weight (the user, 2026-11-13). Written by tools/phosphor.ts",
-    `// from github.com/phosphor-icons/core, \`assets/regular/<icon>.svg\`, at the published ${version};`,
-    "// do not edit it by hand, add a row to that tool's `ICONS` and run it. Each icon is its SVG's one",
-    "// path on a 256 unit square, drawn filled in the current ink (composer/Icon.ts). The names are the",
-    "// views' own, which say what an icon is for; `ICONS` says which Phosphor icon draws each.",
-    "//",
-    "// MIT License. Copyright (c) 2020 Phosphor Icons.",
-    "//",
-    "// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and",
-    '// associated documentation files (the "Software"), to deal in the Software without restriction,',
-    "// including without limitation the rights to use, copy, modify, merge, publish, distribute,",
-    "// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is",
-    "// furnished to do so, subject to the following conditions:",
-    "//",
-    "// The above copyright notice and this permission notice shall be included in all copies or",
-    "// substantial portions of the Software.",
-    "//",
-    '// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT',
-    "// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND",
-    "// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,",
-    "// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,",
-    "// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.",
-    "",
     'import type { IconNode } from "../composer/Icon.ts";',
     "",
     icons.join("\n\n"),

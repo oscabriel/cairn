@@ -1,6 +1,3 @@
-// The usage page's words: unknown is never zero (an unpriced model, an unread window, Codex with
-// no login, a missing limit), and dollars carry their basis.
-
 import type { ModelSpend, Spend } from "@cairn/protocol/Spend";
 import { DEFAULT_BUDGET, Micros } from "@cairn/protocol/Spend";
 import type { PlanWindow, UsageSnapshot } from "@cairn/protocol/Usage";

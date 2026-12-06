@@ -1,10 +1,3 @@
-// Judges the wire projection the way a client meets it: random revisions of a conversation view
-// (streaming text, tool results with images, prompt deltas, provider state, queued inputs, overlong
-// strings, whole-view replacements) go through the projector, and a client built on
-// @cairn/client-logic's ThreadView applies the frames. After every frame, and after a fresh
-// snapshot, the client must hold exactly the projection of the newest revision, and no frame may
-// carry image bytes, the provider document, prompt deltas or the bridge's stamp.
-
 import { applyThreadStreamItem } from "@cairn/client-logic/ThreadView";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
 import { ConversationId, EntryId } from "@cairn/protocol/Ids";
@@ -29,7 +22,6 @@ import {
   wireProjector,
 } from "./ThreadWire.ts";
 
-/** A small deterministic generator (Park and Miller), so a failure reproduces from its seed. */
 const random = (seed: number) => {
   let state = seed % 2_147_483_647 || 1;
 
@@ -40,7 +32,6 @@ const random = (seed: number) => {
   };
 };
 
-/** A PNG's base64 starts with this; no frame may carry it. */
 const PNG_BASE64 = `iVBORw0KGgo${"A".repeat(2000)}`;
 
 let nextId = 10;
@@ -131,7 +122,6 @@ const emptyView = (): PiConversationView => ({
   },
 });
 
-/** One random change to a view; pi-durable never mutates a revision, so neither does this. */
 const step = (
   view: PiConversationView,
   draw: () => number
@@ -157,7 +147,6 @@ const step = (
     }
 
     case 4: {
-      // Streaming: the partial answer in pi.live grows.
       const previous = JSON.stringify(live).length;
 
       return {
@@ -215,7 +204,6 @@ const step = (
     }
 
     case 7: {
-      // A compaction: the active range restarts, which a watch delivers as a root replacement.
       return {
         ...view,
         entries: view.entries.slice(-2),
@@ -224,7 +212,6 @@ const step = (
     }
 
     case 8: {
-      // An overflowed watch delivers `["r", view]`: the same content as all-new objects.
       return structuredClone(view);
     }
 
@@ -299,7 +286,6 @@ describe("ThreadWire", () => {
         );
       }
 
-      // A fresh subscription starts from a snapshot that equals what the client converged on.
       const fresh = unwrap(wireProjector().snapshot(view));
 
       assert.deepStrictEqual(fresh, client.view);
@@ -360,8 +346,6 @@ describe("ThreadWire", () => {
   });
 
   it("numbers an entry's images as the image route serves them", () => {
-    // A tool that returns a picture in `details` and another in its content: the walk meets
-    // `data` first, so the route must count the same way or a ref fetches the other image.
     const GIF_BASE64 = `R0lGODlh${"B".repeat(40)}`;
 
     const both = entry("pi.tool-result", {
@@ -384,7 +368,6 @@ describe("ThreadWire", () => {
 
     const projected = JSON.stringify(unwrap(projectEntry(both, "full")));
 
-    // Each projected image as "type at index", in whatever order the protocol's schema lays out.
     const refs = [
       ...projected.matchAll(
         /"mimeType":"(?<type>image\/\w+)"[^}]*"_tag":"EntryImage"[^}]*"index":(?<index>\d+)/gu

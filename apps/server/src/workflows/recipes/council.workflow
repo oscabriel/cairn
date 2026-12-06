@@ -1,38 +1,3 @@
-// Council: two to four read-only advisors answer one question without seeing each other, a judge
-// sorts their claims into agreements and disputes, and each advisor is resumed to answer only the
-// claims another advisor disputed. Five nodes with two advisors and two passes.
-//
-// Cairn's built-in `council` recipe (recipes/index.ts lists it and launches it by name). Ported in
-// intent from pi-subagents' council mode (github.com/nicobailon/pi-subagents,
-// skills/council-mode/SKILL.md and references/pass-contracts.md at 1a80e24) as
-// docs/phase-2/notes/workflows.md ("The council recipe") records its rules; no text was taken.
-// Changed: the passes are one workflow script over Cairn's prelude, the claim matrix is a judge node
-// (a script has no model of its own), and each advisor's later pass resumes its previous node. An
-// advisor that cannot be resumed answers in a fresh node given its own report, labelled
-// "fresh-context fallback, not true cross-exam"; a fallback node is not in the plan's count, so on
-// a launch it asks the user before it starts. A stopped or refused node is never retried.
-//
-// Every node runs on the launching thread's model unless the args name one (ADR 0043):
-// `args.advisors` is two to four advisors, each a model spec (`provider/modelId[:level]`) or null
-// for the thread's model, and two advisors on the thread's model when it is left out; `args.judge`
-// is the claim matrix's model, the thread's when left out.
-//
-// MIT License. Copyright (c) 2026 Nico Bailon
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 export const meta = {
   name: "council",
   description: "Independent advisor reports, a claim matrix, then one cross-examination pass",
@@ -195,7 +160,6 @@ const packetFor = (n) =>
     .slice(0, RELAY_PER_ADVISOR)
     .map((entry) => ({ claimId: entry.claimId, claim: entry.claim, challenge: "Another advisor: " + entry.challenge }));
 
-// The node each advisor's next pass resumes: its report, then its latest cross-examination.
 const latest = pass1.map((outcome) => (outcome && outcome.status === "ok" ? outcome.nodeId : null));
 
 const examine = (pass) =>
@@ -220,7 +184,6 @@ const examine = (pass) =>
         roster[i].crossExam.push("resumed");
         return { advisor: i + 1, fallback: null, answer: resumed.value };
       }
-      // A stop or a refusal (budget, grant) is the user's or the launch's word: no second node.
       if (resumed.status !== "failed") {
         latest[i] = null;
         roster[i].crossExam.push(resumed.status);

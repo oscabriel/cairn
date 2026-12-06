@@ -1,19 +1,3 @@
-// The goal tools and the judge run under a real pi-durable Harness over pi-ai's faux provider, with
-// the thread's commands run in a scratch folder (briefs note, "Criteria and verdicts"):
-//
-// - a planted false claim: the model says every criterion is met and asks for a check; the command
-//   judge exits 1, so the criterion is not met, and nothing the model can call writes a result;
-// - a command judge that exits as expected meets its criterion and records HEAD's sha;
-// - a second check of a criterion whose run is going queues nothing;
-// - `goal_criteria` asks the user and binds nothing; accepting binds the criteria, declining binds
-//   none, and a proposal judged by `true` reads as deciding nothing on the card;
-// - a model judge that names no model is refused (it would run on the thread's own model), one of
-//   the thread's family runs when named, and one on the Claude bridge is refused and
-//   runs nothing; each verdict records its model and reply, having read the rubric and transcript;
-// - a subagent's thread has no goal tools;
-// - a kill during a judge run (the Harness closed while its command runs, then reopened on the same
-//   store) reruns the command and records one verdict and one note.
-
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +50,6 @@ const CLAUDE: KitModel = { provider: "anthropic", modelId: "claude-test" };
 
 const decodeRecord = Schema.decodeUnknownOption(ApprovalRecordSchema);
 
-/** A judge model table: a literal `provider/modelId` resolves; the reply is `reply`. */
 const judgesAnswering = (
   reply: string
 ): JudgeModels & { readonly prompts: Array<string> } => {
@@ -98,7 +81,6 @@ const command = (argv: ReadonlyArray<string>): JudgeRef => ({
   timeoutSec: 60,
 });
 
-/** A model judge naming `spec`, or none for the thread's own model. */
 const modelJudge = (spec: string | null): JudgeRef => ({
   kind: "model",
   spec: spec === null ? null : ModelSpec.make(spec),
@@ -380,7 +362,6 @@ describe("the goal tools under a Harness", () => {
 
         assert.strictEqual(before?.criteria.length ?? 0, 0);
 
-        // The card the user reads: the proposal's command whole, and that it decides nothing.
         const decoded = decodeRecord(records[0]);
 
         assert.isTrue(Option.isSome(decoded));
@@ -469,9 +450,7 @@ describe("the goal tools under a Harness", () => {
         });
 
         const conversation = yield* thread(kit, cwd, [
-          // Names no model: the thread's own would judge its own work, so it is refused (ADR 0055).
           { text: "Tests pass", judge: modelJudge(null) },
-          // The thread's family, named: no longer refused.
           {
             text: "Tests pass, judged by a cousin",
             judge: modelJudge("opencode-go/claude-haiku-5-5"),
@@ -480,7 +459,6 @@ describe("the goal tools under a Harness", () => {
             text: "Tests pass, judged on the bridge",
             judge: modelJudge("claude-bridge/claude-haiku-5-5"),
           },
-          // The thread's own model, named in criteria the user bound: the user's pick.
           {
             text: "Tests pass, judged by the thread's model",
             judge: modelJudge("anthropic/claude-test"),
@@ -532,7 +510,6 @@ describe("the goal tools under a Harness", () => {
           "12 passed"
         );
 
-        // The refusal reaches the thread's model as goal_check's answer, in words the user reads.
         assert.include(
           results.get("t1") ?? "",
           "is this thread's own model, so a judge on it would grade its own work"
@@ -597,7 +574,6 @@ describe("the goal tools under a Harness", () => {
             say("Queued again."),
           ],
           judges: judgesAnswering("MET"),
-          // A fault inside the judge phase that is not an abort: the first run's phase throws.
           faults: {
             at: (point) => {
               if (point === "judged" && !thrown.once) {
@@ -625,7 +601,6 @@ describe("the goal tools under a Harness", () => {
 
         assert.isDefined(queued);
 
-        // The first run ends however its phase's throw ends it.
         yield* Effect.promise(async () => {
           await kit.harness.waitForTask(taskOf(queued?.taskId ?? 0), context);
         });
@@ -688,7 +663,6 @@ describe("the goal tools under a Harness", () => {
           await waitForJudges(kit, conversation, 10_000, context);
         });
 
-        // As a task that faulted in its completing commit leaves it: ended, its item unsettled.
         const dead = yield* Effect.promise(
           async () =>
             await kit.harness.commit(async (tx) => {
@@ -762,7 +736,6 @@ describe("the goal tools under a Harness", () => {
           await send(conversation, "Check c3.", "r-1", context);
         });
 
-        // The user drops c3 while its run goes, then binds a new criterion, which is minted c3.
         yield* Effect.promise(async () => {
           await kit.harness.commit(async (tx) => {
             await bindCriteria(
@@ -852,7 +825,6 @@ describe("the goal tools under a Harness", () => {
           }
         };
 
-        // The command has started: the kill lands inside the judge run.
         yield* eventually(
           Effect.sync(lines),
           (count) => count > 0,

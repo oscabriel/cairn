@@ -1,8 +1,3 @@
-// Asks tailscaled who is behind a tailnet address. LocalAPI first (`/localapi/v0/whois` over
-// tailscaled's unix socket, 0.13 ms median when measured), then the `tailscale whois --json` CLI
-// when the socket does not answer. Whois mechanics follow cairn-v1 `apps/server/src/Gate.ts`
-// at 1a5cd4a; the cache and the admission rules live in `Identity`.
-
 import http from "node:http";
 import { isIP } from "node:net";
 
@@ -12,18 +7,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { ServerConfig } from "../Config.ts";
 
-/** One tailnet node and the user who owns it. */
 export interface Peer {
-  /** The node's stable id. */
   readonly stableId: string;
-  /** The owner's login, compared exactly (`oscabriel@github`). */
   readonly loginName: string;
-  /** ACL tags; a tagged node belongs to no person and is never admitted. */
   readonly tags: ReadonlyArray<string>;
   readonly nodeName: string;
 }
 
-/** Neither LocalAPI nor the CLI answered. Nothing is cached; the next request asks again. */
 export class TailscaleUnavailable extends Schema.TaggedError<TailscaleUnavailable>()(
   "TailscaleUnavailable",
   {
@@ -32,7 +22,6 @@ export class TailscaleUnavailable extends Schema.TaggedError<TailscaleUnavailabl
   }
 ) {}
 
-// The part of tailscaled's `WhoIsResponse` Cairn reads.
 const WhoIs = Schema.Struct({
   Node: Schema.Struct({
     StableID: Schema.String,
@@ -44,7 +33,6 @@ const WhoIs = Schema.Struct({
 
 const decodeWhoIs = Schema.decodeUnknownOption(Schema.fromJsonString(WhoIs));
 
-/** Parses tailscaled's whois JSON; `None` for anything else (a "peer not found" text, say). */
 const peerFromWhoIs = (body: string): Option.Option<Peer> =>
   Option.map(decodeWhoIs(body), (whois) => ({
     stableId: whois.Node.StableID,
@@ -53,7 +41,6 @@ const peerFromWhoIs = (body: string): Option.Option<Peer> =>
     nodeName: whois.Node.Name,
   }));
 
-/** What LocalAPI said: a body for 200, `NotFound` for any other status. */
 type LocalApiAnswer =
   | { readonly found: true; readonly body: string }
   | { readonly found: false };
@@ -113,18 +100,12 @@ const localApiWhois = (socketPath: string, ip: string) =>
     return Effect.sync(() => request.destroy());
   });
 
-/** Looks up tailnet peers by address. */
 export class Tailscale extends Context.Service<
   Tailscale,
   {
-    /**
-     * The node and owner behind `ip`, or `None` when tailscaled knows no such peer (a LAN or
-     * loopback address, a node that left). `ip` must already be a bare IP address.
-     */
     whois(ip: string): Effect.Effect<Option.Option<Peer>, TailscaleUnavailable>;
   }
 >()("cairn/server/http/Tailscale") {
-  /** LocalAPI over tailscaled's socket, falling back to the CLI. */
   static readonly layerNoDeps = Layer.effect(
     Tailscale,
     Effect.gen(function* () {
@@ -132,8 +113,6 @@ export class Tailscale extends Context.Service<
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
       const cliWhois = Effect.fn("Tailscale.cliWhois")(function* (ip: string) {
-        // `ip` passed isIP and is one argv entry, never a shell string. "Peer not found" exits
-        // non-zero with text on stdout, which does not decode, so it reads as no peer.
         const output = yield* spawner
           .string(
             ChildProcess.make(config.tailscaleCli, ["whois", "--json", ip])
@@ -182,12 +161,10 @@ export class Tailscale extends Context.Service<
     })
   );
 
-  /** The real lookup with Node's process spawner; needs `ServerConfig`. */
   static readonly layer = this.layerNoDeps.pipe(
     Layer.provide(NodeServices.layer)
   );
 
-  /** A fixed table of peers by address, for tests and the judges' composition root. */
   static readonly fixed = (table: ReadonlyMap<string, Peer>) =>
     Layer.succeed(
       Tailscale,

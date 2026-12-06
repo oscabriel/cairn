@@ -1,29 +1,3 @@
-// A workflow brain for tests and the workflow judges: a real pi-durable Harness with Cairn's code
-// mode extension (its `WaitingSandbox` and slot pools), the workflows extension and its gate, and
-// the results extension, over pi-ai's faux provider. Never the deployed brain.
-//
-// The faux model plays every part from what it is sent:
-//
-// - The launching thread's model is sent `RUN:` and a script; it calls `codemode` with that script
-//   once, then answers `done` with the tool's result. Sent `PLAN:` it proposes the script with
-//   `workflow_plan` first and runs it on Go; `PLAN ONLY:` proposes and answers without running it;
-//   `PLAN TWICE:` proposes it twice in one message, with arguments `{ question: "first" }` and
-//   `{ question: "second" }`, then runs it once per Go, one call per round; `PLAN TWICE TOGETHER:`
-//   proposes it the same way, then runs both launches with two `codemode` calls in one message.
-// - A node's child is sent a prompt that opens `node:<label>` with flags: it first calls the judge's
-//   `work` tool (one effect, logged once per child, `ms=` long, deaf to an abort for `deaf=` ms),
-//   then answers. `typed` answers with `submit_result`, `lazy` ends without it the first time (so
-//   the nudge is due; with `nudgems=` it first calls `pause` that long, so a kill lands while it
-//   answers the nudge), `bad` submits an invalid value every time, `fail` ends its run with a
-//   provider error, `text` (the default) answers `{"label":...}` as text.
-//   `limit` and `limitreset` end the run after the work on a provider's usage limit (OpenCode Go's,
-//   naming no reset, or Codex's, resetting at once) until the node's second input arrives.
-// - A `verify` node's child (its prompt opens "Check one claim") submits `verified`.
-//
-// Launches are planted the way 5A's answer path will write them: the script is parsed and
-// dry-run (`WorkflowPlan`), its launch payload frozen in an accepted `brief` approval record, and an
-// `approved` row written beside it, in one host commit.
-
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -109,68 +83,38 @@ import type {
   WorkflowFaultSet,
 } from "./WorkflowTools.ts";
 
-/** The faux provider and model every conversation of the kit runs on. */
 export const KIT_MODEL = { provider: "faux", modelId: "kit" } as const;
 
-/** The kit root thread's thinking level, which a node that names no model runs at. */
 export const KIT_LEVEL = "medium" as const;
 
-/** The spec a kit node that names no model runs on: the root thread's model and level. */
 export const KIT_SPEC = `${KIT_MODEL.provider}/${KIT_MODEL.modelId}:${KIT_LEVEL}`;
 
-/** A second model the kit's faux provider serves: what a node that names another model runs on. */
 export const ALT_MODEL = `${KIT_MODEL.provider}/kit-alt`;
 
-/** The kit root thread's cwd, which every node's child must work in too. */
 export const KIT_CWD = tmpdir();
 
-/** How long a kit node held by a limit that names no reset waits: short, so a test sees it. */
 export const KIT_HOLD_RETRY_MILLIS = 400;
 
-/** A model the kit's resolver refuses, as `ModelSpecs` refuses one with no usable credential. */
 export const UNREADY_MODEL = "faux/unready";
 
-/** The kit's model named at thinking level `low`. */
 export const LOW_MODEL = `${KIT_MODEL.provider}/${KIT_MODEL.modelId}:low`;
 
-/** What opens a launching thread's input: the script to run follows. */
 export const RUN_PREFIX = "RUN:\n";
 
-/**
- * What opens a launching thread's input that proposes its script first: the model calls
- * `workflow_plan`, runs the script with `codemode` on Go, and after a Run on 1 first proposes it
- * once more to run on all.
- */
 export const PLAN_PREFIX = "PLAN:\n";
 
-/** What opens an input whose model proposes its script and, on Go, answers without running it. */
 export const PLAN_ONLY_PREFIX = "PLAN ONLY:\n";
 
-/**
- * What opens an input whose model proposes its script twice in one message, with different
- * arguments (`TWICE_ARGS`), then runs it with `codemode` once per Go, one call per round.
- */
 export const PLAN_TWICE_PREFIX = "PLAN TWICE:\n";
 
-/**
- * What opens an input whose model proposes its script twice in one message, as `PLAN_TWICE_PREFIX`
- * does, then, after both Goes, runs it with two `codemode` calls in one message (one tool round).
- */
 export const PLAN_TWICE_TOGETHER_PREFIX = "PLAN TWICE TOGETHER:\n";
 
-/** The arguments of the two proposals a `PLAN_TWICE_PREFIX` input makes, in call order. */
 export const TWICE_ARGS = [{ question: "first" }, { question: "second" }];
 
-/** The judge tool every node's child calls first. */
 export const WORK_TOOL = "work";
 
-/** A tool that only waits, with no effect: a lazy child's pause before it answers its nudge. */
 export const PAUSE_TOOL = "pause";
 
-/**
- * Resolves a spec as `Workflows.ts` does over `ModelSpecs`, with no catalog: `UNREADY_MODEL` to its
- * refusal, any other spec to the model and level it names.
- */
 export const kitResolver: ModelResolver = async (spec) => {
   const named = parseModelSpec(spec);
 
@@ -192,28 +136,21 @@ export const kitResolver: ModelResolver = async (spec) => {
   );
 };
 
-/** One line of a node's outside effect: the `work` tool's start and end. */
 export interface WorkEffect {
   readonly node: string;
   readonly what: "start" | "done" | "aborted";
 }
 
-/** What a kit brain is built with. */
 export interface KitOptions {
   readonly faults: WorkflowFaultSet;
   readonly hold: (point: HoldPoint, label: string) => Promise<void>;
-  /** Called for each `work` effect, outside pi-durable's store. */
   readonly effect: (line: WorkEffect) => void;
   readonly tokensPerSecond: number;
-  /** Where the soft line's push goes; none sends nothing. */
   readonly push?: BudgetPushSink;
-  /** Project recipes a reference may name, source by name; none when absent. */
   readonly projectRecipes?: Readonly<Record<string, string>>;
-  /** The server's default budget a proposal starts from; no limit when absent. */
   readonly defaultBudget?: Budget;
 }
 
-/** The flags of a node prompt: `node:<label> typed ms=200`. */
 interface NodeFlags {
   readonly label: string;
   readonly flags: ReadonlySet<string>;
@@ -253,7 +190,6 @@ const textOfUser = (context: ModelContext): string => {
   return first === undefined ? "" : messageText(first);
 };
 
-/** The text parts of a tool result. */
 export const toolResultText = (message: Message): string =>
   message.role === "toolResult"
     ? message.content
@@ -266,10 +202,8 @@ const call = (name: string, args: { [key: string]: JsonValue }, id: string) =>
     stopReason: "toolUse",
   });
 
-/** How a `PLAN` input's model proposes and runs its script. */
 type PlanMode = "plan" | "plan-only" | "plan-twice" | "plan-twice-together";
 
-/** Each proposing input's prefix and how its model proposes. */
 const PLAN_MODES: ReadonlyArray<readonly [string, PlanMode]> = [
   [PLAN_PREFIX, "plan"],
   [PLAN_ONLY_PREFIX, "plan-only"],
@@ -277,7 +211,6 @@ const PLAN_MODES: ReadonlyArray<readonly [string, PlanMode]> = [
   [PLAN_TWICE_TOGETHER_PREFIX, "plan-twice-together"],
 ];
 
-/** The launching model's next step when it proposes its script first (`PLAN_PREFIX` and kin). */
 const planned = (
   script: string,
   tools: ReadonlyArray<Message>,
@@ -322,12 +255,10 @@ const planned = (
     return call(LAUNCH_TOOL, { script }, `plan-${String(plans.length + 1)}`);
   }
 
-  // Every Go, in a two-proposal message, is a run of its own.
   const goes = twice
     ? plans.filter((plan) => toolResultText(plan).startsWith("Go:")).length
     : plans.length;
 
-  // Both Goes run in one tool round, as a model issues the calls after two proposals.
   if (mode === "plan-twice-together" && goes === 2 && runs.length === 0) {
     return fauxAssistantMessage(
       [1, 2].map((n) =>
@@ -356,7 +287,6 @@ const planned = (
   );
 };
 
-/** The launching model's next step when it runs its script at once (`RUN_PREFIX`). */
 const ran = (code: string, last: Message | undefined): AssistantMessage =>
   last?.role === "toolResult"
     ? fauxAssistantMessage(
@@ -364,10 +294,6 @@ const ran = (code: string, last: Message | undefined): AssistantMessage =>
       )
     : call(CODEMODE_TOOL_NAME, { code }, "run-1");
 
-/**
- * A provider error after the work: `fail` always; `limit` and `limitreset` a usage limit until the
- * node's input to go on arrives.
- */
 const limitOf = (
   flags: ReadonlySet<string>,
   context: ModelContext
@@ -399,10 +325,6 @@ const limitOf = (
   );
 };
 
-/**
- * A proposing thread's next step, when its latest input opens a `PLAN` prefix: it acts on that
- * input and the tool results since, as an earlier run's proposals are that run's.
- */
 const proposing = (context: ModelContext): Option.Option<AssistantMessage> => {
   const inputAt = context.messages.findLastIndex(
     (message) => message.role === "user"
@@ -424,7 +346,6 @@ const proposing = (context: ModelContext): Option.Option<AssistantMessage> => {
   );
 };
 
-/** The kit's faux model: what each conversation answers next. */
 export const respond = (context: ModelContext): AssistantMessage => {
   const first = textOfUser(context);
   const last = context.messages.at(-1);
@@ -519,7 +440,6 @@ export const respond = (context: ModelContext): AssistantMessage => {
   return fauxAssistantMessage(fauxText(JSON.stringify({ label })));
 };
 
-/** The `work` tool: one logged effect per child, then a wait that a stop ends. */
 export const workExtension = (options: KitOptions) =>
   defineExtension({
     name: "cairn.test.work",
@@ -545,7 +465,6 @@ export const workExtension = (options: KitOptions) =>
           const signal = context.abortSignal;
           const until = api.now() + ms;
 
-          // Polls the abort signal, as every node tool must; `deaf` keeps ignoring it a while.
           let seen: number | null = null;
 
           while (api.now() < until) {
@@ -582,20 +501,17 @@ export const workExtension = (options: KitOptions) =>
     ],
   });
 
-/** The kit's brain: the Harness, its root thread, and planting and reading helpers. */
 export interface KitBrain {
   readonly harness: Harness;
   readonly root: ConversationId;
 }
 
-/** What the kit's parts and plants need: the dry run, code mode's sandbox, the result tool. */
 export const KitLayer = Layer.mergeAll(
   WorkflowPlan.layer,
   CodeMode.layer,
   ResultTool.layer
 );
 
-/** Builds the extensions and the models; the caller opens the Harness over its storage. */
 export const kitParts = Effect.fn("WorkflowTestKit.parts")(function* (
   options: KitOptions
 ) {
@@ -645,10 +561,6 @@ export const kitParts = Effect.fn("WorkflowTestKit.parts")(function* (
   return { models, registry, faux };
 });
 
-/**
- * Opens a Harness over `storage` with `parts`, and its root thread. Crashes end no task, as in the
- * brain (`RestartLimit.ts`, ADR 0046), unless `restartLimit` says otherwise.
- */
 export const openKit = async (
   storage: Storage,
   parts: Pick<
@@ -679,31 +591,18 @@ export const openKit = async (
   return { harness, root: root.id };
 };
 
-/** What a planted launch needs besides its script. */
 export interface PlantInput {
   readonly workflowId: string;
   readonly args: Schema.Json;
   readonly budget: Budget;
   readonly sample: Option.Option<number>;
-  /** The envelope's node cap; none takes the dry run's count. */
   readonly maxNodes: Option.Option<number>;
-  /** The launch approval's status: `accepted` unless a case plants another. */
   readonly status: ApprovalRecord["status"];
-  /** Edits the granted envelope before it is frozen (a case that narrows the grant). */
   readonly envelope: (granted: Envelope) => Envelope;
-  /**
-   * The run the launch is bound to, by its first entry (`LaunchRunsDoc`); none plants it for any
-   * run, since a planted launch comes before the run that runs it.
-   */
   readonly run: Option.Option<number>;
-  /**
-   * The model and level of the thread the launch runs on, which the dry run grants to nodes that
-   * name none (ADR 0043): the kit's root thread unless a brain roots its thread on another.
-   */
   readonly threadModel: ThreadModel;
 }
 
-/** The defaults: an accepted launch of the dry run's plan, run on all, from any run. */
 export const plantDefaults = (workflowId: string): PlantInput => ({
   workflowId,
   args: {},
@@ -716,20 +615,13 @@ export const plantDefaults = (workflowId: string): PlantInput => ({
   threadModel: { model: KIT_MODEL, thinkingLevel: Option.some(KIT_LEVEL) },
 });
 
-// The kit thread runs in the default mode, full access, which the plan grants as `workflow_plan` does.
 const MODES: ReadonlyArray<RuntimeMode> = ["full-access"];
 
-/** The launch approval's id for a workflow id. */
 export const launchApprovalIdOf = (workflowId: string) =>
   `launch-${workflowId}`;
 
 const encodeLaunch = Schema.encodeSync(WorkflowLaunch);
 
-/**
- * Plants an approved launch of `source` on the kit's root thread, as 5A's answer path will: the
- * dry run's plan frozen in an accepted `brief` record, the row `approved`, and its run binding
- * (`input.run`, any run by default).
- */
 export const plant = Effect.fn("WorkflowTestKit.plant")(function* (
   brain: KitBrain,
   source: string,
@@ -801,7 +693,6 @@ export const plant = Effect.fn("WorkflowTestKit.plant")(function* (
   return launch;
 });
 
-/** Sends the root thread `RUN:` and `source`, under `requestId`. */
 export const runScript = async (
   brain: KitBrain,
   source: string,
@@ -816,7 +707,6 @@ export const runScript = async (
   );
 };
 
-/** The text of the root thread's last `codemode` result. */
 export const codemodeResultText = async (
   brain: KitBrain,
   context: ChordContext
@@ -834,16 +724,10 @@ export const codemodeResultText = async (
   return last === undefined ? "" : toolResultText(last);
 };
 
-/** Waits `ms`, for holds and pacing in judges and tests. */
 export const pause = async (ms: number): Promise<void> => {
   await sleep(ms);
 };
 
-/**
- * Runs `reactors` over the kit's event log until the returned function is called, as the reactor
- * host does (`EventReactors.ts`): cursors registered first, then one event per commit. The kit
- * brain has no host of its own; the budget judge's brain runs the real one.
- */
 export const driveReactors = async (
   brain: KitBrain,
   reactors: ReadonlyArray<Reactor>,
@@ -870,7 +754,7 @@ export const driveReactors = async (
 
   const loop = (async () => {
     while (running.on) {
-      // oxlint-disable-next-line no-await-in-loop -- one step per reactor, in turn
+      // oxlint-disable-next-line no-await-in-loop
       const handled = await Promise.all(reactors.map(step));
 
       if (!handled.some(Option.isSome)) {
@@ -886,13 +770,11 @@ export const driveReactors = async (
   };
 };
 
-/** One event as the kit reads it back: its name and data. */
 export interface KitEvent {
   readonly name: string;
   readonly data: JsonValue;
 }
 
-/** The events emitted so far, in log order. */
 export const eventsOf = async (
   brain: KitBrain,
   context: ChordContext

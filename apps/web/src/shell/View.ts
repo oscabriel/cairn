@@ -1,10 +1,3 @@
-// The shell's views (plan look track L6), each a view function over the shell's Model: the
-// project rail with the selected project's list (a column on a desktop, a sheet on a phone), the
-// chat header's lead and actions, the read-only bar under an earlier project thread, and the
-// scratch overlay's head, with what the refresh confirm, the add-project picker and the rename and
-// remove dialog read (each its own chunk, `Layout.ts`). `Layout.ts` places them around the page's
-// own parts, which keep their own Messages; the look catalogue draws them over a fixture.
-
 import { managedGroupsOf } from "@cairn/client-logic/Sidebar";
 import { lineageWindow } from "@cairn/client-logic/ThreadLineage";
 import type { LineageWindow } from "@cairn/client-logic/ThreadLineage";
@@ -50,7 +43,6 @@ import type {
 
 type H = Html.H<Message>;
 
-/** The rail's bubbles, the selected one ringed. */
 export const railBubblesOf = (model: Model): ReadonlyArray<RailBubble> => {
   const requests = requestsOf(model);
   const selected = selectedProjectOf(model);
@@ -64,7 +56,6 @@ export const railBubblesOf = (model: Model): ReadonlyArray<RailBubble> => {
   }));
 };
 
-/** Which foot button the route is: the usage page, the settings page, or neither. */
 const footCurrentOf = (model: Model): SidebarContent["current"] => {
   if (Predicate.isTagged(model.context.route, "Usage")) {
     return "usage";
@@ -75,7 +66,6 @@ const footCurrentOf = (model: Model): SidebarContent["current"] => {
     : "none";
 };
 
-/** Whether the open menu is `target`'s. */
 const isMenuOpen = (model: Model, target: MenuTarget): boolean =>
   Option.exists(model.menu, (open) =>
     MenuTarget.match(open, {
@@ -86,10 +76,6 @@ const isMenuOpen = (model: Model, target: MenuTarget): boolean =>
     })
   );
 
-/**
- * The "Previous" fold for the selected project: its earlier project threads once read, none before
- * that, and none while it has none (unless the read failed, which the fold says).
- */
 const previousContentOf = (
   model: Model,
   projectId: Option.Option<string>
@@ -132,10 +118,6 @@ const previousContentOf = (
   });
 };
 
-/**
- * A group's window that keeps the open thread's row on screen: past the window, it follows the
- * shown rows, one fewer hidden.
- */
 const windowKeepingOpen = (
   rows: ReadonlyArray<ManagedRow>,
   shown: number
@@ -154,11 +136,6 @@ const windowKeepingOpen = (
       };
 };
 
-/**
- * The managed rows (newest first) in the work panel's shape (U-9): asking and live rows first, the
- * resting ones folded, each group in its window. The open thread's row always shows: past its
- * group's window it follows the shown rows, and in the closed fold it shows under the fold's header.
- */
 const managedContentOf = (
   model: Model,
   rows: ReadonlyArray<ManagedRow>
@@ -178,7 +155,6 @@ const managedContentOf = (
   };
 };
 
-/** What the sidebar list shows for the selected project. */
 export const sidebarContentOf = (model: Model): SidebarContent => {
   const requests = requestsOf(model);
   const { nowMs } = model;
@@ -239,7 +215,6 @@ const PAGE_TITLES = {
   NotFound: "Not found",
 } as const;
 
-/** What the chat header says on the open page. */
 export const headerContentOf = (model: Model): HeaderContent => {
   const scratchHint = model.isMac ? "⌘J" : "Ctrl+J";
   const { route } = model.context;
@@ -296,8 +271,6 @@ export const headerContentOf = (model: Model): HeaderContent => {
         ),
         status: Option.some(row),
         canRefresh: role === "project-thread",
-        // The project thread's header and row name its project, not the thread, so a rename of it
-        // would change nothing on screen: it has no thread menu.
         menu:
           role === "project-thread"
             ? Option.none()
@@ -314,22 +287,14 @@ export const headerContentOf = (model: Model): HeaderContent => {
   });
 };
 
-/** The scratch shortcut's keys as its hint shows them. */
 export const scratchKeysOf = (model: Model): ReadonlyArray<string> =>
   model.isMac ? ["⌘", "J"] : ["Ctrl", "J"];
 
-/** The rail and the list together, in a column (desktop) or the sheet (phone). */
 export const navigation = (h: H, model: Model, direction: RailDirection) => [
   rail(h, direction, railBubblesOf(model)),
   sidebarList(h, sidebarContentOf(model), `-${direction}`),
 ];
 
-/**
- * The desktop's left column: the rail and the selected project's list, hidden on a phone. Below
- * `xl` it is as wide as the classic sidebar (16rem), so the page beside it, and with it the
- * composer's footer, keeps the widths the parity judges hold; from `xl` the list takes round 1's
- * width.
- */
 export const columnView = (h: H, model: Model) =>
   h.aside
     .attr("data-testid", "shell-column")
@@ -337,7 +302,6 @@ export const columnView = (h: H, model: Model) =>
     .class("flex w-64 shrink-0 border-e border-stroke-1 max-md:hidden xl:w-88")
     .children(...navigation(h, model, "column"));
 
-/** The phone's sidebar sheet, while it is open: the rail across its top, then the list. */
 export const sheetView = (h: H, model: Model) =>
   model.isSheetOpen
     ? h.div
@@ -358,26 +322,21 @@ export const sheetView = (h: H, model: Model) =>
         )
     : null;
 
-/** The chat header's lead. */
 export const headerLeadView = (h: H, model: Model) =>
   headerLead(h, headerContentOf(model));
 
-/** The chat header's actions. */
 export const headerActionsView = (h: H, model: Model) =>
   headerActions(h, headerContentOf(model));
 
-/** The selected project's title, for the refresh confirm. */
 export const refreshProjectTitleOf = (model: Model): string =>
   Option.getOrElse(
     Option.map(selectedProjectOf(model), (project) => project.title),
     () => "this project"
   );
 
-/** The scratch overlay's head, beside its title: what it is, the shortcut, and Clear. */
 export const scratchHeadView = (h: H, model: Model) =>
   scratchHeadExtras(h, model.scratch, scratchKeysOf(model));
 
-/** A project's name and folder, for the dialog. */
 const projectNames = (model: Model, projectId: string): ManageNames =>
   Option.match(
     Array.findFirst(
@@ -393,7 +352,6 @@ const projectNames = (model: Model, projectId: string): ManageNames =>
     }
   );
 
-/** The names the rename or remove dialog shows for its target. */
 export const manageNamesOf = (model: Model): ManageNames =>
   Option.match(model.manage, {
     onNone: () => ({ name: "", folder: "" }),
@@ -405,14 +363,9 @@ export const manageNamesOf = (model: Model): ManageNames =>
       }),
   });
 
-/** True when the route shows an earlier project thread: its page is read only (ADR 0048). */
 export const isEarlierThreadOpen = (model: Model): boolean =>
   Option.isSome(openEarlierThreadOf(model));
 
-/**
- * In place of the composer under an earlier project thread: what it is, and the way to its
- * project's project thread. Only a refresh makes a project thread, so this one is not unarchived.
- */
 export const earlierLaneView = (h: H, model: Model) =>
   Option.match(openEarlierThreadOf(model), {
     onNone: () => null,

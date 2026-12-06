@@ -1,12 +1,3 @@
-// The pi-durable seam's subagent additions, over a real Harness: the commit feed names a child's
-// parent on its ThreadEnsured (from `cairn.child`, written in the creating commit) and turns each
-// status change in a parent's `cairn.subagents` into one SubagentUpdated, and a note written with
-// `model` content reaches the next model request while a display-only write does not. The
-// documents are committed here by hand, as the subagents extension will commit them. A note left
-// queued by a stopped or failed run is placed when that run ends, ahead of any later note. A goal
-// bound, marked and rebound through the verdict writer turns into one GoalUpdated per change of its
-// tally (ADR 0026).
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -57,7 +48,6 @@ const OTHER = ThreadId.make("0190f0c0-0000-7000-8000-0000000000d3");
 
 const PROJECT = ProjectId.make("commit-feed-test");
 
-/** `cairn.child` as the subagents extension writes it; only the parent matters here. */
 interface ChildState {
   [key: string]: JsonValue;
   parentThreadId: string;
@@ -73,7 +63,6 @@ const ChildDoc = defineDoc<ChildState>({
   checkpointWhen: () => false,
 });
 
-/** `cairn.subagents` as the subagents extension writes it; the feed reads id and status. */
 interface SubagentsState {
   [key: string]: JsonValue;
   items: { [key: string]: JsonValue };
@@ -103,7 +92,6 @@ interface Fixture {
   readonly parentConversation: ReturnType<typeof piConversationId>;
 }
 
-/** Runs `body` over a fresh brain with the parent thread ensured. */
 const withBrain = <A, E>(
   body: (fixture: Fixture) => Effect.Effect<A, E, Scope.Scope>
 ) =>
@@ -151,7 +139,6 @@ const withBrain = <A, E>(
       })
   );
 
-/** One host commit, as the subagents extension's tasks make them. */
 const commit = (brain: Brain["Service"], change: (tx: Tx) => Promise<void>) =>
   Effect.gen(function* () {
     const { harness } = yield* Effect.orDie(brain.session);
@@ -161,7 +148,6 @@ const commit = (brain: Brain["Service"], change: (tx: Tx) => Promise<void>) =>
     });
   });
 
-/** The `data.seq` of every subagent result note in the parent's transcript, in entry order. */
 const noteSeqs = (
   brain: Brain["Service"],
   conversationId: Fixture["parentConversation"]
@@ -188,7 +174,6 @@ const noteSeqs = (
     );
   });
 
-/** The number of inputs queued in the parent's `pi.inbox`. */
 const queuedInputCount = (
   brain: Brain["Service"],
   conversationId: Fixture["parentConversation"]
@@ -204,7 +189,6 @@ const queuedInputCount = (
     return (inbox?.items ?? []).filter((item) => item.mode !== "write").length;
   });
 
-/** A subagent result note with sequence number `seq`. */
 const resultNote = (seq: number) => ({
   requestId: `subagent-note-x-${seq}`,
   kind: "cairn.subagent-result",
@@ -212,7 +196,6 @@ const resultNote = (seq: number) => ({
   model: [{ type: "text" as const, text: `NOTE ${seq}` }],
 });
 
-/** Waits until `count` reaches `least`. */
 const atLeast = (count: Effect.Effect<number>, least: number) =>
   waitFor(
     Effect.map(count, (found) =>
@@ -220,7 +203,6 @@ const atLeast = (count: Effect.Effect<number>, least: number) =>
     )
   );
 
-/** A text input that queues behind a run. */
 const input = (requestId: string, text: string) => ({
   requestId,
   content: [{ type: "text" as const, text }],
@@ -233,7 +215,6 @@ const subagentEvents = (events: ReadonlyArray<HarnessEvent>) =>
     Predicate.isTagged(event, "SubagentUpdated") ? [event] : []
   );
 
-/** Sets the parent's one registry item, with one completed settlement once it is settled. */
 const setSettledItem = (
   brain: Brain["Service"],
   parentConversation: Fixture["parentConversation"],
@@ -322,7 +303,6 @@ describe("CommitFeed subagent events", () => {
             )
           );
 
-          // Another field changed, the status did not: no event.
           yield* setItem("working", 1);
           yield* setItem("settled", 1);
           yield* waitFor(
@@ -369,12 +349,9 @@ describe("CommitFeed subagent events", () => {
               found.length >= 4 ? Option.some(true) : Option.none()
             )
           );
-          // The same tally again is no event.
           yield* setSettledItem(brain, parentConversation, "settled", 1);
           yield* Effect.sleep(Duration.millis(200));
 
-          // The thread's creating commit wrote its empty registry, which pi-durable 1.5 publishes
-          // with its first value: one tally of nothing, before the child.
           assert.deepStrictEqual(yield* tallies, [
             ["SubagentTallyUpdated", 0, 0],
             ["SubagentUpdated", 1, 0],
@@ -459,7 +436,6 @@ describe("CommitFeed subagent events", () => {
           const seen = yield* Ref.make<ReadonlyArray<string>>([]);
           const run = Effect.runPromiseWith(yield* Effect.context());
 
-          // The first request hangs until the stop aborts it; the next records what it read.
           faux.setResponses([
             async (_request, options) =>
               await run(
@@ -529,7 +505,6 @@ describe("CommitFeed subagent events", () => {
 
           assert.strictEqual(yield* runs, 1);
 
-          // The user's next message places the queued follow-up; the note is already there.
           yield* seam.submit(PARENT, input("r3", "three"));
           yield* atLeast(terminals, 2);
 
@@ -616,7 +591,6 @@ describe("CommitFeed subagent events", () => {
         Effect.gen(function* () {
           const run = Effect.runPromiseWith(yield* Effect.context());
 
-          // The only request hangs until the stop aborts it.
           faux.setResponses([
             async (_request, options) =>
               await run(
@@ -776,7 +750,6 @@ describe("CommitFeed subagent events", () => {
               at: 20,
             });
           });
-          // The same criteria bound again keep their states: the tally is the same, so no event.
           yield* bind(["Reads well", "Looks right"]);
           yield* bind([]);
           yield* waitFor(
@@ -814,7 +787,6 @@ describe("CommitFeed subagent events", () => {
           const otherConversation = piConversationId(other.conversationId);
           const raiseId = "budget-raise-0";
 
-          // A budget raise at epoch 0, as BudgetSources.askRaise writes it, in each scope's thread.
           const ask = (conversationId: Fixture["parentConversation"]) =>
             commit(brain, async (tx) => {
               const { items } = await tx.doc(Approvals, conversationId);
@@ -890,7 +862,6 @@ describe("CommitFeed with a value that fits no event", () => {
     () =>
       withBrain(({ brain, events, parentConversation }) =>
         Effect.gen(function* () {
-          // A fractional token count fits no UsageUpdated (`NonNegativeInt`).
           yield* commit(brain, async (tx) => {
             const usage = await tx.doc(UsageDoc, parentConversation);
 

@@ -1,11 +1,3 @@
-// Judges approval push (briefs note B7, the push row of its judges) on the notifier as it runs: a
-// migrated in-memory cairn.sqlite with the real shell store, a fake push service, the records the
-// rows' requests point at in a table the test edits, and the test clock driving the sweep. One push
-// per request; none while a page shows the thread or an ancestor; a late push 60 seconds after a
-// suppressed one; none when answered first; one tag per thread with a count; one reminder; no
-// duplicate after a restart; an escalated question pushed once, from the parent, naming the child;
-// a supervised child's approval pushed under its project thread, naming the child.
-
 import { ApprovalId, RunId } from "@cairn/protocol/Ids";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ApprovalRecord } from "@cairn/protocol/Policy";
@@ -54,14 +46,12 @@ import {
 } from "./RequestTestKit.ts";
 import { WebPush } from "./WebPush.ts";
 
-/** 2026-10-22T12:00:00Z. */
 const NOW = 1_792_670_400_000;
 
 const decodeMessage = Schema.decodeUnknownSync(
   Schema.fromJsonString(PushMessage)
 );
 
-/** Every message the fake push service accepted, in order. */
 const fakePushService = () => {
   const messages: Array<PushMessage> = [];
 
@@ -80,7 +70,6 @@ const fakePushService = () => {
   return { messages, layer };
 };
 
-/** The records each thread's conversation holds; a test edits it as requests come and go. */
 const recordTable = () => {
   const table = new Map<ThreadId, ReadonlyArray<ApprovalRecord>>();
 
@@ -120,7 +109,6 @@ const subscribePhone = PushSubscriptions.use((subscriptions) =>
   })
 );
 
-/** Lets the notifier's fibers run until `done` holds (no time passes). */
 const waitUntil = (done: () => boolean) =>
   Effect.gen(function* () {
     for (let turn = 0; turn < 2000 && !done(); turn += 1) {
@@ -142,10 +130,6 @@ const nextCommandId = () => {
   return testCommandId(70_000 + counter);
 };
 
-/**
- * Makes thread `n` in project `n`, a subagent of `parent` when given, under `root` (or `parent`).
- * A thread with no parent is its project's project thread, so the badge counts it.
- */
 const makeThread = (
   n: number,
   parent: Option.Option<ThreadId> = Option.none(),
@@ -188,10 +172,6 @@ const patchThread = (threadId: ThreadId, patch: Partial<ThreadActivityPatch>) =>
     )
   );
 
-/**
- * The projector's commit for a thread's requests: the row names the oldest of `records` and counts
- * them, and the table holds them.
- */
 const showRequests = (
   table: ReturnType<typeof recordTable>,
   threadId: ThreadId,
@@ -227,7 +207,6 @@ const watch = (threadId: Option.Option<ThreadId>, visible = true) =>
 
 const now = Clock.currentTimeMillis;
 
-/** Runs `body` at NOW with the store, the fake service, the record table and a running notifier. */
 const withNotifier = <A, E, R>(
   service: ReturnType<typeof fakePushService>,
   table: ReturnType<typeof recordTable>,
@@ -308,7 +287,6 @@ describe("approval push", () => {
 
           assert.deepStrictEqual(service.messages, []);
 
-          // Still watched at 30 s; gone at 45 s; the sweep at 60 s owes the late push.
           yield* TestClock.adjust(Duration.seconds(30));
           yield* idle;
           yield* TestClock.adjust(Duration.seconds(15));
@@ -493,7 +471,6 @@ describe("approval push", () => {
             ]
           );
 
-          // A second escalation while a page shows the child (its home thread) is suppressed.
           yield* watch(Option.some(child));
 
           const second = escalatedQuestion(
@@ -543,8 +520,6 @@ describe("approval push", () => {
           yield* waitUntil(() => service.messages.length >= 2);
           yield* idle;
 
-          // Neither hidden row is named: the root's title heads both, one tag collapses them, and
-          // a tap opens the root, whose card shows its subagents' requests.
           assert.deepStrictEqual(
             service.messages.map((message) => [
               message.title,
@@ -721,14 +696,10 @@ describe("approval push", () => {
 
         assert.strictEqual(service.messages.length, 1);
 
-        // The brain crashed after its pushes but before the cursor moved past their events, so the
-        // restart replays them: only the claims stop a second push.
         yield* SqlClient.SqlClient.use(
           (sql) => sql`UPDATE push_cursor SET sequence = 0 WHERE id = 1`
         );
 
-        // The brain restarts 2 minutes later, when the page's report is stale: the first push stays sent, and
-        // the suppressed request is owed its late push, once.
         yield* TestClock.adjust(Duration.minutes(2));
 
         yield* runNotifier(
@@ -779,8 +750,6 @@ describe("approval push", () => {
           pendingRecord("tool-1", yield* now),
         ]);
 
-        // The first start begins at the log's end, so the request's event is missed; the sweep
-        // pushes it once it is a minute old.
         yield* TestClock.adjust(Duration.minutes(2));
         yield* runNotifier(
           Effect.gen(function* () {
@@ -790,7 +759,6 @@ describe("approval push", () => {
           })
         );
 
-        // The event comes back (the cursor rewound): the sweep's claim stops a second push.
         yield* SqlClient.SqlClient.use(
           (sql) => sql`UPDATE push_cursor SET sequence = 0 WHERE id = 1`
         );

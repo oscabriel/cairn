@@ -1,17 +1,3 @@
-// The bridge's projector signals: what only the bridge knows about a thread's sidebar row.
-//
-// - `waitingFor: claude_slot` while one of the thread's Claude conversations waits for a generation
-//   permit (`Claude.offered`, which names the thread the `bridge-cwd` hook noted), and `none` again
-//   when its last waiting conversation gets one. Only changes are sent.
-// - `usageLimitResetAt` when a thread's run failed on a spent plan window (`RunTerminal` with the
-//   `usage_limit` class and the `claude` plan, from the bridge's "Claude plan quota exceeded" text;
-//   a Codex or OpenCode Go limit keeps the reset its own failure named): the time the spent
-//   windows reset, from the plan windows `ClaudeUsage` merged (the rejecting `rate_limit_event`
-//   carries it, and the probe it starts confirms it). Plan windows are the account's, not the
-//   thread's, so the latest reset of every spent window is when a resend can work.
-//
-// With the bridge off there are no signals.
-
 import type { ClaudeUsageReading } from "@cairn/bridge/ClaudeUsage";
 import { ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadShell } from "@cairn/protocol/Shell";
@@ -35,13 +21,8 @@ import type { ProjectorSignal } from "../shell/ProjectorSignals.ts";
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/** How long a usage-limited run waits for the probe it started before giving up on a reset time. */
 const PROBE_WAIT = Duration.seconds(15);
 
-/**
- * When the spent plan windows of `reading` reset: the latest reset among windows that are spent
- * (refused or at 100 percent); none when no spent window has a known reset.
- */
 export const spentWindowsResetAt = (
   reading: ClaudeUsageReading
 ): Option.Option<DateTime.Utc> => {
@@ -57,7 +38,6 @@ export const spentWindowsResetAt = (
     : Option.some(DateTime.makeUnsafe(Math.max(...resets)));
 };
 
-/** The thread ids whose waiting state changed when `sessionId` started or stopped waiting. */
 export const applyWait = (
   waiting: ReadonlyMap<ThreadId, ReadonlyArray<string>>,
   threadId: ThreadId,
@@ -90,7 +70,6 @@ export const applyWait = (
   ];
 };
 
-/** A run that failed on a Claude plan window; a Codex or OpenCode Go limit is not the bridge's. */
 const isUsageLimited = (event: HarnessEvent) =>
   Predicate.isTagged(event, "RunTerminal") &&
   event.status === "failed" &&
@@ -100,7 +79,6 @@ const isUsageLimited = (event: HarnessEvent) =>
       failure.class === "usage_limit" && Option.contains(failure.plan, "claude")
   );
 
-/** `ProjectorSignals` from the bridge. Needs `BridgeProvider` and `HarnessSeam`. */
 export const ClaudeSignals = Layer.effect(
   ProjectorSignals,
   Effect.gen(function* () {
@@ -151,8 +129,6 @@ export const ClaudeSignals = Layer.effect(
 
     const limitSignals = harness.events.pipe(
       Stream.filter(isUsageLimited),
-      // Concurrent: a run waiting on the probe must not hold up the next run's signal. Concurrent
-      // waits join one probe (`ClaudeUsage.probe`), so this never starts more than one child.
       Stream.mapEffect(
         (event) =>
           Effect.map(resetAt, (reset) =>

@@ -1,34 +1,3 @@
-// Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
-// apps/web/src/components/chat/ChatComposer.tsx (the footer, lines 5144 to 5330 and 7254 to 7330),
-// ComposerPrimaryActions.tsx, CompactComposerControlsMenu.tsx and
-// restingComposerControlsMeasurement.ts. Kept: the footer's left cluster (model picker, then the
-// thinking and runtime-mode blocks, then an overflow menu) and right cluster (attach, then send or
-// Stop), their data attributes and class strings, and the measured folding: blocks go icon-only
-// from the last one back, then hide into "More composer controls", then the cluster hides; the
-// measurement reads natural and icon-only widths so a folded block can come back. Changed: the
-// measuring runs in a Mount that reports `MeasuredFooter` and client-logic decides the
-// layout; t3code's traits become one thinking select (pi exposes thinking levels), and the mode
-// select lists the four modes with every one but full access marked as applying later. The classic
-// footer view went with the classic views (W-6): what is left is the measuring Mount and the menus'
-// rows, which the footer's view (`FooterView.ts`) draws.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import type { ControlsMeasurement } from "@cairn/client-logic/FooterLayout";
 import {
   LATER_PHASE_NOTE,
@@ -93,7 +62,6 @@ const blockWidths = (block: Element) => {
   return { natural, iconOnly: Math.min(natural, iconOnly) };
 };
 
-/** Reads the footer's widths the way t3code's `measureRestingComposerControls` does. */
 const measure = (
   footer: Element
 ): Option.Option<{
@@ -159,10 +127,6 @@ const measure = (
 const OBSERVED =
   "[data-chat-composer-controls], [data-resting-block], [data-composer-control-label], [data-chat-provider-model-picker-label]";
 
-/**
- * Measures the footer whenever it, the composer or one of its labels resizes, and reports the
- * widths when they changed. The layout decision is client-logic's, in update.
- */
 export const MeasureFooter = Mount.makeStream(
   "MeasureFooter",
   {},
@@ -224,7 +188,6 @@ export const MeasureFooter = Mount.makeStream(
     )
 );
 
-/** The footer's foldable blocks, in order: thinking (when the model has levels), then mode. */
 const footerBlocks = (model: Model): ReadonlyArray<"traits" | "mode"> =>
   thinkingLevels(model).length > 0 ? ["traits", "mode"] : ["mode"];
 
@@ -258,7 +221,6 @@ const menuItem = (
 const groupHeading = (h: Html.H<Message>, text: string) =>
   h.div.class("px-2 py-1.5 font-medium text-ink-2 text-xs").children(text);
 
-/** The thinking levels the model accepts, as menu rows. */
 export const thinkingItems = (
   model: Model,
   h: Html.H<Message>
@@ -276,7 +238,6 @@ export const thinkingItems = (
   );
 };
 
-/** The four runtime modes, as menu rows; a mode not enforced yet (Auto) says it applies later. */
 export const modeItems = (
   model: Model,
   h: Html.H<Message>
@@ -306,7 +267,6 @@ export const modeItems = (
   });
 };
 
-/** The overflow menu: the blocks the footer hid, under their headings. */
 export const overflowItems = (
   model: Model,
   h: Html.H<Message>

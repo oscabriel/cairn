@@ -1,10 +1,3 @@
-// Judges the degenerate stream guard over pi-ai's faux provider, streaming four characters a delta
-// so every run spans hundreds of deltas: 1,000 whitespace characters in a row inside a tool call's
-// arguments end the response with an error pi-durable retries (pi-ai's `isRetryableAssistantError`,
-// not an overflow) and abort the request, through `streamSimple` and `completeSimple` alike; 999 do
-// not, a non-whitespace character resets the count, text is not counted, and the `claude-bridge`
-// provider's stream passes untouched.
-
 import type {
   AssistantMessage,
   AssistantMessageEvent,
@@ -29,7 +22,6 @@ import {
   MAX_WHITESPACE_RUN,
 } from "./StreamGuard.ts";
 
-/** Faux models for `provider`, four characters a delta, answering `answer` once. */
 const scripted = (provider: string, answer: AssistantMessage) => {
   const signals: Array<AbortSignal> = [];
 
@@ -55,7 +47,6 @@ const scripted = (provider: string, answer: AssistantMessage) => {
   return { models: guardModels(models), model: faux.getModel(), signals };
 };
 
-/** One streamed request to a faux `provider` answering `answer`, through the guard. */
 const respond = (provider: string, answer: AssistantMessage) =>
   Effect.promise(async () => {
     const { models, model, signals } = scripted(provider, answer);

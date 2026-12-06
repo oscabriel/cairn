@@ -1,6 +1,3 @@
-// The measured list's update, and the calls its owner makes into it: back to the end (the pill),
-// and forgetting rows that are gone.
-
 import { Record } from "effect";
 import { UiStruct } from "effect/ui";
 
@@ -10,14 +7,12 @@ import { Message } from "./Message.ts";
 import type { Heights, Model } from "./Model.ts";
 import { Place } from "./Model.ts";
 
-/** Follows the end again (the scroll-to-end pill). */
 export const scrollToEnd = (model: Model): Model =>
   UiStruct.evolve(model, { place: () => Place.End() });
 
 const overlay = (base: Heights, top: Heights): Heights =>
   Record.isEmptyRecord(top) ? base : Record.union(base, top, (_, next) => next);
 
-/** Every height becomes stale: laid out as before, measured again. */
 const invalidate = (model: Model): Model =>
   UiStruct.evolve(model, {
     stale: (stale) => overlay(stale, model.heights),
@@ -47,9 +42,6 @@ const measured = (
     return sized;
   }
 
-  // Rows measured off-screen join the range; not under a gesture, which they would move. The view
-  // counted a row drawn off-screen as current once drawn, so a row whose measurement is dropped
-  // here loses its height to `stale`: laid out as before, and measured again once the gesture ends.
   if (offScreen && sized.scrolling) {
     const dropped = new Set(
       changed.flatMap((row) =>
@@ -79,7 +71,6 @@ const measured = (
   });
 };
 
-/** The list's update. */
 export const update = (model: Model, message: Message): Model =>
   Message.match(message, {
     Resized: ({ height, width }) =>
@@ -90,7 +81,6 @@ export const update = (model: Model, message: Message): Model =>
         viewportHeight: () => viewportHeight,
         place: () => place,
         scrolling: (scrolling) => scrolling || byUser,
-        // The list's own corrections push the reader down as history joins above.
         extending: (extending) =>
           !byUser && extending && scrollTop < aheadPx(model),
       }),
@@ -104,7 +94,6 @@ export const update = (model: Model, message: Message): Model =>
     InvalidatedHeights: () => invalidate(model),
   });
 
-/** Forgets the heights of rows that are gone, keeping the rest. */
 export const keepRows = (model: Model, keys: ReadonlySet<string>): Model => {
   const keep = (heights: Heights): Heights =>
     Object.keys(heights).every((key) => keys.has(key))

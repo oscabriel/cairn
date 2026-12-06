@@ -1,31 +1,5 @@
-// Ported from github.com/pingdotgg/t3code at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92:
-// packages/shared/src/searchRanking.ts (the scoring every composer search shares),
-// apps/web/src/components/chat/modelPickerSearch.ts and modelPickerKeys.ts. Kept: exact, prefix,
-// boundary, substring and subsequence scores; multi-token model search where every token must match
-// some field, a favourite boost that never beats a clearly better match, and the caller's order as
-// the tie-break; collision-free model keys. Changed: "no match" is `Option.none()`, a model is a pi
-// provider and model id rather than a t3code driver instance, and the legacy section keys are gone.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Array, Option, Order } from "effect";
 
-/** Trims and lowercases a query, dropping a leading trigger (`/`, `$`) when `trimLeading` matches it. */
 export const normalizeSearchQuery = (
   input: string,
   trimLeading: Option.Option<RegExp> = Option.none()
@@ -42,10 +16,6 @@ export const normalizeSearchQuery = (
   });
 };
 
-/**
- * How tightly `query`'s characters appear in order inside `value`; lower is better. None when
- * they do not all appear.
- */
 export const scoreSubsequenceMatch = (
   value: string,
   query: string,
@@ -115,7 +85,6 @@ const boundaryMatchIndex = (
     });
   });
 
-/** The bases a field's scores start from; a missing base turns that kind of match off. */
 export interface QueryMatchBases {
   readonly exact: number;
   readonly prefix: Option.Option<number>;
@@ -126,7 +95,6 @@ export interface QueryMatchBases {
   readonly ignorePosition: boolean;
 }
 
-/** Bases with only an exact match on; spread over it to turn the others on. */
 export const exactOnly = (exact: number): QueryMatchBases => ({
   exact,
   prefix: Option.none(),
@@ -137,10 +105,6 @@ export const exactOnly = (exact: number): QueryMatchBases => ({
   ignorePosition: false,
 });
 
-/**
- * Scores `query` against one field; lower is better, none for no match. Both must already be
- * normalized (see {@link normalizeSearchQuery}).
- */
 export const scoreQueryMatch = (
   value: string,
   query: string,
@@ -188,7 +152,6 @@ export const scoreQueryMatch = (
   );
 };
 
-/** The lowest score among `scores`, none when every one missed. */
 export const bestScore = (
   scores: ReadonlyArray<Option.Option<number>>
 ): Option.Option<number> =>
@@ -197,7 +160,6 @@ export const bestScore = (
     onNonEmpty: (some) => Option.some(Math.min(...some)),
   });
 
-/** One ranked result. */
 export interface RankedSearchResult<A> {
   readonly item: A;
   readonly score: number;
@@ -213,14 +175,12 @@ const rankedOrder = <A>(): Order.Order<RankedSearchResult<A>> =>
     )
   );
 
-/** Results ordered by score then tie-breaker, at most `limit` of them. */
 export const rankSearchResults = <A>(
   results: ReadonlyArray<RankedSearchResult<A>>,
   limit = Number.POSITIVE_INFINITY
 ): ReadonlyArray<RankedSearchResult<A>> =>
   Array.sort(results, rankedOrder<A>()).slice(0, limit);
 
-/** A model as the picker searches it. */
 export interface SearchableModel {
   readonly provider: string;
   readonly providerName: string;
@@ -236,7 +196,6 @@ const EXACT_NAME_SCORE = -1000;
 const normalizeModelName = (name: string): string =>
   normalizeSearchQuery(name).replaceAll(/\s+/gu, " ");
 
-/** The text a model is found by: name, id and provider, normalized. */
 export const buildModelSearchText = (model: SearchableModel): string =>
   normalizeSearchQuery(
     [model.name, model.modelId, model.provider, model.providerName]
@@ -267,10 +226,6 @@ const scoreToken = (
     ignorePosition: true,
   });
 
-/**
- * Scores a model against a query of space-separated tokens; lower is better, none when a token
- * matches no field. An exact name always wins; a favourite gets a boost.
- */
 export const scoreModelSearch = (
   model: SearchableModel,
   query: string
@@ -308,7 +263,6 @@ export const scoreModelSearch = (
   });
 };
 
-/** The models matching `query`, best first; ties keep favourites first, then the given order. */
 export const rankModelSearch = <A>(
   items: ReadonlyArray<A>,
   query: string,
@@ -348,13 +302,11 @@ export const rankModelSearch = <A>(
 
 const MODEL_KEY_PREFIX = "model:";
 
-/** A key naming one model that no provider and model id pair can collide with. */
 export const modelPickerModelKey = (
   provider: string,
   modelId: string
 ): string => `${MODEL_KEY_PREFIX}${provider.length}:${provider}${modelId}`;
 
-/** The provider and model id a {@link modelPickerModelKey} names; none for any other string. */
 export const parseModelPickerModelKey = (
   key: string
 ): Option.Option<{ readonly provider: string; readonly modelId: string }> => {

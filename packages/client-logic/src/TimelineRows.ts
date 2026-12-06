@@ -1,40 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/chat/MessagesTimeline.logic.ts
-// (`deriveMessagesTimelineRows`, `attachTrailingToolGroupsToAssistant`,
-// `computeStableMessagesTimelineRows`, `isRowUnchanged`, `shouldCollapseUserMessage`,
-// `resolveAssistantMessageCopyState`) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the row
-// kinds `message`, `assistant-meta`, `work`, `work-live`, `work-toggle`, `working`, `thinking`,
-// `turn-fold` and `context-compaction`, with t3code's ids (`work-group:<entryId>`,
-// `<groupId>:details`, `live-activity-row`, `working-indicator-row`, `turn-fold:<turn>`); grouping of
-// adjacent work of one turn, the live row for the working turn's tail, the "thinking" row while the
-// model has nothing to show, the working header under the prompt, folds, the answer's metadata
-// moved below its trailing tool groups, `continuesWorkLog`, stable rows that keep a row's identity
-// when it did not change, and the 8 line or 600 character collapse of a user message. Changed: rows
-// come from Cairn's timeline (`TimelineEntries.ts`), whose run id is the turn; a failed turn's error
-// is its own `error` row (t3code draws failure items as work rows) that offers Retry on the newest
-// turn; a checkpoint entry becomes a `changed-files` row at the end of its turn; an input the brain
-// wrote on its own (a wake, a subagent's question, a brief) is a `brain-input` row, never the user's
-// message, and a turn it started offers no Retry. Removed: worktree
-// setup, superseded attempts, subagents, plans, HTML renders, MCP apps, created-thread summaries,
-// turn diffs and rollback, citations, the minimap and the streaming-only fast path (stable rows
-// keep settled rows' identity instead).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Equal, Option } from "effect";
 
 import type { TurnDiffFile } from "./DiffTree.ts";
@@ -64,10 +27,8 @@ import {
   workEntryIsVisibleInGroup,
 } from "./ToolSummary.ts";
 
-/** The id of the one live activity row (the working turn's latest tool or thought). */
 export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
-/** The id of the working header under the working turn's prompt. */
 export const WORKING_ROW_ID = "working-indicator-row";
 
 type RowContent =
@@ -76,7 +37,6 @@ type RowContent =
       readonly id: string;
       readonly createdAt: number;
       readonly groupedEntries: ReadonlyArray<WorkEntry>;
-      /** True for the details row under an expanded group's header. */
       readonly isExpandedToolGroup: boolean;
       readonly displayLabel: Option.Option<string>;
     }
@@ -100,7 +60,6 @@ type RowContent =
       readonly kind: "thinking";
       readonly id: string;
       readonly createdAt: Option.Option<number>;
-      /** Set when the working turn's latest call failed: the row opens that call's group. */
       readonly groupId: Option.Option<string>;
       readonly expanded: boolean;
     }
@@ -122,9 +81,7 @@ type RowContent =
       readonly createdAt: number;
       readonly turnId: string;
       readonly label: string;
-      /** The hidden work's tally ("4 edits · 9 reads"), drawn by the fold line. */
       readonly tally: ReadonlyArray<FoldTallyPart>;
-      /** The hidden calls in order with their lengths, drawn as the trace bar; empty for none. */
       readonly trace: ReadonlyArray<FoldTraceSegment>;
       readonly expanded: boolean;
     }
@@ -139,11 +96,9 @@ type RowContent =
       readonly id: string;
       readonly createdAt: number;
       readonly entry: WorkEntry;
-      /** The newest turn's error, while nothing runs: Retry sends its prompt again. */
       readonly retryable: boolean;
     }
   | {
-      /** An input the brain wrote on its own, drawn as a quiet line, not as the user's message. */
       readonly kind: "brain-input";
       readonly id: string;
       readonly createdAt: number;
@@ -154,14 +109,12 @@ type RowContent =
       readonly id: string;
       readonly createdAt: number;
       readonly message: TimelineMessage;
-      /** When the answer's duration starts (the prompt, or the previous answer's end). */
       readonly durationStart: number;
       readonly showAssistantMeta: boolean;
       readonly showAssistantCopyButton: boolean;
       readonly assistantCopyStreaming: boolean;
     }
   | {
-      /** A turn's changed-files card, after the turn's last row. */
       readonly kind: "changed-files";
       readonly id: string;
       readonly createdAt: number;
@@ -178,24 +131,19 @@ type RowContent =
       readonly assistantCopyStreaming: boolean;
     };
 
-/** One row of the transcript, keyed by a stable `id`. */
 export type TimelineRow = RowContent & {
-  /** True when the next row is also part of the work log, so the two draw as one block. */
   readonly continuesWorkLog: boolean;
 };
 
 type Row = RowContent;
 
-/** What the rows depend on besides the timeline: which folds and groups the user opened. */
 export interface TimelineRowsInput {
   readonly timeline: Timeline;
   readonly expandedTurnIds: ReadonlySet<string>;
   readonly expandedWorkGroupIds: ReadonlySet<string>;
-  /** The thread's working directory, for relative paths in labels. */
   readonly workspaceRoot: Option.Option<string>;
 }
 
-/** The group id of a run of work starting at `entryId`. */
 export const workGroupId = (entryId: string): string => `work-group:${entryId}`;
 
 const expandedWorkGroupRow = (
@@ -211,13 +159,11 @@ const expandedWorkGroupRow = (
   displayLabel: Option.none(),
 });
 
-/** An answer's copy button: the text it copies and whether it shows. */
 export interface AssistantCopyState {
   readonly text: Option.Option<string>;
   readonly visible: boolean;
 }
 
-/** The copy button of an answer: shown for a settled terminal answer with text. */
 export const resolveAssistantMessageCopyState = (input: {
   readonly text: string;
   readonly showCopyButton: boolean;
@@ -234,7 +180,6 @@ export const resolveAssistantMessageCopyState = (input: {
 const isUserMessage = (entry: TimelineEntry | undefined): boolean =>
   entry?.kind === "message" && entry.message.role === "user";
 
-/** Breaks a run of work: errors and compactions take their own rows. */
 const isGroupableWork = (
   entry: TimelineEntry | undefined
 ): entry is Extract<TimelineEntry, { readonly kind: "work" }> =>
@@ -247,7 +192,6 @@ const rowTime = (row: Row): Option.Option<number> =>
     ? row.createdAt
     : Option.some(row.createdAt);
 
-/** True at a message or a brain input: where an answer's trailing work ends. */
 const startsMessage = (row: Row): boolean =>
   row.kind === "message" || row.kind === "brain-input";
 
@@ -351,13 +295,11 @@ const isWorkLogRow = (row: Row | undefined): boolean =>
     row.kind === "work-live" ||
     row.kind === "thinking");
 
-/** Rows read from the entries at one index, and the index of the next entry to read. */
 interface RowsStep {
   readonly rows: ReadonlyArray<Row>;
   readonly next: number;
 }
 
-/** A run of adjacent work of one turn, and the index after it. */
 interface CollectedGroup {
   readonly grouped: ReadonlyArray<WorkEntry>;
   readonly next: number;
@@ -367,20 +309,15 @@ type WorkTimelineEntry = Extract<TimelineEntry, { readonly kind: "work" }>;
 
 type LiveRow = Extract<Row, { readonly kind: "work-live" }>;
 
-/** The working turn's trailing work, which the one live row stands for. */
 interface ActiveTail {
-  /** Every entry of the tail; hidden from the ordinary rows when the live row shows them. */
   readonly entries: ReadonlyArray<WorkTimelineEntry>;
   readonly visible: ReadonlyArray<WorkTimelineEntry>;
   readonly anchor: Option.Option<WorkTimelineEntry>;
   readonly row: Option.Option<LiveRow>;
-  /** The tail's latest visible call failed: the thinking row stands in and opens its group. */
   readonly latestFailed: boolean;
-  /** The entry the live row is placed at: the latest visible one. */
   readonly placementId: Option.Option<string>;
 }
 
-/** What every row builder reads, computed once per derivation. */
 interface RowContext {
   readonly input: TimelineRowsInput;
   readonly entries: ReadonlyArray<TimelineEntry>;
@@ -390,7 +327,6 @@ interface RowContext {
   readonly terminalIds: ReadonlySet<string>;
   readonly durationStart: ReadonlyMap<string, number>;
   readonly latestTurn: Option.Option<TimelineTurn>;
-  /** The turns a brain input started: their prompt is not the user's to send again. */
   readonly brainTurnIds: ReadonlySet<string>;
   readonly headerIndex: number;
   readonly tail: ActiveTail;
@@ -647,7 +583,6 @@ const errorRow = (context: RowContext, entry: WorkTimelineEntry): Row => ({
     ),
 });
 
-/** The adjacent groupable work of one turn starting at `start`, and the index after it. */
 const collectGroup = (
   context: RowContext,
   start: number,
@@ -676,7 +611,6 @@ const collectGroup = (
   return { grouped, next: cursor };
 };
 
-/** A group's rows: the live row while one of its calls runs, a single call, or a toggle. */
 const groupRows = (
   context: RowContext,
   first: WorkTimelineEntry,
@@ -754,7 +688,6 @@ const groupRows = (
   ];
 };
 
-/** The rows of the work entry at `index`, and the index of the next entry to read. */
 const workRows = (
   context: RowContext,
   index: number,
@@ -786,7 +719,6 @@ const workRows = (
   return { rows: groupRows(context, entry, grouped), next };
 };
 
-/** The thinking row (and its opened group) while the working turn shows no live call. */
 const thinkingRows = (context: RowContext): ReadonlyArray<Row> => {
   const { input, tail } = context;
   const failedAnchor = tail.latestFailed ? tail.anchor : Option.none();
@@ -825,7 +757,6 @@ const thinkingRows = (context: RowContext): ReadonlyArray<Row> => {
 const isActiveLiveRow = (row: Row): boolean =>
   row.kind === "work-live" && row.active;
 
-/** The rows of one entry, in order: the working header, the live row, a fold, then the entry's own. */
 const entryRows = (
   context: RowContext,
   index: number,
@@ -869,7 +800,6 @@ const entryRows = (
   return { rows: before, next: index + 1 };
 };
 
-/** Each turn's changed-files rows, keyed by turn id; a checkpoint that lists nothing makes none. */
 const changedFilesByTurn = (
   timeline: TimelineRowsInput["timeline"]
 ): Map<string, Array<Row>> => {
@@ -899,10 +829,6 @@ const changedFilesByTurn = (
   return byTurn;
 };
 
-/**
- * Places each changed-files row at the end of its turn: before the first user message of a later
- * turn, or at the end of the transcript.
- */
 const placeChangedFiles = (
   timeline: TimelineRowsInput["timeline"],
   rows: ReadonlyArray<Row>
@@ -941,7 +867,6 @@ const placeChangedFiles = (
   return result;
 };
 
-/** The transcript's rows: messages, folds, grouped work, the live row and the working header. */
 export const deriveTimelineRows = (
   input: TimelineRowsInput
 ): ReadonlyArray<TimelineRow> => {
@@ -992,7 +917,6 @@ const turnIdOfEntry = (entry: TimelineEntry): string => {
   return entry.kind === "work" ? entry.entry.turnId : entry.turnId;
 };
 
-/** One settled turn's rows, and what they were derived from. */
 interface CachedTurnRows {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly turn: TimelineTurn;
@@ -1000,13 +924,10 @@ interface CachedTurnRows {
   readonly rows: ReadonlyArray<TimelineRow>;
 }
 
-/** The rows of each settled turn from the previous derivation, by turn id. */
 export type TurnRowsCache = ReadonlyMap<string, CachedTurnRows>;
 
-/** No turn derived yet. */
 export const EMPTY_TURN_ROWS: TurnRowsCache = new Map();
 
-/** A derivation's rows, and the turn cache the next derivation reuses. */
 export interface CachedRows {
   readonly rows: ReadonlyArray<TimelineRow>;
   readonly cache: TurnRowsCache;
@@ -1027,10 +948,6 @@ const sameEntries = (
   left.length === right.length &&
   left.every((entry, index) => entry === right[index]);
 
-/**
- * A cached turn still answers when its entries, its turn and the toggles match. Which turn is the
- * latest does not matter: a settled turn's error row only checks that it is not the latest one.
- */
 const stillValid = (
   cached: CachedTurnRows,
   input: TimelineRowsInput,
@@ -1044,13 +961,6 @@ const stillValid = (
   sameTurn(cached.turn, turn) &&
   sameEntries(cached.entries, entries);
 
-/**
- * The transcript's rows with each settled turn's rows reused from `cache` while nothing they read
- * changed. Rows never cross a turn (groups, folds, the meta row and changed-files cards all stay in
- * theirs), so each settled turn is derived alone, beside the latest turn its error row compares with;
- * the last turn, where the live rows are, is derived every time. The same rows as
- * `deriveTimelineRows`, which TimelineRows.test checks frame by frame.
- */
 export const deriveTimelineRowsCached = (
   input: TimelineRowsInput,
   cache: TurnRowsCache
@@ -1106,7 +1016,6 @@ export const deriveTimelineRowsCached = (
       timeline: {
         entries,
         turns: [turn, ...Option.toArray(latest)],
-        // Only the last turn works; an earlier one's error row reads the latest turn, not this.
         isWorking: false,
         activeTurnId: Option.none(),
         activeTurnStartedAt: Option.none(),
@@ -1120,31 +1029,19 @@ export const deriveTimelineRowsCached = (
   return { rows: segments.flat(), cache: next };
 };
 
-/** The previous derivation's rows by id, so unchanged rows keep their identity. */
 export interface StableTimelineRows {
   readonly byId: ReadonlyMap<string, TimelineRow>;
   readonly result: ReadonlyArray<TimelineRow>;
 }
 
-/** No rows yet. */
 export const EMPTY_STABLE_ROWS: StableTimelineRows = {
   byId: new Map(),
   result: [],
 };
 
-/**
- * True when two rows with one id render the same. Rows are plain immutable data, so Effect's
- * structural equality compares them field by field, entries and options included; a fresh row built
- * from the same entries holds the same objects (the committed reading keeps them), so it stops at
- * the first reference that matches instead of walking each entry.
- */
 export const isRowUnchanged = (a: TimelineRow, b: TimelineRow): boolean =>
   a === b || Equal.equals(a, b);
 
-/**
- * Rows that did not change keep the previous object, and an unchanged list keeps the previous
- * array, so views memoized on a row (or on the list) skip their work.
- */
 export const computeStableTimelineRows = (
   rows: ReadonlyArray<TimelineRow>,
   previous: StableTimelineRows
@@ -1176,7 +1073,6 @@ const MAX_COLLAPSED_USER_MESSAGE_LENGTH = 600;
 
 const MARKDOWN_LINK = /!?\[(?<label>[^\]\n]*)\]\((?:<[^>\n]*>|[^\s)]*)\)/gu;
 
-/** True when a user message is long enough to collapse: over 8 lines or 600 visible characters. */
 export const shouldCollapseUserMessage = (text: string): boolean => {
   const visible = text.replaceAll(MARKDOWN_LINK, "$<label>");
 

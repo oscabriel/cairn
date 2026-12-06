@@ -1,7 +1,3 @@
-// `projects.browse`, `projects.ensureScratch`, `projects.searchEntries` and `git.branches`: thin
-// calls into the projects services that translate their failures into the protocol's errors,
-// carrying the RPC request id.
-
 import { NotFound, Unavailable } from "@cairn/protocol/Errors";
 import type { ProjectId } from "@cairn/protocol/Ids";
 import type { BrowseInput } from "@cairn/protocol/Projects";
@@ -23,7 +19,6 @@ const unavailable =
   (failure: { readonly message: string }) =>
     new Unavailable({ message: failure.message, requestId });
 
-/** The handlers, for the handler group and for tests that call them directly. */
 export const projectHandlers = Effect.gen(function* () {
   const folders = yield* FolderRules;
   const scratch = yield* ScratchProject;
@@ -31,7 +26,6 @@ export const projectHandlers = Effect.gen(function* () {
   const search = yield* FileSearch;
   const worktrees = yield* Worktrees;
 
-  // The live project's root, or `NotFound`.
   const projectRoot = Effect.fnUntraced(function* (
     projectId: ProjectId,
     requestId: Option.Option<string>
@@ -96,7 +90,6 @@ export const projectHandlers = Effect.gen(function* () {
   };
 });
 
-/** The project and git handlers, served through `rpc/Handlers.ts`. */
 export const ProjectHandlers = {
   layer: Layer.mergeAll(
     CairnRpcs.toLayerHandler(

@@ -1,16 +1,3 @@
-// A subagent's shell row (SubagentRows.ts) over a migrated in-memory shell store: made once with its
-// lineage, the parent's project and cwd, the brief's title and the dispatched model; a repeat, as
-// the fiber and the boot repair both answer the same child, leaves the one row, also when both
-// commit at once (the command id's receipt); a child whose parent has no row gets none. The fiber
-// ends quietly when its scope closes and with a warning when the event stream ends under it.
-// Without pi-durable (the scripted harness) the fiber reads the child through the seam's documents
-// and makes the same row; a workflow node's child, which has no registry item, takes its node's
-// model from the parent's `cairn.workflows`, not the parent's. A child's first input names it
-// through a scripted title model (a brief child from its brief, a workflow node from its prompt
-// with its label as context, the label showing until then and kept when the model fails), and the
-// title repair renames a row still titled "Subagent" once, not twice. The fiber and the boot
-// repair over a real brain are in `brain/SubagentsPiDurable.test.ts`.
-
 import { ConversationId, EntryId, ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -54,7 +41,6 @@ import {
 } from "./SubagentRows.ts";
 import type { ChildRowSource } from "./SubagentRows.ts";
 
-/** The shell store and child titles over no title model. */
 const RowsTestLayer = Layer.mergeAll(
   ShellTestLayer,
   ThreadTitles.layerNoDeps.pipe(Layer.provide(TitleModel.layerNone))
@@ -184,8 +170,6 @@ describe("a subagent's shell row", () => {
         yield* sink.commitCommand(project.command);
         yield* sink.commitCommand(createThread(project.projectId, 1));
 
-        // Both read no row before either commits; the second commit lands on the receipt of the
-        // first, since the command id is the child's thread id.
         const made = yield* Effect.all(
           [
             ensureChildRow(sourceOf(testThreadId(1))),
@@ -206,7 +190,6 @@ describe("a subagent's shell row", () => {
 const unsupported = (operation: string) =>
   Effect.die(`the fake ${operation} is not used here`);
 
-/** A harness whose only part in use is `events`. */
 const harnessWith = (events: Stream.Stream<HarnessEvent>) =>
   HarnessSeam.of({
     ensureThread: () => unsupported("ensureThread"),
@@ -228,7 +211,6 @@ const harnessWith = (events: Stream.Stream<HarnessEvent>) =>
     capabilities: { durable: true, live: true },
   });
 
-/** A brain that is there, so the fiber starts; nothing reaches its session here. */
 const presentBrain = Brain.of({
   session: unsupported("session"),
   sessions: Stream.never,
@@ -237,10 +219,6 @@ const presentBrain = Brain.of({
   now: () => 0,
 });
 
-/**
- * Builds the SubagentRows fiber over `events` in a scope of its own, lets it run, then closes the
- * scope with `exit`; the `event` annotation of each warning it logged.
- */
 const warningsWhen = (
   events: Stream.Stream<HarnessEvent>,
   exit: Exit.Exit<unknown>
@@ -285,10 +263,8 @@ describe("the subagent row fiber's end", () => {
   );
 });
 
-/** The model a scripted child's dispatch resolved to, unless a test names another. */
 const SCRIPTED_MODEL = { provider: "scripted", modelId: "echo" };
 
-/** The documents a scripted child and its parent project, as `HarnessSeam.document` reads them. */
 const scriptedDocuments =
   (parent: ThreadId, model = SCRIPTED_MODEL) =>
   (threadId: ThreadId, kind: string) => {
@@ -333,7 +309,6 @@ const scriptedDocuments =
     return Effect.succeedNone;
   };
 
-/** A workflow node's child: its link, no registry item, and its node in the parent's ledger. */
 const workflowDocuments =
   (
     parent: ThreadId,
@@ -379,7 +354,6 @@ const workflowDocuments =
     return Effect.succeedNone;
   };
 
-/** The row the fiber makes for `CHILD` over `documents`, waited for. */
 const rowThroughSeam = (
   parent: ThreadId,
   documents: HarnessSeam["Service"]["document"]
@@ -442,7 +416,6 @@ describe("a scripted subagent's shell row", () => {
           })
         );
 
-        // The fiber runs on its own; wait for its one row.
         const row = yield* TestClock.withLive(
           eventually(rows.get(CHILD), Option.isSome, "the child's row")
         );
@@ -477,8 +450,6 @@ describe("a scripted subagent's shell row", () => {
         yield* sink.commitCommand(project.command);
         yield* sink.commitCommand(createThread(project.projectId, 1));
 
-        // An OpenRouter alias, `~` and all: the dispatch records the parent's model unchecked when
-        // the brief names none. The row reads only the resolved model.
         const shell = yield* rowThroughSeam(
           parent,
           scriptedDocuments(parent, {
@@ -512,7 +483,6 @@ describe("a scripted subagent's shell row", () => {
 
         assert.strictEqual(shell.provider, "claude-bridge");
         assert.strictEqual(shell.modelId, "claude-sonnet-5-5");
-        // The parent's row runs at `off`.
         assert.strictEqual(shell.thinkingLevel, "high");
       }).pipe(Effect.provide(RowsTestLayer))
   );
@@ -546,7 +516,6 @@ describe("a scripted subagent's shell row", () => {
       yield* sink.commitCommand(project.command);
       yield* sink.commitCommand(createThread(project.projectId, 1));
 
-      // No effort, a spec at `low`: the node runs at `low`, not the model's default.
       const shell = yield* rowThroughSeam(
         parent,
         workflowDocuments(parent, null, "low")
@@ -557,7 +526,6 @@ describe("a scripted subagent's shell row", () => {
   );
 });
 
-/** The shell store and child titles over a scripted title model a test answers. */
 const titledLayer = (held: boolean) =>
   Layer.mergeAll(
     ShellTestLayer,
@@ -572,7 +540,6 @@ const BRIEF_TEXT =
 const NODE_PROMPT =
   "Read the council question and argue for the cheapest path, with one risk.";
 
-/** `CHILD`'s row title once `check` holds of it. */
 const titleWhen = (check: (title: string) => boolean) =>
   Effect.gen(function* () {
     const rows = yield* ThreadRows;
@@ -587,7 +554,6 @@ const titleWhen = (check: (title: string) => boolean) =>
     );
   });
 
-/** Runs the fiber over `CHILD`'s creation and first input, then `body`, then closes it. */
 const withChildStarted = <A, E, R>(
   parent: ThreadId,
   documents: HarnessSeam["Service"]["document"],
@@ -626,7 +592,6 @@ const withChildStarted = <A, E, R>(
     return result;
   });
 
-/** Commits the test project and the parent's row; the parent's thread id. */
 const withParent = Effect.gen(function* () {
   const sink = yield* EventSink;
   const project = createProject(1);
@@ -637,7 +602,6 @@ const withParent = Effect.gen(function* () {
   return testThreadId(1);
 });
 
-/** The title model's JSON answer naming `title`. */
 const answer = (title: string) =>
   Option.some(JSON.stringify({ title, needsRefinement: false }));
 
@@ -679,7 +643,6 @@ describe("a subagent's title", () => {
           workflowDocuments(parent, null, null, "Advisor 1 report"),
           NODE_PROMPT,
           Effect.gen(function* () {
-            // The model is held: the row shows the node's label until it answers.
             const shown = yield* titleWhen((found) => found !== "");
 
             yield* script.gate.open;
@@ -708,7 +671,6 @@ describe("a subagent's title", () => {
       const script = yield* TitleScript;
       const parent = yield* withParent;
 
-      // No answer: the request fails, as an unset or unreachable title model does.
       const title = yield* withChildStarted(
         parent,
         workflowDocuments(parent, null, null, "Advisor 1 report"),
@@ -739,7 +701,6 @@ describe("the subagent title repair", () => {
       const rows = yield* ThreadRows;
       const parent = yield* withParent;
 
-      // A row made before children were titled.
       yield* ensureChildRow({ ...sourceOf(parent), title: CHILD_TITLE });
       yield* Ref.set(script.title, answer("Cheapest path argument"));
 

@@ -1,29 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/web/src/components/chat/ComposerCommandMenu.tsx at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the drawer attached above the composer card with
-// one row per suggestion (label, then description), its class strings, the empty and loading
-// lines, and the listbox labels. Changed: Cairn's suggestions are its `/model` command, pi skills
-// (`/skill:<name>` and `$<name>`), the brain's file search and, for `/model <query>`, the models
-// themselves; there are no pull requests, threads or provider commands. The rows are computed here
-// from the Model, so update and view read the same list; the composer draws the drawer
-// (`composer/TriggerMenuView.ts`), since the classic one went with the classic views (W-6).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { resolveComposerMenuActiveItemId } from "@cairn/client-logic/ComposerLogic";
 import type {
   ComposerTrigger,
@@ -44,10 +18,6 @@ import { targetProject } from "./Drafts.ts";
 import type { Model } from "./Model.ts";
 import { modelGroups } from "./Models.ts";
 
-/**
- * What picking a suggestion does: replace the trigger's text with `text`, switch the model and
- * remove the `/model` text, or turn the `/` into `/model ` so the model list takes over.
- */
 export const MenuAction = Schema.TaggedUnion({
   Insert: { text: Schema.String },
   ChooseModel: { model: ModelRef },
@@ -58,7 +28,6 @@ export type MenuAction = typeof MenuAction.Type;
 
 const { ChooseModel, Insert, OpenModels } = MenuAction.cases;
 
-/** One suggestion row. */
 export interface MenuItem {
   readonly id: string;
   readonly label: string;
@@ -66,17 +35,14 @@ export interface MenuItem {
   readonly action: MenuAction;
 }
 
-/** The open menu's rows, and whether more are on their way. */
 export interface MenuContents {
   readonly trigger: ComposerTrigger;
   readonly items: ReadonlyArray<MenuItem>;
   readonly loading: boolean;
-  /** Why the list could not be loaded, shown in place of the empty text. */
   readonly error: Option.Option<string>;
   readonly activeId: Option.Option<string>;
 }
 
-/** The commands Cairn offers under `/`. */
 const commands: ReadonlyArray<SlashItem> = [
   SlashItem.Command({
     id: "slash:model",
@@ -92,7 +58,6 @@ const skillsOf = (model: Model) =>
     onSome: (skills) => skills.list,
   });
 
-/** True while the target project's skills have not arrived. */
 export const skillsPending = (model: Model): boolean =>
   Option.exists(
     targetProject(model),
@@ -178,17 +143,11 @@ const itemsFor = (
   trigger: ComposerTrigger
 ): ReadonlyArray<MenuItem> => ITEMS[trigger.kind](model, trigger.query);
 
-/** The search key a highlight belongs to: the trigger's kind and query. */
 export const menuSearchKey = (trigger: ComposerTrigger): string =>
   `${trigger.kind}:${trigger.query}`;
 
-/** The path menu's text when the draft has no project whose files it could search. */
 const NO_PROJECT_TEXT = "Choose a project to search its files.";
 
-/**
- * Why the path menu lists nothing: no project to search, or the failure of the answered search.
- * Other menus have none.
- */
 const menuError = (
   model: Model,
   trigger: ComposerTrigger
@@ -207,7 +166,6 @@ const menuError = (
     : Option.none();
 };
 
-/** The open menu's contents, or none when no menu is open. */
 export const menuContents = (model: Model): Option.Option<MenuContents> =>
   Option.map(model.triggerMenu, (menu) => {
     const items = itemsFor(model, menu.trigger);
@@ -230,9 +188,7 @@ export const menuContents = (model: Model): Option.Option<MenuContents> =>
     };
   });
 
-/** The id of the menu's listbox, for the editor's `aria-controls`. */
 export const MENU_LIST_ID = "composer-suggestions";
 
-/** The DOM id of one suggestion row. */
 export const menuOptionId = (itemId: string): string =>
   `${MENU_LIST_ID}-${encodeURIComponent(itemId)}`;

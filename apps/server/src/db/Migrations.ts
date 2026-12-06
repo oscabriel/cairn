@@ -1,17 +1,3 @@
-// Every `cairn.sqlite` migration in one record (a seam: the integrator adds each package's
-// migration here). One id space; keys are `<NNNN>_<Name>` and files `migrations/<NNNN><Name>.ts`.
-//
-// Reserved for phase 2 (plan step 1.0), so packages that run in parallel never take the same id.
-// Each package writes its file under its number and hands the integrator the line to add below:
-// - 0007_OAuthCredentials: `oauth_credentials` (1D, ADR 0037)
-// - 0008_ModelHealth: a provider's last success, auth failure and transient failures (1C)
-// - 0009_Spend: `spend_totals` and `spend_events` (2C)
-// - 0010_Artifacts: `artifacts` (2F, the reach index)
-// - 0011_Portals: `portals` (2F, ADR 0038)
-// - 0012_ChildWorkspaces: `child_workspaces` (3B)
-// - 0013_ModelHealthReset: `model_health.reset_at`, a login's floor on provider health
-// A phase 2 package that needs a table not listed here asks the integrator for the next number.
-
 import type { MigrationRecord } from "./Database.ts";
 import { Shell0001 } from "./migrations/0001Shell.ts";
 import { Launches0002 } from "./migrations/0002Launches.ts";
@@ -30,7 +16,6 @@ import { CommandReceiptAge0014 } from "./migrations/0014CommandReceiptAge.ts";
 import { ParkedRemoved0015 } from "./migrations/0015ParkedRemoved.ts";
 import { RolesRetired0016 } from "./migrations/0016RolesRetired.ts";
 
-/** Every cairn.sqlite migration, keyed <NNNN>_<Name>; one id space. */
 export const migrations: MigrationRecord = {
   "0001_Shell": Shell0001,
   "0002_Launches": Launches0002,

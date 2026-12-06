@@ -1,7 +1,3 @@
-// The build route through the router: the build id `session.hello` reports, as JSON, never cached,
-// so a page refused by the socket can tell it belongs to another build. The path and the body are
-// written out, not imported: the web app asks for exactly these (`apps/web/src/load/Load.test.ts`).
-
 import { NodeHttpServer } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";

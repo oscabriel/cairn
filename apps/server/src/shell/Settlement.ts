@@ -1,34 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/orchestration-v2/ThreadSettlementService.ts
-// (isAutoSettlementCandidate, isSnoozed, threadHasQueuedTurnStart, resolveAutoSettlementAt and the
-// sweep) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the candidate rules (not archived, no
-// manual settle state, not pinned, auto-settle on, no pending request, not running, no queued turn
-// within a 2 minute grace, not snoozed), the snooze that a failure wakes early (read through the
-// client's `effectiveSnoozed`, one rule for both sides), the inactivity rule
-// measured from the latest activity or snooze wake, and a sweep that commits a guarded
-// `ThreadAutoSettle` per thread. Changed: every pull request branch is gone, nothing runs the sweep
-// since the settled shelf stopped being drawn (ADR 0050; it ran every 5 minutes), a second fiber
-// ends snoozes when their time comes, the inactivity window is one server setting
-// (`autoSettleDays`, 0 turns it off), a subagent's row (one with a `lineage`) is never a candidate,
-// and a parent is not one while a child works or asks or its result is on the way (ADR 0028; t3code
-// has no subagents).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { hasLiveChildren } from "@cairn/client-logic/SubagentTally";
 import { effectiveSnoozed } from "@cairn/client-logic/ThreadSettled";
 import type { ThreadShell } from "@cairn/protocol/Shell";
@@ -56,13 +25,10 @@ import type { ThreadRow } from "./ThreadRows.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A user message this recent with no run after it counts as a turn about to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1000;
 
-/** The longest the snooze fiber sleeps before looking again, whatever the next wake time. */
 const SNOOZE_CHECK_CEILING = Duration.minutes(5);
 
-/** How long the snooze fiber waits after a failed pass before trying again. */
 const SNOOZE_RETRY_DELAY = Duration.seconds(30);
 
 const millis = (value: Option.Option<DateTime.Utc>) =>
@@ -74,10 +40,6 @@ const latestMillis = (values: ReadonlyArray<Option.Option<number>>) =>
 const hasAny = (values: ReadonlyArray<Option.Option<number>>) =>
   values.some(Option.isSome);
 
-/**
- * Whether the user sent a message within the grace window that no run has picked up yet. An
- * absolute age bound keeps clock skew and stale rows from blocking settlement forever.
- */
 export const threadHasQueuedTurnStart = (
   shell: ThreadShell,
   nowMs: number
@@ -112,15 +74,9 @@ export const threadHasQueuedTurnStart = (
   });
 };
 
-/**
- * Whether a thread is snoozed at `nowMs`: the client's own rule (`effectiveSnoozed`), so the sweep
- * and the sidebar never disagree. A request for the user (the thread's or a subagent's below it)
- * wakes it, and so does a run that failed after the snooze began, so a broken thread never hides.
- */
 export const isSnoozed = (shell: ThreadShell, nowMs: number): boolean =>
   effectiveSnoozed(shell, DateTime.makeUnsafe(nowMs));
 
-/** Whether the sweep may consider settling `row` at `nowMs`. */
 export const isAutoSettlementCandidate = (
   row: ThreadRow,
   nowMs: number
@@ -137,16 +93,11 @@ export const isAutoSettlementCandidate = (
     shell.queueLength === 0 &&
     !threadHasQueuedTurnStart(shell, nowMs) &&
     !isSnoozed(shell, nowMs) &&
-    // A subagent's row is its parent's to shelve, and a parent waits for its children (ADR 0028).
     Option.isNone(shell.lineage) &&
     !hasLiveChildren(shell.subagents)
   );
 };
 
-/**
- * When `row` went quiet, if it has been quiet for longer than `autoSettleDays` at `nowMs`; none
- * when it should stay or auto-settle is off (`autoSettleDays` 0).
- */
 export const resolveAutoSettlementAt = (input: {
   readonly row: ThreadRow;
   readonly nowMs: number;
@@ -186,20 +137,13 @@ export const resolveAutoSettlementAt = (input: {
     : Option.none();
 };
 
-/**
- * Ends snoozes on time, on the server, so every device agrees. The auto-settle sweep is kept but
- * dormant (ADR 0050): nothing runs it while no surface draws the settled shelf.
- */
 export class Settlement extends Context.Service<
   Settlement,
   {
-    /** Settles every quiet candidate once. Returns how many settled. Nothing runs it (ADR 0050). */
     readonly sweep: Effect.Effect<number, ShellStoreError>;
-    /** Ends every snooze whose time has come. Returns how many woke. */
     readonly wakeSnoozed: Effect.Effect<number, ShellStoreError>;
   }
 >()("cairn/server/shell/Settlement") {
-  /** Starts the snooze timer for the layer's lifetime; the sweep is not started (ADR 0050). */
   static readonly layerNoDeps = Layer.effect(
     Settlement,
     Effect.gen(function* () {
@@ -224,8 +168,6 @@ export class Settlement extends Context.Service<
         );
 
       const sweep = Effect.gen(function* () {
-        // The setting the UI shows, read on every sweep (T32). Unreadable, the sweep waits for
-        // the next one rather than guessing a window.
         const settings = yield* settingsStore.get.pipe(
           Effect.tapError((error) =>
             Effect.logWarning("auto-settle skipped: settings unreadable").pipe(
@@ -301,10 +243,6 @@ export class Settlement extends Context.Service<
         return woke;
       }).pipe(Effect.withSpan("Settlement.wakeSnoozed"));
 
-      // The sweep is not started (ADR 0050): nothing draws the settled shelf since the 7A cutover,
-      // so no thread is settled while nothing shows it. `sweep` stays, tested, for an inbox's return.
-
-      // Wake when the earliest snooze ends, or sooner when a new snooze lands.
       const snoozeChanges = yield* eventStore.subscribe;
 
       const nextSnoozeChange = Effect.gen(function* () {

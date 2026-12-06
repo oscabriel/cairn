@@ -1,8 +1,3 @@
-// The work panel (plan 6E): what it reads from the shell and the thread's documents, what it draws
-// for a parent and for a subagent (lineage with Stop, "Previous" folded and paged, steps, workflows),
-// what its controls send, and the shell update's side of it (Stop asked once, Stopping cleared once
-// the child rests or the stop answers, a failed Stop said, a new thread starting at the first page).
-
 import {
   asking,
   EARLIER,
@@ -90,7 +85,6 @@ const shellOf = (threads: ReadonlyArray<ThreadShell>): ShellSnapshot => ({
   threads,
 });
 
-/** The work panel's inputs for `open`, read the way the layout reads them. */
 const inputsOf = (
   open: number,
   threads: ReadonlyArray<ThreadShell>,
@@ -103,7 +97,6 @@ const inputsOf = (
     thread: Option.some({ threadId: rowId(open), docs, entries }),
   });
 
-/** A committed transcript entry carrying one model message. */
 const modelEntry = (id: number, model: Schema.Json): Entry => ({
   id: EntryId.make(id),
   conversationId: ConversationId.make(1),
@@ -118,7 +111,6 @@ const FAMILY = [
   childOf(4, "List the docs", answered),
 ];
 
-/** What a sent Message reads as in the list: its tag, and the child or group it names. */
 const describeSent = (message: Message): string => {
   if (Predicate.isTagged(message, "ClickedStopChild")) {
     return `Stop:${message.threadId.slice(-4)}`;
@@ -138,7 +130,6 @@ const describeSent = (message: Message): string => {
   return message._tag;
 };
 
-/** Runs `steps` over the header's button and the panel, drawn from `inputs` with the panel `work`. */
 const runWork = (
   inputs: Option.Option<WorkInputs>,
   work: Partial<WorkState>,
@@ -347,7 +338,6 @@ describe("the work panel on a parent", () => {
           })
         )
         .toExist()
-        // Only the pressed row asks.
         .expect(HtmlLocator.role("button", { name: "Stop Read the README" }))
         .toHaveText("Stop");
 
@@ -507,7 +497,6 @@ describe("the work panel on a parent", () => {
   });
 });
 
-/** A child's `cairn.child` with no report and `check`. */
 const childDoc = (check: Schema.Json | undefined) => ({
   [CHILD_DOCUMENT]:
     check === undefined ? { report: null } : { report: null, check },
@@ -705,7 +694,6 @@ describe("the work panel on a subagent", () => {
       }
     );
 
-    // A brief that names no command has no checked step.
     runWork(
       inputsOf(6, [shellRow(PARENT), done], childDoc(undefined)),
       {},
@@ -727,7 +715,6 @@ describe("the work panel on a subagent", () => {
   });
 });
 
-/** A ledger node as the brain writes it. */
 const node = (index: number, overrides: { readonly state?: string } = {}) => ({
   id: `n-${String(index)}`,
   workflowId: "wf-1",
@@ -863,7 +850,6 @@ describe("the work panel's workflows", () => {
 
     runWork(inputs, {}, (scene) => {
       scene
-        // A settled node offers no Stop; the live one does.
         .expect(Locator.testId("work-node-stop"))
         .toHaveCount(1)
         .click(HtmlLocator.role("button", { name: "Stop alpha:2" }))
@@ -876,7 +862,6 @@ describe("the work panel's workflows", () => {
       assert.lengthOf(scene.pending, 0);
     });
 
-    // While a stop is out, the node says so and offers no second Stop; so does the workflow.
     runWork(inputs, { stoppingWork: ["wf-1/n-2"] }, (scene) => {
       scene
         .expect(live)
@@ -911,7 +896,6 @@ describe("the work panel's workflows", () => {
     assert.deepStrictEqual(asked.model.work.stoppingWork, ["wf-1"]);
     assert.strictEqual(asked.commands?.length, 1);
 
-    // Asked twice, one stop goes; the answer clears it, a failure says why.
     const twice = update(
       asked.model,
       Message.ClickedStopWorkflow({
@@ -949,7 +933,6 @@ describe("the shell's update for the work panel", () => {
     work: { ...initialWork, isOpen: true },
   };
 
-  /** A child's row Stop pressed twice: "Stop?", then the stop. */
   const stopTwice = (model: typeof onParent, threadId: ThreadId) =>
     update(
       update(model, Message.ClickedStopChild({ threadId })).model,
@@ -971,7 +954,6 @@ describe("the shell's update for the work panel", () => {
       { commands: 0, stopping: [], armed: Option.some<string>(rowId(2)) }
     );
 
-    // Another row's Stop moves the question there; leaving the control lets it go.
     const moved = update(
       armed.model,
       Message.ClickedStopChild({ threadId: rowId(3) })
@@ -996,7 +978,6 @@ describe("the shell's update for the work panel", () => {
     assert.deepStrictEqual(stopped.model.work.stopping, [rowId(2)]);
     assert.isTrue(Option.isNone(stopped.model.work.armedStop));
 
-    // A node's Stop asks the same way; the whole workflow's worded Stop does not.
     const nodeStop = Message.ClickedStopWorkflow({
       threadId: rowId(9),
       workflowId: "wf-1",
@@ -1014,7 +995,6 @@ describe("the shell's update for the work panel", () => {
   });
 
   it("lets Stop? go on any other press in the panel, and after a pause, where no blur comes", () => {
-    // WebKit does not focus a tapped button, so no blur ever lets the question go (U-3 review).
     const armed = update(
       onParent,
       Message.ClickedStopChild({ threadId: rowId(2) })
@@ -1034,7 +1014,6 @@ describe("the shell's update for the work panel", () => {
       assert.isTrue(Option.isNone(armedAfter(message)), message._tag);
     }
 
-    // A pause that began before another row's Stop does not let that row's question go.
     assert.deepStrictEqual(
       armedAfter(Message.LapsedStop({ key: rowId(3) })),
       Option.some<string>(rowId(2))
@@ -1108,7 +1087,6 @@ describe("the shell's update for the work panel", () => {
 
     assert.deepStrictEqual(stopped.work.stopping, []);
 
-    // A child whose queued input started a new run offers Stop again.
     runWork(
       inputsOf(PARENT, [shellRow(PARENT), waiting, restarted]),
       stopped.work,

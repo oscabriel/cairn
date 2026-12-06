@@ -1,8 +1,3 @@
-// The permission modes' table (ADR 0031, the briefs note's section 5): which actions each mode asks
-// for, and "Allow for this thread" skipping the ask for the tools it named. The behaviour through
-// pi-durable and the scripted harness is judged by the `mode_*` conformance scenarios; the kill
-// windows by `GatedWriter.test.ts` and the durability judge's gated windows.
-
 import { RuntimeMode } from "@cairn/protocol/Policy";
 import { assert, describe, it } from "@effect/vitest";
 

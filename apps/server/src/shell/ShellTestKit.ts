@@ -1,6 +1,3 @@
-// Fixtures for the shell store's tests and judges: a migrated in-memory database under the store,
-// deterministic ids, and the commands that make a project and a thread.
-
 import { CommandId, ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { CairnRpcs, Viewer, ViewerMiddleware } from "@cairn/protocol/Rpc";
 import { ProjectCreate } from "@cairn/protocol/ShellCommands";
@@ -13,13 +10,8 @@ import { ReconciledEnds } from "./ReconciledEnds.ts";
 import { projectIdFor, ThreadCreate } from "./ShellCommands.ts";
 import { ShellStoreLayer } from "./ShellLayer.ts";
 
-/** The migrations the shell store needs. */
 export const shellMigrations: MigrationRecord = { "0001_Shell": Shell0001 };
 
-/**
- * The shell store over a fresh, migrated in-memory database, with the run ends the boot reconcile
- * dates itself, as `ShellLayer` serves them.
- */
 export const ShellTestLayer = ShellStoreLayer.pipe(
   Layer.provideMerge(ReconciledEnds.layer),
   Layer.provideMerge(Database.layerTest(shellMigrations))
@@ -28,13 +20,10 @@ export const ShellTestLayer = ShellStoreLayer.pipe(
 const uuid7 = (variant: string, n: number) =>
   `0199f0c2-6a4e-7d4c-${variant}-${n.toString(16).padStart(12, "0")}`;
 
-/** The `n`th test command id. */
 export const testCommandId = (n: number) => CommandId.make(uuid7("9a6b", n));
 
-/** The `n`th test thread id. */
 export const testThreadId = (n: number) => ThreadId.make(uuid7("8a6b", n));
 
-/** Creates a folder project at `/srv/projects/<name>`; its id is `projectIdFor(commandId)`. */
 export const createProject = (n: number, name = `project-${n}`) => {
   const commandId = testCommandId(1_000_000 + n);
 
@@ -48,7 +37,6 @@ export const createProject = (n: number, name = `project-${n}`) => {
   };
 };
 
-/** Creates thread `n` in `projectId`. */
 export const createThread = (projectId: ProjectId, n: number) =>
   ThreadCreate.make({
     commandId: testCommandId(2_000_000 + n),
@@ -63,10 +51,8 @@ export const createThread = (projectId: ProjectId, n: number) =>
     worktreePath: Option.none(),
   });
 
-/** A project id that no command made. */
 export const unknownProjectId = ProjectId.make("prj_missing");
 
-/** The RPC group with only the shell's procedures, for clients that test them alone. */
 export const ShellRpcs = CairnRpcs.omit(
   "session.hello",
   "thread.launch",
@@ -117,7 +103,6 @@ export const ShellRpcs = CairnRpcs.omit(
   "portal.start"
 );
 
-/** Admits every request as the test owner. */
 export const ViewerTest = Layer.succeed(
   ViewerMiddleware,
   ViewerMiddleware.of((effect) =>

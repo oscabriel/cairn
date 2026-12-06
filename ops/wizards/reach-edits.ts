@@ -1,52 +1,17 @@
-// The machine edits of the phase 2 wizard's reach stage (ADR 0038, docs/phase-2/notes/reach.md R2),
-// as pure text transforms the wizard shows as a diff before it applies each one:
-//
-//   node ops/wizards/reach-edits.ts <edit> <in> <out> [--snippets <dir>]
-//
-// Edits of the Caddyfile (`~/caddy/conf/Caddyfile`, the `*.gneiss.run` site):
-// - `owner-only`: a site-level `forward_auth` to Cairn's `/_cairn/auth` for `plans.gneiss.run` and
-//   every `<branch>--<project>` portal name, so artifacts and portals are the owner's alone. A
-//   site-level directive runs before every `handle`, hand-written or porch's, so porch needs no
-//   guard setting of its own. The guard matches case-insensitively, as Caddy's `host` matchers
-//   do: a case-sensitive guard lets `Host: PLANS.gneiss.run` past it to a handle that still
-//   serves it. An older, case-sensitive guard is replaced in place.
-// - `rename-plans`: the hand-written `@plans` matcher becomes `@owner_plans`. porch names its
-//   artifacts porch `plans`, and two `@plans` matchers in one site do not validate. The
-//   hand-written handle keeps serving the same folder with `Cache-Control: no-cache`; porch's
-//   handle for the same host comes after it and is never reached.
-// - `import`: porch's `porches.caddy` and `errors.caddy` above the site's final catch-all
-//   `handle`, after every hand-written handle. Not `fallback.caddy`: the site has its own.
-// - `stream-close-delay`: `stream_close_delay 5m` in every `reverse_proxy` of the handles that
-//   carry WebSockets, so a reload no longer cuts them.
-// Edits of other files:
-// - `compose-mount`: porch's snippet folder mounted read-only at its own path in
-//   `~/caddy/docker-compose.yml`, beside `./conf:/etc/caddy`.
-// - `porch-ports`: porch's port range `[3100, 3699]` in its machine config, clear of the
-//   hand-written dev table (3001 to 3032), Cairn's 3774 to 3777 and Executor's 4400.
-//
-// Every edit is idempotent: run on its own output it changes nothing and says so. An edit whose
-// anchor is missing changes nothing and exits 2 with the reason; it never guesses. Exit 0 means
-// `<out>` holds the result (equal to `<in>` when nothing was needed).
-
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import { Predicate, Result, Schema } from "effect";
 
-/** What one edit did. */
 export interface Edited {
   readonly text: string;
-  /** What changed or was already in place, one line each, for the wizard to print. */
   readonly notes: ReadonlyArray<string>;
 }
 
-/** The site every Caddyfile edit works inside. */
 export const SITE = "*.gneiss.run";
 
-/** The domain the owner-only matcher names. */
 export const DOMAIN = "gneiss.run";
 
-/** The handles that carry WebSockets (the reach note's list). */
 export const WEBSOCKET_MATCHERS: ReadonlyArray<string> = [
   "cairn",
   "t3",
@@ -56,15 +21,12 @@ export const WEBSOCKET_MATCHERS: ReadonlyArray<string> = [
   "immich",
 ];
 
-/** The close delay added to each WebSocket proxy. */
 export const STREAM_CLOSE_DELAY = "5m";
 
-/** porch's port range for `porch run` dev porches. */
 export const PORCH_PORTS: readonly [number, number] = [3100, 3699];
 
 const OWNER_MATCHER = "@cairn_owner_only";
 
-/** A line's brace balance, ignoring a trailing comment and backtick-quoted text. */
 const braceDelta = (line: string) => {
   let delta = 0;
   let quoted = false;
@@ -84,7 +46,6 @@ const braceDelta = (line: string) => {
   return delta;
 };
 
-/** The index of the line that closes the block opened on `start`. */
 const blockEnd = (lines: ReadonlyArray<string>, start: number) => {
   let depth = 0;
 
@@ -101,7 +62,6 @@ const blockEnd = (lines: ReadonlyArray<string>, start: number) => {
 
 const indentOf = (line: string) => /^\s*/u.exec(line)?.[0] ?? "";
 
-/** The site block's first and last line, found at the top level. */
 const siteBlock = (lines: ReadonlyArray<string>, site: string = SITE) => {
   let depth = 0;
 
@@ -128,7 +88,6 @@ const siteBlock = (lines: ReadonlyArray<string>, site: string = SITE) => {
   return Result.fail(`no top-level "${site} {" block`);
 };
 
-/** The indentation of the site's own directives. */
 const childIndent = (
   lines: ReadonlyArray<string>,
   start: number,
@@ -147,31 +106,22 @@ const childIndent = (
 
 const splitLines = (text: string) => text.split("\n");
 
-/** Where the guard asks Cairn, and in which site block it goes. A judge points both elsewhere. */
 export interface OwnerOnlyOptions {
-  /** The site address line's first token. */
   readonly site: string;
-  /** Cairn's `host:port` for `/_cairn/auth`. */
   readonly auth: string;
 }
 
-/** The live site and Cairn's loopback port. */
 export const OWNER_ONLY_LIVE: OwnerOnlyOptions = {
   site: SITE,
   auth: "127.0.0.1:3774",
 };
 
-/**
- * The guard's matcher line: `plans.<domain>` and `<a>--<b>.<domain>`, in any letter case. The
- * backslashes are doubled for CEL's single-quoted string.
- */
 export const ownerMatcherLine = (indent: string) => {
   const escaped = DOMAIN.replaceAll(".", "\\\\.");
 
   return `${indent}${OWNER_MATCHER} expression \`{host}.matches('(?i)^plans\\\\.${escaped}$') || {host}.matches('(?i)^[a-z0-9-]+--[a-z0-9-]+\\\\.${escaped}$')\``;
 };
 
-/** The owner-only guard for artifacts and portals. */
 export const ownerOnly = (
   text: string,
   options: OwnerOnlyOptions = OWNER_ONLY_LIVE
@@ -226,7 +176,6 @@ export const ownerOnly = (
   });
 };
 
-/** Renames the hand-written `@plans` matcher so porch's artifacts porch can be imported. */
 export const renamePlans = (text: string): Result.Result<Edited, string> => {
   const definition = /^(?<indent>\s*)@plans(?<rest>\s+host\s+plans\.\S+\s*)$/mu;
   const handle = /^(?<indent>\s*)handle\s+@plans(?<rest>\s*\{\s*)$/mu;
@@ -257,7 +206,6 @@ export const renamePlans = (text: string): Result.Result<Edited, string> => {
   });
 };
 
-/** porch's snippet imports above the site's final catch-all `handle`. */
 export const importPorch = (
   text: string,
   snippets: string
@@ -307,7 +255,6 @@ export const importPorch = (
   });
 };
 
-/** `stream_close_delay` in every `reverse_proxy` of the WebSocket handles. */
 export const streamCloseDelay = (
   text: string,
   matchers: ReadonlyArray<string> = WEBSOCKET_MATCHERS
@@ -317,7 +264,6 @@ export const streamCloseDelay = (
   return Result.map(siteBlock(lines), ({ start, end }) => {
     const out = [...lines];
     const notes: Array<string> = [];
-    // Inserting shifts later lines, so the handles are edited from the last to the first.
     const handles: Array<{ readonly name: string; readonly at: number }> = [];
 
     for (let index = start + 1; index < end; index += 1) {
@@ -391,7 +337,6 @@ export const streamCloseDelay = (
   });
 };
 
-/** porch's snippet folder mounted read-only into the Caddy container at its own path. */
 export const composeMount = (
   text: string,
   snippets: string
@@ -433,7 +378,6 @@ const PorchConfig = Schema.fromJsonString(
 
 const decodePorchConfig = Schema.decodeResult(PorchConfig);
 
-/** porch's dev port range in its machine config. */
 export const porchPorts = (text: string): Result.Result<Edited, string> =>
   Result.flatMap(
     Result.mapError(

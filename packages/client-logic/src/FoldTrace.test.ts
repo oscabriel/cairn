@@ -4,7 +4,6 @@ import { Option } from "effect";
 import { foldTrace } from "./FoldTrace.ts";
 import type { ToolAction, WorkEntry } from "./TimelineEntries.ts";
 
-/** A call named `tool` that ran from `from` to `to` (ms), or is unfinished when `to` is absent. */
 const call = (
   tool: string,
   action: ToolAction,

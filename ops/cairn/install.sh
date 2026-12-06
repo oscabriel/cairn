@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-# install.sh [--check]: set the Beelink up to run the brain as the user unit cairn.service (ADR 0022).
-#
-#   1. Creates the data, state, cache and config directories (never on the NAS).
-#   2. Writes ~/.config/cairn/cairn.json once: the owner is the Tailscale login of this machine's own node
-#      (`tailscale whois` of its tailnet IP), never typed; host and origin are code.gneiss.run. An existing
-#      file is kept as it is.
-#   3. Creates the live worktree ~/Developer/projects/cairn-live (detached at this checkout's HEAD) if it
-#      is missing, links its ops/cairn/cairn.service into ~/.config/systemd/user, and enables the unit.
-#      The unit then ships with each deploy. Starting it is ops/cairn/deploy.sh's job.
-#   4. Writes the user's login PATH (`$SHELL -lc`, each directory once) as the PATH line of
-#      ~/.config/cairn/brain.env, which the unit reads after its own PATH, so thread tools and claude
-#      children find bun, cargo and the rest (T28). Other lines in the file are kept. Rerun after adding a
-#      toolchain, then restart the brain.
-#
-# --check changes nothing: it prints what it would do and verifies the unit. Nothing here reads a secret;
-# the owner login and host are not secrets. No sudo (lingering is already on).
 set -euo pipefail
 
 main() {
@@ -38,7 +22,6 @@ main() {
 	local dirs=("$config_dir" "$HOME/.local/share/cairn" "$HOME/.local/state/cairn" "$HOME/.cache/cairn/node")
 	say() { if [[ $check -eq 1 ]]; then echo "would: $*"; else echo "$*"; fi; }
 
-	# 1. Directories. ~/.local/share is on the NVMe under /home.
 	local dir
 	for dir in "${dirs[@]}"; do
 		if [[ -d $dir ]]; then
@@ -49,7 +32,6 @@ main() {
 		fi
 	done
 
-	# 2. cairn.json.
 	if [[ -f $config ]]; then
 		echo "ok: $config exists, owner $(owner_of "$config")"
 	else
@@ -64,7 +46,6 @@ main() {
 		fi
 	fi
 
-	# 3. Live worktree, unit link, enable.
 	if [[ -d $live ]]; then
 		echo "ok: live worktree $live at $(git -C "$live" log --oneline -1)"
 	else
@@ -95,7 +76,6 @@ main() {
 		[[ $check -eq 1 ]] || systemctl --user enable cairn.service >/dev/null
 	fi
 
-	# 4. The login PATH, for thread tools.
 	local env_file=$config_dir/brain.env login_path
 	login_path=$("${SHELL:-/bin/bash}" -lc 'printf %s "$PATH"' | awk -v RS=: -v ORS=: 'NF && !seen[$0]++' | sed 's/:$//')
 	if [[ -f $env_file ]] && grep -qxF "PATH=$login_path" "$env_file"; then
@@ -115,7 +95,6 @@ main() {
 	[[ $check -eq 1 ]] && echo "check done; nothing changed" || echo "installed; next: ops/cairn/caddy-route.sh, then ops/cairn/deploy.sh"
 }
 
-# The login of this machine's own tailnet node, refused if the node is tagged (a tagged node has no user).
 own_login() {
 	local ip
 	ip=$(tailscale ip -4 | head -1)

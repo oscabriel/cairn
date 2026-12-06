@@ -21,11 +21,9 @@ const classify = (message: string, reason?: string) =>
     at: AT,
   });
 
-/** The plan whose limit `message` names. */
 const plan = (message: string) =>
   Option.map(usageLimitOf(message, AT), (limit) => limit.plan);
 
-/** Whether pi-ai would send a request again after an error answer with `errorMessage`. */
 const retried = (errorMessage: string) =>
   isRetryableAssistantError(
     fauxAssistantMessage("", { stopReason: "error", errorMessage })
@@ -60,7 +58,6 @@ describe("run failure classes", () => {
   });
 
   it("takes undici's bare `terminated` as a stream cut, but not the word inside a provider answer", () => {
-    // undici ends a body that went quiet past its idle timeout with exactly this (spike 9).
     assert.strictEqual(
       classify("terminated", "model_error").class,
       "transport_error"
@@ -90,7 +87,6 @@ describe("run failure classes", () => {
   });
 
   it("maps Codex's usage-limit sentence to a usage limit that resets after the minutes it names", () => {
-    // Worded by pi-ai's `parseErrorResponse` in `openai-codex-responses.ts`.
     const failure = classify(
       "You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.",
       "model_error"
@@ -155,7 +151,6 @@ describe("run failure classes", () => {
     );
     assert.deepStrictEqual(plan("429 rate limit, slow down"), Option.none());
 
-    // The failure carries it, so a Claude-only consumer can tell a Codex limit from its own.
     assert.deepStrictEqual(
       classify("GoUsageLimitError", "model_error").plan,
       Option.some("opencode-go")
@@ -171,8 +166,6 @@ describe("run failure classes", () => {
   });
 
   it("tells a run a brain restart ended from a provider refusal", () => {
-    // pi-durable 1.5 charges a request a crash cut off as a failed attempt, and with no retry left
-    // ends the run with reason `interrupted`; a generation cut off too often ends `restart_limit`.
     for (const [message, reason] of [
       [
         "The host stopped while the model was answering, on attempt 1",
@@ -194,7 +187,6 @@ describe("run failure classes", () => {
       assert.isTrue(Option.isNone(failure.plan), message);
     }
 
-    // The reason decides, not the words: a provider error that speaks of a host stays one.
     assert.strictEqual(
       classify("The host stopped answering", "model_error").class,
       "provider_error"
@@ -209,8 +201,6 @@ describe("run failure classes", () => {
   });
 
   it("agrees with pi-ai's retry rule on the limit texts pi-ai words itself", () => {
-    // pi-ai retries an assistant error before the run fails; a limit it retried would only cost
-    // backoff, but the texts its own providers write must reach the run as they are.
     for (const message of [
       "You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.",
       '429 {"type":"error","error":{"type":"GoUsageLimitError"}}',
@@ -221,7 +211,6 @@ describe("run failure classes", () => {
       assert.strictEqual(classify(message, "model_error").class, "usage_limit");
     }
 
-    // A raw `usage_limit_reached` body with its 429 is retried by pi-ai first, then classified.
     const raw =
       'openai-codex API error (429): {"error":{"code":"usage_limit_reached"}}';
 

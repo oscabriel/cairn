@@ -1,11 +1,3 @@
-// The `cairn.reach` artifact tools under a real pi-durable Harness over pi-ai's faux provider and
-// the fake porch: a Cairn thread (its `cairn.thread-meta` and `pi.agent` cwd) publishes, publishes
-// the same bytes again, lists and revokes, and the transcript carries `ArtifactDetails`; a path
-// outside the thread's folder and a conversation that is not a thread are tool errors the model
-// reads, not thrown ones. And the fence while reach is shelved (ADR 0038): the extension carries its
-// six tools only when porch lists its porches as the set is built, and none while porch is not set
-// up or fails, so no model is offered a tool that cannot work.
-
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -92,10 +84,6 @@ const answersOf = (messages: ReadonlyArray<Message>) =>
       : []
   );
 
-/**
- * Runs one conversation whose model makes `calls` in turn, then says done. `thread` makes it a
- * Cairn thread with its folder at the stage's cwd. Returns every tool answer.
- */
 const runThread = (
   calls: ReadonlyArray<readonly [string, Record<string, JsonValue>]>,
   thread: boolean
@@ -304,7 +292,6 @@ describe("the cairn.reach artifact tools under a Harness", () => {
   );
 });
 
-/** A porch whose every call fails with `reason`, as porch does before the wizard's reach stage. */
 const failingPorch = (
   reason: "no-config" | "crashed"
 ): PorchClient["Service"] => {
@@ -332,7 +319,6 @@ const failingPorch = (
   };
 };
 
-/** The reach tools over the reach services and `porch`; answers their tool names and reach state. */
 const toolsOver = (
   services: Layer.Layer<ReachStatus | PortalTools | Artifacts | PorchClient>
 ) =>
@@ -350,7 +336,6 @@ const toolsOver = (
     };
   }).pipe(Effect.scoped);
 
-/** The reach services over `porch`, fake units and an in-memory database. */
 const servicesOver = (porch: PorchClient["Service"]) =>
   ReachServices.pipe(
     Layer.provideMerge(Layer.succeed(PorchClient, porch)),

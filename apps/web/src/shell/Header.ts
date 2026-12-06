@@ -1,16 +1,3 @@
-// The chat header in the new look: on a phone the sidebar button first, then the thread's name (the
-// project's name for its project thread), a quiet word for what the thread is (project thread,
-// managed by the project thread, scratch), its status as mark and word from the one thread-state
-// function, then the thread page's own controls (the diff toggle), then the shell's actions: Refresh
-// on the project thread, the open thread's menu (Rename thread; U-10), and the scratch thread's
-// button. Refresh and Scratch say their word beside their glyph while the header itself has the
-// room (a 48rem container: a 1,440 px window with the work panel closed), and every action has a
-// tooltip on a desktop (U-15). An earlier project thread (ADR 0048) reads "earlier project thread"
-// and offers neither Refresh nor the menu. It keeps the `data-chat-header` hook the judges read.
-//
-// The band is drawn by its caller around three parts: the lead and the actions here (the shell's
-// Messages) and the page's controls between them, which keep their own Messages.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -29,24 +16,18 @@ import { manageItem, menuAnchor } from "./Manage.ts";
 import { Message } from "./Message.ts";
 import { ManageAction, MenuTarget } from "./Model.ts";
 
-/** What the header says about the open page. */
 export interface HeaderContent {
   readonly title: string;
-  /** The quiet word after the title: "project thread", "managed by cairn's project thread". */
   readonly role: Option.Option<string>;
   readonly status: Option.Option<RowStatus>;
-  /** The open thread is its project's project thread, so Refresh is offered. */
   readonly canRefresh: boolean;
-  /** The open thread's menu, for a thread the shell holds: its id and whether it is open. */
   readonly menu: Option.Option<{
     readonly threadId: ThreadId;
     readonly isOpen: boolean;
   }>;
-  /** The scratch shortcut's hint: Cmd on an Apple platform, Ctrl elsewhere. */
   readonly scratchHint: string;
 }
 
-/** The header band around its parts. */
 export const chatHeaderBand = <M, R = never>(
   h: Html.H<M>,
   parts: ReadonlyArray<Child<M, R>>
@@ -59,7 +40,6 @@ export const chatHeaderBand = <M, R = never>(
     )
     .children(...parts);
 
-/** The header's lead: the phone's sidebar button, the title, the role and the status. */
 export const headerLead = (h: Html.H<Message>, content: HeaderContent) =>
   h.div.class("flex min-w-0 flex-1 items-center gap-(--space-2)").children(
     h.span.class("md:hidden").children(
@@ -100,7 +80,6 @@ export const headerLead = (h: Html.H<Message>, content: HeaderContent) =>
       onSome: (row) =>
         h.span
           .attr("data-testid", "next-header-status")
-          // The mark and its word share the status's tone, as a sidebar row's do.
           .class(
             classNames(
               "inline-flex shrink-0 items-center gap-(--space-1-5) whitespace-nowrap max-sm:hidden",
@@ -117,11 +96,6 @@ export const headerLead = (h: Html.H<Message>, content: HeaderContent) =>
     })
   );
 
-/**
- * A header action that names itself (U-15): its glyph, and while the header band is 48rem wide or
- * more its word beside it; narrower, a square like an icon button. Its accessible name starts
- * with that word, and its tooltip says the whole name to a desktop pointer and keyboard focus.
- */
 const namedAction = (
   h: Html.H<Message>,
   config: {
@@ -157,7 +131,6 @@ const namedAction = (
     "end"
   );
 
-/** The header's actions: Refresh on the project thread, the thread's menu, and the scratch button. */
 export const headerActions = (h: Html.H<Message>, content: HeaderContent) =>
   h.div.class("flex shrink-0 items-center gap-(--space-1)").children(
     content.canRefresh

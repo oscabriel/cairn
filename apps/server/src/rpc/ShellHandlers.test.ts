@@ -1,11 +1,3 @@
-// `shell.dispatch` stops the runs a delete or an archive removes before it commits (T4 of the full
-// review): a hung thread that is deleted must free its run, its queue and its Claude Code child,
-// and its working subagents too (ADR 0028, amended 2026-11-09): nothing is left to stop them from.
-// Clearing a scratch thread stops its run and its subagents' first and releases its folder after
-// the commit; a clear refused for a folder project's thread stops and releases nothing.
-// `shell.previousThreads` pages a project's earlier project threads, and `shell.earlierThread`
-// answers one by its id (ADR 0048).
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { ProjectId } from "@cairn/protocol/Ids";
 import {
@@ -38,16 +30,12 @@ import {
 import { Threads } from "../threads/Threads.ts";
 import { ShellHandlers } from "./ShellHandlers.ts";
 
-/** The stops each test saw, in order: thread id and whether the queue was cleared. */
 const stops: Array<readonly [ThreadId, boolean]> = [];
 
-/** The subagent policy of each stop, in order. */
 const policies: Array<string> = [];
 
-/** The threads whose scratch folders were released, in order. */
 const released: Array<ThreadId> = [];
 
-/** Thread 3 was never ensured in the brain: its stop fails the way the seam reports that. */
 const RecordingThreads = Layer.mock(Threads)({
   stop: (input) =>
     input.threadId === testThreadId(3)
@@ -99,7 +87,6 @@ const run = <A, E>(
 
 const makeClient = RpcTest.makeClient(ShellRpcs);
 
-/** One project with threads 1 to 3. */
 const seed = Effect.gen(function* () {
   const client = yield* makeClient;
   const sink = yield* EventSink;
@@ -192,7 +179,6 @@ describe("shell.dispatch stops the runs it removes", () => {
 
           const first = yield* client["shell.dispatch"](archive);
 
-          // Another device unarchives the thread and starts a new run on it.
           yield* sink.commitCommand(
             ThreadUnarchive.make({
               commandId: testCommandId(6),
@@ -201,7 +187,6 @@ describe("shell.dispatch stops the runs it removes", () => {
           );
           stops.length = 0;
 
-          // The first device never saw its answer and resends the same command.
           const resent = yield* client["shell.dispatch"](archive);
 
           assert.deepStrictEqual(stops, []);
@@ -229,7 +214,6 @@ describe("shell.dispatch stops the runs it removes", () => {
   );
 });
 
-/** A scratch project with scratch thread 7 in it. */
 const seedScratch = Effect.gen(function* () {
   const sink = yield* EventSink;
   const projectId = ProjectId.make("prj_scratch");
@@ -294,7 +278,6 @@ describe("shell.dispatch clears a scratch thread", () => {
 });
 
 describe("shell.previousThreads", () => {
-  /** A project whose project thread was refreshed three times, with a child and a deleted row. */
   const seedRefreshed = Effect.gen(function* () {
     const client = yield* makeClient;
     const sink = yield* EventSink;
@@ -343,7 +326,6 @@ describe("shell.previousThreads", () => {
             limit: 1,
           });
 
-          // 15 is the live project thread, 14 was deleted and 12 is a child of 11.
           assert.deepStrictEqual(
             first.threads.map((thread) => thread.id),
             [testThreadId(13)]
@@ -395,7 +377,6 @@ describe("shell.previousThreads", () => {
           assert.strictEqual(found.projectId, projectId);
           assert.isTrue(Option.isSome(found.archivedAt));
 
-          // 15 is the live project thread, 14 was deleted, 12 is a live child and 99 never existed.
           for (const n of [15, 14, 12, 99]) {
             const refused = yield* client["shell.earlierThread"]({
               threadId: testThreadId(n),

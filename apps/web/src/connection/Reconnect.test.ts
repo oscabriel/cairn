@@ -28,12 +28,10 @@ import { backoffDelayMs, checksBuild, ConnectionState } from "./Reconnect.ts";
 
 const snapshot = ShellSnapshotItem.make({ snapshot: emptySnapshot });
 
-/** The client for the current epoch was built. */
 const acquiredNow = messageFrom((current) =>
   Message.AcquiredConnection({ epoch: current.connection.epoch })
 );
 
-/** Building the client for the current epoch failed with `reason`. */
 const failedNow = (reason: string) =>
   messageFrom((current) =>
     Message.FailedAcquireConnection({ epoch: current.connection.epoch, reason })
@@ -140,7 +138,6 @@ describe("the connection state machine", () => {
           state: ConnectionState.Backoff({ attempt: 3 }),
         });
       }),
-      // A third failure in a row also asks the server which build it serves.
       Command.drop(CheckServerBuild),
       Command.resolve(
         WaitForBackoff,
@@ -155,7 +152,6 @@ describe("the connection state machine", () => {
           state: ConnectionState.Live(),
         });
       }),
-      // Live resets the count: the next failure waits the first step again.
       message(Message.LostConnection({ epoch: 3, reason: "closed" })),
       Command.expectExact(WaitForBackoff.make({ epoch: 3, attempt: 1 })),
       Command.resolve(
@@ -204,12 +200,10 @@ describe("the connection state machine", () => {
           state: ConnectionState.Connecting({ attempt: 1 }),
         });
       }),
-      // The wait from epoch 5 ends after the page already retried: nothing changes.
       message(Message.ElapsedBackoff({ epoch: 5, attempt: 1 })),
       model((current) => {
         expect(current.connection.epoch).toBe(6);
       }),
-      // Waking while connecting does nothing.
       message(Message.WokeUp()),
       model((current) => {
         expect(current.connection.epoch).toBe(6);
@@ -239,7 +233,6 @@ describe("the connection state machine", () => {
   });
 });
 
-/** A page dialling attempt `attempt`, on epoch `attempt`, after as many refusals. */
 const refused = (attempt: number): Model => ({
   ...connectingModel,
   connection: {

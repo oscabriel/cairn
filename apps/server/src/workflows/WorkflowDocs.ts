@@ -1,32 +1,3 @@
-// The dispatch ledger's rules (ADR 0012 as amended, ADR 0032, workflows note W3). The ledger is one
-// `cairn.workflows` document on the thread whose model launched the script, declared with the
-// brain's documents (`brain/WorkflowsDoc.ts`, with the row's decline and a record's launch, which
-// the approval ledger applies too); the sources and launch runs documents are declared here.
-//
-// The document is written only by the node tools (`WorkflowTools.ts`), their watcher task and
-// whoever proposes and answers a launch (5A), always through `tx`; the thread stream carries it, so
-// the steps panel needs no second channel. These are the pure rules the writers share: ids, the
-// row a dispatch reserves, whether a node fits the launch's envelope, what a settled node cost, and
-// the ledger check every judge runs (no row without a brief that names an accepted approval).
-//
-// The shapes follow MonoCode's dispatch ledger (github.com/hardbeat920/MonoCode,
-// src/features/orchestration/model/orchestrationState.ts at 26465c62): a row is written before the
-// effect, keyed so a resent dispatch finds its first row, and only the row's own task may settle it.
-// Ideas only; the code is Cairn's.
-//
-// MIT License. Copyright (c) 2026 hardbeat920 (MonoCode).
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions: The above copyright notice and this
-// permission notice shall be included in all copies or substantial portions of the Software. THE
-// SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
-// LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import type { Decider, Envelope, WorkflowLaunch } from "@cairn/protocol/Policy";
 import type { Budget } from "@cairn/protocol/Spend";
 import type { DocumentState } from "@cairn/protocol/Thread";
@@ -49,33 +20,23 @@ import type {
 } from "../brain/WorkflowsDoc.ts";
 import { launchOf } from "../brain/WorkflowsDoc.ts";
 
-/** What a settled node used: the protocol's `NodeReceipt` as its writer holds it. */
 export type NodeReceiptState = DocumentState<typeof NodeReceipt>;
 
-/** One dispatch: the protocol's `NodeRecord` as its writer holds it. */
 export type NodeItemState = DocumentState<typeof NodeRecord>;
 
-/** A launch's budget: the protocol's `Budget` as its writer holds it. */
 export type BudgetState = DocumentState<typeof Budget>;
 
-/** A project recipe launched by name: its `meta.name` and the source the user approved. */
 export interface WorkflowSourceState {
   [key: string]: JsonValue;
   name: string;
   source: string;
 }
 
-/** `cairn.workflow-sources`: the project recipes a thread proposed by name, by workflow id. */
 export interface WorkflowSourcesState {
   [key: string]: JsonValue;
   items: { [workflowId: string]: WorkflowSourceState };
 }
 
-/**
- * Where `workflow_plan` keeps a project recipe's source when the model proposed it by name, in the
- * commit that writes its `proposed` row: the gate reads documents, never files, so it runs the
- * reference from here. Not on the thread stream (the ledger's `scriptHash` says which script ran).
- */
 export const WorkflowSourcesDoc = defineDoc<WorkflowSourcesState>({
   kind: "cairn.workflow-sources",
   version: 1,
@@ -86,28 +47,16 @@ export const WorkflowSourcesDoc = defineDoc<WorkflowSourcesState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
-/**
- * The run a launch was proposed in: the run's first entry (`pi.live.run.first`, which stays the
- * same from tool round to tool round), or null for a launch a test kit or judge fixture planted
- * before the run that runs it existed (`WorkflowTestKit.plant`); `workflow_plan` never writes null.
- */
 export interface LaunchRunState {
   [key: string]: JsonValue;
   run: number | null;
 }
 
-/** `cairn.workflow-launch-runs` state. */
 export interface LaunchRunsState {
   [key: string]: JsonValue;
   items: { [workflowId: string]: LaunchRunState };
 }
 
-/**
- * Where `workflow_plan` binds each launch to the run that proposed it, in the commit that writes
- * its `proposed` row: the gate runs an approved row only from that run (ADR 0032 as amended), and a
- * row with no entry here (proposed before the binding existed) runs from none. Not on the thread
- * stream.
- */
 export const LaunchRunsDoc = defineDoc<LaunchRunsState>({
   kind: "cairn.workflow-launch-runs",
   version: 1,
@@ -118,10 +67,6 @@ export const LaunchRunsDoc = defineDoc<LaunchRunsState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-/**
- * Whether the launch `workflowId` may run from the run whose first entry is `run` (none: no run is
- * live): bound to that run, or planted for any run. A launch with no binding runs from none.
- */
 export const isLaunchOfRun = (
   runs: Readonly<LaunchRunsState> | undefined,
   workflowId: string,
@@ -135,26 +80,18 @@ export const isLaunchOfRun = (
   );
 };
 
-// Ids. Every id the ledger mints matches the protocol's `RequestId` (`[A-Za-z0-9_-]{1,128}`).
-
-/** A workflow's id: `wf-<workflow_plan tool task id>`. */
 export const workflowIdOf = (taskId: number) => `wf-${String(taskId)}`;
 
-/** A node's id: `n-<node tool task id>`, stable across reruns of that task. */
 export const nodeIdOf = (taskId: number) => `n-${String(taskId)}`;
 
-/** A node's idempotency key and its child's submission request id: `wf-<workflowId>-<nodeId>`. */
 export const nodeRequestIdOf = (workflowId: string, nodeId: string) =>
   `wf-${workflowId}-${nodeId}`;
 
-/** The request id of the one nudge a typed node's child may get (2E's rule). */
 export const nudgeRequestIdOf = (requestId: string) => `${requestId}-nudge`;
 
-/** Where a workflow's script call keeps its result: the code mode call's own task. */
 export const resultRefOf = (codemodeTaskId: number) =>
   `task-${String(codemodeTaskId)}`;
 
-/** Node states a node never leaves. */
 const ENDED: ReadonlySet<NodeState> = new Set<NodeState>([
   "settled",
   "failed",
@@ -162,10 +99,8 @@ const ENDED: ReadonlySet<NodeState> = new Set<NodeState>([
   "refused",
 ]);
 
-/** True when `state` is one a node never leaves. */
 export const isNodeEnded = (state: NodeState) => ENDED.has(state);
 
-/** Workflow states that hold nothing any more. */
 const WORKFLOW_ENDED: ReadonlySet<WorkflowState> = new Set<WorkflowState>([
   "finished",
   "failed",
@@ -173,21 +108,15 @@ const WORKFLOW_ENDED: ReadonlySet<WorkflowState> = new Set<WorkflowState>([
   "declined",
 ]);
 
-/** True when a workflow will run no more nodes. */
 export const isWorkflowEnded = (state: WorkflowState) =>
   WORKFLOW_ENDED.has(state);
 
-// Proposing and approving: 5A's answer path calls these; tests and judges plant launches with them.
-
-/** What a proposed row is made from: the launch approval's id and its frozen payload. */
 export interface ProposeInput {
   readonly launch: WorkflowLaunch;
   readonly approvalId: string;
-  /** Run on N first; none runs on all. */
   readonly sample: Option.Option<number>;
 }
 
-/** A `proposed` row for `launch`, nothing dispatched and nothing spent. */
 export const proposedRecord = (input: ProposeInput): WorkflowItemState => {
   const { launch } = input;
 
@@ -232,10 +161,6 @@ export const proposedRecord = (input: ProposeInput): WorkflowItemState => {
   };
 };
 
-/**
- * Moves a `proposed` row to `approved` with who decided and when, in the commit that accepts its
- * launch approval. False when the row is not `proposed` (answered already, or gone).
- */
 export const approveRecord = (
   record: WorkflowItemState,
   decidedBy: DocumentState<typeof Decider>,
@@ -252,12 +177,6 @@ export const approveRecord = (
   return true;
 };
 
-/**
- * Moves an `approved` row that never ran to `declined`, decided by the system: `run-stopped` when
- * the run it was proposed in ended before it called codemode (an approved launch is no standing
- * grant), `superseded` when a newer Go of the same script found it left over from such a run. False
- * when the row is not `approved`.
- */
 export const endApprovedRow = (
   row: WorkflowItemState,
   why: "run-stopped" | "superseded",
@@ -275,34 +194,24 @@ export const endApprovedRow = (
   return true;
 };
 
-// The envelope (ADR 0032): what a launch's Go granted, read from the accepted record's payload.
-
-/** The envelope a launch approval's payload grants; none when the record carries no launch. */
 export const envelopeOf = (record: ApprovalRecord): Option.Option<Envelope> =>
   Option.map(launchOf(record), (launch) => launch.envelope);
 
-/** Nodes of a workflow that count against its node cap: every row but a refused one. */
 export const dispatchedCount = (record: WorkflowItemState): number =>
   Object.values(record.nodes).filter((node) => node.state !== "refused").length;
 
-/** The next node's index: rows in the order the script reached them. */
 export const nextIndex = (record: WorkflowItemState): number =>
   Object.keys(record.nodes).length;
 
-// Spend.
-
-/** What one conversation's `pi.usage` adds up to over its model buckets. */
 export interface UsageTotals {
   readonly input: number;
   readonly output: number;
   readonly cacheRead: number;
   readonly cacheWrite: number;
   readonly totalTokens: number;
-  /** pi-ai's own cost total; zero for a model with no price (the bridge). */
   readonly costTotal: number;
 }
 
-/** Tokens and list cost one conversation's `pi.usage` records, over its model buckets. */
 export const usageTotals = (
   usage: Readonly<UsageState> | undefined
 ): UsageTotals => {
@@ -327,23 +236,18 @@ export const usageTotals = (
   return sum;
 };
 
-/** Tokens a workflow's settled nodes used, from their receipts. */
 export const settledTokens = (record: WorkflowItemState): number =>
   Object.values(record.nodes).reduce(
     (sum, node) => sum + (node.receipt?.totalTokens ?? 0),
     0
   );
 
-// The ledger check every judge runs.
-
-/** One way a ledger breaks ADR 0026's rule. */
 export interface LedgerProblem {
   readonly workflowId: string;
   readonly nodeId: string;
   readonly problem: string;
 }
 
-/** Why a brief accepted by an envelope does not stand: the launch it names is not this workflow's accepted one. */
 const envelopeProblem = (
   workflow: Readonly<WorkflowItemState>,
   brief: ApprovalRecord,
@@ -370,12 +274,6 @@ const envelopeProblem = (
       );
 };
 
-/**
- * Every dispatched row (every row that made a child; a refused row, or one stopped while it waited
- * for its brief, started nothing) must name a brief, that brief must be an `accepted` approval in
- * the launching conversation's records, and a brief its envelope accepted must name this
- * workflow's accepted launch (ADR 0032).
- */
 export const ledgerProblems = (
   workflows: Readonly<WorkflowsState>,
   approvals: Readonly<Record<string, ApprovalRecord>>

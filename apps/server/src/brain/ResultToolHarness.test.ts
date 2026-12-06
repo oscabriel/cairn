@@ -1,13 +1,3 @@
-// The `results` extension under a real pi-durable Harness over pi-ai's faux provider: the
-// provider is sent the child's envelope schema, a rejected call is attempt 1 and a valid second
-// call is kept with the run ended on it, a third call is refused even when valid, a nudge before
-// any call uses the first attempt, a thread with no schema is never offered the tool, a nested call
-// (another tool relaying through `executeTool`, as code mode does) is refused with the words that
-// send it to a direct call, keeping nothing and using no attempt, the first of two valid calls in
-// one round stands, and a call after the accepted one is told so, not refused. What the tool
-// commits decodes with the protocol's `ResultDocument`. Kept
-// under `brain/`, where pi-durable may be imported in a test (S42).
-
 import type { JsonObject } from "@cairn/protocol/Policy";
 import { ResultDocument } from "@cairn/protocol/Subagents";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -49,7 +39,6 @@ const context = BACKGROUND_CONTEXT;
 
 const decodeResultDocument = Schema.decodeUnknownOption(ResultDocument);
 
-/** The probe task's schema: a flat result with an array of objects, a string array and a range. */
 const REPORT: JsonObject = {
   type: "object",
   properties: {
@@ -104,10 +93,6 @@ const RELAY_TOOL_NAME = "relay";
 
 const NOOP_TOOL_NAME = "noop";
 
-/**
- * Tools beside the result tool: `relay` calls `submit_result` with its arguments as a nested call,
- * as a code mode script would, and answers with the nested result; `noop` does nothing.
- */
 const sideTools: Extension = defineExtension({
   name: "cairn.test.side-tools",
   tools: [
@@ -160,13 +145,6 @@ const textsOf = (messages: ReadonlyArray<Message>, toolName: string) =>
 const submitText = (messages: ReadonlyArray<Message>) =>
   textsOf(messages, RESULT_TOOL_NAME);
 
-/**
- * Runs a child whose model answers `steps` in turn: with the results extension installed, the
- * tool offered and `schema` in its `cairn.child` (none: no schema and no offer). `inputs` are sent
- * one after another, each waited until idle; `sides` installs `relay` and `noop` too. A round's
- * calls run at once, pi-durable's default. Returns the transcript's messages, the stored
- * result, the provider's calls and the tools each request offered.
- */
 const runChild = (
   schema: Option.Option<JsonObject>,
   steps: ReadonlyArray<AssistantMessage>,
@@ -235,7 +213,6 @@ const runChild = (
         context
       );
 
-      // Each input waits for the run before it, so they are sent one after another.
       const send = async (index: number): Promise<void> => {
         const input = inputs[index];
 
@@ -321,7 +298,6 @@ describe("the results extension under a Harness", () => {
         })),
         Option.some({ result: valid, divergence: "None", attempts: 2 })
       );
-      // What the tool committed is the protocol's `cairn.result`, as a client would read it.
       assert.isTrue(
         Option.isSome(Option.flatMap(stored, decodeResultDocument))
       );
@@ -402,11 +378,9 @@ describe("the results extension under a Harness", () => {
 
         const relayed = textsOf(messages, RELAY_TOOL_NAME)[0] ?? "";
 
-        // The script sees the refusal (a schema tool's error reaches it as its diagnostics).
         assert.include(relayed, ResultToolText.nested);
         assert.notInclude(relayed, "tool_unavailable");
 
-        // The direct call that follows is the first attempt, and is kept.
         assert.strictEqual(calls, 2);
         assert.deepStrictEqual(submitText(messages), [ResultToolText.accepted]);
         assert.strictEqual(
@@ -441,8 +415,6 @@ describe("the results extension under a Harness", () => {
 
       assert.strictEqual(calls, 1);
 
-      // The calls run at once, so either may commit first; the one told it was accepted is the
-      // one stored, and the other is told a result already stands.
       const texts = submitText(messages);
 
       const kept = texts.findIndex((each) =>

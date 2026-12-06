@@ -1,30 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/http.ts (`layerAttachmentUploadRoute`,
-// lines 459 to 496) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Changed: the route answers 200
-// with the prepared `AttachmentRef` (not 204), so the chip is ready without a second call, every
-// refusal is a JSON problem with a code and a reason, and the body goes through `AttachmentIntake`.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-//
-// `POST /api/attachments/upload/:token`: the raw bytes of one file, to the one-shot URL
-// `attachments.createUploadUrl` signed. The guard (Host, identity, exact Origin) runs first as
-// global middleware. A `Content-Length` other than the signed size is refused before the body is
-// read; a chunked body is counted as it streams.
-
 import { AttachmentRef } from "@cairn/protocol/Attachments";
 import { Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -34,10 +7,6 @@ import { problemWith } from "../http/Problem.ts";
 import { AttachmentIntake } from "./AttachmentIntake.ts";
 import { UPLOAD_ROUTE_PREFIX, UploadTokens } from "./UploadTokens.ts";
 
-/**
- * The route's path, as the router matches it. A wildcard, not `:token`: the router refuses path
- * parameters over 100 characters, and a signed token is about 260.
- */
 export const UPLOAD_PATH = `${UPLOAD_ROUTE_PREFIX}/*`;
 
 const noStore = { "cache-control": "no-store" };
@@ -48,7 +17,6 @@ const refJson = HttpServerResponse.schemaJson(
 
 const Params = Schema.Struct({ "*": Schema.String });
 
-/** A refusal as JSON: a code a client switches on, the reason when there is one, and a message. */
 const problem = (
   status: number,
   code: string,
@@ -65,7 +33,6 @@ const REJECTED_STATUS = {
   unreadable: 415,
 } as const;
 
-/** The upload handler over the services it was built with. */
 const receiveUpload = (
   tokens: UploadTokens["Service"],
   intake: AttachmentIntake["Service"],
@@ -74,7 +41,6 @@ const receiveUpload = (
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
 
-    // Boot sweeps `attachments/.tmp`; an upload streaming into it meanwhile would lose its file.
     const ready = yield* health.isReady;
 
     if (!ready) {
@@ -150,10 +116,6 @@ const receiveUpload = (
     })
   );
 
-/**
- * Receives one upload; register it in `http/Routes.ts`. It takes `UploadTokens`,
- * `AttachmentIntake` and `Health` (it refuses uploads until boot is done) when the router is built.
- */
 export const UploadRoute = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const tokens = yield* UploadTokens;

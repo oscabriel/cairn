@@ -1,37 +1,5 @@
-// Ported from github.com/pingdotgg/t3code, packages/shared/src/composerTrigger.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the `/`, `/model`, `@` and skill triggers read
-// from the text and caret alone, the path-word rule that keeps `/tmp/x` out of the slash menu, the
-// markdown file link a picked path inserts, and the range replacement. Changed: the `#` pull
-// request trigger is gone (Cairn has no pull request context), a skill trigger is a literal `$`
-// only, not t3code's any-currency-symbol rule (plan D29), and "no trigger" is `Option.none()`.
-//
-// `isCurrencyAmountQuery` follows t3code 1ee02417, "fix(composer): typing a price no longer opens
-// the skill menu (#21519)", packages/shared/src/composerTrigger.ts. The pinned sparse clone at
-// ~/Developer/clones/github.com/pingdotgg/t3code does not hold that commit, so this is a port of
-// the fix as the product review describes it (findings/10-inspirations.md, I-2), not of its text:
-// a `$` word whose query starts with a digit is a price, so `$5`, `$0.25`, `$1,200`, `$30?` and
-// `$10/month` open no menu and Enter sends.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Option, Schema } from "effect";
 
-/** What a trigger opens: the file search, the command list, the model picker or the skill list. */
 export const ComposerTriggerKind = Schema.Literals([
   "path",
   "slash-command",
@@ -41,7 +9,6 @@ export const ComposerTriggerKind = Schema.Literals([
 
 export type ComposerTriggerKind = typeof ComposerTriggerKind.Type;
 
-/** A trigger under the caret: its kind, the query typed after it, and the text range it covers. */
 export const ComposerTrigger = Schema.Struct({
   kind: ComposerTriggerKind,
   query: Schema.String,
@@ -51,7 +18,6 @@ export const ComposerTrigger = Schema.Struct({
 
 export type ComposerTrigger = typeof ComposerTrigger.Type;
 
-/** The character that starts a skill reference. */
 export const SKILL_TRIGGER = "$";
 
 const basename = (path: string): string => {
@@ -71,7 +37,6 @@ const encodeLinkDestination = (path: string): string =>
     .replaceAll("?", "%3F")
     .replaceAll("\\", "%5C");
 
-/** The markdown link a picked file becomes: its basename as the label, its encoded path as the target. */
 export const serializeComposerFileLink = (path: string): string =>
   `[${escapeLinkLabel(basename(path))}](${encodeLinkDestination(path)})`;
 
@@ -86,10 +51,6 @@ const isWhitespace = (character: string): boolean =>
   character === "\t" ||
   character === "\r";
 
-/**
- * A slash word with a second slash, such as `/tmp/build.sh`, is a path, not a command. The whole
- * word counts, so a caret before the second slash still sees it.
- */
 export const isPathWord = (
   text: string,
   wordStart: number,
@@ -104,11 +65,6 @@ export const isPathWord = (
   return text.slice(wordStart + 1, wordEnd).includes("/");
 };
 
-/**
- * Whether a skill query is a dollar amount: it starts with a digit, as `5`, `0.25`, `1,200`, `5k` and
- * `30?` do. A skill whose name starts with a digit cannot be picked through the menu, which no
- * price should open.
- */
 export const isCurrencyAmountQuery = (query: string): boolean =>
   /^\d/u.test(query);
 
@@ -161,11 +117,6 @@ const lineStartTrigger = (
       );
 };
 
-/**
- * The trigger the caret sits in, if any. A `/` that opens a line is a command (or `/model` and its
- * query); elsewhere a word starting with `/` is a command unless it is a path, `$` starts a skill and
- * `@` a file search.
- */
 export const detectComposerTrigger = (
   text: string,
   cursorInput: number
@@ -206,13 +157,11 @@ export const detectComposerTrigger = (
     : Option.none();
 };
 
-/** Text with `[rangeStart, rangeEnd)` replaced, and the caret just after the replacement. */
 export interface TextReplacement {
   readonly text: string;
   readonly cursor: number;
 }
 
-/** Replaces a range of `text`, clamping a stale range into the text. */
 export const replaceTextRange = (
   text: string,
   rangeStart: number,
@@ -228,10 +177,6 @@ export const replaceTextRange = (
   };
 };
 
-/**
- * Applies a menu pick to the trigger it was read from, refusing when the text in the trigger's
- * range changed since (the user typed on while results loaded).
- */
 export const applyTriggerReplacement = (
   text: string,
   read: ComposerTrigger,

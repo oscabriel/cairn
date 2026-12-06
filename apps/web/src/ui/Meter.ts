@@ -1,10 +1,3 @@
-// The progress bar and meter. Progress is work moving toward done: a share of it, or
-// indeterminate while the share is unknown. A meter is a reading against a limit (spend against a
-// budget, a plan window's use): its bar takes the waiting tone past its warning threshold and the
-// failed tone at the limit, and an unknown reading is drawn as unknown, never as zero (surfaces
-// note, Meter; models note: "unknown never zero"). Both always show their reading in words beside
-// the bar, which is the text alternative too (`aria-valuetext`).
-
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
 
@@ -19,7 +12,6 @@ const TRACK =
 const BAR =
   "absolute inset-y-0 start-0 rounded-(--radius-round) transition-[width] duration-(--duration-move) ease-(--ease-motion)";
 
-/** A share in 0 to 1 as a whole percent, clamped. */
 const percentOf = (share: number): number =>
   Math.round(Math.min(1, Math.max(0, share)) * 100);
 
@@ -42,7 +34,6 @@ const labelLine = <Msg>(
         .children(reading)
     );
 
-/** A progress bar: a share in 0 to 1, or none while it is unknown (indeterminate). */
 export const progress = <Msg>(
   h: Html.H<Msg>,
   label: string,
@@ -92,18 +83,13 @@ export const progress = <Msg>(
   );
 };
 
-/** A meter's reading: a value against a limit, the share where it warns, and its words. */
 export interface MeterReading {
-  /** None when the reading is unknown (a provider that reports no usage). */
   readonly value: Option.Option<number>;
   readonly max: number;
-  /** The share of `max` from which the meter warns (the waiting tone), in 0 to 1. */
   readonly warnAt: number;
-  /** The reading in words: `$1.20 of $5.00`. Used when the value is known. */
   readonly text: string;
 }
 
-/** The tone a reading draws in: failed at the limit, waiting past the warning share, else accent. */
 export const meterTone = (reading: MeterReading): Option.Option<Tone> =>
   Option.map(reading.value, (value): Tone => {
     const share = reading.max <= 0 ? 1 : value / reading.max;
@@ -115,10 +101,8 @@ export const meterTone = (reading: MeterReading): Option.Option<Tone> =>
     return share >= reading.warnAt ? "waiting" : "accent";
   });
 
-/** The words an unknown reading shows: never zero. */
 export const UNKNOWN_READING = "Unknown";
 
-/** A meter: label and reading in words, and the bar in its threshold's tone. */
 export const meter = <Msg>(
   h: Html.H<Msg>,
   label: string,

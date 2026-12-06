@@ -1,32 +1,3 @@
-// The workflow gate (ADR 0012 as amended, ADR 0032, workflows note W3 "Launching"): a `beforeTool`
-// hook on every tool call of a conversation that selects the workflows extension.
-//
-// - A model's `codemode` call whose source is a workflow script (`export const meta = ...` first),
-//   or a recipe reference that names one (a built-in's by `resolveRecipe`, a project recipe's by the
-//   source its launch kept, `WorkflowSourcesDoc`), runs only the row a `workflow_plan` call of the
-//   same run proposed and the user approved: the first `approved` row, in proposal order, that is
-//   bound to the live run (`LaunchRunsDoc`, `pi.live.run.first`) and holds that exact source (its
-//   hash; for a project recipe, its kept source by name). A row of a run that ended is no standing
-//   grant: it runs from no later run, and its launch watcher declines it (`WorkflowLaunch.ts`). Two
-//   approved rows of one script in one run are two launches, run one per call in proposal order,
-//   also when the model makes the calls in one message: the n-th call of a tool round that names a
-//   script takes the n-th of its rows, counting a row an earlier call of the round already began
-//   (`roundOf`), so calls that run side by side never take the same row. A hook cannot write a
-//   document, so this order, read from the round's assistant entry, is what keeps them apart.
-//   The hook then rewrites the source behind the prelude (`rewriteScript`), baking in the row's id,
-//   sample, token ceiling and arguments, and marks the call's own task with `GATE_MEMO`. pi-durable
-//   stores the rewritten source in the call's start data, so a replay runs what this hook wrote,
-//   and the hook does not run again. Any other workflow script is blocked with a refusal the model
-//   can act on.
-// - A node tool called by the model directly is blocked. A node tool called from a script is left
-//   to the node tools, which check what a hook cannot see (the calling task's gate mark), because a
-//   hook can be left out of a selection (spec section 12, "guards left out of a selection").
-//
-// The gate decides by the approved row's hash, never by `isRewrittenWorkflow`: a model that pastes
-// a prelude-shaped script gets no mark, so `workflow_begin` refuses it. Hooks may read documents and
-// memos and must not wait on anything else. Ported in intent from `CodeMode.ts`'s `deadlineGuard`
-// and the workflows probe's `brain2.ts` (a `beforeTool` rewrite of the code mode call).
-
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
@@ -63,46 +34,30 @@ import {
 } from "./WorkflowScript.ts";
 import type { WorkflowScript } from "./WorkflowScript.ts";
 
-/**
- * The memo the gate writes on a `codemode` call's task when it lets a workflow run: which workflow
- * the call is. `workflow_begin` and every node read it on their calling task. Prefixed, since hooks
- * share the task's memo namespace (spec section 12, "hook memo names").
- */
 export const GATE_MEMO = "cairn.workflow-gate";
 
-/** What `GATE_MEMO` holds. */
 export interface GateMark {
   [key: string]: JsonValue;
   workflowId: string;
   scriptHash: string;
 }
 
-/** What the model is told when it calls a node tool itself. */
 export const NODE_TOOL_REFUSAL = (name: string) =>
   `${name} runs only inside an approved workflow script, called by the prelude. Write the workflow as a codemode script and launch it after its plan is approved.`;
 
-/** What the model is told when its workflow script has no approved launch. */
 export const UNAPPROVED_REFUSAL = (name: string) =>
   `Workflow ${name} has no approved launch for this exact script in this run. Propose it with workflow_plan and wait for Go, then run the same script with codemode; a script changed after Go, or a launch approved in an earlier run, needs a new launch.`;
 
 const isNodeTool = (name: string): boolean =>
   NODE_TOOLS.some((tool) => tool === name);
 
-/** What the gate reads to pick a row: the ledger, the run bindings and the live run. */
 export interface GateView {
   readonly ledger: Readonly<WorkflowsState> | undefined;
   readonly runs: Readonly<LaunchRunsState> | undefined;
-  /** The live run's first entry; none when no run is live. */
   readonly run: Option.Option<number>;
-  /** The tasks of this tool round's `codemode` calls made before this one. */
   readonly earlier: ReadonlySet<number>;
 }
 
-/**
- * The rows the live run's calls of this round launch from, in the order they were proposed: the
- * run's approved rows, and those an earlier call of the round already began, so a row keeps its
- * place while that call runs it.
- */
 const launchable = (view: GateView): ReadonlyArray<WorkflowItemState> =>
   Object.values(view.ledger?.items ?? {}).filter(
     (row) =>
@@ -111,10 +66,6 @@ const launchable = (view: GateView): ReadonlyArray<WorkflowItemState> =>
         (row.codemodeTaskId !== null && view.earlier.has(row.codemodeTaskId)))
   );
 
-/**
- * The row the `nth` call of this round that names `script` takes (0 for the first): the `nth` of
- * `rows`, while it is still approved. None when there is no such row, or an earlier call took it.
- */
 const nthApproved = <A extends { readonly row: WorkflowItemState }>(
   rows: ReadonlyArray<A>,
   nth: number
@@ -124,10 +75,6 @@ const nthApproved = <A extends { readonly row: WorkflowItemState }>(
     (each) => each.row.state === "approved"
   );
 
-/**
- * The approved row of the live run that holds the script `hash` and that the `nth` call of the
- * round naming that script takes, in proposal order.
- */
 export const approvedRowFor = (
   view: GateView,
   hash: string,
@@ -143,7 +90,6 @@ export const approvedRowFor = (
     (each) => each.row
   );
 
-/** The source a row lets run, rewritten behind the prelude with what the launch baked in. */
 export const bakedSource = (
   script: WorkflowScript,
   row: Readonly<WorkflowItemState>
@@ -155,11 +101,6 @@ export const bakedSource = (
     args: row.args,
   });
 
-/**
- * The approved row of the live run that launches the project recipe `name` and that the `nth` call
- * of the round naming it takes, in proposal order, with the source its launch was proposed with
- * (kept beside the ledger); none when the run has no such launch.
- */
 export const projectLaunchFor = (
   view: GateView,
   sources: Readonly<WorkflowSourcesState> | undefined,
@@ -178,10 +119,6 @@ export const projectLaunchFor = (
     nth
   );
 
-/**
- * Reads `code` as a workflow script (a built-in reference as the recipe it names), through
- * `runner`; the refusal's words when it cannot be read.
- */
 const scriptOf = (
   runner: DurableRunner,
   code: string
@@ -202,13 +139,8 @@ const scriptOf = (
   return Result.succeed(parsed.value);
 };
 
-/** How many tool results and other entries may follow a round's assistant entry while it runs. */
 const ROUND_SLACK = 32;
 
-/**
- * What a `codemode` source launches, for counting the calls of a round that launch the same thing:
- * a project recipe by name, or a script by its hash; none for anything the gate does not run.
- */
 const launchKeyOf = (
   runner: DurableRunner,
   code: string
@@ -232,13 +164,6 @@ const launchKeyOf = (
   );
 };
 
-/**
- * Where `call`, whose source is `code`, stands in its tool round: how many `codemode` calls before
- * it launch the same thing (`nth`), and the tasks of every `codemode` call before it (`earlier`).
- * The calls' sources come from the round's assistant entry, the newest one that holds `call`, and
- * their tasks from `pi.live`'s tool slots. A call alone in its round, or one whose entry is not
- * found, is first.
- */
 const roundOf = async (
   runner: DurableRunner,
   call: ToolHookCall,
@@ -310,7 +235,6 @@ const roundOf = async (
   };
 };
 
-/** Lets `script` run as `row`: marks the call's task and bakes the row in. */
 const run = async (
   script: WorkflowScript,
   row: Readonly<WorkflowItemState>,
@@ -327,8 +251,6 @@ const run = async (
     context
   );
 
-  // A retry of this hook before the call's intent was recorded finds its own mark; another
-  // workflow's mark on this task is a wiring fault, and the call is blocked rather than misfiled.
   if (mark.workflowId !== row.id) {
     return {
       block: `This codemode call is already bound to workflow ${mark.workflowId}; run workflow ${row.id} as its own call.`,
@@ -340,10 +262,6 @@ const run = async (
   };
 };
 
-/**
- * The gate's decision for one call: pass, block with a text, or run with new arguments. A workflow
- * script's launch leaves a lifecycle line through `runner`: admitted, or refused and why.
- */
 const decide = async (
   runner: DurableRunner,
   call: ToolHookCall,
@@ -370,7 +288,6 @@ const decide = async (
     return undefined;
   }
 
-  /** The launch's lifecycle line: `refused` with why, or `admitted` as workflow `workflowId`. */
   const decided = (
     outcome: "admitted" | "refused",
     workflowId: string | null,
@@ -386,14 +303,12 @@ const decide = async (
     });
   };
 
-  /** Blocks the launch with `text`, logging it refused for `why`. */
   const refuse = (why: string, text: string) => {
     decided("refused", null, why);
 
     return { block: text };
   };
 
-  /** Runs `script` as `row`, logging the launch admitted unless the mark binds another. */
   const admit = async (
     script: WorkflowScript,
     row: Readonly<WorkflowItemState>
@@ -421,9 +336,6 @@ const decide = async (
     earlier: round.earlier,
   };
 
-  // A reference to a project recipe runs the launch of that name its run proposed, with the
-  // source that launch was approved with, which the plan kept beside the ledger; with no approved
-  // launch of that name in this run it runs nothing.
   const named = Option.filter(
     recipeReferenceOf(code),
     (name) => !BUILT_IN_RECIPES.has(name)
@@ -449,7 +361,6 @@ const decide = async (
       : await admit(kept.success, launch.value.row);
   }
 
-  // A built-in recipe reference runs the recipe it names: the approved hash is the recipe's own.
   const read = scriptOf(runner, code);
 
   if (Result.isFailure(read)) {
@@ -465,7 +376,6 @@ const decide = async (
   return await admit(read.success, row.value);
 };
 
-/** The gate hook, installed with the workflows extension, running its Effects through `runner`. */
 export const workflowGate = (runner: DurableRunner): HookRegistration =>
   hook(ToolTask, {
     beforeTool: async (call, api, context) =>

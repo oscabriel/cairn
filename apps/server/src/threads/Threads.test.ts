@@ -69,7 +69,6 @@ const layerFor = (dataDir: string) =>
     stopHooks: RecordingStopHooks,
   });
 
-/** Runs `body` with a fresh thread ensured in the scripted harness; its model answers on `open`. */
 const withThread = <A, E>(
   body: (
     threadId: ThreadId,
@@ -109,10 +108,6 @@ const newWorktree = NewWorktreeWorkspace.make({
   startFromOrigin: false,
 });
 
-/**
- * Runs `body` with a project over a fresh repository whose new worktrees wait for `gate`, so a
- * launch into one stays in its workspace phase until the test opens it.
- */
 const withHeldWorkspace = <A, E>(
   body: (
     projectId: ProjectId,
@@ -141,10 +136,6 @@ const withHeldWorkspace = <A, E>(
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
-/**
- * Runs `body` with turn content whose second build (a launch's first message, after the thread is
- * ensured) waits for `gate`; the first (the launch's check) passes at once.
- */
 const withHeldFirstMessage = <A, E>(
   body: (
     gate: Latch.Latch
@@ -184,7 +175,6 @@ const withHeldFirstMessage = <A, E>(
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
-/** The thread row a launch commits first, as a launch a restart cut off leaves it. */
 const createThreadRow = Effect.fn("test.createThreadRow")(function* (
   input: ThreadLaunchInput
 ) {
@@ -382,7 +372,6 @@ describe("thread commands", () => {
             });
           }
 
-          /** Links `child` under `parent` in the scripted registry, with `status`. */
           const link = (
             parent: ThreadId,
             key: string,
@@ -425,7 +414,6 @@ describe("thread commands", () => {
 
           yield* Ref.set(stopped, []);
 
-          // The parent has no run to interrupt, so Stop keeping its children runs no hook.
           yield* (yield* Threads).stop({
             threadId,
             clearQueue: false,
@@ -441,7 +429,6 @@ describe("thread commands", () => {
             subagents: Option.some("stop"),
           });
 
-          // The working child's run ended interrupted, so its hooks ran; nothing else's did.
           yield* eventually(Ref.get(stopped), (all) =>
             all.includes(workingChild)
           );
@@ -550,7 +537,6 @@ describe("thread commands", () => {
             )
           );
 
-          // The launch finishes at 400 ms, after the 250 ms wait would have refused the turn.
           yield* Effect.sleep(Duration.millis(400));
           yield* gate.open;
 
@@ -597,7 +583,6 @@ describe("thread commands", () => {
           yield* Effect.sleep(Duration.millis(300));
           assert.strictEqual(yield* userEntryCount(threadId), 0);
 
-          // The launch finishes.
           yield* launches.remove(input.commandId);
 
           yield* Fiber.join(sending);
@@ -647,7 +632,6 @@ describe("thread commands", () => {
             "cut off"
           );
 
-          // What a launch leaves when the brain stops between its two inserts.
           yield* launches.insert({ ...input, threadId }, "owner@test");
 
           const started = yield* Clock.currentTimeMillis;
@@ -686,7 +670,6 @@ describe("thread commands", () => {
 
           yield* launcher.launch(input, "owner@test");
 
-          // The worktree is planned and its creation held: the launch is in its workspace phase.
           const planned = yield* eventually(
             launches.get(input.commandId),
             (found) =>
@@ -699,7 +682,6 @@ describe("thread commands", () => {
             subagents: Option.none(),
           });
 
-          // A launch that carried on would now make its worktree and start the run.
           yield* gate.open;
           yield* launcher.settled(input.threadId);
           yield* Effect.sleep(Duration.millis(200));
@@ -754,7 +736,6 @@ describe("thread commands", () => {
 
           yield* launcher.launch(input, "owner@test");
 
-          // The thread is ensured on its scratch folder; the first message's build is held.
           const ensured = yield* eventually(
             launches.get(input.commandId),
             (found) => Option.exists(found, (row) => row.phase === "ensured")

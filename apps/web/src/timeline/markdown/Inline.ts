@@ -1,9 +1,3 @@
-// Inline markdown: code spans, emphasis, strong, strikethrough, links, images, autolinks, hard
-// breaks and backslash escapes, as GitHub renders a model's reply. New code: the plan's pipeline
-// (D30) is v1's remark parse, but remark and unified are not in Cairn's catalog, so the parse is
-// written here. It is total: anything it does not recognise stays text. Unsafe link targets (any
-// scheme but http, https and mailto) render as their text.
-
 import { Option } from "effect";
 
 import type { Inline } from "./Ast.ts";
@@ -23,7 +17,6 @@ const isWhitespace = (char: string | undefined): boolean =>
 const isWordChar = (char: string | undefined): boolean =>
   char !== undefined && /[\p{L}\p{N}]/u.test(char);
 
-/** Accepts `url` when it is safe to put in an `href`. */
 export const safeUrl = (url: string): Option.Option<string> => {
   const trimmed = url.trim();
 
@@ -34,7 +27,6 @@ export const safeUrl = (url: string): Option.Option<string> => {
   return SAFE_URL.test(trimmed) ? Option.some(trimmed) : Option.none();
 };
 
-/** Collects inline nodes, merging adjacent text. */
 class Builder {
   readonly nodes: Array<Inline> = [];
 
@@ -70,7 +62,6 @@ const runLength = (text: string, at: number, char: string): number => {
   return end - at;
 };
 
-/** A code span opening at `at`: its value and the index after it. */
 const codeSpan = (
   text: string,
   at: number
@@ -107,11 +98,6 @@ const codeSpan = (
   return Option.none();
 };
 
-/**
- * Every bracket pair in `text`, by the index of its `[`: one pass with a stack, skipping escapes
- * and code spans. Scanning to the end from each `[` instead was quadratic on unmatched brackets
- * (20,000 took 602 ms, paid again on every delta of the last block; T51).
- */
 const bracketPairs = (text: string): ReadonlyMap<number, number> => {
   const pairs = new Map<number, number>();
   const open: Array<number> = [];
@@ -149,7 +135,6 @@ interface LinkMatch {
   readonly end: number;
 }
 
-/** A `[label](url "title")` starting at the `[` at `at`. */
 const linkAt = (
   text: string,
   at: number,
@@ -217,7 +202,6 @@ interface DelimiterMatch {
   readonly closeLength: number;
 }
 
-/** The run of `char` that closes an opener of `minimum` or more, skipping code spans. */
 const closingRun = (
   text: string,
   from: number,
@@ -264,16 +248,13 @@ interface Step {
   readonly end: number;
 }
 
-/** Parses nested inline text; `parseInline` passes itself, so the steps can recurse. */
 type Parse = (text: string) => ReadonlyArray<Inline>;
 
-/** Where a step reads: the text, the position of its special character, and the output. */
 interface Cursor {
   readonly text: string;
   readonly at: number;
   readonly out: Builder;
   readonly parse: Parse;
-  /** The text's bracket pairs, computed on first use (`bracketPairs`). */
   readonly brackets: () => ReadonlyMap<number, number>;
 }
 
@@ -423,7 +404,6 @@ const codeAt = ({ at, out, text }: Cursor): Option.Option<Step> =>
     return { end };
   });
 
-/** The step for each character that may start inline syntax. */
 const STEPS: ReadonlyMap<string, (cursor: Cursor) => Option.Option<Step>> =
   new Map([
     ["`", codeAt],
@@ -445,7 +425,6 @@ const STEPS: ReadonlyMap<string, (cursor: Cursor) => Option.Option<Step>> =
     ["\n", breakAt],
   ]);
 
-/** Parses a paragraph's text (lines joined by `\n`) into inline nodes. */
 export const parseInline = (text: string): ReadonlyArray<Inline> => {
   const out = new Builder();
   let at = 0;

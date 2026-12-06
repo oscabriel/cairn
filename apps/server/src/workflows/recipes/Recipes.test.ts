@@ -1,9 +1,3 @@
-// Saved recipes: the built-in council parses and is named by its key, a recipe reference is read
-// only in its one-statement form, and a project's `.cairn/workflows/*.js` files are listed after
-// the built-ins, in name order, leaving out a file that does not parse, one that takes a built-in's
-// name, a second file with a listed name and files of another extension. `workflow.list` lists them
-// for a project and refuses an unknown one.
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -138,7 +132,6 @@ describe("listing recipes", () => {
               "A project recipe",
               ".cairn/workflows/alpha.js",
             ],
-            // The file's name need not match `meta.name`: the path is how the model finds it.
             ["zeta", "project", "A second zeta", ".cairn/workflows/again.js"],
           ]
         );

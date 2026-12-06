@@ -1,34 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/orchestration-v2/ThreadLaunchService.ts
-// at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92, rebuilt around the same phases. Kept: `launch`
-// answers at once with the thread's row in the sidebar (`preparing`), and a background fiber
-// prepares the workspace (the project root, an existing worktree, or a new worktree on a temporary
-// `cairn/<8 hex>` branch), records it on the row, then releases the first message; a temporary
-// branch is renamed from the message by the cheap model in a forked fiber that never blocks the run
-// and updates every thread sharing that worktree and branch; a failure removes the worktree the
-// launch made; a resent launch (same command id) lands once. Changed: no terminals, setup scripts,
-// clone tracking, submodules or scheduled tasks; the launch's request and the phase it reached
-// live in `thread_launches`, so boot resumes a launch a restart cut off, each phase idempotent;
-// the first message goes through `TurnContent` and the harness seam; scratch threads get their own
-// claimed folder; a launch in a folder project makes its project thread, or refreshes it (the
-// thread row, the old one's archive and the project's mark in one shell commit).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -84,7 +53,6 @@ import { placeholderTitle, ThreadTitles } from "./ThreadTitles.ts";
 import { logTurnSubmitted, TurnContent } from "./TurnContent.ts";
 import type { TurnContentError } from "./TurnContent.ts";
 
-/** `thread.launch` was refused before anything was committed (or answered as a duplicate). */
 export class LaunchError extends Schema.TaggedError<LaunchError>()(
   "LaunchError",
   {
@@ -92,16 +60,13 @@ export class LaunchError extends Schema.TaggedError<LaunchError>()(
     reason: Schema.Literals([
       "project_not_found",
       "invalid_input",
-      /** The thread id already belongs to a thread another command made. */
       "thread_exists",
-      /** cairn.sqlite could not be read or written; nothing ran. */
       "unavailable",
     ]),
     field: Schema.OptionFromNullOr(Schema.String),
   }
 ) {}
 
-/** A launch phase failed; the thread is marked failed with this message. */
 class LaunchStepFailed extends Schema.TaggedError<LaunchStepFailed>()(
   "LaunchStepFailed",
   {
@@ -111,10 +76,6 @@ class LaunchStepFailed extends Schema.TaggedError<LaunchStepFailed>()(
   }
 ) {}
 
-/**
- * A command id derived from `commandId` for one sub-step of its launch: a UUIDv7 with the same
- * time and the rest from a hash, so a resumed launch sends the same ids and receipts dedupe them.
- */
 export const derivedCommandId = (commandId: CommandId, step: string) => {
   const hash = createHash("sha256")
     .update(`${commandId}:${step}`)
@@ -144,7 +105,6 @@ const unavailable = (cause: { readonly message: string }) =>
     field: Option.none(),
   });
 
-/** The launch's answer to the shell store refusing its thread, the first time or on a resend. */
 const refused = (failure: ShellCommandRejection): LaunchError =>
   Match.valueTags(failure, {
     ShellTargetNotFound: (target) =>
@@ -168,13 +128,11 @@ const refused = (failure: ShellCommandRejection): LaunchError =>
     ProjectWorkspaceConflictError: unavailable,
   });
 
-/** How a launch row is forgotten after its turn was submitted: a few tries, a moment apart. */
 const LAUNCH_ROW_REMOVE_RETRY = {
   times: 4,
   schedule: Schedule.spaced("250 millis"),
 };
 
-/** The `lastError` of a thread whose launch was stopped before its first message reached the brain. */
 export const STOPPED_BEFORE_START = "Stopped before the thread started.";
 
 const awaitKey = <K>(map: FiberMap.FiberMap<K>, key: K) =>
@@ -187,44 +145,19 @@ const awaitKey = <K>(map: FiberMap.FiberMap<K>, key: K) =>
     )
   );
 
-/** Creates threads: the row at once, then the workspace and the first message in the background. */
 export class ThreadLaunch extends Context.Service<
   ThreadLaunch,
   {
-    /**
-     * Creates the thread's row (`preparing`) and starts preparing it, answering at once. Idempotent
-     * by `commandId`: a resent launch answers `resumed: true` and starts nothing new. `from` is the
-     * viewer's login, recorded on the first message. Fails with `LaunchError` before any commit,
-     * or with the first message's `TurnContentError`.
-     */
     launch(
       input: ThreadLaunchInput,
       from: string
     ): Effect.Effect<ThreadLaunchResult, LaunchError | TurnContentError>;
-    /** Resumes every launch a restart interrupted (a boot repair). */
     readonly resumePending: Effect.Effect<void>;
-    /** Waits until the thread's launch fiber (if any) and its forked naming work are done. */
     settled(threadId: ThreadId): Effect.Effect<void>;
-    /**
-     * Waits while a launch of `threadId` runs in this process: a `launch` call between its launch
-     * row and its fiber's start, then the fiber until the first message reached the brain or the
-     * launch failed. True when there was one to wait for; false at once when none runs here, as
-     * after a restart before `resumePending` started it.
-     */
     follow(threadId: ThreadId): Effect.Effect<boolean>;
-    /**
-     * Stops the thread's launch before its first message reaches the brain: interrupts its fiber,
-     * removes the worktree or scratch folder it made, forgets the launch and marks the row failed
-     * with `STOPPED_BEFORE_START`. True when it stopped one; false when no launch of the thread is
-     * recorded, as once the first message was submitted (the run then stops as any run does).
-     */
     cancel(threadId: ThreadId): Effect.Effect<boolean, LaunchStoreError>;
   }
 >()("cairn/server/threads/ThreadLaunch") {
-  /**
-   * Needs the shell store, `LaunchStore`, the projects services, `HarnessSeam` and
-   * `TurnContent`.
-   */
   static readonly layerNoDeps = Layer.effect(
     ThreadLaunch,
     Effect.gen(function* () {
@@ -245,8 +178,6 @@ export class ThreadLaunch extends Context.Service<
       const running = yield* FiberMap.make<ThreadId>();
       const naming = yield* FiberMap.make<string>();
 
-      // The `launch` calls between their launch-row insert and their fiber's start, by thread. A
-      // launch row with neither one of these nor a fiber is an orphan a restart left.
       const admissions = new Map<ThreadId, Latch.Latch>();
 
       const admitting = <A, E, R>(
@@ -307,8 +238,6 @@ export class ThreadLaunch extends Context.Service<
           .pipe(Effect.ignore);
       });
 
-      // A launch that failed once its conversation existed also says why in the transcript, which
-      // is what the thread page shows; before that only the row can say it. Failures only log.
       const noteFailure = Effect.fnUntraced(function* (
         row: LaunchRow,
         message: string
@@ -337,8 +266,6 @@ export class ThreadLaunch extends Context.Service<
           );
       });
 
-      // Removes what the launch made. The branch is read from the worktree, because a rename may
-      // have run.
       const cleanUp = Effect.fnUntraced(function* (
         row: LaunchRow,
         project: ProjectShell
@@ -372,8 +299,6 @@ export class ThreadLaunch extends Context.Service<
           );
       });
 
-      // Renames the temporary branch from the first message, then moves every thread that shares
-      // the worktree and the old branch onto the new name. Failures only log.
       const renameBranch = Effect.fnUntraced(function* (
         projectId: ProjectId,
         threadId: ThreadId,
@@ -437,7 +362,6 @@ export class ThreadLaunch extends Context.Service<
 
         const current = yield* threadRows.get(row.input.threadId);
 
-        // A user rename wins: only the placeholder this launch set is replaced.
         if (
           Option.isNone(current) ||
           current.value.shell.title !== placeholder
@@ -474,9 +398,6 @@ export class ThreadLaunch extends Context.Service<
           { onlyIfMissing: true }
         );
 
-      // The workspace phase: decides the thread's cwd and makes a worktree when asked to. The plan
-      // (branch, path, and whether this launch makes them) is written before the worktree is
-      // made, so a resumed launch finishes the same worktree instead of making a second one.
       const prepareWorkspace = Effect.fnUntraced(function* (
         row: LaunchRow,
         project: ProjectShell
@@ -548,7 +469,6 @@ export class ThreadLaunch extends Context.Service<
                   branch
                 );
 
-                // Nothing is marked made until `git worktree add` says it made it (T18).
                 planned = {
                   ...row,
                   branch: Option.some(branch),
@@ -568,11 +488,6 @@ export class ThreadLaunch extends Context.Service<
                 branch: Option.getOrElse(planned.branch, () => ""),
               });
 
-              // A temporary branch the plan minted was free when planned (`temporaryBranchName`),
-              // so what git made or found at its planned branch and path is this launch's own,
-              // whichever attempt made it: a resume after a crash inside `git worktree add` finds
-              // it rather than makes it (ChildWorkspaces' rule). A branch the user named may be
-              // someone else's, so there only what git says it made counts.
               const minted = Option.isNone(fresh.branch);
 
               return {
@@ -594,9 +509,6 @@ export class ThreadLaunch extends Context.Service<
         );
       });
 
-      // Releases a launch's scratch folder while it is still the launch's own: until the thread is
-      // ensured on it (T18). From then on the thread's conversation runs there, so a failure or a
-      // stop keeps it. Failures log.
       const releaseScratch = Effect.fnUntraced(function* (
         row: LaunchRow,
         project: ProjectShell
@@ -622,8 +534,6 @@ export class ThreadLaunch extends Context.Service<
         );
       });
 
-      // Removes the workspace the launch made and still owns: its worktree, or its scratch folder
-      // before the thread was ensured on it. Failures log.
       const discardWorkspace = Effect.fnUntraced(function* (row: LaunchRow) {
         const project = yield* projects.get(row.input.projectId);
 
@@ -635,8 +545,6 @@ export class ThreadLaunch extends Context.Service<
         yield* releaseScratch(row, project.value.shell);
       });
 
-      // A launch row whose thread row was never committed: the brain stopped between the two
-      // inserts. Nothing reached the harness, so the launch is dropped with whatever it made.
       const discardOrphan = Effect.fnUntraced(function* (row: LaunchRow) {
         const { input } = row;
 
@@ -681,8 +589,6 @@ export class ThreadLaunch extends Context.Service<
         const projectShell = project.value.shell;
         const { text } = input.initialMessage;
 
-        // Set once the harness took the first turn: from then on the run owns the workspace, so a
-        // later failure (forgetting the launch row) cleans nothing up and marks nothing failed (T18).
         let submitted = false;
 
         const attempt = Effect.gen(function* () {
@@ -732,9 +638,6 @@ export class ThreadLaunch extends Context.Service<
               () => projectShell.workspaceRoot
             );
 
-            // Ensured and recorded as one step: a stop that interrupts the launch finds the row
-            // `ensured` once the thread runs in its folder, so it never releases a scratch folder
-            // a conversation already uses.
             yield* Effect.uninterruptible(
               Effect.gen(function* () {
                 yield* seam
@@ -755,8 +658,6 @@ export class ThreadLaunch extends Context.Service<
             );
           }
 
-          // Released before the submit, so the run's own activity (from the shell projector)
-          // always lands after this one.
           yield* commit(
             "release",
             ThreadActivityUpdate.make({
@@ -770,8 +671,6 @@ export class ThreadLaunch extends Context.Service<
             .build(input.threadId, row.from, input.initialMessage)
             .pipe(Effect.mapError(stepFailed("message")));
 
-          // Submitted and forgotten as one step: a stop that interrupts the launch finds either a
-          // launch to cancel or a run to stop, never a submitted turn under a launch row.
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
               const submission = yield* seam
@@ -838,7 +737,6 @@ export class ThreadLaunch extends Context.Service<
                   cause: String(cause),
                 })
               );
-              // A rename still running would race the removal of its branch.
               yield* FiberMap.remove(naming, `branch:${input.threadId}`);
               yield* cleanUp(row, projectShell);
               yield* releaseScratch(row, projectShell);
@@ -905,7 +803,6 @@ export class ThreadLaunch extends Context.Service<
         );
         yield* markFailed(row, STOPPED_BEFORE_START);
 
-        // An ensured thread's conversation exists, so it says why too, as the failure path does.
         if (row.phase === "ensured") {
           yield* noteFailure(row, STOPPED_BEFORE_START);
         }
@@ -922,11 +819,6 @@ export class ThreadLaunch extends Context.Service<
         return true;
       });
 
-      /**
-       * The live project thread a launch in `input.projectId` would replace, read just before its
-       * commit: the one `replaces` names, when it is still the project thread. None when `replaces`
-       * names another or nothing (ADR 0048): the commit refuses that launch, so nothing is stopped.
-       */
       const replacedBy = Effect.fnUntraced(function* (
         input: ThreadLaunchInput
       ) {
@@ -952,11 +844,6 @@ export class ThreadLaunch extends Context.Service<
           : Option.none<ThreadId>();
       });
 
-      /**
-       * Stops the project thread a refresh replaces, with its queue and working subagents, as
-       * `Threads.stop` does (that service sits above this one). Never fails the launch: a thread
-       * the brain never ensured has no run, and any other failure is logged.
-       */
       const stopReplaced = (input: ThreadLaunchInput) =>
         Effect.gen(function* () {
           const replaced = yield* replacedBy(input);
@@ -971,7 +858,6 @@ export class ThreadLaunch extends Context.Service<
             return;
           }
 
-          // Its interrupted runs reach the stop hooks through `Threads`.
           yield* seam.stop(threadId, {
             clearQueue: true,
             subagents: "stop",
@@ -1010,16 +896,12 @@ export class ThreadLaunch extends Context.Service<
           .pipe(Effect.mapError(unavailable));
 
         if (Option.isSome(pending)) {
-          // A first launch still between its two inserts finishes them (or removes the row when
-          // its thread is refused) and starts the fiber itself.
           yield* awaitAdmission(input.threadId);
 
           const thread = yield* threadRows
             .get(input.threadId)
             .pipe(Effect.mapError(unavailable));
 
-          // With no thread row, a restart cut the launch off between its inserts; starting here
-          // would find no thread and drop the launch, and boot discards the row.
           if (Option.isSome(thread)) {
             yield* start(input.commandId, input.threadId);
           }
@@ -1040,7 +922,6 @@ export class ThreadLaunch extends Context.Service<
             });
           }
 
-          // A refused first attempt (a stale `replaces`, say) answers its resend the same way.
           if (Option.isSome(receipt.value.rejection)) {
             return yield* refused(receipt.value.rejection.value);
           }
@@ -1106,13 +987,8 @@ export class ThreadLaunch extends Context.Service<
           });
         }
 
-        // The first message is checked now, so a turn it cannot send never makes a thread; it is
-        // built once, in the launch fiber, after the thread exists.
         yield* turns.check(input.threadId, from, input.initialMessage);
 
-        // From the launch row to the fiber's start, one step as far as interruption goes: a
-        // launch cut off in between would leave a row whose thread never exists, and a resend of
-        // it would answer `resumed` without making the thread.
         const inserted = yield* admitting(
           input.threadId,
           Effect.gen(function* () {
@@ -1137,9 +1013,6 @@ export class ThreadLaunch extends Context.Service<
               worktreePath: Option.none(),
             });
 
-            // Every top-level launch in a folder project is its project thread: the first marks
-            // it, a later one that names it in `replaces` refreshes it, and one that names nothing
-            // is refused (ADR 0048). A scratch thread is one of many.
             const create = scratchProject
               ? thread
               : ThreadCreate.make({
@@ -1149,9 +1022,6 @@ export class ThreadLaunch extends Context.Service<
                   },
                 });
 
-            // A refresh ends the old project thread's run as an archive does, before the commit
-            // that archives it: its run, queue and working subagents stop, so nothing keeps
-            // spending or asking out of sight. A kill in between leaves it stopped and still marked.
             if (!scratchProject) {
               yield* stopReplaced(input);
             }

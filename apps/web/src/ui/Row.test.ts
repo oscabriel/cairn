@@ -1,7 +1,3 @@
-// Scene tests for the row: its main area is one button that sends its message, trailing
-// actions sit beside it (never inside), the open row says so, a disabled row sends nothing, and the
-// key hint hides on a coarse pointer.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -64,11 +60,9 @@ const draw = (h: Html.H<Message>) => [
   ),
 ];
 
-/** `locator`'s matches when they also carry the class token `name`. */
 const withClass = (locator: Locator.Locator, name: string) =>
   Locator.and(locator, Locator.className(name));
 
-/** `locator`'s matches inside the element `testId` names. */
 const within = (testId: string, locator: Locator.Locator) =>
   Locator.inside(Locator.testId(testId), locator);
 

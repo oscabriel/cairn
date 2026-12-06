@@ -1,14 +1,9 @@
-// Runs the service worker's push handler (`public/sw.js`) against a stub `self`, the way the
-// browser calls it: what it shows for a request push, that a replacing push alerts again, and
-// that the badge follows the push.
-
 import { runInNewContext } from "node:vm";
 
 import { assert, describe, it } from "@effect/vitest";
 
 import worker from "../../public/sw.js?raw";
 
-/** What the worker passes to `showNotification`. */
 interface ShownOptions {
   readonly body: string;
   readonly tag: string | undefined;
@@ -22,7 +17,6 @@ interface Shown {
   readonly options: ShownOptions;
 }
 
-/** A push's payload, as the notifier encodes it; fields left out test the worker's defaults. */
 interface Payload {
   readonly title?: string;
   readonly body: string;
@@ -31,16 +25,13 @@ interface Payload {
   readonly badge: number;
 }
 
-/** The parts of a `PushEvent` the worker reads. */
 interface PushEventStub {
   readonly data: { readonly json: () => Payload; readonly text: () => string };
   readonly waitUntil: (promise: Promise<unknown>) => void;
 }
 
-/** What every stubbed browser call waits on: nothing. */
 const settled = Promise.resolve();
 
-/** Loads the worker into a fresh context and answers its push handler and what it did. */
 const load = () => {
   const handlers = new Map<string, (event: PushEventStub) => void>();
   const shown: Array<Shown> = [];

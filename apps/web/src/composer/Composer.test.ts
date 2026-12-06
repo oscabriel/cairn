@@ -1,9 +1,3 @@
-// The composer's editor and footer: the `/`, `@` and `$` menus its typing opens, the thread's
-// prompt history, pointer moves that leave the Model alone, the footer's fold at narrow widths, and
-// the model pill with its picker's provider rail. Slices of the composer's other behaviour live
-// beside it: drafts (`ComposerDrafts.test.ts`), sends (`ComposerSends.test.ts`), and the scratch
-// overlay and the hero (`ComposerScratch.test.ts`).
-
 import { ProjectId } from "@cairn/protocol/Ids";
 import { ProjectShell } from "@cairn/protocol/Shell";
 import { ConversationView } from "@cairn/protocol/Thread";
@@ -42,22 +36,16 @@ const editor = Locator.testId("composer-editor");
 
 const menu = Locator.testId("composer-menu");
 
-/** Elements carrying the attribute `name`, equal to `value` when one is given. */
 const marked = (name: string, value?: string) => Locator.attr(name, value);
 
 const onThread = composerOn(ComposerTarget.Thread({ threadId }));
 
-/** A scene of the composer at `model`, its box's Mounts running. */
 const sceneOn = (model: Model, steps: (scene: ComposerScene) => void) => {
   composerScene(model, (scene) => {
     steps(mountsRunning(scene));
   });
 };
 
-/**
- * Typing `value` with the caret after it, as the editor's input and selection events report it; the
- * parent hears the user typed.
- */
 const typeWithCaret = (scene: ComposerScene, value: string): ComposerScene =>
   scene
     .type(editor, value)
@@ -67,11 +55,9 @@ const typeWithCaret = (scene: ComposerScene, value: string): ComposerScene =>
       Message.ChangedSelection({ start: value.length, end: value.length })
     );
 
-/** The key of the `@` search's debounce for `query` in `projectId`. */
 const pathSearchKey = (projectId: ProjectId, query: string) =>
   Subscription.keyOf("composer/path-search", [projectId, query]);
 
-/** An @ search answer for `src` in `projectId`, listing one file. */
 const srcAnswer = (projectId: ProjectId, path: string) =>
   Message.SucceededPathSearch({
     projectId,
@@ -79,14 +65,12 @@ const srcAnswer = (projectId: ProjectId, path: string) =>
     result: { entries: [{ path, kind: "file" }], truncated: false },
   });
 
-/** The model picker as the pill opens it. */
 const modelPicker = Popover.ModelPicker({
   query: "",
   highlighted: Option.none(),
   provider: Option.none(),
 });
 
-/** Runs `steps` on a scene of the composer's popover, drawn for `composer`. */
 const popoverScene = (
   composer: Model,
   steps: (scene: HtmlScene.Steps<typeof PopoverComponent>) => void
@@ -245,8 +229,6 @@ describe("composer triggers", () => {
       "the menu lists the picked project's files"
     );
 
-    // A draft whose project is gone falls back to the default project, so only a shell with no
-    // project at all leaves it with none.
     const orphaned = afterAll(
       pickDraftProject(
         inform(composerOn(target), { ...contextFor(target), projects: [] })
@@ -322,11 +304,6 @@ describe("composer triggers", () => {
   });
 });
 
-/**
- * The footer's one measured block, the runtime mode, at host widths around its fold: the model pill
- * 120 px, the mode 139.78 px wide and 63 px icon-only, a 4 px gap. The pill names the model and its
- * thinking level, so there is no thinking block and no overflow button to fold into.
- */
 const footerStates: ReadonlyArray<{
   readonly host: number;
   readonly mode: "full" | "icon";
@@ -334,14 +311,11 @@ const footerStates: ReadonlyArray<{
   { host: 634, mode: "full" },
   { host: 264, mode: "full" },
   { host: 200, mode: "icon" },
-  // Too tight even for the glyph: the layout would hide the mode, but there is nowhere to fold it
-  // into, so it stays drawn as its glyph and the pill truncates instead.
   { host: 150, mode: "icon" },
 ];
 
 const block = (name: string) => marked("data-resting-block", name);
 
-/** A thread's view: the user's prompt, the answer, and `live` streaming. */
 const viewWith = (live: string) =>
   Schema.decodeSync(ConversationView)({
     conversation: { id: 1 },
@@ -368,7 +342,6 @@ const viewWith = (live: string) =>
         ],
       },
       {
-        // A brain input: a subagent's question, which the user never typed.
         id: 3,
         conversationId: 1,
         kind: "pi.user",
@@ -528,7 +501,6 @@ describe("composer model pill", () => {
       assert.lengthOf(scene.pending, 0);
     });
 
-    // The picker is the popovers' own chunk: drawn for the composer the pill opened it on.
     popoverScene(
       stepOn(onThread, Message.OpenedPopover({ popover: modelPicker })).model,
       (scene) => {
@@ -544,12 +516,10 @@ describe("composer model pill", () => {
   });
 });
 
-/** `model` with the model picker open, as the pill opens it. */
 const openPicker = (model: Model) =>
   stepOn(model, Message.OpenedPopover({ popover: modelPicker })).model;
 
 describe("the model picker's provider rail", () => {
-  // The fixture catalog with a second provider: the bridge's Claude models.
   const twoProviders = {
     ...onThread,
     catalog: Option.some({

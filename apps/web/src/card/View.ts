@@ -1,39 +1,3 @@
-// The request card's view (plan wave 6, 6A; surfaces note S3): one pending request in the Stone
-// look, drawn with the primitives (L3) in the composer's lane. At 1,440 px it sits above the
-// composer; on the phone it takes the composer's place, since the composer is hidden while a
-// request shows (`card.css`), and its body scrolls inside the card, its edges shaded while more lies
-// past them, so its actions stay in reach. What the card says about its answer (why Go is blocked,
-// the undo bar, a failed answer) sits with the actions, outside the scrolling body, so it is never
-// scrolled out of sight (U-5). Bodies:
-//
-// - Approval: the tool, the call's detail in a mono block (an Executor program whole), then Decline
-//   and Approve, with Allow for this thread beside them. A budget raise has a body of its own
-//   (ADR 0047): the scope by its title, what it spent against its line and the line proposed, then
-//   Decline and Approve only.
-// - Question: one question at a time with "i/N", options as buttons led by a radio (one answer) or
-//   a check box (several), filled once picked (U-17), and ending in their digit on a fine pointer
-//   (1 to 9; the digits work while focus is in the options and not in a text field), "Something
-//   else" when the question takes the user's own words, then Back, Decline, and Next or Send. Send
-//   opens the undo bar.
-// - Brief (a subagent's brief or a workflow's launch; 6B): its fields in reading order and what the
-//   models it names run on now, then Send back (a subagent's brief or a launch), Run on 1 first (a
-//   launch of more than one node), Decline and Go. While a named model does not resolve, Go is
-//   blocked with a plain reason and Check again; Send back opens a notes field first. Change budget
-//   opens dollars and tokens fields, and the Budget line reads what Go will send. A launch (6F)
-//   leads with its numbers (`LaunchCard.ts`: nodes, the estimate, which is never a zero for an
-//   unknown, the budget, what Go covers), then the model each call site runs on and its arguments,
-//   folded.
-// - Criteria: the criteria and their judges, then Decline and Approve.
-//
-// Decline opens a reason field first. A request answered elsewhere while it showed leaves a closed
-// notice with its settled line. A child's escalated question (a mirror, ADR 0027) links to the child
-// that asked ("Open subagent", plan 6D). Hooks for browser automation: `data-testid` on the card
-// and its parts, `data-action` on every control.
-//
-// `RequestCardComponent` is the card as an `effect/ui` component: its props are the parent's
-// context and the composer's activity (`RequestCardProps`), and a change of either reaches its
-// update through a Subscription keyed on it (`ChangedContext`, `ChangedComposer`).
-
 import "./card.css";
 import {
   goBlockOf,
@@ -120,13 +84,11 @@ type H = Html.H<RequestCardMessage>;
 
 type CardChild = Child<RequestCardMessage>;
 
-/** The parts of a card body: what it shows, and its actions, primary last. */
 interface CardParts {
   readonly body: ReadonlyArray<CardChild>;
   readonly actions: ReadonlyArray<CardChild>;
 }
 
-/** A card's button, its action named by `data-action` for the judges. */
 const actionButton = (
   h: H,
   action: string,
@@ -145,7 +107,6 @@ const actionButton = (
     [label]
   );
 
-/** The digit a key names, 1 to 9, when no modifier is held. */
 const digitOf = (
   key: string,
   modifiers: {
@@ -235,7 +196,6 @@ const declineControls = (
           onClick: Option.some(
             RequestCardMessage.ClickedDecline({ approvalId })
           ),
-          // Not while a question's answers wait out their undo window: Undo first.
           isDisabled: !isAnswerable(model, approvalId),
         },
         "Decline"
@@ -266,11 +226,6 @@ const acceptButton = (
     label
   );
 
-/**
- * A budget raise (ADR 0047): the scope by its title, what it spent against its line and the line
- * proposed, then Decline and Approve. A raise is not a tool the thread runs, so it names no tool and
- * offers no standing yes.
- */
 const raiseBody = (
   model: Model,
   h: H,
@@ -367,7 +322,6 @@ interface MarkGlyph {
   readonly name: string;
 }
 
-/** The Phosphor glyphs of an option's mark, resting and picked. */
 const OPTION_MARKS: Readonly<
   Record<
     "radio" | "check",
@@ -384,29 +338,22 @@ const OPTION_MARKS: Readonly<
   },
 };
 
-/**
- * The mark an option leads with, so it reads as a choice on a phone too, where no digit follows it
- * (U-17): a radio for a question of one answer, a check box for one of several, filled once picked.
- */
 const optionMark = (h: H, multiSelect: boolean, isPicked: boolean) => {
   const { name, node } =
     OPTION_MARKS[multiSelect ? "check" : "radio"][
       isPicked ? "picked" : "resting"
     ];
 
-  return (
-    h.span
-      .attr("data-option-mark", multiSelect ? "check" : "radio")
-      .attr("data-picked", String(isPicked))
-      // Its top on the label's first line: the label's line is 1.25rem, the mark 1rem.
-      .class(
-        classNames(
-          "mt-(--space-0-5) flex shrink-0",
-          isPicked ? "text-accent-text" : "text-ink-3"
-        )
+  return h.span
+    .attr("data-option-mark", multiSelect ? "check" : "radio")
+    .attr("data-picked", String(isPicked))
+    .class(
+      classNames(
+        "mt-(--space-0-5) flex shrink-0",
+        isPicked ? "text-accent-text" : "text-ink-3"
       )
-      .children(glyph(h, node, name, "regular"))
-  );
+    )
+    .children(glyph(h, node, name, "regular"));
 };
 
 const optionButton = (
@@ -522,8 +469,6 @@ const questionBody = (
         "Next"
       );
 
-  // A question can be declined too (the model reads "The user declined to answer"), so a question
-  // the options do not fit always has a way out, even on the phone where the composer is hidden.
   const decline = declineControls(model, h, approvalId, forward);
 
   return Option.match(progress.activeQuestion, {
@@ -645,7 +590,6 @@ const questionBody = (
   });
 };
 
-/** The "Runs on" line of a brief or a launch: what the models it names resolve to now, as far as known. */
 const runsOn = (
   model: Model,
   request: PendingRequest
@@ -674,10 +618,6 @@ const runsOn = (
   });
 };
 
-/**
- * Why Go is blocked, with Check again; none when it is not, or when Decline or Send back took Go's
- * place.
- */
 const goBlockBar = (
   model: Model,
   h: H,
@@ -723,7 +663,6 @@ const goBlockBar = (
   );
 };
 
-/** A brief's or a launch's Send back: its notes field (required) and its two buttons. */
 const sendBackControls = (
   model: Model,
   h: H,
@@ -782,7 +721,6 @@ const sendBackControls = (
   };
 };
 
-/** Go, or Run on 1 first: held while the models are checked, blocked while one does not resolve. */
 const goButton = (
   model: Model,
   h: H,
@@ -811,7 +749,6 @@ const goButton = (
   );
 };
 
-/** A launch's call sites: each one's label, then its phase, model, access and count. */
 const callSitesList = (h: H, launch: WorkflowLaunch) => {
   const rows = callSiteRows(launch);
 
@@ -843,7 +780,6 @@ const callSitesList = (h: H, launch: WorkflowLaunch) => {
         );
 };
 
-/** A launch's arguments, folded behind "Arguments"; nothing for none. */
 const argsBlock = (h: H, launch: WorkflowLaunch) =>
   Option.match(argsText(launch.args), {
     onNone: () => null,
@@ -864,10 +800,6 @@ const argsBlock = (h: H, launch: WorkflowLaunch) =>
       ),
   });
 
-/**
- * The Budget line's value: what Go will send, the proposal's budget or the one the user set
- * (ADR 0047), so "No limit" shows only when no limit is what will run.
- */
 const budgetLineText = (
   model: Model,
   request: PendingRequest,
@@ -885,22 +817,15 @@ const budgetLineText = (
   );
 };
 
-/** A card's lines with its Budget line reading `text`. */
 const withBudgetLine = (
   lines: ReadonlyArray<CardLine>,
   text: string
 ): ReadonlyArray<CardLine> =>
   lines.map((line) => (line[0] === "Budget" ? ["Budget", text] : line));
 
-/**
- * The budget field of a subagent's brief or a workflow's launch (ADR 0047): Change budget opens
- * dollars and tokens fields from the proposal's budget, and Keep proposed closes them. Go sends
- * what they say; the proposal stays as its model wrote it.
- */
 const budgetControls = (model: Model, h: H, request: PendingRequest) => {
   const approvalId = request.record.id;
 
-  // Decline and Send back send no budget, so their fields take the field's place.
   if (
     !takesBudgetEdit(request.record, request.body) ||
     Option.contains(model.declining, approvalId) ||
@@ -1008,7 +933,6 @@ const budgetControls = (model: Model, h: H, request: PendingRequest) => {
     );
 };
 
-/** What the card shows of a brief or a launch before its block bar and its answer fields. */
 const briefFields = (
   model: Model,
   h: H,
@@ -1133,13 +1057,11 @@ const bodyOf = (model: Model, h: H, request: PendingRequest): CardParts =>
     Criteria: (body) => criteriaBody(model, h, request, body),
   });
 
-/** What the undo bar says: when the answers go, and what a due window waits for. */
 const undoTitle = (model: Model, state: "waiting" | "due"): string => {
   if (state !== "due") {
     return "Sending your answers in 3 seconds.";
   }
 
-  // Due and still here: connected, it waits for the answer on its way; offline, for Cairn.
   return model.hasClient
     ? "Sending your answers after the ones on their way."
     : "Sending your answers once Cairn is back.";
@@ -1192,10 +1114,6 @@ const failureBar = (model: Model, h: H): Option.Option<CardChild> =>
     )
   );
 
-/**
- * Why Go waits on the budget field: what it holds is not a budget. The field's own hint says so too,
- * but it scrolls with the body, and Go, disabled, never says why on a press.
- */
 const budgetBlockBar = (
   model: Model,
   h: H,
@@ -1222,11 +1140,6 @@ const budgetBlockBar = (
       )
   );
 
-/**
- * What the card says about its answer, pinned with its actions below the scrolling body so it is
- * always in view (U-5): why Go is blocked by a model or by the budget field, the undo bar, and why
- * the last answer did not go.
- */
 const statusOf = (
   model: Model,
   h: H,
@@ -1247,7 +1160,6 @@ const requestCard = (model: Model, h: H, request: PendingRequest) => {
     h,
     {
       tone: "waiting",
-      // No left rule on a request (the user, 2026-11-10); the status chip says it waits.
       rule: false,
       title: requestTitle(request.record, request.body),
       aside: [
@@ -1261,7 +1173,6 @@ const requestCard = (model: Model, h: H, request: PendingRequest) => {
             .attr("data-testid", "request-card-position")
             .class(classNames("tabular-nums text-ink-3", TYPE.small))
             .children(`${request.position}/${request.total}`),
-        // A child's question escalated to the user (ADR 0027): the way to the child that asked.
         request.record.mirrorOf === null
           ? null
           : h.a
@@ -1279,7 +1190,6 @@ const requestCard = (model: Model, h: H, request: PendingRequest) => {
       ],
       body: [
         h.div.class("flex min-w-0 flex-col gap-(--space-3)").children(
-          // Its edges shade while more lies past them (`card.css`), so a body that scrolls says so.
           h.div
             .attr("data-testid", "request-card-body")
             .attr("data-scroll-edges", "true")
@@ -1345,7 +1255,6 @@ const closedNotice = (model: Model, h: H) =>
         ),
   });
 
-/** The card in the composer's lane. */
 export const requestCardView = (h: H, model: Model) => {
   const request = shownRequest(model);
 
@@ -1354,40 +1263,33 @@ export const requestCardView = (h: H, model: Model) => {
     onSome: (shown) => requestCard(model, h, shown),
   });
 
-  return (
-    h.div
-      // Keyed, so drawing it before the composer never makes the composer's element anew.
-      .key("request-card")
-      .attr("data-slot", "request-card-slot")
-      // While a request shows, the composer gives the card its slot on the phone (card.css).
-      .attr("data-request-card-up", Option.isSome(request) ? "true" : "false")
-      .class("contents")
-      .children(
-        Option.isNone(request) && Option.isNone(model.closed)
-          ? null
-          : h.div
-              .attr("data-slot", "request-card-lane")
-              .class(
-                "chat-composer-lane relative z-20 w-full shrink-0 pt-(--space-2) max-sm:pb-[calc(env(safe-area-inset-bottom)+var(--space-3))]"
-              )
-              .children(
-                h.div
-                  .class(
-                    "mx-auto w-full max-w-(--chat-content-max-width) @4xl/chat:ps-18"
-                  )
-                  .children(content)
-              )
-      )
-  );
+  return h.div
+    .key("request-card")
+    .attr("data-slot", "request-card-slot")
+    .attr("data-request-card-up", Option.isSome(request) ? "true" : "false")
+    .class("contents")
+    .children(
+      Option.isNone(request) && Option.isNone(model.closed)
+        ? null
+        : h.div
+            .attr("data-slot", "request-card-lane")
+            .class(
+              "chat-composer-lane relative z-20 w-full shrink-0 pt-(--space-2) max-sm:pb-[calc(env(safe-area-inset-bottom)+var(--space-3))]"
+            )
+            .children(
+              h.div
+                .class(
+                  "mx-auto w-full max-w-(--chat-content-max-width) @4xl/chat:ps-18"
+                )
+                .children(content)
+            )
+    );
 };
 
-// Each document object a card's props carried, by the number its Subscription key names it by: the
-// thread's stream replaces a document only when it changes, so a new number means a new document.
 const documentNumbers = new WeakMap<object, number>();
 
 let nextDocumentNumber = 1;
 
-/** The Subscription dep that stands for a `cairn.approvals` document: one number per object. */
 const documentDep = (approvals: Schema.Json): Subscription.Dep => {
   if (!Predicate.isObject(approvals)) {
     return Predicate.isString(approvals) ||
@@ -1411,7 +1313,6 @@ const documentDep = (approvals: Schema.Json): Subscription.Dep => {
   return number;
 };
 
-/** The deps of the Subscription that tells the card its context changed. */
 const contextDeps = (
   props: RequestCardProps
 ): ReadonlyArray<Subscription.Dep> => [
@@ -1420,7 +1321,6 @@ const contextDeps = (
   props.hasClient,
 ];
 
-/** The deps of the Subscription that tells the card the composer's activity changed. */
 const composerDeps = (
   props: RequestCardProps
 ): ReadonlyArray<Subscription.Dep> => [
@@ -1429,20 +1329,12 @@ const composerDeps = (
   props.composer.sends,
 ];
 
-/** The key of the Subscription that sends `ChangedContext` for `props`. */
 export const contextSubscriptionKey = (props: RequestCardProps): string =>
   Subscription.keyOf("request-card/context", contextDeps(props));
 
-/** The key of the Subscription that sends `ChangedComposer` for `props`. */
 export const composerSubscriptionKey = (props: RequestCardProps): string =>
   Subscription.keyOf("request-card/composer", composerDeps(props));
 
-/**
- * The request card: the shown request of the open thread in the composer's lane. Its props are the
- * parent's context and the composer's activity; it emits `CarriedTypedWords` when a request closes
- * under words the user typed on it. Nothing of it is restored on Back: its timers and answers in
- * flight belong to the page that started them.
- */
 export const RequestCardComponent = Html.component({
   name: "RequestCard",
   props: RequestCardProps,

@@ -1,12 +1,6 @@
-// Thread launches in flight: one row per `thread.launch` from its first commit until the thread's
-// first message reaches the brain. Each row keeps the launch request and the phase it reached, so
-// boot resumes a launch a crash or a restart interrupted, step by step, without redoing a step
-// that already ran. Times are epoch milliseconds.
-
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 
-/** Creates `thread_launches`. */
 export const Launches0002 = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 

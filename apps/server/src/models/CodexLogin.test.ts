@@ -1,12 +1,3 @@
-// J-codex, offline (ADR 0037): pi-ai's real Codex flow and refresh against a fake OpenAI sign-in
-// (`FakeCodexAuth.ts`) that rotates the refresh token and revokes the grant on reuse. The device-code
-// sign-in reaches the store and shows the account; a refresh under the store's permit persists the
-// rotated token before anyone else reads it, so concurrent requests and a restarted brain never
-// present a spent token; a second brain refuses to refresh; cancel stores nothing, and a cancel that
-// lands while the credential is written still answers signed in; signing in and out forgets the
-// old login's health. The database is a temporary file and the lock a temporary path, never the
-// deployed ones.
-
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,18 +46,15 @@ const place = (): Place => {
   return {
     database: path.join(directory, "cairn.sqlite"),
     lock: path.join(directory, "state", "oauth.lock"),
-    // Never created: pi's file plays no part in Codex.
     authPath: path.join(directory, "pi", "auth.json"),
   };
 };
 
-/** Holds a sign-in's write inside its uninterruptible region until `release` is done. */
 interface WriteGate {
   readonly entered: Deferred.Deferred<true>;
   readonly release: Deferred.Deferred<true>;
 }
 
-/** The store, with every sign-in write held at `gate` first. */
 const gatedStore = (lock: string, gate: WriteGate) =>
   Layer.effect(
     OAuthStore,
@@ -86,10 +74,6 @@ const gatedStore = (lock: string, gate: WriteGate) =>
     })
   ).pipe(Layer.provide(OAuthStore.layerWith(lock)));
 
-/**
- * One brain's store, health and sign-in over `where`, alive as long as the caller's scope. `gate`
- * holds each sign-in write.
- */
 const brainAt = (
   where: Place,
   gate: Option.Option<WriteGate> = Option.none()
@@ -132,7 +116,6 @@ const brainAt = (
     }
   );
 
-/** The fake, with the global `fetch` sent to it for the scope's life. */
 const fakeAuth = (options: FakeCodexAuthOptions = {}) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
@@ -150,7 +133,6 @@ const fakeAuth = (options: FakeCodexAuthOptions = {}) =>
       })
   ).pipe(Effect.map(({ fake }) => fake));
 
-/** Runs a sign-in, approving the code as soon as it is shown. */
 const signInWith = (login: CodexLogin["Service"], fake: FakeCodexAuth) =>
   login.start.pipe(
     Stream.tap((step) =>
@@ -163,14 +145,12 @@ const signInWith = (login: CodexLogin["Service"], fake: FakeCodexAuth) =>
     Stream.runCollect
   );
 
-/** A step's tag, or a failure's reason. */
 const labelOf = (step: LoginProgress) =>
   Predicate.isTagged(step, "Failed") ? step.reason : step._tag;
 
 const tagsOf = (steps: ReadonlyArray<LoginProgress>) =>
   steps.map((step) => step._tag);
 
-/** Marks Codex failing with a revoked login, as a run's 401 would. */
 const markRevoked = (health: ModelHealth["Service"]) =>
   Effect.gen(function* () {
     yield* health.record(
@@ -222,7 +202,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
           }
         }
 
-        // No step carries a token.
         assert.notInclude(JSON.stringify(steps), "rt_");
         assert.strictEqual(yield* storedRefresh(brain.store), fake.log.current);
         assert.strictEqual(
@@ -230,7 +209,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
           FAKE_ACCOUNT.accountId
         );
 
-        // The model runtime sees Codex as available.
         const available = yield* Effect.promise(
           async () => await brain.models.getAvailable(CODEX_PROVIDER)
         );
@@ -243,7 +221,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
     "refreshes once for concurrent requests, under the store's permit",
     () =>
       Effect.gen(function* () {
-        // The sign-in's token is inside pi-ai's five-minute margin; a refreshed one is not.
         const fake = yield* fakeAuth({
           accessSeconds: 60,
           refreshedSeconds: 3600,
@@ -279,7 +256,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
     "persists the rotated token before release, so a restarted brain presents it",
     () =>
       Effect.gen(function* () {
-        // Every access token is inside the margin, so each brain's first request refreshes.
         const fake = yield* fakeAuth({ accessSeconds: 60 });
         const where = place();
 
@@ -425,7 +401,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
         Effect.forkChild
       );
 
-      // The first sign-in holds the slot once it shows its code.
       yield* Deferred.await(shown);
 
       const busy = yield* Stream.runCollect(brain.login.start).pipe(
@@ -440,7 +415,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
 
       assert.deepStrictEqual(tagsOf(steps), ["DeviceCode", "SignedIn"]);
 
-      // The slot is free again.
       assert.isFalse(yield* brain.login.cancel);
     }).pipe(Effect.scoped)
   );
@@ -474,7 +448,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
       Effect.gen(function* () {
         const where = place();
 
-        // The lock's folder cannot be made: its parent is a file. The store builds unavailable.
         writeFileSync(path.dirname(where.lock), "");
 
         const brain = yield* brainAt(where);
@@ -535,7 +508,6 @@ describe("the Codex sign-in against a fake OpenAI", () => {
       const refused = yield* login.logout.pipe(Effect.flip);
 
       assert.strictEqual(refused.reason, "unavailable");
-      // A refused logout changed no credential, so the health stays.
       assert.strictEqual(
         (yield* health.stateOf(CODEX_PROVIDER)).state,
         "failing"

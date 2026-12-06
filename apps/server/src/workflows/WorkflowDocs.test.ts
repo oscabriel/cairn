@@ -1,7 +1,3 @@
-// The ledger's pure rules: a proposed row decodes as the protocol's `WorkflowRecord` (S23, plain
-// JSON), the node cap's count, and the ledger check every judge runs. The envelope's checks are
-// WorkflowLaunch.test.ts's.
-
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
 import { WorkflowLaunch } from "@cairn/protocol/Policy";
 import type { Envelope } from "@cairn/protocol/Policy";

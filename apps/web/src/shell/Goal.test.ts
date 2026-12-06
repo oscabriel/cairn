@@ -1,9 +1,3 @@
-// The goal chip and panel (plan 6H): what they read from the thread's `cairn.goal` and approvals,
-// what they draw (the chip's count equal to the document's met criteria, each criterion's state,
-// judge and evidence, Met and Not met only on a user's criterion), what the controls send, and the
-// shell update's side of it (one mark per criterion at a time, a failed mark said, one side panel at
-// a time). The project thread's row in the sidebar counts its goal from the row's tally.
-
 import { rowId, shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import type { ShellSnapshot, ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";
@@ -70,7 +64,6 @@ const criterion = (
   changedAt: 10,
 });
 
-/** A goal of four criteria: a command met, a model's not met, the user's and another open. */
 const GOAL_DOC: Json = {
   objective: "Ship the parser",
   criteria: [
@@ -112,7 +105,6 @@ const shellOf = (threads: ReadonlyArray<ThreadShell>): ShellSnapshot => ({
   threads,
 });
 
-/** The goal's inputs for `open`, read the way the layout reads them. */
 const inputsOf = (
   open: number,
   docs: Readonly<Record<string, Json>>,
@@ -129,7 +121,6 @@ const describeSent = (message: Message): string =>
     ? `Mark:${message.criterionId}:${String(message.ok)}`
     : message._tag;
 
-/** Runs `steps` over the chip and the panel, drawn from `inputs` with the panel `goal`. */
 const runGoal = (
   inputs: Option.Option<GoalInputs>,
   goal: Partial<GoalPanelState>,
@@ -147,7 +138,6 @@ const runGoal = (
   );
 };
 
-/** The Messages the scene's views sent, each in a word. */
 const sentWords = (scene: DrawnScene): string =>
   sentBy(scene).map(describeSent).join(",");
 
@@ -192,7 +182,6 @@ describe("what the goal chip reads", () => {
   });
 
   it("counts the document's criteria, not the row's", () => {
-    // The row still says nothing is met (its tally arrives on its own); the chip reads the record.
     const stale = shellRow(GOAL_THREAD, {
       goal: Option.some({ total: 4, met: 0, failed: 0 }),
     });
@@ -261,7 +250,6 @@ describe("the goal chip and panel", () => {
         .toHaveAttribute("data-state", "open")
         .expect(row("c3"))
         .toHaveText(containing("Judged by You"))
-        // Only the user's criterion takes a mark; a command's and a model's are their runs'.
         .expect(Locator.testId("goal-mark-met"))
         .toHaveCount(1)
         .expect(inRow("c3", "goal-mark-met"))
@@ -332,7 +320,6 @@ describe("the goal chip and panel", () => {
       assert.strictEqual(sentWords(scene), "ClickedGoal");
     });
 
-    // A column beside the chat from lg, not modal.
     runGoal(goalInputs, {}, (scene) => {
       scene
         .expect(HtmlLocator.role("complementary", { name: "Goal" }))
@@ -344,7 +331,6 @@ describe("the goal chip and panel", () => {
       assert.strictEqual(sentWords(scene), "ClickedCloseGoal");
     });
 
-    // Under lg a modal sheet over a scrim, closed from its button and the scrim (U-12).
     runGoal(
       goalInputs,
       {},
@@ -453,7 +439,6 @@ describe("the shell's update for the goal panel", () => {
   });
 });
 
-/** Runs `steps` over the sidebar list on the project thread, its row's goal tally `goal`. */
 const runListWith = (
   goal: ThreadShell["goal"],
   steps: (scene: DrawnScene) => void

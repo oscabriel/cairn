@@ -1,8 +1,3 @@
-// The shell projector over recorded harness event sequences: each sequence's rows are written out
-// by hand from the field mapping (notes/server.md, "Shell store and the projector"); the debounce
-// commits at most one activity event per thread per 50 ms window and nothing when nothing changed;
-// and the boot reconcile repairs rows a lost event left wrong.
-
 import { threadStatus } from "@cairn/client-logic/ThreadState";
 import {
   ApprovalId,
@@ -78,7 +73,6 @@ import {
 } from "./ShellTestKit.ts";
 import { ThreadRows } from "./ThreadRows.ts";
 
-/** What the fake harness answers and how the test feeds it. */
 class FakeHarness extends Context.Service<
   FakeHarness,
   {
@@ -86,7 +80,6 @@ class FakeHarness extends Context.Service<
     readonly signals: PubSub.PubSub<ProjectorSignal>;
     readonly live: Ref.Ref<ReadonlyArray<LiveThreadState>>;
     readonly views: Ref.Ref<ReadonlyMap<ThreadId, ConversationView>>;
-    /** Every view (`watch`) and document (`document`) read, as `<kind>:<thread>`. */
     readonly reads: Ref.Ref<ReadonlyArray<string>>;
   }
 >()("cairn/server/shell/ShellProjector.test/FakeHarness") {}
@@ -148,7 +141,6 @@ const FakeLayer = Layer.effectContext(
           const view = (yield* Ref.get(views)).get(threadId);
 
           return Option.fromNullishOr(
-            // SAFETY: a view's documents are the seam's JSON, read back as the test wrote them.
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             view?.docs[kind] as JsonValue | undefined
           );
@@ -183,10 +175,8 @@ const run = <A, E>(
   body: Effect.Effect<A, E, Layer.Success<typeof TestLayer> | Scope.Scope>
 ) => body.pipe(Effect.scoped, Effect.provide(TestLayer));
 
-/** Whether the refusing sink refuses, and how many commits it was asked for since the last reset. */
 const refusal = { on: false, attempts: 0 };
 
-/** The real event sink, refusing every commit while `refusal.on` is set. */
 const RefusingSink = Layer.effect(
   EventSink,
   Effect.gen(function* () {
@@ -202,7 +192,6 @@ const RefusingSink = Layer.effect(
 
           refusal.attempts += 1;
 
-          // The spin this guards against never ends; stop it so the test fails instead of hanging.
           if (refusal.attempts > 50) {
             return Effect.die(
               "the projector kept committing to a refusing store"
@@ -227,10 +216,8 @@ const RefusingLayer = ShellProjector.layer.pipe(
   Layer.provideMerge(ShellTestLayer)
 );
 
-/** A thread whose row the projector cannot read: every read of it dies. */
 const BROKEN = testThreadId(3);
 
-/** The real rows, except thread 3's, whose every read dies. */
 const BrokenRows = Layer.effect(
   ThreadRows,
   Effect.gen(function* () {
@@ -257,7 +244,6 @@ const at = (seconds: number) =>
 
 const THREAD = testThreadId(1);
 
-/** A project and thread 1 (and more when asked) in the shell store. */
 const seedThreads = Effect.fnUntraced(function* (count = 1) {
   const sink = yield* EventSink;
   const project = createProject(1);
@@ -269,7 +255,6 @@ const seedThreads = Effect.fnUntraced(function* (count = 1) {
   }
 });
 
-/** Lets the projector's fibers take every event, then passes the window so every flush lands. */
 const settle = Effect.gen(function* () {
   for (let round = 0; round < 6; round += 1) {
     yield* Effect.yieldNow;
@@ -295,7 +280,6 @@ const shellOf = Effect.fnUntraced(function* (threadId: ThreadId) {
   return Option.getOrThrow(row).shell;
 });
 
-/** How many `thread.activity-updated` events the log holds for `threadId`. */
 const activityEvents = Effect.fnUntraced(function* (threadId: ThreadId) {
   const store = yield* EventStore;
   const latest = yield* store.latestSequence;
@@ -469,7 +453,6 @@ describe("the shell projector", () => {
       Effect.gen(function* () {
         yield* seedThreads(3);
 
-        // Thread 3's row is a value the projector cannot read: applying its event dies.
         yield* emit([
           RunStarted.make({
             threadId: BROKEN,
@@ -706,7 +689,6 @@ describe("the shell projector", () => {
 
           const shell = yield* shellOf(THREAD);
 
-          // The card (client-logic's pendingRequests) opens on the approval, so the row says so.
           assert.deepStrictEqual(
             Option.map(shell.pendingRuntimeRequest, (request) => request.id),
             Option.some(approval)
@@ -726,7 +708,6 @@ describe("the shell projector", () => {
 
           const question = ApprovalId.make("apr_question");
           const mirror = ApprovalId.make("esc-question");
-          // THREAD is the child; its parent is thread 2.
           const parent = testThreadId(2);
 
           yield* emit([
@@ -747,7 +728,6 @@ describe("the shell projector", () => {
           assert.deepStrictEqual(asking.pendingRuntimeRequest, Option.none());
           assert.strictEqual(asking.pendingCount, 0);
 
-          // A Claude slot's signal does not hide the question.
           yield* PubSub.publish(
             (yield* FakeHarness).signals,
             ProjectorSignals.waiting(THREAD, "none")
@@ -755,7 +735,6 @@ describe("the shell projector", () => {
           yield* settle;
           assert.strictEqual((yield* shellOf(THREAD)).waitingFor, "parent");
 
-          // Escalated: the child's record turns to the user, and the parent's mirror names it.
           yield* emit([
             RuntimeRequestUpdated.make({
               threadId: THREAD,
@@ -830,7 +809,6 @@ describe("the shell projector", () => {
         assert.strictEqual(row.waitingFor, "claude_slot");
         assert.deepStrictEqual(row.usageLimitResetAt, Option.some(at(7200)));
 
-        // A run that ends no longer waits for a slot.
         yield* emit([
           RunStarted.make({ threadId: THREAD, runId: run7, at: at(1) }),
           RunTerminal.make({
@@ -857,7 +835,6 @@ describe("the shell projector", () => {
           const fake = yield* FakeHarness;
           const sink = yield* EventSink;
 
-          // A first commit opens the window, so the next flush waits for it to close.
           yield* PubSub.publish(
             fake.events,
             MessageCommitted.make({
@@ -873,7 +850,6 @@ describe("the shell projector", () => {
             yield* Effect.yieldNow;
           }
 
-          // The launch ensures the thread: the projector loads the row as it stands now.
           yield* PubSub.publish(
             fake.events,
             ThreadEnsured.make({
@@ -887,7 +863,6 @@ describe("the shell projector", () => {
             yield* Effect.yieldNow;
           }
 
-          // Then the launch fails the thread before the window closes.
           yield* sink.commitCommand(
             ThreadActivityUpdate.make({
               commandId: testCommandId(901),
@@ -910,7 +885,6 @@ describe("the shell projector", () => {
             Option.some("the first send failed")
           );
 
-          // An event that sets other fields keeps the failure as well.
           yield* emit([QueueChanged.make({ threadId: THREAD, length: 1 })]);
 
           const queued = yield* shellOf(THREAD);
@@ -935,8 +909,6 @@ describe("the shell projector", () => {
           const fake = yield* FakeHarness;
           const before = yield* activityEvents(THREAD);
 
-          // Five messages 10 ms apart, each handled before the next arrives: the first commits at
-          // once, the other four wait for the window to close and commit together.
           for (let n = 1; n <= 5; n += 1) {
             yield* PubSub.publish(
               fake.events,
@@ -973,7 +945,6 @@ describe("the shell projector", () => {
             Option.some("message 5")
           );
 
-          // Usage and a repeated queue length change no row field.
           yield* emit([
             UsageUpdated.make({
               threadId: THREAD,
@@ -1110,7 +1081,6 @@ describe("the shell projector", () => {
           const sink = yield* EventSink;
           const projector = yield* ShellProjector;
 
-          // Thread 1's row says running, but its run ended while the brain was down.
           yield* sink.commitCommand(
             ThreadActivityUpdate.make({
               commandId: testCommandId(900),
@@ -1132,7 +1102,6 @@ describe("the shell projector", () => {
               runId: Option.some(RunId.make(9)),
               queueLength: 2,
               lastRunFailure: Option.none(),
-              // A subagent's question still with its parent: it waits for the parent, not the user.
               pendingApprovals: [
                 {
                   id: ApprovalId.make("apr_with_parent"),
@@ -1149,7 +1118,6 @@ describe("the shell projector", () => {
               runId: Option.some(RunId.make(10)),
               queueLength: 0,
               lastRunFailure: Option.none(),
-              // A question whose event a crash lost: the row names it from its record.
               pendingApprovals: [
                 {
                   id: ApprovalId.make("apr_boot"),
@@ -1201,13 +1169,11 @@ describe("the shell projector", () => {
               request.kind,
               DateTime.toEpochMillis(request.createdAt),
             ]),
-            // The card shows the approval before the older question, so the row names it.
             Option.some([ApprovalId.make("apr_boot_2"), "tool-call", 2000])
           );
           assert.strictEqual(waiting.pendingCount, 2);
           assert.strictEqual(ended.pendingCount, 0);
 
-          // A second reconcile finds nothing to change.
           assert.strictEqual((yield* projector.reconcile).patched, 0);
         })
       )
@@ -1225,8 +1191,6 @@ describe("the shell projector", () => {
           const projector = yield* ShellProjector;
           const reconciled = yield* ReconciledEnds;
 
-          // Both rows say running: each run failed, and pi-durable committed its end, but a kill
-          // landed before the projector flushed it.
           for (const threadId of [THREAD, testThreadId(2)]) {
             yield* sink.commitCommand(
               ThreadActivityUpdate.make({
@@ -1259,7 +1223,6 @@ describe("the shell projector", () => {
                 at: Option.some(at(30)),
               }),
             },
-            // pi-durable kept no time for thread 2's failure, and no words for it.
             {
               threadId: testThreadId(2),
               conversationId: ConversationId.make(2),
@@ -1278,7 +1241,6 @@ describe("the shell projector", () => {
             },
           ]);
 
-          // The brain was down an hour.
           yield* TestClock.setTime(DateTime.toEpochMillis(at(3600)));
           yield* projector.reconcile;
 
@@ -1294,7 +1256,6 @@ describe("the shell projector", () => {
             failed.lastError,
             Option.some(FAILURE_TEXT.provider_error)
           );
-          // Dated when it failed, so its duration leaves the downtime out.
           assert.deepStrictEqual(
             failed.latestRunCompletedAt,
             Option.some(at(30))
@@ -1308,14 +1269,12 @@ describe("the shell projector", () => {
             unknown.lastErrorClass,
             Option.some("unknown")
           );
-          // No time kept: the reconcile dates the end itself, and says so.
           assert.deepStrictEqual(
             unknown.latestRunCompletedAt,
             Option.some(at(3600))
           );
           assert.isTrue(yield* reconciled.has(testThreadId(2), at(3600)));
 
-          // A second reconcile finds nothing to change: a failure seen already stays as it is.
           yield* TestClock.adjust("1 minute");
           assert.strictEqual((yield* projector.reconcile).patched, 0);
         })
@@ -1348,7 +1307,6 @@ describe("the shell projector", () => {
             })
           );
 
-          // A failure kept from a run before this one (as under `afterFailedRun: "continue"`).
           yield* Ref.set(fake.live, [
             {
               threadId: THREAD,
@@ -1410,7 +1368,6 @@ describe("the shell projector", () => {
             })
           );
 
-          // The run failed within milliseconds: after its request, before the start's stamp.
           yield* Ref.set(fake.live, [
             {
               threadId: THREAD,
@@ -1487,7 +1444,6 @@ describe("the shell projector", () => {
   );
 });
 
-/** The run ends a harness kept, and every run the reconcile asked about. */
 const runEndsAsked = Ref.makeUnsafe<ReadonlyArray<string>>([]);
 
 const KeptRunEnds = Layer.succeed(RunEnds, {
@@ -1515,7 +1471,6 @@ describe("the boot reconcile over a harness that keeps run ends", () => {
         const projector = yield* ShellProjector;
         const reconciled = yield* ReconciledEnds;
 
-        // Thread 1's run 7 ended unseen; thread 2 is idle and has nothing to date.
         yield* sink.commitCommand(
           ThreadActivityUpdate.make({
             commandId: testCommandId(903),
@@ -1544,7 +1499,6 @@ describe("the boot reconcile over a harness that keeps run ends", () => {
   );
 });
 
-/** Thread 2, a subagent of thread 1, changed status; its parent's tally is `tally`. */
 const updated = (
   status: "working" | "waiting" | "settled",
   tally: typeof NO_SUBAGENTS
@@ -1557,7 +1511,6 @@ const updated = (
   });
 
 describe("a parent's tally of its subagents", () => {
-  /** Thread 2, a subagent of thread 1. */
   const seedChild = Effect.gen(function* () {
     const sink = yield* EventSink;
     const project = createProject(1);
@@ -1602,7 +1555,6 @@ describe("a parent's tally of its subagents", () => {
             failed: 1,
           });
 
-          // The tally is a cache like spend: it moves no `updatedAt`.
           const before = yield* activityEvents(THREAD);
 
           yield* emit([updated("settled", { ...NO_SUBAGENTS, failed: 1 })]);
@@ -1623,7 +1575,6 @@ describe("a parent's tally of its subagents", () => {
         Effect.gen(function* () {
           yield* seedChild;
 
-          // Settled, with its result still on the way: counted as working.
           yield* emit([updated("settled", { ...NO_SUBAGENTS, working: 1 })]);
           yield* emit([
             SubagentTallyUpdated.make({
@@ -1650,7 +1601,6 @@ describe("a parent's tally of its subagents", () => {
           const fake = yield* FakeHarness;
           const projector = yield* ShellProjector;
 
-          // The row says the child works; the registry, read at boot, says it settled.
           yield* emit([updated("working", { ...NO_SUBAGENTS, working: 1 })]);
 
           yield* Ref.set(
@@ -1701,7 +1651,6 @@ describe("a parent's tally of its subagents", () => {
   );
 });
 
-/** A user criterion in `cairn.goal`'s JSON, in `state`. */
 const criterion = (id: string, state: "open" | "met" | "failed") => ({
   id,
   text: `Criterion ${id}`,
@@ -1745,7 +1694,6 @@ describe("a goal thread's tally of its criteria", () => {
             counted.goal,
             Option.some({ total: 3, met: 1, failed: 0 })
           );
-          // The tally is a cache like the subagents': a verdict does not reorder the thread.
           assert.deepStrictEqual(counted.updatedAt, before.updatedAt);
 
           yield* emit([
@@ -1767,7 +1715,6 @@ describe("a goal thread's tally of its criteria", () => {
           const fake = yield* FakeHarness;
           const projector = yield* ShellProjector;
 
-          // The thread was running at the crash, so its goal can have moved past its row.
           yield* emit([
             RunStarted.make({ threadId: THREAD, runId: run7, at: at(1) }),
           ]);
@@ -1824,7 +1771,6 @@ describe("the boot reconcile's reads", () => {
           const busy = testThreadId(IDLE + 1);
           const goal = testThreadId(IDLE + 2);
 
-          // One thread running at the crash, one idle thread holding a goal.
           yield* emit([
             RunStarted.make({ threadId: busy, runId: run7, at: at(1) }),
             GoalUpdated.make({

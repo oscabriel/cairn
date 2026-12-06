@@ -1,14 +1,3 @@
-// The look catalogue (`/__look`, dev builds only): every primitive in every state, in the
-// one look (Stone revised) in dark or light, picked by the switch at its top or by `?theme=` in its
-// address. It is the page for the look rounds; it draws with the design tokens only, so a token
-// change shows here first.
-//
-// Each primitive has its section (`data-testid="look-<primitive>"`) and each state its specimen
-// (`data-look-state="<primitive>/<state>"`), so a judge or a screenshot can name one. Hover and
-// focus are shown without a pointer or a keyboard through the primitives' `data-hover` and
-// `data-focus` hooks. The production build never includes this page: its only entry is
-// `apps/web/index.html`.
-
 import { HOLD_LABELS, THREAD_LABELS } from "@cairn/client-logic/ThreadState";
 import { Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
@@ -42,33 +31,23 @@ import type { Tone } from "../Tone.ts";
 import { tooltipBubble } from "../Tooltip.ts";
 import { shellSpecimens } from "./ShellSpecimens.ts";
 
-/** A theme: the `dark` class or its absence. */
 export const Theme = Schema.Literals(["dark", "light"]);
 
-/** A theme. */
 export type Theme = typeof Theme.Type;
 
-/** The catalogue's state: the theme it draws in, and what its live specimens hold. */
 export const Model = Schema.Struct({
   theme: Theme,
-  /** The toggle chips that are pressed. */
   filters: Schema.Array(Schema.String),
-  /** Whether the live sheet is over the page: the kit's dialog, opened by its button. */
   isSheetOpen: Schema.Boolean,
-  /** The live disclosures that are open, by id. */
   openDisclosures: Schema.Array(Schema.String),
-  /** What the live field holds. */
   answer: Schema.String,
 });
 
-/** The catalogue's state. */
 export type Model = typeof Model.Type;
 
-/** What the catalogue's switch and live specimens send. */
 export const Message = UiSchema.TaggedEnum({
   ChoseTheme: { theme: Theme },
   ToggledFilter: { filter: Schema.String },
-  /** A still specimen was used; the catalogue shows states and keeps none. */
   IgnoredSpecimen: {},
   OpenedSheet: {},
   ClosedSheet: {},
@@ -76,18 +55,14 @@ export const Message = UiSchema.TaggedEnum({
   TypedAnswer: { value: Schema.String },
 });
 
-/** What the catalogue's switch and live specimens send. */
 export type Message = typeof Message.Type;
 
-/** The catalogue's props: the address's query, which names its first theme. */
 export const CatalogueProps = Schema.Struct({ search: Schema.String });
 
-/** The live sheet's dialog id. */
 const LIVE_SHEET_ID = "look-sheet-live";
 
 const decodeTheme = Schema.decodeUnknownOption(Theme);
 
-/** The catalogue as an address asks for it: `?theme=`, else dark. */
 export const initialOf = (search: string): Model => {
   const query = new URLSearchParams(search);
 
@@ -103,16 +78,12 @@ export const initialOf = (search: string): Model => {
   };
 };
 
-// ---------------------------------------------------------------------------------------------
-// Layout
-
 type H = Html.H<Message>;
 
 const HOVER = { "data-hover": "" };
 
 const FOCUS = { "data-focus": "" };
 
-/** One state of one primitive, captioned with the state's name. */
 const specimen = <R>(
   h: H,
   state: string,
@@ -131,7 +102,6 @@ const specimen = <R>(
 const SECTION_CLASS =
   "flex min-w-0 flex-col gap-(--space-4) rounded-(--radius-large) border border-stroke-1 bg-surface-sidebar p-(--space-4)";
 
-/** One primitive's section: its name and its specimens. */
 const section = <R>(
   h: H,
   id: string,
@@ -153,9 +123,6 @@ const section = <R>(
         )
         .children(...specimens)
     );
-
-// ---------------------------------------------------------------------------------------------
-// Specimens
 
 const buttonOf = (
   h: H,
@@ -550,7 +517,6 @@ const menus = (h: H) =>
     ]),
   ]);
 
-/** A positioned pane a contained sheet covers, with words under it. */
 const pane = (h: H, content: Child<Message>) =>
   h.div
     .class(
@@ -801,7 +767,6 @@ const banners = (h: H) =>
     true
   );
 
-/** A fold line's quiet counts, in the words the transcript's fold tally writes. */
 const counts = (h: H, words: string) =>
   h.span
     .class(classNames("tabular-nums text-ink-3", TYPE.small))
@@ -980,11 +945,6 @@ const meters = (h: H) =>
     ),
   ]);
 
-// ---------------------------------------------------------------------------------------------
-// The page
-
-// The shell's specimens are whole regions (a sidebar, a header, an overlay), so each takes the
-// section's full width rather than one cell of its grid.
 const shell = (h: H) =>
   h.section
     .attr("data-testid", "look-shell")
@@ -1036,7 +996,6 @@ const switches = (h: H, model: Model) =>
         )
     );
 
-/** The catalogue: the theme switch, then every primitive's section, in the chosen theme. */
 export const view = (h: H, model: Model) =>
   h.div
     .attr("data-look-catalogue", "")
@@ -1075,11 +1034,6 @@ export const view = (h: H, model: Model) =>
         )
     );
 
-/**
- * The catalogue: its switch sets the theme; its live specimens keep their state; its still ones
- * keep none. Whoever mounts it provides the attachments' Command Layers, over a connection and a
- * store, for the scratch overlay's composers.
- */
 export const Catalogue = Html.component({
   name: "LookCatalogue",
   props: CatalogueProps,

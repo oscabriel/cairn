@@ -1,23 +1,3 @@
-// The goal tools (briefs note section 3) as one extension, `cairn.goals`: `goal_criteria` proposes
-// criteria, `goal_check` lists the goal or queues a criterion's judge, and the `cairn.judge-run`
-// task judges. Both tools are the model's only (`callers: ["model"]`) and replay-safe.
-//
-// - `goal_criteria` writes a `criteria` approval (`call-<task id>`, so a rerun finds it) and returns
-//   at once: the user binds the criteria by accepting it, in the answering commit
-//   (`Verdicts.criteriaAnswered`), never the model. It refuses a model judge that cannot run: a
-//   named model that is not ready, or the Claude bridge, and a judge on the thread's own model,
-//   named or by naming none, which only the user may pick (ADR 0055). It always asks, whatever the
-//   thread's mode.
-// - `goal_check {criterion}` creates the judge run in one commit that also indexes it under the
-//   tool's task in `cairn.judge-runs`, so a rerun of the tool finds its run, and a criterion whose
-//   run is still going is not queued again. It returns "queued", never a verdict. Without a
-//   criterion it lists the goal. A `user` judge is the user's to mark; nothing is queued.
-//
-// A subagent's result goes to its parent, which accepts it (Cairn runs its brief's `done_when`
-// command when the child's run completes, and the result's note says the verdict, ADR 0055), so
-// both tools refuse in a child: goals live on the threads the user talks to, the project thread
-// first among them (2026-10-29).
-
 import { TaskId } from "@cairn/protocol/Ids";
 import type { ModelRef } from "@cairn/protocol/Models";
 import type { ToolExecutionApi, Tx } from "@earendil-works/pi-durable";
@@ -50,7 +30,6 @@ import type { JudgeFaults, JudgeModels } from "./JudgeRun.ts";
 import { judgeModelRefusal, judgeSpecOf } from "./ModelJudge.ts";
 import { MAX_CRITERIA } from "./Verdicts.ts";
 
-/** The extension's name in pi-durable's registry. */
 export const GOALS_EXTENSION = "cairn.goals";
 
 const BACKGROUND = {
@@ -133,26 +112,18 @@ const criteriaParameters = Type.Object({
   ),
 });
 
-/** Whether the calling conversation is a subagent. */
 const inChild = async (
   api: ToolExecutionApi,
   context: Parameters<ToolExecutionApi["agent"]>[0]
 ) => isLinked(await api.snapshot(ChildDoc, api.conversationId, context));
 
-/**
- * The first of `items` (unsettled index items of one criterion) whose judge run can still settle
- * it. An item whose task is gone, or ended without its completing commit (a fault, or boot's crash
- * accounting, `CrashLimit.ts`), can never settle on its own: it is settled here at `now`, in the asking commit,
- * so the criterion is queued afresh rather than waiting on it for good. Table reads: call it
- * before the commit's first table write.
- */
 const liveRunOf = async (
   tx: Tx,
   items: ReadonlyArray<JudgeRunItemState>,
   now: number
 ): Promise<Option.Option<JudgeRunItemState>> => {
   for (const item of items) {
-    // oxlint-disable-next-line no-await-in-loop -- one task read per unsettled item, in order
+    // oxlint-disable-next-line no-await-in-loop
     const task = await tx.task(piTaskId(TaskId.make(item.taskId)));
 
     const live =
@@ -170,10 +141,6 @@ const liveRunOf = async (
   return Option.none();
 };
 
-/**
- * The goals extension over `models` (the model judge's resolver and caller) and `faults`, running
- * its Effects through `run`.
- */
 export const goalsExtension = (
   models: JudgeModels,
   faults: JudgeFaults,
@@ -181,12 +148,6 @@ export const goalsExtension = (
 ): CairnExtension => {
   const JudgeRun = judgeRunTask(models, faults, run);
 
-  /**
-   * Why a model judge cannot run on a thread on `threadModel`; none when it can. A named model must
-   * be ready and may not be the Claude bridge; one naming none would run on the thread's own and is
-   * refused (ADR 0055). `by` says who named the model:
-   * the thread's model may not propose itself, while a bound criterion's model is the user's pick.
-   */
   const judgeCannotRun = async (
     spec: string | null,
     threadModel: Option.Option<ModelRef>,
@@ -371,7 +332,7 @@ export const goalsExtension = (
           continue;
         }
 
-        // oxlint-disable-next-line no-await-in-loop -- one judge at a time, refusing at the first
+        // oxlint-disable-next-line no-await-in-loop
         const refusal = await judgeCannotRun(
           proposal.judge.spec,
           Option.fromUndefinedOr(agent.model),

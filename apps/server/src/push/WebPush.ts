@@ -1,11 +1,3 @@
-// Ported from cairn-v1, apps/server/src/webpush.ts at 1a5cd4a (itself spike 10's sender). Kept: Web
-// Push with WebCrypto only, no `web-push` dependency: RFC 8291 `aes128gcm` in one record of 4096
-// octets ended by the 0x02 delimiter, the RFC 8292 VAPID JWT signed ES256 (WebCrypto's ECDSA
-// signature already is the JWS `r || s` form), `vapid t=..., k=...`, and key pairs in `web-push`'s
-// format. Changed: an Effect service over `HttpClient`; the JWT's `exp` comes from `Clock`; the salt
-// and the sender's ephemeral key pair come from `PushEntropy`, so a test can replay RFC 8291's
-// Appendix A byte for byte; the push service's answer is returned, never thrown.
-
 import type { PushSubscriptionInput } from "@cairn/protocol/Push";
 import {
   Clock,
@@ -21,7 +13,6 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { Vapid } from "./Vapid.ts";
 import type { VapidKeys } from "./Vapid.ts";
 
-/** Web Push could not encrypt, sign or deliver a message. Nothing reached the device. */
 export class WebPushError extends Schema.TaggedError<WebPushError>()(
   "WebPushError",
   {
@@ -35,47 +26,32 @@ export class WebPushError extends Schema.TaggedError<WebPushError>()(
   }
 ) {}
 
-/** The record size every push uses (one record, RFC 8188). */
 export const RECORD_SIZE = 4096;
 
-/** The longest plaintext one record holds: the record minus the delimiter and the GCM tag. */
 export const MAX_PLAINTEXT_BYTES = RECORD_SIZE - 1 - 16;
 
-/** How long a VAPID JWT is valid for; RFC 8292 caps it at 24 hours. */
 export const VAPID_TOKEN_LIFETIME = Duration.hours(12);
 
-/** How long a push service may take to answer before the send fails. */
 const SEND_TIMEOUT = Duration.seconds(15);
 
-/** How long a refused push's body may take to read, after its headers came within the send timeout. */
 const BODY_READ_TIMEOUT = Duration.seconds(2);
 
-/** A device's push subscription: its endpoint and its keys, as the browser gave them. */
 export type PushTarget = PushSubscriptionInput;
 
-/** The per-message randomness RFC 8291 needs: a salt and the sender's ephemeral ECDH key pair. */
 export interface SenderKeys {
-  /** 16 random octets. */
   readonly salt: Uint8Array<ArrayBuffer>;
-  /** The ephemeral public key, an uncompressed P-256 point (65 octets). */
   readonly publicKey: Uint8Array<ArrayBuffer>;
-  /** The ephemeral private key, usable for ECDH `deriveBits`. */
   readonly privateKey: CryptoKey;
 }
 
-/** What `PushEntropy.draw` yields for one message. */
 export type DrawSenderKeys = Effect.Effect<SenderKeys, WebPushError>;
 
-/** How a push service answered one POST. */
 export interface PushResponse {
   readonly status: number;
-  /** The start of the body of a refusal, for the log; empty on success. */
   readonly body: string;
 }
 
-/** Per-send options. */
 export interface SendOptions {
-  /** How long the push service may hold the message for an offline device. */
   readonly ttlSeconds: number;
   readonly urgency: "very-low" | "low" | "normal" | "high";
 }
@@ -84,11 +60,9 @@ const encoder = new TextEncoder();
 
 const { subtle } = globalThis.crypto;
 
-/** base64url without padding to bytes. */
 export const fromBase64Url = (text: string): Uint8Array<ArrayBuffer> =>
   new Uint8Array(Buffer.from(text, "base64url"));
 
-/** Bytes to base64url without padding. */
 export const toBase64Url = (bytes: Uint8Array): string =>
   Buffer.from(bytes).toString("base64url");
 
@@ -141,16 +115,11 @@ const hkdf = (
     );
   });
 
-/** The x and y coordinates of an uncompressed P-256 point, base64url, for a JWK. */
 const pointCoordinates = (point: Uint8Array) => ({
   x: toBase64Url(point.slice(1, 33)),
   y: toBase64Url(point.slice(33, 65)),
 });
 
-/**
- * Sender keys from known values: a private scalar `d` and its public point, both base64url, and a
- * salt. Tests use it to replay RFC 8291's example; the default `PushEntropy` draws fresh ones.
- */
 export const senderKeysFrom = (input: {
   readonly privateKey: string;
   readonly publicKey: string;
@@ -178,7 +147,6 @@ export const senderKeysFrom = (input: {
     return { salt: fromBase64Url(input.salt), publicKey, privateKey };
   });
 
-/** Fresh sender keys: 16 random octets of salt and a new ephemeral P-256 key pair. */
 const drawSenderKeys: DrawSenderKeys = Effect.gen(function* () {
   const pair = yield* encryptStep(
     async () =>
@@ -193,23 +161,18 @@ const drawSenderKeys: DrawSenderKeys = Effect.gen(function* () {
     )
   );
 
-  // oxlint-disable-next-line automation/no-ambient-nondeterminism -- RFC 8291's salt must come from a CSPRNG; tests replace it through `PushEntropy`
+  // oxlint-disable-next-line automation/no-ambient-nondeterminism
   const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
 
   return { salt, publicKey, privateKey: pair.privateKey };
 });
 
-/** Where each message's salt and ephemeral key pair come from; fresh randomness unless replaced. */
 export const PushEntropy = Context.Reference<{
   readonly draw: DrawSenderKeys;
 }>("cairn/server/push/WebPush/PushEntropy", {
   defaultValue: () => ({ draw: drawSenderKeys }),
 });
 
-/**
- * RFC 8291: `plaintext` encrypted for `target` as one `aes128gcm` record with the sender's keys.
- * Fails when the plaintext does not fit one record or a key is unusable.
- */
 export const encryptPayload = Effect.fn("WebPush.encryptPayload")(function* (
   target: PushTarget,
   plaintext: Uint8Array<ArrayBuffer>,
@@ -296,10 +259,6 @@ export const encryptPayload = Effect.fn("WebPush.encryptPayload")(function* (
 
 const signStep = crypto("WebPush.sign", "sign the VAPID token");
 
-/**
- * RFC 8292: the `Authorization` header for a push to `endpoint`: a JWT for the endpoint's origin,
- * expiring `VAPID_TOKEN_LIFETIME` after `nowMillis`, signed with the VAPID private key.
- */
 export const vapidAuthorization = Effect.fn("WebPush.vapidAuthorization")(
   function* (endpoint: string, vapid: VapidKeys, nowMillis: number) {
     const publicKey = fromBase64Url(vapid.publicKey);
@@ -355,15 +314,9 @@ export const vapidAuthorization = Effect.fn("WebPush.vapidAuthorization")(
   }
 );
 
-/** Sends encrypted, VAPID-signed messages to push services. */
 export class WebPush extends Context.Service<
   WebPush,
   {
-    /**
-     * POSTs `message` (JSON text) to the subscription's push service. Answers with the service's
-     * status whatever it is; fails only when nothing came back (network, timeout) or the message
-     * could not be encrypted or signed.
-     */
     send(
       target: PushTarget,
       message: string,
@@ -371,7 +324,6 @@ export class WebPush extends Context.Service<
     ): Effect.Effect<PushResponse, WebPushError>;
   }
 >()("cairn/server/push/WebPush") {
-  /** Needs `Vapid` and an `HttpClient`. */
   static readonly layerNoDeps = Layer.effect(
     WebPush,
     Effect.gen(function* () {
@@ -435,8 +387,6 @@ export class WebPush extends Context.Service<
           ? ""
           : yield* response.value.text.pipe(
               Effect.map((full) => full.slice(0, 200)),
-              // The send timeout ended with the headers; a body that never comes must not hold
-              // the delivery (T36).
               Effect.timeoutOption(BODY_READ_TIMEOUT),
               Effect.map(Option.getOrElse(() => "")),
               Effect.orElseSucceed(() => "")
@@ -449,7 +399,6 @@ export class WebPush extends Context.Service<
     })
   );
 
-  /** Over the global `fetch`. Needs `Vapid`. */
   static readonly layer = WebPush.layerNoDeps.pipe(
     Layer.provide(FetchHttpClient.layer)
   );

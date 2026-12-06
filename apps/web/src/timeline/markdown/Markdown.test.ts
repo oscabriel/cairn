@@ -245,7 +245,6 @@ describe("incremental parse", () => {
   });
 });
 
-/** The fastest of five parses of `count` unmatched brackets, closed and not, in ms. */
 const fastestParse = (count: number): number => {
   const brackets = "[".repeat(count);
 
@@ -264,8 +263,6 @@ const fastestParse = (count: number): number => {
 };
 
 describe("unmatched brackets", () => {
-  // A ratio, not a wall-clock limit, so a loaded machine cannot fail it: four times the brackets
-  // take about four times as long in linear time and sixteen times in quadratic time.
   it("parse in linear time: 4x the brackets take well under 16x as long", () => {
     const small = fastestParse(10_000);
     const large = fastestParse(40_000);

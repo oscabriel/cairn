@@ -1,20 +1,3 @@
-// The user's side of a goal (ADR 0026, briefs note section 3), from the host: `setCriteria` binds a
-// thread's objective and criteria directly (`goal.setCriteria`, `decidedBy` user), and `mark` records
-// the user's own verdict on a criterion a `user` judge decides (`goal.mark`). Both commit through the
-// verdict writer (`Verdicts.ts`) in one host commit on the thread's conversation.
-//
-// The rules the model's `goal_criteria` keeps hold here too: a subagent's thread has no goal (its
-// parent accepts its result, ADR 0055), `verification`
-// judges wait for phase 4, and a `model` judge must be able to run now: a model it names must be
-// ready and not the Claude bridge, and one that names none, which would run on the thread's own
-// model and grade its own work, is refused (`ModelJudge.ts`). The user may name the thread's own
-// model for a judge here: that is the user's pick. The user would otherwise only learn it when the
-// judge refused to run.
-//
-// The rules live once, over a goal host (`goalBookOver`): pi-durable's store (the deployed brain),
-// or the scripted harness's goals (`ScriptedGoalBook.ts`), so a judge over the scripted brain binds,
-// refuses and marks as the deployed brain does, through the same verdict writer.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { ConversationId as ProtocolConversationId } from "@cairn/protocol/Ids";
 import type { ModelRef } from "@cairn/protocol/Models";
@@ -42,7 +25,6 @@ import {
 } from "./Verdicts.ts";
 import type { BindInput, MarkOutcome } from "./Verdicts.ts";
 
-/** A goal change failed; `reason` says what the caller can do. */
 export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
   message: Schema.String,
   threadId: Schema.String,
@@ -53,11 +35,9 @@ export class GoalError extends Schema.TaggedError<GoalError>()("GoalError", {
     "unavailable",
     "store_failed",
   ]),
-  /** The input field at fault, for `invalid_input`. */
   field: Schema.OptionFromNullOr(Schema.String),
 }) {}
 
-/** The user's mark on one criterion a `user` judge decides. */
 export interface MarkInput {
   readonly threadId: ThreadId;
   readonly criterionId: string;
@@ -72,7 +52,6 @@ const failure = (
   field: Option.Option<string> = Option.none()
 ) => new GoalError({ message, threadId, reason, field });
 
-/** A store call failed: unavailable while the Harness closes, a store failure otherwise. */
 const storeFailed = (threadId: ThreadId) => (cause: DurableCallError) =>
   failure(
     threadId,
@@ -80,7 +59,6 @@ const storeFailed = (threadId: ThreadId) => (cause: DurableCallError) =>
     `Changing the goal of thread ${threadId} failed: ${cause.message}. Nothing changed; retry.`
   );
 
-/** A thread the brain does not hold. */
 export const missing = (threadId: ThreadId) =>
   failure(
     threadId,
@@ -88,44 +66,32 @@ export const missing = (threadId: ThreadId) =>
     `Thread ${threadId} does not exist in the brain. Refresh and pick a thread that does.`
   );
 
-/** A thread as its goal reads it: whether it is a subagent, and the model it runs on. */
 export interface GoalThread<Key> {
-  /** Where the host finds the thread's goal again. */
   readonly key: Key;
   readonly child: boolean;
   readonly model: Option.Option<ModelRef>;
 }
 
-/** Where goals live: pi-durable's store, or the scripted harness's. */
 export interface GoalHost<Key> {
-  /** The thread; none when the brain does not hold it. */
   readonly threadOf: (
     threadId: ThreadId
   ) => Effect.Effect<Option.Option<GoalThread<Key>>, GoalError>;
-  /** The model a model judge's named spec resolves to now, or why it is not ready. */
   readonly resolveJudge: (
     threadId: ThreadId,
     spec: string
   ) => Effect.Effect<Result.Result<ModelRef, string>, GoalError>;
-  /** Binds criteria in one commit, through the verdict writer. */
   readonly bind: (
     threadId: ThreadId,
     key: Key,
     input: BindInput
   ) => Effect.Effect<BindOutcome, GoalError>;
-  /** Records the user's mark in one commit, through the verdict writer. */
   readonly mark: (
     input: MarkInput,
     key: Key
   ) => Effect.Effect<MarkOutcome, GoalError>;
 }
 
-/**
- * The goal service's rules over a host: `GoalBook.layer` runs them over pi-durable's store, and
- * `ScriptedGoalBook` over the scripted harness's goals.
- */
 export const goalBookOver = <Key>(host: GoalHost<Key>): GoalBook["Service"] => {
-  /** The thread, refused when the brain does not hold it or it is a subagent. */
   const threadOf = Effect.fn("GoalBook.threadOf")(function* (
     threadId: ThreadId
   ) {
@@ -146,7 +112,6 @@ export const goalBookOver = <Key>(host: GoalHost<Key>): GoalBook["Service"] => {
     return found.value;
   });
 
-  /** Refuses a judge that cannot run: verification, or a model judge whose model cannot answer now. */
   const checkJudge = Effect.fn("GoalBook.checkJudge")(function* (
     threadId: ThreadId,
     model: Option.Option<ModelRef>,
@@ -170,7 +135,6 @@ export const goalBookOver = <Key>(host: GoalHost<Key>): GoalBook["Service"] => {
 
     const named = judgeSpecOf(proposal.judge.spec);
 
-    // A judge that names no model runs on the thread's own (ADR 0043).
     const resolved = yield* Option.match(named, {
       onNone: () =>
         Effect.succeed(
@@ -189,7 +153,6 @@ export const goalBookOver = <Key>(host: GoalHost<Key>): GoalBook["Service"] => {
       return yield* failure(threadId, "invalid_input", resolved.failure, field);
     }
 
-    // The user sets these criteria, so a model they name is their pick, the thread's own included.
     const refusal = judgeModelRefusal(
       resolved.success,
       Option.isSome(named) ? "user" : "none",
@@ -257,17 +220,13 @@ export const goalBookOver = <Key>(host: GoalHost<Key>): GoalBook["Service"] => {
   return { setCriteria, mark };
 };
 
-/** The goal service the RPC handlers call. */
 export class GoalBook extends Context.Service<
   GoalBook,
   {
-    /** Binds the thread's criteria as the user gave them, replacing the goal's list. */
     setCriteria(input: SetCriteriaInput): Effect.Effect<void, GoalError>;
-    /** Records the user's verdict on a criterion its user judge decides. */
     mark(input: MarkInput): Effect.Effect<MarkOutcome, GoalError>;
   }
 >()("cairn/server/verdicts/GoalBook") {
-  /** Over the root's `Brain` and `ModelSpecs`. */
   static readonly layerNoDeps = Layer.effect(
     GoalBook,
     Effect.gen(function* () {
@@ -285,7 +244,6 @@ export class GoalBook extends Context.Service<
           )
         );
 
-      /** The thread's conversation, its subagent link and its model. */
       const threadOf = Effect.fn("GoalBook.readThread")(function* (
         threadId: ThreadId
       ) {
@@ -395,12 +353,10 @@ export class GoalBook extends Context.Service<
     })
   );
 
-  /** Over `ModelSpecs.layerNoDeps`; the root gives `Brain` and the catalog's sources. */
   static readonly layer = GoalBook.layerNoDeps.pipe(
     Layer.provide(ModelSpecs.layerNoDeps)
   );
 
-  /** For brains with no goals at all, which refuse every change as unavailable. */
   static readonly layerOff = Layer.succeed(
     GoalBook,
     GoalBook.of({

@@ -1,8 +1,3 @@
-// `reach.list` and `artifact.revoke` over the stubs, as `Handlers.ts` layers them: the list answers
-// what `ReachLister` gives; revoke answers nothing on success, `NotFound` for an unknown artifact,
-// `Unavailable` when porch's config cannot be read, and `Internal` (without the cause) when the
-// store fails.
-
 import { ArtifactId } from "@cairn/protocol/Reach";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { assert, describe, it } from "@effect/vitest";
@@ -26,7 +21,6 @@ const storeDown = new ArtifactsError({
   reason: "store",
 });
 
-/** Fails every revoke with `failure`; with none, a revoke is not expected. */
 const artifactsFailing = (
   failure: Option.Option<ArtifactNotFound | ArtifactsError | PorchError>
 ) =>

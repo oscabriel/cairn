@@ -123,7 +123,6 @@ describe("served names", () => {
     expect(piToolName("mcp__custom-tools__edit", tools)).toStrictEqual(
       Option.some("edit")
     );
-    // The served MCP server answers exact names only, so Claude Code never calls this one.
     expect(
       Option.isNone(piToolName("mcp__custom-tools__Edit", tools))
     ).toBeTruthy();

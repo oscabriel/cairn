@@ -1,10 +1,3 @@
-// The connection mark (GLOSSARY "Connection mark"): the chat header's one quiet word for a socket
-// that is not live, a spinner in the waiting tone and its word: Connecting on the page's first dial,
-// Reconnecting while it dials again or waits to, Catching up while the shell stream brings the page
-// current. While the page is live the mark stays in the document, visually hidden, so browser
-// automation and the durability page can wait for Live; its `data-state` is the connection state's
-// tag (`connection/Reconnect.ts`).
-
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
 
@@ -15,10 +8,8 @@ import { classNames } from "../ui/ClassNames.ts";
 import { statusGlyph } from "../ui/Glyph.ts";
 import { TONE_TEXT } from "../ui/Tone.ts";
 
-/** The word read out while the page is live, when the mark is visually hidden. */
 export const LIVE_WORD = "Connected";
 
-/** The mark's word for a connection state; none while the page is live. */
 export const connectionWord = (state: ConnectionState): Option.Option<string> =>
   ConnectionState.match(state, {
     Connecting: ({ attempt }) =>
@@ -28,7 +19,6 @@ export const connectionWord = (state: ConnectionState): Option.Option<string> =>
     Backoff: () => Option.some("Reconnecting"),
   });
 
-/** The connection mark for `connection`, drawn in the chat header. */
 export const connectionMark = <Msg>(h: Html.H<Msg>, connection: Connection) => {
   const word = connectionWord(connection.state);
 

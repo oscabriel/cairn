@@ -1,12 +1,3 @@
-// The deployed composition builds each stateful service once. The memo map keeps one instance per
-// constructor reference (ADR 0034), so the hazard is a second constructor of a stateful service: a
-// factory called twice (`Database.layer(options)`, `PiDurableBrain(...)`), which compiles and
-// gives the brain two instances that disagree, a health store the brain records into and another
-// the login RPCs reset, or a second connection to `cairn.sqlite`. This builds `MainLayer`, the
-// layer `main.ts` runs, with fakes at its edges, through a memo map that records every context a
-// constructor built, and counts each service's distinct instances. A second `Database.layer` given
-// to `MainLayer` fails it.
-
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,16 +40,10 @@ import { GoalBook } from "./verdicts/GoalBook.ts";
 import { WorkflowPushes } from "./workflows/WorkflowPushes.ts";
 import { ChildWorkspaces } from "./workspaces/ChildWorkspaces.ts";
 
-// The composition builds the brain's own pi setup: an empty one, never the user's.
 isolatePiSetup();
 
-/** The memo map's brand, which `Layer.MemoMap` declares and Effect does not export. */
 const MEMO_MAP = "~effect/Layer/MemoMap";
 
-/**
- * A memo map that hands every build to `inner` and records each context a constructor built, keyed
- * by service key: one distinct value per constructor run.
- */
 const countingMemoMap = (
   inner: Layer.MemoMap,
   built: Map<string, Set<unknown>>
@@ -88,9 +73,6 @@ const countingMemoMap = (
 
 const dataDir = mkdtempSync(path.join(os.tmpdir(), "cairn-composition-"));
 
-// The edges `main.ts` gives the real machine, faked: the porch and units, the pi tools, the bridge,
-// Executor, the identity rules and the settings. The models are the faux model behind the
-// picker's catalog, as a judge brain runs them.
 const Composed = MainLayer(
   withCatalog(FauxModels.layer({ tokensPerSecond: 50, settings: {} }))
 ).pipe(
@@ -113,10 +95,6 @@ const Composed = MainLayer(
   Layer.provide(NodeServices.layer)
 );
 
-/**
- * The services whose state two instances would split: stores with memory, outboxes, the one
- * database and the brain itself. Each must be built exactly once.
- */
 const STATEFUL = [
   Database,
   ModelHealth,
@@ -142,12 +120,7 @@ const STATEFUL = [
   PiModelSource,
 ] as const;
 
-/**
- * Services built more than once on purpose: each later layer decorates the one before it, and only
- * the last reaches the handlers.
- */
 const DECORATED: ReadonlySet<string> = new Set([
-  // `SessionHello.layer`, then the models' defaults and the push key over it.
   "cairn/server/rpc/SessionHandlers/SessionHello",
 ]);
 
@@ -171,8 +144,6 @@ describe("the deployed composition", () => {
           );
         }
 
-        // Any other Cairn service built twice is a second instance too, unless it decorates
-        // itself. Effect's own bookkeeping keys (`effect/...`) are not services.
         const twice = [...built.keys()].filter(
           (key) =>
             key.startsWith("cairn/") &&

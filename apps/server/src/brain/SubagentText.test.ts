@@ -1,7 +1,3 @@
-// The transcript reads the brain's inputs by their words (client-logic's `brainInputText`): these
-// cases hold that reading to the renderers here, so a change to a wake's, a question's, a brief's or
-// a nudge's words that the transcript would no longer recognise fails in this file.
-
 import { brainInputText } from "@cairn/client-logic/TimelineEntries";
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import { assert, describe, it } from "@effect/vitest";

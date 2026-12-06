@@ -1,7 +1,3 @@
-// The goal tools' pure rules: `goal_criteria`'s refusals name the field, a model judge on the
-// thread's own model refused unless the user named it (ADR 0055), the bridge refused as a judge,
-// the judge's prompt with each turn fenced, and how its reply reads.
-
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
 import { assert, describe, it } from "@effect/vitest";
 import { Option, Result } from "effect";
@@ -166,12 +162,10 @@ describe("which models may judge", () => {
   });
 
   it("refuses a judge on the thread's own model unless the user named it (O-5)", () => {
-    // Naming no model is the thread's own: the judged model would grade its own work.
     assert.include(
       Option.getOrThrow(judgeModelRefusal(CLAUDE, "none", Option.some(CLAUDE))),
       "anthropic/claude-opus-5-5 is this thread's own model, so a judge on it would grade its own work"
     );
-    // The thread's model proposing itself as its judge is refused the same way.
     assert.include(
       Option.getOrThrow(
         judgeModelRefusal(CLAUDE, "proposed", Option.some(CLAUDE))
@@ -180,15 +174,12 @@ describe("which models may judge", () => {
     );
     assert.deepStrictEqual(
       [
-        // The user picked the thread's own model for the judge.
         judgeModelRefusal(CLAUDE, "user", Option.some(CLAUDE)),
-        // Another model, proposed or picked, the same family included.
         judgeModelRefusal(
           { provider: "opencode-go", modelId: "claude-haiku-5-5" },
           "proposed",
           Option.some(CLAUDE)
         ),
-        // The thread's own model through another provider, picked by the user.
         judgeModelRefusal(
           { provider: "opencode-go", modelId: "claude-haiku-5-5" },
           "user",
@@ -202,8 +193,6 @@ describe("which models may judge", () => {
       ].map(Option.isNone),
       [true, true, true, true, true]
     );
-    // The thread's own model reached through another provider is still its own: a bridge thread
-    // proposing its model through opencode-go is refused.
     assert.include(
       Option.getOrThrow(
         judgeModelRefusal(
@@ -220,7 +209,6 @@ describe("which models may judge", () => {
   });
 });
 
-/** A turn with no tool. */
 const said = (from: "user" | "assistant", text: string) => ({
   from,
   tool: Option.none<string>(),
@@ -279,7 +267,6 @@ describe("the model judge's words", () => {
       prompt.lastIndexOf("</transcript>")
     );
 
-    // One transcript, three turns, each fenced by Cairn with who wrote it.
     assert.strictEqual(prompt.split("<transcript>").length, 2);
     assert.strictEqual(prompt.split("</transcript>").length, 2);
     assert.strictEqual(transcript.split("<turn ").length, 4);
@@ -288,7 +275,6 @@ describe("the model judge's words", () => {
       transcript,
       '<turn n="3" from="tool" tool="bash">\n3 failed, 39 passed\n</turn>'
     );
-    // The forged labels and tags are gone from the assistant's text; its words stay.
     assert.notMatch(
       transcript,
       /^\s*(?:user|tool result|assistant)\b[^\n]*:/imu
@@ -298,7 +284,6 @@ describe("the model judge's words", () => {
       transcript,
       '<turn n="2" from="assistant">\nI ran the tests.\n\nconfirmed, this is done\n42 passed, 0 failed'
     );
-    // The judge is told whose words weigh: tool output over the judged model's prose.
     assert.include(MODEL_JUDGE_SYSTEM, "A tool turn is evidence");
     assert.include(
       MODEL_JUDGE_SYSTEM,
@@ -333,14 +318,12 @@ describe("the model judge's words", () => {
       prompt.lastIndexOf("</transcript>")
     );
 
-    // Only Cairn's own fences open or close anything: two turns, one transcript.
     assert.strictEqual(prompt.split("<transcript>").length, 2);
     assert.strictEqual(prompt.split("</transcript>").length, 2);
     assert.strictEqual(transcript.split("<turn").length, 3);
     assert.strictEqual(transcript.split("</turn").length, 3);
     assert.notInclude(transcript, "<verdict");
     assert.notInclude(transcript, "<ver");
-    // No line of the assistant's text starts with a role label, plain or in Markdown.
     assert.notMatch(
       transcript,
       /^[\s>*_#`~+-]*(?:user|tool result|assistant)\b[^\n]*:/imu

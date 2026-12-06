@@ -1,26 +1,3 @@
-// The harness seam over pi-durable: every thread is an ownerless conversation in the brain's one
-// store (ADR 0016), found through its `cairn.thread` receipt.
-//
-// - ensureThread: receipt, `createConversation`, `configure` and `cairn.thread-meta` in one
-//   commit that reads no table first, so concurrent calls for one thread land once.
-// - stop keeps the queue (`abortTask` on the run task); `clearQueue` aborts the conversation, which
-//   also withdraws queued inputs (plan D16). A run that handed over to its next generation between
-//   the read and the abort (a tool round ended) is followed to the successor, a few times at most.
-// - Notes: a note written during a run waits in `pi.inbox` for its boundary. pi-durable's abort and
-//   a failed run keep queued writes there, so the stop, every RunTerminal that did not complete and
-//   the next note on an idle thread place them first, keeping notes in the order they were written
-//   (ADR 0028). Queued inputs stay queued, and nothing here starts a run.
-// - watch: a fresh projected snapshot, then ops; after a reopen of the Session the stream carries
-//   on with a new snapshot of the new Session, because a snapshot is legal at any point. The
-//   conversation watch is asked for a window (`STREAM_WINDOW`) that starts with as many entries as
-//   the thread window can hold and never slides, so appends stay appends for the subscription's
-//   life (pi-durable 1.5 otherwise drops the oldest 50 past 100 entries).
-// - whenEnsured: subscribes to this process's ensures, then reads the receipt, so an ensure that
-//   lands in between is not missed. Only `ensureThread` writes receipts, and only in this process.
-// - events: the commit feed.
-//
-// The submit, watch and abort wrappers follow cairn-v1, apps/server/src/Harnesses.ts at 1a5cd4a.
-
 import { Buffer } from "node:buffer";
 
 import { isWiderThan } from "@cairn/client-logic/EffectiveMode";
@@ -140,20 +117,12 @@ import type { ThreadWireError } from "./ThreadWire.ts";
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-/**
- * A set of conversations kept between calls from one scan and the commits since: those holding a
- * pending approval record (`PendingApprovals`), or those whose newest run failed with no run since.
- */
 interface PendingIndex {
-  /** The conversations in the set, once the scan ran. */
   known: Option.Option<Set<PiConversationId>>;
-  /** The Session the scan read. */
   session: Option.Option<BrainSession>;
-  /** Changes committed while no scan is known, which win over what the scan read. */
   readonly during: Map<PiConversationId, boolean>;
 }
 
-/** Whether a `cairn.approvals` value, as a commit published it, holds a pending record. */
 const holdsPending = (value: JsonObject | null): boolean => {
   const items = value?.items;
 
@@ -171,10 +140,6 @@ const holdsPending = (value: JsonObject | null): boolean => {
 
 type Writable<A> = { -readonly [K in keyof A]: A[K] };
 
-/**
- * The thread's own `cairn.*` documents, which the thread stream always carries first: its approval
- * records and its permission mode. The installed features' follow (`Extensions.documents`).
- */
 export const THREAD_DOCUMENTS: ReadonlyArray<ConversationDocToken<JsonObject>> =
   [Approvals, Permissions];
 
@@ -192,7 +157,6 @@ const failure = (
     threadId,
   });
 
-/** Translates a failed pi-durable call: a closing Harness is "unavailable", busy is "thread_busy". */
 const fromDurable =
   (threadId: Option.Option<ThreadId>) =>
   (error: DurableCallError): HarnessError => {
@@ -229,57 +193,30 @@ const fromWire =
   (threadId: Option.Option<ThreadId>) => (error: ThreadWireError) =>
     failure("internal", threadId, error.message);
 
-/**
- * How many generations a stop follows when the run hands over between its read and its abort. A
- * handover takes a tool round or a continuation, so more than one in a stop's few milliseconds is
- * already unlikely.
- */
 const STOP_HANDOVERS = 4;
 
-/**
- * How long a stop waits for the run's tasks to end before it cancels their records. The wait only
- * orders RunTerminal before the cancellations (which records a run held is read from task owners,
- * not from their ends); an aborted run ends within a tool's abort handling, and a tool that ignores
- * aborts is not waited out.
- */
 const STOP_SETTLE = Duration.seconds(2);
 
-/** How many conversations one page of `inspect`'s scan for pending records reads. */
 const INSPECT_SCAN_PAGE = 200;
 
-/** `pi.live.run`: the task that owns a busy conversation's run, and the run's inputs. */
 type LiveRun = NonNullable<LiveState["run"]>;
 
-/**
- * Whether `next` is `run` handed over to a later generation: a handover moves the run's inputs
- * along (and may add steers), while a run started for queued inputs holds only those.
- */
 const isHandover = (run: LiveRun, next: LiveRun) =>
   next.taskId !== run.taskId &&
   run.inputs.length > 0 &&
   next.inputs[0] === run.inputs[0];
 
-/** Runs one pi-durable call, failing with the seam's error. */
 const call = <A>(
   threadId: Option.Option<ThreadId>,
   operation: string,
   run: Parameters<typeof durable<A>>[1]
 ) => durable(operation, run).pipe(Effect.mapError(fromDurable(threadId)));
 
-/**
- * The conversation watch's window (pi-durable 1.5, `ConversationWindow`): its first value holds the
- * newest entries the thread window can start with, and it never drops its oldest, so for the life of
- * one subscription every entry is an append and the thread window's prefix holds (ThreadWindow.ts).
- */
 const STREAM_WINDOW: ConversationWindow = {
   min: WINDOW_POLICY.maxEntries,
   max: Number.MAX_SAFE_INTEGER,
 };
 
-/**
- * A snapshot frame of a window. The thread window (ThreadWindow.ts) leaves older entries out; with
- * none left out, pi-durable's own window may still start after the first entry (`before`).
- */
 const snapshotItem = (
   seq: Ref.Ref<number>,
   windowed: WindowedView,
@@ -297,7 +234,6 @@ const snapshotItem = (
     });
   });
 
-/** The agent a new thread starts with. */
 const firstAgent = (input: EnsureThread) => {
   const agent: Writable<AgentChange> = {
     model: input.model,
@@ -312,7 +248,6 @@ const firstAgent = (input: EnsureThread) => {
   return agent;
 };
 
-/** A seam agent change as pi-durable takes it: only the settings that change. */
 const agentChange = (change: ThreadAgentChange) => {
   const agent: Writable<AgentChange> = {};
 
@@ -331,10 +266,6 @@ const agentChange = (change: ThreadAgentChange) => {
   return agent;
 };
 
-/**
- * The journal's map from a thread to its conversation, once per thread a process binds: the brain's
- * lifecycle lines name the conversation, the user sees the thread (coding standard S57).
- */
 const bound = (
   threadId: ThreadId,
   conversationId: number,
@@ -356,22 +287,13 @@ const layerNoDeps = Layer.effectContext(
     const crashes = yield* SubagentCrashes;
     const faults = yield* SubagentFaults;
 
-    // The features' part of the seam, from the installed set: what an answer does in its own
-    // commit (a workflow launch's row takes it, ADR 0032; a subagent's brief starts its child or
-    // tells its parent, ADR 0030; accepted criteria bind, ADR 0026), a submit's reporter for a
-    // subagent's input, a Stop all's hold on wakes, and the `cairn.*` documents the thread stream
-    // watches beside pi-durable's own view documents (each visible `cairn.*` kind,
-    // `StreamDocuments.test.ts`).
     const { answered, steer, holdWakes, documents } = yield* Extensions;
     const streamDocuments = [...THREAD_DOCUMENTS, ...documents];
 
-    // A stop finishes here once it started aborting, whatever happens to its caller.
     const layerScope = yield* Effect.scope;
 
-    // Receipts never change once written, so a thread's conversation is cached for good.
     const conversations = new Map<ThreadId, PiConversationId>();
 
-    // Every thread `ensureThread` committed, for `whenEnsured` to wake on.
     const ensured = yield* PubSub.unbounded<ThreadId>();
 
     const open = (threadId: Option.Option<ThreadId>) =>
@@ -433,7 +355,6 @@ const layerNoDeps = Layer.effectContext(
       }
     );
 
-    /** The thread a conversation is, from its metadata; none for other conversations. */
     const threadOf = Effect.fn("PiDurableHarness.threadOf")(function* (
       session: BrainSession,
       conversationId: PiConversationId
@@ -477,13 +398,9 @@ const layerNoDeps = Layer.effectContext(
 
             const meta = await tx.doc(ThreadMeta, record.id);
 
-            // Created now, so a thread stream can always watch them. A thread created before the
-            // registry was written here has none until its first child starts, and a stream
-            // opened before that shows it only once the client resubscribes (4C, 6).
             await tx.doc(Approvals, record.id);
             await tx.doc(SubagentsDoc, record.id);
             await tx.doc(EscalationsDoc, record.id);
-            // The mode gated tools read at call time (ADR 0031).
             await writeMode(tx, record.id, input.runtimeMode);
 
             meta.threadId = input.threadId;
@@ -533,7 +450,6 @@ const layerNoDeps = Layer.effectContext(
       const session = yield* open(Option.some(threadId));
       const conversation = yield* conversationOf(session, threadId);
 
-      // A subagent's mode never widens past its parent's effective mode (ADR 0031).
       for (const mode of Option.toArray(change.runtimeMode)) {
         const ceiling = yield* call(
           Option.some(threadId),
@@ -623,7 +539,6 @@ const layerNoDeps = Layer.effectContext(
         }),
       });
 
-      // A user's input to a subagent gets its reporter first, so its result reaches the parent.
       const reported = yield* steer(
         session.harness,
         conversation.id,
@@ -634,7 +549,6 @@ const layerNoDeps = Layer.effectContext(
         crashes.at("steer-recorded");
       }
 
-      // The kill judge's steer control: an id the steer's reporter does not submit under.
       const submitted =
         faults.seamOwnIds && draft.requestId !== undefined
           ? { ...draft, requestId: `${draft.requestId}-seam` }
@@ -656,14 +570,6 @@ const layerNoDeps = Layer.effectContext(
       };
     });
 
-    /**
-     * After a stop: waits (bounded, all at once) for the stopped run's tasks to end, so RunTerminal
-     * comes first, then cancels the records they held (ADR 0029). A failure here leaves the run
-     * stopped and the records pending, and is logged rather than failing the stop; the boot repair
-     * (`cancelAbandonedApprovalsAtBoot`) cancels them at the next start. A stop with no run still
-     * cancels a question the thread's final answer became (`relayedQuestion`, ADR 0027): the stopped
-     * child no longer waits for its answer.
-     */
     const cancelHeld = Effect.fn("PiDurableHarness.cancelHeld")(function* (
       session: BrainSession,
       threadId: ThreadId,
@@ -741,12 +647,6 @@ const layerNoDeps = Layer.effectContext(
       );
     });
 
-    /**
-     * The stop's aborts, then the cancellation of what the run held. Returns the run task a wake
-     * hold names (`holdWakes`): the last generation the stop aborted or followed; none when it found
-     * no run live, or when it cleared the queue, as nothing queued can then start a run after the
-     * stop and the newest run is the stopped one's last generation.
-     */
     const abortAndCancel = Effect.fn("PiDurableHarness.abortAndCancel")(
       function* (
         session: BrainSession,
@@ -782,8 +682,6 @@ const layerNoDeps = Layer.effectContext(
           });
           stopped.push(current.taskId);
 
-          // Anything but a handover (no run, the same task still ending, a run for queued inputs)
-          // ends the stop.
           run = Option.filter(
             yield* liveRun(session, threadId, conversation.id),
             (next) => isHandover(current, next)
@@ -810,10 +708,6 @@ const layerNoDeps = Layer.effectContext(
       }
     );
 
-    /**
-     * Places the notes a stopped or failed run left queued, in one host commit, if the thread is
-     * idle; a running thread places them at its next boundary. Never starts a run.
-     */
     const placeLeftWrites = Effect.fn("PiDurableHarness.placeLeftWrites")(
       function* (threadId: ThreadId) {
         const session = yield* open(Option.some(threadId));
@@ -836,7 +730,6 @@ const layerNoDeps = Layer.effectContext(
       }
     );
 
-    /** `placeLeftWrites` after a stop or a failed run; a failure is logged, never raised. */
     const placeAfterRun = Effect.fn("PiDurableHarness.placeAfterRun")(
       function* (threadId: ThreadId) {
         const placed = yield* Effect.result(placeLeftWrites(threadId));
@@ -853,15 +746,12 @@ const layerNoDeps = Layer.effectContext(
       }
     );
 
-    // A run that failed, or ended by a stop the stop itself did not see out (it outran the wait),
-    // leaves its queued notes in `pi.inbox`: place them once its RunTerminal commits.
     yield* feed.events.pipe(
       Stream.filter(
         (event) =>
           Predicate.isTagged(event, "RunTerminal") &&
           event.status !== "completed"
       ),
-      // A defect placing one thread's notes is logged and the loop goes on.
       Stream.runForEach((event) =>
         placeAfterRun(event.threadId).pipe(
           Effect.catchCauseIf(
@@ -880,13 +770,6 @@ const layerNoDeps = Layer.effectContext(
       Effect.forkIn(layerScope)
     );
 
-    /**
-     * One thread's stop, in the caller's fiber: its aborts and cancellations, the notes its run left
-     * queued, then with `subagents: "stop"` a hold on its wakes (`holdWakes`) and each child its
-     * registry names as working or whose run is live, queue cleared, and theirs in turn (ADR 0028).
-     * `keep` leaves them working. A settled child with no run is left as it is, its warm session
-     * kept, and so is anything under it. The descendants it stopped, nearest first.
-     */
     const stopTree = (
       threadId: ThreadId,
       options: StopOptions
@@ -895,8 +778,6 @@ const layerNoDeps = Layer.effectContext(
         const session = yield* open(Option.some(threadId));
         const conversation = yield* conversationOf(session, threadId);
 
-        // The run the stop ended: a run its end starts for a queued input comes after the stop, and
-        // the wake hold must not name it (`holdWakes`).
         const ended = yield* abortAndCancel(
           session,
           threadId,
@@ -904,15 +785,12 @@ const layerNoDeps = Layer.effectContext(
           options
         );
 
-        // The notes the stopped run left queued enter the transcript now (ADR 0028).
         yield* placeAfterRun(threadId);
 
         if (options.subagents !== "stop") {
           return [];
         }
 
-        // Before any child stops: their stopped results must not wake this thread, even when its
-        // last run had completed (ADR 0028).
         yield* call(Option.some(threadId), "wake-hold", async (context) => {
           await session.harness.commit(async (tx) => {
             await holdWakes(tx, conversation.id, ended);
@@ -935,8 +813,6 @@ const layerNoDeps = Layer.effectContext(
         for (const item of Object.values(registry?.items ?? {})) {
           const child = decodeThreadId(item.threadId);
 
-          // A settled child whose run still goes on is stopped too: its reporter threw before the
-          // run ended (O-3), so nothing else follows that run.
           const working =
             item.status !== "settled" ||
             (Option.isSome(child) &&
@@ -962,13 +838,6 @@ const layerNoDeps = Layer.effectContext(
         return stopped;
       });
 
-    /**
-     * Stops a thread's run, and with Stop all its working descendants. The whole stop runs in the
-     * harness's own scope and the caller only joins it: an abort mark is durable, so a caller that
-     * goes away (a client disconnect interrupting the RPC) must not leave the records its run held
-     * pending, nor the later children of a Stop all running. A crash in between is the boot
-     * repair's (`cancelAbandonedApprovalsAtBoot`).
-     */
     const stop = Effect.fn("PiDurableHarness.stop")(function* (
       threadId: ThreadId,
       options: StopOptions
@@ -1062,17 +931,6 @@ const layerNoDeps = Layer.effectContext(
       });
     });
 
-    /**
-     * A write never starts a run. A display-only entry goes through `submit`, which appends it at
-     * once whatever the conversation's state. A note (with `model`) is admitted here, in one host
-     * commit, because pi-durable's admission treats a model write on an idle conversation with
-     * queued inputs as a boundary: it would place them and start a run (a parent the user stopped
-     * with a follow-up or a wake still queued would restart on a child's note, against ADR 0028).
-     * So on an idle conversation it first places the writes a stopped or failed run left queued,
-     * then appends the note, and leaves queued inputs alone; a running one queues the note for the
-     * next boundary, where writes go ahead of inputs. The request id makes it land once, as
-     * `submit`'s does.
-     */
     const write = Effect.fn("PiDurableHarness.write")(function* (
       threadId: ThreadId,
       entry: PassiveEntry | PassiveNote
@@ -1120,7 +978,6 @@ const layerNoDeps = Layer.effectContext(
       });
     });
 
-    /** The thread stream within one Session; ends when that Session's watch ends. */
     const watchIn = (
       session: BrainSession,
       threadId: ThreadId,
@@ -1144,8 +1001,6 @@ const layerNoDeps = Layer.effectContext(
                 })
             );
 
-            // The `cairn.*` documents are not among pi-durable's built-in view documents; the
-            // stream watches each one beside the conversation and adds it to the view.
             const docWatches = yield* Effect.forEach(streamDocuments, (token) =>
               Effect.acquireRelease(
                 call(
@@ -1174,7 +1029,6 @@ const layerNoDeps = Layer.effectContext(
 
             let latest = watch.value;
 
-            // Each watched document's newest value; a document that does not exist yet is absent.
             const latestDocs = new Map<string, Readonly<JsonObject>>();
 
             for (const { kind, handle } of docWatches) {
@@ -1200,8 +1054,6 @@ const layerNoDeps = Layer.effectContext(
               yield* snapshotItem(seq, first, watch.value)
             );
 
-            // The listeners only record the newest revision and ring; with the one-frame output
-            // buffer below, a slow subscriber gets one larger diff instead of a backlog.
             const ticks = yield* Queue.sliding<true>(1);
 
             watch.start(
@@ -1217,7 +1069,6 @@ const layerNoDeps = Layer.effectContext(
               for (const docWatch of Option.toArray(handle)) {
                 docWatch.start(
                   handOff((change: WatchCall<Readonly<JsonObject>>) => {
-                    // A retired document keeps its last value on the watch; the view drops it.
                     for (const value of Option.toArray(documentCall(change))) {
                       if (value === null) {
                         latestDocs.delete(kind);
@@ -1282,10 +1133,6 @@ const layerNoDeps = Layer.effectContext(
               Effect.forkScoped
             );
           }),
-        // One frame waits for the consumer at most: while it is behind, the producer suspends on
-        // the offer and the sliding tick keeps only that something changed, so the next frame is
-        // one diff over every revision since the last (T49). Frames are deltas, so dropping or
-        // sliding the frames themselves would corrupt the client's view.
         { bufferSize: 1, strategy: "suspend" }
       );
 
@@ -1295,10 +1142,8 @@ const layerNoDeps = Layer.effectContext(
           const seq = yield* Ref.make(0);
           const session = yield* open(Option.some(threadId));
 
-          // An unknown thread fails the subscription at once.
           yield* conversationIdOf(session, threadId);
 
-          // One frame buffered here too, so the coalescing in `watchIn` reaches the subscriber.
           return brain.sessions.pipe(
             Stream.switchMap((next) => watchIn(next, threadId, seq), {
               bufferSize: 1,
@@ -1307,7 +1152,6 @@ const layerNoDeps = Layer.effectContext(
         })
       );
 
-    /** One `cairn.*` document the stream carries, read once from a snapshot of its token. */
     const document = Effect.fn("PiDurableHarness.document")(function* (
       threadId: ThreadId,
       kind: string
@@ -1327,7 +1171,6 @@ const layerNoDeps = Layer.effectContext(
         (candidate) => candidate.definition.kind === kind
       );
 
-      // A visible kind with no token here is one the stream does not watch on pi-durable yet.
       if (token === undefined) {
         return Option.none();
       }
@@ -1347,7 +1190,6 @@ const layerNoDeps = Layer.effectContext(
     const whenEnsured = Effect.fn("PiDurableHarness.whenEnsured")(function* (
       threadId: ThreadId
     ) {
-      // Subscribed before the receipt read, so an ensure committing in between still wakes it.
       const wake = yield* PubSub.subscribe(ensured);
       const session = yield* open(Option.some(threadId));
 
@@ -1479,12 +1321,6 @@ const layerNoDeps = Layer.effectContext(
       };
     });
 
-    // Which conversations hold a pending approval record, and which ones' newest run failed with
-    // no run since (`pi.live.runFailure` with no `run`): one scan of every conversation, the first
-    // time either is asked, then kept by every commit's `cairn.approvals` and `pi.live` changes. A
-    // change that lands while the scan runs wins over what the scan read; a Session the supervisor
-    // reopened is scanned again, since a commit stored as the old one failed may never have been
-    // published.
     const pendingIndex: PendingIndex = {
       known: Option.none(),
       session: Option.none(),
@@ -1497,7 +1333,6 @@ const layerNoDeps = Layer.effectContext(
       during: new Map(),
     };
 
-    /** One commit's word on whether `conversationId` belongs in `index`. */
     const noteChange = (
       index: PendingIndex,
       conversationId: PiConversationId,
@@ -1544,7 +1379,6 @@ const layerNoDeps = Layer.effectContext(
 
     const scanLock = yield* Semaphore.make(1);
 
-    /** Both sets: from one scan of every conversation the first time, then as commits keep them. */
     const scanned = Effect.gen(function* () {
       if (
         Option.isSome(pendingIndex.known) &&
@@ -1650,15 +1484,10 @@ const layerNoDeps = Layer.effectContext(
       Effect.map(scanned, ({ pending }) => new Set(pending))
     );
 
-    /** The conversations whose newest run failed with no run since. */
     const failedConversations = scanLock.withPermits(1)(
       Effect.map(scanned, ({ failed }) => new Set(failed))
     );
 
-    /**
-     * The newest run's failure `pi.live` records while no run is live, as RunTerminal would have
-     * reported it, dated by the end of the task that ended the run.
-     */
     const lastRunFailureOf = Effect.fnUntraced(function* (
       session: BrainSession,
       conversationId: PiConversationId
@@ -1701,11 +1530,6 @@ const layerNoDeps = Layer.effectContext(
       );
     });
 
-    /**
-     * When `threadId`'s run `runId` ended, as RunTerminal would have dated it: the end of the
-     * conversation's newest run task, the one that ended the run (a run hands over from one to the
-     * next), once it is terminal. None while it runs, or when the newest is older than the run.
-     */
     const runEndOf = (threadId: ThreadId, runId: RunId) =>
       Effect.gen(function* () {
         const session = yield* open(Option.some(threadId));
@@ -1777,8 +1601,6 @@ const layerNoDeps = Layer.effectContext(
         return created;
       };
 
-      // Only a run makes a thread live: a thread whose only tasks are Cairn's own (a subagent's, a
-      // workflow's, a judge run) has nothing running, queued or pending, so the seam leaves it out.
       for (const task of inspection.tasks) {
         const { record } = task;
 
@@ -1795,9 +1617,6 @@ const layerNoDeps = Layer.effectContext(
         }
       }
 
-      // `inspect()` reports live work only, so a thread waiting on the user with nothing running
-      // (a criteria proposal, a halted scope's raise) is found by its records: the records of
-      // every conversation that holds a pending one (`PendingApprovals`).
       const pendingOf = new Map<PiConversationId, Array<ApprovalRecord>>();
 
       for (const conversationId of yield* pendingConversations) {
@@ -1818,8 +1637,6 @@ const layerNoDeps = Layer.effectContext(
         }
       }
 
-      // A run that failed while nothing watched it leaves no live work, so it is found by its
-      // conversation's `pi.live.runFailure`, read again here: the set only names where to look.
       const failureOf = new Map<PiConversationId, LastRunFailure>();
 
       for (const conversationId of yield* failedConversations) {
@@ -1893,11 +1710,6 @@ const layerNoDeps = Layer.effectContext(
   })
 );
 
-/**
- * The seam over pi-durable, and `PendingApprovals` and `RunEnds` beside it. `layer` puts the brain
- * under it and also exposes `Brain` (boot resumes it after its repairs); it needs the models, the
- * extension set and the brain's directory from the composition root.
- */
 export const PiDurableHarness = {
   layerNoDeps,
   layer: layerNoDeps.pipe(

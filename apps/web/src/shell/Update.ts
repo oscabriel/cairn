@@ -1,24 +1,3 @@
-// The shell's update. The rail picks a project and opens its project thread, or a new draft
-// in that project when it has none; a row opens its thread; the foot opens the usage and settings pages; the phone's sheet closes on any navigation.
-// A refresh asks first, then launches the new project thread with `replaces` and opens it. The
-// scratch overlay shows and hides on Cmd+J or Ctrl+J without losing its thread; its turns are the
-// composer's (U-16), which hands back the thread its first message launched, and Clear deletes it.
-// Every overlay is a dialog (`ui/Sheet.ts`) that moves focus in and out and takes its own
-// Escape; the shell keeps only whether each is open. The work panel shows and
-// hides from the header, keeps its state across threads but starts each thread's child groups at
-// their first page, and stops one child at a time; a child shows Stopping until its row is at rest.
-// The goal panel shows and hides from the header's goal chip (one side panel at a time: opening it
-// closes the work panel, and the other way round), and sends one mark per criterion at a time.
-// The rail's + bubble opens the add-project picker: a folder already a project selects it, any
-// other is made a project and selected once the shell shows it. A project the draft hero's picker
-// chooses is selected on the rail, and a thread a draft launched is followed once its row arrives.
-// The "Previous" fold reads the selected project's earlier project threads whenever the project
-// or its project thread changes, and opens one read only (ADR 0048). The project and thread menus
-// open rename and remove dialogs whose commands go straight to the brain; removing the project
-// the open thread is in goes back to the hero. The keys (`Keys.ts`, ADR 0050) open a new thread as
-// ADR 0048 says and walk the rows the sidebar draws; the clock's ticks, the rows and the route keep
-// the visits and the favicon's number current (`Visits.ts`).
-
 import { newThreadOpens } from "@cairn/client-logic/ProjectThread";
 import { resolveAdjacentThreadId } from "@cairn/client-logic/Sidebar";
 import { LINEAGE_PAGE } from "@cairn/client-logic/ThreadLineage";
@@ -94,17 +73,14 @@ import type {
 } from "./Model.ts";
 import { routedThreadIdOf, syncVisits } from "./Visits.ts";
 
-/** The usage page's path. */
 export const USAGE_PATH = usageHref();
 
-/** A step's next model, the Commands it issues and the event it tells the root. */
 export interface UpdateReturn {
   readonly model: Model;
   readonly commands?: ReadonlyArray<ShellCommand> | undefined;
   readonly event?: Events | undefined;
 }
 
-/** A step that tells the root nothing: the context told, or a request the root made. */
 export interface InformReturn {
   readonly model: Model;
   readonly commands?: ReadonlyArray<ShellCommand> | undefined;
@@ -117,7 +93,6 @@ const routedThreadId = (context: ShellContext): Option.Option<string> =>
     ? Option.some(context.route.params.threadId)
     : Option.none();
 
-/** True while a child's row still has a run or a request: a Stop asked of it has not shown yet. */
 const isStillLive = (context: ShellContext, threadId: string): boolean =>
   Option.exists(context.shell, (shell) =>
     shell.threads.some((thread) => {
@@ -131,7 +106,6 @@ const isStillLive = (context: ShellContext, threadId: string): boolean =>
     })
   );
 
-/** The work panel after the context changed: Stopping clears once its child rests. */
 const informWork = (
   work: WorkState,
   context: ShellContext,
@@ -154,7 +128,6 @@ const informWork = (
   });
 };
 
-/** The rail's project of the open thread, when the shell holds the thread. */
 const followedOf = (model: Model): Option.Option<ProjectId> =>
   Option.flatMap(openThreadOf(model), (thread) =>
     Option.map(
@@ -166,10 +139,6 @@ const followedOf = (model: Model): Option.Option<ProjectId> =>
     )
   );
 
-/**
- * The context told, the rail following the route. A thread a draft just launched opens before the
- * shell holds it, so the rail follows it when its row arrives, not only when the route moves.
- */
 const followRoute = (model: Model, context: ShellContext): Model => {
   const moved = !Equal.equals(
     routedThreadId(model.context),
@@ -199,7 +168,6 @@ const followRoute = (model: Model, context: ShellContext): Model => {
   });
 };
 
-/** The fold reading its first page again for `projectId` under `key`, keeping `isOpen`. */
 const readPrevious = (
   model: Model,
   key: string,
@@ -229,12 +197,6 @@ const readPrevious = (
   };
 };
 
-/**
- * Reads the selected project's earlier project threads when the project or its project thread
- * changed since the fold last read them (a refresh moves the mark), or when the connection came
- * back with nothing read yet or after a read that failed. Rows read for the same project stay
- * shown while the new page loads.
- */
 const syncPrevious = (model: Model, before: ShellContext): InformReturn =>
   Option.match(previousKeyOf(model), {
     onNone: () => ({ model }),
@@ -255,7 +217,6 @@ const syncPrevious = (model: Model, before: ShellContext): InformReturn =>
     },
   });
 
-/** Once the shell shows the folder just added, the rail selects its project as a click would. */
 const findAwaitedProject = (model: Model): InformReturn =>
   Option.match(
     Option.flatMap(model.awaitedFolder, (folder) =>
@@ -270,17 +231,11 @@ const findAwaitedProject = (model: Model): InformReturn =>
     }
   );
 
-/** Whether the shell `context` holds `threadId`'s row. */
 const holdsRow = (context: ShellContext, threadId: string): boolean =>
   Option.exists(context.shell, (shell) =>
     shell.threads.some((thread) => thread.id === threadId)
   );
 
-/**
- * Forgets the scratch thread once its row leaves the shell (cleared from another tab or device), so
- * the next turn launches a new one rather than going to a deleted thread. A thread whose row has not
- * shown yet is kept: its launch may still be on its way.
- */
 const forgetClearedScratch = (
   before: ShellContext,
   result: InformReturn
@@ -311,12 +266,6 @@ const forgetClearedScratch = (
   );
 };
 
-/**
- * Asks the brain about the routed thread when the live shell does not hold it and neither the fold
- * nor an earlier answer says it is an earlier project thread: a page reloaded or linked on one, from
- * any project. Asked once per thread, and again when the connection comes back. A launch the shell
- * has not shown yet is asked about too; the brain answers that it is not one.
- */
 const syncEarlier = (model: Model, before: ShellContext): InformReturn => {
   const { context, previous } = model;
 
@@ -342,10 +291,6 @@ const syncEarlier = (model: Model, before: ShellContext): InformReturn => {
   });
 };
 
-/**
- * The context told: the rail follows the route, finds a folder just added, lets go of a scratch
- * thread cleared elsewhere, reads the "Previous" fold and asks about a routed thread it cannot place.
- */
 const informContext = (model: Model, context: ShellContext): InformReturn => {
   const told = forgetClearedScratch(
     model.context,
@@ -364,7 +309,6 @@ const informContext = (model: Model, context: ShellContext): InformReturn => {
   };
 };
 
-/** The visits and the favicon brought in line after a step, the step's Commands first. */
 const withVisits = (
   model: Model,
   commands: InformReturn["commands"]
@@ -377,11 +321,6 @@ const withVisits = (
   };
 };
 
-/**
- * Takes what the root knows. When the route opens another thread, the rail follows it to its
- * project, and the phone's sheet closes; the visits and the favicon follow the rows and the route.
- * The first time, it reads which scratch thread this device held, the clock and the platform.
- */
 export const inform = (model: Model, context: ShellContext): InformReturn => {
   const informed = informContext(model, context);
   const told = withVisits(informed.model, informed.commands);
@@ -405,7 +344,6 @@ const navigate = (model: Model, url: string): UpdateReturn => ({
   event: Events.RequestedNavigate({ url }),
 });
 
-/** The open thread, when it is its project's project thread: what a refresh replaces. */
 const refreshableOf = (model: Model): Option.Option<ThreadShell> =>
   Option.filter(
     openThreadOf(model),
@@ -427,7 +365,6 @@ const confirmRefresh = (model: Model): UpdateReturn =>
             (thread) => thread.id === confirm.replaces
           ),
           {
-            // Said on the confirm, the surface that asked, which keeps the typed message.
             onNone: () => ({
               model: UiStruct.evolve(model, {
                 refresh: () =>
@@ -467,10 +404,6 @@ const confirmRefresh = (model: Model): UpdateReturn =>
     }
   );
 
-/**
- * Shows or hides the scratch overlay. Shown, it is a dialog that takes the keyboard (its composer's
- * editor) and gives it back when hidden; the phone's sidebar sheet closes under it.
- */
 const setScratchOpen = (model: Model, isOpen: boolean): UpdateReturn => ({
   model: UiStruct.evolve(model, {
     scratch: (scratch) => UiStruct.evolve(scratch, { isOpen: () => isOpen }),
@@ -478,7 +411,6 @@ const setScratchOpen = (model: Model, isOpen: boolean): UpdateReturn => ({
   }),
 });
 
-/** Opens the project's first draft: a new one is minted, then the root gives it the project. */
 const startProjectThread = (
   model: Model,
   projectId: ProjectId
@@ -490,7 +422,6 @@ const startProjectThread = (
   commands: [PrepareProjectDraft.make({ projectId })],
 });
 
-/** The work panel with `change` applied. */
 const setWork = (
   model: Model,
   change: (work: WorkState) => WorkState
@@ -498,20 +429,14 @@ const setWork = (
   model: UiStruct.evolve(model, { work: change }),
 });
 
-/**
- * The panel with no "Stop?" asked: a blur, the pause running out, a close, or any other press in
- * the panel lets the question go, since WebKit gives a tapped button no focus to lose (U-3).
- */
 const disarmStop = (work: WorkState): WorkState =>
   UiStruct.evolve(work, { armedStop: () => Option.none() });
 
-/** A row's Stop pressed once: it asks "Stop?" now, and any other row's question lets go (U-3). */
 const armStop = (model: Model, key: string): UpdateReturn =>
   setWork(model, (work) =>
     UiStruct.evolve(work, { armedStop: () => Option.some(key) })
   );
 
-/** The sidebar's managed list with `change` applied. */
 const setManagedList = (
   model: Model,
   change: (list: ManagedListState) => ManagedListState
@@ -519,7 +444,6 @@ const setManagedList = (
   model: UiStruct.evolve(model, { managedList: change }),
 });
 
-/** The goal panel with `change` applied. */
 const setGoal = (
   model: Model,
   change: (goal: GoalPanelState) => GoalPanelState
@@ -527,12 +451,10 @@ const setGoal = (
   model: UiStruct.evolve(model, { goal: change }),
 });
 
-/** Selects the project and opens its project thread, or a draft of its own when it has none. */
 const openProject = (model: Model, projectId: ProjectId): UpdateReturn => {
   const picked = UiStruct.evolve(model, {
     selectedProjectId: () => Option.some(projectId),
     awaitedFolder: () => Option.none(),
-    // Another project's list starts at its first page, its resting fold closed.
     managedList: (list) =>
       Option.contains(model.selectedProjectId, projectId)
         ? list
@@ -547,14 +469,12 @@ const openProject = (model: Model, projectId: ProjectId): UpdateReturn => {
     (project) => projectThreadFor(model, project)
   );
 
-  // A project with no project thread opens a draft of its own, never the hero's fallback.
   return Option.match(target, {
     onNone: () => startProjectThread(picked, projectId),
     onSome: (thread) => navigate(picked, threadHref(thread.id)),
   });
 };
 
-/** The add-project picker with `change` applied, while it is open. */
 const setAddProject = (
   model: Model,
   change: (state: AddProjectState) => AddProjectState
@@ -564,7 +484,6 @@ const setAddProject = (
   }),
 });
 
-/** The picker listing `path` (the home folder when none); a listing still out is dropped. */
 const browseFolders = (
   model: Model,
   state: AddProjectState,
@@ -586,20 +505,14 @@ const browseFolders = (
   };
 };
 
-/** True when `request` is the listing the open picker waits for. */
 const isAwaitedListing = (model: Model, request: number): boolean =>
   Option.exists(model.addProject, (state) => state.request === request);
 
-/** True when the open picker's create on its way is `folder`'s. */
 const isAddingFolder = (model: Model, folder: string): boolean =>
   Option.exists(model.addProject, (state) =>
     Option.contains(state.adding, folder)
   );
 
-/**
- * Adds the picker's folder: a folder that is already a project selects that project instead, and
- * any other goes to the brain, which checks it and makes the project.
- */
 const submitAddProject = (model: Model): UpdateReturn =>
   Option.match(
     Option.filter(model.addProject, (state) => Option.isNone(state.adding)),
@@ -634,11 +547,6 @@ const submitAddProject = (model: Model): UpdateReturn =>
     }
   );
 
-/**
- * Opens the add-project picker at the home folder: the rail's + bubble, or the hero's Add project
- * through the root. Its dialog takes focus on its first control, not its field, so a phone's
- * keyboard stays down while the user browses.
- */
 export const openAddProject = (model: Model): InformReturn => {
   const request = model.folderRequests + 1;
 
@@ -661,7 +569,6 @@ export const openAddProject = (model: Model): InformReturn => {
   };
 };
 
-/** The draft hero's picker chose `projectId`: the rail and the list follow it, with no navigation. */
 export const followDraftProject =
   (projectId: ProjectId) =>
   (model: Model): InformReturn => ({
@@ -670,10 +577,6 @@ export const followDraftProject =
     }),
   });
 
-/**
- * The thread the scratch overlay's composer just launched is the overlay's: held, saved on this
- * device, and counted on the favicon (U-16).
- */
 export const adoptScratchThread =
   (threadId: ThreadId) =>
   (model: Model): InformReturn => {
@@ -691,10 +594,6 @@ export const adoptScratchThread =
     ]);
   };
 
-/**
- * A scratch launch that did not start leaves no thread: the overlay lets `threadId` go, so the next
- * turn launches a new one. Its words are back in the composer's scratch draft.
- */
 export const forgetScratchLaunch =
   (threadId: ThreadId) =>
   (model: Model): InformReturn => {
@@ -712,14 +611,12 @@ export const forgetScratchLaunch =
     ]);
   };
 
-/** Which menu `target` is, so a second click on its button closes it. */
 const menuKeyOf = (target: MenuTarget): string =>
   MenuTarget.match(target, {
     Project: ({ projectId }) => `project:${projectId}`,
     Thread: ({ threadId }) => `thread:${threadId}`,
   });
 
-/** The "Previous" fold with `change` applied. */
 const setPrevious = (
   model: Model,
   change: (previous: PreviousState) => PreviousState
@@ -727,10 +624,6 @@ const setPrevious = (
   model: UiStruct.evolve(model, { previous: change }),
 });
 
-/**
- * The fold's header: shows or hides the rows. Opening a fold whose last read failed reads it
- * again, as its failure line says.
- */
 const openPrevious = (model: Model): UpdateReturn => {
   const { previous } = model;
 
@@ -755,7 +648,6 @@ const openPrevious = (model: Model): UpdateReturn => {
   );
 };
 
-/** Reads the fold's next page, after the rows it shows. */
 const morePrevious = (model: Model): UpdateReturn => {
   const { previous } = model;
 
@@ -785,7 +677,6 @@ const morePrevious = (model: Model): UpdateReturn => {
   });
 };
 
-/** The name a rename starts from: the project's or the thread's as the shell holds it. */
 const currentNameOf = (model: Model, action: ManageAction): string =>
   ManageAction.match(action, {
     RenameProject: ({ projectId }) =>
@@ -810,7 +701,6 @@ const currentNameOf = (model: Model, action: ManageAction): string =>
       ),
   });
 
-/** The open dialog with `change` applied. */
 const setManage = (
   model: Model,
   change: (manage: ManageState) => ManageState
@@ -820,7 +710,6 @@ const setManage = (
   }),
 });
 
-/** Sends the open dialog's rename or remove; an empty name is refused here. */
 const confirmManage = (model: Model): UpdateReturn =>
   Option.match(
     Option.filter(model.manage, (manage) => !manage.isSending),
@@ -852,14 +741,12 @@ const confirmManage = (model: Model): UpdateReturn =>
     }
   );
 
-/** Whether the route shows a page of `projectId`: one of its threads, live or earlier. */
 const showsProject = (model: Model, projectId: ProjectId): boolean =>
   Option.exists(
     Option.orElse(openThreadOf(model), () => openEarlierThreadOf(model)),
     (thread) => thread.projectId === projectId
   );
 
-/** The brain took the change; a removed project's page goes back to the hero. */
 const completeManage = (model: Model, action: ManageAction): UpdateReturn => {
   const closed = UiStruct.evolve(model, { manage: () => Option.none() });
 
@@ -887,11 +774,6 @@ const closeAddProject = (model: Model): UpdateReturn => ({
   model: UiStruct.evolve(model, { addProject: () => Option.none() }),
 });
 
-/**
- * New thread (ADR 0048): the project thread of the project the sidebar shows, when it has one; a
- * project with none gets a draft of its own, as a click on its rail bubble does; with no folder
- * project at all, a new draft.
- */
 const openNewThread = (model: Model): UpdateReturn => {
   const projects = Option.match(model.context.shell, {
     onNone: () => [],
@@ -916,11 +798,9 @@ const openNewThread = (model: Model): UpdateReturn => {
   });
 };
 
-/** A thread row: open its thread. */
 const openThread = (model: Model, threadId: ThreadId): UpdateReturn =>
   navigate(model, threadHref(threadId));
 
-/** An earlier project thread's row: open it read only, holding its row for its header and page. */
 const openEarlierThread = (model: Model, thread: ThreadShell): UpdateReturn =>
   navigate(
     UiStruct.evolve(model, {
@@ -930,7 +810,6 @@ const openEarlierThread = (model: Model, thread: ThreadShell): UpdateReturn =>
     threadHref(thread.id)
   );
 
-/** Previous or Next thread: the row above or below the open thread, as the sidebar draws them. */
 const traverse = (
   model: Model,
   direction: "previous" | "next"
@@ -948,7 +827,6 @@ const traverse = (
 
   return Option.match(target, {
     onNone: () => ({ model }),
-    // The row opens as a click on it would.
     onSome: (row) =>
       Option.match(row.earlier, {
         onNone: () => openThread(model, row.threadId),
@@ -957,7 +835,6 @@ const traverse = (
   });
 };
 
-/** What each key binding does. */
 const SHORTCUTS: Readonly<
   Record<ShortcutCommand, (model: Model) => UpdateReturn>
 > = {
@@ -1005,7 +882,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
         ? setAddProject(model, (state) => ({
             ...state,
             listing: FolderListing.Loaded({ result }),
-            // The first listing, asked with no folder, is the home folder's.
             home: Option.orElse(state.home, () =>
               FolderListing.match(state.listing, {
                 Loading: ({ path }) =>
@@ -1027,8 +903,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
         : { model },
     SubmittedAddProject: () => submitAddProject(model),
     ClickedCancelAddProject: () => closeAddProject(model),
-    // An add's answer reaches only the picker adding that folder: one the user closed (and maybe
-    // reopened since) lets it go, and nothing opens.
     AddedProject: ({ folder }) => ({
       model: isAddingFolder(model, folder)
         ? UiStruct.evolve(model, {
@@ -1111,7 +985,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
     }),
 
     PressedScratchShortcut: () => setScratchOpen(model, !model.scratch.isOpen),
-    // An open overlay is a dialog, which takes its own Escape (`ui/Sheet.ts`).
     PressedEscape: () => ({
       model: UiStruct.evolve(model, { menu: () => Option.none() }),
     }),
@@ -1154,7 +1027,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
       }),
     }),
     CompletedSaveScratch: () => ({ model }),
-    // The root's props moved; the component caught the shell up before this step.
     ChangedProps: () => ({ model }),
     ChangedWidth: ({ isWide }) => ({
       model: UiStruct.evolve(model, { isWide: () => isWide }),
@@ -1201,7 +1073,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
         return { model };
       }
 
-      // Nothing undoes a stop: the first press asks "Stop?" in place, the second stops (U-3).
       if (!Option.contains(model.work.armedStop, threadId)) {
         return armStop(model, threadId);
       }
@@ -1226,9 +1097,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
       Option.contains(model.work.armedStop, key)
         ? setWork(model, disarmStop)
         : { model },
-    // The stop's answer comes after the run's abort joined, so the row now says what is true: a
-    // child the stop could not bring to rest (held, or one whose queued input started a run) shows
-    // its own state again rather than Stopping for ever.
     StoppedChild: ({ threadId }) =>
       setWork(model, (work) =>
         UiStruct.evolve(work, {
@@ -1249,7 +1117,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
         return { model };
       }
 
-      // A node's row Stop asks "Stop?" first, as a child's does; the worded "Stop workflow" does not.
       if (
         Option.isSome(nodeId) &&
         !Option.contains(model.work.armedStop, key)
@@ -1269,7 +1136,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
         commands: [StopWorkflow.make({ key, threadId, workflowId, nodeId })],
       };
     },
-    // The stop answers once it is marked, so the ledger the panel reads already says how it ended.
     StoppedWorkflow: ({ key }) =>
       setWork(model, (work) =>
         UiStruct.evolve(work, {
@@ -1337,7 +1203,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
           )
         : { model },
     ClickedPreviousThread: ({ thread }) => openEarlierThread(model, thread),
-    // Its project becomes the selected one, so the fold reads that project's rows.
     LookedUpEarlierThread: ({ thread, threadId }) =>
       Option.isSome(thread) && thread.value.id === threadId
         ? syncPrevious(
@@ -1406,7 +1271,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
     }),
     ClickedCloseGoal: () =>
       setGoal(model, (goal) => UiStruct.evolve(goal, { isOpen: () => false })),
-    // One mark per criterion at a time; the goal document, not the answer, says where it stands.
     ClickedMarkCriterion: ({ threadId, criterionId, ok }) =>
       model.goal.marking.includes(criterionId)
         ? { model }
@@ -1439,10 +1303,6 @@ const step = (model: Model, message: Message): UpdateReturn =>
       ),
   });
 
-/**
- * The shell's update. A change to the scratch thread this page holds moves the favicon's number,
- * which counts it.
- */
 export const update = (model: Model, message: Message): UpdateReturn => {
   const stepped = step(model, message);
 
@@ -1455,7 +1315,6 @@ export const update = (model: Model, message: Message): UpdateReturn => {
   return { ...stepped, model: synced.model, commands: synced.commands ?? [] };
 };
 
-/** One request the root made of the shell, applied. */
 const applyRequest = (model: Model, request: ShellRequest): InformReturn =>
   ShellRequest.match(request, {
     OpenAddProject: () => openAddProject(model),
@@ -1464,7 +1323,6 @@ const applyRequest = (model: Model, request: ShellRequest): InformReturn =>
     ForgetScratchLaunch: ({ threadId }) => forgetScratchLaunch(threadId)(model),
   });
 
-/** The requests the shell has not applied yet, in order, each once (`requestSeq`). */
 export const applyRequests = (
   model: Model,
   requests: ReadonlyArray<QueuedShellRequest>
@@ -1488,7 +1346,6 @@ export const applyRequests = (
   );
 };
 
-/** Whether `a` and `b` tell the shell the same: the same snapshot, route and flags. */
 export const sameContext = (a: ShellContext, b: ShellContext): boolean =>
   Option.getOrNull(a.shell) === Option.getOrNull(b.shell) &&
   Equal.equals(a.route, b.route) &&
@@ -1497,10 +1354,6 @@ export const sameContext = (a: ShellContext, b: ShellContext): boolean =>
   Option.getOrNull(a.defaults) === Option.getOrNull(b.defaults) &&
   Equal.equals(a.draftProjectId, b.draftProjectId);
 
-/**
- * The shell caught up with its props: the context told when it moved, then the root's requests the
- * shell has not applied. Every step runs after it, so a message never sees a stale context.
- */
 export const catchUp = (
   model: Model,
   context: ShellContext,
@@ -1519,7 +1372,6 @@ export const catchUp = (
   };
 };
 
-/** What the root hears when the scratch overlay showed, hid or changed thread. */
 export const scratchEventOf = (
   before: Model,
   after: Model

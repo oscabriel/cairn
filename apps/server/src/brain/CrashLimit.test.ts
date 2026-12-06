@@ -1,8 +1,3 @@
-// Boot's crash accounting (ADR 0046): which live tasks crashes cut off too often end, and which
-// waits Cairn keeps however often the brain dies. The rule is pure (`crashLooped`); the live case
-// runs it on a real pi-durable store whose Session fails under its running calls past the limit, as
-// `kill -9` would leave it.
-
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -58,13 +53,11 @@ const task = (
   input: null,
 });
 
-/** A tool call nested under the tool call `owner` (a code mode script's call). */
 const nested = (id: number, restarts: number, owner: number): CountedTask => ({
   ...task(id, TOOL_TASK, restarts),
   owner: taskOf(owner),
 });
 
-/** A nested call of `name` under `owner`, cut off the limit's number of times. */
 const nestedCall = (id: number, name: string, owner: number): CountedTask => ({
   ...nested(id, CRASH_LIMIT, owner),
   input: { kind: "nested", call: { name, arguments: {} } },
@@ -117,7 +110,6 @@ describe("the crash accounting", () => {
             task(20, TOOL_TASK, CRASH_LIMIT * 2),
             nested(21, CRASH_LIMIT * 2, 20),
             nested(22, CRASH_LIMIT, 21),
-            // A sibling that waits on nothing is still ended.
             nested(23, CRASH_LIMIT, 20),
           ],
           { kinds: KINDS, waits: new Set([22]) }
@@ -128,9 +120,6 @@ describe("the crash accounting", () => {
   });
 
   it("keeps a workflow node still queued for its slot, which holds no record yet, by its name", () => {
-    // Script 30 is a workflow's script call; node 31 reserved and holds its record; nodes 32 and
-    // 33 wait for a node slot, so they have not reserved; 34 is a nested read that waits on
-    // nothing. The brain keeps what holds a record or a script (30, 31) and what `namedWaits` names.
     const tasks = [
       task(30, TOOL_TASK, CRASH_LIMIT),
       nestedCall(31, "agent", 30),
@@ -168,15 +157,8 @@ describe("the crash accounting", () => {
   });
 });
 
-// The live case: one model turn calls three tools at once. `gate` waits on its approval record;
-// `linger` waits with no record, a tool the caller names; `hang` waits on nothing, as a read or a
-// script the brain keeps dying in would. Each life resumes the Harness until the three run, then
-// fails its Session with a commit the storage rejects, so nothing more is written: the next open
-// counts a restart for each, as after `kill -9` (a clean close counts none).
-
 const MODEL = { provider: "faux", modelId: "crash" } as const;
 
-/** A replay-safe tool that runs until its call is aborted. */
 const runsUntilAborted = (name: string) =>
   defineTool({
     name,
@@ -201,7 +183,6 @@ const waitTools = defineExtension({
 
 const context = BACKGROUND_CONTEXT;
 
-/** A document the test writes only to have a commit the storage rejects. */
 const Poke = defineDoc<{ [key: string]: JsonValue; n: number }>({
   kind: "crash-limit-test.poke",
   version: 1,
@@ -212,7 +193,6 @@ const Poke = defineDoc<{ [key: string]: JsonValue; n: number }>({
   checkpointWhen: () => false,
 });
 
-/** One life of the store: a Harness over it, with the turn's tools and the faux model. */
 const openLife = async (store: string) => {
   const faux = fauxProvider({
     provider: MODEL.provider,
@@ -265,7 +245,6 @@ const openLife = async (store: string) => {
     context
   );
 
-  /** Ends this life as a crash does: the Session fails, and nothing more reaches the store. */
   const crash = async (conversationId: ConversationId) => {
     crashing.value = true;
 
@@ -285,7 +264,6 @@ const openLife = async (store: string) => {
   return { harness, crash };
 };
 
-/** The live tool call tasks of a Harness, with their scheduling state. */
 const toolTasks = async (harness: Harness) => {
   const inspection = await harness.inspect(context);
 
@@ -294,7 +272,6 @@ const toolTasks = async (harness: Harness) => {
     .filter(({ record }) => record.kind === TOOL_TASK);
 };
 
-/** The tool each call id of the turn calls. */
 const CALL_OF = new Map([
   ["g", "gate"],
   ["h", "hang"],
@@ -305,19 +282,16 @@ const decodeCallId = Schema.decodeUnknownOption(
   Schema.Struct({ callId: Schema.String })
 );
 
-/** The tool a tool task calls, read from its input's call id. */
 const toolOf = (input: JsonValue): string =>
   Option.match(decodeCallId(input), {
     onNone: () => "",
     onSome: ({ callId }) => CALL_OF.get(callId) ?? callId,
   });
 
-/** Polls `done` until it holds, or dies naming `what` once `eventually`'s deadline passes. */
 const until = async (what: string, done: () => Promise<boolean>) => {
   await Effect.runPromise(eventuallyTrue(Effect.promise(done), what));
 };
 
-/** The names of the running tool calls, sorted. */
 const runningTools = async (harness: Harness) => {
   const live = await toolTasks(harness);
 
@@ -327,7 +301,6 @@ const runningTools = async (harness: Harness) => {
     .toSorted();
 };
 
-/** Whether the three calls run, and `gate` has asked for its approval. */
 const allRun = async (harness: Harness, conversationId: ConversationId) => {
   const running = await runningTools(harness);
   const approvals = await harness.snapshot(Approvals, conversationId, context);
@@ -340,7 +313,6 @@ const allRun = async (harness: Harness, conversationId: ConversationId) => {
   );
 };
 
-/** The text of each tool result in the conversation, by tool name, as `harness` reads it. */
 const resultsOf = async (harness: Harness, conversationId: ConversationId) => {
   const current = await harness.conversation(conversationId, context);
   const page = await current?.entries({}, 50, undefined, context);
@@ -369,7 +341,6 @@ const resultsOf = async (harness: Harness, conversationId: ConversationId) => {
   );
 };
 
-/** Starts the turn in a first life. */
 const startTurn = async (
   harness: Harness,
   cwd: string
@@ -389,7 +360,6 @@ const startTurn = async (
   return conversation;
 };
 
-/** Lives two to the limit: each runs the three again and crashes under them. */
 const crashAgain = async (
   store: string,
   conversationId: ConversationId,
@@ -429,7 +399,6 @@ describe("the crash accounting on a real store", () => {
           await first.crash(id);
           await crashAgain(store, id, CRASH_LIMIT - 1);
 
-          // The boot after the last crash: every call cut off `CRASH_LIMIT` times.
           const { harness: boot } = await openLife(store);
           const before = await toolTasks(boot);
 
@@ -460,12 +429,10 @@ describe("the crash accounting on a real store", () => {
 
           const results = await resultsOf(boot, id);
 
-          // `hang` ended through its abort handler, with a result the model reads.
           assert.include(results.get("hang") ?? "", "Tool hang was aborted");
           assert.isFalse(results.has("gate"));
           assert.isFalse(results.has("linger"));
 
-          // The approval and the named wait run on, and the approval can still be answered.
           await until("gate and linger did not run again", async () => {
             const running = await runningTools(boot);
             const live = await toolTasks(boot);

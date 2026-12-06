@@ -1,9 +1,3 @@
-// Fixtures for the spend ledger's tests and judges: a model catalog with a priced `anthropic` twin
-// for a zero-cost bridge model (its tier starts low, so a long thread crosses it), a priced plan
-// model and an unpriced one; and a scripted `SpendFeed` over an in-memory record of commits, which
-// keeps the feed's contract: a reading per commit, `current` as the sum of every commit, and
-// `responses` cut at a commit sequence.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { ConversationId } from "@cairn/protocol/Ids";
 import {
@@ -22,16 +16,12 @@ import type {
   UsageTotals,
 } from "./SpendFeed.ts";
 
-/** The bridge model the catalog lists at zero, priced as its `anthropic` twin. */
 export const BRIDGE_KEY = "claude-bridge/claude-haiku-5-5";
 
-/** A plan model whose responses record their own cost. */
 export const PRICED_KEY = "opencode-go/qwen3.8-flash";
 
-/** A model with no list price. */
 export const FREE_KEY = "opencode-go/beam-free";
 
-/** The twin's rates, dollars per million tokens, and its tier above 2,000 input tokens. */
 export const TWIN_RATES = {
   input: 1,
   output: 5,
@@ -48,7 +38,6 @@ export const TWIN_RATES = {
 
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-/** pi-ai's model runtime with the four catalog entries the spend tests price against. */
 export const spendCatalog = () => {
   const twin = fauxProvider({
     provider: "anthropic",
@@ -94,7 +83,6 @@ export const spendCatalog = () => {
   return models;
 };
 
-/** A recorded usage with the given counts and cost. */
 export const usageOf = (
   counts: Partial<Omit<RecordedUsage, "reasoning">> & {
     readonly reasoning?: number;
@@ -109,7 +97,6 @@ export const usageOf = (
   costTotal: counts.costTotal ?? 0,
 });
 
-/** The same usage as pi-ai types it, for a message. */
 export const piUsageOf = (usage: RecordedUsage): Usage => ({
   input: usage.input,
   output: usage.output,
@@ -138,14 +125,11 @@ const add = (a: RecordedUsage, b: RecordedUsage): RecordedUsage => ({
   costTotal: a.costTotal + b.costTotal,
 });
 
-/** One commit of a scripted conversation. */
 export interface ScriptedCommit {
-  /** Responses the commit appends, each added to `pi.usage` under its key. */
   readonly responses?: ReadonlyArray<{
     readonly modelKey: string;
     readonly usage: RecordedUsage;
   }>;
-  /** Usage added with no response, as a compaction attempt records it. */
   readonly unattributed?: ReadonlyArray<{
     readonly modelKey: string;
     readonly usage: RecordedUsage;
@@ -163,21 +147,15 @@ interface Stored {
   responses: Array<ResponseUsage & { readonly seq: number }>;
 }
 
-/** Drives the scripted feed: commits, deliveries and what the store holds. */
 export class SpendScript extends Context.Service<
   SpendScript,
   {
-    /**
-     * Commits to conversation `conversationId` (a thread's, when `threadId` is some) and returns
-     * the reading. `deliver: false` commits without a reading, as a crash after the commit would.
-     */
     commit(
       conversationId: number,
       threadId: Option.Option<ThreadId>,
       commit: ScriptedCommit,
       options?: { readonly deliver?: boolean }
     ): Effect.Effect<UsageReading>;
-    /** Delivers a reading again, as a doubled publication would. */
     deliver(reading: UsageReading): Effect.Effect<void>;
   }
 >()("cairn/server/brain/SpendTestKit/SpendScript") {}
@@ -187,7 +165,6 @@ const totalsOf = (stored: Stored): UsageTotals => ({
   tools: new Map(stored.tools),
 });
 
-/** A `SpendFeed` over scripted commits, and its `SpendScript`. */
 export const SpendFeedScripted = Layer.effectContext(
   Effect.gen(function* () {
     const queue = yield* Queue.unbounded<UsageReading>();
@@ -300,10 +277,6 @@ export const SpendFeedScripted = Layer.effectContext(
   })
 );
 
-/**
- * pi-ai's own figure for one bridge response at its `anthropic` twin's list price, in micros: the
- * outside judge of the ledger's arithmetic.
- */
 export const twinListMicros = (models: Models, usage: RecordedUsage) => {
   const twin = models.getModel("anthropic", "claude-haiku-5-5");
 

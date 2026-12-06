@@ -1,9 +1,3 @@
-// The whole path on a real pi-durable brain over the faux model: a 3-page PDF with a nonce on each
-// page is uploaded through the signed route, built into a turn by the attachment stage and
-// submitted; the faux model's request carries every nonce as text content inside the attachment
-// block (not only a path). A pasted PNG reaches the model as the prepared image, and the
-// `provider.request` line logs the sha256 of exactly the base64 the model received.
-
 import { createHash } from "node:crypto";
 import os from "node:os";
 
@@ -59,7 +53,6 @@ import {
 } from "./ProviderRequestExtension.ts";
 import { UploadTokens } from "./UploadTokens.ts";
 
-// The pi-durable brain below builds the brain's own pi setup: an empty one, never the user's.
 isolatePiSetup();
 
 const NONCES = ["heron-5821", "quartz-1907", "lantern-4466"];
@@ -68,13 +61,11 @@ const threadId = ThreadId.make("0199f0c2-6a4e-7d4c-8a6b-0000000000a1");
 
 const decodeRef = Schema.decodeUnknownSync(Schema.toCodecJson(AttachmentRef));
 
-/** The `event` and `images` annotations of one log line. */
 interface LoggedLine {
   readonly event: unknown;
   readonly images: unknown;
 }
 
-/** Every log line, for the `provider.request` check. */
 const logged: Array<LoggedLine> = [];
 
 const capture = Logger.make((options) => {
@@ -101,10 +92,7 @@ const reply = (text: string): AssistantMessage => ({
   timestamp: 0,
 });
 
-/** The brain, the shell store and the upload stack over `dir`. */
 const stack = (dir: string) => {
-  // A copy of the hook under its own name, logging to `capture`, so the test holds whether or not
-  // the production extension set already installs the original.
   const brain = Layer.unwrap(
     Effect.gen(function* () {
       const log = yield* providerRequestExtension({
@@ -150,7 +138,6 @@ const stack = (dir: string) => {
   );
 };
 
-/** Uploads `data` through the signed route and answers its reference. */
 const uploadThroughRoute = (name: string, mimeType: string, data: Uint8Array) =>
   Effect.gen(function* () {
     const handler = yield* uploadHandler;
@@ -166,7 +153,6 @@ const uploadThroughRoute = (name: string, mimeType: string, data: Uint8Array) =>
     return decodeRef(answer.json);
   });
 
-/** Sends one turn with `attachments` and answers the messages the faux model was asked with. */
 const sendAndCapture = (
   requestId: string,
   text: string,

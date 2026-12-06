@@ -1,14 +1,9 @@
-// `executor.status` and `executor.signIn`: thin calls into the Executor link. A sign-in that
-// cannot start (no grant, the grant still works, Executor down) is `Unavailable` with the reason in
-// its message, carrying the RPC request id.
-
 import { Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { Effect, Layer, Option } from "effect";
 
 import { ExecutorLink } from "./ExecutorLink.ts";
 
-/** `executor.status`: where the link to Executor stands. */
 export const ExecutorStatusHandler = CairnRpcs.toLayerHandler(
   "executor.status",
   Effect.gen(function* () {
@@ -18,7 +13,6 @@ export const ExecutorStatusHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** `executor.signIn`: Executor's consent page for a new grant. */
 export const ExecutorSignInHandler = CairnRpcs.toLayerHandler(
   "executor.signIn",
   Effect.gen(function* () {
@@ -38,7 +32,6 @@ export const ExecutorSignInHandler = CairnRpcs.toLayerHandler(
   })
 );
 
-/** Every handler this module owns. Needs `ExecutorLink`. */
 export const ExecutorHandlers = Layer.mergeAll(
   ExecutorStatusHandler,
   ExecutorSignInHandler

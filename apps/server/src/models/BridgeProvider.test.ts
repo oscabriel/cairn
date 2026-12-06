@@ -1,8 +1,3 @@
-// The bridge as the brain composes it: the boot log's process parsing and orphan rule, the
-// `ExtraProviders` it hands the model runtime (the real `claude-bridge` provider, or nothing when
-// off), and pi's model runtime with that provider registered: Claude's models listed and every one
-// of them given D7's compaction override in the run settings. Also the usage feed on and off.
-
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -202,7 +197,6 @@ describe("pi's model runtime with the bridge", () => {
   );
 });
 
-/** The feed with Codex signed out, so its frames hold the bridge's rows alone. */
 const BridgeOnlyFeed = UsageFeed.layerNoDeps.pipe(
   Layer.provide(CodexUsage.layer),
   Layer.provide(CodexAccess.layerSignedOut),

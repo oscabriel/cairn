@@ -1,7 +1,3 @@
-// The skill expansion stage, judged against pi itself: pi's own `_expandSkillCommand` (the method
-// pi's `AgentSession` runs on every prompt) produces the expected text for a leading
-// `/skill:name args`, and pi's `parseSkillBlock` must read back what a `$name` reference makes.
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -34,7 +30,6 @@ import type { FixtureHome } from "./SkillsTestKit.ts";
 
 let fixture: FixtureHome;
 
-/** pi's skills under the fixture's user root, as pi's loader reads them. */
 const piSkills = () =>
   loadSkills({
     cwd: fixture.home,
@@ -43,7 +38,6 @@ const piSkills = () =>
     includeDefaults: false,
   }).skills;
 
-/** pi's own expansion of `text` with `skills` loaded. */
 const piExpand = (skills: ReadonlyArray<Skill>, text: string): string => {
   const method: unknown = Object.getOwnPropertyDescriptor(
     AgentSession.prototype,
@@ -87,7 +81,6 @@ const asCatalog = (skill: Skill): CatalogSkill => ({
   hidden: Option.none(),
 });
 
-/** Cairn's expansion over the same skills. */
 const cairnExpand = (
   skills: ReadonlyArray<Skill>,
   text: string,
@@ -219,7 +212,6 @@ describe("SkillExpansionStage", () => {
           const text = first?.type === "text" ? first.text : "";
           const parsed = parseSkillBlock(text);
 
-          // The project's `shared` wins over the user's.
           assert.strictEqual(
             parsed?.location,
             path.join(
@@ -232,8 +224,6 @@ describe("SkillExpansionStage", () => {
           );
           assert.strictEqual(parsed?.userMessage, "$shared review this");
 
-          // A thread the shell does not know yet (a launch checking its first message) expands
-          // nothing from a project and sends the text as typed.
           const unknown = yield* turns.build(
             createThread(projectId, 2).threadId,
             "owner@test",

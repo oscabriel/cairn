@@ -1,6 +1,3 @@
-// A loop-free workflow for the dry-run judge: read each file, verify each reading, then one summary.
-// Its node count is fixed by its arguments, so the dry run must count exactly what a run dispatches:
-// two nodes per file and one more.
 export const meta = {
   name: "review-modules",
   description: "Read each module, verify the findings, then summarise",

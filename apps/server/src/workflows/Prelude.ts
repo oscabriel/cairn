@@ -1,26 +1,3 @@
-// The workflow prelude (ADR 0012 as amended): fixed JavaScript that gives a workflow script
-// `agent`, `parallel`, `pipeline`, `phase`, `log`, `budget`, `args`, `verify` and `approve` over
-// the nested node tools (`tools.workflow_begin`, `tools.agent`, ...). The gate's `beforeTool` hook
-// rewrites an approved script with `rewriteScript` once; pi-durable stores the rewritten source in
-// the call's start data, so a workflow replays with the prelude it started with even after Cairn
-// upgrades. `PRELUDE_VERSION` names this text.
-//
-// The rewrite keeps every line of the script on its line: `PRELUDE_OPENING` takes the place of the
-// `export` keyword, the body runs inside one async function so unawaited `phase()` and `log()`
-// calls finish before the script returns, and the prelude's functions follow the body, where their
-// declarations hoist. What a launch bakes in (the workflow id, args, sample and token ceiling) sits
-// in a function after the prelude, so the opening is the same text for every bake. A call site is
-// therefore the script's own `line:column`, read from the stack inside `agent`, the dry run's table
-// and the ledger agree on it, and an error's line is the line the model wrote. One exception: a
-// call written on the meta statement's own line reports a column shifted by the opening's length,
-// the same shift in the dry run and in every live run.
-//
-// The semantics are Claude Code's workflow script API (research 06 section 2.5): `agent` resolves
-// with the value or `null` when its node was stopped, refused or failed; `parallel` is a barrier
-// whose failed thunks become `null`; `pipeline` has no barrier between stages and a stage that
-// throws drops its item to `null`; at most 4,096 items per call, more is an error, never a cut.
-// `budget.spent()` and `.remaining()` are nested calls, so a replay reads what the live run read.
-
 import { NonNegativeInt } from "@cairn/protocol/Ids";
 import { MAX_ITEMS_PER_CALL } from "@cairn/protocol/Workflows";
 import { Option, Schema } from "effect";
@@ -28,23 +5,10 @@ import { Option, Schema } from "effect";
 import { PRELUDE_MARK } from "../brain/CodeMode.ts";
 import type { WorkflowScript } from "./WorkflowScript.ts";
 
-/**
- * The version of `PRELUDE_OPENING`, `PRELUDE_SOURCE` and the bake's wrapper (`BAKE_OPENING`,
- * `BAKE_CLOSING`); bump it with any change to any of them. A test pins their hash to this number,
- * so an edit without a bump fails the gate.
- */
 export const PRELUDE_VERSION = 4;
 
-/**
- * Every prelude version this brain still runs. A workflow that started before an upgrade replays
- * the prelude its call stored, so `workflow_begin` takes each of these. Version 3 also sent a
- * `role` field, always null for a script its dry run passed, which the node tools no longer read:
- * a shim for runs started before ADR 0052, which goes after 2026-12-01 (by then no run that began
- * on version 3 is still going). Version 2 (before ADR 0043) is retired.
- */
 export const RUNNABLE_PRELUDE_VERSIONS: ReadonlySet<number> = new Set([3, 4]);
 
-/** The nested tools the prelude calls, all `callers: ["tools"]`. */
 export const NODE_TOOLS = [
   "workflow_begin",
   "agent",
@@ -55,10 +19,8 @@ export const NODE_TOOLS = [
   "budget",
 ] as const;
 
-/** The start of the error `parallel` and `pipeline` throw past `MAX_ITEMS_PER_CALL` items. */
 export const TOO_MANY_ITEMS = "Too many items";
 
-/** `agent` options the prelude passes on; any other key is reported in `unknownOptions`. */
 export const AGENT_OPTIONS: ReadonlyArray<string> = [
   "label",
   "phase",
@@ -70,7 +32,6 @@ export const AGENT_OPTIONS: ReadonlyArray<string> = [
   "effort",
 ];
 
-/** `tools.workflow_begin`'s argument: the first call of every rewritten script. */
 export const BeginCall = Schema.Struct({
   workflowId: Schema.String,
   scriptHash: Schema.String,
@@ -79,37 +40,23 @@ export const BeginCall = Schema.Struct({
 
 export type BeginCall = typeof BeginCall.Type;
 
-/**
- * `tools.agent`'s argument, built by the prelude from `agent(prompt, opts)`. `model` and `schema`
- * are passed as written; the node tool and the dry run check them.
- */
 export const AgentCall = Schema.Struct({
   workflowId: Schema.String,
   prompt: Schema.String,
-  /**
-   * `line:column` of the script's call, or null when the stack showed none. The dry run keys its
-   * call-site table by it; a live node does not check it, since the envelope grants per model,
-   * not per call site (ADR 0043 as amended).
-   */
   site: Schema.OptionFromNullOr(Schema.String),
   label: Schema.OptionFromNullOr(Schema.String),
-  /** `opts.phase`, else the title of the last `phase()` call. */
   phase: Schema.OptionFromNullOr(Schema.String),
-  /** `opts.model`, the model spec the node runs on. */
   model: Schema.OptionFromNullOr(Schema.String),
   schema: Schema.OptionFromNullOr(Schema.Json),
   key: Schema.OptionFromNullOr(Schema.String),
   readonly: Schema.Boolean,
-  /** A settled node's id to send a further input to. */
   resume: Schema.OptionFromNullOr(Schema.String),
   effort: Schema.OptionFromNullOr(Schema.String),
-  /** Option keys the prelude does not know, so a node tool can refuse rather than ignore them. */
   unknownOptions: Schema.Array(Schema.String),
 });
 
 export type AgentCall = typeof AgentCall.Type;
 
-/** `tools.verify`'s argument: check one result against a claim in a fresh child. */
 export const VerifyCall = Schema.Struct({
   workflowId: Schema.String,
   result: Schema.Json,
@@ -117,13 +64,11 @@ export const VerifyCall = Schema.Struct({
   site: Schema.OptionFromNullOr(Schema.String),
   label: Schema.OptionFromNullOr(Schema.String),
   phase: Schema.OptionFromNullOr(Schema.String),
-  /** `opts.model`. */
   model: Schema.OptionFromNullOr(Schema.String),
 });
 
 export type VerifyCall = typeof VerifyCall.Type;
 
-/** `tools.approve`'s argument: the only way a script asks the user. */
 export const ApproveCall = Schema.Struct({
   workflowId: Schema.String,
   summary: Schema.String,
@@ -132,16 +77,13 @@ export const ApproveCall = Schema.Struct({
 
 export type ApproveCall = typeof ApproveCall.Type;
 
-/** What `tools.approve` answers and `approve()` resolves with; null in the script when it fails. */
 export const ApproveAnswer = Schema.Struct({
   accepted: Schema.Boolean,
-  /** The option the user picked, when the request offered options. */
   choice: Schema.NullOr(Schema.String),
 });
 
 export type ApproveAnswer = typeof ApproveAnswer.Type;
 
-/** `tools.phase`'s argument. */
 export const PhaseCall = Schema.Struct({
   workflowId: Schema.String,
   title: Schema.String,
@@ -149,7 +91,6 @@ export const PhaseCall = Schema.Struct({
 
 export type PhaseCall = typeof PhaseCall.Type;
 
-/** `tools.log`'s argument. */
 export const LogCall = Schema.Struct({
   workflowId: Schema.String,
   text: Schema.String,
@@ -157,12 +98,10 @@ export const LogCall = Schema.Struct({
 
 export type LogCall = typeof LogCall.Type;
 
-/** `tools.budget`'s argument. */
 export const BudgetCall = Schema.Struct({ workflowId: Schema.String });
 
 export type BudgetCall = typeof BudgetCall.Type;
 
-/** What `tools.budget` answers: tokens spent, and what is left (null with no token ceiling). */
 export const BudgetReading = Schema.Struct({
   spent: NonNegativeInt,
   remaining: Schema.NullOr(NonNegativeInt),
@@ -170,10 +109,8 @@ export const BudgetReading = Schema.Struct({
 
 export type BudgetReading = typeof BudgetReading.Type;
 
-/** How a node ended, as `tools.agent` and `tools.verify` answer and `agent.full` resolves. */
 export const NodeOutcome = Schema.Struct({
   status: Schema.Literals(["ok", "failed", "stopped", "refused"]),
-  /** The validated value, the final text without a schema; null unless `ok`. */
   value: Schema.Json,
   reason: Schema.NullOr(Schema.String),
   nodeId: Schema.NullOr(Schema.String),
@@ -181,15 +118,10 @@ export const NodeOutcome = Schema.Struct({
 
 export type NodeOutcome = typeof NodeOutcome.Type;
 
-/** A node's result schema must be a JSON Schema whose root is an object. */
 export const isObjectRootSchema = Schema.is(
   Schema.Struct({ type: Schema.Literal("object") })
 );
 
-/**
- * The prelude's functions, appended after the script's body. Plain ES2023 for QuickJS, no
- * template literals, so it can sit in a TypeScript template string unchanged.
- */
 export const PRELUDE_SOURCE = `${PRELUDE_MARK}${PRELUDE_VERSION} */
 function __cairnSite() {
   var lines = String(new Error().stack || "").split("\\n");
@@ -345,59 +277,33 @@ function __cairnBudget(total) {
 }
 `;
 
-/** What the gate bakes into a script it lets run. */
 export interface PreludeBake {
-  /** The approved workflow's id (`wf-<task id>`). */
   readonly workflowId: string;
-  /** Run on N first: `pipeline` takes this many items; none runs on all. */
   readonly sample: Option.Option<number>;
-  /** The token ceiling `budget.total` reports; none when the budget has no token limit. */
   readonly budgetTokens: Option.Option<number>;
-  /** The launch arguments, plain JSON; frozen inside the script. */
   readonly args: Schema.Json;
 }
 
-/**
- * What stands where the script's `export` stood, on the same line: the baked constants read from
- * `__cairnBake`, the first nested call, and the opening of the body's function. One line, and the
- * same for every bake, so a column on the meta's line shifts by the same amount in every run.
- */
 export const PRELUDE_OPENING =
   "const __cairnBaked = __cairnBake(), WORKFLOW = __cairnBaked.workflowId, SAMPLE = __cairnBaked.sample, __cairnPreludeLine = __cairnBaked.preludeLine, __cairnPending = [], args = __cairnFreeze(__cairnBaked.args), budget = __cairnBudget(__cairnBaked.budgetTokens); let __cairnPhase = null; agent.full = __cairnAgentFull; await tools.workflow_begin(__cairnBaked.begin); return await __cairnRun(async () => {";
 
-/** The number of line breaks in `text`. */
 const breaks = (text: string) => text.split("\n").length - 1;
 
-/** What opens the function after the prelude that answers the bake. */
 export const BAKE_OPENING = "function __cairnBake() {\n  return JSON.parse(";
 
-/** What closes it. */
 export const BAKE_CLOSING = ");\n}\n";
 
-/** The script's part of the rewritten text and the prelude's parts. */
 const parts = (script: WorkflowScript) => ({
   before: script.source.slice(0, script.exportAt),
-  // Drop `export`, keep `const meta = ...` and everything after it as written.
   body: script.source.slice(script.exportAt + "export".length),
 });
 
-/**
- * The line of the rewritten script where the prelude starts. A stack frame at this line or past it
- * is the prelude's, before it the script's own line.
- */
 export const preludeLineOf = (script: WorkflowScript): number => {
   const { before, body } = parts(script);
 
-  // The opening adds no line break, so the prelude starts on the line after the closing `});`.
   return breaks(`${before}${body}\n});\n`) + 1;
 };
 
-/**
- * The script as code mode runs it: the prelude's constants and `workflow_begin` where `export`
- * stood, the body wrapped so pending `phase()` and `log()` calls finish, the prelude after it.
- * Every line of the script keeps its number. Deterministic: the same script and bake give the
- * same text, which the replay of a stored call relies on.
- */
 export const rewriteScript = (
   script: WorkflowScript,
   bake: PreludeBake
@@ -421,7 +327,5 @@ export const rewriteScript = (
     begin,
   });
 
-  // The bake is a JSON string parsed at run time, not an object literal: in a literal an args key
-  // `__proto__` would set the prototype instead of being a key the script can read.
   return `${before}${PRELUDE_OPENING}${body}\n});\n${PRELUDE_SOURCE}${BAKE_OPENING}${JSON.stringify(baked)}${BAKE_CLOSING}`;
 };

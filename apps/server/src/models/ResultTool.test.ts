@@ -1,8 +1,3 @@
-// J-validator: the result tool's repair, validation, schema checks and attempt rules as pure
-// functions, the offline table of docs/phase-2/notes/models.md ("Typed results") kept as a test.
-// The tool and its hook under a pi-durable Harness are judged in
-// `brain/ResultToolHarness.test.ts`.
-
 import type { JsonObject } from "@cairn/protocol/Policy";
 import type { Message, Tool } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
@@ -25,7 +20,6 @@ import {
 } from "./ResultTool.ts";
 import type { ResultMark } from "./ResultTool.ts";
 
-/** The probe task's schema: a flat result with an array of objects, a string array and a range. */
 const REPORT: JsonObject = {
   type: "object",
   properties: {
@@ -164,7 +158,6 @@ describe("validateResult (J-validator)", () => {
       rejected({ result: { ...valid, extra: 1 }, divergence: "None" }),
       "result"
     );
-    // pi-schema's wording (pi-ai 1.5): "extra: unknown field".
     assert.include(
       rejected({ result: valid, divergence: "None", extra: 1 }),
       "unknown field"
@@ -244,7 +237,6 @@ describe(checkResultSchema, () => {
   });
 
   it("counts depth in schema levels, not JSON objects", () => {
-    // Root, then three objects nested under `properties`: four schema levels, nine JSON objects.
     const schema: JsonObject = {
       type: "object",
       properties: {

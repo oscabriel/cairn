@@ -1,7 +1,3 @@
-// `GET /api/shell`: the shell snapshot over plain HTTP, so a page can paint the sidebar before its
-// socket is up and then subscribe with `afterSequence` set to the snapshot's sequence. The guard
-// (Host, identity, Origin, `Sec-Fetch-Site`) runs before this route as global middleware.
-
 import { ShellSnapshot as ShellSnapshotSchema } from "@cairn/protocol/Shell";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -20,7 +16,6 @@ const failure = (status: 500 | 503, code: string, message: string) =>
     { status, headers: noStore }
   );
 
-/** Answers the current shell snapshot as JSON, never cached. */
 export const ShellSnapshotRoute = HttpRouter.add(
   "GET",
   "/api/shell",

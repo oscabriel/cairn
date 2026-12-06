@@ -1,9 +1,3 @@
-// The diff panel's effects: asking the brain for a patch (`diff.turn` for one turn, `diff.full`
-// for everything up to it), scrolling to a file, and loading a file's grammar when its diff mounts
-// (the same lazy shiki chunks the transcript's code blocks use), then tokenizing a long file a
-// slice at a time. The fetch is a `Command.Service` whose Layer captures the live connection, so
-// the panel requires only `FetchDiff`; every read of the client goes through `withBoundary` (T19).
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { Duration, Effect, Schema, Stream } from "effect";
 import type { Layer } from "effect";
@@ -17,24 +11,19 @@ import type { HighlightStage } from "../timeline/markdown/Highlight.ts";
 import { DiffPanelMessage } from "./Message.ts";
 import { DiffScope } from "./Model.ts";
 
-/** The element id of a file's diff, from its path. */
 export const fileElementId = (path: string): string =>
   `diff-file-${encodeURIComponent(path).replaceAll(/[^A-Za-z0-9_-]/gu, "_")}`;
 
-/** The ref of a file's diff section, for post-commit scrolling. */
 export const fileElementRef = (path: string) =>
   Html.ref(fileElementId(path), "section");
 
-/** How long a patch may take before the panel stops waiting and offers Retry (T14). */
 export const DIFF_FETCH_TIMEOUT = Duration.seconds(30);
 
-/** A patch that did not arrive within `DIFF_FETCH_TIMEOUT`. */
 export class DiffTimedOut extends Schema.TaggedError<DiffTimedOut>()(
   "DiffTimedOut",
   { message: Schema.String }
 ) {}
 
-/** `fetch`, failing with `DiffTimedOut` once `DIFF_FETCH_TIMEOUT` passes without an answer. */
 export const patchInTime = <A, E, R>(fetch: Effect.Effect<A, E, R>) =>
   fetch.pipe(
     Effect.timeoutOrElse({
@@ -48,7 +37,6 @@ export const patchInTime = <A, E, R>(fetch: Effect.Effect<A, E, R>) =>
     })
   );
 
-/** What fetching a patch sends. */
 export const FetchDiffArgs = Schema.Struct({
   version: Schema.Int,
   threadId: ThreadId,
@@ -57,10 +45,6 @@ export const FetchDiffArgs = Schema.Struct({
   ignoreWhitespace: Schema.Boolean,
 });
 
-/**
- * Fetches the patch for one turn, or for the thread's baseline up to it. A newer request switches an
- * older one out: its answer would be dropped anyway (`version`).
- */
 export class FetchDiff extends Command.Service<FetchDiff>()(
   "cairn/diff/FetchDiff",
   { args: FetchDiffArgs, success: DiffPanelMessage, mode: "switch" }
@@ -109,14 +93,9 @@ export class FetchDiff extends Command.Service<FetchDiff>()(
   );
 }
 
-/** The diff panel's Command Layers over the live connection. */
 export const diffCommandLayers: Layer.Layer<FetchDiff, never, CairnConnection> =
   FetchDiff.layer;
 
-/**
- * Scrolls the file's diff into view once the render that follows the message commits: the message
- * that loads the patch issues this too, before the file is in the DOM.
- */
 export const scrollToFile = (path: string) =>
   HtmlCommand.scrollIntoView(
     fileElementRef(path),
@@ -124,18 +103,12 @@ export const scrollToFile = (path: string) =>
     { block: "start" }
   );
 
-/** What a file's highlighting reports: its grammar loaded, a slice tokenized, or the grammar failed. */
 export type DiffHighlightStage = HighlightStage | "failed";
 
 const markHighlight = (element: HTMLElement, state: string): void => {
   element.dataset.highlight = state;
 };
 
-/**
- * Loads a file's grammar when its diff mounts, then tokenizes `code`, the file's shown lines when
- * they are too long to tokenize while rendering, a slice at a time, reporting each stage. Marks the
- * file `data-highlight` with the result.
- */
 export const LoadDiffHighlighting = Mount.makeStream(
   "LoadDiffHighlighting",
   { args: { language: Schema.String, code: Schema.Option(Schema.String) } },
@@ -167,7 +140,6 @@ const HIGHLIGHT_MESSAGES: Readonly<
   failed: (language) => DiffPanelMessage.FailedLanguage({ language }),
 };
 
-/** The panel's message for what `language`'s highlighting reported. */
 export const highlightMessage = (
   language: string,
   stage: DiffHighlightStage

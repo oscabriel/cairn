@@ -1,9 +1,3 @@
-// The usage feed beyond the bridge: a Codex login adds Codex's row, an unreadable Codex answer is a
-// row with no windows, with no login the frame is unchanged from the bridge-only feed, and with both
-// sources the rows come Claude first and a change in either keeps the other's row; OpenCode Go,
-// while ready, is an `unsupported` row after them. The bridge's own
-// rows are judged in `models/BridgeProvider.test.ts`.
-
 import { ClaudeUsage } from "@cairn/bridge/ClaudeUsage";
 import type { ProviderUsage, UsageSnapshot } from "@cairn/protocol/Usage";
 import { assert, describe, it } from "@effect/vitest";
@@ -74,7 +68,6 @@ const feedOver = (body: string) =>
     Layer.provide(providersOf([]))
   );
 
-/** Claude's row with one session window `used` full. */
 const claudeRows = (used: number): ReadonlyArray<ProviderUsage> => [
   {
     provider: "claude-bridge",
@@ -94,7 +87,6 @@ const claudeRows = (used: number): ReadonlyArray<ProviderUsage> => [
 
 const notUsed = Effect.die("not used by this test");
 
-/** A bridge whose usage watch is `rows`; nothing else of it is used. */
 const bridgeOver = (
   rows: SubscriptionRef.SubscriptionRef<ReadonlyArray<ProviderUsage>>
 ) =>
@@ -111,14 +103,12 @@ const bridgeOver = (
     ),
   });
 
-/** Each row as `[provider, [[window id, used]]]`. */
 const summary = (frame: UsageSnapshot) =>
   frame.providers.map((row) => [
     row.provider,
     row.windows.map((window) => [window.id, window.used]),
   ]);
 
-/** The first frame in which some provider has a check time. */
 const firstChecked = Effect.gen(function* () {
   const feed = yield* UsageFeed;
 
@@ -131,7 +121,6 @@ const firstChecked = Effect.gen(function* () {
   );
 });
 
-/** The next frame off `frames` that `done` accepts. */
 const nextFrame = (
   frames: Queue.Dequeue<UsageSnapshot>,
   done: (frame: UsageSnapshot) => boolean
@@ -146,7 +135,6 @@ const nextFrame = (
     }
   });
 
-/** Whether a frame carries a Codex row that has been read. */
 const codexRead = (frame: UsageSnapshot) =>
   frame.providers.some(
     (row) => row.provider === CODEX_PROVIDER && Option.isSome(row.checkedAt)
@@ -218,7 +206,6 @@ describe("the usage feed beyond the bridge", () => {
             ],
           ]);
 
-          // Claude changes; Codex's row stays as it was.
           yield* SubscriptionRef.set(claude, claudeRows(0.7));
 
           const changed = yield* nextFrame(frames, (frame) =>

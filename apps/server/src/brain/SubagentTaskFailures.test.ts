@@ -1,18 +1,3 @@
-// A subagent task whose phase throws ends visibly and recoverably (review finding O-3,
-// `subagents/TaskFailures.ts`), over a real pi-durable brain with the production subagents
-// extension and a throw planted at one of its windows (`BriefFaults`, `SubagentCrashes`):
-//
-// - a Go'd brief whose start throws starts nothing, and its parent is told why, as a refused
-//   start is, where pi-durable alone would end the start `faulted` with the brief accepted and
-//   nobody told;
-// - a declined brief whose tell throws still reaches its parent, as a note;
-// - a reporter that throws before its run settled settles the input `failed`, its note saying the
-//   result was not read, and the child's row leaves `working`;
-// - a reporter that throws after its run settled still writes the result's note and marks it
-//   delivered: a throw can lose the wake, never the result.
-//
-// Kept under `brain/`, where pi-durable may be imported in a test (S42).
-
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,15 +39,12 @@ import { renderBriefAnswer } from "./SubagentText.ts";
 
 const PARENT = testThreadId(1);
 
-/** What a planted throw says, so a test can find it in what the parent read. */
 const PLANTED = "planted: this phase broke";
 
-/** Where a test plants its one throw: a brief window or a delivery crash point. */
 type Planted =
   | { readonly brief: BriefFaultPoint }
   | { readonly crash: SubagentCrashPoint };
 
-/** Hooks that throw once at `planted`, and nowhere else. */
 const plantedThrow = (planted: Planted) => {
   let fired = false;
 
@@ -92,7 +74,6 @@ const plantedThrow = (planted: Planted) => {
   };
 };
 
-/** The production subagents extension over a faux model, with `planted`'s throw. */
 const brainLayer = (dataDir: string, planted: Planted) => {
   const hooks = plantedThrow(planted);
 
@@ -139,7 +120,6 @@ const ensure = (threadId: ThreadId) =>
     })
   );
 
-/** Over a fresh brain with `planted`'s throw: the parent thread, resumed. */
 const withBrain = <A, E>(
   planted: Planted,
   responses: ReadonlyArray<FauxResponseStep>,
@@ -193,7 +173,6 @@ const SPAWN = [
   fauxAssistantMessage("Waiting for Go."),
 ];
 
-/** A model answer that never comes: the run goes on until it is aborted. */
 const untilAborted: FauxResponseFactory = async (_context, options) => {
   if (options?.signal !== undefined) {
     await once(options.signal, "abort");
@@ -211,7 +190,6 @@ const ask = Effect.flatMap(HarnessSeam, (seam) =>
   })
 );
 
-/** The first pending brief of the parent, once there is one. */
 const firstBrief = (events: Ref.Ref<ReadonlyArray<HarnessEvent>>) =>
   waitFor(
     Effect.map(Ref.get(events), (all) =>
@@ -256,7 +234,6 @@ const read = <A>(
     );
   }).pipe(Effect.orDie);
 
-/** Every entry of `conversation`, as one JSON text. */
 const transcriptOf = (conversation: ConversationId) =>
   read("test.entries", async (harness, context) => {
     const page = await harness.commit(
@@ -274,7 +251,6 @@ const transcriptOf = (conversation: ConversationId) =>
     return JSON.stringify(page.items);
   });
 
-/** Waits until the parent's transcript holds `text`. */
 const transcriptHolds = (conversation: ConversationId, text: string) =>
   waitFor(
     Effect.map(transcriptOf(conversation), (transcript) =>
@@ -284,7 +260,6 @@ const transcriptHolds = (conversation: ConversationId, text: string) =>
     )
   );
 
-/** The parent's one registry item, once its first settlement is delivered. */
 const deliveredItem = (parent: ConversationId) =>
   waitFor(
     Effect.map(

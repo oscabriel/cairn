@@ -1,9 +1,3 @@
-// Tests for this device's settings and the settings page. The settings component (`Settings.ts`)
-// is tested as a Story and through its pure update; the page's update as a pure function of the
-// root's context, and its view through `HtmlScene` over the settings component's shared Model.
-// The client settings' decoding: defaults for what is missing, and a corrupt saved value that
-// leaves the page on its defaults instead of failing.
-
 import { skillsPromptTokens } from "@cairn/client-logic/SkillsPrompt";
 import type { ExecutorStatus } from "@cairn/protocol/Executor";
 import { ProjectId } from "@cairn/protocol/Ids";
@@ -143,7 +137,6 @@ const usage: UsageSnapshot = {
   ],
 };
 
-/** The root's context: epoch 3, a live client, one project. */
 const context: SettingsContext = {
   epoch: 3,
   hasClient: true,
@@ -151,7 +144,6 @@ const context: SettingsContext = {
   isMac: false,
 };
 
-/** The settings component after storage was read and the plan windows arrived. */
 const owner: OwnerModel = {
   clientLoaded: true,
   client: DEFAULT_CLIENT_SETTINGS,
@@ -159,7 +151,6 @@ const owner: OwnerModel = {
   notice: Option.none(),
 };
 
-/** A page on epoch 3 whose sections all answered its first read. */
 const loaded: Model = {
   ...initial,
   loadedEpoch: Option.some(3),
@@ -173,13 +164,11 @@ const loaded: Model = {
   skills: AsyncData.succeed(skills),
 };
 
-/** The names of a step's Commands, sorted. */
 const names = (step: UpdateReturn): ReadonlyArray<string> =>
   step.commands.map((command) => command.name).toSorted();
 
 type PageCommand = UpdateReturn["commands"][number];
 
-/** Runs messages through the page's update over `on`, keeping every step's Commands. */
 const runOn = (
   on: SettingsContext,
   model: Model,
@@ -198,11 +187,9 @@ const runOn = (
   return { model: current, commands };
 };
 
-/** Runs messages through the page's update over `context`. */
 const run = (model: Model, ...messages: ReadonlyArray<Message>) =>
   runOn(context, model, messages);
 
-/** A Command's `request` number, when it has one. */
 const requestOf = (command: PageCommand): Option.Option<number> =>
   Predicate.hasProperty(command, "args") &&
   Predicate.hasProperty(command.args, "request") &&
@@ -210,7 +197,6 @@ const requestOf = (command: PageCommand): Option.Option<number> =>
     ? Option.some(command.args.request)
     : Option.none();
 
-/** A Command's `projectId`, when it has one. */
 const projectOf = (command: PageCommand): Option.Option<string> =>
   Predicate.hasProperty(command, "args") &&
   Predicate.hasProperty(command.args, "projectId") &&
@@ -218,7 +204,6 @@ const projectOf = (command: PageCommand): Option.Option<string> =>
     ? Option.some(command.args.projectId)
     : Option.none();
 
-/** The `request` numbers of the Commands named `name` among `commands`. */
 const requestsOf = (
   commands: ReadonlyArray<PageCommand>,
   name: string
@@ -227,10 +212,8 @@ const requestsOf = (
     .filter((command) => command.name === name)
     .flatMap((command) => Option.toArray(requestOf(command)));
 
-/** A keyboard row of the settings page. */
 const keyRow = (id: string) => Locator.attr("data-settings-row", id);
 
-/** Mounts the page on `context` over `owner`, and answers its first read of every section. */
 const loadedPage = (shared: OwnerModel = owner) =>
   Effect.map(HtmlScene.make(SettingsPageNoDeps, context), (s) =>
     s
@@ -343,7 +326,6 @@ describe("the settings component", () => {
     })
   );
 
-  // The composer reads the Send shortcut and Follow-up behaviour from the component's shared Model.
   it("applies and saves a setting chosen on the page, keeping the others", () => {
     const withChoice = updateOwner(
       { ...initialOwner, clientLoaded: true },
@@ -371,7 +353,6 @@ describe("the settings component", () => {
       [Command.nameOf(ApplyClientSettings), Command.nameOf(SaveClientSettings)]
     );
 
-    // The same choice again changes nothing.
     assert.lengthOf(
       updateOwner(
         chosen.model,
@@ -500,8 +481,6 @@ describe("the settings page", () => {
       })
   );
 
-  // U-10 and ADR 0050: no view deletes a thread, draws the settled shelf or opens a diff, so their
-  // settings are not offered; their stored values stay.
   it.effect(
     "hides the settings whose feature has no surface, keeping their stored values",
     () =>
@@ -525,7 +504,6 @@ describe("the settings page", () => {
       })
   );
 
-  // U-11: every key the shell answers is listed (`Keys.test.ts` holds that they are the only ones).
   it.effect("lists the keys the shell answers in its Keyboard section", () =>
     Effect.gen(function* () {
       const s = yield* loadedPage();
@@ -755,7 +733,6 @@ describe("the settings page's stale answers", () => {
       Command.nameOf(UpdateServerSettings)
     );
 
-    // The socket comes back while the change is in flight, which asks a new read.
     const next = { ...context, epoch: 4 };
     const back = inform(changed.model, next);
 
@@ -766,7 +743,6 @@ describe("the settings page's stale answers", () => {
 
     assert.isAbove(read, request);
 
-    // The read was answered before the brain applied the change, and lands first.
     const answered = runOn(next, back.model, [
       Message.ReceivedServerSettings({
         epoch: 4,

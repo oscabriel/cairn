@@ -1,13 +1,3 @@
-// The bridge's projector signals through the real shell projector and shell store, over the bridge
-// on a scripted Claude Code (`BridgeProvider.layerTest`):
-//
-// - five concurrent bridge threads with four generation permits show exactly one row waiting for a
-//   Claude slot, and that row stops waiting when a permit frees;
-// - a run that fails on a spent plan window gets the window's reset time on its row, and a run that
-//   fails on a Codex or OpenCode Go limit does not, even while a Claude window is spent.
-//
-// The pure helpers are judged first.
-
 import { claudeModels, DEFAULT_LONG_CONTEXT } from "@cairn/bridge/ClaudeModels";
 import { providerContext } from "@cairn/bridge/ClaudeProvider";
 import {
@@ -113,7 +103,6 @@ describe("the bridge's signal helpers", () => {
   });
 });
 
-/** The harness events the test publishes. */
 class Events extends Context.Service<
   Events,
   { readonly pubsub: PubSub.PubSub<HarnessEvent> }
@@ -152,13 +141,11 @@ const FakeHarness = Layer.effectContext(
   })
 );
 
-/** Lets the scripted children finish, one per offer. */
 class Releases extends Context.Service<
   Releases,
   { readonly queue: Queue.Queue<true> }
 >()("cairn/server/usage/ClaudeSignals.test/Releases") {}
 
-/** Each child waits for one release, then answers. */
 const waitsForRelease =
   (releases: Queue.Queue<true>): FakeScript =>
   (io) =>
@@ -230,7 +217,6 @@ const waitingRows = Effect.gen(function* () {
     .map((row) => row.id);
 });
 
-/** One bridge call for `threadId`, as the brain makes it after the `bridge-cwd` hook noted it. */
 const call = (threadId: ThreadId) =>
   Effect.gen(function* () {
     const bridge = yield* BridgeProvider;
@@ -266,7 +252,6 @@ describe("the bridge's projector signals", () => {
 
         const waiting = yield* eventually(waitingRows, (ids) => ids.length > 0);
 
-        // Settle: no second row may join while four generate and one waits.
         yield* Effect.sleep(Duration.millis(200));
 
         const still = yield* waitingRows;
@@ -274,7 +259,6 @@ describe("the bridge's projector signals", () => {
         assert.strictEqual(waiting.length, 1);
         assert.deepStrictEqual(still, waiting);
 
-        // One generating child finishes; its permit goes to the waiting thread.
         const { queue } = yield* Releases;
 
         yield* Queue.offer(queue, true);
@@ -307,7 +291,6 @@ describe("the bridge's projector signals", () => {
         const thread = THREADS[0] ?? testThreadId(1);
         const resetsAtSeconds = 1_900_000_000;
 
-        // The rejecting turn's `rate_limit_event`, as the bridge feeds it to the usage service.
         yield* usage.observe({
           status: "rejected",
           resetsAt: resetsAtSeconds,
@@ -368,7 +351,6 @@ describe("the bridge's projector signals", () => {
         const at = DateTime.makeUnsafe(1_800_000_000_000);
         const codexReset = DateTime.makeUnsafe(1_800_001_800_000);
 
-        // A spent Claude window, so a signal for any thread would patch it without a probe.
         yield* usage.observe({
           status: "rejected",
           resetsAt: 1_900_000_000,
@@ -408,7 +390,6 @@ describe("the bridge's projector signals", () => {
         yield* failed(go, 2, "opencode-go", Option.none());
         yield* failed(claude, 3, "claude", Option.none());
 
-        // The Claude thread's patch comes after the other two events were read.
         yield* eventually(rowOf(claude), (shell) =>
           Option.isSome(shell.usageLimitResetAt)
         );

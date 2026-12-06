@@ -1,31 +1,3 @@
-// The spend ledger (ADR 0036, models note section 3): what each conversation and each call outside
-// a conversation spent, in tokens and in labelled list prices, kept in `cairn.sqlite` and rolled up
-// by thread, lineage subtree, workflow run or everything.
-//
-// Rules:
-// - `spend_totals` is derived, never accumulated blindly. A conversation's rows are a function of
-//   its `pi.usage` document and its own assistant responses at one commit, so replaying a commit,
-//   or a `kill -9` anywhere, cannot double count: the boot reconcile rebuilds any conversation
-//   whose rows differ from its document, and the same function gives the same rows.
-// - Prices per response, never per sum. A price tier is chosen by one request's whole input, so a
-//   model whose responses recorded no cost (the Claude bridge, priced as its `anthropic` twin) is
-//   priced one response at a time. A model with a recorded cost keeps what pi-ai recorded at
-//   response time (already per response); the catalog is read only for the zero-cost ones.
-// - Live, a commit is applied as a step: the rows it read plus the responses the commit appended
-//   must add up to the new document. When they do not (a compaction attempt, which records usage
-//   without a response, or a reading the ledger missed), the conversation is rebuilt from its
-//   responses committed at or before that commit.
-// - Unknown is never zero. A model with no list price has no `list_micros`, and its tokens count
-//   in `unpriced_tokens`; so do tokens of a priced model that no response accounts for (a
-//   compaction on the bridge). A figure reads "at least $X, plus N tokens with no price".
-// - `spend_events` holds calls outside conversations (`recordCall`), written with
-//   `INSERT OR IGNORE` under `(source, key, model_key)`: a call repeated after a crash writes once,
-//   and a call whose answer was lost writes nothing (lost, never doubled).
-// - Each thread row's `spend` (its own and its lineage subtree's) follows the ledger, at most one
-//   commit per thread per 50 ms. Its `budget` word is the `BudgetBook`'s, when the root gives one.
-// - `changes` tells the budget guard which threads' rows moved, after they are written, so a
-//   roll-up it then reads includes them.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { ThreadId as ThreadIdSchema } from "@cairn/protocol/Ids";
 import type { ModelRef } from "@cairn/protocol/Models";
@@ -79,45 +51,30 @@ import { ThreadRows } from "../shell/ThreadRows.ts";
 import { BudgetBook } from "./BudgetBook.ts";
 import type { Parents } from "./BudgetBook.ts";
 
-/** At most one spend commit per thread row inside this window. */
 export const SPEND_WINDOW = Duration.millis(50);
 
-/** The prefix of a tool bucket's key, beside the `provider/modelId` keys of models. */
 const TOOL_KEY = "tool:";
 
-/** One row of a conversation's spend: a model's (or a tool's) tokens and their list price. */
 export interface SpendRow {
-  /** `provider/modelId`, or `tool:<name>` for a tool result's own usage. */
   readonly modelKey: string;
   readonly tokens: Tokens;
-  /** None when no list price covers any of the tokens. */
   readonly listMicros: Option.Option<Micros>;
   readonly basis: PriceBasis;
-  /** Tokens no price covers: all of an unpriced model's, or a priced one's no response explains. */
   readonly unpricedTokens: number;
 }
 
-/** A call outside any conversation, keyed so a repeat after a crash writes once. */
 export interface MeteredCall {
-  /** What made the call: `thread-title`, `branch-name`, ... */
   readonly source: string;
-  /** Unique within the source, stable across a retry of the same call (a thread id, ...). */
   readonly key: string;
-  /** The thread the call was made for, when there is one. */
   readonly threadId: Option.Option<ThreadId>;
 }
 
-/** What one boot reconcile did. */
 export interface SpendReconcileReport {
-  /** Conversations with a `pi.usage` document. */
   readonly conversations: number;
-  /** Conversations whose rows differed from their document and were rebuilt. */
   readonly rebuilt: number;
-  /** Thread rows whose `spend` changed. */
   readonly threads: number;
 }
 
-/** The ledger's table could not be read or written. Nothing partial was committed; retry. */
 export class SpendLedgerError extends Schema.TaggedError<SpendLedgerError>()(
   "SpendLedgerError",
   {
@@ -133,7 +90,6 @@ export class SpendLedgerError extends Schema.TaggedError<SpendLedgerError>()(
   }
 ) {}
 
-/** A roll-up named a thread or a workflow run the brain does not hold. */
 export class SpendScopeNotFound extends Schema.TaggedError<SpendScopeNotFound>()(
   "SpendScopeNotFound",
   {
@@ -142,8 +98,6 @@ export class SpendScopeNotFound extends Schema.TaggedError<SpendScopeNotFound>()
     id: Schema.String,
   }
 ) {}
-
-// Rows as SQLite returns them.
 
 const StoredRow = Schema.Struct({
   conversation_id: Schema.Int,
@@ -188,8 +142,6 @@ const decodeLineage = Schema.decodeUnknownEffect(Schema.Array(LineageRow));
 
 const sameSummary = Schema.toEquivalence(Schema.Option(SpendSummary));
 
-// Pure derivation.
-
 const count = (value: number) => Math.max(0, Math.round(value));
 
 const NO_TOKENS: Tokens = {
@@ -206,7 +158,6 @@ const addReasoning = (a: Option.Option<number>, b: Option.Option<number>) =>
     onSome: (value) => Option.some(value + Option.getOrElse(b, () => 0)),
   });
 
-/** Two list prices added; none only when neither has one. */
 const addMicros = (
   a: Option.Option<Micros>,
   b: Option.Option<Micros>
@@ -217,7 +168,6 @@ const addMicros = (
       Option.some(Micros.make(value + Option.getOrElse(b, () => 0))),
   });
 
-/** Two token counts added; reasoning is reported once either side reports it. */
 export const addTokens = (a: Tokens, b: Tokens): Tokens => ({
   input: a.input + b.input,
   output: a.output + b.output,
@@ -226,7 +176,6 @@ export const addTokens = (a: Tokens, b: Tokens): Tokens => ({
   reasoning: addReasoning(a.reasoning, b.reasoning),
 });
 
-/** Every token a count holds: input, output, cache reads and cache writes. */
 export const tokenTotal = (tokens: Tokens) =>
   tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
 
@@ -244,7 +193,6 @@ const sameCounts = (a: Tokens, b: Tokens) =>
   a.cacheRead === b.cacheRead &&
   a.cacheWrite === b.cacheWrite;
 
-/** `provider/modelId` as a model reference; the provider never holds a `/`. */
 export const modelRefOf = (modelKey: string): ModelRef => {
   const slash = modelKey.indexOf("/");
 
@@ -258,7 +206,6 @@ export const modelRefOf = (modelKey: string): ModelRef => {
 
 const micros = (dollars: number) => Micros.make(count(dollars * 1_000_000));
 
-/** One response's list price at a priced model's rates; none when the model is unpriced. */
 export const responseMicros = (price: ModelPrice, usage: RecordedUsage) =>
   listMicrosOf(price, {
     input: count(usage.input),
@@ -268,11 +215,8 @@ export const responseMicros = (price: ModelPrice, usage: RecordedUsage) =>
     cacheWrite1h: count(usage.cacheWrite1h),
   });
 
-/** How a model key's rows are priced. */
 type Pricing =
-  /** pi-ai recorded a cost: kept as recorded. */
   | { readonly kind: "recorded"; readonly basis: PriceBasis }
-  /** No cost recorded but a list price exists: each response priced alone. */
   | {
       readonly kind: "per-response";
       readonly price: ModelPrice;
@@ -298,21 +242,17 @@ const pricingOf = (
     : { kind: "unpriced" };
 };
 
-/** What a derivation starts from. */
 export type DeriveFrom =
-  /** Every response the conversation recorded up to the document's commit. */
   | {
       readonly kind: "full";
       readonly responses: ReadonlyArray<ResponseUsage>;
     }
-  /** The rows before this commit and the responses this commit appended. */
   | {
       readonly kind: "step";
       readonly previous: ReadonlyMap<string, SpendRow>;
       readonly responses: ReadonlyArray<ResponseUsage>;
     };
 
-/** True when some model of `totals` is priced response by response, so responses are needed. */
 export const needsResponses = (
   totals: UsageTotals,
   priceFor: (model: ModelRef) => ModelPrice
@@ -321,10 +261,6 @@ export const needsResponses = (
     ([key, usage]) => pricingOf(key, usage, priceFor).kind === "per-response"
   );
 
-/**
- * A conversation's rows from its `pi.usage` totals. A step whose rows and responses do not add up
- * to the totals is none: rebuild from every response instead.
- */
 export const deriveRows = (
   totals: UsageTotals,
   from: DeriveFrom,
@@ -411,7 +347,6 @@ export const deriveRows = (
 
   for (const [name, usage] of totals.tools) {
     const tokens = tokensOf(usage);
-    // A tool's own usage names no model; a recorded cost is kept as a list price estimate.
     const priced = usage.costTotal > 0;
 
     rows.push({
@@ -426,7 +361,6 @@ export const deriveRows = (
   return Option.some(rows);
 };
 
-/** True when stored rows still describe `totals`: the same keys with the same token counts. */
 export const rowsMatch = (
   rows: ReadonlyArray<SpendRow>,
   totals: UsageTotals
@@ -451,7 +385,6 @@ export const rowsMatch = (
   );
 };
 
-/** Rows of any number of conversations and calls, summed into one `Spend`. */
 export const spendOf = (rows: ReadonlyArray<SpendRow>): Spend => {
   const byModel = new Map<string, ModelSpend>();
   let tokens = NO_TOKENS;
@@ -498,7 +431,6 @@ export const spendOf = (rows: ReadonlyArray<SpendRow>): Spend => {
   };
 };
 
-/** The coarse figure a thread row carries; none when nothing was spent. */
 export const summaryOf = (
   rows: ReadonlyArray<SpendRow>
 ): Option.Option<SpendSummary> => {
@@ -516,7 +448,6 @@ export const summaryOf = (
   });
 };
 
-/** Every thread under `root` by lineage, `root` included; a cycle is cut where it closes. */
 export const subtreeOf = (
   root: ThreadId,
   children: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>
@@ -524,7 +455,6 @@ export const subtreeOf = (
   const seen = new Set<ThreadId>([root]);
   const order = [root];
 
-  // The loop reaches what it appends: an array iterator reads the length at each step.
   for (const node of order) {
     for (const child of children.get(node) ?? []) {
       if (!seen.has(child)) {
@@ -555,7 +485,6 @@ const rowOfStored = (
   unpricedTokens: stored.unpriced_tokens,
 });
 
-/** A ledger failure naming its operation. */
 const failed =
   (operation: SpendLedgerError["operation"], what: string) =>
   (cause: unknown) =>
@@ -565,7 +494,6 @@ const failed =
       cause,
     });
 
-/** Each thread's children, from the lineage rows. */
 const childrenOf = (
   rows: ReadonlyArray<typeof LineageRow.Type>
 ): ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> => {
@@ -583,47 +511,28 @@ const childrenOf = (
   return children;
 };
 
-/** Logs a failed step; the next change or the boot reconcile runs it again. */
 const logFailure = (event: string) => (error: { readonly message: string }) =>
   Effect.logWarning("spend ledger step failed").pipe(
     Effect.annotateLogs({ event, error: error.message })
   );
 
-/** The spend of every conversation and call, rolled up by scope, with each thread row's figure. */
 export class SpendLedger extends Context.Service<
   SpendLedger,
   {
-    /**
-     * Rebuilds every conversation whose rows differ from its `pi.usage` document, then brings
-     * every thread row's `spend` up to date: the boot repair. Run before the Harness resumes.
-     */
     readonly reconcile: Effect.Effect<SpendReconcileReport, SpendLedgerError>;
-    /** Records one call outside any conversation; a repeat under the same key writes nothing. */
     recordCall(
       call: MeteredCall,
       message: AssistantMessage
     ): Effect.Effect<void, SpendLedgerError>;
-    /** What `scope` spent, by model. */
     rollup(
       scope: SpendScope
     ): Effect.Effect<Spend, SpendLedgerError | SpendScopeNotFound>;
-    /** Applies every reading taken so far and commits pending thread figures now (tests, judges). */
     readonly flush: Effect.Effect<void>;
-    /**
-     * The threads whose rows changed, after each change is written: a reading applied, a call
-     * recorded, a reconcile. Each subscriber sees changes after it joined.
-     */
     readonly changes: Stream.Stream<ReadonlyArray<ThreadId>>;
-    /** Brings these threads' row figures up to date again, as after a change (a budget moved). */
     touch(threads: ReadonlyArray<ThreadId>): Effect.Effect<void>;
-    /** Every live thread's parent, from the thread rows' lineage. */
     readonly parents: Effect.Effect<Parents, SpendLedgerError>;
   }
 >()("cairn/server/usage/SpendLedger") {
-  /**
-   * Consumes the feed's readings for the layer's lifetime. Needs `SpendFeed`, `ModelSource` (the
-   * catalog), the shell store (`EventSink`, `ThreadRows`) and the migrated `SqlClient`.
-   */
   static readonly layerNoDeps = Layer.effect(
     SpendLedger,
     Effect.gen(function* () {
@@ -632,7 +541,6 @@ export class SpendLedger extends Context.Service<
       const models = yield* ModelSource;
       const sink = yield* EventSink;
       const threadRows = yield* ThreadRows;
-      // The budget word of each row; `none` everywhere when the root has no budgets.
       const book = yield* Effect.serviceOption(BudgetBook);
       const changeHub = yield* PubSub.unbounded<ReadonlyArray<ThreadId>>();
 
@@ -650,7 +558,6 @@ export class SpendLedger extends Context.Service<
       const lock = yield* Semaphore.make(1);
       const dirty = new Set<ThreadId>();
       const wake = yield* Queue.dropping<true>(1);
-      // Readings taken from the feed and not yet applied, for `flush`.
       let inFlight = 0;
       const busy = () => inFlight > 0;
 
@@ -704,7 +611,6 @@ export class SpendLedger extends Context.Service<
           }
         });
 
-      /** Rows from every response up to `atSeq` (all, when none). */
       const rebuild = Effect.fnUntraced(function* (
         reading: UsageReading,
         atSeq: Option.Option<number>
@@ -724,7 +630,6 @@ export class SpendLedger extends Context.Service<
           const stored = yield* storedRows(reading.conversationId);
           const seen = Math.max(0, ...stored.map((row) => row.updated_seq));
 
-          // A commit applied already (a doubled delivery): its rows are written.
           if (stored.length > 0 && reading.seq <= seen) {
             return;
           }
@@ -767,7 +672,6 @@ export class SpendLedger extends Context.Service<
         })
       );
 
-      // Lineage from the thread rows: each thread's parent, from its stored `lineage`.
       const lineage = sql`
         SELECT id, json_extract(shell_json, '$.lineage.parentThreadId') AS parent
         FROM threads WHERE deleted_at IS NULL
@@ -790,7 +694,6 @@ export class SpendLedger extends Context.Service<
           return [...totals, ...events].map(rowOfStored);
         });
 
-      /** Brings the `spend` of these threads and their ancestors up to date. */
       const publish = Effect.fn("SpendLedger.publish")(
         function* (threads: ReadonlyArray<ThreadId>) {
           const lineageRows = yield* lineage;
@@ -842,7 +745,6 @@ export class SpendLedger extends Context.Service<
               .pipe(
                 Effect.as(true),
                 Effect.catchTags({
-                  // An archived or deleted thread keeps the figure it had.
                   ShellTargetNotFound: () => Effect.succeed(false),
                   ShellCommandInvalid: () => Effect.succeed(false),
                   ShellCommandConflict: () => Effect.succeed(false),
@@ -943,7 +845,6 @@ export class SpendLedger extends Context.Service<
           rebuilt += 1;
         }
 
-        // Every thread row, so one whose figure was lost or never written catches up.
         const threads = (yield* lineage).map((row) => row.id);
 
         dirty.clear();
@@ -1104,7 +1005,6 @@ export class SpendLedger extends Context.Service<
               All: () => allRows,
               WorkflowRun: (run) => workflowRows(run.threadId, run.workflowId),
               Thread: (thread) => subtreeRows(thread.threadId),
-              // A goal is a thread whose subagents are its lineage subtree.
               Goal: (goal) => subtreeRows(goal.threadId),
             })
           );
@@ -1177,7 +1077,6 @@ export class SpendLedger extends Context.Service<
   );
 }
 
-/** The boot repair: rebuild what the store says before the Harness resumes. */
 export const reconcileSpendAtBoot = SpendLedger.use((ledger) =>
   ledger.reconcile.pipe(Effect.asVoid)
 );

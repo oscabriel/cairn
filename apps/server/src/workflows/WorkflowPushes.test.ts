@@ -14,7 +14,6 @@ import {
 
 const THREAD = "0190a5f0-0000-7000-8000-000000000001";
 
-/** A dead letter of `reactor` for event `eventId`. */
 const letter = (reactor: string, eventId: number) => ({
   reactor,
   eventId,
@@ -121,7 +120,6 @@ describe("workflow budget pushes", () => {
         yield* Effect.gen(function* () {
           const outbox = yield* WorkflowPushes;
 
-          // A run of three from one reactor and one from another, then, a window later, one more.
           for (const each of [
             letter("budget", 1),
             letter("budget", 2),

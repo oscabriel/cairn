@@ -1,29 +1,3 @@
-// The Executor proxies (ADR 0003 as amended): Executor's MCP tools `skills`, `search`,
-// `describe`, `call` and `execute` as five pi-durable tools in one Cairn extension. Each is
-// `callers: ["tools"]`, so the model is never offered them: scripts call them as
-// `tools.executor_search(...)` and `tools.executor_call(...)`, listed under code mode's `executor`
-// namespace, and the model's own tool list stays fixed (the coding tools plus `codemode`). `resume` is never a tool: it would let a model
-// accept its own prompts, so GatedCall.ts answers Executor's pauses itself.
-//
-// - Discovery (`skills`, `search`, `describe`) only reads, so a rerun after a crash is harmless:
-//   `replay: "safe"`. Results leave out the Executor app's own tools (ExecutorScope.ts).
-// - `call` and `execute` change the world and go through the approval sandwich (GatedCall.ts);
-//   they are `replay: "safe"` because the ledger's `started` mark makes the effect at most once.
-//   The thread's permission mode (`cairn.permissions`, ADR 0031) decides whether the record is
-//   accepted at once or waits for the user; in Supervised a program is approved once, as the
-//   program, with its code on the card.
-// - Each tool returns its value to scripts as `structuredOutput` and its JSON to the model; a
-//   failure is an error result with its text as an error diagnostic, which a script reads as a
-//   rejected call.
-//
-// Every tool call runs its Effect through this layer's runtime (S43), with pi-durable's abort
-// signal. `unfinishedExecutorRequests` is the boot sweep's read of the approval records, here
-// because only `brain/` and extension files may read pi-durable.
-//
-// Ported from cairn-v1, apps/server/src/ExecutorTools.ts at 1a5cd4a (the five tool definitions,
-// their descriptions and the discovery passthrough). Changed: code mode callers, the ledger
-// sandwich instead of v1's approval queue, no Executor-app watch and no per-project app list.
-
 import {
   PROGRAM_CODE_LIMIT_BYTES,
   ProgramPayload,
@@ -67,10 +41,8 @@ import {
 } from "./ExecutorScope.ts";
 import { gatedCall } from "./GatedCall.ts";
 
-/** The extension's name, as pi-durable selects it. */
 export const EXECUTOR_EXTENSION = "cairn-executor";
 
-/** The five proxies, in code mode as `executor.<name>` (prefix `executor_`). */
 export const EXECUTOR_TOOL_NAMES = [
   "executor_skills",
   "executor_search",
@@ -79,17 +51,10 @@ export const EXECUTOR_TOOL_NAMES = [
   "executor_execute",
 ] as const;
 
-/** The longest `executor_execute` program: the user approves exactly what the record shows. */
 export const CODE_MAX = 65_536;
 
-/** The length of an approval record's summary line. */
 const SUMMARY_MAX = 120;
 
-/**
- * The mode that lets a call of `tool` through without asking (ADR 0031): the thread's own when it
- * does not ask for Executor calls, or "Allow for this thread" covers the tool; none asks the user.
- * Either way the record is written, for the audit trail and the sandwich.
- */
 const acceptedBy = (
   permissions: ThreadPermissions,
   tool: string
@@ -104,7 +69,6 @@ const decodeJsonObject = Schema.decodeUnknownOption(
   Schema.Record(Schema.String, Schema.MutableJson)
 );
 
-/** The pi-durable result for an outcome: text and images for the model, the value for scripts. */
 const toResult = (outcome: ToolOutcome): ToolExecutionResult => {
   const output = [
     { type: "text" as const, text: outcome.text },
@@ -142,7 +106,6 @@ const discoveryFailure = (error: ExecutorCallError) =>
       : `Executor could not answer: ${error.message}`
   );
 
-/** One discovery passthrough, filtered to what the thread may see. */
 const discover = Effect.fn("ExecutorExtension.discover")(function* (
   name: "skills" | "search" | "describe",
   args: JsonObject
@@ -183,7 +146,6 @@ const discover = Effect.fn("ExecutorExtension.discover")(function* (
   return { ...outcome, text: `${outcome.text}${note}`, isError };
 });
 
-/** One `executor_call`, scoped to the thread's project and gated by the thread's mode. */
 const callTool = Effect.fn("ExecutorExtension.call")(function* (
   path: string,
   input: JsonObject,
@@ -208,11 +170,6 @@ const callTool = Effect.fn("ExecutorExtension.call")(function* (
   });
 });
 
-/**
- * One `executor_execute` program, gated by the thread's mode. Where the mode asks, the program is
- * approved once, as the program: its code is the record's payload, so the card shows all of it, and
- * a program too long for the card is refused before anything is asked or sent.
- */
 const executeTool = Effect.fn("ExecutorExtension.execute")(function* (
   code: string,
   permissions: ThreadPermissions,
@@ -246,18 +203,12 @@ const executeTool = Effect.fn("ExecutorExtension.execute")(function* (
   });
 });
 
-/** An Executor request the brain recorded and never finished: the boot sweep declines it. */
 export interface UnfinishedRequest {
   readonly conversationId: number;
   readonly approvalId: string;
-  /** Executor's `apr_` id. */
   readonly requestId: string;
 }
 
-/**
- * Every recorded Executor request whose call is `started` but not `done`, in the conversations
- * that still have live tasks. Read before the Harness resumes, so nothing changes under it.
- */
 export const unfinishedExecutorRequests = Effect.gen(function* () {
   const brain = yield* Brain;
   const session = yield* brain.session;
@@ -294,12 +245,10 @@ export const unfinishedExecutorRequests = Effect.gen(function* () {
   return found;
 });
 
-/** The Executor proxies as one Cairn extension. */
 export class ExecutorExtension extends Context.Service<
   ExecutorExtension,
   { readonly extension: CairnExtension }
 >()("cairn/server/executor/ExecutorExtension") {
-  /** Needs `ExecutorLink` and `ExecutorScope`. */
   static readonly layerNoDeps = Layer.effect(
     ExecutorExtension,
     Effect.gen(function* () {
@@ -463,7 +412,6 @@ export class ExecutorExtension extends Context.Service<
     })
   );
 
-  /** With the thread scope read through Node's file system. Needs `ExecutorLink`. */
   static readonly layer = this.layerNoDeps.pipe(
     Layer.provide(ExecutorScope.layer)
   );

@@ -1,9 +1,3 @@
-// The settings page's controls (plan look track L7): a native select as wide as its longest
-// choice (never the row's full width) and a switch in the Stone look, each `--hit-target` tall on
-// a coarse pointer with the focus ring on keyboard focus only and no resting shadow. Both keep
-// their wiring (the label's `for`; the switch's `role="switch"` and `aria-checked` from
-// `effect/ui/kit`'s `Switch`) and the ids the judges find them by.
-
 import type { Html } from "effect/ui/html";
 import { Switch } from "effect/ui/kit";
 
@@ -25,13 +19,11 @@ const SELECT_CLASS = classNames(
   DISABLED
 );
 
-/** One choice: what is sent and what is shown. */
 export interface SelectOption {
   readonly value: string;
   readonly label: string;
 }
 
-/** A select's state and wiring; its label is for assistive technology, the row says it aloud. */
 export interface SelectConfig<Msg> {
   readonly id: string;
   readonly label: string;
@@ -41,7 +33,6 @@ export interface SelectConfig<Msg> {
   readonly onChange: (value: string) => Msg;
 }
 
-/** A labelled native select, controlled by `value`. */
 export const select = <Msg>(h: Html.H<Msg>, config: SelectConfig<Msg>) =>
   h.div.class("flex min-w-0 max-w-full").children(
     h.label.attr("for", config.id).class("sr-only").children(config.label),
@@ -63,11 +54,9 @@ export const select = <Msg>(h: Html.H<Msg>, config: SelectConfig<Msg>) =>
       )
   );
 
-/** A switch's state and wiring. */
 export interface SwitchConfig<Msg> {
   readonly id: string;
   readonly label: string;
-  /** Whether the label shows beside the switch, or is for assistive technology only. */
   readonly showLabel: boolean;
   readonly isChecked: boolean;
   readonly isDisabled: boolean;
@@ -87,7 +76,6 @@ const TRACK_CLASS =
 const THUMB_CLASS =
   "block size-3.5 rounded-(--radius-round) bg-ink-2 transition-transform duration-(--duration-feedback) group-aria-checked/switch:translate-x-4 group-aria-checked/switch:bg-accent-ink";
 
-/** A switch: the button is the size a finger hits, the track and thumb sit inside it. */
 export const switchControl = <Msg>(h: Html.H<Msg>, config: SwitchConfig<Msg>) =>
   Switch(h, {
     props: { checked: config.isChecked, disabled: config.isDisabled },

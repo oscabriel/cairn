@@ -3,8 +3,6 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  // Tool configs (oxlint, oxfmt) are validated by the tools that load them; ultracite's
-  // preset types don't satisfy exactOptionalPropertyTypes.
   "include": [
     "apps/web/vite.config.ts",
     "apps/web/vitest.config.ts",
@@ -14,6 +12,5 @@
     "tools/oxlint/automation",
     "vitest.config.ts"
   ],
-  // Executor builds its apps against its own `apps` package, which the workspace does not install.
   "exclude": ["ops/executor/apps"]
 }

@@ -1,11 +1,3 @@
-// The project thread and the scratch clear in the shell store (the user's decisions of 2026-10-29):
-// a folder project's first top-level thread is marked as its project thread; a refresh archives the
-// marked one and moves the mark in the same commit, idempotently by command id, and refuses when
-// the thread it names is no longer the marked one; children are created as before and leave the
-// mark alone; archiving or deleting the marked thread clears the mark, and unarchiving a top-level
-// thread marks it again or is refused while another is marked; clearing a scratch thread
-// deletes it and its subagents' rows and is refused anywhere else.
-
 import { ProjectId } from "@cairn/protocol/Ids";
 import type { ThreadId } from "@cairn/protocol/Ids";
 import {
@@ -32,14 +24,12 @@ import {
 } from "./ShellTestKit.ts";
 import { ThreadRows } from "./ThreadRows.ts";
 
-/** Thread `n` created as the project thread of `projectId`, replacing `replaces` when given. */
 const projectThread = (
   projectId: ProjectId,
   n: number,
   replaces: Option.Option<ThreadId> = Option.none()
 ) => ({ ...createThread(projectId, n), projectThread: { replaces } });
 
-/** Subagent `n` under `parent`, whose root is `root`. */
 const subagent = (
   projectId: ProjectId,
   n: number,
@@ -63,7 +53,6 @@ const commit = (command: ServerShellCommand) =>
 const refusal = (command: ServerShellCommand) =>
   commit(command).pipe(Effect.flip);
 
-/** The events committed after `before`, in order. */
 const eventsSince = Effect.fn("test.eventsSince")(function* (before: number) {
   const store = yield* EventStore;
   const latest = yield* store.latestSequence;
@@ -87,7 +76,6 @@ const rowOf = Effect.fn("test.rowOf")(function* (threadId: ThreadId) {
   return Option.getOrThrow(row);
 });
 
-/** The project's live top-level threads: what the sidebar could show as project threads. */
 const liveTopLevel = Effect.fn("test.liveTopLevel")(function* (
   projectId: ProjectId
 ) {
@@ -161,7 +149,6 @@ describe("the project thread", () => {
               ["project.updated", projectId],
             ]
           );
-          // One command, one commit: every event carries its command id.
           assert.deepStrictEqual(
             new Set(events.map((event) => event.commandId)),
             new Set([createThread(projectId, 2).commandId])
@@ -314,7 +301,6 @@ describe("the project thread", () => {
             [testThreadId(2), testThreadId(3)]
           );
 
-          // A managed thread takes the user's own commands like any other.
           yield* commit(
             ThreadRename.make({
               commandId: testCommandId(10),
@@ -389,7 +375,6 @@ describe("the project thread", () => {
           );
           assert.deepStrictEqual(yield* markOf(projectId), Option.none());
 
-          // A refresh naming a thread that is gone just marks the new one.
           yield* commit(
             projectThread(projectId, 3, Option.some(testThreadId(2)))
           );
@@ -418,7 +403,6 @@ describe("the project thread", () => {
           );
           assert.deepStrictEqual(yield* markOf(projectId), Option.none());
 
-          // With no project thread, the unarchived one is the project thread again.
           const before = yield* (yield* EventStore).latestSequence;
 
           yield* commit(unarchive(31, testThreadId(1)));
@@ -437,7 +421,6 @@ describe("the project thread", () => {
             ]
           );
 
-          // So the next launch refreshes it (naming it) instead of making a second one.
           yield* commit(
             projectThread(projectId, 2, Option.some(testThreadId(1)))
           );
@@ -445,7 +428,6 @@ describe("the project thread", () => {
             testThreadId(2),
           ]);
 
-          // A thread a refresh replaced stays archived while its successor is the project thread.
           const refused = yield* refusal(unarchive(32, testThreadId(1)));
 
           assert.strictEqual(refused._tag, "ShellCommandInvalid");
@@ -467,7 +449,6 @@ describe("the project thread", () => {
   );
 });
 
-/** Registers a scratch project; its id is `prj_scratch_test`. */
 const withScratch = <A, E, R>(
   body: (scratch: ProjectId, folder: ProjectId) => Effect.Effect<A, E, R>
 ) =>

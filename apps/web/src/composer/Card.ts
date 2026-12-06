@@ -1,12 +1,3 @@
-// The composer box (plan look track L7): the classic card's parts and behaviour
-// (itself a port of t3code's composer surface) in Paper and ink. The open
-// `/`, `@` or `$` menu and the queue of waiting messages sit above the box as drawers; inside it
-// are the attachment tray, the prompt line (a mark, classic's editor with its Mounts unchanged, so
-// typing behaves exactly as classic's, then the paperclip and send) and the status line, which
-// ends in the context strip. The popovers (model picker, thinking, mode, project, workspace and
-// branch) are classic's, which take the look through the token bridge. They load as their own
-// chunk (`Popovers.ts`, through `Component.lazy`) when one opens; nothing here imports them.
-
 import { Option, Predicate } from "effect";
 import { Component, Mount, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -44,25 +35,18 @@ import { isThreadRunning } from "./Update.ts";
 
 type H = Html.H<Message>;
 
-/** The popovers, their own chunk: loaded when one opens. */
 const Popovers = Component.lazy("ComposerPopovers", async () => {
   const loaded = await import("./Popovers.ts");
 
   return loaded.PopoverComponent;
 });
 
-/**
- * Starts loading the popovers' chunk before one opens (the page warms it while idle), so the
- * first popover opens without waiting for the network.
- */
 export const preloadPopovers = async (): Promise<void> => {
   await Popovers.preload();
 };
 
-/** Every Message a popover sends is the composer's own. */
 const relay = (message: Message): Message => message;
 
-/** True when the open draft's tray holds attachments, ready or still uploading. */
 const draftHasAttachments = (
   model: Model,
   attachments: Attachments.Model
@@ -91,7 +75,6 @@ const queuedRow = (input: QueuedInput, h: H) =>
         .children(icon(h, X, "x", ""))
     );
 
-/** The waiting messages as a drawer above the box, with "Clear queue"; empty when none wait. */
 const queueView = (model: Model, h: H) => {
   const queued = queuedInputs(model.context.inbox);
 
@@ -169,28 +152,18 @@ const editor = (
   );
 };
 
-/** What the card draws besides the composer's Model. */
 export interface CardInputs {
-  /** The attachments component's Model, as the composer reads it. */
   readonly attachments: Attachments.Model;
-  /** The end of the status line; null for none. */
   readonly contextStrip: Child<Message>;
-  /** True when the editor takes initial focus as its dialog opens (the live scratch overlay). */
   readonly autofocus?: boolean;
 }
 
-/**
- * The composer box: the drawers above it (the open menu, the queue), and inside it the tray, the
- * prompt line and the status line, which ends in `contextStrip`.
- */
 export const cardView = (model: Model, inputs: CardInputs, h: H) =>
   h.div
     .attrs({
       "data-slot": "composer-shell",
       "data-with-context": inputs.contextStrip === null ? undefined : "true",
     })
-    // An open menu closes on Escape from anywhere in the box: its trigger keeps the focus, so
-    // the menu's own handler would not hear it, and the scratch overlay's dialog would close.
     .on(
       "keydown",
       ({ key }) =>

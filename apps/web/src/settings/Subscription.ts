@@ -1,9 +1,3 @@
-// The settings component's streams: the plan windows from `usage.subscribe` for as long as the
-// epoch's client lives (the composer's meter reads them on every page), and the device's light or
-// dark preference while the theme follows it. A usage stream that fails or ends stays quiet until
-// the next epoch; the meter then keeps its last frame. The settings page's own stream: the root's
-// context, so a new epoch, client or project list reaches the page's update.
-
 import { Effect, Queue, Stream } from "effect";
 import { Subscription } from "effect/ui";
 
@@ -21,7 +15,6 @@ const usageStream: Stream.Stream<OwnerMessage, never, CairnConnection> =
     ).pipe(Effect.orElseSucceed(() => Stream.empty))
   );
 
-// Built when the theme follows the device, so loading this module never touches `matchMedia`.
 const colorSchemeChanges: Stream.Stream<OwnerMessage> =
   Stream.callback<OwnerMessage>((queue) => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
@@ -41,7 +34,6 @@ const colorSchemeChanges: Stream.Stream<OwnerMessage> =
     );
   });
 
-/** The settings component's subscriptions: the usage stream and the device's color scheme. */
 export const ownerSubscriptions = (
   model: OwnerModel,
   context: OwnerContext
@@ -56,11 +48,9 @@ export const ownerSubscriptions = (
   ),
 ];
 
-/** The project ids the page's skills select offers, in order, for the context's key. */
 const projectKey = (context: SettingsContext): string =>
   context.projects.map((project) => project.id).join(" ");
 
-/** The settings page's subscription: a changed context asks the page's update again. */
 export const pageSubscriptions = (
   context: SettingsContext
 ): ReadonlyArray<Subscription.Subscription<Message>> => [

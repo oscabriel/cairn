@@ -1,20 +1,3 @@
-// A refresh of the project thread under a real `kill -9` (the user's decision of 2026-10-29: each
-// project has one project thread). Each case seeds a project and its first project thread in one
-// process, then sends the refresh in another that kills itself with SIGKILL at a crash point
-// (`fixtures/project-thread-kill.ts`); this process then opens the same `cairn.sqlite` as the next
-// boot would, resumes the launches a restart cut off, and resends the refresh, as a client does:
-//
-// - killed after the launch row, before the shell commit: the old thread is still the one project
-//   thread, and the resend completes the refresh;
-// - killed inside the shell commit, after the new row was written: the same, since SQLite rolls the
-//   commit back whole;
-// - killed in the next commit, after the refresh landed: the new thread is the one project thread,
-//   the boot resumes its launch, and the resend changes nothing.
-//
-// After every step exactly one live top-level thread is in the project, and it is the marked one.
-// The broken control archives the old thread in a commit of its own and dies before making the new
-// one; the check must find the project with none, which proves it can fail.
-
 import { spawn } from "node:child_process";
 import path from "node:path";
 
@@ -49,7 +32,6 @@ const fixture = path.join(
   "project-thread-kill.ts"
 );
 
-/** How one fixture run ended: killed by its own SIGKILL, or done. */
 const runFixture = (data: string, root: string, mode: string) =>
   Effect.callback<{ readonly killed: boolean; readonly done: boolean }>(
     (resume) => {
@@ -78,7 +60,6 @@ const runFixture = (data: string, root: string, mode: string) =>
     }
   ).pipe(Effect.timeout(slackened(Duration.seconds(60))), Effect.orDie);
 
-/** What the project holds: its mark and its live top-level threads. */
 interface ProjectThreads {
   readonly mark: Option.Option<ThreadId>;
   readonly live: ReadonlyArray<ThreadId>;
@@ -100,11 +81,9 @@ const projectThreads = Effect.gen(function* () {
   } satisfies ProjectThreads;
 });
 
-/** Exactly one project thread: one live top-level thread, and the project marks it. */
 const exactlyOne = (held: ProjectThreads) =>
   held.live.length === 1 && Option.contains(held.mark, held.live[0] ?? "");
 
-/** The next boot over the data folder the fixture left: the shell store and the launcher. */
 const nextBoot = (data: string) =>
   threadsTestLayer({
     dataDir: data,
@@ -113,7 +92,6 @@ const nextBoot = (data: string) =>
     shell: fileShell(path.join(data, "cairn.sqlite")),
   });
 
-/** Resumes the launches a restart cut off and waits for them, as `BootRepairs` does at boot. */
 const resumeLaunches = Effect.gen(function* () {
   yield* (yield* ModelGate).open;
 
@@ -173,7 +151,6 @@ describe("kill -9 during a project thread refresh", () => {
             const afterBoot = yield* projectThreads;
 
             assert.deepStrictEqual(afterBoot, afterKill);
-            // The boot dropped a launch whose thread never landed, and finished one that did.
             assert.deepStrictEqual(yield* (yield* LaunchStore).listPending, []);
             assert.strictEqual(
               (yield* ScriptedStore).threads.has(SECOND),

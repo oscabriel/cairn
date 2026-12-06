@@ -43,16 +43,13 @@ import {
   ViewerTest,
 } from "./ShellTestKit.ts";
 
-// Test projects name folders that do not exist; the folder rules are judged in FolderRules.test.ts.
 const AllowAllFolders = Layer.mock(FolderRules)({
   config: { home: "/", deny: [] },
   check: (input) => Effect.succeed(input),
 });
 
-// Stopping runs before a delete is judged in rpc/ShellHandlers.test.ts.
 const NoRuns = Layer.mock(Threads)({ stop: () => Effect.void });
 
-// Clearing a scratch thread is judged in projects/ScratchThread.test.ts.
 const NoScratch = Layer.mock(ScratchProject)({ root: "/srv/data/scratch" });
 
 const TestLayer = ShellHandlers.pipe(
@@ -72,7 +69,6 @@ const makeClient = RpcTest.makeClient(ShellRpcs);
 
 type Client = Effect.Success<typeof makeClient>;
 
-/** Reads a stream item by item, so a test can act between reads. */
 const reader = Effect.fnUntraced(function* <E>(
   stream: Stream.Stream<ShellStreamItem, E>
 ) {
@@ -89,7 +85,6 @@ const reader = Effect.fnUntraced(function* <E>(
     });
 });
 
-/** What a client holds after applying shell items, keyed by id. */
 interface Held {
   sequence: number;
   readonly projects: Map<string, ProjectShell>;
@@ -149,7 +144,6 @@ const apply = (held: Held, items: ReadonlyArray<ShellStreamItem>) => {
   return held;
 };
 
-/** Asserts the held rows equal the database's snapshot. */
 const assertHoldsSnapshot = Effect.fnUntraced(function* (held: Held) {
   const snapshot = yield* (yield* ShellSnapshot).load;
 
@@ -184,14 +178,12 @@ const resumeAfter = (sequence: number) => ({
   requestCompletionMarker: true,
 });
 
-/** Commits a server-side command (thread creation is not a client command). */
 const launch = Effect.fnUntraced(function* (command: ServerShellCommand) {
   const sink = yield* EventSink;
 
   return yield* sink.commitCommand(command);
 });
 
-/** One project (through the client) with `threads` threads (through the event sink). */
 const seed = Effect.fnUntraced(function* (client: Client, threads: number) {
   const { projectId, command } = createProject(1);
 
@@ -370,7 +362,6 @@ describe("ShellStream over RPC", () => {
         yield* seed(client, 6);
         const sql = yield* SqlClient.SqlClient;
 
-        // Events 1 to 5 are gone, as if pruned.
         yield* sql`DELETE FROM shell_events WHERE sequence <= 5`;
 
         const below = yield* reader(client["shell.subscribe"](resumeAfter(3)));
@@ -433,7 +424,6 @@ describe("ShellStream over RPC", () => {
           const take = yield* reader(client["shell.subscribe"](fresh));
           const held = apply(emptyHeld(), yield* take(2));
 
-          // The reader stops pulling: the client's own buffer fills, then the server's.
           for (let n = 1; n <= 60; n += 1) {
             yield* launch(createThread(projectId, n));
           }

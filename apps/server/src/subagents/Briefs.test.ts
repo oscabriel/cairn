@@ -1,12 +1,3 @@
-// What a spawn's brief freezes.
-//
-// The budget (ADR 0047): with no budget asked it is the server's default, and each limit the call
-// names replaces the default's, the rest kept.
-//
-// How its result will be judged (ADR 0055): a `done_when` command is frozen as a command criterion
-// the card shows and the child is told to run; without one the parent accepts the result; a
-// `done_when` that is not a command is refused with the words the model reads.
-
 import { DEFAULT_BUDGET, Micros } from "@cairn/protocol/Spend";
 import type { Budget } from "@cairn/protocol/Spend";
 import { assert, describe, it } from "@effect/vitest";

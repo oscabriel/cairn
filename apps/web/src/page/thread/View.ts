@@ -1,9 +1,3 @@
-// The thread page's view (plan look track L7): the stream's status line, then the transcript, then
-// the diff panel while it is open. L6's layout draws the chat header and the hold banner above it
-// and the composer lane below; its header controls (the diff toggle) come from `headerControls`
-// here, which the root places in the shell's thread controls. The panel and its toggle are off
-// while `DIFF_PANEL_ENABLED` is false (`../../diff/Panel.ts`).
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { Entry } from "@cairn/protocol/Thread";
 import { Option, Predicate } from "effect";
@@ -28,7 +22,6 @@ const STATUS_CLASS = classNames(
   TYPE.ui
 );
 
-/** Why the launch failed, in place of "does not exist", with a link to its first message. */
 const launchFailureLine = <Msg>(h: Html.H<Msg>, failure: LaunchFailure) =>
   h.div
     .attr("data-testid", "thread-status")
@@ -56,7 +49,6 @@ const launchFailureLine = <Msg>(h: Html.H<Msg>, failure: LaunchFailure) =>
       })
     );
 
-/** One line of the stream's status, in `tone`. */
 const statusParagraph = <Msg>(h: Html.H<Msg>, tone: string, text: string) =>
   h.p
     .attr("data-testid", "thread-status")
@@ -72,7 +64,6 @@ const statusOf = <Msg>(h: Html.H<Msg>, model: ThreadPageModel) =>
     Failed: ({ message }) => statusParagraph(h, "text-ink-1", message),
   });
 
-/** The line above the transcript: a failed launch's reason, else the stream's status. */
 export const statusLine = <Msg>(
   h: Html.H<Msg>,
   model: ThreadPageModel,
@@ -82,7 +73,6 @@ export const statusLine = <Msg>(
     ? launchFailureLine(h, launchFailure.value)
     : statusOf(h, model);
 
-/** The diff panel while it is open: its component once its chunk has loaded, a placeholder before. */
 const diffPanel = (h: H, model: ThreadPageModel) =>
   DIFF_PANEL_ENABLED
     ? Option.match(model.diff.opening, {
@@ -101,7 +91,6 @@ const diffPanel = (h: H, model: ThreadPageModel) =>
       })
     : null;
 
-/** The thread page: its status line, the transcript over the page's view, and the diff panel. */
 export const threadPageView = (
   h: H,
   model: ThreadPageModel,
@@ -132,24 +121,14 @@ export const threadPageView = (
       diffPanel(h, model)
     );
 
-/** What the chat header's diff toggle reads of the page (`ChangedThreadState`). */
 export interface HeaderControlsInputs<Msg> {
-  /** Whether the panel is open: the toggle is pressed. */
   readonly diffOpen: boolean;
   readonly threadId: Option.Option<ThreadId>;
-  /** The history paged in front of the view, which may hold the newest checkpoint. */
   readonly older: ReadonlyArray<Entry>;
-  /** The view's entries. */
   readonly entries: ReadonlyArray<Entry>;
-  /** What a press sends; the root bumps the page's `toggleDiffSeq` for it. */
   readonly onToggle: Msg;
 }
 
-/**
- * The thread page's controls in the chat header: the diff toggle, while the panel is on. It is
- * disabled until the thread has a checkpointed turn; the page works out the turn itself when the
- * press reaches it.
- */
 export const headerControls = <Msg>(
   h: Html.H<Msg>,
   { diffOpen, entries, older, onToggle, threadId }: HeaderControlsInputs<Msg>

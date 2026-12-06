@@ -1,16 +1,3 @@
-// What the work panel's workflow section says beyond its phases and nodes (plan wave 6, 6F;
-// surfaces note S7; workflows note "Stopping" and "The steps panel's data"): which workflows and
-// nodes offer Stop, one line of detail per node, and what a run spent against its budget. Pure, so
-// the panel draws only what this decides and its tests judge the words.
-//
-// - Stop on the whole workflow is offered while it may still run nodes: approved (Go given, the
-//   script not yet started) or running. Stop on a node is offered while its workflow runs and the
-//   node is live (queued, running, held or unknown); the script reads a stopped node as `null`.
-// - A node's detail is the model it runs on (the one it resolved to, else the spec it asked for)
-//   and what it used or why it ended.
-// - Spent is the meter's tokens against the token budget, and dollars at API list price only where
-//   every spent token is priced: an unknown is never a zero (ADR 0036).
-
 import type { WorkflowRecord } from "@cairn/protocol/Workflows";
 import { Option } from "effect";
 
@@ -19,11 +6,9 @@ import { dollarsText, tokensShort, tokensText } from "./Meters.ts";
 import type { StepsNode, WorkflowGroup } from "./WorkflowSteps.ts";
 import { isLiveNodeStatus, workflowTotals } from "./WorkflowSteps.ts";
 
-/** Whether Stop on the whole workflow is offered: Go given and not yet ended. */
 export const isStoppableWorkflow = (workflow: WorkflowRecord): boolean =>
   workflow.state === "approved" || workflow.state === "running";
 
-/** Whether Stop on one node is offered: its workflow runs and the node is still live. */
 export const isStoppableNode = (
   member: StepsNode,
   workflow: WorkflowRecord
@@ -38,7 +23,6 @@ const REFUSAL_WORDS: Readonly<
   no_provider: "refused: its model is not ready",
 };
 
-/** Why a node ended or what it gave, when there is something to say. */
 const outcomeOf = (member: StepsNode): Option.Option<string> => {
   const { node } = member;
 
@@ -53,10 +37,6 @@ const outcomeOf = (member: StepsNode): Option.Option<string> => {
   return Option.fromNullOr(node.resultSummary);
 };
 
-/**
- * One line of detail under a node: "faux/scripted at high · 2.1k tokens · Counted 3 files.", each
- * part only when known. The model is the one the node resolved to, else the spec it asked for.
- */
 export const nodeDetailText = (member: StepsNode): string => {
   const { node } = member;
 
@@ -76,10 +56,6 @@ export const nodeDetailText = (member: StepsNode): string => {
   return [...model, ...used, ...Option.toArray(outcomeOf(member))].join(" · ");
 };
 
-/**
- * What a workflow spent, against its budget: "Spent 12.5k of 50k tokens · $0.12 at API list
- * price", "cost unknown" when no spent token has a price, or "Nothing spent yet".
- */
 export const spentText = (group: WorkflowGroup): string => {
   const totals = workflowTotals(group);
   const { tokens } = totals.spent;

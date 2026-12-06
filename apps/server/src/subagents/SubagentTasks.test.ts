@@ -1,7 +1,3 @@
-// Whether a child has work ahead (`workAhead`), read over a real pi-durable store: another input's
-// reporter that will still hand the child a nudge counts, also one crashes cut off many times in a
-// row, since crashes never end a reporter (ADR 0046).
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -40,7 +36,6 @@ const open = async (store: string) =>
     context
   );
 
-/** A registry item whose inputs are `inputs`, each request id to its reporter task. */
 const itemWith = (inputs: {
   [requestId: string]: number;
 }): SubagentItemState => ({
@@ -71,10 +66,6 @@ const itemWith = (inputs: {
   inputs,
 });
 
-/**
- * Whether a child has work ahead of its settled input `mine` when its other input's reporter waits
- * to hand it a nudge, cut off `restarts` times in a row.
- */
 const aheadWithNudge = (restarts: number) =>
   Effect.gen(function* () {
     const dir = yield* scratch;
@@ -88,10 +79,9 @@ const aheadWithNudge = (restarts: number) =>
         context
       );
 
-      // Both inputs were admitted: what is left is the reporter's nudge.
       await harness.commit(async (tx) => {
         for (const requestId of ["mine", "other"]) {
-          // oxlint-disable-next-line no-await-in-loop -- two writes in one commit
+          // oxlint-disable-next-line no-await-in-loop
           await tx.createSubmission({
             type: "input",
             status: "unanswered",
@@ -104,7 +94,6 @@ const aheadWithNudge = (restarts: number) =>
 
       await harness.close(context);
 
-      // The other input's reporter, live in its nudge phase after `restarts` crashes.
       const storage = await openNodeSqliteStorage(store);
       const id = await storage.mintId<TaskId<JsonValue>>();
 

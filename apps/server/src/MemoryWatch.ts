@@ -1,42 +1,24 @@
-// The brain's memory, logged where a peak can be found again (T43). systemd keeps only the unit's
-// `MemoryPeak`, a number with no time, so a peak could not be matched to the thread event behind it.
-// Every `MEMORY_SAMPLE_INTERVAL` the brain reads its own usage and its cgroup's `memory.current` and
-// `memory.peak` (the brain plus its claude children and tool commands, which is what `MemoryPeak`
-// measures), and logs `brain memory peak` each time the cgroup's peak passes the last logged one by
-// `MEMORY_PEAK_STEP`. The kernel's peak catches a spike between two samples, so the line lands
-// within one interval of it; the journal's lines around it name the cause.
-
 import { Duration, Effect, FileSystem, Layer, Option, Schedule } from "effect";
 
-/** How often memory is read. */
 export const MEMORY_SAMPLE_INTERVAL = Duration.seconds(30);
 
-/** How far past the last logged peak a sample must go to be logged as a new one. */
 export const MEMORY_PEAK_STEP = 64 * 1024 * 1024;
 
-/** One reading, in bytes. */
 export interface MemorySample {
   readonly rss: number;
   readonly heapUsed: number;
   readonly external: number;
   readonly arrayBuffers: number;
-  /** The cgroup's `memory.current`; none outside a systemd unit. */
   readonly cgroup: Option.Option<number>;
-  /** The cgroup's `memory.peak` since the unit started; none outside a unit or on an older kernel. */
   readonly cgroupPeak: Option.Option<number>;
 }
 
-/** The figure peaks are measured on: the cgroup's peak, else its current use, else the process's. */
 const measured = (sample: MemorySample): number =>
   Option.getOrElse(
     Option.orElse(sample.cgroupPeak, () => sample.cgroup),
     () => sample.rss
   );
 
-/**
- * The peak to log for `sample`, given the last logged one: the first sample always, then only one
- * that passes the last logged peak by `MEMORY_PEAK_STEP`.
- */
 export const nextPeak = (
   lastLogged: Option.Option<number>,
   sample: MemorySample
@@ -52,7 +34,6 @@ export const nextPeak = (
 
 const megabytes = (bytes: number): number => Math.round(bytes / (1024 * 1024));
 
-/** One number from a file of this process's cgroup v2 directory, found in `/proc/self/cgroup`. */
 const cgroupFigure = (file: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -93,7 +74,6 @@ const sample = Effect.gen(function* () {
   } satisfies MemorySample;
 });
 
-/** Samples memory in the background for as long as the brain runs. Needs `FileSystem`. */
 export const MemoryWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     let lastLogged = Option.none<number>();

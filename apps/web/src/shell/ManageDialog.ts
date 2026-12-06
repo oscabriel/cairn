@@ -1,11 +1,3 @@
-// The rename and remove dialog of the basic management actions (U-10; the menus are `Manage.ts`):
-// Rename project and Rename thread edit the name; Remove project confirms, saying what happens to
-// the project's threads. It is the sheet in its dialog shape (an alert dialog for a remove,
-// which nothing undoes), and its own chunk: the shell loads `ManageDialogComponent` with
-// `Component.lazy` (`Layout.ts`), so a cold load never draws it, and it hands every Message back
-// to the shell. The name field takes focus when it opens, Cancel on a remove (`autofocus`, which
-// the kit's dialog honours).
-
 import { Option, Predicate, Schema } from "effect";
 import { Html, HtmlKeyboard } from "effect/ui/html";
 
@@ -23,20 +15,15 @@ import type { SheetPlacement } from "../ui/Sheet.ts";
 import { Message } from "./Message.ts";
 import { MANAGE_TEXT_ID, ManageAction, ManageState } from "./Model.ts";
 
-/** The dialog's id; its dialog's and its title's ids derive from it. */
 const MANAGE_ID = "manage-dialog";
 
-/** What the dialog says about its target: the project's or the thread's name and root. */
 export const ManageNames = Schema.Struct({
-  /** The project's or the thread's name. */
   name: Schema.String,
-  /** The project's folder, for a remove. */
   folder: Schema.String,
 });
 
 export type ManageNames = typeof ManageNames.Type;
 
-/** Enter in the name field saves it. */
 const CONFIRM_KEYS = HtmlKeyboard.shortcuts([
   { key: "Enter", message: Message.ClickedConfirmManage(), whileTyping: true },
 ]);
@@ -153,7 +140,6 @@ const actions = (
   ),
 ];
 
-/** The rename or remove dialog for `open`, at `placement`. */
 export const manageSheet = (
   h: Html.H<Message>,
   open: ManageState,
@@ -178,7 +164,6 @@ export const manageSheet = (
   );
 };
 
-/** The rename or remove dialog, while one is open; nothing otherwise. */
 export const manageDialog = (
   h: Html.H<Message>,
   manage: Option.Option<ManageState>,
@@ -190,7 +175,6 @@ export const manageDialog = (
     onSome: (open) => manageSheet(h, open, names, placement),
   });
 
-/** What the shell gives the dialog: the open rename or remove, and its target's names. */
 export const ManageDialogProps = Schema.Struct({
   manage: ManageState,
   names: ManageNames,
@@ -198,7 +182,6 @@ export const ManageDialogProps = Schema.Struct({
 
 export type ManageDialogProps = typeof ManageDialogProps.Type;
 
-/** The dialog over the page, as its own chunk; every Message it sends goes back to the shell. */
 export const ManageDialogComponent = Html.component({
   name: "ManageDialog",
   props: ManageDialogProps,

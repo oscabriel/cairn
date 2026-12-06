@@ -1,9 +1,3 @@
-// Artifacts over the fake porch: every artifact scenario (`ArtifactScenarios.ts`) with its broken
-// control failing, then what only the service sees: the project slug, the size cap, the owner-only
-// staging folder, a rerun after a crash between the claim and porch, the restore and revoke crash
-// windows over a porch that answers `changed: false` from its registry alone (as porch 0.0.0
-// does), the fault-spec parser, and `reach.list` with a portal row beside the artifacts.
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -45,11 +39,6 @@ import { ArtifactsTest } from "./ReachTestKit.ts";
 
 const DOMAIN = "example.test";
 
-/**
- * `client` answering as porch 0.0.0 does: a file whose bytes its registry already records for that
- * source is `changed: false` without a look at the target, so nothing is copied back after a
- * revoke. The fake on its own copies whenever the target is missing.
- */
 const registryOnly = (
   fs: FileSystem.FileSystem,
   client: PorchClient["Service"]
@@ -79,7 +68,6 @@ const registryOnly = (
   };
 };
 
-/** A fresh fake porch, thread folders and data folder under one temp root, and the layers. */
 const fakeStage = Effect.fnUntraced(function* (
   options: { readonly registryOnly?: boolean } = {}
 ) {
@@ -188,7 +176,6 @@ describe("Artifacts over the fake porch", () => {
             const sql = yield* SqlClient.SqlClient;
             const artifacts = yield* Artifacts;
 
-            // A crash after the claim and mid-copy: a row with no hash and a torn staged file.
             const now = 1;
             yield* sql`
               INSERT INTO artifacts (id, thread_id, project_slug, name, claimed_at, updated_at)
@@ -273,13 +260,11 @@ describe("Artifacts over the fake porch", () => {
             yield* artifacts.revoke(first.row.id, Option.some(THREAD_A));
             assert.isFalse(yield* fs.exists(served));
 
-            // porch answers from its registry; Cairn puts the copy back.
             const back = yield* artifacts.publish(request(stage, "r.html"));
             assert.isTrue(back.changed);
             assert.isTrue(Option.isNone(back.row.revokedAt));
             assert.strictEqual(yield* fs.readFileString(served), "<p>r</p>\n");
 
-            // A crash after the row was cleared and before the restore: a live row, nothing served.
             yield* fs.remove(served);
             const rerun = yield* artifacts.publish(request(stage, "r.html"));
             assert.isTrue(rerun.changed);
@@ -331,7 +316,6 @@ describe("Artifacts over the fake porch", () => {
 
             assert.isTrue(yield* fs.exists(staged));
 
-            // The files are gone and the row is still live, as a kill there leaves it.
             yield* fs.remove(served);
             yield* fs.remove(staged);
             const live = yield* artifacts.list(Option.some(THREAD_A));

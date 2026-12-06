@@ -1,8 +1,3 @@
-// Judges the allowlist's decisions (ADR 0039) as data: which name and version the brain's policy
-// admits, skips by range or never names, and that each range is one vetted minor. The host's own
-// tests (`PiHost.test.ts`) load fixture packages along the same three paths; nothing here reads the
-// user's pi install.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 
@@ -12,7 +7,6 @@ import {
   versionInRange,
 } from "./PiHostPolicy.ts";
 
-/** What the brain's policy decides for `name` at `version`, as its tag. */
 const decision = (name: string, version: Option.Option<string>) =>
   decidePackage(PI_HOST_POLICY, name, version)._tag;
 

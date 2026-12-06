@@ -1,11 +1,3 @@
-// The brain's SIGTERM order (ADR 0022). `NodeRuntime.runMain` interrupts the root on SIGTERM and
-// the root layer's finalizers run in reverse build order, so: `begin` (log `closing`, refuse new
-// sockets), then the HTTP server closes its listener and every socket with 1001 (2 s grace), then
-// the close hooks in their listed order (`ShutdownHooks.ts`: the bridge's `beginClosing`), then the
-// Harness with its 5 s timeout as `Brain.ts`'s scope ends, then SQLite as its layer ends, then exit
-// 130. A watchdog logs `shutdown_slow` at 20 s so the journal names the step that ignored its signal
-// before systemd's `TimeoutStopSec` sends SIGKILL.
-
 import {
   Clock,
   Context,
@@ -17,17 +9,12 @@ import {
   Ref,
 } from "effect";
 
-/** One step of shutdown: a name for the log, the effect, and how long it may take. */
 export interface ShutdownHook<R> {
   readonly name: string;
   readonly close: Effect.Effect<void, never, R>;
   readonly timeout: Duration.Duration;
 }
 
-/**
- * Builds a close hook. A failure or a timeout is logged and shutdown moves on to the next hook;
- * nothing a hook does can keep the process alive past its timeout.
- */
 export const shutdownHook = <E, R>(
   name: string,
   close: Effect.Effect<void, E, R>,
@@ -48,26 +35,15 @@ export const shutdownHook = <E, R>(
   timeout: Duration.fromInputUnsafe(timeout),
 });
 
-/** When the watchdog reports a slow shutdown; below systemd's `TimeoutStopSec=30`. */
 export const SHUTDOWN_SLOW_AFTER = "20 seconds";
 
-/** Whether the brain is closing, and the step that starts it. */
 export class Shutdown extends Context.Service<
   Shutdown,
   {
-    /**
-     * Starts shutdown: logs `closing` and makes `isClosing` true. Called by the listener's own
-     * finalizer, before the HTTP server closes. Idempotent.
-     */
     readonly begin: Effect.Effect<void>;
-    /** True once shutdown began; `/ws` then refuses new sockets with 503. */
     readonly isClosing: Effect.Effect<boolean>;
   }
 >()("cairn/server/Shutdown") {
-  /**
-   * The shutdown service running `hooks` in order when the root scope closes, then logging
-   * `closed` with the milliseconds since `begin`.
-   */
   static readonly layerFrom = <R>(hooks: ReadonlyArray<ShutdownHook<R>>) =>
     Layer.effect(
       Shutdown,

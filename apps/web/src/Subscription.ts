@@ -1,10 +1,3 @@
-// The root's Subscriptions. The connection is keyed on the epoch, so a new epoch closes the old
-// client's socket (its scope) and opens a new one; none runs while backing off, so a failed client
-// is let go at once rather than at the next try. The shell stream runs while the epoch's client
-// exists and reports the socket lost when it fails or ends; it is the connection's health check.
-// The page also wakes the connection when the browser says it is back (online, shown, visible),
-// folds in the outbox another tab saved, and follows the Router.
-
 import type { ShellSnapshot } from "@cairn/protocol/Shell";
 import { Cause, Effect, Option, Stream } from "effect";
 import { Router, Subscription } from "effect/ui";
@@ -20,10 +13,6 @@ import { AppRoute } from "./Route.ts";
 import { subscribeShell } from "./shell/ShellStore.ts";
 import { storageChanges } from "./storage/TabChanges.ts";
 
-/**
- * Opens the client for `epoch` and hands it to the connection for as long as the Subscription
- * runs; its socket closes, and the connection forgets it, when the key moves on.
- */
 export const connectionStream = (
   epoch: number
 ): Stream.Stream<Message, never, CairnConnection> =>
@@ -65,7 +54,6 @@ const describe = (cause: Cause.Cause<unknown>): string =>
     "The shell stream failed."
   );
 
-/** The shell from `shell`'s cursor on, over the epoch's client, ending in the loss it reports. */
 export const shellStream = (
   epoch: number,
   shell: Option.Option<ShellSnapshot>
@@ -105,7 +93,6 @@ export const shellStream = (
     )
   );
 
-/** The browser says the page is back: online again, shown again, or visible again. */
 const wakeEvents: Stream.Stream<Message> = Stream.mergeAll(
   [
     streamFromEventFilterMap({
@@ -130,15 +117,12 @@ const wakeEvents: Stream.Stream<Message> = Stream.mergeAll(
   { concurrency: "unbounded" }
 );
 
-/** The root's Subscriptions for `model`. */
 export const subscriptions = (
   model: Model
 ): ReadonlyArray<
   Subscription.Subscription<Message, CairnConnection | Router.Router>
 > => {
   const { epoch } = model.connection;
-  // The cursor is read when the stream opens and not watched after: the stream itself moves it,
-  // and reopening on every item would lose the live tail.
   const { shell } = model;
 
   return [

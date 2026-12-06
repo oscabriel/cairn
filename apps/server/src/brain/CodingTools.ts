@@ -1,24 +1,3 @@
-// The `coding-tools` extension (plan D18): pi-durable's four coding tools plus `grep`, `find` and
-// `ls`, the search tools the user's pi TUI offers, so a model never shells out through `bash` to
-// search. Replay policy is the point of this module:
-//
-// - `read`, `grep`, `find` and `ls` only read, so a rerun after a crash is harmless: `safe`.
-// - `write`, `edit` and `bash` change the world. They are `safe` wrappers gated by the thread's
-//   permission mode (ADR 0031, Permissions.ts): where the mode asks, the call records an approval
-//   and waits for it (a crash during the wait waits again), then commits an effect mark before its
-//   effect, so a crash after the mark comes back "may have run" to the model instead of running
-//   twice. This replaced phase 1's `unsafe` policy (D18), because a hook cannot hold a wait.
-//
-// `bash` gets the brain's environment without `CAIRN_*`: pi-durable's default execution inherits
-// `process.env` whole, so `prepare` turns inheritance off and passes the filtered copy instead.
-// On git 2.54 or later, `prepare` also adds a process-local hook that puts a `Cairn-Thread: <thread
-// id>` trailer on every commit the call makes (CommitTrailer.ts), so landings, checkpoints and
-// diffs name their thread without the database. The layer asks git's version once at boot and logs
-// `commit_trailer_skipped` when it is older; commits made outside `bash` carry no trailer.
-// A `bash` call without a timeout stops after 120 seconds, and a model may ask for at most 600
-// (T16), so a hung command cannot hold its thread's turn forever.
-// The search tools run `rg` and `fd` as argv arrays, with no shell between the model and the process.
-
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type {
   ToolExecutionApi,
@@ -58,10 +37,8 @@ import type { CairnExtension } from "./Extensions.ts";
 import { GitVersion } from "./GitVersion.ts";
 import { gatedTool } from "./Permissions.ts";
 
-/** The name of the extension, as pi-durable selects it. */
 export const CODING_TOOLS = "coding-tools";
 
-/** Runs one search command in the call's env, streaming its output to the model's result. */
 const runSearch = async (
   api: ToolExecutionApi,
   argv: ReadonlyArray<string>,
@@ -92,7 +69,6 @@ const runSearch = async (
     );
   }
 
-  // rg and fd exit 1 when nothing matched; that is an answer, not an error.
   if (result.value.exitCode === 1 && api.retainedOutput().text === "") {
     return { output: [{ type: "text", text: empty }] };
   }
@@ -201,13 +177,10 @@ const ls = defineTool({
     ),
 });
 
-/** A `bash` command's limit when the model names none, in seconds (T16). */
 export const BASH_DEFAULT_TIMEOUT_SECONDS = 120;
 
-/** The longest limit a model may ask `bash` for, in seconds. */
 export const BASH_MAX_TIMEOUT_SECONDS = 600;
 
-/** The limit a `bash` call runs under: the model's, at most the maximum, else the default. */
 export const bashTimeoutSeconds = (asked?: number): number =>
   asked === undefined
     ? BASH_DEFAULT_TIMEOUT_SECONDS
@@ -215,9 +188,7 @@ export const bashTimeoutSeconds = (asked?: number): number =>
 
 const BASH_TIMEOUT_NOTE = `Without a timeout a command stops after ${BASH_DEFAULT_TIMEOUT_SECONDS} seconds; pass up to ${BASH_MAX_TIMEOUT_SECONDS} for a longer one.`;
 
-/** pi-durable's `bash` with a default and a maximum timeout, said in its description. */
 const boundedBash = (bash: ReturnType<typeof createBashTool>) => {
-  // pi-schema types every keyword `unknown`; the built-in `bash` schema has both as objects.
   const { properties: declared } = bash.parameters;
   const properties = Predicate.isObject(declared) ? declared : {};
 
@@ -248,19 +219,12 @@ const boundedBash = (bash: ReturnType<typeof createBashTool>) => {
   };
 };
 
-/** How the brain's `bash` is built. */
 export interface BashOptions {
-  /** Add the `Cairn-Thread` commit trailer hook to every call (git 2.54 or later). */
   readonly trailer: boolean;
 }
 
-/** The options `gatedBash` takes when given none: the trailer on. */
 const TRAILER_ON: BashOptions = { trailer: true };
 
-/**
- * `bash` as the brain runs it: bounded, with a Cairn-free environment, gated by the mode through
- * `run`, and with the commit trailer hook unless `options.trailer` is off.
- */
 export const gatedBash = (
   run: DurableRunner,
   options: BashOptions = TRAILER_ON
@@ -287,7 +251,6 @@ export const gatedBash = (
     run
   );
 
-/** The coding tools, with `read` replay-safe and the writers gated by the thread's mode. */
 const codingTools = (
   images: ImageProcessor,
   bash: BashOptions,
@@ -315,19 +278,13 @@ const codingTools = (
   });
 };
 
-/** The coding tools extension, with the Photon image processor `read` uses for pictures. */
 export class CodingTools extends Context.Service<
   CodingTools,
   { readonly extension: CairnExtension }
 >()("cairn/server/brain/CodingTools") {
-  /**
-   * Over git's version (`GitVersion`, asked once when the brain starts) to decide the commit
-   * trailer: `GitVersionLive` in the extension set.
-   */
   static readonly layerNoDeps = Layer.effect(
     CodingTools,
     Effect.gen(function* () {
-      // A git that cannot run reported its failure in the line, and the trailer stays off.
       const { line: output } = yield* GitVersion;
 
       const images = yield* Effect.promise(

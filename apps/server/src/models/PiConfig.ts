@@ -1,28 +1,3 @@
-// Ported from cairn-v1, apps/server/src/PiConfig.ts at 1a5cd4a (the fenced package manager, the
-// skill roots, the context file names and the mtime cache). Changed: settings are read through a
-// read-only storage (`SettingsManager.fromStorage`), never `SettingsManager.create`, which locks
-// `settings.json` even to read; extension hosting, mcp.json and the Executor declaration are gone;
-// the run settings pi's TUI uses (compaction, retry, steering, follow-up, transport) are read here
-// for `HarnessSettings`; time comes from `Clock`.
-//
-// What the user's pi setup (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`) gives Cairn, read through
-// pi-coding-agent's own classes so Cairn and pi agree on it: the skills pi resolves (with
-// settings.json's `+`, `-` and `!` filters), the extension entries it enables (listed with their
-// package's name and version for the tools-only pi host, never loaded here), the default model and
-// thinking level, the run settings and the agent-level context files. Strictly read-only:
-//
-// - settings.json is read through a storage whose lock never locks and which refuses any write;
-//   project settings are never read (`projectTrusted: false`, from an empty host-owned cwd), so no
-//   repo's `.pi/` is ever loaded,
-// - the package manager only resolves: a missing package is recorded, never installed (`onMissing`
-//   answers "skip"), and every method it has to start a process is replaced by a refusal, so no npm
-//   or git child ever runs,
-// - auth.json and mcp-auth.json are never read here (`CairnCredentialStore` reads auth.json).
-//
-// A resolve costs about 400 ms (it walks every skill tree), so it is cached against the mtimes of
-// the files and directories it reads: `refresh` resolves again only when one changed, `reload`
-// always does. pi-coding-agent is imported lazily, when the layer is built.
-
 import {
   existsSync,
   lstatSync,
@@ -51,7 +26,6 @@ import {
 import { errorText } from "../brain/Durable.ts";
 import { homeDirectory, ServerConfig } from "../Config.ts";
 
-/** pi-coding-agent could not be loaded. Boot stops; reinstall the brain's dependencies. */
 export class PiConfigError extends Schema.TaggedError<PiConfigError>()(
   "PiConfigError",
   {
@@ -60,31 +34,25 @@ export class PiConfigError extends Schema.TaggedError<PiConfigError>()(
   }
 ) {}
 
-/** A skill file pi resolved, and the outermost root it lives under. */
 export interface PiSkill {
   readonly path: string;
   readonly root: string;
 }
 
-/** An agent-level context file: `AGENTS.md` (or pi's other names for it) or `APPEND_SYSTEM.md`. */
 export interface PiContextFile {
   readonly source: "agent" | "append";
   readonly path: string;
 }
 
-/** The queue modes pi and pi-durable share. */
 export type PiQueueMode = "all" | "one-at-a-time";
 
-/** pi's transport setting. */
 export type PiTransport = "auto" | "sse" | "websocket" | "websocket-cached";
 
-/** A per-model compaction override from pi's settings, keyed `provider/modelId`. */
 export interface PiCompactionOverride {
   readonly reserveTokens: Option.Option<number>;
   readonly keepRecentTokens: Option.Option<number>;
 }
 
-/** The run settings pi's TUI uses, resolved over pi's own defaults. */
 export interface PiRunSettings {
   readonly compaction: {
     readonly enabled: boolean;
@@ -98,7 +66,6 @@ export interface PiRunSettings {
     readonly baseDelayMs: number;
     readonly maxAgentDelayMs: number;
   };
-  /** Retries inside one provider request (pi's `retry.provider`). */
   readonly providerRetry: {
     readonly timeoutMs: Option.Option<number>;
     readonly maxRetries: Option.Option<number>;
@@ -109,61 +76,41 @@ export interface PiRunSettings {
   readonly transport: PiTransport;
 }
 
-/** pi's defaults for a new thread, each absent when settings.json sets none. */
 export interface PiDefaults {
   readonly provider: Option.Option<string>;
   readonly model: Option.Option<string>;
   readonly thinkingLevel: Option.Option<ThinkingLevel>;
 }
 
-/**
- * An extension entry pi resolved and enabled, with the package it came from. Only the tools-only
- * pi host reads these, and it loads none whose package it does not allow by name and version.
- */
 export interface PiExtensionEntry {
-  /** The entry file or directory, as pi's loader takes it. */
   readonly path: string;
-  /** The settings.json source that brought it in (`npm:pi-web-access`), or `auto` for a loose file. */
   readonly source: string;
-  /** The package's root directory; none for an extension that is not part of a package. */
   readonly packageRoot: Option.Option<string>;
-  /** `name` and `version` from the package's `package.json`; none when it cannot be read. */
   readonly packageName: Option.Option<string>;
   readonly packageVersion: Option.Option<string>;
 }
 
-/** One resolve of the agent dir. */
 export interface PiSnapshot {
   readonly agentDir: string;
-  /** False when settings.json could not be read; everything else then comes from pi's defaults. */
   readonly loaded: boolean;
   readonly loadedAt: DateTime.Utc;
   readonly skills: ReadonlyArray<PiSkill>;
-  /** The distinct roots of `skills`, outermost only. */
   readonly skillRoots: ReadonlyArray<string>;
-  /** The extension entries pi resolved and enabled; read only by the tools-only pi host. */
   readonly extensions: ReadonlyArray<PiExtensionEntry>;
-  /** Package sources settings.json names that are not installed. */
   readonly missing: ReadonlyArray<string>;
   readonly defaults: PiDefaults;
   readonly run: PiRunSettings;
   readonly contextFiles: ReadonlyArray<PiContextFile>;
-  /** Problems found while resolving, as sentences; never a credential. */
   readonly errors: ReadonlyArray<string>;
-  /** What the cache compares: every path the resolve reads, with its mtime and size. */
   readonly fingerprint: string;
 }
 
-/** Where to read pi's setup from. */
 export interface PiConfigOptions {
   readonly agentDir: string;
-  /** An empty directory Cairn owns, pi's cwd: with project trust off nothing in it is read. */
   readonly cwd: string;
-  /** Where `~/.agents/skills` is (pi's own rule reads `$HOME`). */
   readonly home: string;
 }
 
-/** pi's names for a directory's context file, in its order (`loadContextFileFromDir`). */
 export const CONTEXT_FILE_NAMES = [
   "AGENTS.override.md",
   "AGENTS.md",
@@ -172,7 +119,6 @@ export const CONTEXT_FILE_NAMES = [
   "CLAUDE.MD",
 ] as const;
 
-/** The first of pi's context file names present in `dir` (a file or a symlink, never followed). */
 export const contextFileIn = (dir: string): Option.Option<string> =>
   Option.fromNullishOr(
     CONTEXT_FILE_NAMES.map((name) => path.join(dir, name)).find((file) => {
@@ -196,7 +142,6 @@ const mtimeOf = (file: string): string => {
     : `${String(stat.mtimeMs)}:${String(stat.size)}`;
 };
 
-/** The directories one level under `dir`: a skill added inside a group changes the group's mtime. */
 const childDirs = (dir: string): ReadonlyArray<string> => {
   if (!existsSync(dir)) {
     return [];
@@ -212,7 +157,6 @@ const childDirs = (dir: string): ReadonlyArray<string> => {
     .map((entry) => path.join(dir, entry.name));
 };
 
-/** The mtimes a resolve depends on, as one string. */
 export const fingerprintOf = (options: PiConfigOptions): string => {
   const { agentDir, home } = options;
 
@@ -234,17 +178,12 @@ export const fingerprintOf = (options: PiConfigOptions): string => {
   return files.map((file) => `${file}=${mtimeOf(file)}`).join("\n");
 };
 
-/** The settings storage type pi's `SettingsManager.fromStorage` takes (not exported by name). */
 type SettingsStorage = Parameters<
   typeof PiCodingAgent.SettingsManager.fromStorage
 >[0];
 
 type SettingsScope = Parameters<SettingsStorage["withLock"]>[0];
 
-/**
- * pi's settings storage, read-only: the global scope reads `settings.json` without a lock, the
- * project scope reads nothing, and any write throws (pi records it as a settings error).
- */
 class ReadOnlySettingsStorage implements SettingsStorage {
   readonly settingsPath: string;
 
@@ -269,7 +208,6 @@ class ReadOnlySettingsStorage implements SettingsStorage {
   }
 }
 
-/** The package manager methods every child process it starts goes through (pi 1.4.0). */
 const PACKAGE_MANAGER_SPAWNS = [
   "spawnCommand",
   "spawnCaptureCommand",
@@ -278,12 +216,6 @@ const PACKAGE_MANAGER_SPAWNS = [
   "runCommandSync",
 ] as const;
 
-/**
- * Replaces every way the package manager has to start a process with a refusal. A resolve may
- * otherwise run one: a user package missing from `<agentDir>/npm` is looked up under the global npm
- * root (`npm root -g`). The lookup catches the refusal and the package reads as not installed.
- * Returns the names it could not find, which means pi changed and the fence must be checked.
- */
 const fencePackageManager = (
   packages: PiCodingAgent.DefaultPackageManager
 ): ReadonlyArray<string> => {
@@ -311,7 +243,6 @@ const isThinkingLevel = Schema.is(ThinkingLevelSchema);
 const optionalNumber = (value: number | undefined): Option.Option<number> =>
   Option.fromNullishOr(value);
 
-/** Reads pi's run settings, with pi's own defaults filling what settings.json leaves out. */
 const runSettingsOf = (
   settings: PiCodingAgent.SettingsManager
 ): PiRunSettings => {
@@ -350,7 +281,6 @@ const runSettingsOf = (
   };
 };
 
-/** The root a skill file lives under when no user skill dir holds it. */
 const ownRootOf = (
   file: string,
   fileIsDir: boolean,
@@ -369,13 +299,11 @@ const ownRootOf = (
     : path.dirname(file);
 };
 
-/** The skills of one resolve, and their outermost roots. */
 interface ResolvedSkills {
   readonly skills: ReadonlyArray<PiSkill>;
   readonly roots: ReadonlyArray<string>;
 }
 
-/** The skills pi resolved and enabled, each taken as its `SKILL.md` the way pi's loader maps it. */
 const skillsOf = (
   resolved: ReadonlyArray<PiCodingAgent.ResolvedResource>,
   options: PiConfigOptions
@@ -442,7 +370,6 @@ const decodeManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(PackageManifest)
 );
 
-/** The `name` and `version` of the package at `root`; none when its manifest is unreadable. */
 const manifestOf = (root: string) => {
   const file = path.join(root, "package.json");
 
@@ -451,7 +378,6 @@ const manifestOf = (root: string) => {
     : Option.none();
 };
 
-/** The extensions pi resolved and enabled, each with its package's name and version. */
 const extensionsOf = (
   resolved: ReadonlyArray<PiCodingAgent.ResolvedResource>
 ): ReadonlyArray<PiExtensionEntry> =>
@@ -489,7 +415,6 @@ const contextFilesOf = (agentDir: string): ReadonlyArray<PiContextFile> => {
   return [agent, append].flatMap((file) => Option.toArray(file));
 };
 
-/** Loads pi-coding-agent. Lazy, so a brain that never reads pi's setup never pays for it. */
 const loadPi = Effect.tryPromise({
   try: async () => await import("@earendil-works/pi-coding-agent"),
   catch: (cause) =>
@@ -499,18 +424,11 @@ const loadPi = Effect.tryPromise({
     }),
 });
 
-/** The longest settings parse error a log line or the UI repeats. */
 const SETTINGS_ERROR_LIMIT = 200;
 
-/**
- * A settings parse error without the fragment of `settings.json` a JSON parser quotes (V8 writes
- * `Unexpected token ..., "<the text>" is not valid JSON`): everything from the first double quote
- * to the last goes, and the rest is cut to `SETTINGS_ERROR_LIMIT`.
- */
 export const settingsErrorText = (message: string) =>
   message.replaceAll(/".*"/gsu, '"..."').slice(0, SETTINGS_ERROR_LIMIT);
 
-/** One resolve of the agent dir through pi's `SettingsManager` and `DefaultPackageManager`. */
 const resolvePiConfig = Effect.fn("PiConfig.resolve")(function* (
   pi: typeof PiCodingAgent,
   options: PiConfigOptions
@@ -533,7 +451,6 @@ const resolvePiConfig = Effect.fn("PiConfig.resolve")(function* (
     errors.push(`${settingsPath}: ${settingsErrorText(error.error.message)}`);
   }
 
-  // Never run settings.json's own npm command, even to look a package up.
   Reflect.set(settings, "getNpmCommand", () => ["npm"]);
 
   const packages = new pi.DefaultPackageManager({
@@ -553,7 +470,6 @@ const resolvePiConfig = Effect.fn("PiConfig.resolve")(function* (
   const missing = new Set<string>();
 
   const resolved = yield* Effect.tryPromise({
-    // Never "install": a missing package is recorded and skipped.
     try: async () =>
       await packages.resolve(async (source) => {
         missing.add(source);
@@ -627,24 +543,15 @@ const resolvePiConfig = Effect.fn("PiConfig.resolve")(function* (
   return snapshot;
 });
 
-/** The user's pi setup, read-only and cached against the mtimes of what it reads. */
 export class PiConfig extends Context.Service<
   PiConfig,
   {
-    /** The agent dir this service reads. */
     readonly agentDir: string;
-    /** The last snapshot, at once. */
     current(): PiSnapshot;
-    /** Resolves again if a file it read changed since the last resolve; otherwise the cached snapshot. */
     readonly refresh: Effect.Effect<PiSnapshot>;
-    /** Resolves again. */
     readonly reload: Effect.Effect<PiSnapshot>;
   }
 >()("cairn/server/models/PiConfig") {
-  /**
-   * Reads pi's setup from the given directories. Fails with `PiConfigError` only when
-   * pi-coding-agent cannot be loaded; a resolve that goes wrong is reported in `errors`.
-   */
   static readonly layerWith = (options: PiConfigOptions) =>
     Layer.effect(
       PiConfig,
@@ -708,10 +615,6 @@ export class PiConfig extends Context.Service<
       })
     );
 
-  /**
-   * The brain's pi setup: pi's own agent dir (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), `$HOME`,
-   * and `<dataDir>/pi-cwd` as pi's cwd, emptied at every start.
-   */
   static readonly layer = Layer.unwrap(
     Effect.gen(function* () {
       const config = yield* ServerConfig;

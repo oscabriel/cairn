@@ -1,7 +1,3 @@
-// The reach stage's machine edits on a Caddyfile shaped like the live one (the reach note's reading
-// of `~/caddy/conf/Caddyfile` and `ops/cairn/caddy-route.sh`'s Cairn route): each edit lands where
-// it must, a second run changes nothing, and a missing anchor refuses instead of guessing.
-
 import { Result } from "effect";
 import { describe, expect, it } from "vitest";
 
@@ -126,7 +122,6 @@ describe("reach Caddyfile edits", () => {
     const legacy =
       "\t@cairn_owner_only expression `{host} == 'plans.gneiss.run' || {host}.matches('^[a-z0-9-]+--[a-z0-9-]+\\\\.gneiss\\\\.run$')`";
 
-    // Replacer functions: the guard holds "$'", which a replacement string would expand.
     const old = LIVE_CADDYFILE.replace(
       "\t# Cairn brain",
       () => `${legacy}\n\t# Cairn brain`
@@ -167,7 +162,6 @@ describe("reach Caddyfile edits", () => {
     expect(text).toContain(
       "\t\treverse_proxy 127.0.0.1:3773 {\n\t\t\tstream_close_delay 5m\n\t\t}\n"
     );
-    // jellyfin already had a delay; the forward_auth and the dev table are not WebSocket proxies.
     expect(text).toContain("\t\t\tstream_close_delay 1m\n");
     expect(text).not.toContain(
       "stream_close_delay 1m\n\t\t\tstream_close_delay"

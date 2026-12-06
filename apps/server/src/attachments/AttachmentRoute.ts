@@ -1,10 +1,3 @@
-// `GET /api/attachments/:id/:variant`: one of an uploaded attachment's files, for the transcript's
-// chips and image previews. `prepared` is the image the model saw, `original` the upload, `text` a
-// document's extracted text. Ids are random and files never change, so a response is cached for
-// good by the browser that asked and never by anything shared; `nosniff` and a sandboxing CSP keep
-// an uploaded HTML or SVG file from running as a page. Anything that is not an image, a PDF or text
-// is sent as a download. The guard in front of `/api` admits only the owner.
-
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -13,10 +6,8 @@ import { problem } from "../http/Problem.ts";
 import { AttachmentStore, AttachmentVariant } from "./AttachmentStore.ts";
 import type { StoredAttachment } from "./AttachmentStore.ts";
 
-/** The route's path, as the router matches it. */
 export const ATTACHMENT_PATH = "/api/attachments/:id/:variant";
 
-/** The path of one of an attachment's files, for clients and tests. */
 export const attachmentUrl = (id: AttachmentId, variant: AttachmentVariant) =>
   `/api/attachments/${encodeURIComponent(id)}/${variant}`;
 
@@ -26,13 +17,11 @@ const SAFE_INLINE = /^(?:image\/(?:png|jpeg|gif|webp)|application\/pdf)$/u;
 
 const TEXT_PLAIN = "text/plain; charset=utf-8";
 
-/** How a file is served: its type, and whether the browser should download it. */
 interface Presentation {
   readonly contentType: string;
   readonly download: boolean;
 }
 
-/** The type and disposition a file is served with. */
 const presentation = (
   stored: StoredAttachment,
   variant: AttachmentVariant
@@ -60,7 +49,6 @@ const presentation = (
     : { contentType: "application/octet-stream", download: true };
 };
 
-/** The file handler over the store it was built with. */
 const serveAttachment = (store: AttachmentStore["Service"]) =>
   Effect.gen(function* () {
     const params = yield* HttpRouter.schemaPathParams(Params).pipe(
@@ -104,7 +92,6 @@ const serveAttachment = (store: AttachmentStore["Service"]) =>
     )
   );
 
-/** Serves attachment files; register it in `http/Routes.ts`. It takes the store when built. */
 export const AttachmentRoute = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const store = yield* AttachmentStore;

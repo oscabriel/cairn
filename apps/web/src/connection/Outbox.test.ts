@@ -70,10 +70,8 @@ import {
   saveOutbox,
 } from "./Outbox.ts";
 
-/** The saved outbox's items this build can decode. */
 const storedOutbox = Effect.map(readOutbox, ({ value }) => value);
 
-/** A read of the saved outbox: its items, and whether it tells the user storage holds more. */
 const readTold = Effect.map(readOutbox, ({ tell, value }) => ({ value, tell }));
 
 const first = sendItem("request-1");
@@ -82,7 +80,6 @@ const second = sendItem("request-2");
 
 const synchronizedItem = ShellSynchronizedItem.make({});
 
-/** The answer to a save of `outbox`, when no other tab wrote meanwhile. */
 const savedAs = (outbox: ReadonlyArray<OutboxItem>) =>
   Message.CompletedSaveOutbox({
     written: outbox,
@@ -90,7 +87,6 @@ const savedAs = (outbox: ReadonlyArray<OutboxItem>) =>
     read: Option.none(),
   });
 
-/** The text of the turn `item` carries; empty for a shell command. */
 const turnText = (item: OutboxItem): string =>
   OutboxItem.match(item, {
     Send: ({ input }) => input.input.text,
@@ -98,10 +94,6 @@ const turnText = (item: OutboxItem): string =>
     Dispatch: () => "",
   });
 
-/**
- * The turns the root handed back to the composer: to the draft they came from, or to the scratch
- * overlay's, with their words and the ids of their attachments.
- */
 const restored = (current: Model) =>
   current.composerRequests.flatMap(({ request }) =>
     ComposerRequest.match(request, {
@@ -124,7 +116,6 @@ const restored = (current: Model) =>
     })
   );
 
-/** What a failed send reports, or none for any other answer. */
 const failure = (answer: Message) =>
   Predicate.isTagged(answer, "FailedOutboxItem")
     ? Option.some({
@@ -141,7 +132,6 @@ const visit = (commandId: string, at: string) =>
     at: DateTime.makeUnsafe(at),
   });
 
-/** `item` as a build whose `whenBusy` has a value this build does not know saved it. */
 const fromNewerBuild = (item: OutboxItem) =>
   Effect.map(
     Schema.encodeEffect(Schema.toCodecJson(OutboxItem))(item),
@@ -152,12 +142,10 @@ const fromNewerBuild = (item: OutboxItem) =>
       )
   );
 
-/** The thread `sendItem` and `visit` name. */
 const THREAD = "01890a5d-ac96-774b-bcce-b302099a8057";
 
 const OTHER_THREAD = "01890a5d-ac96-774b-bcce-b302099a9999";
 
-/** A send of `requestId` to the thread `threadId`. */
 const sendTo = (threadId: string, requestId: string): OutboxItem =>
   OutboxItem.match(sendItem(requestId), {
     Send: ({ input }) =>
@@ -168,7 +156,6 @@ const sendTo = (threadId: string, requestId: string): OutboxItem =>
     Launch: (item) => OutboxItem.Launch(item),
   });
 
-/** The notice the root starts with, from an outbox whose storage held unread items or not. */
 const notice = (outboxUnread: boolean) =>
   init({
     route: AppRoute.Hero(),
@@ -180,7 +167,6 @@ const notice = (outboxUnread: boolean) =>
     },
   }).model.notice;
 
-/** What a reload shows of a turn: the outbox's keys, the turns restored and the notice. */
 const draftOf = (current: Model) => ({
   outbox: current.outbox.map(outboxKey),
   restored: restored(current),
@@ -205,7 +191,6 @@ describe("the outbox's lanes", () => {
       Message.QueuedOutboxItem({ item: first })
     );
 
-    // A send to the held thread waits behind its launch.
     const behind = update(
       queued.model,
       Message.QueuedOutboxItem({ item: later })
@@ -249,7 +234,6 @@ describe("the outbox's lanes", () => {
       }),
     });
 
-    // The shell stream's item gives the outbox its turn to send.
     const woken = update(
       {
         ...liveModel(0),
@@ -270,7 +254,6 @@ describe("the outbox's lanes", () => {
       Message.AcknowledgedOutboxItem({ epoch: 0, key: outboxKey(launching) })
     );
 
-    // The launch is in: the visit joins the shell's lane, behind the command in flight there.
     expect(acknowledged.model.outboxInFlight).toStrictEqual([
       outboxKey(elsewhere),
     ]);
@@ -420,8 +403,6 @@ describe("the outbox", () => {
       given(liveModel(0)),
       message(Message.QueuedOutboxItem({ item: first })),
       Command.resolve(SaveOutbox, savedAs([first])),
-      // The socket drops before the brain answers: the call fails with the transport, then the
-      // shell stream reports the loss.
       Command.resolve(
         SendOutboxItem,
         Message.FailedOutboxItem({
@@ -504,7 +485,6 @@ describe("the outbox", () => {
         expect(current.outbox).toStrictEqual([second]);
         expect(current.outboxInFlight).toStrictEqual([]);
       }),
-      // Nothing else is queued and the socket stays up: the item is sent again on its own.
       Command.expectExact(
         WaitToResend.make({ epoch: 0, key: "request-2", attempt: 1 })
       ),
@@ -541,7 +521,6 @@ describe("the outbox", () => {
       })
     );
 
-    // The busy brain streams a row change a few milliseconds later.
     const streamed = update(
       failed.model,
       Message.ReceivedShellItem({ epoch: 0, item: synchronizedItem })
@@ -611,7 +590,6 @@ describe("the outbox", () => {
   });
 
   it("drops a shell command past its resend window unsent, and sends one inside it", async () => {
-    // Minted at 2023-06-14T00:24:31.638Z, the first 48 bits of the id.
     const minted = 0x01_89_0a_5d_ac_96;
 
     const item = OutboxItem.Dispatch({
@@ -646,7 +624,6 @@ describe("the outbox", () => {
       sendAt(minted + Duration.toMillis(SHELL_COMMAND_RESEND_WINDOW))
     );
 
-    // Inside the window it goes for the connection, which is down: a transport failure, kept.
     expect(failure(inTime)).toStrictEqual(
       Option.some({ key: outboxKey(item), retryable: true, transport: true })
     );
@@ -707,7 +684,6 @@ describe("the outbox", () => {
 
         yield* saveOutbox([], Option.none(), [first]);
 
-        // A send from a build whose `whenBusy` has a value this build does not know.
         const newer = JSON.stringify(
           yield* Schema.encodeEffect(Schema.toCodecJson(OutboxItem))(second)
         ).replace('"whenBusy":"followUp"', '"whenBusy":"sideways"');
@@ -758,7 +734,6 @@ describe("the outbox", () => {
         const told = yield* readOutbox;
         const third = sendItem("request-3");
 
-        // This tab queues a send and the brain settles it: storage is written twice.
         yield* saveOutbox(told.value, told.read, [...told.value, third]);
         yield* saveOutbox([...told.value, third], told.read, told.value);
 
@@ -784,11 +759,9 @@ describe("the outbox", () => {
       Effect.gen(function* () {
         const store = yield* KeyValueStore.KeyValueStore;
 
-        // Storage is unreadable as a whole, so the send goes to the recovery copy.
         yield* store.set(OUTBOX_STORAGE_KEY, "{not json");
         yield* saveOutbox([], Option.none(), [first]);
 
-        // A newer build writes a value this build reads, without the send.
         yield* store.set(OUTBOX_STORAGE_KEY, "[]");
 
         return yield* readTold;
@@ -833,7 +806,6 @@ describe("the outbox", () => {
   });
 });
 
-/** Runs the outbox saves an update issued, as the runtime would, over this device's store. */
 const runSaves = (result: Step) =>
   Effect.forEach(
     result.commands.filter(({ name }) => name === nameOf(SaveOutbox)),
@@ -858,7 +830,6 @@ const runSaves = (result: Step) =>
     )
   );
 
-/** `tab` told another tab wrote, after its save (which reads storage) answered. */
 const hearOutbox = (tab: Model) =>
   Effect.gen(function* () {
     const told = update(tab, Message.ChangedStoredOutbox());
@@ -867,10 +838,8 @@ const hearOutbox = (tab: Model) =>
     return answer === undefined ? told : update(told.model, answer);
   });
 
-/** The draft key of the thread `sendItem` names. */
 const THREAD_DRAFT = `thread:${THREAD}`;
 
-/** An attachment a turn carries. */
 const attachedRef = {
   id: AttachmentId.make("att_1"),
   name: "notes.pdf",
@@ -880,7 +849,6 @@ const attachedRef = {
   sha256: "0".repeat(64),
 };
 
-/** `first` with an attachment and a skill, which its words name. */
 const attachedTurn = OutboxItem.match(first, {
   Send: ({ input }) =>
     OutboxItem.Send({
@@ -902,7 +870,6 @@ describe("the outbox in two tabs", () => {
   it("keeps each tab's queued items in storage", async () => {
     const stored = await Effect.runPromise(
       Effect.gen(function* () {
-        // Both tabs wait for the brain, so nothing is sent or acknowledged.
         yield* runSaves(
           update(connectingModel, Message.QueuedOutboxItem({ item: first }))
         );
@@ -920,7 +887,6 @@ describe("the outbox in two tabs", () => {
   it("sends an item another tab queued, and forgets it once that tab has its answer", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
-        /** `tab` told another tab wrote, after its save (which reads storage) answered. */
         const hear = (tab: Model) =>
           Effect.gen(function* () {
             const told = update(tab, Message.ChangedStoredOutbox());
@@ -945,7 +911,6 @@ describe("the outbox in two tabs", () => {
 
         const heard = yield* hear(liveModel(0));
 
-        // Tab A hears the brain acknowledge the item, and saves the outbox without it.
         yield* runSaves(
           update(
             tabA,
@@ -990,7 +955,6 @@ describe("the outbox in two tabs", () => {
             ? queued.model
             : update(queued.model, savedA).model;
 
-        // Tab B read storage before tab A's write landed, so its own write leaves A's item out.
         yield* store.remove(OUTBOX_STORAGE_KEY);
         yield* runSaves(
           update(connectingModel, Message.QueuedOutboxItem({ item: second }))
@@ -1020,7 +984,6 @@ describe("the outbox in two tabs", () => {
       Effect.gen(function* () {
         const store = yield* KeyValueStore.KeyValueStore;
 
-        // The brain is unreachable: the turn waits in the outbox, its draft emptied at send.
         const queued = update(
           connectingModel,
           Message.GotComposerEvent({
@@ -1040,7 +1003,6 @@ describe("the outbox in two tabs", () => {
             ? queued.model
             : update(queued.model, saved).model;
 
-        // Another tab clears the site's data; the browser tells this one with a `storage` event.
         yield* store.clear;
 
         const heard = yield* hearOutbox(tab);
@@ -1094,7 +1056,6 @@ describe("the outbox in two tabs", () => {
             ? queued.model
             : update(queued.model, saved).model;
 
-        // Tab B reads the turn, hears the brain acknowledge it, and saves the outbox without it.
         const tabB = (yield* hearOutbox(liveModel(0))).model;
 
         yield* runSaves(
@@ -1130,8 +1091,6 @@ describe("the outbox in two tabs", () => {
       Effect.gen(function* () {
         const store = yield* KeyValueStore.KeyValueStore;
 
-        // The turn was queued while the brain was unreachable, and the page reloaded: the outbox
-        // kept the turn, and its sent-turn record, kept in memory, is gone.
         yield* runSaves(
           update(
             connectingModel,
@@ -1194,7 +1153,6 @@ describe("the outbox in two tabs", () => {
       Effect.gen(function* () {
         const store = yield* KeyValueStore.KeyValueStore;
 
-        // Tab A started before tab B queued the turn, and adopts it from storage.
         const tabA = (yield* hearOutbox(connectingModel)).model;
 
         yield* runSaves(
@@ -1240,7 +1198,6 @@ describe("the outbox in two tabs", () => {
         Effect.gen(function* () {
           const store = yield* KeyValueStore.KeyValueStore;
 
-          // The brain is live: the turn is sent, and its answer has not come when the clear lands.
           const sent = update(
             liveModel(0),
             Message.GotComposerEvent({
@@ -1262,7 +1219,6 @@ describe("the outbox in two tabs", () => {
 
           const heard = (yield* hearOutbox(tab)).model;
 
-          // The connection drops before the answer: the next live one sends the same turn again.
           const reconnected = Array.reduce(
             [
               Message.ElapsedBackoff({ epoch: 0, attempt: 1 }),
@@ -1329,7 +1285,6 @@ describe("the outbox in two tabs", () => {
         ],
         notice: Option.some("Thread 01890a5d is archived."),
       },
-      // The same item, so the same `requestId`.
       resent: queued.map((item) => ({ epoch: 1, item })),
     });
   });
@@ -1351,10 +1306,8 @@ describe("the outbox in two tabs", () => {
             ? queued.model
             : update(queued.model, saved).model;
 
-        // Tab B reads the item, then sleeps.
         const tabB = (yield* hearOutbox(connectingModel)).model;
 
-        // Tab A hears the brain acknowledge the item, and saves the outbox without it.
         yield* runSaves(
           update(
             tabA,
@@ -1362,7 +1315,6 @@ describe("the outbox in two tabs", () => {
           )
         );
 
-        // Tab B wakes a day and an hour later, and queues an item of its own.
         yield* TestClock.adjust(
           Duration.millis(REMOVAL_MEMORY_MS + 60 * 60 * 1000)
         );
@@ -1420,7 +1372,6 @@ describe("this tab's turns in two tabs", () => {
           },
         };
 
-        // Tab B was acknowledged both and saved the outbox without them.
         yield* saveOutbox([first, launch], Option.none(), []);
 
         return (yield* hearOutbox(tabA)).model.sentTurns;
@@ -1439,7 +1390,6 @@ describe("this tab's turns in two tabs", () => {
   it("leaves a turn another tab queued to that tab when the brain refuses it here", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
-        // Tab A queued the turn; tab B hears of it and sends it.
         yield* saveOutbox([], Option.none(), [first]);
 
         const heard = yield* hearOutbox(liveModel(0));
@@ -1479,7 +1429,6 @@ describe("this tab's turns in two tabs", () => {
   it("stops counting a turn it left to another tab as queued on the thread page", async () => {
     const queued = await Effect.runPromise(
       Effect.gen(function* () {
-        // Tab A queued the turn and closed; tab B, on that thread's page, is refused it.
         yield* saveOutbox([], Option.none(), [first]);
 
         const onThread: Model = {
@@ -1624,7 +1573,6 @@ describe("a turn the brain refuses", () => {
     const scratchId = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a8057");
     const live = liveModel(0);
 
-    // The overlay is shown, so the one composer serves it.
     const shown: Model = {
       ...live,
       scratch: { isOpen: true, threadId: Option.some(scratchId) },
@@ -1667,7 +1615,6 @@ describe("a turn the brain refuses", () => {
   });
 
   it("goes back into its thread's draft after a reload, when only the outbox kept it", () => {
-    // The page reloaded with the turn in the saved outbox; its sent-turn record was in memory.
     story(
       update,
       given({
@@ -1701,7 +1648,6 @@ describe("a turn the brain refuses", () => {
   });
 
   it("goes back into its thread's draft with its attachments after a reload, when only the outbox kept it", async () => {
-    // A turn with an attachment and a skill, which its words name.
     const turn = OutboxItem.match(first, {
       Send: ({ input }) =>
         OutboxItem.Send({
@@ -1735,7 +1681,6 @@ describe("a turn the brain refuses", () => {
 
         yield* runSaves(sent);
 
-        // The page reloads: the turn is in the saved outbox, and its sent-turn record is gone.
         const saved = yield* storedOutbox;
 
         const refused = update(

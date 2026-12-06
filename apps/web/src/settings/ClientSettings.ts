@@ -1,74 +1,39 @@
-// Ported from github.com/pingdotgg/t3code, packages/contracts/src/settings.ts (ClientSettingsSchema,
-// its defaults and the font size bounds) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: the field
-// names, literal sets, bounds and defaults of the settings Cairn offers. Changed: only the fields
-// Cairn's settings page shows, plus the theme t3code keeps elsewhere; saved in
-// localStorage under `cairn:client-settings:v1`, and a saved value that does not decode yields the
-// defaults instead of an error; applying a setting writes the attributes `index.html` starts with.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Effect, Match, Option, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
 
-/** The localStorage key the client settings are saved under. */
 export const CLIENT_SETTINGS_STORAGE_KEY = "cairn:client-settings:v1";
 
-/** Light, dark, or whatever the device prefers. */
 export const Theme = Schema.Literals(["system", "light", "dark"]);
 
 export type Theme = typeof Theme.Type;
 
-/** How Enter behaves in the composer. */
 export const SendShortcut = Schema.Literals([
   "enter",
   "mod-enter-multiline",
   "mod-enter",
 ]);
 
-/** What a message sent while a run is going does. */
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 
-/** How times are printed. */
 export const TimestampFormat = Schema.Literals([
   "locale",
   "12-hour",
   "24-hour",
 ]);
 
-/** How wide the transcript and composer may grow. */
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
 
-/** How a diff is laid out. */
 export const DiffLayout = Schema.Literals(["stacked", "split"]);
 
 const sizeBetween = (minimum: number, maximum: number) =>
   Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 
-/** The interface font size in pixels, 12 to 20, default 16. */
 export const InterfaceFontSize = sizeBetween(12, 20);
 
-/** The composer's font size in pixels, 12 to 20, default 14. */
 export const PromptFontSize = sizeBetween(12, 20);
 
-/** The code font size in pixels, 10 to 18, default 13. */
 export const CodeFontSize = sizeBetween(10, 18);
 
-/** The settings that belong to this device, each with its default when missing. */
 export const ClientSettings = Schema.Struct({
   sendShortcut: SendShortcut.pipe(
     Schema.withDecodingDefault(Effect.succeed("enter" as const))
@@ -115,20 +80,14 @@ const encodeClientSettingsJson = Schema.encodeEffect(ClientSettingsJson);
 
 const decodeEmpty = Schema.decodeSync(ClientSettings);
 
-/** Every setting at its default. */
 export const DEFAULT_CLIENT_SETTINGS: ClientSettings = decodeEmpty({});
 
-/**
- * The settings saved as `json`. A missing key takes its default; text that is not JSON, or a value
- * outside its set, yields the defaults, so a corrupt entry never stops the page.
- */
 export const parseClientSettings = (json: string): ClientSettings =>
   Option.getOrElse(
     decodeClientSettingsJson(json),
     () => DEFAULT_CLIENT_SETTINGS
   );
 
-/** Reads this device's settings from `store`; nothing saved, or nothing readable, gives the defaults. */
 export const loadClientSettingsFrom = (
   store: KeyValueStore.KeyValueStore
 ): Effect.Effect<ClientSettings> =>
@@ -142,14 +101,12 @@ export const loadClientSettingsFrom = (
     Effect.orElseSucceed(() => DEFAULT_CLIENT_SETTINGS)
   );
 
-/** Reads this device's settings; nothing saved, or nothing readable, gives the defaults. */
 export const loadClientSettings: Effect.Effect<
   ClientSettings,
   never,
   KeyValueStore.KeyValueStore
 > = Effect.flatMap(KeyValueStore.KeyValueStore, loadClientSettingsFrom);
 
-/** Saves this device's settings to `store`; a full or refused storage answers false. */
 export const saveClientSettingsTo = (
   store: KeyValueStore.KeyValueStore,
   settings: ClientSettings
@@ -162,7 +119,6 @@ export const saveClientSettingsTo = (
     return true;
   }).pipe(Effect.orElseSucceed(() => false));
 
-/** Saves this device's settings; a full or refused storage answers false. */
 export const saveClientSettings = (
   settings: ClientSettings
 ): Effect.Effect<boolean, never, KeyValueStore.KeyValueStore> =>
@@ -170,7 +126,6 @@ export const saveClientSettings = (
     saveClientSettingsTo(store, settings)
   );
 
-/** The settings a switch turns on and off. */
 export const BooleanSettingKey = Schema.Literals([
   "confirmThreadDelete",
   "composerCollapseOnScroll",
@@ -178,7 +133,6 @@ export const BooleanSettingKey = Schema.Literals([
 
 export type BooleanSettingKey = typeof BooleanSettingKey.Type;
 
-/** The settings a select chooses; each value arrives as the option's text. */
 export const ChoiceSettingKey = Schema.Literals([
   "sendShortcut",
   "followUpBehavior",
@@ -216,7 +170,6 @@ const decodePromptSize = sizeFromText(PromptFontSize);
 
 const decodeCodeSize = sizeFromText(CodeFontSize);
 
-/** The settings with `key` set to the chosen `value`, or none when the value is not one of its options. */
 export const chooseSetting = (
   settings: ClientSettings,
   key: ChoiceSettingKey,
@@ -255,18 +208,15 @@ export const chooseSetting = (
   );
 };
 
-/** The settings with the switch `key` set. */
 export const toggleSetting = (
   settings: ClientSettings,
   key: BooleanSettingKey,
   isChecked: boolean
 ): ClientSettings => ({ ...settings, [key]: isChecked });
 
-/** Whether the page should be dark, given the device's preference. */
 export const isDark = (theme: Theme, prefersDark: boolean): boolean =>
   theme === "dark" || (theme === "system" && prefersDark);
 
-/** Writes the appearance settings onto the document, as `index.html` starts them. */
 export const applyClientSettings = (
   settings: ClientSettings
 ): Effect.Effect<void> =>

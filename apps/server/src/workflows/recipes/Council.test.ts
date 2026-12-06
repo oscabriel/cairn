@@ -1,22 +1,3 @@
-// The council recipe on a faux model (plan 5D; workflows note W7): the built-in `council.workflow`
-// launched by name (its recipe reference through the gate) on a real pi-durable Harness with the
-// code mode, workflows and results extensions, every node on pi-ai's faux provider. Each advisor and
-// the judge name a faux model (`faux/advisor-1`) whose id, less a trailing number, says how it
-// behaves, so one script exercises:
-//
-// - structure: two advisors, a claim matrix and two cross-examinations are five nodes in three
-//   phases; each cross-examination resumes its advisor's report node as a fork of its child, which
-//   sees its own report and nothing of the other advisor's, with a receipt of its own;
-// - `null` handling: an advisor or the matrix that fails ends the council early with what it has,
-//   and a third advisor's failed report leaves its cross-examination `null`;
-// - the fallback: an advisor whose resumed node fails answers in a fresh node given its report,
-//   labelled "fresh-context fallback, not true cross-exam"; a stopped node is never retried;
-// - `resume` itself: a third pass resumes the second pass's node, and a node that is not settled
-//   cannot be resumed.
-//
-// The faux advisors record what each request carried, outside the store, so a check reads what a
-// child really saw rather than what the ledger says it saw.
-
 import { DEFAULT_BUDGET } from "@cairn/protocol/Spend";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -77,13 +58,6 @@ const WF = "wf-council";
 
 const COUNCIL = BUILT_IN_RECIPES.get("council") ?? "";
 
-/**
- * The faux models, by id: `advisor` (and `advisor-1`, `advisor-2`) answers every pass; `advisor-forkfail` reports, but fails any
- * run that continues an earlier one (so its resumed node fails); `advisor-fail` fails its report;
- * `judge` disputes one claim of each of advisors 1 and 2; `judge-fail` fails; `judge-settle` also
- * says evidence can settle the disputes (a third pass runs); `advisor-slow` takes 3 s over any
- * run that continues an earlier one, so a stop lands while it works.
- */
 const NODE_MODELS = [
   "advisor",
   "advisor-1",
@@ -96,10 +70,6 @@ const NODE_MODELS = [
   "advisor-slow",
 ] as const;
 
-/**
- * A named model resolves to the faux model it names, as `ModelSpecs` does: `faux/advisor-1` runs on
- * `advisor-1`, which behaves as `advisor`.
- */
 const resolveModel: ModelResolver = async (spec) => {
   const name = spec.replace(/^faux\//u, "");
 
@@ -117,12 +87,9 @@ const resolveModel: ModelResolver = async (spec) => {
   );
 };
 
-/** One request a council node's model was sent. */
 interface Seen {
   readonly model: string;
-  /** The kind of input the request answers. */
   readonly pass: "report" | "matrix" | "resumed" | "fresh";
-  /** The user inputs the request carried, in order. */
   readonly inputs: ReadonlyArray<string>;
 }
 
@@ -171,7 +138,6 @@ const failed = () =>
     errorMessage: "faux: the provider refused the request",
   });
 
-/** The kind of input `text` is, from the recipe's own words. */
 const passOf = (text: string): Seen["pass"] => {
   if (text.includes("Your earlier report")) {
     return "fresh";
@@ -184,7 +150,6 @@ const passOf = (text: string): Seen["pass"] => {
   return text.includes("independent advisor reports") ? "matrix" : "report";
 };
 
-/** The council's faux nodes, and the root thread on the kit's own model. */
 const councilModel =
   (seen: Array<Seen>): FauxResponseFactory =>
   async (transcript, _options, _state, model) => {
@@ -236,7 +201,6 @@ const councilModel =
       : submit(RESPONSES(input), id);
   };
 
-/** What the council returns, as far as these checks read it. */
 const CouncilResult = Schema.Struct({
   pass1: Schema.Array(Schema.NullOr(Schema.Json)),
   matrix: Schema.NullOr(Schema.Json),
@@ -267,29 +231,24 @@ const decodeCouncil = Schema.decodeUnknownOption(
   Schema.fromJsonString(CouncilResult)
 );
 
-/** What one council run leaves behind. */
 interface Run {
   readonly row: WorkflowItemState;
   readonly nodes: ReadonlyArray<NodeItemState>;
-  /** The script's return value, read from the code mode result; none when it is no council result. */
   readonly council: Option.Option<CouncilResult>;
   readonly resultText: string;
   readonly seen: ReadonlyArray<Seen>;
   readonly problems: ReadonlyArray<string>;
 }
 
-/** The script's return value in a code mode result: the JSON from its first `{` to its last `}`. */
 const councilOf = (text: string): Option.Option<CouncilResult> =>
   decodeCouncil(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
 
-/** The decoded council result of `run`, failing the test when there is none. */
 const resultOf = (run: Run): CouncilResult =>
   Option.getOrThrowWith(
     run.council,
     () => new Error(`not a council result: ${run.resultText}`)
   );
 
-/** Waits until the row has ended (its watcher wrote it), at most `ms` scaled by the slack. */
 const endedRow = async (
   brain: KitBrain,
   ms: number
@@ -320,16 +279,11 @@ const endedRow = async (
   }
 };
 
-/**
- * Plants an approved launch of the council with `args` and runs it by name: the root thread's
- * model sends `codemode` the recipe reference, which the gate resolves to the recipe.
- */
 const council = (
   args: { [key: string]: JsonValue },
   options: {
     readonly plant?: Partial<PlantInput>;
     readonly source?: string;
-    /** Stops the node with this label once it runs. */
     readonly stop?: string;
   } = {}
 ) =>
@@ -502,7 +456,6 @@ describe("the council recipe on a faux model", () => {
           ["Reports", "Matrix", "Cross-examination"]
         );
 
-        // Every typed node took one attempt (judge 9's count on the faux model).
         assert.deepStrictEqual(
           run.nodes.map((node) => node.schemaAttempts),
           [1, 1, 1, 1, 1]
@@ -552,11 +505,9 @@ describe("the council recipe on a faux model", () => {
           const report = nodeOf(run, `Advisor ${String(advisor)} report`);
           const resumed = nodeOf(run, `Advisor ${String(advisor)} pass 2`);
 
-          // A child of its own, on the model the report ran on.
           assert.notStrictEqual(resumed.conversationId, report.conversationId);
           assert.strictEqual(resumed.model, report.model);
 
-          // Its own receipt: one tool call (its submit_result), not the report's too.
           assert.strictEqual(resumed.receipt?.toolCalls, 1);
           assert.strictEqual(report.receipt?.toolCalls, 1);
         }
@@ -567,8 +518,6 @@ describe("the council recipe on a faux model", () => {
 
         assert.strictEqual(resumedRequests.length, 2);
 
-        // True cross-examination: each resumed child saw its own report's prompt first, then the
-        // challenge packet, and nothing of the other advisor's report prompt.
         for (const request of resumedRequests) {
           assert.strictEqual(request.inputs.length, 2);
 
@@ -589,8 +538,6 @@ describe("the council recipe on a faux model", () => {
 
   it.live("a third pass resumes the second pass's node", () =>
     Effect.gen(function* () {
-      // The dry run's stub matrix settles nothing, so the plan counts five nodes; the launch
-      // grants seven.
       const run = yield* council(
         { ...ARGS, judge: "faux/judge-settle", maxPasses: 3 },
         { plant: { maxNodes: Option.some(7) } }
@@ -610,7 +557,6 @@ describe("the council recipe on a faux model", () => {
 
       assert.strictEqual(third.length, 2);
 
-      // Report prompt, pass 2's packet, pass 3's: the chain, not a second fork of the report.
       for (const request of third) {
         assert.strictEqual(request.inputs.length, 3);
         assert.isTrue(request.inputs[1]?.startsWith("Pass 2"));
@@ -723,7 +669,6 @@ describe("the council recipe on a faux model", () => {
           [null, "fresh-context fallback, not true cross-exam"]
         );
 
-        // The fresh node starts from nothing but its own report, given in its prompt.
         const fresh = run.seen.filter((request) => request.pass === "fresh");
 
         assert.strictEqual(fresh.length, 1);
@@ -754,7 +699,6 @@ describe("the council recipe on a faux model", () => {
   );
 });
 
-/** A small workflow script around `body`, for the resume checks. */
 const script = (body: string) =>
   `export const meta = {\n  name: "resume-check",\n  description: "Resume checks",\n};\n${body}`;
 
@@ -776,7 +720,6 @@ return { first: first.status, second: second.status };`),
 
         assert.strictEqual(run.row.state, "finished", run.resultText);
         assert.strictEqual(nodeOf(run, "first").model, "faux/advisor-1");
-        // Not the resumed node's model: the envelope granted the thread's model at this call site.
         assert.strictEqual(nodeOf(run, "second").model, KIT_SPEC);
       })
   );

@@ -1,75 +1,21 @@
-// Keeps the reader's place in the measured list, from the observers' own callbacks (after layout,
-// before paint), and reports what the list Model needs: the scroll position, the scroller's size,
-// and the height of every row drawn on screen or off it.
-//
-// - While following, the end stays in view within the frame the content grows (this was
-//   FollowEnd.ts). A scroll from the reader that leaves the end more than 1 px away stops it;
-//   `data-following` turning "true" on the scroller starts it again.
-// - Otherwise the first visible row keeps its offset through every change above it: rows joining
-//   the range, rows re-measured, rows inserted, a settled row that grows.
-// - Through a width change, the character being read keeps its place: a glyph near the top of the
-//   viewport, bookmarked through `caretRangeFromPoint` as a row and a character offset after each
-//   scroll, is put back where it was. The row anchor alone keeps the row's top, which loses the
-//   line being read once the row rewraps.
-// - Off-screen measurements taken during a gesture wait for it to settle (Update.ts).
-// - Wheel or key input up stops following before its first scroll, but only when it can move the
-//   scroller away from its end: the scroller overflows and is not at its top, no element between
-//   the input's target and the scroller can take the scroll itself, and the wheel is not a pinch.
-//   Input that cannot move it produces no scroll event to start following again. The target check
-//   is a port of github.com/pingdotgg/t3code, apps/web/src/components/chat/timelineScrollTarget.ts
-//   (`isTimelineScrollTarget`) at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92 (#5566). Changed: it
-//   is `scrollsList`, taking the scroll's sign rather than its delta, so key input uses it too; the
-//   pinch and the scroller's own overflow are checked by its callers here.
-//
-// The glyph bookmark is a port of github.com/hardbeat920/monocode,
-// src/features/sessions/ui/useReplyReflowAnchor.ts at 26465c620977f3951d0a532a0f7db32c3c179007.
-// Changed: it bookmarks any list row rather than an assistant reply, the list's own corrections are
-// told apart by the offset they set, and the pane-slide pause is left out (no panel slides yet).
-//
-// Both sources are MIT licensed:
-// MIT License. Copyright (c) 2026 T3 Tools Inc. (t3code)
-// MIT License. Copyright (c) 2026 Nick (MonoCode)
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Mount } from "effect/ui";
 
 import { Message } from "./Message.ts";
 import { BrokenControl, Place } from "./Model.ts";
 
-/** A drawn row's key attribute; the judges read it too. */
 export const ROW_KEY = "virtual-list-item-key";
 
-/** An off-screen row's key attribute. */
 export const PROBE_KEY = "probe-key";
 
-/** The off-screen container's marker attribute. */
 export const PROBE = "list-probe";
 
-/** A gap's marker attribute: the stretch of parked rows it stands for. */
 export const GAP = "list-gap";
 
-/** How close to the end still counts as at the end, in px. */
 const END_THRESHOLD_PX = 1;
 
-/** How long after the reader's last scroll the gesture counts as settled. */
 const SETTLE_MS = 150;
 
-/** Keys that scroll the scroller, and those of them that scroll up. */
 const SCROLL_KEYS: ReadonlySet<string> = new Set([
   "ArrowUp",
   "ArrowDown",
@@ -82,7 +28,6 @@ const SCROLL_KEYS: ReadonlySet<string> = new Set([
 
 const UP_KEYS: ReadonlySet<string> = new Set(["ArrowUp", "PageUp", "Home"]);
 
-/** MonoCode's probe points for the bookmark: px below the viewport's top, then fractions across. */
 const BOOKMARK_OFFSETS = [32, 48, 64];
 
 const BOOKMARK_FRACTIONS = [0.25, 0.5, 0.75];
@@ -102,7 +47,6 @@ const decodeOffset = Schema.decodeUnknownOption(Schema.FiniteFromString);
 
 const decodeBroken = Schema.decodeUnknownOption(BrokenControl);
 
-/** The place the Model last knew, from the scroller's attributes: a thread shown again. */
 const initialAnchor = (scroller: HTMLElement): Option.Option<Anchor> =>
   Option.flatMap(Option.fromUndefinedOr(scroller.dataset.placeKey), (key) =>
     Option.map(decodeOffset(scroller.dataset.placeOffset), (offset) => ({
@@ -119,7 +63,6 @@ const keyOf = (element: Element): string =>
     ? (element.dataset.virtualListItemKey ?? "")
     : "";
 
-/** The text node and offset `character` characters into `row`, when it has that many. */
 const characterAt = (
   row: Element,
   character: number
@@ -140,11 +83,6 @@ const characterAt = (
   return Option.none();
 };
 
-/**
- * True when input at `target` moving `direction` (-1 up, 1 down) scrolls `scroller` rather than an
- * element inside it: no element between them overflows and can still scroll that way, or stops
- * the scroll chaining out of it (`overscroll-behavior`).
- */
 const scrollsList = (
   target: EventTarget | null,
   scroller: HTMLElement,
@@ -184,17 +122,12 @@ const scrollsList = (
   return true;
 };
 
-/**
- * The caret at a point, where the engine has `caretRangeFromPoint` (Chromium and WebKit; Firefox,
- * not a target, has only `caretPositionFromPoint` and keeps no bookmark). The judge's bookmark and
- * MonoCode read the caret this way.
- */
 const caretAt = (x: number, y: number): Option.Option<Range> => {
   if (!("caretRangeFromPoint" in document)) {
     return Option.none();
   }
 
-  // oxlint-disable-next-line typescript/no-deprecated -- the caret API every target engine has
+  // oxlint-disable-next-line typescript/no-deprecated
   return Option.fromNullishOr(document.caretRangeFromPoint(x, y));
 };
 
@@ -220,7 +153,6 @@ const bind = (
   let bookmark: Option.Option<Bookmark> = Option.none();
   let width = scroller.clientWidth;
   let height = scroller.clientHeight;
-  // The `scrollTop` the list itself set last, so its scroll event is not taken for the reader's.
   let adjusted: Option.Option<number> = Option.none();
   let settle: ReturnType<typeof setTimeout> | undefined;
   let captureFrame = 0;
@@ -281,7 +213,6 @@ const bind = (
     );
 
     Option.match(found, {
-      // The row left the list (its key changed): the reader's place is what is there now.
       onNone: () => {
         anchor = readAnchor();
       },
@@ -291,7 +222,6 @@ const bind = (
     });
   };
 
-  // MonoCode's reader anchor: a painted character near the viewport's top, not a node boundary.
   const capture = (): Option.Option<Bookmark> => {
     const box = scroller.getBoundingClientRect();
 
@@ -321,7 +251,6 @@ const bind = (
 
         const offset = Math.min(range.startOffset, node.length - 1);
 
-        // A space can collapse after rewrapping; bookmark a painted character.
         if (/\s/u.test(node.data[offset] ?? " ")) {
           continue;
         }
@@ -375,7 +304,6 @@ const bind = (
       captureFrame = requestAnimationFrame(() => {
         captureFrame = 0;
 
-        // A width change pending in this frame must restore the bookmark from before it.
         if (!following && scroller.clientWidth === width) {
           bookmark = capture();
         }
@@ -383,14 +311,12 @@ const bind = (
     }
   };
 
-  // The judges' broken control, read when used: the harness sets it after the list mounts.
   const broken = (): BrokenControl =>
     Option.getOrElse(
       decodeBroken(scroller.dataset.broken),
       () => "none" as const
     );
 
-  /** Puts the reader back after a change of layout; `reflowed` when the text rewrapped. */
   const keep = (reflowed: boolean) => {
     if (following) {
       pinToEnd();
@@ -423,7 +349,6 @@ const bind = (
     following
       ? Place.End()
       : Option.match(anchor, {
-          // No row on screen: nothing to hold, and the next layout reads the place again.
           onNone: () => Place.Row({ key: "", offset: 0 }),
           onSome: ({ key, offset }) => Place.Row({ key, offset }),
         });
@@ -439,7 +364,6 @@ const bind = (
     );
   };
 
-  /** The reader is scrolling: the Model stops measuring off-screen until it settles. */
   const holdGesture = () => {
     clearTimeout(settle);
     settle = setTimeout(() => {
@@ -460,8 +384,6 @@ const bind = (
     adjusted = Option.none();
 
     if (!own) {
-      // The scroller shrank (e.g. a banner or taller composer landed) before ResizeObserver ran:
-      // a browser-clamped scroll event from this layout change is not the reader leaving the end.
       if (following && scroller.clientHeight < height) {
         pinToEnd();
         report(false);
@@ -478,14 +400,9 @@ const bind = (
     report(!own);
   };
 
-  /** True when the scroller overflows and is not at its top, so a scroll up moves it. */
   const canScrollUp = () =>
     scroller.scrollHeight > scroller.clientHeight + 1 && scroller.scrollTop > 0;
 
-  // Input says a gesture started before its first scroll event does: a wheel or key that moves the
-  // scroller up stops following at once, so pinning the end cannot cancel the scroll it starts, and
-  // any input that scrolls stops off-screen measuring before the range can change under it
-  // (MonoCode's `manualScroll`).
   const onInput = (up: boolean) => {
     if (up && following && (canScrollUp() || broken() === "wheel")) {
       following = false;
@@ -496,10 +413,6 @@ const bind = (
     report(true);
   };
 
-  /**
-   * Input moving `direction` at `target` that the list should hear: input a nested scroller takes,
-   * or a pinch, leaves the list where it is (t3code #5566). The `wheel` control hears all of it.
-   */
   const hears = (target: EventTarget | null, direction: number): boolean =>
     broken() === "wheel" || scrollsList(target, scroller, direction);
 
@@ -526,7 +439,6 @@ const bind = (
   };
 
   const onPointer = (event: PointerEvent) => {
-    // The scrollbar: a press on the scroller itself rather than on a row.
     if (event.target === scroller) {
       onInput(false);
     }
@@ -561,7 +473,6 @@ const bind = (
 
   const observed = new Set<Element>();
 
-  /** Takes in a new size of the scroller; true when its width changed, so the text rewrapped. */
   const resized = (): boolean => {
     const nextWidth = scroller.clientWidth;
     const nextHeight = scroller.clientHeight;
@@ -605,8 +516,6 @@ const bind = (
     }
   });
 
-  // Gaps are observed too: a gap shrinks when a parked row leaves the list, a change of its
-  // `style` alone that no childList record reports, and the reader is kept through it.
   const observeRows = () => {
     const current = new Set<Element>([...drawnRows(), ...gaps()]);
 
@@ -679,8 +588,6 @@ const bind = (
     }
   });
 
-  // A window resize is handled before the frame's animation callbacks, where the observer would
-  // only see it after them: nothing that reads the layout in this frame sees the text moved.
   const onWindowResize = () => {
     if (resized()) {
       keep(true);
@@ -692,10 +599,6 @@ const bind = (
     keep(true);
   };
 
-  // The renderer patches in place, between frames: it grows a streamed reply's text (`characterData`),
-  // resizes a gap through its `style` alone, and a mount marks its row (`data-highlight`). Only this
-  // observer, running in the same task, keeps the reader before the next frame reads the layout; the
-  // resize observer runs after that frame's animation callbacks.
   mutations.observe(scroller, {
     childList: true,
     subtree: true,
@@ -714,7 +617,6 @@ const bind = (
   observeRows();
   measureOffScreen();
 
-  // A thread shown again: back to the place the Model kept for it.
   if (following) {
     pinToEnd();
   } else {
@@ -722,8 +624,6 @@ const bind = (
   }
 
   emit(Message.Resized({ width, height }));
-  // A gesture cut short by the last release (a thread switch within the settle delay) never
-  // settled, and a list that thinks the reader scrolls measures nothing off-screen.
   emit(Message.SettledScroll());
 
   if (!following) {
@@ -746,10 +646,6 @@ const bind = (
   };
 };
 
-/**
- * Watches the list's scroller and keeps the reader's place in it. Goes on the scroller; the
- * observers live as long as the element, since the mount's scope closes when it is removed.
- */
 export const ObserveList = Mount.makeStream(
   "ObserveMeasuredList",
   { args: { id: Schema.String } },

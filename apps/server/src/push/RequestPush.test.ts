@@ -1,6 +1,3 @@
-// Judges the approval push rules on their own: which requests a push may be about, how each kind
-// reads, and when a late push or the reminder is owed.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Option } from "effect";
 

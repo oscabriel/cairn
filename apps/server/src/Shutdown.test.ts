@@ -1,6 +1,3 @@
-// The shutdown hooks' order and timeouts, in process: they run in order when the scope closes,
-// past a failing hook and a hanging one, and `begin` reports closing once.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Fiber, Layer, Ref, Scope } from "effect";
 import { TestClock } from "effect/testing";

@@ -1,10 +1,3 @@
-// Signed upload URLs: a token is refused when tampered with, signed by another key, malformed or
-// past its ten minutes (on the test clock); the upload route refuses a wrong `Content-Length`, a
-// body shorter or longer than the signed size, and a second upload to a URL already used, before
-// and after the attachment is claimed. Nothing of a refused upload stays on disk. A second upload to
-// a URL whose first upload is still being prepared is refused too, and leaves the first one's files.
-// An upload interrupted after its row was written keeps the files the row names.
-
 import os from "node:os";
 import path from "node:path";
 
@@ -61,7 +54,6 @@ const issueText = (sizeBytes = TEXT.length) =>
 
 const tokenOf = (uploadPath: string) => uploadPath.split("/").at(-1) ?? "";
 
-/** Runs `body` over a fresh upload stack in a temporary directory. */
 const withStack = <A, E>(
   body: (
     dir: string
@@ -398,7 +390,6 @@ describe("two uploads to one URL", () => {
           prefix: "cairn-upload-race-",
         });
 
-        // Each extraction says it started, then waits for its own gate.
         const entered = {
           first: yield* Deferred.make<number>(),
           second: yield* Deferred.make<number>(),
@@ -477,7 +468,6 @@ describe("two uploads to one URL", () => {
 
           yield* Deferred.await(entered.first);
 
-          // The same URL again, as a replaying proxy would send it, while the first is prepared.
           const second = yield* Effect.forkChild(
             intake.ingest(claims, Stream.make(pdf))
           );
@@ -521,7 +511,6 @@ describe("an upload interrupted while it is recorded", () => {
         prefix: "cairn-upload-record-",
       });
 
-      // The row is written; the record step then waits, as a slow release would.
       const inserted = yield* Deferred.make<boolean>();
       const gate = yield* Deferred.make<boolean>();
 
@@ -579,7 +568,6 @@ describe("an upload interrupted while it is recorded", () => {
 
         yield* Deferred.await(inserted);
 
-        // The request goes away after the row landed and before the record step ended.
         const interrupting = yield* Effect.forkChild(
           Fiber.interrupt(ingesting)
         );

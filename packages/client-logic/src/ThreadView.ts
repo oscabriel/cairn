@@ -1,16 +1,3 @@
-// The client's copy of one thread's projected view, kept by applying the thread stream: a snapshot
-// replaces it, ops change it through chord's immutable applier. Ops arrive from the brain but their
-// paths can echo model output, so every op is checked before it is applied: chord refuses
-// prototype-reaching segments, and this module refuses splices and permutations whose indices do
-// not fit the array they address. A refused op leaves the view untouched and asks the caller to
-// resubscribe, which always brings a fresh snapshot.
-//
-// The view may be a window: older entries are left out (`hasMoreHistory`), and op indices count
-// from the window's start. `entriesOffset` counts only the left-out entries the brain's first read
-// held, not the thread's length (ADR 0020's note). Pages from `thread.history` are kept apart, in
-// `older`, so they never shift the indices ops address, and a snapshot keeps them while its window
-// starts at the entry they end before, so a reconnect keeps what the user paged in.
-
 import type {
   Entry,
   HistoryPage,
@@ -22,33 +9,24 @@ import { applyImmutable } from "@earendil-works/chord/delta";
 import type { Op as ChordOp } from "@earendil-works/chord/delta";
 import { Match, Option, Predicate, Result, Schema } from "effect";
 
-/** Why an item could not be applied. Every reason is answered by resubscribing. */
 export class ThreadViewError extends Schema.TaggedError<ThreadViewError>()(
   "ThreadViewError",
   {
     message: Schema.String,
     reason: Schema.Literals([
-      /** Ops arrived before any snapshot. */
       "no_snapshot",
-      /** An item's `seq` did not move forward. */
       "out_of_order",
-      /** An op's path reached the prototype chain, did not resolve, or indexed past an array. */
       "unsafe_path",
-      /** The ops left something that is not a conversation view. */
       "malformed_view",
     ]),
   }
 ) {}
 
-/** One thread's view on the client. */
 export interface ThreadViewState {
-  /** The `seq` of the last item applied. */
   readonly seq: number;
   readonly view: ConversationView;
-  /** Entries of the brain's first read before `view.entries`; not the thread's length. */
   readonly entriesOffset: number;
   readonly hasMoreHistory: boolean;
-  /** Entries paged in by `thread.history`, oldest first, ending right before the window. */
   readonly older: ReadonlyArray<Entry>;
 }
 
@@ -57,7 +35,6 @@ const isConversationView = Schema.is(ConversationView);
 const refuse = (reason: ThreadViewError["reason"], message: string) =>
   Result.fail(new ThreadViewError({ reason, message }));
 
-/** Follows `path` through plain objects and arrays; none when a segment does not resolve. */
 const resolve = (
   root: ConversationView,
   path: ReadonlyArray<string | number>
@@ -85,7 +62,6 @@ const resolve = (
   return current;
 };
 
-/** True when a splice or permutation fits the array at its path. Other verbs are checked by chord. */
 const indicesFit = (view: ConversationView, op: Op): boolean => {
   if (op[0] === "p") {
     const [, path, at, remove] = op;
@@ -112,7 +88,6 @@ const indicesFit = (view: ConversationView, op: Op): boolean => {
   return true;
 };
 
-/** Applies one op, checking it against the value it will change. */
 const applyOp = (
   current: ConversationView,
   op: Op
@@ -124,10 +99,6 @@ const applyOp = (
     );
   }
 
-  // SAFETY: `Op` is chord's op decoded by the protocol's schema, with readonly arrays where
-  // chord's type has mutable ones; `applyImmutable` copies every container it changes and never
-  // writes to the op.
-  // Verified by: ThreadView.test.ts "applies ops without mutating the previous view"
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const chordOp = op as ChordOp;
 
@@ -144,7 +115,6 @@ const applyOp = (
     return Result.fail(next.failure);
   }
 
-  // Root and top-level changes can replace the view's structure; deeper ones cannot.
   const reachesTopLevel =
     op[0] === "r" || (op[0] !== "p" && op[0] !== "m" && op[1].length <= 1);
 
@@ -155,15 +125,10 @@ const applyOp = (
     );
   }
 
-  // SAFETY: `current` was a ConversationView and this op changed it below the top level, or the
-  // result was just checked with `Schema.is(ConversationView)`; JSON ops cannot change the type of
-  // a value they do not reach.
-  // Verified by: ThreadView.test.ts "refuses ops that would break the view's shape"
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return Result.succeed(next.success as ConversationView);
 };
 
-/** Applies a batch of ops in order; the first refused op refuses the batch. */
 const applyOps = (
   view: ConversationView,
   ops: ReadonlyArray<Op>
@@ -183,16 +148,9 @@ const applyOps = (
   return Result.succeed(current);
 };
 
-/** The entry a window starts at, when it holds any. */
 const windowStart = (view: ConversationView): Option.Option<Entry["id"]> =>
   Option.map(Option.fromUndefinedOr(view.entries[0]), (entry) => entry.id);
 
-/**
- * The state a snapshot makes. Paged-in history ends right before the window it was read for, so it
- * is kept when the new window starts at that same entry of the same conversation (a reconnect, or
- * a refused op's resubscribe, on a thread that did not move): what is still left out is what the
- * pages did not reach. A window that moved drops the pages, which would leave a hole before it.
- */
 const fromSnapshot = (
   state: Option.Option<ThreadViewState>,
   snapshot: Extract<ThreadStreamItem, { readonly _tag: "Snapshot" }>
@@ -222,11 +180,6 @@ const fromSnapshot = (
   });
 };
 
-/**
- * Applies one thread stream item. A snapshot always succeeds and replaces the view, and the paged-in
- * history too unless the window still starts where it did (`fromSnapshot`); ops need a snapshot
- * first and a `seq` that moves forward.
- */
 export const applyThreadStreamItem = (
   state: Option.Option<ThreadViewState>,
   item: ThreadStreamItem
@@ -253,7 +206,6 @@ export const applyThreadStreamItem = (
     },
   });
 
-/** Adds an older page from `thread.history` in front of what the client holds. */
 export const prependHistory = (
   state: ThreadViewState,
   page: HistoryPage
@@ -264,13 +216,11 @@ export const prependHistory = (
   hasMoreHistory: page.hasMore,
 });
 
-/** Every entry the client holds, oldest first: paged history, then the window. */
 export const threadEntries = (state: ThreadViewState): ReadonlyArray<Entry> => [
   ...state.older,
   ...state.view.entries,
 ];
 
-/** The entry id to page history back from: the oldest entry the client holds. */
 export const historyCursor = (
   state: ThreadViewState
 ): Option.Option<Entry["id"]> =>
@@ -279,11 +229,6 @@ export const historyCursor = (
     (entry) => entry.id
   );
 
-/**
- * `page` prepended, when it was asked from the entry that is still the oldest the client holds;
- * none when a snapshot moved the window since (T41): prepended there it would leave a silent hole
- * between the page and the new window. The caller asks again from the new cursor.
- */
 export const prependHistoryAt = (
   state: ThreadViewState,
   before: Entry["id"],

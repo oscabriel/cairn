@@ -1,9 +1,3 @@
-// The seam an orchestration task's phase runs through (`failsVisibly`, review finding O-3), over a
-// real pi-durable Harness: a phase that throws ends in its recovery's commit, never `faulted`; a
-// recovery that sleeps (the workflow stopper's) runs the phase again later; and an aborted phase
-// rethrows, so its abort handler ends it and the recovery never runs. The subagent tasks' own
-// recoveries are judged in `brain/SubagentTaskFailures.test.ts`.
-
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -25,14 +19,12 @@ const context = BACKGROUND_CONTEXT;
 
 const PLANTED = "planted: the phase broke";
 
-/** How many times each kind of task's phase ran, and its recovery. */
 const counts = { thrown: 0, recovered: 0, slept: 0 };
 
 interface Work {
   phase: "work";
 }
 
-/** Throws on every run; its recovery completes with why. */
 const Recorded = defineTask<null, Work, string>({
   name: "test.recorded",
   version: 1,
@@ -59,7 +51,6 @@ const Recorded = defineTask<null, Work, string>({
   },
 });
 
-/** Throws on its first run; its recovery sleeps, and the second run completes. */
 const Retried = defineTask<null, Work, string>({
   name: "test.retried",
   version: 1,
@@ -95,7 +86,6 @@ const Retried = defineTask<null, Work, string>({
   },
 });
 
-/** Waits for its abort, then throws: the abort is the abort handler's. */
 const Aborted = defineTask<null, Work, string>({
   name: "test.aborted",
   version: 1,
@@ -122,7 +112,6 @@ const Aborted = defineTask<null, Work, string>({
   },
 });
 
-/** A resumed Harness with the three tasks, closed with the scope. */
 const harnessScoped = Effect.acquireRelease(
   Effect.promise(async () => {
     const registry = createRegistry();
@@ -150,7 +139,6 @@ const harnessScoped = Effect.acquireRelease(
     })
 );
 
-/** Creates `task` in a fresh conversation. */
 const started = (harness: Harness, task: typeof Recorded) =>
   Effect.promise(async () => {
     const conversation = await harness.createConversation(

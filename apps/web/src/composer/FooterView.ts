@@ -1,18 +1,3 @@
-// The composer's status line and its prompt line's actions (plan look track L7), as Ink drew them
-// (the user, 2026-11-14). The status line sits under the prompt line's hairline, in the code face
-// and lower case: the model tag, with its provider's mark, naming the model shortly and its thinking
-// level ("opus 5.5 · high") and opening the one picker that sets both (providers on a rail, the
-// models, the thinking levels in their own band), then the runtime mode, whose label the measured
-// layout (`composer/Footer.ts`'s `MeasureFooter` and client-logic's `FooterLayout.ts`) drops to its
-// glyph when the line is tight, then the context strip (the checkout and the branch) at its end.
-// The actions close the prompt line: the paperclip and the send button, an enter key in the ink
-// (Stop while a run works with nothing typed). The plan meter lives on the settings page and the
-// thread's usage, not here.
-//
-// The hooks the judges and the measurement read are classic's: `data-chat-composer-*`,
-// `data-chat-provider-model-picker(-label)`, `data-resting-block`, `data-composer-control-label`,
-// `data-composer-shortcut` and the test ids.
-
 import { shouldUseCompactComposerFooter } from "@cairn/client-logic/FooterLayout";
 import { runtimeModePresentation } from "@cairn/client-logic/RuntimeMode";
 import type { RuntimeModeIcon } from "@cairn/client-logic/RuntimeMode";
@@ -84,7 +69,6 @@ const controlLabel = (h: H, text: string, iconOnly: boolean) =>
     .class(iconOnly ? "sr-only" : "min-w-0 truncate")
     .children(text);
 
-/** One foldable block: a hidden block stays drawn (invisible) so it can be measured. */
 const block = (
   h: H,
   name: string,
@@ -108,7 +92,6 @@ const block = (
     )
     .children(...content);
 
-/** A tag's caret: it opens a menu. */
 const caret = (h: H) => icon(h, ChevronDown, "chevron-down", PILL_CARET_CLASS);
 
 const pickerButton = (model: Model, h: H) =>
@@ -134,7 +117,6 @@ const pickerButton = (model: Model, h: H) =>
     )
     .children(
       Option.match(resolvedModel(model), {
-        // No model yet: an empty square holds the pill's shape until the catalog loads.
         onNone: () =>
           h.span.attr("aria-hidden", "true").class("size-4 shrink-0"),
         onSome: (ref) =>
@@ -183,7 +165,6 @@ const stopButton = (h: H) =>
     .on("click", () => Message.ClickedStop({ clearQueue: false }))
     .children(stopGlyph(h));
 
-/** What the send button says, and the glyph it draws while a run works. */
 interface SendLook {
   readonly label: string;
   readonly busyIcon: Option.Option<"queue" | "steer">;
@@ -222,13 +203,11 @@ const sendButton = (model: Model, hasContent: boolean, h: H) => {
     );
 };
 
-/** The paperclip: a label whose file input covers it, so the input is what a finger hits. */
 const attachButton = (h: H) =>
   h.label
     .attrs({ "data-slot": "field-shell", title: "Attach files" })
     .class(ATTACH_CLASS)
     .children(
-      // In a span, so the look rules do not read the paperclip as a field's leading glyph.
       h.span.class("contents").children(icon(h, Paperclip, "paperclip", "")),
       h.input
         .attrs({
@@ -246,16 +225,13 @@ const attachButton = (h: H) =>
         )
     );
 
-/** Whether the open draft holds something to send: text, or attachments in its tray. */
 const draftHasContent = (
   model: Model,
   attachments: Attachments.Model
 ): boolean =>
-  // The tray is what the user sees; a draft's saved ids alone are not content.
   activeDraft(model).text.trim().length > 0 ||
   Option.exists(draftKey(model), (key) => hasAttachments(attachments, key));
 
-/** The prompt line's actions: the paperclip, then send (Stop while a run works, nothing typed). */
 export const actionsView = (
   model: Model,
   attachments: Attachments.Model,
@@ -282,7 +258,6 @@ export const actionsView = (
     );
 };
 
-/** The status line: the model tag and the mode, then `contextStrip` at its end. */
 export const footerView = (
   model: Model,
   contextStrip: Child<Message>,
@@ -292,8 +267,6 @@ export const footerView = (
 
   const compact = shouldUseCompactComposerFooter(width, isThreadRunning(model));
 
-  // The mode is the one measured block. It is never folded away: past icon-only there is nothing
-  // left to fold it into, and the tag truncates instead.
   const modeIconOnly = layout.iconOnlyCount > 0 || layout.hiddenCount > 0;
 
   return h.div

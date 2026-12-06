@@ -1,12 +1,3 @@
-// J-spend (models note, "Judges"; ADR 0036), on the ledger over a scripted feed and a migrated
-// in-memory `cairn.sqlite`: a doubled reading leaves the totals unchanged; a bridge model shows its
-// tokens and a list-price equivalent labelled `list_on_plan`, priced one response at a time (the
-// sum would cross the twin's tier and cost four times as much); an unpriced model adds to
-// `unpricedTokens` and leaves `listMicros` alone, on the row too; a recorded cost is kept; usage no
-// response explains and a reading the ledger never saw both rebuild the conversation; the boot
-// reconcile after deleting `spend_totals` rebuilds identical rows; a repeated call key writes once.
-// The arithmetic's outside judge is pi-ai's own `calculateCost` against the twin's catalog entry.
-
 import { Micros, SpendScope } from "@cairn/protocol/Spend";
 import { ThreadLineage } from "@cairn/protocol/Subagents";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -57,7 +48,6 @@ const TestLayer = SpendLedger.layerNoDeps.pipe(
 
 const THREAD = testThreadId(1);
 
-/** Lets the ledger take every reading offered so far, then commits pending row figures. */
 const settle = Effect.gen(function* () {
   yield* Effect.sleep("20 millis");
   yield* (yield* SpendLedger).flush;
@@ -135,7 +125,6 @@ describe("SpendLedger (J-spend)", () => {
         const whole = twinMicros({ input: 3000, output: 200 });
 
         assert.strictEqual(spend.listMicros, 2 * each);
-        // The control: pricing the sum would cross the tier.
         assert.isAbove(whole, 2 * each * 3);
 
         const model = spend.byModel[BRIDGE_KEY];
@@ -189,7 +178,6 @@ describe("SpendLedger (J-spend)", () => {
               budget: "none" as const,
             })
           );
-          // A spend figure is not activity.
           assert.deepStrictEqual(
             row.value.shell.updatedAt,
             before.value.shell.updatedAt
@@ -232,13 +220,11 @@ describe("SpendLedger (J-spend)", () => {
         yield* script.commit(1, Option.none(), {
           responses: [bridgeResponse(1000, 100)],
         });
-        // A compaction attempt on the bridge: tokens with no response to price.
         yield* script.commit(1, Option.none(), {
           unattributed: [
             { modelKey: BRIDGE_KEY, usage: usageOf({ input: 700 }) },
           ],
         });
-        // A commit whose reading never reached the ledger.
         yield* script.commit(
           1,
           Option.none(),
@@ -283,7 +269,6 @@ describe("SpendLedger (J-spend)", () => {
             },
           ],
         });
-        // Delivered: the live rows. Then one the ledger never saw.
         yield* settle;
         yield* script.commit(
           2,

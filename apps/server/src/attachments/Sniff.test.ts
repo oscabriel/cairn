@@ -1,7 +1,3 @@
-// What an upload is comes from its bytes: magic numbers win over the name and the claimed type,
-// HEIC and video are refused with a message that says what to attach, Office files are told apart
-// by their ZIP directory, and text must be strict UTF-8 with no NUL.
-
 import { assert, describe, it } from "@effect/vitest";
 
 import { makeDocx, makeZip, PNG_1X1, makePdf } from "./AttachmentsTestKit.ts";
@@ -17,7 +13,6 @@ const ascii = (text: string) => new Uint8Array(Buffer.from(text, "latin1"));
 const concat = (...parts: ReadonlyArray<Uint8Array>) =>
   new Uint8Array(Buffer.concat(parts));
 
-/** An ISO base media file's first box: size, `ftyp`, then the brand. */
 const ftyp = (brand: string) =>
   concat(bytes(0, 0, 0, 0x18), ascii(`ftyp${brand}`), new Uint8Array(12));
 

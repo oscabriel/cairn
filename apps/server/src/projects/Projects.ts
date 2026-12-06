@@ -1,26 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, apps/server/src/orchestration-v2/ProjectStore.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: one row per project, a tombstone instead of a
-// delete, and at most one live project per workspace root. Changed: the row stores the wire
-// `ProjectShell` whole beside the columns queries use, and only the shell store's event sink writes
-// it (inside its command transaction).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import type { ProjectId } from "@cairn/protocol/Ids";
 import { ProjectShell } from "@cairn/protocol/Shell";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -29,10 +6,8 @@ import { SqlClient } from "effect/sql";
 import { shellStoreFailure } from "../shell/ShellStoreError.ts";
 import type { ShellStoreError } from "../shell/ShellStoreError.ts";
 
-/** A project as stored: its sidebar row plus its tombstone. */
 export interface ProjectRow {
   readonly shell: ProjectShell;
-  /** Set when the project was removed from the sidebar; the row stays so its id is never reused. */
   readonly deletedAt: Option.Option<DateTime.Utc>;
 }
 
@@ -52,32 +27,25 @@ const toRow = (stored: typeof StoredProject.Type): ProjectRow => ({
   deletedAt: stored.deleted_at,
 });
 
-/** Whether a project row is live (shown in the sidebar). */
 export const isActiveProject = (row: ProjectRow) =>
   Option.isNone(row.deletedAt);
 
-/** The project rows of `cairn.sqlite`. Writes belong to the shell store's event sink. */
 export class Projects extends Context.Service<
   Projects,
   {
-    /** The row for `projectId`, live or tombstoned. */
     get(
       projectId: ProjectId
     ): Effect.Effect<Option.Option<ProjectRow>, ShellStoreError>;
-    /** The live project whose root is `workspaceRoot`, if any. */
     activeByWorkspaceRoot(
       workspaceRoot: string
     ): Effect.Effect<Option.Option<ProjectRow>, ShellStoreError>;
-    /** Every live project, oldest first. */
     readonly listActive: Effect.Effect<
       ReadonlyArray<ProjectShell>,
       ShellStoreError
     >;
-    /** Inserts or replaces a row. Call only inside the event sink's transaction. */
     write(row: ProjectRow): Effect.Effect<void, ShellStoreError>;
   }
 >()("cairn/server/projects/Projects") {
-  /** Reads and writes through the ambient `SqlClient`. */
   static readonly layerNoDeps = Layer.effect(
     Projects,
     Effect.gen(function* () {

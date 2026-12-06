@@ -1,11 +1,3 @@
-// Workflows note judge 10 (slots): a workflow script holds its code mode slot for its whole run, so
-// workflows take theirs from a pool of their own (`MAX_WORKFLOW_WORKERS`). Workflow scripts filling
-// every workflow slot must not delay another thread's code mode, and scripts filling the shared
-// slots must not delay a workflow. The control is one shared pool, where the plain script waits.
-//
-// A holder is a script waiting on a call nobody answers, as a workflow waits on its nodes: here a
-// rewritten workflow waiting on `workflow_begin`, or a plain script waiting on a tool.
-
 import type { CodemodeRunOptions } from "@earendil-works/pi-codemode";
 import { assert, describe, it } from "@effect/vitest";
 import { Duration, Effect, Function, Option } from "effect";
@@ -25,7 +17,6 @@ const SANDBOX = {
   timeoutMs: Number.POSITIVE_INFINITY,
 };
 
-/** A rewritten workflow script, waiting on its first call (`workflow_begin`) until answered. */
 const holdingWorkflow = Effect.gen(function* () {
   const script = yield* parseWorkflowScript(
     'export const meta = { name: "hold", description: "Holds its slot" };\nreturn 1;'
@@ -39,13 +30,8 @@ const holdingWorkflow = Effect.gen(function* () {
   });
 });
 
-/** A plain script waiting on a tool nobody answers. */
 const HOLDING_SCRIPT = "return await tools.wait({});";
 
-/**
- * A script the slot pools take for a workflow (its text holds the rewrite's mark, here in a
- * string) that ends at once.
- */
 const QUICK_WORKFLOW = "return `\n});\n/* Cairn workflow prelude v2 */`;";
 
 const start = (sandbox: WaitingSandbox, code: string, signal: AbortSignal) => {
@@ -60,10 +46,8 @@ const start = (sandbox: WaitingSandbox, code: string, signal: AbortSignal) => {
   return sandbox.start(code, options);
 };
 
-/** A signal a case ends by hand once it has looked; Effect's own would end with the fiber. */
 const stopper = () => new AbortController();
 
-/** Starts `holders` scripts that never end, then a quick one; whether the quick one finished. */
 const quickFinishes = Effect.fn("WorkflowSlots.quickFinishes")(function* (
   sandbox: WaitingSandbox,
   holder: string,

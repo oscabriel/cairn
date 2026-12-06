@@ -1,31 +1,3 @@
-// Ported from cairn-v1, apps/web/src/mounts.ts (`ComposerInput`'s paste half) at 1a5cd4a, itself
-// after github.com/pingdotgg/t3code apps/web/src/components/chat/ChatComposer.tsx (`onPaste`) at
-// c079503d. Kept: a paste carrying images, or only files, becomes attachments; a long text paste
-// folds into a file unless it came from mod+shift+V; a paste that would push the draft past its
-// limit folds regardless. Changed: the claim rule and the 32 KiB fold are client-logic's ports of
-// t3code at fe27e8e3 (`shouldHandleAttachmentPaste`, `pastedTextDisposition`); the mod+shift+V
-// window is the one the editor's Mount writes as `data-paste-as-text-until`; the listener sits on
-// the composer's form, and a guarded document listener catches a paste made with focus on nothing
-// (the composer reads the editor's selection and mod+shift+V window from the DOM, which a `paste`
-// handler's payload does not carry).
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { shouldHandleAttachmentPaste } from "@cairn/client-logic/AttachmentFiles";
 import { TURN_TEXT_MAX_CHARS } from "@cairn/client-logic/ComposerSubmission";
 import {
@@ -38,16 +10,13 @@ import { Mount } from "effect/ui";
 import { streamFromEventFilterMapPreventDefault } from "../dom/Events.ts";
 import { Message } from "./Message.ts";
 
-/** The composer's editor, which the paste reads its selection and mod+shift+V window from. */
 const EDITOR_SELECTOR = '[data-testid="composer-editor"]';
 
-/** The composer's form, inside which the Mount handles pastes itself. */
 const COMPOSER_FORM_SELECTOR = "[data-chat-composer-form]";
 
 const EDITABLE =
   'input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"],[role="textbox"]';
 
-/** The name a folded paste is created with; the tray gives it the next free `pasted-text` name. */
 const PASTED_TEXT_NAME = "pasted-text.txt";
 
 type PasteMessage =
@@ -60,7 +29,6 @@ const clipboardFiles = (event: ClipboardEvent): ReadonlyArray<File> =>
 const plainTextOf = (event: ClipboardEvent): string =>
   event.clipboardData?.getData("text/plain") ?? "";
 
-/** The files of a paste the composer should claim, or none to leave the paste to the browser. */
 const claimedFiles = (
   event: ClipboardEvent
 ): Option.Option<ReadonlyArray<File>> => {
@@ -71,7 +39,6 @@ const claimedFiles = (
     : Option.none();
 };
 
-/** A long text paste into the editor, as a file, unless mod+shift+V asked to keep it as text. */
 const foldedText = (
   event: ClipboardEvent,
   editor: HTMLTextAreaElement
@@ -97,7 +64,6 @@ const foldedText = (
     : Option.none();
 };
 
-/** What one paste inside the composer means, or none to let the browser paste. */
 const composerPaste = (
   form: Element,
   event: ClipboardEvent
@@ -128,10 +94,6 @@ const composerPaste = (
     : Option.none();
 };
 
-/**
- * The composer's paste handling, mounted on its form: claimed files and folded long text become
- * attachments, and the browser's own paste is stopped for them. Any other paste is left alone.
- */
 export const AttachmentPaste = Mount.makeStream(
   "AttachmentPaste",
   {},
@@ -146,7 +108,6 @@ export const AttachmentPaste = Mount.makeStream(
 
             Option.map(composerPaste(element, event), (message) => {
               event.preventDefault();
-              // The document listener must not take the same paste again.
               event.stopPropagation();
               Queue.offerUnsafe(queue, message);
             });
@@ -171,11 +132,6 @@ const isInside = (event: Event, selector: string): boolean =>
       (target) => target instanceof Element && target.closest(selector) !== null
     );
 
-/**
- * Files pasted with focus on no field (the page itself, a button): they attach to the open
- * composer, as t3code's focus redirect does for typing. Pastes into another field, or into the
- * composer (its own Mount handles those), are left alone.
- */
 export const documentPastes: Stream.Stream<PasteMessage> = Stream.suspend(() =>
   streamFromEventFilterMapPreventDefault({
     target: document,

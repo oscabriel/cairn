@@ -1,9 +1,3 @@
-// Scene tests for the Phase 1 surfaces the views redraw (plan look track L7): the composer
-// and hero, the transcript's fold line with its tally, and the words typed on a request card that
-// closed carried into the composer's draft. The settings page's Views row is held beside the page's
-// other tests (`settings/Settings.test.ts`). These hold the hooks, the words and the wiring; sizes,
-// rings and spills need a real browser.
-
 import type { FoldTraceSegment } from "@cairn/client-logic/FoldTrace";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
@@ -35,14 +29,12 @@ const editor = Locator.testId("composer-editor");
 
 const send = Locator.testId("composer-send");
 
-/** A class list holding `name` among its classes. */
 const hasClass = (name: string): RegExp =>
   new RegExp(
     `(?:^|\\s)${name.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?:\\s|$)`,
     "u"
   );
 
-/** Types `value` into the editor, as the browser reports it: the text, then the caret after it. */
 const typeWithCaret = (scene: ComposerScene, value: string): ComposerScene =>
   scene
     .type(editor, value)
@@ -80,7 +72,6 @@ describe("the composer", () => {
         .expect(send)
         .toBeDisabled(false)
         .check(({ pending }) => {
-          // Nothing the composer started is still in flight.
           assert.lengthOf(pending, 0);
         });
     });
@@ -154,7 +145,6 @@ const fold = (
     continuesWorkLog: false,
   }) satisfies ListItem;
 
-/** A scene of `item` drawn by the row view, as the transcript draws it. */
 const sceneOf = (item: ListItem) =>
   HtmlScene.make(
     rowScene((h) => rowView(h, item, context)),
@@ -163,7 +153,6 @@ const sceneOf = (item: ListItem) =>
 
 const foldLine = Locator.testId("turn-fold");
 
-/** The trace bar's segment of `kind`. */
 const segment = (kind: string) =>
   Locator.inside(
     Locator.testId("fold-trace"),

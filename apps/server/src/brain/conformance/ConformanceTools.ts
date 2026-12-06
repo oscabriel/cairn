@@ -1,19 +1,3 @@
-// The tools conformance scenarios call, on both sides: `echo` returns its `text`; `gate` asks for an
-// approval through the approval ledger and answers with the decision and the decider's reason
-// (`accepted` succeeds, anything else is an error result: "declined: not now"); `act` is a tool
-// that acts, which asks only when the thread's effective permission mode is narrower than full
-// access, so a subagent scenario can show a parent's narrowing reach its child (ADR 0031). All are
-// replay-safe, so a restart reruns them: `gate` then finds its record and waits again. The
-// pi-durable side installs this extension (where `act` reads the thread's own mode until the
-// subagents extension narrows a child's by its parent's, 3A); the scripted side has the same tools
-// as a ScriptedTools layer.
-//
-// `touch {label}` (an edit) and `run {label}` (a command) are writers gated by the thread's
-// permission mode (ADR 0031): on the pi-durable side they are the production wrapper
-// (`gatedTool`) around an effect that answers "touched <label>" or "ran <label>"; on the scripted
-// side they ask through the scripted approval when the same mode table says so. A refusal answers
-// "Not run: the approval for this call was <settlement>."
-
 import type { RuntimeMode } from "@cairn/protocol/Policy";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { Context, Effect, Layer, Option, Predicate } from "effect";
@@ -30,13 +14,8 @@ import { callAsks, gatedTool, readPermissions } from "../Permissions.ts";
 import type { GatedAction } from "../Permissions.ts";
 import { ScriptedTools } from "../ScriptedHarness.ts";
 
-/** A day: approvals in scenarios never expire on their own. */
 const APPROVAL_TTL_MILLIS = 86_400_000;
 
-/**
- * The scenarios' tools are one value shared by every brain the suite builds, so they run on
- * Effect's defaults, as they always have; no scenario reads their lines.
- */
 const run = runnerOf(Context.empty());
 
 const echo = defineTool({
@@ -51,7 +30,6 @@ const echo = defineTool({
   },
 });
 
-/** Asks the ledger for this call's approval and answers with its settlement. */
 const askLedger = async (
   api: Parameters<typeof approvalLedger>[0],
   signal: AbortSignal | undefined,
@@ -116,7 +94,6 @@ const act = defineTool({
   },
 });
 
-/** A gated writer of the scenarios: what it does, and the text its effect answers. */
 interface Writer {
   readonly name: "touch" | "run";
   readonly action: GatedAction;
@@ -147,7 +124,6 @@ const writerTool = (writer: Writer) =>
     run
   );
 
-/** The conformance tools as a Cairn extension for the pi-durable side. */
 export const conformanceTools: CairnExtension = {
   order: ExtensionOrder.judge,
   extension: defineExtension({
@@ -156,7 +132,6 @@ export const conformanceTools: CairnExtension = {
   }),
 };
 
-/** The same tools for the scripted side. */
 export const scriptedConformanceTools = Layer.succeed(
   ScriptedTools,
   ScriptedTools.of({

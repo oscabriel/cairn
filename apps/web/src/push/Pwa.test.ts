@@ -1,7 +1,3 @@
-// The PWA's static half: the manifest Cairn installs from, the service worker that only shows
-// pushes (ADR 0021: no `fetch` listener, so a deploy never leaves a stale shell), and the toggle's
-// rule that "off" stays off while the permission stays granted.
-
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Schema } from "effect";
 import { Command } from "effect/ui";
@@ -19,7 +15,6 @@ import { loadDeviceId, loadPushWanted } from "./PushDevice.ts";
 import { canPush, inform, init, update } from "./Update.ts";
 import { PushToggle } from "./View.ts";
 
-/** The files under `public/icons/`, as `/icons/<name>` paths. */
 const iconFiles = Object.keys(import.meta.glob("../../public/icons/*")).map(
   (file) => file.replace("../../public", "")
 );

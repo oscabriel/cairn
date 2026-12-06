@@ -1,8 +1,3 @@
-// The shell's clock, visits and favicon badge (ADR 0050, from the classic sidebar's state): the
-// first update reads the clock (T29) and the platform, a visit for the open thread goes to the
-// outbox only while the shell is live and never while one still waits to show, and the favicon
-// follows the needs-you count, the scratch thread this page holds included.
-
 import { NOW, shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import { CommandId } from "@cairn/protocol/Ids";
 import { ThreadVisit } from "@cairn/protocol/ShellCommands";
@@ -46,7 +41,6 @@ describe("the shell's clock", () => {
   );
 });
 
-/** The project thread, open, its run finished after the user's last visit. */
 const completedOpen = (isLive: boolean): Model => {
   const base = shellModelOn(
     AppRoute.Thread({ params: { threadId: PROJECT_THREAD } })
@@ -54,7 +48,6 @@ const completedOpen = (isLive: boolean): Model => {
 
   return {
     ...base,
-    // The thread was visited before, so only a completion after that visit asks for one.
     visits: Option.some({
       threadId: PROJECT_THREAD,
       sentAtMs: NOW_MS - 60_000,
@@ -83,7 +76,6 @@ const completedOpen = (isLive: boolean): Model => {
   };
 };
 
-/** How many visits the shell mints over `ticks` clock ticks four seconds apart, after `after`. */
 const visitsOver = (start: Model, after: number, ticks: number) => {
   let current = start;
   let minted = 0;

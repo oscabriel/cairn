@@ -86,7 +86,6 @@ describe(attachmentPathLine, () => {
       Option.some({ kind: "file", name: 'budget "2026".xlsx' })
     );
 
-    // Entry 1563 of the live store: the path ends at the attachment's folder.
     assert.deepStrictEqual(
       parseAttachmentPathLine(
         '[Attached image "IMG_0606.jpg" (image/jpeg, 85 KB) is saved at: /home/oscargabriel/.local/share/cairn/attachments/EIyYlN6GUR-MCvmobE_-Rg]'

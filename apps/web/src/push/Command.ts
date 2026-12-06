@@ -1,9 +1,3 @@
-// The push toggle's Commands and the Effects its Subscriptions run: checking the device (and
-// registering `/sw.js`), turning push on from a tap, turning it off, the load's re-check of the
-// subscription, presence reports, and the app badge. Each answers with one Message. The two that
-// call the brain are `Command.Service`s whose Layers capture the live connection; every call here
-// catches every cause itself.
-
 import type { ThreadId } from "@cairn/protocol/Ids";
 import { Cause, Effect, Layer, Option, Schema } from "effect";
 import { Command } from "effect/ui";
@@ -27,7 +21,6 @@ import {
 } from "./PushDevice.ts";
 import type { CurrentSubscription } from "./PushDevice.ts";
 
-/** A failed call: one of the protocol's errors, the transport's, or the browser's. */
 const PUSH_FAILED = "Push did not work this time.";
 
 const causeText = (cause: Cause.Cause<CallFailure>): string =>
@@ -36,7 +29,6 @@ const causeText = (cause: Cause.Cause<CallFailure>): string =>
     onSome: (failure) => failureMessage(failure, PUSH_FAILED),
   });
 
-/** Tells the server about this device's subscription, and to forget the one it replaced. */
 const register = (client: CairnClient, current: CurrentSubscription) =>
   Effect.gen(function* () {
     yield* client["push.subscribe"](current.subscription);
@@ -46,10 +38,8 @@ const register = (client: CairnClient, current: CurrentSubscription) =>
     }
   });
 
-/** Looks at the device: support, permission and its presence id; registers the service worker. */
 export const CheckDevice = Command.make("CheckDevice", {}, () =>
   Effect.gen(function* () {
-    // A worker that fails to register only costs push; the page works without it.
     yield* registerServiceWorker.pipe(Effect.ignore);
 
     return Message.CheckedDevice({
@@ -61,7 +51,6 @@ export const CheckDevice = Command.make("CheckDevice", {}, () =>
   })
 );
 
-/** What a failed turn on or off says, with the browser's permission now. */
 const failedPush = (cause: Cause.Cause<CallFailure>) =>
   Effect.succeed(
     Message.FailedPush({
@@ -70,7 +59,6 @@ const failedPush = (cause: Cause.Cause<CallFailure>) =>
     })
   );
 
-/** Asks for the permission, subscribes with the server's key and tells the server. */
 export class EnablePush extends Command.Service<EnablePush>()(
   "cairn/push/EnablePush",
   { args: { vapidKey: Schema.String }, success: Message }
@@ -104,7 +92,6 @@ export class EnablePush extends Command.Service<EnablePush>()(
   );
 }
 
-/** Drops this browser's subscription and tells the server to forget it. */
 export class DisablePush extends Command.Service<DisablePush>()(
   "cairn/push/DisablePush",
   { success: Message }
@@ -131,7 +118,6 @@ export class DisablePush extends Command.Service<DisablePush>()(
   );
 }
 
-/** Writes `count` to the app icon's badge. */
 export const ShowBadge = Command.make(
   "ShowBadge",
   { args: { count: Schema.Int } },
@@ -139,21 +125,14 @@ export const ShowBadge = Command.make(
     setAppBadge(count).pipe(Effect.as(Message.ShowedBadge({ count })))
 );
 
-/** The push Commands that call the brain. */
 export type PushCommands = EnablePush | DisablePush;
 
-/** The push Commands' Layers over the live connection. */
 export const pushCommandLayers: Layer.Layer<
   PushCommands,
   never,
   CairnConnection
 > = Layer.mergeAll(EnablePush.layer, DisablePush.layer);
 
-/**
- * The load's re-check (run by a Subscription): iOS drops subscriptions silently, so with the
- * permission granted the subscription for the server's key is fetched or made again and sent to
- * the server every time the app starts.
- */
 export const syncSubscription = (vapidKey: string) =>
   Effect.gen(function* () {
     const current = yield* currentSubscription(vapidKey);
@@ -163,7 +142,6 @@ export const syncSubscription = (vapidKey: string) =>
     return Message.SyncedSubscription({ subscribed: true });
   }).pipe(Effect.catchCause(failedPush));
 
-/** One presence report (run by a Subscription); a failure is quiet, the next report follows. */
 export const reportPresence = (input: {
   readonly deviceId: string;
   readonly threadId: Option.Option<ThreadId>;

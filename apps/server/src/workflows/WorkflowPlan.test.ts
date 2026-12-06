@@ -34,10 +34,8 @@ const COUNCIL_ARGS = {
   maxPasses: 2,
 };
 
-/** The launching thread's model, which every call that names none runs on. */
 const THREAD = { provider: "faux", modelId: "kit" };
 
-/** The thread's model at its level, as a call site that names no model shows it. */
 const THREAD_SPEC = "faux/kit:medium";
 
 const LUNA = "opencode-go/gpt-6-luna";
@@ -220,7 +218,6 @@ layer(WorkflowPlan.layer)("WorkflowPlan dry run", (test) => {
         const files = ["a.ts", "b.ts", "c.ts", "d.ts"];
         const run = yield* plan.validate(fixture("review"), input({ files }));
 
-        // Two nodes per file (read, verify) and the summary.
         assert.deepStrictEqual(run.nodes, {
           count: 2 * files.length + 1,
           unbounded: false,
@@ -345,7 +342,6 @@ layer(WorkflowPlan.layer)("WorkflowPlan dry run", (test) => {
         "agent_options_invalid",
         "n-99"
       );
-      // Inside parallel the bad call would have been a silent null; the dry run still sees it.
       yield* expectRefusal(
         `${META}await parallel([() => agent("x", { model: "not a model" })]);`,
         "agent_options_invalid"
@@ -595,7 +591,6 @@ layer(tight)("WorkflowPlan under tight limits", (test) => {
   );
 });
 
-/** Priced history on `provider/modelId`, three micros a token. */
 const priced = (
   model: string,
   tokens: ReadonlyArray<number>
@@ -648,7 +643,6 @@ describe(estimateRun, () => {
   );
 
   it("counts a past node's cache reads in its history", () => {
-    // A total that leaves cache reads out, as a provider's own count may.
     assert.strictEqual(
       historyTokens({
         input: 2000,
@@ -680,13 +674,11 @@ describe(estimateRun, () => {
         const history = [
           ...priced("faux/kit", [10_000, 20_000, 30_000, 40_000]),
           ...priced(LUNA, [8000]),
-          // Another model's nodes feed no call site's estimate.
           ...priced("opencode-go/beam", [900_000]),
         ];
 
         const estimate = estimateRun(run, history);
 
-        // faux/kit: q1 10k, q3 30k, three nodes; luna: 8k both, two nodes.
         assert.strictEqual(estimate.tokensLow, 3 * 10_000 + 2 * 8000);
         assert.strictEqual(estimate.tokensHigh, 3 * 30_000 + 2 * 8000);
         assert.strictEqual(estimate.listMicrosLow, 3 * estimate.tokensLow);

@@ -1,12 +1,3 @@
-// Ported in part from cairn-v1, apps/server/test/pi-config.test.ts at 1a5cd4a (the fixture agent
-// dir and its skill filters, missing package and refresh cases). Changed: no extensions, mcp.json or
-// Executor; the run settings and the read-only checks are new.
-//
-// Judges PiConfig against a fixture agent dir (never the real ~/.pi/agent): it resolves the skills
-// pi would, with settings.json's filters; records a package that is not installed without
-// installing it or running anything; reads the defaults, run settings and context files; and leaves
-// every file and directory of the agent dir exactly as it was, with no lock entry.
-
 import {
   mkdirSync,
   mkdtempSync,
@@ -24,7 +15,6 @@ import { Effect, Option } from "effect";
 import type { PiSnapshot } from "./PiConfig.ts";
 import { PiConfig, settingsErrorText } from "./PiConfig.ts";
 
-/** The fixture's directories, fresh for each case. */
 const dirs = { home: "", agent: "", cwd: "", savedHome: Option.none<string>() };
 
 const freshDirs = () => {
@@ -34,7 +24,6 @@ const freshDirs = () => {
   dirs.agent = path.join(root, "agent");
   dirs.cwd = path.join(root, "cwd");
   mkdirSync(dirs.cwd, { recursive: true });
-  // pi's package manager finds `~/.agents/skills` under $HOME: point it at the fixture.
   dirs.savedHome = Option.fromNullishOr(process.env.HOME);
   process.env.HOME = dirs.home;
 };
@@ -91,7 +80,6 @@ const SETTINGS = {
     { source: "npm:filtered-pack", skills: ["-skills/two/SKILL.md"] },
     "npm:not-installed-pack",
   ],
-  // `!` excludes by glob, `+` forces one back in, `-` forces one out.
   skills: [
     "!skills/group/**",
     "+skills/group/keep/SKILL.md",
@@ -99,7 +87,6 @@ const SETTINGS = {
   ],
 };
 
-/** The fixture: user skills under ~/.agents/skills and the agent dir, a package, settings.json. */
 const fixture = () => {
   skill(path.join(dirs.home, ".agents/skills/alpha"), "alpha");
   skill(path.join(dirs.home, ".agents/skills/group/drop"), "drop");
@@ -116,7 +103,6 @@ const fixture = () => {
   write(path.join(dirs.agent, "APPEND_SYSTEM.md"), "Also this.\n");
 };
 
-/** Every path under `dir` with its kind, size and mtime: what a read-only resolve must not change. */
 const listing = (dir: string): ReadonlyArray<string> =>
   readdirSync(dir, { recursive: true, withFileTypes: true })
     .map((entry) => {
@@ -257,7 +243,6 @@ describe("pi's setup, read-only", () => {
           JSON.stringify({
             packages: [
               "npm:tools-pack",
-              // An empty filter enables none of the package's extensions.
               { source: "npm:off-pack", extensions: [] },
             ],
           })
@@ -290,7 +275,6 @@ describe("pi's setup, read-only", () => {
               assert.strictEqual(yield* pi.refresh, first);
 
               skill(path.join(dirs.home, ".agents/skills/beta"), "beta");
-              // A coarse file system may keep the mtime; move it on so the change is seen.
               utimesSync(path.join(dirs.home, ".agents/skills"), 1, 1);
 
               const second = yield* pi.refresh;

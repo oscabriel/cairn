@@ -1,8 +1,3 @@
-// `thread.launch`, `thread.send`, `thread.stop`, `thread.withdraw`, `thread.configure` and
-// `thread.respond`: thin calls into `ThreadLaunch` and `Threads` that translate their failures into
-// the protocol's errors, carrying the RPC request id. The sender recorded on a turn is the socket's
-// viewer.
-
 import {
   AttachmentRejected,
   Conflict,
@@ -30,7 +25,6 @@ import { Threads } from "../threads/Threads.ts";
 import type { TurnContentError } from "../threads/TurnContent.ts";
 import { publicText } from "./PublicText.ts";
 
-/** The resource each seam "not found" names. */
 const MISSING: Partial<Record<HarnessError["reason"], NotFound["resource"]>> = {
   thread_not_found: "thread",
   submission_not_found: "submission",
@@ -38,10 +32,6 @@ const MISSING: Partial<Record<HarnessError["reason"], NotFound["resource"]>> = {
   entry_not_found: "entry",
 };
 
-/**
- * A seam failure as the protocol's change errors say it, its text cut to fit (`publicText`). `id`
- * names the call's own target; a missing thread is named by `threadId` when the call has one.
- */
 export const fromHarnessError = (
   failure: HarnessError,
   id: string,
@@ -84,7 +74,6 @@ export const fromHarnessError = (
   });
 };
 
-/** A refused turn as the protocol says it. */
 export const fromTurnContentError = (
   failure: TurnContentError,
   requestId: Option.Option<string>
@@ -144,10 +133,6 @@ const fromLaunchError = (
 const requestIdOf = (requestId: RpcMessage.RequestId) =>
   Option.some(String(requestId));
 
-/**
- * `auto` is listed for later (a decider answers routine approvals, after phase 2) and is not
- * offered, so a thread is never set to it (ADR 0031).
- */
 const autoNotOffered = (requestId: Option.Option<string>) =>
   new InvalidInput({
     message:
@@ -156,7 +141,6 @@ const autoNotOffered = (requestId: Option.Option<string>) =>
     requestId,
   });
 
-/** The handlers, for the handler group and for tests that call them directly. */
 export const threadCommandHandlers = Effect.gen(function* () {
   const launcher = yield* ThreadLaunch;
   const threads = yield* Threads;
@@ -239,7 +223,6 @@ export const threadCommandHandlers = Effect.gen(function* () {
                 fromHarnessError(failure, input.threadId, requestId)
               )
             ),
-    // Every decision is recorded (1A, 4A, 5A, 6B); the record refuses one that does not fit it.
     respond: (input: RespondInput, requestId: Option.Option<string>) =>
       threads
         .respond(input)
@@ -256,7 +239,6 @@ export const threadCommandHandlers = Effect.gen(function* () {
   };
 });
 
-/** The thread command handlers, served through `rpc/Handlers.ts`. */
 export const ThreadCommandHandlers = {
   layer: Layer.mergeAll(
     CairnRpcs.toLayerHandler(

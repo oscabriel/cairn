@@ -1,56 +1,3 @@
-// The workflow node tools (ADR 0012 as amended, ADR 0032, workflows note W3): the nested tools the
-// prelude calls (`workflow_begin`, `agent`, `verify`, `approve`, `phase`, `log`, `budget`, all
-// `callers: ["tools"]` and replay-safe), the watcher task that records how a node or a script call
-// ended, and the gate hook, as one extension (`cairn.workflows`).
-//
-// Every node tool first checks its caller: a nested call of a `codemode` task the gate marked
-// (`GATE_MEMO`) for a workflow that is `running` with that task as its script call. So a script
-// the model wrote itself, or a forged `workflow_begin`, is refused even where the gate hook was left
-// out of a selection. `workflow_begin` moves the approved row to `running` once, checking the
-// launch approval is accepted and the hash and prelude version match, and creates the script
-// call's watcher.
-//
-// `workflow_plan` (the model's tool, 5A) proposes a launch: it parses and dry-runs the script, writes
-// a `proposed` row and the launch approval (a `brief` record whose payload is the plan and its
-// envelope) in one commit, and waits for the answer like any gated call (ADR 0013). The answering
-// commit moves the row (`launchAnswered`, WorkflowLaunch.ts); the tool then tells the model to run
-// the same script with `codemode`, or that nothing will run.
-//
-// `agent` is one dispatch. In one commit it reserves the row (`n-<task id>`, request id
-// `wf-<workflowId>-<nodeId>`) and writes the node's own brief record. When the launch's envelope
-// covers it (model, reads or writes, mode, node cap: `briefWithin`) the record is accepted with
-// `decidedBy` envelope and the same commit creates the child conversation owned by the node's own
-// task, configured with its model, with the `cairn.child` link the result tool and the
-// permission gate read, and the row's watcher. When it does not, the record is a pending brief card
-// and the node waits for the user like any approval: Go creates the child in the commit after the
-// answer, anything else ends the row `refused` and the script sees `null`. A rerun after `kill -9`
-// finds the row (and the child, or the pending brief), submits under the same request id (which
-// pi-durable answers with the first submission) and waits again: no second dispatch. A typed node's child ends with `submit_result`; one nudge, then
-// it fails `invalid_result`. The settle is one commit (WorkflowNodes.ts), written only by the row's
-// own task, and the tool's result never carries usage (spec section 12, "double-counted subagent
-// spend"). At most the envelope's `maxConcurrent` nodes of one workflow run at once, held in
-// memory, so a restart starts with every slot free.
-//
-// `agent(prompt, { resume: nodeId })` sends a settled node a further input (council pass 2) as a new
-// node: its child is a fork of the old node's child at its latest entry, created in the same reserve
-// commit and owned by the new node's task, so the new child continues with the whole earlier
-// context while the new row keeps its own receipt (a fork's `pi.usage` starts at zero), result and
-// stop. It runs on the model its own call names, or the launching thread's, never the old node's:
-// the plan's dry run records the call site that way and the envelope grants just that.
-//
-// A node runs on the model its call names (`model`, ADR 0043), checked by `ModelSpecs` right before
-// the commit that creates its child, or on the launching thread's model and level when it names
-// none. A node that is
-// not settled, or whose conversation is gone, cannot be resumed: the script sees `null` and the
-// council falls back to a fresh node.
-//
-// A node stopped, or a script call that ends, is recorded by the watcher (`cairn.workflow-watch`), a
-// background task created in the commit that started the work: an aborted tool cannot commit, and
-// a watcher survives `kill -9` as any task does.
-//
-// Ported in intent from spike 3's `brain.ts` (the `agent` and `approve` nodes) and the workflows
-// probe's node-stop brain.
-
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { ThinkingLevel } from "@cairn/protocol/Models";
@@ -194,45 +141,34 @@ import { planTool } from "./WorkflowPlanTool.ts";
 import type { PlanAccess } from "./WorkflowPlanTool.ts";
 import { throwIfStopped, untilStopped } from "./WorkflowStop.ts";
 
-/** The extension's name in pi-durable's registry. */
 export const WORKFLOWS_EXTENSION = "cairn.workflows";
 
-/** The watcher task's name. */
 export const WATCH_TASK = "cairn.workflow-watch";
 
-/** How long a watcher whose wait threw sleeps before it watches its task again. */
 const WATCH_RETRY_MILLIS = 30_000;
 
-/** What a watcher watches: a node's task, or with no node the workflow's script call. */
 interface WatchInput {
   workflowId: string;
   nodeId: string | null;
   target: number;
 }
 
-/** The node tool a script's `agent()` calls. */
 export const AGENT_TOOL = "agent";
 
-/** The node tool a script's `verify()` calls. */
 export const VERIFY_TOOL = "verify";
 
-/** The longest `log()` line a row keeps. */
 export const LOG_LINE_LIMIT = 2000;
 
-/** The longest phase title the protocol carries. */
 const PHASE_TITLE_LIMIT = 120;
 
-/** The longest `key` a row keeps. */
 const KEY_LIMIT = 200;
 
-/** The most options a question may offer (the protocol's `Question`). */
 const MAX_APPROVE_OPTIONS = 9;
 
 const decodeModelSpec = Schema.decodeOption(ModelSpec);
 
 const isThinkingLevel = Schema.is(ThinkingLevel);
 
-/** A script's optional text, trimmed and cut to `limit`; none when nothing is left. */
 const optionalText = (
   text: Option.Option<string>,
   limit: number
@@ -242,14 +178,12 @@ const optionalText = (
     (kept) => kept !== ""
   );
 
-/** A node's label: the script's first line, cut, else the prompt's. */
 const labelOf = (label: Option.Option<string>, prompt: string): string =>
   Option.getOrElse(
     Option.filter(Option.map(label, summaryOf), (kept) => kept !== ""),
     () => summaryOf(prompt)
   );
 
-/** The verdict a `verify` node answers, as its child's `submit_result` schema. */
 export const VERDICT_SCHEMA: JsonRecord = {
   type: "object",
   title: "verdict",
@@ -261,53 +195,30 @@ export const VERDICT_SCHEMA: JsonRecord = {
   additionalProperties: false,
 };
 
-/** The model a node runs on, as its row records it. */
 export interface ResolvedNodeModel {
-  /** The spec the node asked for: the named one, or the launching thread's model and level. */
   readonly spec: string;
   readonly provider: string;
   readonly modelId: string;
   readonly thinkingLevel: Option.Option<ThinkingLevel>;
 }
 
-/**
- * Resolves the model spec a node names right before the commit that creates its child (2D's
- * dispatch rule, ADR 0043): a named model, checked for readiness. Fails with the words the script's
- * `agent.full` shows.
- */
 export type ModelResolver = (
   spec: string
 ) => Promise<Result.Result<ResolvedNodeModel, string>>;
 
-/** Where a judge may hold a node, so its `kill -9` lands there. */
 export type HoldPoint =
   | "after-reserve"
   | "after-submit"
   | "after-nudge"
   | "before-settle";
 
-/** The broken controls the kill judge runs; production plants none. */
 export interface WorkflowFaultSet {
-  /**
-   * A dispatch that ignores its row: every attempt of a node makes a fresh child and submits under
-   * a fresh request id, so a rerun after a kill dispatches again.
-   */
   readonly freshDispatch: boolean;
-  /**
-   * An envelope that covers every node: a node the launch did not show starts without its own
-   * brief card, as if the envelope granted it (the envelope judge's broken control).
-   */
   readonly grantAll: boolean;
-  /** An admission that never refuses at the budget's line: the budget judge's control. */
   readonly ignoreBudget: boolean;
-  /**
-   * Node tools deaf to a stop: their waits ignore the abort signal (no `untilStopped`), so a stop
-   * of a node held in one waits the hold out.
-   */
   readonly deafToStop: boolean;
 }
 
-/** No faults. */
 export const NO_WORKFLOW_FAULTS: WorkflowFaultSet = {
   freshDispatch: false,
   grantAll: false,
@@ -315,26 +226,16 @@ export const NO_WORKFLOW_FAULTS: WorkflowFaultSet = {
   deafToStop: false,
 };
 
-/** What the extension is built with. */
 export interface WorkflowToolOptions {
-  /** Runs the tools' and tasks' Effects and writes their lines, on the extension layer's context. */
   readonly run: DurableRunner;
   readonly resolveModel: ModelResolver;
-  /** Parses and dry-runs a proposed script (`WorkflowPlan`), for `workflow_plan`. */
   readonly plan: PlanAccess;
   readonly faults: WorkflowFaultSet;
-  /** Waits at a hold point (judges only); production resolves at once. */
   readonly hold: (point: HoldPoint, label: string) => Promise<void>;
-  /**
-   * How long a node held by a usage limit that names no reset waits before it tries again:
-   * `HOLD_RETRY_MILLIS` in production, shorter in tests.
-   */
   readonly holdRetryMillis: number;
-  /** Where the soft line's push goes (`WorkflowPushes`); none sends nothing. */
   readonly push?: BudgetPushSink;
 }
 
-/** A hold that never waits. */
 export const NO_HOLD = async (): Promise<void> => {
   await Promise.resolve();
 };
@@ -353,38 +254,31 @@ const decodeLog = Schema.decodeUnknownOption(LogCall);
 
 const decodeBudget = Schema.decodeUnknownOption(BudgetCall);
 
-/** Any JSON object: the prelude builds every argument, and each tool decodes its own. */
 const anyObject = Type.Unsafe<{ [key: string]: JsonValue }>({
   type: "object",
 });
 
-/** A conversation-owned background task: a thread's Stop and idle waits never reach it. */
 const BACKGROUND = {
   ownership: { kind: "conversation" },
   background: true,
 } as const;
 
-/** A running node the meter may commit through: its invocation and its context. */
 interface MeterNode {
   readonly api: ToolExecutionApi;
   readonly context: ChordContext;
 }
 
-/** One workflow's live meter, in memory: when it last wrote and the nodes running now. */
 interface MeterState {
   last: number;
   scheduled: boolean;
   readonly nodes: Set<MeterNode>;
 }
 
-/** What a node's child is sent to go on after a usage limit's reset. */
 export const CONTINUE_TEXT =
   "The provider's usage limit that stopped you has reset. Go on with your task from where you stopped.";
 
-/** How often a held node looks whether its workflow reached its budget's line. */
 const HOLD_POLL_MILLIS = 1000;
 
-/** Whether workflow `workflowId` is at its budget's line now, from committed documents. */
 const atLine = async (
   api: Pick<ToolExecutionApi, "snapshot" | "conversationId">,
   workflowId: string,
@@ -397,11 +291,6 @@ const atLine = async (
   return row !== undefined && budgetStopped(row, approvals?.items ?? {});
 };
 
-/**
- * Whether the child already took the node's input: a `kill -9` between the submit and the commit
- * that marks the row `submitted` leaves the row at `child_created` with the child working. Such a
- * node waits for its child (the stopper aborts it) instead of settling while the child goes on.
- */
 const inputWentIn = async (
   api: Pick<ToolExecutionApi, "commit">,
   child: ConversationId,
@@ -414,35 +303,25 @@ const inputWentIn = async (
     context
   );
 
-/**
- * A settled node an `agent` call resumes (council pass 2): its id and its child conversation, which
- * the new node forks at its latest entry, so the new child carries the old one's whole context.
- */
 interface ResumeTarget {
   readonly nodeId: string;
   readonly conversationId: ConversationId;
 }
 
-/** One node to dispatch, from an `agent` or a `verify` call. */
 interface Dispatch {
   readonly workflowId: string;
   readonly prompt: string;
   readonly label: string;
   readonly phase: Option.Option<string>;
-  /**
-   * The model spec the call names (`model`). None runs on the launching thread's model and level.
-   */
   readonly spec: Option.Option<string>;
   readonly schema: Option.Option<JsonRecord>;
   readonly key: Option.Option<string>;
   readonly readonly: boolean;
   readonly effort: Option.Option<string>;
   readonly verify: boolean;
-  /** The node this one resumes; none starts a fresh child. */
   readonly resume: Option.Option<ResumeTarget>;
 }
 
-/** What the reserve commit found or made. */
 type Reserved =
   | { readonly kind: "ended"; readonly row: NodeItemState }
   | {
@@ -450,11 +329,9 @@ type Reserved =
       readonly row: NodeItemState;
       readonly child: ConversationId;
     }
-  /** Outside its envelope: its own brief waits for the user. */
   | { readonly kind: "waiting"; readonly row: NodeItemState }
   | { readonly kind: "problem"; readonly text: string };
 
-/** The admission line's words for what the reserve found or made. */
 const admissionMessage: Readonly<Record<Reserved["kind"], string>> = {
   running: "workflow node admitted",
   ended: "workflow node already ended",
@@ -462,17 +339,13 @@ const admissionMessage: Readonly<Record<Reserved["kind"], string>> = {
   problem: "workflow node not admitted",
 };
 
-/** What the reserve commit is given, read before it. */
 interface ReserveInput {
   readonly nodeId: string;
   readonly caller: Caller;
   readonly dispatch: Dispatch;
   readonly model: Result.Result<ResolvedNodeModel, string>;
-  /** The launching thread's effective mode: the child's. */
   readonly mode: RuntimeMode;
-  /** The launching conversation's cwd, where the child works (shared checkout); none without one. */
   readonly cwd: Option.Option<string>;
-  /** The launching thread's own `cairn.child` link, when it is itself a child. */
   readonly parentLink: Option.Option<{
     readonly depth: number;
     readonly rootThreadId: string;
@@ -481,11 +354,9 @@ interface ReserveInput {
 
 const decodeBudgetState = Schema.decodeUnknownOption(Budget);
 
-/** The budget a workflow runs under, as the protocol reads it: the row's, edits included. */
 const budgetOf = (row: WorkflowItemState): Budget =>
   Option.getOrElse(decodeBudgetState(row.budget), () => DEFAULT_BUDGET);
 
-/** A row the reserve commit starts from, before its refusal or its child. */
 const reservedRow = (
   api: ToolExecutionApi,
   row: WorkflowItemState,
@@ -530,11 +401,6 @@ const reservedRow = (
   };
 };
 
-/**
- * Why a node may not start at all, before its brief: no launch to read an envelope from, the
- * workflow's hard cap of nodes reached, or no model to run on. The envelope's own checks raise
- * a brief card instead (`briefWithin`).
- */
 const refusalOf = (
   envelope: Option.Option<Envelope>,
   row: WorkflowItemState,
@@ -553,10 +419,8 @@ const refusalOf = (
     : Option.none();
 };
 
-/** No model: what a node whose model did not resolve asks for, which no envelope grants. */
 const NO_MODEL: ModelRef = { provider: "", modelId: "" };
 
-/** What a node asks of its envelope, from its dispatch and the thread now. */
 const askOf = (row: WorkflowItemState, input: ReserveInput) => ({
   model: Result.match(input.model, {
     onFailure: () => NO_MODEL,
@@ -567,10 +431,6 @@ const askOf = (row: WorkflowItemState, input: ReserveInput) => ({
   dispatched: dispatchedCount(row),
 });
 
-/**
- * The refusal a node outside its envelope ends with when its own brief is not accepted: past the
- * node cap when its model and mode fit, outside the grant otherwise.
- */
 const declinedRefusal = (
   envelope: Envelope,
   row: WorkflowItemState,
@@ -585,13 +445,11 @@ const declinedRefusal = (
     ? "node_cap"
     : "outside_grant";
 
-/** The prompt a node's child is sent. */
 const promptOf = (dispatch: Dispatch) =>
   Option.isSome(dispatch.schema)
     ? `${dispatch.prompt}\n\nWhen you are done, call submit_result with your result; its parameters are the schema it must match.`
     : dispatch.prompt;
 
-/** The brief record a node is dispatched under: accepted by `envelope`, or a pending card. */
 const nodeRecordOf = (
   api: ToolExecutionApi,
   row: WorkflowItemState,
@@ -624,11 +482,6 @@ const nodeRecordOf = (
   });
 };
 
-/**
- * The agent change a node's child is created with: its model, the launching conversation's
- * cwd (so its file and shell tools have an environment, and the bridge a cwd), no subagent tools
- * (a node cannot spawn), and the result tool when typed (`nodeChildTools`).
- */
 const childAgentOf = (
   resolved: ResolvedNodeModel,
   typed: boolean,
@@ -646,11 +499,6 @@ const childAgentOf = (
   ...nodeChildTools(typed),
 });
 
-/**
- * Writes the child's thread identity (`cairn.thread` receipt and `cairn.thread-meta`, as 3A's
- * creating commit does, so spend, approvals and the shell can find it), its `cairn.child` link,
- * approvals and mode in the creating commit.
- */
 const linkChild = async (
   tx: Tx,
   parent: ConversationId,
@@ -701,10 +549,6 @@ const linkChild = async (
   await writeMode(tx, child, link.mode);
 };
 
-/**
- * The model spec a node call names, or the refusal the script sees (no row is written for it):
- * `model` as written, refused when it is no spec; none when the call names none.
- */
 const namedSpecOf = (
   tool: string,
   given: { readonly model: Option.Option<string> }
@@ -732,7 +576,6 @@ const namedSpecOf = (
   );
 };
 
-/** The outcome the script gets for a node's ending. */
 const outcomeOf = (ending: NodeEnding, nodeId: string): NodeOutcome =>
   Result.match(ending, {
     onFailure: (text): NodeOutcome => ({
@@ -749,7 +592,6 @@ const outcomeOf = (ending: NodeEnding, nodeId: string): NodeOutcome =>
     }),
   });
 
-/** The approval request `approve()` makes: a yes or no, or a question with the script's options. */
 const approveRequest = (
   summary: string,
   choices: Option.Option<ReadonlyArray<string>>
@@ -788,7 +630,6 @@ const approveRequest = (
     }),
   });
 
-/** The text of a call to `verify`: the claim and the evidence, for a fresh child. */
 const verifyPrompt = (claim: string, result: Schema.Json): string =>
   [
     "Check one claim against the evidence below, in a fresh context. Read what you need; change nothing.",
@@ -800,11 +641,9 @@ const verifyPrompt = (claim: string, result: Schema.Json): string =>
     "Answer verified when the evidence supports the claim, refuted when it contradicts it, unverified when you cannot tell, with your reason.",
   ].join("\n");
 
-/** The words a script's `agent.full` shows for a `resume` it cannot take. */
 const resumeProblem = (nodeId: string, why: string) =>
   `agent(): cannot resume node \`${summaryOf(nodeId)}\`: ${why}. Start a new node with what it needs instead.`;
 
-/** The latest entry of `conversation`, where a resumed node's fork starts; none when it has none. */
 const latestEntryOf = async (
   tx: Tx,
   conversation: ConversationId
@@ -817,11 +656,6 @@ const latestEntryOf = async (
   return Option.map(Option.fromUndefinedOr(page.items[0]), (entry) => entry.id);
 };
 
-/**
- * The node `resume` names, read from the ledger: a settled node of the same workflow with a child
- * conversation. None when the call resumes nothing; the refusal's words
- * when it names a node that cannot be resumed (unknown, still running, failed, stopped, refused).
- */
 const resumeTargetOf = async (
   api: ToolExecutionApi,
   workflowId: string,
@@ -859,7 +693,6 @@ const resumeTargetOf = async (
   );
 };
 
-/** Writes a refused row and its event; a rerun reads the decision instead of making it again. */
 const refuseRow = async (
   tx: Tx,
   row: WorkflowItemState,
@@ -888,7 +721,6 @@ const refuseRow = async (
   return { kind: "ended", row: { ...node } };
 };
 
-/** Records the row's submission once its input is in: stage `submitted`, its submission id. */
 const markSubmitted = async (
   api: ToolExecutionApi,
   workflowId: string,
@@ -911,7 +743,6 @@ const markSubmitted = async (
   }, context);
 };
 
-/** What an earlier attempt left of a node: ended, running, or still waiting for its brief. */
 const foundOf = (existing: NodeItemState): Reserved => {
   if (isWaitingNode(existing)) {
     return { kind: "waiting", row: { ...existing } };
@@ -926,7 +757,6 @@ const foundOf = (existing: NodeItemState): Reserved => {
       };
 };
 
-/** The launch approval of a workflow of this thread, read now. */
 const launchRecordOf = async (
   api: ToolExecutionApi,
   workflowId: string,
@@ -943,16 +773,13 @@ const launchRecordOf = async (
   );
 };
 
-/** The tools, the watcher task and the gate, as one extension. */
 export const workflowExtension = (
   options: WorkflowToolOptions
 ): CairnExtension => {
   const { run, resolveModel, faults, plan, holdRetryMillis, push } = options;
 
-  /** Each child's responses read so far, for the meter (WorkflowBudget.ts). */
   const cache = new SpendCache();
 
-  /** A wait in a node tool, ended by a stop (WorkflowStop.ts) unless the judge's fault deafens it. */
   const stoppable = async <A>(
     context: ChordContext,
     work: Promise<A>
@@ -961,7 +788,6 @@ export const workflowExtension = (
       ? await work
       : await untilStopped(run, context.abortSignal, work);
 
-  /** A judge's hold point, which a stop ends. */
   const hold = async (
     point: HoldPoint,
     label: string,
@@ -970,13 +796,10 @@ export const workflowExtension = (
     await stoppable(context, options.hold(point, label));
   };
 
-  /** Node slots per workflow, in memory: a restart starts with every slot free. */
   const slots = new Map<string, ScriptSlots>();
 
-  /** Each workflow's live meter: its running nodes, and when it last wrote. */
   const meters = new Map<string, MeterState>();
 
-  /** One meter commit through a running node's invocation; a node that ended meanwhile skips it. */
   const meterThrough = async (
     workflowId: string,
     node: MeterNode
@@ -999,10 +822,6 @@ export const workflowExtension = (
       .catch(() => Option.none());
   };
 
-  /**
-   * Asks for a meter commit of `workflowId` soon: at once when the last was a second ago or more,
-   * else once at the end of that second, through whichever of its nodes still runs then.
-   */
   const meterSoon = (workflowId: string, now: number) => {
     const state = meters.get(workflowId);
 
@@ -1016,8 +835,6 @@ export const workflowExtension = (
       () => {
         state.scheduled = false;
 
-        // A node whose invocation ended (a stop between its wait and its meter's stop) refuses
-        // even a clock read, so the meter goes through one still running.
         for (const node of state.nodes) {
           const read = Result.try(() => node.api.now());
 
@@ -1035,10 +852,6 @@ export const workflowExtension = (
     );
   };
 
-  /**
-   * Meters a running node's workflow while its child answers: on each change of the child's
-   * `pi.usage`, and once at the minutes line. Answers the function that stops it.
-   */
   const startMeter = async (
     api: ToolExecutionApi,
     workflowId: string,
@@ -1057,7 +870,6 @@ export const workflowExtension = (
     meters.set(workflowId, state);
     state.nodes.add(node);
 
-    // The invocation may end before the meter stops (a stop in a deaf wait); its clock then throws.
     const soon = () => {
       const now = Result.try(() => api.now());
 
@@ -1103,21 +915,12 @@ export const workflowExtension = (
     return made;
   };
 
-  /**
-   * A watcher whose phase threw (O-3, `TaskFailures.ts`). While the task it watches still runs (its
-   * wait threw), it sleeps `WATCH_RETRY_MILLIS` and watches again, so a script that still runs is
-   * never ended under it. Once that task ended, its node ends `failed` as `endNode` ends one, with
-   * the failure as its error and the event the row follows (its spend uncounted: the meter's reads
-   * may be what threw), or its workflow ends as a script that faulted, so no row stays `running`
-   * for a task that ended.
-   */
   const watchFailed = async (
     tx: Tx,
     failed: FailedPhase<WatchInput, { phase: "wait" }>
   ): Promise<NextTaskState<{ phase: "wait" }, null>> => {
     const { workflowId, nodeId, target } = failed.input;
 
-    // Table reads first.
     const watched = await tx.task(taskOf(target));
 
     if (watched !== undefined && watched.state.status !== "terminal") {
@@ -1166,7 +969,6 @@ export const workflowExtension = (
     };
   };
 
-  /** Records how a node's task or a script call ended, once that task is terminal. */
   const Watch = defineTask<WatchInput, { phase: "wait" }, null>({
     name: WATCH_TASK,
     version: 1,
@@ -1191,7 +993,6 @@ export const workflowExtension = (
 
             const node = nodeId === null ? undefined : row?.nodes[nodeId];
 
-            // A node still waiting for its own brief: the brief goes with it.
             if (
               row !== undefined &&
               node !== undefined &&
@@ -1199,8 +1000,6 @@ export const workflowExtension = (
             ) {
               await closeWaiting(tx, runtime.conversationId, row, node, at);
             } else if (row !== undefined && nodeId !== null) {
-              // Table reads first: the ended node's receipt takes its spend, and the meter owns
-              // `row.spent` (WorkflowBudget.ts).
               const spends = await readSpends(tx, row, runtime.models, cache);
 
               await endNode(tx, row, nodeId, outcome, at, spends);
@@ -1236,7 +1035,6 @@ export const workflowExtension = (
           outcome: outcome.status,
         });
 
-        // The script call ended, so its workflow takes no more nodes: its slots and meter go.
         if (nodeId === null) {
           slots.delete(workflowId);
           meters.delete(workflowId);
@@ -1251,9 +1049,6 @@ export const workflowExtension = (
     },
   });
 
-  // workflow_begin
-
-  /** Moves the approved row to running from `caller`; the refusal's words, or none. */
   const beginRow = async (
     api: ToolExecutionApi,
     caller: Caller,
@@ -1386,13 +1181,6 @@ export const workflowExtension = (
     },
   });
 
-  // agent and verify
-
-  /**
-   * Creates the node's child, owned by the node's own task, and its link, under the node's own
-   * brief (`base.briefId`); with `watch`, also the row's watcher (a node that waited for its brief
-   * has had one since its reserve).
-   */
   const startChild = async (
     tx: Tx,
     api: ToolExecutionApi,
@@ -1405,10 +1193,6 @@ export const workflowExtension = (
   ): Promise<Reserved> => {
     const ownership = { kind: "task", taskId: api.taskId } as const;
 
-    // A resumed node's child is a fork of the node it resumes, owned by this node's task like any
-    // child, so a stop of this node reaches it and its usage starts at zero (`pi.usage` forks
-    // initial). The fork carries none of the old child's Cairn documents (`cairn.child`,
-    // `cairn.result` fork initial); `linkChild` writes them for this node.
     const child = await Option.match(
       Option.all({ target: input.dispatch.resume, at: forkAt }),
       {
@@ -1418,8 +1202,6 @@ export const workflowExtension = (
       }
     );
 
-    // One level per node: the script's `effort` when given, else the model's; none runs at the
-    // model's default. The row records it, so the child's shell row shows what runs.
     const thinkingLevel = Option.orElse(
       Option.filter(input.dispatch.effort, isThinkingLevel),
       () => resolved.thinkingLevel
@@ -1477,18 +1259,12 @@ export const workflowExtension = (
     return { kind: "running", row: { ...node }, child: child.id };
   };
 
-  /**
-   * Reserves the node's row with its own brief, in one commit, or finds what an earlier attempt
-   * made. A brief the launch's envelope covers is accepted by it, and the same commit creates the
-   * child; one it does not cover waits for the user (ADR 0032).
-   */
   const reserve = async (
     api: ToolExecutionApi,
     input: ReserveInput,
     context: ChordContext
   ): Promise<Reserved> =>
     await api.commit(async (tx): Promise<Reserved> => {
-      // A table read, so before any write: pi-durable refuses a table read after a table write.
       const forkAt = await Option.match(input.dispatch.resume, {
         onNone: async () => await Promise.resolve(Option.none<EntryId>()),
         onSome: async (target) =>
@@ -1523,7 +1299,6 @@ export const workflowExtension = (
         };
       }
 
-      // Admission (WorkflowBudget.ts): the meter of this instant, read before any table write.
       const spends = await readSpends(tx, row, api.models, cache);
       const base = reservedRow(api, row, input);
 
@@ -1552,8 +1327,6 @@ export const workflowExtension = (
           (): NodeRefusal => "outside_grant"
         );
 
-        // Only a model that did not resolve carries the resolver's words; the other refusals speak
-        // for themselves.
         const error =
           why === "no_provider" && Result.isFailure(input.model)
             ? input.model.failure
@@ -1610,17 +1383,12 @@ export const workflowExtension = (
       return started;
     }, context);
 
-  /**
-   * After a waiting node's own brief settled, in one commit: Go creates its child under that brief;
-   * Decline, Send back, an expiry or a stop ends the row `refused`, and the script sees `null`.
-   */
   const admit = async (
     api: ToolExecutionApi,
     input: ReserveInput,
     context: ChordContext
   ): Promise<Reserved> =>
     await api.commit(async (tx): Promise<Reserved> => {
-      // A table read, so before any write (as in `reserve`).
       const forkAt = await Option.match(input.dispatch.resume, {
         onNone: async () => await Promise.resolve(Option.none<EntryId>()),
         onSome: async (target) =>
@@ -1668,8 +1436,6 @@ export const workflowExtension = (
       const at = api.now();
 
       if (record.status === "accepted") {
-        // Admission again at Go (WorkflowBudget.ts): the line may have been reached while the
-        // card waited, and a waiting node has no child for the stopper to abort.
         const metered = await applyMeter(tx, {
           conversationId: api.conversationId,
           row,
@@ -1725,13 +1491,6 @@ export const workflowExtension = (
       );
     }, context);
 
-  /**
-   * Holds node `nodeId` for its `attempt`th input until its usage limit resets (WorkflowBudget.ts):
-   * the row `held` with the reset time, then `running` again with the attempt counted. A rerun
-   * finds an attempt already counted and goes on at once, or a hold already written and keeps its
-   * time. False when the workflow reached its budget's line meanwhile, or the row is not this
-   * task's any more.
-   */
   const holdNode = async (
     api: ToolExecutionApi,
     target: { readonly workflowId: string; readonly nodeId: string },
@@ -1758,7 +1517,6 @@ export const workflowExtension = (
           return Option.some(0);
         }
 
-        // A hold written before a restart keeps its time.
         const stored = node.state === "held" ? node.held?.until : undefined;
 
         const until = Predicate.isNumber(stored)
@@ -1776,7 +1534,6 @@ export const workflowExtension = (
     run.line(
       Option.match(held, {
         onNone: () => "workflow node not held",
-        // A rerun that finds this attempt already counted goes on at once.
         onSome: (until) =>
           until === 0
             ? "workflow node hold already counted"
@@ -1798,12 +1555,12 @@ export const workflowExtension = (
     }
 
     while (api.now() < held.value) {
-      // oxlint-disable-next-line no-await-in-loop -- one look per wait
+      // oxlint-disable-next-line no-await-in-loop
       if (await atLine(api, workflowId, context)) {
         return false;
       }
 
-      // oxlint-disable-next-line no-await-in-loop -- the hold's wait; a stop rejects it
+      // oxlint-disable-next-line no-await-in-loop
       await sleep(
         Math.min(HOLD_POLL_MILLIS, held.value - api.now()),
         undefined,
@@ -1835,13 +1592,6 @@ export const workflowExtension = (
     }, context);
   };
 
-  /**
-   * How the child ended: its value, or why the node failed. A node whose workflow is at its line
-   * before its input went in sends nothing; one whose input went in (a rerun after a kill between
-   * the submit and `markSubmitted`) waits for its child, which the stopper aborts. A child's run that a usage limit ended holds the node
-   * until the limit resets, then the child is asked to go on (`-r<attempt>` request ids, so a rerun
-   * finds each), at most `MAX_HOLDS` times.
-   */
   const endingOf = async (
     api: ToolExecutionApi,
     row: NodeItemState,
@@ -1893,7 +1643,7 @@ export const workflowExtension = (
         break;
       }
 
-      // oxlint-disable-next-line no-await-in-loop -- one hold per limit, in order
+      // oxlint-disable-next-line no-await-in-loop
       const resumed = await holdNode(
         api,
         { workflowId: dispatch.workflowId, nodeId: row.id },
@@ -1947,10 +1697,6 @@ export const workflowExtension = (
     }));
   };
 
-  /**
-   * The model a node runs on: the one its call names, resolved now; else the launching thread's
-   * model at its level (ADR 0043), unchecked, as a subagent that names no model runs on its parent's.
-   */
   const nodeModelOf = async (
     dispatch: Dispatch,
     threadModel: Option.Option<ModelRef>,
@@ -1981,7 +1727,6 @@ export const workflowExtension = (
     });
   };
 
-  /** What the reserve commit needs from outside it: the node's model and the thread's mode. */
   const reserveInput = async (
     api: ToolExecutionApi,
     caller: Caller,
@@ -2010,9 +1755,6 @@ export const workflowExtension = (
       })
     );
 
-    // A rerun finds its row and resolves nothing again: the row records what it runs on. A node
-    // waiting for its own brief has resolved nothing yet: its model resolves right before the
-    // commit that creates its child, after Go.
     const model =
       known === undefined || isWaitingNode(known)
         ? await nodeModelOf(dispatch, threadModel, agent.thinkingLevel)
@@ -2045,11 +1787,6 @@ export const workflowExtension = (
     };
   };
 
-  /**
-   * Waits for a node's own brief like any approval (ADR 0013: a rerun finds its record and waits
-   * again), then admits or refuses the node, with its model resolved after the answer and the
-   * thread's mode read again.
-   */
   const awaitBrief = async (
     api: ToolExecutionApi,
     waiting: NodeItemState,
@@ -2076,7 +1813,6 @@ export const workflowExtension = (
     return await admit(api, fresh, context);
   };
 
-  /** One node, from its reserve to its settle, holding one of its workflow's node slots. */
   const runHeld = async (
     api: ToolExecutionApi,
     input: ReserveInput,
@@ -2085,11 +1821,6 @@ export const workflowExtension = (
     const { dispatch } = input;
     const first = await reserve(api, input, context);
 
-    /**
-     * The node's lifecycle line: `message`, with how it stands (`outcome`, its row's state) and,
-     * once it has one, its child's thread and conversation, so the journal maps the node's thread
-     * to its conversation.
-     */
     const nodeLine = (
       message: string,
       outcome: string,
@@ -2204,7 +1935,6 @@ export const workflowExtension = (
     return outcomeResult(outcomeOf(ending, row.id));
   };
 
-  /** One node; the script gets its outcome, never its usage. */
   const runNode = async (
     api: ToolExecutionApi,
     caller: Caller,
@@ -2291,8 +2021,6 @@ export const workflowExtension = (
         return refused(schema.failure);
       }
 
-      // A resumed node runs on the launching thread's model unless the script names one, as the
-      // plan's dry run records it: the envelope the user approved grants exactly that model here.
       const spec = namedSpecOf("agent", given);
 
       const effort = optionalText(given.effort, PHASE_TITLE_LIMIT);
@@ -2389,8 +2117,6 @@ export const workflowExtension = (
       );
     },
   });
-
-  // approve, phase, log, budget
 
   const approve = defineTool({
     name: "approve",
@@ -2607,7 +2333,6 @@ export const workflowExtension = (
           ? null
           : effectiveBudget(row, records).budget.maxTokens;
 
-      // At the line, whichever limit it was, nothing is left.
       const stopped = row !== undefined && budgetStopped(row, records);
 
       const left = ceiling === null ? null : Math.max(0, ceiling - spent);

@@ -1,8 +1,3 @@
-// Portals over a fake systemd (`makeFakeUnits`), the fake porch and a migrated in-memory
-// cairn.sqlite: the open sequence and its reruns, a crash after each step (the kill matrix of the
-// reach note, R5) ending open on a rerun or with nothing left after the repair and a close, the
-// limits, close and start, the boot reconcile and the sweep.
-
 import path from "node:path";
 
 import { Conflict, NotFound } from "@cairn/protocol/Errors";
@@ -79,7 +74,6 @@ const openInput = (name: string, threadId = THREAD_A): OpenInput => ({
   readyTimeout: Duration.seconds(5),
 });
 
-/** A fresh fake porch, fake systemd and store, and the `Portals` layer over them. */
 const stageWith = (
   faults: PortalFaultHooks,
   settings: Option.Option<PortalConfig>,
@@ -118,7 +112,6 @@ const NO_FAULTS: PortalFaultHooks = { after: () => Effect.void };
 
 type Stage = Effect.Success<ReturnType<typeof stageWith>>;
 
-/** Runs `body` on a fresh stage whose open runs `faults` after each step. */
 const onStage = <A, E>(
   body: (
     s: Stage
@@ -139,7 +132,6 @@ const onStage = <A, E>(
     return yield* body(s).pipe(Effect.provide(s.layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
-/** Every portal porch (a name with `--`). */
 const portalPorches = Effect.gen(function* () {
   const porch = yield* PorchClient;
 
@@ -148,7 +140,6 @@ const portalPorches = Effect.gen(function* () {
     .filter((name) => isPortalName(name));
 });
 
-/** Every row's state, by name. */
 const rowStates = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
@@ -159,10 +150,6 @@ const rowStates = Effect.gen(function* () {
   }>`SELECT name, state, stop_reason FROM portals ORDER BY opened_at, name`;
 });
 
-/**
- * A fault that crashes the first open after `step`, as a `kill -9` of the brain there would; the
- * rerun, as after a restart, runs clean.
- */
 const crashOnceAfter = (step: PortalStep): PortalFaultHooks => {
   const fired = { done: false };
 
@@ -273,7 +260,6 @@ describe("judge faults", () => {
           prefix: "cairn-portal-faults-",
         });
 
-        // A marker in a folder that does not exist: the write fails, and the brain must live.
         const hooks = yield* PortalFaults.pipe(
           Effect.provide(
             judgePortalFaults(
@@ -320,7 +306,6 @@ describe("Portals.open", () => {
           );
         }
 
-        // The same name again is the same portal, untouched.
         const again = yield* portals.open(openInput("main--cairn"));
         assert.strictEqual(again.id, row.id);
         assert.strictEqual(yield* units.starts, 1);
@@ -523,7 +508,6 @@ describe("the kill matrix", () => {
 
             assert.isTrue(Exit.isFailure(crashed));
 
-            // The brain comes back: its boot repair, inside the grace, then the tool's rerun.
             yield* portals.reconcile;
             const row = yield* portals.open(openInput("main--cairn"));
 
@@ -562,7 +546,6 @@ describe("the kill matrix", () => {
               assert.isDefined(row);
 
               if (row !== undefined) {
-                // An open portal survives the restart; one left mid-open is ended.
                 assert.strictEqual(
                   row.state,
                   step === "row" || step === "porch" ? "stopped" : "open"
@@ -706,7 +689,6 @@ describe("close and start", () => {
           const [stopped] = yield* portals.list(Option.none());
           assert.strictEqual(stopped?.state, "stopped");
           assert.deepStrictEqual(stopped?.stopReason, Option.some("exited"));
-          // The porch stays, so the name shows porch's dark page.
           assert.deepStrictEqual(yield* portalPorches, ["main--cairn"]);
 
           yield* units.hold(3100);
@@ -742,11 +724,9 @@ describe("close and start", () => {
           assert.deepStrictEqual(second.port, Option.some(3101));
           assert.deepStrictEqual(yield* portalPorches, ["a--x", "b--x"]);
 
-          // Started again, the stopped portal takes its own port back.
           const again = yield* portals.start(first.id);
           assert.deepStrictEqual(again.port, Option.some(3100));
 
-          // Closed for good, it gives the port back.
           yield* portals.close(first.id);
           const third = yield* portals.open(openInput("c--x"));
           assert.deepStrictEqual(third.port, Option.some(3100));
@@ -827,7 +807,6 @@ describe("reconcile and sweep", () => {
           const porch = yield* PorchClient;
           const row = yield* portals.open(openInput("main--cairn"));
 
-          // What a kill between register's remove and add leaves: the unit runs, the porch is gone.
           yield* porch.remove("main--cairn");
           assert.deepStrictEqual(yield* portalPorches, []);
 
@@ -863,7 +842,6 @@ describe("reconcile and sweep", () => {
           assert.isTrue(Result.isFailure(failed));
           assert.lengthOf(yield* units.running, 1);
 
-          // Inside the grace a probe may be in flight: left alone.
           yield* TestClock.adjust(Duration.minutes(2));
           assert.strictEqual((yield* portals.sweep).stopped, 0);
           assert.lengthOf(yield* units.running, 1);
@@ -922,7 +900,6 @@ describe("reconcile and sweep", () => {
             Result.isFailure(yield* Effect.result(portals.open(notReady)))
           );
 
-          // Just under the three-minute grace, the agent runs the same open again.
           yield* TestClock.adjust(Duration.seconds(170));
           const reloads = yield* porch.reloads;
 
@@ -931,7 +908,6 @@ describe("reconcile and sweep", () => {
           );
           assert.strictEqual(yield* porch.reloads, reloads);
 
-          // Past the first open's grace, inside the rerun's: left alone.
           yield* TestClock.adjust(Duration.seconds(30));
           assert.strictEqual((yield* portals.sweep).stopped, 0);
           assert.deepStrictEqual(
@@ -941,7 +917,6 @@ describe("reconcile and sweep", () => {
           assert.lengthOf(yield* units.running, 1);
           assert.strictEqual(yield* units.starts, 1);
 
-          // Past the rerun's grace too: ended.
           yield* TestClock.adjust(Duration.minutes(3));
           assert.strictEqual((yield* portals.sweep).stopped, 1);
           assert.deepStrictEqual(yield* units.running, []);
@@ -952,8 +927,6 @@ describe("reconcile and sweep", () => {
   it.effect(
     "sweep: a row a claim renewed after the sweep read it is neither stopped nor its unit",
     () => {
-      // Runs once, inside the sweep's own readiness probe: what a rerun's claim landing between
-      // the sweep's read and its write does to the row.
       const between = { run: Effect.void };
 
       return onStage(

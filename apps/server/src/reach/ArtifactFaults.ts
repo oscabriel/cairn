@@ -1,19 +1,5 @@
-// Fault points for killing a brain mid-artifact: a SIGKILL planted right after one step of a
-// publish or revoke, so the replay-safe call can be rerun over the torn state. Production and dev
-// never plant one, and nothing else does now; the hooks default to doing nothing. Kept apart from
-// `Artifacts.ts` so `ArtifactPublisher`, which `Artifacts` builds on, can read them too.
-
 import { Context, Effect, FileSystem, Layer, Option, Schema } from "effect";
 
-// ── Faults ───────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * The crash windows of an artifact's steps, in order: `stage` after `Artifacts` wrote the staged
- * copy and before porch runs; `claim` after `ArtifactPublisher` inserted its claim and before
- * porch; `porch` after porch copied and before the row is filled in; `publish` after the row is
- * filled in and before a revoked page's copy is restored; `remove` after a revoke removed the files
- * and before it marks the row. `claim` and `porch` fire once `ArtifactPublisher` reads these hooks.
- */
 export const ArtifactStep = Schema.Literals([
   "stage",
   "claim",
@@ -24,15 +10,10 @@ export const ArtifactStep = Schema.Literals([
 
 export type ArtifactStep = typeof ArtifactStep.Type;
 
-/** A hook that runs after each crash window opens; a judge brain kills itself there. */
 export interface ArtifactFaultHooks {
   after(step: ArtifactStep): Effect.Effect<void>;
 }
 
-/**
- * No fault: production and dev never plant one. Judge brains set it from `CAIRN_JUDGE_FAULT`
- * (`judgeArtifactFaults`). Read once, when `Artifacts` is built.
- */
 export const ArtifactFaults = Context.Reference<ArtifactFaultHooks>(
   "cairn/server/reach/ArtifactFaults",
   { defaultValue: () => ({ after: () => Effect.void }) }
@@ -40,21 +21,11 @@ export const ArtifactFaults = Context.Reference<ArtifactFaultHooks>(
 
 const decodeStep = Schema.decodeUnknownOption(ArtifactStep);
 
-/**
- * The step a judge brain's `CAIRN_JUDGE_FAULT` names, `artifact:after-<step>` (such as
- * `artifact:after-stage`); none for any other value, which belongs to another fault family.
- */
 export const artifactFaultStep = (spec: string): Option.Option<ArtifactStep> =>
   spec.startsWith("artifact:after-")
     ? decodeStep(spec.slice("artifact:after-".length))
     : Option.none();
 
-/**
- * Faults for a brain run to be killed: for `spec` an `artifact:after-<step>`, the process kills
- * itself with SIGKILL right after that step, as a `kill -9` there would, once per `marker` file,
- * so the next life runs clean. Any other `spec` plants none. Nothing calls it now; production and
- * dev roots never provide it.
- */
 export const judgeArtifactFaults = (spec: string, marker: string) =>
   Layer.effect(
     ArtifactFaults,

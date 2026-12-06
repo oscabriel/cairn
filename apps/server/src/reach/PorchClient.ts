@@ -1,18 +1,3 @@
-// The one way Cairn talks to porch, the user's CLI that turns a name into an HTTPS URL on their own
-// domain through the Docker Caddy (ADR 0038, docs/phase-2/notes/reach.md R3). porch is Bun-only with
-// no library entry, so the brain runs its binary with `--json` and decodes one receipt schema per
-// command; a refusal (`{"error":{"code","message"}}` with exit 1) becomes a `PorchError` naming
-// porch's code, and `proxy-refused` keeps the proxy's own words.
-//
-// Only the commands the installed binary documents in `porch --help` are used: `publish` (never
-// with `--replace`), `add`, `rm`, `ls`, `apply`, `doctor` and `--version`. Cairn never runs
-// `import` (it rewrites hand-written routes and drops `forward_auth`), `init`, `rollback` or `run`.
-// `porch publish` overwrites a file it did not publish, so callers publish through
-// `ArtifactPublisher`, which refuses that case from Cairn's own `artifacts` table.
-//
-// Arguments go as argv entries, never through a shell, and every value that could start with `-`
-// is refused before the call. `CAIRN_*` variables never reach the child.
-
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -30,24 +15,17 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-// ── Receipts ─────────────────────────────────────────────────────────────────────────────────────
-
-/** A URL porch hands out: https only. */
 const PorchUrl = Schema.String.check(Schema.isPattern(/^https:\/\//u));
 
-/** `porch publish --json`: where the copy landed and whether its bytes changed. */
 export const PublishReceipt = Schema.Struct({
   changed: Schema.Boolean,
-  /** porch's sha256 of the file, or of the folder's tree. */
   hash: Schema.String.check(Schema.isMinLength(1)),
-  /** The copy inside the artifacts folder. */
   path: Schema.String,
   url: PorchUrl,
 });
 
 export type PublishReceipt = typeof PublishReceipt.Type;
 
-/** `porch add --json`: a service porch and whether Caddy reloaded. */
 export const AddReceipt = Schema.Struct({
   name: Schema.String,
   reloaded: Schema.Boolean,
@@ -56,7 +34,6 @@ export const AddReceipt = Schema.Struct({
 
 export type AddReceipt = typeof AddReceipt.Type;
 
-/** `porch rm --json`. */
 export const RemoveReceipt = Schema.Struct({
   removed: Schema.String,
   reloaded: Schema.Boolean,
@@ -64,7 +41,6 @@ export const RemoveReceipt = Schema.Struct({
 
 export type RemoveReceipt = typeof RemoveReceipt.Type;
 
-/** `porch apply --json`: how many porches the snippet holds. */
 export const ApplyReceipt = Schema.Struct({
   applied: Schema.Int,
   reloaded: Schema.Boolean,
@@ -72,7 +48,6 @@ export const ApplyReceipt = Schema.Struct({
 
 export type ApplyReceipt = typeof ApplyReceipt.Type;
 
-/** What a porch is: a dev server, a service upstream, a static folder or the artifacts folder. */
 export const PorchKind = Schema.Literals([
   "dev",
   "service",
@@ -82,7 +57,6 @@ export const PorchKind = Schema.Literals([
 
 export type PorchKind = typeof PorchKind.Type;
 
-/** One row of `porch ls --json`. `state` is porch's word (`lit` when its upstream answers, `dark`). */
 export const PorchRow = Schema.Struct({
   kind: PorchKind,
   name: Schema.String,
@@ -92,7 +66,6 @@ export const PorchRow = Schema.Struct({
 
 export type PorchRow = typeof PorchRow.Type;
 
-/** One check of `porch doctor --json`. */
 export const DoctorCheck = Schema.Struct({
   name: Schema.String,
   ok: Schema.Boolean,
@@ -101,10 +74,8 @@ export const DoctorCheck = Schema.Struct({
 
 export type DoctorCheck = typeof DoctorCheck.Type;
 
-/** The part of porch's machine config (`<XDG_CONFIG_HOME>/porchlight/config.json`) Cairn reads. */
 export const PorchMachine = Schema.Struct({
   domain: Schema.String.check(Schema.isMinLength(1)),
-  /** The artifacts folder, `<artifacts>/<project>/<name>` for each published page. */
   artifacts: Schema.String.check(Schema.isPattern(/^\//u)),
 });
 
@@ -137,15 +108,6 @@ const decodeConfigHome = Schema.decodeUnknownOption(
 
 const decodeErrorBody = Schema.decodeOption(Schema.fromJsonString(ErrorBody));
 
-// ── Errors ───────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * Why a porch call failed. The first group are porch's own refusals, by its `error.code` (`busy`:
- * another porch command held the state lock past its wait; `no-port`: the port range is spent);
- * `other` is a code Cairn does not know yet. The rest are Cairn's: `unavailable` (the binary did not start
- * or its config is unreadable), `timeout`, `crashed` (a non-zero exit with no JSON refusal),
- * `bad-receipt` (output that does not decode) and `bad-input` (refused before porch ran).
- */
 export const PorchErrorReason = Schema.Literals([
   "exists",
   "reserved",
@@ -182,38 +144,28 @@ const reasonOfCode = (code: string): PorchErrorReason =>
     (): PorchErrorReason => "other"
   );
 
-/** A porch call was refused or could not run. `detail` is porch's message or the end of stderr. */
 export class PorchError extends Schema.TaggedError<PorchError>()("PorchError", {
   message: Schema.String,
-  /** porch's subcommand, such as `publish`. */
   operation: Schema.String,
   reason: PorchErrorReason,
-  /** porch's own `error.code`, when it answered with one. */
   porchCode: Schema.OptionFromNullOr(Schema.String),
   detail: Schema.String,
-  /** Whether the same call may simply be made again. */
   retryable: Schema.Boolean,
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-// Failures where the same call may simply be made again. `busy` is porch's lock, held a moment
-// by another porch command; every other refusal changed nothing and will refuse again until
-// something else changes.
 const RETRYABLE: ReadonlySet<PorchErrorReason> = new Set<PorchErrorReason>([
   "busy",
   "timeout",
   "unavailable",
 ]);
 
-// `add` and `rm` are not idempotent: after a timeout that did complete, the same call answers
-// `exists` or `missing`. A timeout of theirs is retryable only after a `porch ls` (S32).
 const NOT_IDEMPOTENT: ReadonlySet<string> = new Set(["add", "rm"]);
 
 const retryableOf = (operation: string, reason: PorchErrorReason) =>
   RETRYABLE.has(reason) &&
   !(reason === "timeout" && NOT_IDEMPOTENT.has(operation));
 
-/** porch's own refusal of `operation`, by its `error.code` (the fake, `FakePorch.ts`, answers the same). */
 export const porchRefusal = (
   operation: string,
   code: string,
@@ -231,7 +183,6 @@ export const porchRefusal = (
   });
 };
 
-/** A failure of Cairn's own, not porch's (the fake, `FakePorch.ts`, answers the same). */
 export const cairnFailure = (
   operation: string,
   reason: PorchErrorReason,
@@ -249,22 +200,12 @@ export const cairnFailure = (
     cause: Option.getOrUndefined(cause),
   });
 
-// ── Settings ─────────────────────────────────────────────────────────────────────────────────────
-
-/** Where the porch binary is and what extra environment it runs with. */
 export interface PorchInvocation {
-  /** The binary, a name on PATH or an absolute path. */
   readonly bin: string;
-  /**
-   * Extra environment for every call. Judges point `HOME`, `XDG_CONFIG_HOME` and
-   * `XDG_STATE_HOME` at a folder they own, so a judge's porch never sees the user's.
-   */
   readonly env: Readonly<Record<string, string>>;
-  /** How long one call may take; a call that reloads Caddy waits for the reload. */
   readonly timeout: Duration.Duration;
 }
 
-/** The porch binary and its environment; the default is `porch` on the brain's PATH. */
 export const PorchSettings = Context.Reference<PorchInvocation>(
   "cairn/server/reach/PorchSettings",
   {
@@ -276,7 +217,6 @@ export const PorchSettings = Context.Reference<PorchInvocation>(
   }
 );
 
-/** The end of stderr an error keeps. */
 const STDERR_TAIL_CHARS = 2000;
 
 const tail = (text: string) =>
@@ -285,7 +225,6 @@ const tail = (text: string) =>
     : text.slice(-STDERR_TAIL_CHARS)
   ).trim();
 
-/** The environment a child sees: the brain's own less every `CAIRN_*` variable, plus `extra`. */
 const childEnv = (extra: Readonly<Record<string, string>>) => ({
   ...Object.fromEntries(
     Object.keys(process.env)
@@ -295,15 +234,10 @@ const childEnv = (extra: Readonly<Record<string, string>>) => ({
   ...extra,
 });
 
-// ── Input checks ─────────────────────────────────────────────────────────────────────────────────
-
-/** One DNS label, as porch requires of a name. */
 const PORCH_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
-/** An artifacts project: one path segment that cannot climb out of the artifacts folder. */
 const PROJECT_SLUG = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
 
-/** An upstream Cairn registers: a loopback port, the only kind a portal has. */
 const LOOPBACK_UPSTREAM = /^http:\/\/127\.0\.0\.1:(?<port>\d{1,5})$/u;
 
 const badInput = (operation: string, detail: string) =>
@@ -315,11 +249,6 @@ const badInput = (operation: string, detail: string) =>
     Option.none()
   );
 
-/**
- * Why `porch publish <source> --project <project>` would be refused before porch runs: a source
- * that is not an absolute path, or a project that is not one slug segment. `ArtifactPublisher`
- * checks it before it reads the artifacts folder or the table.
- */
 export const checkPublish = (source: string, project: string) => {
   if (!path.isAbsolute(source)) {
     return Option.some(
@@ -339,7 +268,6 @@ export const checkPublish = (source: string, project: string) => {
   return Option.none<PorchError>();
 };
 
-/** Why `name` would be refused before porch runs: it is not one DNS label. */
 export const checkName = (operation: string, name: string) =>
   PORCH_NAME.test(name)
     ? Option.none<PorchError>()
@@ -350,15 +278,8 @@ export const checkName = (operation: string, name: string) =>
         )
       );
 
-/** A portal name, `<branch>--<project>`, the only service porch name the owner-only guard covers. */
 const PORTAL_NAME = /^[a-z0-9-]+--[a-z0-9-]+$/u;
 
-/**
- * Why `porch add <name>` would be refused before porch runs. Beyond one DNS label, the name must
- * hold `--`: the Caddyfile's owner-only guard matches `plans` and `<a>--<b>` only, so a name
- * without `--` would be served to the whole tailnet. It also keeps a porch name from ever equaling
- * a hand-written matcher such as `@cairn`.
- */
 export const checkPortalName = (name: string) =>
   Option.orElse(checkName("add", name), () =>
     PORTAL_NAME.test(name)
@@ -371,7 +292,6 @@ export const checkPortalName = (name: string) =>
         )
   );
 
-/** Why `upstream` would be refused before porch runs: it is not `http://127.0.0.1:<port>`. */
 export const checkUpstream = (upstream: string) => {
   const port = Number(LOOPBACK_UPSTREAM.exec(upstream)?.groups?.port ?? "0");
 
@@ -385,52 +305,28 @@ export const checkUpstream = (upstream: string) => {
       );
 };
 
-/** Fails with the input check's refusal, if it has one. */
 const refuseWith = (refusal: Option.Option<PorchError>) =>
   Option.match(refusal, {
     onNone: () => Effect.void,
     onSome: (error) => Effect.fail(error),
   });
 
-// ── The service ──────────────────────────────────────────────────────────────────────────────────
-
-/** Runs porch for reach: artifacts and portals (ADR 0038). */
 export class PorchClient extends Context.Service<
   PorchClient,
   {
-    /** `porch --version`; fails `unavailable` when the binary is missing. */
     readonly version: Effect.Effect<string, PorchError>;
-    /** The domain and artifacts folder from porch's machine config; `no-config` before `porch init`. */
     readonly machine: Effect.Effect<PorchMachine, PorchError>;
-    /**
-     * Copies `source` (an HTML file, or a folder with an `index.html`) to
-     * `<artifacts>/<project>/<basename>` and answers its URL. The same bytes again are
-     * `changed: false`. Refused `exists` when porch recorded that page from another source; never
-     * replaces it. porch does overwrite a file it did not publish, so call this only through
-     * `ArtifactPublisher`.
-     */
     publish(
       source: string,
       project: string
     ): Effect.Effect<PublishReceipt, PorchError>;
-    /**
-     * A service porch `<name>.<domain>` in front of `upstream` (`http://127.0.0.1:<port>`); reloads
-     * Caddy. `name` must be a portal name, `<branch>--<project>`: the Caddyfile's owner-only guard
-     * (ops/wizards/reach-edits.ts) covers only names with `--`, so any other name would be served
-     * to the whole tailnet. Refused `bad-input` before porch runs.
-     */
     add(name: string, upstream: string): Effect.Effect<AddReceipt, PorchError>;
-    /** Removes a porch; `missing` when there is none of that name. Reloads Caddy. */
     remove(name: string): Effect.Effect<RemoveReceipt, PorchError>;
-    /** Every porch, lit or dark. */
     readonly list: Effect.Effect<ReadonlyArray<PorchRow>, PorchError>;
-    /** Writes the snippet from porch's registry and reloads Caddy. */
     readonly apply: Effect.Effect<ApplyReceipt, PorchError>;
-    /** porch's own checks (DNS, certificate, snippet, every porch); failing checks are answers, not errors. */
     readonly doctor: Effect.Effect<ReadonlyArray<DoctorCheck>, PorchError>;
   }
 >()("cairn/server/reach/PorchClient") {
-  /** Runs the binary named by `PorchSettings` through the ambient spawner and file system. */
   static readonly layerNoDeps = Layer.effect(
     PorchClient,
     Effect.gen(function* () {
@@ -439,7 +335,6 @@ export class PorchClient extends Context.Service<
       const settings = yield* PorchSettings;
       const defaultConfigHome = path.join(homedir(), ".config");
 
-      // An unset or empty XDG_CONFIG_HOME falls back to ~/.config, as porch itself does.
       const ambientConfigHome = Option.getOrElse(
         decodeConfigHome(process.env.XDG_CONFIG_HOME),
         () => defaultConfigHome
@@ -453,11 +348,8 @@ export class PorchClient extends Context.Service<
 
       const configFile = path.join(configHome, "porchlight", "config.json");
 
-      // The child reads its config from the same folder `machine` does, whatever the brain's own
-      // XDG_CONFIG_HOME says.
       const env = childEnv({ ...settings.env, XDG_CONFIG_HOME: configHome });
 
-      /** Runs porch once; answers its exit code and output, failing only when it could not run. */
       const run = Effect.fn("PorchClient.run")(function* (
         operation: string,
         args: ReadonlyArray<string>
@@ -514,7 +406,6 @@ export class PorchClient extends Context.Service<
         );
       });
 
-      /** Runs a `--json` command and decodes its receipt, or its refusal into a `PorchError`. */
       const receipt = <A>(
         operation: string,
         args: ReadonlyArray<string>,
@@ -524,8 +415,6 @@ export class PorchClient extends Context.Service<
         Effect.gen(function* () {
           const result = yield* run(operation, [...args, "--json"]);
 
-          // A refusal body wins over an accepted exit code: `doctor` exits 1 both for failing
-          // checks and for `no-config`, and only the body tells them apart.
           if (result.exitCode !== 0) {
             const refusal = decodeErrorBody(result.stdout);
 
@@ -660,7 +549,6 @@ export class PorchClient extends Context.Service<
         Effect.withSpan("PorchClient.apply")
       );
 
-      // `doctor` exits 1 when any check fails and still prints every check.
       const doctor = receipt(
         "doctor",
         ["doctor"],
@@ -696,7 +584,6 @@ export class PorchClient extends Context.Service<
     })
   );
 
-  /** The real binary with Node's spawner and file system. */
   static readonly layer = this.layerNoDeps.pipe(
     Layer.provide(NodeServices.layer)
   );

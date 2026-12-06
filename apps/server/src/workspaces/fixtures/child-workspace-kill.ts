@@ -1,15 +1,3 @@
-// One spawn's workspace step in its own process, for `ChildWorkspaceKill.test.ts`: it opens
-// `<data>/cairn.sqlite`, runs `ChildWorkspaces.prepare` for one worktree child of the parent whose
-// cwd is `<repo>`, and kills itself with SIGKILL at the crash point it names, as `kill -9` would.
-//
-//   node child-workspace-kill.ts <data> <repo> <child> <parent> <after_intent|after_add|none>
-//   node child-workspace-kill.ts <data> <repo> <child> <parent> control
-//
-// `control` is the broken order the plan exists to prevent: it runs `git worktree add` (through
-// `Worktrees.create`, at the branch and path a plan would choose) with no plan row first, then
-// dies, so the boot repair cannot know the worktree is there. Prints `{"event":"prepared","cwd":
-// "..."}` when the step returns.
-
 import path from "node:path";
 
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -78,7 +66,6 @@ const control = Effect.gen(function* () {
     branch,
   });
 
-  // Only `worktreePathFor` names the folder; it is printed so the test can look for it.
   console.log(
     JSON.stringify({
       event: "control",

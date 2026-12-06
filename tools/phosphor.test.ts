@@ -1,7 +1,3 @@
-// The generated icon module held to its generator: apps/web/src/ui/Phosphor.ts must be exactly
-// what tools/phosphor.ts writes from the installed `@phosphor-icons/core`, so it cannot be edited
-// by hand or fall behind the catalog's pin, and every view name in it is drawn once.
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 

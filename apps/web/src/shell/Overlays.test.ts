@@ -1,9 +1,3 @@
-// Scene tests for the shell's overlays on the sheet (U-12): over the page, the refresh
-// confirm, the rename and remove dialog and the add-project picker are each a modal dialog named by
-// its title (an alert dialog for what nothing undoes), which takes focus on the control it names
-// (its `autofocus`, else its first control) whenever its chunk arrives, and whose Close, scrim and
-// Escape come back as the overlay's own Cancel; the dialog's other news changes nothing.
-
 import { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
@@ -21,11 +15,9 @@ import type { DrawnScene } from "./ShellTestKit.ts";
 
 const PROJECT = ProjectId.make("prj_cairn");
 
-/** The popup `id` names, as the kit's `Dialog` draws it. */
 const popup = (id: string) =>
   Locator.and(Locator.tag("div"), Locator.attr("id", id));
 
-/** The kit dialog keyed `key` asks to close for each of `reasons`, then reports it settled. */
 const closeFrom = (
   scene: DrawnScene,
   key: string,
@@ -40,7 +32,6 @@ const closeFrom = (
     .childEmit(Dialog, key, DialogEvents.Settled({ open: true }));
 };
 
-/** The rename or remove dialog open on `action`, with the project's name typed. */
 const open = (action: ManageAction) =>
   Option.some({
     action,

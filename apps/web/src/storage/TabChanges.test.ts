@@ -1,8 +1,3 @@
-// The shared-storage merge: a save writes back an entry another tab's stale write dropped, but not
-// one another tab removed, and a removal is remembered for a day. A tab that read before storage
-// was cleared, or longer ago than a day, writes back nothing. Two builds with different shapes share
-// the value without destroying each other's entries, and settle.
-
 import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, Equivalence, Option, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
@@ -22,7 +17,6 @@ const KEY = "cairn:test:v1";
 
 const values = persistedRecord(Schema.String);
 
-/** One tab's save of `mine`, as it last read or wrote `base` at `read`; what storage holds after. */
 const saveAfter = (
   read: Option.Option<LastRead>,
   base: Readonly<Record<string, string>>,
@@ -38,7 +32,6 @@ const saveAfter = (
     Option.map(({ value }) => value)
   );
 
-/** `saveAfter` by a tab that read storage just now. */
 const save = (
   base: Readonly<Record<string, string>>,
   mine: Readonly<Record<string, string>>
@@ -47,7 +40,6 @@ const save = (
     saveAfter(read, base, mine)
   );
 
-/** What storage holds now, read as a tab reads it. */
 const stored = Effect.map(loadShared(KEY, values), ({ value }) => value);
 
 describe("a save into shared storage", () => {
@@ -76,12 +68,10 @@ describe("a save into shared storage", () => {
         yield* TestClock.setTime(1_760_000_000_000);
         yield* save({}, { a: "1", b: "2" });
 
-        // Another tab removes `a`; a tab still holding it does not write it back.
         yield* save({ a: "1", b: "2" }, { b: "2" });
 
         const kept = yield* save({ a: "1", b: "2" }, { a: "1", b: "2" });
 
-        // `a` is set again and removed by a stale write: the old removal no longer names it.
         yield* save({ b: "2" }, { a: "3", b: "2" });
 
         const store = yield* KeyValueStore.KeyValueStore;
@@ -90,8 +80,6 @@ describe("a save into shared storage", () => {
 
         const setAgain = yield* save({ a: "3", b: "2" }, { a: "3", b: "2" });
 
-        // `b` is removed, and after a day the removal is forgotten: a tab that read since and still
-        // holds it writes it back.
         yield* save({ a: "3", b: "2" }, { a: "3" });
         yield* TestClock.adjust(Duration.millis(REMOVAL_MEMORY_MS + 1000));
 
@@ -114,7 +102,6 @@ describe("a save into shared storage", () => {
 
         const { read } = yield* loadShared(KEY, values);
 
-        // Another tab removes `a`; this tab sleeps a day and a second, then changes `b`.
         yield* save({ a: "1", b: "2" }, { b: "2" });
         yield* TestClock.adjust(Duration.millis(REMOVAL_MEMORY_MS + 1000));
 
@@ -143,10 +130,8 @@ describe("a save into shared storage", () => {
 
         yield* store.clear;
 
-        // This tab notices the clear: storage holds no generation.
         const first = yield* saveAfter(read, { a: "1" }, { a: "1" });
 
-        // Another tab writes after the clear, which starts a new generation.
         yield* save({}, { b: "2" });
 
         const second = yield* saveAfter(read, { a: "1" }, { a: "1" });
@@ -160,7 +145,6 @@ describe("a save into shared storage", () => {
   );
 });
 
-/** A tab's read of generation `generation` at `at`. */
 const readOf = (generation: string, at: number) =>
   Option.some<LastRead>({ generation, at });
 
@@ -191,7 +175,6 @@ describe("a load of shared storage", () => {
 
         yield* memory.set(KEY, '{"a":"1"}');
 
-        // Full: every write fails, so no generation can be minted.
         const full = KeyValueStore.make({
           get: memory.get,
           getUint8Array: memory.getUint8Array,
@@ -222,7 +205,6 @@ describe("a load of shared storage", () => {
   );
 });
 
-/** An entry as one build saves it: a newer build knows one more `kind`. */
 const entryOf = (kinds: ReadonlyArray<string>) =>
   Schema.Struct({ text: Schema.String, kind: Schema.Literals(kinds) });
 
@@ -235,11 +217,6 @@ const sameText = Equivalence.mapInput(
   (entry: Entry) => entry.text
 );
 
-/**
- * A tab of a build whose entries have `kinds`, holding `held` and saving whenever it is told to. As
- * the drafts do (`rebaseDrafts`), it takes what storage holds after each save as its base and as
- * what it holds.
- */
 const tabOf = (kinds: ReadonlyArray<string>, held: Record<string, Entry>) => {
   const persisted = persistedRecord(Schema.toCodecJson(entryOf(kinds)));
   let base: Record<string, Entry> = {};
@@ -256,7 +233,6 @@ const tabOf = (kinds: ReadonlyArray<string>, held: Record<string, Entry>) => {
         mergeRecord(sameText)(base, mine)
       );
 
-      // Nothing changed during the save, so the tab now holds what storage holds.
       base = Option.match(synced, {
         onNone: () => base,
         onSome: ({ value }) => value,
@@ -277,7 +253,6 @@ describe("two builds in two tabs", () => {
       Effect.gen(function* () {
         const store = yield* KeyValueStore.KeyValueStore;
 
-        // The newer tab holds an entry the older build cannot decode.
         const newer = tabOf(["plain", "pinned"], {
           x: { text: "x", kind: "pinned" },
         });
@@ -286,7 +261,6 @@ describe("two builds in two tabs", () => {
 
         let writes = 0;
 
-        // Each write raises `storage` in the other tab, which saves again.
         for (let round = 0; round < 20; round += 1) {
           for (const tab of [newer, older]) {
             const before = yield* store.get(KEY);

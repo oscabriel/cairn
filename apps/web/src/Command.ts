@@ -1,10 +1,3 @@
-// The root's Commands: navigation, the backoff timer, `session.hello`, and the outbox's send and
-// save. The calls to the brain, the device's storage and the Router are `Command.Service`s whose
-// Layers capture the live connection, the key-value store or the Router (`rootCommandLayers`), so
-// the root requires only these Commands and a test fakes each one; every call to the brain goes
-// through `withBoundary` (T19). The timers, the build check and leaving the app need nothing beyond
-// the runtime (`Command.make`). Each answers with one Message, or none.
-
 import { Clock, Duration, Effect, Layer, Option, Random, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
 import { Command, Component, Router } from "effect/ui";
@@ -27,7 +20,6 @@ import { checkServerBuild, reloadIfStale } from "./load/StaleBuild.ts";
 import { Message } from "./Message.ts";
 import { LastRead } from "./storage/TabChanges.ts";
 
-/** Moves to a path inside the app without a reload. */
 export class NavigateInternal extends Command.Service<NavigateInternal>()(
   "cairn/root/NavigateInternal",
   { args: { url: Schema.String } }
@@ -41,7 +33,6 @@ export class NavigateInternal extends Command.Service<NavigateInternal>()(
   );
 }
 
-/** Leaves the app for another page. */
 export const LoadExternal = Command.make(
   "cairn/root/LoadExternal",
   { args: { href: Schema.String } },
@@ -53,7 +44,6 @@ export const LoadExternal = Command.make(
     })
 );
 
-/** Reads the platform once at start: whether the keys read as an Apple platform's. */
 export const DetectPlatform = Command.make(
   "cairn/root/DetectPlatform",
   {},
@@ -65,7 +55,6 @@ export const DetectPlatform = Command.make(
     )
 );
 
-/** Waits out the backoff before attempt `attempt`, with jitter drawn here, not in update. */
 export const WaitForBackoff = Command.make(
   "cairn/root/WaitForBackoff",
   { args: { epoch: Schema.Int, attempt: Schema.Int } },
@@ -79,14 +68,12 @@ export const WaitForBackoff = Command.make(
     })
 );
 
-/** Asks the server over HTTP which build it serves, and reloads the page for a new one. */
 export const CheckServerBuild = Command.make(
   "cairn/root/CheckServerBuild",
   {},
   () => Effect.as(checkServerBuild, Component.noop)
 );
 
-/** Waits before sending the outbox's head again after a retryable failure, with jitter drawn here. */
 export const WaitToResend = Command.make(
   "cairn/root/WaitToResend",
   { args: { epoch: Schema.Int, key: Schema.String, attempt: Schema.Int } },
@@ -100,20 +87,13 @@ export const WaitToResend = Command.make(
     })
 );
 
-/**
- * How long one outbox send may go unanswered before it counts as a retryable failure. Above the
- * brain's own longest wait (a send follows a launch for up to 15 minutes, its `LaunchFollowLimit`),
- * so a slow answer is not cut short; the items are idempotent by key, so a resend is harmless.
- */
 export const OUTBOX_SEND_TIMEOUT = Duration.minutes(16);
 
-/** An outbox send the brain did not answer within `OUTBOX_SEND_TIMEOUT`; safe to send again. */
 export class OutboxSendTimeout extends Schema.TaggedError<OutboxSendTimeout>()(
   "OutboxSendTimeout",
   { message: Schema.String, retryable: Schema.Literal(true) }
 ) {}
 
-/** `send`, failing with a retryable `OutboxSendTimeout` once it has waited the timeout. */
 export const answeredInTime = <A, E, R>(
   send: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | OutboxSendTimeout, R> =>
@@ -130,7 +110,6 @@ export const answeredInTime = <A, E, R>(
     })
   );
 
-/** Asks the brain who it is; a failure means this epoch's socket is not usable. */
 export class SayHello extends Command.Service<SayHello>()(
   "cairn/root/SayHello",
   { args: { epoch: Schema.Int }, success: Message }
@@ -164,7 +143,6 @@ const sendItem = (client: CairnClient, item: OutboxItem) =>
     Launch: ({ input }) => Effect.asVoid(client["thread.launch"](input)),
   });
 
-/** A shell command that outlived its resend window; it is dropped unsent. */
 class StaleOutboxItem extends Schema.TaggedError<StaleOutboxItem>()(
   "StaleOutboxItem",
   {
@@ -173,10 +151,6 @@ class StaleOutboxItem extends Schema.TaggedError<StaleOutboxItem>()(
   }
 ) {}
 
-/**
- * Sends one outbox item over the current epoch's client; a shell command past its resend window
- * fails unsent and not retryable, so the outbox drops it.
- */
 export class SendOutboxItem extends Command.Service<SendOutboxItem>()(
   "cairn/root/SendOutboxItem",
   { args: { epoch: Schema.Int, item: OutboxItem }, success: Message }
@@ -217,10 +191,6 @@ export class SendOutboxItem extends Command.Service<SendOutboxItem>()(
   );
 }
 
-/**
- * Saves to localStorage what this tab changed in the outbox since `base`, as it last read or wrote
- * it (it last read storage at `read`).
- */
 export class SaveOutbox extends Command.Service<SaveOutbox>()(
   "cairn/root/SaveOutbox",
   {
@@ -248,14 +218,12 @@ export class SaveOutbox extends Command.Service<SaveOutbox>()(
   );
 }
 
-/** The root's Commands that reach a service. */
 export type RootServiceCommands =
   | NavigateInternal
   | SayHello
   | SendOutboxItem
   | SaveOutbox;
 
-/** The root's Command Layers over the live connection, this device's store and the Router. */
 export const rootCommandLayers: Layer.Layer<
   RootServiceCommands,
   never,
@@ -267,7 +235,6 @@ export const rootCommandLayers: Layer.Layer<
   SaveOutbox.layer
 );
 
-/** Any Command the root's update issues. */
 export type RootCommand = Exclude<
   Command.Command<Message | Component.Noop, RootServiceCommands>,
   Command.Interrupt

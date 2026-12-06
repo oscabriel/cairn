@@ -1,8 +1,3 @@
-// A fake porch for tests and the judge and dev brains (moved out of `PorchClient.ts`, so the
-// deployed brain, which loads `PorchClient.ts`, loads no fake; ADR 0053). It refuses what porch
-// refuses with the client's own input checks, and `PorchClient.test.ts` runs the porch contract
-// (`PorchScenarios.ts`) on it.
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -20,19 +15,14 @@ import {
 } from "./PorchClient.ts";
 import type { PorchKind, PorchRow } from "./PorchClient.ts";
 
-/** Where a fake porch serves from. */
 export interface FakePorchOptions {
   readonly domain: string;
-  /** A real folder the fake copies published pages into, as porch does. */
   readonly artifacts: string;
 }
 
-/** A fake porch and its controls. */
 export interface FakePorch {
   readonly client: PorchClient["Service"];
-  /** From now on every reload is refused with `text` as the proxy's words; `None` mends it. */
   refuseReloads(text: Option.Option<string>): Effect.Effect<void>;
-  /** How many reloads the fake has run. */
   readonly reloads: Effect.Effect<number>;
 }
 
@@ -65,12 +55,6 @@ interface FakeState {
   readonly reloads: number;
 }
 
-/**
- * A faithful in-memory porch, measured against porch 0.0.0: the same receipts and refusal codes,
- * a file's hash is the sha256 of its bytes, a refused reload changes nothing, and (as porch does)
- * `publish` overwrites a file at the target that it never published. Service porches list as
- * `dark`, since nothing answers behind a fake.
- */
 export const makeFakePorch = Effect.fnUntraced(function* (
   options: FakePorchOptions
 ) {
@@ -85,7 +69,6 @@ export const makeFakePorch = Effect.fnUntraced(function* (
 
   const urlOf = (name: string) => `https://${name}.${options.domain}`;
 
-  /** Runs a reload; on a refusal nothing the caller staged is kept. */
   const reload = (operation: string) =>
     Effect.gen(function* () {
       const current = yield* Ref.get(state);
@@ -320,7 +303,6 @@ export const makeFakePorch = Effect.fnUntraced(function* (
   return fake;
 });
 
-/** `PorchClient` as a fake porch over a real artifacts folder (`makeFakePorch`). */
 export const FakePorchLayer = (options: FakePorchOptions) =>
   Layer.effect(
     PorchClient,

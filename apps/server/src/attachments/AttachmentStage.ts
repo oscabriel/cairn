@@ -1,23 +1,3 @@
-// The turn-content stage for attachments (it runs after skill expansion): each attachment the turn
-// names becomes model content in the order the user attached them, its reference goes on the
-// `cairn.user` entry, and the turn claims them so the sweep keeps their files.
-//
-// - An image is the prepared bytes as `ImageContent`, then a line saying where the original is.
-// - Text and documents are one `attachmentText` block naming the file, its type and the path of its
-//   full text, with at most 40,000 characters inline (120,000 across the turn) and a line saying
-//   where the rest is when it is cut. A PDF with no text layer, or a document whose text could not
-//   be read, says so and gives the original's path, so the agent can open it with a tool.
-// - XLSX and PPTX files are a line with the path and a note to open them with a tool.
-//
-// Claims are `INSERT OR IGNORE`, so a send retried with the same request id claims nothing new and
-// builds the same content. A check (a launch's, before its thread exists) only looks the
-// attachments up: it reads no file and claims nothing. `turn.submitted` is logged by the caller,
-// after the submit (`logTurnSubmitted`).
-//
-// The path line (`attachmentPathLine` in @cairn/protocol, after t3code's
-// `providerMessageTextWithAttachmentPaths`) is its own text part, so the transcript can drop it;
-// t3code sends documents as the path only, and Cairn sends their text.
-
 import {
   attachmentPathLine,
   attachmentText,
@@ -42,7 +22,6 @@ const STAGE = "attachments";
 
 const utf8 = new TextDecoder("utf-8");
 
-/** One attachment's content and how many inline characters it used. */
 interface Built {
   readonly content: ReadonlyArray<TextContent | ImageContent>;
   readonly inlineChars: number;
@@ -67,7 +46,6 @@ const notReady = (what: string) =>
 
 const text = (value: string): TextContent => ({ type: "text", text: value });
 
-/** The line that tells the agent where an attachment's original is. */
 const pathHint = (ref: AttachmentRef, path: string, note: string) =>
   text(
     attachmentPathLine({
@@ -80,10 +58,6 @@ const pathHint = (ref: AttachmentRef, path: string, note: string) =>
     })
   );
 
-/**
- * At most `budget` characters of `full`, and the line saying where the rest is when it was cut.
- * `extractionCut` adds that the stored text itself stops early.
- */
 export const inlineText = (
   full: string,
   budget: number,
@@ -113,7 +87,6 @@ export const inlineText = (
   };
 };
 
-/** Builds the content of each attachment, keeping the turn's inline budget. */
 const buildOne = Effect.fnUntraced(function* (
   store: AttachmentStore["Service"],
   stored: StoredAttachment,
@@ -225,7 +198,6 @@ const buildOne = Effect.fnUntraced(function* (
   );
 });
 
-/** The stage: attachments as content, their references on the entry, and the turn's claims. */
 export const attachmentStage: TurnContentStage<AttachmentStore> = {
   name: STAGE,
   run: Effect.fn("AttachmentStage.run")(function* (draft: TurnDraft) {

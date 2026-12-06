@@ -1,10 +1,3 @@
-// The composer's sends: a thread turn through the outbox, a refused draft kept, the hero's draft
-// moved to its own URL and launched there, notices shown only on the draft they are about, a launch
-// in the right project with the right model, a draft opened in its project thread instead of
-// launching (ADR 0048), a failed launch put back, a send its uploads release after the user left,
-// and a withdrawn queued input. The tray itself is the attachments component's: these tests check
-// what the composer sends it and reads from it.
-
 import {
   AttachmentId,
   ProjectId,
@@ -63,14 +56,12 @@ import type { ComposerStep } from "./Update.ts";
 
 const onThread = composerOn(ComposerTarget.Thread({ threadId }));
 
-/** The first Command of `definition` the step runs, if any. */
 const commandOf = (step: ComposerStep, definition: Command.Definition.Any) =>
   Array.findFirst(
     step.commands,
     (command) => command.name === Command.nameOf(definition)
   );
 
-/** The `field` of the launch a send from `model` runs, if it launches. */
 const launchArg = (model: Model, field: string): Option.Option<unknown> =>
   Option.flatMap(
     commandOf(
@@ -84,13 +75,11 @@ const launchArg = (model: Model, field: string): Option.Option<unknown> =>
         : Option.none()
   );
 
-/** Whether `step` runs a Command of `definition`. */
 const runs = (
   step: ComposerStep,
   definition: Command.Definition.Any
 ): boolean => Option.isSome(commandOf(step, definition));
 
-/** A PDF attachment's ref. */
 const pdfRef = (id: string, name: string) => ({
   id: AttachmentId.make(id),
   name,
@@ -100,7 +89,6 @@ const pdfRef = (id: string, name: string) => ({
   sha256: "0".repeat(64),
 });
 
-/** A tray item of the draft at `key`. */
 const trayItem = (
   key: string,
   index: number,
@@ -121,7 +109,6 @@ const trayItem = (
   status,
 });
 
-/** The attachments component holding `items`. */
 const trayWith = (
   items: ReadonlyArray<Attachments.Item>
 ): Attachments.Model => ({
@@ -132,13 +119,11 @@ const trayWith = (
 
 const isMessage = Schema.is(Message);
 
-/** The launch's args, as `PrepareLaunch.make` takes them. */
 type LaunchArgs = Parameters<typeof PrepareLaunch.make>[0];
 
 const isLaunchArgs = (args: unknown): args is LaunchArgs =>
   Schema.is(PrepareLaunch.args)(args);
 
-/** What a failed launch says. */
 const NOT_STARTED =
   "The thread did not start. Your message is back in the composer.";
 
@@ -449,7 +434,6 @@ describe("composer sends", () => {
 
     const unpicked = stepOn(base, Message.ChangedDraft({ value: "go" })).model;
 
-    // Without the shell's pick the draft falls back to the most recently updated project.
     assert.deepStrictEqual(
       launchArg(unpicked, "projectId"),
       Option.some(Option.some(recent.id))
@@ -499,7 +483,6 @@ describe("composer sends", () => {
       tray
     );
 
-    // The tray lets the hero's draft go and takes the attachments back under the project thread's.
     assert.isFalse(runs(sent, PrepareLaunch));
     assert.deepStrictEqual(
       Option.flatMap(commandOf(sent, OpenProjectThread), (command) =>
@@ -518,7 +501,6 @@ describe("composer sends", () => {
       AttachmentsMessage.RestoredAttachments({ draftKey: to, refs: [ref] }),
     ]);
 
-    // On the project thread's page its composer holds the words, unsent, and says why.
     const opened = inform(
       sent.model,
       contextFor(ComposerTarget.Thread({ threadId: otherThreadId }))
@@ -559,7 +541,6 @@ describe("composer sends", () => {
       )
     );
 
-    // No project: the launch first asks the brain for the scratch project, which fails.
     const base = composerOn(ComposerTarget.Draft({ draftId }));
 
     const ready: Model = {
@@ -588,7 +569,6 @@ describe("composer sends", () => {
 
         assert.strictEqual(activeDraft(story.model).text, "");
 
-        // The launch's own Effect, over a connection that is not open.
         const answer = Option.getOrThrow(
           Array.findFirst(
             story.pending,
@@ -652,7 +632,6 @@ describe("composer sends", () => {
       drafts: { [key]: { ...emptyDraft, text: "with a file" } },
     };
 
-    // The send waits in the tray for its upload.
     const waiting = stepOn(
       typed,
       Message.ClickedSend({ alternate: false }),
@@ -668,8 +647,6 @@ describe("composer sends", () => {
       contextFor(ComposerTarget.Thread({ threadId: otherThreadId }))
     ).model;
 
-    // The upload answers on another thread's page: the tray releases the send, and the composer
-    // lets it go rather than send a draft that is not open; the tray's notice says "Not sent".
     const answered = update(
       moved,
       {

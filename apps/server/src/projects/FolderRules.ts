@@ -1,11 +1,3 @@
-// Ported from cairn-v1, apps/server/src/Projects.ts (`FolderRules`, `refusal`, `addRefusal`,
-// `checkFolder`, `browseFolder`, lines 170 to 290) at 1a5cd4a. Kept: only folders under the real
-// home directory; no dot-folder or anything inside one; nothing that is, sits inside or holds one
-// of Cairn's own or a login's folders; the lexical path is checked before links resolve; a link is
-// listed at its target and only when the target is allowed; at most 500 entries, repo checks 16 at
-// a time. Changed: Effect's file system, typed refusals, the wire `BrowseResult`, and the deny list
-// gains `~/.codex`, `~/.alchemy` and the rootless Docker data folder that holds Executor's volume.
-
 import os from "node:os";
 import path from "node:path";
 
@@ -25,24 +17,15 @@ import {
 import { ServerConfig } from "../Config.ts";
 import { RepoIdentity } from "./RepoIdentity.ts";
 
-/** The most child folders one listing returns. */
 export const MAX_BROWSE_ENTRIES = 500;
 
-/** Which folders may be listed and which may be projects. Every path is a real path. */
 export interface FolderRulesConfig {
-  /** The user's home directory; nothing outside it is listed. */
   readonly home: string;
-  /**
-   * Folders no project may be, be inside or hold: Cairn's own and those holding logins. This only
-   * keeps them out of the picker; a thread's tools run as the user and can still read them.
-   */
   readonly deny: ReadonlyArray<string>;
 }
 
-/** What a folder is checked for: listing in the picker, or becoming a project root. */
 export type FolderPurpose = "list" | "add";
 
-/** A folder may not be listed or added. The message says why and what to pick instead. */
 export class FolderRefused extends Schema.TaggedError<FolderRefused>()(
   "FolderRefused",
   {
@@ -64,7 +47,6 @@ export class FolderRefused extends Schema.TaggedError<FolderRefused>()(
 const within = (child: string, dir: string) =>
   child === dir || child.startsWith(`${dir}/`);
 
-/** Why a real path may not be listed, or none when it may. */
 export const refusal = (
   real: string,
   rules: FolderRulesConfig
@@ -105,7 +87,6 @@ export const refusal = (
   );
 };
 
-/** Why a real path may not be a project root, or none when it may. */
 export const addRefusal = (
   real: string,
   rules: FolderRulesConfig
@@ -146,30 +127,19 @@ const byName = Order.mapInput(
   (entry: { readonly name: string }) => entry.name
 );
 
-/** Decides which folders the picker lists and which may become projects. */
 export class FolderRules extends Context.Service<
   FolderRules,
   {
     readonly config: FolderRulesConfig;
-    /**
-     * The real path of `input` (absolute, or `~`-relative) when it is an existing folder allowed
-     * for `purpose`; otherwise `FolderRefused` saying why.
-     */
     check(
       input: string,
       purpose: FolderPurpose
     ): Effect.Effect<string, FolderRefused>;
-    /**
-     * The allowed child folders of `input` (the home directory when none), each marked when it is
-     * a git checkout. Files are never listed. Fails with `FolderRefused` when the folder may not be
-     * listed.
-     */
     browse(
       input: Option.Option<string>
     ): Effect.Effect<BrowseResult, FolderRefused>;
   }
 >()("cairn/server/projects/FolderRules") {
-  /** The rules in `config`, over the ambient `FileSystem` and `RepoIdentity`. */
   static readonly layerWith = (config: FolderRulesConfig) =>
     Layer.effect(
       FolderRules,
@@ -236,8 +206,6 @@ export class FolderRules extends Context.Service<
           return Option.isSome(why) ? yield* why.value : real.value;
         });
 
-        // A child is listed at its own path when it is a folder, and at its target when it is a
-        // link to an allowed folder.
         const childEntry = Effect.fnUntraced(function* (
           dir: string,
           name: string
@@ -310,10 +278,6 @@ export class FolderRules extends Context.Service<
       })
     );
 
-  /**
-   * The deployed rules: the real home directory, and a deny list of Cairn's data and config
-   * folders and the folders that hold logins. Needs `ServerConfig`.
-   */
   static readonly layer = Layer.unwrap(
     Effect.gen(function* () {
       const server = yield* ServerConfig;
@@ -335,7 +299,6 @@ export class FolderRules extends Context.Service<
           path.join(home, ".codex"),
           path.join(home, ".alchemy"),
           path.join(home, ".local", "share", "cairn"),
-          // Rootless Docker keeps Executor's data volume here.
           path.join(home, ".local", "share", "docker"),
         ],
         real

@@ -1,9 +1,3 @@
-// The Codex login the usage reader sends, over the real `OAuthStore` on a migrated in-memory
-// `cairn.sqlite` behind a temporary lock (never the deployed database or lock): none while signed
-// out, while another brain holds the lock, or when the login names no ChatGPT account; a fresh
-// token as it is; a token near expiry refreshed first, under the store's permit, with the rotated
-// token stored; a refused refresh reported and the stored login left alone. Tokens are the test's.
-
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -53,7 +47,6 @@ const credential = (
   }),
 });
 
-/** A refresh that rotates `rt_n` to `rt_n+1` and counts its calls; or refuses. */
 const fakeRefresh =
   (calls: Ref.Ref<number>, refuse: boolean): CodexRefreshFn =>
   async (current) => {
@@ -68,7 +61,6 @@ const fakeRefresh =
     );
   };
 
-/** The store and the access over it, on one database and lock. */
 const accessOn = (lock: string, refresh: CodexRefreshFn) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(
@@ -172,9 +164,6 @@ describe("the Codex login for usage reads", () => {
         const readsDone = yield* Ref.make(0);
         const bothRead = yield* Deferred.make<boolean>();
 
-        // The real store, whose `read` waits until both callers have read: each finds the stale
-        // token before either asks for the permit to refresh, so only the re-check under the
-        // permit keeps the second from refreshing again.
         const context = yield* Layer.build(OAuthStore.layerWith(lockPath()));
         const store = Context.get(context, OAuthStore);
 

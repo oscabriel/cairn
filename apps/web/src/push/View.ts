@@ -1,9 +1,3 @@
-// The push toggle (plan look track L7), drawn with the switch on the settings page as one of its
-// rows: "Notify me on this device", what it is for, and the note that says why it cannot be turned
-// on when it cannot, with the switch on the right. `PushToggle` reads the push component above it
-// (`Push.ts`, which the root places around the app) and sends it the switch's flips; this module
-// is deferred with the settings page.
-
 import { Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -16,13 +10,10 @@ import { PushStatus } from "./Model.ts";
 import type { Model } from "./Model.ts";
 import { PushComponent } from "./Push.ts";
 
-/** What the toggle reads of the push component's Model. */
 export type PushView = Pick<Model, "support" | "permission" | "status">;
 
-/** The switch's element id; the settings page and judges find it by this. */
 export const PUSH_SWITCH_ID = "push-notifications";
 
-/** The line under the switch, when there is something to say. */
 export const pushNote = (model: PushView): Option.Option<string> => {
   if (Option.contains(model.support, "needs-home-screen")) {
     return Option.some(
@@ -75,7 +66,6 @@ const isDisabled = (model: PushView): boolean =>
     Failed: () => false,
   });
 
-/** The toggle's row for `model`, its switch sending `ToggledNotifications`. */
 export const pushRow = <Msg>(
   h: Html.H<Msg>,
   model: PushView,
@@ -118,12 +108,10 @@ export const pushRow = <Msg>(
       })
     );
 
-/** The toggle's own Message: the switch was flipped, which it sends on to the push component. */
 const PushToggleMessage = UiSchema.TaggedEnum({
   ToggledNotifications: { isChecked: Schema.Boolean },
 });
 
-/** The toggle on the settings page: reads the push component above it and sends it each flip. */
 export const PushToggle = Html.component({
   name: "PushToggle",
   model: Schema.Null,

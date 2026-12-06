@@ -1,11 +1,3 @@
-// The hero's headline (plan look track L7): what a new thread asks, above the composer box.
-// Classic's headline (a port of t3code's draft hero) measures whether "What
-// should we build in <project>?" fits on one line and folds it in two when it does not; here the
-// question and the project are always two parts, so nothing is measured and nothing can spill:
-// the question is one line of display type that wraps on a narrow phone, and under it the project
-// picker, a pill that names where the thread will run, beside "or start without a project". Both
-// are at least `--hit-target` tall on a coarse pointer.
-
 import { Option, Predicate } from "effect";
 import type { Html } from "effect/ui/html";
 
@@ -93,7 +85,6 @@ const choices = (children: ReadonlyArray<Child<Message>>, h: H) =>
     )
     .children(...children);
 
-/** The draft hero's headline above the composer box. */
 export const headlineView = (model: Model, h: H) => {
   const project = draftProject(model);
 
@@ -129,11 +120,9 @@ export const headlineView = (model: Model, h: H) => {
     );
 };
 
-/** True when there is no folder project to offer, so the hero asks for one first. */
 export const hasNoProjects = (model: Model): boolean =>
   pickableProjects(model).length === 0;
 
-/** The hero with no projects: what to do before the first thread. */
 export const noProjectsView = (h: H) =>
   h.div
     .attr("data-testid", "hero-no-projects")

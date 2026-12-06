@@ -1,13 +1,3 @@
-// Cairn's one Executor grant: OAuth on the scoped connection the user made for Cairn (ADR 0003).
-//
-//   EXECUTOR_CONNECTION=<id> node ops/executor/grant.ts
-//
-// With no grant yet, it prints the consent URL and waits for Executor's redirect on
-// http://127.0.0.1:3777/callback (3774 is the brain's own port, held while cairn.service runs). Either way it then connects with the grant and lists what the
-// connection exposes, which is the step's outside judge. The grant lives in
-// ~/.config/cairn/executor-grant.json (mode 600) until Cairn's database exists, and nothing else may
-// use it: Executor treats a reused rotated refresh token as theft.
-
 import { homedir } from "node:os";
 
 import { McpClient, StreamableHttpTransport } from "@earendil-works/pi-mcp";
@@ -36,8 +26,6 @@ class GrantError extends Schema.TaggedError<GrantError>()("GrantError", {
   cause: Schema.Defect(),
 }) {}
 
-// Only what outlives one sign-in is written down. The verifier, state and discovery belong to
-// a single authorization and stay in memory.
 const StoredGrant = Schema.Struct({
   serverUrl: Schema.String,
   clientInformation: Schema.optionalKey(
@@ -89,11 +77,9 @@ const program = Effect.gen(function* () {
       ? yield* decodeStoredGrant(yield* fs.readFileString(grantPath))
       : undefined;
 
-    // A grant for another connection is not ours to reuse.
     return stored?.serverUrl === serverUrl ? stored : undefined;
   });
 
-  // Encoding keeps only StoredGrant's fields, so the per-sign-in ones never reach the disk.
   const writeStored = (state: McpOAuthState) =>
     Effect.gen(function* () {
       const text = yield* encodeStoredGrant(state);

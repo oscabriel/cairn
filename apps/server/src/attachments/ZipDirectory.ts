@@ -1,16 +1,8 @@
-// The central directory of a ZIP archive, read without inflating anything: the entry names and the
-// sizes each entry claims. Sniffing uses the names to tell a DOCX from another Office file, and text
-// extraction refuses a DOCX whose claimed uncompressed size is past the cap before `mammoth` opens
-// it. Archives that need ZIP64 records are not read (none of the formats Cairn accepts needs them
-// below 50 MiB), so they count as unreadable. Pure.
-
 import { Option } from "effect";
 
-/** One entry as the central directory describes it. */
 export interface ZipEntry {
   readonly name: string;
   readonly compressedSize: number;
-  /** What the archive claims the entry inflates to; a hostile archive can lie, so callers also cap memory. */
   readonly uncompressedSize: number;
 }
 
@@ -18,7 +10,6 @@ const END_OF_DIRECTORY = 0x06_05_4b_50;
 
 const DIRECTORY_ENTRY = 0x02_01_4b_50;
 
-/** The end-of-directory record is 22 bytes plus a comment of at most 65,535. */
 const MAX_END_SEARCH = 22 + 0xff_ff;
 
 const ZIP64_MARKER_32 = 0xff_ff_ff_ff;
@@ -27,7 +18,6 @@ const ZIP64_MARKER_16 = 0xff_ff;
 
 const names = new TextDecoder("utf-8");
 
-/** True when `bytes` start like a ZIP archive (a local file header). */
 export const looksLikeZip = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
   bytes[0] === 0x50 &&
@@ -47,10 +37,6 @@ const findEndOfDirectory = (view: DataView): Option.Option<number> => {
   return Option.none();
 };
 
-/**
- * The archive's entries from its central directory; none when `bytes` are not a ZIP archive Cairn
- * can read (no end record, a truncated directory, or ZIP64 records).
- */
 export const readZipDirectory = (
   bytes: Uint8Array
 ): Option.Option<ReadonlyArray<ZipEntry>> => {

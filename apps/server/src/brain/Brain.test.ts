@@ -1,6 +1,3 @@
-// The brain's supervisor across a storage failure: a reopened Session is resumed with the commit
-// feed already attached, so the run the failure cut off still reaches `RunTerminal`.
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -48,7 +45,6 @@ const isRunTerminal = (
 
 const THREAD_ID = ThreadId.make("0190f0c0-0000-7000-8000-0000000000b1");
 
-/** Storage whose next `commit` rejects once `failNext` is set, as a platform reset would. */
 const failing = (storage: Storage, failNext: { value: boolean }): Storage => {
   const commit = storage.commit.bind(storage);
 
@@ -65,7 +61,6 @@ const failing = (storage: Storage, failNext: { value: boolean }): Storage => {
   return storage;
 };
 
-/** Storage whose task scans never answer, so a Harness opened over it never finishes opening. */
 const hanging = (storage: Storage, reached: () => void): Storage => {
   storage.scanTasks = async () => {
     reached();
@@ -76,7 +71,6 @@ const hanging = (storage: Storage, reached: () => void): Storage => {
   return storage;
 };
 
-/** Storage that calls `closed` when it is closed. */
 const recordingClose = (storage: Storage, closed: () => void): Storage => {
   const close = storage.close.bind(storage);
 
@@ -89,7 +83,6 @@ const recordingClose = (storage: Storage, closed: () => void): Storage => {
   return storage;
 };
 
-/** The production seam and brain over a temporary store whose commits the test can fail. */
 const brainLayer = (dataDir: string, failNext: { value: boolean }) => {
   const store = Layer.effect(
     BrainStore,
@@ -110,8 +103,6 @@ const brainLayer = (dataDir: string, failNext: { value: boolean }) => {
     Layer.provideMerge(
       FauxModels.layer({
         tokensPerSecond: 2000,
-        // pi-durable 1.5 charges a request the failure cut off as a failed attempt instead of
-        // resending it, so the reopened Session answers through one quick retry.
         settings: { retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 } },
       })
     ),
@@ -161,7 +152,6 @@ describe("Brain supervisor", () => {
             ),
             Effect.forkScoped
           );
-          // Commits per Session generation, through the brain's own listener API.
           const heard = new Map<number, number>();
 
           yield* brain.subscribeCommits((session) => {
@@ -177,8 +167,6 @@ describe("Brain supervisor", () => {
             Effect.forkScoped
           );
 
-          // The first answer arms the failure, so the commit that would record it fails the
-          // Session; the reopened Session retries the cut-off request and gets the second answer.
           faux.setResponses([
             async () => {
               failNext.value = true;
@@ -255,7 +243,6 @@ describe("Brain supervisor", () => {
           const called = yield* Ref.make(false);
           const run = Effect.runPromiseWith(yield* Effect.context());
 
-          // The model is called only once the scheduler runs the queued input.
           faux.setResponses([
             async () => {
               await run(Ref.set(called, true));
@@ -264,7 +251,6 @@ describe("Brain supervisor", () => {
             },
           ]);
 
-          // Boot has not resumed: an input queues, then a boot repair's commit fails the Session.
           yield* seam.ensureThread({
             threadId: THREAD_ID,
             projectId: ProjectId.make("brain-test"),
@@ -303,7 +289,6 @@ describe("Brain supervisor", () => {
             "the reopened Session ran work before boot resumed"
           );
 
-          // Boot's resume, after its repairs, lets the reopened Session run.
           yield* brain.resume;
 
           const ran = yield* eventually(
@@ -334,13 +319,11 @@ describe("Brain supervisor", () => {
             const release = yield* Latch.make(false);
             const reopened = yield* Deferred.make<Storage>();
 
-            // The second open (the supervisor's reopen) waits until the brain has begun closing.
             const gated = Layer.effect(
               BrainStore,
               Effect.map(BrainStore, (real) =>
                 BrainStore.of({
                   ...real,
-                  // A slow open the close cannot cut short.
                   open: Effect.uninterruptible(
                     Effect.gen(function* () {
                       const count = yield* Ref.updateAndGet(
@@ -384,7 +367,6 @@ describe("Brain supervisor", () => {
             const brain = Context.get(context, Brain);
             const { harness } = yield* brain.session;
 
-            // A storage failure: the Session fails, and the supervisor starts its reopen.
             failNext.value = true;
             yield* Effect.promise(
               async () =>
@@ -399,7 +381,6 @@ describe("Brain supervisor", () => {
             );
             yield* reopening.await;
 
-            // Shutdown begins while the reopen is still opening; then the reopen completes.
             const closing = yield* Scope.close(scope, Exit.void).pipe(
               Effect.forkChild
             );
@@ -416,8 +397,6 @@ describe("Brain supervisor", () => {
 
             assert.strictEqual(unavailable.state, "closing");
 
-            // Whatever the reopen opened is closed as it lands, the close having begun: its
-            // storage takes no commit.
             if (Option.isSome(storage)) {
               const after = yield* eventually(
                 Effect.promise(
@@ -457,7 +436,6 @@ describe("Brain supervisor", () => {
             const hungClosed = yield* Latch.make(false);
             const run = Effect.runPromiseWith(yield* Effect.context());
 
-            // The second open (the supervisor's reopen) never finishes opening its Harness.
             const store = Layer.effect(
               BrainStore,
               Effect.map(BrainStore, (real) =>
@@ -503,7 +481,6 @@ describe("Brain supervisor", () => {
             const brain = Context.get(context, Brain);
             const { harness } = yield* brain.session;
 
-            // A storage failure: the Session fails, and the supervisor's reopen hangs in its open.
             failNext.value = true;
             yield* Effect.promise(
               async () =>
@@ -527,7 +504,6 @@ describe("Brain supervisor", () => {
               "the brain's close never ended"
             );
 
-            // The open that never finished opened its storage: the brain's close closed it.
             const storageClosed = yield* hungClosed.await.pipe(
               Effect.timeoutOption(Duration.millis(500))
             );
@@ -561,8 +537,6 @@ describe("Brain supervisor", () => {
             const lateClosed = yield* Latch.make(false);
             const run = Effect.runPromiseWith(yield* Effect.context());
 
-            // The second open (the supervisor's first reopen) answers only once the test lets it,
-            // after that reopen timed out: a stalled disk that comes back.
             const store = Layer.effect(
               BrainStore,
               Effect.map(BrainStore, (real) =>
@@ -615,7 +589,6 @@ describe("Brain supervisor", () => {
             const brain = Context.get(context, Brain);
             const { harness } = yield* brain.session;
 
-            // A storage failure: the Session fails, and the supervisor's first reopen stalls.
             failNext.value = true;
             yield* Effect.promise(
               async () =>
@@ -629,7 +602,6 @@ describe("Brain supervisor", () => {
                   .catch(() => "failed")
             );
 
-            // The stalled reopen timed out and the next one opened the brain again.
             const reopened = yield* eventually(
               brain.session.pipe(Effect.option),
               Option.exists((session) => session.generation > 1),
@@ -646,7 +618,6 @@ describe("Brain supervisor", () => {
               Option.some(2)
             );
 
-            // The stalled open now lands; nothing waits for it, so what it opened is closed.
             yield* late.open;
             yield* landed.await;
 

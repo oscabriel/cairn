@@ -1,11 +1,3 @@
-// The refresh confirm: a refresh replaces the project thread with a new one and archives this one
-// (5H), stopping its run, its queue and its working subagents, so it asks first. The new thread
-// starts with the message typed here; Refresh waits until there is one. A Refresh that could not go
-// (the project thread left the shell meanwhile) says why here and keeps the message. It is the
-// sheet in its dialog shape, an alert dialog whose field takes focus when it opens. Its own chunk:
-// the shell loads `RefreshConfirmDialog` with `Component.lazy` (`Layout.ts`), so a cold load never
-// fetches it, and it hands every Message back to the shell.
-
 import { Option, Schema } from "effect";
 import { Html } from "effect/ui/html";
 
@@ -23,7 +15,6 @@ import type { SheetPlacement } from "../ui/Sheet.ts";
 import { Message } from "./Message.ts";
 import { REFRESH_TEXT_ID, RefreshConfirm } from "./Model.ts";
 
-/** The confirm's id; its dialog's and its title's ids derive from it. */
 const REFRESH_ID = "refresh-confirm";
 
 const body = (
@@ -56,7 +47,6 @@ const body = (
           .attr("data-testid", "refresh-text")
           .attr("rows", "3")
           .attr("placeholder", "What the new project thread starts on")
-          // The dialog's field takes focus when it opens over the page, never in a contained specimen.
           .attr("autofocus", autofocus ? "" : undefined)
           .value(confirm.text)
           .on("input", ({ value }) => Message.ChangedRefreshText({ value }))
@@ -109,7 +99,6 @@ const actions = (h: Html.H<Message>, confirm: RefreshConfirm) => [
   ),
 ];
 
-/** The confirm for the refresh being asked, at `placement`. */
 export const refreshConfirmSheet = (
   h: Html.H<Message>,
   confirm: RefreshConfirm,
@@ -133,7 +122,6 @@ export const refreshConfirmSheet = (
     actions(h, confirm)
   );
 
-/** The confirm, when a refresh is being asked; nothing otherwise. */
 export const refreshConfirm = (
   h: Html.H<Message>,
   refresh: Option.Option<RefreshConfirm>,
@@ -146,7 +134,6 @@ export const refreshConfirm = (
       refreshConfirmSheet(h, confirm, projectTitle, placement),
   });
 
-/** What the shell gives the confirm: the refresh being asked and the project's title. */
 export const RefreshConfirmProps = Schema.Struct({
   confirm: RefreshConfirm,
   projectTitle: Schema.String,
@@ -154,7 +141,6 @@ export const RefreshConfirmProps = Schema.Struct({
 
 export type RefreshConfirmProps = typeof RefreshConfirmProps.Type;
 
-/** The confirm over the page, as its own chunk; every Message it sends goes back to the shell. */
 export const RefreshConfirmDialog = Html.component({
   name: "RefreshConfirm",
   props: RefreshConfirmProps,

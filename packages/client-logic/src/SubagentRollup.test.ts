@@ -1,31 +1,3 @@
-// Ported from github.com/pingdotgg/t3code, packages/client-runtime/src/state/threadShell.test.ts
-// ("counts a subagent question on its parent only while the subagent runs", "brings a parent back
-// from Working while a nested subagent waits for approval", "keeps navigation stable on hidden
-// subagent updates") and apps/web/src/components/Sidebar.logic.test.ts ("sidebar thread lineage
-// helpers") at fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92. Kept: a child's question counts on its
-// parent only while the child's run is live, a nested approval reaches the root and wins over
-// input, the asking descendants and their banner title, subagent rows left out of the sidebar, and
-// an open subagent mapped to its nearest visible ancestor across orphans and loops. Changed: Cairn's
-// shell rows and plain functions instead of atoms. Added: a brief counts with no live run. Not
-// ported: forks, environments, atom reference stability.
-//
-// MIT License. Copyright (c) 2026 T3 Tools Inc.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute,
-// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all copies or
-// substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-// OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
 import { ApprovalId, ProjectId, RunId, ThreadId } from "@cairn/protocol/Ids";
 import type { RuntimeRequestKind } from "@cairn/protocol/Policy";
 import type { ThreadShell } from "@cairn/protocol/Shell";
@@ -64,7 +36,6 @@ const NAMES = [
   "defaults",
 ];
 
-/** A thread id per test name, so assertions read by name. */
 const id = (name: string) =>
   ThreadId.make(
     `01890a5d-ac96-774b-bcce-b302099a${String(NAMES.indexOf(name) + 1).padStart(4, "0")}`
@@ -85,7 +56,6 @@ const lineage = (parent: ThreadId, root: ThreadId = parent) =>
     rootThreadId: root,
   });
 
-/** A top-level row, idle and asking nothing. */
 const top = (name: string): RollupRow => ({
   id: id(name),
   title: name,
@@ -95,7 +65,6 @@ const top = (name: string): RollupRow => ({
   pendingRuntimeRequest: Option.none(),
 });
 
-/** A running subagent of `parent`. */
 const subagentOf = (
   name: string,
   parent: ThreadId,
@@ -107,7 +76,6 @@ const subagentOf = (
   activeRunId: Option.some(RunId.make(NAMES.indexOf(name) + 1)),
 });
 
-/** The rest of a shell row, for the partition case. */
 const ROW_DEFAULTS: ThreadShell = {
   id: id("defaults"),
   projectId: ProjectId.make("prj_1"),
@@ -151,7 +119,6 @@ const ROW_DEFAULTS: ThreadShell = {
   pendingCount: 0,
 };
 
-/** A whole shell row from a rollup row. */
 const shell = (
   row: RollupRow,
   overrides: Partial<ThreadShell> = {}
@@ -374,7 +341,6 @@ describe("the parent banner", () => {
       Option.none()
     );
 
-    // A child whose run stopped holds its question no longer.
     const stopped = {
       ...sibling,
       activity: "idle" as const,

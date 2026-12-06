@@ -1,24 +1,3 @@
-// A brief's `done_when` command, run by Cairn when the child's run completes (V-9, ADR 0055), over
-// a real pi-durable brain with the production subagents extension and a faux model:
-//
-// - a child whose command exits 0 settles with a met check, a child whose command exits 1 with a
-//   not-met check carrying exit code 1, and the parent's note says so before its wake;
-// - a child whose mode asks before a command (Auto-accept edits) has its check not run, saying
-//   why, and the command never starts;
-// - the brain dies while the command runs: the next boot over the same store neither runs the
-//   command again nor loses the verdict. The check reads "not run", says the brain restarted, and the
-//   parent gets one note and its wake;
-// - `subagent_status` reads a child whose check runs as checking, naming the command, and its wait
-//   returns once the note with the verdict landed, not when the run settled;
-// - a later run's check stops the earlier one still running: the earlier note reads "not run",
-//   superseded, the later one met, and the command never runs twice at once; a later run that is
-//   stopped keeps its "not run" on `cairn.child` when the earlier check ends after it;
-// - a stopped run, a failed run, a relayed question ended by `subagent_stop`, a check that is aborted
-//   or faults, and a reporter that throws in its `check` phase each settle once, with a note (and a
-//   wake, except the reporter that threw: O-3 keeps the result, never the wake); `subagent_stop`
-//   stops a running check, which reads "not run", the child having been stopped;
-// - an over-long argv still leaves a verdict, its note cut to fit.
-
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -92,10 +71,8 @@ const PARENT = testThreadId(1);
 
 const DESCRIPTION = "Fix the parser";
 
-/** What a planted throw says, so a test can find it in what the parent read. */
 const PLANTED = "planted: this phase broke";
 
-/** Hooks that throw once at `point`, and nowhere else; none without a point. */
 const throwOnceAt = (
   point: Option.Option<SubagentCrashPoint>
 ): SubagentCrashHooks => {
@@ -112,10 +89,6 @@ const throwOnceAt = (
   };
 };
 
-/**
- * The production subagents extension over a faux model, its store under `dataDir`, with a throw
- * planted once at `planted`.
- */
 const brainLayer = (
   dataDir: string,
   planted: Option.Option<SubagentCrashPoint> = Option.none()
@@ -143,7 +116,6 @@ const brainLayer = (
 
 type Services = Layer.Success<ReturnType<typeof brainLayer>>;
 
-/** The parent's spawn of a shared child whose brief names `doneWhen`, then its wait for Go. */
 const spawning = (doneWhen: ReadonlyArray<string>) => [
   fauxAssistantMessage(
     fauxToolCall(
@@ -160,7 +132,6 @@ const spawning = (doneWhen: ReadonlyArray<string>) => [
   fauxAssistantMessage("Waiting for Go."),
 ];
 
-/** A folder that is a git repository with one commit, and that commit's sha. */
 const repoAt = (dir: string): string => {
   const git = (...args: ReadonlyArray<string>) =>
     execFileSync("git", [...args], { cwd: dir, encoding: "utf-8" }).trim();
@@ -181,7 +152,6 @@ const repoAt = (dir: string): string => {
   return git("rev-parse", "HEAD");
 };
 
-/** A brain's events, collected for the rest of the scope. */
 const collect = Effect.gen(function* () {
   const seam = yield* HarnessSeam;
   const events = yield* Ref.make<ReadonlyArray<HarnessEvent>>([]);
@@ -194,7 +164,6 @@ const collect = Effect.gen(function* () {
   return events;
 });
 
-/** The parent thread, in `cwd`, in `mode` (full access unless named). */
 const ensureParent = (cwd: string, mode: RuntimeMode = "full-access") =>
   Effect.flatMap(HarnessSeam, (seam) =>
     seam.ensureThread({
@@ -208,7 +177,6 @@ const ensureParent = (cwd: string, mode: RuntimeMode = "full-access") =>
     })
   );
 
-/** Asks the parent to delegate, and says Go to the brief it proposes. */
 const delegateAndGo = (events: Ref.Ref<ReadonlyArray<HarnessEvent>>) =>
   Effect.gen(function* () {
     const seam = yield* HarnessSeam;
@@ -243,18 +211,14 @@ const delegateAndGo = (events: Ref.Ref<ReadonlyArray<HarnessEvent>>) =>
     });
   });
 
-/** One entry of the parent's transcript, as the test reads it. */
 interface SeenEntry {
   readonly kind: string;
   readonly data: unknown;
   readonly text: string;
-  /** The ids of the tool calls an assistant entry makes. */
   readonly toolCalls: ReadonlyArray<string>;
-  /** The tool call a tool result answers. */
   readonly toolResultOf: string | null;
 }
 
-/** `message`'s text: a tool result's own text parts, or what `messageText` reads of the rest. */
 const textOf = (message: Message): string =>
   message.role === "toolResult"
     ? message.content
@@ -262,7 +226,6 @@ const textOf = (message: Message): string =>
         .join("\n")
     : messageText(message);
 
-/** The tool calls `message` makes, and the call it answers. */
 const toolsOf = (message: Message) => ({
   toolCalls:
     message.role === "assistant"
@@ -273,7 +236,6 @@ const toolsOf = (message: Message) => ({
   toolResultOf: message.role === "toolResult" ? message.toolCallId : null,
 });
 
-/** Every entry of `conversation`, in order. */
 const entriesOf = (conversation: ConversationId) =>
   Effect.gen(function* () {
     const { harness } = yield* Effect.flatMap(Brain, (brain) => brain.session);
@@ -306,7 +268,6 @@ const entriesOf = (conversation: ConversationId) =>
     });
   }).pipe(Effect.orDie);
 
-/** The parent's registry item of its one child, once it holds one. */
 const childOf = (parent: ConversationId) =>
   waitFor(
     Effect.gen(function* () {
@@ -329,7 +290,6 @@ const childOf = (parent: ConversationId) =>
     }).pipe(Effect.orDie)
   );
 
-/** The check `child`'s `cairn.child` holds for the work panel. */
 const childCheckOf = (child: Pick<SubagentItemState, "conversationId">) =>
   Effect.gen(function* () {
     const { harness } = yield* Effect.flatMap(Brain, (brain) => brain.session);
@@ -347,7 +307,6 @@ const childCheckOf = (child: Pick<SubagentItemState, "conversationId">) =>
     return Option.fromUndefinedOr(link?.check);
   }).pipe(Effect.orDie);
 
-/** The parent's result notes, in order, once it holds `count`. */
 const notesOf = (parent: ConversationId, count: number) =>
   waitFor(
     Effect.map(entriesOf(parent), (entries) => {
@@ -355,7 +314,6 @@ const notesOf = (parent: ConversationId, count: number) =>
         entry.kind === SUBAGENT_RESULT_ENTRY
           ? [
               {
-                // SAFETY: a result note's data is the reporter's settlement (`noteEntry`).
                 // oxlint-disable-next-line typescript/no-unsafe-type-assertion
                 settlement: entry.data as SubagentSettlement,
                 text: entry.text,
@@ -368,7 +326,6 @@ const notesOf = (parent: ConversationId, count: number) =>
     })
   );
 
-/** How many wakes from the child the parent's transcript holds. */
 const wakesIn = (parent: ConversationId) =>
   Effect.map(
     entriesOf(parent),
@@ -377,7 +334,6 @@ const wakesIn = (parent: ConversationId) =>
         .length
   );
 
-/** The text of the tool result answering `call` in the parent's transcript, once there is one. */
 const toolResultIn = (parent: ConversationId, call: string) =>
   waitFor(
     Effect.map(entriesOf(parent), (entries) =>
@@ -387,7 +343,6 @@ const toolResultIn = (parent: ConversationId, call: string) =>
     )
   );
 
-/** The child's thread id, as the brief's answer in the parent's context names it. */
 const childIdIn = (messages: ReadonlyArray<Message>): string => {
   for (const message of messages) {
     const found = /subagent thread (?<child>\S+) started/u.exec(
@@ -402,7 +357,6 @@ const childIdIn = (messages: ReadonlyArray<Message>): string => {
   return "";
 };
 
-/** The parent's call of `tool` on its child, with `args` beside the child's name. */
 const callOnChild =
   (
     tool: string,
@@ -419,13 +373,11 @@ const callOnChild =
       { stopReason: "toolUse" }
     );
 
-/** The parent's `subagent_status` call, with `args`. */
 const statusCall = (id: string, args: { readonly [key: string]: JsonValue }) =>
   fauxAssistantMessage(fauxToolCall("subagent_status", args, { id }), {
     stopReason: "toolUse",
   });
 
-/** A model answer that never comes: the run goes on until it is aborted. */
 const untilAborted: FauxResponseFactory = async (_context, options) => {
   if (options?.signal !== undefined) {
     await once(options.signal, "abort");
@@ -434,7 +386,6 @@ const untilAborted: FauxResponseFactory = async (_context, options) => {
   return fauxAssistantMessage("", { stopReason: "aborted" });
 };
 
-/** Submits `text` to `threadId` as a user's input. */
 const say = (threadId: ThreadId, requestId: string, text: string) =>
   Effect.flatMap(HarnessSeam, (seam) =>
     seam.submit(threadId, {
@@ -445,13 +396,11 @@ const say = (threadId: ThreadId, requestId: string, text: string) =>
     })
   );
 
-/** Waits for `file` to exist. */
 const fileExists = (file: string) =>
   waitFor(
     Effect.sync(() => (existsSync(file) ? Option.some(true) : Option.none()))
   );
 
-/** The parent's transcript, once it holds the child's result note and the wake after it. */
 const noteAndWake = (conversation: ConversationId) =>
   waitFor(
     Effect.map(entriesOf(conversation), (entries) => {
@@ -469,7 +418,6 @@ const noteAndWake = (conversation: ConversationId) =>
         ? Option.none()
         : Option.some({
             notes: notes.length,
-            // SAFETY: a result note's data is the reporter's settlement (`noteEntry`).
             // oxlint-disable-next-line typescript/no-unsafe-type-assertion
             settlement: first.entry.data as SubagentSettlement,
             text: first.entry.text,
@@ -478,7 +426,6 @@ const noteAndWake = (conversation: ConversationId) =>
     })
   );
 
-/** Over a fresh brain in a fresh repository: `body` with the parent's conversation. */
 const withBrain = <A, E>(
   responses: ReadonlyArray<FauxResponseStep>,
   body: (
@@ -633,16 +580,12 @@ describe("a brief's done_when command, run when the child settles (V-9)", () => 
             execFileSync("mkdir", ["-p", repo]);
             repoAt(repo);
 
-            // The command marks each start, then runs until the brain dies under it.
             const command = [
               "sh",
               "-c",
               "echo started >> ran.txt; exec sleep 60",
             ];
 
-            // The first boot: the child completes and its check starts the command; the brain then
-            // closes with the command still running, as after `kill -9`, so the check commits
-            // nothing.
             const scope = yield* Scope.make();
 
             const first = yield* Layer.buildWithScope(
@@ -675,8 +618,6 @@ describe("a brief's done_when command, run when the child settles (V-9)", () => 
 
             yield* Scope.close(scope, Exit.void);
 
-            // The next boot over the same store: the check resumes, finds the command started
-            // before, and records that it did not run it again.
             yield* Effect.gen(function* () {
               const next = yield* Layer.build(brainLayer(dataDir));
 
@@ -698,7 +639,6 @@ describe("a brief's done_when command, run when the child settles (V-9)", () => 
                 );
                 assert.include(seen.text, "not checked");
 
-                // A while later, the command has still started only once.
                 yield* Effect.sleep(Duration.millis(300));
                 assert.deepStrictEqual(
                   readFileSync(ran, "utf-8").trim().split("\n"),
@@ -716,17 +656,14 @@ describe("a brief's done_when command, run when the child settles (V-9)", () => 
   );
 });
 
-/** A brief command that starts, marks it, and runs until the test writes `release`. */
 const UNTIL_RELEASED = [
   "sh",
   "-c",
   "touch started; while [ ! -f release ]; do sleep 0.05; done",
 ];
 
-/** How long a test lets the brain run on before it checks nothing more happened. */
 const SETTLE = Duration.millis(300);
 
-/** The run starts of `threadId` among the brain's events so far. */
 const runStarts = (
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>,
   threadId: ThreadId
@@ -740,7 +677,6 @@ const runStarts = (
       ).length
   );
 
-/** Waits until `threadId` has started `count` runs. */
 const runsStarted = (
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>,
   threadId: ThreadId,
@@ -752,13 +688,11 @@ const runsStarted = (
     )
   );
 
-/** Stops `threadId`'s run as the user's Stop does, keeping its queue and its children. */
 const stopThread = (threadId: ThreadId) =>
   Effect.flatMap(HarnessSeam, (seam) =>
     seam.stop(threadId, { clearQueue: false, subagents: "keep" })
   );
 
-/** `check` is a check Cairn did not run, saying `why`. */
 const assertNotRun = (
   check: { readonly verdict: string; readonly why?: string } | undefined,
   why: string
@@ -767,10 +701,6 @@ const assertNotRun = (
   assert.strictEqual(check?.why, why);
 };
 
-/**
- * The child's one result: once the parent holds its note and the wake after it, and a while later
- * still exactly one of each.
- */
 const settledOnceWithWake = (parent: ConversationId) =>
   Effect.gen(function* () {
     const seen = yield* noteAndWake(parent);
@@ -801,7 +731,6 @@ describe("subagent_status while a child's check runs (ADR 0055)", () => {
         ],
         (parent, _head, repo) =>
           Effect.gen(function* () {
-            // The child's run completed, and its check runs the command.
             yield* fileExists(path.join(repo, "started"));
             yield* say(PARENT, "r2", "How is it going?");
 
@@ -813,7 +742,6 @@ describe("subagent_status while a child's check runs (ADR 0055)", () => {
             );
             assert.notInclude(first, "settled");
 
-            // The waiting call holds while the check runs.
             yield* waitFor(
               Effect.map(entriesOf(parent), (entries) =>
                 entries.some((entry) => entry.toolCalls.includes("s2"))
@@ -830,7 +758,6 @@ describe("subagent_status while a child's check runs (ADR 0055)", () => {
 
             writeFileSync(path.join(repo, "release"), "");
 
-            // It returns once the note with the verdict landed, well inside its bound.
             const second = yield* toolResultIn(parent, "s2");
             const [note] = yield* notesOf(parent, 1);
 
@@ -850,7 +777,6 @@ describe("a child's checks, one at a time (ADR 0055)", () => {
   it.live(
     "a later run's check stops the earlier one still running, whose note reads superseded, and never runs the command beside it",
     () => {
-      // The first run sleeps; each start notes whether the run before it is still alive.
       const command = [
         "sh",
         "-c",
@@ -874,14 +800,12 @@ describe("a child's checks, one at a time (ADR 0055)", () => {
                 ? readFileSync(log, "utf-8").trim().split("\n")
                 : [];
 
-            // The first run's check runs its command.
             yield* fileExists(log);
 
             const child = yield* childOf(parent);
 
             yield* say(ThreadId.make(child.threadId), "r-again", "Once more.");
 
-            // The second run's check ran its command.
             yield* waitFor(
               Effect.sync(() =>
                 lines().filter((line) => line === "start").length >= 2
@@ -948,7 +872,6 @@ describe("a child's checks, one at a time (ADR 0055)", () => {
               CheckWhy.outcome("stopped")
             );
 
-            // The first run's check ends now, after the second run settled.
             writeFileSync(path.join(repo, "release"), "");
 
             const notes = yield* notesOf(parent, 2);
@@ -1095,7 +1018,7 @@ describe("every way a checked child settles, once (ADR 0055)", () => {
               );
 
               for (const task of page.items) {
-                // oxlint-disable-next-line no-await-in-loop -- one running check
+                // oxlint-disable-next-line no-await-in-loop
                 await harness.abortTask(task.id, context);
               }
             }).pipe(Effect.orDie);
@@ -1163,8 +1086,6 @@ describe("every way a checked child settles, once (ADR 0055)", () => {
     () =>
       withBrain(
         [
-          // Near the brief's own cap (its criterion's text is a display text too), so the note,
-          // which adds why it could not run, is longer than one.
           ...spawning([`missing-${"x".repeat(4000)}`]),
           fauxAssistantMessage("The tests pass."),
           fauxAssistantMessage("Noted."),

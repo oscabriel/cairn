@@ -1,32 +1,3 @@
-// Question routing (ADR 0027; docs/phase-2/notes/briefs.md section 4, B5; subagents.md section 6).
-// A subagent's question goes to its parent's model first, and only what the parent cannot settle
-// reaches the user, as a card in the parent thread. The routing is code, not prompt rules.
-//
-// - A question is a `user-input` record in the child's own `cairn.approvals` with `route:
-//   "parent"`: from `ask_parent`, or from a final plain answer whose last line asks for a decision
-//   (`needsDecision`, the relay in SubagentTasks.ts, `source: "answer"`).
-// - `routeQuestion` offers it to the parent's model as a follow-up input (request id
-//   `subagent-q-<child>-<approvalId>`), which the parent answers or escalates with
-//   `subagent_reply`, and escalates it by itself when the parent cannot: the parent is halted when
-//   it is asked (stopped or failed), the run that was shown the question ends without
-//   settling it, the parent is left idle after a failed or stopped run with the question still
-//   queued (it is withdrawn there), or the parent's model saw it `QUESTION_WINDOW_MILLIS` ago (from
-//   the input's placement, kept as a memo so a rerun keeps the time). Something else escalating it
-//   first (the parent's own `subagent_reply`, the `QuestionRoutes` fiber) withdraws the queued
-//   input too.
-// - The `QuestionRoutes` fiber escalates the open questions of a parent the route cannot watch from
-//   inside pi-durable: one the user archived or deleted (shell events), plus, once at start, any
-//   such parent it missed. A parent run that crashes cut off too often is ended at boot
-//   (`CrashLimit.ts`), which the route sees as a run that ended without settling.
-// - `escalateIn` writes the escalation in one commit: the child's record turns to the user, a
-//   mirror lands in the parent's `cairn.approvals`, and the parent's `cairn.escalations` indexes it
-//   with why it reached the user. An answer from either thread settles both once
-//   (`answerApproval`, which resolves a mirror only through an open index entry); `markQuestion`
-//   resolves the entry when the question is answered or ends.
-//
-// Nothing here waits inside a hook or a commit: the route's waits are the replay-safe tool's or the
-// reporter task's, which find what was decided meanwhile when they rerun (ADR 0013).
-
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { ThreadId } from "@cairn/protocol/Ids";
@@ -84,36 +55,23 @@ import { conversationOf, parentHalt } from "./Delivery.ts";
 import { decisionOptions } from "./NeedsDecision.ts";
 import { awaitDoc } from "./Waits.ts";
 
-/** How long a parent's model may hold a question it was shown before the user gets it. */
 export const QUESTION_WINDOW_MILLIS = 15 * 60 * 1000;
 
-/** How many conversations the start scan reads per page. */
 const SCAN_PAGE = 200;
 
-/** One escalation: the child's question, the parent that mirrors it, when and why. */
 export interface EscalationTarget {
   readonly parentConversationId: PiConversationId;
   readonly childConversationId: PiConversationId;
   readonly approvalId: string;
   readonly now: number;
-  /** Why it reached the user: an `EscalationWhy` text, or the parent's own reason. */
   readonly why: string;
 }
 
-/** The id of the mirror a parent keeps of its child's escalated question. */
 export const mirrorIdOf = (
   childConversationId: PiConversationId,
   approvalId: string
 ) => `esc-${childConversationId}-${approvalId}`;
 
-/**
- * Escalates a child's question to the user (ADR 0027), inside the caller's transaction: the
- * child's record turns to the user, a mirror lands in the parent's `cairn.approvals`, and the
- * parent's `cairn.escalations` indexes it with `why`, so the card shows in the parent thread and an
- * answer to either settles both (`answerApproval`). The one store makes every write one commit.
- * Returns whether it escalated: a record that is gone, settled or already escalated is left as it
- * is. Writes documents only.
- */
 export const escalateIn = async (
   tx: Tx,
   target: EscalationTarget
@@ -172,14 +130,6 @@ export const escalateIn = async (
   return true;
 };
 
-/**
- * Ends the parent's side of a child's question that settled without an answer (its record
- * expired), inside the caller's transaction: every pending mirror of it in the parent takes the
- * record's status and decider, and the parent's registry marks the question `cancelled` (which
- * resolves its escalation entry), so the parent stops waiting on the user and `subagent_status`
- * stops reporting it open. A record still pending or accepted, or a question the registry already
- * closed, is left as it is. Writes documents only.
- */
 export const endUnanswered = async (
   tx: Tx,
   target: Omit<EscalationTarget, "why">
@@ -224,24 +174,13 @@ export const endUnanswered = async (
   }
 };
 
-/** The most options a child's question offers: the protocol's `Question`. */
 export const MAX_QUESTION_OPTIONS = 9;
 
-/** The longest question or option label: the protocol's `DisplayText`. */
 export const MAX_QUESTION_LENGTH = 4096;
 
-/**
- * The longest reason a parent's `subagent_reply` may escalate with: its `why` in the parent's
- * `cairn.escalations` (`SubagentToolText.parentEscalated`) stays within `DisplayText`.
- */
 export const MAX_ESCALATE_REASON =
   MAX_QUESTION_LENGTH - SubagentToolText.parentEscalated("").length;
 
-/**
- * The question a final answer that asks for a decision becomes (the relay): the answer, its ending
- * kept within `MAX_QUESTION_LENGTH`, and the numbered options it ends with as the question's
- * options, so the card offers them as picks (none past `MAX_QUESTION_OPTIONS` or too long a label).
- */
 export const relayedAsk = (answer: string) => {
   const options = decisionOptions(answer);
 
@@ -255,10 +194,8 @@ export const relayedAsk = (answer: string) => {
   };
 };
 
-/** A question a child puts to its parent, as its record freezes it. */
 export interface AskedQuestion {
   readonly approvalId: string;
-  /** The task that waits on it: `ask_parent`'s, or the reporter that relayed an answer. */
   readonly toolTaskId: number;
   readonly tool: string;
   readonly source: QuestionSource;
@@ -267,7 +204,6 @@ export interface AskedQuestion {
   readonly options: ReadonlyArray<string>;
 }
 
-/** The pending record of a child's question to its parent (ADR 0027), in the child's ledger. */
 export const questionRecord = (
   asked: AskedQuestion,
   ttlMillis: number
@@ -304,10 +240,6 @@ export const questionRecord = (
   route: "parent",
 });
 
-/**
- * Escalates, inside the caller's transaction, every question a parent's children still route to
- * it, with `why`: the parent can no longer settle them. Returns how many it escalated.
- */
 export const escalateOpenQuestions = async (
   tx: Tx,
   parent: PiConversationId,
@@ -320,7 +252,7 @@ export const escalateOpenQuestions = async (
   for (const item of Object.values(registry.items)) {
     for (const [approvalId, mark] of Object.entries(item.questions)) {
       if (mark.state === "pending") {
-        // oxlint-disable-next-line no-await-in-loop -- document writes, in order
+        // oxlint-disable-next-line no-await-in-loop
         const turned = await escalateIn(tx, {
           parentConversationId: parent,
           childConversationId: conversationOf(item.conversationId),
@@ -337,64 +269,36 @@ export const escalateOpenQuestions = async (
   return escalated;
 };
 
-/**
- * What a route needs of the replay-safe tool or the task that waits on the question, bound to its
- * call's context.
- */
 export interface RouteIo {
-  /** Runs the route's Effects and writes its lines, on the extension layer's context. */
   readonly run: DurableRunner;
   readonly observer: DocumentObserver;
-  /** The Harness clock. */
   readonly now: () => number;
-  /**
-   * The placement time of question `approvalId`: the first value given wins, kept across reruns (a
-   * memo named by `placedMemoOf`, so each question of a task that asks more than one keeps its own).
-   */
   readonly placedAt: (approvalId: string, candidate: number) => Promise<number>;
   readonly conversation: (
     id: PiConversationId
   ) => Promise<ConversationHandle | undefined>;
-  /** Commits `change`, which writes documents only. */
   readonly commitDocs: (change: (tx: Tx) => Promise<void>) => Promise<void>;
-  /** Called once the question's input to the parent is admitted: a judge brain's crash point. */
   readonly offered: () => void;
 }
 
-/**
- * The memo a route keeps one question's placement time in. A memo lasts its task's whole life, and
- * a reporter relays a question from each final answer that asks one, so the name carries the
- * question's id.
- */
 export const placedMemoOf = (approvalId: string) =>
   `cairn.question-placed:${approvalId}`;
 
-/** One question to route. */
 export interface Route {
   readonly parent: PiConversationId;
   readonly child: PiConversationId;
   readonly childThreadId: string;
   readonly approvalId: string;
-  /** The child's description in its parent's registry. */
   readonly description: string;
   readonly question: string;
-  /** How long after its placement the parent's model may hold it. */
   readonly windowMillis: number;
-  /** Resolves once the record left `pending`. */
   readonly settled: Promise<unknown>;
-  /** A planted fault: a halted parent is offered the question anyway. */
   readonly offerHalted: boolean;
-  /** A planted fault: the offer's request id is fresh on every attempt (`freshQuestionIds`). */
   readonly freshId: boolean;
 }
 
-/** How a route's race ended. */
 type RaceEnd = "answered" | "escalated" | "ended" | "idle" | "window" | "cut";
 
-/**
- * `cut` once `signal` ends the race, never before: a side that cannot decide the race (a document
- * that does not exist, a question withdrawn before its placement) waits here instead of winning it.
- */
 const untilCut = async (signal: AbortSignal): Promise<RaceEnd> => {
   if (signal.aborted) {
     return "cut";
@@ -413,12 +317,6 @@ const untilCut = async (signal: AbortSignal): Promise<RaceEnd> => {
   return await promise;
 };
 
-/**
- * What a side of the race does when its wait throws. An abort (`signal` ended: the race is decided,
- * or the call ended) is `cut` at once. Any other throw is a failure, a storage error under the
- * watch say: it is logged, and the side waits in `untilCut`, so a failed side never wins the race
- * and leaves the question neither answered nor escalated.
- */
 const sideFailed = async (
   run: DurableRunner,
   side: string,
@@ -442,11 +340,6 @@ const sideFailed = async (
   return await untilCut(signal);
 };
 
-/**
- * Resolves with `end` once `token` on `conversationId` passes `pick`; `cut` when `signal` ends it. A
- * watch that fails waits for `signal` (`sideFailed`). Its wait runs through `run`. Exported for its
- * test.
- */
 export const watchFor = async <T extends JsonObject>(
   run: DurableRunner,
   observer: DocumentObserver,
@@ -472,10 +365,6 @@ export const watchFor = async <T extends JsonObject>(
   return Option.isSome(found) ? end : await untilCut(signal);
 };
 
-/**
- * `end` once `promise` resolves. A rejection is `cut` when `signal` ended (the call ended), and a
- * failure that waits for `signal` otherwise (`sideFailed`).
- */
 const endsAs = async (
   run: DurableRunner,
   promise: Promise<unknown>,
@@ -491,11 +380,6 @@ const endsAs = async (
   return end;
 };
 
-/**
- * Waits for the question input's placement, then for the window to pass: `window` once the
- * parent's model held it `windowMillis` since its placement (kept as a memo, so a rerun after a
- * restart keeps the start), `cut` when the race ended first.
- */
 const windowPassed = async (
   io: RouteIo,
   route: Route,
@@ -522,7 +406,6 @@ const windowPassed = async (
   try {
     const status = await submission.status(context);
 
-    // Withdrawn or ended before a model saw it: the other sides decide.
     placed = status.status === "placed" || status.status === "done";
 
     if (placed) {
@@ -538,19 +421,11 @@ const windowPassed = async (
   return placed ? "window" : await untilCut(signal);
 };
 
-/**
- * Routes a child's pending question to its parent (ADR 0027): a halted parent sends it to the user
- * at once; otherwise the parent's model is offered it as an input, and it escalates by itself when
- * the parent's run that was shown it ends, the parent is left idle with it still queued (withdrawn
- * there), or the window passes after its placement. Returns once the question is answered,
- * escalated or out of the parent's hands; the caller then waits for its record to settle.
- */
 export const routeQuestion = async (
   io: RouteIo,
   route: Route,
   context: ChordContext
 ): Promise<void> => {
-  /** The route's lifecycle line: how it was decided (`how`). */
   const decided = (how: string) => {
     io.run.line("question route decided", {
       event: "question_routed",
@@ -573,9 +448,7 @@ export const routeQuestion = async (
     });
   };
 
-  // A halted parent is never offered the question.
   let offer = false;
-  // Why it was not offered: a halted parent sends it to the user; else it settled first.
   const held = { halted: false };
 
   await io.commitDocs(async (tx) => {
@@ -609,7 +482,6 @@ export const routeQuestion = async (
   });
 
   if (!offer) {
-    // `settled`: answered, escalated or gone before the route began; `halted`: sent to the user.
     decided(held.halted ? "escalated-parent-halted" : "already-settled");
 
     return;
@@ -620,7 +492,6 @@ export const routeQuestion = async (
   const submission = await conversation?.submit(
     {
       type: "input",
-      // The kill judge's control mints a fresh id on every attempt, so a rerun offers it again.
       requestId: route.freshId
         ? `${SubagentRequestIds.question(route.childThreadId, route.approvalId)}-${String(io.now())}`
         : SubagentRequestIds.question(route.childThreadId, route.approvalId),
@@ -647,11 +518,8 @@ export const routeQuestion = async (
 
   const answered = endsAs(io.run, route.settled, "answered", signal);
 
-  // The run that placed the question ends; a wait rejected by the call ending is `cut`.
   const ended = endsAs(io.run, submission.wait(context), "ended", signal);
 
-  // A parent whose run failed or stopped keeps the question queued (`afterFailedRun: "keep"`),
-  // where no run places it.
   const idle = watchFor(
     io.run,
     io.observer,
@@ -662,7 +530,6 @@ export const routeQuestion = async (
     signal
   );
 
-  // Escalated by something else: the parent's own reply, or the `QuestionRoutes` fiber.
   const escalated = watchFor(
     io.run,
     io.observer,
@@ -687,7 +554,6 @@ export const routeQuestion = async (
   }
 
   if (first === "escalated") {
-    // Out of the parent's hands: a question still queued there is withdrawn.
     await submission.abort(context);
     decided("escalated-elsewhere");
 
@@ -704,7 +570,6 @@ export const routeQuestion = async (
   if (first === "idle") {
     const withdrawn = await submission.abort(context);
 
-    // Placed meanwhile: a run took it, so its end decides.
     if (withdrawn !== "aborted") {
       const after = await Promise.race([answered, ended]);
 
@@ -720,7 +585,6 @@ export const routeQuestion = async (
   decided(first === "idle" ? "escalated-parent-idle" : "escalated-run-ended");
 };
 
-/** The open questions of `threadId`'s children escalated with `why`, if it has a conversation. */
 const escalateForThread = (
   session: BrainSession,
   threadId: ThreadId,
@@ -756,7 +620,6 @@ const escalateForThread = (
     return escalated;
   });
 
-/** Why the shell row of `threadId` no longer holds questions: archived or deleted. */
 const goneWhy = (threadId: ThreadId) =>
   Effect.gen(function* () {
     const rows = yield* ThreadRows;
@@ -773,7 +636,6 @@ const goneWhy = (threadId: ThreadId) =>
     });
   });
 
-/** The thread of `childThreadId`'s parent, when it is a subagent's thread. */
 const parentThreadOf = (session: BrainSession, childThreadId: ThreadId) =>
   durable("questions.parent-of", async (context) => {
     const receipt = await session.harness.snapshot(
@@ -811,7 +673,6 @@ const parentThreadOf = (session: BrainSession, childThreadId: ThreadId) =>
       : Option.some(ThreadId.make(meta.threadId));
   });
 
-/** Logs an escalation pass that failed; the next event or the next start tries again. */
 const logged = <A, E extends { readonly message: string }, R>(
   threadId: string,
   effect: Effect.Effect<A, E, R>
@@ -829,10 +690,6 @@ const logged = <A, E extends { readonly message: string }, R>(
     Effect.option
   );
 
-/**
- * The start scan: every parent with a question still routed to it whose thread is archived or
- * deleted escalates it. Parents are found by their `cairn.subagents`.
- */
 export const escalateStrandedQuestions = Effect.gen(function* () {
   const found = yield* Effect.serviceOption(Brain);
 
@@ -907,12 +764,6 @@ export const escalateStrandedQuestions = Effect.gen(function* () {
   return escalated;
 });
 
-/**
- * The fiber that escalates the questions a parent can no longer settle, which the route cannot see
- * from inside pi-durable: a `thread.archived` or `thread.deleted` shell event for the parent. It first escalates any it missed while down
- * (`escalateStrandedQuestions`). Off without pi-durable. Leaves `HarnessSeam`, `EventStore` and
- * `ThreadRows` to the composition root.
- */
 export const QuestionRoutes = Layer.effectDiscard(
   Effect.gen(function* () {
     const harness = yield* HarnessSeam;
@@ -938,9 +789,6 @@ export const QuestionRoutes = Layer.effectDiscard(
         );
       }).pipe((effect) => logged(threadId, effect));
 
-    // A child asks a parent the user already archived or deleted: the route offered it to the
-    // parent's model, which cannot see the user's answer there, so it goes to the user (and the
-    // route withdraws the input if it is still queued).
     const onAsked = (childThreadId: ThreadId) =>
       Effect.gen(function* () {
         const session = yield* brain.value.session;

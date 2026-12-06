@@ -1,12 +1,3 @@
-// The row (the surfaces note's ActionRow): one line in a list, a thread or a subagent or a
-// file, with a leading glyph, a title that truncates, quiet meta, a key hint, and trailing actions.
-// The row's main area is one button, so a click anywhere on it opens the row; trailing actions are
-// siblings of that button, never inside it. On a coarse pointer the row is at least `--hit-target`
-// tall and the key hint is hidden (there is no keyboard to press it on).
-//
-// States: rest, hover, current (the open one, `aria-current`), emphasised (unseen work, a stronger
-// title), and disabled.
-
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
 import { Button } from "effect/ui/kit";
@@ -23,20 +14,14 @@ import {
 } from "./Classes.ts";
 import { classNames } from "./ClassNames.ts";
 
-/** A row's state and click. */
 export interface RowConfig<Msg> {
-  /** What a click on the row's main area sends. */
   readonly onClick: Option.Option<Msg>;
-  /** The open one in its list (`aria-current`). */
   readonly isCurrent: boolean;
-  /** Has something the user has not seen: a stronger title. */
   readonly isEmphasised: boolean;
   readonly isDisabled: boolean;
-  /** More attributes on the row: test ids, hooks, `data-hover` and `data-focus`. */
   readonly attributes?: Html.Attributes | undefined;
 }
 
-/** A plain row: not current, no click. Spread over it to configure one. */
 export const rowDefaults = <Msg>(): RowConfig<Msg> => ({
   onClick: Option.none(),
   isCurrent: false,
@@ -44,16 +29,11 @@ export const rowDefaults = <Msg>(): RowConfig<Msg> => ({
   isDisabled: false,
 });
 
-/** What a row shows. */
 export interface RowContent<Msg = never, R = never> {
-  /** A status mark or avatar before the title. */
   readonly leading: Option.Option<Child<Msg, R>>;
   readonly title: string;
-  /** Quiet words after the title: a time, a count, a project. */
   readonly meta: Option.Option<string>;
-  /** A key hint, hidden on a coarse pointer. */
   readonly hint: Option.Option<Child<Msg, R>>;
-  /** Actions after the row's main area, each its own button. */
   readonly trailing: ReadonlyArray<Child<Msg, R>>;
 }
 
@@ -68,7 +48,6 @@ const MAIN = classNames(
   DISABLED
 );
 
-/** A list row: its main area is one button; trailing actions sit beside it. */
 export const row = <Msg, R = never>(
   h: Html.H<Msg>,
   config: RowConfig<Msg>,

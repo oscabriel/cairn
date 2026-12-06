@@ -1,6 +1,3 @@
-// SDK messages as they arrive at `ClaudeSdk`'s boundary (shapes from Agent SDK 0.3.305's sdk.d.ts and
-// from children observed on the Beelink), decoded into the events the bridge reads.
-
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -126,7 +123,6 @@ describe("decoding SDK messages", () => {
 });
 
 describe("the bridge's own files", () => {
-  // Cairn never writes or rebuilds a Claude Code transcript: no module here writes a file.
   it("never write to disk", () => {
     const dir = import.meta.dirname;
 

@@ -1,43 +1,3 @@
-// The transcript's entries, read from a thread's projected pi-durable view. t3code derives its
-// timeline from orchestration turn items (apps/web/src/session-logic.ts at
-// fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92); Cairn's source is pi's own transcript, so this module is
-// new code that yields the same two shapes t3code's rows consume, `message` and `work` entries, plus
-// the turns they belong to. No t3code text is copied here.
-//
-// The rules, decided up front (plan 3C, notes/client.md risk 5):
-// - A turn is one user message (`pi.user` or `cairn.user`) through the assistant and tool messages
-//   before the next user message. Entries before any user message (a compacted thread's head)
-//   belong to the turn `turn:start`.
-// - A user message says who sent it. The user's own words are a `cairn.user` entry, which names
-//   its sender in `data.from` (`TurnContent.ts` writes every send that way). Every other input is a
-//   brain input: a `pi.user` entry (a wake, a subagent's question, the brief that starts a child, a
-//   nudge, a parent's or a workflow's input) or a brief's answer. A brain input shows without the
-//   instructions meant only for the model, and a wake names the subagent row, not the note the
-//   model reads (`brainInputText`).
-// - A turn's elapsed time is the end of its last assistant message (`timestamp + durationMs`) or
-//   tool result, whichever is later, minus the user message's `timestamp`.
-// - A turn is interrupted when an assistant message stopped with `aborted`, or a tool result
-//   carries the harness's `aborted` diagnostic (a stop during a tool writes no assistant message).
-//   It failed when an assistant message stopped with `error`.
-// - Tool kinds: `bash` is a command, `read` a read, `edit` and `write` a file change, `grep`,
-//   `find` and `ls` a code search, `codemode` a script whose nested Executor calls name their app,
-//   and the Executor proxies are dynamic tools labelled by their app.
-// - `cairn.user` carries the turn's attachments in `data.attachments`; `cairn.checkpoint` is a
-//   display entry; `cairn.hidden` (a `pi.system` entry the wire hides) is skipped. A
-//   `cairn.brief-answer` with `started: false` (a brief that started nothing, told to the parent)
-//   is a user message too; Go's (`started: true`) is left to the subagent row.
-// - A user message shows the user's words: the parts the brain added for attachments (text blocks
-//   and path lines) become chips. An attachment shows once: the wire points an image attachment's
-//   content at its attachment id, so an image whose attachment `data.attachments` lists is left to
-//   that ref, and only other images (an imported thread's) are kept as images.
-// - Row keys are stable across streaming: the n-th assistant message of a turn is `msg:<turn>:<n>`
-//   whether it is the live partial in `pi.live` or the committed entry, a tool call is
-//   `tool:<callId>` from its first token to its result, and a thought is keyed by its message and
-//   content index. So the streaming row and the settled row share a key, as in t3code.
-//
-// Entries are immutable and the client's applier shares unchanged ones, so each entry's reading is
-// cached by identity, and a view whose entries did not change reuses the whole committed reading.
-
 import type { AttachmentRef } from "@cairn/protocol/Attachments";
 import {
   AttachmentRef as AttachmentRefSchema,
@@ -57,10 +17,6 @@ import { Array, Data, Function, Option, Predicate, Schema } from "effect";
 import { checkpointSummaryOf } from "./DiffTree.ts";
 import type { TurnDiffFile } from "./DiffTree.ts";
 
-// ---------------------------------------------------------------------------------------------
-// Types
-
-/** What a tool call did, for its label and its group's summary. */
 export type ToolAction =
   | "read"
   | "edit"
@@ -69,80 +25,55 @@ export type ToolAction =
   | "search"
   | "other";
 
-/** Where a work entry stands. */
 export type WorkStatus = "inProgress" | "completed" | "failed" | "stopped";
 
-/** An app a tool reached through Executor: the "Used <name> integration" label. */
 export interface ToolSource {
   readonly key: string;
   readonly name: string;
 }
 
-/** One call a `codemode` script made, as its result recorded it. */
 export interface NestedCall {
   readonly name: string;
   readonly status: "ok" | "error" | "unfinished";
-  /** The Executor path a proxy call named, such as `tools.github.issues.list`. */
   readonly path: Option.Option<string>;
 }
 
-/**
- * Who wrote a user-role message: `user` for the user's own words, `brain` for an input the brain
- * wrote on its own (GLOSSARY "Brain input"). An answer is always `brain`'s.
- */
 export type MessageSender = "user" | "brain";
 
-/** A message the transcript shows: the user's input or the assistant's text. */
 export interface TimelineMessage {
-  /** The row key: `user:<entryId>` or `msg:<turnId>:<n>`. */
   readonly id: string;
   readonly role: "user" | "assistant";
   readonly sender: MessageSender;
-  /** What the message says, without attachment and skill blocks. */
   readonly text: string;
   readonly turnId: string;
-  /** None while the message is the live partial. */
   readonly entryId: Option.Option<EntryId>;
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly streaming: boolean;
-  /** `cairn.user` attachments, as the entry recorded them. */
   readonly attachments: ReadonlyArray<AttachmentRef>;
-  /** Attachments the content names (text blocks) that `attachments` does not list. */
   readonly attachmentNames: ReadonlyArray<string>;
-  /** Images in the user's content, by reference. */
   readonly images: ReadonlyArray<ProjectedImage>;
-  /** Skills the turn expanded (`<skill name="...">` blocks). */
   readonly skills: ReadonlyArray<string>;
 }
 
-/** A tool call, a thought, an error or a compaction. */
 export interface WorkEntry {
-  /** `tool:<callId>`, `think:<messageKey>:<index>`, `error:<messageKey>` or `context:<entryId>`. */
   readonly id: string;
   readonly kind: "tool" | "reasoning" | "error" | "compaction";
   readonly turnId: string;
   readonly createdAt: number;
   readonly completedAt: Option.Option<number>;
   readonly status: WorkStatus;
-  /** The tool's name, for tool entries. */
   readonly toolName: Option.Option<string>;
   readonly action: ToolAction;
-  /** A bash call's command. */
   readonly command: Option.Option<string>;
-  /** Files an edit or a write changed, as the call named them. */
   readonly changedFiles: ReadonlyArray<string>;
-  /** Files a read named. */
   readonly readPaths: ReadonlyArray<string>;
-  /** A search's pattern, a thought's text, an error's text, or a script's code. */
   readonly detail: Option.Option<string>;
-  /** The tool's text output, without the harness's diagnostics block. */
   readonly output: Option.Option<string>;
   readonly source: Option.Option<ToolSource>;
   readonly nestedCalls: ReadonlyArray<NestedCall>;
 }
 
-/** One entry of the transcript, before rows are derived. */
 export type TimelineEntry =
   | {
       readonly kind: "message";
@@ -167,44 +98,31 @@ export type TimelineEntry =
       readonly moreFiles: number;
     };
 
-/** How a turn ended, or that it is still running. */
 export type TurnStatus = "running" | "completed" | "interrupted" | "failed";
 
-/** One turn: a user message and the work and answers after it. */
 export interface TimelineTurn {
   readonly id: string;
   readonly userEntryId: Option.Option<EntryId>;
   readonly startedAt: number;
-  /** The latest end of an assistant message or a tool result; none before either exists. */
   readonly endedAt: Option.Option<number>;
   readonly status: TurnStatus;
-  /** A failed turn's error text: its last assistant message stopped with an error. */
   readonly error: Option.Option<string>;
 }
 
-/** The transcript of one thread, read from its view. */
 export interface Timeline {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly turns: ReadonlyArray<TimelineTurn>;
-  /** True while pi-durable has a run (`pi.live.run`). */
   readonly isWorking: boolean;
-  /** The running turn while working. */
   readonly activeTurnId: Option.Option<string>;
   readonly activeTurnStartedAt: Option.Option<number>;
 }
 
-/** The turn key of entries before any user message. */
 export const START_TURN_ID = "turn:start";
 
-/** A turn's key from its user entry. */
 export const turnIdOf = (entryId: number): string => `turn:${entryId}`;
 
-/** Milliseconds a turn took, when it has an end. */
 export const turnElapsedMs = (turn: TimelineTurn): Option.Option<number> =>
   Option.map(turn.endedAt, (end) => Math.max(0, end - turn.startedAt));
-
-// ---------------------------------------------------------------------------------------------
-// Decoding: entries are JSON the brain owns, so every message is decoded before it is read.
 
 const TextPart = Schema.Struct({
   type: Schema.Literal("text"),
@@ -238,7 +156,6 @@ const decodeAttachments = Schema.decodeUnknownOption(
   Schema.Struct({ attachments: Schema.Array(AttachmentRefSchema) })
 );
 
-/** The sender a `cairn.user` entry names (`CairnUserData.from`, the sender's login). */
 const decodeSender = Schema.decodeUnknownOption(
   Schema.Struct({ from: Schema.NonEmptyString })
 );
@@ -279,7 +196,6 @@ const ToolResultMessage = Schema.Struct({
 
 const decodeUser = Schema.decodeUnknownOption(UserMessage);
 
-/** The part of a `cairn.brief-answer` entry's data the transcript reads. */
 const BriefAnswerData = Schema.Struct({ started: Schema.Boolean });
 
 const decodeBriefAnswer = Schema.decodeUnknownOption(BriefAnswerData);
@@ -324,9 +240,6 @@ type ToolResultMessage = typeof ToolResultMessage.Type;
 const firstModel = (entry: Entry): Option.Option<unknown> =>
   Option.flatMap(Option.fromUndefinedOr(entry.model), Array.head);
 
-// ---------------------------------------------------------------------------------------------
-// Tool presentation inputs
-
 const JsonRecordSchema = Schema.Record(Schema.String, Schema.Json);
 
 const decodeRecord = Schema.decodeUnknownOption(JsonRecordSchema);
@@ -345,7 +258,6 @@ const stringField = (
 
 const EXECUTOR_PROXY = /^executor[_.](?:call|execute|search|describe|skills)$/u;
 
-/** The app an Executor path names: `tools.github.issues.list` gives `github`. */
 export const executorApp = (path: string): Option.Option<string> => {
   const parts = path.split(".").filter((part) => part !== "");
   const app = parts[0] === "tools" ? parts[1] : parts[0];
@@ -358,7 +270,6 @@ const sourceOfApp = (app: string): ToolSource => ({
   name: app,
 });
 
-/** The action a tool name stands for. */
 export const toolActionOf = (name: string): ToolAction => {
   switch (name) {
     case "bash": {
@@ -393,7 +304,6 @@ export const toolActionOf = (name: string): ToolAction => {
 
 const HARNESS_BLOCK = /\n?<harness>\n[\s\S]*?\n<\/harness>\s*$/u;
 
-/** A tool result's text, without the diagnostics block the harness appends. */
 const resultText = (result: ToolResultMessage): Option.Option<string> => {
   const text = Array.getSomes(result.content.map((part) => decodeText(part)))
     .map((part) => part.text)
@@ -518,9 +428,6 @@ const toolWork = (
   };
 };
 
-// ---------------------------------------------------------------------------------------------
-// User messages
-
 const SKILL_BLOCK =
   /^<skill name="(?<name>[^"]+)"[^>]*>[\s\S]*?<\/skill>(?<rest>[\s\S]*)$/u;
 
@@ -569,7 +476,6 @@ const readUserContent = (message: UserMessage): UserReading => {
 
     const pathLine = parseAttachmentPathLine(text.value.text);
 
-    // An image's path line follows the image itself, which already shows.
     if (Option.isSome(pathLine)) {
       if (pathLine.value.kind === "file") {
         attachmentNames.push(pathLine.value.name);
@@ -599,8 +505,6 @@ const readUserContent = (message: UserMessage): UserReading => {
   return { text: texts.join("\n\n"), images, attachmentNames, skills };
 };
 
-// The words the brain's inputs are written in (apps/server/src/brain/SubagentText.ts and
-// models/ResultTool.ts); `SubagentText.test.ts` holds these readings to the server's own renderers.
 const WAKE =
   /^Subagent "(?<title>[\s\S]*)" reported; its result is in the note above\.$/u;
 
@@ -613,13 +517,6 @@ const BRIEF_INSTRUCTION =
 const NUDGE =
   "Your brief asked for a typed result and you have not submitted one. Call submit_result now with your result and its divergence from the brief.";
 
-/**
- * What the transcript shows of an input the brain wrote: its words without the instructions meant
- * only for the model. A wake names the subagent row its result shows on (the model reads the
- * settlement note, which the transcript draws as that row), a question loses "Answer with
- * subagent_reply...", a typed child's brief its `submit_result` line, and the nudge says what Cairn
- * asked. Any other input shows as written.
- */
 export const brainInputText = (text: string): string => {
   const wake = WAKE.exec(text)?.groups?.title;
 
@@ -640,16 +537,11 @@ export const brainInputText = (text: string): string => {
   return text;
 };
 
-/** A brain input's reading: the words it shows. */
 const asBrainInput = (reading: UserReading): UserReading => ({
   ...reading,
   text: brainInputText(reading.text),
 });
 
-// ---------------------------------------------------------------------------------------------
-// The committed reading
-
-/** What one entry contributes, decoded once per entry object. */
 type EntryReading = Data.TaggedEnum<{
   User: {
     readonly entry: Entry;
@@ -669,7 +561,6 @@ type EntryReading = Data.TaggedEnum<{
   };
   Compaction: {
     readonly entry: Entry;
-    /** None for a plain reset, which records no message. */
     readonly at: Option.Option<number>;
     readonly reset: boolean;
   };
@@ -681,9 +572,7 @@ type EntryReading = Data.TaggedEnum<{
     readonly moreFiles: number;
     readonly userEntryId: Option.Option<number>;
   };
-  /** Display-only text the brain wrote into the transcript, such as why a launch failed. */
   Notice: { readonly entry: Entry; readonly text: string };
-  /** An entry the transcript does not show, by its kind. */
   Skip: { readonly kind: string };
 }>;
 
@@ -765,8 +654,6 @@ const readEntryUncached = (entry: Entry): EntryReading => {
       });
     }
 
-    // A brief that started nothing is told to the parent in the user's turn (an input, or a note
-    // while the parent was halted); Go's own answer is the subagent row's, so it is skipped.
     case BRIEF_ANSWER_ENTRY: {
       return Option.match(
         Option.flatMap(
@@ -814,7 +701,6 @@ const readEntry = (entry: Entry): EntryReading => {
   return reading;
 };
 
-/** One of the user's own prompts as a send carries it: its words, attachment ids and skills. */
 export interface UserPrompt {
   readonly entryId: number;
   readonly text: string;
@@ -822,11 +708,6 @@ export interface UserPrompt {
   readonly skills: ReadonlyArray<string>;
 }
 
-/**
- * The user's own prompts (`cairn.user` entries naming their sender) among `entries` past entry
- * `after`, newest first: what a queued send's own row is found by. It reads from the newest entry
- * back and stops at `after`, so it costs only the entries written since.
- */
 export const userPromptsAfter = (
   entries: ReadonlyArray<Entry>,
   after: number
@@ -863,7 +744,6 @@ const assistantText = (message: AssistantMessage): string =>
 const assistantEnd = (message: AssistantMessage): number =>
   message.timestamp + (message.durationMs ?? 0);
 
-/** The live run's state, from `pi.live`. */
 interface LiveReading {
   readonly running: boolean;
   readonly partial: Option.Option<AssistantMessage>;
@@ -914,7 +794,6 @@ const extendEnd = (turn: TurnBuilder, at: number) => {
   );
 };
 
-/** A committed answer decides whether its turn failed: the last one's stop reason wins. */
 const settleTurnError = (turn: TurnBuilder, message: AssistantMessage) => {
   turn.error =
     message.stopReason === "error"
@@ -922,7 +801,6 @@ const settleTurnError = (turn: TurnBuilder, message: AssistantMessage) => {
       : Option.none();
 };
 
-/** Turns an assistant message (committed or live) into its timeline entries. */
 const assistantEntries = (
   message: AssistantMessage,
   turn: TurnBuilder,
@@ -1081,9 +959,7 @@ const newTurn = (
 interface CommittedReading {
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly turns: ReadonlyArray<TurnBuilder>;
-  /** The result of every answered tool call, by call id. */
   readonly results: ReadonlyMap<string, ToolResultInput>;
-  /** Where in `entries` the tool calls with no result sit: live output is laid over these only. */
   readonly unanswered: ReadonlyArray<{
     readonly index: number;
     readonly callId: string;
@@ -1092,9 +968,6 @@ interface CommittedReading {
 
 const NO_SLOTS: LiveReading["slots"] = new Map();
 
-// The entries built from each committed reading, kept while what they read is unchanged, so a
-// commit (which re-reads every entry) hands back the same objects for every settled entry and
-// the rows built on them compare by reference. Readings are cached per entry (`readEntry`).
 const userEntries = new WeakMap<EntryReading, TimelineEntry>();
 
 const answerEntries = new WeakMap<
@@ -1112,13 +985,8 @@ const sameInputs = (
   left.length === right.length &&
   left.every((value, index) => value === right[index]);
 
-// One shared empty page, so a view with no older pages hits the memo by identity.
 const NO_OLDER: ReadonlyArray<Entry> = [];
 
-/**
- * Reads the committed entries. `running` decides how an unanswered tool call shows (stopped once
- * the run is over), so it is part of the cache key; its live output is laid over afterwards.
- */
 const readCommitted = (
   source: ReadonlyArray<Entry>,
   running: boolean
@@ -1129,13 +997,10 @@ const readCommitted = (
 
   for (const reading of decoded) {
     if (EntryReading.$is("ToolResult")(reading)) {
-      // The reading itself, cached per entry, so a call's result keeps its identity across reads.
       results.set(reading.result.toolCallId, reading);
     }
   }
 
-  // A turn is interrupted when a stop aborted one of its messages or tools; decided before its
-  // entries are built, because an unanswered call of an interrupted turn shows as stopped.
   const interruptedTurns = new Set<string>();
   let currentTurnId = START_TURN_ID;
 
@@ -1224,8 +1089,6 @@ const readCommitted = (
       extendEnd(owner, assistantEnd(found.message));
       owner.interrupted ||= found.message.stopReason === "aborted";
 
-      // What the entries read besides the message: their turn and place in it, each call's
-      // result, and (only while a call has none) whether that call shows stopped.
       const callResults = Array.getSomes(
         found.message.content.map((part) => decodeToolCall(part))
       ).map((call) => results.get(call.id));
@@ -1310,8 +1173,6 @@ const readCommitted = (
     },
 
     Checkpoint: (found) => {
-      // The turn of the user entry the run answered: the next turn may already have started when
-      // the capture lands. Older entries without it go to the newest turn.
       const owner = Option.getOrElse(
         Option.flatMap(found.userEntryId, (userEntryId) =>
           Option.fromUndefinedOr(
@@ -1336,7 +1197,6 @@ const readCommitted = (
     },
 
     Notice: (found) => {
-      // A notice has no time of its own: it follows the newest turn, as a failed row.
       const owner = currentTurn(0);
       const at = Option.getOrElse(owner.endedAt, () => owner.startedAt);
       const id = `notice:${found.entry.id}`;
@@ -1385,9 +1245,6 @@ const readCommitted = (
   return { entries, turns, results, unanswered };
 };
 
-// One-slot memo of the committed reading, keyed on the two pages' identities rather than their
-// concatenation (a new array every call) and not on the live tool output: streaming and tool
-// output change only `pi.live`, so most views share the previous view's entries.
 let lastCommitted:
   | {
       readonly older: ReadonlyArray<Entry>;
@@ -1419,10 +1276,6 @@ const committedReading = (
   return reading;
 };
 
-/**
- * The committed entries with each unanswered tool call's live output laid over it. Only those
- * calls get new objects, so every settled entry keeps its identity from view to view.
- */
 const withLiveOutput = (
   committed: CommittedReading,
   slots: LiveReading["slots"]
@@ -1453,10 +1306,6 @@ const freezeTurn = (turn: TurnBuilder, status: TurnStatus): TimelineTurn => ({
   error: turn.error,
 });
 
-/**
- * The transcript of a projected view: its committed entries (older pages first), the live partial
- * and running tools from `pi.live`, the turns, and whether a run is working.
- */
 export const entriesFromPi = (
   view: Pick<ConversationView, "entries" | "docs">,
   older: ReadonlyArray<Entry> = NO_OLDER
@@ -1471,8 +1320,6 @@ export const entriesFromPi = (
     lastBuilder !== undefined &&
     Option.isSome(live.partial)
   ) {
-    // A copy, so the cached committed turn keeps its count for the next view. The partial does not
-    // move the turn's end: a running turn's end is its last committed entry's.
     const scratch: TurnBuilder = { ...lastBuilder };
 
     entries.push(

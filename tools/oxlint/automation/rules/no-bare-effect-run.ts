@@ -1,10 +1,6 @@
-// Cairn's own rule, with no upstream (coding standard S43): code that a plain-JS framework calls
-// back into runs its Effects on the app's context, never on Effect's defaults.
-
 import { defineRule } from "@oxlint/plugins";
 import type { ESTree } from "@oxlint/plugins";
 
-/** The `Effect.run*` entry points that run on an empty context. Their `*With` forms take one. */
 const BARE_RUNS: ReadonlySet<string> = new Set([
   "runCallback",
   "runFork",
@@ -14,12 +10,10 @@ const BARE_RUNS: ReadonlySet<string> = new Set([
   "runSyncExit",
 ]);
 
-/** The forms that take a context: an empty one makes each the bare run under another name. */
 const CONTEXT_RUNS: ReadonlySet<string> = new Set(
   [...BARE_RUNS].map((name) => `${name}With`)
 );
 
-/** Cairn's runner over a context (`brain/Durable.ts`), which an empty context makes bare too. */
 const RUNNER_OF = "runnerOf";
 
 const importedName = (specifier: ESTree.ImportSpecifier) =>
@@ -27,19 +21,11 @@ const importedName = (specifier: ESTree.ImportSpecifier) =>
     ? specifier.imported.name
     : specifier.imported.value;
 
-/** The name of a non-computed member's property; none for a computed one. */
 const propertyOf = (node: ESTree.MemberExpression) =>
   !node.computed && node.property.type === "Identifier"
     ? node.property.name
     : undefined;
 
-/**
- * Bans `Effect.runPromise` and its bare siblings, called or passed on (`.then(Effect.runFork)`):
- * they run on Effect's default services, so a line logged inside leaves the events log and a span
- * has no tracer. A context form given `Context.empty()` (`Effect.runPromiseWith(Context.empty())`,
- * `runnerOf(Context.empty())`) is the same run under another name and is banned too. Entry points,
- * fixtures and tests are left out by `oxlint.config.ts`.
- */
 export const noBareEffectRunRule = defineRule({
   meta: {
     type: "problem",
@@ -55,15 +41,12 @@ export const noBareEffectRunRule = defineRule({
     },
   },
   createOnce(context) {
-    // Local names bound to Effect's `Effect` module, to the `effect` barrel as a namespace, to
-    // `Context`, bare runs imported by name, and context forms imported by name.
     const effectNames = new Set<string>();
     const barrelNames = new Set<string>();
     const contextNames = new Set<string>();
     const runNames = new Map<string, string>();
     const withNames = new Map<string, string>();
 
-    /** Whether `node` names Effect's `Effect` module: `Effect`, or `<barrel>.Effect`. */
     const isEffectModule = (node: ESTree.Expression) =>
       node.type === "Identifier"
         ? effectNames.has(node.name)
@@ -72,7 +55,6 @@ export const noBareEffectRunRule = defineRule({
           barrelNames.has(node.object.name) &&
           propertyOf(node) === "Effect";
 
-    /** Whether `node` is `Context.empty()`, through a named import or the barrel's namespace. */
     const isEmptyContext = (node: ESTree.Node | undefined) => {
       if (node?.type !== "CallExpression" || node.arguments.length > 0) {
         return false;
@@ -97,7 +79,6 @@ export const noBareEffectRunRule = defineRule({
             propertyOf(owner) === "Context";
     };
 
-    /** The context form or runner a call's callee names; none for any other call. */
     const contextRunOf = (callee: ESTree.Node): string | null => {
       if (callee.type === "Identifier") {
         return callee.name === RUNNER_OF
@@ -167,7 +148,6 @@ export const noBareEffectRunRule = defineRule({
           }
         }
       },
-      // `Effect.runPromise`, called or not: a reference handed on runs bare where it is called.
       MemberExpression(node) {
         const method = propertyOf(node);
 
@@ -179,7 +159,6 @@ export const noBareEffectRunRule = defineRule({
           context.report({ node, messageId: "bareRun", data: { method } });
         }
       },
-      // A bare run imported by name, wherever it is used.
       Identifier(node) {
         const method = runNames.get(node.name);
 

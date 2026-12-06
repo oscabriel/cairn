@@ -1,14 +1,3 @@
-// Roles retired from the brain store (ADR 0052). A store a brain wrote before the retirement, its
-// documents at their old versions and holding roles (`role`, role names where a spec goes, an
-// envelope's `roles`, a resolution's `role`, `via`, `skipped` and `family`, `roleOverrides`), opens
-// under today's definitions and reads as today's shapes: every document decodes with its protocol
-// schema (a document a client could not read fails the read), a role name reads as no model named, a
-// spec `role` held is the `model`, and the rest of each record is as it was; the spend feed, which
-// reads a workflow run's child threads from the ledger, reads them too. Each rewrite is safe to run
-// twice, and leaves a document already in today's shape as it is.
-//
-// Kept under `brain/`, where pi-durable may be imported in a test (S42).
-
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,7 +35,6 @@ import { WorkflowsDoc } from "./WorkflowsDoc.ts";
 
 const context = BACKGROUND_CONTEXT;
 
-/** A document definition as the brain before ADR 0052 had it: `kind` at `version`, no `migrate`. */
 const before = (kind: string, version: number) =>
   defineDoc<JsonObject>({
     kind,
@@ -75,7 +63,6 @@ const BUDGET = {
   warnAt: 0.8,
 };
 
-/** A role table binding, as `roleOverrides` held them. */
 const BINDING = {
   model: { provider: "opencode-go", modelId: "gpt-6-luna" },
   thinkingLevel: null,
@@ -83,7 +70,6 @@ const BINDING = {
   note: null,
 };
 
-/** A brief frozen before roles were removed, naming `role` and `model` as it did then. */
 const oldBrief = (role: string | null, model: JsonObject | null) => ({
   type: "brief",
   title: "Count the files",
@@ -111,7 +97,6 @@ const oldBrief = (role: string | null, model: JsonObject | null) => ({
   roleOverrides: {},
 });
 
-/** A workflow's launch frozen before roles were removed: call sites and an envelope keyed by role. */
 const OLD_LAUNCH = {
   type: "workflow",
   workflowId: "wf-7",
@@ -158,7 +143,6 @@ const OLD_LAUNCH = {
   roleOverrides: { "@judge": BINDING },
 };
 
-/** A version 2 record with `payload`, decided by the user, and `answer`. */
 const oldRecord = (
   id: string,
   tool: string,
@@ -227,13 +211,10 @@ const OLD_APPROVALS = {
   },
 };
 
-/** The thread whose conversation holds the old documents. */
 const OLD_THREAD = "01900000-0000-7000-8000-000000000001";
 
-/** The child thread a node of the old ledger ran. */
 const NODE_CHILD = "01900000-0000-7000-8000-000000000003";
 
-/** A ledger node written before roles were removed, naming `role`. */
 const oldNode = (id: string, role: string, childThreadId: string | null) => ({
   id,
   workflowId: "wf-7",
@@ -374,7 +355,6 @@ const OLD_GOAL = {
   closedBy: null,
 };
 
-/** Opens a Session over the store at `file`, runs `use`, and closes it. */
 const withSession = async <A>(
   file: string,
   use: (session: ReturnType<typeof createSession>) => Promise<A>
@@ -388,7 +368,6 @@ const withSession = async <A>(
   }
 };
 
-/** A store as the brain before ADR 0052 wrote it: one conversation holding every old document. */
 const writeOldStore = async (file: string): Promise<ConversationId> =>
   await withSession(
     file,
@@ -422,7 +401,6 @@ const writeOldStore = async (file: string): Promise<ConversationId> =>
       }, context)
   );
 
-/** Writes the old store in a fresh directory, runs `use` on its file, and removes it. */
 const withOldStore = async <A>(
   use: (file: string, conversation: ConversationId) => Promise<A>
 ): Promise<A> => {
@@ -445,10 +423,6 @@ const decodeSubagents = Schema.decodeUnknownSync(SubagentsDocument);
 
 const decodeGoal = Schema.decodeUnknownSync(GoalDocument);
 
-/**
- * Writes the old store, opens it under today's definitions, and reads every document as stored;
- * each must decode with its protocol schema, as a client reads it, or the read throws.
- */
 const readOldStore = async () =>
   await withOldStore(async (file, conversation) => {
     const read = await withSession(file, async (session) => ({
@@ -466,7 +440,6 @@ const readOldStore = async () =>
     return read;
   });
 
-/** A model judge that runs on the goal thread's model. */
 const THREAD_JUDGE: JudgeRefState = {
   kind: "model",
   spec: null,
@@ -481,7 +454,6 @@ describe("a store written before roles were retired", () => {
         const { approvals } = await readOldStore();
         const payloadOf = (id: string) => approvals?.items[id]?.payload;
 
-        // A `model` from before specs (a `ModelRef`) is named as one when `role` named none.
         assert.deepStrictEqual(
           ["brief-role", "brief-spec", "brief-ref"].map((id) => {
             const payload = payloadOf(id);

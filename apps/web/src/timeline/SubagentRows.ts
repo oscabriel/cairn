@@ -1,18 +1,3 @@
-// Subagent rows in the transcript, in the Stone look (plan 6C; surfaces note S4): each child a
-// parent spawned as one line (its status mark, its title, its state word, how long it ran), the
-// children one step spawned folded behind one line ("3 subagents", "1 working · 2 done") that dims
-// once none of them works, and at the top of a child's transcript the way back to its parent
-// ("Subagent of <parent>"). A started child's row is a link to its thread; the way back is a link
-// to the parent's. States come from client-logic's `SubagentRuntime.ts`, which reads a started
-// child's own shell row through the one thread-state function.
-//
-// Drawn by the transcript's row frame (`timeline/RowView.ts`) through the views this module
-// registers with `timeline/Subagents.ts` when the frame (`Frame.ts`) loads it. Every row is one line at 390 px and at least `--hit-target` tall on a coarse pointer; a
-// row's preview line shows from `sm` up.
-//
-// It writes its class strings itself, in the `ui` primitives' vocabulary (`Classes.ts`,
-// `Tone.ts`, `Disclosure.ts`).
-
 import type {
   SubagentRow,
   SubagentRowContext,
@@ -61,14 +46,12 @@ import "./timeline.css";
 
 type H = Html.H<Message>;
 
-/** `Classes.ts`'s type steps and medium weight, written here (see the header). */
 const SMALL = "text-(length:--text-small) leading-(--text-small-leading)";
 
 const UI = "text-(length:--text-ui) leading-(--text-ui-leading)";
 
 const WEIGHT_MEDIUM = "font-(--weight-medium)";
 
-/** `Tone.ts`'s inks, written here. */
 const TONE_TEXT: Readonly<Record<Tone, string>> = {
   neutral: "text-ink-2",
   accent: "text-accent-text",
@@ -78,7 +61,6 @@ const TONE_TEXT: Readonly<Record<Tone, string>> = {
   done: "text-tone-done",
 };
 
-/** A row: one line, a touch target on a coarse pointer, an inset focus ring. */
 const ROW =
   "group/subagent flex min-h-10 w-full min-w-0 items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1) text-start pointer-coarse:min-h-(--hit-target) outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-stroke-focus";
 
@@ -95,11 +77,9 @@ const STATUS_ICON: Readonly<
   warning: { node: TriangleAlert, name: "triangle-alert" },
 };
 
-/** A 16 px glyph, hidden from assistive technology like `Glyph.ts`'s. */
 const glyph = (h: H, node: IconNode, name: string) =>
   icon(h, node, name, "size-4 shrink-0");
 
-/** A status mark: the busy spinner turns only when motion is allowed. */
 const statusGlyph = (h: H, mark: StatusMark) =>
   h.span
     .attr("data-glyph", mark)
@@ -114,7 +94,6 @@ const LINK_ROW = classNames(
   "cursor-pointer hover:bg-select-1 data-hover:bg-select-1"
 );
 
-/** How long a child ran, once it ended with a start and an end. */
 const ranFor = (row: {
   readonly startedAt: Option.Option<number>;
   readonly completedAt: Option.Option<number>;
@@ -130,7 +109,6 @@ const meta = (h: H, text: Option.Option<string>) =>
     .class("shrink-0 tabular-nums text-ink-3", SMALL)
     .children(text.value);
 
-/** One child's line: its mark and title, its state word, how long it ran, and a link chevron. */
 const memberRow = (h: H, row: SubagentRow) => {
   const tone: Tone = toneOfThreadTone(row.label.tone);
 
@@ -170,7 +148,6 @@ const memberRow = (h: H, row: SubagentRow) => {
   };
 
   return Option.match(row.childThreadId, {
-    // No child yet (a brief waiting for Go) or never (a brief that ended): nothing to open.
     onNone: () =>
       h.div
         .attrs(hooks)
@@ -192,14 +169,12 @@ const memberRow = (h: H, row: SubagentRow) => {
   });
 };
 
-/** The rows of a group, from its links and the shell rows of its children. */
 const rowsOf = (
   item: SubagentsItem,
   context: SubagentRowContext
 ): ReadonlyArray<SubagentRow> =>
   item.links.map((link) => subagentRowOf(link, context));
 
-/** A group's tally tone: working while any member is live, else failed if one failed. */
 const groupTone = (summary: {
   readonly active: boolean;
   readonly failed: boolean;
@@ -211,7 +186,6 @@ const groupTone = (summary: {
   return summary.failed ? "failed" : "neutral";
 };
 
-/** The group's one line: how many, how they stand, and whether any still works (else it dims). */
 const groupView = (
   h: H,
   item: SubagentsItem,
@@ -250,7 +224,6 @@ const groupView = (
       meta(h, ranFor(subagentGroupTiming(rows)))
     );
 
-  // Nothing in it works and it is folded: the line steps back to the quiet ink.
   const dim = !summary.active && !item.expanded;
 
   return h.div
@@ -259,8 +232,6 @@ const groupView = (
     .attr("data-active", summary.active ? "true" : "false")
     .class("flex min-w-0 flex-col", dim && "text-ink-3")
     .children(
-      // The disclosure's header (`Disclosure.ts`): one line that keeps its height when it opens,
-      // its chevron turning in place, the tally at its end.
       h.button
         .attr("type", "button")
         .attr("data-testid", "subagent-group-toggle")
@@ -292,7 +263,6 @@ const groupView = (
     );
 };
 
-/** The way back: "Subagent of <parent>", one line, a link to the parent's thread. */
 const parentLinkView = (h: H, item: ParentLinkItem, shells: SubagentShells) => {
   const title = Option.getOrElse(shells.parentTitle, () => "its parent thread");
 
@@ -317,7 +287,6 @@ const parentLinkView = (h: H, item: ParentLinkItem, shells: SubagentShells) => {
     );
 };
 
-/** The views, for a scene test to draw without registering them. */
 export const subagentRowViews = {
   group: groupView,
   parentLink: parentLinkView,

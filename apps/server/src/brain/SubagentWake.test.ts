@@ -1,21 +1,3 @@
-// A subagent's wake over pi-durable with a held wake (ADR 0028): the scenarios in
-// `conformance/tuned/`, run on the pi-durable side only, since the scripted reporter decides a wake
-// and admits it in one critical section that nothing can split.
-//
-// - `two_children_one_wake`: two children settle together while their parent runs. The first
-//   reporter's wake is held between its decision and its submit, and the second reporter still
-//   leaves the waking to it: the parent gets one wake.
-// - `wake_after_parent_stop`: a reporter decides to wake its running parent, and the user stops
-//   the parent while the wake is held. The parent is not woken: it does not run again.
-// - `wake_after_idle_wake`: the parent is idle, so the first child's wake starts its run at once,
-//   and its reporter is held after that submit. A second child settles while that run goes on: its
-//   reporter does not leave the waking to a wake already submitted, so the parent runs again.
-// - `tell_after_parent_stop`: the user declines a brief while the parent is idle, then stops the
-//   parent while the tell is held before its submit. The tell lands as a note: the parent does not
-//   run again.
-//
-// Kept under `brain/`, where pi-durable may be imported in a test (S42).
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -30,13 +12,10 @@ import { parseTranscript } from "./conformance/Transcript.ts";
 
 const here = path.join(import.meta.dirname, "conformance", "tuned");
 
-/** How long a reporter holds a wake it decided on: long enough to land a stop or a second child. */
 const WAKE_DELAY_MILLIS = 300;
 
-/** How long a reporter that submitted its wake holds before it ends, in `wake_after_idle_wake`. */
 const WOKEN_DELAY_MILLIS = 1500;
 
-/** Runs `tuned/<name>.ndjson` on pi-durable with held wakes, failing the test with its failure. */
 const passes = (name: string, wokenDelayMillis = 0) =>
   Effect.gen(function* () {
     const scenario = Result.getOrThrow(

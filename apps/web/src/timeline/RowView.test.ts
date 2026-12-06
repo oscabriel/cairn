@@ -1,7 +1,3 @@
-// Scene tests for the user message row, the brain-input row and the pending row, rendered from a
-// thread's view through the transcript's own derivation and drawn by the row view, as the
-// thread page draws them.
-
 import { AttachmentId } from "@cairn/protocol/Ids";
 import { ConversationView, ProjectedImage } from "@cairn/protocol/Thread";
 import { describe, it } from "@effect/vitest";
@@ -19,10 +15,6 @@ const THREAD_ID = "01890a5d-ac96-774b-bcce-b302099a8057";
 
 const [AttachmentImageRef] = ProjectedImage.fields.ref.members;
 
-/**
- * Entry 1563 of the live store as the wire projects it: one photo (pointing at its attachment), the
- * words typed with it, and the brain's path line.
- */
 const photoTurn = Schema.decodeSync(ConversationView)({
   conversation: { id: 1 },
   entries: [
@@ -97,7 +89,6 @@ const userRow = (view: ConversationView): ListItem => {
   return row;
 };
 
-/** A wake and the brief that starts a child, as the brain writes them: `pi.user` entries. */
 const brainInputs = Schema.decodeSync(ConversationView)({
   conversation: { id: 1 },
   entries: [
@@ -145,7 +136,6 @@ const pendingRow = (sent = false): ListItem => {
   return item;
 };
 
-/** A scene of `item` drawn by the row view, as the transcript draws it. */
 const sceneOf = (item: ListItem) =>
   HtmlScene.make(
     rowScene((h) =>

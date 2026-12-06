@@ -1,10 +1,3 @@
-// The request card's Commands: settling a request (`thread.respond`), asking what the models a
-// brief or a launch names resolve to (`models.check`), and the three pauses the card waits out (a
-// single pick's advance, a question card's undo window, and the composer's typing pause). The two
-// calls are `Command.Service`s whose Layers capture the live connection, so the card requires only
-// these Commands; the pauses need nothing beyond the clock. Every read of the client goes through
-// `withBoundary` (T19).
-
 import { COMPOSER_TYPING_IDLE_MS } from "@cairn/client-logic/ComposerTypingGuard";
 import { ApprovalId, ThreadId } from "@cairn/protocol/Ids";
 import { ApprovalDecision, LaunchEdits } from "@cairn/protocol/Policy";
@@ -16,24 +9,19 @@ import { callFailureText } from "../connection/Failure.ts";
 import { RequestCardMessage } from "./Message.ts";
 import { CardAnswer } from "./Model.ts";
 
-/** The pause after a single pick before the card moves to the next question (t3code's). */
 export const ADVANCE_MS = 200;
 
-/** How long an answer to a question card can be taken back before it is sent. */
 export const UNDO_MS = 3000;
 
-/** What settling one request sends. */
 export const RespondToRequestArgs = Schema.Struct({
   threadId: ThreadId,
   approvalId: ApprovalId,
   decision: ApprovalDecision,
   reason: Schema.Option(Schema.String),
   answers: Schema.Option(Schema.Array(CardAnswer)),
-  /** The budget the user set on a brief's or a launch's card, with Go (ADR 0047). */
   launch: Schema.Option(LaunchEdits),
 });
 
-/** Asks the brain to settle one request. */
 export class RespondToRequest extends Command.Service<RespondToRequest>()(
   "cairn/card/RespondToRequest",
   {
@@ -73,7 +61,6 @@ export class RespondToRequest extends Command.Service<RespondToRequest>()(
   );
 }
 
-/** Asks the brain what the models a brief or a launch names resolve to now. */
 export class CheckModels extends Command.Service<CheckModels>()(
   "cairn/card/CheckModels",
   {
@@ -118,17 +105,12 @@ export class CheckModels extends Command.Service<CheckModels>()(
   );
 }
 
-/**
- * The pause after a single pick. A later pick makes this pause stale (`timer`), so a new one
- * switches the earlier out.
- */
 export const WaitToAdvanceArgs = Schema.Struct({
   approvalId: ApprovalId,
   index: Schema.Int,
   timer: Schema.Int,
 });
 
-/** Waits out the pause after a single pick (`WaitToAdvanceArgs`). */
 export const WaitToAdvance = Command.make(
   "WaitToAdvance",
   { args: WaitToAdvanceArgs, mode: "switch" },
@@ -139,7 +121,6 @@ export const WaitToAdvance = Command.make(
     )
 );
 
-/** Waits out a question card's undo window; an Undo makes it stale, as `WaitToAdvance`. */
 export const WaitToSend = Command.make(
   "WaitToSend",
   { args: { approvalId: ApprovalId, timer: Schema.Int }, mode: "switch" },
@@ -150,10 +131,8 @@ export const WaitToSend = Command.make(
     )
 );
 
-/** The pause after a keystroke in the composer; a later keystroke switches it out. */
 export const WaitTypingPauseArgs = Schema.Struct({ timer: Schema.Int });
 
-/** Waits out the composer's typing pause (`WaitTypingPauseArgs`). */
 export const WaitTypingPause = Command.make(
   "WaitTypingPause",
   { args: WaitTypingPauseArgs, mode: "switch" },
@@ -164,10 +143,8 @@ export const WaitTypingPause = Command.make(
     )
 );
 
-/** Every request card Command that reaches the brain. */
 export type RequestCardCommands = RespondToRequest | CheckModels;
 
-/** The request card's Command Layers over the live connection. */
 export const requestCardCommandLayers: Layer.Layer<
   RequestCardCommands,
   never,

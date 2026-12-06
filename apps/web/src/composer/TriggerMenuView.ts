@@ -1,10 +1,3 @@
-// The composer's `/`, `@` and `$` menu (plan look track L7): classic's menu
-// (`composer/TriggerMenu.ts`, which keeps its contents, keys and picking) drawn in the Stone look
-// as a drawer above the box, in the page's flow (the box moves down to make room, so nothing hangs
-// outside the lane). Each item is one row at least `--hit-target` tall on a coarse pointer;
-// its name and description share the row, and each truncates with an ellipsis rather than
-// spilling, so a narrow phone shows "/model  Switch response mo…" and never a sideways scroll.
-
 import type { ComposerTriggerKind } from "@cairn/client-logic/ComposerTrigger";
 import { Option } from "effect";
 import type { Html } from "effect/ui/html";
@@ -72,7 +65,6 @@ const itemRow = (item: MenuItem, isActive: boolean, h: H) =>
         .children(item.description)
     );
 
-/** The open menu's list, or what it says when nothing matches. */
 const menuBody = (contents: MenuContents, h: H) =>
   contents.items.length > 0
     ? h.div
@@ -98,7 +90,6 @@ const menuBody = (contents: MenuContents, h: H) =>
         .class(`px-(--space-4) py-(--space-3) text-ink-2 ${TYPE.small}`)
         .children(emptyText(contents));
 
-/** The drawer above the box while a `/`, `@` or `$` menu is open. */
 export const triggerMenuView = (model: Model, h: H) =>
   Option.match(menuContents(model), {
     onNone: () => null,

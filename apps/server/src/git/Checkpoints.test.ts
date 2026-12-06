@@ -1,8 +1,3 @@
-// J5 with real git: capture leaves the user's repository as it was, captures run concurrently, the
-// refs are durable and private, `diff.turn` equals a hand-computed diff, files HEAD's movement
-// explains are filtered out, the output cap marks its cut, and no scratch index survives an
-// interrupted capture. Also the capture service's idempotency and the pure helpers.
-
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -75,7 +70,6 @@ const commitAll = (cwd: string, message: string) =>
     yield* sh(cwd, [...COMMIT_OPTIONS, "commit", "--quiet", "-m", message]);
   });
 
-/** A repository on `main` with `a.txt` committed and `.gitignore` ignoring `*.log`. */
 const makeRepo = Effect.fn("test.makeRepo")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
@@ -92,10 +86,8 @@ const makeRepo = Effect.fn("test.makeRepo")(function* () {
 const sha256 = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** What capture must not change: HEAD, the branch, the real index and the status. */
 const repoState = Effect.fn("test.repoState")(function* (repo: string) {
   const fs = yield* FileSystem.FileSystem;
-  // status first: it may refresh the index's stat data, which is not capture's doing.
   const status = yield* sh(repo, ["status", "--porcelain", "-uall"]);
   const index = sha256(yield* fs.readFile(path.join(repo, ".git", "index")));
   const head = yield* sh(repo, ["rev-parse", "HEAD"]);
@@ -111,7 +103,6 @@ const scratchFiles = Effect.fn("test.scratchFiles")(function* (repo: string) {
   return names.filter((name) => name.startsWith(SCRATCH_INDEX_PREFIX));
 });
 
-/** Where the interrupting git stops a capture: after the scratch index was written. */
 const cut = (args: ReadonlyArray<string>) => args.includes("write-tree");
 
 const captureTurn = (
@@ -137,7 +128,6 @@ describe("Checkpoints with real git", () => {
         const fs = yield* FileSystem.FileSystem;
         const { repo } = yield* makeRepo();
 
-        // Staged, unstaged, untracked, ignored and an embedded repository with no commit.
         yield* fs.writeFileString(path.join(repo, "staged.txt"), "staged\n");
         yield* sh(repo, ["add", "staged.txt"]);
         yield* fs.writeFileString(path.join(repo, "a.txt"), "one\nchanged\n");
@@ -289,7 +279,6 @@ describe("Checkpoints with real git", () => {
       Effect.scoped,
       Effect.provide(
         Checkpoints.layerNoDeps.pipe(
-          // A git that is interrupted at write-tree, after the scratch index was written.
           Layer.provide(
             Layer.effect(
               Git,
@@ -371,10 +360,6 @@ describe("Checkpoints with real git", () => {
   );
 });
 
-/**
- * Records every entry write, as the harness would keep the first per request id. While `lost` is
- * true a write fails, as one cut off by a kill would.
- */
 const recordedEntries = Effect.gen(function* () {
   const written = yield* Ref.make<
     ReadonlyArray<{ requestId: string; data: CheckpointEntryData }>
@@ -471,7 +456,6 @@ describe("turn diffs and the capture service", () => {
 
           const zero = yield* capture.runStarted(threadId, "7");
           assert.isTrue(Option.isSome(zero));
-          // A second start (a resumed run) captures nothing.
           assert.isTrue(
             Option.isNone(yield* capture.runStarted(threadId, "7"))
           );
@@ -525,7 +509,6 @@ describe("turn diffs and the capture service", () => {
             "",
           ].join("\n");
 
-          // git abbreviates object ids to at least 7 characters; compare with the ids cut to 7.
           assert.strictEqual(
             result.diff.replaceAll(
               /^index (?<from>[0-9a-f]+)\.\.(?<to>[0-9a-f]+)/gmu,
@@ -543,7 +526,6 @@ describe("turn diffs and the capture service", () => {
 
           assert.strictEqual(full.diff, result.diff);
 
-          // The entry for turn 1 was written once, with the card's files.
           const entries = yield* Ref.get(written);
 
           assert.deepStrictEqual(
@@ -555,7 +537,6 @@ describe("turn diffs and the capture service", () => {
             { path: "b.txt", additions: 1, deletions: 0 },
           ]);
           assert.strictEqual(entries[0]?.data.turn, 1);
-          // The user entry the run answered places the card in its turn.
           assert.strictEqual(entries[0]?.data.userEntryId, 42);
 
           const missing = yield* diffs
@@ -583,8 +564,6 @@ describe("turn diffs and the capture service", () => {
         const threadId = yield* threadIn(projectId, 2);
 
         yield* capture.runStarted(threadId, "1");
-        // Mid-turn, a pull lands upstream.txt (HEAD moves to a commit made before the turn began)
-        // while the agent edits a.txt.
         yield* fs.writeFileString(path.join(repo, "upstream.txt"), "pulled\n");
         yield* sh(repo, ["add", "upstream.txt"]);
         yield* Git.use((git) =>
@@ -687,14 +666,12 @@ describe("turn diffs and the capture service", () => {
         const fs = yield* FileSystem.FileSystem;
         const stale = path.join(repo, ".git", `${SCRATCH_INDEX_PREFIX}killed`);
 
-        // The thread row has no completed run: nothing to capture.
         yield* capture.repair;
         assert.deepStrictEqual(
           yield* checkpoints.list(repo, checkpointRefsOf(threadId)),
           []
         );
 
-        // A run completed while the brain was going down, and a capture was killed mid-way.
         const row = yield* rows.get(threadId);
         const now = yield* DateTime.now;
 
@@ -714,7 +691,6 @@ describe("turn diffs and the capture service", () => {
 
         yield* fs.writeFileString(stale, "x");
 
-        // A thread with no checkpoints predates them: the sweep runs, the capture does not.
         yield* capture.repair;
         assert.deepStrictEqual(yield* scratchFiles(repo), []);
         assert.deepStrictEqual(
@@ -723,7 +699,6 @@ describe("turn diffs and the capture service", () => {
         );
         assert.deepStrictEqual(yield* Ref.get(written), []);
 
-        // Once the thread has its baseline, a missed run end is captured once.
         yield* capture.runStarted(threadId, "1");
         yield* fs.writeFileString(stale, "x");
         yield* capture.repair;
@@ -766,7 +741,6 @@ describe("turn diffs and the capture service", () => {
           yield* capture.runStarted(threadId, "1");
           yield* fs.writeFileString(path.join(repo, "a.txt"), "one\ntwo\n");
 
-          // The run ends and the projector commits it; the end ref lands, its entry does not.
           const completedAt = yield* DateTime.now;
           const row = yield* rows.get(threadId);
 
@@ -786,7 +760,6 @@ describe("turn diffs and the capture service", () => {
           yield* capture.runEnded(threadId, "1", Option.some(9));
           assert.deepStrictEqual(yield* Ref.get(written), []);
 
-          // The next boot.
           yield* Ref.set(lost, false);
           yield* capture.repair;
 
@@ -832,14 +805,10 @@ describe("the boot repair after a kill before the run end was projected", () => 
           yield* capture.runStarted(threadId, "1");
           yield* fs.writeFileString(path.join(repo, "a.txt"), "one\ntwo\n");
 
-          // The end ref lands, its entry does not, and the brain dies before the projector
-          // commits the run's end.
           yield* Ref.set(lost, true);
           yield* capture.runEnded(threadId, "1", Option.some(9));
           assert.deepStrictEqual(yield* Ref.get(written), []);
 
-          // Boot 1 skips the thread (its run is still active); its reconcile stamps the run end
-          // with the boot's time, later than the end ref.
           const stampedAt = DateTime.add(yield* DateTime.now, { seconds: 5 });
           const row = yield* rows.get(threadId);
 
@@ -855,7 +824,6 @@ describe("the boot repair after a kill before the run end was projected", () => 
             });
           }
 
-          // Boot 2.
           yield* Ref.set(lost, false);
           yield* capture.repair;
 
@@ -905,7 +873,6 @@ describe("checkpoint helpers", () => {
     assert.isFalse(missedRunEnd(captured, 20_999));
     assert.isTrue(missedRunEnd(captured, 21_000));
     assert.isTrue(missedRunEnd([commitAt(0, 10, "start", "1")], 5000));
-    // A thread with no checkpoints predates the feature: boot never repairs it.
     assert.isFalse(missedRunEnd([], 5000));
   });
 

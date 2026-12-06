@@ -1,8 +1,3 @@
-// The login RPCs over the stubs, as `Handlers.ts` layers them: a provider other than Codex is
-// `InvalidInput` on `provider`, a second sign-in is `Conflict`, and a brain without Cairn's OAuth
-// store answers the stream with one `Failed` step and `providers.logout` with `Unavailable`. The
-// health reset that follows a sign-in or a logout is `CodexLogin`'s, tested in CodexLogin.test.ts.
-
 import type { LoginProgress } from "@cairn/protocol/Models";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { assert, describe, it } from "@effect/vitest";
@@ -22,13 +17,11 @@ const handlersWith = (login: Layer.Layer<CodexLogin, never, ModelHealth>) =>
     Layer.provideMerge(ViewerTest)
   );
 
-/** A sign-in that is always busy, to see the conflict's translation. */
 const BusyLogin = Layer.mock(CodexLogin)({
   start: Stream.fail(new CodexLoginBusy({ message: "busy" })),
   cancel: Effect.succeed(false),
 });
 
-/** A step's tag, or a failure's reason. */
 const labelOf = (step: LoginProgress) =>
   Predicate.isTagged(step, "Failed") ? step.reason : step._tag;
 
@@ -65,7 +58,6 @@ describe("the login RPCs", () => {
           assert.deepStrictEqual(loggedOut.field, Option.some("provider"));
         }
 
-        // Nothing to cancel is not an error.
         yield* client["providers.login.cancel"]({ provider: "opencode-go" });
       })
     )

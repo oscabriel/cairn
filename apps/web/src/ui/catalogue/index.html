@@ -1,6 +1,4 @@
 <!doctype html>
-<!-- The look catalogue, for the look rounds. Served by the Vite dev server only, at /__look
-     (vite.config.ts); the production build's single entry is apps/web/index.html. -->
 <html lang="en" style="font-size: 16px; -webkit-font-smoothing: antialiased">
   <head>
     <meta charset="UTF-8" />
@@ -10,11 +8,6 @@
     />
     <title>Look catalogue</title>
     <style>
-      /*
-       * The full layer order, declared before styles.css's own: catalogue.css's classes rank above
-       * preflight (`base`), so its margins and padding hold, and below the client's utilities, so a
-       * plain one built here again never beats a variant the client built.
-       */
       @layer theme, base, components, catalogue, utilities;
 
       html,

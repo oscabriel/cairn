@@ -1,29 +1,3 @@
-// The view the conformance suite judges: the client's projected thread view reduced to what the
-// seam's contract promises, so two implementations with different ids, timestamps, prompt deltas
-// and bookkeeping can be held to the same expectations.
-//
-// - `transcript`: the visible entries in order (hidden placeholders left out), each with its kind,
-//   role, text, tool calls, tool name, error flag and image count. A text past 8192 characters is
-//   written as its head, its length and its tail (`normalizeText`).
-// - `queue`: queued inputs with their mode and text; `queueLength`.
-// - `running`: whether `pi.live` has a run.
-// - `approvals`: approval records by age, with their status and tool; `pendingApprovals`.
-// - `decisions`: the same records' status, who decided (the `decidedBy` kind) and the reason.
-// - `model` and `thinkingLevel`: the thread's model and level, as its `pi.agent` holds them.
-// - `subagents`: on a parent with children only, each child's registry status, its settlements,
-//   the last one delivered, where its questions to the parent stand and the model its dispatch
-//   record names, by thread id.
-// - `escalations`: on a parent with escalated child questions only, each `cairn.escalations`
-//   entry's status and why it reached the user, oldest first.
-//
-// A named device's view (`normalizeDeviceView`) adds what its client reads from the records
-// through `PendingRequests`: `card`, the requests the card offers in order (tool, body, "i/N"),
-// and `lines`, each settled record's transcript line (status, words, a question's answers).
-//
-// The seam's reads are judged in the same terms: a history page's or a full entry's entries as
-// `transcript` holds them (`normalizeEntries`, `normalizeEntry`), and `inspect`'s states by thread
-// alias (`normalizeInspection`).
-
 import {
   approvalRecordsOf,
   pendingRequests,
@@ -45,20 +19,13 @@ const isRecord = (value: Json | undefined): value is Schema.JsonObject =>
 const isList = (value: Json | undefined): value is Schema.JsonArray =>
   Array.isArray(value);
 
-/** Texts longer than this are written short: far past any scenario's ordinary text. */
 const LONG_TEXT_CHARS = 8192;
 
-/**
- * A text as expectations and goldens write it: whole, or, past `LONG_TEXT_CHARS`, its first 16
- * characters, its length and its last 40, so a text cut for the wire (which ends with the
- * truncation marker) and a whole one read differently without either being written out.
- */
 export const normalizeText = (text: string) =>
   text.length <= LONG_TEXT_CHARS
     ? text
     : `${text.slice(0, 16)}…[${String(text.length)} chars]…${text.slice(-40)}`;
 
-/** Text blocks of a content value, joined; a plain string is its own text. */
 const textOf = (content: Json | undefined): string => {
   if (Predicate.isString(content)) {
     return normalizeText(content);
@@ -95,7 +62,6 @@ const toolCallsOf = (content: Json | undefined) =>
       )
     : [];
 
-/** One entry as the view's `transcript` holds it; `thread.entry`'s read is judged this way too. */
 export const normalizeEntry = (entry: Entry): Json => {
   const message = Option.fromUndefinedOr(entry.model?.[0]).pipe(
     Option.filter(isRecord)
@@ -129,15 +95,12 @@ export const normalizeEntry = (entry: Entry): Json => {
   };
 };
 
-/** The visible entries of a list, hidden placeholders left out. */
 export const visibleEntries = (entries: ReadonlyArray<Entry>) =>
   entries.filter((entry) => entry.kind !== HIDDEN_ENTRY_KIND);
 
-/** Entries as the view's `transcript` holds them: the visible ones, normalized. */
 export const normalizeEntries = (entries: ReadonlyArray<Entry>) =>
   visibleEntries(entries).map(normalizeEntry);
 
-/** The fields of a normalized view. */
 const viewFields = (view: ConversationView) => {
   const transcript = normalizeEntries(view.entries);
 
@@ -180,7 +143,6 @@ const viewFields = (view: ConversationView) => {
   const agent = view.docs["pi.agent"];
   const registry = view.docs["cairn.subagents"];
 
-  // A parent's children, by thread id: where each stands and how many results reached the parent.
   const subagents =
     isRecord(registry) && isRecord(registry.items)
       ? Object.values(registry.items)
@@ -194,7 +156,6 @@ const viewFields = (view: ConversationView) => {
             status: item.status ?? null,
             settlements: isList(item.settlements) ? item.settlements.length : 0,
             delivered: item.delivered ?? null,
-            // Where each of its questions to the parent stands, sorted: ids differ by harness.
             questions: isRecord(item.questions)
               ? Object.values(item.questions)
                   .map((question) =>
@@ -215,8 +176,6 @@ const viewFields = (view: ConversationView) => {
 
   const index = view.docs["cairn.escalations"];
 
-  // A parent's escalated child questions, oldest first: where each stands and why it reached the
-  // user. Ids and times differ by harness.
   const escalations =
     isRecord(index) && isRecord(index.items)
       ? Object.values(index.items)
@@ -230,7 +189,6 @@ const viewFields = (view: ConversationView) => {
           }))
       : [];
 
-  // A parent's own fields lead, present only on a parent that has them.
   const fields: Record<string, Json> = {};
 
   if (subagents.length > 0) {
@@ -260,10 +218,8 @@ const viewFields = (view: ConversationView) => {
   };
 };
 
-/** The normalized view of a client's projected view. */
 export const normalizeView = (view: ConversationView): Json => viewFields(view);
 
-/** A named device's normalized view: the thread's, with its card and settled lines. */
 export const normalizeDeviceView = (view: ConversationView): Json => {
   const records = approvalRecordsOf(view.docs["cairn.approvals"]);
 
@@ -285,12 +241,6 @@ export const normalizeDeviceView = (view: ConversationView): Json => {
   return { ...viewFields(view), card, lines };
 };
 
-/**
- * `inspect`'s states as an `expect_inspect` line writes them: one per thread in `rank` order, with
- * whether a run is live, the queue's length, the pending records oldest first and, only when the
- * newest run failed with no run since, its failure's class. Ids and times differ by harness, so a
- * thread is named by its alias and a record by its kind, route and origin.
- */
 export const normalizeInspection = (
   states: ReadonlyArray<LiveThreadState>,
   aliasOf: (threadId: ThreadId) => string,
@@ -321,7 +271,6 @@ export const normalizeInspection = (
       });
     });
 
-/** The ids of pending approvals in a client's view, oldest first. */
 export const pendingApprovalIds = (view: ConversationView) => {
   const approvalsDoc = view.docs["cairn.approvals"];
 
@@ -336,20 +285,12 @@ export const pendingApprovalIds = (view: ConversationView) => {
     .flatMap((record) => (Predicate.isString(record.id) ? [record.id] : []));
 };
 
-/**
- * The entry kinds the seam reports as MessageCommitted when committed: user and assistant messages,
- * as `CommitFeed.ts` lists them.
- */
 export const COMMITTED_MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "pi.user",
   "cairn.user",
   "pi.assistant",
 ]);
 
-/**
- * The status of each record of a `cairn.*` document with `items` (`cairn.approvals`,
- * `cairn.subagents`) in a client's view, by the record's `key` field.
- */
 export const statusesIn = (
   view: ConversationView,
   kind: string,
@@ -373,7 +314,6 @@ export const statusesIn = (
   );
 };
 
-/** The value at `path`; negative indices count from the end. None when it does not resolve. */
 export const valueAt = (
   value: Json,
   path: ReadonlyArray<string | number>
@@ -409,7 +349,6 @@ export const valueAt = (
   return Option.some(current);
 };
 
-/** Structural equality of JSON values. */
 export const jsonEquals = (a: Json, b: Json): boolean => {
   if (isList(a) && isList(b)) {
     return (
@@ -433,7 +372,6 @@ export const jsonEquals = (a: Json, b: Json): boolean => {
   return a === b;
 };
 
-/** True when every field `expected` names is in `actual` with a matching value. */
 export const jsonContains = (expected: Json, actual: Json): boolean => {
   if (isRecord(expected)) {
     return (

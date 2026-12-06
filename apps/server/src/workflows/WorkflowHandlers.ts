@@ -1,9 +1,3 @@
-// `workflow.list`: the saved recipes a thread can launch (`Recipes`), the built-in ones and, given a
-// project, the project's own from its root. `workflow.stop` and `workflow.stopNode` (ADR 0012 as
-// amended, workflows note W6): thin handlers over `WorkflowStops`, which aborts the script call or
-// the node's task and answers once the stop is marked. A stop of an ended workflow or node succeeds
-// and changes nothing.
-
 import { NotFound, Unavailable } from "@cairn/protocol/Errors";
 import type { ProjectId } from "@cairn/protocol/Ids";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
@@ -13,7 +7,6 @@ import { Projects } from "../projects/Projects.ts";
 import { Recipes } from "./recipes/Recipes.ts";
 import { WorkflowStops } from "./WorkflowStop.ts";
 
-/** The handlers, for the handler group and for tests that call them directly. */
 export const workflowHandlers = Effect.gen(function* () {
   const recipes = yield* Recipes;
   const projects = yield* Projects;
@@ -56,10 +49,6 @@ export const workflowHandlers = Effect.gen(function* () {
   };
 });
 
-/**
- * The workflow handlers, served through `rpc/Handlers.ts`. Needs `Recipes`, `Projects`
- * and `WorkflowStops`.
- */
 export const WorkflowHandlers = {
   layer: Layer.mergeAll(
     CairnRpcs.toLayerHandler(

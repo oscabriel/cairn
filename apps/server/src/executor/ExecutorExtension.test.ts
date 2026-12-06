@@ -1,7 +1,3 @@
-// The five proxies inside pi-durable: offered to code mode only (never to the model), and a code
-// mode script's `executor_call` running through the approval sandwich against the fake Executor,
-// with the `cairn.approvals` record left `done` and nothing for the boot sweep.
-
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -91,13 +87,11 @@ const isRunEnd = Predicate.isTagged("RunTerminal");
 
 const isRequest = Schema.is(RuntimeRequestUpdated);
 
-/** A code mode script that runs `code` as one Executor program and prints what it answered. */
 const script = (code: string) =>
   `const ran = await tools.executor_execute({ code: ${JSON.stringify(code)} });\ntext(JSON.stringify(ran));`;
 
 const thread = ThreadId.make("0190f0c0-0000-7000-8000-00000000e001");
 
-/** A scripted answer; the faux provider stamps its own api, provider and model on it. */
 const answer = (
   content: AssistantMessage["content"],
   stopReason: AssistantMessage["stopReason"]
@@ -297,7 +291,6 @@ describe("the Executor extension", () => {
 
         const request = Option.getOrThrow(yield* Fiber.join(asked));
 
-        // Nothing reached Executor while the program waited for the user.
         assert.strictEqual(fake.calls("execute").length, 0);
 
         yield* seam.respond(supervised, request.id, {

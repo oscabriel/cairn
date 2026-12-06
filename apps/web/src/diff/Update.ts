@@ -1,8 +1,3 @@
-// The diff panel's update, as plain functions of its Model, a message and its props, which
-// `DiffPanelComponent` (`View.ts`) applies: each returns the next Model, the Commands to run and the
-// Events for the thread page. Every request bumps `version`, so a slow answer for a scope or a turn
-// the user already left is dropped. Props naming another opening start the panel over there.
-
 import { Option } from "effect";
 import { UiStruct } from "effect/ui";
 import type { Command } from "effect/ui";
@@ -12,10 +7,8 @@ import { DiffPanelEvents, DiffPanelMessage } from "./Message.ts";
 import { DiffLoad, openingOf, sameOpening } from "./Model.ts";
 import type { DiffOpening, DiffPanelModel, DiffPanelProps } from "./Model.ts";
 
-/** A Command the panel runs. */
 export type DiffCommand = Command.Command<DiffPanelMessage, FetchDiff>;
 
-/** One step of the panel: its next Model, the Commands to run, and the Events for its parent. */
 export interface DiffStep {
   readonly model: DiffPanelModel;
   readonly commands: ReadonlyArray<DiffCommand>;
@@ -28,7 +21,6 @@ const stay = (model: DiffPanelModel): DiffStep => ({
   events: [],
 });
 
-/** Asks for the patch of the panel's opening with its current scope and whitespace switch. */
 const refetch = (model: DiffPanelModel): DiffStep => {
   const version = model.version + 1;
 
@@ -47,7 +39,6 @@ const refetch = (model: DiffPanelModel): DiffStep => {
   };
 };
 
-/** The panel at `opening`, its whitespace switch `ignoreWhitespace`, asking for the patch. */
 const openAt = (
   opening: DiffOpening,
   ignoreWhitespace: boolean,
@@ -67,7 +58,6 @@ const openAt = (
     highlightedCode: from.highlightedCode,
   });
 
-/** The panel as it mounts: at its props' opening, asking for the patch (version 1). */
 export const initFromProps = (props: DiffPanelProps): DiffStep =>
   openAt(openingOf(props), props.ignoreWhitespace, {
     version: 0,
@@ -75,7 +65,6 @@ export const initFromProps = (props: DiffPanelProps): DiffStep =>
     highlightedCode: 0,
   });
 
-/** The diff panel's update. */
 export const update = (
   model: DiffPanelModel,
   message: DiffPanelMessage,

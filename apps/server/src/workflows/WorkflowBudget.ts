@@ -1,45 +1,3 @@
-// A workflow's budget and meter (ADR 0036, workflows note W5, "Budgets and meters"): what a run
-// spent, where it stands against the budget its launch granted, the admission check every node
-// makes, the soft and hard lines, the reactor that acts on them and the stopper task it creates.
-//
-// - **Spend** is summed over every node's child conversation, from the child itself: tokens from
-//   its `pi.usage` totals, dollars priced one response at a time from its `pi.assistant` entries
-//   (a tier is chosen by one request's input, so a sum is never priced; ADR 0036). A response that
-//   recorded a cost keeps it; one that did not (the Claude bridge) is priced from the catalog, the
-//   bridge at its `anthropic` twin's list price; a model with no price adds its tokens to
-//   `unpricedTokens`, never zero dollars. Tokens `pi.usage` holds that no response accounts for (a
-//   compaction) are unpriced too. A node's subtree is its child alone: a node's child has no
-//   delegating tool (`nodeChildTools`), so nothing hangs below it.
-// - **The meter** is recomputed inside a commit of the launching conversation: in the reserve
-//   commit of every node (so admission reads the meter of that instant), in every settle, and by a
-//   running node while its child answers, on each `pi.usage` change of that child and at the
-//   minutes line, at most once a second per workflow. It writes `spent` only when it moved.
-// - **The lines.** The budget is the launch's (the answer's edit when the user changed it), raised
-//   by each accepted `budget_raise` record of this workflow. `maxTokens` counts every token,
-//   `maxListMicros` priced tokens only, `maxTurns` model responses over every node, `maxMinutes`
-//   time since the workflow began. The first commit whose meter reaches `warnAt` of any limit sets
-//   `softAt` and emits `workflow.budget.soft`; the first whose meter reaches a limit sets `spentAt`
-//   and emits `workflow.budget.spent`, in the same commit, so each fires once however the brain
-//   dies around the crossing. A raise accepted after `spentAt` opens a new epoch: the next meter
-//   commit clears both marks, and they fire again at the raised lines.
-// - **Admission.** A node's reserve commit refuses it `budget_spent` while the run is at its line;
-//   the decision is the row, so a replay reads the row and never the clock.
-// - **At the line** the reactor (`cairn.workflow-budget`) writes the `budget_stopped` notice, asks a
-//   raise as a pending `budget_raise` record (the approval push carries it to the phone), and
-//   creates the stopper task, all in the commit that moves its cursor. The stopper aborts the child
-//   conversation of every running node until none runs; each node's tool then settles its row
-//   `stopped` and the script sees `null`. Settled results stay; the run ends `partial`,
-//   `budget_spent`. At the soft line the reactor writes the `budget_warning` notice and, in the
-//   same commit, creates the push task (`cairn.workflow-budget-push`), which hands the notice's
-//   words to the extension's push sink (`WorkflowPushes.ts` carries them to the phone). It ends
-//   itself before it sends, so a crash between the two loses the push and never sends it twice.
-// - **Usage holds.** A node whose child's run ends on a provider's usage limit is `held`, not
-//   failed: it waits for the limit's reset (or `HOLD_RETRY_MILLIS` when the provider names none),
-//   then sends its child one input to go on, and other nodes keep running (WorkflowTools.ts).
-//
-// Ported in intent from pi-subagents' `usageBudget` (github.com/nicobailon/pi-subagents) and the
-// research's `budget {usd, tokens}`; the code is Cairn's.
-
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { EntryId } from "@cairn/protocol/Ids";
@@ -88,67 +46,45 @@ import { failsVisibly } from "../subagents/TaskFailures.ts";
 import { isWorkflowEnded, usageTotals } from "./WorkflowDocs.ts";
 import type { BudgetState, NodeItemState } from "./WorkflowDocs.ts";
 
-/** The least time between two meter commits of one workflow from its running nodes. */
 export const METER_INTERVAL_MILLIS = 1000;
 
-/** How often the stopper looks again for a node that still runs. */
 export const STOP_RECHECK_MILLIS = 250;
 
-/** How long a node held by a usage limit that names no reset waits before it tries again. */
 export const HOLD_RETRY_MILLIS = 15 * 60_000;
 
-/** The most times one node is held before it fails. */
 export const MAX_HOLDS = 20;
 
-/** The stopper task's name. */
 export const STOPPER_TASK = "cairn.workflow-budget-stop";
 
-/** The soft line's push task's name. */
 export const PUSH_TASK = "cairn.workflow-budget-push";
 
-/** The budget reactor's name: stable, its cursor is stored under it. */
 export const BUDGET_REACTOR = "cairn.workflow-budget";
 
-/** The tool name a raise record carries (ADR 0036; the same as a thread scope's raise). */
 export const RAISE_TOOL = "budget_raise";
 
-/** The `expiresAt` a raise carries, as a thread's; a raise never lapses (`neverLapses` in `CairnDocs.ts`, ADR 0029). */
 const RAISE_TTL_MILLIS = 7 * 24 * 3_600_000;
 
-/** The entry kind pi-durable writes each provider response under. */
 const ASSISTANT_ENTRY = "pi.assistant";
 
-/** How many entries one page of a child's scan reads. */
 const SCAN_PAGE = 256;
 
-/** The approval id of the raise asked when workflow `workflowId` reached its line at `epoch`. */
 export const workflowRaiseIdOf = (workflowId: string, epoch: number) =>
   `budget-raise-${workflowId}-${String(epoch)}`;
 
-/** The request id of a workflow's notice at one line and epoch, so it lands once. */
 const noticeIdOf = (
   workflowId: string,
   line: "soft" | "spent",
   epoch: number
 ) => `${workflowId}-budget-${line}-${String(epoch)}`;
 
-// Spend of one child.
-
-/** What one node's child spent. */
 export interface NodeSpend {
-  /** Every token its `pi.usage` holds. */
   readonly tokens: number;
-  /** The list price of its priced responses, in micros. */
   readonly listMicros: number;
-  /** Tokens with no price: unpriced responses and usage no response accounts for. */
   readonly unpricedTokens: number;
-  /** Model responses. */
   readonly turns: number;
-  /** Responses that had a price; none means the node is unpriced. */
   readonly pricedResponses: number;
 }
 
-/** Nothing spent. */
 export const NO_SPEND: NodeSpend = {
   tokens: 0,
   listMicros: 0,
@@ -157,7 +93,6 @@ export const NO_SPEND: NodeSpend = {
   pricedResponses: 0,
 };
 
-/** The responses of one child read so far: their sums and the last entry read. */
 export interface ScannedResponses {
   readonly after: number;
   readonly responseTokens: number;
@@ -180,10 +115,8 @@ const isAssistant = (
   message: Message | undefined
 ): message is AssistantMessage => message?.role === "assistant";
 
-/** A token count as a whole, non-negative number. */
 const count = (value: number) => Math.max(0, Math.round(value));
 
-/** One response's price in micros: what it recorded, else the catalog's; none when unpriced. */
 export const responsePrice = (
   models: Pick<Models, "getModel">,
   message: AssistantMessage
@@ -208,7 +141,6 @@ export const responsePrice = (
   });
 };
 
-/** `scanned` with one more entry, when the entry is a response. */
 const addResponse = (
   scanned: ScannedResponses,
   entry: EntryRecord,
@@ -234,14 +166,9 @@ const addResponse = (
   };
 };
 
-/**
- * The responses of each child read so far, in memory: entries never change once committed, so a
- * meter reads only what a child appended since it last looked. A restart reads each child once.
- */
 export class SpendCache {
   readonly #scanned = new Map<number, ScannedResponses>();
 
-  /** Reads `child`'s responses after the last one this cache saw. Table reads only. */
   async responses(
     tx: Tx,
     child: ConversationId,
@@ -251,7 +178,7 @@ export class SpendCache {
     let page: Cursor | undefined;
 
     do {
-      // oxlint-disable-next-line no-await-in-loop -- pages are read in order on the commit's line
+      // oxlint-disable-next-line no-await-in-loop
       const read = await tx.scanEntries(
         {
           conversationId: child,
@@ -275,7 +202,6 @@ export class SpendCache {
   }
 }
 
-/** A child's spend from its responses (read first) and its `pi.usage` document. */
 export const spendOf = (
   scanned: ScannedResponses,
   usage: Parameters<typeof usageTotals>[0]
@@ -294,14 +220,9 @@ export const spendOf = (
   };
 };
 
-/** Whether a node has a child whose spend counts: every node that made one. */
 const childOf = (node: Readonly<NodeItemState>): Option.Option<number> =>
   Option.fromNullOr(node.conversationId);
 
-/**
- * Every node's spend in `row`, by node id: the table reads a meter needs, made before any table
- * write of the commit. Its documents are read after, through `tx.doc`.
- */
 export const readSpends = async (
   tx: Tx,
   row: Readonly<WorkflowItemState>,
@@ -316,7 +237,7 @@ export const readSpends = async (
     if (Option.isSome(child)) {
       scanned.set(
         node.id,
-        // oxlint-disable-next-line no-await-in-loop -- table reads in order on the commit's line
+        // oxlint-disable-next-line no-await-in-loop
         await cache.responses(tx, conversationOf(child.value), models)
       );
     }
@@ -329,7 +250,7 @@ export const readSpends = async (
 
     spends.set(
       nodeId,
-      // oxlint-disable-next-line no-await-in-loop -- document reads on the commit's line
+      // oxlint-disable-next-line no-await-in-loop
       spendOf(responses, await tx.doc(UsageDoc, conversationOf(child)))
     );
   }
@@ -337,9 +258,6 @@ export const readSpends = async (
   return spends;
 };
 
-// Where a run stands.
-
-/** What a workflow's meter reads: the row's `spent` plus responses. */
 export interface Meter {
   readonly tokens: number;
   readonly listMicros: number;
@@ -347,7 +265,6 @@ export interface Meter {
   readonly turns: number;
 }
 
-/** The sum of every node's spend. */
 export const meterOf = (spends: ReadonlyMap<string, NodeSpend>): Meter => {
   let tokens = 0;
   let listMicros = 0;
@@ -364,20 +281,14 @@ export const meterOf = (spends: ReadonlyMap<string, NodeSpend>): Meter => {
   return { tokens, listMicros, unpricedTokens, turns };
 };
 
-/** A limit a workflow budget enforces. */
 export type WorkflowLimit = "tokens" | "dollars" | "turns" | "minutes";
 
-/** Where a run stands against its budget. */
 export interface Standing {
-  /** The first limit reached, if any. */
   readonly reached: Option.Option<WorkflowLimit>;
-  /** Whether any limit is at or past its warning fraction. */
   readonly warn: boolean;
-  /** The highest fraction of any limit used. */
   readonly fraction: number;
 }
 
-/** How far along each limit a run is, as fractions of the limit, in the order they are named. */
 const fractionsOf = (
   budget: Readonly<BudgetState>,
   meter: Meter,
@@ -409,7 +320,6 @@ const fractionsOf = (
   return fractions;
 };
 
-/** Where a run with `meter`, `elapsedMillis` after it began, stands against `budget`. */
 export const standingOf = (
   budget: Readonly<BudgetState>,
   meter: Meter,
@@ -426,13 +336,10 @@ export const standingOf = (
   };
 };
 
-// The budget as raised.
-
 const decodeRaise = Schema.decodeUnknownOption(BudgetRaisePayload);
 
 const encodeBudget = Schema.encodeSync(Budget);
 
-/** A budget as a document holds it. */
 const budgetJson = (budget: BudgetType): BudgetState => {
   const encoded = encodeBudget(budget);
 
@@ -446,13 +353,11 @@ const budgetJson = (budget: BudgetType): BudgetState => {
   };
 };
 
-/** A raise of this workflow: its record and its payload. */
 interface Raise {
   readonly record: Readonly<ApprovalRecord>;
   readonly payload: BudgetRaisePayload;
 }
 
-/** Every raise record asked for workflow `workflowId`, oldest first. */
 const raisesOf = (
   approvals: Readonly<Record<string, ApprovalRecord>>,
   workflowId: string
@@ -472,15 +377,12 @@ const raisesOf = (
     )
     .toSorted((a, b) => a.record.askedAt - b.record.askedAt);
 
-/** A run's budget as raised and its epoch, the count of raises the user accepted. */
 export interface Effective {
   readonly budget: BudgetState;
   readonly epoch: number;
-  /** When the last accepted raise was answered; none before the first. */
   readonly raisedAt: Option.Option<number>;
 }
 
-/** The budget `row` runs under: its own, replaced by each accepted raise of it, oldest first. */
 export const effectiveBudget = (
   row: Readonly<Pick<WorkflowItemState, "id" | "budget">>,
   approvals: Readonly<Record<string, ApprovalRecord>>
@@ -500,7 +402,6 @@ export const effectiveBudget = (
   return { budget, epoch, raisedAt };
 };
 
-/** Whether `row` is at its line now: marked and not since raised. */
 export const budgetStopped = (
   row: Readonly<Pick<WorkflowItemState, "id" | "budget" | "spentAt">>,
   approvals: Readonly<Record<string, ApprovalRecord>>
@@ -514,11 +415,9 @@ export const budgetStopped = (
   return !Option.exists(raisedAt, (at) => at >= (row.spentAt ?? 0));
 };
 
-/** A line a raise proposes: unchanged below it, else the larger of double it and the use plus it. */
 const raiseLine = (line: number | null, used: number) =>
   line === null || used < line ? line : Math.max(line * 2, used + line);
 
-/** The budget a raise proposes: each reached limit to the larger of double it and the spend plus it. */
 export const raisedBudget = (
   budget: Readonly<BudgetState>,
   meter: Meter,
@@ -535,7 +434,6 @@ export const raisedBudget = (
   };
 };
 
-/** When a running row reaches its `maxMinutes` line, on the Harness clock; none without one. */
 export const minutesLineOf = (
   row: Readonly<WorkflowItemState> | undefined
 ): Option.Option<number> =>
@@ -543,9 +441,6 @@ export const minutesLineOf = (
     ? Option.none()
     : Option.some(row.startedAt + row.budget.maxMinutes * 60_000);
 
-// The meter's commit.
-
-/** What a meter commit is given: the launching conversation, its row, and what it read. */
 export interface MeterInput {
   readonly conversationId: ConversationId;
   readonly row: WorkflowItemState;
@@ -554,7 +449,6 @@ export interface MeterInput {
   readonly at: number;
 }
 
-/** The data both line events carry. */
 const lineData = (
   input: MeterInput,
   meter: Meter,
@@ -569,17 +463,11 @@ const lineData = (
   budget: { ...effective.budget },
 });
 
-/** What a meter commit found: where the run stands, and whether it is at its line now. */
 export interface Metered {
   readonly standing: Standing;
-  /** `spentAt` is set and no raise has been accepted since: admission refuses. */
   readonly stopped: boolean;
 }
 
-/**
- * Writes the meter into `input.row` and fires each line once (module header). Call it after the
- * commit's table reads (`readSpends`); it may append events.
- */
 export const applyMeter = async (
   tx: Tx,
   input: MeterInput
@@ -606,7 +494,6 @@ export const applyMeter = async (
     return { standing, stopped: row.spentAt !== null };
   }
 
-  // A raise accepted since the run reached its line opens a new epoch.
   if (
     row.spentAt !== null &&
     Option.exists(effective.raisedAt, (raised) => raised >= (row.spentAt ?? 0))
@@ -640,10 +527,6 @@ export const applyMeter = async (
   return { standing, stopped: row.spentAt !== null };
 };
 
-/**
- * One meter commit of workflow `workflowId` in `conversationId`: reads every node's spend, then
- * writes the meter and fires its lines. Nothing for a workflow that is not in the ledger.
- */
 export const meterCommit = async (
   tx: Tx,
   conversationId: ConversationId,
@@ -673,9 +556,6 @@ export const meterCommit = async (
   );
 };
 
-// The stopper.
-
-/** What the stopper aborts: each node of `row` still running with a child. */
 export const runningChildren = (
   row: Readonly<WorkflowItemState>
 ): ReadonlyArray<number> =>
@@ -686,7 +566,6 @@ export const runningChildren = (
       : []
   );
 
-/** Nodes of `row` that have not ended. */
 const liveNodes = (row: Readonly<WorkflowItemState>) =>
   Object.values(row.nodes).filter(
     (node) =>
@@ -695,11 +574,6 @@ const liveNodes = (row: Readonly<WorkflowItemState>) =>
       node.state === "reserved"
   );
 
-/**
- * Whether `row` still stands at the line a stopper of `epoch` was created for: not ended, at its
- * line and not raised since. A raise accepted since moves the run to a later epoch, and a stopper
- * written before stoppers kept their epoch (none) goes by the raise alone.
- */
 const atStoppersLine = (
   row: Readonly<WorkflowItemState> | undefined,
   approvals: Readonly<Record<string, ApprovalRecord>>,
@@ -710,27 +584,12 @@ const atStoppersLine = (
   budgetStopped(row, approvals) &&
   !Option.exists(epoch, (own) => effectiveBudget(row, approvals).epoch > own);
 
-/** Resolves after `millis`, or at once when `signal` aborts. */
 const pause = async (millis: number, signal: AbortSignal): Promise<void> => {
   await sleep(millis, null, { signal }).catch(() => null);
 };
 
-/** How long a stopper whose pass threw waits before it stops the run's nodes again. */
 const STOP_RETRY_MILLIS = 30_000;
 
-/**
- * The stopper (`cairn.workflow-budget-stop`): created once by the budget reactor in the commit that
- * handles `workflow.budget.spent`, a background task of the launching conversation. It aborts the
- * child conversation of every node still running, and looks again until none runs, since a node
- * that sent its input just after an abort would start its child again; every node tool then sees
- * the run at its line and settles `stopped`. A rerun after `kill -9` aborts again, which changes
- * nothing for a child already idle. It stops at once when the run leaves the line of its `epoch`
- * (a raise was accepted, so the nodes the raised budget admits are not its to stop). Last, it
- * marks the run `partial`, `budget_spent`, only while the run still stands at that line (its
- * watcher writes the same outcome when it ends). A pass that throws (O-3, `TaskFailures.ts`) is
- * reported and the stopper sleeps `STOP_RETRY_MILLIS` on pi-durable's clock and stops again, since
- * its passes are safe to repeat and a run at its line must not keep its nodes.
- */
 export const BudgetStopper = defineTask<
   { workflowId: string; epoch?: number },
   { phase: "stop" },
@@ -758,7 +617,7 @@ export const BudgetStopper = defineTask<
       const epoch = Option.fromUndefinedOr(task.input.epoch);
 
       for (;;) {
-        // oxlint-disable-next-line no-await-in-loop -- one look per round
+        // oxlint-disable-next-line no-await-in-loop
         const ledger = await runtime.snapshot(
           WorkflowsDoc,
           runtime.conversationId,
@@ -782,7 +641,7 @@ export const BudgetStopper = defineTask<
         }
 
         for (const child of runningChildren(row)) {
-          // oxlint-disable-next-line no-await-in-loop -- aborts in order
+          // oxlint-disable-next-line no-await-in-loop
           const handle = await runtime.conversation(
             conversationOf(child),
             context
@@ -821,12 +680,8 @@ export const BudgetStopper = defineTask<
   },
 });
 
-// Notices and the raise.
-
-/** Micros as dollars to the cent. */
 const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
 
-/** The words a line's notice shows: what was used of what. */
 const limitText = (
   limit: WorkflowLimit,
   meter: Meter,
@@ -845,11 +700,6 @@ const limitText = (
   return texts[limit]();
 };
 
-/**
- * Appends a display-only `cairn.notice` to `conversationId` under `requestId`, once: at once when
- * no reset is queued (pi-durable appends a display-only entry mid-run too), else admitted as a note
- * is. Reads first, so call it before the handler's first table write.
- */
 const appendNotice = async (
   tx: Tx,
   conversationId: ConversationId,
@@ -884,7 +734,6 @@ const appendNotice = async (
   return true;
 };
 
-/** A line event's data, as the meter wrote it. */
 interface LineEvent {
   readonly workflowId: string;
   readonly conversationId: ConversationId;
@@ -910,17 +759,11 @@ const LineEventData = Schema.Struct({
   budget: Budget,
 });
 
-/** The decoder of a line event's data at each version it was written at (`EVENT_VERSIONS`). */
 const LINE_DECODERS: ReadonlyMap<
   number,
   (data: JsonValue) => Option.Option<typeof LineEventData.Type>
 > = new Map([[1, Schema.decodeUnknownOption(LineEventData)]]);
 
-/**
- * Reads a line event's data by the version it was written at (`event.v`). Throws `UnreadableEvent`
- * for a version this reactor does not know or data that is not the meter's at its version: no
- * retry can read it, so the host dead-letters it at once (ADR 0033 as amended).
- */
 const lineOf = (event: EventRecord): LineEvent => {
   const decode = Option.fromUndefinedOr(LINE_DECODERS.get(event.v));
 
@@ -949,14 +792,12 @@ const lineOf = (event: EventRecord): LineEvent => {
   );
 };
 
-/** The pending raise record a line asks, keyed by its epoch so it is asked once. */
 const raiseRecord = (
   line: LineEvent,
   name: string,
   at: number,
   elapsedMillis: number
 ): ApprovalRecord => {
-  // The card names the run and reads what it spent against its line (ADR 0047).
   const payload: ApprovalPayloadState = {
     type: "budget-raise",
     scope: line.workflowId,
@@ -986,28 +827,18 @@ const raiseRecord = (
   };
 };
 
-// The soft line's push.
-
-/** What the soft line pushes: the thread the run is in (empty when unknown) and the notice. */
 export interface WorkflowBudgetPush {
   readonly threadId: string;
   readonly workflowId: string;
   readonly text: string;
 }
 
-/** Where the push task hands a push: production's `WorkflowPushes`, a test's list. */
 export type BudgetPushSink = (push: WorkflowBudgetPush) => Promise<void>;
 
-/** A sink that sends nothing: a brain with no notifier. */
 export const NO_BUDGET_PUSH: BudgetPushSink = async () => {
   await Promise.resolve();
 };
 
-/**
- * The push task (`cairn.workflow-budget-push`) over `send`, created by the budget reactor in the
- * commit that wrote the soft notice. It reads the thread the run is in, ends itself, then sends:
- * a crash between the end and the send loses the push, and nothing sends it twice.
- */
 export const budgetPushTask = (send: BudgetPushSink) =>
   defineTask<{ workflowId: string; text: string }, { phase: "push" }, null>({
     name: PUSH_TASK,
@@ -1044,10 +875,8 @@ export const budgetPushTask = (send: BudgetPushSink) =>
     },
   });
 
-/** The push task as the reactor creates it: pi-durable runs the extension's, by its name. */
 const SoftPushTask = budgetPushTask(NO_BUDGET_PUSH);
 
-/** At the soft line: the warning notice, and its push when this commit wrote the notice. */
 const onSoft = async (tx: Tx, line: LineEvent, _at: number): Promise<void> => {
   const ledger = await tx.doc(WorkflowsDoc, line.conversationId);
   const row = ledger.items[line.workflowId];
@@ -1075,7 +904,6 @@ const onSoft = async (tx: Tx, line: LineEvent, _at: number): Promise<void> => {
   }
 };
 
-/** At the line: the stopped notice, the raise, and the stopper task, in this one commit. */
 const onSpent = async (tx: Tx, line: LineEvent, at: number): Promise<void> => {
   const ledger = await tx.doc(WorkflowsDoc, line.conversationId);
   const approvals = await tx.doc(Approvals, line.conversationId);
@@ -1114,10 +942,6 @@ const onSpent = async (tx: Tx, line: LineEvent, at: number): Promise<void> => {
   );
 };
 
-/**
- * The budget reactor (`cairn.workflow-budget`, from `now`: its stopper reaches into running work,
- * so a deploy that adds it does not replay old lines). Listed in the workflows manifest.
- */
 export const workflowBudgetReactor: Reactor = reactor(
   BUDGET_REACTOR,
   { events: ["workflow.budget.soft", "workflow.budget.spent"], from: "now" },
@@ -1130,9 +954,6 @@ export const workflowBudgetReactor: Reactor = reactor(
   }
 );
 
-// The end of a run.
-
-/** Cancels this workflow's raise still pending: an ended run starts nothing, so it has no answer. */
 export const cancelPendingRaises = (
   approvals: Record<string, ApprovalRecord>,
   workflowId: string,

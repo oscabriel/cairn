@@ -1,9 +1,3 @@
-// Ported from cairn-v1 apps/server/test/usage.test.ts at 1a5cd4a56e84bfb187940428d144b584d2e084b0
-// (Cairn's own code): normalization, the probe's decoder, merge by id, unknown never zero, the login
-// rules and the probe cadence. Added: t3code's `monthly_spend` window and `windowDurationMins`, the
-// wire projection, single flight and the timeout on `TestClock`, and the slot policy (J6 units and the
-// resize judge).
-
 import { ProviderUsage } from "@cairn/protocol/Usage";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
@@ -61,7 +55,6 @@ const account = {
   apiProvider: "firstParty",
 };
 
-/** The probe's usage answer around `rateLimits`: a Max plan with plan limits unless told otherwise. */
 const probeUsage = (
   rateLimits: Schema.Json,
   fields: {
@@ -556,7 +549,6 @@ describe("the monthly spend window", () => {
   });
 });
 
-/** What the wire says about whether the windows were read. */
 const wireReading = (state: ClaudeUsageReading) =>
   toProviderUsage(state).reading;
 
@@ -674,8 +666,6 @@ describe("the wire projection", () => {
   });
 });
 
-// --- The service, on TestClock ---
-
 const answer = (usage: Schema.Json = probeUsage(fullLimits)): FakeProbe =>
   Effect.succeed(raw(account, usage));
 
@@ -693,7 +683,6 @@ const probeCount = Effect.gen(function* () {
   return (yield* Ref.get(fake.probed)).length;
 });
 
-/** Runs other fibers until `done` holds; every fiber here is pure Effect, so this is deterministic. */
 const until = (
   done: Effect.Effect<boolean, never, ClaudeSdkScripts | ClaudeUsage>
 ) =>
@@ -888,15 +877,7 @@ describe("the usage service", () => {
       const probes = yield* probeCount;
 
       expect([limited.state, probes]).toStrictEqual(["limited", 2]);
-    }).pipe(
-      Effect.provide(
-        usageLayer([
-          answer(),
-          // After the rejection the session reads 6 percent again.
-          answer(),
-        ])
-      )
-    )
+    }).pipe(Effect.provide(usageLayer([answer(), answer()])))
   );
 
   it.effect(
@@ -910,13 +891,11 @@ describe("the usage service", () => {
 
           yield* booted;
 
-          // A probe starts while the turn generates.
           const probing = yield* Effect.forkChild(usage.probe);
 
           yield* until(Effect.map(probeCount, (n) => n === 2));
           yield* TestClock.adjust("1 second");
 
-          // The turn is rejected, then the probe answers what the CLI read before it.
           yield* usage.observe(
             info({
               status: "rejected",
@@ -936,7 +915,6 @@ describe("the usage service", () => {
               ?.exhausted,
           ]).toStrictEqual(["limited", true]);
 
-          // A fresh probe follows, so the windows around the spent one are read after it.
           yield* until(Effect.map(probeCount, (n) => n === 3));
         }).pipe(
           Effect.provide(
@@ -958,12 +936,10 @@ describe("the usage service", () => {
 
         yield* booted;
 
-        // Idle and unwatched: two ticks pass with no probe.
         yield* TestClock.adjust("10 minutes");
 
         const idle = yield* probeCount;
 
-        // A watcher arriving more than 60 s after the last probe starts one, and the tick probes.
         const watching = yield* Effect.forkChild(Stream.runDrain(usage.watch));
 
         yield* until(Effect.map(probeCount, (n) => n === 2));
@@ -971,12 +947,10 @@ describe("the usage service", () => {
         yield* until(Effect.map(probeCount, (n) => n === 3));
         yield* Fiber.interrupt(watching);
 
-        // Unwatched again: no probe on the next tick.
         yield* TestClock.adjust("5 minutes");
 
         const unwatched = yield* probeCount;
 
-        // A turn's rate_limit_event: the next tick probes.
         yield* usage.observe(
           info({
             status: "allowed",
@@ -987,7 +961,6 @@ describe("the usage service", () => {
         yield* TestClock.adjust("5 minutes");
         yield* until(Effect.map(probeCount, (n) => n === 4));
 
-        // Five quiet minutes after that turn: the tick is idle again.
         yield* TestClock.adjust("5 minutes");
 
         expect([idle, unwatched, yield* probeCount]).toStrictEqual([1, 3, 4]);
@@ -1079,7 +1052,6 @@ describe("the slot policy", () => {
 
         yield* booted;
 
-        // Four generations hold every permit; each runs for 30 s of test time, then releases.
         const generation = (sessionId: string) =>
           Effect.gen(function* () {
             yield* slots.acquire(sessionId);
@@ -1106,7 +1078,6 @@ describe("the slot policy", () => {
         );
         yield* until(Effect.map(slots.size, (size) => size === REDUCED_SLOTS));
 
-        // A fifth generation waits while the four finish.
         const waiting = yield* Effect.forkChild(generation("e"));
 
         yield* until(Effect.map(slots.waiting, (ids) => ids.includes("e")));
@@ -1126,7 +1097,6 @@ describe("the slot policy", () => {
 
         const fifth = yield* Fiber.join(waiting);
 
-        // The window falls back: four permits again.
         yield* usage.observe(
           info({
             status: "allowed",
@@ -1194,7 +1164,6 @@ describe("the probe's environment", () => {
   );
 });
 
-/** A turn that reports a plan-window reading, then answers. */
 const turnWithReading: FakeScript = (io) =>
   Effect.gen(function* () {
     yield* io.nextPrompt;

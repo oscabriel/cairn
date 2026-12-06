@@ -1,13 +1,3 @@
-// The brain's pi-durable store: one SQLite file, `brain.sqlite`, for every thread (ADR 0016).
-//
-// pi-durable migrates its SQLite schema on open, one way (1.4.0 moved to schema 2 with no way back),
-// so the store is copied before the first open under a new pi-durable version or schema. The
-// sidecar `brain.meta.json` records the version and schema the store was last opened with; when
-// either differs from what is installed, `backups/brain-<version>-<time>.sqlite` is written first
-// with SQLite's online backup. The daily rolling copy (`db/RollingCopy.ts`:
-// `brain-daily-<time>.sqlite`, newest three kept, decided from the files on disk at boot and every
-// hour, and written to the second copy folder too when one is set) guards against everything else.
-
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
@@ -22,7 +12,6 @@ import { startRollingCopy } from "../db/RollingCopy.ts";
 import { BrainConfig } from "./BrainConfig.ts";
 import { errorText } from "./Durable.ts";
 
-/** A file operation on the brain's store failed. */
 export class BrainStoreError extends Schema.TaggedError<BrainStoreError>()(
   "BrainStoreError",
   {
@@ -33,7 +22,6 @@ export class BrainStoreError extends Schema.TaggedError<BrainStoreError>()(
   }
 ) {}
 
-/** What the store was last opened with. */
 const Sidecar = Schema.Struct({
   piDurableVersion: Schema.String,
   sqliteSchemaVersion: Schema.Int,
@@ -51,16 +39,12 @@ const decodePackageVersion = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PackageVersion)
 );
 
-/** The store's file name inside the data directory. */
 export const STORE_FILE = "brain.sqlite";
 
-/** The sidecar's file name inside the data directory. */
 export const SIDECAR_FILE = "brain.meta.json";
 
-/** Pages copied per backup step: enough to copy a store in one step, so writes never restart it. */
 const ONE_STEP_PAGES = 1_000_000_000;
 
-/** The daily rolling copies' name prefix. */
 const DAILY_PREFIX = "brain-daily-";
 
 const fail =
@@ -72,13 +56,11 @@ const fail =
       cause,
     });
 
-/** The installed pi-durable version, read from its package.json beside its entry point. */
 const installedVersion = Effect.gen(function* () {
   const entry = fileURLToPath(
     import.meta.resolve("@earendil-works/pi-durable")
   );
 
-  // dist/index.js -> package root
   const manifest = path.join(path.dirname(path.dirname(entry)), "package.json");
 
   const text = yield* Effect.tryPromise({
@@ -103,13 +85,11 @@ const exists = (file: string) =>
     catch: fail("open", file),
   }).pipe(Effect.orElseSucceed(() => false));
 
-/** A file-name-safe UTC timestamp. */
 const stamp = (now: DateTime.Utc) =>
   DateTime.formatIso(now)
     .replaceAll(":", "-")
     .replace(/\.\d+Z$/u, "Z");
 
-/** Copies the live store to `target` in one consistent step, safe while pi-durable writes. */
 const copyStore = (source: string, target: string) =>
   Effect.gen(function* () {
     yield* Effect.acquireUseRelease(
@@ -129,7 +109,6 @@ const copyStore = (source: string, target: string) =>
         })
     );
 
-    // The copy inherits WAL mode; fold it into one self-contained file.
     yield* Effect.try({
       try: () => {
         const copy = new DatabaseSync(target);
@@ -141,16 +120,12 @@ const copyStore = (source: string, target: string) =>
     });
   });
 
-/** The brain's store: where it is, how to open it, and its copies. */
 export class BrainStore extends Context.Service<
   BrainStore,
   {
     readonly path: string;
-    /** The version and schema found before this process opened the store; none for a new store. */
     readonly previous: Option.Option<Sidecar>;
-    /** Opens pi-durable storage over the store. Each Harness (and each reopen) takes a fresh one. */
     readonly open: Effect.Effect<Storage, BrainStoreError>;
-    /** Writes a consistent copy under `backups/` and returns its path. */
     backup(label: string): Effect.Effect<string, BrainStoreError>;
   }
 >()("cairn/server/brain/BrainStore") {

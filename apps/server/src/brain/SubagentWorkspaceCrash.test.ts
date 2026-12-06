@@ -1,19 +1,3 @@
-// The crash window between a writing role's workspace and its child (docs/phase-2/notes/
-// subagents.md section 10): the brief task makes the child's worktree (`ChildWorkspaces.prepare`:
-// the plan row, `git worktree add`, the made flags), then creates the child in one commit. Here
-// the brain dies between the two: `prepare` completes, and the task's invocation is abandoned
-// before its creating commit (the brain closes while it hangs, so nothing of it commits, as after
-// `kill -9`). The next boot over the same data dir and repository runs the boot repair, then
-// resumes the brief task. Judged:
-//
-// - the repair removes the plan of the child that never landed (no `cairn.thread` receipt): no
-//   worktree, branch or row, and no orphan;
-// - the resumed task starts the child once, in the worktree the first `prepare` named (its path and
-//   branch come from the child's thread id, minted from the brief's answer), which git lists once,
-//   with one plan row and no orphan.
-//
-// Kept under `brain/`, where pi-durable may be imported in a test (S42).
-
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -77,10 +61,8 @@ import { NO_SUBAGENT_FAULTS } from "./SubagentFaults.ts";
 
 isolateGitEnvironment();
 
-/** The parent's thread. */
 const PARENT = ThreadId.make("0190f0c0-0000-7000-8000-000000000170");
 
-/** The first boot's answers: the parent's spawn of a writing role, and its answer while it waits. */
 const SPAWN_RESPONSES = [
   fauxAssistantMessage(
     fauxToolCall(
@@ -97,13 +79,11 @@ const SPAWN_RESPONSES = [
   fauxAssistantMessage("Waiting for Go."),
 ];
 
-/** The second boot's answers: the child's, then the parent's once woken. */
 const RESUMED_RESPONSES = [
   fauxAssistantMessage("Fixed."),
   fauxAssistantMessage("Noted."),
 ];
 
-/** The first event `pick` accepts, waited for. */
 const eventWhere = <A>(
   events: Ref.Ref<ReadonlyArray<HarnessEvent>>,
   pick: (event: HarnessEvent) => Option.Option<A>
@@ -112,11 +92,6 @@ const eventWhere = <A>(
     Effect.map(Ref.get(events), (all) => Option.firstSomeOf(all.map(pick)))
   );
 
-/**
- * A pi-durable brain over `dataDir` (its `brain.sqlite`) whose subagents make children's workspaces
- * through `access`, and the workspaces over `<dataDir>/cairn.sqlite`: building it again over the
- * same dir is the next boot.
- */
 const brainAt = (
   dataDir: string,
   access: (workspaces: ChildWorkspaceAccess) => ChildWorkspaceAccess
@@ -154,7 +129,6 @@ const brainAt = (
     Layer.provide(BrainConfig.layerFrom(dataDir))
   );
 
-/** A brain's events, collected from its seam for the rest of the scope. */
 const collect = Effect.gen(function* () {
   const seam = yield* HarnessSeam;
   const events = yield* Ref.make<ReadonlyArray<HarnessEvent>>([]);
@@ -167,7 +141,6 @@ const collect = Effect.gen(function* () {
   return events;
 });
 
-/** The children a brain's events say it created. */
 const childrenIn = (events: ReadonlyArray<HarnessEvent>) =>
   events.flatMap((event) =>
     Predicate.isTagged(event, "ThreadEnsured") && Option.isSome(event.parent)
@@ -193,8 +166,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
                 Result.Result<PreparedChildWorkspace, string>
               >();
 
-            // The first boot's `prepare` completes, then its invocation hangs until the brain has
-            // closed: its creating commit never lands.
             const letGo = yield* Deferred.make<never, Error>();
             const run = Effect.runPromiseWith(Context.empty());
 
@@ -210,8 +181,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
               },
             });
 
-            // The first boot: the parent spawns, the user says Go, the workspace is made, and the
-            // brain dies before the child exists.
             const scope = yield* Scope.make();
 
             const first = yield* Effect.gen(function* () {
@@ -271,8 +240,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
               }).pipe(Effect.provideContext(context));
             }).pipe(Effect.orDie);
 
-            // The brain closes with the invocation still hanging: its Session is sealed first, so
-            // the invocation, let go once the close has begun, commits nothing.
             yield* Effect.forkChild(
               Effect.sleep(Duration.millis(200)).pipe(
                 Effect.andThen(
@@ -289,7 +256,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
 
             assert.strictEqual(first.children, 0);
 
-            // The next boot: the repair runs before the Harness resumes, then the brief task reruns.
             yield* Effect.gen(function* () {
               const context = yield* Layer.build(
                 brainAt(dataDir, (workspaces) => workspaces)
@@ -303,7 +269,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
 
                 faux.setResponses([...RESUMED_RESPONSES]);
 
-                // What the crash left: the made worktree and its plan, for a child that does not exist.
                 assert.deepStrictEqual(yield* cairnWorktrees(repo, dataDir), [
                   first.made.cwd,
                 ]);
@@ -311,8 +276,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
 
                 yield* repairChildWorkspacesAtBoot;
 
-                // The child never landed: its plan, worktree and branch are gone, and nothing is
-                // left that no plan accounts for.
                 assert.deepStrictEqual(yield* store.listOpen, []);
                 assert.deepStrictEqual(
                   yield* cairnWorktrees(repo, dataDir),
@@ -360,7 +323,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
                   return Object.values(registry?.items ?? {});
                 });
 
-                // One child, started in the worktree the first boot's `prepare` named.
                 assert.strictEqual(
                   childrenIn(yield* Ref.get(events)).length,
                   1
@@ -372,7 +334,6 @@ describe("a crash between a child's worktree and its creating commit", () => {
                   worktree.branch
                 );
 
-                // Git lists that worktree once, one plan row holds it, and nothing is orphaned.
                 assert.deepStrictEqual(yield* cairnWorktrees(repo, dataDir), [
                   worktree.path,
                 ]);

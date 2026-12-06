@@ -1,9 +1,3 @@
-// The scratch overlay's thread comes from the turn, not from where the composer is now (U-16): the
-// root asks the shell to adopt the thread a scratch turn launched, and the shell holds it whether
-// or not the overlay still shows, saves it on the device and tells the root; a launch that did not
-// start lets the thread go. Each request the root makes is applied once, in order, however often
-// the props move.
-
 import { ThreadId } from "@cairn/protocol/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
@@ -28,7 +22,6 @@ import { applyRequests } from "./Update.ts";
 
 const launched = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a80aa");
 
-/** The live shell on the hero, told `requests`. */
 const propsWith = (
   requests: ReadonlyArray<QueuedShellRequest>
 ): ShellProps => ({

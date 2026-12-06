@@ -1,10 +1,3 @@
-// The attachment stage turns uploaded files into model content: text inline up to 40,000
-// characters per file and 120,000 per turn with a line naming the full text's path, images as the
-// prepared bytes with a path hint, files the model cannot read as a path hint, a PDF with no text
-// layer said plainly. The `cairn.user` entry carries the references, and a retried send (same
-// request id) claims nothing new and builds the same content. Claimed uploads survive the sweep
-// and a discard; unclaimed ones do not.
-
 import os from "node:os";
 
 import type { AttachmentRef } from "@cairn/protocol/Attachments";
@@ -45,7 +38,6 @@ type Services =
   | FileSystem.FileSystem
   | Scope.Scope;
 
-/** Runs `body` over a fresh upload stack with the text and attachment stages. */
 const withStack = <A, E>(body: Effect.Effect<A, E, Services>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -63,7 +55,6 @@ const withStack = <A, E>(body: Effect.Effect<A, E, Services>) =>
     return yield* body.pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
-/** Uploads `data` as `name` through a signed URL, as the route does. */
 const upload = (name: string, mimeType: string, data: Uint8Array) =>
   Effect.gen(function* () {
     const tokens = yield* UploadTokens;
@@ -264,7 +255,6 @@ describe("the attachment stage", () => {
         assert.deepStrictEqual(again.content, first.content);
         assert.strictEqual(yield* claimCount, 1);
 
-        // A claimed upload outlives a discard and the day-old sweep; an unclaimed one does not.
         const loose = yield* textFile("loose.txt", 10);
 
         yield* store.discard(ref.id);
@@ -289,7 +279,6 @@ describe("the attachment stage", () => {
         const ref = yield* upload("dot.png", "image/png", PNG_1X1);
         const fs = yield* FileSystem.FileSystem;
 
-        // A check that read the prepared file would fail once it is gone.
         yield* fs.remove(store.path(ref.id, "prepared"));
 
         yield* TurnContent.use((turns) =>

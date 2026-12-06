@@ -1,12 +1,3 @@
-// Ported from cairn-v1 at 1a5cd4a, apps/web/src/markdown/view.ts. Kept: the element for each node,
-// links that open in a new tab, images shown only as links (remote images never load), a code
-// block's label (title from its fence, else its language) and copy button, plain text until its
-// grammar loads and then the same text colored, text too long to format shown raw. Changed: the
-// node shapes of Cairn's parse (Ast.ts), GitHub alerts, the `.chat-markdown` classes of t3code's
-// styles, the copy button routed through the transcript's Message, a fence still growing in the
-// streaming message shown plain until it closes or commits, as t3code does, and a block too long
-// to tokenize in one frame tokenized by its Mount a slice at a time.
-
 import { Match, Option } from "effect";
 import type { Html } from "effect/ui/html";
 
@@ -25,7 +16,6 @@ type H = Html.H<Message>;
 
 type Content = ReadonlyArray<Child<Message>>;
 
-/** What a message's markdown needs besides its text. */
 export interface MarkdownContext {
   readonly h: H;
   readonly rowId: string;
@@ -33,7 +23,6 @@ export interface MarkdownContext {
   readonly copiedRowId: Option.Option<string>;
 }
 
-/** The markdown context and whether the message is the one still streaming. */
 interface BlockContext extends MarkdownContext {
   readonly streaming: boolean;
 }
@@ -95,7 +84,6 @@ const titleOf = (meta: Option.Option<string>): Option.Option<string> =>
     );
   });
 
-/** `source` with its first lines colored by `lines`; lines past them, still being tokenized, stay plain. */
 const tokenSpans = (h: H, lines: TokenLines, source: string): Content => {
   const rest = source.split("\n").slice(lines.length);
 
@@ -145,7 +133,6 @@ const codeBlockView = (
   const { h } = context;
   const language = Option.flatMap(block.language, languageOf);
 
-  // A fence still growing would be tokenized again, and cached, on every frame.
   const settled = !(context.streaming && block.open);
 
   const loaded = Option.exists(language, (name) =>
@@ -164,8 +151,6 @@ const codeBlockView = (
     () => "text"
   );
 
-  // A Mount runs only when its element is created, so a fence whose language streams in after its
-  // backticks, or a long one that just closed, needs a new element: the key changes then.
   const base = h.div
     .key(
       `code:${path}:${Option.getOrElse(language, () => "")}:${sliced ? "sliced" : ""}`
@@ -175,8 +160,6 @@ const codeBlockView = (
       "chat-markdown-codeblock my-[0.65rem] overflow-hidden rounded-lg border border-border/70 bg-secondary leading-snug dark:border-transparent dark:bg-input/32"
     );
 
-  // Kept after the grammar loads: removing it would end the Mount. A block that mounts later finds
-  // the grammar loaded and its Message changes nothing.
   const mounted = Option.match(language, {
     onNone: () => base,
     onSome: (name) =>
@@ -197,7 +180,6 @@ const codeBlockView = (
         h.span
           .class("truncate font-mono text-[0.6875rem] text-muted-foreground")
           .children(label),
-        // Keyed by the block's path: a position alone repeats across list items (T33).
         copyButton(context, `${context.rowId}:code:${path}`, block.value)
       ),
     h.pre
@@ -320,7 +302,6 @@ const tableView = (
     );
 };
 
-/** Renders nested blocks; `blockView` passes itself. */
 type RenderBlocks = (blocks: ReadonlyArray<Block>, path: string) => Content;
 
 const listView = (
@@ -388,10 +369,6 @@ const blockView = (
   );
 };
 
-/**
- * A message's markdown. `streaming` marks the one growing message, which re-parses only its tail
- * and leaves a fence that has not closed plain. Text too long to format shows raw.
- */
 export const markdownView = (
   context: MarkdownContext,
   source: string,

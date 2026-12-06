@@ -1,6 +1,3 @@
-// ClaudeStream on its own: when a turn of Claude Code events ends, and what pi receives. The
-// conversation tests drive the same paths end to end; these pin the stream's rules directly.
-
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import { Option } from "effect";
@@ -54,7 +51,6 @@ const blockB: ToolBlock = {
 const kindOf = (effect: EventEffect): string =>
   effect.kind === "ended" ? `ended:${effect.end.kind}` : effect.kind;
 
-/** A stream with an open turn, and the effects of the events fed to it. */
 const opened = () => {
   const stream = new ClaudeStream(model, tools, () => {});
   const sink = createAssistantMessageEventStream();
@@ -154,7 +150,6 @@ describe("a plan window rejection", () => {
       rate_limit_info: { status: "rejected", rateLimitType: "five_hour" },
     };
 
-    // The rejection came, but the turn still answered.
     feed([rejected, ...textTurn("m1", "u1", "fine")]);
 
     const sink = createAssistantMessageEventStream();
@@ -164,7 +159,6 @@ describe("a plan window rejection", () => {
 
     expect(stream.output.errorMessage).not.toContain(PLAN_QUOTA_PREFIX);
 
-    // A rejection fed to the stream between turns is dropped when the next one begins.
     stream.handle(rejected);
     stream.begin(createAssistantMessageEventStream(), 2);
     feed(failedTurn("Overloaded."));

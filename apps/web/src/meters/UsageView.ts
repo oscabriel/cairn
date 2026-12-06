@@ -1,21 +1,3 @@
-// The usage page (plan wave 6, 6G; surfaces note S9, models note M10): the
-// spend ledger (the whole roll-up by model, then each thread with spend recorded), the plan windows
-// of each plan Cairn knows (Claude on the bridge, Codex, OpenCode Go, and any other the brain
-// reads), and the budgets (the default a brief or launch starts from, then each thread with one).
-// The default changes in place (Change default budget), and each thread with spend recorded takes a
-// budget of its own from its row (Set budget, `budget.declare`; ADR 0047), both in dollars at list
-// price and tokens. A thread's form opens filled with the line the thread stands at, and takes no
-// typing or save until that line is read.
-// Unknown is never drawn as zero: an unpriced model reads "No price" with its tokens, an unread
-// window reads Unknown on a hatched track, Codex with no login says so in place of its windows,
-// and a thread with no spend recorded is not listed. Every reading carries `data-known`, which the
-// `meters` judge reads beside its words.
-//
-// This module is the usage page component, `UsagePageComponent`, and its own chunk: the root loads
-// it with `Component.lazy` (`page/Chunks.ts`), so nothing in the entry imports it statically. Its
-// props are the root's context (`MetersContext`); a change to the epoch, the client or the rows'
-// spend reaches `update` through the keyed `meters-context` Subscription.
-
 import {
   budgetLinesOf,
   budgetWordOf,
@@ -54,10 +36,8 @@ import { inform, rowTokens, update } from "./Update.ts";
 
 type H = Html.H<Message>;
 
-/** The default budget's form target. */
 const DEFAULT_TARGET = BudgetTarget.members[0].make({});
 
-/** A reading's words, marked known or unknown for the judge. */
 const reading = (h: H, known: boolean, text: string, extra = "") =>
   h.span
     .attr("data-meter-reading", "")
@@ -74,7 +54,6 @@ const reading = (h: H, known: boolean, text: string, extra = "") =>
 const quiet = (h: H, text: string) =>
   h.p.class(classNames("text-ink-2", TYPE.ui)).children(text);
 
-/** A section's answer while it loads or after it failed, or its body. */
 const remoteBody = <A>(
   h: H,
   data: AsyncData.AsyncData<A, string>,
@@ -162,28 +141,20 @@ const ledgerBody = (h: H, spend: Spend): ReadonlyArray<Child<Message>> => {
   ];
 };
 
-/** A target's key: `default`, or `thread-<id>`. */
 const targetKey = (target: BudgetTarget): string =>
   Predicate.isTagged(target, "Thread")
     ? `thread-${target.threadId}`
     : "default";
 
-/** Whether the open form sets `target`. */
 const formIsFor = (model: Model, target: BudgetTarget): boolean =>
   Option.exists(
     model.form,
     (form) => targetKey(form.target) === targetKey(target)
   );
 
-/** A form's hint: while its line is read, what it is waiting for; otherwise `hint`. */
 const formHint = (form: BudgetForm, hint: string): string =>
   form.line === "reading" ? "Reading this thread's budget..." : hint;
 
-/**
- * A budget form (ADR 0047): dollars at list price and tokens, both empty for no limit, then Save
- * and Cancel; the last save's error in place of its hint. Only a form filled from its line takes
- * typing or a save.
- */
 const budgetFormView = (h: H, form: BudgetForm, hint: string) => {
   const id = targetKey(form.target);
   const closed = form.saving || form.line !== "read";
@@ -266,7 +237,6 @@ const budgetFormView = (h: H, form: BudgetForm, hint: string) => {
     );
 };
 
-/** The button that opens a budget form, while no form is open for its target. */
 const editBudgetButton = (
   h: H,
   target: BudgetTarget,
@@ -405,7 +375,6 @@ const windowMeter = (h: H, window: PlanWindow) => {
         value: percent,
         max: 100,
         warnAt: 0.75,
-        // Read only while the value is known; an unknown reading shows the meter's own word.
         text: window.exhausted
           ? `Limited${resets}`
           : Option.match(percent, {
@@ -582,7 +551,6 @@ const budgetsSection = (model: Model, context: MetersContext, h: H) =>
     { "data-testid": "usage-budgets" }
   );
 
-/** The usage page's view of `model` under the root's `context`. */
 export const view = (h: H, model: Model, context: MetersContext) =>
   h.div
     .attr("data-testid", "usage-page")
@@ -610,11 +578,6 @@ export const view = (h: H, model: Model, context: MetersContext) =>
         )
     );
 
-/**
- * The usage page with its Commands still required: tests and stories provide fakes. Its props are
- * the root's context; a new epoch, the client coming back, or new spend on the rows sends
- * `ChangedContext` through the keyed `meters-context` Subscription.
- */
 export const UsagePageNoDeps = Html.component({
   name: "UsagePage",
   props: MetersContext,
@@ -641,7 +604,6 @@ export const UsagePageNoDeps = Html.component({
   view: (h, model) => view(h, model, h.props),
 });
 
-/** The usage page, with the meters' Commands over the live connection (`CairnConnection`). */
 export const UsagePageComponent = UsagePageNoDeps.pipe(
   Component.provide(metersCommandLayers)
 );

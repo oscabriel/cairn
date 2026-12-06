@@ -1,9 +1,3 @@
-// The placing of the transcript's subagent items (plan 6C): a group of the children a parent spawned between two of its messages, after the
-// work that spawned them and before the model's next words, and at the top of a child's
-// transcript, below the history control, the way back to its parent. The items come from the
-// thread's own view (its spawn calls, briefs, registry and notes), so their keys never depend on
-// the shell. `timeline/Subagents.ts` calls these through what `SubagentRows.ts` registers.
-
 import {
   parentThreadIdOf,
   spawnCallsOf,
@@ -20,10 +14,6 @@ import type { ListItem } from "./Rows.ts";
 import { PARENT_LINK_ID, subagentGroupId } from "./Subagents.ts";
 import type { ParentLinkItem, SubagentsItem } from "./Subagents.ts";
 
-/**
- * A list item's time, for placing a group; none for the history control, the way back and a send
- * not yet sent.
- */
 const timeOf = (item: ListItem): Option.Option<number> => {
   if (
     item.kind === "history" ||
@@ -42,11 +32,6 @@ const timeOf = (item: ListItem): Option.Option<number> => {
 
 const WORK_LOG = new Set(["work", "work-toggle", "work-live", "thinking"]);
 
-/**
- * Where a group of children spawned at `at` goes: after the last item at or before that time, and
- * after the work that follows it, so the group comes after the tools of the step that spawned it
- * and before the model's next words.
- */
 const slotOf = (items: ReadonlyArray<ListItem>, at: number): number => {
   let slot = 0;
 
@@ -63,7 +48,6 @@ const slotOf = (items: ReadonlyArray<ListItem>, at: number): number => {
   return slot;
 };
 
-/** The items of the transcript with the subagent groups and the way back put in place. */
 const placeItems = (
   items: ReadonlyArray<ListItem>,
   links: ReadonlyArray<SubagentLink>,
@@ -118,7 +102,6 @@ const placeItems = (
         parentThreadId,
       };
 
-      // Below the history control, as t3code puts its "Subagent of" divider.
       const at = placed[0]?.kind === "history" ? 1 : 0;
 
       return [...placed.slice(0, at), link, ...placed.slice(at)];
@@ -136,10 +119,6 @@ interface ItemsMemo {
 
 const itemsMemo = new Map<"last", ItemsMemo>();
 
-/**
- * The transcript's items with the open thread's subagent groups and, for a subagent, the way back
- * to its parent; the same array while nothing they read changed.
- */
 export const placeSubagentItems = (
   items: ReadonlyArray<ListItem>,
   state: Option.Option<ThreadViewState>,
@@ -180,10 +159,6 @@ export const placeSubagentItems = (
   return placed;
 };
 
-/**
- * Every key a subagent item of `state` can take, for the list to keep their heights when the view
- * changes shape: a group per spawn call (only a group's first call names it) and the way back.
- */
 export const subagentItemKeys = (
   state: Option.Option<ThreadViewState>
 ): ReadonlyArray<string> =>

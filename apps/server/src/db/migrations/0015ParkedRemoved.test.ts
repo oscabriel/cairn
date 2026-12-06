@@ -1,7 +1,3 @@
-// Migration 0015 (ADR 0046): a thread row a brain on pi-durable 1.4 stored as `parked`, with its
-// `parkedTaskIds`, reads as an `idle` row of today's `ThreadShell`; every other row keeps its
-// activity.
-
 import { shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import { ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";
@@ -34,7 +30,6 @@ describe("migration 0015", () => {
       ] as const) {
         const row = shellRow(n);
 
-        // As a 1.4 brain wrote it: today's fields, its activity and a parked task list.
         yield* sql`
           INSERT INTO threads (id, project_id, created_at, updated_at, shell_json)
           VALUES (

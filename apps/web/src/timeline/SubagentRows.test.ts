@@ -1,10 +1,3 @@
-// Scene tests for the transcript's subagent rows (plan 6C), drawn through the transcript's own row
-// view from a parent's view as the wire projects it: the group sits after the work that spawned
-// it and before the model's next words, a group of three folds behind one line that toggles
-// through the transcript's own Message, a started child's row links to its thread with its state
-// from its shell row, a group with nothing live dims, the way back heads a child's transcript
-// below the history control, and classic (no shell rows passed) makes no subagent item at all.
-
 import { shellRow } from "@cairn/client-logic/ShellRowTestKit";
 import type { SubagentRequest } from "@cairn/client-logic/SubagentRollup";
 import type { ThreadViewState } from "@cairn/client-logic/ThreadView";
@@ -25,7 +18,6 @@ import { rowScene } from "./RowScene.ts";
 import { rowView } from "./RowView.ts";
 import type { SubagentShells } from "./Subagents.ts";
 import { subagentShellsOf, withSubagentItems } from "./Subagents.ts";
-// Registers the views the row frame draws, as the frame does when it loads.
 import "./SubagentRows.ts";
 
 const PARENT = ThreadId.make("01890a5d-ac96-774b-bcce-b302099a0001");
@@ -105,7 +97,6 @@ const SETTLED = {
   delivered: 1,
 };
 
-/** A parent that asked for three children in one step, then said so, with `docs` beside it. */
 const parentView = (docs: Record<string, Schema.Json>) =>
   Schema.decodeSync(ConversationView)({
     conversation: { id: 1 },
@@ -214,11 +205,9 @@ const groupOf = (items: ReadonlyArray<ListItem>): ListItem => {
   return group;
 };
 
-/** A toggle names its group; any other message, its tag. */
 const sentOf = (message: Message): string =>
   Message.guards.ToggledWorkGroup(message) ? message.groupId : message._tag;
 
-/** A scene of `item` drawn by the row view, with `shells` for its subagent rows. */
 const sceneOf = (item: ListItem, shells: Option.Option<SubagentShells>) =>
   HtmlScene.make(
     rowScene(
@@ -248,7 +237,6 @@ const parentTitle = Locator.attr("data-slot", "parent-title");
 
 const child = (id: number) => Locator.attr("data-child-thread-id", childId(id));
 
-/** A class token among an element's classes. */
 const hasClass = (name: string) => new RegExp(`(?:^|\\s)${name}(?:\\s|$)`, "u");
 
 const ui = freshUi(Option.some(PARENT));
@@ -528,7 +516,6 @@ describe("the shell rows the subagent rows read", () => {
 
     expect([...first.children.keys()]).toStrictEqual([childShell.id]);
 
-    // An unrelated row changed: the same object.
     const second = subagentShellsOf(
       Option.some({
         ...snapshot,
@@ -553,7 +540,6 @@ describe("the shell rows the subagent rows read", () => {
 
     expect(third).not.toBe(first);
 
-    // From the child: its parent's title for the way back.
     expect(
       subagentShellsOf(Option.some(snapshot), childShell.id).parentTitle
     ).toStrictEqual(Option.some("Plan the port"));

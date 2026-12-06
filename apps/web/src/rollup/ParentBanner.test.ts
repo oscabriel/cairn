@@ -1,8 +1,3 @@
-// Scene tests for the parent banner (plan 6D): a child's approval shows on its parent's page in the
-// rows' word ("Subagent · Approval"), the child named and Open linking to it; two children asking
-// for different things are both named, each with its word; the banner hides while the parent asks
-// the user itself, on a child's own page, and when no child asks.
-
 import {
   asking,
   NOW,
@@ -37,7 +32,6 @@ const childOf = (
     ...overrides,
   });
 
-/** A child's tool call waiting for the user's approval. */
 const approval = (n: number): Partial<ThreadShell> => ({
   pendingRuntimeRequest: Option.some({
     id: ApprovalId.make(`apr_${String(n)}`),
@@ -52,7 +46,6 @@ const modelOf = (open: number, threads: ReadonlyArray<ThreadShell>) => ({
   shell: Option.some({ snapshotSequence: 1, projects: [], threads }),
 });
 
-/** Runs `steps` over a scene of the banner on thread `open`'s page. */
 const sceneOf = (
   open: number,
   threads: ReadonlyArray<ThreadShell>,
@@ -96,7 +89,6 @@ describe("the parent banner", () => {
         .expect(open)
         .toHaveAttribute("href", threadHref(rowId(2)));
 
-      // The banner draws links only: it sends nothing of its own.
       assert.lengthOf(scene.pending, 0);
     });
   });

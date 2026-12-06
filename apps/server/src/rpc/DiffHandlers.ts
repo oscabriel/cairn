@@ -1,8 +1,3 @@
-// `diff.turn` and `diff.full`: a thread's diffs between its checkpoint refs, through `Diffs`. A
-// missing thread, a thread with no checkpoints (the scratch project, a folder that is not a git
-// repository) and a turn never captured are `NotFound` with resource `checkpoint` or `thread`; a
-// git or store failure is `Unavailable`, as a retry may succeed.
-
 import { NotFound, Unavailable } from "@cairn/protocol/Errors";
 import { CairnRpcs } from "@cairn/protocol/Rpc";
 import { Effect, Layer, Option } from "effect";
@@ -10,7 +5,6 @@ import { Effect, Layer, Option } from "effect";
 import type { DiffError } from "../git/Diffs.ts";
 import { Diffs } from "../git/Diffs.ts";
 
-/** The protocol error a `DiffError` means. */
 export const diffFailure = (
   failure: DiffError,
   requestId: Option.Option<string>
@@ -25,7 +19,6 @@ export const diffFailure = (
         requestId,
       });
 
-/** The diff handlers, served through `rpc/Handlers.ts`. Needs `Diffs`. */
 export const DiffHandlers = {
   layer: Layer.mergeAll(
     CairnRpcs.toLayerHandler(

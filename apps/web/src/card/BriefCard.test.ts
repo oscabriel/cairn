@@ -1,11 +1,3 @@
-// Scene tests for the brief card's Go (plan wave 6, 6B; ADR 0043): the model a brief names is
-// checked with `models.check` as it shows, Go waits for the answer and is blocked with a plain
-// reason while the model is not ready; a brief that names no model runs on its parent's model and
-// is neither checked nor held; Check again asks again
-// and an earlier answer does nothing; the connection coming back (a brain restart) asks again; a check that could not be made
-// holds nothing; Send back needs notes and answers `revise` with them; Run on 1 first is a launch's
-// only and answers `accept_sample`; and the notes typed on a brief settled elsewhere are kept.
-
 import { ApprovalId } from "@cairn/protocol/Ids";
 import type { ModelCheck } from "@cairn/protocol/ModelSpecs";
 import { assert, describe, it } from "@effect/vitest";
@@ -144,10 +136,8 @@ const doc = (...records: ReadonlyArray<Json>): Json => ({
 
 const faux = { provider: "faux", modelId: "scripted" };
 
-/** A model a brief names. */
 const LUNA = "opencode-go/gpt-6-luna:high";
 
-/** A model the catalog does not list. */
 const NOPE = "opencode-go/nope";
 
 const resolved = (spec: string) => resolvedCheck(spec, faux, "medium");
@@ -158,11 +148,9 @@ const bId = ApprovalId.make("b-1");
 
 const wId = ApprovalId.make("w-1");
 
-/** A workflow node's own brief, naming `spec`. */
 const nodeBrief = (spec: string): Json =>
   record({ id: "n-1", tool: "agent", payload: briefPayload(spec) });
 
-/** The card showing `approvals`, its first model check answered with `checks`. */
 const checked = (
   approvals: Json,
   approvalId: ApprovalId,
@@ -247,7 +235,6 @@ describe("the brief card", () => {
       s.click(HtmlLocator.role("button", { name: "Check again" })).expectExact(
         CheckModels.make({ approvalId: bId, generation: 2, specs: [NOPE] })
       );
-      // Still held while the second check is out.
       expectDisabled(s, goButton);
       s.resolve(
         CheckModels,
@@ -261,7 +248,6 @@ describe("the brief card", () => {
       s.expect(goBlocked).toBeAbsent();
     });
 
-    // Go is refused by the update too, not only drawn disabled.
     const clicked = step(
       blocked,
       Message.ClickedAccept({ approvalId: bId, decision: "accept" })
@@ -274,7 +260,6 @@ describe("the brief card", () => {
   it("takes only the answer to the check still out", () => {
     const shown = inform(initial, context(doc(brief(NOPE)))).model;
 
-    // The first check's answer arrives after the second was asked: it does nothing.
     const stale = run(
       shown,
       Message.ClickedCheckModels({ approvalId: bId }),
@@ -316,7 +301,6 @@ describe("the brief card", () => {
       ])
     );
 
-    // Shown with no client: asked once there is one.
     const offline = inform(initial, context(approvals, false));
 
     assert.lengthOf(offline.commands, 0);
@@ -345,7 +329,6 @@ describe("the brief card", () => {
       );
     });
 
-    // No model named: the parent's model.
     const parentModel = inform(initial, context(doc(brief(null))));
 
     assert.lengthOf(parentModel.commands, 0);
@@ -364,7 +347,6 @@ describe("the brief card", () => {
       resolved("faux/scripted:medium")
     );
 
-    // Send back opens the notes field on the launch, as on a subagent's brief.
     assert.isTrue(
       Option.contains(
         step(shown, Message.ClickedSendBack({ approvalId: wId })).model
@@ -438,7 +420,6 @@ describe("the brief card", () => {
         .toBeAbsent();
     });
 
-    // Blank notes are refused by the update too, as the brain refuses them.
     const blank = run(
       checked(doc(brief(LUNA)), bId, resolved(LUNA)),
       Message.ClickedSendBack({ approvalId: bId }),
@@ -475,7 +456,6 @@ describe("the brief card", () => {
 
     cardScene(answered, (s) => {
       s.expect(sendBack).toExist();
-      // The numbers first, an unknown cost never read as zero, then what each node runs as.
       expectContains(s, cardLines, "No estimate yet: cost unknown");
       expectLacks(s, cardLines, "$0.00");
       expectContains(
@@ -496,7 +476,6 @@ describe("the brief card", () => {
           launch: Option.none(),
         })
       );
-      // One answer in flight: Go waits for it.
       expectDisabled(s, goButton);
       s.resolve(
         RespondToRequest,
@@ -504,7 +483,6 @@ describe("the brief card", () => {
       );
     });
 
-    // One node: Run on 1 first is Go, so it is not offered, and the update refuses it.
     const single = checked(
       doc(launch(1)),
       wId,
@@ -523,7 +501,6 @@ describe("the brief card", () => {
       0
     );
 
-    // A subagent's brief takes no Run on 1 first either.
     assert.lengthOf(
       step(
         checked(doc(brief(LUNA)), bId, resolved(LUNA)),

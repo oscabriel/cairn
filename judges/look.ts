@@ -340,6 +340,38 @@ const cutSocket = async (page: Page) => {
   await page.waitForTimeout(3000);
 };
 
+/**
+ * Waits for a fresh `Connecting -> Backoff` transition so offline screenshots land at the start
+ * of a full 1,000 ms backoff window instead of racing a transient "Loading the thread..." flash.
+ */
+const waitForFreshBackoff = async (page: Page) => {
+  await page.evaluate(
+    `new Promise((resolve, reject) => {
+      const el = document.querySelector('[data-testid="connection-state"]');
+      if (el === null) {
+        reject(new Error("look.ts: no connection-state element"));
+        return;
+      }
+      let sawConnecting = el.getAttribute("data-state") === "Connecting";
+      const observer = new MutationObserver(() => {
+        const state = el.getAttribute("data-state");
+        if (state === "Connecting") {
+          sawConnecting = true;
+        } else if (sawConnecting && state === "Backoff") {
+          observer.disconnect();
+          clearTimeout(timer);
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+        }
+      });
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        resolve(false);
+      }, 3000);
+      observer.observe(el, { attributes: true, attributeFilter: ["data-state"] });
+    })`
+  );
+};
+
 /** The file the outbox states attach. */
 const ATTACHED_FILE = "release-checklist.pdf";
 
@@ -592,6 +624,7 @@ const STATES: ReadonlyArray<LookState> = [
     enter: async (page) => {
       await sendOffline(page);
       await settle(page, 800);
+      await waitForFreshBackoff(page);
     },
   },
   {
@@ -614,6 +647,7 @@ const STATES: ReadonlyArray<LookState> = [
         .getByTestId("notice")
         .waitFor({ state: "visible", timeout: 10_000 });
       await settle(page, 800);
+      await waitForFreshBackoff(page);
     },
   },
   {

@@ -460,6 +460,15 @@ const bind = (
     adjusted = Option.none();
 
     if (!own) {
+      // The scroller shrank (e.g. a banner or taller composer landed) before ResizeObserver ran:
+      // a browser-clamped scroll event from this layout change is not the reader leaving the end.
+      if (following && scroller.clientHeight < height) {
+        pinToEnd();
+        report(false);
+
+        return;
+      }
+
       following = distanceFromEnd() <= END_THRESHOLD_PX;
       anchor = following ? Option.none() : readAnchor();
       scheduleCapture();

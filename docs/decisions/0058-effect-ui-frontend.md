@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 gate: `pnpm check` green, with `Budget.test.ts` (one entry script, entry JS at most 330,752 B gzip, entry CSS at most 34,600 B gzip, no look catalogue in the build, every deferred view outside the entry) and `View.test.ts` (a recorded stream redraws no composer, typing redraws no thread page); then the browser judges that touch the client pass under the judge lock, `typing.ts` (no dropped or reordered key at 20 characters per second while a transcript streams, IME intact), `behaviour.ts` and `look.ts`
 ---
 

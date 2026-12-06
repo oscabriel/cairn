@@ -179,12 +179,15 @@ export const overflowRule = ({
 
   // A popover is placed outside its parents (over the composer, or as a sheet), as is the menu
   // drawer where it leaves the flow (the hero's, laid over the headline above its box;
-  // hero/Hero.ts): only its own box holds its text, and the boxes around it never contained it.
+  // hero/Hero.ts), and a modal dialog's popup inside its zero-sized top-layer portal
+  // (`[data-dialog-portal]`): only its own box holds its text, and the boxes around it never
+  // contained it.
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- runs in the page
   const placedOutside = (box: Element, style: CSSStyleDeclaration): boolean =>
     box.matches("[data-slot='popover-popup']") ||
     (box.matches("[data-composer-drawer-layer]") &&
-      style.position === "absolute");
+      style.position === "absolute") ||
+    box.parentElement?.matches("[data-dialog-portal]") === true;
 
   const scope = document.querySelector(root);
 

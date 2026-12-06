@@ -74,7 +74,7 @@ const parentAnswer = (messages: ReadonlyArray<Message>, now: number) => {
   const last = messages.at(-1);
 
   if (last?.role === "toolResult") {
-    return scriptedAnswer("Waiting for Go.", now);
+    return scriptedAnswer("Waiting for Go.", Math.max(now, last.timestamp + 1));
   }
 
   if (last !== undefined && messageText(last).includes("subagent")) {

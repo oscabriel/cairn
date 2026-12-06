@@ -295,12 +295,15 @@ window.__armProbeScroll = () => {
   window.__removals = [];
   window.__watchRemovals = true;
   if (scroller === null) return false;
+  const startWidth = scroller.clientWidth;
   const observer = new MutationObserver(() => {
+    if (scroller.clientWidth === startWidth) return;
     const box = scroller.querySelector(":scope > [data-list-probe]");
-    if (box === null) return;
+    if (box === null || box.children.length === 0) return;
     observer.disconnect();
     requestAnimationFrame(() => {
-      window.__probed = [...box.children].map((row) => row.dataset.probeKey ?? "");
+      const current = scroller.querySelector(":scope > [data-list-probe]") ?? box;
+      window.__probed = [...current.children].map((row) => row.dataset.probeKey ?? "");
       scroller.scrollTop -= 900;
       // A reader's scroll is heard at the frame's start, before the observers that keep the place
       // run; one set from here would be heard a frame late, after they put it back.
@@ -308,7 +311,7 @@ window.__armProbeScroll = () => {
       window.__probeScrolled = true;
     });
   });
-  observer.observe(scroller, { childList: true });
+  observer.observe(scroller, { childList: true, subtree: true });
   return true;
 };
 // A closed turn fold drawn in the list whose row was in the measuring box at the scroll, marked
@@ -968,6 +971,8 @@ const probeClickPhase = async (page: Page, url: string) => {
   await load(page, url);
   await wheelUp(page, PROBE_CLICK_UP_PX);
   await rest(page);
+  // Wait past Place.ts's SETTLE_MS (150 ms) so the pre-resize scroll has settled before arming.
+  await sleep(250);
 
   const armed = decodeBoolean(await page.evaluate("window.__armProbeScroll()"));
 

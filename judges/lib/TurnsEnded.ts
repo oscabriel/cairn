@@ -13,10 +13,11 @@ const encodeRow = Schema.encodeSync(
   Schema.fromJsonString(Schema.toCodecJson(ThreadShell))
 );
 
-/** True when the row's last run ended (completed or failed) and none is live. */
+/** True when the row's last run (or a killed launch that failed before starting) ended and none is live. */
 export const hasEnded = (row: ThreadShell): boolean =>
-  Option.isSome(row.latestRunCompletedAt) &&
-  (row.activity === "idle" || row.activity === "failed");
+  Option.isNone(row.activeRunId) &&
+  ((row.activity === "idle" && Option.isSome(row.latestRunCompletedAt)) ||
+    row.activity === "failed");
 
 /**
  * The rows of `threadIds` in `snapshot`, as wire JSON in that order, once every one has ended;

@@ -88,6 +88,20 @@ describe("the turns a judge started", () => {
         endedRows(snapshot(4, [{ ...ended, activity: "failed" }]), [LAUNCHED])
       )
     );
+    assert.isTrue(
+      Option.isSome(
+        endedRows(
+          snapshot(4, [
+            {
+              ...ended,
+              activity: "failed",
+              latestRunCompletedAt: Option.none(),
+            },
+          ]),
+          [LAUNCHED]
+        )
+      )
+    );
   });
 
   it("have not ended while a thread no kill touched ended failed", () => {

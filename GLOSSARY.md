@@ -30,17 +30,17 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Server settings**: The settings the brain owns and every device shares (auto-settle days, the title model, whether Claude is offered through the bridge, the bridge's generation cap and the default budget), kept in `cairn.sqlite`.
 
-**Rolling copy**: A store's daily backup: `brain.sqlite` and `cairn.sqlite` each keep their newest three copies under `<dataDir>/backups` (`brain-daily-<time>.sqlite`, `cairn-daily-<time>.sqlite`), made through SQLite's online backup when the newest on disk is a day old (ADR 0016). The second copy folder (`CAIRN_BACKUP_COPY_DIR`, off the NVMe) gets each one too. _Avoid_: mirror (that is an escalated question's record), snapshot.
+**Rolling copy**: A store's daily backup: `brain.sqlite` and `cairn.sqlite` each keep their newest three copies under `<dataDir>/backups` (`brain-daily-<time>.sqlite`, `cairn-daily-<time>.sqlite`), made through SQLite's online backup when the newest on disk is a day old. The second copy folder (`CAIRN_BACKUP_COPY_DIR`, off the NVMe) gets each one too. _Avoid_: mirror (that is an escalated question's record), snapshot.
 
 ## Conversations
 
 **Thread**: One conversation in the sidebar. Its arms are the project's checkout or its own git worktree on the Beelink.
 
-**Project thread**: A folder project's one long-lived thread, the one the user talks to (the user, 2026-10-29), marked on the project row (`projectThreadId`). The first launch in a project makes it; it lives on, compacted as it grows. Every top-level thread in a project comes from the first launch or a refresh. Nothing replaces it unasked (ADR 0048): the hero's Send and `chat.new` open it instead of starting a new one, and the brain refuses a launch that would replace it without naming it in `replaces`.
+**Project thread**: A folder project's one long-lived thread, the one the user talks to (the user, 2026-10-29), marked on the project row (`projectThreadId`). The first launch in a project makes it; it lives on, compacted as it grows. Every top-level thread in a project comes from the first launch or a refresh. Nothing replaces it unasked: the hero's Send and `chat.new` open it instead of starting a new one, and the brain refuses a launch that would replace it without naming it in `replaces`.
 
-**Refresh**: Replacing a project thread with a new one, from the chat header's Refresh after its confirm: the launch names the thread it replaces (`replaces`, ADR 0048), and makes the new thread, archives the old one and moves the mark in one commit, idempotent by its command id. The launch first stops the old thread's run, queue and working subagents, as an archive does; the old one becomes an earlier project thread. Unarchiving it is refused while another thread is the project thread, and the client offers no unarchive. Unarchiving the project thread when the project has none marks it again.
+**Refresh**: Replacing a project thread with a new one, from the chat header's Refresh after its confirm: the launch names the thread it replaces (`replaces`), and makes the new thread, archives the old one and moves the mark in one commit, idempotent by its command id. The launch first stops the old thread's run, queue and working subagents, as an archive does; the old one becomes an earlier project thread. Unarchiving it is refused while another thread is the project thread, and the client offers no unarchive. Unarchiving the project thread when the project has none marks it again.
 
-**Earlier project thread**: A project thread a refresh replaced: archived, out of the shell stream, and listed newest first under the sidebar's "Previous (n)" fold, read a page at a time from `shell.previousThreads` (ADR 0048). It opens read only however its page is reached (the fold, Back, a reload, a link, answered by `shell.earlierThread` when the fold does not hold it): its transcript, its subagent rows and its work panel, with a bar in place of the composer that leads to the current project thread. _Avoid_: the archive.
+**Earlier project thread**: A project thread a refresh replaced: archived, out of the shell stream, and listed newest first under the sidebar's "Previous (n)" fold, read a page at a time from `shell.previousThreads`. It opens read only however its page is reached (the fold, Back, a reload, a link, answered by `shell.earlierThread` when the fold does not hold it): its transcript, its subagent rows and its work panel, with a bar in place of the composer that leads to the current project thread. _Avoid_: the archive.
 
 **Managed thread**: A thread whose lineage roots at a project thread (a subagent, a brief's child, a workflow node), listed under the project thread with its status word: the ones that ask the user first, then the other live ones, and the resting and failed ones folded under "Resting (n)", each group six rows then twelve more at a time; the open one always shows, under the fold's header while the fold is closed. It can be opened and used fully (read, message, steer, stop, answer), though the default flow goes through the project thread. One managed by an earlier project thread leaves the sidebar's list and is reached from that thread's transcript and work panel.
 
@@ -62,11 +62,11 @@ _Avoid_: events log (for this conversation)
 
 **Run**: One stretch of a thread's agent loop, from the input that starts it until the answer is final and nothing is queued for it; steers and follow-ups placed along the way join it. pi-durable shows it as `pi.live.run`; RunStarted and RunTerminal bracket it.
 
-**Shelf**: Where a row sat in the phase 1 inbox: active, pinned (`pinnedAt`), snoozed or settled. The brain keeps the fields and the client can still partition rows into shelves, but nothing draws a shelf or an inbox since the 7A cutover, and nothing settles, snoozes or pins: the shelf is fenced, see ADR 0050. A thread's shelf fields change nothing the shell shows, with one passing exception: a snooze made before the cutover reads "Woke" on its row from its wake time until the brain ends it, which clears the snooze and the label with it.
+**Shelf**: Where a row sat in the phase 1 inbox: active, pinned (`pinnedAt`), snoozed or settled. The brain keeps the fields and the client can still partition rows into shelves, but nothing draws a shelf or an inbox since the 7A cutover, and nothing settles, snoozes or pins: the shelf is fenced. A thread's shelf fields change nothing the shell shows, with one passing exception: a snooze made before the cutover reads "Woke" on its row from its wake time until the brain ends it, which clears the snooze and the label with it.
 
-**Settle**: To move a thread off the active shelf: by hand, or automatically after `autoSettleDays` of quiet. A manual settle state (settled, or unsettled by hand) wins over the automatic one until the user sends the thread a message, which clears it. Not drawn since the 7A cutover, see ADR 0050: no key or view settles, the brain's auto-settle sweep is not started and the Auto-settle setting is hidden; the commands, the fields and the sweep stay, dormant and tested.
+**Settle**: To move a thread off the active shelf: by hand, or automatically after `autoSettleDays` of quiet. A manual settle state (settled, or unsettled by hand) wins over the automatic one until the user sends the thread a message, which clears it. Not drawn since the 7A cutover: no key or view settles, the brain's auto-settle sweep is not started and the Auto-settle setting is hidden; the commands, the fields and the sweep stay, dormant and tested.
 
-**Snooze**: To hide a thread until a wake time. The server ends the snooze on time. A failure, a pending request, or a subagent below asking the user wakes the thread early, and the server records that wake on the row; a message the user sends also ends the snooze. Not drawn since the 7A cutover, see ADR 0050: nothing snoozes a thread, and a snooze made before it hides nothing. The brain still ends it on time; only until it does, the row reads "Woke" (see Shelf).
+**Snooze**: To hide a thread until a wake time. The server ends the snooze on time. A failure, a pending request, or a subagent below asking the user wakes the thread early, and the server records that wake on the row; a message the user sends also ends the snooze. Not drawn since the 7A cutover: nothing snoozes a thread, and a snooze made before it hides nothing. The brain still ends it on time; only until it does, the row reads "Woke" (see Shelf).
 
 **Launch**: Creating a thread: its sidebar row appears at once (preparing), then the brain prepares its workspace, opens its conversation and sends its first message, each step recorded so a restart resumes it.
 
@@ -100,9 +100,9 @@ _Avoid_: orb, cloud thread, sandbox
 
 **Goal panel**: The panel the goal chip opens: the objective, the progress line, and each criterion with its state, the judge that decides it and the verdict's evidence. Only a criterion the user judges offers Met and Not met, which send `goal.mark`; the state changes only when the verdict writer records it. A column beside the chat column from 1,024 px, which leaves the chat in use; below, a modal sheet (a dialog).
 
-**Asked its parent**: A subagent row's state while the child's question is with its parent's model (ADR 0027), so the user is not asked yet and nothing above it lights.
+**Asked its parent**: A subagent row's state while the child's question is with its parent's model, so the user is not asked yet and nothing above it lights.
 
-**Subagent anchor**: The background task a parent owns for each child. It owns the child's conversation, so the parent's run is never held open by its children (ADR 0028).
+**Subagent anchor**: The background task a parent owns for each child. It owns the child's conversation, so the parent's run is never held open by its children.
 
 **Brief task**: The parent's background task that holds a pending brief's 7-day expiry; if no answer comes by then, it expires the brief and tells the parent.
 
@@ -114,11 +114,11 @@ _Avoid_: orb, cloud thread, sandbox
 
 **Stop all**: A parent row's stop that also stops each working subagent, and theirs in turn (`thread.stop` with `subagents: stop`); a settled child with no run, and anything under it, is left as it is. It holds the parent's wakes until its next run, so a stopped child's result reaches it as a note and never wakes it, even when its last run had completed. Archiving or deleting a thread makes this stop.
 
-**Crash point**: A named place in a subagent's delivery where a brain can be made to kill itself (`SubagentCrashes`). The kill judges that planted them were removed (ADR 0059), and production plants none.
+**Crash point**: A named place in a subagent's delivery where a brain can be made to kill itself (`SubagentCrashes`). Nothing plants one in production.
 
 **Run mark**: A child run's mark in its parent's `cairn.subagents` document, `nudge` or `settled`, keyed by the run's identity (its answer, its first input, or the submission), so each child run settles once whichever reporter commits first.
 
-**Child scope**: The one way a per-subagent or per-workflow-node layer is built (`ChildScope.build`): a fresh memo map and a scope that closes with the child, so nothing leaks from the parent's layers (ADR 0034).
+**Child scope**: The one way a per-subagent or per-workflow-node layer is built (`ChildScope.build`): a fresh memo map and a scope that closes with the child, so nothing leaks from the parent's layers.
 
 **Child workspace**: A subagent's own git worktree and branch, planned in `cairn.sqlite` before git makes it, so a crash between the two is repaired at boot. Releasing it never deletes a worktree with uncommitted or unmerged work. Every commit a thread's `bash` makes carries a `Cairn-Thread: <thread id>` trailer.
 
@@ -126,7 +126,7 @@ _Avoid_: child agent, worker
 
 **Lineage**: A subagent's place in the tree, on its row: its parent, its root, and how it relates to its parent. A row with a lineage is hidden from the sidebar, which shows it under its nearest ancestor that has a row.
 
-**Settlement**: A subagent's closed result for one input: completed, stopped or failed, with a summary, a divergence from its brief, a payload checked against the brief's schema, and its commit and branch. When the brief names a `done_when` command it also carries the check: met or not met by that command, which Cairn ran in the child's workspace, or not run and why (ADR 0055). It reaches the parent as a note, check included; waking the parent is a separate input that follows it.
+**Settlement**: A subagent's closed result for one input: completed, stopped or failed, with a summary, a divergence from its brief, a payload checked against the brief's schema, and its commit and branch. When the brief names a `done_when` command it also carries the check: met or not met by that command, which Cairn ran in the child's workspace, or not run and why. It reaches the parent as a note, check included; waking the parent is a separate input that follows it.
 
 _Avoid_: using it for a thread's settle state, which is **Settle**
 
@@ -138,7 +138,7 @@ _Avoid_: using it for a thread's settle state, which is **Settle**
 
 _Avoid_: system message, user message (for these)
 
-**Reporter**: The task that delivers one input to a subagent and its result back to the parent, under request ids derived from the child and the settlement's seq, so each lands once across a restart. When the brief names a `done_when` command, it waits for the check of a completed run before the note (ADR 0055).
+**Reporter**: The task that delivers one input to a subagent and its result back to the parent, under request ids derived from the child and the settlement's seq, so each lands once across a restart. When the brief names a `done_when` command, it waits for the check of a completed run before the note.
 
 **Mirror**: The record that escalating a subagent's question places in its parent. An answer from either thread settles both, once.
 
@@ -154,7 +154,7 @@ _Avoid_: pipeline, DAG, job
 
 **Node**: One `agent()` call of a workflow script, recorded as a row of the dispatch ledger: a child thread on the model its call names (none: the launching thread's), with no subagent tools of its own and no sidebar row.
 
-**Launch approval**: The brief a workflow's `workflow_plan` call raises: the dry run's plan (call sites, node count, estimate, budget) frozen with its envelope. Go approves the ledger row in the answering commit; Run on 1 first approves it to run with `pipeline()` taking one item, a separate run with nothing carried over; Send back returns it to its model with notes, and nothing runs; Decline ends it. The card reads numbers first (nodes, the estimate, whose unknown cost is never $0.00, the budget, what Go covers), then the model each call site runs on, then its arguments, folded. The budget is what the call asked (`max_usd`, `max_tokens`) over the default budget; the user may change it on the card (Change budget), and the change travels in the answer with Go or Run on 1 first, never in the frozen plan (ADR 0047). A launch belongs to the run that proposed it: the model runs it with `codemode` in that same run, and if the run ends first the row is declined (`run-stopped`), so Go is never a standing grant. Two Goes on one script in one run are two launches.
+**Launch approval**: The brief a workflow's `workflow_plan` call raises: the dry run's plan (call sites, node count, estimate, budget) frozen with its envelope. Go approves the ledger row in the answering commit; Run on 1 first approves it to run with `pipeline()` taking one item, a separate run with nothing carried over; Send back returns it to its model with notes, and nothing runs; Decline ends it. The card reads numbers first (nodes, the estimate, whose unknown cost is never $0.00, the budget, what Go covers), then the model each call site runs on, then its arguments, folded. The budget is what the call asked (`max_usd`, `max_tokens`) over the default budget; the user may change it on the card (Change budget), and the change travels in the answer with Go or Run on 1 first, never in the frozen plan. A launch belongs to the run that proposed it: the model runs it with `codemode` in that same run, and if the run ends first the row is declined (`run-stopped`), so Go is never a standing grant. Two Goes on one script in one run are two launches.
 
 _Avoid_: launch brief, plan approval
 
@@ -186,7 +186,7 @@ _Avoid_: grant (in prose), allowance
 
 **Call site**: One row of a launch card's table: a script `line:column` with its model, label, phase, schema name, whether it may write, and how many times it may run at most.
 
-**Model spec**: What a brief, a workflow node, a recipe argument or a goal's model judge names to pick the model a child runs on: `provider/modelId`, with `:level` for a thinking level (`opencode-go/gpt-6-luna:high`). Naming none runs the child on its parent's model and level (ADR 0043). A named model is checked when the child is created (in the catalog, a usable credential, its provider neither failing nor past a spent plan window) and refused with the reason, never replaced. The `models` tool lists what a child can run on now. A role name (`@worker`) is no model spec: the records that held one were migrated when roles were retired (ADR 0052), and a new one is refused as not `provider/modelId`.
+**Model spec**: What a brief, a workflow node, a recipe argument or a goal's model judge names to pick the model a child runs on: `provider/modelId`, with `:level` for a thinking level (`opencode-go/gpt-6-luna:high`). Naming none runs the child on its parent's model and level. A named model is checked when the child is created (in the catalog, a usable credential, its provider neither failing nor past a spent plan window) and refused with the reason, never replaced. The `models` tool lists what a child can run on now. A role name (`@worker`) is no model spec: the records that held one were migrated when roles were retired, and a new one is refused as not `provider/modelId`.
 
 _Avoid_: role, alias, binding
 
@@ -198,7 +198,7 @@ _Avoid_: provider adapter, harness (alone)
 
 **Scripted harness**: The in-memory implementation of the harness seam that plays scripted answers; the backend for UI tests, screenshots and the dev client, and the second side of the conformance suite.
 
-**Conformance suite**: The replay scenarios in `apps/server/src/brain/conformance/` whose hand-written expectations judge every harness behind the seam (ADR 0024).
+**Conformance suite**: The replay scenarios in `apps/server/src/brain/conformance/` whose hand-written expectations judge every harness behind the seam.
 
 **Test slack**: The factor every test deadline scales by (`CAIRN_TEST_SLACK`, at least 1): a half plus the one-minute load average per core, which `pnpm check` reads when it starts and `vitest.config.ts` reads again when the tests start, keeping the larger (a caller can name a value to raise it, not to lower it). It stretches every deadline a test sets for itself: `eventually`'s, Vitest's default test and hook limits, a test's own limit (`testLimit`), its `Effect.timeout` bounds (`slackened`), the budgets of polling loops of its own (`slackenedTries`), and the conformance suite's timeouts. So a quiet machine runs the tests' own numbers, and a busy one does not fail a test because it waited too little. It does not stretch a requirement a test measures (boot ready in under 3 s, a SIGTERM exit within 3 s, a cost ratio), which is the claim under test, not a deadline, and it is fixed when the tests start, so load that arrives later is not counted. _Avoid_: timeout multiplier.
 
@@ -238,11 +238,11 @@ _Avoid_: bridge (that is the Claude provider), MCP gateway
 
 **Feature**: A part of the product with its own folder under `apps/server/src` that registers with the brain and the app through one manifest: approvals, subagents, workflows, verdicts (goals), usage, reach, Executor, the pi host, models, skills, attachments and push. The brain's own folders (`brain/`, the shell, threads, projects, git, http, rpc) are not features.
 
-**Manifest**: A feature's one declaration of everything it registers, in a `<Folder>Feature.ts` file of its folder (`CairnFeature` in `brain/Feature.ts`): its extensions and their own services, the `cairn.*` documents the thread stream carries, what an answer does for its records, its part of a submit and a Stop all, its boot repairs, close hooks and reactors, the waits the crash limit keeps, its RPC handlers, and the layers it runs over pi-durable and in the app. `apps/server/src/Features.ts` lists every manifest in order (ADR 0053).
+**Manifest**: A feature's one declaration of everything it registers, in a `<Folder>Feature.ts` file of its folder (`CairnFeature` in `brain/Feature.ts`): its extensions and their own services, the `cairn.*` documents the thread stream carries, what an answer does for its records, its part of a submit and a Stop all, its boot repairs, close hooks and reactors, the waits the crash limit keeps, its RPC handlers, and the layers it runs over pi-durable and in the app. `apps/server/src/Features.ts` lists every manifest in order.
 
 _Avoid_: plugin, registry entry
 
-**Feature seam**: Where the brain and the app meet the features: `Features.ts`'s one ordered list of manifests, which each consumer folds whole (the extension set, the reactor host, the boot repairs, the close hooks, the RPC group, the app). The brain defines the manifest's shape and imports no feature folder but the approval ledger (ADR 0053).
+**Feature seam**: Where the brain and the app meet the features: `Features.ts`'s one ordered list of manifests, which each consumer folds whole (the extension set, the reactor host, the boot repairs, the close hooks, the RPC group, the app). The brain defines the manifest's shape and imports no feature folder but the approval ledger.
 
 **Skill catalog**: The skills a thread can use, per working directory: the project's `.agents/skills` up to the git root first, then the user's skills as pi resolves them.
 
@@ -270,15 +270,15 @@ _Avoid_: plugin
 
 **Command receipt**: The shell store's record of a command id's first answer (the sequence it committed at, or its rejection), so a resent command lands once. Receipts are kept for four times the outbox's resend window, however many events follow.
 
-**Durable event**: A fact with several consumers (a node settled, a child's result, an approval answered), appended to the event conversation in the commit of the change it describes, so it exists exactly when the change does (ADR 0033). Not the events log.
+**Durable event**: A fact with several consumers (a node settled, a child's result, an approval answered), appended to the event conversation in the commit of the change it describes, so it exists exactly when the change does. Not the events log.
 
 **Reactor**: A named handler of some durable event kinds that runs each event once, oldest first, in one commit with its cursor in `cairn.events`. It writes only through `tx` and creates pi-durable tasks for outside work. Its `from` (`now` or `start`) says where a newly added reactor's cursor starts. A feature lists its reactors in its manifest, and `apps/server/src/ReactorSet.ts` runs every manifest's.
 
-**Dead letter**: An event a reactor passed without handling it, recorded with its error in `cairn.event-dead-letters`: its handler failed on it five times in a row, or could not read it at all. The reactor goes on to the next event; the dead letter is logged, shown as the reactor's last failure and pushed (ADR 0033).
+**Dead letter**: An event a reactor passed without handling it, recorded with its error in `cairn.event-dead-letters`: its handler failed on it five times in a row, or could not read it at all. The reactor goes on to the next event; the dead letter is logged, shown as the reactor's last failure and pushed.
 
-**Pi host**: The brain service that loads the allowlisted pi TUI extensions (pi-web-access, pi-fff) and offers their tools to every thread as pi-durable tools, one instance per brain or per folder (ADR 0039).
+**Pi host**: The brain service that loads the allowlisted pi TUI extensions (pi-web-access, pi-fff) and offers their tools to every thread as pi-durable tools, one instance per brain or per folder.
 
-**Stored shape**: The shape a pi-durable document or a `cairn.sqlite` row is kept in. A change to a document's shape bumps its `version` with a `migrate` that rewrites the old shape when the store hands the document out; a change to a row's JSON gets a numbered migration; a reader that still tolerates an old shape is a shim, and carries the date after which it goes (ADR 0052). A writer's state type is derived from the protocol's schema of the document (`DocumentState`), so the two cannot drift. _Avoid_: legacy reader, compat.
+**Stored shape**: The shape a pi-durable document or a `cairn.sqlite` row is kept in. A change to a document's shape bumps its `version` with a `migrate` that rewrites the old shape when the store hands the document out; a change to a row's JSON gets a numbered migration; a reader that still tolerates an old shape is a shim, and carries the date after which it goes. A writer's state type is derived from the protocol's schema of the document (`DocumentState`), so the two cannot drift. _Avoid_: legacy reader, compat.
 
 **Events log**: The brain's structured JSON log lines (Effect's `Logger.formatJson`). Each line carries an event name (the `event` annotation), for example `listening` with the bound port.
 
@@ -294,31 +294,29 @@ _Avoid_: plugin
 
 **Load report**: The page's own account of one load (time to interactive, requests before it, standalone), logged by the brain as one `load.report` line with the peer's direct or DERP path.
 
-**Client settings**: The settings that belong to one device (send shortcut, follow-up behaviour, timestamp format, confirm delete, composer collapse, theme, font sizes, chat width, diff layout), saved in localStorage under `cairn:client-settings:v1`. Server settings are the ones the brain keeps for every device. A setting whose feature has no surface is hidden while that is so and keeps its stored value: confirm delete, diff layout and the server's auto-settle (ADR 0050).
+**Client settings**: The settings that belong to one device (send shortcut, follow-up behaviour, timestamp format, confirm delete, composer collapse, theme, font sizes, chat width, diff layout), saved in localStorage under `cairn:client-settings:v1`. Server settings are the ones the brain keeps for every device. A setting whose feature has no surface is hidden while that is so and keeps its stored value: confirm delete, diff layout and the server's auto-settle.
 
-**Next (views)**: The fork's name for the app's views (ADR 0040). They began beside the classic views, picked by a `ui` client setting; at the cutover (plan 7A, 2026-10-30) the classic views, the setting and `?ui=` were deleted, and on 2026-11-10 `apps/web/src/next/` was folded into the feature folders (`shell/`, `composer/`, `timeline/`, `ui/`...), so one feature is one folder; the frame (`apps/web/src/Frame.ts`) draws them. No source path carries the name any more. It survives, kept on purpose, in names of these kinds (the list is of kinds, not of every name a grep finds): the frame's `data-ui="next"` attribute (which the design tokens are scoped to), the root Model's `nextShell` field and its `NextShell*` messages and helpers, the chat header's test ids (`next-chat-header`, `next-header-*`) and the shell's slot ids (`next-header-*`, `next-shell-*`) that the judges read, the scratch thread's storage key `cairn:next:scratch-thread:v1`, the behaviour judge's report `behaviour-next.json` and screenshot folder `shell-next/`, a few local names in the judges and the timeline harness, sample paths in the judges' fixtures and frozen look rounds, and the comments of `tokens.css`, which is frozen by hash. _Avoid_: next for the views or a folder (say the views, or the feature), and classic (the deleted views), except when speaking of history.
+**Next (views)**: The old name for the app's views, from when they sat beside the classic views that were deleted at the cutover (2026-10-30). No folder carries it. It survives in a few names kept on purpose: the frame's `data-ui="next"` attribute (which the design tokens are scoped to), the root Model's `nextShell` field and its `NextShell*` messages, the chat header's test ids and the shell's slot ids (`next-header-*`, `next-shell-*`), and the scratch thread's storage key `cairn:next:scratch-thread:v1`. _Avoid_: next for the views or a folder (say the views, or the feature), and classic, except when speaking of history.
 
 **Design token**: A named value in `apps/web/src/tokens.css` (a surface, ink, stroke, selection ladder step, accent, status tone, radius, space, type step, duration, layer or shadow) that the views use in place of any literal colour or palette utility, in dark and light. _Avoid_: token alone where Spend's model tokens could be meant; say design token or the token's name.
 
-**Look**: The set of design token values the views draw with: one look, in dark and light in `tokens.css`; there is no look switch. The frozen look is Paper and ink (the user, 2026-11-13; approved in look round 15 on 2026-11-14; ADR 0056), which replaced Stone revised: off-white and a neutral off-black trading places at night, one sheet with hairlines and no elevation, a tight corner (4 px on controls, 6 px on boxes of text), Geist Sans and Geist Mono, Phosphor icons, and the status tones as the only hue; its layout is Ink's (the user, 2026-11-14): a composer of a prompt line over a status line, one-line sidebar rows, and a transcript with a time gutter. Previewed and approved in look rounds. _Avoid_: theme (that is dark or light), skin.
+**Look**: The set of design token values the views draw with: one look, in dark and light in `tokens.css`; there is no look switch. The look is Paper and ink (the user, 2026-11-13): off-white and a neutral off-black trading places at night, one sheet with hairlines and no elevation, a tight corner (4 px on controls, 6 px on boxes of text), Geist Sans and Geist Mono, Phosphor icons, and the status tones as the only hue; its layout is Ink's (the user, 2026-11-14): a composer of a prompt line over a status line, one-line sidebar rows, and a transcript with a time gutter. _Avoid_: theme (that is dark or light), skin.
 
 **Primitive (view)**: A view helper in `apps/web/src/ui/` (button, chip, status chip, row, card, menu, sheet, field, banner, meter...) drawn with design tokens only. A view builds on primitives rather than raw classes, and every primitive is drawn by a live view: one nothing draws is deleted, or adopted where a view hand-rolls a copy of it.
 
 **Sheet (view)**: The primitive every overlay is drawn on (`apps/web/src/ui/Sheet.ts`): a bottom sheet on a phone; wider, a side panel, a dialog card or a thread's card. Over the page it is a modal dialog: focus moves in and back to what held it, Tab stays inside, Escape, the scrim and Close close it, and the page behind is inert and does not scroll. The work and goal panels are its parts as a column beside the chat from 1,024 px. The phone's sidebar drawer (the shell's projects and threads, from the start edge over a scrim) is not drawn on it.
 
-**Look catalogue**: The dev-only page at `/__look` (`apps/web/src/ui/catalogue`) that draws every primitive in every state in dark and light. The look rounds screenshot it; it is never in the production build.
+**Look catalogue**: The dev-only page at `/__look` (`apps/web/src/ui/catalogue`) that draws every primitive in every state in dark and light. It is never in the production build.
 
-**Look round**: One preview of the look put to the user at `plans.gneiss.run/cairn/v2/look/round-<n>/`, ending with the question: approve, or name what to change. Rounds 0 and 1 were static mock pages; from round 2 to round 16 a look judge published screenshots of named states of the real client, each with its look rules findings. That judge was removed with `judges/` (ADR 0059), so a new round is made by hand. _Avoid_: review (that is code review).
-
-**Shell (view)**: The views' frame around the page (`apps/web/src/shell`, look track L6): the project rail and the selected project's list at the left (a sheet on a phone), the chat header and the hold banner. The list shows the project's project thread on top and under it the threads it manages, newest first, each with its status mark from the one thread-state function, then its earlier project threads folded under "Previous (n)"; there are no Active, Settled, Pinned or Snoozed groups and no inbox. The project's name heads the list with its menu (Rename project, Remove project, which confirms first), and the chat header has the open thread's menu (Rename thread) on every thread but the project thread, whose header and row name its project. Its foot holds Usage and Settings, with no meters. It owns the page's clock, the visits and the favicon badge, and the keys: New thread, Previous and Next thread (over the rows the list draws, in its order), the scratch thread's Cmd+J or Ctrl+J, and Escape, all listed in Settings' Keyboard section (ADR 0050).
+**Shell (view)**: The views' frame around the page (`apps/web/src/shell`): the project rail and the selected project's list at the left (a sheet on a phone), the chat header and the hold banner. The list shows the project's project thread on top and under it the threads it manages, newest first, each with its status mark from the one thread-state function, then its earlier project threads folded under "Previous (n)"; there are no Active, Settled, Pinned or Snoozed groups and no inbox. The project's name heads the list with its menu (Rename project, Remove project, which confirms first), and the chat header has the open thread's menu (Rename thread) on every thread but the project thread, whose header and row name its project. Its foot holds Usage and Settings, with no meters. It owns the page's clock, the visits and the favicon badge, and the keys: New thread, Previous and Next thread (over the rows the list draws, in its order), the scratch thread's Cmd+J or Ctrl+J, and Escape, all listed in Settings' Keyboard section.
 
 **Project rail**: The shell's column of project bubbles: one squircle with a low corner radius per folder project, filled edge to edge by the project's favicon (found in the project's root as t3code finds it, served at `/api/projects/<id>/favicon`) or showing its first letter, with a mark when a thread in the project needs the user or is working. A bubble opens its project's project thread, or, when it has none, a new draft in that project whose first message starts it. Below the last bubble, a + bubble of the same shape opens the add-project picker (a sheet on a phone, a dialog on a desktop): a folder on the Beelink, browsed to or typed, becomes a project the rail selects, and a folder that is already a project selects that project. On the hero and a draft's page the rail and the list show the draft's project, the one the hero names, whether the picker chose it or it is the hero's default. _Avoid_: inbox.
 
 **Scratch overlay**: The floating panel over any page that holds the scratch thread, a dialog on the sheet: Cmd+J or Ctrl+J shows and hides it without losing it (a header button on a phone, Escape or Hide on any), and shown, it takes the keyboard. At its foot is the composer itself, which serves the overlay while it shows (its model, attachments, queue or steer and Stop), with a draft of its own; its first message launches the scratch thread there, always with full access, since nothing in the overlay answers an approval (its mode shows but cannot be picked), and Clear deletes the thread and its folder.
 
-**Usage page**: `/usage`, opened from the shell's foot (`apps/web/src/meters`): the spend ledger with each figure's basis, the model plans' windows (an unknown share reads Unknown, never zero) and the budgets. The default budget changes there, and each thread with spend recorded takes a budget of its own from its row (Set budget, ADR 0047).
+**Usage page**: `/usage`, opened from the shell's foot (`apps/web/src/meters`): the spend ledger with each figure's basis, the model plans' windows (an unknown share reads Unknown, never zero) and the budgets. The default budget changes there, and each thread with spend recorded takes a budget of its own from its row (Set budget).
 
-**Measured list**: The transcript's own scroll list (`timeline/list`, ADR 0041). A row counts in the scroll range only once it has been measured (history it never drew is measured off-screen first), parked rows keep frozen heights, the first visible row keeps its offset through any change above it, and a glyph bookmark keeps the reader's place through width changes. _Avoid_: virtual list (that was `@foldkit/ui`'s, which estimated heights).
+**Measured list**: The transcript's own scroll list (`timeline/list`). A row counts in the scroll range only once it has been measured (history it never drew is measured off-screen first), parked rows keep frozen heights, the first visible row keeps its offset through any change above it, and a glyph bookmark keeps the reader's place through width changes. _Avoid_: virtual list (that was `@foldkit/ui`'s, which estimated heights).
 
 **Hold**: What keeps an open thread from moving on without the user: a turn waiting for a Claude slot, or a plan's spent usage limit (Limited): a Claude plan window, a Codex limit or OpenCode Go's.
 
@@ -334,7 +332,7 @@ _Avoid_: plugin
 
 **Attachment tray**: The composer's row of a draft's attachments (image thumbnails, file rows, upload progress, retry and remove). A send pressed while uploads are in flight waits and fires when the last one answers.
 
-**Hero**: The new-thread page: "What should we build in <project>?" above the composer, with the project picker and the workspace strip. Its default project is the most recently updated folder project. When the project it names has a project thread, Send opens that thread with the message and its attachments waiting unsent in its composer, rather than starting a thread (ADR 0048). Its `/`, `@` and `$` menu opens over the headline, so the box never moves.
+**Hero**: The new-thread page: "What should we build in <project>?" above the composer, with the project picker and the workspace strip. Its default project is the most recently updated folder project. When the project it names has a project thread, Send opens that thread with the message and its attachments waiting unsent in its composer, rather than starting a thread. Its `/`, `@` and `$` menu opens over the headline, so the box never moves.
 
 **Outbox**: The browser's list of sends not yet acknowledged. It resends them after a reconnect, and the brain admits each one once. A shell command older than the resend window (seven days) is dropped unsent. It sends in lanes, one item at a time in each: a thread's sends and launch in that thread's lane, shell commands in the shell's (one naming a thread whose launch still waits joins that thread's), so a launch the brain holds holds only its own thread. A send waiting in it shows at the end of its thread's transcript as a pending row, the user's message dimmed and marked "Not sent yet"; once the brain acknowledges it the row says "Sent" and stays until the thread's own row (or the brain's queue) shows it, so the words never blink out between the two.
 
@@ -354,11 +352,11 @@ _Avoid_: plugin
 
 _Avoid_: permission request, prompt (for the record)
 
-**Brief**: The written plan a subagent or stone starts from: what to do, why, and how its result will be judged. A subagent's brief may name a command that exits 0 once the work is done (`done_when`), shown on the card before Go and given to the child; Cairn runs it as an outside judge in the child's workspace once the child's run completes, and its verdict is the settlement's check (ADR 0055). In a mode where a command asks first Cairn does not run it, and without one no outside judge checks the result: the parent (or the workflow script) accepts it. It is an approval, and nothing delegated starts until the user answers it with Go or it fits its workflow's envelope.
+**Brief**: The written plan a subagent or stone starts from: what to do, why, and how its result will be judged. A subagent's brief may name a command that exits 0 once the work is done (`done_when`), shown on the card before Go and given to the child; Cairn runs it as an outside judge in the child's workspace once the child's run completes, and its verdict is the settlement's check. In a mode where a command asks first Cairn does not run it, and without one no outside judge checks the result: the parent (or the workflow script) accepts it. It is an approval, and nothing delegated starts until the user answers it with Go or it fits its workflow's envelope.
 
 _Avoid_: task, spec, ticket
 
-**Go**: The user's yes to a brief or a workflow's launch. It starts the child (or the workflow) in the same commit that accepts the record. On a subagent's brief card or a launch card, the user may change the budget before Go (dollars at list price and tokens, ADR 0047); the change travels with the answer and the proposal stays as the model wrote it. Go approves the budget the card shows, which reads "No limit" only when no limit will run. The card offers Go only once every model the brief or launch names is ready; while one is not, Go is blocked with the reason.
+**Go**: The user's yes to a brief or a workflow's launch. It starts the child (or the workflow) in the same commit that accepts the record. On a subagent's brief card or a launch card, the user may change the budget before Go (dollars at list price and tokens); the change travels with the answer and the proposal stays as the model wrote it. Go approves the budget the card shows, which reads "No limit" only when no limit will run. The card offers Go only once every model the brief or launch names is ready; while one is not, Go is blocked with the reason.
 
 _Avoid_: approve (for a brief), run
 
@@ -386,7 +384,7 @@ _Avoid_: forward, bubble up
 
 _Avoid_: prompt, modal, panel
 
-**Crash limit**: Cairn's own count of crashes in a row that cut a task off without progress (ADR 0046). pi-durable ends no task for crashes in Cairn's brain; at boot, a task cut off five times in a row is aborted, except the waits, which run on however often the brain dies: a tool call that holds a record (an approval wait among them), a workflow's script call, `subagent_status`, a workflow's `agent` and `verify` calls, a call one of those is nested under, and the subagent and workflow tasks that wait. A tool call that waits on nothing is aborted like other work, and the model reads that it was. _Avoid_: parked, which pi-durable 1.5 no longer does.
+**Crash limit**: Cairn's own count of crashes in a row that cut a task off without progress. pi-durable ends no task for crashes in Cairn's brain; at boot, a task cut off five times in a row is aborted, except the waits, which run on however often the brain dies: a tool call that holds a record (an approval wait among them), a workflow's script call, `subagent_status`, a workflow's `agent` and `verify` calls, a call one of those is nested under, and the subagent and workflow tasks that wait. A tool call that waits on nothing is aborted like other work, and the model reads that it was. _Avoid_: parked, which pi-durable 1.5 no longer does.
 
 **Permission mode**: A thread's rule for which tool calls need an approval, after t3code's modes, kept in `cairn.permissions` and read by each gated tool at call time. Full access, the default, asks for none; Auto-accept edits asks before commands and Executor calls; Supervised asks before everything but reads. Auto is listed for later. A thread may also allow one tool for the rest of its life (Allow for this thread). A subagent's mode is never wider than its parent's.
 
@@ -406,7 +404,7 @@ _Avoid_: cost (for a plan's figure)
 
 **Provider health**: Whether a provider is answering: ok, limited (under a plan's usage limit, until its reset or the next success) or failing (its login broke, or three transient failures came inside five minutes with no success between; such a streak lapses fifteen minutes after its newest failure, so one request can find out). Each request counts once, by its last attempt, and a login or logout starts the provider over: the outcome of a request made before it is ignored. A child named onto a limited or failing provider's model is refused.
 
-**Budget**: The limits a brief, a workflow's launch or a thread carries: list-price dollars and tokens, with a warning line at 80% by default (ADR 0047). A model's call names them (`max_usd`, `max_tokens` on `subagent_spawn` and `workflow_plan`) or the default budget fills them, and the proposal freezes the result; the user may change it on the card before Go. Reaching it stops new work and asks for a raise. Turns, minutes and a plan window guard stay in the schema and are offered by nothing.
+**Budget**: The limits a brief, a workflow's launch or a thread carries: list-price dollars and tokens, with a warning line at 80% by default. A model's call names them (`max_usd`, `max_tokens` on `subagent_spawn` and `workflow_plan`) or the default budget fills them, and the proposal freezes the result; the user may change it on the card before Go. Reaching it stops new work and asks for a raise. Turns, minutes and a plan window guard stay in the schema and are offered by nothing.
 
 **Default budget**: The server setting a brief or a workflow's launch starts from for each limit its model's call does not name, changed on the usage page. A proposal freezes what it started from, so a later change moves no budget already asked.
 
@@ -434,7 +432,7 @@ _Avoid_: page, report (for the published thing)
 
 **Porch**: The user's tool (porchlight) that names private `gneiss.run` URLs and renders them into Caddy. Cairn publishes artifacts and opens portals by calling it.
 
-**Reach state**: What the brain knows of porch: unknown, ready, or not set up (the porch binary is missing or has no machine config). The portal reconcile and sweep record it and log it once at info; it is not a boot failure. The brain also asks as it builds its extension set at boot, and offers models the artifact and portal tools only when porch is ready (ADR 0038).
+**Reach state**: What the brain knows of porch: unknown, ready, or not set up (the porch binary is missing or has no machine config). The portal reconcile and sweep record it and log it once at info; it is not a boot failure. The brain also asks as it builds its extension set at boot, and offers models the artifact and portal tools only when porch is ready.
 
 _Avoid_: preview, tunnel
 
@@ -450,7 +448,7 @@ _Avoid_: preview, tunnel
 
 _Avoid_: e2e, test suite (for the recipe)
 
-**Outside judge**: Anything other than the model that did the work that decides whether the work is right: a test, a conformance suite, a screenshot comparison, a model judge or verifier on another model, or the user. A goal's model judge on the thread's own model is refused unless the user names that model for it (ADR 0055), and a subagent's parent accepting its result is not one; a brief's `done_when` command, which Cairn runs when the child's run completes, is one.
+**Outside judge**: Anything other than the model that did the work that decides whether the work is right: a test, a conformance suite, a screenshot comparison, a model judge or verifier on another model, or the user. A goal's model judge on the thread's own model is refused unless the user names that model for it, and a subagent's parent accepting its result is not one; a brief's `done_when` command, which Cairn runs when the child's run completes, is one.
 
 _Avoid_: reviewer (alone), checker
 
@@ -467,7 +465,3 @@ _Avoid_: reviewer (alone), checker
 ## Milestones
 
 **Daily driver**: The state in which the user does a full day of real work in Cairn instead of herdr.
-
-**Parity**: Being indistinguishable from t3code in layout and behaviour wherever Cairn copies t3code, as judged side by side.
-
-_Avoid_: polish, "like t3code"

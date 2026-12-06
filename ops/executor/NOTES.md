@@ -1,14 +1,12 @@
 # Executor operations notes
 
-Executor 2.0.0-beta.79 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:a985a591…`), declared in `stacks/home.ts` (ADR 0057) since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
+Executor 2.0.0-beta.79 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:a985a591…`), declared in `stacks/home.ts` since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
 
 ## Deploying
 
 `pnpm exec alchemy deploy --config stacks/home.ts --detect-drift --yes`. Always with `--detect-drift`: without it a container removed by hand plans as no change. Logs: `docker logs executor-v2`. Restart: `docker restart executor-v2`; a `docker stop` or `docker kill` keeps it down until the next deploy.
 
 Before changing the image: `docker stop -t 30 executor-v2`, then back up the stopped container's volume (`(umask 077; docker cp executor-v2:/app/data - > ~/.local/state/cairn/executor-backups/<date>-<version>.tar)`; the tar holds the encryption key, so never print or move it off the NVMe). Then change the digest and deploy. Drift detection sees the stopped container and starts the old image for a second before the replace; the backup taken before that is the restore point. Restore: stop, then `docker cp` the tar back into a container created on the volume.
-
-Checked 2026-10-31: 2.0 is still in beta (beta.34 that day; the stable line is v1.6.11). The unit matches the self-host docs of beta.34. Upgrading is not needed for anything Cairn uses. The betas since 25 change the app authoring API (`mcpRouter` takes an `account` in place of `accountId`, which the bridges app in `spikes/5-stdio-bridges/executor-app` already passes; accounts are saved only through an app's connection request), so an upgrade is its own step: back up the volume, then re-check the bridges app, its account and the hand fixes below.
 
 Upgraded 2026-11-15 from beta.25 to beta.53 (tagged that day; still no 2.0 stable), after backing up the volume. Every setting carried over, the first boot was ready in 2 s, and through Cairn's grant a search listed the same apps as before (GitHub; `Cairn bridges playwright` was already failing with HTTP 404 before the upgrade) and `github.repos.get` on `oscabriel/cairn` answered. The token-dies-with-its-session behaviour below is unchanged, so signing out after consent still applies. What beta.53 changed for Cairn:
 
@@ -38,7 +36,7 @@ Installed apps are copies: reinstalling one from the catalog or regenerating it 
 
 ## Settings for the stdio relay
 
-The unit sets two settings for spike 5's stdio relay (ADR 0014, `spikes/5-stdio-bridges/NOTES.md`):
+`stacks/home.ts` sets two settings for the stdio relay (`ops/relay`):
 
 - `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH=true` lets apps reach private, loopback and LAN addresses. It is instance-wide: there is no per-app or per-host allowance.
 - `EXECUTOR_URL_ALLOW_HTTP_ORIGINS=["http://host.docker.internal:3776"]` lets an app's MCP URL use plain HTTP to the relay's origin.
@@ -75,7 +73,7 @@ Added 2026-11-20 at user scope, each with the plain `https://exec.gneiss.run/mcp
 
 ## The Convex app
 
-Convex is its own app (slug `convex`, `tools.convex.*`), made on 2026-11-20 from `ops/executor/apps/convex/` by `ops/executor/convex-app.sh <token-file>`. Before that it was a router inside Cairn bridges (`tools["cairn-bridges"].convex.*`), the spike 5 app, so the Apps list never showed it.
+Convex is its own app (slug `convex`, `tools.convex.*`), made on 2026-11-20 from `ops/executor/apps/convex/` by `ops/executor/convex-app.sh <token-file>`. Before that it was a router inside Cairn bridges (`tools["cairn-bridges"].convex.*`), so the Apps list never showed it.
 
 - It mounts the stdio relay's `/convex` bridge (`ops/relay/gateway.template.json`) with `mcpRouter`, on `apps` 0.0.1-beta.143, the version beta.66 reports at `/framework/release`. The script refuses to deploy when the two differ.
 - Its one app-scoped account (requirement `relay`, method `apiKey`) holds `~/.config/cairn/bridges.key`. The script sends the key and the account token only in request bodies and a header file, and prints neither.
@@ -85,9 +83,6 @@ Convex is its own app (slug `convex`, `tools.convex.*`), made on 2026-11-20 from
 - Checked from a fresh Claude Code: `tools.convex.status` on `nouveau/packages/backend` answered and `tools.convex.tables` listed 19, with no approval asked.
 
 Cutover, 2026-11-20: the Cairn connection now allows Convex and GitHub (Cairn bridges off), and the Cairn bridges app was deleted from the dashboard (Settings, Delete app; its saved account stays). Apps lists Convex, GitHub and Executor. The account token the script used was revoked and answers 401.
-
-- `judges/tools.ts` against the brain after the cutover: the link is `connected`, and Cairn's model called `tools.convex.status` and `tools.github.repos.get` through the grant, but all three turns failed for reasons outside Executor. The judge's scratch project has no GitHub remote, so Cairn's own rule refuses GitHub before sending ("This project has no GitHub repo"). It has no Convex project either, so Convex answers "No CONVEX_DEPLOYMENT set" and there is nothing to quote. The judge needs a scratch project with a GitHub remote and a Convex project before it can pass again.
-- The brain had shown `unreachable` since the reboot of 2026-11-19 17:12: it booted 7 s after the machine and checked Executor before the container answered ("fetch failed"). Nothing checks again until a call is made, and the judge refuses to start one while the link is not connected. `cairn.service` still names `After=executor.service`, the unit retired at the cutover (ADR 0057), so nothing orders it after Docker. A restart of the brain cleared it. Fixed the same day: while Executor is unreachable the link opens a session every 30 s (`RECHECK_INTERVAL` in `ExecutorLink.ts`) and connects once it answers, and the unit no longer names `executor.service` (a user unit cannot be ordered after Docker's system unit).
 
 ## Gotcha: quick add refuses keyed MCP servers
 

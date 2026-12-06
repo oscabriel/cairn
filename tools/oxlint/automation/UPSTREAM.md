@@ -23,10 +23,8 @@ Fold took the rules from humanlayer/channels `e499a74`, which took them from ai-
 
 ## Scope
 
-The first two rules apply to every linted file, tests included, with one exception. `no-ambient-nondeterminism` is off under `judges/`: judges watch the real system from outside, wait on wall-clock deadlines and name their probes with real randomness. `spikes/` is not linted at all.
+The first two rules apply to every linted file, tests included. `no-raw-test-limit` applies to the test files of the server (`apps/server/src`) and `tools/`.
 
-`no-raw-test-limit` applies to the test files of the server (`apps/server/src`), the judges' library (`judges/lib`) and `tools/`.
-
-`no-bare-effect-run` applies to the server's and the bridge's source only, and not to what runs outside the app's layers: entry points (`main.ts`, `dev-main.ts`, `judge-main.ts`, the extraction worker), fixtures, tests and test kits, and the conformance suite.
+`no-bare-effect-run` applies to the server's and the bridge's source only, and not to what runs outside the app's layers: entry points (`main.ts`, `dev-main.ts`, the extraction worker), fixtures, tests and test kits, and the conformance suite.
 
 Effect's default `Random` is `Math.random`, so the few places that need a CSPRNG (the upload signing key and attachment ids in `UploadTokens.ts`, RFC 8291's salt in `WebPush.ts`) keep the platform source behind an `oxlint-disable-next-line` that gives the reason.

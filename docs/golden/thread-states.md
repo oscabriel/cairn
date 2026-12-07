@@ -98,7 +98,6 @@ The first column names the schema: the export that declares the union, or the ex
 | `NodeState` | `failed` | Failed | The child failed, or its result was invalid twice; the script sees `null`. |
 | `NodeState` | `stopped` | Ended | Stopped alone or with its workflow, or by a budget; the script sees `null`. |
 | `NodeState` | `refused` | Ended | Refused before it started (`refusal` says why); the script sees `null`. |
-| `NodeState` | `start_unknown` | Waiting on you | A stone or integrate node's start cannot be proved after a restart; the user is asked. Agent nodes never reach it. |
 | `NodeState` | `stop_unknown` | Waiting on you | A stop of an outside job cannot be proved; the user is asked. |
 
 ### States without a status value
@@ -290,7 +289,6 @@ What the web client shows for each status today. One function gives a thread's s
 | `NodeState` | `failed` | "failed", with its error. | Work panel |
 | `NodeState` | `stopped` | "stopped". | Work panel |
 | `NodeState` | `refused` | "refused", with why ("refused: the budget is spent"). | Work panel |
-| `NodeState` | `start_unknown` | "unknown", with Stop. | Work panel |
 | `NodeState` | `stop_unknown` | "unknown", with Stop. | Work panel |
 
 No status is shown raw but a node's. The thread-state function (1E) is tested over every row of this document. A subagent's own request shows on every ancestor's row, approval over input, while the child's run is live (a brief or criteria whatever the run). The sidebar's "Waiting" label has one path: a thread whose run ended while its children still work or ask.

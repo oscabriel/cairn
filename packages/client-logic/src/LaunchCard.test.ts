@@ -43,7 +43,6 @@ const launch: WorkflowLaunch = {
       phase: "Read",
       schemaName: null,
       readonly: true,
-      arms: "host",
       maxCount: 4,
     },
     {
@@ -52,7 +51,6 @@ const launch: WorkflowLaunch = {
       phase: null,
       schemaName: "Verdict",
       readonly: false,
-      arms: "host",
       maxCount: null,
     },
   ],
@@ -66,9 +64,8 @@ const launch: WorkflowLaunch = {
       {
         spec: ModelSpec.make("opencode-go/gpt-6-luna:high"),
         readonly: true,
-        arms: "host",
       },
-      { spec: ModelSpec.make("faux/scripted"), readonly: false, arms: "host" },
+      { spec: ModelSpec.make("faux/scripted"), readonly: false },
     ],
     modes: [],
     writes: [],

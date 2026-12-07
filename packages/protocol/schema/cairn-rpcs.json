@@ -16,7 +16,7 @@
         "properties": {
           "protocol": {
             "type": "number",
-            "enum": [4]
+            "enum": [5]
           },
           "build": {
             "type": "string",

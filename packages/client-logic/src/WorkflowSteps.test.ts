@@ -38,7 +38,6 @@ const node = (index: number, overrides: Json = {}): Row => ({
   modelId: "kit",
   effort: null,
   readonly: false,
-  arms: "host",
   state: "running",
   stage: "submitted",
   childThreadId: null,
@@ -228,7 +227,6 @@ describe("workflow nodes as the panel reads them", () => {
       ["reserved", "queued"],
       ["running", "running"],
       ["held", "held"],
-      ["start_unknown", "unknown"],
       ["stop_unknown", "unknown"],
       ["settled", "done"],
       ["failed", "failed"],
@@ -285,7 +283,7 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
           [
             node(0, { state: "reserved", phase: "Queued" }),
             node(1, { state: "held", phase: "Held", held: { until: null } }),
-            node(2, { state: "start_unknown", phase: "Unknown" }),
+            node(2, { state: "stop_unknown", phase: "Unknown" }),
           ],
           { phases: phases("Queued", "Held", "Unknown") }
         )

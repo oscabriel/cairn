@@ -729,7 +729,6 @@ const node = (index: number, overrides: { readonly state?: string } = {}) => ({
   modelId: "kit",
   effort: null,
   readonly: false,
-  arms: "host",
   state: "running",
   stage: "submitted",
   childThreadId: null,

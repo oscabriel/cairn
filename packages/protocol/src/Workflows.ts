@@ -18,7 +18,6 @@ import { ModelSpec } from "./ModelSpecs.ts";
 import {
   Decider,
   EpochMillis,
-  NodeArms,
   WorkflowEstimate,
   WorkflowPhase,
 } from "./Policy.ts";
@@ -69,7 +68,6 @@ export const NodeState = Schema.Literals([
   "failed",
   "stopped",
   "refused",
-  "start_unknown",
   "stop_unknown",
 ]);
 
@@ -124,7 +122,6 @@ export const NodeRecord = Schema.Struct({
   effort: Schema.NullOr(TrimmedNonEmptyString),
   thinkingLevel: Schema.optionalKey(Schema.NullOr(ThinkingLevel)),
   readonly: Schema.Boolean,
-  arms: NodeArms,
   state: NodeState,
   stage: NodeStage,
   childThreadId: Schema.NullOr(ThreadId),

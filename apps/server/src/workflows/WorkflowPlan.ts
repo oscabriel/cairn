@@ -3,11 +3,7 @@ import { ThinkingLevel } from "@cairn/protocol/Models";
 import type { ModelRef } from "@cairn/protocol/Models";
 import { ModelSpec } from "@cairn/protocol/ModelSpecs";
 import { CallSite, Envelope, WorkflowLaunch } from "@cairn/protocol/Policy";
-import type {
-  NodeArms,
-  RuntimeMode,
-  WorkflowEstimate,
-} from "@cairn/protocol/Policy";
+import type { RuntimeMode, WorkflowEstimate } from "@cairn/protocol/Policy";
 import type { Budget } from "@cairn/protocol/Spend";
 import { WIRE_STRING_LIMIT_BYTES } from "@cairn/protocol/Thread";
 import {
@@ -152,8 +148,6 @@ const decodeCallSites = Schema.decodeUnknownEffect(Schema.Array(CallSite));
 const isThinkingLevel = Schema.is(ThinkingLevel);
 
 const isDisplayText = Schema.is(DisplayText);
-
-const ARMS: NodeArms = "host";
 
 const LABEL_MAX = 80;
 
@@ -661,7 +655,6 @@ const callSitesOf = (
       phase: Option.getOrNull(first.phase),
       schemaName: Option.getOrNull(first.schemaName),
       readonly: first.readonly,
-      arms: ARMS,
       maxCount: open || (unbounded && count > 1) ? null : count,
     }))
   );
@@ -825,7 +818,7 @@ export const toLaunch = (run: DryRun, input: LaunchInput): WorkflowLaunch => {
         Option.getOrElse(input.maxNodes, () => counted)
       ),
       maxConcurrent: MAX_CONCURRENT_NODES,
-      models: [...models.values()].map((model) => ({ ...model, arms: ARMS })),
+      models: [...models.values()],
       modes: input.modes,
       writes: input.writes,
       budget: input.budget,

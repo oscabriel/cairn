@@ -705,10 +705,6 @@
                               "readonly": {
                                 "type": "boolean"
                               },
-                              "arms": {
-                                "type": "string",
-                                "enum": ["host", "stone"]
-                              },
                               "maxCount": {
                                 "anyOf": [
                                   {
@@ -728,7 +724,6 @@
                               "phase",
                               "schemaName",
                               "readonly",
-                              "arms",
                               "maxCount"
                             ],
                             "additionalProperties": true
@@ -849,13 +844,9 @@
                                   },
                                   "readonly": {
                                     "type": "boolean"
-                                  },
-                                  "arms": {
-                                    "type": "string",
-                                    "enum": ["host", "stone"]
                                   }
                                 },
-                                "required": ["spec", "readonly", "arms"],
+                                "required": ["spec", "readonly"],
                                 "additionalProperties": true
                               }
                             },
@@ -2463,13 +2454,9 @@
                         },
                         "readonly": {
                           "type": "boolean"
-                        },
-                        "arms": {
-                          "type": "string",
-                          "enum": ["host", "stone"]
                         }
                       },
-                      "required": ["spec", "readonly", "arms"],
+                      "required": ["spec", "readonly"],
                       "additionalProperties": true
                     }
                   },
@@ -3999,10 +3986,6 @@
                               "readonly": {
                                 "type": "boolean"
                               },
-                              "arms": {
-                                "type": "string",
-                                "enum": ["host", "stone"]
-                              },
                               "maxCount": {
                                 "anyOf": [
                                   {
@@ -4022,7 +4005,6 @@
                               "phase",
                               "schemaName",
                               "readonly",
-                              "arms",
                               "maxCount"
                             ],
                             "additionalProperties": true
@@ -4143,13 +4125,9 @@
                                   },
                                   "readonly": {
                                     "type": "boolean"
-                                  },
-                                  "arms": {
-                                    "type": "string",
-                                    "enum": ["host", "stone"]
                                   }
                                 },
-                                "required": ["spec", "readonly", "arms"],
+                                "required": ["spec", "readonly"],
                                 "additionalProperties": true
                               }
                             },
@@ -5591,10 +5569,6 @@
                       "readonly": {
                         "type": "boolean"
                       },
-                      "arms": {
-                        "type": "string",
-                        "enum": ["host", "stone"]
-                      },
                       "state": {
                         "type": "string",
                         "enum": [
@@ -5605,7 +5579,6 @@
                           "failed",
                           "stopped",
                           "refused",
-                          "start_unknown",
                           "stop_unknown"
                         ]
                       },
@@ -5865,7 +5838,6 @@
                       "modelId",
                       "effort",
                       "readonly",
-                      "arms",
                       "state",
                       "stage",
                       "childThreadId",

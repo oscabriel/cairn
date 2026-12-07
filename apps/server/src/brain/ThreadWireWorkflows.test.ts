@@ -69,7 +69,6 @@ const nodeRow = (
   modelId: "scripted",
   effort: null,
   readonly: false,
-  arms: "host",
   state: "reserved",
   stage: "reserved",
   childThreadId: null,

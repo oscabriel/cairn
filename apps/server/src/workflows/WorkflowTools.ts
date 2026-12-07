@@ -377,7 +377,6 @@ const reservedRow = (
     modelId: null,
     effort: Option.getOrNull(dispatch.effort),
     readonly: dispatch.readonly,
-    arms: "host",
     state: "reserved",
     stage: "reserved",
     childThreadId: null,

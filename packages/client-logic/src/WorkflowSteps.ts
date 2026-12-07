@@ -61,7 +61,6 @@ const STATUS_OF_STATE: Record<NodeState, NodeStatus> = {
   failed: "failed",
   stopped: "stopped",
   refused: "refused",
-  start_unknown: "unknown",
   stop_unknown: "unknown",
 };
 

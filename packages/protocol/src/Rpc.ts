@@ -80,7 +80,7 @@ import {
   WorkflowStopNodeInput,
 } from "./Workflows.ts";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 export const PROTOCOL_QUERY_PARAM = "protocol";
 

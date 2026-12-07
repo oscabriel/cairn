@@ -183,7 +183,6 @@ const LAUNCH = WorkflowLaunch.make({
       {
         spec: ModelSpec.make("faux/scripted"),
         readonly: false,
-        arms: "host",
       },
     ],
     modes: ["full-access"],

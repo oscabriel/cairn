@@ -199,14 +199,9 @@ export const Brief = Schema.Struct({
 
 export type Brief = typeof Brief.Type;
 
-export const NodeArms = Schema.Literals(["host", "stone"]);
-
-export type NodeArms = typeof NodeArms.Type;
-
 export const EnvelopeModel = Schema.Struct({
   spec: ModelSpec,
   readonly: Schema.Boolean,
-  arms: NodeArms,
 });
 
 export type EnvelopeModel = typeof EnvelopeModel.Type;
@@ -229,7 +224,6 @@ export const CallSite = Schema.Struct({
   phase: Schema.NullOr(DisplayText),
   schemaName: Schema.NullOr(TrimmedNonEmptyString),
   readonly: Schema.Boolean,
-  arms: NodeArms,
   maxCount: Schema.NullOr(PositiveInt),
 });
 

@@ -33,9 +33,8 @@ const envelope: Envelope = {
     {
       spec: ModelSpec.make("opencode-go/gpt-6-luna"),
       readonly: true,
-      arms: "host",
     },
-    { spec: ModelSpec.make("faux/kit:high"), readonly: false, arms: "host" },
+    { spec: ModelSpec.make("faux/kit:high"), readonly: false },
   ],
   modes: ["auto-accept-edits"],
   writes: [],
@@ -264,7 +263,6 @@ const node = (id: string, briefId: string | null): NodeItemState => ({
   modelId: "kit",
   effort: null,
   readonly: false,
-  arms: "host",
   state: "settled",
   stage: "answered",
   childThreadId: null,

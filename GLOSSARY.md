@@ -1,6 +1,6 @@
 # Cairn
 
-One person's agent harness control plane: a brain at home and arms in the cloud. These words mean exactly this in code, UI, docs and conversation.
+One person's agent harness control plane, run from a brain at home. These words mean exactly this in code, UI, docs and conversation.
 
 ## Places
 
@@ -10,7 +10,7 @@ One person's agent harness control plane: a brain at home and arms in the cloud.
 
 _Avoid_: backend, host (for the process)
 
-**Arms**: The execution environment a conversation's tools run in. A thread's arms are the Beelink host; a stone's arms are on Cloudflare.
+**Arms**: The execution environment a conversation's tools run in. A thread's arms are the Beelink host.
 
 _Avoid_: sandbox, runner
 
@@ -70,15 +70,7 @@ _Avoid_: events log (for this conversation)
 
 **Title model**: The cheap model that names threads and branches, never the bridge; without one, a thread keeps its first line as its title and a branch takes a slug of the message.
 
-**Stone**: A thread whose arms run entirely on Cloudflare, on its own branch, started from a prepared base. Still a thread: same transcript, sidebar row and composer.
-
-_Avoid_: orb, cloud thread, sandbox
-
-**Link**: The connection the Beelink dials out to the stones Worker on `workers.dev`, behind an Access service token. A stone's arms are a pi-env daemon in its container, reached over the link through the stone's `Workspace` Durable Object (Cloudflare's name for the object that owns a container; not a Cairn project).
-
-**Stone image**: The base container image every stone starts from (`images/stone`). GitHub Actions builds it and pushes it to Cloudflare's registry, and the stack deploys it by digest.
-
-**Subagent**: A thread that another thread or a stone spawns through a tool, from an approved brief. Its parent owns it; it has no sidebar row of its own but shows under its parent, where it can be steered and stopped. Its result reaches the parent as a note.
+**Subagent**: A thread that another thread spawns through a tool, from an approved brief. Its parent owns it; it has no sidebar row of its own but shows under its parent, where it can be steered and stopped. Its result reaches the parent as a note.
 
 **Subagent row**: A spawned child's one line in its parent's transcript, placed after the step that spawned it, its state read from the child's own row through the one thread-state function and linking to the child's thread. Two or more children from one step fold into a group with a tally ("3 subagents · 1 working · 2 done").
 
@@ -134,11 +126,11 @@ _Avoid_: system message, user message (for these)
 
 **Mirror**: The record that escalating a subagent's question places in its parent. An answer from either thread settles both, once.
 
-**Goal**: A thread with stated criteria that owns the subagents and stones working toward them. Still a thread: same transcript, sidebar row and composer. Its criteria are met only when an outside judge says so. The project thread is the natural goal thread and carries one goal at a time; a subagent's thread has none.
+**Goal**: A thread with stated criteria that owns the subagents working toward them. Still a thread: same transcript, sidebar row and composer. Its criteria are met only when an outside judge says so. The project thread is the natural goal thread and carries one goal at a time; a subagent's thread has none.
 
 _Avoid_: task, epic, project (for the goal)
 
-**Workflow**: A durable script that fans work out across subagents and stones. Every node returns a typed result its script reads; a writer is verified only where the script calls `verify`, and integration is an explicit step that phase 3 adds.
+**Workflow**: A durable script that fans work out across subagents. Every node returns a typed result its script reads, and a writer is verified only where the script calls `verify`.
 
 _Avoid_: pipeline, DAG, job
 
@@ -344,7 +336,7 @@ _Avoid_: plugin
 
 _Avoid_: permission request, prompt (for the record)
 
-**Brief**: The written plan a subagent or stone starts from: what to do, why, and how its result will be judged. A subagent's brief may name a command that exits 0 once the work is done (`done_when`), shown on the card before Go and given to the child; Cairn runs it as an outside judge in the child's workspace once the child's run completes, and its verdict is the settlement's check. In a mode where a command asks first Cairn does not run it, and without one no outside judge checks the result: the parent (or the workflow script) accepts it. It is an approval, and nothing delegated starts until the user answers it with Go or it fits its workflow's envelope.
+**Brief**: The written plan a subagent starts from: what to do, why, and how its result will be judged. A subagent's brief may name a command that exits 0 once the work is done (`done_when`), shown on the card before Go and given to the child; Cairn runs it as an outside judge in the child's workspace once the child's run completes, and its verdict is the settlement's check. In a mode where a command asks first Cairn does not run it, and without one no outside judge checks the result: the parent (or the workflow script) accepts it. It is an approval, and nothing delegated starts until the user answers it with Go or it fits its workflow's envelope.
 
 _Avoid_: task, spec, ticket
 

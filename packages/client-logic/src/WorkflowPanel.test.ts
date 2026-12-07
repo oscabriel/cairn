@@ -29,7 +29,6 @@ const node = (id: string, overrides: Json = {}): Json => ({
   modelId: "scripted",
   effort: null,
   readonly: true,
-  arms: "host",
   state: "running",
   stage: "submitted",
   childThreadId: null,

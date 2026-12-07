@@ -162,7 +162,7 @@ FROM_STAGE=${1:-1}
 want() { (( $1 >= FROM_STAGE )) || { _STAGE_INDEX=$((_STAGE_INDEX + 1)); return 1; }; }
 EXECUTOR_ORG=$(_existing EXECUTOR_ORG || true)
 
-banner "Cairn phase 0: Executor and GitHub Actions"
+banner "Cairn phase 0: Executor"
 
 if want 1; then
   stage "Executor: start it at https://exec.gneiss.run"
@@ -231,42 +231,9 @@ if want 5; then
   pause "Press Enter once GitHub shows as connected"
 fi
 
-if want 6; then
-  stage "Alchemy: an admin profile that can mint CI tokens"
-  say "GitHub Actions needs its own Cloudflare token. Alchemy mints it for you from"
-  say "stacks/github.ts, but minting tokens needs a credential OAuth can't provide."
-  say "This profile is root for your Cloudflare account: it's used only for that one stack."
-  open_url "https://dash.cloudflare.com/profile/api-tokens"
-  step "Under API Keys → Global API Key → View. Keep the page open."
-  step "Next, Alchemy asks how to sign in to Cloudflare: choose ${BOLD}API Token or API Key${RESET},"
-  say "    then the Global API Key, and paste the key and your Cloudflare email when asked."
-  step "Then it adds GitHub: choose ${BOLD}GitHub CLI${RESET} (gh is already logged in)."
-  pause "Press Enter to start Alchemy's prompts"
-  pnpm exec alchemy profile create admin 2>/dev/null || note "profile admin already exists; editing it"
-  pnpm exec alchemy profile edit --profile admin --add Cloudflare --add GitHub
-  pause
-fi
+if want 6; then _STAGE_INDEX=$((_STAGE_INDEX + 1)); fi
 
-if want 7; then
-  stage "Alchemy: write the CI secrets to oscabriel/cairn"
-  say "This deploys stacks/github.ts under the admin profile. It mints a Cloudflare"
-  say "token named cairn-ci (Workers Containers write, nothing else; ADR 0051) and"
-  say "saves it, with your account id, as the CLOUDFLARE_API_TOKEN and"
-  say "CLOUDFLARE_ACCOUNT_ID secrets on oscabriel/cairn."
-  say "The token value never appears on screen. Alchemy shows its plan and asks first."
-  if confirm "Deploy stacks/github.ts now?"; then
-    trap 'pnpm exec alchemy profile delete admin --yes >/dev/null 2>&1 \
-      && warn "deleted the admin Alchemy profile (Global API Key) on the way out" \
-      || warn "the admin Alchemy profile may still hold the Global API Key: pnpm exec alchemy profile delete admin --yes"' EXIT
-    pnpm exec alchemy deploy --config stacks/github.ts --profile admin
-    gh secret list --repo oscabriel/cairn
-    pnpm exec alchemy profile delete admin --yes
-    trap - EXIT
-  else
-    SKIPPED+=("stage 7: pnpm exec alchemy deploy --config stacks/github.ts --profile admin, then pnpm exec alchemy profile delete admin --yes (it holds the Global API Key)")
-  fi
-  pause
-fi
+if want 7; then _STAGE_INDEX=$((_STAGE_INDEX + 1)); fi
 
 if want 8; then
   stage "Firewall: let Executor reach the stdio relay"

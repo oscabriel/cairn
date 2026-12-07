@@ -249,7 +249,6 @@ const ledgerNode = (
   modelId: null,
   effort: null,
   readonly: false,
-  arms: "host",
   state: "running",
   stage: "submitted",
   childThreadId,

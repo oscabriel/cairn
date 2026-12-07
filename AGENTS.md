@@ -1,6 +1,6 @@
 # Cairn
 
-One person's agent harness control plane: a web app whose brain (pi-durable) runs on the Beelink and whose arms reach out to Cloudflare. The brief, requirements, targets and build order live in `~/Developer/agent-artifacts/cairn/v2/KICKOFF.md`; frozen research sits beside it in `research/`. Read the kickoff before starting a phase, and the research report for an area before designing in it.
+One person's agent harness control plane: a web app whose brain (pi-durable) runs on the Beelink. The brief, requirements, targets and build order live in `~/Developer/agent-artifacts/cairn/v2/KICKOFF.md`; frozen research sits beside it in `research/`. Read the kickoff before starting a phase, and the research report for an area before designing in it.
 
 ## Where the kickoff was amended
 
@@ -14,9 +14,10 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 | Role aliases (`@worker`, `@judge`) | Removed: a child names its model or runs on its parent's |
 | The Composer target on iOS-width WebKit; `playwright` among the MCP servers | WebKit by hand on the iPhone; no Playwright anywhere |
 | Typed results on three providers, Codex the third | Two: the bridge and OpenCode Go; the Codex login was shelved (the user, 2026-10-29), then removed; its `oauth_credentials` table and `model_health.reset_at` stay, unused |
+| Stones: threads whose arms run on Cloudflare | Removed; every thread's arms are the Beelink host |
 | Artifacts and portals through porch | Shelved with porch (the user, 2026-10-29), then removed; their tables stay, unused |
 | Effect 4.0.5 | The catalog's pin, in `pnpm-workspace.yaml` |
-| Alchemy beta.83, `alchemy/Cloudflare`, one stack | The catalog's pin, `@alchemy.run/*` imports, and two stacks under `stacks/` with no root stack |
+| Alchemy beta.83, `alchemy/Cloudflare`, one stack | The catalog's pin, `@alchemy.run/*` imports, and one stack, `stacks/home.ts`, with no root stack |
 | pi-durable behind one Effect boundary service | A folder boundary the lint enforces (coding standard S42) |
 | Executor as a systemd user unit running `docker run` | Declared in an Alchemy Docker stack, `stacks/home.ts` |
 | Frontend: Foldkit | `effect/ui`, inside `effect` from 4.2.0 |
@@ -24,7 +25,7 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 
 ## Words
 
-`GLOSSARY.md` is the single source of truth for Cairn's vocabulary (thread, stone, arms, brain, workflow, subagent...). Use its terms in code, UI and prose. When a new term settles or an old one shifts, update the glossary in the same change.
+`GLOSSARY.md` is the single source of truth for Cairn's vocabulary (thread, arms, brain, workflow, subagent...). Use its terms in code, UI and prose. When a new term settles or an old one shifts, update the glossary in the same change.
 
 ## The gate
 
@@ -38,7 +39,7 @@ Check a change with `pnpm check`, and UI in a real browser. Do not add a test th
 
 - Read `node_modules/effect/AGENTS.md` before writing Effect code, then the installed source for the module you use. Effect 4 differs from what you remember.
 - Read installed `node_modules` source for alchemy and the `@earendil-works/*` (pi) packages before using their APIs. For pi-durable, read section 12 ("API footguns") of its spec before writing harness code: `git -C ~/Developer/clones/github.com/earendil-works/pi show origin/main:packages/durable/docs/spec.md` (the npm package ships no `docs/`).
-- Alchemy is at the catalog's pin: the stack API from `alchemy`, providers from `@alchemy.run/cloudflare` and `@alchemy.run/github` (coding standard S50). Trust the installed source where the docs at main.alchemy.run differ.
+- Alchemy is at the catalog's pin: the stack API from `alchemy`, providers from `@alchemy.run/cloudflare` and `@alchemy.run/docker` (coding standard S50). Trust the installed source where the docs at main.alchemy.run differ.
 - pi-durable 1.5 does not resend a model request that a kill cut off; it counts as a failed attempt.
 
 ## Code
@@ -59,9 +60,10 @@ On 2026-12-06 the user cut what nothing ran, and Cairn keeps no ADRs, phase plan
 | `docs/phase-1/`, `docs/phase-2/` | `1d510f0` |
 | `spikes/<n>-<name>/`, each with a `NOTES.md` of measured numbers | `62377fa` |
 | `judges/` | `5d3ea48` |
-| Porch reach (`apps/server/src/reach/`, `packages/protocol/src/Reach.ts`), the Codex login and usage probe (`apps/server/src/models/CodexLogin.ts`, `CodexAccess.ts`, `OAuthStore.ts`, `apps/server/src/usage/CodexUsage.ts`, `CodexSignals.ts`), the shelf (`apps/server/src/shell/Settlement.ts`, `packages/client-logic/src/ThreadSettled.ts`, `ThreadSort.ts`), `apps/server/src/brain/conformance/Mutations.ts`, and the porch edits in `ops/wizards/reach-edits.ts` (now `caddy-edits.ts`) | `c43314d` |
+| Porch reach (`apps/server/src/reach/`, `packages/protocol/src/Reach.ts`), the Codex login and usage probe (`apps/server/src/models/CodexLogin.ts`, `CodexAccess.ts`, `OAuthStore.ts`, `apps/server/src/usage/CodexUsage.ts`, `CodexSignals.ts`), the shelf (`apps/server/src/shell/Settlement.ts`, `packages/client-logic/src/ThreadSettled.ts`, `ThreadSort.ts`), `apps/server/src/brain/conformance/Mutations.ts`, and the porch edits in `ops/wizards/reach-edits.ts` | `c43314d` |
+| The stone image (`images/stone/`), its workflow (`.github/workflows/stone-image.yml`), `stacks/github.ts`, `ops/wizards/phase-3.sh` and `ops/wizards/caddy-edits.ts` | `b4d06c1` |
 
-`git ls-tree --name-only 18d8a33 docs/decisions/` lists the ADRs, and `git show 18d8a33:<path>` prints one. Spike 11's `.env` and `.alchemy` folder are kept in `~/cairn-spikes/11-bases/`, because its Cloudflare stack `CairnS11` may still be deployed and they are what destroys it; the other spikes' untracked files were deleted. v1's spike notes are in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md`. Read a spike's notes before measuring the same thing again.
+`git ls-tree --name-only 18d8a33 docs/decisions/` lists the ADRs, and `git show 18d8a33:<path>` prints one. v1's spike notes are in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md`. Read a spike's notes before measuring the same thing again.
 
 ## The user's machine
 

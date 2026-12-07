@@ -737,7 +737,6 @@ cairn-v1 (`~/Developer/projects/cairn-v1`) at `1a5cd4a` (`1a5cd4a56e84bfb1879404
 | `packages/bridge/src/ClaudeTranscript.ts` | apps/server/src/claude/transcript.ts | `1a5cd4a56e84bfb187940428d144b584d2e084b0` | carries pi-claude-bridge code |
 | `packages/bridge/src/ClaudeUsage.test.ts` | apps/server/test/usage.test.ts | `1a5cd4a56e84bfb187940428d144b584d2e084b0` | port (test cases) |
 | `packages/bridge/src/ClaudeUsage.ts` | apps/server/src/{ClaudeUsage.ts, Usage.ts} | `1a5cd4a56e84bfb187940428d144b584d2e084b0` | port |
-| `images/stone/Dockerfile` | apps/cloud-sandbox/container/Dockerfile | not stated | port |
 
 ### Spikes in this repository
 

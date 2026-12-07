@@ -48,7 +48,6 @@ const site = (spec: string) => ({
   phase: null,
   schemaName: null,
   readonly: true,
-  arms: "host" as const,
   maxCount: null,
 });
 
@@ -80,12 +79,10 @@ const launch = (
       {
         spec: ModelSpec.make("opencode-go/gpt-6-luna"),
         readonly: true,
-        arms: "host",
       },
       {
         spec: ModelSpec.make("opencode-go/kimi-k2"),
         readonly: true,
-        arms: "host",
       },
     ],
     modes: [],

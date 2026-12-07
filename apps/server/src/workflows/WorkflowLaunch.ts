@@ -261,13 +261,11 @@ export const briefWithin = (
 
   const wanted = modelText(node.model);
 
-  const grants = envelope.models.filter(
-    (entry) =>
-      entry.arms === "host" &&
-      Option.exists(
-        modelOfSpec(entry.spec),
-        (model) => modelText(model) === wanted
-      )
+  const grants = envelope.models.filter((entry) =>
+    Option.exists(
+      modelOfSpec(entry.spec),
+      (model) => modelText(model) === wanted
+    )
   );
 
   if (grants.length === 0) {

@@ -38,9 +38,7 @@ const row = (
         scriptHash: HASH,
         maxNodes: 1,
         maxConcurrent: 1,
-        models: [
-          { spec: ModelSpec.make("faux/kit"), readonly: false, arms: "host" },
-        ],
+        models: [{ spec: ModelSpec.make("faux/kit"), readonly: false }],
         modes: [],
         writes: [],
         budget: DEFAULT_BUDGET,

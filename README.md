@@ -1,10 +1,10 @@
 # Cairn
 
-One person's agent harness control plane, in the spirit of t3code and built on pi-durable: a brain at home, arms in the cloud. Hand work to agents from any device, walk away, and come back to results an outside judge has already checked.
+One person's agent harness control plane, in the spirit of t3code and built on pi-durable: a brain at home. Hand work to agents from any device, walk away, and come back to results an outside judge has already checked.
 
 ## Where it stands
 
-The brain runs on the Beelink as a user unit, the web app is served at `code.gneiss.run` behind the owner check, and threads, subagents, workflows and approvals are durable on pi-durable. Stones on Cloudflare are not built.
+The brain runs on the Beelink as a user unit, the web app is served at `code.gneiss.run` behind the owner check, and threads, subagents, workflows and approvals are durable on pi-durable.
 
 ## Where to read
 

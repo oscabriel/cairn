@@ -108,7 +108,6 @@ const launch = (count: number): Json =>
           phase: null,
           schemaName: null,
           readonly: true,
-          arms: "host",
           maxCount: null,
         },
       ],
@@ -118,9 +117,7 @@ const launch = (count: number): Json =>
         scriptHash: "hash-1",
         maxNodes: Math.max(count, 1),
         maxConcurrent: 2,
-        models: [
-          { spec: "faux/scripted:medium", readonly: true, arms: "host" },
-        ],
+        models: [{ spec: "faux/scripted:medium", readonly: true }],
         modes: ["full-access"],
         writes: [],
         budget,

@@ -18,6 +18,8 @@
 {"type":"input","step":"message","requestId":"r2","text":"ask it about the docs"}
 {"type":"expect_event","event":{"_tag":"SubagentUpdated","child":"$child1","status":"working"}}
 {"type":"expect_event","event":{"_tag":"RunTerminal","threadId":"$parent","status":"completed"}}
+{"type":"expect_view","path":["transcript",-1,"text"],"thread":"child1","equals":"Count the docs too."}
+{"type":"expect_view","path":["running"],"thread":"child1","equals":true}
 {"type":"input","step":"steer","thread":"child1","requestId":"u1","text":"also count the tests"}
 {"type":"expect_view","path":["queue"],"thread":"child1","equals":[{"mode":"steer","text":"also count the tests"}]}
 {"type":"release","label":"c2"}

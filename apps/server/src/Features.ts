@@ -4,7 +4,6 @@ import { ExecutorFeature } from "./executor/ExecutorFeature.ts";
 import { ModelsFeature } from "./models/ModelsFeature.ts";
 import { PiHostFeature } from "./pi-host/PiHostFeature.ts";
 import { PushFeature } from "./push/PushFeature.ts";
-import { ReachFeature } from "./reach/ReachFeature.ts";
 import { SkillsFeature } from "./skills/SkillsFeature.ts";
 import { SubagentsFeature } from "./subagents/SubagentsFeature.ts";
 import { UsageFeature } from "./usage/UsageFeature.ts";
@@ -20,7 +19,6 @@ export const FEATURES = [
   VerdictsFeature,
   UsageFeature,
   ModelsFeature,
-  ReachFeature,
   PiHostFeature,
   SkillsFeature,
   PushFeature,

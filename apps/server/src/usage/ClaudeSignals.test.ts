@@ -313,7 +313,6 @@ describe("the bridge's projector signals", () => {
             failure: Option.some({
               class: "usage_limit",
               retryable: false,
-              resetAt: Option.none(),
               plan: Option.some("claude"),
             }),
             at,
@@ -333,7 +332,7 @@ describe("the bridge's projector signals", () => {
   );
 
   it.live(
-    "leaves a Codex or OpenCode Go limit alone while a Claude window is spent",
+    "leaves an OpenCode Go limit alone while a Claude window is spent",
     () =>
       Effect.gen(function* () {
         yield* seed;
@@ -342,14 +341,9 @@ describe("the bridge's projector signals", () => {
         const usage = Option.getOrThrow(bridge.usage);
         const { pubsub } = yield* Events;
 
-        const [
-          claude = testThreadId(1),
-          codex = testThreadId(2),
-          go = testThreadId(3),
-        ] = THREADS;
+        const [claude = testThreadId(1), go = testThreadId(2)] = THREADS;
 
         const at = DateTime.makeUnsafe(1_800_000_000_000);
-        const codexReset = DateTime.makeUnsafe(1_800_001_800_000);
 
         yield* usage.observe({
           status: "rejected",
@@ -361,8 +355,7 @@ describe("the bridge's projector signals", () => {
         const failed = (
           threadId: ThreadId,
           run: number,
-          plan: "claude" | "codex" | "opencode-go",
-          resetAt: Option.Option<DateTime.Utc>
+          plan: "claude" | "opencode-go"
         ) =>
           Effect.gen(function* () {
             yield* PubSub.publish(
@@ -378,7 +371,6 @@ describe("the bridge's projector signals", () => {
                 failure: Option.some({
                   class: "usage_limit",
                   retryable: false,
-                  resetAt,
                   plan: Option.some(plan),
                 }),
                 at,
@@ -386,23 +378,22 @@ describe("the bridge's projector signals", () => {
             );
           });
 
-        yield* failed(codex, 1, "codex", Option.some(codexReset));
-        yield* failed(go, 2, "opencode-go", Option.none());
-        yield* failed(claude, 3, "claude", Option.none());
+        yield* failed(go, 1, "opencode-go");
+        yield* failed(claude, 2, "claude");
 
         yield* eventually(rowOf(claude), (shell) =>
           Option.isSome(shell.usageLimitResetAt)
         );
         yield* Effect.sleep(Duration.millis(200));
 
+        const goRow = yield* rowOf(go);
+
+        assert.strictEqual(goRow.activity, "failed");
         assert.deepStrictEqual(
-          (yield* rowOf(codex)).usageLimitResetAt,
-          Option.some(codexReset)
+          goRow.lastErrorClass,
+          Option.some("usage_limit")
         );
-        assert.deepStrictEqual(
-          (yield* rowOf(go)).usageLimitResetAt,
-          Option.none()
-        );
+        assert.deepStrictEqual(goRow.usageLimitResetAt, Option.none());
       }).pipe(Effect.provide(TestLayer))
   );
 });

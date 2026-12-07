@@ -56,30 +56,3 @@ export const ProviderStatus = Schema.Struct({
 });
 
 export type ProviderStatus = typeof ProviderStatus.Type;
-
-export const ProviderLoginInput = Schema.Struct({
-  provider: TrimmedNonEmptyString,
-});
-
-export type ProviderLoginInput = typeof ProviderLoginInput.Type;
-
-const HttpsUrl = Schema.String.check(Schema.isPattern(/^https:\/\//u));
-
-export const LoginProgress = Schema.Union([
-  Schema.TaggedStruct("DeviceCode", {
-    userCode: TrimmedNonEmptyString,
-    verificationUri: HttpsUrl,
-    expiresInSeconds: NonNegativeInt,
-  }),
-  Schema.TaggedStruct("AuthUrl", { url: HttpsUrl }),
-  Schema.TaggedStruct("Progress", { message: DisplayText }),
-  Schema.TaggedStruct("SignedIn", {
-    account: Schema.OptionFromNullOr(DisplayText),
-  }),
-  Schema.TaggedStruct("Failed", {
-    reason: Schema.Literals(["expired", "cancelled", "refused", "unavailable"]),
-    message: DisplayText,
-  }),
-]);
-
-export type LoginProgress = typeof LoginProgress.Type;

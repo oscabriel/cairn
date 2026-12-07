@@ -100,7 +100,6 @@ export class SaveBudget extends Command.Service<SaveBudget>()(
 
             return Option.some(
               yield* client["settings.update"]({
-                autoSettleDays: Option.none(),
                 titleModel: Option.none(),
                 bridgeEnabled: Option.none(),
                 bridgeGenerationCap: Option.none(),

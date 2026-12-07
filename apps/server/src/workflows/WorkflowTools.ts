@@ -31,7 +31,7 @@ import {
   defineTool,
   UsageDoc,
 } from "@earendil-works/pi-durable";
-import { DateTime, Effect, Option, Predicate, Result, Schema } from "effect";
+import { Effect, Option, Predicate, Result, Schema } from "effect";
 import { Type } from "typebox";
 
 import type { ApprovalRequest } from "../approvals/ApprovalLedger.ts";
@@ -213,16 +213,12 @@ export type HoldPoint =
   | "before-settle";
 
 export interface WorkflowFaultSet {
-  readonly freshDispatch: boolean;
   readonly grantAll: boolean;
-  readonly ignoreBudget: boolean;
   readonly deafToStop: boolean;
 }
 
 export const NO_WORKFLOW_FAULTS: WorkflowFaultSet = {
-  freshDispatch: false,
   grantAll: false,
-  ignoreBudget: false,
   deafToStop: false,
 };
 
@@ -274,7 +270,7 @@ interface MeterState {
   readonly nodes: Set<MeterNode>;
 }
 
-export const CONTINUE_TEXT =
+const CONTINUE_TEXT =
   "The provider's usage limit that stopped you has reset. Go on with your task from where you stopped.";
 
 const HOLD_POLL_MILLIS = 1000;
@@ -1310,7 +1306,7 @@ export const workflowExtension = (
         at: base.startedAt ?? api.now(),
       });
 
-      if (metered.stopped && !faults.ignoreBudget) {
+      if (metered.stopped) {
         return await refuseRow(tx, row, base, "budget_spent", null);
       }
 
@@ -1444,7 +1440,7 @@ export const workflowExtension = (
           at,
         });
 
-        if (metered.stopped && !faults.ignoreBudget) {
+        if (metered.stopped) {
           return await refuseRow(tx, row, node, "budget_spent", null, at);
         }
 
@@ -1495,7 +1491,6 @@ export const workflowExtension = (
     api: ToolExecutionApi,
     target: { readonly workflowId: string; readonly nodeId: string },
     attempt: number,
-    resetAt: Option.Option<number>,
     context: ChordContext
   ): Promise<boolean> => {
     const { workflowId, nodeId } = target;
@@ -1521,7 +1516,7 @@ export const workflowExtension = (
 
         const until = Predicate.isNumber(stored)
           ? stored
-          : Option.getOrElse(resetAt, () => api.now() + holdRetryMillis);
+          : api.now() + holdRetryMillis;
 
         node.state = "held";
         node.held = { until };
@@ -1599,9 +1594,7 @@ export const workflowExtension = (
     dispatch: Dispatch,
     context: ChordContext
   ): Promise<NodeEnding> => {
-    const requestId = faults.freshDispatch
-      ? `${row.requestId}-${String(api.now())}`
-      : row.requestId;
+    const { requestId } = row;
 
     if (
       row.stage === "child_created" &&
@@ -1634,12 +1627,7 @@ export const workflowExtension = (
       Result.isFailure(asked) && attempt <= MAX_HOLDS + 1;
       attempt += 1
     ) {
-      const limit = usageLimitOf(
-        asked.failure.detail,
-        DateTime.makeUnsafe(api.now())
-      );
-
-      if (Option.isNone(limit)) {
+      if (Option.isNone(usageLimitOf(asked.failure.detail))) {
         break;
       }
 
@@ -1648,7 +1636,6 @@ export const workflowExtension = (
         api,
         { workflowId: dispatch.workflowId, nodeId: row.id },
         attempt,
-        Option.map(limit.value.resetAt, DateTime.toEpochMillis),
         context
       );
 
@@ -1733,9 +1720,7 @@ export const workflowExtension = (
     dispatch: Dispatch,
     context: ChordContext
   ): Promise<ReserveInput> => {
-    const nodeId = faults.freshDispatch
-      ? `${nodeIdOf(api.taskId)}-${String(api.now())}`
-      : nodeIdOf(api.taskId);
+    const nodeId = nodeIdOf(api.taskId);
 
     const ledger = await api.snapshot(
       WorkflowsDoc,

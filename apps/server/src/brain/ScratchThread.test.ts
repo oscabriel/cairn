@@ -34,7 +34,6 @@ import { Brain } from "./Brain.ts";
 import { piDurableLayer } from "./conformance/Targets.ts";
 import { FauxModels, FAUX_MODEL } from "./FauxModels.ts";
 import { HarnessSeam } from "./HarnessSeam.ts";
-import { NO_SUBAGENT_FAULTS } from "./SubagentFaults.ts";
 
 const rootWorkspace = RootWorkspace.make({ branch: Option.none() });
 
@@ -69,9 +68,7 @@ const piDurableBrain = Effect.fn("test.piDurableBrain")(function* (
   dataDir: string
 ) {
   const context = yield* Layer.build(
-    piDurableLayer(path.join(dataDir, "brain"), NO_SUBAGENT_FAULTS).pipe(
-      Layer.orDie
-    )
+    piDurableLayer(path.join(dataDir, "brain")).pipe(Layer.orDie)
   );
 
   Context.get(context, FauxModels).faux.setResponses(

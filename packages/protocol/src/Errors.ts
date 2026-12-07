@@ -49,8 +49,6 @@ export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {
     "workflow",
     "node",
     "recipe",
-    "artifact",
-    "portal",
   ]),
   id: DisplayText,
   requestId,

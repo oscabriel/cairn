@@ -44,7 +44,6 @@ import type { UpdateReturn } from "./Update.ts";
 const projectId = ProjectId.make("prj_cairn");
 
 const server: ServerSettings = {
-  autoSettleDays: 7,
   titleModel: Option.none(),
   bridgeEnabled: true,
   bridgeGenerationCap: 4,
@@ -80,8 +79,8 @@ const providers: ReadonlyArray<ProviderStatus> = [
     detail: Option.none(),
   },
   {
-    provider: "openai-codex",
-    name: "OpenAI Codex",
+    provider: "opencode-go",
+    name: "OpenCode Go",
     credential: "none",
     state: "missing",
     detail: Option.some("No credential in pi's auth.json."),
@@ -489,11 +488,7 @@ describe("the settings page", () => {
 
         s.expect(Locator.attr("data-settings-row", "confirm-delete"))
           .toBeAbsent()
-          .expect(Locator.attr("data-settings-row", "auto-settle"))
-          .toBeAbsent()
           .expect(Locator.attr("data-settings-row", "diff-layout"))
-          .toBeAbsent()
-          .expect(Locator.attr("id", "settings-auto-settle"))
           .toBeAbsent()
           .expect(Locator.attr("id", "settings-theme"))
           .toExist()
@@ -532,7 +527,7 @@ describe("the settings page", () => {
 
         s.expect(Locator.testId("provider-state-claude-bridge"))
           .toHaveText("Ready")
-          .expect(Locator.testId("provider-state-openai-codex"))
+          .expect(Locator.testId("provider-state-opencode-go"))
           .toHaveText("No credential")
           .expect(Locator.testId("plan-window-five_hour"))
           .toHaveText(containing("42% used"))
@@ -652,7 +647,7 @@ describe("the settings page's stale answers", () => {
   it("shows the settings of the newest change when an older change's answer lands last", () => {
     const changed = run(
       loaded,
-      Message.SelectedAutoSettleDays({ value: "14" }),
+      Message.SelectedGenerationCap({ value: "8" }),
       Message.ToggledBridge({ isChecked: false })
     );
 
@@ -664,8 +659,8 @@ describe("the settings page's stale answers", () => {
     assert.lengthOf(requests, 2);
 
     const [first = 0, second = 0] = requests;
-    const both = { ...server, autoSettleDays: 14, bridgeEnabled: false };
-    const firstOnly = { ...server, autoSettleDays: 14 };
+    const both = { ...server, bridgeGenerationCap: 8, bridgeEnabled: false };
+    const firstOnly = { ...server, bridgeGenerationCap: 8 };
 
     const answered = run(
       changed.model,

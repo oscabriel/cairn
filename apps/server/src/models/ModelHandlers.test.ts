@@ -71,7 +71,6 @@ describe("settings.update", () => {
       const before = yield* client["settings.get"]();
 
       const after = yield* client["settings.update"]({
-        autoSettleDays: Option.none(),
         titleModel: Option.none(),
         bridgeEnabled: Option.some(!before.bridgeEnabled),
         bridgeGenerationCap: Option.none(),

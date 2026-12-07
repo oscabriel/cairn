@@ -88,19 +88,12 @@ export const ShellRpcs = CairnRpcs.omit(
   "spend.get",
   "budget.declare",
   "budget.get",
-  "providers.login.start",
-  "providers.login.cancel",
-  "providers.logout",
   "goal.setCriteria",
   "goal.mark",
   "workflow.stop",
   "workflow.stopNode",
   "workflow.list",
-  "workflow.eventStatus",
-  "reach.list",
-  "artifact.revoke",
-  "portal.close",
-  "portal.start"
+  "workflow.eventStatus"
 );
 
 export const ViewerTest = Layer.succeed(

@@ -197,7 +197,6 @@ export const inform = (
 };
 
 const NO_CHANGE: SettingsPatch = {
-  autoSettleDays: Option.none(),
   titleModel: Option.none(),
   bridgeEnabled: Option.none(),
   bridgeGenerationCap: Option.none(),
@@ -215,12 +214,6 @@ const sendPatch = (model: Model, patch: SettingsPatch): UpdateReturn => {
     [UpdateServerSettings.make({ request, patch })]
   );
 };
-
-const decodeAutoSettleDays = Schema.decodeUnknownOption(
-  Schema.FiniteFromString.pipe(
-    Schema.decodeTo(ServerSettings.fields.autoSettleDays)
-  )
-);
 
 const decodeGenerationCap = Schema.decodeUnknownOption(
   Schema.FiniteFromString.pipe(
@@ -331,15 +324,6 @@ export const update = (
         );
       }),
 
-    SelectedAutoSettleDays: ({ value }) =>
-      Option.match(decodeAutoSettleDays(value), {
-        onNone: () => stay(model),
-        onSome: (days) =>
-          sendPatch(model, {
-            ...NO_CHANGE,
-            autoSettleDays: Option.some(days),
-          }),
-      }),
     SelectedTitleModel: ({ value }) =>
       value === ""
         ? sendPatch(model, {

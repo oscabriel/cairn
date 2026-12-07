@@ -77,10 +77,6 @@ export const LatestVisibleMessage = Schema.Struct({
 
 export type LatestVisibleMessage = typeof LatestVisibleMessage.Type;
 
-export const SettledOverride = Schema.Literals(["settled", "active"]);
-
-export type SettledOverride = typeof SettledOverride.Type;
-
 export const GoalTally = Schema.Struct({
   total: NonNegativeInt,
   met: NonNegativeInt,
@@ -115,15 +111,6 @@ export const ThreadShell = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   archivedAt: OptionalTime,
-  settledOverride: Schema.OptionFromNullOr(SettledOverride),
-  settledAt: OptionalTime,
-  unsettledAt: OptionalTime,
-  snoozedUntil: OptionalTime,
-  snoozedAt: OptionalTime,
-  pinnedAt: OptionalTime,
-  pinOrderKey: Schema.OptionFromNullOr(TrimmedNonEmptyString),
-  activeOrderKey: Schema.OptionFromNullOr(TrimmedNonEmptyString),
-  autoSettleDisabledAt: OptionalTime,
   lastVisitedAt: OptionalTime,
   lineage: added(Schema.OptionFromNullOr(ThreadLineage), null),
   subagents: added(SubagentTally, NO_SUBAGENTS),

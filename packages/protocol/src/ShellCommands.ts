@@ -34,37 +34,6 @@ export const ThreadRename = Schema.TaggedStruct("ThreadRename", {
   title: DisplayText.check(Schema.isMinLength(1)),
 });
 
-export const ThreadSettle = Schema.TaggedStruct("ThreadSettle", {
-  commandId: CommandId,
-  threadId: ThreadId,
-});
-
-export const ThreadUnsettle = Schema.TaggedStruct("ThreadUnsettle", {
-  commandId: CommandId,
-  threadId: ThreadId,
-});
-
-export const ThreadSnooze = Schema.TaggedStruct("ThreadSnooze", {
-  commandId: CommandId,
-  threadId: ThreadId,
-  until: Schema.DateTimeUtc,
-});
-
-export const ThreadUnsnooze = Schema.TaggedStruct("ThreadUnsnooze", {
-  commandId: CommandId,
-  threadId: ThreadId,
-});
-
-export const ThreadPin = Schema.TaggedStruct("ThreadPin", {
-  commandId: CommandId,
-  threadId: ThreadId,
-});
-
-export const ThreadUnpin = Schema.TaggedStruct("ThreadUnpin", {
-  commandId: CommandId,
-  threadId: ThreadId,
-});
-
 export const ThreadVisit = Schema.TaggedStruct("ThreadVisit", {
   commandId: CommandId,
   threadId: ThreadId,
@@ -74,12 +43,6 @@ export const ThreadVisit = Schema.TaggedStruct("ThreadVisit", {
 export const ThreadMarkUnread = Schema.TaggedStruct("ThreadMarkUnread", {
   commandId: CommandId,
   threadId: ThreadId,
-});
-
-export const ThreadSetAutoSettle = Schema.TaggedStruct("ThreadSetAutoSettle", {
-  commandId: CommandId,
-  threadId: ThreadId,
-  enabled: Schema.Boolean,
 });
 
 export const ThreadArchive = Schema.TaggedStruct("ThreadArchive", {
@@ -107,15 +70,8 @@ export const ShellCommand = Schema.Union([
   ProjectUpdate,
   ProjectDelete,
   ThreadRename,
-  ThreadSettle,
-  ThreadUnsettle,
-  ThreadSnooze,
-  ThreadUnsnooze,
-  ThreadPin,
-  ThreadUnpin,
   ThreadVisit,
   ThreadMarkUnread,
-  ThreadSetAutoSettle,
   ThreadArchive,
   ThreadUnarchive,
   ThreadDelete,

@@ -80,7 +80,7 @@ export const MANAGED: ReadonlyArray<ThreadShell> = [
     }),
     pendingCount: 1,
   }),
-  managed(3, "Read the porch CLI's error codes", 4, { activity: "running" }),
+  managed(3, "Read the git CLI's error codes", 4, { activity: "running" }),
   managed(4, "Probe the bridge usage endpoint", 12, {
     activity: "failed",
     lastError: Option.some("The provider answered 500."),

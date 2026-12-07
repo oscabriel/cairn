@@ -15,7 +15,7 @@ import type { ThreadCategory } from "@cairn/client-logic/ThreadState";
 import { formatSidebarAge } from "@cairn/client-logic/Time";
 import type { ProjectId, ThreadId } from "@cairn/protocol/Ids";
 import type { ProjectShell, ThreadShell } from "@cairn/protocol/Shell";
-import { Array, DateTime, Option, Predicate } from "effect";
+import { Array, Option, Predicate } from "effect";
 
 import type { Status } from "../ui/StatusChip.ts";
 import { statusOfLabel } from "../ui/StatusChip.ts";
@@ -161,11 +161,9 @@ const DONE: Status = statusOfLabel(STATE_LOOKS.done);
 
 export const rowStatusOf = (
   thread: ThreadShell,
-  requests: ReadonlyMap<ThreadId, SubagentRequest>,
-  nowMs: number
+  requests: ReadonlyMap<ThreadId, SubagentRequest>
 ): RowStatus => {
   const state = threadState(thread, {
-    now: DateTime.makeUnsafe(nowMs),
     subagentRequest: subagentRequestFor(requests, thread.id),
   });
 
@@ -202,7 +200,7 @@ export const projectMarkOf = (
   }
 
   return listedThreadsOf(project, threads).some(
-    (thread) => rowStatusOf(thread, requests, model.nowMs).category === "active"
+    (thread) => rowStatusOf(thread, requests).category === "active"
   )
     ? "working"
     : "none";

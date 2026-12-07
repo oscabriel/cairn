@@ -14,13 +14,10 @@ export type MeterTone = "neutral" | "working" | "waiting" | "failed" | "done";
 
 export const BRIDGE_PROVIDER = "claude-bridge";
 
-export const CODEX_PROVIDER = "openai-codex";
-
 export const OPENCODE_GO_PROVIDER = "opencode-go";
 
 export const PLAN_PROVIDERS: ReadonlyArray<readonly [string, string]> = [
   [BRIDGE_PROVIDER, "Claude (Claude Code plan)"],
-  [CODEX_PROVIDER, "Codex (ChatGPT plan)"],
   [OPENCODE_GO_PROVIDER, "OpenCode Go"],
 ];
 
@@ -281,8 +278,6 @@ export type PlanState =
 const ABSENT_WHY: Readonly<Record<string, string>> = {
   [BRIDGE_PROVIDER]:
     "The Claude bridge is off or not signed in, so its windows are not read.",
-  [CODEX_PROVIDER]:
-    "Not signed in: there is no Codex subscription, so Cairn reads no Codex windows.",
   [OPENCODE_GO_PROVIDER]: "OpenCode Go is not set up on this machine.",
 };
 

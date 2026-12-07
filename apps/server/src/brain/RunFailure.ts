@@ -1,17 +1,10 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { DateTime, Duration, Option, Predicate } from "effect";
+import { Option, Predicate } from "effect";
 
 import type { RunFailureInfo, UsageLimitPlan } from "./HarnessSeam.ts";
 
 export const PLAN_QUOTA_PREFIX = "Claude plan quota exceeded";
-
-export const CODEX_LIMIT_TEXT = "You have hit your ChatGPT usage limit";
-
-const CODEX_LIMIT_PATTERN =
-  /You have hit your ChatGPT usage limit|^Codex error: .*\busage limit|\busage_limit_reached\b|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded/iu;
-
-const CODEX_RESET_PATTERN = /Try again in ~(?<minutes>\d+) min\b/u;
 
 const GO_LIMIT_PATTERN =
   /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance/iu;
@@ -30,40 +23,19 @@ const BRAIN_RESTART_REASONS: ReadonlySet<string> = new Set([
 export interface RunFailureInput {
   readonly message: string;
   readonly reason: Option.Option<string>;
-  readonly at: DateTime.Utc;
-}
-
-export interface UsageLimit {
-  readonly plan: UsageLimitPlan;
-  readonly resetAt: Option.Option<DateTime.Utc>;
 }
 
 export const usageLimitOf = (
-  message: string,
-  at: DateTime.Utc
-): Option.Option<UsageLimit> => {
+  message: string
+): Option.Option<UsageLimitPlan> => {
   const text = message.trim();
 
   if (text.startsWith(PLAN_QUOTA_PREFIX)) {
-    return Option.some({ plan: "claude", resetAt: Option.none() });
-  }
-
-  if (CODEX_LIMIT_PATTERN.test(text)) {
-    const minutes = CODEX_RESET_PATTERN.exec(text)?.groups?.minutes;
-
-    return Option.some({
-      plan: "codex",
-      resetAt:
-        minutes === undefined
-          ? Option.none()
-          : Option.some(
-              DateTime.addDuration(at, Duration.minutes(Number(minutes)))
-            ),
-    });
+    return Option.some("claude");
   }
 
   if (GO_LIMIT_PATTERN.test(text)) {
-    return Option.some({ plan: "opencode-go", resetAt: Option.none() });
+    return Option.some("opencode-go");
   }
 
   return Option.none();
@@ -78,19 +50,17 @@ export const classifyRunFailure = (input: RunFailureInput): RunFailureInfo => {
     return {
       class: "brain_restart",
       retryable: true,
-      resetAt: Option.none(),
       plan: Option.none(),
     };
   }
 
-  const limit = usageLimitOf(message, input.at);
+  const plan = usageLimitOf(message);
 
-  if (Option.isSome(limit)) {
+  if (Option.isSome(plan)) {
     return {
       class: "usage_limit",
       retryable: false,
-      resetAt: limit.value.resetAt,
-      plan: Option.some(limit.value.plan),
+      plan,
     };
   }
 
@@ -98,7 +68,6 @@ export const classifyRunFailure = (input: RunFailureInput): RunFailureInfo => {
     return {
       class: "provider_error",
       retryable: false,
-      resetAt: Option.none(),
       plan: Option.none(),
     };
   }
@@ -107,7 +76,6 @@ export const classifyRunFailure = (input: RunFailureInput): RunFailureInfo => {
     return {
       class: "unknown",
       retryable: false,
-      resetAt: Option.none(),
       plan: Option.none(),
     };
   }
@@ -116,7 +84,6 @@ export const classifyRunFailure = (input: RunFailureInput): RunFailureInfo => {
     return {
       class: "transport_error",
       retryable: true,
-      resetAt: Option.none(),
       plan: Option.none(),
     };
   }
@@ -124,7 +91,6 @@ export const classifyRunFailure = (input: RunFailureInput): RunFailureInfo => {
   return {
     class: "provider_error",
     retryable: !PERMANENT_PATTERN.test(message),
-    resetAt: Option.none(),
     plan: Option.none(),
   };
 };
@@ -132,7 +98,6 @@ export const classifyRunFailure = (input: RunFailureInput): RunFailureInfo => {
 export const UNKNOWN_RUN_FAILURE: RunFailureInfo = {
   class: "unknown",
   retryable: false,
-  resetAt: Option.none(),
   plan: Option.none(),
 };
 
@@ -172,8 +137,7 @@ export const reportsFailed = (recorded: RecordedRunFailure): boolean =>
   );
 
 export const classifyRecordedRunFailure = (
-  recorded: RecordedRunFailure,
-  at: DateTime.Utc
+  recorded: RecordedRunFailure
 ): Option.Option<RunFailureInfo> => {
   const { reason, detail } = recorded;
 
@@ -188,7 +152,6 @@ export const classifyRecordedRunFailure = (
         () => ""
       ),
       reason,
-      at,
     })
   );
 };

@@ -478,7 +478,7 @@ describe("the shell projector", () => {
   );
 
   it.effect(
-    "a usage-limit failure keeps the queue, says why, and clears at the next run",
+    "a usage-limit failure keeps the queue, says why, keeps a signalled reset, and clears at the next run",
     () =>
       run(
         Effect.gen(function* () {
@@ -494,12 +494,19 @@ describe("the shell projector", () => {
               failure: Option.some({
                 class: "usage_limit",
                 retryable: false,
-                resetAt: Option.some(at(3600)),
-                plan: Option.some("codex"),
+                plan: Option.some("opencode-go"),
               }),
               at: at(2),
             }),
           ]);
+          yield* PubSub.publish((yield* FakeHarness).signals, {
+            threadId: THREAD,
+            patch: {
+              waitingFor: Option.none(),
+              usageLimitResetAt: Option.some(Option.some(at(3600))),
+            },
+          });
+          yield* settle;
 
           const failed = yield* shellOf(THREAD);
 
@@ -564,7 +571,6 @@ describe("the shell projector", () => {
               failure: Option.some({
                 class: "provider_error",
                 retryable: true,
-                resetAt: Option.none(),
                 plan: Option.none(),
               }),
               at: at(2),
@@ -1217,7 +1223,6 @@ describe("the shell projector", () => {
                 failure: {
                   class: "provider_error",
                   retryable: true,
-                  resetAt: Option.none(),
                   plan: Option.none(),
                 },
                 at: Option.some(at(30)),
@@ -1233,7 +1238,6 @@ describe("the shell projector", () => {
                 failure: {
                   class: "unknown",
                   retryable: false,
-                  resetAt: Option.none(),
                   plan: Option.none(),
                 },
                 at: Option.none(),
@@ -1318,7 +1322,6 @@ describe("the shell projector", () => {
                 failure: {
                   class: "provider_error",
                   retryable: true,
-                  resetAt: Option.none(),
                   plan: Option.none(),
                 },
                 at: Option.some(at(30)),
@@ -1379,7 +1382,6 @@ describe("the shell projector", () => {
                 failure: {
                   class: "provider_error",
                   retryable: true,
-                  resetAt: Option.none(),
                   plan: Option.none(),
                 },
                 at: Option.some(at(58)),

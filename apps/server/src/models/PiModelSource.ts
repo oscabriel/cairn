@@ -35,13 +35,8 @@ import {
   stripAnthropicEnvironment,
 } from "./AnthropicGuard.ts";
 import type { CredentialEntry, CredentialRefusal } from "./CredentialStore.ts";
-import {
-  CairnCredentialStore,
-  CODEX_PROVIDER,
-  OAUTH_PROVIDERS,
-} from "./CredentialStore.ts";
+import { CairnCredentialStore } from "./CredentialStore.ts";
 import { BRIDGE_PROVIDER, HarnessSettings } from "./HarnessSettings.ts";
-import { OAuthStore } from "./OAuthStore.ts";
 import type { PiDefaults } from "./PiConfig.ts";
 import { PiConfig } from "./PiConfig.ts";
 import { guardModels } from "./StreamGuard.ts";
@@ -176,9 +171,6 @@ export const defaultsOf = (
 const providerName = (models: Models, id: string): string =>
   (models.getProvider(id)?.name ?? id).slice(0, 4096);
 
-const signInName = (provider: string): string =>
-  provider === CODEX_PROVIDER ? "Codex" : provider;
-
 const REFUSAL_STATUS: Record<
   CredentialRefusal,
   {
@@ -189,21 +181,6 @@ const REFUSAL_STATUS: Record<
   hidden_provider: {
     state: "missing",
     detail: (provider) => `Cairn does not read pi's ${provider} credential.`,
-  },
-  signed_out: {
-    state: "missing",
-    detail: (provider) =>
-      `Not signed in. Sign in to ${signInName(provider)} from Settings; Cairn does not use pi's login for it.`,
-  },
-  not_holder: {
-    state: "missing",
-    detail: (provider) =>
-      `This brain does not hold Cairn's ${signInName(provider)} sign-in; only the deployed brain does.`,
-  },
-  oauth_unavailable: {
-    state: "missing",
-    detail: (provider) =>
-      `This brain could not set up Cairn's OAuth store when it started, so it keeps no ${signInName(provider)} sign-in. Check that flock is installed and that the state and data directories are writable and owned by you, then restart the brain.`,
   },
   oauth: {
     state: "refused",
@@ -251,19 +228,17 @@ const entryStatus = (
         ? {
             provider,
             name,
-            credential: entry.type === "oauth" ? "subscription" : "api-key",
+            credential: "api-key",
             state: "ready",
             detail: Option.none(),
           }
         : {
             provider,
             name,
-            credential: entry.type === "oauth" ? "subscription" : "api-key",
+            credential: "api-key",
             state: "unknown",
             detail: Option.some(
-              entry.type === "oauth"
-                ? `${signInName(provider)} is signed in, but the provider offers no model with the sign-in.`
-                : `pi's auth.json has a key for ${provider}, but the provider offers no model with it.`
+              `pi's auth.json has a key for ${provider}, but the provider offers no model with it.`
             ),
           },
     onSome: (refusal): ProviderStatus => ({
@@ -318,10 +293,7 @@ const providerStatuses = (
     statuses.set(provider, {
       provider,
       name: providerName(models, provider),
-      credential:
-        provider === BRIDGE_PROVIDER || OAUTH_PROVIDERS.has(provider)
-          ? "subscription"
-          : "api-key",
+      credential: provider === BRIDGE_PROVIDER ? "subscription" : "api-key",
       state: "ready",
       detail: Option.none(),
     });
@@ -525,11 +497,8 @@ export class PiModelSource extends Context.Service<
         );
       }
 
-      const oauth = yield* Effect.serviceOption(OAuthStore);
-
       const credentials = new CairnCredentialStore(
-        path.join(pi.agentDir, "auth.json"),
-        Option.map(oauth, (store) => store.source)
+        path.join(pi.agentDir, "auth.json")
       );
 
       const runtime = yield* createRuntime(credentials);

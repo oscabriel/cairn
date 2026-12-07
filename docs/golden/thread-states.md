@@ -16,12 +16,12 @@ Source references name a path and the symbols in it, as `path` (`symbol`), never
 | Resting | Nothing runs and nothing is asked. |
 | Failed | The latest run or launch failed; a send starts a new run. |
 | Ended | Nothing more happens to it: a settled approval, a finished child, node or workflow. |
-| Shelf | Where the row sits among the inbox shelves (active, pinned, snoozed, settled), apart from what the thread is doing. The brain keeps these fields and the client computes the shelf, but the sidebar draws no shelves (the user, 2026-10-29). |
+| Listing | Whether and where the row is listed, apart from what the thread is doing. |
 | Ready, Off, Unknown | The state of something beside the thread (Executor, a provider) that threads depend on. |
 
 ## Statuses
 
-The first column names the schema: the export that declares the union, or the export and field for a union declared inline. The first five are fields of the thread row (`ThreadShell`, `packages/protocol/src/Shell.ts`) that the shell stream carries; `ApprovalStatus` is the `status` of each record in a thread's `cairn.approvals` document, which the thread stream carries; `ExecutorStatus` and `ProviderStatus` are read on the settings page and `UsageReading` on the usage page. The rows after them are: a row's budget (`BudgetState`), a goal's criteria (`cairn.goal`), a parent's children (`cairn.subagents`, `cairn.escalations`), a child's settlements, a thread's workflows and their nodes (`cairn.workflows`), and portals (`reach.list`).
+The first column names the schema: the export that declares the union, or the export and field for a union declared inline. The first four are fields of the thread row (`ThreadShell`, `packages/protocol/src/Shell.ts`) that the shell stream carries; `ApprovalStatus` is the `status` of each record in a thread's `cairn.approvals` document, which the thread stream carries; `ExecutorStatus` and `ProviderStatus` are read on the settings page and `UsageReading` on the usage page. The rows after them are: a row's budget (`BudgetState`), a goal's criteria (`cairn.goal`), a parent's children (`cairn.subagents`, `cairn.escalations`), a child's settlements, and a thread's workflows and their nodes (`cairn.workflows`).
 
 | Schema | Value | Category | Meaning |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ The first column names the schema: the export that declares the union, or the ex
 | `ThreadActivity` | `running` | Active | A run is live (`activeRunId` is set) and no approval is pending. |
 | `ThreadActivity` | `waiting` | Waiting on you | A run is live and holds a tool call for an approval (`pendingRuntimeRequest` is set). |
 | `ThreadActivity` | `failed` | Failed | The latest run failed, or the launch failed before its first run; `lastError` says why. |
-| `RunFailureClass` | `usage_limit` | Held | The run was refused because a model plan's usage limit was reached (a Claude plan window, a Codex limit or OpenCode Go's; the failure's `plan` says which); `usageLimitResetAt` says when it resets. |
+| `RunFailureClass` | `usage_limit` | Held | The run was refused because a model plan's usage limit was reached (a Claude plan window or OpenCode Go's; the failure's `plan` says which); `usageLimitResetAt` says when it resets. |
 | `RunFailureClass` | `provider_error` | Failed | The model provider refused the request. |
 | `RunFailureClass` | `transport_error` | Failed | The model provider could not be reached. |
 | `RunFailureClass` | `brain_restart` | Failed | The brain restarted while the model was answering and no retry was left (pi-durable's `interrupted`), or crashes cut the run off too often (`restart_limit`). |
@@ -38,8 +38,6 @@ The first column names the schema: the export that declares the union, or the ex
 | `WaitingFor` | `claude_slot` | Held | One of the thread's Claude conversations waits for a Claude slot. The run is live; the bridge is full. |
 | `WaitingFor` | `parent` | Held | A subagent asked its parent a question (`ask_parent`) and waits for the parent's model to answer or escalate it. The user is not asked yet. |
 | `WaitingFor` | `none` | Resting | Nothing beyond the user holds the thread. |
-| `SettledOverride` | `settled` | Shelf | The thread is settled, by hand or by auto-settle. Its shelf is settled. |
-| `SettledOverride` | `active` | Shelf | The user unsettled it (or pinned a settled thread). Auto-settle leaves it alone until the user sends it a message. |
 | `RuntimeRequestKind` | `executor-call` | Waiting on you | The pending approval holds a call to an Executor tool. |
 | `RuntimeRequestKind` | `tool-call` | Waiting on you | The pending approval holds a call to one of Cairn's own tools. |
 | `RuntimeRequestKind` | `user-input` | Waiting on you | The agent asked the user a question. |
@@ -95,17 +93,13 @@ The first column names the schema: the export that declares the union, or the ex
 | `WorkflowState` | `declined` | Ended | The launch approval was declined, or Go was given and the run that proposed it ended first; nothing ran. |
 | `NodeState` | `reserved` | Active | The ledger row is written; the child is not created yet. |
 | `NodeState` | `running` | Active | The node's child runs. |
-| `NodeState` | `held` | Held | The child's run hit a spent plan window; the node waits for the reset and other providers' nodes go on. |
+| `NodeState` | `held` | Held | The child's run hit a spent plan window; the node waits fifteen minutes, then asks its child to go on, and other providers' nodes go on. |
 | `NodeState` | `settled` | Ended | The node's result is validated and its receipt recorded. |
 | `NodeState` | `failed` | Failed | The child failed, or its result was invalid twice; the script sees `null`. |
 | `NodeState` | `stopped` | Ended | Stopped alone or with its workflow, or by a budget; the script sees `null`. |
 | `NodeState` | `refused` | Ended | Refused before it started (`refusal` says why); the script sees `null`. |
 | `NodeState` | `start_unknown` | Waiting on you | A stone or integrate node's start cannot be proved after a restart; the user is asked. Agent nodes never reach it. |
 | `NodeState` | `stop_unknown` | Waiting on you | A stop of an outside job cannot be proved; the user is asked. |
-| `PortalState` | `opening` | Active | The portal's row is written and its dev server is starting; it turns `open` when its port answers. |
-| `PortalState` | `open` | Ready | The page answers at its URL. |
-| `PortalState` | `stopped` | Off | The process ended (closed, expired, exited, or lost at boot); the name and command stay, so Start runs it again. |
-| `PortalState` | `removed` | Ended | Closed for good; the name is free. |
 
 ### States without a status value
 
@@ -117,16 +111,13 @@ Some states have no literal of their own; the row says them through other fields
 | Run | `activeRunId` is set. pi-durable shows it as `pi.live.run`; the brain's RunStarted and RunTerminal bracket it, and RunTerminal's outcome (`completed`, `interrupted`, `failed`) stays in the brain (`apps/server/src/brain/HarnessSeam.ts` (`RunTerminal`)). | Active |
 | Queued input | `queueLength` is above 0: inputs admitted but not yet in the transcript. | Active |
 | Pending approval | `pendingRuntimeRequest` names the oldest pending request the user can answer and its kind; `origin` names the child when it mirrors a child's escalated question. `pendingCount` counts them. | Waiting on you |
-| Subagent | `lineage` is set: the row is a child. The sidebar lists it under its project thread among the threads that thread manages; the shelf partition (`partitionSidebarThreads`) leaves it out and resolves it to its nearest ancestor with a row. | Shelf |
+| Subagent | `lineage` is set: the row is a child. The sidebar lists it under its project thread among the threads that thread manages, and an open child resolves to its nearest ancestor with a row (`sidebarRowThreadId`). | Listing |
 | Children working | `subagents` counts the thread's children by `working`, `asking`, `settled` and `failed`; a thread whose run ended while children still work or ask says "Waiting". | Active |
 | Goal | `goal` is set: the thread has criteria, counted `total`, `met` and `failed`. | Active |
 | Hold | Computed by the client from the row: a `usage_limit` failure (Limited), else `waitingFor` `claude_slot`. | Held |
 | Unseen | `latestRunCompletedAt` is after `lastVisitedAt` (or the thread was never visited). | Resting |
-| Pinned | `pinnedAt` is set. | Shelf |
-| Snoozed | `snoozedUntil` is in the future and nothing woke the thread early (see invariant 12). | Shelf |
-| Woke | A snooze ended, on time or early, after the user last looked. | Resting |
-| Archived | `archivedAt` is set. The thread leaves the shell stream (`ThreadRemoved`). | Shelf |
-| Deleted | Tombstoned in the shell store; it leaves the shell stream. | Shelf |
+| Archived | `archivedAt` is set. The thread leaves the shell stream (`ThreadRemoved`). | Listing |
+| Deleted | Tombstoned in the shell store; it leaves the shell stream. | Listing |
 
 ## Transitions
 
@@ -159,21 +150,15 @@ stateDiagram-v2
     pending --> revised: user sends a brief back with notes
 ```
 
-### Shelf
+### Listing
 
 ```mermaid
 stateDiagram-v2
-    [*] --> active: user launches
-    active --> pinned: user pins
-    pinned --> active: user unpins
-    active --> settled: user settles, or auto-settle (brain)
-    pinned --> settled: user settles
-    settled --> active: user unsettles, or sends it a message
-    settled --> pinned: user pins
-    active --> snoozed: user snoozes
-    snoozed --> active: the wake time comes (brain), user wakes it or sends it a message, or a request or failure wakes it early
-    active --> archived: user archives
-    archived --> active: user unarchives
+    [*] --> listed: user launches
+    listed --> archived: user archives
+    archived --> listed: user unarchives
+    listed --> deleted: user deletes
+    archived --> deleted: user deletes
 ```
 
 ### Caused by the user
@@ -186,14 +171,7 @@ stateDiagram-v2
 | `running`, `waiting` | `idle` | `thread.stop` | `PiDurableHarness.stop` aborts the run; RunTerminal `interrupted` clears `activeRunId`; then `cancelStoppedApprovals` waits for the run's tasks to end and cancels the records they held | `apps/server/src/brain/PiDurableHarness.ts` (`stop`), `apps/server/src/approvals/ApprovalLedger.ts` (`cancelStoppedApprovals`), `apps/server/src/shell/ShellProjector.ts` (`RunTerminal`) |
 | `waiting` | `running` | `thread.respond` | `PiDurableHarness.respond` writes the answer with `answerApproval` (`decidedBy` user, the user's `reason`); the record leaves `pending` and the projector drops it | `apps/server/src/brain/PiDurableHarness.ts` (`respond`), `apps/server/src/approvals/ApprovalLedger.ts` (`answerApproval`), `apps/server/src/shell/ShellProjector.ts` (`RuntimeRequestUpdated`) |
 | approval `pending` | `accepted`, `declined` | `thread.respond` | `applyAnswer` writes status, `answer`, `decidedBy` and `reason` together; a record no longer `pending` answers `already_settled` | `apps/server/src/approvals/ApprovalLedger.ts` (`applyAnswer`) |
-| shelf | settled | Settle | `ThreadSettle`, refused while busy, waiting or queued (`settleBlocker`); clears pin and snooze | `apps/server/src/shell/ShellCommands.ts` (`settle`, `settleBlocker`, `ThreadSettle`) |
-| settled | active | Unsettle | `ThreadUnsettle` sets `settledOverride: active` | `apps/server/src/shell/ShellCommands.ts` (`ThreadUnsettle`) |
-| settled or unsettled by hand, snoozed | active, under auto-settle again | `thread.send` | `Threads.send` commits `ThreadMessageSent` after the turn is admitted, when the row has a manual settle state or a snooze; it clears `settledOverride` and `settledAt` (stamping `unsettledAt` unless the user had unsettled it) and ends the snooze, as t3code's `dispatchMessage` does | `apps/server/src/threads/Threads.ts` (`recordMessageSent`), `apps/server/src/shell/ShellCommands.ts` (`messageSent`) |
-| shelf | snoozed | Snooze | `ThreadSnooze`, refused while an approval is pending or an input is queued | `apps/server/src/shell/ShellCommands.ts` (`ThreadSnooze`) |
-| snoozed | active | Wake now | `ThreadUnsnooze` | `apps/server/src/shell/ShellCommands.ts` (`ThreadUnsnooze`) |
-| shelf | pinned | Pin | `ThreadPin` clears settle and snooze | `apps/server/src/shell/ShellCommands.ts` (`ThreadPin`) |
-| pinned | active | Unpin | `ThreadUnpin` | `apps/server/src/shell/ShellCommands.ts` (`ThreadUnpin`) |
-| any | archived, active | Archive, unarchive | `ThreadArchive`, `ThreadUnarchive` | `apps/server/src/shell/ShellCommands.ts` (`ThreadArchive`, `ThreadUnarchive`) |
+| listed, archived | archived, listed | Archive, unarchive | `ThreadArchive`, `ThreadUnarchive` | `apps/server/src/shell/ShellCommands.ts` (`ThreadArchive`, `ThreadUnarchive`) |
 | any | deleted | Delete | `ThreadDelete` | `apps/server/src/shell/ShellCommands.ts` (`ThreadDelete`) |
 
 ### Caused by the brain
@@ -210,8 +188,6 @@ stateDiagram-v2
 | `running`, `waiting` | `idle` | Boot finds no live run for a busy row | The boot reconcile ends the run it missed (`endedUnseen`) | `apps/server/src/shell/ShellProjector.ts` (`reconcileProjection`, `endedUnseen`) |
 | `waitingFor` `none` | `claude_slot` and back | A Claude conversation of the thread waits for, then gets, a slot | `ClaudeSignals` sends the change; `applySignal` merges it; RunTerminal and the boot reconcile reset it to `none` | `apps/server/src/usage/ClaudeSignals.ts` (`applyWait`), `apps/server/src/shell/ShellProjector.ts` (`applySignal`) |
 | `usageLimitResetAt` none | set | A run failed with `usage_limit` | `ClaudeSignals` sends the latest reset of every spent plan window | `apps/server/src/usage/ClaudeSignals.ts` |
-| shelf | settled | Quiet for `autoSettleDays` | `Settlement.sweep` commits `ThreadAutoSettle`, refused if the row changed since the sweep read it; nothing runs the sweep since the shelf was fenced | `apps/server/src/shell/Settlement.ts` (`isAutoSettlementCandidate`, `sweep`), `apps/server/src/shell/ShellCommands.ts` (`ThreadAutoSettle`) |
-| snoozed | active | The wake time comes | `Settlement.wakeSnoozed` commits `ThreadSnoozeExpire`, refused if the snooze changed | `apps/server/src/shell/Settlement.ts` (`wakeSnoozed`), `apps/server/src/shell/ShellCommands.ts` (`ThreadSnoozeExpire`) |
 
 ### Caused by an arm
 
@@ -231,21 +207,17 @@ stateDiagram-v2
 7. `pendingRuntimeRequest` names the oldest `pending` record of the thread that the user can answer, escalated children's questions included, and is none when the thread has none; a question routed to the parent is not one. After a restart, an approval the projector had not seen is named by its kind and asked time, which `inspect` reads from the thread's records. An approval leaves `pending` once and never returns to it: `answerApproval` and `expire` change only a `pending` record.
 8. A record is born `pending` or `accepted`; `declined`, `expired`, `cancelled` and `revised` are reached only from `pending`, and every status past `pending` has `decidedBy` set. `payload` never changes after the ask.
 9. Crashes give a thread no state of its own: pi-durable never ends a task for crashes, and boot's crash accounting aborts a task crashes cut off five times in a row unless it is a wait: a tool call that holds a record (an approval wait among them), a workflow's script call, `subagent_status`, a workflow's `agent` and `verify` calls, a call one of those is nested under, or a subagent or workflow wait task. A run it ends ends as a stopped one does; a tool call it ends gets an "aborted" result and the turn goes on. A run pi-durable ends for a crash itself (`interrupted`) fails with the class `brain_restart`. A row a 1.4 brain stored as `parked` reads `idle` (migration 0015) until the boot reconcile sets it.
-10. Derived fields (activity, run times, queue, error, waiting, approval, preview) are written only by the shell projector and the launch (`preparing`, the release and `failed`); inbox fields (settle, snooze, pin, visit, archive) only by shell commands. A projector flush writes only the fields its events set, rebased on the row as it stands.
-11. A thread cannot be settled while busy, waiting on an approval or holding a queued input, and cannot be snoozed while an approval is pending or an input is queued. Settling clears pin and snooze; pinning clears settle and snooze.
-12. A snooze ends early, without a write, while an approval is pending or when a run failed after the snooze began; the client computes this (`packages/client-logic/src/ThreadSettled.ts` (`effectiveSnoozed`)) and the settlement sweep uses the same rule (`apps/server/src/shell/Settlement.ts` (`isSnoozed`)). The row keeps `snoozedUntil` until its time comes, the user changes it, or the user sends the thread a message.
-13. `settledOverride` returns to none only when the user sends the thread a message. Auto-settle needs it to be none, so a thread the user settled, unsettled or pinned out of Settled is not auto-settled again until then. An auto-settled thread is `settled` like a manual one.
-14. The shelf follows `settledOverride`, never `activity`: a settled thread the user sends a message to returns to the active shelf because the message clears the override, not because it runs.
-15. An archived or deleted thread is not in the shell stream; its row is kept by the shell store.
-16. Every status reaches the UI through a label (see the label map). No raw enum value is rendered as text, except a workflow node's status, which the steps panel shows as its own word ("queued", "done").
+10. Derived fields (activity, run times, queue, error, waiting, approval, preview) are written only by the shell projector and the launch (`preparing`, the release and `failed`); the user's fields (title, visit, archive) only by shell commands. A projector flush writes only the fields its events set, rebased on the row as it stands.
+11. An archived or deleted thread is not in the shell stream; its row is kept by the shell store.
+12. Every status reaches the UI through a label (see the label map). No raw enum value is rendered as text, except a workflow node's status, which the steps panel shows as its own word ("queued", "done").
 
 ## Label map
 
-What the web client shows for each status today. One function gives a thread's state, its category, its row label's words and tone, and its hold: `threadState` in `packages/client-logic/src/ThreadState.ts` (package 1E), with a descendant's request rolled up to its ancestors by `pendingSubagentRequests` (`packages/client-logic/src/SubagentRollup.ts`). The sidebar row (`apps/web/src/shell/Derived.ts` (`rowStatusOf`), drawn by `apps/web/src/shell/Sidebar.ts`) shows its status mark with the label's word as its title, and "Idle" or "Done" when the function gives no label; the hold banner above an open thread (`apps/web/src/shell/Hold.ts`) adds its sentences. The sidebar has no Active, Settled, Pinned or Snoozed groups (the user, 2026-10-29): the shelf is computed (`packages/client-logic/src/Sidebar.ts` (`sectionOf`)) but drawn nowhere.
+What the web client shows for each status today. One function gives a thread's state, its category, its row label's words and tone, and its hold: `threadState` in `packages/client-logic/src/ThreadState.ts` (package 1E), with a descendant's request rolled up to its ancestors by `pendingSubagentRequests` (`packages/client-logic/src/SubagentRollup.ts`). The sidebar row (`apps/web/src/shell/Derived.ts` (`rowStatusOf`), drawn by `apps/web/src/shell/Sidebar.ts`) shows its status mark with the label's word as its title, and "Idle" or "Done" when the function gives no label; the hold banner above an open thread (`apps/web/src/shell/Hold.ts`) adds its sentences.
 
 | Schema | Value | The UI shows | Where |
 | --- | --- | --- | --- |
-| `ThreadActivity` | `idle` | No status label: "Done" when a run finished unseen, "Woke" after a snooze ended unseen, else the row's "Idle" or "Done" mark, beside its age. | Sidebar row |
+| `ThreadActivity` | `idle` | No status label: "Done" when a run finished unseen, else the row's "Idle" or "Done" mark, beside its age. | Sidebar row |
 | `ThreadActivity` | `preparing` | "Working", with how long. | Sidebar row |
 | `ThreadActivity` | `running` | "Working", with how long. | Sidebar row |
 | `ThreadActivity` | `waiting` | "Approval" or "Input", from the pending request's kind. The row's "Waiting" label is never reached from `waiting`, because a pending request wins. | Sidebar row |
@@ -258,8 +230,6 @@ What the web client shows for each status today. One function gives a thread's s
 | `WaitingFor` | `claude_slot` | Banner "Waiting for a Claude slot": "This thread is waiting for a Claude slot." The sidebar row keeps "Working". | Hold banner |
 | `WaitingFor` | `parent` | The child's managed row in the sidebar says "Asked its parent"; its ancestors are not lit and show no parent banner, since the user is not asked yet (6D). | Sidebar row |
 | `WaitingFor` | `none` | Nothing. | None |
-| `SettledOverride` | `settled` | Nothing: the sidebar draws no shelves and no page or key offers Settle or Unsettle; the brain no longer settles quiet threads and the row keeps the field. | None |
-| `SettledOverride` | `active` | Nothing, as for `settled`. | None |
 | `RuntimeRequestKind` | `executor-call` | "Approval". | Sidebar row |
 | `RuntimeRequestKind` | `tool-call` | "Approval". | Sidebar row |
 | `RuntimeRequestKind` | `user-input` | "Input". | Sidebar row |
@@ -322,21 +292,16 @@ What the web client shows for each status today. One function gives a thread's s
 | `NodeState` | `refused` | "refused", with why ("refused: the budget is spent"). | Work panel |
 | `NodeState` | `start_unknown` | "unknown", with Stop. | Work panel |
 | `NodeState` | `stop_unknown` | "unknown", with Stop. | Work panel |
-| `PortalState` | `opening` | Not shown yet; the portal entry (6I). | None |
-| `PortalState` | `open` | Not shown yet; the portal entry (6I). | None |
-| `PortalState` | `stopped` | Not shown yet; the portal entry (6I), with Start. | None |
-| `PortalState` | `removed` | Not shown yet; the portal entry (6I). | None |
 
-No status is shown raw but a node's. Only portals (`PortalState`, 6I) are "Not shown yet", and the judge holds that cell to no client module reading them; the thread-state function (1E) is tested over every row of this document. A subagent's own request shows on every ancestor's row, approval over input, while the child's run is live (a brief or criteria whatever the run). The sidebar's "Waiting" label has one path: a thread whose run ended while its children still work or ask.
+No status is shown raw but a node's. The thread-state function (1E) is tested over every row of this document. A subagent's own request shows on every ancestor's row, approval over input, while the child's run is live (a brief or criteria whatever the run). The sidebar's "Waiting" label has one path: a thread whose run ended while its children still work or ask.
 
 ## Source references
 
-- Protocol: `packages/protocol/src/Shell.ts` (`ThreadActivity`, `RunFailureClass`, `WaitingFor`, `PendingRuntimeRequest`, `SettledOverride`, `ThreadShell`), `packages/protocol/src/Policy.ts` (`RuntimeRequestKind`, `ApprovalStatus`, `CriterionState`), `packages/protocol/src/Executor.ts` (`ExecutorStatus`), `packages/protocol/src/Models.ts` (`ProviderStatus`), `packages/protocol/src/Subagents.ts` (`SubagentStatus`, `SettlementOutcome`, `CheckRan`, `ChildCheck`), `packages/protocol/src/Workflows.ts` (`WorkflowState`, `NodeState`).
+- Protocol: `packages/protocol/src/Shell.ts` (`ThreadActivity`, `RunFailureClass`, `WaitingFor`, `PendingRuntimeRequest`, `ThreadShell`), `packages/protocol/src/Policy.ts` (`RuntimeRequestKind`, `ApprovalStatus`, `CriterionState`), `packages/protocol/src/Executor.ts` (`ExecutorStatus`), `packages/protocol/src/Models.ts` (`ProviderStatus`), `packages/protocol/src/Subagents.ts` (`SubagentStatus`, `SettlementOutcome`, `CheckRan`, `ChildCheck`), `packages/protocol/src/Workflows.ts` (`WorkflowState`, `NodeState`).
 - Shell projector: `apps/server/src/shell/ShellProjector.ts` (`activityOf`, `reconcileProjection`).
-- Shell commands: `apps/server/src/shell/ShellCommands.ts` (`isThreadBusy`, `settle`).
-- Settlement: `apps/server/src/shell/Settlement.ts` (`threadHasQueuedTurnStart`, `isSnoozed`, `isAutoSettlementCandidate`).
+- Shell commands: `apps/server/src/shell/ShellCommands.ts` (`planShellCommand`).
 - Launch: `apps/server/src/threads/ThreadLaunch.ts`, `apps/server/src/threads/LaunchStore.ts` (`LaunchPhase`).
 - Approval ledger: `apps/server/src/approvals/ApprovalLedger.ts` (`approvalLedger`).
 - Crash accounting: `apps/server/src/brain/CrashLimit.ts`, `apps/server/src/BootRepairs.ts`.
-- Client presentation: `packages/client-logic/src/ThreadState.ts` (`threadState`, `THREAD_LABELS`, `HOLD_LABELS`), `packages/client-logic/src/PresentThreadShell.ts` (`hasUnseenCompletion`), `packages/client-logic/src/Sidebar.ts` (`partitionSidebarThreads`, `sectionOf`), `packages/client-logic/src/ThreadSettled.ts` (`effectiveSnoozed`), `packages/client-logic/src/PendingRequests.ts` (`settledLineOf`), `packages/client-logic/src/ThreadLineage.ts` (`CHILD_LABELS`, `childStatusOf`), `packages/client-logic/src/WorkflowSteps.ts` (`workflowGroupsOf`, `workflowHeadline`), `packages/client-logic/src/Meters.ts` (`budgetWordOf`), `packages/client-logic/src/GoalProgress.ts` (`criterionStateLabel`).
+- Client presentation: `packages/client-logic/src/ThreadState.ts` (`threadState`, `THREAD_LABELS`, `HOLD_LABELS`), `packages/client-logic/src/PresentThreadShell.ts` (`hasUnseenCompletion`), `packages/client-logic/src/SubagentRollup.ts` (`sidebarRowThreadId`), `packages/client-logic/src/PendingRequests.ts` (`settledLineOf`), `packages/client-logic/src/ThreadLineage.ts` (`CHILD_LABELS`, `childStatusOf`), `packages/client-logic/src/WorkflowSteps.ts` (`workflowGroupsOf`, `workflowHeadline`), `packages/client-logic/src/Meters.ts` (`budgetWordOf`), `packages/client-logic/src/GoalProgress.ts` (`criterionStateLabel`).
 - Words: `apps/web/src/shell/Derived.ts` (`rowStatusOf`), `apps/web/src/shell/Hold.ts`, `apps/web/src/shell/WorkPanel.ts`, `apps/web/src/settings/View.ts` (`STATE_LABEL`, `EXECUTOR_STATUS`), `apps/web/src/meters/UsageView.ts` (`planBody`).

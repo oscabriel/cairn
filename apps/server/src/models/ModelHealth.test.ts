@@ -93,7 +93,7 @@ describe("provider health", () => {
       const health = yield* ModelHealth;
 
       const broken = yield* stateAfter(
-        "openai-codex",
+        "openai",
         [ok(0), failed(1, "401 invalid_grant: refresh token revoked")],
         2
       );
@@ -101,13 +101,10 @@ describe("provider health", () => {
       assert.strictEqual(broken.state, "failing");
 
       yield* TestClock.setTime(BASE + 600 * MINUTE);
-      assert.strictEqual(
-        (yield* health.stateOf("openai-codex")).state,
-        "failing"
-      );
+      assert.strictEqual((yield* health.stateOf("openai")).state, "failing");
 
-      yield* health.record("openai-codex", ok(601));
-      assert.strictEqual((yield* health.stateOf("openai-codex")).state, "ok");
+      yield* health.record("openai", ok(601));
+      assert.strictEqual((yield* health.stateOf("openai")).state, "ok");
     }).pipe(Effect.provide(TestLayer))
   );
 
@@ -197,11 +194,7 @@ describe("provider health", () => {
 
       const messages = [
         ["opencode-go", "No API key for provider: opencode-go", "no_api_key"],
-        [
-          "openai-codex",
-          "Failed to extract accountId from token",
-          "no_account_id",
-        ],
+        ["openai", "Failed to extract accountId from token", "no_account_id"],
         ["anthropic", "OAuth refresh failed for anthropic", "refresh_failed"],
       ] as const;
 
@@ -340,31 +333,6 @@ describe("provider health", () => {
     }).pipe(Effect.provide(TestLayer))
   );
 
-  it.effect("holds a Codex limit until the reset it names", () =>
-    Effect.gen(function* () {
-      const health = yield* ModelHealth;
-
-      const limited = yield* stateAfter(
-        "openai-codex",
-        [
-          ok(0),
-          failed(
-            1,
-            "You have hit your ChatGPT usage limit (plus plan). Try again in ~30 min."
-          ),
-        ],
-        2
-      );
-
-      assert.strictEqual(limited.state, "limited");
-      assert.deepStrictEqual(limited.limitedUntil, Option.some(at(31)));
-      assert.deepStrictEqual(limited.error, Option.some("usage_limit"));
-
-      yield* TestClock.setTime(BASE + 31 * MINUTE);
-      assert.strictEqual((yield* health.stateOf("openai-codex")).state, "ok");
-    }).pipe(Effect.provide(TestLayer))
-  );
-
   it.effect(
     "holds an OpenCode Go limit until the next success, or for an hour",
     () =>
@@ -421,7 +389,7 @@ describe("provider health", () => {
   it.effect("never counts a failure of the request itself", () =>
     Effect.gen(function* () {
       const state = yield* stateAfter(
-        "openai-codex",
+        "openai",
         [
           ok(0),
           failed(1, "400 context_length_exceeded"),
@@ -434,75 +402,6 @@ describe("provider health", () => {
 
       assert.strictEqual(state.state, "ok");
     }).pipe(Effect.provide(TestLayer))
-  );
-
-  it.effect("forgets a provider on reset, in memory and in storage", () =>
-    Effect.gen(function* () {
-      const fresh = ModelHealth.pipe(Effect.provide(ModelHealth.layerNoDeps));
-
-      const before = yield* fresh;
-
-      yield* before.record("openai-codex", ok(0));
-      yield* before.record("openai-codex", failed(1, "401 invalid_grant"));
-      yield* before.record("opencode-go", ok(0));
-      yield* TestClock.setTime(BASE + 2 * MINUTE);
-
-      yield* before.reset("openai-codex");
-      assert.strictEqual(
-        (yield* before.stateOf("openai-codex")).state,
-        "unknown"
-      );
-
-      const after = yield* fresh;
-
-      assert.strictEqual(
-        (yield* after.stateOf("openai-codex")).state,
-        "unknown"
-      );
-      assert.deepStrictEqual(
-        (yield* after.all).map((health) => health.provider),
-        ["opencode-go"]
-      );
-    }).pipe(Effect.provide(DbLayer))
-  );
-
-  it.effect(
-    "ignores an outcome of a request made before the reset, in memory and after a restart",
-    () =>
-      Effect.gen(function* () {
-        const fresh = ModelHealth.pipe(Effect.provide(ModelHealth.layerNoDeps));
-        const before = yield* fresh;
-
-        const limit =
-          "You have hit your ChatGPT usage limit (plus plan). Try again in ~3 days.";
-
-        yield* before.record("openai-codex", failed(1, "401 unauthorized"));
-        yield* TestClock.setTime(BASE + 2 * MINUTE);
-        yield* before.reset("openai-codex");
-
-        yield* before.record("openai-codex", failed(1, "401 unauthorized"));
-        yield* before.record("openai-codex", failed(1, limit));
-        yield* TestClock.setTime(BASE + 3 * MINUTE);
-
-        assert.strictEqual(
-          (yield* before.stateOf("openai-codex")).state,
-          "unknown"
-        );
-
-        const after = yield* fresh;
-
-        yield* after.record("openai-codex", failed(1, limit));
-        assert.strictEqual(
-          (yield* after.stateOf("openai-codex")).state,
-          "unknown"
-        );
-
-        yield* after.record("openai-codex", failed(2, "401 unauthorized"));
-        assert.strictEqual(
-          (yield* after.stateOf("openai-codex")).state,
-          "failing"
-        );
-      }).pipe(Effect.provide(DbLayer))
   );
 
   it.effect("stores only words from the fixed vocabulary", () =>
@@ -543,7 +442,7 @@ describe("provider health", () => {
       "request failed"
     );
     assert.strictEqual(
-      sanitizeError("openai-codex API error (403): forbidden"),
+      sanitizeError("openai API error (403): forbidden"),
       "403 forbidden"
     );
     assert.strictEqual(sanitizeError("status: 502 bad gateway"), "502");
@@ -555,8 +454,8 @@ describe("provider health", () => {
 
       const before = yield* fresh;
 
-      yield* before.record("openai-codex", ok(0));
-      yield* before.record("openai-codex", failed(1, "401 invalid_grant"));
+      yield* before.record("openai", ok(0));
+      yield* before.record("openai", failed(1, "401 invalid_grant"));
       yield* before.record(
         "opencode-go",
         failed(1, "Monthly usage limit reached")
@@ -566,17 +465,14 @@ describe("provider health", () => {
 
       yield* TestClock.setTime(BASE + 2 * MINUTE);
 
-      assert.strictEqual(
-        (yield* after.stateOf("openai-codex")).state,
-        "failing"
-      );
+      assert.strictEqual((yield* after.stateOf("openai")).state, "failing");
       assert.strictEqual(
         (yield* after.stateOf("opencode-go")).state,
         "limited"
       );
       assert.deepStrictEqual(
         (yield* after.all).map((health) => health.provider),
-        ["openai-codex", "opencode-go"]
+        ["openai", "opencode-go"]
       );
     }).pipe(Effect.provide(DbLayer))
   );
@@ -633,12 +529,12 @@ describe("provider health", () => {
     );
     assert.deepStrictEqual(
       outcomeOfResponse({
-        provider: "openai-codex",
+        provider: "openai",
         stopReason: "error",
         errorMessage: "401 invalid_grant",
         timestamp,
       }),
-      Option.some(["openai-codex", failed(0, "401 invalid_grant")] as const)
+      Option.some(["openai", failed(0, "401 invalid_grant")] as const)
     );
     assert.isTrue(
       Option.isNone(

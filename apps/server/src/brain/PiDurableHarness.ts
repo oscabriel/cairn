@@ -100,7 +100,6 @@ import {
   reportsFailed,
 } from "./RunFailure.ts";
 import { EscalationsDoc, SubagentsDoc } from "./SubagentDocs.ts";
-import { SubagentCrashes, SubagentFaults } from "./SubagentFaults.ts";
 import {
   WINDOW_POLICY,
   WindowFrame,
@@ -284,8 +283,6 @@ const layerNoDeps = Layer.effectContext(
   Effect.gen(function* () {
     const brain = yield* Brain;
     const feed = yield* CommitFeed;
-    const crashes = yield* SubagentCrashes;
-    const faults = yield* SubagentFaults;
 
     const { answered, steer, holdWakes, documents } = yield* Extensions;
     const streamDocuments = [...THREAD_DOCUMENTS, ...documents];
@@ -539,26 +536,15 @@ const layerNoDeps = Layer.effectContext(
         }),
       });
 
-      const reported = yield* steer(
-        session.harness,
-        conversation.id,
-        draft
-      ).pipe(Effect.mapError(fromDurable(Option.some(threadId))));
-
-      if (reported) {
-        crashes.at("steer-recorded");
-      }
-
-      const submitted =
-        faults.seamOwnIds && draft.requestId !== undefined
-          ? { ...draft, requestId: `${draft.requestId}-seam` }
-          : draft;
+      yield* steer(session.harness, conversation.id, draft).pipe(
+        Effect.mapError(fromDurable(Option.some(threadId)))
+      );
 
       const record = yield* call(
         Option.some(threadId),
         "submit",
         async (context) => {
-          const submission = await conversation.submit(submitted, context);
+          const submission = await conversation.submit(draft, context);
 
           return await submission.status(context);
         }
@@ -1519,13 +1505,9 @@ const layerNoDeps = Layer.effectContext(
       );
 
       const at = Option.map(ended, (millis) => DateTime.makeUnsafe(millis));
-      const now = yield* DateTime.now;
 
       return Option.map(
-        classifyRecordedRunFailure(
-          recorded.value,
-          Option.getOrElse(at, () => now)
-        ),
+        classifyRecordedRunFailure(recorded.value),
         (info): LastRunFailure => ({ failure: info, at })
       );
     });

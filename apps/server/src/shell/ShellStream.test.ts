@@ -3,11 +3,7 @@ import type {
   ShellStreamItem,
   ThreadShell,
 } from "@cairn/protocol/Shell";
-import {
-  ThreadRename,
-  ThreadSettle,
-  ThreadVisit,
-} from "@cairn/protocol/ShellCommands";
+import { ThreadRename, ThreadVisit } from "@cairn/protocol/ShellCommands";
 import { assert, describe, it } from "@effect/vitest";
 import {
   Array as Arr,
@@ -481,19 +477,14 @@ describe("ShellStream over RPC", () => {
           assert.deepStrictEqual(second, first);
           assert.strictEqual(yield* events.latestSequence, first.sequence);
 
-          nextCommand += 1;
-
-          const settleMissing = ThreadSettle.make({
-            commandId: testCommandId(nextCommand),
-            threadId: testThreadId(99),
-          });
+          const renameMissing = rename(99, "Nowhere");
 
           const refused = yield* Effect.flip(
-            client["shell.dispatch"](settleMissing)
+            client["shell.dispatch"](renameMissing)
           );
 
           const refusedAgain = yield* Effect.flip(
-            client["shell.dispatch"](settleMissing)
+            client["shell.dispatch"](renameMissing)
           );
 
           assert.strictEqual(refused._tag, "NotFound");

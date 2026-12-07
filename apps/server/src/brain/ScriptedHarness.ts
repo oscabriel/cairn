@@ -167,7 +167,6 @@ import type { ThreadPermissions } from "./Permissions.ts";
 import { piConversationId, piEntryId, piTaskId } from "./PiIds.ts";
 import { classifyRunFailure, UNKNOWN_RUN_FAILURE } from "./RunFailure.ts";
 import { plainCopy } from "./SubagentDocs.ts";
-import { SubagentFaults } from "./SubagentFaults.ts";
 import {
   BRIEF_ANSWER_ENTRY,
   EscalationWhy,
@@ -1244,7 +1243,6 @@ const layerNoDeps = Layer.effectContext(
     const store = yield* ScriptedStore;
     const model = yield* ScriptedModel;
     const tools = yield* ScriptedTools;
-    const faults = yield* SubagentFaults;
     const briefTtlMillis = yield* BriefTtl;
     const events = yield* PubSub.unbounded<HarnessEvent>();
     const tallies = new Map<ThreadId, string>();
@@ -1765,7 +1763,7 @@ const layerNoDeps = Layer.effectContext(
         item.questions.set(record.id, { state: "pending", escalatedAt: null });
         changes.touched.add(parent);
 
-        if (parent.halted && !faults.wakeStoppedParent) {
+        if (parent.halted) {
           escalate(
             parent,
             child,
@@ -2623,60 +2621,38 @@ const layerNoDeps = Layer.effectContext(
         changes.touched.add(child);
       }
 
-      const deliver = (ids: {
-        readonly note: string;
-        readonly wake: string;
-      }) => {
-        if (!faults.dropNote) {
-          writeNote(
-            parent,
-            {
-              requestId: ids.note,
-              kind: SUBAGENT_RESULT_ENTRY,
-              data: settlementData(settlement),
-              text: renderSettlement(link.description, settlement),
-            },
-            at,
-            changes
-          );
-        }
+      writeNote(
+        parent,
+        {
+          requestId: SubagentRequestIds.note(reporter.child, settlement.seq),
+          kind: SUBAGENT_RESULT_ENTRY,
+          data: settlementData(settlement),
+          text: renderSettlement(link.description, settlement),
+        },
+        at,
+        changes
+      );
 
-        const wakes =
-          !reporter.quietRun &&
-          item.wake === "answer" &&
-          !settlement.usageLimit &&
-          (faults.wakeStoppedParent || !parent.halted);
+      const wakes =
+        !reporter.quietRun &&
+        item.wake === "answer" &&
+        !settlement.usageLimit &&
+        !parent.halted;
 
-        const queuedWake = parent.queue.some((queued) =>
-          queued.requestId.startsWith("subagent-wake-")
+      const queuedWake = parent.queue.some((queued) =>
+        queued.requestId.startsWith("subagent-wake-")
+      );
+
+      if (wakes && !queuedWake) {
+        admit(
+          parent,
+          textInput(
+            SubagentRequestIds.wake(reporter.child, settlement.seq),
+            renderWake(link.description)
+          ),
+          at,
+          changes
         );
-
-        if (wakes && !queuedWake) {
-          admit(
-            parent,
-            textInput(ids.wake, renderWake(link.description)),
-            at,
-            changes
-          );
-        }
-      };
-
-      const ids = {
-        note: SubagentRequestIds.note(reporter.child, settlement.seq),
-        wake: SubagentRequestIds.wake(reporter.child, settlement.seq),
-      };
-
-      if (faults.deliverTwice) {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const fresh = nextId();
-
-          deliver({
-            note: `${ids.note}-${fresh}`,
-            wake: `${ids.wake}-${fresh}`,
-          });
-        }
-      } else {
-        deliver(ids);
       }
 
       item.delivered = Math.max(item.delivered, settlement.seq);
@@ -3074,10 +3050,6 @@ const layerNoDeps = Layer.effectContext(
 
               if (!autoAccept) {
                 recordsChanged(thread, changes);
-
-                if (faults.routeApprovalToParent) {
-                  offerToParent(thread, record, askedAt, changes);
-                }
               }
             })
           );
@@ -3338,9 +3310,8 @@ const layerNoDeps = Layer.effectContext(
           const questions = [...child.approvals.values()]
             .filter(
               (record) =>
-                (faults.routeApprovalToParent ||
-                  ((record.route === "parent" || record.escalatedAt !== null) &&
-                    record.kind === "user-input")) &&
+                (record.route === "parent" || record.escalatedAt !== null) &&
+                record.kind === "user-input" &&
                 (Option.isNone(request) || Option.contains(request, record.id))
             )
             .toSorted((a, b) => a.askedAt - b.askedAt);
@@ -4021,7 +3992,6 @@ const layerNoDeps = Layer.effectContext(
                         classifyRunFailure({
                           message: answer.errorMessage ?? "",
                           reason: Option.some("model_error"),
-                          at: DateTime.makeUnsafe(answer.timestamp),
                         })
                       )
                     : Option.none(),

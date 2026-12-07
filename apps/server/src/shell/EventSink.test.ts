@@ -1,20 +1,16 @@
-import { tallyOfRegistry } from "@cairn/client-logic/SubagentTally";
-import { ApprovalId } from "@cairn/protocol/Ids";
 import {
   ProjectCreate,
   ProjectDelete,
   ThreadArchive,
   ThreadMarkUnread,
-  ThreadPin,
-  ThreadSettle,
-  ThreadSnooze,
+  ThreadRename,
   ThreadUnarchive,
-  ThreadUnsettle,
   ThreadVisit,
 } from "@cairn/protocol/ShellCommands";
 import { assert, describe, it } from "@effect/vitest";
 import { Clock, DateTime, Duration, Effect, Option } from "effect";
 import type { Scope, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 
 import { testLimit } from "../EventuallyTestKit.ts";
@@ -24,13 +20,10 @@ import {
   EventStore,
   SHELL_EVENT_RETENTION,
 } from "./EventStore.ts";
-import { isSnoozed } from "./Settlement.ts";
 import {
   emptyActivityPatch,
   ThreadActivityUpdate,
-  ThreadAutoSettle,
   ThreadCreate,
-  ThreadMessageSent,
 } from "./ShellCommands.ts";
 import type { ServerShellCommand } from "./ShellCommands.ts";
 import { ShellSnapshot } from "./ShellSnapshot.ts";
@@ -82,6 +75,9 @@ const seed = Effect.gen(function* () {
 });
 
 const threadId = testThreadId(1);
+
+const rename = (title: string) =>
+  ThreadRename.make({ commandId: nextCommandId(), threadId, title });
 
 describe("project commands", () => {
   it.effect(
@@ -154,73 +150,7 @@ describe("project commands", () => {
   );
 });
 
-describe("thread inbox commands", () => {
-  it.effect(
-    "refuses to settle a running thread, and settling clears pin and snooze",
-    () =>
-      run(
-        Effect.gen(function* () {
-          yield* seed;
-          yield* commit(
-            ThreadActivityUpdate.make({
-              commandId: nextCommandId(),
-              threadId,
-              patch: {
-                ...emptyActivityPatch,
-                activity: Option.some("running"),
-              },
-            })
-          );
-
-          assert.strictEqual(
-            yield* refusal(
-              ThreadSettle.make({ commandId: nextCommandId(), threadId })
-            ),
-            "ShellCommandConflict"
-          );
-
-          yield* commit(
-            ThreadActivityUpdate.make({
-              commandId: nextCommandId(),
-              threadId,
-              patch: { ...emptyActivityPatch, activity: Option.some("idle") },
-            })
-          );
-          yield* commit(
-            ThreadPin.make({ commandId: nextCommandId(), threadId })
-          );
-          yield* commit(
-            ThreadSnooze.make({
-              commandId: nextCommandId(),
-              threadId,
-              until: DateTime.makeUnsafe(60_000),
-            })
-          );
-          yield* commit(
-            ThreadSettle.make({ commandId: nextCommandId(), threadId })
-          );
-
-          const settled = yield* thread(1);
-
-          assert.deepStrictEqual(
-            settled.settledOverride,
-            Option.some("settled")
-          );
-          assert.isTrue(Option.isNone(settled.pinnedAt));
-          assert.isTrue(Option.isNone(settled.snoozedUntil));
-
-          yield* commit(
-            ThreadPin.make({ commandId: nextCommandId(), threadId })
-          );
-
-          const pinned = yield* thread(1);
-
-          assert.deepStrictEqual(pinned.settledOverride, Option.some("active"));
-          assert.isTrue(Option.isSome(pinned.pinnedAt));
-        })
-      )
-  );
-
+describe("thread commands", () => {
   it.effect(
     "moves the visit time only forward, without touching updatedAt",
     () =>
@@ -295,66 +225,49 @@ describe("thread inbox commands", () => {
   );
 
   it.effect(
-    "a sent message clears the manual settle state and ends a snooze, so auto-settle applies again",
+    "loads a row stored with shelf fields, and a later write leaves its snooze columns alone",
     () =>
       run(
         Effect.gen(function* () {
           yield* seed;
+          const sql = yield* SqlClient.SqlClient;
 
-          const sent = () =>
-            ThreadMessageSent.make({ commandId: nextCommandId(), threadId });
+          yield* sql`
+            UPDATE threads SET
+              shell_json = json_set(
+                shell_json,
+                '$.settledOverride', 'settled',
+                '$.settledAt', '2026-10-20T08:00:00.000Z',
+                '$.snoozedUntil', '2026-10-21T08:00:00.000Z',
+                '$.snoozedAt', '2026-10-20T08:00:00.000Z',
+                '$.pinnedAt', '2026-10-20T08:00:00.000Z',
+                '$.pinOrderKey', 'a0'
+              ),
+              snoozed_until = 1761033600000,
+              last_snooze_wake_at = 1760947200000
+            WHERE id = ${threadId}
+          `;
 
-          assert.strictEqual(yield* refusal(sent()), "ShellCommandConflict");
-
-          yield* commit(
-            ThreadSettle.make({ commandId: nextCommandId(), threadId })
+          assert.strictEqual((yield* thread(1)).title, "Thread 1");
+          assert.strictEqual(
+            (yield* (yield* ShellSnapshot).load).threads.length,
+            1
           );
-          yield* TestClock.adjust(Duration.seconds(1));
-          yield* commit(sent());
 
-          const cleared = yield* thread(1);
+          yield* commit(rename("After the shelf"));
 
-          assert.isTrue(Option.isNone(cleared.settledOverride));
-          assert.isTrue(Option.isNone(cleared.settledAt));
+          assert.strictEqual((yield* thread(1)).title, "After the shelf");
           assert.deepStrictEqual(
-            cleared.unsettledAt,
-            Option.some(cleared.updatedAt)
+            yield* sql`
+              SELECT snoozed_until, last_snooze_wake_at FROM threads WHERE id = ${threadId}
+            `,
+            [
+              {
+                snoozed_until: 1_761_033_600_000,
+                last_snooze_wake_at: 1_760_947_200_000,
+              },
+            ]
           );
-
-          yield* commit(
-            ThreadAutoSettle.make({
-              commandId: nextCommandId(),
-              threadId,
-              snapshotAt: cleared.updatedAt,
-              settledAt: cleared.updatedAt,
-            })
-          );
-          assert.deepStrictEqual(
-            (yield* thread(1)).settledOverride,
-            Option.some("settled")
-          );
-
-          yield* commit(
-            ThreadUnsettle.make({ commandId: nextCommandId(), threadId })
-          );
-          const { unsettledAt } = yield* thread(1);
-
-          yield* TestClock.adjust(Duration.seconds(1));
-          yield* commit(
-            ThreadSnooze.make({
-              commandId: nextCommandId(),
-              threadId,
-              until: DateTime.makeUnsafe(60_000),
-            })
-          );
-          yield* commit(sent());
-
-          const woken = yield* thread(1);
-
-          assert.isTrue(Option.isNone(woken.settledOverride));
-          assert.deepStrictEqual(woken.unsettledAt, unsettledAt);
-          assert.isTrue(Option.isNone(woken.snoozedUntil));
-          assert.isTrue(Option.isNone(woken.snoozedAt));
         })
       )
   );
@@ -369,12 +282,6 @@ describe("thread inbox commands", () => {
           ThreadArchive.make({ commandId: nextCommandId(), threadId })
         );
         assert.deepStrictEqual((yield* snapshots.load).threads, []);
-        assert.strictEqual(
-          yield* refusal(
-            ThreadSettle.make({ commandId: nextCommandId(), threadId })
-          ),
-          "ShellCommandConflict"
-        );
 
         yield* commit(
           ThreadUnarchive.make({ commandId: nextCommandId(), threadId })
@@ -382,38 +289,6 @@ describe("thread inbox commands", () => {
         assert.strictEqual((yield* snapshots.load).threads.length, 1);
       })
     )
-  );
-
-  it.effect(
-    "refuses an automatic settle when the row changed after the sweep read it",
-    () =>
-      run(
-        Effect.gen(function* () {
-          yield* seed;
-          const read = yield* thread(1);
-
-          yield* TestClock.adjust(Duration.seconds(1));
-          yield* commit(
-            ThreadActivityUpdate.make({
-              commandId: nextCommandId(),
-              threadId,
-              patch: { ...emptyActivityPatch, queueLength: Option.some(1) },
-            })
-          );
-
-          assert.strictEqual(
-            yield* refusal(
-              ThreadAutoSettle.make({
-                commandId: nextCommandId(),
-                threadId,
-                snapshotAt: read.updatedAt,
-                settledAt: read.createdAt,
-              })
-            ),
-            "ShellCommandConflict"
-          );
-        })
-      )
   );
 });
 
@@ -427,148 +302,7 @@ const tally = (working: number, asking: number) =>
     },
   });
 
-const snooze = () =>
-  commit(
-    ThreadSnooze.make({
-      commandId: nextCommandId(),
-      threadId,
-      until: DateTime.makeUnsafe(3_600_000),
-    })
-  );
-
-const update = (patch: Partial<typeof emptyActivityPatch>) =>
-  commit(
-    ThreadActivityUpdate.make({
-      commandId: nextCommandId(),
-      threadId,
-      patch: { ...emptyActivityPatch, ...patch },
-    })
-  );
-
-const wokeRow = Effect.gen(function* () {
-  const row = yield* (yield* ThreadRows).get(threadId);
-
-  assert.isTrue(Option.isSome(row));
-
-  return Option.getOrThrow(row);
-});
-
-describe("a snooze that ends early", () => {
-  it.effect("stays ended once the request that woke it is answered", () =>
-    run(
-      Effect.gen(function* () {
-        yield* seed;
-        yield* snooze();
-        yield* TestClock.adjust(Duration.seconds(10));
-
-        yield* update({
-          activity: Option.some("waiting"),
-          pendingRuntimeRequest: Option.some(
-            Option.some({
-              id: ApprovalId.make("apr_wake"),
-              kind: "tool-call",
-              createdAt: DateTime.makeUnsafe(10_000),
-              origin: Option.none(),
-            })
-          ),
-        });
-        yield* TestClock.adjust(Duration.seconds(10));
-        yield* update({
-          activity: Option.some("running"),
-          pendingRuntimeRequest: Option.some(Option.none()),
-        });
-
-        const row = yield* wokeRow;
-
-        assert.isFalse(isSnoozed(row.shell, 20_000));
-        assert.isTrue(Option.isNone(row.shell.snoozedUntil));
-        assert.deepStrictEqual(
-          row.lastSnoozeWakeAt,
-          Option.some(DateTime.makeUnsafe(10_000))
-        );
-      })
-    )
-  );
-
-  it.effect("ends on a launch failure, which has no run to complete", () =>
-    run(
-      Effect.gen(function* () {
-        yield* seed;
-        yield* snooze();
-        yield* TestClock.adjust(Duration.seconds(10));
-
-        yield* update({
-          activity: Option.some("failed"),
-          lastError: Option.some(Option.some("the launch failed")),
-          lastErrorClass: Option.some(Option.some("unknown")),
-        });
-
-        const row = yield* wokeRow;
-
-        assert.isTrue(Option.isNone(row.shell.snoozedUntil));
-        assert.deepStrictEqual(
-          row.lastSnoozeWakeAt,
-          Option.some(DateTime.makeUnsafe(10_000))
-        );
-      })
-    )
-  );
-
-  it.effect(
-    "ends when a subagent asks, and a thread whose subagent asks cannot be snoozed",
-    () =>
-      run(
-        Effect.gen(function* () {
-          yield* seed;
-          yield* snooze();
-          yield* TestClock.adjust(Duration.seconds(10));
-
-          yield* update({
-            subagents: Option.some({
-              working: 0,
-              asking: 1,
-              settled: 0,
-              failed: 0,
-            }),
-          });
-
-          assert.isTrue(Option.isNone((yield* wokeRow).shell.snoozedUntil));
-          assert.strictEqual(
-            yield* refusal(
-              ThreadSnooze.make({
-                commandId: nextCommandId(),
-                threadId,
-                until: DateTime.makeUnsafe(3_600_000),
-              })
-            ),
-            "ShellCommandConflict"
-          );
-        })
-      )
-  );
-
-  it.effect("refuses to snooze a thread that is still being launched", () =>
-    run(
-      Effect.gen(function* () {
-        yield* seed;
-        yield* update({ activity: Option.some("preparing") });
-
-        assert.strictEqual(
-          yield* refusal(
-            ThreadSnooze.make({
-              commandId: nextCommandId(),
-              threadId,
-              until: DateTime.makeUnsafe(3_600_000),
-            })
-          ),
-          "ShellCommandConflict"
-        );
-      })
-    )
-  );
-});
-
-describe("subagents on the shelf", () => {
+describe("subagent rows", () => {
   const seedChild = Effect.gen(function* () {
     const projectId = yield* seed;
 
@@ -585,170 +319,22 @@ describe("subagents on the shelf", () => {
   });
 
   it.effect(
-    "refuses to settle a parent, by hand or by the sweep, while a child works or asks",
+    "refuses to archive a subagent's own row: its parent's row holds it",
     () =>
       run(
         Effect.gen(function* () {
           yield* seedChild;
 
-          for (const [working, asking] of [
-            [1, 0],
-            [0, 1],
-          ] as const) {
-            yield* commit(tally(working, asking));
-
-            const read = yield* thread(1);
-
-            assert.deepStrictEqual(
-              [
-                yield* refusal(
-                  ThreadSettle.make({ commandId: nextCommandId(), threadId })
-                ),
-                yield* refusal(
-                  ThreadAutoSettle.make({
-                    commandId: nextCommandId(),
-                    threadId,
-                    snapshotAt: read.updatedAt,
-                    settledAt: read.createdAt,
-                  })
-                ),
-              ],
-              ["ShellCommandConflict", "ShellCommandConflict"]
-            );
-          }
-
-          yield* commit(tally(0, 0));
-          yield* commit(
-            ThreadSettle.make({ commandId: nextCommandId(), threadId })
-          );
-
-          assert.deepStrictEqual(
-            (yield* thread(1)).settledOverride,
-            Option.some("settled")
-          );
-        })
-      )
-  );
-
-  it.effect(
-    "refuses to settle a parent while a settled child's result is still on the way",
-    () =>
-      run(
-        Effect.gen(function* () {
-          yield* seedChild;
-
-          const fromRegistry = (delivered: number) =>
-            ThreadActivityUpdate.make({
-              commandId: nextCommandId(),
-              threadId,
-              patch: {
-                ...emptyActivityPatch,
-                subagents: Option.some(
-                  tallyOfRegistry({
-                    items: {
-                      "call-1": {
-                        status: "settled",
-                        settlements: [
-                          {
-                            seq: 1,
-                            outcome: "completed",
-                            answerEntry: null,
-                            reportedAt: 1,
-                            inputs: [],
-                          },
-                        ],
-                        delivered,
-                      },
-                    },
-                  })
-                ),
-              },
-            });
-
-          yield* commit(fromRegistry(0));
-
-          const read = yield* thread(1);
-
-          assert.deepStrictEqual(
-            [
-              yield* refusal(
-                ThreadSettle.make({ commandId: nextCommandId(), threadId })
-              ),
-              yield* refusal(
-                ThreadAutoSettle.make({
-                  commandId: nextCommandId(),
-                  threadId,
-                  snapshotAt: read.updatedAt,
-                  settledAt: read.createdAt,
-                })
-              ),
-            ],
-            ["ShellCommandConflict", "ShellCommandConflict"]
-          );
-
-          yield* commit(fromRegistry(1));
-          yield* commit(
-            ThreadSettle.make({ commandId: nextCommandId(), threadId })
-          );
-
-          assert.deepStrictEqual(
-            (yield* thread(1)).settledOverride,
-            Option.some("settled")
-          );
-        })
-      )
-  );
-
-  it.effect(
-    "refuses to settle, snooze, pin or archive a subagent's own row: its parent's row holds it",
-    () =>
-      run(
-        Effect.gen(function* () {
-          yield* seedChild;
-
-          const child = testThreadId(2);
-          const read = yield* thread(2);
-
-          const refused = yield* Effect.forEach(
-            [
-              ThreadSettle.make({
-                commandId: nextCommandId(),
-                threadId: child,
-              }),
-              ThreadSnooze.make({
-                commandId: nextCommandId(),
-                threadId: child,
-                until: DateTime.makeUnsafe(60_000),
-              }),
-              ThreadPin.make({ commandId: nextCommandId(), threadId: child }),
+          assert.strictEqual(
+            yield* refusal(
               ThreadArchive.make({
                 commandId: nextCommandId(),
-                threadId: child,
-              }),
-              ThreadAutoSettle.make({
-                commandId: nextCommandId(),
-                threadId: child,
-                snapshotAt: read.updatedAt,
-                settledAt: read.createdAt,
-              }),
-            ],
-            refusal
+                threadId: testThreadId(2),
+              })
+            ),
+            "ShellCommandInvalid"
           );
-
-          assert.deepStrictEqual(refused, [
-            "ShellCommandInvalid",
-            "ShellCommandInvalid",
-            "ShellCommandInvalid",
-            "ShellCommandInvalid",
-            "ShellCommandInvalid",
-          ]);
-
-          const after = yield* thread(2);
-
-          assert.deepStrictEqual(
-            [after.settledOverride, after.pinnedAt, after.archivedAt],
-            [Option.none(), Option.none(), Option.none()]
-          );
+          assert.isTrue(Option.isNone((yield* thread(2)).archivedAt));
         })
       )
   );
@@ -813,16 +399,11 @@ describe("the event log", () => {
         Effect.gen(function* () {
           yield* seed;
 
-          const settle = ThreadSettle.make({
-            commandId: nextCommandId(),
-            threadId,
-          });
+          const renamed = rename("First title");
 
-          const first = yield* commit(settle);
+          const first = yield* commit(renamed);
 
-          yield* commit(
-            ThreadUnsettle.make({ commandId: nextCommandId(), threadId })
-          );
+          yield* commit(rename("Second title"));
 
           for (let n = 1; n <= SHELL_EVENT_RETENTION + 1; n += 1) {
             yield* commit(
@@ -834,10 +415,10 @@ describe("the event log", () => {
             );
           }
 
-          const resent = yield* commit(settle);
+          const resent = yield* commit(renamed);
 
           assert.strictEqual(resent.sequence, first.sequence);
-          assert.isTrue(Option.isNone((yield* thread(1)).settledAt));
+          assert.strictEqual((yield* thread(1)).title, "Second title");
         })
       ),
     { timeout: testLimit(60_000) }
@@ -848,25 +429,18 @@ describe("the event log", () => {
       Effect.gen(function* () {
         yield* seed;
 
-        const settle = ThreadSettle.make({
-          commandId: nextCommandId(),
-          threadId,
-        });
+        const renamed = rename("First title");
 
-        const first = yield* commit(settle);
+        const first = yield* commit(renamed);
 
         yield* TestClock.adjust(COMMAND_RECEIPT_RETENTION);
-        yield* commit(
-          ThreadUnsettle.make({ commandId: nextCommandId(), threadId })
-        );
-        assert.strictEqual((yield* commit(settle)).sequence, first.sequence);
+        yield* commit(rename("Second title"));
+        assert.strictEqual((yield* commit(renamed)).sequence, first.sequence);
 
         yield* TestClock.adjust(Duration.millis(1));
-        yield* commit(
-          ThreadUnsettle.make({ commandId: nextCommandId(), threadId })
-        );
+        yield* commit(rename("Third title"));
 
-        assert.isAbove((yield* commit(settle)).sequence, first.sequence);
+        assert.isAbove((yield* commit(renamed)).sequence, first.sequence);
       })
     )
   );
@@ -896,24 +470,17 @@ describe("the event log", () => {
 
           yield* TestClock.setTime(start);
 
-          const settle = ThreadSettle.make({
-            commandId: nextCommandId(),
-            threadId,
-          });
+          const renamed = rename("First title");
 
-          const first = yield* commit(settle);
+          const first = yield* commit(renamed);
 
           yield* TestClock.adjust(
             Duration.sum(COMMAND_RECEIPT_RETENTION, Duration.millis(1))
           );
-          yield* commit(
-            ThreadUnsettle.make({ commandId: nextCommandId(), threadId })
-          );
-          yield* commit(
-            ThreadUnsettle.make({ commandId: nextCommandId(), threadId })
-          );
+          yield* commit(rename("Second title"));
+          yield* commit(rename("Third title"));
 
-          assert.isAbove((yield* commit(settle)).sequence, first.sequence);
+          assert.isAbove((yield* commit(renamed)).sequence, first.sequence);
         })
       ),
     { timeout: testLimit(60_000) }

@@ -28,14 +28,14 @@ const restrictions = {
       {
         name: "@earendil-works/pi-durable",
         message:
-          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, reach/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
+          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
       },
     ],
     patterns: [
       {
         group: ["@earendil-works/pi-durable/**"],
         message:
-          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, reach/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
+          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
       },
     ],
   },
@@ -168,7 +168,6 @@ const zones: ReadonlyArray<{
       server("approvals/**"),
       server("workflows/**"),
       server("verdicts/**"),
-      server("reach/**"),
       server("models/ResultTool.ts"),
       server("usage/BudgetSources.ts"),
       server("usage/BudgetSources.test.ts"),

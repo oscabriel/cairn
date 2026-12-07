@@ -12,7 +12,6 @@ import {
   Fiber,
   Match,
   Option,
-  Predicate,
   Ref,
   Result,
   Schema,
@@ -30,10 +29,7 @@ import type {
   HarnessSeam,
   HarnessTurnInput,
 } from "../HarnessSeam.ts";
-import type { Mutation, MutationState } from "./Mutations.ts";
-import { breakSeam, faultsOf } from "./Mutations.ts";
 import {
-  COMMITTED_MESSAGE_KINDS,
   jsonContains,
   jsonEquals,
   normalizeDeviceView,
@@ -43,7 +39,6 @@ import {
   normalizeText,
   normalizeView,
   pendingApprovalIds,
-  statusesIn,
   valueAt,
   visibleEntries,
 } from "./Normalize.ts";
@@ -95,8 +90,6 @@ export interface ScenarioOutcome {
 
 export interface RunOptions {
   readonly timeout: Duration.Duration;
-  readonly mutations: ReadonlySet<Mutation>;
-  readonly awaitAtRest: boolean;
 }
 
 const encodeEvent = Schema.encodeSync(Schema.toCodecJson(HarnessEvent));
@@ -105,23 +98,6 @@ const decodeApprovalId = Schema.decodeEffect(ApprovalId);
 
 const isModelLine = (line: TranscriptLine): line is ModelLine =>
   line.type === "model";
-
-const isEvent =
-  <K extends HarnessEvent["_tag"]>(tag: K) =>
-  (event: HarnessEvent): event is Extract<HarnessEvent, { readonly _tag: K }> =>
-    Predicate.isTagged(event, tag);
-
-const isRunStarted = isEvent("RunStarted");
-
-const isRunTerminal = isEvent("RunTerminal");
-
-const isMessageCommitted = isEvent("MessageCommitted");
-
-const sameStatuses = (
-  a: ReadonlyMap<string, string>,
-  b: ReadonlyMap<string, string>
-) =>
-  a.size === b.size && [...a].every(([key, status]) => b.get(key) === status);
 
 interface Masked {
   readonly [key: string]: Json;
@@ -312,7 +288,7 @@ export const runScenario = (
         aliases
       );
 
-      const target = yield* makeTarget(script, faultsOf(options.mutations));
+      const target = yield* makeTarget(script);
       const events: Array<HarnessEvent> = [];
 
       const views = new Map<
@@ -331,25 +307,9 @@ export const runScenario = (
       const looked = new Map<string, string>();
       const submissions = new Map<string, SubmissionId>();
       const feeds: Array<Fiber.Fiber<void>> = [];
-      const mutationState: MutationState = { inputs: new Map() };
       const progress = { cursor: 0, ensured: false, subscribed: false };
 
-      let wrapped = Option.none<{
-        readonly inner: HarnessSeam["Service"];
-        readonly seam: HarnessSeam["Service"];
-      }>();
-
-      const seamNow = Effect.map(target.seam, (inner) => {
-        if (Option.isSome(wrapped) && wrapped.value.inner === inner) {
-          return wrapped.value.seam;
-        }
-
-        const seam = breakSeam(inner, options.mutations, mutationState);
-
-        wrapped = Option.some({ inner, seam });
-
-        return seam;
-      });
+      const seamNow = target.seam;
 
       const clientOf = Effect.fnUntraced(function* (threadId: ThreadId) {
         const existing = views.get(threadId);
@@ -1231,113 +1191,12 @@ export const runScenario = (
           return Result.succeedNone;
         });
 
-      const notAtRest = (threadId: ThreadId) =>
-        Effect.gen(function* () {
-          const client = views.get(threadId);
-
-          const state =
-            client === undefined
-              ? Option.none<ThreadViewState>()
-              : yield* Ref.get(client);
-
-          if (Option.isNone(state)) {
-            return Option.some("its client has no snapshot");
-          }
-
-          const { view } = state.value;
-          const own = events.filter((event) => event.threadId === threadId);
-
-          const run = own.findLast(
-            (event) => isRunStarted(event) || isRunTerminal(event)
-          );
-
-          if (run !== undefined && isRunStarted(run)) {
-            return Option.some("its run has not ended in the events");
-          }
-
-          if (
-            Option.exists(
-              valueAt(normalizeView(view), ["running"]),
-              (running) => running === true
-            )
-          ) {
-            return Option.some("its run has not ended in its client's view");
-          }
-
-          const committed = own.findLast(isMessageCommitted)?.entryId;
-
-          const shown = view.entries.findLast((entry) =>
-            COMMITTED_MESSAGE_KINDS.has(entry.kind)
-          )?.id;
-
-          if (committed !== shown) {
-            return Option.some(
-              `its last committed message is entry ${committed ?? "none"} in the events, ${shown ?? "none"} in its client's view`
-            );
-          }
-
-          const approvals = new Map(
-            own
-              .values()
-              .filter(isEvent("RuntimeRequestUpdated"))
-              .map((event) => [event.id, event.status] as const)
-          );
-
-          if (
-            !sameStatuses(approvals, statusesIn(view, "cairn.approvals", "id"))
-          ) {
-            return Option.some(
-              "the events and its client's view disagree on its approval records"
-            );
-          }
-
-          const children = new Map(
-            own
-              .values()
-              .filter(isEvent("SubagentUpdated"))
-              .map((event) => [event.child, event.status] as const)
-          );
-
-          if (
-            !sameStatuses(
-              children,
-              statusesIn(view, "cairn.subagents", "threadId")
-            )
-          ) {
-            return Option.some(
-              "the events and its client's view disagree on its children"
-            );
-          }
-
-          return Option.none<string>();
-        });
-
-      const allAtRest = Effect.gen(function* () {
-        for (const threadId of aliases.threads()) {
-          const complaint = yield* notAtRest(threadId);
-
-          if (Option.isSome(complaint)) {
-            return Result.fail(`${aliasOf(threadId)}: ${complaint.value}`);
-          }
-        }
-
-        return Result.succeedNone;
-      });
-
       const result = yield* Effect.result(
         Effect.gen(function* () {
           yield* startFeeds;
 
           for (const [index, line] of scenario.lines.entries()) {
             yield* play(describeLine(index, line), line);
-          }
-
-          if (options.awaitAtRest) {
-            yield* eventually(
-              options.timeout,
-              "every thread is at rest before the record",
-              allAtRest
-            );
           }
 
           for (const threadId of aliases.threads()) {

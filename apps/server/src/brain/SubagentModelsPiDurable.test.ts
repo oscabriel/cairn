@@ -52,7 +52,6 @@ import { BASE_HARNESS_SETTINGS, ModelSource } from "./ModelSource.ts";
 import { PiDurableHarness } from "./PiDurableHarness.ts";
 import { piConversationId } from "./PiIds.ts";
 import { SubagentsDoc } from "./SubagentDocs.ts";
-import { NO_SUBAGENT_FAULTS } from "./SubagentFaults.ts";
 import { renderBriefAnswer, SubagentToolText } from "./SubagentText.ts";
 
 const PARENT = testThreadId(1);
@@ -112,7 +111,7 @@ const brainLayer = (
     Layer.provide(
       brainExtensions({
         extra: [conformanceTools],
-        subagents: Subagents.layerWith(NO_SUBAGENT_FAULTS, tuning),
+        subagents: Subagents.layerWith(tuning),
       })
     ),
     Layer.provideMerge(BudgetBook.layer),
@@ -283,8 +282,7 @@ const limitFaux = Effect.gen(function* () {
     FAUX_MODEL.provider,
     HealthOutcome.Failed({
       at: yield* DateTime.now,
-      message:
-        "You have hit your ChatGPT usage limit (plus plan). Try again in ~30 min.",
+      message: "GoUsageLimitError: Monthly usage limit reached",
     })
   );
 }).pipe(Effect.orDie);
@@ -513,7 +511,6 @@ describe("brief models and the brain's cap over a pi-durable brain", () => {
             const settings = yield* SettingsStore;
 
             yield* settings.update({
-              autoSettleDays: Option.none(),
               titleModel: Option.none(),
               bridgeEnabled: Option.none(),
               bridgeGenerationCap: Option.none(),

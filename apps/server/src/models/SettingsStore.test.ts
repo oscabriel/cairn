@@ -24,7 +24,6 @@ describe("the server settings", () => {
       const store = yield* SettingsStore;
 
       const updated = yield* store.update({
-        autoSettleDays: Option.none(),
         titleModel: Option.some(
           Option.some({ provider: "opencode-go", modelId: "kimi-k2" })
         ),
@@ -46,17 +45,43 @@ describe("the server settings", () => {
       assert.deepStrictEqual(yield* store.get, expected);
 
       const cleared = yield* store.update({
-        autoSettleDays: Option.some(0),
         titleModel: Option.some(Option.none()),
         bridgeEnabled: Option.none(),
         bridgeGenerationCap: Option.none(),
         defaultBudget: Option.none(),
       });
 
-      assert.strictEqual(cleared.autoSettleDays, 0);
       assert.isTrue(Option.isNone(cleared.titleModel));
       assert.isFalse(cleared.bridgeEnabled);
     }).pipe(Effect.provide(TestLayer))
+  );
+
+  it.effect(
+    "reads past a stored key it no longer knows, and leaves its row alone",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* SettingsStore;
+        const sql = yield* SqlClient.SqlClient;
+
+        yield* sql`
+          INSERT INTO settings (key, value_json, updated_at)
+          VALUES ('autoSettleDays', '7', 0)
+        `;
+
+        assert.deepStrictEqual(yield* store.get, DEFAULT_SERVER_SETTINGS);
+
+        yield* store.update({
+          titleModel: Option.none(),
+          bridgeEnabled: Option.some(false),
+          bridgeGenerationCap: Option.none(),
+          defaultBudget: Option.none(),
+        });
+
+        assert.deepStrictEqual(
+          yield* sql`SELECT value_json FROM settings WHERE key = 'autoSettleDays'`,
+          [{ value_json: "7" }]
+        );
+      }).pipe(Effect.provide(TestLayer))
   );
 
   it.effect("reads a value that no longer decodes as its default", () =>

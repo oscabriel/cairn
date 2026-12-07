@@ -10,7 +10,6 @@ import {
   budgetLinesOf,
   budgetOfDraft,
   budgetWordOf,
-  CODEX_PROVIDER,
   dollarsText,
   modelLinesOf,
   planStateOf,
@@ -153,13 +152,16 @@ describe("plan windows", () => {
     );
   });
 
-  it("says Codex is missing when the brain holds no Codex row", () => {
-    const codex = planStateOf(Option.some(snapshot), CODEX_PROVIDER);
+  it("says OpenCode Go is missing when the brain holds no OpenCode Go row", () => {
+    const go = planStateOf(
+      Option.some({ providers: snapshot.providers.slice(0, 1) }),
+      "opencode-go"
+    );
 
-    assert.strictEqual(codex.kind, "absent");
+    assert.strictEqual(go.kind, "absent");
     assert.include(
-      codex.kind === "absent" ? codex.why : "",
-      "no Codex subscription"
+      go.kind === "absent" ? go.why : "",
+      "not set up on this machine"
     );
     assert.strictEqual(
       planStateOf(Option.some(snapshot), "opencode-go").kind,

@@ -57,7 +57,6 @@ import type { HarnessEvent } from "./HarnessSeam.ts";
 import { PiDurableHarness } from "./PiDurableHarness.ts";
 import { piConversationId } from "./PiIds.ts";
 import { ChildDoc, SubagentsDoc } from "./SubagentDocs.ts";
-import { NO_SUBAGENT_FAULTS } from "./SubagentFaults.ts";
 
 isolateGitEnvironment();
 
@@ -109,7 +108,6 @@ const brainAt = (
 
             return Subagents.of({
               extension: subagentsExtension(
-                NO_SUBAGENT_FAULTS,
                 access(workspaces),
                 yield* durableRunner,
                 DEFAULT_TOOL_OPTIONS

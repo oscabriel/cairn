@@ -40,7 +40,6 @@ import { ScratchProject } from "./projects/ScratchProject.ts";
 import { Worktrees } from "./projects/Worktrees.ts";
 import { SessionHelloWithPush } from "./push/PushHandlers.ts";
 import { PushLayer } from "./push/PushLayer.ts";
-import { ReachLive } from "./reach/ReachLayer.ts";
 import { ReactorSet } from "./ReactorSet.ts";
 import { handlersOf, servesEveryRpc } from "./rpc/Handlers.ts";
 import { SessionHello } from "./rpc/SessionHandlers.ts";
@@ -230,7 +229,6 @@ export const AppLayer = Layer.mergeAll(
   Layer.provideMerge(PushLayer),
   Layer.provideMerge(BudgetBook.layer),
   Layer.provideMerge(WorkflowPushes.layer),
-  Layer.provideMerge(ReachLive),
   Layer.provide(SettingsLive),
   Layer.provideMerge(Layer.merge(ShellLive, ModelHealthLive))
 );

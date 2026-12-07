@@ -1,15 +1,6 @@
-import { Context, Function, Schema } from "effect";
+import { Context, Function } from "effect";
 
-export const BriefFaultPoint = Schema.Literals([
-  "go-commit",
-  "start",
-  "prepared",
-  "created",
-  "submitted",
-  "tell",
-]);
-
-export type BriefFaultPoint = typeof BriefFaultPoint.Type;
+export type BriefFaultPoint = "start" | "tell";
 
 export interface BriefFaultHooks {
   readonly at: (point: BriefFaultPoint) => void;

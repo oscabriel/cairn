@@ -65,7 +65,6 @@ import { HarnessSeam } from "./HarnessSeam.ts";
 import type { HarnessEvent } from "./HarnessSeam.ts";
 import { piConversationId } from "./PiIds.ts";
 import { ChildDoc, EscalationsDoc, SubagentsDoc } from "./SubagentDocs.ts";
-import { NO_SUBAGENT_FAULTS } from "./SubagentFaults.ts";
 import { SubagentToolText } from "./SubagentText.ts";
 
 isolateGitEnvironment();
@@ -208,11 +207,7 @@ const withAccepted = <A, E>(
     (dataDir) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const brainLayer = piDurableLayer(
-            dataDir,
-            NO_SUBAGENT_FAULTS,
-            setup.tuning
-          );
+          const brainLayer = piDurableLayer(dataDir, setup.tuning);
 
           const base = Layer.mergeAll(
             brainLayer,

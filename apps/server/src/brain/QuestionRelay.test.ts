@@ -34,7 +34,7 @@ const passes = (
     const outcome = yield* runScenario(
       scenario,
       piDurableTargetWith({ ...DEFAULT_TOOL_OPTIONS, ...tuning }),
-      { timeout, mutations: new Set(), awaitAtRest: false }
+      { timeout }
     );
 
     assert.deepStrictEqual(outcome.failure, Option.none());

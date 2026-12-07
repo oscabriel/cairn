@@ -10,7 +10,6 @@ import {
   runScenario,
 } from "./HarnessConformance.ts";
 import type { ConformanceRunner, RunOptions } from "./HarnessConformance.ts";
-import type { Mutation } from "./Mutations.ts";
 import { piDurableTarget, scriptedTarget } from "./Targets.ts";
 import type { MakeTarget } from "./Targets.ts";
 import { parseTranscript } from "./Transcript.ts";
@@ -67,8 +66,6 @@ const pendingOn = (side: Side) =>
 
 export const SUITE_OPTIONS: RunOptions = {
   timeout: slackened(Duration.seconds(5)),
-  mutations: new Set<Mutation>(),
-  awaitAtRest: false,
 };
 
 type LiveTest = (

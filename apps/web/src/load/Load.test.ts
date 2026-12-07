@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "@cairn/protocol/Rpc";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { vi } from "vitest";
@@ -35,7 +36,7 @@ describe("stale build", () => {
       element.type = "application/json";
       element.textContent = JSON.stringify({
         shell: { snapshotSequence: 0, projects: [], threads: [] },
-        protocol: 3,
+        protocol: PROTOCOL_VERSION,
         build: "0123456789ab",
         vapidPublicKey: null,
       });

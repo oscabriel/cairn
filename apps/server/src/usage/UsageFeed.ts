@@ -2,10 +2,7 @@ import type { ProviderUsage, UsageSnapshot } from "@cairn/protocol/Usage";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 
 import { BridgeProvider } from "../models/BridgeProvider.ts";
-import { CodexAccess } from "../models/CodexAccess.ts";
 import { PiModelSource } from "../models/PiModelSource.ts";
-import { CodexSignals } from "./CodexSignals.ts";
-import { CodexUsage } from "./CodexUsage.ts";
 
 const NOTHING: Stream.Stream<ReadonlyArray<ProviderUsage>> = Stream.concat(
   Stream.succeed([]),
@@ -27,11 +24,10 @@ export class UsageFeed extends Context.Service<
     readonly snapshots: Stream.Stream<UsageSnapshot>;
   }
 >()("cairn/server/usage/UsageFeed") {
-  static readonly layerNoDeps = Layer.effect(
+  static readonly layer = Layer.effect(
     UsageFeed,
     Effect.gen(function* () {
       const bridge = yield* BridgeProvider;
-      const codex = yield* CodexUsage;
       const models = yield* PiModelSource;
 
       const claudeRows = Option.match(bridge.usage, {
@@ -57,23 +53,13 @@ export class UsageFeed extends Context.Service<
         Stream.never
       );
 
-      const snapshots = Stream.zipLatestAll(
-        claudeRows,
-        codex.watch,
-        openCodeRows
-      ).pipe(
-        Stream.map(([claude, codexRows, openCode]): UsageSnapshot => ({
-          providers: [...claude, ...codexRows, ...openCode],
+      const snapshots = Stream.zipLatestAll(claudeRows, openCodeRows).pipe(
+        Stream.map(([claude, openCode]): UsageSnapshot => ({
+          providers: [...claude, ...openCode],
         }))
       );
 
       return UsageFeed.of({ snapshots });
     })
-  );
-
-  static readonly layer = Layer.merge(UsageFeed.layerNoDeps, CodexSignals).pipe(
-    Layer.provide(
-      CodexUsage.layer.pipe(Layer.provideMerge(CodexAccess.layerIfHeld))
-    )
   );
 }

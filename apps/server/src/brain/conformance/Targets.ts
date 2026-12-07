@@ -41,8 +41,6 @@ import {
   ScriptedModel,
   ScriptedStore,
 } from "../ScriptedHarness.ts";
-import { SubagentFaults } from "../SubagentFaults.ts";
-import type { SubagentFaultSet } from "../SubagentFaults.ts";
 import {
   conformanceTools,
   scriptedConformanceTools,
@@ -61,8 +59,7 @@ interface Instance {
 }
 
 export type MakeTarget = (
-  script: ResponseScript,
-  faults: SubagentFaultSet
+  script: ResponseScript
 ) => Effect.Effect<ConformanceTarget, never, Scope.Scope>;
 
 const FAUX_STEPS = 64;
@@ -165,14 +162,13 @@ export const childWorkspacesAt = (dataDir: string) =>
 
 export const piDurableLayer = (
   dataDir: string,
-  faults: SubagentFaultSet,
   tuning: SubagentToolOptions = DEFAULT_TOOL_OPTIONS
 ) =>
   PiDurableHarness.layer.pipe(
     Layer.provide(
       brainExtensions({
         extra: [conformanceTools],
-        subagents: Subagents.layerWith(faults, tuning),
+        subagents: Subagents.layerWith(tuning),
       })
     ),
     Layer.provideMerge(
@@ -191,10 +187,10 @@ export const piDurableLayer = (
 
 export const piDurableTargetWith =
   (tuning: SubagentToolOptions): MakeTarget =>
-  (script, faults) =>
+  (script) =>
     Effect.gen(function* () {
       const dataDir = mkdtempSync(path.join(tmpdir(), "cairn-conformance-"));
-      const layer = piDurableLayer(dataDir, faults, tuning);
+      const layer = piDurableLayer(dataDir, tuning);
 
       return yield* restartable(
         Effect.gen(function* () {
@@ -246,7 +242,7 @@ export const piDurableTarget: MakeTarget =
 
 export const scriptedTargetWith =
   (briefTtlMillis: number = BRIEF_TTL_MILLIS): MakeTarget =>
-  (script, faults) =>
+  (script) =>
     Effect.gen(function* () {
       const store = yield* Layer.build(ScriptedStore.layer);
 
@@ -265,7 +261,6 @@ export const scriptedTargetWith =
         Layer.provide(Layer.succeedContext(store)),
         Layer.provide(model),
         Layer.provide(scriptedConformanceTools),
-        Layer.provide(Layer.succeed(SubagentFaults, faults)),
         Layer.provide(Layer.succeed(BriefTtl, briefTtlMillis))
       );
 

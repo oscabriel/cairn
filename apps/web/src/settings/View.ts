@@ -67,11 +67,8 @@ export interface SettingsViewInputs<R = never> {
   readonly isMac: boolean;
 }
 
-const SURFACED: Readonly<
-  Record<"confirm-delete" | "auto-settle" | "diff-layout", boolean>
-> = {
+const SURFACED: Readonly<Record<"confirm-delete" | "diff-layout", boolean>> = {
   "confirm-delete": false,
-  "auto-settle": false,
   "diff-layout": DIFF_PANEL_ENABLED,
 };
 
@@ -274,46 +271,8 @@ const pending = <A>(
     onData,
   });
 
-const AUTO_SETTLE_DAYS = [0, 1, 3, 7, 14, 30] as const;
-
-const autoSettleLabel = (days: number): string => {
-  if (days === 0) {
-    return "Never";
-  }
-
-  return days === 1 ? "After 1 day" : `After ${days} days`;
-};
-
-const autoSettleOptions = (current: number): ReadonlyArray<SelectOption> =>
-  Array.dedupe([...AUTO_SETTLE_DAYS, current])
-    .toSorted((left, right) => left - right)
-    .map((days) => ({ value: String(days), label: autoSettleLabel(days) }));
-
 const generalSection = (model: ViewModel, h: H): Child<Message> => {
   const { client } = model;
-
-  const autoSettleRows = SURFACED["auto-settle"]
-    ? pending(h, "auto-settle", model.server, (settings: ServerSettings) => [
-        row(
-          h,
-          "auto-settle",
-          "Auto-settle",
-          Option.some(
-            "Quiet threads move to the settled shelf on every device."
-          ),
-          Option.some(
-            choice(
-              h,
-              "settings-auto-settle",
-              "Auto-settle",
-              String(settings.autoSettleDays),
-              autoSettleOptions(settings.autoSettleDays),
-              (value) => Message.SelectedAutoSettleDays({ value })
-            )
-          )
-        ),
-      ])
-    : [];
 
   return section(
     h,
@@ -390,7 +349,6 @@ const generalSection = (model: ViewModel, h: H): Child<Message> => {
           )
         )
       ),
-      ...autoSettleRows,
     ]
   );
 };

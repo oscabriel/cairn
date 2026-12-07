@@ -29,7 +29,6 @@ const updateFailed = (cause: SqlError.SqlError | Schema.SchemaError) =>
   );
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
-  autoSettleDays: 3,
   titleModel: Option.none(),
   bridgeEnabled: true,
   bridgeGenerationCap: 4,
@@ -39,7 +38,6 @@ export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
 const { fields } = ServerSettings;
 
 export const ServerSettingsCodecs = {
-  autoSettleDays: Schema.fromJsonString(fields.autoSettleDays),
   titleModel: Schema.fromJsonString(fields.titleModel),
   bridgeEnabled: Schema.fromJsonString(fields.bridgeEnabled),
   bridgeGenerationCap: Schema.fromJsonString(fields.bridgeGenerationCap),
@@ -71,12 +69,6 @@ const readValue = <A>(
 
 const encodeRows = Effect.fnUntraced(function* (settings: ServerSettings) {
   const rows: ReadonlyArray<readonly [string, string]> = [
-    [
-      "autoSettleDays",
-      yield* Schema.encodeEffect(ServerSettingsCodecs.autoSettleDays)(
-        settings.autoSettleDays
-      ),
-    ],
     [
       "titleModel",
       yield* Schema.encodeEffect(ServerSettingsCodecs.titleModel)(
@@ -110,10 +102,6 @@ export const applySettingsPatch = (
   current: ServerSettings,
   patch: SettingsPatch
 ): ServerSettings => ({
-  autoSettleDays: Option.getOrElse(
-    patch.autoSettleDays,
-    () => current.autoSettleDays
-  ),
   titleModel: Option.getOrElse(patch.titleModel, () => current.titleModel),
   bridgeEnabled: Option.getOrElse(
     patch.bridgeEnabled,
@@ -165,11 +153,6 @@ export class SettingsStore extends Context.Service<
         const defaults = DEFAULT_SERVER_SETTINGS;
 
         const settings: ServerSettings = {
-          autoSettleDays: yield* value(
-            "autoSettleDays",
-            ServerSettingsCodecs.autoSettleDays,
-            defaults.autoSettleDays
-          ),
           titleModel: yield* value(
             "titleModel",
             ServerSettingsCodecs.titleModel,

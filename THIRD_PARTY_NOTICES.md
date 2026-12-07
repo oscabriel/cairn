@@ -82,8 +82,7 @@ SOFTWARE.
 | `apps/server/src/shell/EventStore.ts` | apps/server/src/persistence/OrchestrationEventStore.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `apps/server/src/shell/LiveStreamBudget.test.ts` | apps/server/src/orchestration-v2/LiveStreamBudget.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
 | `apps/server/src/shell/LiveStreamBudget.ts` | apps/server/src/orchestration-v2/LiveStreamBudget.ts; apps/server/src/rpcInitialItems.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
-| `apps/server/src/shell/Settlement.ts` | apps/server/src/orchestration-v2/ThreadSettlementService.ts (isAutoSettlementCandidate, isSnoozed, threadHasQueuedTurnStart, resolveAutoSettlementAt and the sweep) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
-| `apps/server/src/shell/ShellCommands.ts` | apps/server/src/orchestration-v2/ProjectCommands.ts; the thread inbox branches of apps/server/src/orchestration-v2/Orchestrator.ts (dispatchThreadMutation, dispatchThreadVisit, thread.auto-settle) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
+| `apps/server/src/shell/ShellCommands.ts` | apps/server/src/orchestration-v2/ProjectCommands.ts; the thread inbox branches of apps/server/src/orchestration-v2/Orchestrator.ts (dispatchThreadMutation, dispatchThreadVisit) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `apps/server/src/shell/ShellSnapshot.ts` | apps/server/src/orchestration-v2/ShellStream.ts (loadShellSnapshotParts, buildActiveShellSnapshot) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `apps/server/src/shell/ShellStream.ts` | apps/server/src/orchestration-v2/ShellStream.ts (bufferShellLiveStream, coalesceShellApplicationEvents, skipUnchangedThreadShells, shellStreamItemFromThreadShell); the shell subscription in apps/server/src/ws.ts (955-1176, canReplayPersistedRange at 703, the limits at 549-553) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `apps/server/src/threads/BranchNames.ts` | packages/provider-core/src/server/textGenerationPrompts.ts (`buildBranchNamePrompt`, `buildPromptFromMessage`, fragment mode); textGenerationUtils.ts (`limitSection`) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
@@ -160,7 +159,7 @@ SOFTWARE.
 | `packages/client-logic/src/ShellReducer.test.ts` | packages/client-runtime/src/state/shellReducer.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
 | `packages/client-logic/src/ShellReducer.ts` | packages/client-runtime/src/state/shellReducer.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `packages/client-logic/src/Sidebar.test.ts` | apps/web/src/components/Sidebar.logic.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
-| `packages/client-logic/src/Sidebar.ts` | apps/web/src/components/Sidebar.logic.ts; the partition in apps/web/src/components/Sidebar.tsx (`partitionSidebarThreads`) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
+| `packages/client-logic/src/Sidebar.ts` | apps/web/src/components/Sidebar.logic.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `packages/client-logic/src/SlashCommandSearch.test.ts` | apps/web/src/components/chat/composerSlashCommandSearch.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
 | `packages/client-logic/src/SlashCommandSearch.ts` | apps/web/src/components/chat/composerSlashCommandSearch.ts; the skill scoring of apps/web/src/providerSkillSearch.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `packages/client-logic/src/SubagentRollup.test.ts` | packages/client-runtime/src/state/threadShell.test.ts; apps/web/src/components/Sidebar.logic.test.ts ("sidebar thread lineage helpers") | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
@@ -171,10 +170,6 @@ SOFTWARE.
 | `packages/client-logic/src/TextPaste.ts` | packages/client-runtime/src/textPaste.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `packages/client-logic/src/ThreadLineage.test.ts` | apps/web/src/components/chat/ThreadRelationshipsControl.test.tsx ("thread lineage window"); packages/client-runtime/src/state/threadRelationships.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (the window and ordering cases) |
 | `packages/client-logic/src/ThreadLineage.ts` | packages/client-runtime/src/state/threadRelationships.ts (`deriveThreadRelationshipGraph`, `immediateThreadRelationships`, `orderWebThreadLineageRows`); apps/web/src/components/chat/ThreadRelationshipsControl.tsx (`resolveThreadLineageWindow`) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
-| `packages/client-logic/src/ThreadSettled.test.ts` | packages/client-runtime/src/state/threadSnoozed.test.ts; apps/web/src/components/Sidebar.snooze.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
-| `packages/client-logic/src/ThreadSettled.ts` | packages/client-runtime/src/state/threadSettled.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
-| `packages/client-logic/src/ThreadSort.test.ts` | packages/client-runtime/src/state/threadSort.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
-| `packages/client-logic/src/ThreadSort.ts` | packages/client-runtime/src/state/threadSort.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `packages/client-logic/src/ThreadState.test.ts` | apps/web/src/components/Sidebar.logic.test.ts (`resolveSidebarThreadStatus`); packages/client-runtime/src/state/threadShell.test.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port (test cases) |
 | `packages/client-logic/src/ThreadState.ts` | apps/web/src/components/Sidebar.logic.ts (`resolveSidebarThreadStatus`, `resolveSidebarV2TopStatus`, `shouldShowSidebarV2Duration`); the row words in apps/web/src/components/Sidebar.tsx; packages/client-runtime/src/state/models.ts (`shellRuntime`) | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | port |
 | `packages/client-logic/src/TimelineEntries.ts` | apps/web/src/session-logic.ts | `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` | ideas only (no t3code text copied) |
@@ -202,7 +197,6 @@ These files' comments said a rule or shape is t3code's, without citing a file an
 - `apps/server/src/attachments/AttachmentStage.ts`: `providerMessageTextWithAttachmentPaths`.
 - `apps/server/src/models/ModelSpecs.ts`: `orchestrator_capabilities`.
 - `apps/server/src/projects/ProjectFaviconRoute.ts`: how t3code finds a favicon and caches it.
-- `apps/server/src/threads/Threads.ts`: a message ending auto-settle and a snooze "as t3code does".
 - `apps/web/src/Hooks.ts`: the hooks t3code's elements carry.
 - `apps/web/src/attachments/Update.ts`: the pending-draft-work rule.
 - `apps/web/src/card/Command.ts`: the pause after a single pick.
@@ -219,7 +213,6 @@ These files' comments said a rule or shape is t3code's, without citing a file an
 - `apps/web/src/timeline/SubagentItems.ts`: the "Subagent of" divider's place.
 - `apps/web/src/ui/ClassNames.ts`: `cn` (as a contrast: no tailwind-merge).
 - `packages/client-logic/src/EffectiveMode.ts`: the `RuntimeMode` order.
-- `packages/protocol/src/Reach.ts`: `MAX_PAGE_BYTES`.
 - `packages/protocol/src/Rpc.ts`: dotted RPC tags.
 - `packages/protocol/src/Subagents.ts`: the lineage shape.
 - `packages/bridge/src/ClaudeUsage.test.ts`: the `monthly_spend` window and `windowDurationMins` (the port is in ClaudeUsage.ts).
@@ -446,7 +439,7 @@ SOFTWARE.
 
 - Repository: github.com/hardbeat920/monocode (MonoCode) at `26465c620977f3951d0a532a0f7db32c3c179007` (some headers cite it as `26465c62`).
 - Licence: MIT.
-- Copyright lines as the headers give them: `Copyright (c) 2026 Nick` (`CodexUsage.ts`, `Layout.ts`), `MIT License. Copyright (c) 2026 Nick (MonoCode)` (`Place.ts`) and `MIT License. Copyright (c) 2026 hardbeat920 (MonoCode).` (`WorkflowDocs.ts`).
+- Copyright lines as the headers give them: `Copyright (c) 2026 Nick` (`Layout.ts`), `MIT License. Copyright (c) 2026 Nick (MonoCode)` (`Place.ts`) and `MIT License. Copyright (c) 2026 hardbeat920 (MonoCode).` (`WorkflowDocs.ts`).
 - Notice text: as the headers carried it in full; no local copy of the source's `LICENSE` was available to compare.
 
 ```text
@@ -477,12 +470,10 @@ SOFTWARE.
 
 | Cairn file | Source path | Source commit | Use |
 | --- | --- | --- | --- |
-| `apps/server/src/usage/CodexUsage.ts` | src-tauri/src/pi_usage.rs | `26465c620977f3951d0a532a0f7db32c3c179007` | port |
 | `apps/server/src/workflows/WorkflowDocs.ts` | src/features/orchestration/model/orchestrationState.ts (the dispatch ledger) | `26465c62` | ideas only |
 | `apps/web/src/timeline/list/Layout.ts` | src/features/sessions/ui/useMeasuredHistory.ts | `26465c620977f3951d0a532a0f7db32c3c179007` | port ("after") |
 | `apps/web/src/timeline/list/Place.ts` | src/features/sessions/ui/useReplyReflowAnchor.ts (the glyph bookmark) | `26465c620977f3951d0a532a0f7db32c3c179007` | port |
 | `apps/web/src/tokens.css` | src/styles/index.css (the five-step selection ladder, the 120 and 160 ms durations) | `26465c62` | ideas and values only, no text |
-| `apps/server/src/usage/CodexUsage.test.ts` | the shape MonoCode's parser and its test read | not stated | ideas only |
 | `packages/client-logic/src/FoldTally.ts` | `workSummaryLine` | not stated | ideas only |
 
 ## foldkit/foldkit

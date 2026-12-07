@@ -39,10 +39,6 @@ const KNOWN: ReadonlySet<string> = new Set([
   "insufficient_quota",
   "rate_limit_error",
   "rate_limit_exceeded",
-  "usage_limit_reached",
-  "usage_not_included",
-  "subscription_sharing_usage_limit_exceeded",
-  "subscription_sharing_workplace_individual_usage_limit_exceeded",
   "GoUsageLimitError",
   "FreeUsageLimitError",
   "overloaded_error",
@@ -174,10 +170,6 @@ const REQUEST: ReadonlySet<string> = new Set([
 const LIMIT_WORDS: ReadonlySet<string> = new Set([
   ...ACCOUNT_LIMIT,
   "usage_limit",
-  "usage_limit_reached",
-  "usage_not_included",
-  "subscription_sharing_usage_limit_exceeded",
-  "subscription_sharing_workplace_individual_usage_limit_exceeded",
   "GoUsageLimitError",
   "FreeUsageLimitError",
 ]);
@@ -189,8 +181,8 @@ export type FailureKind =
   | "request"
   | "transient";
 
-export const failureKind = (message: string, at: DateTime.Utc): FailureKind => {
-  if (Option.isSome(usageLimitOf(message, at))) {
+export const failureKind = (message: string): FailureKind => {
+  if (Option.isSome(usageLimitOf(message))) {
     return "limit";
   }
 
@@ -227,7 +219,6 @@ export interface HealthRecord {
   readonly transient: ReadonlyArray<number>;
   readonly limit: Option.Option<HealthLimit>;
   readonly error: Option.Option<string>;
-  readonly resetAt: Option.Option<number>;
 }
 
 export const EMPTY_HEALTH: HealthRecord = {
@@ -237,7 +228,6 @@ export const EMPTY_HEALTH: HealthRecord = {
   transient: [],
   limit: Option.none(),
   error: Option.none(),
-  resetAt: Option.none(),
 };
 
 export type HealthOutcome = Data.TaggedEnum<{
@@ -287,21 +277,12 @@ const applyFailure = (
   message: string
 ): HealthRecord => {
   const at = DateTime.toEpochMillis(failedAt);
-  const kind = failureKind(message, failedAt);
+  const kind = failureKind(message);
   const isNewest = after(at, record.lastFail);
 
   const limit: Option.Option<HealthLimit> =
     kind === "limit" && forAll(record.limit, (current) => at >= current.at)
-      ? Option.some({
-          at,
-          until: Option.map(
-            Option.flatMap(
-              usageLimitOf(message, failedAt),
-              (found) => found.resetAt
-            ),
-            DateTime.toEpochMillis
-          ),
-        })
+      ? Option.some({ at, until: Option.none() })
       : record.limit;
 
   return {
@@ -319,7 +300,6 @@ const applyFailure = (
         : record.transient,
     limit,
     error: isNewest ? Option.some(errorOf(kind, message)) : record.error,
-    resetAt: record.resetAt,
   };
 };
 
@@ -327,21 +307,16 @@ export const applyOutcome = (
   record: HealthRecord,
   outcome: HealthOutcome
 ): HealthRecord =>
-  Option.exists(
-    record.resetAt,
-    (resetAt) => DateTime.toEpochMillis(outcome.at) < resetAt
-  )
-    ? record
-    : HealthOutcome.$match(outcome, {
-        Succeeded: (success) => ({
-          ...record,
-          lastOk: newest(
-            record.lastOk,
-            Option.some(DateTime.toEpochMillis(success.at))
-          ),
-        }),
-        Failed: (failure) => applyFailure(record, failure.at, failure.message),
-      });
+  HealthOutcome.$match(outcome, {
+    Succeeded: (success) => ({
+      ...record,
+      lastOk: newest(
+        record.lastOk,
+        Option.some(DateTime.toEpochMillis(success.at))
+      ),
+    }),
+    Failed: (failure) => applyFailure(record, failure.at, failure.message),
+  });
 
 export const healthState = (record: HealthRecord, now: number): HealthState => {
   if (Option.exists(record.lastAuth, (at) => after(at, record.lastOk))) {
@@ -373,11 +348,6 @@ export const healthState = (record: HealthRecord, now: number): HealthState => {
 
   return Option.isSome(record.lastOk) ? "ok" : "unknown";
 };
-
-const resetHealth = (record: HealthRecord, at: number): HealthRecord => ({
-  ...EMPTY_HEALTH,
-  resetAt: newest(record.resetAt, Option.some(at)),
-});
 
 const heard = (record: HealthRecord) =>
   Option.isSome(record.lastOk) || Option.isSome(record.lastFail);
@@ -416,11 +386,7 @@ export class ModelHealthError extends Schema.TaggedError<ModelHealthError>()(
   "ModelHealthError",
   {
     message: Schema.String,
-    operation: Schema.Literals([
-      "ModelHealth.load",
-      "ModelHealth.record",
-      "ModelHealth.reset",
-    ]),
+    operation: Schema.Literals(["ModelHealth.load", "ModelHealth.record"]),
     provider: Schema.optionalKey(Schema.String),
     cause: Schema.Defect(),
   }
@@ -435,7 +401,6 @@ const Row = Schema.Struct({
   limited_at: Schema.NullOr(Schema.Int),
   limited_until: Schema.NullOr(Schema.Int),
   error: Schema.NullOr(Schema.String),
-  reset_at: Schema.NullOr(Schema.Int),
 });
 
 const decodeRow = Schema.decodeUnknownEffect(Row);
@@ -454,7 +419,6 @@ const recordOfRow = (row: typeof Row.Type): HealthRecord => ({
     until: Option.fromNullOr(row.limited_until),
   })),
   error: Option.map(Option.fromNullOr(row.error), sanitizeError),
-  resetAt: Option.fromNullOr(row.reset_at),
 });
 
 const reportOf = (
@@ -487,7 +451,6 @@ export class ModelHealth extends Context.Service<
     ): Effect.Effect<void, ModelHealthError>;
     stateOf(provider: string): Effect.Effect<ProviderHealth>;
     readonly all: Effect.Effect<ReadonlyArray<ProviderHealth>>;
-    reset(provider: string): Effect.Effect<void, ModelHealthError>;
   }
 >()("cairn/server/models/ModelHealth") {
   static readonly layerNoDeps = Layer.effect(
@@ -539,7 +502,7 @@ export class ModelHealth extends Context.Service<
         yield* sql`
           INSERT INTO model_health (
             provider_id, last_ok, last_fail, last_auth, transient_json,
-            limited_at, limited_until, error, reset_at, updated_at
+            limited_at, limited_until, error, updated_at
           ) VALUES (
             ${provider},
             ${Option.getOrNull(next.lastOk)},
@@ -549,7 +512,6 @@ export class ModelHealth extends Context.Service<
             ${Option.getOrNull(Option.map(next.limit, (limit) => limit.at))},
             ${Option.getOrNull(Option.flatMap(next.limit, (limit) => limit.until))},
             ${Option.getOrNull(next.error)},
-            ${Option.getOrNull(next.resetAt)},
             ${now}
           )
           ON CONFLICT (provider_id) DO UPDATE SET
@@ -560,7 +522,6 @@ export class ModelHealth extends Context.Service<
             limited_at = excluded.limited_at,
             limited_until = excluded.limited_until,
             error = excluded.error,
-            reset_at = excluded.reset_at,
             updated_at = excluded.updated_at
         `;
 
@@ -621,38 +582,7 @@ export class ModelHealth extends Context.Service<
           .map(([provider, health]) => reportOf(provider, health, now));
       }).pipe(Effect.withSpan("ModelHealth.all"));
 
-      const reset = Effect.fn("ModelHealth.reset")(
-        function* (provider: string) {
-          yield* writes.withPermits(1)(
-            Effect.gen(function* () {
-              const current = yield* Ref.get(records);
-              const now = yield* Clock.currentTimeMillis;
-
-              yield* store(
-                current,
-                provider,
-                resetHealth(current.get(provider) ?? EMPTY_HEALTH, now),
-                now
-              );
-            })
-          );
-        },
-        (effect, provider) =>
-          effect.pipe(
-            Effect.catchTag("SqlError", (cause) =>
-              Effect.fail(
-                new ModelHealthError({
-                  message: `ModelHealth.reset could not forget the health of provider ${provider}. The stored and in-memory records are unchanged; reset again.`,
-                  operation: "ModelHealth.reset",
-                  provider,
-                  cause,
-                })
-              )
-            )
-          )
-      );
-
-      return ModelHealth.of({ record, stateOf, all, reset });
+      return ModelHealth.of({ record, stateOf, all });
     })
   );
 

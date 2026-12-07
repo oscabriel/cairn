@@ -12,7 +12,6 @@ import type { SubagentRequest } from "./SubagentRollup.ts";
 import {
   HOLD_LABELS,
   isRunLive,
-  isThreadWoke,
   STATE_LOOKS,
   THREAD_LABELS,
   ThreadHold,
@@ -22,8 +21,6 @@ import {
 } from "./ThreadState.ts";
 
 const time = (iso: string) => DateTime.makeUnsafe(iso);
-
-const NOW = time("2026-04-10T12:00:00.000Z");
 
 const SENTENCE_CASE = /^[A-Z][a-z]+(?: (?:[a-z]+|Go|Claude))*$/u;
 
@@ -58,15 +55,6 @@ const base = ThreadShell.make({
   createdAt: time("2026-04-10T08:00:00Z"),
   updatedAt: time("2026-04-10T08:00:00Z"),
   archivedAt: Option.none(),
-  settledOverride: Option.none(),
-  settledAt: Option.none(),
-  unsettledAt: Option.none(),
-  snoozedUntil: Option.none(),
-  snoozedAt: Option.none(),
-  pinnedAt: Option.none(),
-  pinOrderKey: Option.none(),
-  activeOrderKey: Option.none(),
-  autoSettleDisabledAt: Option.none(),
   lastVisitedAt: Option.none(),
   ...BARE_ROW_FIELDS,
 });
@@ -91,7 +79,7 @@ const status = (
   );
 
 const stateOf = (thread: ThreadShell) =>
-  threadState(thread, { now: NOW, subagentRequest: none });
+  threadState(thread, { subagentRequest: none });
 
 const wordOf = (thread: ThreadShell) =>
   Option.getOrUndefined(
@@ -297,33 +285,23 @@ describe(threadHold, () => {
 });
 
 describe(threadState, () => {
-  it("keeps a waiting thread visible ahead of unread and woke presentation", () => {
+  it("keeps a waiting thread visible ahead of unread presentation", () => {
     const state = stateOf({
       ...base,
       activity: "waiting",
       latestRunCompletedAt: Option.some(time("2026-04-10T11:00:00Z")),
-      snoozedUntil: Option.some(time("2026-04-10T10:00:00Z")),
-      snoozedAt: Option.some(time("2026-04-10T09:00:00Z")),
     });
 
     assert.isTrue(state.isUnread);
-    assert.isTrue(state.isWoke);
     assert.deepStrictEqual(state.label, Option.some(THREAD_LABELS.waiting));
   });
 
-  it("shows woke, then done, then nothing for a ready row", () => {
+  it("shows done, then nothing for a ready row", () => {
     const done = {
       ...base,
       latestRunCompletedAt: Option.some(time("2026-04-10T11:00:00Z")),
     };
 
-    const woke = {
-      ...done,
-      snoozedUntil: Option.some(time("2026-04-10T10:00:00Z")),
-      snoozedAt: Option.some(time("2026-04-10T09:00:00Z")),
-    };
-
-    assert.strictEqual(wordOf(woke), "Woke");
     assert.strictEqual(wordOf(done), "Done");
     assert.isTrue(Option.isNone(stateOf(base).label));
     assert.strictEqual(stateOf(base).category, "resting");
@@ -400,7 +378,6 @@ describe(threadState, () => {
 
     const rootState = (threads: ReadonlyArray<ThreadShell>) =>
       threadState(root, {
-        now: NOW,
         subagentRequest: subagentRequestFor(
           pendingSubagentRequests(threads),
           root.id
@@ -511,58 +488,5 @@ describe(isRunLive, () => {
     assert.isTrue(
       isRunLive({ activity: "idle", activeRunId: Option.some(RunId.make(1)) })
     );
-  });
-});
-
-describe(isThreadWoke, () => {
-  it("says a snooze ended unseen until the user looks", () => {
-    const woken: ThreadShell = {
-      ...base,
-      snoozedUntil: Option.some(time("2026-04-10T10:00:00Z")),
-      snoozedAt: Option.some(time("2026-04-10T09:00:00Z")),
-    };
-
-    assert.isTrue(isThreadWoke(woken, NOW));
-    assert.isFalse(
-      isThreadWoke(
-        {
-          ...woken,
-          lastVisitedAt: Option.some(time("2026-04-10T11:00:00Z")),
-        },
-        NOW
-      )
-    );
-  });
-});
-
-describe("the fenced shelf", () => {
-  it("leaves a thread's state alone whether it is settled or pinned", () => {
-    const woke: ThreadShell = {
-      ...base,
-      snoozedUntil: Option.some(time("2026-04-10T10:00:00Z")),
-      snoozedAt: Option.some(time("2026-04-10T09:00:00Z")),
-      lastVisitedAt: Option.some(time("2026-04-10T09:30:00Z")),
-    };
-
-    const done: ThreadShell = {
-      ...base,
-      latestRunCompletedAt: Option.some(time("2026-04-10T11:00:00Z")),
-      lastVisitedAt: Option.some(time("2026-04-10T10:00:00Z")),
-    };
-
-    for (const thread of [base, woke, done]) {
-      for (const shelved of [
-        {
-          settledOverride: Option.some("settled" as const),
-          settledAt: Option.some(time("2026-04-10T11:30:00Z")),
-        },
-        { pinnedAt: Option.some(time("2026-04-10T11:30:00Z")) },
-      ]) {
-        assert.deepStrictEqual(
-          stateOf({ ...thread, ...shelved }),
-          stateOf(thread)
-        );
-      }
-    }
   });
 });

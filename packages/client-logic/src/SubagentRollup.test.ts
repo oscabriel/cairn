@@ -1,10 +1,8 @@
-import { ApprovalId, ProjectId, RunId, ThreadId } from "@cairn/protocol/Ids";
+import { ApprovalId, RunId, ThreadId } from "@cairn/protocol/Ids";
 import type { RuntimeRequestKind } from "@cairn/protocol/Policy";
-import type { ThreadShell } from "@cairn/protocol/Shell";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Option } from "effect";
 
-import { partitionSidebarThreads } from "./Sidebar.ts";
 import {
   childInputsTitle,
   childrenAsking,
@@ -32,8 +30,6 @@ const NAMES = [
   "loop-a",
   "loop-b",
   "subagent",
-  "archived",
-  "defaults",
 ];
 
 const id = (name: string) =>
@@ -74,58 +70,6 @@ const subagentOf = (
   lineage: lineage(parent, root),
   activity: "running",
   activeRunId: Option.some(RunId.make(NAMES.indexOf(name) + 1)),
-});
-
-const ROW_DEFAULTS: ThreadShell = {
-  id: id("defaults"),
-  projectId: ProjectId.make("prj_1"),
-  title: "defaults",
-  provider: "opencode-go",
-  modelId: "small",
-  thinkingLevel: "off",
-  runtimeMode: "full-access",
-  branch: Option.none(),
-  worktreePath: Option.none(),
-  activity: "idle",
-  activeRunId: Option.none(),
-  latestRunRequestedAt: Option.none(),
-  latestRunStartedAt: Option.none(),
-  latestRunCompletedAt: Option.none(),
-  queueLength: 0,
-  lastError: Option.none(),
-  lastErrorClass: Option.none(),
-  usageLimitResetAt: Option.none(),
-  waitingFor: "none",
-  pendingRuntimeRequest: Option.none(),
-  latestVisibleMessage: Option.none(),
-  latestUserMessageAt: Option.none(),
-  createdAt: NOW,
-  updatedAt: NOW,
-  archivedAt: Option.none(),
-  settledOverride: Option.none(),
-  settledAt: Option.none(),
-  unsettledAt: Option.none(),
-  snoozedUntil: Option.none(),
-  snoozedAt: Option.none(),
-  pinnedAt: Option.none(),
-  pinOrderKey: Option.none(),
-  activeOrderKey: Option.none(),
-  autoSettleDisabledAt: Option.none(),
-  lastVisitedAt: Option.none(),
-  lineage: Option.none(),
-  subagents: { working: 0, asking: 0, settled: 0, failed: 0 },
-  goal: Option.none(),
-  spend: Option.none(),
-  pendingCount: 0,
-};
-
-const shell = (
-  row: RollupRow,
-  overrides: Partial<ThreadShell> = {}
-): ThreadShell => ({
-  ...ROW_DEFAULTS,
-  ...row,
-  ...overrides,
 });
 
 describe("subagent request rollup", () => {
@@ -378,23 +322,6 @@ describe("a thread's subagents, for Stop all", () => {
 });
 
 describe("sidebar thread lineage helpers", () => {
-  it("keeps only top-level, unarchived threads in the sidebar's shelves", () => {
-    const root = shell(top("root"));
-    const subagent = shell(subagentOf("subagent", root.id));
-    const archived = shell(top("archived"), { archivedAt: Option.some(NOW) });
-    const partition = partitionSidebarThreads([root, subagent, archived], NOW);
-
-    assert.deepStrictEqual(
-      [
-        ...partition.pinned,
-        ...partition.active,
-        ...partition.snoozed,
-        ...partition.settled,
-      ].map((thread) => thread.id),
-      [root.id]
-    );
-  });
-
   it("identifies subagent threads so the sidebar can hide them", () => {
     assert.isTrue(isSubagentThread(subagentOf("child", id("root"))));
     assert.isFalse(isSubagentThread(top("root")));

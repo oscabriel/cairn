@@ -7,7 +7,6 @@ import {
   EscalationsDoc,
   SubagentsDoc,
 } from "../brain/SubagentDocs.ts";
-import { BriefFaults } from "./BriefFaults.ts";
 import { repairChildWorkspacesAtBoot } from "./ChildWorkspaceRepair.ts";
 import { holdWakes } from "./Delivery.ts";
 import { QuestionRoutes } from "./QuestionRoute.ts";
@@ -25,7 +24,7 @@ export const SubagentsFeature = {
   extensionSources: [Subagents.useSync((subagents) => subagents.extension)],
   extensionLayer: Layer.empty,
   documents: [SubagentsDoc, ChildDoc, EscalationsDoc],
-  answered: [Effect.map(BriefFaults, answerBrief)],
+  answered: [Effect.succeed(answerBrief)],
   steer: [steerReporter],
   holdWakes: [holdWakes],
   bootRepairs: [

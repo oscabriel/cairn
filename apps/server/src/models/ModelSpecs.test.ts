@@ -515,7 +515,7 @@ describe("the model spec service", () => {
           HealthOutcome.Failed({
             at: yield* DateTime.now,
             message:
-              "You have hit your ChatGPT usage limit (plus plan). Try again in ~30 min.",
+              '429 {"type":"error","error":{"type":"GoUsageLimitError","message":"Rolling usage limit reached"}}',
           })
         );
 
@@ -547,7 +547,6 @@ describe("the model spec service", () => {
       const settings = yield* SettingsStore;
 
       yield* settings.update({
-        autoSettleDays: Option.none(),
         titleModel: Option.none(),
         bridgeEnabled: Option.some(false),
         bridgeGenerationCap: Option.none(),

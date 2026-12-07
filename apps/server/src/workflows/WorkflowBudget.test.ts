@@ -45,7 +45,7 @@ import {
   runScript,
 } from "./WorkflowTestKit.ts";
 import type { KitBrain, KitEvent, WorkEffect } from "./WorkflowTestKit.ts";
-import { CONTINUE_TEXT, NO_WORKFLOW_FAULTS } from "./WorkflowTools.ts";
+import { NO_WORKFLOW_FAULTS } from "./WorkflowTools.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -730,20 +730,5 @@ return { a, b };`,
         assert.strictEqual(a?.state, "stopped");
         assert.isNull(a?.held ?? null);
       })
-  );
-
-  it.live("goes on at once when the limit's reset has passed", () =>
-    Effect.gen(function* () {
-      const outcome = yield* run(
-        `return await agent("node:a limitreset", { label: "a" });`,
-        DEFAULT_BUDGET
-      );
-
-      const [node] = Object.values(outcome.row.nodes);
-
-      assert.strictEqual(node?.state, "settled");
-      assert.strictEqual(node?.attempt, 2);
-      assert.include(CONTINUE_TEXT, "Go on");
-    })
   );
 });

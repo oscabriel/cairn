@@ -31,8 +31,6 @@ const passes = (name: string, wokenDelayMillis = 0) =>
       }),
       {
         timeout: slackened(Duration.seconds(5)),
-        mutations: new Set(),
-        awaitAtRest: false,
       }
     );
 

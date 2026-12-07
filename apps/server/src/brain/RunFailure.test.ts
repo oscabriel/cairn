@@ -3,26 +3,19 @@ import {
   isRetryableAssistantError,
 } from "@earendil-works/pi-ai";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Option } from "effect";
+import { Option } from "effect";
 
 import {
   classifyRunFailure,
-  CODEX_LIMIT_TEXT,
   PLAN_QUOTA_PREFIX,
   usageLimitOf,
 } from "./RunFailure.ts";
-
-const AT = DateTime.makeUnsafe("2026-10-28T12:00:00Z");
 
 const classify = (message: string, reason?: string) =>
   classifyRunFailure({
     message,
     reason: Option.fromUndefinedOr(reason),
-    at: AT,
   });
-
-const plan = (message: string) =>
-  Option.map(usageLimitOf(message, AT), (limit) => limit.plan);
 
 const retried = (errorMessage: string) =>
   isRetryableAssistantError(
@@ -86,41 +79,6 @@ describe("run failure classes", () => {
     assert.strictEqual(classify("  ").class, "unknown");
   });
 
-  it("maps Codex's usage-limit sentence to a usage limit that resets after the minutes it names", () => {
-    const failure = classify(
-      "You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.",
-      "model_error"
-    );
-
-    assert.strictEqual(failure.class, "usage_limit");
-    assert.isFalse(failure.retryable);
-    assert.deepStrictEqual(
-      failure.resetAt,
-      Option.some(DateTime.makeUnsafe("2026-10-28T13:35:00Z"))
-    );
-  });
-
-  it("takes a Codex limit with no wait as a limit with no reset", () => {
-    const failure = classify(`${CODEX_LIMIT_TEXT}.`, "model_error");
-
-    assert.strictEqual(failure.class, "usage_limit");
-    assert.isTrue(Option.isNone(failure.resetAt));
-  });
-
-  it("takes the Responses API's shared-plan limit codes and the WebSocket's wording as a Codex usage limit", () => {
-    for (const message of [
-      'openai-codex API error (429): {"error":{"code":"usage_limit_reached"}}',
-      "429 subscription_sharing_usage_limit_exceeded\nCheck your ChatGPT usage: https://chatgpt.com/codex/settings/usage",
-      "429 subscription_sharing_workplace_individual_usage_limit_exceeded",
-      "Codex error: The usage limit for your plan has been reached.",
-    ]) {
-      const failure = classify(message, "model_error");
-
-      assert.strictEqual(failure.class, "usage_limit", message);
-      assert.isFalse(failure.retryable, message);
-    }
-  });
-
   it("maps OpenCode Go's limit errors to a usage limit with no reset", () => {
     for (const message of [
       '429 {"type":"error","error":{"type":"GoUsageLimitError","message":"Rolling usage limit reached"}}',
@@ -132,24 +90,22 @@ describe("run failure classes", () => {
 
       assert.strictEqual(failure.class, "usage_limit", message);
       assert.isFalse(failure.retryable, message);
-      assert.isTrue(Option.isNone(failure.resetAt), message);
     }
   });
 
   it("names the plan whose limit was hit", () => {
     assert.deepStrictEqual(
-      plan(`${PLAN_QUOTA_PREFIX}: weekly`),
+      usageLimitOf(`${PLAN_QUOTA_PREFIX}: weekly`),
       Option.some("claude")
     );
     assert.deepStrictEqual(
-      plan(`${CODEX_LIMIT_TEXT}. Try again in ~3 min.`),
-      Option.some("codex")
-    );
-    assert.deepStrictEqual(
-      plan("GoUsageLimitError"),
+      usageLimitOf("GoUsageLimitError"),
       Option.some("opencode-go")
     );
-    assert.deepStrictEqual(plan("429 rate limit, slow down"), Option.none());
+    assert.deepStrictEqual(
+      usageLimitOf("429 rate limit, slow down"),
+      Option.none()
+    );
 
     assert.deepStrictEqual(
       classify("GoUsageLimitError", "model_error").plan,
@@ -202,7 +158,6 @@ describe("run failure classes", () => {
 
   it("agrees with pi-ai's retry rule on the limit texts pi-ai words itself", () => {
     for (const message of [
-      "You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.",
       '429 {"type":"error","error":{"type":"GoUsageLimitError"}}',
       "Monthly usage limit reached",
       `${PLAN_QUOTA_PREFIX}: the weekly window resets Friday.`,
@@ -210,11 +165,5 @@ describe("run failure classes", () => {
       assert.isFalse(retried(message), message);
       assert.strictEqual(classify(message, "model_error").class, "usage_limit");
     }
-
-    const raw =
-      'openai-codex API error (429): {"error":{"code":"usage_limit_reached"}}';
-
-    assert.isTrue(retried(raw));
-    assert.strictEqual(classify(raw, "model_error").class, "usage_limit");
   });
 });

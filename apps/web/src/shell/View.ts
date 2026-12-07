@@ -167,7 +167,7 @@ export const sidebarContentOf = (model: Model): SidebarContent => {
     project,
     projectThread: Option.map(top, (thread) => ({
       thread,
-      row: rowStatusOf(thread, requests, nowMs),
+      row: rowStatusOf(thread, requests),
       age: projectThreadAgeOf(thread, nowMs),
       isOpen: Option.contains(openId, thread.id),
     })),
@@ -177,7 +177,7 @@ export const sidebarContentOf = (model: Model): SidebarContent => {
         onNone: () => [],
         onSome: (thread) =>
           managedThreadsFor(model, thread).map((managed) => {
-            const row = rowStatusOf(managed, requests, nowMs);
+            const row = rowStatusOf(managed, requests);
 
             return {
               thread: managed,
@@ -253,7 +253,7 @@ export const headerContentOf = (model: Model): HeaderContent => {
     onSome: (thread) => {
       const role = threadRoleOf(model, thread);
       const project = projectOfThread(model, thread);
-      const row = rowStatusOf(thread, requestsOf(model), model.nowMs);
+      const row = rowStatusOf(thread, requestsOf(model));
       const projectTitle = Option.map(project, (each) => each.title);
 
       return {

@@ -25,7 +25,6 @@ export const ExtensionOrder = {
   workflows: 660,
   goals: 670,
   bridgeCwd: 700,
-  reach: 760,
   piTools: 800,
   modelHealth: 850,
   models: 860,
@@ -43,7 +42,7 @@ export type SteerHook = (
   session: Pick<Session, "commit" | "snapshot">,
   conversationId: ConversationId,
   input: InputSubmissionDraft
-) => Effect.Effect<boolean, DurableCallError>;
+) => Effect.Effect<void, DurableCallError>;
 
 export type WakeHoldHook = (
   tx: Tx,
@@ -71,7 +70,9 @@ export class Extensions extends Context.Service<
     readonly installed: ReadonlyArray<Extension>;
     readonly documents: ReadonlyArray<ConversationDocToken<JsonObject>>;
     readonly answered: AnsweredHook;
-    readonly steer: SteerHook;
+    readonly steer: (
+      ...input: Parameters<SteerHook>
+    ) => Effect.Effect<void, DurableCallError>;
     readonly holdWakes: WakeHoldHook;
   }
 >()("cairn/server/brain/Extensions") {
@@ -114,11 +115,10 @@ export class Extensions extends Context.Service<
             }
           },
           steer: (session, conversationId, input) =>
-            Effect.map(
-              Effect.forEach(hooks.steer, (hook) =>
-                hook(session, conversationId, input)
-              ),
-              (steered) => steered.includes(true)
+            Effect.forEach(
+              hooks.steer,
+              (hook) => hook(session, conversationId, input),
+              { discard: true }
             ),
           holdWakes: async (tx, conversationId, stopped) => {
             for (const hook of hooks.holdWakes) {

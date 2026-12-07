@@ -221,12 +221,12 @@ describe("why Go is blocked", () => {
     assert.deepStrictEqual(
       goBlockOf([
         resolvedCheck("faux/scripted", null),
-        unresolvedCheck("openai-codex/gpt-6-luna", "missing_credential"),
+        unresolvedCheck("openai/gpt-6-luna", "missing_credential"),
       ]),
       Option.some({
-        spec: "openai-codex/gpt-6-luna",
+        spec: "openai/gpt-6-luna",
         title:
-          "Go is blocked: openai-codex/gpt-6-luna is not ready, as its provider has no usable credential.",
+          "Go is blocked: openai/gpt-6-luna is not ready, as its provider has no usable credential.",
         detail: "Check again once it is ready, or send it back.",
       })
     );

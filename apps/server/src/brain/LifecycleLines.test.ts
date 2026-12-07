@@ -304,8 +304,6 @@ const runKeeping = (name: string, lines: Array<Line>) =>
 
     const outcome = yield* runScenario(scenario, piDurableTarget, {
       timeout: slackened(Duration.seconds(10)),
-      mutations: new Set(),
-      awaitAtRest: false,
     }).pipe(Effect.provide(keeping(lines)));
 
     assert.deepStrictEqual(outcome.failure, Option.none());

@@ -129,7 +129,6 @@ const context = (fields: Partial<MetersContext>): MetersContext => ({
 });
 
 const SETTINGS: ServerSettings = {
-  autoSettleDays: 3,
   titleModel: Option.none(),
   bridgeEnabled: true,
   bridgeGenerationCap: 4,
@@ -322,10 +321,6 @@ describe("the usage page", () => {
           )
         )
         .toHaveAttribute("aria-valuenow", false)
-        .expect(plan("openai-codex"))
-        .toHaveAttribute("data-plan-state", "absent")
-        .expect(plan("openai-codex"))
-        .toHaveText(containing("no Codex subscription"))
         .expect(plan("opencode-go"))
         .toHaveAttribute("data-plan-state", "unsupported")
         .expect(tagged("usage-budget-thread", "thread-id", threadA))
@@ -341,7 +336,7 @@ describe("the usage page", () => {
         .all(Locator.attr("data-known", "false"))
         .map((node) => Locator.textOf(node));
 
-      assert.isAbove(unknown.length, 3);
+      assert.isAtLeast(unknown.length, 3);
 
       for (const words of unknown) {
         assert.notMatch(words, ZERO, `an unknown reads as zero: ${words}`);

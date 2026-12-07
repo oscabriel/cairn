@@ -45,15 +45,6 @@ const thread = ThreadShell.make({
   createdAt: at,
   updatedAt: at,
   archivedAt: Option.none(),
-  settledOverride: Option.none(),
-  settledAt: Option.none(),
-  unsettledAt: Option.none(),
-  snoozedUntil: Option.none(),
-  snoozedAt: Option.none(),
-  pinnedAt: Option.none(),
-  pinOrderKey: Option.none(),
-  activeOrderKey: Option.none(),
-  autoSettleDisabledAt: Option.none(),
   lastVisitedAt: Option.none(),
   ...BARE_ROW_FIELDS,
 });
@@ -69,7 +60,7 @@ describe("ShellStreamItem on the wire", () => {
     assert.deepStrictEqual(fromJson(wire), item);
   });
 
-  it("reads a phase 1 row from `threads.shell_json` with the phase 2 defaults and writes their keys back", () => {
+  it("reads a phase 1 row from `threads.shell_json`, shelf fields and all, with the phase 2 defaults, and writes back only the fields it knows", () => {
     const phase1Row = {
       id: "0199f0c2-6a4e-7d4c-9a6b-2b9a1f3c4d5e",
       projectId: "prj_1",
@@ -100,20 +91,25 @@ describe("ShellStreamItem on the wire", () => {
       createdAt: "2026-10-22T08:00:00.000Z",
       updatedAt: "2026-10-22T08:00:00.000Z",
       archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      unsettledAt: null,
-      snoozedUntil: null,
-      snoozedAt: null,
-      pinnedAt: null,
-      pinOrderKey: null,
-      activeOrderKey: null,
-      autoSettleDisabledAt: null,
       lastVisitedAt: null,
     };
 
+    const shelfFields = {
+      settledOverride: "settled",
+      settledAt: "2026-10-22T08:00:00.000Z",
+      unsettledAt: null,
+      snoozedUntil: "2026-10-23T08:00:00.000Z",
+      snoozedAt: "2026-10-22T08:00:00.000Z",
+      pinnedAt: "2026-10-22T08:00:00.000Z",
+      pinOrderKey: "a0",
+      activeOrderKey: null,
+      autoSettleDisabledAt: null,
+    };
+
     const codec = Schema.fromJsonString(Schema.toCodecJson(ThreadShell));
-    const row = Schema.decodeSync(codec)(JSON.stringify(phase1Row));
+    const row = Schema.decodeSync(codec)(
+      JSON.stringify({ ...phase1Row, ...shelfFields })
+    );
     const written: unknown = JSON.parse(Schema.encodeSync(codec)(row));
 
     assert.deepStrictEqual(

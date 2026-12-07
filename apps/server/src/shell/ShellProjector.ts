@@ -18,7 +18,6 @@ import {
   Array as Arr,
   Cause,
   Clock,
-  Config,
   Context,
   DateTime,
   Duration,
@@ -211,23 +210,17 @@ const isLater = (
   });
 
 const failureFields = (
-  projection: ThreadProjection,
   failure: Option.Option<RunFailureInfo>
 ): Partial<DerivedFields> => {
   const info = Option.getOrElse(failure, () => ({
     class: "unknown" as const,
     retryable: false,
-    resetAt: Option.none<DateTime.Utc>(),
     plan: Option.none(),
   }));
 
   return {
     lastError: Option.some(FAILURE_TEXT[info.class]),
     lastErrorClass: Option.some(info.class),
-    usageLimitResetAt: Option.orElse(
-      info.resetAt,
-      () => projection.fields.usageLimitResetAt
-    ),
   };
 };
 
@@ -263,7 +256,7 @@ export const applyHarnessEvent = (
     RunTerminal: (ended) => {
       const errorFields =
         ended.status === "failed"
-          ? failureFields(projection, ended.failure)
+          ? failureFields(ended.failure)
           : {
               lastError: Option.none(),
               lastErrorClass: Option.none(),
@@ -444,7 +437,7 @@ export const reconcileProjection = (
     onNone: () => kept,
     onSome: (found) => ({
       ...kept,
-      ...failureFields(projection, Option.some(found.failure)),
+      ...failureFields(Option.some(found.failure)),
     }),
   });
 
@@ -717,10 +710,6 @@ export class ShellProjector extends Context.Service<
 
       const lock = yield* Semaphore.make(1);
 
-      const hold = yield* Config.option(
-        Config.Int("CAIRN_JUDGE_HOLD_PROJECTOR_MS")
-      ).pipe(Effect.orElseSucceed(() => Option.none<number>()));
-
       const pending = new Map<ThreadId, ThreadProjection>();
 
       const scheduled = new Set<ThreadId>();
@@ -828,13 +817,6 @@ export class ShellProjector extends Context.Service<
         pending.delete(threadId);
 
         const projection = held;
-
-        if (Option.isSome(hold) && Option.isSome(projection.outcome)) {
-          yield* Effect.logInfo("projector holding").pipe(
-            Effect.annotateLogs({ event: "projector_holding", threadId })
-          );
-          yield* Effect.sleep(Duration.millis(hold.value));
-        }
 
         return yield* ignoreRejection(write(threadId, projection), false).pipe(
           Effect.as(false),

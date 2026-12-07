@@ -20,13 +20,7 @@ import {
 import { ExecutorSignIn, ExecutorStatus } from "./Executor.ts";
 import { TrimmedNonEmptyString } from "./Ids.ts";
 import { ThreadLaunchInput, ThreadLaunchResult } from "./Launch.ts";
-import {
-  LoginProgress,
-  ModelCatalog,
-  ModelDefaults,
-  ProviderLoginInput,
-  ProviderStatus,
-} from "./Models.ts";
+import { ModelCatalog, ModelDefaults, ProviderStatus } from "./Models.ts";
 import { ModelCheck, ModelsCheckInput } from "./ModelSpecs.ts";
 import { MarkCriterionInput, SetCriteriaInput } from "./Policy.ts";
 import {
@@ -43,12 +37,6 @@ import {
   PushUnsubscribeInput,
   VapidKey,
 } from "./Push.ts";
-import {
-  ArtifactRevokeInput,
-  PortalInput,
-  ReachList,
-  ReachListInput,
-} from "./Reach.ts";
 import { ServerSettings, SettingsPatch } from "./Settings.ts";
 import {
   EarlierThreadInput,
@@ -92,7 +80,7 @@ import {
   WorkflowStopNodeInput,
 } from "./Workflows.ts";
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export const PROTOCOL_QUERY_PARAM = "protocol";
 
@@ -292,17 +280,6 @@ export const CairnRpcs = RpcGroup.make(
     success: ThreadBudget,
     error: Lookup,
   }),
-  Rpc.make("providers.login.start", {
-    payload: ProviderLoginInput,
-    success: LoginProgress,
-    error: Schema.Union([Unavailable, Internal, InvalidInput, Conflict]),
-    stream: true,
-  }),
-  Rpc.make("providers.login.cancel", {
-    payload: ProviderLoginInput,
-    error: Common,
-  }),
-  Rpc.make("providers.logout", { payload: ProviderLoginInput, error: Change }),
 
   Rpc.make("goal.setCriteria", { payload: SetCriteriaInput, error: Change }),
   Rpc.make("goal.mark", { payload: MarkCriterionInput, error: Change }),
@@ -317,16 +294,7 @@ export const CairnRpcs = RpcGroup.make(
     success: RecipeList,
     error: Lookup,
   }),
-  Rpc.make("workflow.eventStatus", { success: EventStatus, error: Common }),
-
-  Rpc.make("reach.list", {
-    payload: ReachListInput,
-    success: ReachList,
-    error: Lookup,
-  }),
-  Rpc.make("artifact.revoke", { payload: ArtifactRevokeInput, error: Change }),
-  Rpc.make("portal.close", { payload: PortalInput, error: Change }),
-  Rpc.make("portal.start", { payload: PortalInput, error: Change })
+  Rpc.make("workflow.eventStatus", { success: EventStatus, error: Common })
 ).middleware(ViewerMiddleware);
 
 export type CairnRpcs = typeof CairnRpcs;

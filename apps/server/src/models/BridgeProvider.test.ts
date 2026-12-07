@@ -15,7 +15,6 @@ import {
 } from "effect";
 
 import { ModelSource } from "../brain/ModelSource.ts";
-import { CodexUsage } from "../usage/CodexUsage.ts";
 import { UsageFeed } from "../usage/UsageFeed.ts";
 import { providersOf } from "../usage/UsageTestKit.ts";
 import {
@@ -24,7 +23,6 @@ import {
   orphanClaudes,
   parseProcessStat,
 } from "./BridgeProvider.ts";
-import { CodexAccess } from "./CodexAccess.ts";
 import { BRIDGE_COMPACTION, HarnessSettings } from "./HarnessSettings.ts";
 import { PiConfig } from "./PiConfig.ts";
 import { ExtraProviders, PiModelSource } from "./PiModelSource.ts";
@@ -197,11 +195,7 @@ describe("pi's model runtime with the bridge", () => {
   );
 });
 
-const BridgeOnlyFeed = UsageFeed.layerNoDeps.pipe(
-  Layer.provide(CodexUsage.layer),
-  Layer.provide(CodexAccess.layerSignedOut),
-  Layer.provide(providersOf([]))
-);
+const BridgeOnlyFeed = UsageFeed.layer.pipe(Layer.provide(providersOf([])));
 
 describe("the usage feed", () => {
   it.effect(

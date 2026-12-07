@@ -158,18 +158,13 @@ export interface HarnessCapabilities {
   readonly live: boolean;
 }
 
-export const UsageLimitPlan = Schema.Literals([
-  "claude",
-  "codex",
-  "opencode-go",
-]);
+export const UsageLimitPlan = Schema.Literals(["claude", "opencode-go"]);
 
 export type UsageLimitPlan = typeof UsageLimitPlan.Type;
 
 export const RunFailureInfo = Schema.Struct({
   class: RunFailureClass,
   retryable: Schema.Boolean,
-  resetAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
   plan: Schema.OptionFromNullOr(UsageLimitPlan),
 });
 

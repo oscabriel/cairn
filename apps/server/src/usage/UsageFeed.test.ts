@@ -10,63 +10,11 @@ import {
   Stream,
   SubscriptionRef,
 } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { BridgeProvider } from "../models/BridgeProvider.ts";
-import { CodexAccess, parseCodexCredential } from "../models/CodexAccess.ts";
-import { CODEX_PROVIDER } from "../models/CredentialStore.ts";
 import { ModelRuntimeError, PiModelSource } from "../models/PiModelSource.ts";
-import { CodexUsage } from "./CodexUsage.ts";
 import { OPENCODE_GO_PROVIDER, UsageFeed } from "./UsageFeed.ts";
 import { OPENCODE_GO_READY, providersOf } from "./UsageTestKit.ts";
-
-const SESSION_AND_WEEK = JSON.stringify({
-  rate_limit: {
-    limit_reached: false,
-    primary_window: {
-      used_percent: 10,
-      limit_window_seconds: 18_000,
-      reset_at: 1_793_178_000,
-    },
-    secondary_window: {
-      used_percent: 50,
-      limit_window_seconds: 604_800,
-      reset_at: 1_793_512_800,
-    },
-  },
-});
-
-const answering = (body: string) =>
-  Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request) =>
-      Effect.succeed(
-        HttpClientResponse.fromWeb(request, new Response(body, { status: 200 }))
-      )
-    )
-  );
-
-const signedIn = Layer.unwrap(
-  Effect.map(
-    parseCodexCredential({
-      access: "test-access-token",
-      accountId: "acct_test",
-    }),
-    (credential) =>
-      Layer.succeed(
-        CodexAccess,
-        CodexAccess.of({ credential: Effect.succeedSome(credential) })
-      )
-  ).pipe(Effect.orDie)
-);
-
-const feedOver = (body: string) =>
-  UsageFeed.layerNoDeps.pipe(
-    Layer.provide(CodexUsage.layerNoDeps),
-    Layer.provide(answering(body)),
-    Layer.provide(signedIn),
-    Layer.provide(providersOf([]))
-  );
 
 const claudeRows = (used: number): ReadonlyArray<ProviderUsage> => [
   {
@@ -109,13 +57,10 @@ const summary = (frame: UsageSnapshot) =>
     row.windows.map((window) => [window.id, window.used]),
   ]);
 
-const firstChecked = Effect.gen(function* () {
+const firstFrame = Effect.gen(function* () {
   const feed = yield* UsageFeed;
 
   return yield* feed.snapshots.pipe(
-    Stream.filter((snapshot: UsageSnapshot) =>
-      snapshot.providers.some((provider) => Option.isSome(provider.checkedAt))
-    ),
     Stream.runHead,
     Effect.map(Option.getOrThrow)
   );
@@ -135,50 +80,9 @@ const nextFrame = (
     }
   });
 
-const codexRead = (frame: UsageSnapshot) =>
-  frame.providers.some(
-    (row) => row.provider === CODEX_PROVIDER && Option.isSome(row.checkedAt)
-  );
-
 describe("the usage feed beyond the bridge", () => {
-  it.effect("adds Codex's windows once the Codex login is held", () =>
-    Effect.gen(function* () {
-      const frame = yield* firstChecked;
-
-      assert.deepStrictEqual(
-        frame.providers.map((provider) => [
-          provider.provider,
-          provider.windows.map((window) => [window.id, window.used]),
-        ]),
-        [
-          [
-            CODEX_PROVIDER,
-            [
-              ["five_hour", Option.some(0.1)],
-              ["seven_day", Option.some(0.5)],
-            ],
-          ],
-        ]
-      );
-    }).pipe(Effect.provide(feedOver(SESSION_AND_WEEK)))
-  );
-
-  it.effect("shows an unreadable Codex answer as a row with no windows", () =>
-    Effect.gen(function* () {
-      const frame = yield* firstChecked;
-
-      assert.deepStrictEqual(
-        frame.providers.map((provider) => [
-          provider.provider,
-          provider.windows.length,
-        ]),
-        [[CODEX_PROVIDER, 0]]
-      );
-    }).pipe(Effect.provide(feedOver(`{"rate_limit":{"windows":[]}}`)))
-  );
-
   it.effect(
-    "sends Claude's row then Codex's, and keeps one source's row when the other changes",
+    "sends Claude's row then OpenCode Go's, and keeps OpenCode Go's row when Claude's changes",
     () =>
       Effect.gen(function* () {
         const claude = yield* SubscriptionRef.make(claudeRows(0.2));
@@ -193,17 +97,13 @@ describe("the usage feed beyond the bridge", () => {
             )
           );
 
-          const both = yield* nextFrame(frames, codexRead);
+          const both = yield* nextFrame(frames, (frame) =>
+            frame.providers.some((row) => row.provider === OPENCODE_GO_PROVIDER)
+          );
 
           assert.deepStrictEqual(summary(both), [
             ["claude-bridge", [["five_hour", Option.some(0.2)]]],
-            [
-              CODEX_PROVIDER,
-              [
-                ["five_hour", Option.some(0.1)],
-                ["seven_day", Option.some(0.5)],
-              ],
-            ],
+            [OPENCODE_GO_PROVIDER, []],
           ]);
 
           yield* SubscriptionRef.set(claude, claudeRows(0.7));
@@ -216,25 +116,16 @@ describe("the usage feed beyond the bridge", () => {
 
           assert.deepStrictEqual(summary(changed), [
             ["claude-bridge", [["five_hour", Option.some(0.7)]]],
-            [
-              CODEX_PROVIDER,
-              [
-                ["five_hour", Option.some(0.1)],
-                ["seven_day", Option.some(0.5)],
-              ],
-            ],
+            [OPENCODE_GO_PROVIDER, []],
           ]);
           assert.deepStrictEqual(changed.providers[1], both.providers[1]);
 
           yield* Fiber.interrupt(watcher);
         }).pipe(
           Effect.provide(
-            UsageFeed.layerNoDeps.pipe(
-              Layer.provide(CodexUsage.layerNoDeps),
-              Layer.provide(answering(SESSION_AND_WEEK)),
-              Layer.provide(signedIn),
+            UsageFeed.layer.pipe(
               Layer.provide(bridgeOver(claude)),
-              Layer.provide(providersOf([]))
+              Layer.provide(providersOf([OPENCODE_GO_READY]))
             )
           )
         );
@@ -242,10 +133,10 @@ describe("the usage feed beyond the bridge", () => {
   );
 
   it.effect(
-    "adds OpenCode Go as unsupported while it is ready, after Codex, with no windows and no check time",
+    "adds OpenCode Go as unsupported while it is ready, with no windows and no check time",
     () =>
       Effect.gen(function* () {
-        const frame = yield* firstChecked;
+        const frame = yield* firstFrame;
 
         assert.deepStrictEqual(
           frame.providers.map((row) => [
@@ -254,17 +145,11 @@ describe("the usage feed beyond the bridge", () => {
             row.windows.length,
             Option.isSome(row.checkedAt),
           ]),
-          [
-            [CODEX_PROVIDER, "read", 2, true],
-            [OPENCODE_GO_PROVIDER, "unsupported", 0, false],
-          ]
+          [[OPENCODE_GO_PROVIDER, "unsupported", 0, false]]
         );
       }).pipe(
         Effect.provide(
-          UsageFeed.layerNoDeps.pipe(
-            Layer.provide(CodexUsage.layerNoDeps),
-            Layer.provide(answering(SESSION_AND_WEEK)),
-            Layer.provide(signedIn),
+          UsageFeed.layer.pipe(
             Layer.provide(providersOf([OPENCODE_GO_READY])),
             Layer.provide(BridgeProvider.layerOff)
           )
@@ -292,22 +177,16 @@ describe("the usage feed beyond the bridge", () => {
             })
           ),
         ]) {
-          const frame = yield* firstChecked.pipe(
+          const frame = yield* firstFrame.pipe(
             Effect.provide(
-              UsageFeed.layerNoDeps.pipe(
-                Layer.provide(CodexUsage.layerNoDeps),
-                Layer.provide(answering(SESSION_AND_WEEK)),
-                Layer.provide(signedIn),
+              UsageFeed.layer.pipe(
                 Layer.provide(models),
                 Layer.provide(BridgeProvider.layerOff)
               )
             )
           );
 
-          assert.deepStrictEqual(
-            frame.providers.map((row) => row.provider),
-            [CODEX_PROVIDER]
-          );
+          assert.deepStrictEqual(frame.providers, []);
         }
       })
   );

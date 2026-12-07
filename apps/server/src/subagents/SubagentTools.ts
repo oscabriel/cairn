@@ -13,7 +13,7 @@ import type {
   ToolExecutionResult,
 } from "@earendil-works/pi-durable";
 import { defineTool } from "@earendil-works/pi-durable";
-import { Duration, Effect, Function, Option, Result } from "effect";
+import { Duration, Effect, Option, Result } from "effect";
 import { Type } from "typebox";
 
 import type { ApprovalSettlement } from "../approvals/ApprovalLedger.ts";
@@ -42,10 +42,6 @@ import type {
   JsonRecord,
   SubagentItemState,
 } from "../brain/SubagentDocs.ts";
-import type {
-  SubagentCrashPoint,
-  SubagentFaultSet,
-} from "../brain/SubagentFaults.ts";
 import {
   renderAnswer,
   SPAWN_WAITING,
@@ -229,8 +225,7 @@ type CapRefusal =
 export const routeIo = (
   api: ToolExecutionApi,
   context: ChordContext,
-  run: DurableRunner,
-  offered: () => void = Function.constVoid
+  run: DurableRunner
 ): RouteIo => ({
   run,
   observer: api,
@@ -241,7 +236,6 @@ export const routeIo = (
   commitDocs: async (change) => {
     await api.commit(change, context);
   },
-  offered,
 });
 
 const answerOf = async (
@@ -270,12 +264,10 @@ const answerOf = async (
 };
 
 export const subagentToolSet = (
-  faults: SubagentFaultSet,
   tasks: SubagentTasks,
   models: ModelAccess,
   run: DurableRunner,
   tuning: SubagentToolOptions = DEFAULT_TOOL_OPTIONS,
-  crashAt: (point: SubagentCrashPoint) => void = Function.constVoid,
   defaults: DefaultBudgetAccess = NO_DEFAULT_BUDGET
 ) => {
   const spawn = defineTool({
@@ -683,8 +675,6 @@ export const subagentToolSet = (
         return refused(SubagentToolText.escalateTooLong(MAX_ESCALATE_REASON));
       }
 
-      let landed: Option.Option<"answered" | "escalated"> = Option.none();
-
       const text = await api.commit(async (tx) => {
         const meta = await tx.doc(ThreadMeta, api.conversationId);
         const { items } = await tx.doc(Approvals, child);
@@ -692,9 +682,8 @@ export const subagentToolSet = (
         const questions = Object.values(items)
           .filter(
             (record) =>
-              (faults.routeApprovalToParent ||
-                ((record.route === "parent" || record.escalatedAt !== null) &&
-                  record.kind === "user-input")) &&
+              (record.route === "parent" || record.escalatedAt !== null) &&
+              record.kind === "user-input" &&
               Option.match(request, {
                 onNone: () => true,
                 onSome: (id) => id === record.id,
@@ -730,8 +719,6 @@ export const subagentToolSet = (
             why: SubagentToolText.parentEscalated(escalation.value),
           });
 
-          landed = Option.some("escalated");
-
           return Result.succeed(SubagentToolText.replyEscalated);
         }
 
@@ -765,8 +752,6 @@ export const subagentToolSet = (
             "answered",
             Option.none()
           );
-
-          landed = Option.some("answered");
         }
 
         return Result.succeed(
@@ -775,12 +760,6 @@ export const subagentToolSet = (
             : SubagentToolText.replyAlreadySettled
         );
       }, context);
-
-      for (const point of Option.toArray(landed)) {
-        crashAt(
-          point === "answered" ? "question-answered" : "question-escalated"
-        );
-      }
 
       return Result.match(text, { onFailure: refused, onSuccess: said });
     },
@@ -864,8 +843,6 @@ export const subagentToolSet = (
         }
       }, context);
 
-      crashAt("question-recorded");
-
       const settled = runWait(
         run,
         approvalLedger(api).awaitSettlement.pipe(
@@ -881,9 +858,7 @@ export const subagentToolSet = (
       );
 
       await routeQuestion(
-        routeIo(api, context, run, () => {
-          crashAt("question-routed");
-        }),
+        routeIo(api, context, run),
         {
           parent,
           child: api.conversationId,
@@ -893,8 +868,6 @@ export const subagentToolSet = (
           question: question.value,
           windowMillis: tuning.questionWindowMillis,
           settled,
-          offerHalted: faults.wakeStoppedParent,
-          freshId: faults.freshQuestionIds,
         },
         context
       );

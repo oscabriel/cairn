@@ -248,7 +248,6 @@ describe("coding tools", () => {
             "cairn.goals",
             "cairn.bridge-cwd",
             "cairn-provider-request-log",
-            "cairn.reach",
             "cairn.pi-tools",
             "cairn.model-health",
             "cairn.models",

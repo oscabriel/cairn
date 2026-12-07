@@ -1,10 +1,9 @@
 import type { ThreadId } from "@cairn/protocol/Ids";
 import type { ThreadActivity, ThreadShell } from "@cairn/protocol/Shell";
-import { Data, DateTime, Option } from "effect";
+import { Data, Option } from "effect";
 
 import { hasUnseenCompletion } from "./PresentThreadShell.ts";
 import type { SubagentRequest } from "./SubagentRollup.ts";
-import { threadWokeAt } from "./ThreadSettled.ts";
 
 export type ThreadStatus =
   | "approval"
@@ -24,7 +23,7 @@ export type ThreadCategory =
   | "resting"
   | "failed";
 
-export type ThreadLabelKind = Exclude<ThreadStatus, "ready"> | "woke" | "done";
+export type ThreadLabelKind = Exclude<ThreadStatus, "ready"> | "done";
 
 export type ThreadTone =
   | "info"
@@ -78,7 +77,6 @@ export const STATE_LOOKS: Readonly<Record<StateName, StateLook>> = {
   waiting: { word: "Waiting", tone: "muted", mark: "idle" },
   failed: { word: "Failed", tone: "error", mark: "failed" },
   limited: { word: "Limited", tone: "warning", mark: "warning" },
-  woke: { word: "Woke", tone: "warning", mark: "info" },
   done: { word: "Done", tone: "success", mark: "done" },
   idle: { word: "Idle", tone: "muted", mark: "idle" },
   stopped: { word: "Stopped", tone: "muted", mark: "idle" },
@@ -119,7 +117,6 @@ export const THREAD_LABELS: Readonly<Record<ThreadLabelKind, ThreadLabel>> = {
   waiting: labelOfKind("waiting"),
   failed: labelOfKind("failed"),
   limited: labelOfKind("limited"),
-  woke: labelOfKind("woke"),
   done: labelOfKind("done"),
 };
 
@@ -258,40 +255,25 @@ const categoryOf = (
   return category === "active" && Option.isSome(hold) ? "held" : category;
 };
 
-export const isThreadWoke = (thread: ThreadShell, now: DateTime.Utc): boolean =>
-  Option.exists(threadWokeAt(thread, now), (wokeAt) =>
-    Option.match(thread.lastVisitedAt, {
-      onNone: () => true,
-      onSome: (visitedAt) => DateTime.isLessThan(visitedAt, wokeAt),
-    })
-  );
-
 export interface ThreadState {
   readonly status: ThreadStatus;
   readonly category: ThreadCategory;
   readonly label: Option.Option<ThreadLabel>;
   readonly hold: Option.Option<ThreadHold>;
   readonly isUnread: boolean;
-  readonly isWoke: boolean;
   readonly showsDuration: boolean;
 }
 
 export interface ThreadStateContext {
-  readonly now: DateTime.Utc;
   readonly subagentRequest: Option.Option<SubagentRequest>;
 }
 
 const labelOf = (
   status: ThreadStatus,
-  isUnread: boolean,
-  isWoke: boolean
+  isUnread: boolean
 ): Option.Option<ThreadLabel> => {
   if (status !== "ready") {
     return Option.some(THREAD_LABELS[status]);
-  }
-
-  if (isWoke) {
-    return Option.some(THREAD_LABELS.woke);
   }
 
   return isUnread ? Option.some(THREAD_LABELS.done) : Option.none();
@@ -304,15 +286,13 @@ export const threadState = (
   const status = threadStatus(thread, context.subagentRequest);
   const hold = threadHold(thread);
   const isUnread = hasUnseenCompletion(thread);
-  const isWoke = isThreadWoke(thread, context.now);
 
   return {
     status,
     category: categoryOf(status, hold),
-    label: labelOf(status, isUnread, isWoke),
+    label: labelOf(status, isUnread),
     hold,
     isUnread,
-    isWoke,
     showsDuration: status === "working",
   };
 };

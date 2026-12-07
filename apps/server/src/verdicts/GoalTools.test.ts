@@ -581,7 +581,6 @@ describe("the goal tools under a Harness", () => {
                 throw new Error("the judge broke");
               }
             },
-            control: "none",
           },
         });
 

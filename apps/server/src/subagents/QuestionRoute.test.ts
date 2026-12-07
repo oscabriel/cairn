@@ -38,7 +38,6 @@ import { HarnessSeam } from "../brain/HarnessSeam.ts";
 import type { HarnessEvent } from "../brain/HarnessSeam.ts";
 import { piConversationId } from "../brain/PiIds.ts";
 import { EscalationsDoc, SubagentsDoc } from "../brain/SubagentDocs.ts";
-import { NO_SUBAGENT_FAULTS } from "../brain/SubagentFaults.ts";
 import { EscalationWhy } from "../brain/SubagentText.ts";
 import { eventuallySome as waitFor, testLimit } from "../EventuallyTestKit.ts";
 import { EventSink } from "../shell/EventSink.ts";
@@ -114,7 +113,7 @@ const withQuestion = <A, E>(
           const injected = yield* PubSub.unbounded<HarnessEvent>();
 
           const base = Layer.merge(
-            piDurableLayer(dataDir, NO_SUBAGENT_FAULTS, tuning),
+            piDurableLayer(dataDir, tuning),
             ShellTestLayer
           );
 

@@ -10,7 +10,6 @@ import {
   PERMISSIONS_DOCUMENT,
   PermissionsDocument,
 } from "./Policy.ts";
-import { ArtifactDetails, PortalDetails } from "./Reach.ts";
 import { CairnRpcs, ViewerMiddleware } from "./Rpc.ts";
 import {
   CHILD_DOCUMENT,
@@ -81,8 +80,6 @@ export const DOCUMENT_SCHEMAS: ReadonlyArray<readonly [string, Schema.Top]> = [
   [EVENTS_DOCUMENT, EventsDocument],
   [SUBAGENT_RESULT_ENTRY, SubagentSettlement],
   [NOTICE_ENTRY_KIND, NoticeEntryData],
-  ["artifact_publish details", ArtifactDetails],
-  ["portal_open details", PortalDetails],
   ["subagent_spawn details", SubagentSpawnDetails],
 ];
 

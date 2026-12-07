@@ -311,16 +311,14 @@ const limitOf = (
     (message) => message.role === "user"
   ).length;
 
-  if ((!flags.has("limit") && !flags.has("limitreset")) || inputs !== 1) {
+  if (!flags.has("limit") || inputs !== 1) {
     return Option.none();
   }
 
   return Option.some(
     fauxAssistantMessage(fauxText(""), {
       stopReason: "error",
-      errorMessage: flags.has("limitreset")
-        ? "You have hit your ChatGPT usage limit (plus plan). Try again in ~0 min."
-        : "GoUsageLimitError: Monthly usage limit reached",
+      errorMessage: "GoUsageLimitError: Monthly usage limit reached",
     })
   );
 };

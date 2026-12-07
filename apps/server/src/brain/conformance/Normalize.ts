@@ -285,35 +285,6 @@ export const pendingApprovalIds = (view: ConversationView) => {
     .flatMap((record) => (Predicate.isString(record.id) ? [record.id] : []));
 };
 
-export const COMMITTED_MESSAGE_KINDS: ReadonlySet<string> = new Set([
-  "pi.user",
-  "cairn.user",
-  "pi.assistant",
-]);
-
-export const statusesIn = (
-  view: ConversationView,
-  kind: string,
-  key: string
-): ReadonlyMap<string, string> => {
-  const doc = view.docs[kind];
-
-  const records =
-    isRecord(doc) && isRecord(doc.items)
-      ? Object.values(doc.items).filter(isRecord)
-      : [];
-
-  return new Map(
-    records.flatMap((record) => {
-      const id = record[key];
-
-      return Predicate.isString(id) && Predicate.isString(record.status)
-        ? [[id, record.status] as const]
-        : [];
-    })
-  );
-};
-
 export const valueAt = (
   value: Json,
   path: ReadonlyArray<string | number>

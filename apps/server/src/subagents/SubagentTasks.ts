@@ -35,7 +35,7 @@ import {
   InboxDoc,
   LiveDoc,
 } from "@earendil-works/pi-durable";
-import { DateTime, Effect, Option, Predicate, Result, Schema } from "effect";
+import { Effect, Option, Predicate, Result, Schema } from "effect";
 
 import {
   expirePending,
@@ -74,10 +74,7 @@ import type {
   SubagentItemState,
   SubagentsState,
 } from "../brain/SubagentDocs.ts";
-import type {
-  SubagentCrashPoint,
-  SubagentFaultSet,
-} from "../brain/SubagentFaults.ts";
+import type { SubagentCrashPoint } from "../brain/SubagentFaults.ts";
 import {
   BRIEF_ANSWER_ENTRY,
   NO_RESULT_ERROR,
@@ -85,7 +82,6 @@ import {
   renderAnswer,
   renderBrief,
   renderBriefAnswer,
-  renderQuestion,
   renderSettlement,
   renderWake,
   reporterFailedText,
@@ -999,8 +995,7 @@ interface InputEnd {
 
 const endOf = (
   settled: SettledSubmissionRecord,
-  noResult: Option.Option<string>,
-  now: number
+  noResult: Option.Option<string>
 ): InputEnd => {
   if (Option.isSome(noResult)) {
     return { outcome: "failed", error: noResult.value, usageLimit: false };
@@ -1021,7 +1016,6 @@ const endOf = (
   const failure = classifyRunFailure({
     message: detail,
     reason: Option.some(settled.reason),
-    at: DateTime.makeUnsafe(now),
   });
 
   return {
@@ -1348,7 +1342,6 @@ export interface BudgetAccess {
 
 export interface TaskDependencies {
   readonly run: DurableRunner;
-  readonly faults: SubagentFaultSet;
   readonly childAgent: (typed: boolean) => AgentChange;
   readonly workspaces: ChildWorkspaceAccess;
   readonly settleDelayMillis: (quiet: boolean) => number;
@@ -1428,7 +1421,6 @@ const answerEntryOf = (settled: SettledSubmissionRecord) =>
 const taskRouteIo = (
   runtime: TaskRuntime<ReporterInput, ReporterState, null, object>,
   context: Parameters<typeof runWait>[2],
-  crashAt: (point: SubagentCrashPoint) => void,
   run: DurableRunner
 ): RouteIo => ({
   run,
@@ -1441,9 +1433,6 @@ const taskRouteIo = (
     await runtime.commit(async (tx) => {
       await change(tx);
     }, context);
-  },
-  offered: () => {
-    crashAt("relayed-routed");
   },
 });
 
@@ -1526,7 +1515,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
   const {
     run: runner,
     crashAt,
-    faults,
     settleDelayMillis,
     wakeDelayMillis,
     wokenDelayMillis,
@@ -1536,9 +1524,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
   } = dependencies;
 
   const Check = checkTaskWith(crashAt);
-
-  const submitId = (requestId: string, now: number) =>
-    faults.freshIds ? `${requestId}-${String(now)}` : requestId;
 
   const followChild = async (
     runtime: TaskRuntime<ReporterInput, ReporterState, null, object>,
@@ -1556,9 +1541,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         (record) => record.status === "pending"
       );
 
-      const offered: Array<ApprovalRecord> = [];
-      let description = Option.none<string>();
-
       await runtime.commit(async (tx) => {
         const live = await tx.doc(LiveDoc, child);
         const registry = await tx.doc(SubagentsDoc, parent);
@@ -1573,44 +1555,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         }
 
         setStatus(item, pending.length > 0 ? "waiting" : "working");
-
-        if (faults.routeApprovalToParent) {
-          for (const record of pending) {
-            if (
-              record.kind !== "user-input" &&
-              item.questions[record.id] === undefined
-            ) {
-              item.questions[record.id] = {
-                state: "pending",
-                escalatedAt: null,
-              };
-              offered.push({ ...record });
-            }
-          }
-        }
-
-        description = Option.some(item.description);
       }, context);
-
-      if (offered.length > 0 && Option.isSome(description)) {
-        const conversation = await runtime.conversation(parent, context);
-
-        for (const record of offered) {
-          // oxlint-disable-next-line no-await-in-loop
-          await conversation?.submit(
-            {
-              type: "input",
-              requestId: SubagentRequestIds.question(
-                input.childThreadId,
-                record.id
-              ),
-              content: renderQuestion(description.value, record.summary),
-              whenBusy: "followUp",
-            },
-            context
-          );
-        }
-      }
     };
 
     if (watch === undefined) {
@@ -1867,7 +1812,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       state.used >= MAX_RESULT_ATTEMPTS ? CAP_TEXT : NO_RESULT_ERROR
     );
 
-    const end = endOf(settled, noResult, now);
+    const end = endOf(settled, noResult);
 
     const worded = Option.match(report, {
       onNone: () => (answer === undefined ? cutShort : entryText(answer.model)),
@@ -1967,8 +1912,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
     if (delay > 0) {
       await sleep(delay);
     }
-
-    crashAt("reporter-answered");
 
     const child = conversationOf(input.child);
     const result = await readResult(runtime, child, context);
@@ -2207,14 +2150,10 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
           submission = await child.submit(
             {
               ...draftOf(input),
-              requestId: submitId(input.requestId, runtime.now()),
+              requestId: input.requestId,
             },
             context
           );
-
-          if (input.requestId === SubagentRequestIds.brief(input.key)) {
-            briefFaults.at("submitted");
-          }
         } catch (error) {
           if (!(error instanceof ConversationBusy)) {
             throw error;
@@ -2255,8 +2194,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const { seq } = task.state.checkpoint;
         const nudge = SubagentRequestIds.nudge(input.childThreadId, seq);
 
-        crashAt("nudge-marked");
-
         const child = await runtime.conversation(
           conversationOf(input.child),
           context
@@ -2271,14 +2208,12 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const submission = await child.submit(
           {
             type: "input",
-            requestId: submitId(nudge, runtime.now()),
+            requestId: nudge,
             content: NUDGE_TEXT,
             whenBusy: "followUp",
           },
           context
         );
-
-        crashAt("nudge-submitted");
 
         await deliverAndSettle(
           runtime,
@@ -2304,7 +2239,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const settled = settledOrExpired(runtime, child, approvalId, context);
 
         await routeQuestion(
-          taskRouteIo(runtime, context, crashAt, runner),
+          taskRouteIo(runtime, context, runner),
           {
             parent,
             child,
@@ -2314,8 +2249,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
             question,
             windowMillis: questionWindowMillis,
             settled,
-            offerHalted: faults.wakeStoppedParent,
-            freshId: faults.freshQuestionIds,
           },
           context
         );
@@ -2356,8 +2289,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const { seq, text } = task.state.checkpoint;
         const requestId = SubagentRequestIds.answer(input.childThreadId, seq);
 
-        crashAt("relayed-answered");
-
         const child = await runtime.conversation(
           conversationOf(input.child),
           context
@@ -2378,8 +2309,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
           },
           context
         );
-
-        crashAt("relayed-answer-submitted");
 
         await deliverAndSettle(
           runtime,
@@ -2441,25 +2370,12 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
         crashAt("reporter-settled");
 
-        const fresh = runtime.now();
-
-        const deliveries = faults.deliverTwice
-          ? [1, 2].map((attempt) => ({
-              note: `${SubagentRequestIds.note(input.childThreadId, settlement.seq)}-${fresh}-${attempt}`,
-              wake: `${SubagentRequestIds.wake(input.childThreadId, settlement.seq)}-${fresh}-${attempt}`,
-            }))
-          : [
-              {
-                note: SubagentRequestIds.note(
-                  input.childThreadId,
-                  settlement.seq
-                ),
-                wake: SubagentRequestIds.wake(
-                  input.childThreadId,
-                  settlement.seq
-                ),
-              },
-            ];
+        const deliveries = [
+          {
+            note: SubagentRequestIds.note(input.childThreadId, settlement.seq),
+            wake: SubagentRequestIds.wake(input.childThreadId, settlement.seq),
+          },
+        ];
 
         let reported = { noted: false, wakes: false, withheld: "child-gone" };
 
@@ -2474,7 +2390,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
             const notes = [];
 
-            for (const ids of faults.dropNote ? [] : deliveries) {
+            for (const ids of deliveries) {
               // oxlint-disable-next-line no-await-in-loop
               const reads = await readNote(tx, parent, ids.note);
 
@@ -2512,7 +2428,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
               !quiet &&
               item.wake === "answer" &&
               !settlement.usageLimit &&
-              (faults.wakeStoppedParent || !halted) &&
+              !halted &&
               !queued;
 
             reported = {
@@ -2524,7 +2440,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
                     [quiet, "quiet-input"],
                     [item.wake !== "answer", "quiet-spawn"],
                     [settlement.usageLimit, "usage-limit"],
-                    [halted && !faults.wakeStoppedParent, "parent-halted"],
+                    [halted, "parent-halted"],
                     [queued, "wake-already-queued"],
                   ]),
             };
@@ -2572,8 +2488,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         const { settlement, wakes } = task.state.checkpoint;
         const parent = runtime.conversationId;
 
-        crashAt("reporter-noted");
-
         if (wakes.length > 0 && wakeDelayMillis > 0) {
           await sleep(wakeDelayMillis);
         }
@@ -2593,8 +2507,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
             async (
               tx
             ): Promise<NextTaskState<ReporterState, null> | undefined> => {
-              stopped =
-                !faults.wakeStoppedParent && (await parentHalted(tx, parent));
+              stopped = await parentHalted(tx, parent);
 
               if (stopped) {
                 return {
@@ -2605,7 +2518,7 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
 
               await conversation?.admit(tx, {
                 type: "input",
-                requestId: submitId(wake.requestId, runtime.now()),
+                requestId: wake.requestId,
                 content: wake.text,
                 whenBusy: "followUp",
               });
@@ -2639,8 +2552,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
         if (woke && wokenDelayMillis > 0) {
           await sleep(wokenDelayMillis);
         }
-
-        crashAt("reporter-woken");
 
         await runtime.commit(async (tx) => {
           const registry = await tx.doc(SubagentsDoc, parent);
@@ -3041,8 +2952,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
           base: Option.fromNullOr(brief.value.base),
         });
 
-    briefFaults.at("prepared");
-
     let outcome = "started";
     let childConversationId: number | null = null;
 
@@ -3097,8 +3006,6 @@ export const subagentTaskSet = (dependencies: TaskDependencies) => {
       context
     );
     decided(outcome, childConversationId);
-
-    briefFaults.at("created");
   };
 
   const startFailed = async (

@@ -285,8 +285,6 @@ export const goalsExtension = (
         return { taskId, fresh: true };
       }, context);
 
-      faults.at("queued");
-
       const runId = judgeRunId(queued.taskId);
 
       return text(

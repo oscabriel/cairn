@@ -1,5 +1,5 @@
 import { RootWorkspace, ThreadLaunchInput } from "@cairn/protocol/Launch";
-import { Hello } from "@cairn/protocol/Rpc";
+import { Hello, PROTOCOL_VERSION } from "@cairn/protocol/Rpc";
 import { ShellSnapshot } from "@cairn/protocol/Shell";
 import { SendInput } from "@cairn/protocol/Thread";
 import { Option, Schema } from "effect";
@@ -60,7 +60,7 @@ export const backingOff = (epoch: number, attempt: number): Model => ({
 });
 
 export const hello: Hello = Schema.decodeSync(Schema.toCodecJson(Hello))({
-  protocol: 3,
+  protocol: PROTOCOL_VERSION,
   build: "test",
   serverTime: "2026-10-22T00:00:00.000Z",
   viewer: "owner@github",

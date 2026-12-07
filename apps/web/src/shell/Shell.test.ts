@@ -115,7 +115,7 @@ describe("the rail and the project's list", () => {
       onProjectThread,
       threadOf(PROJECT_THREAD)
     ).map((thread) => {
-      const row = rowStatusOf(thread, requests, onProjectThread.nowMs);
+      const row = rowStatusOf(thread, requests);
 
       return `${row.status.tone}/${row.status.mark}/${row.status.word}`;
     });
@@ -142,7 +142,7 @@ describe("the rail and the project's list", () => {
       "none"
     );
     assert.strictEqual(
-      rowStatusOf(threadOf(PROJECT_THREAD), requests, 0).status.word,
+      rowStatusOf(threadOf(PROJECT_THREAD), requests).status.word,
       "Approval"
     );
   });

@@ -76,16 +76,14 @@ export interface JudgeModels {
   readonly ask: JudgeModelCall;
 }
 
-export type JudgeFaultPoint = "queued" | "judged";
+export type JudgeFaultPoint = "judged";
 
 export interface JudgeFaults {
   at(point: JudgeFaultPoint): void;
-  readonly control: "none" | "split";
 }
 
 export const NO_JUDGE_FAULTS: JudgeFaults = {
   at: () => {},
-  control: "none",
 };
 
 class JudgeRunThrew extends Schema.TaggedError<JudgeRunThrew>()(
@@ -363,8 +361,7 @@ export const judgeRunTask = (
     input: JudgeRunInput,
     criterion: Option.Option<CriterionStateDoc>,
     judged: Judged,
-    at: number,
-    recordedEarly: boolean
+    at: number
   ): Promise<NextTaskState<JudgeRunState, null>> => {
     const runId = judgeRunId(taskId);
     const requestId = verdictNoteId(taskId);
@@ -374,9 +371,7 @@ export const judgeRunTask = (
 
     let outcome: VerdictOutcome | "none" = "none";
 
-    if (recordedEarly) {
-      outcome = "recorded";
-    } else if (Option.isSome(verdict)) {
+    if (Option.isSome(verdict)) {
       outcome = await recordVerdict(tx, conversationId, {
         criterionId: input.criterionId,
         changedAt: input.changedAt,
@@ -433,27 +428,9 @@ export const judgeRunTask = (
                 })
               : await judgeOnce(runtime, goal, criterion.value, runId, context);
 
-          const early = Option.filter(
-            verdictOf(judged),
-            () => faults.control === "split"
-          );
-
-          if (Option.isSome(early)) {
-            await runtime.commit(async (tx) => {
-              await recordVerdict(tx, conversationId, {
-                criterionId: task.input.criterionId,
-                changedAt: task.input.changedAt,
-                verdict: {
-                  ...early.value,
-                  runId: `${runId}-${String(runtime.now())}`,
-                },
-              });
-            }, context);
-          }
-
           faults.at("judged");
 
-          return { judged, recordedEarly: Option.isSome(early) };
+          return judged;
         };
 
         const attempt = await run.promise(
@@ -480,12 +457,11 @@ export const judgeRunTask = (
           throw attempt.failure.cause;
         }
 
-        const done = Result.getOrElse(attempt, (threw) => ({
-          judged: Judged.None({
+        const judged = Result.getOrElse(attempt, (threw) =>
+          Judged.None({
             why: `the judge failed before it reached a verdict (${errorText(threw.cause)}). Call goal_check again to judge it anew.`,
-          }),
-          recordedEarly: false,
-        }));
+          })
+        );
 
         await runtime.commit(
           async (tx) =>
@@ -495,9 +471,8 @@ export const judgeRunTask = (
               task.id,
               task.input,
               criterion,
-              done.judged,
-              runtime.now(),
-              done.recordedEarly
+              judged,
+              runtime.now()
             ),
           context
         );

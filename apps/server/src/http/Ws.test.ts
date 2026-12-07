@@ -20,7 +20,7 @@ import {
   Schema,
 } from "effect";
 import { HttpServer } from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 import { AppLayer } from "../AppLayer.ts";
@@ -28,7 +28,6 @@ import { ServerConfig } from "../Config.ts";
 import { ScriptedBrain } from "../DevLayer.ts";
 import { slackened, testLimit } from "../EventuallyTestKit.ts";
 import { ExecutorLink } from "../executor/ExecutorLink.ts";
-import { ReachMachine } from "../reach/ReachTestKit.ts";
 import {
   Identity,
   IdentityRefused,
@@ -67,7 +66,6 @@ const TestIdentity = Layer.succeed(
 
 const TestServer = AppLayer.pipe(
   Layer.provide(ScriptedBrain),
-  Layer.provide(ReachMachine.layerTest),
   Layer.provide(ExecutorLink.layerDisabled),
   Layer.provide(TestIdentity),
   Layer.provide(
@@ -100,25 +98,52 @@ const boundPort = Effect.gen(function* () {
   return "port" in address ? address.port : 0;
 });
 
-const connect = Effect.fnUntraced(function* (headers: Record<string, string>) {
-  const port = yield* boundPort;
+const RetiredSettle = Schema.TaggedStruct("ThreadSettle", {
+  commandId: Schema.String,
+  threadId: Schema.String,
+});
 
-  const context = yield* Layer.build(
-    RpcClient.layerProtocolSocket({
-      retryTransientErrors: false,
-      retryPolicy: Schedule.recurs(0),
-    }).pipe(
-      Layer.provide(
-        Socket.layerWebSocket(
-          `ws://127.0.0.1:${port}/ws?protocol=${PROTOCOL_VERSION}`,
-          { headers }
-        ).pipe(Layer.provide(NodeWS.layerWebSocketConstructor))
-      ),
-      Layer.provide(RpcSerialization.layerJson)
-    )
-  );
+const RetiredShellRpcs = RpcGroup.make(
+  Rpc.make("shell.dispatch", { payload: RetiredSettle }),
+  Rpc.make("session.hello", {
+    success: Schema.Struct({ protocol: Schema.Int }),
+  })
+);
+
+const socketProtocol = (headers: Record<string, string>) =>
+  Effect.gen(function* () {
+    const port = yield* boundPort;
+
+    return yield* Layer.build(
+      RpcClient.layerProtocolSocket({
+        retryTransientErrors: false,
+        retryPolicy: Schedule.recurs(0),
+      }).pipe(
+        Layer.provide(
+          Socket.layerWebSocket(
+            `ws://127.0.0.1:${port}/ws?protocol=${PROTOCOL_VERSION}`,
+            { headers }
+          ).pipe(Layer.provide(NodeWS.layerWebSocketConstructor))
+        ),
+        Layer.provide(RpcSerialization.layerJson)
+      )
+    );
+  });
+
+const connect = Effect.fnUntraced(function* (headers: Record<string, string>) {
+  const context = yield* socketProtocol(headers);
 
   return yield* RpcClient.make(CairnRpcs).pipe(Effect.provideContext(context));
+});
+
+const connectRetired = Effect.fnUntraced(function* (
+  headers: Record<string, string>
+) {
+  const context = yield* socketProtocol(headers);
+
+  return yield* RpcClient.make(RetiredShellRpcs).pipe(
+    Effect.provideContext(context)
+  );
 });
 
 const upgradeStatus = (pathname: string, headers: Record<string, string>) =>
@@ -243,6 +268,29 @@ layer(TestServer, { excludeTestServices: true })("the /ws socket", (it) => {
       assert.notInstanceOf(error, Unavailable);
       assert.notInstanceOf(error, Internal);
     })
+  );
+
+  it.effect(
+    "refuses a shelf command an older build queued, and keeps the socket serving",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* connectRetired(caddyHeaders);
+
+        const refused = yield* Effect.exit(
+          client["shell.dispatch"](
+            RetiredSettle.make({
+              commandId: "01890a5d-ac96-774b-bcce-b302099a0000",
+              threadId: "01890a5d-ac96-774b-bcce-b302099a8057",
+            })
+          )
+        );
+
+        assert.isTrue(Exit.isFailure(refused));
+        assert.strictEqual(
+          (yield* client["session.hello"]()).protocol,
+          PROTOCOL_VERSION
+        );
+      })
   );
 
   it.effect(

@@ -278,7 +278,6 @@ export interface RouteIo {
     id: PiConversationId
   ) => Promise<ConversationHandle | undefined>;
   readonly commitDocs: (change: (tx: Tx) => Promise<void>) => Promise<void>;
-  readonly offered: () => void;
 }
 
 export const placedMemoOf = (approvalId: string) =>
@@ -293,8 +292,6 @@ export interface Route {
   readonly question: string;
   readonly windowMillis: number;
   readonly settled: Promise<unknown>;
-  readonly offerHalted: boolean;
-  readonly freshId: boolean;
 }
 
 type RaceEnd = "answered" | "escalated" | "ended" | "idle" | "window" | "cut";
@@ -464,7 +461,7 @@ export const routeQuestion = async (
       return;
     }
 
-    if (Option.isSome(halt) && !route.offerHalted) {
+    if (Option.isSome(halt)) {
       held.halted = true;
 
       await escalateIn(tx, {
@@ -492,9 +489,10 @@ export const routeQuestion = async (
   const submission = await conversation?.submit(
     {
       type: "input",
-      requestId: route.freshId
-        ? `${SubagentRequestIds.question(route.childThreadId, route.approvalId)}-${String(io.now())}`
-        : SubagentRequestIds.question(route.childThreadId, route.approvalId),
+      requestId: SubagentRequestIds.question(
+        route.childThreadId,
+        route.approvalId
+      ),
       content: renderQuestion(route.description, route.question),
       whenBusy: "followUp",
     },
@@ -508,7 +506,6 @@ export const routeQuestion = async (
   }
 
   decided("offered-to-parent");
-  io.offered();
 
   const race = new AbortController();
 

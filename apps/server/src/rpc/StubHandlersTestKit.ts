@@ -50,19 +50,12 @@ export const stubHandlers = {
   "spend.get": unary("spend.get"),
   "budget.declare": unary("budget.declare"),
   "budget.get": unary("budget.get"),
-  "providers.login.start": stream("providers.login.start"),
-  "providers.login.cancel": unary("providers.login.cancel"),
-  "providers.logout": unary("providers.logout"),
   "goal.setCriteria": unary("goal.setCriteria"),
   "goal.mark": unary("goal.mark"),
   "workflow.stop": unary("workflow.stop"),
   "workflow.stopNode": unary("workflow.stopNode"),
   "workflow.list": unary("workflow.list"),
   "workflow.eventStatus": unary("workflow.eventStatus"),
-  "reach.list": unary("reach.list"),
-  "artifact.revoke": unary("artifact.revoke"),
-  "portal.close": unary("portal.close"),
-  "portal.start": unary("portal.start"),
 } as const;
 
 export const StubHandlers = CairnRpcs.toLayer(

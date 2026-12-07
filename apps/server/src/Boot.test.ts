@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { ProjectId, RunId } from "@cairn/protocol/Ids";
 import type { ThreadId } from "@cairn/protocol/Ids";
+import { PROTOCOL_VERSION } from "@cairn/protocol/Rpc";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it, layer } from "@effect/vitest";
 import {
@@ -50,8 +51,6 @@ import { isolatePiSetup } from "./models/PiConfigTestKit.ts";
 import { SettingsStore } from "./models/SettingsStore.ts";
 import { PiHost } from "./pi-host/PiHost.ts";
 import { PushLayer } from "./push/PushLayer.ts";
-import { ReachServices } from "./reach/ReachLayer.ts";
-import { ReachMachine, ReachServicesTest } from "./reach/ReachTestKit.ts";
 import { SessionHello } from "./rpc/SessionHandlers.ts";
 import { EventSink } from "./shell/EventSink.ts";
 import { ProjectorSignals } from "./shell/ProjectorSignals.ts";
@@ -220,12 +219,7 @@ const GatedApp = Layer.mergeAll(
   Layer.provideMerge(SpendLedger.layerNoDeps),
   Layer.provideMerge(PushLayer),
   Layer.provide(SettingsStore.layerNoDeps),
-  Layer.provideMerge(
-    Layer.merge(
-      ReachServices.pipe(Layer.provide(ReachMachine.layerTest)),
-      ModelHealth.layerTest
-    )
-  ),
+  Layer.provideMerge(ModelHealth.layerTest),
   Layer.provideMerge(
     ShellLayer.pipe(
       Layer.provideMerge(ProjectorSignals.layer),
@@ -267,7 +261,7 @@ const upgradeStatus = Effect.gen(function* () {
     const request = http.request({
       host: "127.0.0.1",
       port,
-      path: "/ws?protocol=3",
+      path: `/ws?protocol=${PROTOCOL_VERSION}`,
       headers: {
         connection: "Upgrade",
         upgrade: "websocket",
@@ -354,7 +348,6 @@ const brainFor = (dataDir: string) =>
     Layer.provide(PiHost.layerEmpty),
     Layer.provide(ModelHealth.layerNoDeps),
     Layer.provide(SettingsStore.layerNoDeps),
-    Layer.provide(ReachServicesTest),
     Layer.provideMerge(
       ShellLayer.pipe(
         Layer.provideMerge(ProjectorSignals.layer),

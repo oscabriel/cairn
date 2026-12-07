@@ -9,14 +9,12 @@ import type { ShellStoreError } from "./ShellStoreError.ts";
 export interface ThreadRow {
   readonly shell: ThreadShell;
   readonly deletedAt: Option.Option<DateTime.Utc>;
-  readonly lastSnoozeWakeAt: Option.Option<DateTime.Utc>;
 }
 
 const OptionalMillis = Schema.OptionFromNullOr(Schema.DateTimeUtcFromMillis);
 
 const StoredThread = Schema.Struct({
   deleted_at: OptionalMillis,
-  last_snooze_wake_at: OptionalMillis,
   shell_json: Schema.fromJsonString(Schema.toCodecJson(ThreadShell)),
 });
 
@@ -29,7 +27,6 @@ const encodeShell = Schema.encodeEffect(
 const toRow = (stored: typeof StoredThread.Type): ThreadRow => ({
   shell: stored.shell_json,
   deletedAt: stored.deleted_at,
-  lastSnoozeWakeAt: stored.last_snooze_wake_at,
 });
 
 const millisOrNull = (value: Option.Option<DateTime.Utc>) =>
@@ -56,13 +53,6 @@ export class ThreadRows extends Context.Service<
       }>,
       limit: number
     ): Effect.Effect<ReadonlyArray<ThreadRow>, ShellStoreError>;
-    readonly nextSnoozeEnd: Effect.Effect<
-      Option.Option<DateTime.Utc>,
-      ShellStoreError
-    >;
-    snoozesEndedBy(
-      now: DateTime.Utc
-    ): Effect.Effect<ReadonlyArray<ThreadRow>, ShellStoreError>;
     write(row: ThreadRow): Effect.Effect<void, ShellStoreError>;
   }
 >()("cairn/server/shell/ThreadRows") {
@@ -73,14 +63,14 @@ export class ThreadRows extends Context.Service<
 
       const get = Effect.fn("ThreadRows.get")(function* (threadId: ThreadId) {
         const rows = yield* sql`
-            SELECT deleted_at, last_snooze_wake_at, shell_json FROM threads WHERE id = ${threadId}
+            SELECT deleted_at, shell_json FROM threads WHERE id = ${threadId}
           `.pipe(Effect.flatMap(decodeRows));
 
         return Option.map(Option.fromNullishOr(rows[0]), toRow);
       }, shellStoreFailure("ThreadRows.get"));
 
       const listLive = sql`
-        SELECT deleted_at, last_snooze_wake_at, shell_json FROM threads
+        SELECT deleted_at, shell_json FROM threads
         WHERE archived_at IS NULL AND deleted_at IS NULL
         ORDER BY created_at, id
       `.pipe(
@@ -94,7 +84,7 @@ export class ThreadRows extends Context.Service<
         projectId: ProjectId
       ) {
         const rows = yield* sql`
-            SELECT deleted_at, last_snooze_wake_at, shell_json FROM threads
+            SELECT deleted_at, shell_json FROM threads
             WHERE project_id = ${projectId} AND deleted_at IS NULL
             ORDER BY created_at, id
           `.pipe(Effect.flatMap(decodeRows));
@@ -112,7 +102,7 @@ export class ThreadRows extends Context.Service<
       ) {
         const rows = yield* Option.match(after, {
           onNone: () => sql`
-            SELECT deleted_at, last_snooze_wake_at, shell_json FROM threads
+            SELECT deleted_at, shell_json FROM threads
             WHERE project_id = ${projectId} AND deleted_at IS NULL AND archived_at IS NOT NULL
               AND json_extract(shell_json, '$.lineage') IS NULL
             ORDER BY archived_at DESC, id DESC
@@ -122,7 +112,7 @@ export class ThreadRows extends Context.Service<
             const at = DateTime.toEpochMillis(cursor.archivedAt);
 
             return sql`
-              SELECT deleted_at, last_snooze_wake_at, shell_json FROM threads
+              SELECT deleted_at, shell_json FROM threads
               WHERE project_id = ${projectId} AND deleted_at IS NULL AND archived_at IS NOT NULL
                 AND json_extract(shell_json, '$.lineage') IS NULL
                 AND (archived_at < ${at} OR (archived_at = ${at} AND id < ${cursor.threadId}))
@@ -135,47 +125,13 @@ export class ThreadRows extends Context.Service<
         return rows.map(toRow);
       }, shellStoreFailure("ThreadRows.listPrevious"));
 
-      const NextSnoozeEnd = Schema.Array(
-        Schema.Struct({
-          next: Schema.OptionFromNullOr(Schema.DateTimeUtcFromMillis),
-        })
-      );
-
-      const decodeNextSnoozeEnd = Schema.decodeUnknownEffect(NextSnoozeEnd);
-
-      const nextSnoozeEnd = sql`
-        SELECT MIN(snoozed_until) AS next FROM threads
-        WHERE snoozed_until IS NOT NULL AND archived_at IS NULL AND deleted_at IS NULL
-      `.pipe(
-        Effect.flatMap(decodeNextSnoozeEnd),
-        Effect.map((rows) =>
-          Option.flatMap(Option.fromNullishOr(rows[0]), (row) => row.next)
-        ),
-        shellStoreFailure("ThreadRows.nextSnoozeEnd"),
-        Effect.withSpan("ThreadRows.nextSnoozeEnd")
-      );
-
-      const snoozesEndedBy = Effect.fn("ThreadRows.snoozesEndedBy")(function* (
-        now: DateTime.Utc
-      ) {
-        const rows = yield* sql`
-            SELECT deleted_at, last_snooze_wake_at, shell_json FROM threads
-            WHERE snoozed_until IS NOT NULL AND snoozed_until <= ${DateTime.toEpochMillis(now)}
-              AND archived_at IS NULL AND deleted_at IS NULL
-            ORDER BY snoozed_until, id
-          `.pipe(Effect.flatMap(decodeRows));
-
-        return rows.map(toRow);
-      }, shellStoreFailure("ThreadRows.snoozesEndedBy"));
-
       const write = Effect.fn("ThreadRows.write")(function* (row: ThreadRow) {
         const { shell } = row;
         const shellJson = yield* encodeShell(shell);
 
         yield* sql`
             INSERT INTO threads (
-              id, project_id, created_at, updated_at, archived_at, deleted_at, snoozed_until,
-              last_snooze_wake_at, shell_json
+              id, project_id, created_at, updated_at, archived_at, deleted_at, shell_json
             )
             VALUES (
               ${shell.id},
@@ -184,8 +140,6 @@ export class ThreadRows extends Context.Service<
               ${DateTime.toEpochMillis(shell.updatedAt)},
               ${millisOrNull(shell.archivedAt)},
               ${millisOrNull(row.deletedAt)},
-              ${millisOrNull(shell.snoozedUntil)},
-              ${millisOrNull(row.lastSnoozeWakeAt)},
               ${shellJson}
             )
             ON CONFLICT (id) DO UPDATE SET
@@ -193,8 +147,6 @@ export class ThreadRows extends Context.Service<
               updated_at = excluded.updated_at,
               archived_at = excluded.archived_at,
               deleted_at = excluded.deleted_at,
-              snoozed_until = excluded.snoozed_until,
-              last_snooze_wake_at = excluded.last_snooze_wake_at,
               shell_json = excluded.shell_json
           `;
       }, shellStoreFailure("ThreadRows.write"));
@@ -204,8 +156,6 @@ export class ThreadRows extends Context.Service<
         listLive,
         listByProject,
         listPrevious,
-        nextSnoozeEnd,
-        snoozesEndedBy,
         write,
       });
     })

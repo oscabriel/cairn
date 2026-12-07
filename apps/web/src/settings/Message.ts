@@ -58,7 +58,6 @@ export const Message = UiSchema.TaggedEnum({
     message: Schema.String,
   },
 
-  SelectedAutoSettleDays: { value: Schema.String },
   SelectedTitleModel: { value: Schema.String },
   ToggledBridge: { isChecked: Schema.Boolean },
   SelectedGenerationCap: { value: Schema.String },

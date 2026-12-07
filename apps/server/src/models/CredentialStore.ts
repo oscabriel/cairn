@@ -6,38 +6,18 @@ import type {
   Credential,
   CredentialInfo,
   CredentialStore,
-  OAuthCredential,
 } from "@earendil-works/pi-ai";
 import { Option, Schema } from "effect";
 
 import { ANTHROPIC_PROVIDER, isOAuthToken } from "./AnthropicGuard.ts";
 
-export const CODEX_PROVIDER = "openai-codex";
-
-export const OAUTH_PROVIDERS: ReadonlySet<string> = new Set([CODEX_PROVIDER]);
-
-export interface OAuthCredentialSource {
-  readonly providers: ReadonlySet<string>;
-  readonly held: boolean;
-  readonly lockFailure: Option.Option<string>;
-  read(providerId: string): Promise<OAuthCredential | undefined>;
-  modify(
-    providerId: string,
-    update: (current: Credential | undefined) => Promise<Credential | undefined>
-  ): Promise<Credential | undefined>;
-  delete(providerId: string): Promise<void>;
-}
-
 export const HIDDEN_PROVIDERS: ReadonlySet<string> = new Set([
   ANTHROPIC_PROVIDER,
-  CODEX_PROVIDER,
+  "openai-codex",
 ]);
 
 export type CredentialRefusal =
   | "hidden_provider"
-  | "signed_out"
-  | "not_holder"
-  | "oauth_unavailable"
   | "oauth"
   | "not_literal"
   | "subscription_token"
@@ -141,41 +121,17 @@ export const judgeAuthFile = (text: string): ReadonlyArray<CredentialVerdict> =>
 export class CairnCredentialStore implements CredentialStore {
   readonly authPath: string;
 
-  readonly oauth: Option.Option<OAuthCredentialSource>;
-
-  constructor(
-    authPath: string,
-    oauth: Option.Option<OAuthCredentialSource> = Option.none()
-  ) {
+  constructor(authPath: string) {
     this.authPath = authPath;
-    this.oauth = oauth;
   }
 
   async entries(): Promise<ReadonlyArray<CredentialEntry>> {
     const verdicts = await this.verdicts();
 
-    const fromFile = verdicts
-      .map((verdict) => verdict.entry)
-      .filter((entry) => !OAUTH_PROVIDERS.has(entry.provider));
-
-    const own = await Promise.all(
-      [...OAUTH_PROVIDERS].map(async (provider): Promise<CredentialEntry> => ({
-        provider,
-        type: "oauth",
-        refusal: await this.oauthRefusal(provider),
-      }))
-    );
-
-    return [...fromFile, ...own];
+    return verdicts.map((verdict) => verdict.entry);
   }
 
   async read(providerId: string): Promise<Credential | undefined> {
-    if (OAUTH_PROVIDERS.has(providerId)) {
-      return Option.isSome(this.oauth)
-        ? await this.oauth.value.read(providerId)
-        : undefined;
-    }
-
     const verdicts = await this.verdicts();
 
     return Option.getOrUndefined(
@@ -191,76 +147,24 @@ export class CairnCredentialStore implements CredentialStore {
   async list(): Promise<ReadonlyArray<CredentialInfo>> {
     const verdicts = await this.verdicts();
 
-    const keys = verdicts
+    return verdicts
       .filter((verdict) => Option.isSome(verdict.credential))
       .map((verdict): CredentialInfo => ({
         providerId: verdict.entry.provider,
         type: "api_key",
       }));
-
-    const own = await Promise.all(
-      [...OAUTH_PROVIDERS].map(async (provider) => ({
-        provider,
-        signedIn: (await this.read(provider)) !== undefined,
-      }))
-    );
-
-    return [
-      ...keys,
-      ...own
-        .filter((found) => found.signedIn)
-        .map((found): CredentialInfo => ({
-          providerId: found.provider,
-          type: "oauth",
-        })),
-    ];
   }
 
-  async modify(
-    providerId: string,
-    update: (current: Credential | undefined) => Promise<Credential | undefined>
-  ): Promise<Credential | undefined> {
-    if (OAUTH_PROVIDERS.has(providerId) && Option.isSome(this.oauth)) {
-      return await this.oauth.value.modify(providerId, update);
-    }
-
+  async modify(providerId: string): Promise<Credential | undefined> {
     return await Promise.reject(new Error(this.readOnlyText(providerId)));
   }
 
   async delete(providerId: string): Promise<void> {
-    if (OAUTH_PROVIDERS.has(providerId) && Option.isSome(this.oauth)) {
-      await this.oauth.value.delete(providerId);
-
-      return;
-    }
-
     await Promise.reject(new Error(this.readOnlyText(providerId)));
   }
 
   private readOnlyText(providerId: string): string {
-    return OAUTH_PROVIDERS.has(providerId)
-      ? `CairnCredentialStore keeps no ${providerId} sign-in on this brain; only the brain that holds Cairn's OAuth lock does. Sign in from that brain's Settings.`
-      : `CairnCredentialStore is read-only: Cairn never writes ${this.authPath}. Add or change the key in pi (/login), then reload the brain's models.`;
-  }
-
-  private async oauthRefusal(
-    provider: string
-  ): Promise<Option.Option<CredentialRefusal>> {
-    if (Option.isNone(this.oauth)) {
-      return Option.some("not_holder");
-    }
-
-    if (Option.isSome(this.oauth.value.lockFailure)) {
-      return Option.some("oauth_unavailable");
-    }
-
-    if (!this.oauth.value.held) {
-      return Option.some("not_holder");
-    }
-
-    const credential = await this.oauth.value.read(provider);
-
-    return credential === undefined ? Option.some("signed_out") : Option.none();
+    return `CairnCredentialStore is read-only: Cairn never writes ${this.authPath}. Add or change the ${providerId} key in pi (/login), then reload the brain's models.`;
   }
 
   private async verdicts(): Promise<ReadonlyArray<CredentialVerdict>> {

@@ -26,11 +26,6 @@ import { isolatePiSetup } from "./models/PiConfigTestKit.ts";
 import { PiModelSource } from "./models/PiModelSource.ts";
 import { SettingsStore } from "./models/SettingsStore.ts";
 import { PiHost } from "./pi-host/PiHost.ts";
-import { Artifacts } from "./reach/Artifacts.ts";
-import { Portals } from "./reach/Portals.ts";
-import { PortalTools } from "./reach/PortalTools.ts";
-import { ReachLister } from "./reach/ReachLister.ts";
-import { judgePortalSettings, ReachMachine } from "./reach/ReachTestKit.ts";
 import { EventSink } from "./shell/EventSink.ts";
 import { ThreadRows } from "./shell/ThreadRows.ts";
 import { Subagents } from "./subagents/Subagents.ts";
@@ -76,10 +71,6 @@ const dataDir = mkdtempSync(path.join(os.tmpdir(), "cairn-composition-"));
 const Composed = MainLayer(
   withCatalog(FauxModels.layer({ tokensPerSecond: 50, settings: {} }))
 ).pipe(
-  Layer.provide(ReachMachine.layerTest),
-  Layer.provide(
-    judgePortalSettings("cairn-composition-portal-", 0, "/usr/bin:/bin")
-  ),
   Layer.provide(PiHost.layerEmpty),
   Layer.provide(BridgeProvider.layerOff),
   Layer.provide(ExecutorLink.layerDisabled),
@@ -103,10 +94,6 @@ const STATEFUL = [
   WorkflowPushes,
   BridgeCwd,
   ChildWorkspaces,
-  Artifacts,
-  Portals,
-  PortalTools,
-  ReachLister,
   Subagents,
   GoalBook,
   SpendLedger,

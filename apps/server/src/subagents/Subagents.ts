@@ -19,14 +19,9 @@ import type { CairnExtension } from "../brain/Extensions.ts";
 import { ChildDoc, isLinked, SubagentsDoc } from "../brain/SubagentDocs.ts";
 import {
   NO_SUBAGENT_CRASHES,
-  NO_SUBAGENT_FAULTS,
   SubagentCrashes,
-  SubagentFaults,
 } from "../brain/SubagentFaults.ts";
-import type {
-  SubagentCrashHooks,
-  SubagentFaultSet,
-} from "../brain/SubagentFaults.ts";
+import type { SubagentCrashHooks } from "../brain/SubagentFaults.ts";
 import { ModelHealth } from "../models/ModelHealth.ts";
 import { ModelSpecs } from "../models/ModelSpecs.ts";
 import { SettingsStore } from "../models/SettingsStore.ts";
@@ -147,7 +142,6 @@ const NO_WORKSPACES: ChildWorkspaceAccess = {
 };
 
 const build = (
-  faults: SubagentFaultSet,
   tuning: SubagentToolOptions,
   workspaces: ChildWorkspaceAccess,
   briefFaults: BriefFaultHooks,
@@ -161,7 +155,6 @@ const build = (
 
   const tasks: SubagentTasks = subagentTaskSet({
     run,
-    faults,
     childAgent: (typed) => child.agent(typed),
     workspaces,
     settleDelayMillis: tuning.settleDelayMillis,
@@ -176,15 +169,7 @@ const build = (
     crashAt: crashes.at,
   });
 
-  const tools = subagentToolSet(
-    faults,
-    tasks,
-    models,
-    run,
-    tuning,
-    crashes.at,
-    defaults
-  );
+  const tools = subagentToolSet(tasks, models, run, tuning, defaults);
 
   child.agent = childAgentOf(tools);
 
@@ -207,7 +192,6 @@ const build = (
 };
 
 export const subagentsExtension = (
-  faults: SubagentFaultSet,
   workspaces: ChildWorkspaceAccess,
   run: DurableRunner,
   tuning: SubagentToolOptions = DEFAULT_TOOL_OPTIONS,
@@ -219,7 +203,6 @@ export const subagentsExtension = (
 ): CairnExtension => ({
   order: ExtensionOrder.subagents,
   extension: build(
-    faults,
     tuning,
     workspaces,
     briefFaults,
@@ -232,7 +215,6 @@ export const subagentsExtension = (
 });
 
 const host = build(
-  NO_SUBAGENT_FAULTS,
   DEFAULT_TOOL_OPTIONS,
   NO_WORKSPACES,
   NO_BRIEF_FAULTS,
@@ -248,44 +230,41 @@ const hostTasks = host.tasks;
 
 export const nodeChildTools = nodeAgentOf(host.tools);
 
-export const answerBrief =
-  (faults: BriefFaultHooks) =>
-  async (
-    tx: Tx,
-    parent: ConversationId,
-    record: ApprovalRecord
-  ): Promise<void> => {
-    await hostTasks.briefAnswered(tx, parent, record);
-    faults.at("go-commit");
-  };
+export const answerBrief = async (
+  tx: Tx,
+  parent: ConversationId,
+  record: ApprovalRecord
+): Promise<void> => {
+  await hostTasks.briefAnswered(tx, parent, record);
+};
 
 export const steerReporter = (
   session: Pick<Session, "commit" | "snapshot">,
   conversationId: ConversationId,
   input: InputSubmissionDraft
-): Effect.Effect<boolean, DurableCallError> =>
+): Effect.Effect<void, DurableCallError> =>
   durable("subagents.steer", async (context) => {
     const link = await session.snapshot(ChildDoc, conversationId, context);
     const { requestId } = input;
 
     if (!isLinked(link) || requestId === undefined) {
-      return false;
+      return;
     }
 
     const parent = conversationOf(link.parentConversationId);
 
-    return await session.commit(async (tx) => {
+    await session.commit(async (tx) => {
       const registry = await tx.doc(SubagentsDoc, parent);
       const item = registry.items[link.key];
 
       if (item === undefined || item.inputs[requestId] !== undefined) {
-        return false;
+        return;
       }
 
       const live = await tx.doc(LiveDoc, conversationId);
 
       if (input.whenBusy === "reject" && live.run !== undefined) {
-        return false;
+        return;
       }
 
       await listParent(tx, parent);
@@ -320,8 +299,6 @@ export const steerReporter = (
 
       item.inputs[requestId] = taskId;
       item.status = "working";
-
-      return true;
     }, context);
   });
 
@@ -332,7 +309,6 @@ export class Subagents extends Context.Service<
   }
 >()("cairn/server/subagents/Subagents") {
   static readonly layerWith = (
-    faults: SubagentFaultSet,
     tuning: SubagentToolOptions = DEFAULT_TOOL_OPTIONS
   ) =>
     Layer.effect(
@@ -345,7 +321,6 @@ export class Subagents extends Context.Service<
 
         return Subagents.of({
           extension: subagentsExtension(
-            faults,
             workspaces,
             yield* durableRunner,
             tuning,
@@ -365,7 +340,6 @@ export class Subagents extends Context.Service<
   static readonly layer = Layer.effect(
     Subagents,
     Effect.gen(function* () {
-      const faults = yield* SubagentFaults;
       const briefFaults = yield* BriefFaults;
       const briefTtlMillis = yield* BriefTtl;
       const crashes = yield* SubagentCrashes;
@@ -377,7 +351,6 @@ export class Subagents extends Context.Service<
 
       return Subagents.of({
         extension: subagentsExtension(
-          faults,
           workspaces,
           yield* durableRunner,
           { ...DEFAULT_TOOL_OPTIONS, briefTtlMillis },

@@ -14,8 +14,6 @@ export const RepairOrder = {
   scratchFolders: 800,
   resumeLaunches: 900,
   checkpoints: 1000,
-  portalReconcile: 1100,
-  portalSweep: 1110,
   eventReactors: 1200,
 } as const;
 

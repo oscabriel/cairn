@@ -120,7 +120,7 @@ describe(scoreModelSearch, () => {
   it("rejects results when any query token does not match", () => {
     assert.isTrue(
       Option.isNone(
-        scoreModelSearch(model("codex", "Codex", "GPT-5 Codex"), "coplt op")
+        scoreModelSearch(model("openai", "OpenAI", "GPT-5"), "coplt op")
       )
     );
   });

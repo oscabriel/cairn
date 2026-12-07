@@ -65,7 +65,6 @@ const INSTALLED: ReadonlyArray<string> = [
   "cairn.goals",
   "cairn.bridge-cwd",
   "cairn-provider-request-log",
-  "cairn.reach",
   "cairn.pi-tools",
   "cairn.model-health",
   "cairn.models",
@@ -172,8 +171,6 @@ describe("the feature manifests", () => {
         "scratch folder repair",
         "resume interrupted launches",
         "checkpoint repair",
-        "portal reconcile",
-        "start portal sweep",
         "start event reactors",
       ]
     );
@@ -188,11 +185,7 @@ describe("the feature manifests", () => {
   it("close in list order, the reactors last", () => {
     assert.deepStrictEqual(
       shutdownHooks.map((hook) => hook.name),
-      [
-        "claude-bridge begin closing",
-        "stop portal sweep",
-        "stop event reactors",
-      ]
+      ["claude-bridge begin closing", "stop event reactors"]
     );
   });
 

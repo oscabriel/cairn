@@ -175,7 +175,7 @@ if want 1; then
   warn "The cost: a plan link you shared with someone else stops opening for them."
   note "Only you, by Tailscale identity, get a page. A LAN device, another person's device and a"
   note "tagged node get 403, and while the brain on 3774 is down, plans do not open either."
-  note "Not covered: exec.gneiss.run. This guard names plans and portal hosts only. Guarding"
+  note "Not covered: exec.gneiss.run. This guard names plans only. Guarding"
   note "Executor needs an exception for the docker bridge (its container calls itself from"
   note "172.17.0.x), so it stays a separate decision (review finding E-5)."
 
@@ -191,7 +191,7 @@ if want 1; then
 
   apply_edit() {
     local edit=$1 file=$2 next="$2.next"
-    if ! node ops/wizards/reach-edits.ts "$edit" "$file" "$next"; then
+    if ! node ops/wizards/caddy-edits.ts "$edit" "$file" "$next"; then
       rm -f "$next"
       warn "$edit: not applied (the reason is above)."
       return 1

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-import { Predicate, Result, Schema } from "effect";
+import { Result } from "effect";
 
 export interface Edited {
   readonly text: string;
@@ -22,8 +22,6 @@ export const WEBSOCKET_MATCHERS: ReadonlyArray<string> = [
 ];
 
 export const STREAM_CLOSE_DELAY = "5m";
-
-export const PORCH_PORTS: readonly [number, number] = [3100, 3699];
 
 const OWNER_MATCHER = "@cairn_owner_only";
 
@@ -153,8 +151,8 @@ export const ownerOnly = (
     const indent = childIndent(lines, start, end);
 
     const guard = [
-      `${indent}# Cairn (ADR 0038): artifacts and portals are the owner's alone. A site-level`,
-      `${indent}# forward_auth runs before every handle below, hand-written or porch's.`,
+      `${indent}# Cairn (ADR 0038): plans are the owner's alone. A site-level`,
+      `${indent}# forward_auth runs before every handle below.`,
       ownerMatcherLine(indent),
       `${indent}forward_auth ${OWNER_MATCHER} ${options.auth} {`,
       `${indent}\turi /_cairn/auth`,
@@ -173,85 +171,6 @@ export const ownerOnly = (
       ].join("\n"),
       notes: [`owner-only guard for plans.${DOMAIN} and *--*.${DOMAIN}`],
     };
-  });
-};
-
-export const renamePlans = (text: string): Result.Result<Edited, string> => {
-  const definition = /^(?<indent>\s*)@plans(?<rest>\s+host\s+plans\.\S+\s*)$/mu;
-  const handle = /^(?<indent>\s*)handle\s+@plans(?<rest>\s*\{\s*)$/mu;
-
-  if (!definition.test(text) && !handle.test(text)) {
-    return /@plans\b/u.test(text)
-      ? Result.fail(
-          "@plans appears in a form this edit does not know; rename it by hand"
-        )
-      : Result.succeed({ text, notes: ["no hand-written @plans matcher"] });
-  }
-
-  const renamed = text
-    .replace(definition, "$<indent>@owner_plans$<rest>")
-    .replace(handle, "$<indent>handle @owner_plans$<rest>");
-
-  if (/@plans\b/u.test(renamed)) {
-    return Result.fail(
-      "@plans is still used after the rename; rename it by hand"
-    );
-  }
-
-  return Result.succeed({
-    text: renamed,
-    notes: [
-      "@plans is now @owner_plans (porch's artifacts porch is named plans)",
-    ],
-  });
-};
-
-export const importPorch = (
-  text: string,
-  snippets: string
-): Result.Result<Edited, string> => {
-  const porches = `import ${snippets}/porches.caddy`;
-
-  if (text.includes(porches)) {
-    return Result.succeed({
-      text,
-      notes: ["porch's snippet already imported"],
-    });
-  }
-
-  const lines = splitLines(text);
-
-  return Result.flatMap(siteBlock(lines), ({ start, end }) => {
-    const indent = childIndent(lines, start, end);
-    let catchAll = -1;
-
-    for (let index = start + 1; index < end; index += 1) {
-      if (lines[index] === `${indent}handle {`) {
-        catchAll = index;
-      }
-    }
-
-    if (catchAll === -1) {
-      return Result.fail(`no catch-all "handle {" in the ${SITE} block`);
-    }
-
-    const imports = [
-      `${indent}# porch (ADR 0038): its porches and their dark page, after every hand-written handle.`,
-      `${indent}${porches}`,
-      `${indent}import ${snippets}/errors.caddy`,
-      "",
-    ];
-
-    return Result.succeed({
-      text: [
-        ...lines.slice(0, catchAll),
-        ...imports,
-        ...lines.slice(catchAll),
-      ].join("\n"),
-      notes: [
-        `porches.caddy and errors.caddy imported before line ${String(catchAll + 1)}`,
-      ],
-    });
   });
 };
 
@@ -337,117 +256,16 @@ export const streamCloseDelay = (
   });
 };
 
-export const composeMount = (
-  text: string,
-  snippets: string
-): Result.Result<Edited, string> => {
-  if (text.includes(`${snippets}:${snippets}`)) {
-    return Result.succeed({
-      text,
-      notes: ["the snippet folder is already mounted"],
-    });
-  }
+const EDITS = ["owner-only", "stream-close-delay"] as const;
 
-  const lines = splitLines(text);
-
-  const conf = lines.findIndex((line) =>
-    /^\s*-\s*["']?\.\/conf:\/etc\/caddy/u.test(line)
-  );
-
-  if (conf === -1) {
-    return Result.fail('no "- ./conf:/etc/caddy" volume line');
-  }
-
-  const indent =
-    /^(?<indent>\s*-\s*)/u.exec(lines[conf] ?? "")?.groups?.indent ??
-    "      - ";
-
-  return Result.succeed({
-    text: [
-      ...lines.slice(0, conf + 1),
-      `${indent}${snippets}:${snippets}:ro`,
-      ...lines.slice(conf + 1),
-    ].join("\n"),
-    notes: [`${snippets} mounted read-only beside ./conf`],
-  });
-};
-
-const PorchConfig = Schema.fromJsonString(
-  Schema.Record(Schema.String, Schema.Json)
-);
-
-const decodePorchConfig = Schema.decodeResult(PorchConfig);
-
-export const porchPorts = (text: string): Result.Result<Edited, string> =>
-  Result.flatMap(
-    Result.mapError(
-      decodePorchConfig(text),
-      (failure) => `porch's config is not JSON: ${failure.message}`
-    ),
-    (config) => {
-      const { ports } = config;
-
-      const current =
-        Predicate.isObject(ports) && !Array.isArray(ports) ? ports.range : null;
-
-      if (
-        Array.isArray(current) &&
-        current[0] === PORCH_PORTS[0] &&
-        current[1] === PORCH_PORTS[1]
-      ) {
-        return Result.succeed({
-          text,
-          notes: ["porch's port range is already 3100 to 3699"],
-        });
-      }
-
-      const next = {
-        ...config,
-        ports: { range: [PORCH_PORTS[0], PORCH_PORTS[1]] },
-      };
-
-      return Result.succeed({
-        text: `${JSON.stringify(next, null, "\t")}\n`,
-        notes: [
-          `porch's port range set to ${String(PORCH_PORTS[0])} to ${String(PORCH_PORTS[1])}`,
-        ],
-      });
-    }
-  );
-
-const EDITS = [
-  "owner-only",
-  "rename-plans",
-  "import",
-  "stream-close-delay",
-  "compose-mount",
-  "porch-ports",
-] as const;
-
-const run = (edit: string, text: string, snippets: string) => {
+const run = (edit: string, text: string) => {
   switch (edit) {
     case "owner-only": {
       return ownerOnly(text);
     }
 
-    case "rename-plans": {
-      return renamePlans(text);
-    }
-
-    case "import": {
-      return importPorch(text, snippets);
-    }
-
     case "stream-close-delay": {
       return streamCloseDelay(text);
-    }
-
-    case "compose-mount": {
-      return composeMount(text, snippets);
-    }
-
-    case "porch-ports": {
-      return porchPorts(text);
     }
 
     default: {
@@ -457,25 +275,17 @@ const run = (edit: string, text: string, snippets: string) => {
 };
 
 if (import.meta.main) {
-  const { positionals, values } = parseArgs({
-    allowPositionals: true,
-    options: { snippets: { type: "string", default: "" } },
-  });
+  const { positionals } = parseArgs({ allowPositionals: true });
 
   const [edit = "", input = "", output = ""] = positionals;
-  const needsSnippets = edit === "import" || edit === "compose-mount";
 
-  if (
-    input === "" ||
-    output === "" ||
-    (needsSnippets && values.snippets === "")
-  ) {
+  if (input === "" || output === "") {
     process.stderr.write(
-      "usage: node ops/wizards/reach-edits.ts <edit> <in> <out> [--snippets <dir>]\n"
+      "usage: node ops/wizards/caddy-edits.ts <edit> <in> <out>\n"
     );
     process.exitCode = 2;
   } else {
-    const result = run(edit, readFileSync(input, "utf-8"), values.snippets);
+    const result = run(edit, readFileSync(input, "utf-8"));
 
     if (Result.isFailure(result)) {
       process.stderr.write(`${edit}: ${result.failure}\n`);

@@ -2,17 +2,11 @@ import { Result } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
-  composeMount,
-  importPorch,
   ownerMatcherLine,
   ownerOnly,
-  porchPorts,
-  renamePlans,
   streamCloseDelay,
-} from "./reach-edits.ts";
-import type { Edited } from "./reach-edits.ts";
-
-const SNIPPETS = "/home/u/.config/porchlight/caddy";
+} from "./caddy-edits.ts";
+import type { Edited } from "./caddy-edits.ts";
 
 const LIVE_CADDYFILE = `{
 	email owner@example.com
@@ -75,18 +69,6 @@ const LIVE_CADDYFILE = `{
 }
 `;
 
-const COMPOSE = `services:
-  caddy:
-    build: .
-    container_name: caddy
-    network_mode: host
-    volumes:
-      - ./conf:/etc/caddy:ro
-      - caddy_data:/data
-volumes:
-  caddy_data:
-`;
-
 const ok = (result: Result.Result<Edited, string>) => {
   if (Result.isFailure(result)) {
     throw new Error(result.failure);
@@ -96,15 +78,10 @@ const ok = (result: Result.Result<Edited, string>) => {
 };
 
 const allEdits = (text: string) =>
-  ok(
-    streamCloseDelay(
-      ok(importPorch(ok(renamePlans(ok(ownerOnly(text)).text)).text, SNIPPETS))
-        .text
-    )
-  ).text;
+  ok(streamCloseDelay(ok(ownerOnly(text)).text)).text;
 
-describe("reach Caddyfile edits", () => {
-  it("guards plans and every portal name at the site level, first in the block", () => {
+describe("Caddyfile edits", () => {
+  it("guards plans at the site level, first in the block", () => {
     const { text } = ok(ownerOnly(LIVE_CADDYFILE));
     const lines = text.split("\n");
     const site = lines.indexOf("*.gneiss.run {");
@@ -134,23 +111,6 @@ describe("reach Caddyfile edits", () => {
     ]);
     expect(text).toBe(old.replace(legacy, () => ownerMatcherLine("\t")));
     expect(ok(ownerOnly(text)).text).toBe(text);
-  });
-
-  it("renames the hand-written @plans and leaves no @plans behind", () => {
-    const { text } = ok(renamePlans(LIVE_CADDYFILE));
-
-    expect(text).toContain("\t@owner_plans host plans.gneiss.run\n");
-    expect(text).toContain("\thandle @owner_plans {\n");
-    expect(text).not.toMatch(/@plans\b/u);
-  });
-
-  it("imports porch's snippet just above the final catch-all", () => {
-    const { text } = ok(importPorch(LIVE_CADDYFILE, SNIPPETS));
-
-    expect(text).toContain(
-      `\timport ${SNIPPETS}/porches.caddy\n\timport ${SNIPPETS}/errors.caddy\n\n\thandle {\n\t\trespond "Service not found" 404`
-    );
-    expect(text).not.toContain("fallback.caddy");
   });
 
   it("adds stream_close_delay to the WebSocket proxies only", () => {
@@ -189,48 +149,5 @@ describe("reach Caddyfile edits", () => {
 
   it("refuses when an anchor is missing", () => {
     expect(Result.isFailure(ownerOnly("example.com {\n}\n"))).toBeTruthy();
-    expect(
-      Result.isFailure(
-        importPorch("*.gneiss.run {\n\trespond 404\n}\n", SNIPPETS)
-      )
-    ).toBeTruthy();
-    expect(
-      Result.isFailure(
-        renamePlans("*.gneiss.run {\n\troute @plans {\n\t}\n}\n")
-      )
-    ).toBeTruthy();
-  });
-});
-
-describe("reach compose and porch config edits", () => {
-  it("mounts the snippet folder read-only beside ./conf, once", () => {
-    const { text } = ok(composeMount(COMPOSE, SNIPPETS));
-
-    expect(text).toContain(
-      `      - ./conf:/etc/caddy:ro\n      - ${SNIPPETS}:${SNIPPETS}:ro\n      - caddy_data:/data`
-    );
-    expect(ok(composeMount(text, SNIPPETS)).text).toBe(text);
-    expect(
-      Result.isFailure(composeMount("services: {}\n", SNIPPETS))
-    ).toBeTruthy();
-  });
-
-  it("sets porch's port range and keeps the rest of its config", () => {
-    const config = JSON.stringify({
-      artifacts: "/home/u/Developer/agent-artifacts",
-      domain: "gneiss.run",
-      ports: { range: [3001, 3999] },
-      proxy: { kind: "caddy", reload: "true" },
-    });
-
-    const { text } = ok(porchPorts(config));
-
-    expect(JSON.parse(text)).toStrictEqual({
-      artifacts: "/home/u/Developer/agent-artifacts",
-      domain: "gneiss.run",
-      ports: { range: [3100, 3699] },
-      proxy: { kind: "caddy", reload: "true" },
-    });
-    expect(ok(porchPorts(text)).text).toBe(text);
   });
 });

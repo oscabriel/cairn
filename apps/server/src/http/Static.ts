@@ -32,6 +32,7 @@ export const contentSecurityPolicy = (origin: string) =>
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self'",
+    "style-src-attr 'unsafe-inline'",
     "img-src 'self' blob: data:",
     "font-src 'self'",
     `connect-src 'self' ${origin.replace(/^http/u, "ws")}`,

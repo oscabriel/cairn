@@ -121,6 +121,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(cairn-mo
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
   --thread-details-panel-width: 17.5rem;
+  --font-size-prompt: 14px;
+  --font-size-code: 13px;
+  --diffs-font-size: 13px;
   --font-size-prompt-touch: max(var(--font-size-prompt, 1rem), 16px);
   --workspace-gutter: 0.75rem;
   --workspace-gutter-start: calc(
@@ -1565,6 +1568,18 @@ body {
   font-family: var(--font-sans);
   margin: 0;
   padding: 0;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
 }
 
 html,

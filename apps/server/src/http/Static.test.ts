@@ -88,6 +88,10 @@ describe("the static routes", () => {
         page.headers["content-security-policy"] ?? "",
         "frame-ancestors 'none'"
       );
+      assert.include(
+        page.headers["content-security-policy"] ?? "",
+        "style-src 'self'; style-src-attr 'unsafe-inline';"
+      );
       assert.strictEqual(
         page.headers["cross-origin-opener-policy"],
         "same-origin"

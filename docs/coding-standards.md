@@ -230,7 +230,6 @@ export class TurnStarter extends Context.Service<
 ## Ports from other repos
 
 - **S64.** Port functionality and intent, not lines. Read the source to understand it, then write new code to these standards and Cairn's architecture: our services, schemas, errors and names.
-- **S65.** Record every file that draws on another repo in `THIRD_PARTY_NOTICES.md` at the repository root, in the same change: the Cairn file, the source repo, the path and the commit. When the source is MIT, the entry carries its copyright line and permission notice. A repo with no license (cf-workflow-pool, effect-harness) supplies ideas only: no text, but still named there. The file itself starts with its imports, with no header; this replaces the header comment the rule once asked for.
 
 ## Names instead of comments
 

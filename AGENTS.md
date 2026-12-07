@@ -45,7 +45,7 @@ Check a change with `pnpm check`, and UI in a real browser. Do not add a test th
 ## Code
 
 - `docs/coding-standards.md` is the standard. Effect's own conventions win every conflict.
-- Code drawn from another repo is a port of intent: rewrite it to our standards, and record it in `THIRD_PARTY_NOTICES.md` at the repo root: the source repo, path and commit, plus the MIT notice when the source is MIT. t3code is pinned at `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92`, the commit of the `t3code-nightly-bin` build installed on the Beelink, which ports cite. Its sparse clone lives at `~/Developer/clones/github.com/pingdotgg/t3code`; missing paths come from `git show fe27e8e3:<path>`.
+- Code drawn from another repo is a port of intent: rewrite it to our standards. t3code is pinned at `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92`, the commit of the `t3code-nightly-bin` build installed on the Beelink, which ports cite. Its sparse clone lives at `~/Developer/clones/github.com/pingdotgg/t3code`; missing paths come from `git show fe27e8e3:<path>`.
 - Code carries no comments, and none are to be added (coding standard S69). Only lint disables without a reason, shebangs and the like remain; meaning lives in names, types and tests.
 - Versions that move together are pinned once, in the `pnpm-workspace.yaml` catalog: `effect` with every `@effect/*` package; oxlint, oxlint-tsgolint, `@oxlint/plugins`, TypeScript and `@effect/tsgo`; the `@earendil-works/*` packages; the Agent SDK with its bundled `claude`.
 - A test's time limit is `testLimit(...)` from `apps/server/src/EventuallyTestKit.ts`, never a raw number (lint: `no-raw-test-limit`).

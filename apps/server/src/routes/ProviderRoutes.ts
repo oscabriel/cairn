@@ -5,7 +5,11 @@ import {
 } from "@cairn/domain/aggregates/ProviderAccount";
 import { AccountId } from "@cairn/domain/Ids";
 import { HttpUrl, ProviderKind, Title } from "@cairn/domain/Types";
-import type { ModelSpec, ProviderAuthKind } from "@cairn/domain/Types";
+import type {
+  CredentialSource,
+  ModelSpec,
+  ProviderAuthKind,
+} from "@cairn/domain/Types";
 import {
   descriptorOf,
   PROVIDER_DESCRIPTORS,
@@ -50,11 +54,18 @@ export const OAuthCallbackRequest = Schema.Struct({
   label: Schema.optionalKey(Title),
 });
 
+const isKeyless = (provider: ProviderKind, apiKey: string): boolean => {
+  const need = descriptorOf(provider).credential;
+
+  return need === "none" || (need === "optional" && apiKey.trim().length === 0);
+};
+
 interface Connection {
   readonly provider: ProviderKind;
   readonly label: Title;
   readonly authKind: ProviderAuthKind;
-  readonly secret: ProviderSecret;
+  readonly source: CredentialSource;
+  readonly secret: Option.Option<ProviderSecret>;
   readonly keyPrefix: Option.Option<string>;
   readonly baseUrl: Option.Option<typeof HttpUrl.Type>;
   readonly probe: boolean;
@@ -83,7 +94,10 @@ export const makeProviderRoutes = Effect.gen(function* () {
       `acct-${connection.provider}-${hexOf(yield* random.randomBytes(4))}`
     );
 
-    yield* vault.setProvider(accountId, connection.secret);
+    if (Option.isSome(connection.secret)) {
+      yield* vault.setProvider(accountId, connection.secret.value);
+    }
+
     yield* access.run(
       Effect.gen(function* () {
         const accounts = yield* ProviderAccount;
@@ -94,7 +108,7 @@ export const makeProviderRoutes = Effect.gen(function* () {
             provider: connection.provider,
             label: connection.label,
             authKind: connection.authKind,
-            source: "vault",
+            source: connection.source,
             keyPrefix: connection.keyPrefix,
             baseUrl: connection.baseUrl,
           })
@@ -169,6 +183,24 @@ export const makeProviderRoutes = Effect.gen(function* () {
         );
       }
 
+      const label =
+        body.value.label ?? Title.make(descriptorOf(body.value.provider).label);
+      const baseUrl = Option.fromUndefinedOr(body.value.baseUrl);
+      const probe = body.value.probe ?? false;
+
+      if (isKeyless(body.value.provider, body.value.apiKey)) {
+        return yield* answer({
+          provider: body.value.provider,
+          label,
+          authKind: "custom",
+          source: "custom",
+          secret: Option.none(),
+          keyPrefix: Option.none(),
+          baseUrl,
+          probe,
+        });
+      }
+
       const key = Redacted.make(body.value.apiKey);
       const refusal = refuseApiKey(body.value.provider, key);
 
@@ -178,14 +210,13 @@ export const makeProviderRoutes = Effect.gen(function* () {
 
       return yield* answer({
         provider: body.value.provider,
-        label:
-          body.value.label ??
-          Title.make(descriptorOf(body.value.provider).label),
+        label,
         authKind: "api",
-        secret: { _tag: "ApiKey", key },
+        source: "vault",
+        secret: Option.some({ _tag: "ApiKey", key }),
         keyPrefix: keyPrefixOf(key),
-        baseUrl: Option.fromUndefinedOr(body.value.baseUrl),
-        probe: body.value.probe ?? false,
+        baseUrl,
+        probe,
       });
     })
   );
@@ -257,12 +288,13 @@ export const makeProviderRoutes = Effect.gen(function* () {
             body.value.label ??
             Title.make(descriptorOf(body.value.provider).label),
           authKind: "oauth",
-          secret: {
+          source: "vault",
+          secret: Option.some({
             _tag: "OAuth",
             accessToken,
             refreshToken: Redacted.make(body.value.refreshToken),
             expiresAt: DateTime.makeUnsafe(body.value.expiresAt),
-          },
+          }),
           keyPrefix: Option.none(),
           baseUrl: Option.none(),
           probe: true,

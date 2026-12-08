@@ -157,7 +157,12 @@ const login = Effect.fn("AuthCommands.login")(function* (
     });
   }
 
-  const key = yield* secretOf(parsed, "key", "key-env", Option.none());
+  const keyed =
+    Option.isSome(optionOf(parsed, "key")) ||
+    Option.isSome(optionOf(parsed, "key-env"));
+  const key = keyed
+    ? yield* secretOf(parsed, "key", "key-env", Option.none())
+    : Redacted.make("");
   const label = yield* decodeOption(
     parsed,
     "label",

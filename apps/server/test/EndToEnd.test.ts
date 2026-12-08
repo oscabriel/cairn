@@ -371,6 +371,54 @@ describe("Cairn end to end", () => {
   );
 
   it.live(
+    "connects a provider that needs no key and refuses an empty key where one is required",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-keyless-");
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Keyless laptop");
+        const bridge = yield* postJson(
+          `${brain.server.baseUrl}/api/providers/connect`,
+          { provider: "claude-bridge", apiKey: "" },
+          bearer(device.token)
+        );
+        const keyed = yield* postJson(
+          `${brain.server.baseUrl}/api/providers/connect`,
+          { provider: "openrouter", apiKey: "" },
+          bearer(device.token)
+        );
+        const { accountId } = yield* Schema.decodeUnknownEffect(Connected)(
+          bridge.body
+        );
+        const settings = yield* eventually(
+          "the bridge in SettingsView",
+          withApi(brain, device.token, (api) =>
+            api.SettingsView.get(BRAIN_KEY)
+          ),
+          (found) =>
+            found !== null &&
+            found.providers.some((line) => line.accountId === accountId)
+        );
+        const vaulted = yield* brain.server.vault.provider(accountId);
+
+        yield* brain.stop;
+
+        expect({
+          bridge: bridge.status,
+          keyed: keyed.status,
+          accounts: settings?.providers.map((line) => line.account._tag),
+          vaulted: Option.isSome(vaulted),
+        }).toStrictEqual({
+          bridge: 200,
+          keyed: 400,
+          accounts: ["Connected"],
+          vaulted: false,
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
     "runs real Pi turns on a project thread, records spend and streams the transcript",
     () =>
       Effect.gen(function* () {

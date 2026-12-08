@@ -1,0 +1,17 @@
+[Unit]
+Description=Cairn brain
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@NODE_PATH@ @CAIRN_ENTRYPOINT@ up --data-dir @CAIRN_DATA_DIR@
+Environment=CAIRN_DATA_DIR=@CAIRN_DATA_DIR@
+EnvironmentFile=-@CAIRN_ENV_FILE@
+Restart=on-failure
+RestartSec=5
+UMask=0077
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

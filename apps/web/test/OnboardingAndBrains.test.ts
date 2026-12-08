@@ -1,0 +1,770 @@
+import { AccountId, BrainId, ProjectId } from "@cairn/domain/Ids";
+import type {
+  ProjectRow,
+  ShellSidebar,
+  SidebarProject,
+} from "@cairn/domain/views/ShellSidebarView";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Exit, Layer, Option, Queue } from "effect";
+import { Component } from "effect/ui";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
+import { Locator } from "effect/ui/testing";
+
+import { App, AppMessage } from "../src/App.ts";
+import { BrainCatalog, formatPairingUri } from "../src/domain/BrainCatalog.ts";
+import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
+import { formatRoute, Route } from "../src/domain/Route.ts";
+import {
+  AddBrainDialogEvents,
+  AddBrainDialogNoDeps,
+} from "../src/features/brains/AddBrainDialog.ts";
+import type { BrainLine } from "../src/features/brains/BrainSwitcher.ts";
+import {
+  BrainBubble,
+  BrainBubbleEvents,
+  BrainBubbleNoDeps,
+  BrainSwitcherEvents,
+  BrainSwitcherNoDeps,
+} from "../src/features/brains/BrainSwitcher.ts";
+import {
+  PairFormEvents,
+  PairFormNoDeps,
+} from "../src/features/brains/PairForm.ts";
+import {
+  OnboardingEvents,
+  OnboardingWizardNoDeps,
+} from "../src/features/onboarding/OnboardingWizard.ts";
+import {
+  AddProjectEvents,
+  AddProjectFormForBrain,
+} from "../src/features/projects/AddProjectForm.ts";
+import {
+  ProviderConnectEvents,
+  ProviderConnectFormNoDeps,
+} from "../src/features/providers/ProviderConnectForm.ts";
+import {
+  ShellFrame,
+  ShellFrameEvents,
+  ShellFrameNoDeps,
+} from "../src/features/shell/ShellFrame.ts";
+import {
+  ConnectBrains,
+  PairBrain,
+  ProbeBrain,
+  SelectBrain,
+} from "../src/queries/BrainCommands.ts";
+import type { BrainProbe } from "../src/queries/BrainCommands.ts";
+import { LoadClient, NavigateTo } from "../src/queries/ClientCommands.ts";
+import { ConnectionSupervisor } from "../src/queries/ConnectionSupervisor.ts";
+import type { Dial, SeenRequest } from "./FakeBrain.ts";
+import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
+import { BRAIN_A, BRAIN_B, viewOf } from "./Fixtures.ts";
+
+const button = (name: string) => HtmlLocator.role("button", { name });
+const textbox = (name: string) => HtmlLocator.role("textbox", { name });
+const slot = (name: string) => Locator.attr("data-slot", name);
+
+const lineOf = (
+  brainId: BrainId,
+  name: string,
+  state: BrainLine["state"] = "live",
+  generation = 1
+): BrainLine => ({
+  brainId,
+  name,
+  url: `https://${name.toLowerCase()}.example`,
+  state,
+  problem:
+    state === "reconnecting" ? Option.some("unreachable") : Option.none(),
+  generation,
+});
+
+const BRAIN_C = BrainId.make("brain-shed");
+
+const ATTIC = lineOf(BRAIN_A, "Attic");
+const CELLAR = lineOf(BRAIN_B, "Cellar");
+
+const probeOf = (
+  url: string,
+  code: Option.Option<string>,
+  authMode = "device"
+): BrainProbe => ({
+  url: urlOf(url),
+  code,
+  expectedBrainId: Option.none(),
+  descriptor: {
+    brainId: BRAIN_B,
+    name: "Cellar",
+    protocolVersion: 3,
+    authMode,
+    authModes: [authMode],
+    pairingEnabled: true,
+    version: "0.0.0-test",
+  },
+});
+
+describe("the first-run wizard", () => {
+  it.effect("pairs, connects a provider, adds a project and finishes", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(OnboardingWizardNoDeps, { brains: [] });
+      const garden = ProjectId.make("project-garden");
+
+      s.expect(Locator.text("Step 1 of 3"))
+        .toExist()
+        .expect(HtmlLocator.role("heading", { name: "Connect your brain" }))
+        .toExist()
+        .childEmit(
+          PairFormNoDeps,
+          "onboarding-pair",
+          PairFormEvents.Paired({ brainId: BRAIN_A, name: "Attic" })
+        )
+        .expect(Locator.text("Step 2 of 3"))
+        .toExist()
+        .expect(
+          Locator.text(
+            "Attic is paired. Give it a model to think with, or skip and connect one later in Settings."
+          )
+        )
+        .toExist()
+        .childEmit(
+          ProviderConnectFormNoDeps,
+          `onboarding-provider:${BRAIN_A}`,
+          ProviderConnectEvents.Connected({
+            accountId: AccountId.make("account-go"),
+          })
+        )
+        .expect(Locator.text("Step 3 of 3"))
+        .toExist()
+        .expect(Locator.text("Attic: Connecting"))
+        .toExist()
+        .props({ brains: [ATTIC] })
+        .expect(Locator.text("Attic: Connecting"))
+        .toBeAbsent()
+        .childEmit(
+          AddProjectFormForBrain,
+          `onboarding-project:${BRAIN_A}:1`,
+          AddProjectEvents.Added({ projectId: garden })
+        )
+        .emitted(
+          OnboardingEvents.Finished({
+            brainId: BRAIN_A,
+            projectId: Option.some(garden),
+          })
+        );
+    })
+  );
+
+  it.effect("lets every optional step be skipped", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(OnboardingWizardNoDeps, {
+        brains: [ATTIC],
+      });
+
+      s.childEmit(
+        PairFormNoDeps,
+        "onboarding-pair",
+        PairFormEvents.Paired({ brainId: BRAIN_A, name: "Attic" })
+      )
+        .click(button("Skip for now"))
+        .expect(Locator.text("Step 3 of 3"))
+        .toExist()
+        .click(button("Skip and open Cairn"))
+        .emitted(
+          OnboardingEvents.Finished({
+            brainId: BRAIN_A,
+            projectId: Option.none(),
+          })
+        );
+    })
+  );
+});
+
+describe("pairing a brain", () => {
+  it.effect("finds a brain by address, then pairs with its code", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+
+      s.click(button("Find brain"))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("Enter the brain's address or paste a pairing link.")
+        .type(textbox("Brain address"), "https://cellar.example")
+        .click(button("Find brain"))
+        .expectExact(ProbeBrain);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        address: "https://cellar.example",
+      });
+
+      s.resolve(ProbeBrain, probeOf("https://cellar.example", Option.none()))
+        .expect(slot("brain-probe"))
+        .toHaveText(
+          `NameCellarBrain id${BRAIN_B}Addresshttps://cellar.exampleSign indevice`
+        )
+        .expect(textbox("Pairing code"))
+        .toHaveValue("")
+        .click(button("Pair"))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(
+          "Enter the pairing code the brain shows under Settings, Devices."
+        )
+        .type(textbox("Pairing code"), "CELLAR-1")
+        .click(button("Pair"))
+        .expectExact(PairBrain);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        url: urlOf("https://cellar.example"),
+        code: "CELLAR-1",
+        label: "Web browser",
+      });
+
+      s.resolve(PairBrain, { brainId: BRAIN_B, name: "Cellar", state: "live" })
+        .emitted(PairFormEvents.Paired({ brainId: BRAIN_B, name: "Cellar" }))
+        .expect(textbox("Brain address"))
+        .toHaveValue("");
+    })
+  );
+
+  it.effect("takes the code from a cairn://pair link", () =>
+    Effect.gen(function* () {
+      const link = formatPairingUri({
+        url: "https://cellar.example",
+        code: "CELLAR-1",
+        brainId: Option.some(BRAIN_B),
+        name: Option.some("Cellar"),
+      });
+      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+
+      s.type(textbox("Brain address"), link)
+        .click(button("Find brain"))
+        .expectExact(ProbeBrain);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, { address: link });
+
+      s.resolve(
+        ProbeBrain,
+        probeOf("https://cellar.example", Option.some("CELLAR-1"))
+      )
+        .expect(textbox("Pairing code"))
+        .toHaveValue("CELLAR-1")
+        .click(button("Pair"))
+        .expectExact(PairBrain);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        url: urlOf("https://cellar.example"),
+        code: "CELLAR-1",
+        label: "Web browser",
+      });
+
+      s.resolve(PairBrain, {
+        brainId: BRAIN_B,
+        name: "Cellar",
+        state: "live",
+      }).emitted(PairFormEvents.Paired({ brainId: BRAIN_B, name: "Cellar" }));
+    })
+  );
+
+  it.effect("connects directly to a brain that trusts its network", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+
+      s.type(textbox("Brain address"), "http://cellar.local")
+        .click(button("Find brain"))
+        .resolve(
+          ProbeBrain,
+          probeOf("http://cellar.local", Option.none(), "local")
+        )
+        .expect(button("Connect directly"))
+        .toExist()
+        .click(button("Change address"))
+        .expect(textbox("Brain address"))
+        .toExist();
+    })
+  );
+
+  it.effect("adds a second brain from the dialog", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AddBrainDialogNoDeps, { open: false });
+      const dialog = HtmlLocator.role("dialog", { name: "Add a brain" });
+
+      s.expect(dialog)
+        .toBeAbsent()
+        .props({ open: true })
+        .expect(dialog)
+        .toExist()
+        .childEmit(
+          PairFormNoDeps,
+          PairFormEvents.Paired({ brainId: BRAIN_B, name: "Cellar" })
+        )
+        .emitted(AddBrainDialogEvents.Added({ brainId: BRAIN_B }));
+    })
+  );
+});
+
+const projectRow = (
+  id: string,
+  title: string,
+  needsYou: boolean
+): ProjectRow => ({
+  projectId: ProjectId.make(id),
+  title,
+  isScratch: false,
+  projectThread: Option.none(),
+  managed: [],
+  topLevel: [],
+  liveCount: 0,
+  restingCount: 0,
+  earlierCount: 0,
+  pendingRequests: needsYou ? 1 : 0,
+  needsYou,
+});
+
+const sidebarOf = (rows: ReadonlyArray<ProjectRow>, needsYouCount: number) =>
+  viewOf<ShellSidebar>({
+    projects: rows.map((row): SidebarProject => ({
+      projectId: row.projectId,
+      title: row.title,
+      root: `/home/projects/${row.title.toLowerCase()}`,
+      isScratch: false,
+      projectThreadId: Option.none(),
+      earlierThreadIds: [],
+    })),
+    threads: [],
+    requests: [],
+    goals: [],
+    rows,
+    needsYouCount,
+  });
+
+const ATTIC_SIDEBAR = sidebarOf(
+  [projectRow("project-garden", "Garden", false)],
+  0
+);
+
+const CELLAR_SIDEBAR = sidebarOf(
+  [
+    projectRow("project-workshop", "Workshop", true),
+    projectRow("project-wine", "Wine racks", false),
+  ],
+  2
+);
+
+const shellProps = (brainId: BrainId, brains: ReadonlyArray<BrainLine>) => ({
+  brainId,
+  brains,
+  route: Route.BrainHome({ brainId }),
+  panel: "none" as const,
+  overlay: "none" as const,
+  clientSettings: DEFAULT_SETTINGS,
+  brainUrl: "https://attic.example",
+});
+
+const projectBubble = (name: string) =>
+  Locator.and(slot("project-bubble"), Locator.attr("aria-label", name));
+
+describe("several brains", () => {
+  it.effect("counts what needs you on each brain without mixing them", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BrainSwitcherNoDeps, {
+        brains: [ATTIC, CELLAR],
+        activeBrainId: Option.some(BRAIN_A),
+      });
+
+      s.expect(slot("needs-you-elsewhere"))
+        .toBeAbsent()
+        .childEmit(
+          BrainBubble,
+          `${BRAIN_A}:1`,
+          BrainBubbleEvents.Counted({ brainId: BRAIN_A, count: 3 })
+        )
+        .expect(slot("needs-you-elsewhere"))
+        .toBeAbsent()
+        .childEmit(
+          BrainBubble,
+          `${BRAIN_B}:1`,
+          BrainBubbleEvents.Counted({ brainId: BRAIN_B, count: 2 })
+        )
+        .expect(slot("needs-you-elsewhere"))
+        .toHaveAttributes({ "aria-label": "2 need you on other brains" })
+        .props({ brains: [ATTIC, CELLAR], activeBrainId: Option.some(BRAIN_B) })
+        .expect(slot("needs-you-elsewhere"))
+        .toHaveAttributes({ "aria-label": "3 need you on other brains" })
+        .childEmit(
+          BrainBubble,
+          `${BRAIN_A}:1`,
+          BrainBubbleEvents.Selected({ brainId: BRAIN_A })
+        )
+        .emitted(BrainSwitcherEvents.Selected({ brainId: BRAIN_A }))
+        .click(button("Add brain"))
+        .emitted(BrainSwitcherEvents.AddBrain());
+    })
+  );
+
+  it.effect(
+    "drops a brain's count once it goes offline and asks before removing it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(BrainSwitcherNoDeps, {
+          brains: [ATTIC, CELLAR],
+          activeBrainId: Option.some(BRAIN_A),
+        });
+        const confirm = HtmlLocator.role("group", {
+          name: "Remove Cellar from this browser?",
+        });
+
+        s.childEmit(
+          BrainBubble,
+          `${BRAIN_B}:1`,
+          BrainBubbleEvents.Counted({ brainId: BRAIN_B, count: 2 })
+        )
+          .expect(slot("needs-you-elsewhere"))
+          .toHaveAttributes({ "aria-label": "2 need you on other brains" })
+          .props({
+            brains: [ATTIC, lineOf(BRAIN_B, "Cellar", "offline")],
+            activeBrainId: Option.some(BRAIN_A),
+          })
+          .expect(slot("needs-you-elsewhere"))
+          .toBeAbsent()
+          .childEmit(
+            KitMenu,
+            `menu:${BRAIN_B}`,
+            MenuEvents.Picked({ value: "remove" })
+          )
+          .expect(confirm)
+          .toExist()
+          .click(button("Keep"))
+          .expect(confirm)
+          .toBeAbsent()
+          .childEmit(
+            KitMenu,
+            `menu:${BRAIN_B}`,
+            MenuEvents.Picked({ value: "remove" })
+          )
+          .click(button("Remove"))
+          .emitted(BrainSwitcherEvents.Remove({ brainId: BRAIN_B }))
+          .expect(confirm)
+          .toBeAbsent();
+      })
+  );
+
+  it.effect("draws a brain that is not live without asking it anything", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BrainSwitcherNoDeps, {
+        brains: [ATTIC, lineOf(BRAIN_B, "Cellar", "reconnecting")],
+        activeBrainId: Option.some(BRAIN_A),
+      });
+
+      s.expect(button("Cellar, Reconnecting"))
+        .toHaveAttributes({ "data-state": "reconnecting" })
+        .click(button("Cellar, Reconnecting"))
+        .emitted(BrainSwitcherEvents.Selected({ brainId: BRAIN_B }));
+    })
+  );
+
+  it.effect("reads one brain's needs-you count from that brain's sidebar", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BrainBubbleNoDeps, {
+        brain: CELLAR,
+        active: false,
+      });
+
+      s.loaded("sidebar", CELLAR_SIDEBAR)
+        .emitted(BrainBubbleEvents.Counted({ brainId: BRAIN_B, count: 2 }))
+        .expect(button("Cellar, Live, 2 need you"))
+        .toExist();
+    })
+  );
+
+  it.effect("shows each brain's own projects and connection mark", () =>
+    Effect.gen(function* () {
+      const brains = [ATTIC, lineOf(BRAIN_B, "Cellar", "reconnecting")];
+      const attic = yield* HtmlScene.make(
+        ShellFrameNoDeps,
+        shellProps(BRAIN_A, brains)
+      );
+
+      attic
+        .loaded("sidebar", ATTIC_SIDEBAR)
+        .expect(projectBubble("Garden"))
+        .toExist()
+        .expect(projectBubble("Workshop, needs you"))
+        .toBeAbsent()
+        .expect(slot("connection-mark"))
+        .toBeAbsent()
+        .childEmit(
+          BrainSwitcherNoDeps,
+          BrainSwitcherEvents.Selected({ brainId: BRAIN_B })
+        )
+        .emitted(ShellFrameEvents.SelectedBrain({ brainId: BRAIN_B }));
+
+      const cellar = yield* HtmlScene.make(
+        ShellFrameNoDeps,
+        shellProps(BRAIN_B, brains)
+      );
+
+      cellar
+        .loaded("sidebar", CELLAR_SIDEBAR)
+        .expect(projectBubble("Workshop, needs you"))
+        .toExist()
+        .expect(projectBubble("Wine racks"))
+        .toExist()
+        .expect(projectBubble("Garden"))
+        .toBeAbsent()
+        .expect(slot("connection-mark"))
+        .toHaveText(
+          "Cellar: Reconnecting The brain cannot be reached.Reconnect"
+        )
+        .click(button("Reconnect"))
+        .emitted(ShellFrameEvents.ReconnectBrain({ brainId: BRAIN_B }));
+    })
+  );
+});
+
+const statusOf = (line: BrainLine) => ({
+  brainId: line.brainId,
+  name: line.name,
+  url: line.url,
+  state: line.state,
+  problem: line.problem,
+  mount: line.generation,
+});
+
+describe("the app across brains", () => {
+  it.effect(
+    "keeps a brain's shell through a reconnect and remounts it on fresh services",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(App, {});
+
+        s.expect(Locator.text("Opening Cairn"))
+          .toExist()
+          .expectExact(LoadClient, ConnectBrains)
+          .resolve(LoadClient, {
+            path: formatRoute(Route.BrainHome({ brainId: BRAIN_A })),
+            activeBrainId: Option.some(BRAIN_A),
+            pairedBrains: 2,
+            settings: DEFAULT_SETTINGS,
+          })
+          .expect(slot("brain-connecting"))
+          .toHaveText("Connecting to this brain")
+          .expect(Locator.text("This brain is not paired here"))
+          .toBeAbsent()
+          .resolve(ConnectBrains, Component.noop)
+          .expect(slot("brain-offline"))
+          .toExist()
+          .subscription(
+            "connections",
+            AppMessage.ChangedConnections({
+              brains: [statusOf(ATTIC), statusOf(CELLAR)],
+            })
+          )
+          .expect(slot("brain-offline"))
+          .toBeAbsent()
+          .childEmit(
+            ShellFrame,
+            `${BRAIN_A}:1`,
+            ShellFrameEvents.SelectedBrain({ brainId: BRAIN_B })
+          )
+          .expectExact(SelectBrain, NavigateTo);
+
+        assert.deepStrictEqual(
+          s.pending.map((pending) => pending.command.args),
+          [
+            { brainId: BRAIN_B },
+            { path: formatRoute(Route.BrainHome({ brainId: BRAIN_B })) },
+          ]
+        );
+
+        s.resolve(SelectBrain, Component.noop)
+          .resolve(NavigateTo, Component.noop)
+          .subscription(
+            "connections",
+            AppMessage.ChangedConnections({
+              brains: [
+                statusOf(ATTIC),
+                statusOf(lineOf(BRAIN_B, "Cellar", "reconnecting")),
+              ],
+            })
+          )
+          .subscription(
+            "connections",
+            AppMessage.ChangedConnections({
+              brains: [statusOf(ATTIC), statusOf(CELLAR)],
+            })
+          )
+          .childEmit(
+            ShellFrame,
+            `${BRAIN_B}:1`,
+            ShellFrameEvents.ChangedPanel({ panel: "work" })
+          )
+          .subscription(
+            "connections",
+            AppMessage.ChangedConnections({
+              brains: [
+                statusOf(ATTIC),
+                statusOf(lineOf(BRAIN_B, "Cellar", "live", 2)),
+              ],
+            })
+          )
+          .childEmit(ShellFrame, `${BRAIN_B}:2`, ShellFrameEvents.AddBrain())
+          .childEmit(
+            AddBrainDialogNoDeps,
+            AddBrainDialogEvents.Added({ brainId: BRAIN_C })
+          )
+          .expectExact(NavigateTo);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          path: formatRoute(Route.BrainHome({ brainId: BRAIN_C })),
+        });
+
+        s.resolve(NavigateTo, Component.noop)
+          .expect(slot("brain-offline"))
+          .toExist();
+      })
+  );
+});
+
+const fleet = () => {
+  const attic = serverOf("attic.example.test", "Attic", "attic-token");
+  const studio = serverOf("studio.example.test:3774", "Studio", "studio-token");
+  const seen: Array<SeenRequest> = [];
+
+  return { attic, studio, seen };
+};
+
+const withFleet = <A, E>(
+  body: (
+    servers: ReturnType<typeof fleet>
+  ) => Effect.Effect<
+    A,
+    E,
+    ProbeBrain | PairBrain | BrainCatalog | ConnectionSupervisor
+  >
+) =>
+  Effect.gen(function* () {
+    const servers = fleet();
+    const dials = yield* Queue.unbounded<Dial>();
+    const layer = Layer.mergeAll(ProbeBrain.layer, PairBrain.layer).pipe(
+      Layer.provideMerge(ConnectionSupervisor.layerNoDeps),
+      Layer.provideMerge(
+        fakeBrainsLayer(
+          [servers.attic, servers.studio],
+          servers.seen,
+          dials,
+          true
+        )
+      )
+    );
+
+    return yield* body(servers).pipe(Effect.provide(layer));
+  });
+
+const tokensSent = (seen: ReadonlyArray<SeenRequest>, host: string) =>
+  seen
+    .filter((request) => request.host === host)
+    .flatMap((request) => Option.toArray(request.authorization));
+
+describe("pairing against fake brains", () => {
+  it.effect(
+    "adds one brain by address and code and a second by pairing link",
+    () =>
+      withFleet(({ attic, studio, seen }) =>
+        Effect.gen(function* () {
+          const atticProbe = yield* ProbeBrain.make({
+            address: "http://attic.example.test",
+          }).effect;
+
+          assert.isTrue(Option.isNone(atticProbe.code));
+          assert.strictEqual(atticProbe.descriptor.brainId, attic.brainId);
+
+          yield* PairBrain.make({
+            url: atticProbe.url,
+            code: attic.pairingCode,
+            label: "Web browser",
+          }).effect;
+
+          const link = formatPairingUri({
+            url: "http://studio.example.test:3774",
+            code: studio.pairingCode,
+            brainId: Option.some(studio.brainId),
+            name: Option.some(studio.name),
+          });
+          const studioProbe = yield* ProbeBrain.make({ address: link }).effect;
+
+          assert.deepStrictEqual(
+            studioProbe.code,
+            Option.some(studio.pairingCode)
+          );
+          assert.deepStrictEqual(
+            studioProbe.expectedBrainId,
+            Option.some(studio.brainId)
+          );
+
+          const paired = yield* PairBrain.make({
+            url: studioProbe.url,
+            code: Option.getOrElse(studioProbe.code, () => ""),
+            label: "Web browser",
+          }).effect;
+
+          assert.strictEqual(paired.brainId, studio.brainId);
+
+          const catalog = yield* BrainCatalog;
+          const listed = yield* catalog.list;
+
+          assert.deepStrictEqual(
+            listed.map((entry) => entry.brainId).toSorted(),
+            [attic.brainId, studio.brainId].toSorted()
+          );
+          assert.deepStrictEqual(
+            yield* catalog.activeBrainId,
+            Option.some(studio.brainId)
+          );
+
+          const supervisor = yield* ConnectionSupervisor;
+
+          assert.isTrue(Option.isSome(yield* supervisor.get(attic.brainId)));
+          assert.isTrue(Option.isSome(yield* supervisor.get(studio.brainId)));
+
+          assert.isTrue(
+            tokensSent(seen, attic.host).every(
+              (header) => header === "Bearer attic-token"
+            )
+          );
+          assert.isTrue(
+            tokensSent(seen, studio.host).every(
+              (header) => header === "Bearer studio-token"
+            )
+          );
+        })
+      )
+  );
+
+  it.effect("refuses a wrong code and a link that names another brain", () =>
+    withFleet(({ attic, studio }) =>
+      Effect.gen(function* () {
+        const wrongCode = yield* Effect.exit(
+          PairBrain.make({
+            url: urlOf("http://attic.example.test"),
+            code: "NOPE-0",
+            label: "Web browser",
+          }).effect
+        );
+
+        assert.isTrue(Exit.isFailure(wrongCode));
+
+        const mismatch = yield* Effect.flip(
+          ProbeBrain.make({
+            address: formatPairingUri({
+              url: "http://studio.example.test:3774",
+              code: studio.pairingCode,
+              brainId: Option.some(attic.brainId),
+              name: Option.none(),
+            }),
+          }).effect
+        );
+
+        assert.strictEqual(mismatch.reason, "brain_mismatch");
+      })
+    )
+  );
+});

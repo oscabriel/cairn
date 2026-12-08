@@ -1,0 +1,663 @@
+import type { SettingsState } from "@cairn/domain/aggregates/Settings";
+import { AccountId, BrainId, DeviceId, ThreadId } from "@cairn/domain/Ids";
+import { ModelSpec } from "@cairn/domain/Types";
+import type { BrainSettings } from "@cairn/domain/views/SettingsView";
+import type { UsagePage } from "@cairn/domain/views/UsagePageView";
+import { assert, describe, it, layer } from "@effect/vitest";
+import { DateTime, Effect, Layer, Option } from "effect";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+
+import { formatPairingUri } from "../src/domain/BrainCatalog.ts";
+import {
+  ClientSettings,
+  DARK_CLASS,
+  DEFAULT_SETTINGS,
+} from "../src/domain/ClientSettings.ts";
+import { NO_SETTINGS_CHANGE } from "../src/features/Describe.ts";
+import {
+  ProviderConnectEvents,
+  ProviderConnectFormNoDeps,
+} from "../src/features/providers/ProviderConnectForm.ts";
+import {
+  SettingsPageEvents,
+  SettingsPageNoDeps,
+} from "../src/pages/SettingsPage.ts";
+import { UsagePageNoDeps } from "../src/pages/UsagePage.ts";
+import {
+  ConnectProvider,
+  IssuePairingCode,
+  LinkExecutor,
+  LinkPeer,
+} from "../src/queries/BrainCommands.ts";
+import type {
+  ExecutorStatus,
+  ProviderMethods,
+} from "../src/queries/BrainWire.ts";
+import { CairnUi } from "../src/queries/CairnUi.ts";
+import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
+import {
+  AT,
+  BRAIN_A,
+  NO_BUDGET,
+  PROJECT,
+  RECEIPT,
+  viewOf,
+} from "./Fixtures.ts";
+
+const button = (name: string) => HtmlLocator.role("button", { name });
+const textbox = (name: string) => HtmlLocator.role("textbox", { name });
+const slot = (name: string) => Locator.attr("data-slot", name);
+
+const BEDS = ThreadId.make("thread-beds");
+
+const usagePage: UsagePage = {
+  ledger: [
+    {
+      basis: "metered",
+      tokens: 42_000,
+      listMicros: 1_250_000,
+      unpricedTokens: 0,
+    },
+    { basis: "unpriced", tokens: 9000, listMicros: 0, unpricedTokens: 9000 },
+  ],
+  threads: [
+    {
+      threadId: BEDS,
+      projectId: PROJECT,
+      title: Option.some("Raised beds"),
+      budget: NO_BUDGET,
+      spent: { tokens: 42_000, listMicros: 1_250_000, unpricedTokens: 0 },
+    },
+  ],
+  workflows: [],
+  providers: [
+    {
+      accountId: AccountId.make("account-plan"),
+      provider: "anthropic",
+      label: "Plan account",
+      connected: true,
+      usageReading: "read",
+      planWindows: [
+        {
+          id: "five-hour",
+          label: "Five hours",
+          used: Option.some(0.42),
+          resetsAt: Option.none(),
+          exhausted: false,
+        },
+        {
+          id: "weekly",
+          label: "This week",
+          used: Option.none(),
+          resetsAt: Option.none(),
+          exhausted: false,
+        },
+      ],
+    },
+    {
+      accountId: AccountId.make("account-go"),
+      provider: "opencode-go",
+      label: "OpenCode Go",
+      connected: true,
+      usageReading: "unreadable",
+      planWindows: [],
+    },
+  ],
+  defaultBudget: NO_BUDGET,
+};
+
+describe("the usage page", () => {
+  it.effect(
+    "shows the ledger and plan windows, unknown where nothing was read",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(UsagePageNoDeps, {});
+
+        s.loaded("usage", viewOf(usagePage))
+          .expect(Locator.attr("data-basis", "metered"))
+          .toHaveText("Metered42.0k tokens$1.250 tokens")
+          .expect(Locator.attr("data-window", "five-hour"))
+          .toHaveAttributes({ "data-known": "true" })
+          .expect(Locator.attr("data-window", "five-hour"))
+          .toHaveText("Five hours42%")
+          .expect(Locator.attr("data-window", "weekly"))
+          .toHaveAttributes({ "data-known": "false" })
+          .expect(Locator.attr("data-window", "weekly"))
+          .toHaveText("This weekUnknown")
+          .expect(
+            Locator.text("Plan usage could not be read. Share used: Unknown.")
+          )
+          .toExist();
+      })
+  );
+
+  it.effect("sets a thread's budget", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(UsagePageNoDeps, {});
+
+      s.loaded("usage", viewOf(usagePage))
+        .click(button("Set budget for Raised beds"))
+        .type(textbox("Budget ($)"), "20")
+        .click(button("Save budget"))
+        .expectExact(CairnUi.SetBudget);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: {
+          threadId: BEDS,
+          budget: {
+            maxListMicros: Option.some(20_000_000),
+            maxTokens: Option.none(),
+            warnPercent: 80,
+          },
+        },
+      });
+
+      s.resolve(CairnUi.SetBudget, RECEIPT)
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Budget saved.");
+    })
+  );
+
+  it.effect("saves the default budget for new threads", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(UsagePageNoDeps, {});
+
+      s.loaded("usage", viewOf(usagePage))
+        .type(textbox("Default budget ($)"), "7.5")
+        .click(button("Save default"))
+        .expectExact(CairnUi.UpdateSettings);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: {
+          ...NO_SETTINGS_CHANGE,
+          defaultBudget: Option.some({
+            maxListMicros: Option.some(7_500_000),
+            maxTokens: Option.none(),
+            warnPercent: 80,
+          }),
+        },
+      });
+
+      s.resolve(CairnUi.UpdateSettings, RECEIPT);
+    })
+  );
+});
+
+const PEER = BrainId.make("brain-cellar");
+const PHONE = DeviceId.make("device-phone");
+
+const settingsState = (fields: Partial<SettingsState> = {}): SettingsState => ({
+  brainId: Option.some(BRAIN_A),
+  name: Option.some("Attic"),
+  defaultModel: Option.none(),
+  titleModel: Option.none(),
+  judgeModel: Option.none(),
+  defaultBudget: NO_BUDGET,
+  bridgeEnabled: true,
+  bridgeSlotCap: 4,
+  executor: Option.none(),
+  allowedOrigins: [],
+  ...fields,
+});
+
+const brainSettings = (fields: Partial<BrainSettings> = {}) =>
+  viewOf<BrainSettings>({
+    settings: settingsState(),
+    providers: [],
+    devices: [
+      {
+        deviceId: PHONE,
+        device: {
+          _tag: "Paired",
+          label: "Phone",
+          platform: "iphone",
+          allowedOrigin: Option.none(),
+          hasPush: false,
+          pairedAt: AT,
+          lastSeenAt: Option.none(),
+        },
+      },
+    ],
+    peers: [
+      {
+        brainId: PEER,
+        peer: {
+          _tag: "Linked",
+          name: "Cellar",
+          baseUrl: "https://cellar.example",
+          capabilities: {
+            protocolVersion: 1,
+            delegation: true,
+            handoff: false,
+          },
+          health: "ok",
+          linkedAt: AT,
+          checkedAt: Option.none(),
+        },
+      },
+    ],
+    ...fields,
+  });
+
+const NOT_LINKED: ExecutorStatus = {
+  status: "unlinked",
+  toolCount: Option.none(),
+  baseUrl: Option.none(),
+};
+
+const settingsProps = {
+  brainId: BRAIN_A,
+  brainUrl: "https://attic.example",
+  brainName: "Attic",
+  clientSettings: DEFAULT_SETTINGS,
+};
+
+const openSettings = (settings = brainSettings(), executor = NOT_LINKED) =>
+  Effect.map(HtmlScene.make(SettingsPageNoDeps, settingsProps), (s) =>
+    s.loaded("settings", settings).loaded("executor", executor)
+  );
+
+const section = (name: string) => HtmlLocator.role("region", { name });
+
+describe("settings on a fresh brain", () => {
+  it.effect("renders every section when the brain holds no settings yet", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SettingsPageNoDeps, settingsProps);
+
+      s.loaded("executor", NOT_LINKED)
+        .expect(section("Providers"))
+        .toHaveText(/Loading/u)
+        .expect(section("Brain settings"))
+        .toBeAbsent()
+        .loaded("settings", { state: Option.none(), cursor: 1 })
+        .expect(section("Providers"))
+        .toHaveText(/No providers yet/u)
+        .expect(section("Brain settings"))
+        .toExist()
+        .expect(textbox("Allowed origins"))
+        .toHaveValue("")
+        .expect(section("Authorized devices"))
+        .toExist()
+        .expect(section("Peer brains"))
+        .toHaveText(/No peers linked/u)
+        .expect(button("Save brain settings"))
+        .toExist();
+    })
+  );
+});
+
+describe("settings: providers", () => {
+  it.effect("opens the provider dialog and closes it once connected", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+      const dialog = HtmlLocator.role("dialog", { name: "Connect a provider" });
+
+      s.expect(dialog)
+        .toBeAbsent()
+        .click(button("Connect a provider"))
+        .expect(dialog)
+        .toExist()
+        .childEmit(
+          ProviderConnectFormNoDeps,
+          `connect:${BRAIN_A}`,
+          ProviderConnectEvents.Connected({
+            accountId: AccountId.make("account-go"),
+          })
+        )
+        .expect(dialog)
+        .toBeAbsent()
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Provider connected.");
+    })
+  );
+
+  it.effect("connects a provider with a pasted key", () =>
+    Effect.gen(function* () {
+      const methods: ProviderMethods = {
+        providers: [
+          {
+            kind: "opencode-go",
+            label: "OpenCode Go",
+            piProviderId: "opencode-go",
+            credential: "required",
+            envVars: [],
+            defaultBaseUrl: Option.none(),
+            servesTitles: false,
+            methods: [
+              {
+                id: "api-key",
+                kind: "api",
+                label: "API key",
+                flow: "paste",
+                piProviderId: "opencode-go",
+                prompts: [
+                  {
+                    key: "apiKey",
+                    label: "API key",
+                    kind: "text",
+                    optional: false,
+                    placeholder: Option.none(),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      const s = yield* HtmlScene.make(ProviderConnectFormNoDeps, {
+        brainId: BRAIN_A,
+      });
+
+      s.loaded("methods", methods)
+        .change(
+          HtmlLocator.role("combobox", { name: "Provider" }),
+          "opencode-go"
+        )
+        .click(button("Connect OpenCode Go"))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("Fill in API key.")
+        .type(textbox("API key"), "ocg-test-key")
+        .click(button("Connect OpenCode Go"))
+        .expectExact(ConnectProvider);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        request: {
+          provider: "opencode-go",
+          apiKey: "ocg-test-key",
+          probe: true,
+        },
+      });
+
+      s.resolve(ConnectProvider, {
+        accountId: AccountId.make("account-go"),
+        health: "ok",
+        models: ["opencode-go/glm-5", "opencode-go/kimi-k3"],
+      })
+        .emitted(
+          ProviderConnectEvents.Connected({
+            accountId: AccountId.make("account-go"),
+          })
+        )
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Connected. 2 models are ready to enable.");
+    })
+  );
+
+  it.effect("enables a model on a connected provider", () =>
+    Effect.gen(function* () {
+      const account = AccountId.make("account-go");
+      const s = yield* openSettings(
+        brainSettings({
+          providers: [
+            {
+              accountId: account,
+              account: {
+                _tag: "Connected",
+                provider: "opencode-go",
+                label: "OpenCode Go",
+                authKind: "api",
+                source: "vault",
+                keyPrefix: Option.none(),
+                baseUrl: Option.none(),
+                health: "ok",
+                availableModels: [
+                  ModelSpec.make("opencode-go/glm-5"),
+                  ModelSpec.make("opencode-go/kimi-k3"),
+                ],
+                enabledModels: [ModelSpec.make("opencode-go/glm-5")],
+                usageReading: "unsupported",
+                planWindows: [],
+                connectedAt: AT,
+                probedAt: Option.none(),
+              },
+            },
+          ],
+        })
+      );
+
+      s.click(button("opencode-go/kimi-k3")).expectExact(
+        CairnUi.SetEnabledModels
+      );
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: {
+          accountId: account,
+          models: [
+            ModelSpec.make("opencode-go/glm-5"),
+            ModelSpec.make("opencode-go/kimi-k3"),
+          ],
+        },
+      });
+
+      s.resolve(CairnUi.SetEnabledModels, RECEIPT);
+    })
+  );
+});
+
+describe("settings: Executor", () => {
+  it.effect("links Executor from its address, token and client id", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+
+      s.click(button("Link Executor"))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(
+          "Fill in Executor's address, its access token and the client id."
+        )
+        .type(textbox("Executor address"), "https://executor.example")
+        .type(HtmlLocator.label("Access token"), "exe-token")
+        .type(textbox("Client id"), "cairn")
+        .click(button("Link Executor"))
+        .expectExact(LinkExecutor);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        request: {
+          baseUrl: "https://executor.example",
+          accessToken: "exe-token",
+          clientId: "cairn",
+        },
+      });
+
+      s.resolve(LinkExecutor, {
+        status: "connected",
+        toolCount: Option.some(12),
+      })
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Executor linked.");
+    })
+  );
+
+  it.effect("shows a linked Executor and unlinks it", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings(
+        brainSettings({
+          settings: settingsState({
+            executor: Option.some({
+              url: "https://executor.example",
+              grant: "connected",
+            }),
+          }),
+        }),
+        {
+          status: "connected",
+          toolCount: Option.some(12),
+          baseUrl: Option.some("https://executor.example"),
+        }
+      );
+
+      s.expect(slot("executor-link"))
+        .toExist()
+        .expect(slot("executor-health"))
+        .toHaveText("connected, 12 tools")
+        .expect(button("Link Executor"))
+        .toBeAbsent()
+        .click(button("Unlink Executor"))
+        .expectExact(CairnUi.UnlinkExecutor);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, { input: {} });
+
+      s.resolve(CairnUi.UnlinkExecutor, RECEIPT)
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Executor unlinked.");
+    })
+  );
+});
+
+describe("settings: devices", () => {
+  it.effect("issues a pairing code with its link", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+
+      s.type(textbox("New device name"), "Tablet")
+        .click(button("Pair new device"))
+        .expectExact(IssuePairingCode);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        label: "Tablet",
+      });
+
+      s.resolve(IssuePairingCode, {
+        code: "QX7-41B",
+        expiresAt: DateTime.makeUnsafe("2026-12-01T10:10:00Z"),
+      })
+        .expect(Locator.inside(slot("pairing-code"), slot("code")))
+        .toHaveText("QX7-41B")
+        .expect(slot("pairing-uri"))
+        .toHaveText(
+          formatPairingUri({
+            url: "https://attic.example",
+            code: "QX7-41B",
+            brainId: Option.some(BRAIN_A),
+            name: Option.some("Attic"),
+          })
+        );
+    })
+  );
+
+  it.effect("revokes a device only after a second press", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+      const confirm = HtmlLocator.role("group", { name: "Revoke Phone?" });
+
+      s.click(button("Revoke Phone"))
+        .expect(confirm)
+        .toExist()
+        .click(button("Keep"))
+        .expect(confirm)
+        .toBeAbsent();
+
+      assert.deepStrictEqual(s.pending, []);
+
+      s.click(button("Revoke Phone"))
+        .click(button("Revoke now"))
+        .expectExact(CairnUi.RevokeDevice);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: { deviceId: PHONE },
+      });
+
+      s.resolve(CairnUi.RevokeDevice, RECEIPT)
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Device revoked.");
+    })
+  );
+});
+
+describe("settings: peers", () => {
+  it.effect("links a peer brain by address and code", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+
+      s.type(textbox("Peer address"), "not an address")
+        .click(button("Link peer"))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(
+          "Enter the peer brain's address, such as https://peer.example."
+        )
+        .type(textbox("Peer address"), "https://shed.example")
+        .type(textbox("Peer pairing code"), "PEER-22")
+        .click(button("Link peer"))
+        .expectExact(LinkPeer);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        request: { baseUrl: "https://shed.example", pairingCode: "PEER-22" },
+      });
+
+      s.resolve(LinkPeer, { brainId: BrainId.make("brain-shed"), name: "Shed" })
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Peer brain linked.");
+    })
+  );
+
+  it.effect("unlinks a peer brain", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+
+      s.expect(slot("peer"))
+        .toHaveText("Cellarhttps://cellar.exampleHealthyUnlink")
+        .click(button("Unlink Cellar"))
+        .expectExact(CairnUi.UnlinkPeerBrain);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: { brainId: PEER },
+      });
+
+      s.resolve(CairnUi.UnlinkPeerBrain, RECEIPT)
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Peer brain unlinked.");
+    })
+  );
+});
+
+describe("settings: this browser", () => {
+  it.effect("switches the theme and tells the app", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+      const light = { ...DEFAULT_SETTINGS, theme: "light" } as const;
+
+      s.expect(HtmlLocator.role("button", { name: "Dark" }))
+        .toHaveAttributes({ "aria-pressed": "true" })
+        .click(button("Light"))
+        .expectExact(SaveClientSettings);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        patch: { theme: "light" },
+      });
+
+      s.resolve(SaveClientSettings, light).emitted(
+        SettingsPageEvents.ChangedClientSettings({ settings: light })
+      );
+    })
+  );
+});
+
+layer(
+  SaveClientSettings.layer.pipe(Layer.provideMerge(ClientSettings.layerTest)),
+  {
+    buildPerTest: true,
+  }
+)("saving the theme", (scoped) => {
+  scoped.effect("sets the theme on the document and keeps it", () =>
+    Effect.gen(function* () {
+      const root = globalThis.document.documentElement;
+      const saved = yield* SaveClientSettings.make({
+        patch: { theme: "light" },
+      }).effect;
+
+      assert.strictEqual(saved.theme, "light");
+      assert.strictEqual(root.dataset.theme, "light");
+      assert.isFalse(root.classList.contains(DARK_CLASS));
+      assert.strictEqual((yield* (yield* ClientSettings).get).theme, "light");
+
+      yield* SaveClientSettings.make({ patch: { theme: "dark" } }).effect;
+
+      assert.strictEqual(root.dataset.theme, "dark");
+      assert.isTrue(root.classList.contains(DARK_CLASS));
+    })
+  );
+});

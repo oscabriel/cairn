@@ -1,0 +1,238 @@
+import { retentionWindows } from "@alchemy.run/domain/DurableObjects";
+import type { Retention } from "@alchemy.run/domain/DurableObjects";
+import type { ListOptions, ObjectStorage } from "alchemy/Workers/ObjectHost";
+import { Array as Arr, Clock, Effect } from "effect";
+import { SqlError } from "effect/sql";
+import type { SqlClient, Statement } from "effect/sql";
+
+type Sql = SqlClient.SqlClient;
+
+const CANCELLED = JSON.stringify("cancelled");
+const PUT_BATCH = 256;
+const SWEEP_BATCH = 1000;
+const ALARM_BATCH = 64;
+const LEASES = ["outbox-lease", "inbox-lease", "drain-lease", "bf:q-lease"];
+
+const encode = (value: unknown) => JSON.stringify(value) ?? "null";
+
+const decode = (text: string): unknown => JSON.parse(text);
+
+const dieOnSql = <A, E, R>(
+  effect: Effect.Effect<A, E | SqlError.SqlError, R>
+) => Effect.catchIf(effect, SqlError.isSqlError, Effect.die);
+
+export const migrate = (sql: Sql) =>
+  Effect.gen(function* () {
+    yield* sql`CREATE TABLE IF NOT EXISTS alchemy_domain_objects (
+      object TEXT NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      at INTEGER,
+      PRIMARY KEY (object, key)
+    )`;
+    yield* sql`CREATE INDEX IF NOT EXISTS alchemy_domain_objects_at ON alchemy_domain_objects (at)`;
+    yield* sql`CREATE TABLE IF NOT EXISTS alchemy_object_alarms (
+      object TEXT PRIMARY KEY,
+      due INTEGER NOT NULL
+    )`;
+  }).pipe(Effect.orDie);
+
+export const releaseLeases = (sql: Sql) =>
+  sql`DELETE FROM alchemy_domain_objects WHERE ${sql.in("key", LEASES)}`.pipe(
+    Effect.asVoid,
+    Effect.orDie
+  );
+
+const LAST_CODE_POINT = 0x10_ff_ff;
+const LAST_BEFORE_SURROGATES = 0xd7_ff;
+const FIRST_AFTER_SURROGATES = 0xe0_00;
+
+const followingCodePoint = (point: number) =>
+  point === LAST_BEFORE_SURROGATES ? FIRST_AFTER_SURROGATES : point + 1;
+
+export const prefixUpperBound = (prefix: string): string | undefined => {
+  const points = Array.from(prefix, (char) => char.codePointAt(0) ?? 0);
+  const last = points.findLastIndex((point) => point < LAST_CODE_POINT);
+  return last === -1
+    ? undefined
+    : String.fromCodePoint(
+        ...points
+          .slice(0, last + 1)
+          .map((point, index) =>
+            index === last ? followingCodePoint(point) : point
+          )
+      );
+};
+
+const underPrefix = (sql: Sql, prefix: string) => {
+  const upper = prefixUpperBound(prefix);
+  return upper === undefined
+    ? sql`key >= ${prefix}`
+    : sql.and([sql`key >= ${prefix}`, sql`key < ${upper}`]);
+};
+
+const classOfObject = "substr(object, 1, instr(object, '/') - 1)";
+
+export const makeObjectStorage = (sql: Sql, object: string): ObjectStorage => {
+  const putBatches = (entries: ReadonlyArray<readonly [string, unknown]>) =>
+    Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis;
+      for (const batch of Arr.chunksOf(entries, PUT_BATCH)) {
+        const rows = Arr.map(batch, ([key, value]) => ({
+          object,
+          key,
+          value: encode(value),
+          at,
+        }));
+        yield* sql`INSERT INTO alchemy_domain_objects ${sql.insert(rows)}
+          ON CONFLICT (object, key) DO UPDATE SET value = excluded.value, at = excluded.at`;
+      }
+    });
+
+  const putEntries = (entries: ReadonlyArray<readonly [string, unknown]>) =>
+    Effect.orDie(
+      entries.length > PUT_BATCH
+        ? sql.withTransaction(putBatches(entries))
+        : putBatches(entries)
+    );
+
+  const deleteKeys = (keys: ReadonlyArray<string>) =>
+    keys.length === 0
+      ? Effect.succeed(0)
+      : sql<{ readonly key: string }>`DELETE FROM alchemy_domain_objects
+          WHERE object = ${object} AND ${sql.in("key", keys)} RETURNING key`.pipe(
+          Effect.map((rows) => rows.length),
+          Effect.orDie
+        );
+
+  const list = (options: ListOptions = {}) => {
+    const clauses: Array<Statement.Fragment> = [sql`object = ${object}`];
+    if (options.prefix !== undefined && options.prefix !== "") {
+      clauses.push(underPrefix(sql, options.prefix));
+    }
+    if (options.start !== undefined) {
+      clauses.push(sql`key >= ${options.start}`);
+    }
+    if (options.startAfter !== undefined) {
+      clauses.push(sql`key > ${options.startAfter}`);
+    }
+    if (options.end !== undefined) {
+      clauses.push(sql`key < ${options.end}`);
+    }
+    const order = options.reverse === true ? sql`DESC` : sql`ASC`;
+    const limit =
+      options.limit === undefined
+        ? sql``
+        : sql`LIMIT ${Math.max(0, Math.floor(options.limit))}`;
+    return sql<{
+      readonly key: string;
+      readonly value: string;
+    }>`SELECT key, value
+      FROM alchemy_domain_objects WHERE ${sql.and(clauses)} ORDER BY key ${order} ${limit}`.pipe(
+      Effect.map(
+        (rows) =>
+          new Map(rows.map((row) => [row.key, decode(row.value)] as const))
+      ),
+      Effect.orDie
+    );
+  };
+
+  const storage = {
+    get: (key: string) =>
+      sql<{ readonly value: string }>`SELECT value FROM alchemy_domain_objects
+        WHERE object = ${object} AND key = ${key}`.pipe(
+        Effect.map((rows) =>
+          rows[0] === undefined ? undefined : decode(rows[0].value)
+        ),
+        Effect.orDie
+      ),
+    put: (
+      keyOrEntries: string | Readonly<Record<string, unknown>>,
+      value?: unknown
+    ) =>
+      typeof keyOrEntries === "string"
+        ? putEntries([[keyOrEntries, value]])
+        : putEntries(Object.entries(keyOrEntries)),
+    delete: (keys: string | ReadonlyArray<string>) =>
+      typeof keys === "string"
+        ? Effect.map(deleteKeys([keys]), (count) => count > 0)
+        : deleteKeys(keys),
+    list,
+    transaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      dieOnSql(sql.withTransaction(effect)),
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return storage as ObjectStorage;
+};
+
+export const makeAlarms = (sql: Sql) => {
+  const besides = (excluded: ReadonlyArray<string>) =>
+    excluded.length === 0 ? sql`` : sql`AND object NOT IN ${sql.in(excluded)}`;
+  return {
+    set: (object: string, due: number) =>
+      sql`INSERT INTO alchemy_object_alarms (object, due) VALUES (${object}, ${due})
+        ON CONFLICT (object) DO UPDATE SET due = excluded.due`.pipe(
+        Effect.asVoid,
+        Effect.orDie
+      ),
+    get: (object: string) =>
+      sql<{ readonly due: number }>`SELECT due FROM alchemy_object_alarms
+        WHERE object = ${object}`.pipe(
+        Effect.map((rows) => rows[0]?.due ?? null),
+        Effect.orDie
+      ),
+    soonest: (
+      classes: ReadonlyArray<string>,
+      excluded: ReadonlyArray<string>
+    ) =>
+      classes.length === 0
+        ? Effect.succeed([])
+        : sql<{
+            readonly object: string;
+            readonly due: number;
+          }>`SELECT object, due
+            FROM alchemy_object_alarms
+            WHERE ${sql.literal(classOfObject)} IN ${sql.in(classes)} ${besides(excluded)}
+            ORDER BY due LIMIT ${ALARM_BATCH}`.pipe(Effect.orDie),
+    clear: (object: string, due: number) =>
+      sql`DELETE FROM alchemy_object_alarms WHERE object = ${object} AND due = ${due}`.pipe(
+        Effect.asVoid,
+        Effect.orDie
+      ),
+  };
+};
+
+export type Alarms = ReturnType<typeof makeAlarms>;
+
+export const sweep = (sql: Sql, retention: Retention) =>
+  Effect.gen(function* () {
+    const windows = retentionWindows(retention);
+    const now = yield* Clock.currentTimeMillis;
+    const kinds = [
+      { prefix: "receipt:", kept: windows.receipts, only: sql`` },
+      { prefix: "decided:", kept: windows.receipts, only: sql`` },
+      { prefix: "seen:", kept: windows.deliveries, only: sql`` },
+      {
+        prefix: "scheduled:",
+        kept: windows.cancelled,
+        only: sql`AND value = ${CANCELLED}`,
+      },
+    ];
+    for (const { prefix, kept, only } of kinds) {
+      if (kept === undefined) {
+        continue;
+      }
+      let deleted = SWEEP_BATCH;
+      while (deleted === SWEEP_BATCH) {
+        const rows = yield* sql<{
+          readonly key: string;
+        }>`DELETE FROM alchemy_domain_objects
+          WHERE rowid IN (
+            SELECT rowid FROM alchemy_domain_objects
+            WHERE at < ${now - kept} AND ${underPrefix(sql, prefix)} ${only}
+            LIMIT ${SWEEP_BATCH}
+          ) RETURNING key`;
+        deleted = rows.length;
+      }
+    }
+  });

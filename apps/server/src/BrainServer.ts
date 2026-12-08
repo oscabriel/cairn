@@ -1,0 +1,383 @@
+import { createServer } from "node:http";
+
+import * as Domain from "@alchemy.run/domain";
+import { Claude } from "@cairn/bridge/Claude";
+import * as DomainSqlite from "@cairn/domain-sqlite/DomainSqlite";
+import { DomainSqliteBackup } from "@cairn/domain-sqlite/DomainSqlite";
+import type { BrainId } from "@cairn/domain/Ids";
+import { Codemode } from "@cairn/harness/codemode/Codemode";
+import { ExecutorMcp } from "@cairn/harness/mcp/ExecutorMcp";
+import { OneShotRunner } from "@cairn/harness/oneshots/OneShots";
+import { cairnExtensions } from "@cairn/harness/pi/CairnExtensions";
+import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
+import { PiHarness } from "@cairn/harness/pi/PiHarness";
+import { PiStorage } from "@cairn/harness/pi/PiStorage";
+import {
+  ExtraProviders,
+  ProviderRegistry,
+} from "@cairn/harness/providers/ProviderRegistry";
+import { ApprovalGate } from "@cairn/harness/tools/ApprovalGate";
+import { CodingTools } from "@cairn/harness/tools/CodingTools";
+import { TranscriptHub } from "@cairn/harness/transcript/TranscriptHub";
+import { TranscriptStream } from "@cairn/harness/transcript/TranscriptStream";
+import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
+import { NodeHttpServer, NodeServices } from "@effect/platform-node";
+import { Context, Effect, Layer, Option } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { FetchHttpClient, HttpServer, HttpServerRequest } from "effect/http";
+
+import { AuthGate, AuthMiddlewareLive } from "./auth/AuthGate.ts";
+import { BrainConfig } from "./config/BrainConfig.ts";
+import type {
+  BrainConfigInput,
+  ResolvedBrainConfig,
+} from "./config/BrainConfig.ts";
+import { seedBrain } from "./model/BootSeed.ts";
+import { DomainAccess, DomainModel } from "./model/DomainAccess.ts";
+import {
+  advertise,
+  firstLanAddress,
+  instanceLabel,
+  localHostName,
+} from "./ops/MdnsAdvertiser.ts";
+import { RollingBackup } from "./ops/RollingBackup.ts";
+import type { BackupReport } from "./ops/RollingBackup.ts";
+import {
+  BridgeClosing,
+  BridgeStopHook,
+  BridgeShutdown,
+  BridgeStopPortLive,
+} from "./ports/BridgeStopPortLive.ts";
+import { DoneWhenPortLive } from "./ports/DoneWhenPortLive.ts";
+import { DoneWhenRegistry } from "./ports/DoneWhenRegistry.ts";
+import {
+  PeerDelegationPortLive,
+  PeerPlacements,
+} from "./ports/PeerDelegationPortLive.ts";
+import { PeerLink } from "./ports/PeerLink.ts";
+import { LocalModels, PeerModelCatalogLive } from "./ports/PeerModelCatalog.ts";
+import { ProjectRoots } from "./ports/ProjectRoots.ts";
+import { ProviderAccountsLive } from "./ports/ProviderAccountsLive.ts";
+import { PushKeys, PushPortLive, PushTransport } from "./ports/PushPortLive.ts";
+import { WorkspacePortLive } from "./ports/WorkspacePortLive.ts";
+import { ApprovalRequesterLive } from "./rim/ApprovalRequesterLive.ts";
+import { abortBridgeSessions, BridgeSessions } from "./rim/BridgeSessions.ts";
+import { CommitFeed } from "./rim/CommitFeedRim.ts";
+import { HarnessAccess } from "./rim/HarnessAccess.ts";
+import {
+  WorkflowGatePortLive,
+  WorkflowNodesLive,
+} from "./rim/WorkflowBridge.ts";
+import { DOMAIN_PATH } from "./routes/DomainRoutes.ts";
+import { makeRouter } from "./routes/Router.ts";
+
+export type StoreKind = "sqlite" | "memory";
+
+export interface BrainServerOptions {
+  readonly config: Option.Option<BrainConfigInput>;
+  readonly domainStore: StoreKind;
+  readonly harnessStore: StoreKind;
+  readonly harnessModels: Option.Option<Layer.Layer<HarnessModels>>;
+  readonly bridge: boolean;
+}
+
+export const DEFAULT_BRAIN_SERVER_OPTIONS: BrainServerOptions = {
+  config: Option.none(),
+  domainStore: "sqlite",
+  harnessStore: "sqlite",
+  harnessModels: Option.none(),
+  bridge: false,
+};
+
+export const bridgeProvidersLayer = Layer.effectContext(
+  Effect.gen(function* () {
+    const claude = yield* Claude;
+    const sessions = yield* BridgeSessions;
+
+    return Context.make(ExtraProviders, [claude.provider]).pipe(
+      Context.add(BridgeClosing, claude.beginClosing),
+      Context.add(
+        BridgeStopHook,
+        abortBridgeSessions(sessions, (sessionId, stoppedAt) =>
+          claude.abortConversation(sessionId, stoppedAt)
+        )
+      )
+    );
+  })
+).pipe(
+  Layer.provide(Claude.layer),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, SecureRandom.layerWebCrypto))
+);
+
+export class BrainServer extends Context.Service<
+  BrainServer,
+  {
+    readonly baseUrl: string;
+    readonly wsUrl: string;
+    readonly domainUrl: string;
+    readonly brainId: BrainId;
+    readonly config: ResolvedBrainConfig;
+    readonly authGate: AuthGate["Service"];
+    readonly vault: CredentialVault["Service"];
+    readonly harness: PiHarness["Service"];
+    readonly backupNow: Effect.Effect<BackupReport>;
+  }
+>()("cairn/server/BrainServer") {}
+
+const configured = <A, E, R>(
+  make: (config: ResolvedBrainConfig) => Layer.Layer<A, E, R>
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      return make(yield* BrainConfig);
+    })
+  );
+
+export const dialHostOf = (listenHost: string): string => {
+  if (listenHost === "0.0.0.0" || listenHost === "") {
+    return "127.0.0.1";
+  }
+
+  return listenHost === "::" ? "[::1]" : listenHost;
+};
+
+const configLayer = (options: BrainServerOptions) =>
+  Option.match(options.config, {
+    onNone: () => BrainConfig.layer,
+    onSome: BrainConfig.layerFrom,
+  });
+
+const basicsLayer = Layer.mergeAll(
+  NodeServices.layer,
+  SecureRandom.layerWebCrypto,
+  FetchHttpClient.layer
+);
+
+const foundationLayer = Layer.mergeAll(
+  DomainAccess.layer,
+  HarnessAccess.layer,
+  DoneWhenRegistry.layer,
+  configured((config) =>
+    CredentialVault.layerFile({ dataDir: config.dataDir })
+  ),
+  RollingBackup.layerNoSchedule
+);
+
+const domainPlatformLayer = (kind: StoreKind) =>
+  kind === "memory"
+    ? Domain.InMemory
+    : configured((config) =>
+        DomainSqlite.layer({
+          domainPath: config.paths.domain,
+          workflowsPath: config.paths.workflows,
+        })
+      );
+
+const harnessStoreLayer = (kind: StoreKind) =>
+  kind === "memory"
+    ? PiStorage.layerMemory
+    : configured((config) => PiStorage.layerSqlite(config.paths.brain));
+
+const registryLayer = ProviderRegistry.layerNoDeps.pipe(
+  Layer.provide(ProviderAccountsLive)
+);
+
+const harnessLayer = (options: BrainServerOptions) => {
+  const models = Option.getOrElse(
+    options.harnessModels,
+    () => HarnessModels.layerProviderRegistry
+  );
+  const services = Layer.mergeAll(
+    TranscriptHub.layer,
+    ApprovalRequesterLive,
+    WorkflowGatePortLive,
+    WorkflowNodesLive
+  );
+  const tools = Layer.mergeAll(
+    CodingTools.layerNoDeps,
+    Codemode.layerNoDeps
+  ).pipe(Layer.provideMerge(services));
+  const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
+  const harness = PiHarness.layerNoDeps.pipe(
+    Layer.provide(cairnExtensions()),
+    Layer.provideMerge(gated),
+    Layer.provide(
+      Layer.mergeAll(
+        harnessStoreLayer(options.harnessStore),
+        ProjectRoots.conversationCwd
+      )
+    ),
+    Layer.provideMerge(models)
+  );
+  const transcript = TranscriptStream.layerNoDeps.pipe(
+    Layer.provideMerge(PiHarness.transcriptSource)
+  );
+
+  return Layer.mergeAll(transcript, PiHarness.piHarnessPort).pipe(
+    Layer.provideMerge(harness)
+  );
+};
+
+const portsLayer = Layer.mergeAll(
+  DoneWhenPortLive.pipe(Layer.provide(DoneWhenRegistry.commands)),
+  PeerDelegationPortLive,
+  BridgeStopPortLive,
+  PushPortLive,
+  PeerModelCatalogLive
+).pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      LocalModels.layer,
+      PeerPlacements.layer,
+      PeerLink.layer,
+      PushKeys.layer,
+      PushTransport.layerFetch
+    )
+  )
+);
+
+const httpLayer = Layer.unwrap(
+  Effect.map(makeRouter, (router) =>
+    HttpServer.serve()(
+      Effect.gen(function* () {
+        return yield* router(yield* HttpServerRequest.HttpServerRequest);
+      })
+    )
+  )
+);
+
+const mdnsLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const config = yield* BrainConfig;
+    const server = yield* HttpServer.HttpServer;
+
+    if (!config.mdns) {
+      return;
+    }
+
+    const port =
+      server.address._tag === "UnixPathAddress"
+        ? config.port
+        : server.address.port;
+
+    yield* advertise({
+      instance: instanceLabel(config.name),
+      host: localHostName(),
+      port,
+      address: firstLanAddress(),
+      txt: {
+        brainId: config.brainId,
+        protocol: "1",
+        version: config.version,
+      },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not advertise the brain over mDNS", cause)
+      )
+    );
+  })
+);
+
+const brainServerLayer = Layer.effect(
+  BrainServer,
+  Effect.gen(function* () {
+    const config = yield* BrainConfig;
+    const server = yield* HttpServer.HttpServer;
+    const authGate = yield* AuthGate;
+    const vault = yield* CredentialVault;
+    const harness = yield* PiHarness;
+    const backup = yield* RollingBackup;
+    const domainBackup = yield* Effect.serviceOption(DomainSqliteBackup);
+    const commits = yield* CommitFeed;
+    const port =
+      server.address._tag === "UnixPathAddress"
+        ? config.port
+        : server.address.port;
+    const authority = `${dialHostOf(config.listenHost)}:${String(port)}`;
+    const baseUrl = `http://${authority}`;
+    const wsUrl = `ws://${authority}`;
+
+    yield* seedBrain(config);
+
+    yield* commits.bootReconcile.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("the boot reconcile failed", cause)
+      ),
+      Effect.forkScoped
+    );
+
+    yield* Effect.logInfo("brain listening").pipe(
+      Effect.annotateLogs({ brainId: config.brainId, baseUrl })
+    );
+
+    return BrainServer.of({
+      baseUrl,
+      wsUrl,
+      domainUrl: `${baseUrl}${DOMAIN_PATH}`,
+      brainId: config.brainId,
+      config,
+      authGate,
+      vault,
+      harness,
+      backupNow: backup.backupNow(domainBackup),
+    });
+  })
+);
+
+export const brainServer = (
+  options: BrainServerOptions = DEFAULT_BRAIN_SERVER_OPTIONS
+) => {
+  const platform = domainPlatformLayer(options.domainStore).pipe(
+    Layer.provide(RollingBackup.bootPass)
+  );
+  const harness = harnessLayer(options);
+  const kit = Layer.mergeAll(
+    harness,
+    ExecutorMcp.layer,
+    OneShotRunner.layer,
+    WorkspacePortLive
+  ).pipe(
+    Layer.provideMerge(registryLayer),
+    Layer.provideMerge(ProjectRoots.layer)
+  );
+  const model = Layer.mergeAll(DomainModel, AuthMiddlewareLive).pipe(
+    Layer.provideMerge(portsLayer),
+    Layer.provideMerge(kit),
+    Layer.provideMerge(platform),
+    Layer.provideMerge(AuthGate.layer)
+  );
+  const filled = Layer.mergeAll(
+    DomainAccess.fillFromModel,
+    HarnessAccess.fillFromHarness,
+    CommitFeed.layer,
+    RollingBackup.schedule
+  ).pipe(Layer.provideMerge(model));
+  const listening = Layer.mergeAll(
+    httpLayer,
+    mdnsLayer,
+    brainServerLayer,
+    BridgeShutdown
+  ).pipe(
+    Layer.provideMerge(filled),
+    Layer.provideMerge(
+      configured((config) =>
+        NodeHttpServer.layer(() => createServer(), {
+          host: config.listenHost,
+          port: config.port,
+        })
+      )
+    )
+  );
+
+  const brain = listening.pipe(
+    Layer.provideMerge(foundationLayer),
+    Layer.provideMerge(configLayer(options)),
+    Layer.provideMerge(basicsLayer)
+  );
+
+  const bridged = options.bridge
+    ? brain.pipe(Layer.provide(bridgeProvidersLayer))
+    : brain;
+
+  return bridged.pipe(Layer.provideMerge(BridgeSessions.layer));
+};

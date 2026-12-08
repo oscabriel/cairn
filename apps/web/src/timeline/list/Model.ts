@@ -24,6 +24,10 @@ export const Heights = Schema.Record(Schema.String, Schema.Finite);
 
 export type Heights = typeof Heights.Type;
 
+export const Revisions = Schema.Record(Schema.String, Schema.String);
+
+export type Revisions = typeof Revisions.Type;
+
 export const Model = Schema.Struct({
   id: Schema.String,
   width: Schema.Finite,
@@ -31,6 +35,7 @@ export const Model = Schema.Struct({
   scrollTop: Schema.Finite,
   place: Place,
   heights: Heights,
+  revisions: Revisions,
   stale: Heights,
   scrolling: Schema.Boolean,
   extending: Schema.Boolean,
@@ -46,11 +51,18 @@ export const init = (id: string): Model => ({
   scrollTop: 0,
   place: Place.End(),
   heights: {},
+  revisions: {},
   stale: {},
   scrolling: false,
   extending: false,
   broken: "none",
 });
+
+export const isMeasuredAt = (
+  model: Model,
+  key: string,
+  revision: string
+): boolean => model.revisions[key] === revision;
 
 export const isFollowingEnd = (model: Model): boolean =>
   Predicate.isTagged(model.place, "End");

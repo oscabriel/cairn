@@ -4,7 +4,7 @@ import { UiStruct } from "effect/ui";
 import { aheadPx, nearTop } from "./Layout.ts";
 import type { Measurement } from "./Message.ts";
 import { Message } from "./Message.ts";
-import type { Heights, Model } from "./Model.ts";
+import type { Heights, Model, Revisions } from "./Model.ts";
 import { Place } from "./Model.ts";
 
 export const scrollToEnd = (model: Model): Model =>
@@ -12,6 +12,9 @@ export const scrollToEnd = (model: Model): Model =>
 
 const overlay = (base: Heights, top: Heights): Heights =>
   Record.isEmptyRecord(top) ? base : Record.union(base, top, (_, next) => next);
+
+const overlayRevisions = (base: Revisions, top: Revisions): Revisions =>
+  Record.union(base, top, (_, next) => next);
 
 const invalidate = (model: Model): Model =>
   UiStruct.evolve(model, {
@@ -29,6 +32,25 @@ const atWidth = (model: Model, width: number): Model => {
   return UiStruct.evolve(moved, { width: () => width });
 };
 
+const withRevisions = (
+  model: Model,
+  rows: ReadonlyArray<Measurement>
+): Model => {
+  const revised = rows.filter(
+    (row) => model.revisions[row.key] !== row.revision
+  );
+
+  return revised.length === 0
+    ? model
+    : UiStruct.evolve(model, {
+        revisions: (revisions) =>
+          overlayRevisions(
+            revisions,
+            Record.fromEntries(revised.map((row) => [row.key, row.revision]))
+          ),
+      });
+};
+
 const measured = (
   model: Model,
   width: number,
@@ -37,10 +59,6 @@ const measured = (
 ): Model => {
   const sized = atWidth(model, width);
   const changed = rows.filter((row) => sized.heights[row.key] !== row.height);
-
-  if (changed.length === 0) {
-    return sized;
-  }
 
   if (offScreen && sized.scrolling) {
     const dropped = new Set(
@@ -62,13 +80,17 @@ const measured = (
         });
   }
 
-  return UiStruct.evolve(sized, {
-    heights: (heights) =>
-      overlay(
-        heights,
-        Record.fromEntries(changed.map((row) => [row.key, row.height]))
-      ),
-  });
+  const revised = withRevisions(sized, rows);
+
+  return changed.length === 0
+    ? revised
+    : UiStruct.evolve(revised, {
+        heights: (heights) =>
+          overlay(
+            heights,
+            Record.fromEntries(changed.map((row) => [row.key, row.height]))
+          ),
+      });
 };
 
 export const update = (model: Model, message: Message): Model =>
@@ -95,13 +117,16 @@ export const update = (model: Model, message: Message): Model =>
   });
 
 export const keepRows = (model: Model, keys: ReadonlySet<string>): Model => {
-  const keep = (heights: Heights): Heights =>
-    Object.keys(heights).every((key) => keys.has(key))
-      ? heights
-      : Record.filter(heights, (_, key) => keys.has(key));
+  const keep = <Value>(
+    values: Readonly<Record<string, Value>>
+  ): Readonly<Record<string, Value>> =>
+    Object.keys(values).every((key) => keys.has(key))
+      ? values
+      : Record.filter(values, (_, key) => keys.has(key));
 
   return UiStruct.evolve(model, {
     heights: keep,
+    revisions: keep,
     stale: keep,
   });
 };

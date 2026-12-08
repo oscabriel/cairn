@@ -1,0 +1,659 @@
+import { RequestedApproval } from "@cairn/domain/aggregates/Approval";
+import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
+import {
+  AcceptDecision,
+  BriefDecision,
+  LaunchDecision,
+  ToolGateDecision,
+} from "@cairn/domain/Types";
+import type { Budget, DisplayText } from "@cairn/domain/Types";
+import { Match, Option, Schema } from "effect";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+
+import { Button, buttonDefaults } from "../../kit/Button.ts";
+import type { ButtonVariant } from "../../kit/Button.ts";
+import { Card, RecordLines } from "../../kit/Card.ts";
+import { Chip } from "../../kit/Chip.ts";
+import { fieldDefaults, TextField } from "../../kit/Field.ts";
+import { CairnUi } from "../../queries/CairnUi.ts";
+import { MintId } from "../../queries/ClientCommands.ts";
+import type { CommandFailure } from "../Describe.ts";
+import {
+  budgetText,
+  commandFailureText,
+  dollarsOfMicros,
+  microsOfDollars,
+  modeWord,
+  spentText,
+  titleOr,
+} from "../Describe.ts";
+
+export const ApprovalCardMessage = UiSchema.TaggedEnum({
+  UpdatedNote: { text: Schema.String },
+  UpdatedAnswer: { text: Schema.String },
+  UpdatedBudget: { text: Schema.String },
+  ClickedToolGate: { decision: ToolGateDecision },
+  ClickedBrief: { decision: BriefDecision },
+  MintedChildThread: { childThreadId: Schema.String },
+  ClickedOption: { text: Schema.String },
+  ClickedAnswer: {},
+  ClickedDeclineQuestion: {},
+  ClickedLaunch: { decision: LaunchDecision },
+  ClickedBudgetRaise: { decision: AcceptDecision },
+  ClickedGoalCriteria: { decision: AcceptDecision },
+  SucceededAnswer: {},
+  FailedAnswer: { reason: Schema.String },
+});
+
+export type ApprovalCardMessage = typeof ApprovalCardMessage.Type;
+
+export const ApprovalCardEvents = UiSchema.TaggedEnum({
+  Answered: { approvalId: ApprovalId },
+});
+
+export const ApprovalCardProps = Schema.Struct({
+  threadId: ThreadId,
+  approvalId: ApprovalId,
+  approval: RequestedApproval,
+});
+
+export type ApprovalCardProps = typeof ApprovalCardProps.Type;
+
+export const ApprovalCardModel = Schema.Struct({
+  note: Schema.String,
+  answer: Schema.String,
+  budget: Schema.String,
+  error: Schema.Option(Schema.String),
+});
+
+export type ApprovalCardModel = typeof ApprovalCardModel.Type;
+
+const answered = <R>(
+  command: Command.Unmatched<unknown, CommandFailure, R, "Effect">
+) =>
+  command.pipe(
+    Command.match({
+      onSuccess: () => ApprovalCardMessage.SucceededAnswer(),
+      onFailure: (failure: CommandFailure) =>
+        ApprovalCardMessage.FailedAnswer({
+          reason: commandFailureText(failure),
+        }),
+    })
+  );
+
+const noteOf = (model: ApprovalCardModel): Option.Option<DisplayText> =>
+  model.note.trim() === "" ? Option.none() : Option.some(model.note.trim());
+
+const budgetOverride = (
+  model: ApprovalCardModel,
+  base: Budget
+): Option.Option<Budget> =>
+  Option.map(microsOfDollars(model.budget), (micros) => ({
+    ...base,
+    maxListMicros: Option.some(micros),
+  }));
+
+export const BUDGET_UNREADABLE = "Write the budget in dollars, such as 12.50.";
+
+const budgetUnreadable = (model: ApprovalCardModel, base: Budget): boolean =>
+  model.budget.trim() !== "" && Option.isNone(budgetOverride(model, base));
+
+const TITLE: Readonly<Record<RequestedApproval["kind"], string>> = {
+  tool_gate: "Allow a tool?",
+  subagent_brief: "Start a subagent?",
+  question: "A question for you",
+  workflow_launch: "Launch a workflow?",
+  budget_raise: "Raise the budget?",
+  goal_criteria: "Agree on the goal?",
+};
+
+export const approvalTitle = (approval: RequestedApproval): string =>
+  TITLE[approval.kind];
+
+const ApprovalCardDef = Html.component({
+  name: "ApprovalCard",
+  props: ApprovalCardProps,
+  model: ApprovalCardModel,
+  message: ApprovalCardMessage,
+  events: ApprovalCardEvents,
+});
+
+const NO_DECIDER = { decider: Option.none() };
+
+const handleToolGate = ApprovalCardDef.update(
+  "ClickedToolGate",
+  ($, { decision }) =>
+    $.evolve({ error: Option.none() }).run(
+      answered(
+        CairnUi.AnswerToolApproval.make({
+          input: {
+            approvalId: $.props.approvalId,
+            threadId: $.props.threadId,
+            decision,
+            note: noteOf($.model),
+            ...NO_DECIDER,
+          },
+        })
+      )
+    )
+);
+
+const handleBrief = ApprovalCardDef.update(
+  "ClickedBrief",
+  ($, { decision }) => {
+    if (decision === "go") {
+      const { payload } = $.props.approval;
+
+      if (
+        payload._tag === "subagent_brief" &&
+        budgetUnreadable($.model, payload.budget)
+      ) {
+        return $.evolve({ error: Option.some(BUDGET_UNREADABLE) });
+      }
+
+      return $.evolve({ error: Option.none() }).run(
+        MintId.make({ prefix: "subagent" }).pipe(
+          Command.map((childThreadId) =>
+            ApprovalCardMessage.MintedChildThread({ childThreadId })
+          )
+        )
+      );
+    }
+
+    return $.evolve({ error: Option.none() }).run(
+      answered(
+        CairnUi.AnswerApproval.make({
+          input: {
+            approvalId: $.props.approvalId,
+            answer: {
+              _tag: "subagent_brief",
+              decision,
+              note: noteOf($.model),
+              budget: Option.none(),
+            },
+            ...NO_DECIDER,
+          },
+        })
+      )
+    );
+  }
+);
+
+const handleMinted = ApprovalCardDef.update(
+  "MintedChildThread",
+  ($, { childThreadId }) => {
+    const { payload } = $.props.approval;
+    const budget =
+      payload._tag === "subagent_brief"
+        ? budgetOverride($.model, payload.budget)
+        : Option.none();
+
+    if (
+      payload._tag === "subagent_brief" &&
+      budgetUnreadable($.model, payload.budget)
+    ) {
+      return $.evolve({ error: Option.some(BUDGET_UNREADABLE) });
+    }
+
+    return $.run(
+      answered(
+        CairnUi.ApproveAndReserveSubagent.make({
+          input: {
+            approvalId: $.props.approvalId,
+            parentThreadId: $.props.threadId,
+            childThreadId: ThreadId.make(childThreadId),
+            note: noteOf($.model),
+            budget,
+            ...NO_DECIDER,
+          },
+        })
+      )
+    );
+  }
+);
+
+const handleOption = ApprovalCardDef.update("ClickedOption", ($, { text }) =>
+  $.evolve({ error: Option.none() }).run(
+    answered(
+      CairnUi.AnswerApproval.make({
+        input: {
+          approvalId: $.props.approvalId,
+          answer: { _tag: "question", decision: "answer", text },
+          ...NO_DECIDER,
+        },
+      })
+    )
+  )
+);
+
+const handleAnswer = ApprovalCardDef.update("ClickedAnswer", ($) =>
+  $.model.answer.trim() === ""
+    ? $.evolve({ error: Option.some("Write an answer first.") })
+    : $.evolve({ error: Option.none() }).run(
+        answered(
+          CairnUi.AnswerApproval.make({
+            input: {
+              approvalId: $.props.approvalId,
+              answer: {
+                _tag: "question",
+                decision: "answer",
+                text: $.model.answer.trim(),
+              },
+              ...NO_DECIDER,
+            },
+          })
+        )
+      )
+);
+
+const handleDeclineQuestion = ApprovalCardDef.update(
+  "ClickedDeclineQuestion",
+  ($) =>
+    $.evolve({ error: Option.none() }).run(
+      answered(
+        CairnUi.AnswerApproval.make({
+          input: {
+            approvalId: $.props.approvalId,
+            answer: { _tag: "question", decision: "decline", text: "" },
+            ...NO_DECIDER,
+          },
+        })
+      )
+    )
+);
+
+const handleLaunch = ApprovalCardDef.update(
+  "ClickedLaunch",
+  ($, { decision }) => {
+    const { payload } = $.props.approval;
+
+    if (payload._tag !== "workflow_launch") {
+      return $.model;
+    }
+
+    const takesBudget = decision === "go" || decision === "run_on_one";
+    const budget = takesBudget
+      ? budgetOverride($.model, payload.budget)
+      : Option.none();
+
+    if (takesBudget && budgetUnreadable($.model, payload.budget)) {
+      return $.evolve({ error: Option.some(BUDGET_UNREADABLE) });
+    }
+
+    if (decision === "send_back" && Option.isNone(noteOf($.model))) {
+      return $.evolve({
+        error: Option.some("Say what to change before sending it back."),
+      });
+    }
+
+    return $.evolve({ error: Option.none() }).run(
+      answered(
+        CairnUi.AnswerWorkflowLaunch.make({
+          input: {
+            approvalId: $.props.approvalId,
+            workflowId: payload.workflowId,
+            decision,
+            note: noteOf($.model),
+            budget,
+            ...NO_DECIDER,
+          },
+        })
+      )
+    );
+  }
+);
+
+const handleBudgetRaise = ApprovalCardDef.update(
+  "ClickedBudgetRaise",
+  ($, { decision }) =>
+    $.evolve({ error: Option.none() }).run(
+      answered(
+        CairnUi.AnswerBudgetRaise.make({
+          input: {
+            approvalId: $.props.approvalId,
+            threadId: $.props.threadId,
+            decision,
+            note: noteOf($.model),
+            ...NO_DECIDER,
+          },
+        })
+      )
+    )
+);
+
+const handleGoalCriteria = ApprovalCardDef.update(
+  "ClickedGoalCriteria",
+  ($, { decision }) =>
+    $.evolve({ error: Option.none() }).run(
+      answered(
+        CairnUi.AnswerGoalCriteria.make({
+          input: {
+            approvalId: $.props.approvalId,
+            threadId: $.props.threadId,
+            decision,
+            note: noteOf($.model),
+            ...NO_DECIDER,
+          },
+        })
+      )
+    )
+);
+
+const choice = (
+  h: Html.H<ApprovalCardMessage>,
+  label: string,
+  message: ApprovalCardMessage,
+  variant: ButtonVariant,
+  options: { readonly busy: boolean; readonly disabled: boolean }
+) =>
+  Button(
+    h,
+    {
+      ...buttonDefaults<ApprovalCardMessage>(),
+      variant,
+      size: "small",
+      onPress: Option.some(message),
+      isDisabled: options.busy || options.disabled,
+    },
+    [label]
+  );
+
+const noteField = (
+  h: Html.H<ApprovalCardMessage>,
+  model: ApprovalCardModel,
+  label: string
+) =>
+  TextField(h, {
+    ...fieldDefaults("note", label, model.note, (text) =>
+      ApprovalCardMessage.UpdatedNote({ text })
+    ),
+  });
+
+const budgetField = (
+  h: Html.H<ApprovalCardMessage>,
+  model: ApprovalCardModel,
+  current: Budget
+) =>
+  TextField(h, {
+    ...fieldDefaults("budget", "Budget override ($)", model.budget, (text) =>
+      ApprovalCardMessage.UpdatedBudget({ text })
+    ),
+    placeholder: Option.some(dollarsOfMicros(current.maxListMicros)),
+    hint: Option.some(
+      `Approved as ${budgetText(current)} unless you change it.`
+    ),
+  });
+
+export const ApprovalCardNoDeps = ApprovalCardDef.make({
+  init: () => ({
+    note: "",
+    answer: "",
+    budget: "",
+    error: Option.none(),
+  }),
+  update: {
+    UpdatedNote: ($, { text }) => $.evolve({ note: text }),
+    UpdatedAnswer: ($, { text }) => $.evolve({ answer: text }),
+    UpdatedBudget: ($, { text }) => $.evolve({ budget: text }),
+    ClickedToolGate: handleToolGate,
+    ClickedBrief: handleBrief,
+    MintedChildThread: handleMinted,
+    ClickedOption: handleOption,
+    ClickedAnswer: handleAnswer,
+    ClickedDeclineQuestion: handleDeclineQuestion,
+    ClickedLaunch: handleLaunch,
+    ClickedBudgetRaise: handleBudgetRaise,
+    ClickedGoalCriteria: handleGoalCriteria,
+    SucceededAnswer: ($) =>
+      $.evolve({ note: "", answer: "", budget: "" }).emit(
+        ApprovalCardEvents.Answered({ approvalId: $.props.approvalId })
+      ),
+    FailedAnswer: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+  },
+  view: (h, model) => {
+    const { approval } = h.props;
+    const { payload } = approval;
+    const busy =
+      h.isRunning(CairnUi.AnswerToolApproval) ||
+      h.isRunning(CairnUi.AnswerApproval) ||
+      h.isRunning(CairnUi.ApproveAndReserveSubagent) ||
+      h.isRunning(CairnUi.AnswerWorkflowLaunch) ||
+      h.isRunning(CairnUi.AnswerBudgetRaise) ||
+      h.isRunning(CairnUi.AnswerGoalCriteria) ||
+      h.isRunning(MintId);
+    const idle = { busy, disabled: false };
+
+    const body = Match.valueTags(payload, {
+      tool_gate: (shown) => [
+        h.p.children(shown.summary),
+        RecordLines(h, [["Tool", shown.toolName]]),
+        noteField(h, model, "Note (optional)"),
+      ],
+      subagent_brief: (shown) => [
+        h.p.children(shown.task),
+        RecordLines(h, [
+          ["Title", shown.title],
+          ["Model", titleOr(shown.model, "The parent's model")],
+          ["Mode", modeWord(shown.mode)],
+          ["Budget", budgetText(shown.budget)],
+        ]),
+        noteField(h, model, "Note"),
+        budgetField(h, model, shown.budget),
+      ],
+      question: (shown) => [
+        h.p.children(shown.question),
+        TextField(h, {
+          ...fieldDefaults("answer", "Your answer", model.answer, (text) =>
+            ApprovalCardMessage.UpdatedAnswer({ text })
+          ),
+        }),
+      ],
+      workflow_launch: (shown) => [
+        RecordLines(h, [
+          ["Nodes", String(shown.nodeCount)],
+          ["Script", shown.scriptHash],
+          ["Budget", budgetText(shown.budget)],
+        ]),
+        noteField(h, model, "Note"),
+        budgetField(h, model, shown.budget),
+      ],
+      budget_raise: (shown) => [
+        RecordLines(h, [
+          ["From", budgetText(shown.from)],
+          ["To", budgetText(shown.to)],
+          ["Spent", spentText(shown.spent)],
+        ]),
+        noteField(h, model, "Note (optional)"),
+      ],
+      goal_criteria: (shown) => [
+        h.p.children(shown.objective),
+        h.ul
+          .attr("aria-label", "Criteria")
+          .class("flex flex-col gap-(--space-1)")
+          .children(
+            shown.criteria.map((criterion) =>
+              h.li
+                .key(criterion.id)
+                .class("flex items-center gap-(--space-2)")
+                .children(
+                  Chip(h, "neutral", {
+                    glyph: Option.none(),
+                    label: criterion.judge._tag,
+                    count: Option.none(),
+                  }),
+                  h.span.children(criterion.text)
+                )
+            )
+          ),
+        noteField(h, model, "Note (optional)"),
+      ],
+    });
+
+    const actions = Match.valueTags(payload, {
+      tool_gate: () => [
+        choice(
+          h,
+          "Decline",
+          ApprovalCardMessage.ClickedToolGate({ decision: "decline" }),
+          "danger",
+          idle
+        ),
+        choice(
+          h,
+          "Allow for this thread",
+          ApprovalCardMessage.ClickedToolGate({
+            decision: "accept_for_thread",
+          }),
+          "secondary",
+          idle
+        ),
+        choice(
+          h,
+          "Allow once",
+          ApprovalCardMessage.ClickedToolGate({ decision: "accept_once" }),
+          "primary",
+          idle
+        ),
+      ],
+      subagent_brief: () => [
+        choice(
+          h,
+          "Decline",
+          ApprovalCardMessage.ClickedBrief({ decision: "decline" }),
+          "danger",
+          idle
+        ),
+        choice(
+          h,
+          "Send back",
+          ApprovalCardMessage.ClickedBrief({ decision: "send_back" }),
+          "secondary",
+          { busy, disabled: model.note.trim() === "" }
+        ),
+        choice(
+          h,
+          "Go",
+          ApprovalCardMessage.ClickedBrief({ decision: "go" }),
+          "primary",
+          idle
+        ),
+      ],
+      question: (shown) => [
+        choice(
+          h,
+          "Decline",
+          ApprovalCardMessage.ClickedDeclineQuestion(),
+          "danger",
+          idle
+        ),
+        ...shown.options.map((option) =>
+          choice(
+            h,
+            option,
+            ApprovalCardMessage.ClickedOption({ text: option }),
+            "secondary",
+            idle
+          )
+        ),
+        choice(h, "Answer", ApprovalCardMessage.ClickedAnswer(), "primary", {
+          busy,
+          disabled: model.answer.trim() === "",
+        }),
+      ],
+      workflow_launch: () => [
+        choice(
+          h,
+          "Decline",
+          ApprovalCardMessage.ClickedLaunch({ decision: "decline" }),
+          "danger",
+          idle
+        ),
+        choice(
+          h,
+          "Send back",
+          ApprovalCardMessage.ClickedLaunch({ decision: "send_back" }),
+          "secondary",
+          { busy, disabled: model.note.trim() === "" }
+        ),
+        choice(
+          h,
+          "Run on 1 first",
+          ApprovalCardMessage.ClickedLaunch({ decision: "run_on_one" }),
+          "secondary",
+          idle
+        ),
+        choice(
+          h,
+          "Go",
+          ApprovalCardMessage.ClickedLaunch({ decision: "go" }),
+          "primary",
+          idle
+        ),
+      ],
+      budget_raise: () => [
+        choice(
+          h,
+          "Decline",
+          ApprovalCardMessage.ClickedBudgetRaise({ decision: "decline" }),
+          "danger",
+          idle
+        ),
+        choice(
+          h,
+          "Raise",
+          ApprovalCardMessage.ClickedBudgetRaise({ decision: "accept" }),
+          "primary",
+          idle
+        ),
+      ],
+      goal_criteria: () => [
+        choice(
+          h,
+          "Decline",
+          ApprovalCardMessage.ClickedGoalCriteria({ decision: "decline" }),
+          "danger",
+          idle
+        ),
+        choice(
+          h,
+          "Accept",
+          ApprovalCardMessage.ClickedGoalCriteria({ decision: "accept" }),
+          "primary",
+          idle
+        ),
+      ],
+    });
+
+    return h.div
+      .attrs({
+        "data-slot": "approval-card",
+        "data-kind": approval.kind,
+        "aria-label": approvalTitle(approval),
+        role: "group",
+      })
+      .children(
+        Card(h, {
+          tone: "waiting",
+          rule: true,
+          title: approvalTitle(approval),
+          aside: [
+            Chip(h, "waiting", {
+              glyph: Option.none(),
+              label: "Needs you",
+              count: Option.none(),
+            }),
+          ],
+          body: [
+            ...body,
+            Option.isSome(model.error) &&
+              h.p
+                .attr("role", "alert")
+                .class("text-tone-failed")
+                .children(model.error.value),
+          ],
+          actions,
+        })
+      );
+  },
+});

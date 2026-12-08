@@ -1,0 +1,461 @@
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount";
+import { AccountId, ApprovalId, RunId } from "@cairn/domain/Ids";
+import { HarnessFailed } from "@cairn/domain/Ports";
+import { ModelSpec } from "@cairn/domain/Types";
+import { fauxProvider } from "@earendil-works/pi-ai";
+import type { EntryRecord } from "@earendil-works/pi-durable";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  DateTime,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Stream,
+} from "effect";
+
+import { HarnessModels } from "../src/pi/HarnessModels.ts";
+import { liveDeltasOf, noteText } from "../src/pi/PiHarness.ts";
+import type { LiveCursor } from "../src/pi/PiHarness.ts";
+import { ProviderAccounts } from "../src/providers/ProviderAccounts.ts";
+import {
+  ExtraProviders,
+  ProviderRegistry,
+} from "../src/providers/ProviderRegistry.ts";
+import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
+import { CredentialVault } from "../src/vault/CredentialVault.ts";
+import {
+  permissionsOf,
+  request,
+  runTurn,
+  specOf,
+  startKit,
+  textTurn,
+  thread,
+  toolResultTexts,
+  toolTurn,
+} from "./PiTestKit.ts";
+
+const visibleKinds = (entries: ReadonlyArray<EntryRecord>) =>
+  entries.map((entry) => entry.kind).filter((kind) => kind !== "pi.system");
+
+const goAccount: ConnectedProvider = {
+  _tag: "Connected",
+  provider: "opencode-go",
+  label: "opencode-go account",
+  authKind: "api",
+  source: "vault",
+  keyPrefix: Option.none(),
+  baseUrl: Option.none(),
+  health: "ok",
+  availableModels: [],
+  enabledModels: [],
+  usageReading: "unsupported",
+  planWindows: [],
+  connectedAt: DateTime.makeUnsafe(0),
+  probedAt: Option.none(),
+};
+
+describe("PiHarness", () => {
+  it.effect("runs a multi-turn conversation on the faux provider", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_multi");
+
+      yield* pi.createConversation(specOf(threadId, kit.dir));
+      kit.faux.setResponses([textTurn("first answer"), textTurn("second")]);
+
+      yield* runTurn(pi, threadId, "req_1", "hello");
+      const entries = yield* runTurn(pi, threadId, "req_2", "again");
+
+      assert.deepStrictEqual(visibleKinds(entries), [
+        "cairn.user",
+        "pi.assistant",
+        "cairn.user",
+        "pi.assistant",
+      ]);
+      assert.deepStrictEqual(entries[0]?.data, { from: "user" });
+      assert.strictEqual(kit.faux.state.callCount, 2);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("keeps one turn for a repeated request id", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_dedupe");
+
+      yield* pi.createConversation(specOf(threadId, kit.dir));
+      kit.faux.setResponses([textTurn("once"), textTurn("twice")]);
+
+      yield* runTurn(pi, threadId, "req_same", "hello");
+      const entries = yield* runTurn(pi, threadId, "req_same", "hello");
+
+      assert.deepStrictEqual(visibleKinds(entries), [
+        "cairn.user",
+        "pi.assistant",
+      ]);
+      assert.strictEqual(kit.faux.state.callCount, 1);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("opens a thread once and rebinds its permissions", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_open");
+      const first = yield* pi.createConversation(specOf(threadId, kit.dir));
+      const second = yield* pi.createConversation(
+        specOf(threadId, kit.dir, { mode: "approval-required", allow: [] })
+      );
+
+      assert.strictEqual(first, second);
+      assert.strictEqual(yield* pi.conversationOf(threadId), first);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("compacts a conversation into a summary entry", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit({
+        settings: { compaction: { keepRecentTokens: 1 } },
+      });
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_compact");
+
+      yield* pi.createConversation(specOf(threadId, kit.dir));
+      kit.faux.setResponses([
+        textTurn("first"),
+        textTurn("second"),
+        textTurn("The user said hello twice."),
+      ]);
+      yield* runTurn(pi, threadId, "req_1", "hello");
+      yield* runTurn(pi, threadId, "req_2", "hello again");
+
+      const settled = yield* pi.compact(threadId, Option.none());
+      const entries = yield* pi.readEntries(threadId);
+
+      console.log(
+        JSON.stringify(settled.state),
+        entries.map((e) => e.kind)
+      );
+
+      assert.strictEqual(settled.state.status, "terminal");
+      assert.isTrue(entries.some((entry) => entry.kind === "pi.compaction"));
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("forks a conversation into a new thread at an entry", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const parent = thread("thr_parent");
+      const child = thread("thr_child");
+
+      yield* pi.createConversation(specOf(parent, kit.dir));
+      kit.faux.setResponses([textTurn("one"), textTurn("two")]);
+      const firstTurn = yield* runTurn(pi, parent, "req_1", "first");
+      yield* runTurn(pi, parent, "req_2", "second");
+
+      const at = firstTurn.at(-1);
+
+      assert.isDefined(at);
+
+      if (at === undefined) {
+        return;
+      }
+
+      const forked = yield* pi.fork(parent, at.id, specOf(child, kit.dir));
+      const parentEntries = yield* pi.readEntries(parent);
+      const childEntries = yield* pi.readEntries(child);
+
+      assert.notStrictEqual(forked, yield* pi.conversationOf(parent));
+      assert.strictEqual(yield* pi.conversationOf(child), forked);
+      assert.deepStrictEqual(visibleKinds(childEntries), [
+        "cairn.user",
+        "pi.assistant",
+      ]);
+      assert.strictEqual(visibleKinds(parentEntries).length, 4);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("runs a fork's tools in the fork's own workspace", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const parent = thread("thr_fork_parent");
+      const child = thread("thr_fork_child");
+      const worktree = mkdtempSync(path.join(tmpdir(), "cairn-fork-"));
+      const full = permissionsOf("full-access");
+
+      yield* pi.createConversation(specOf(parent, kit.dir, full));
+      kit.faux.setResponses([textTurn("one")]);
+
+      const firstTurn = yield* runTurn(pi, parent, "req_1", "first");
+      const at = firstTurn.at(-1);
+
+      assert.isDefined(at);
+
+      if (at === undefined) {
+        return;
+      }
+
+      yield* pi.fork(parent, at.id, specOf(child, worktree, full));
+      kit.faux.setResponses([
+        toolTurn([[WRITE_FILE, { path: "fork.txt", content: "forked\n" }]]),
+        toolTurn([[BASH, { command: "pwd; cat fork.txt" }]]),
+        textTurn("done"),
+      ]);
+
+      const texts = toolResultTexts(
+        yield* runTurn(pi, child, "req_2", "write")
+      );
+
+      assert.include(texts[0], "Wrote");
+      assert.include(texts[1], worktree);
+      assert.include(texts[1], "forked");
+      assert.strictEqual(
+        readFileSync(path.join(worktree, "fork.txt"), "utf-8"),
+        "forked\n"
+      );
+      assert.isFalse(existsSync(path.join(kit.dir, "fork.txt")));
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("publishes every committed entry on the commit feed", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_feed");
+      const conversationId = yield* pi.createConversation(
+        specOf(threadId, kit.dir)
+      );
+      const commits = yield* pi.commits;
+      const collecting = yield* commits.pipe(
+        Stream.flatMap((publication) =>
+          Stream.fromIterable(
+            publication.changes.flatMap((change) =>
+              change.type === "entry" ? [change.value] : []
+            )
+          )
+        ),
+        Stream.filter((entry) => entry.conversationId === conversationId),
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.forkScoped
+      );
+
+      kit.faux.setResponses([textTurn("hi")]);
+      yield* runTurn(pi, threadId, "req_1", "hello");
+
+      const entries = yield* Fiber.join(collecting);
+
+      assert.deepStrictEqual(
+        entries.map((entry) => entry.kind),
+        ["cairn.user", "pi.system", "pi.assistant"]
+      );
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("implements the domain harness port", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi, port } = yield* kit.current;
+      const threadId = thread("thr_port");
+      const spec = specOf(threadId, kit.dir);
+
+      yield* port.open(spec);
+      yield* port.open(spec);
+      kit.faux.setResponses([textTurn("hi")]);
+      yield* port.submitTurn({
+        threadId,
+        requestId: request("req_port_1"),
+        kind: "initial",
+        text: Option.some("hello"),
+      });
+      yield* pi.waitForIdle(threadId);
+      yield* port.deliverNote({
+        threadId,
+        requestId: request("req_note_1"),
+        note: {
+          _tag: "Settlement",
+          childThreadId: thread("thr_kid"),
+          runId: RunId.make("run_1"),
+          outcome: "completed",
+          errorClass: Option.none(),
+          check: Option.none(),
+        },
+        wake: false,
+      });
+
+      const entries = yield* pi.readEntries(threadId);
+      const note = entries.find((entry) => entry.kind === "cairn.note");
+      const outcome = yield* port.signalApproval({
+        threadId,
+        approvalId: ApprovalId.make("tool.t999999"),
+        key: request("req_signal_1"),
+        signal: { _tag: "Expired" },
+      });
+      const unknown = yield* Effect.exit(
+        port.submitTurn({
+          threadId: thread("thr_missing"),
+          requestId: request("req_missing"),
+          kind: "initial",
+          text: Option.some("anyone?"),
+        })
+      );
+
+      yield* port.abort(threadId, { _tag: "Conversation" });
+
+      assert.isDefined(note);
+      assert.include(JSON.stringify(note?.model), "Cairn note");
+      assert.include(outcome, "not_found");
+      assert.isTrue(Exit.isFailure(unknown));
+
+      if (Exit.isFailure(unknown)) {
+        const failure = unknown.cause.reasons.find(
+          (reason) => reason._tag === "Fail"
+        );
+
+        assert.isTrue(
+          failure !== undefined &&
+            failure._tag === "Fail" &&
+            failure.error instanceof HarnessFailed &&
+            failure.error.operation === "submit" &&
+            !failure.error.retryable
+        );
+      }
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("wakes the brain when a note asks for it", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_wake");
+
+      yield* pi.createConversation(specOf(threadId, kit.dir));
+      kit.faux.setResponses([textTurn("noted")]);
+
+      const submitted = yield* pi.deliverNote({
+        threadId,
+        requestId: request("req_wake"),
+        note: {
+          _tag: "Settlement",
+          childThreadId: thread("thr_kid"),
+          runId: RunId.make("run_2"),
+          outcome: "failed",
+          errorClass: Option.some("provider_error"),
+          check: Option.none(),
+        },
+        wake: true,
+      });
+
+      yield* pi.awaitSubmission(submitted);
+      yield* pi.waitForIdle(threadId);
+
+      const entries = yield* pi.readEntries(threadId);
+
+      assert.deepStrictEqual(visibleKinds(entries), [
+        "cairn.note",
+        "pi.assistant",
+      ]);
+      assert.strictEqual(kit.faux.state.callCount, 1);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("resolves models through the provider registry", () =>
+    Effect.gen(function* () {
+      const go = fauxProvider({
+        provider: "opencode-go",
+        models: [{ id: "gpt-6-luna" }],
+      });
+      const vault = Layer.effect(
+        CredentialVault,
+        Effect.gen(function* () {
+          const seeded = yield* CredentialVault;
+
+          yield* seeded.setProvider(AccountId.make("acct_go"), {
+            _tag: "ApiKey",
+            key: Redacted.make("sk-go-0123456789abcdef"),
+          });
+
+          return seeded;
+        })
+      ).pipe(Layer.provide(CredentialVault.layerMemory), Layer.orDie);
+      const models = HarnessModels.layerProviderRegistry.pipe(
+        Layer.provide(ProviderRegistry.layerNoDeps),
+        Layer.provide(
+          Layer.mergeAll(
+            ProviderAccounts.layerStatic([
+              { accountId: AccountId.make("acct_go"), account: goAccount },
+            ]),
+            vault,
+            Layer.succeed(ExtraProviders, [go.provider])
+          )
+        )
+      );
+      const kit = yield* startKit({ faux: go, harnessModels: models });
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_registry");
+
+      yield* pi.createConversation({
+        ...specOf(threadId, kit.dir),
+        model: Option.some(ModelSpec.make("opencode-go/gpt-6-luna")),
+      });
+      go.setResponses([textTurn("routed")]);
+
+      const entries = yield* runTurn(pi, threadId, "req_1", "hello");
+
+      assert.deepStrictEqual(visibleKinds(entries), [
+        "cairn.user",
+        "pi.assistant",
+      ]);
+      assert.strictEqual(go.state.callCount, 1);
+    }).pipe(Effect.scoped)
+  );
+
+  it("reads live token deltas as suffixes of the streamed message", () => {
+    const cursor: LiveCursor = { seen: [] };
+    const first = liveDeltasOf(cursor, {
+      generation: {
+        message: {
+          content: [{ type: "text", text: "Hel" }],
+        },
+      },
+    });
+    const second = liveDeltasOf(cursor, {
+      generation: {
+        message: {
+          content: [
+            { type: "text", text: "Hello" },
+            { type: "thinking", thinking: "hm" },
+          ],
+        },
+      },
+    });
+
+    assert.deepStrictEqual(first, [{ _tag: "TextDelta", text: "Hel" }]);
+    assert.deepStrictEqual(second, [
+      { _tag: "TextDelta", text: "lo" },
+      { _tag: "ThinkingDelta", text: "hm" },
+    ]);
+    assert.include(
+      noteText({
+        _tag: "Settlement",
+        childThreadId: thread("thr_kid"),
+        runId: RunId.make("run_3"),
+        outcome: "stopped",
+        errorClass: Option.none(),
+        check: Option.none(),
+      }),
+      "Settlement"
+    );
+  });
+});

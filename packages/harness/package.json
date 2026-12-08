@@ -1,0 +1,29 @@
+{
+  "name": "@cairn/harness",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@cairn/bridge": "workspace:*",
+    "@cairn/domain": "workspace:*",
+    "@earendil-works/chord": "catalog:",
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-codemode": "catalog:",
+    "@earendil-works/pi-coding-agent": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
+    "@earendil-works/pi-env": "catalog:",
+    "@earendil-works/pi-mcp": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "26.6.11",
+    "vitest": "catalog:"
+  }
+}

@@ -28,14 +28,14 @@ const restrictions = {
       {
         name: "@earendil-works/pi-durable",
         message:
-          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
+          "pi-durable is imported only under packages/harness/ and in the tests of packages/bridge, packages/domain-sqlite and apps/server (coding standard S42).",
       },
     ],
     patterns: [
       {
         group: ["@earendil-works/pi-durable/**"],
         message:
-          "pi-durable is imported only under apps/server/src/brain/, in *Extension.ts files and in phase 2's tool folders (subagents/, approvals/, workflows/, verdicts/, pi-host/, models/ResultTool.ts, usage/BudgetSources.ts) (coding standard S42).",
+          "pi-durable is imported only under packages/harness/ and in the tests of packages/bridge, packages/domain-sqlite and apps/server (coding standard S42).",
       },
     ],
   },
@@ -45,7 +45,7 @@ const restrictions = {
         name: "@earendil-works/pi-ai",
         allowTypeImports: true,
         message:
-          "pi-ai is imported at runtime only under brain/, models/, *Extension.ts and packages/bridge/; use `import type` elsewhere (coding standard S42).",
+          "pi-ai is imported at runtime only under packages/bridge/ and packages/harness/; use `import type` elsewhere (coding standard S42).",
       },
     ],
     patterns: [
@@ -53,7 +53,7 @@ const restrictions = {
         group: ["@earendil-works/pi-ai/**"],
         allowTypeImports: true,
         message:
-          "pi-ai is imported at runtime only under brain/, models/, *Extension.ts and packages/bridge/; use `import type` elsewhere (coding standard S42).",
+          "pi-ai is imported at runtime only under packages/bridge/ and packages/harness/; use `import type` elsewhere (coding standard S42).",
       },
     ],
   },
@@ -62,7 +62,7 @@ const restrictions = {
       {
         name: "@earendil-works/pi-coding-agent",
         message:
-          "pi-coding-agent is imported only in models/PiModelSource.ts, models/PiConfig.ts, skills/ and pi-host/ (coding standard S42).",
+          "pi-coding-agent is imported only in packages/harness/src/providers/HostFallback.ts (coding standard S42).",
       },
     ],
     patterns: [],
@@ -88,13 +88,13 @@ const restrictions = {
       {
         name: "@earendil-works/pi-ai/providers/anthropic",
         message:
-          "pi-ai's anthropic provider carries the Anthropic OAuth login; only models/AnthropicGuard.ts imports it (ADR 0002).",
+          "pi-ai's anthropic provider carries the Anthropic OAuth login; only packages/harness/src/providers/AnthropicGuard.ts imports it (ADR 0002).",
       },
       {
         name: "@earendil-works/pi-ai/providers/all",
         importNames: ["builtinProviders", "builtinModels"],
         message:
-          "builtinProviders() and builtinModels() include the Anthropic OAuth login; only models/AnthropicGuard.ts imports them (ADR 0002).",
+          "builtinProviders() and builtinModels() include the Anthropic OAuth login; only packages/harness/src/providers/AnthropicGuard.ts imports them (ADR 0002).",
       },
     ],
     patterns: [],
@@ -124,21 +124,255 @@ const libraries: ReadonlyArray<Library> = [
   "anthropicOAuth",
 ];
 
-const refuseAllBut = (allowed: ReadonlyArray<Library>) => {
-  const refused = libraries.filter((library) => !allowed.includes(library));
+const server = (pattern: string) => `apps/server/src/${pattern}`;
 
-  return {
-    "no-restricted-imports": [
-      "error",
-      {
-        paths: refused.flatMap((library) => restrictions[library].paths),
-        patterns: refused.flatMap((library) => restrictions[library].patterns),
-      },
-    ],
-  } as const;
+const cairn = (...names: Array<string>) =>
+  names.flatMap((name) => [`@cairn/${name}`, `@cairn/${name}/**`]);
+
+const escapes = (...names: Array<string>) =>
+  ["apps", "packages", ...names].flatMap((name) => [
+    `**/../${name}`,
+    `**/../${name}/**`,
+  ]);
+
+const appsGroup = ["**/apps/**"];
+
+const runtimeHostLibraries = {
+  group: ["@earendil-works/**", "@anthropic-ai/**"],
+  allowTypeImports: true,
 };
 
-const server = (pattern: string) => `apps/server/src/${pattern}`;
+const nodeBuiltins = ["node:*", "node:*/**"];
+
+const piPackages = [
+  "@earendil-works/pi-*",
+  "@earendil-works/pi-*/**",
+  "@anthropic-ai/**",
+];
+
+const strata: ReadonlyArray<{
+  root: string;
+  nodeFree: boolean;
+  patterns: Array<{
+    group: Array<string>;
+    message: string;
+    allowTypeImports?: boolean;
+  }>;
+}> = [
+  {
+    root: "packages/domain-sqlite/src/",
+    nodeFree: false,
+    patterns: [
+      {
+        group: [
+          ...appsGroup,
+          ...cairn(
+            "server",
+            "web",
+            "cli",
+            "harness",
+            "bridge",
+            "protocol",
+            "client-logic"
+          ),
+          ...escapes(
+            "server",
+            "web",
+            "cli",
+            "harness",
+            "bridge",
+            "protocol",
+            "client-logic"
+          ),
+          "@earendil-works/**",
+          "@anthropic-ai/**",
+        ],
+        message:
+          "packages/domain-sqlite/src stores the domain and imports only @cairn/domain among Cairn's packages, with no Pi or Agent SDK code (coding standard S42).",
+      },
+    ],
+  },
+  {
+    root: "packages/harness/src/",
+    nodeFree: false,
+    patterns: [
+      {
+        group: [
+          ...appsGroup,
+          ...cairn(
+            "server",
+            "web",
+            "cli",
+            "domain-sqlite",
+            "protocol",
+            "client-logic"
+          ),
+          ...escapes(
+            "server",
+            "web",
+            "cli",
+            "domain-sqlite",
+            "protocol",
+            "client-logic"
+          ),
+        ],
+        message:
+          "packages/harness/src imports only @cairn/domain and @cairn/bridge among Cairn's packages (coding standard S42).",
+      },
+    ],
+  },
+  {
+    root: "packages/bridge/src/",
+    nodeFree: false,
+    patterns: [
+      {
+        group: [
+          ...appsGroup,
+          ...cairn("server", "web", "cli", "domain-sqlite", "harness"),
+          ...escapes("server", "web", "cli", "domain-sqlite", "harness"),
+        ],
+        message:
+          "packages/bridge/src sits below the harness and the apps, and never imports them or the domain store (coding standard S42).",
+      },
+    ],
+  },
+  {
+    root: "apps/server/src/",
+    nodeFree: false,
+    patterns: [
+      {
+        group: [
+          ...cairn("web", "cli", "protocol", "client-logic"),
+          ...escapes("web", "cli", "protocol", "client-logic"),
+        ],
+        message:
+          "apps/server/src never imports the web client, the CLI or the legacy wire packages, by name or by a relative path out of apps/server (coding standard S42).",
+      },
+      {
+        ...runtimeHostLibraries,
+        message:
+          "apps/server/src reaches Pi and the Agent SDK through @cairn/harness and @cairn/bridge; use `import type` for their types (coding standard S42).",
+      },
+    ],
+  },
+  {
+    root: "apps/web/src/",
+    nodeFree: true,
+    patterns: [
+      {
+        group: [
+          ...nodeBuiltins,
+          ...cairn(
+            "server",
+            "cli",
+            "domain-sqlite",
+            "harness",
+            "bridge",
+            "protocol",
+            "client-logic"
+          ),
+          ...escapes(
+            "server",
+            "cli",
+            "domain-sqlite",
+            "harness",
+            "bridge",
+            "protocol",
+            "client-logic"
+          ),
+          "@earendil-works/**",
+          "@anthropic-ai/**",
+        ],
+        message:
+          "apps/web/src runs in the browser and talks to the brain over HTTP: no Node builtins, server packages, legacy wire packages, relative paths out of apps/web, Pi or Agent SDK (coding standard S42).",
+      },
+    ],
+  },
+  {
+    root: "apps/cli/src/",
+    nodeFree: false,
+    patterns: [
+      {
+        group: [
+          ...cairn("web", "protocol", "client-logic"),
+          ...escapes("server", "web", "protocol", "client-logic"),
+        ],
+        message:
+          "apps/cli/src never imports the web client or the legacy wire packages, and reaches the server only as @cairn/server (coding standard S42).",
+      },
+      {
+        ...runtimeHostLibraries,
+        message:
+          "apps/cli/src reaches Pi and the Agent SDK through @cairn/server and @cairn/harness; use `import type` for their types (coding standard S42).",
+      },
+    ],
+  },
+  {
+    root: "packages/protocol/src/",
+    nodeFree: true,
+    patterns: [
+      {
+        group: [
+          ...nodeBuiltins,
+          ...appsGroup,
+          ...cairn(
+            "server",
+            "web",
+            "cli",
+            "harness",
+            "bridge",
+            "domain-sqlite",
+            "client-logic"
+          ),
+          ...escapes(
+            "server",
+            "web",
+            "cli",
+            "harness",
+            "bridge",
+            "domain-sqlite",
+            "client-logic"
+          ),
+          ...piPackages,
+        ],
+        message:
+          "packages/protocol/src is pure wire schema: no Node builtins, apps, the Cairn packages above it, Pi or Agent SDK (coding standard S44).",
+      },
+    ],
+  },
+  {
+    root: "packages/client-logic/src/",
+    nodeFree: true,
+    patterns: [
+      {
+        group: [
+          ...nodeBuiltins,
+          ...appsGroup,
+          ...cairn(
+            "server",
+            "web",
+            "cli",
+            "harness",
+            "bridge",
+            "domain-sqlite"
+          ),
+          ...escapes(
+            "server",
+            "web",
+            "cli",
+            "harness",
+            "bridge",
+            "domain-sqlite",
+            "protocol"
+          ),
+          ...piPackages,
+        ],
+        message:
+          "packages/client-logic/src is browser-only helpers over @cairn/protocol: no Node builtins, apps, server packages, Pi or Agent SDK (coding standard S44).",
+      },
+    ],
+  },
+];
 
 const zones: ReadonlyArray<{
   files: Array<string>;
@@ -146,60 +380,71 @@ const zones: ReadonlyArray<{
 }> = [
   { files: ["**/*.ts", "**/*.mts", "**/*.js", "**/*.mjs"], allowed: [] },
   { files: ["packages/bridge/**"], allowed: ["piAi"] },
-  { files: ["packages/bridge/src/**/*.test.ts"], allowed: ["piAi", "durable"] },
+  { files: ["packages/bridge/src/**"], allowed: ["piAi"] },
+  {
+    files: ["packages/bridge/test/**/*.test.ts"],
+    allowed: ["piAi", "durable"],
+  },
   {
     files: ["packages/bridge/src/ClaudeSdk.ts"],
     allowed: ["piAi", "agentSdk"],
   },
-  { files: [server("models/**")], allowed: ["piAi"] },
+  { files: ["packages/domain-sqlite/src/**"], allowed: [] },
   {
-    files: [server("models/PiModelSource.ts"), server("models/PiConfig.ts")],
-    allowed: ["piAi", "codingAgent"],
+    files: ["packages/domain-sqlite/test/**"],
+    allowed: ["piAi", "durable"],
+  },
+  { files: ["packages/harness/**"], allowed: ["piAi", "durable"] },
+  { files: ["packages/harness/src/**"], allowed: ["piAi", "durable"] },
+  {
+    files: ["packages/harness/src/providers/HostFallback.ts"],
+    allowed: ["piAi", "durable", "codingAgent"],
   },
   {
-    files: [server("models/AnthropicGuard.ts")],
-    allowed: ["piAi", "anthropicOAuth"],
+    files: ["packages/harness/src/providers/AnthropicGuard.ts"],
+    allowed: ["piAi", "durable", "anthropicOAuth"],
   },
-  { files: [server("skills/**")], allowed: ["codingAgent"] },
-  { files: [server("brain/**")], allowed: ["durable", "piAi"] },
-  {
-    files: [
-      server("subagents/**"),
-      server("approvals/**"),
-      server("workflows/**"),
-      server("verdicts/**"),
-      server("models/ResultTool.ts"),
-      server("usage/BudgetSources.ts"),
-      server("usage/BudgetSources.test.ts"),
-    ],
-    allowed: ["durable", "piAi"],
-  },
-  {
-    files: [server("pi-host/**")],
-    allowed: ["durable", "piAi", "codingAgent"],
-  },
-  {
-    files: [server("**/*Extension.ts"), server("**/*Extension.test.ts")],
-    allowed: ["durable", "piAi"],
-  },
-  { files: [server("attachments/ImagePrepare.ts")], allowed: ["durable"] },
-  {
-    files: [server("pi-host/**/*Extension.ts")],
-    allowed: ["durable", "piAi", "codingAgent"],
-  },
-  {
-    files: [server("skills/**/*Extension.ts")],
-    allowed: ["durable", "piAi", "codingAgent"],
-  },
-  {
-    files: [server("smoke.test.ts")],
-    allowed: ["durable", "piAi", "codingAgent"],
-  },
+  { files: [server("**")], allowed: [] },
+  { files: ["apps/server/test/**"], allowed: ["piAi", "durable"] },
+  { files: ["apps/web/src/**"], allowed: [] },
+  { files: ["apps/cli/src/**"], allowed: [] },
+  { files: ["packages/protocol/src/**"], allowed: [] },
+  { files: ["packages/client-logic/src/**"], allowed: [] },
 ];
+
+type Stratum = (typeof strata)[number];
+
+const stratumOf = (files: ReadonlyArray<string>): Stratum | undefined =>
+  strata.find((stratum) =>
+    files.every((file) => file.startsWith(stratum.root))
+  );
+
+const refuseAllBut = (
+  allowed: ReadonlyArray<Library>,
+  stratum: Stratum | undefined
+) => {
+  const refused = libraries.filter((library) => !allowed.includes(library));
+
+  return {
+    ...(stratum?.nodeFree === true
+      ? { "import/no-nodejs-modules": "error" }
+      : {}),
+    "no-restricted-imports": [
+      "error",
+      {
+        paths: refused.flatMap((library) => restrictions[library].paths),
+        patterns: [
+          ...refused.flatMap((library) => restrictions[library].patterns),
+          ...(stratum?.patterns ?? []),
+        ],
+      },
+    ],
+  } as const;
+};
 
 const boundaryOverrides = zones.map(({ files, allowed }) => ({
   files,
-  rules: refuseAllBut(allowed),
+  rules: refuseAllBut(allowed, stratumOf(files)),
 }));
 
 const coreIgnores = core.ignorePatterns ?? [];
@@ -238,15 +483,19 @@ export default defineConfig({
       },
     },
     {
-      files: ["apps/server/src/**", "packages/bridge/src/**"],
+      files: [
+        "apps/server/src/**",
+        "apps/cli/src/**",
+        "packages/bridge/src/**",
+        "packages/harness/src/**",
+      ],
       rules: { "automation/no-bare-effect-run": "error" },
     },
     {
       files: [
         server("main.ts"),
         server("dev-main.ts"),
-        server("attachments/ExtractWorker.ts"),
-        server("brain/conformance/**"),
+        "apps/cli/src/main.ts",
         "**/fixtures/**",
         "**/*.test.ts",
         "**/*TestKit.ts",
@@ -254,13 +503,92 @@ export default defineConfig({
       rules: { "automation/no-bare-effect-run": "off" },
     },
     {
-      files: [server("**/*.test.ts"), "tools/**/*.test.ts"],
+      files: [
+        "apps/server/**/*.test.ts",
+        "apps/cli/**/*.test.ts",
+        "tools/**/*.test.ts",
+      ],
       rules: { "automation/no-raw-test-limit": "error" },
     },
     ...boundaryOverrides,
     {
-      files: ["apps/web/src/page/**/index.ts"],
-      rules: { "oxc/no-barrel-file": "off" },
+      files: ["packages/domain/src/**"],
+      rules: {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: libraries.flatMap((library) => restrictions[library].paths),
+            patterns: [
+              ...libraries.flatMap((library) => restrictions[library].patterns),
+              {
+                group: [
+                  "node:*",
+                  "node:*/**",
+                  "bun:*",
+                  "bun:*/**",
+                  "better-sqlite3",
+                  "@effect/platform-bun",
+                  "@effect/platform-bun/**",
+                  "@effect/platform-node",
+                  "@effect/platform-node/**",
+                  "@effect/platform-node-shared",
+                  "@effect/platform-node-shared/**",
+                  "@effect/sql",
+                  "@effect/sql/**",
+                  "@effect/sql-*",
+                  "@effect/sql-*/**",
+                  "effect/unstable/sql",
+                  "effect/unstable/sql/**",
+                  "@earendil-works/**",
+                  "@anthropic-ai/**",
+                  "@alchemy.run/cloudflare",
+                  "@alchemy.run/cloudflare/**",
+                  "@alchemy.run/docker",
+                  "@alchemy.run/docker/**",
+                  "@alchemy.run/aws",
+                  "@alchemy.run/aws/**",
+                  "@alchemy.run/gcp",
+                  "@alchemy.run/gcp/**",
+                  "@alchemy.run/rivet",
+                  "@alchemy.run/rivet/**",
+                  "@alchemy.run/effect-cluster",
+                  "@alchemy.run/effect-cluster/**",
+                  "@alchemy.run/domain/DurableObjects",
+                  "@alchemy.run/domain/InMemory",
+                  "@alchemy.run/domain/InMemoryWorkflows",
+                  "@alchemy.run/domain/Cloudflare",
+                  "@alchemy.run/domain/Cloudflare/**",
+                  "@alchemy.run/domain/Rivet",
+                  "@alchemy.run/domain/Rivet/**",
+                  "@alchemy.run/domain/EffectCluster",
+                  "@alchemy.run/domain/EffectCluster/**",
+                  "@alchemy.run/domain/AWS",
+                  "@alchemy.run/domain/AWS/**",
+                  "@alchemy.run/domain/GCP",
+                  "@alchemy.run/domain/GCP/**",
+                  "alchemy",
+                  "alchemy/**",
+                  "@cairn/**",
+                  "**/apps/**",
+                  "**/domain-sqlite/**",
+                  ...escapes(
+                    "server",
+                    "web",
+                    "cli",
+                    "harness",
+                    "bridge",
+                    "protocol",
+                    "client-logic"
+                  ),
+                ],
+                message:
+                  "packages/domain/src must stay pure: zero Node, SQLite, host-adapter, or Pi imports.",
+              },
+            ],
+          },
+        ],
+      },
     },
   ],
   rules: {

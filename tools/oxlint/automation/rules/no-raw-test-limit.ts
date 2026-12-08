@@ -148,7 +148,7 @@ export const noRawTestLimitRule = defineRule({
     },
     messages: {
       rawLimit:
-        "The limit `{{limit}}` does not scale by the test slack, so it holds on a quiet machine and fails on a busy one. Write it as `testLimit(<milliseconds>)` from `apps/server/src/EventuallyTestKit.ts`, or as a `const` of this file holding one (glossary: Test slack).",
+        "The limit `{{limit}}` does not scale by the test slack, so it holds on a quiet machine and fails on a busy one. Write it as `testLimit(<milliseconds>)` from `apps/server/test/TestKit.ts`, or as a `const` of this file holding one (glossary: Test slack).",
     },
   },
   createOnce(context) {

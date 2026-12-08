@@ -1,0 +1,887 @@
+import { ThreadId } from "@cairn/domain/Ids";
+import type { WorkflowId } from "@cairn/domain/Ids";
+import { HarnessFailed, HarnessNote, PiHarnessPort } from "@cairn/domain/Ports";
+import type {
+  AbortScope,
+  ApprovalSignalOutcome,
+  ApprovalSignalRequest,
+  ConversationSpec,
+  NoteDelivery,
+  RequestId,
+  TurnRequest,
+} from "@cairn/domain/Ports";
+import type { ModelSpec, RunFailureClass } from "@cairn/domain/Types";
+import type { Context as ChordContext } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import {
+  ConversationBusy,
+  createRegistry,
+  defineDoc,
+  DEFAULT_RESTART_LIMIT,
+  Harness,
+  LiveDoc,
+} from "@earendil-works/pi-durable";
+import type {
+  CommitPublication,
+  CompactionResult,
+  Conversation,
+  ConversationId,
+  EntryId,
+  EntryRecord,
+  HarnessInspection,
+  HarnessSettings,
+  JsonObject,
+  LiveState,
+  ModelRef,
+  SettledSubmissionRecord,
+  SettledTask,
+  SubmissionId,
+  TaskId,
+  Tx,
+} from "@earendil-works/pi-durable";
+import {
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect";
+import type { Cause, Scope } from "effect";
+
+import {
+  guardParkedCodemodeWaits,
+  tasksOfWorkflow,
+} from "../codemode/Codemode.ts";
+import type { CodemodeGuardReport } from "../codemode/Codemode.ts";
+import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
+import { toJsonValue } from "../tools/SchemaParams.ts";
+import type { LiveDelta } from "../transcript/TranscriptHub.ts";
+import {
+  NOTE_ENTRY_KIND,
+  USER_ENTRY_KIND,
+} from "../transcript/TranscriptProjection.ts";
+import { TranscriptSource } from "../transcript/TranscriptSource.ts";
+import { durable, durableRunner } from "./Durable.ts";
+import type { PiDurableError } from "./Durable.ts";
+import { HarnessExtensions, orderExtensions } from "./ExtensionOrder.ts";
+import type { ModelUnresolved } from "./HarnessModels.ts";
+import { HarnessModels } from "./HarnessModels.ts";
+import { piConversationId } from "./PiIds.ts";
+import { PiStorage } from "./PiStorage.ts";
+import { ThreadDoc } from "./ThreadDoc.ts";
+
+export type ThreadIndexState = JsonObject & {
+  items: Record<string, number>;
+};
+
+export const ThreadIndexDoc = defineDoc<ThreadIndexState>({
+  kind: "cairn.thread-index",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: {} }),
+  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
+});
+
+export class ThreadNotOpen extends Schema.TaggedError<ThreadNotOpen>()(
+  "ThreadNotOpen",
+  {
+    threadId: ThreadId,
+    message: Schema.String,
+  }
+) {}
+
+export type PiHarnessError = PiDurableError | ThreadNotOpen | ModelUnresolved;
+
+export class PiHarnessSettings extends Context.Reference<HarnessSettings>(
+  "cairn/harness/pi/PiHarness/PiHarnessSettings",
+  { defaultValue: () => ({}) }
+) {}
+
+export class CrashGuardLimit extends Context.Reference<Option.Option<number>>(
+  "cairn/harness/pi/PiHarness/CrashGuardLimit",
+  { defaultValue: () => Option.some(DEFAULT_RESTART_LIMIT) }
+) {}
+
+const NO_GUARD: CodemodeGuardReport = { preserved: [], ended: [] };
+
+export class DefaultModel extends Context.Reference<Option.Option<ModelSpec>>(
+  "cairn/harness/pi/PiHarness/DefaultModel",
+  { defaultValue: () => Option.none() }
+) {}
+
+export const workspaceCwd = (spec: ConversationSpec): Option.Option<string> => {
+  const { workspace } = spec;
+
+  return workspace._tag === "ProjectCheckout" ? Option.none() : workspace.path;
+};
+
+export class ConversationCwd extends Context.Reference<
+  (spec: ConversationSpec) => Option.Option<string>
+>("cairn/harness/pi/PiHarness/ConversationCwd", {
+  defaultValue: () => workspaceCwd,
+}) {}
+
+export interface SubmittedTurn {
+  readonly conversationId: ConversationId;
+  readonly submissionId: Option.Option<SubmissionId>;
+}
+
+const encodeNote = toJsonValue(HarnessNote);
+
+export const noteText = (note: HarnessNote): string =>
+  `Cairn note: ${JSON.stringify(encodeNote(note))}`;
+
+const unopened = (threadId: ThreadId) =>
+  new ThreadNotOpen({
+    threadId,
+    message: `Thread ${threadId} has no conversation on this brain. Open it first.`,
+  });
+
+const permissionsState = (spec: ConversationSpec) => ({
+  mode: spec.permissions.mode,
+  allow: [...spec.permissions.allow],
+});
+
+const bindThread =
+  (spec: ConversationSpec) =>
+  async (tx: Tx, conversationId: ConversationId): Promise<void> => {
+    const index = await tx.doc(ThreadIndexDoc);
+    const thread = await tx.doc(ThreadDoc, conversationId);
+
+    await tx.doc(LiveDoc, conversationId);
+    index.items[spec.threadId] = Number(conversationId);
+    thread.threadId = spec.threadId;
+    thread.permissions = permissionsState(spec);
+  };
+
+const FAILURE_CLASSES: Readonly<
+  Record<PiHarnessError["_tag"], RunFailureClass>
+> = {
+  PiDurableError: "unknown",
+  ThreadNotOpen: "unknown",
+  ModelUnresolved: "provider_error",
+};
+
+export const failureClassOf = (error: PiHarnessError): RunFailureClass =>
+  FAILURE_CLASSES[error._tag];
+
+type HarnessOperation = typeof HarnessFailed.fields.operation.Type;
+
+const failedWith =
+  (threadId: ThreadId, operation: HarnessOperation) =>
+  (error: PiHarnessError): HarnessFailed =>
+    new HarnessFailed({
+      threadId,
+      operation,
+      failureClass: failureClassOf(error),
+      retryable: error._tag === "PiDurableError",
+    });
+
+const submitTo = (
+  handle: Conversation,
+  draft: Parameters<Conversation["submit"]>[0]
+) =>
+  durable("submit", async (context) => {
+    const submission = await handle.submit(draft, context);
+
+    return submission.id;
+  });
+
+const isBusy = (error: PiDurableError): boolean =>
+  error.cause instanceof ConversationBusy;
+
+export interface LiveCursor {
+  seen: Array<string>;
+}
+
+type TextDelta = Extract<LiveDelta, { readonly text: string }>;
+
+const contentText = (item: unknown): Option.Option<TextDelta> => {
+  if (typeof item !== "object" || item === null) {
+    return Option.none();
+  }
+
+  if ("text" in item && typeof item.text === "string") {
+    return Option.some({ _tag: "TextDelta", text: item.text });
+  }
+
+  if ("thinking" in item && typeof item.thinking === "string") {
+    return Option.some({ _tag: "ThinkingDelta", text: item.thinking });
+  }
+
+  return Option.none();
+};
+
+export interface LiveMessageState {
+  readonly generation?:
+    | {
+        readonly message?:
+          | { readonly content: ReadonlyArray<unknown> }
+          | undefined;
+      }
+    | undefined;
+}
+
+export const liveDeltasOf = (
+  cursor: LiveCursor,
+  state: LiveMessageState
+): ReadonlyArray<LiveDelta> => {
+  const content = state.generation?.message?.content;
+
+  if (content === undefined) {
+    cursor.seen = [];
+
+    return [];
+  }
+
+  return content.flatMap((item, index) =>
+    Option.match(contentText(item), {
+      onNone: () => [],
+      onSome: (full): ReadonlyArray<TextDelta> => {
+        const before = cursor.seen[index] ?? "";
+
+        cursor.seen[index] = full.text;
+
+        if (full.text === before) {
+          return [];
+        }
+
+        return [
+          {
+            ...full,
+            text: full.text.startsWith(before)
+              ? full.text.slice(before.length)
+              : full.text,
+          },
+        ];
+      },
+    })
+  );
+};
+
+export class PiHarness extends Context.Service<
+  PiHarness,
+  {
+    readonly harness: Harness;
+    readonly guard: CodemodeGuardReport;
+    createConversation(
+      spec: ConversationSpec
+    ): Effect.Effect<ConversationId, PiHarnessError>;
+    conversationOf(
+      threadId: ThreadId
+    ): Effect.Effect<ConversationId, ThreadNotOpen | PiDurableError>;
+    submitTurn(
+      request: TurnRequest
+    ): Effect.Effect<SubmittedTurn, ThreadNotOpen | PiDurableError>;
+    steer(
+      threadId: ThreadId,
+      requestId: RequestId,
+      text: string
+    ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
+    deliverNote(
+      delivery: NoteDelivery
+    ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
+    awaitSubmission(
+      id: SubmissionId
+    ): Effect.Effect<Option.Option<SettledSubmissionRecord>, PiDurableError>;
+    signalApproval(
+      request: ApprovalSignalRequest
+    ): Effect.Effect<ApprovalSignalOutcome, PiDurableError>;
+    abortTask(
+      taskId: TaskId
+    ): Effect.Effect<"marked" | "terminal", PiDurableError>;
+    abortConversation(
+      threadId: ThreadId
+    ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
+    abortWorkflow(
+      workflowId: WorkflowId
+    ): Effect.Effect<ReadonlyArray<TaskId>, PiDurableError>;
+    compact(
+      threadId: ThreadId,
+      instructions: Option.Option<string>
+    ): Effect.Effect<
+      SettledTask<CompactionResult>,
+      ThreadNotOpen | PiDurableError
+    >;
+    fork(
+      threadId: ThreadId,
+      at: EntryId,
+      spec: ConversationSpec
+    ): Effect.Effect<
+      ConversationId,
+      ThreadNotOpen | PiDurableError | ModelUnresolved
+    >;
+    readonly inspect: Effect.Effect<HarnessInspection, PiDurableError>;
+    readEntries(
+      threadId: ThreadId
+    ): Effect.Effect<
+      ReadonlyArray<EntryRecord>,
+      ThreadNotOpen | PiDurableError
+    >;
+    activeEntries(
+      conversationId: ConversationId
+    ): Effect.Effect<ReadonlyArray<EntryRecord>, PiDurableError>;
+    waitForIdle(
+      threadId: ThreadId
+    ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
+    readonly commits: Effect.Effect<
+      Stream.Stream<CommitPublication>,
+      never,
+      Scope.Scope
+    >;
+    liveTokens(
+      conversationId: ConversationId
+    ): Effect.Effect<Stream.Stream<LiveDelta>, PiDurableError, Scope.Scope>;
+  }
+>()("cairn/harness/pi/PiHarness") {
+  static readonly layerNoDeps = Layer.effect(
+    PiHarness,
+    Effect.gen(function* () {
+      const storage = yield* (yield* PiStorage).open;
+      const models = yield* HarnessModels;
+      const { extensions } = yield* HarnessExtensions;
+      const settings = yield* PiHarnessSettings;
+      const guardLimit = yield* CrashGuardLimit;
+      const defaultModel = yield* DefaultModel;
+      const cwdOf = yield* ConversationCwd;
+      const runner = yield* durableRunner;
+      const opening = yield* Semaphore.make(1);
+      const registry = createRegistry();
+
+      for (const extension of orderExtensions(extensions)) {
+        registry.install(extension);
+      }
+
+      const harness = yield* Effect.acquireRelease(
+        durable(
+          "open",
+          async (context) =>
+            await Harness.open(
+              storage,
+              {
+                models: () => models.current(),
+                registry,
+                settings: Option.match(guardLimit, {
+                  onNone: () => settings,
+                  onSome: () => ({ ...settings, restartLimit: Infinity }),
+                }),
+                now: () => runner.sync(Clock.currentTimeMillis),
+              },
+              context
+            )
+        ),
+        (opened) =>
+          Effect.ignore(
+            durable("close", async (context) => {
+              await opened.close(context);
+            })
+          )
+      );
+
+      const guard = yield* Option.match(guardLimit, {
+        onNone: () => Effect.succeed(NO_GUARD),
+        onSome: (limit) => guardParkedCodemodeWaits(harness, limit),
+      });
+
+      harness.resume();
+
+      const lookup = (threadId: ThreadId) =>
+        durable("thread-index", async (context) => {
+          const index = await harness.snapshot(ThreadIndexDoc, context);
+
+          return Option.flatMap(
+            Option.fromUndefinedOr(index?.items[threadId]),
+            piConversationId
+          );
+        });
+
+      const conversationOf = Effect.fn("PiHarness.conversationOf")(function* (
+        threadId: ThreadId
+      ) {
+        const found = yield* lookup(threadId);
+
+        return yield* Effect.fromOption(found).pipe(
+          Effect.mapError(() => unopened(threadId))
+        );
+      });
+
+      const handleOf = Effect.fn("PiHarness.handleOf")(function* (
+        threadId: ThreadId
+      ) {
+        const id = yield* conversationOf(threadId);
+        const handle = yield* durable(
+          "conversation",
+          async (context) => await harness.conversation(id, context)
+        );
+
+        return yield* Effect.fromNullishOr(handle).pipe(
+          Effect.mapError(() => unopened(threadId))
+        );
+      });
+
+      const parentModel = Effect.fn("PiHarness.parentModel")(function* (
+        spec: ConversationSpec
+      ) {
+        if (Option.isNone(spec.lineage)) {
+          return Option.none<ModelRef>();
+        }
+
+        const parent = yield* Effect.option(
+          handleOf(spec.lineage.value.parentThreadId)
+        );
+
+        if (Option.isNone(parent)) {
+          return Option.none<ModelRef>();
+        }
+
+        const agent = yield* durable(
+          "parent-agent",
+          async (context) => await parent.value.agent(context)
+        );
+
+        return Option.fromUndefinedOr(agent.model);
+      });
+
+      const modelOf = Effect.fn("PiHarness.modelOf")(function* (
+        spec: ConversationSpec
+      ) {
+        if (Option.isSome(spec.model)) {
+          return Option.some(yield* models.modelRef(spec.model.value));
+        }
+
+        const inherited = yield* parentModel(spec);
+
+        if (Option.isSome(inherited)) {
+          return inherited;
+        }
+
+        if (Option.isSome(defaultModel)) {
+          return Option.some(yield* models.modelRef(defaultModel.value));
+        }
+
+        return Option.none<ModelRef>();
+      });
+
+      const rebind = (conversationId: ConversationId, spec: ConversationSpec) =>
+        durable("rebind", async (context) => {
+          await harness.commit(async (tx) => {
+            const thread = await tx.doc(ThreadDoc, conversationId);
+
+            thread.threadId = spec.threadId;
+            thread.permissions = permissionsState(spec);
+          }, context);
+        });
+
+      const createConversation = Effect.fn("PiHarness.createConversation")(
+        function* (spec: ConversationSpec) {
+          const existing = yield* lookup(spec.threadId);
+
+          if (Option.isSome(existing)) {
+            yield* rebind(existing.value, spec);
+
+            return existing.value;
+          }
+
+          const model = yield* modelOf(spec);
+          const cwd = cwdOf(spec);
+          const created = yield* durable(
+            "create-conversation",
+            async (context) =>
+              await harness.createConversation(
+                {
+                  ownership: { kind: "ownerless" },
+                  agent: {
+                    ...Option.match(model, {
+                      onNone: () => ({}),
+                      onSome: (ref) => ({ model: ref }),
+                    }),
+                    ...Option.match(cwd, {
+                      onNone: () => ({}),
+                      onSome: (path) => ({ cwd: path }),
+                    }),
+                  },
+                  init: bindThread(spec),
+                },
+                context
+              )
+          );
+
+          return created.id;
+        },
+        (effect) => opening.withPermits(1)(effect)
+      );
+
+      const submitTurn = Effect.fn("PiHarness.submitTurn")(function* (
+        request: TurnRequest
+      ) {
+        const handle = yield* handleOf(request.threadId);
+
+        if (Option.isSome(request.text)) {
+          const submissionId = yield* submitTo(handle, {
+            type: "input",
+            requestId: request.requestId,
+            content: request.text.value,
+            whenBusy: "followUp",
+            entry: { kind: USER_ENTRY_KIND, data: { from: "user" } },
+          });
+
+          return {
+            conversationId: handle.id,
+            submissionId: Option.some(submissionId),
+          };
+        }
+
+        const continued = yield* submitTo(handle, {
+          type: "continue",
+          requestId: request.requestId,
+        }).pipe(
+          Effect.asSome,
+          Effect.catchIf(isBusy, () =>
+            Effect.succeed(Option.none<SubmissionId>())
+          )
+        );
+
+        return { conversationId: handle.id, submissionId: continued };
+      });
+
+      const steer = Effect.fn("PiHarness.steer")(function* (
+        threadId: ThreadId,
+        requestId: RequestId,
+        text: string
+      ) {
+        const handle = yield* handleOf(threadId);
+
+        return yield* submitTo(handle, {
+          type: "input",
+          requestId,
+          content: text,
+          whenBusy: "steer",
+          entry: { kind: USER_ENTRY_KIND, data: { from: "user" } },
+        });
+      });
+
+      const deliverNote = Effect.fn("PiHarness.deliverNote")(function* (
+        delivery: NoteDelivery
+      ) {
+        const handle = yield* handleOf(delivery.threadId);
+        const text = noteText(delivery.note);
+        const data: JsonValue = encodeNote(delivery.note);
+
+        if (delivery.wake) {
+          return yield* submitTo(handle, {
+            type: "input",
+            requestId: delivery.requestId,
+            content: text,
+            whenBusy: "followUp",
+            entry: { kind: NOTE_ENTRY_KIND, data },
+          });
+        }
+
+        const timestamp = yield* Clock.currentTimeMillis;
+
+        return yield* submitTo(handle, {
+          type: "write",
+          requestId: delivery.requestId,
+          entry: {
+            kind: NOTE_ENTRY_KIND,
+            data,
+            model: [{ role: "user", content: text, timestamp }],
+          },
+        });
+      });
+
+      const awaitSubmission = (id: SubmissionId) =>
+        durable("await-submission", async (context) => {
+          const submission = await harness.submission(id, context);
+
+          if (submission === undefined) {
+            return Option.none();
+          }
+
+          const settled = await submission.wait(context);
+
+          return Option.some(settled);
+        });
+
+      const abortTask = (taskId: TaskId) =>
+        durable(
+          "abort-task",
+          async (context) => await harness.abortTask(taskId, context)
+        );
+
+      const abortConversation = Effect.fn("PiHarness.abortConversation")(
+        function* (threadId: ThreadId) {
+          const handle = yield* handleOf(threadId);
+
+          yield* durable("abort-conversation", async (context) => {
+            await handle.abort(context);
+          });
+        }
+      );
+
+      const inspect = durable(
+        "inspect",
+        async (context) => await harness.inspect(context)
+      );
+
+      const abortWorkflow = Effect.fn("PiHarness.abortWorkflow")(function* (
+        workflowId: WorkflowId
+      ) {
+        const tasks = tasksOfWorkflow(yield* inspect, workflowId);
+
+        yield* Effect.forEach(tasks, abortTask, { discard: true });
+
+        return tasks;
+      });
+
+      const compact = Effect.fn("PiHarness.compact")(function* (
+        threadId: ThreadId,
+        instructions: Option.Option<string>
+      ) {
+        const handle = yield* handleOf(threadId);
+
+        return yield* durable("compact", async (context) => {
+          const taskId = await handle.compact(
+            Option.getOrUndefined(instructions),
+            context
+          );
+
+          return await harness.waitForTask(taskId, context);
+        });
+      });
+
+      const fork = Effect.fn("PiHarness.fork")(
+        function* (threadId: ThreadId, at: EntryId, spec: ConversationSpec) {
+          const handle = yield* handleOf(threadId);
+          const existing = yield* lookup(spec.threadId);
+
+          if (Option.isSome(existing)) {
+            return existing.value;
+          }
+
+          const model = Option.isSome(spec.model)
+            ? Option.some(yield* models.modelRef(spec.model.value))
+            : Option.none<ModelRef>();
+          const cwd = cwdOf(spec);
+          const forked = yield* durable(
+            "fork",
+            async (context) =>
+              await handle.fork(
+                at,
+                {
+                  ownership: { kind: "ownerless" },
+                  agent: {
+                    ...Option.match(model, {
+                      onNone: () => ({}),
+                      onSome: (ref) => ({ model: ref }),
+                    }),
+                    ...Option.match(cwd, {
+                      onNone: () => ({}),
+                      onSome: (path) => ({ cwd: path }),
+                    }),
+                  },
+                  init: bindThread(spec),
+                },
+                context
+              )
+          );
+
+          return forked.id;
+        },
+        (effect) => opening.withPermits(1)(effect)
+      );
+
+      const activeEntries = (conversationId: ConversationId) =>
+        durable("active-entries", async (context) => {
+          const handle = await harness.conversation(conversationId, context);
+
+          if (handle === undefined) {
+            return [];
+          }
+
+          const view = await handle.context(context);
+
+          return view.entries;
+        });
+
+      const readEntries = Effect.fn("PiHarness.readEntries")(function* (
+        threadId: ThreadId
+      ) {
+        return yield* activeEntries(yield* conversationOf(threadId));
+      });
+
+      const waitForIdle = Effect.fn("PiHarness.waitForIdle")(function* (
+        threadId: ThreadId
+      ) {
+        const handle = yield* handleOf(threadId);
+
+        yield* durable("wait-for-idle", async (context) => {
+          await handle.waitForIdle(context);
+        });
+      });
+
+      const commits = Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<CommitPublication, Cause.Done>();
+
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            harness.observeCommits({
+              advance: (publication) => {
+                Queue.offerUnsafe(queue, publication);
+              },
+              end: () => {
+                Queue.endUnsafe(queue);
+              },
+            })
+          ),
+          (observation) =>
+            Effect.sync(() => {
+              observation.detach();
+            })
+        );
+
+        return Stream.fromQueue(queue);
+      });
+
+      const liveTokens = Effect.fnUntraced(function* (
+        conversationId: ConversationId
+      ) {
+        const queue = yield* Queue.unbounded<LiveDelta, Cause.Done>();
+        const cursor: LiveCursor = { seen: [] };
+        const offer = (state: Readonly<LiveState>) => {
+          for (const delta of liveDeltasOf(cursor, state)) {
+            Queue.offerUnsafe(queue, delta);
+          }
+        };
+
+        const observation = yield* Effect.acquireRelease(
+          durable(
+            "observe-live",
+            async (context: ChordContext) =>
+              await harness.observeDoc(
+                LiveDoc,
+                conversationId,
+                {
+                  advance: (call) => {
+                    if (call.kind === "value") {
+                      offer(call.value);
+                    }
+                  },
+                  end: () => {
+                    Queue.endUnsafe(queue);
+                  },
+                },
+                context
+              )
+          ),
+          (found) =>
+            Effect.sync(() => {
+              found?.detach();
+            })
+        );
+
+        if (observation === undefined) {
+          return Stream.empty;
+        }
+
+        cursor.seen = [];
+        liveDeltasOf(cursor, observation.value);
+
+        return Stream.fromQueue(queue);
+      });
+
+      return PiHarness.of({
+        harness,
+        guard,
+        createConversation,
+        conversationOf,
+        submitTurn,
+        steer,
+        deliverNote,
+        awaitSubmission,
+        signalApproval: (request) => deliverApprovalSignal(harness, request),
+        abortTask,
+        abortConversation,
+        abortWorkflow,
+        compact,
+        fork,
+        inspect,
+        readEntries,
+        activeEntries,
+        waitForIdle,
+        commits,
+        liveTokens,
+      });
+    })
+  );
+
+  static readonly transcriptSource = Layer.effect(
+    TranscriptSource,
+    PiHarness.useSync((pi) =>
+      TranscriptSource.of({
+        activeEntries: (conversationId) => pi.activeEntries(conversationId),
+        appended: Effect.fnUntraced(function* (conversationId) {
+          const commits = yield* pi.commits;
+
+          return Stream.flatMap(commits, (publication) =>
+            Stream.fromIterable(
+              publication.changes.flatMap((change) =>
+                change.type === "entry" &&
+                change.value.conversationId === conversationId
+                  ? [change.value]
+                  : []
+              )
+            )
+          );
+        }),
+        liveTokens: (conversationId) => pi.liveTokens(conversationId),
+      })
+    )
+  );
+
+  static readonly piHarnessPort = Layer.effect(
+    PiHarnessPort,
+    PiHarness.useSync((pi) => {
+      const abortScope = (threadId: ThreadId, scope: AbortScope) =>
+        scope._tag === "Conversation"
+          ? pi.abortConversation(threadId)
+          : Effect.asVoid(pi.abortWorkflow(scope.workflowId));
+
+      return PiHarnessPort.of({
+        open: (spec) =>
+          pi
+            .createConversation(spec)
+            .pipe(
+              Effect.asVoid,
+              Effect.mapError(failedWith(spec.threadId, "open"))
+            ),
+        submitTurn: (request) =>
+          pi
+            .submitTurn(request)
+            .pipe(
+              Effect.asVoid,
+              Effect.mapError(failedWith(request.threadId, "submit"))
+            ),
+        signalApproval: (request) =>
+          pi
+            .signalApproval(request)
+            .pipe(Effect.mapError(failedWith(request.threadId, "signal"))),
+        abort: (threadId, scope) =>
+          abortScope(threadId, scope).pipe(
+            Effect.mapError(failedWith(threadId, "abort"))
+          ),
+        deliverNote: (delivery) =>
+          pi
+            .deliverNote(delivery)
+            .pipe(
+              Effect.asVoid,
+              Effect.mapError(failedWith(delivery.threadId, "note"))
+            ),
+      });
+    })
+  );
+}

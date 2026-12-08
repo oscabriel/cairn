@@ -1,0 +1,20 @@
+{
+  "name": "@cairn/domain",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test"
+  },
+  "dependencies": {
+    "@alchemy.run/domain": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "26.6.11",
+    "vitest": "catalog:"
+  }
+}

@@ -1,7 +1,0 @@
-[data-ui="next"] [data-alert] {
-  border-color: var(--stroke-2);
-}
-
-[data-ui="next"] [data-alert] > [data-slot="alert-title"] {
-  color: var(--ink-1);
-}

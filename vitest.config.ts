@@ -12,27 +12,11 @@ const deadlines = {
   hookTimeout: 30_000 * slack,
 };
 
-const SLOW = [
-  "apps/server/src/brain/ThreadWindow.test.ts",
-  "apps/server/src/brain/ThreadWireWorkflows.test.ts",
-];
-
-const alone = {
-  maxWorkers: 1,
-  isolate: false,
-  sequence: { groupOrder: 1 },
-};
-
-const under = (root: string, paths: ReadonlyArray<string>) =>
-  paths.flatMap((file) =>
-    file.startsWith(`${root}/`) ? [path.relative(root, file)] : []
-  );
-
 const nodeProject = (root: string) => ({
   test: {
     name: path.basename(root),
     root,
-    exclude: [...configDefaults.exclude, ...under(root, SLOW)],
+    exclude: [...configDefaults.exclude],
   },
 });
 
@@ -45,6 +29,7 @@ export default defineConfig({
     ...deadlines,
     projects: [
       nodeProject("apps/server"),
+      nodeProject("apps/cli"),
       ...readdirSync(path.join(import.meta.dirname, "packages")).map((name) =>
         nodeProject(path.join("packages", name))
       ),
@@ -61,11 +46,8 @@ export default defineConfig({
         test: {
           name: "root",
           include: ["ops/**/*.test.ts", "tools/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, ...SLOW],
+          exclude: [...configDefaults.exclude],
         },
-      },
-      {
-        test: { name: "slow", include: SLOW, ...alone },
       },
     ],
   },

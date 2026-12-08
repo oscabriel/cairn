@@ -1,0 +1,226 @@
+import { Actor } from "@cairn/domain/Auth";
+import { AccountId, BrainId, DeviceId } from "@cairn/domain/Ids";
+import { RequestId } from "@cairn/domain/Ports";
+import {
+  DevicePlatform,
+  DisplayText,
+  HttpUrl,
+  ProviderAuthKind,
+  ProviderKind,
+  Title,
+} from "@cairn/domain/Types";
+import { Schema } from "effect";
+
+export const AuthDescriptor = Schema.Struct({
+  brainId: BrainId,
+  name: Schema.String,
+  protocolVersion: Schema.Int,
+  authMode: Schema.String,
+  authModes: Schema.Array(Schema.String),
+  pairingEnabled: Schema.Boolean,
+  version: Schema.String,
+});
+
+export type AuthDescriptor = typeof AuthDescriptor.Type;
+
+export const BrainHealth = Schema.Struct({
+  ok: Schema.Boolean,
+  brainId: BrainId,
+  name: Schema.String,
+  version: Schema.String,
+  protocolVersion: Schema.Int,
+});
+
+export type BrainHealth = typeof BrainHealth.Type;
+
+export const PairRequest = Schema.Struct({
+  code: Schema.String.check(Schema.isMaxLength(32)),
+  label: Title,
+  platform: Schema.optionalKey(DevicePlatform),
+});
+
+export type PairRequest = typeof PairRequest.Type;
+
+export const PairedDevice = Schema.Struct({
+  deviceId: DeviceId,
+  token: Schema.String,
+  brainId: BrainId,
+  name: Schema.String,
+});
+
+export type PairedDevice = typeof PairedDevice.Type;
+
+export const PairingCodeRequest = Schema.Struct({
+  label: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  ttlSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 3600 }))
+  ),
+});
+
+export type PairingCodeRequest = typeof PairingCodeRequest.Type;
+
+export const IssuedCode = Schema.Struct({
+  code: Schema.String,
+  expiresAt: Schema.DateTimeUtcFromMillis,
+});
+
+export type IssuedCode = typeof IssuedCode.Type;
+
+export const IssuedTicket = Schema.Struct({
+  ticket: Schema.String,
+  expiresAt: Schema.DateTimeUtcFromMillis,
+});
+
+export type IssuedTicket = typeof IssuedTicket.Type;
+
+export const WhoAmI = Schema.Struct({
+  brainId: BrainId,
+  name: Schema.String,
+  actor: Actor,
+});
+
+export type WhoAmI = typeof WhoAmI.Type;
+
+export const AuthPrompt = Schema.Struct({
+  key: Schema.String,
+  label: Schema.String,
+  kind: Schema.Literals(["text", "secret", "url"]),
+  optional: Schema.Boolean,
+  placeholder: Schema.OptionFromNullOr(Schema.String),
+});
+
+export type AuthPrompt = typeof AuthPrompt.Type;
+
+export const ProviderAuthMethod = Schema.Struct({
+  id: Schema.String,
+  kind: ProviderAuthKind,
+  label: Schema.String,
+  flow: Schema.Literals(["paste", "auto", "code", "none"]),
+  piProviderId: Schema.String,
+  prompts: Schema.Array(AuthPrompt),
+});
+
+export type ProviderAuthMethod = typeof ProviderAuthMethod.Type;
+
+export const ProviderDescriptor = Schema.Struct({
+  kind: ProviderKind,
+  label: Schema.String,
+  piProviderId: Schema.String,
+  credential: Schema.Literals(["required", "optional", "none"]),
+  envVars: Schema.Array(Schema.String),
+  defaultBaseUrl: Schema.OptionFromNullOr(Schema.String),
+  servesTitles: Schema.Boolean,
+  methods: Schema.Array(ProviderAuthMethod),
+});
+
+export type ProviderDescriptor = typeof ProviderDescriptor.Type;
+
+export const ProviderMethods = Schema.Struct({
+  providers: Schema.Array(ProviderDescriptor),
+});
+
+export type ProviderMethods = typeof ProviderMethods.Type;
+
+export const ConnectProviderRequest = Schema.Struct({
+  provider: ProviderKind,
+  apiKey: Schema.String.check(Schema.isMaxLength(8192)),
+  label: Schema.optionalKey(Title),
+  baseUrl: Schema.optionalKey(HttpUrl),
+  probe: Schema.optionalKey(Schema.Boolean),
+});
+
+export type ConnectProviderRequest = typeof ConnectProviderRequest.Type;
+
+export const ConnectedProvider = Schema.Struct({
+  accountId: AccountId,
+  health: Schema.String,
+  models: Schema.Array(Schema.String),
+});
+
+export type ConnectedProvider = typeof ConnectedProvider.Type;
+
+export const ExecutorLinkRequest = Schema.Struct({
+  baseUrl: Schema.String.check(Schema.isMaxLength(2048)),
+  accessToken: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(8192)
+  ),
+  refreshToken: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(8192))
+  ),
+  expiresAt: Schema.optionalKey(Schema.Int),
+  clientId: Schema.String.check(Schema.isMaxLength(512)),
+});
+
+export type ExecutorLinkRequest = typeof ExecutorLinkRequest.Type;
+
+export const ExecutorLinked = Schema.Struct({
+  status: Schema.String,
+  toolCount: Schema.OptionFromNullOr(Schema.Int),
+});
+
+export type ExecutorLinked = typeof ExecutorLinked.Type;
+
+export const ExecutorStatus = Schema.Struct({
+  status: Schema.String,
+  toolCount: Schema.OptionFromNullOr(Schema.Int),
+  baseUrl: Schema.OptionFromOptionalKey(Schema.String),
+});
+
+export type ExecutorStatus = typeof ExecutorStatus.Type;
+
+export const PeerLinkRequest = Schema.Struct({
+  baseUrl: HttpUrl,
+  pairingCode: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
+  token: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(256))
+  ),
+});
+
+export type PeerLinkRequest = typeof PeerLinkRequest.Type;
+
+export const LinkedPeer = Schema.Struct({
+  brainId: BrainId,
+  name: Schema.String,
+});
+
+export type LinkedPeer = typeof LinkedPeer.Type;
+
+export const VapidKey = Schema.Struct({ publicKey: Schema.String });
+
+export type VapidKey = typeof VapidKey.Type;
+
+export const PushSubscription = Schema.Struct({
+  endpoint: Schema.String.check(Schema.isMaxLength(2048)),
+  keys: Schema.Struct({
+    auth: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+    p256dh: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  }),
+});
+
+export type PushSubscription = typeof PushSubscription.Type;
+
+export const PushSubscribed = Schema.Struct({ subscribed: Schema.Boolean });
+
+export type PushSubscribed = typeof PushSubscribed.Type;
+
+export const TurnRequest = Schema.Struct({
+  text: DisplayText.check(Schema.isMinLength(1)),
+  requestId: Schema.optionalKey(RequestId),
+});
+
+export type TurnRequest = typeof TurnRequest.Type;
+
+export const AcceptedTurn = Schema.Struct({
+  accepted: Schema.Boolean,
+  requestId: RequestId,
+});
+
+export type AcceptedTurn = typeof AcceptedTurn.Type;
+
+export const Refusal = Schema.Struct({
+  code: Schema.String,
+  message: Schema.optionalKey(Schema.String),
+});
+
+export type Refusal = typeof Refusal.Type;

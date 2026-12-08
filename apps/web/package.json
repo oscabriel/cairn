@@ -8,20 +8,20 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@cairn/client-logic": "workspace:*",
-    "@cairn/protocol": "workspace:*",
+    "@alchemy.run/domain": "catalog:",
+    "@cairn/domain": "workspace:*",
     "@effect/platform-browser": "catalog:",
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
-    "effect": "catalog:",
-    "lucide": "catalog:",
-    "shiki": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
-    "@phosphor-icons/core": "catalog:",
+    "@effect/vitest": "catalog:",
     "@tailwindcss/vite": "catalog:",
+    "@types/node": "26.6.11",
     "happy-dom": "catalog:",
     "tailwindcss": "catalog:",
-    "vite": "catalog:"
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

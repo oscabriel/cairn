@@ -1,0 +1,838 @@
+import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { DEFAULT_WARN_PERCENT } from "@cairn/domain/Types";
+import type {
+  ProjectRow,
+  ShellSidebar,
+} from "@cairn/domain/views/ShellSidebarView";
+import { Match, Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+
+import { Settings } from "../../domain/ClientSettings.ts";
+import { formatRoute, Route } from "../../domain/Route.ts";
+import { CountBadge } from "../../kit/Badge.ts";
+import { Banner } from "../../kit/Banner.ts";
+import { Button, IconButton, buttonDefaults } from "../../kit/Button.ts";
+import {
+  FOCUS_RING,
+  TYPE,
+  WEIGHT_MEDIUM,
+  WEIGHT_STRONG,
+  classNames,
+} from "../../kit/Classes.ts";
+import { Icon } from "../../kit/Icons.ts";
+import type { IconName } from "../../kit/Icons.ts";
+import { SCRIM_CLASS, Sheet } from "../../kit/Sheet.ts";
+import { SettingsPageNoDeps } from "../../pages/SettingsPage.ts";
+import { UsagePageNoDeps } from "../../pages/UsagePage.ts";
+import { brainLayer } from "../../queries/BrainScope.ts";
+import { CairnUi } from "../../queries/CairnUi.ts";
+import { MintId } from "../../queries/ClientCommands.ts";
+import {
+  BrainLine,
+  BrainSwitcherNoDeps,
+  brainInitials,
+} from "../brains/BrainSwitcher.ts";
+import {
+  commandFailureText,
+  connectionProblemText,
+  connectionWord,
+} from "../Describe.ts";
+import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
+import { HeroViewNoDeps } from "../thread/HeroView.ts";
+import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
+import { ProjectThreadsNoDeps } from "./ProjectThreads.ts";
+
+export const ShellOverlay = Schema.Literals([
+  "none",
+  "add-brain",
+  "scratch",
+  "add-project",
+]);
+
+export type ShellOverlay = typeof ShellOverlay.Type;
+
+export const ShellFrameMessage = UiSchema.TaggedEnum({
+  Navigated: { path: Schema.String },
+  ClickedProject: { projectId: ProjectId },
+  ToggledDrawer: {},
+  ChangedOverlay: { overlay: ShellOverlay },
+  ChangedPanel: { panel: ThreadPanel },
+  AddedProject: { projectId: ProjectId },
+  ClickedClearScratch: {},
+  MintedScratch: { threadId: Schema.String },
+  LaunchedScratch: { threadId: ThreadId },
+  FailedScratch: { reason: Schema.String },
+  SelectedBrain: { brainId: BrainId },
+  AskedAddBrain: {},
+  AskedReconnect: { brainId: BrainId },
+  AskedRemove: { brainId: BrainId },
+  ChangedClientSettings: { settings: Settings },
+  RemovedProject: {},
+  FailedScope: {},
+  HeroLaunching: { projectId: ProjectId },
+  HeroLaunched: { threadId: ThreadId },
+});
+
+export type ShellFrameMessage = typeof ShellFrameMessage.Type;
+
+export const ShellFrameEvents = UiSchema.TaggedEnum({
+  Navigate: { path: Schema.String },
+  ChangedOverlay: { overlay: ShellOverlay },
+  ChangedPanel: { panel: ThreadPanel },
+  SelectedBrain: { brainId: BrainId },
+  AddBrain: {},
+  ReconnectBrain: { brainId: BrainId },
+  RemoveBrain: { brainId: BrainId },
+  ChangedClientSettings: { settings: Settings },
+});
+
+export const ShellFrameProps = Schema.Struct({
+  brainId: BrainId,
+  brains: Schema.Array(BrainLine),
+  route: Route,
+  panel: ThreadPanel,
+  overlay: ShellOverlay,
+  clientSettings: Settings,
+  brainUrl: Schema.String,
+});
+
+export type ShellFrameProps = typeof ShellFrameProps.Type;
+
+export const ShellFrameModel = Schema.Struct({
+  selectedProject: Schema.Option(ProjectId),
+  drawerOpen: Schema.Boolean,
+  scratchThread: Schema.Option(ThreadId),
+  heroLaunch: Schema.Option(ProjectId),
+  error: Schema.Option(Schema.String),
+});
+
+export type ShellFrameModel = typeof ShellFrameModel.Type;
+
+const ShellFrameDef = Html.component({
+  name: "ShellFrame",
+  props: ShellFrameProps,
+  model: ShellFrameModel,
+  message: ShellFrameMessage,
+  events: ShellFrameEvents,
+  queries: {
+    sidebar: {
+      query: CairnUi.ShellSidebarView,
+      args: () => ({ key: BRAIN_KEY }),
+    },
+  },
+});
+
+export const isApplePlatform = (userAgent: string): boolean =>
+  /Mac|iPhone|iPad|iPod/u.test(userAgent);
+
+export const scratchShortcutHint = (userAgent: string): string =>
+  isApplePlatform(userAgent) ? "Cmd+J" : "Ctrl+J";
+
+const userAgentOf = (): string => globalThis.navigator.userAgent;
+
+const routeThread = (route: Route): Option.Option<ThreadId> =>
+  route._tag === "Thread" ? Option.some(route.threadId) : Option.none();
+
+export const projectOfThread = (
+  sidebar: ShellSidebar,
+  threadId: ThreadId
+): Option.Option<ProjectId> =>
+  Option.orElse(
+    Option.map(
+      Option.fromNullishOr(
+        sidebar.threads.find((thread) => thread.threadId === threadId)
+      ),
+      (thread) => thread.projectId
+    ),
+    () =>
+      Option.map(
+        Option.fromNullishOr(
+          sidebar.projects.find((project) =>
+            project.earlierThreadIds.includes(threadId)
+          )
+        ),
+        (project) => project.projectId
+      )
+  );
+
+export const activeProjectOf = (
+  sidebar: ShellSidebar,
+  route: Route,
+  selected: Option.Option<ProjectId>
+): Option.Option<ProjectRow> => {
+  const firstFolder = sidebar.rows.find((row) => !row.isScratch);
+  const fromRoute = Option.flatMap(routeThread(route), (threadId) =>
+    projectOfThread(sidebar, threadId)
+  );
+  const wanted = Option.orElse(fromRoute, () => selected);
+  const found = Option.flatMap(wanted, (projectId) =>
+    Option.fromNullishOr(
+      sidebar.rows.find((row) => row.projectId === projectId)
+    )
+  );
+
+  return Option.orElse(found, () => Option.fromNullishOr(firstFolder));
+};
+
+const scratchRowOf = (sidebar: ShellSidebar): Option.Option<ProjectRow> =>
+  Option.fromNullishOr(sidebar.rows.find((row) => row.isScratch));
+
+const sidebarOf = (
+  result: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<ShellSidebar> },
+    unknown
+  >
+): Option.Option<ShellSidebar> =>
+  AsyncResult.isSuccess(result) ? result.value.state : Option.none();
+
+const handleClearScratch = ShellFrameDef.update("ClickedClearScratch", ($) =>
+  $.evolve({ error: Option.none() }).run(
+    MintId.make({ prefix: "scratch" }).pipe(
+      Command.map((threadId) => ShellFrameMessage.MintedScratch({ threadId }))
+    )
+  )
+);
+
+const handleMintedScratch = ShellFrameDef.update(
+  "MintedScratch",
+  ($, { threadId }) => {
+    const scratch = Option.flatMap(sidebarOf($.queries.sidebar), scratchRowOf);
+
+    if (Option.isNone(scratch)) {
+      return $.evolve({
+        error: Option.some("This brain has no scratch project."),
+      });
+    }
+
+    const minted = ThreadId.make(threadId);
+
+    return $.run(
+      CairnUi.LaunchScratchThread.make({
+        input: {
+          projectId: scratch.value.projectId,
+          threadId: minted,
+          launch: {
+            title: Option.some("Scratch"),
+            model: Option.none(),
+            workspace: { _tag: "ScratchDir", path: Option.none() },
+            modeCeiling: "full-access",
+            permissions: { mode: "full-access", allow: [] },
+            budget: {
+              maxListMicros: Option.none(),
+              maxTokens: Option.none(),
+              warnPercent: DEFAULT_WARN_PERCENT,
+            },
+          },
+        },
+      }).pipe(
+        Command.match({
+          onSuccess: () =>
+            ShellFrameMessage.LaunchedScratch({ threadId: minted }),
+          onFailure: (failure) =>
+            ShellFrameMessage.FailedScratch({
+              reason: commandFailureText(failure),
+            }),
+        })
+      )
+    );
+  }
+);
+
+const navigate = (path: string) => ShellFrameEvents.Navigate({ path });
+
+const threadPath = (brainId: BrainId, threadId: ThreadId): string =>
+  formatRoute(Route.Thread({ brainId, threadId }));
+
+const railBubble = (
+  h: Html.H<ShellFrameMessage>,
+  row: ProjectRow,
+  active: boolean
+) =>
+  h.li.key(row.projectId).children(
+    h.button
+      .attrs({
+        type: "button",
+        "data-slot": "project-bubble",
+        "data-project": row.projectId,
+        "aria-current": active ? "true" : undefined,
+        "aria-label": `${row.title}${row.needsYou ? ", needs you" : ""}`,
+        title: row.title,
+      })
+      .class(
+        classNames(
+          "relative flex size-10 items-center justify-center rounded-(--radius-medium) text-ink-1",
+          TYPE.ui,
+          WEIGHT_STRONG,
+          FOCUS_RING,
+          active ? "bg-select-3" : "bg-surface-raised hover:bg-select-1"
+        )
+      )
+      .on(
+        "click",
+        ShellFrameMessage.ClickedProject({ projectId: row.projectId })
+      )
+      .children(
+        active &&
+          h.span
+            .attr("aria-hidden", "true")
+            .class(
+              "absolute top-2 bottom-2 -left-2 w-1 rounded-(--radius-round) bg-accent"
+            ),
+        brainInitials(row.title),
+        row.pendingRequests > 0 &&
+          h.span
+            .class("absolute -top-1 -right-1")
+            .children(CountBadge(h, "waiting", row.pendingRequests))
+      )
+  );
+
+const footerLink = (
+  h: Html.H<ShellFrameMessage>,
+  label: string,
+  icon: IconName,
+  message: ShellFrameMessage,
+  hint: Option.Option<string>
+) =>
+  h.button
+    .attrs({ type: "button", "data-slot": "footer-link" })
+    .class(
+      "flex w-full items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1-5) text-ink-2 hover:bg-sidebar-row-hover",
+      TYPE.ui,
+      FOCUS_RING
+    )
+    .on("click", message)
+    .children(
+      Icon(h, icon, "small"),
+      h.span.class("flex-1 text-start").children(label),
+      Option.isSome(hint) &&
+        h.kbd.class("text-ink-3", TYPE.micro).children(hint.value)
+    );
+
+const connectionMark = (
+  h: Html.H<ShellFrameMessage>,
+  brain: Option.Option<BrainLine>
+) =>
+  Option.match(
+    Option.filter(brain, (line) => line.state !== "live"),
+    {
+      onNone: () => null,
+      onSome: (line) =>
+        h.div
+          .attr("data-slot", "connection-mark")
+          .class("px-(--space-4) pt-(--space-2)")
+          .children(
+            Banner(h, {
+              tone: line.state === "offline" ? "failed" : "waiting",
+              mark: Option.some(line.state === "offline" ? "failed" : "busy"),
+              title: `${line.name}: ${connectionWord(line.state)}`,
+              detail: Option.map(line.problem, connectionProblemText),
+              actions: [
+                Button(
+                  h,
+                  {
+                    ...buttonDefaults<ShellFrameMessage>(),
+                    size: "small",
+                    onPress: Option.some(
+                      ShellFrameMessage.AskedReconnect({
+                        brainId: line.brainId,
+                      })
+                    ),
+                  },
+                  ["Reconnect"]
+                ),
+              ],
+            })
+          ),
+    }
+  );
+
+export const ShellFrameNoDeps = ShellFrameDef.make({
+  init: () => ({
+    selectedProject: Option.none(),
+    drawerOpen: false,
+    scratchThread: Option.none(),
+    heroLaunch: Option.none(),
+    error: Option.none(),
+  }),
+  update: {
+    Navigated: ($, { path }) =>
+      $.evolve({ drawerOpen: false }).emit(navigate(path)),
+    ClickedProject: ($, { projectId }) => {
+      const sidebar = sidebarOf($.queries.sidebar);
+      const row = Option.flatMap(sidebar, (shown) =>
+        Option.fromNullishOr(
+          shown.rows.find((line) => line.projectId === projectId)
+        )
+      );
+      const target = Option.match(
+        Option.flatMap(row, (line) => line.projectThread),
+        {
+          onNone: () =>
+            formatRoute(Route.BrainHome({ brainId: $.props.brainId })),
+          onSome: (thread) => threadPath($.props.brainId, thread.threadId),
+        }
+      );
+
+      return $.evolve({ selectedProject: Option.some(projectId) }).emit(
+        navigate(target)
+      );
+    },
+    ToggledDrawer: ($) => $.evolve({ drawerOpen: (open) => !open }),
+    ChangedOverlay: ($, { overlay }) =>
+      $.emit(ShellFrameEvents.ChangedOverlay({ overlay })),
+    ChangedPanel: ($, { panel }) =>
+      $.emit(ShellFrameEvents.ChangedPanel({ panel })),
+    AddedProject: ($, { projectId }) =>
+      $.evolve({ selectedProject: Option.some(projectId) })
+        .emit(ShellFrameEvents.ChangedOverlay({ overlay: "none" }))
+        .emit(
+          navigate(formatRoute(Route.BrainHome({ brainId: $.props.brainId })))
+        ),
+    ClickedClearScratch: handleClearScratch,
+    MintedScratch: handleMintedScratch,
+    LaunchedScratch: ($, { threadId }) =>
+      $.evolve({ scratchThread: Option.some(threadId) }),
+    FailedScratch: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    SelectedBrain: ($, { brainId }) =>
+      $.emit(ShellFrameEvents.SelectedBrain({ brainId })),
+    AskedAddBrain: ($) => $.emit(ShellFrameEvents.AddBrain()),
+    AskedReconnect: ($, { brainId }) =>
+      $.emit(ShellFrameEvents.ReconnectBrain({ brainId })),
+    AskedRemove: ($, { brainId }) =>
+      $.emit(ShellFrameEvents.RemoveBrain({ brainId })),
+    ChangedClientSettings: ($, { settings }) =>
+      $.emit(ShellFrameEvents.ChangedClientSettings({ settings })),
+    RemovedProject: ($) =>
+      $.evolve({ selectedProject: Option.none() }).emit(
+        navigate(formatRoute(Route.BrainHome({ brainId: $.props.brainId })))
+      ),
+    FailedScope: ($) =>
+      $.evolve({ error: Option.some("The brain dropped its connection.") }),
+    HeroLaunching: ($, { projectId }) =>
+      $.evolve({ heroLaunch: Option.some(projectId) }),
+    HeroLaunched: ($, { threadId }) =>
+      $.evolve({ heroLaunch: Option.none(), drawerOpen: false }).emit(
+        navigate(threadPath($.props.brainId, threadId))
+      ),
+  },
+  view: (h, model) => {
+    const { props } = h;
+    const sidebar = sidebarOf(h.queries.sidebar);
+    const active = Option.flatMap(sidebar, (shown) =>
+      activeProjectOf(shown, props.route, model.selectedProject)
+    );
+    const folders = Option.match(sidebar, {
+      onNone: (): ReadonlyArray<ProjectRow> => [],
+      onSome: (shown) => shown.rows.filter((row) => !row.isScratch),
+    });
+    const brain = Option.fromNullishOr(
+      props.brains.find((line) => line.brainId === props.brainId)
+    );
+    const brainName = Option.match(brain, {
+      onNone: () => "Brain",
+      onSome: (line) => line.name,
+    });
+    const activeThread = routeThread(props.route);
+    const scratchRow = Option.flatMap(sidebar, scratchRowOf);
+    const scratchThread = Option.orElse(model.scratchThread, () =>
+      Option.flatMap(scratchRow, (row) =>
+        Option.map(
+          Option.fromNullishOr(row.topLevel[0]),
+          (line) => line.threadId
+        )
+      )
+    );
+
+    const rail = h.nav
+      .attrs({ "data-slot": "rail", "aria-label": "Brains and projects" })
+      .class(
+        "flex w-16 shrink-0 flex-col items-center gap-(--space-3) overflow-y-auto border-r border-stroke-1 bg-surface-rail py-(--space-3)"
+      )
+      .children(
+        BrainSwitcherNoDeps(h, {
+          props: {
+            brains: props.brains,
+            activeBrainId: Option.some(props.brainId),
+          },
+          onEmit: {
+            Selected: ({ brainId }) =>
+              ShellFrameMessage.SelectedBrain({ brainId }),
+            AddBrain: () => ShellFrameMessage.AskedAddBrain(),
+            Reconnect: ({ brainId }) =>
+              ShellFrameMessage.AskedReconnect({ brainId }),
+            Remove: ({ brainId }) => ShellFrameMessage.AskedRemove({ brainId }),
+          },
+        }),
+        h.hr.class("w-8 border-stroke-1"),
+        h.ul
+          .attr("aria-label", "Projects")
+          .class("flex flex-col items-center gap-(--space-2)")
+          .children(
+            folders.map((row) =>
+              railBubble(
+                h,
+                row,
+                Option.exists(
+                  active,
+                  (shown) => shown.projectId === row.projectId
+                )
+              )
+            )
+          ),
+        IconButton(
+          h,
+          {
+            ...buttonDefaults<ShellFrameMessage>(),
+            variant: "ghost",
+            onPress: Option.some(
+              ShellFrameMessage.ChangedOverlay({ overlay: "add-project" })
+            ),
+          },
+          "Add project",
+          Icon(h, "FolderPlus")
+        )
+      );
+
+    const threadList = h.aside
+      .attrs({ "data-slot": "sidebar", "aria-label": "Project threads" })
+      .class(
+        "flex w-72 shrink-0 flex-col gap-(--space-3) overflow-y-auto border-r border-stroke-1 bg-surface-sidebar p-(--space-2)"
+      )
+      .children(
+        h.p
+          .class("px-(--space-2) text-ink-3", TYPE.micro, WEIGHT_MEDIUM)
+          .children(brainName),
+        AsyncResult.match(h.queries.sidebar, {
+          onInitial: () =>
+            h.p.class("px-(--space-2) text-ink-3").children("Loading projects"),
+          onFailure: () =>
+            h.p
+              .attr("role", "alert")
+              .class("px-(--space-2) text-tone-failed")
+              .children("The projects could not be read."),
+          onSuccess: () =>
+            Option.match(active, {
+              onNone: () =>
+                h.p
+                  .class("px-(--space-2) text-ink-3", TYPE.small)
+                  .children("No projects yet."),
+              onSome: (row) =>
+                ProjectThreadsNoDeps(h, {
+                  key: row.projectId,
+                  props: { row, activeThreadId: activeThread },
+                  onEmit: {
+                    OpenedThread: ({ threadId }) =>
+                      ShellFrameMessage.Navigated({
+                        path: threadPath(props.brainId, threadId),
+                      }),
+                    Removed: () => ShellFrameMessage.RemovedProject(),
+                  },
+                }),
+            }),
+        }),
+        h.div
+          .class(
+            "mt-auto flex flex-col gap-(--space-0-5) border-t border-stroke-1 pt-(--space-2)"
+          )
+          .children(
+            footerLink(
+              h,
+              "Usage",
+              "Gauge",
+              ShellFrameMessage.Navigated({
+                path: formatRoute(Route.Usage({ brainId: props.brainId })),
+              }),
+              Option.none()
+            ),
+            footerLink(
+              h,
+              "Settings",
+              "Settings",
+              ShellFrameMessage.Navigated({
+                path: formatRoute(Route.Settings({ brainId: props.brainId })),
+              }),
+              Option.none()
+            ),
+            footerLink(
+              h,
+              "Scratch",
+              "SquareTerminal",
+              ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
+              Option.some(scratchShortcutHint(userAgentOf()))
+            )
+          )
+      );
+
+    const onThreadEvents = {
+      OpenedThread: ({ threadId }: { readonly threadId: ThreadId }) =>
+        ShellFrameMessage.Navigated({
+          path: threadPath(props.brainId, threadId),
+        }),
+      ToggledPanel: ({ panel }: { readonly panel: ThreadPanel }) =>
+        ShellFrameMessage.ChangedPanel({ panel }),
+      Replaced: ({ threadId }: { readonly threadId: ThreadId }) =>
+        ShellFrameMessage.Navigated({
+          path: threadPath(props.brainId, threadId),
+        }),
+    };
+
+    const threadView = (threadId: ThreadId) =>
+      ThreadViewNoDeps(h, {
+        key: threadId,
+        props: {
+          brainId: props.brainId,
+          threadId,
+          sendShortcut: props.clientSettings.sendShortcut,
+          panel: props.panel,
+        },
+        onEmit: onThreadEvents,
+      });
+
+    const emptyState = h.section
+      .attrs({ "data-slot": "empty-brain", "aria-label": "No projects" })
+      .class(
+        "m-auto flex max-w-md flex-col items-center gap-(--space-3) p-(--space-6) text-center"
+      )
+      .children(
+        h.h1
+          .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
+          .children(`${brainName} has no projects yet`),
+        h.p
+          .class("text-ink-2")
+          .children(
+            "Add a folder on the brain's host to start a project thread."
+          ),
+        Button(
+          h,
+          {
+            ...buttonDefaults<ShellFrameMessage>(),
+            variant: "primary",
+            onPress: Option.some(
+              ShellFrameMessage.ChangedOverlay({ overlay: "add-project" })
+            ),
+          },
+          ["Add a project"]
+        )
+      );
+
+    const main = Match.valueTags(props.route, {
+      Thread: ({ threadId }) => threadView(threadId),
+      Usage: ({ brainId }) => UsagePageNoDeps(h, { key: `usage:${brainId}` }),
+      Settings: ({ brainId }) =>
+        SettingsPageNoDeps(h, {
+          key: `settings:${brainId}`,
+          props: {
+            brainId,
+            brainUrl: props.brainUrl,
+            brainName,
+            clientSettings: props.clientSettings,
+          },
+          onEmit: {
+            ChangedClientSettings: ({ settings }) =>
+              ShellFrameMessage.ChangedClientSettings({ settings }),
+          },
+        }),
+      BrainHome: () =>
+        Option.match(sidebar, {
+          onNone: () => h.p.class("m-auto text-ink-3").children("Loading"),
+          onSome: () =>
+            Option.match(active, {
+              onNone: () => emptyState,
+              onSome: (row) => {
+                const hero = HeroViewNoDeps(h, {
+                  key: `hero:${row.projectId}`,
+                  props: {
+                    brainId: props.brainId,
+                    projectId: row.projectId,
+                    projectTitle: row.title,
+                    sendShortcut: props.clientSettings.sendShortcut,
+                  },
+                  onEmit: {
+                    Launching: () =>
+                      ShellFrameMessage.HeroLaunching({
+                        projectId: row.projectId,
+                      }),
+                    Launched: ({ threadId }) =>
+                      ShellFrameMessage.HeroLaunched({ threadId }),
+                  },
+                });
+                const launching = Option.contains(
+                  model.heroLaunch,
+                  row.projectId
+                );
+
+                return Option.match(row.projectThread, {
+                  onSome: (thread) =>
+                    launching ? hero : threadView(thread.threadId),
+                  onNone: () => hero,
+                });
+              },
+            }),
+        }),
+      Home: () => emptyState,
+      Onboarding: () => emptyState,
+      NotFound: ({ path }) =>
+        h.section
+          .class(
+            "m-auto flex flex-col items-center gap-(--space-2) p-(--space-6)"
+          )
+          .children(
+            h.h1.class("text-ink-1", TYPE.title).children("Nothing here"),
+            h.p.class("text-ink-3").children(path)
+          ),
+    });
+
+    const scratchSheet = Sheet(h, {
+      id: "scratch",
+      title: "Scratch",
+      kind: "panel",
+      layout: "fill",
+      role: "dialog",
+      open: props.overlay === "scratch",
+      closeLabel: "Close scratch",
+      onClose: () => ShellFrameMessage.ChangedOverlay({ overlay: "none" }),
+      body: [
+        Option.match(scratchThread, {
+          onNone: () =>
+            h.p
+              .class("p-(--space-4) text-ink-2")
+              .children(
+                Option.isSome(scratchRow)
+                  ? "A scratch thread has full access and no project. Start one to try something quickly."
+                  : "This brain has no scratch project."
+              ),
+          onSome: (threadId) =>
+            ThreadViewNoDeps(h, {
+              key: `scratch:${threadId}`,
+              props: {
+                brainId: props.brainId,
+                threadId,
+                sendShortcut: props.clientSettings.sendShortcut,
+                panel: "none",
+              },
+              onEmit: onThreadEvents,
+            }),
+        }),
+      ],
+      actions: [
+        Option.isSome(model.error) &&
+          h.p
+            .attr("role", "alert")
+            .class("me-auto text-tone-failed", TYPE.small)
+            .children(model.error.value),
+        Button(
+          h,
+          {
+            ...buttonDefaults<ShellFrameMessage>(),
+            size: "small",
+            isDisabled: Option.isNone(scratchRow),
+            isBusy: h.isRunning(CairnUi.LaunchScratchThread),
+            onPress: Option.some(ShellFrameMessage.ClickedClearScratch()),
+          },
+          [Option.isSome(scratchThread) ? "Clear" : "Start scratch thread"]
+        ),
+      ],
+    });
+
+    const addProjectSheet = Sheet(h, {
+      id: "add-project",
+      title: "Add a project",
+      kind: "dialog",
+      layout: "text",
+      role: "dialog",
+      open: props.overlay === "add-project",
+      closeLabel: "Close",
+      onClose: () => ShellFrameMessage.ChangedOverlay({ overlay: "none" }),
+      body: [
+        AddProjectFormNoDeps(h, {
+          key: `add-project:${props.brainId}`,
+          props: { brainId: props.brainId, submitLabel: "Add project" },
+          onEmit: {
+            Added: ({ projectId }) =>
+              ShellFrameMessage.AddedProject({ projectId }),
+          },
+        }),
+      ],
+      actions: [],
+    });
+
+    return h.div
+      .attrs({ "data-slot": "shell", "data-brain": props.brainId })
+      .class("flex h-dvh min-h-0 w-full bg-surface-ground text-ink-1")
+      .children(
+        h.div
+          .key("shell-drawer")
+          .attrs({
+            "data-slot": "drawer",
+            "data-open": model.drawerOpen ? "true" : "false",
+          })
+          .class(
+            model.drawerOpen
+              ? "fixed inset-y-0 left-0 z-(--layer-sheet) flex md:static md:z-auto"
+              : "hidden md:flex"
+          )
+          .children(rail, threadList),
+        h.div
+          .key("shell-column")
+          .class("flex min-h-0 min-w-0 flex-1 flex-col")
+          .children(
+            h.header
+              .key("shell-mobile-header")
+              .class(
+                "flex items-center gap-(--space-2) border-b border-stroke-1 px-(--space-2) py-(--space-1) md:hidden"
+              )
+              .children(
+                IconButton(
+                  h,
+                  {
+                    ...buttonDefaults<ShellFrameMessage>(),
+                    variant: "ghost",
+                    onPress: Option.some(ShellFrameMessage.ToggledDrawer()),
+                  },
+                  "Open menu",
+                  Icon(h, "Menu")
+                ),
+                h.span
+                  .class("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM)
+                  .children(
+                    Option.match(active, {
+                      onNone: () => brainName,
+                      onSome: (row) => `${brainName} / ${row.title}`,
+                    })
+                  )
+              ),
+            h.div
+              .key("shell-connection-mark")
+              .class("contents")
+              .children(connectionMark(h, brain)),
+            h.div.key("shell-main").class("flex min-h-0 flex-1").children(main)
+          ),
+        h.div
+          .key("shell-scrim")
+          .class("contents")
+          .children(
+            model.drawerOpen &&
+              h.div
+                .attr("aria-hidden", "true")
+                .class(SCRIM_CLASS, "md:hidden")
+                .on("click", ShellFrameMessage.ToggledDrawer())
+          ),
+        h.div.key("shell-scratch").class("contents").children(scratchSheet),
+        h.div
+          .key("shell-add-project")
+          .class("contents")
+          .children(addProjectSheet)
+      );
+  },
+});
+
+export const ShellFrame = Component.provide(
+  ShellFrameNoDeps,
+  {
+    key: (props: ShellFrameProps) => props.brainId,
+    layer: brainLayer,
+  },
+  { onFailure: () => ShellFrameMessage.FailedScope() }
+);

@@ -5,6 +5,7 @@ import { Place } from "./Model.ts";
 
 export const Measurement = Schema.Struct({
   key: Schema.String,
+  revision: Schema.String,
   height: Schema.Finite,
 });
 

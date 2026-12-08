@@ -1,0 +1,57 @@
+import { Layer } from "effect";
+
+import { BrainAccess } from "./queries/BrainAccess.ts";
+import {
+  ConnectBrains,
+  ConnectProvider,
+  ExecutorStatusQuery,
+  ForgetBrain,
+  IssuePairingCode,
+  LinkExecutor,
+  LinkPeer,
+  LoadEarlierTranscript,
+  PairBrain,
+  ProbeBrain,
+  ProviderMethodsQuery,
+  ReconnectBrain,
+  SelectBrain,
+  SubmitTurn,
+  SubscribePush,
+} from "./queries/BrainCommands.ts";
+import {
+  CopyText,
+  LoadClient,
+  MintId,
+  NavigateTo,
+  SaveClientSettings,
+} from "./queries/ClientCommands.ts";
+import { ConnectionSupervisor } from "./queries/ConnectionSupervisor.ts";
+import { TranscriptQuery } from "./queries/TranscriptQuery.ts";
+
+export const appCommands = Layer.mergeAll(
+  LoadClient.layer,
+  NavigateTo.layer,
+  SaveClientSettings.layer,
+  MintId.layer,
+  CopyText.layer,
+  ProbeBrain.layer,
+  PairBrain.layer,
+  SelectBrain.layer,
+  ForgetBrain.layer,
+  ReconnectBrain.layer,
+  ConnectBrains.layer,
+  ConnectProvider.layer,
+  LinkExecutor.layer,
+  LinkPeer.layer,
+  IssuePairingCode.layer,
+  SubscribePush.layer,
+  SubmitTurn.layer,
+  LoadEarlierTranscript.layer,
+  ProviderMethodsQuery.layer,
+  ExecutorStatusQuery.layer
+).pipe(Layer.provideMerge(TranscriptQuery.layer));
+
+export const appServices = appCommands.pipe(
+  Layer.provideMerge(BrainAccess.layer),
+  Layer.provideMerge(ConnectionSupervisor.layerNoDeps)
+);

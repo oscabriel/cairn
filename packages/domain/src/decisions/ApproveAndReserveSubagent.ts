@@ -1,0 +1,180 @@
+import * as Domain from "@alchemy.run/domain";
+import { Effect, Option, Schema } from "effect";
+
+import {
+  AlreadySettled,
+  Approval,
+  ApprovalAnswered,
+  answeredBy,
+  ApprovalNotFound,
+  InvalidDecision,
+  pendingApproval,
+} from "../aggregates/Approval.ts";
+import {
+  Capacity,
+  CapacityFull,
+  SlotAlreadyReserved,
+  SlotReserved,
+  slotFor,
+} from "../aggregates/Capacity.ts";
+import {
+  InvalidModeCeiling,
+  LaunchRequested,
+  launchRequested,
+  liveThread,
+  Thread,
+  ThreadArchivedError,
+  ThreadExists,
+  ThreadNotFound,
+} from "../aggregates/Thread.ts";
+import { AuthMiddleware, Forbidden } from "../Auth.ts";
+import { ApprovalId, BRAIN_KEY, ThreadId } from "../Ids.ts";
+import { Budget, clampPermissions, Decider, Note } from "../Types.ts";
+
+export class ApproveAndReserveSubagent extends Domain.Command(
+  "ApproveAndReserveSubagent",
+  {
+    middleware: [AuthMiddleware],
+    input: {
+      approvalId: ApprovalId,
+      parentThreadId: ThreadId,
+      childThreadId: ThreadId,
+      note: Note,
+      budget: Schema.OptionFromNullOr(Budget),
+      decider: Schema.OptionFromOptionalKey(Decider),
+    },
+    events: [ApprovalAnswered, SlotReserved, LaunchRequested],
+    rejects: [
+      ApprovalNotFound,
+      AlreadySettled,
+      InvalidDecision,
+      ThreadNotFound,
+      ThreadArchivedError,
+      ThreadExists,
+      CapacityFull,
+      SlotAlreadyReserved,
+      InvalidModeCeiling,
+      Forbidden,
+    ],
+  },
+  {
+    description:
+      "Go on a subagent's brief: accept it, claim a live slot and launch the child under its parent, in one commit. The decider is the actor who answers.",
+  }
+) {}
+
+interface ApproveAndReserveSubagentReads {
+  readonly approval: Domain.Decision.Read<typeof Approval>;
+  readonly capacity: Domain.Decision.Read<typeof Capacity>;
+  readonly parentThread: Domain.Decision.Read<typeof Thread>;
+  readonly childThread: Domain.Decision.Read<typeof Thread>;
+}
+
+export class ApproveAndReserveSubagentDecision extends Domain.Decision(
+  ApproveAndReserveSubagent,
+  {
+    reads: {
+      approval: Approval,
+      capacity: Capacity,
+      parentThread: Thread,
+      childThread: Thread,
+    },
+    keyOf: (command) => ({
+      approval: command.approvalId,
+      capacity: BRAIN_KEY,
+      parentThread: command.parentThreadId,
+      childThread: command.childThreadId,
+    }),
+    decide: Effect.fn("ApproveAndReserveSubagent.decide")(function* (
+      {
+        approval,
+        capacity,
+        parentThread,
+        childThread,
+      }: ApproveAndReserveSubagentReads,
+      command: ApproveAndReserveSubagent
+    ) {
+      const pending = pendingApproval(approval.state, command.approvalId);
+
+      if (pending._tag !== "Requested") {
+        return yield* pending;
+      }
+
+      const brief = pending.payload;
+
+      if (brief._tag !== "subagent_brief") {
+        return yield* new InvalidDecision({
+          approvalId: command.approvalId,
+          reason: "kind_mismatch",
+        });
+      }
+
+      if (pending.threadId !== command.parentThreadId) {
+        return yield* new InvalidDecision({
+          approvalId: command.approvalId,
+          reason: "thread_mismatch",
+        });
+      }
+
+      const answered = yield* answeredBy(
+        command.approvalId,
+        pending,
+        {
+          _tag: "subagent_brief",
+          decision: "go",
+          note: command.note,
+          budget: command.budget,
+        },
+        command.decider
+      );
+
+      const parent = liveThread(parentThread.state, command.parentThreadId);
+
+      if (parent._tag !== "Thread") {
+        return yield* parent;
+      }
+
+      if (childThread.state._tag === "Thread") {
+        return yield* new ThreadExists({ threadId: command.childThreadId });
+      }
+
+      const slot = slotFor(capacity.state, command.childThreadId);
+
+      if (slot._tag !== "SlotReserved") {
+        return yield* slot;
+      }
+
+      const requested = launchRequested({
+        projectId: parent.projectId,
+        lineage: Option.some({
+          parentThreadId: command.parentThreadId,
+          rootThreadId: Option.match(parent.lineage, {
+            onNone: () => command.parentThreadId,
+            onSome: (lineage) => lineage.rootThreadId,
+          }),
+          relation: "subagent" as const,
+        }),
+        title: Option.some(brief.title),
+        model: Option.orElse(brief.model, () => parent.model),
+        workspace: brief.workspace,
+        origin: Option.none(),
+        modeCeiling: parent.permissions.mode,
+        permissions: clampPermissions(
+          { mode: brief.mode, allow: [] },
+          parent.permissions.mode
+        ),
+        budget: Option.getOrElse(command.budget, () => brief.budget),
+      });
+
+      if (requested._tag !== "LaunchRequested") {
+        return yield* requested;
+      }
+
+      return [
+        approval.record(answered),
+        capacity.record(slot),
+        childThread.record(requested),
+      ];
+    }),
+  }
+) {}

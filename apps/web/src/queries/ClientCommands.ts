@@ -1,0 +1,133 @@
+import { BrainId } from "@cairn/domain/Ids";
+import { Effect, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { Command } from "effect/ui";
+
+import { BrainCatalog } from "../domain/BrainCatalog.ts";
+import {
+  applyClientSettings,
+  ClientSettings,
+  Settings,
+  StoredSettings,
+} from "../domain/ClientSettings.ts";
+import { Navigation } from "../domain/Navigation.ts";
+
+export const ClientStart = Schema.Struct({
+  path: Schema.String,
+  activeBrainId: Schema.Option(BrainId),
+  pairedBrains: Schema.Int,
+  settings: Settings,
+});
+
+export type ClientStart = typeof ClientStart.Type;
+
+export class LoadClient extends Command.Service<LoadClient>()(
+  "cairn/web/LoadClient",
+  { success: ClientStart }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const catalog = yield* BrainCatalog;
+      const settings = yield* ClientSettings;
+      const navigation = yield* Navigation;
+
+      return () =>
+        Effect.gen(function* () {
+          const current = yield* settings.get;
+
+          applyClientSettings(globalThis.document.documentElement, current);
+
+          return {
+            path: yield* navigation.current,
+            activeBrainId: yield* catalog.activeBrainId,
+            pairedBrains: (yield* catalog.list).length,
+            settings: current,
+          };
+        });
+    })
+  );
+}
+
+export class NavigateTo extends Command.Service<NavigateTo>()(
+  "cairn/web/NavigateTo",
+  { args: { path: Schema.String } }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const navigation = yield* Navigation;
+
+      return ({ path }) => navigation.push(path);
+    })
+  );
+}
+
+export class SettingsNotSaved extends Schema.TaggedError<SettingsNotSaved>()(
+  "SettingsNotSaved",
+  { reason: Schema.Literals(["storage", "encoding"]) }
+) {}
+
+export class SaveClientSettings extends Command.Service<SaveClientSettings>()(
+  "cairn/web/SaveClientSettings",
+  {
+    args: { patch: StoredSettings },
+    success: Settings,
+    error: SettingsNotSaved,
+    mode: "queue",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const settings = yield* ClientSettings;
+
+      return ({ patch }) =>
+        settings.update(patch).pipe(
+          Effect.tap((next) =>
+            Effect.sync(() => {
+              applyClientSettings(globalThis.document.documentElement, next);
+            })
+          ),
+          Effect.mapError(
+            (failed) => new SettingsNotSaved({ reason: failed.reason })
+          )
+        );
+    })
+  );
+}
+
+export class MintId extends Command.Service<MintId>()("cairn/web/MintId", {
+  args: { prefix: Schema.String },
+  success: Schema.String,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const random = yield* SecureRandom.SecureRandom;
+
+      return ({ prefix }) =>
+        Effect.map(random.uuidV4(), (uuid) => `${prefix}-${uuid}`);
+    })
+  );
+}
+
+export class CopyFailed extends Schema.TaggedError<CopyFailed>()("CopyFailed", {
+  reason: Schema.Literals(["unsupported", "refused"]),
+}) {}
+
+export class CopyText extends Command.Service<CopyText>()(
+  "cairn/web/CopyText",
+  {
+    args: { text: Schema.String },
+    success: Schema.Boolean,
+    error: CopyFailed,
+  }
+) {
+  static readonly layer = this.toLayer(({ text }) =>
+    "clipboard" in globalThis.navigator
+      ? Effect.tryPromise({
+          try: async () => {
+            await globalThis.navigator.clipboard.writeText(text);
+          },
+          catch: () => new CopyFailed({ reason: "refused" }),
+        }).pipe(Effect.as(true))
+      : Effect.fail(new CopyFailed({ reason: "unsupported" }))
+  );
+}

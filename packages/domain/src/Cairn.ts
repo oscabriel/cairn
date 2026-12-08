@@ -1,0 +1,170 @@
+import * as Domain from "@alchemy.run/domain";
+import { Layer } from "effect";
+
+import { Approval } from "./aggregates/Approval.ts";
+import { Capacity } from "./aggregates/Capacity.ts";
+import { Device } from "./aggregates/Device.ts";
+import { Goal } from "./aggregates/Goal.ts";
+import { PeerBrain } from "./aggregates/PeerBrain.ts";
+import { Project } from "./aggregates/Project.ts";
+import { ProviderAccount } from "./aggregates/ProviderAccount.ts";
+import { Settings } from "./aggregates/Settings.ts";
+import { Thread } from "./aggregates/Thread.ts";
+import { Workflow } from "./aggregates/Workflow.ts";
+import { AnswerBudgetRaiseDecision } from "./decisions/AnswerBudgetRaise.ts";
+import { AnswerGoalCriteriaDecision } from "./decisions/AnswerGoalCriteria.ts";
+import { AnswerToolApprovalDecision } from "./decisions/AnswerToolApproval.ts";
+import { AnswerWorkflowLaunchDecision } from "./decisions/AnswerWorkflowLaunch.ts";
+import { ApproveAndReserveSubagentDecision } from "./decisions/ApproveAndReserveSubagent.ts";
+import { ArchiveProjectThreadDecision } from "./decisions/ArchiveProjectThread.ts";
+import { LaunchProjectThreadDecision } from "./decisions/LaunchProjectThread.ts";
+import { LaunchScratchThreadDecision } from "./decisions/LaunchScratchThread.ts";
+import { RefreshProjectThreadDecision } from "./decisions/RefreshProjectThread.ts";
+import { UnarchiveProjectThreadDecision } from "./decisions/UnarchiveProjectThread.ts";
+import { BriefExpiry, BriefExpiryLive } from "./policies/BriefExpiry.ts";
+import {
+  DeliverApprovalSignal,
+  DeliverApprovalSignalLive,
+} from "./policies/DeliverApprovalSignal.ts";
+import {
+  EscalateOpenQuestions,
+  EscalateOpenQuestionsLive,
+} from "./policies/EscalateOpenQuestions.ts";
+import { ExecuteStop, ExecuteStopLive } from "./policies/ExecuteStop.ts";
+import {
+  ExecuteWorkflowStop,
+  ExecuteWorkflowStopLive,
+} from "./policies/ExecuteWorkflowStop.ts";
+import {
+  LaunchRunWatcher,
+  LaunchRunWatcherLive,
+} from "./policies/LaunchRunWatcher.ts";
+import { PushNotifier, PushNotifierLive } from "./policies/PushNotifier.ts";
+import {
+  WorkflowBudgetGuard,
+  WorkflowBudgetGuardLive,
+} from "./policies/WorkflowBudgetGuard.ts";
+import {
+  LaunchThread,
+  LaunchThreadLive,
+  LaunchThreadOnLaunch,
+  LaunchThreadOnLaunchLive,
+} from "./sagas/LaunchThread.ts";
+import {
+  SettleSubagent,
+  SettleSubagentLive,
+  SettleSubagentOnRunSettled,
+  SettleSubagentOnRunSettledLive,
+} from "./sagas/SettleSubagent.ts";
+import {
+  StartSubagent,
+  StartSubagentLive,
+  StartSubagentOnLaunch,
+  StartSubagentOnLaunchLive,
+} from "./sagas/StartSubagent.ts";
+import { ApprovalIndexView } from "./views/ApprovalIndexView.ts";
+import {
+  EarlierThreadQuery,
+  EarlierThreadQueryLive,
+  EarlierThreadsQuery,
+  EarlierThreadsQueryLive,
+  EarlierThreadsView,
+} from "./views/EarlierThreadsQuery.ts";
+import { GoalPanelView, GoalPanelViewLive } from "./views/GoalPanelView.ts";
+import { LaunchRunWorkflowsView } from "./views/LaunchRunWorkflowsView.ts";
+import { SettingsView, SettingsViewLive } from "./views/SettingsView.ts";
+import {
+  ShellSidebarView,
+  ShellSidebarViewLive,
+} from "./views/ShellSidebarView.ts";
+import {
+  ThreadDetailView,
+  ThreadDetailViewLive,
+} from "./views/ThreadDetailView.ts";
+import { ThreadIndexView } from "./views/ThreadIndexView.ts";
+import { UsagePageView, UsagePageViewLive } from "./views/UsagePageView.ts";
+import { WorkflowIndexView } from "./views/WorkflowIndexView.ts";
+import {
+  WorkflowStepsView,
+  WorkflowStepsViewLive,
+} from "./views/WorkflowStepsView.ts";
+
+export class Cairn extends Domain.Model("Cairn", {
+  aggregates: [
+    Project,
+    Thread,
+    Approval,
+    Workflow,
+    Goal,
+    Capacity,
+    Settings,
+    ProviderAccount,
+    Device,
+    PeerBrain,
+  ],
+  decisions: [
+    AnswerToolApprovalDecision,
+    ApproveAndReserveSubagentDecision,
+    AnswerWorkflowLaunchDecision,
+    AnswerBudgetRaiseDecision,
+    AnswerGoalCriteriaDecision,
+    LaunchProjectThreadDecision,
+    RefreshProjectThreadDecision,
+    ArchiveProjectThreadDecision,
+    UnarchiveProjectThreadDecision,
+    LaunchScratchThreadDecision,
+  ],
+  views: [
+    ThreadIndexView,
+    ApprovalIndexView,
+    WorkflowIndexView,
+    ThreadDetailView,
+    GoalPanelView,
+    WorkflowStepsView,
+    LaunchRunWorkflowsView,
+    EarlierThreadsView,
+    ShellSidebarView,
+    UsagePageView,
+    SettingsView,
+  ],
+  queries: [EarlierThreadsQuery, EarlierThreadQuery],
+  policies: [
+    LaunchThreadOnLaunch,
+    StartSubagentOnLaunch,
+    SettleSubagentOnRunSettled,
+    DeliverApprovalSignal,
+    ExecuteStop,
+    ExecuteWorkflowStop,
+    EscalateOpenQuestions,
+    WorkflowBudgetGuard,
+    LaunchRunWatcher,
+    BriefExpiry,
+    PushNotifier,
+  ],
+  sagas: [LaunchThread, StartSubagent, SettleSubagent],
+}) {}
+
+export const CairnHandlers = Layer.mergeAll(
+  LaunchThreadLive,
+  LaunchThreadOnLaunchLive,
+  StartSubagentLive,
+  StartSubagentOnLaunchLive,
+  SettleSubagentLive,
+  SettleSubagentOnRunSettledLive,
+  DeliverApprovalSignalLive,
+  ExecuteStopLive,
+  ExecuteWorkflowStopLive,
+  EscalateOpenQuestionsLive,
+  WorkflowBudgetGuardLive,
+  LaunchRunWatcherLive,
+  BriefExpiryLive,
+  PushNotifierLive,
+  ThreadDetailViewLive,
+  GoalPanelViewLive,
+  WorkflowStepsViewLive,
+  ShellSidebarViewLive,
+  UsagePageViewLive,
+  SettingsViewLive,
+  EarlierThreadsQueryLive,
+  EarlierThreadQueryLive
+);

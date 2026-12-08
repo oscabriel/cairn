@@ -1,0 +1,174 @@
+import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { NonNegativeInt } from "@cairn/domain/Types";
+import { Match, Schema } from "effect";
+
+import { TranscriptItem } from "./TranscriptWire.ts";
+import type {
+  LiveDelta,
+  TranscriptEvent,
+  TranscriptWindow,
+} from "./TranscriptWire.ts";
+
+export const TranscriptKey = Schema.Struct({
+  brainId: BrainId,
+  threadId: ThreadId,
+});
+
+export type TranscriptKey = typeof TranscriptKey.Type;
+
+export const LiveText = Schema.Struct({
+  text: Schema.String,
+  thinking: Schema.String,
+  toolOutput: Schema.Record(Schema.String, Schema.String),
+});
+
+export type LiveText = typeof LiveText.Type;
+
+export const TranscriptState = Schema.Struct({
+  brainId: BrainId,
+  threadId: ThreadId,
+  entriesOffset: NonNegativeInt,
+  activeEntries: NonNegativeInt,
+  items: Schema.Array(TranscriptItem),
+  live: LiveText,
+});
+
+export type TranscriptState = typeof TranscriptState.Type;
+
+export const NO_LIVE_TEXT: LiveText = {
+  text: "",
+  thinking: "",
+  toolOutput: {},
+};
+
+export const emptyTranscript = (key: TranscriptKey): TranscriptState => ({
+  brainId: key.brainId,
+  threadId: key.threadId,
+  entriesOffset: 0,
+  activeEntries: 0,
+  items: [],
+  live: NO_LIVE_TEXT,
+});
+
+export const transcriptKeyOf = (key: TranscriptKey): string =>
+  JSON.stringify([key.brainId, key.threadId]);
+
+export const hasEarlier = (state: TranscriptState): boolean =>
+  state.entriesOffset > 0;
+
+export const mergeItems = (
+  held: ReadonlyArray<TranscriptItem>,
+  incoming: ReadonlyArray<TranscriptItem>
+): ReadonlyArray<TranscriptItem> => {
+  if (incoming.length === 0) {
+    return held;
+  }
+
+  const byOffset = new Map(held.map((item) => [item.offset, item]));
+
+  for (const item of incoming) {
+    byOffset.set(item.offset, item);
+  }
+
+  return [...byOffset.values()].toSorted(
+    (left, right) => left.offset - right.offset
+  );
+};
+
+const sameLineage = (
+  held: ReadonlyArray<TranscriptItem>,
+  window: TranscriptWindow
+): boolean => {
+  const entryIds = new Map(held.map((item) => [item.offset, item.entryId]));
+
+  return window.items.every((item) => {
+    const known = entryIds.get(item.offset);
+
+    return known === undefined || known === item.entryId;
+  });
+};
+
+export const applySnapshot = (
+  state: TranscriptState,
+  window: TranscriptWindow
+): TranscriptState => {
+  const keepsEarlier =
+    state.items.length > 0 &&
+    state.entriesOffset < window.entriesOffset &&
+    sameLineage(state.items, window);
+  const earlier = keepsEarlier
+    ? state.items.filter((item) => item.offset < window.entriesOffset)
+    : [];
+
+  return {
+    ...state,
+    entriesOffset: keepsEarlier ? state.entriesOffset : window.entriesOffset,
+    activeEntries: window.activeEntries,
+    items: mergeItems(earlier, window.items),
+    live: NO_LIVE_TEXT,
+  };
+};
+
+const liveAfter = (live: LiveText, item: TranscriptItem): LiveText => {
+  if (item.role === "assistant") {
+    return { ...live, text: "", thinking: "" };
+  }
+
+  return item.role === "tool_result" ? { ...live, toolOutput: {} } : live;
+};
+
+export const applyAppended = (
+  state: TranscriptState,
+  item: TranscriptItem
+): TranscriptState => ({
+  ...state,
+  entriesOffset: Math.min(state.entriesOffset, item.offset),
+  activeEntries: Math.max(state.activeEntries, item.offset + 1),
+  items: mergeItems(state.items, [item]),
+  live: liveAfter(state.live, item),
+});
+
+export const applyLive = (
+  state: TranscriptState,
+  delta: LiveDelta
+): TranscriptState =>
+  Match.valueTags(delta, {
+    TextDelta: ({ text }) => ({
+      ...state,
+      live: { ...state.live, text: state.live.text + text },
+    }),
+    ThinkingDelta: ({ text }) => ({
+      ...state,
+      live: { ...state.live, thinking: state.live.thinking + text },
+    }),
+    ToolOutput: ({ callId, chunk }) => ({
+      ...state,
+      live: {
+        ...state.live,
+        toolOutput: {
+          ...state.live.toolOutput,
+          [callId]: (state.live.toolOutput[callId] ?? "") + chunk,
+        },
+      },
+    }),
+  });
+
+export const applyEvent = (
+  state: TranscriptState,
+  event: TranscriptEvent
+): TranscriptState =>
+  Match.valueTags(event, {
+    Snapshot: ({ window }) => applySnapshot(state, window),
+    Appended: ({ item }) => applyAppended(state, item),
+    Live: ({ delta }) => applyLive(state, delta),
+  });
+
+export const applyEarlier = (
+  state: TranscriptState,
+  window: TranscriptWindow
+): TranscriptState => ({
+  ...state,
+  entriesOffset: Math.min(state.entriesOffset, window.entriesOffset),
+  activeEntries: Math.max(state.activeEntries, window.activeEntries),
+  items: mergeItems(state.items, window.items),
+});

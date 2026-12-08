@@ -1,71 +1,69 @@
-import { BrowserKeyValueStore } from "@effect/platform-browser";
-import { Effect, Layer } from "effect";
-import { Renderer, Router } from "effect/ui";
-import { BrowserHost, BrowserRouter } from "effect/ui/html";
+import "./tokens.css";
+import { Effect, Layer, Schema, Stream } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { FetchHttpClient } from "effect/http";
+import { BrowserHost } from "effect/ui/html";
 
-import { CairnConnection } from "./connection/Connection.ts";
-import { readOutbox } from "./connection/Outbox.ts";
-import { openEarlySocket } from "./load/EarlySocket.ts";
-import { markInteractive } from "./load/LoadMark.ts";
-import { AppRoute } from "./Route.ts";
-import { readBootData } from "./shell/ShellStore.ts";
-import { AppComponent } from "./View.ts";
+import { App } from "./App.ts";
+import { appServices } from "./AppServices.ts";
+import { BrainCatalog } from "./domain/BrainCatalog.ts";
+import { ClientSettings } from "./domain/ClientSettings.ts";
+import { Navigation } from "./domain/Navigation.ts";
+import { PushRegistrar } from "./domain/PushRegistrar.ts";
+import { BrainHttp } from "./queries/BrainHttp.ts";
 
-openEarlySocket();
+class MountPointMissing extends Schema.TaggedError<MountPointMissing>()(
+  "MountPointMissing",
+  { selector: Schema.String }
+) {}
 
-const props = Effect.gen(function* () {
-  const { route } = yield* Router.props(AppRoute);
-  const boot = yield* readBootData;
-  const outbox = yield* readOutbox;
+const MOUNT_SELECTOR = "#app";
 
-  return {
-    route,
-    flags: {
-      boot,
-      outbox: outbox.value,
-      outboxRead: outbox.read,
-      outboxUnread: outbox.tell,
-    },
-  };
-});
-
-const SLOW_VIEW_PREFIX = "[effect/ui] Slow view:";
-
-const SLOW_FLUSH_PREFIX = "[effect/ui] Slow flush:";
-
-const slowViews = import.meta.env.DEV
-  ? Renderer.slowPhases({
-      view: "16 millis",
-      flush: "16 millis",
-      onSlow: (slow) => {
-        if (slow.phase === "view") {
-          console.warn(
-            `${SLOW_VIEW_PREFIX} ${slow.duration.toFixed(1)}ms in ${slow.component} at ${slow.path}`
-          );
-        } else if (slow.phase === "flush") {
-          console.warn(`${SLOW_FLUSH_PREFIX} ${slow.duration.toFixed(1)}ms`);
-        }
-      },
-    })
-  : Layer.empty;
-
-const container = document.querySelector("#app");
-
-if (container === null) {
-  throw new Error("index.html has no #app element to mount the app in.");
-}
-
-const app = BrowserHost.mount(AppComponent, props, container).pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      BrowserRouter.layer({ routes: AppRoute }),
-      BrowserKeyValueStore.layerLocalStorage,
-      CairnConnection.layer,
-      slowViews
-    )
-  )
+const platform = Layer.mergeAll(
+  BrainCatalog.layer,
+  ClientSettings.layer,
+  BrainHttp.layer,
+  Navigation.layerBrowser,
+  PushRegistrar.layerBrowser,
+  SecureRandom.layerWebCrypto,
+  FetchHttpClient.layer
 );
 
-Effect.runFork(Layer.launch(app));
+const ServiceWorker = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const registrar = yield* PushRegistrar;
+    const navigation = yield* Navigation;
 
-Effect.runFork(markInteractive);
+    yield* registrar.register.pipe(
+      Effect.catchTag("PushUnavailable", (unavailable) =>
+        Effect.logDebug(
+          `the service worker is not registered (${unavailable.reason})`
+        )
+      ),
+      Effect.forkScoped
+    );
+    yield* registrar.openRequests.pipe(
+      Stream.runForEach((path) => navigation.push(path)),
+      Effect.forkScoped
+    );
+  })
+);
+
+const Mounted = Layer.unwrap(
+  Effect.gen(function* () {
+    const container = document.querySelector(MOUNT_SELECTOR);
+
+    if (container === null) {
+      return yield* new MountPointMissing({ selector: MOUNT_SELECTOR });
+    }
+
+    return BrowserHost.mount(App, {}, container);
+  })
+);
+
+const Main = Layer.mergeAll(Mounted, ServiceWorker).pipe(
+  Layer.provide(appServices),
+  Layer.provide(platform)
+);
+
+Effect.runFork(Layer.launch(Main));

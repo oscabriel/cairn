@@ -1,0 +1,192 @@
+import type {
+  Budget,
+  BudgetRequest,
+  PermissionMode,
+  Spent,
+} from "@cairn/domain/Types";
+import { DateTime, Match, Option } from "effect";
+
+import type { LinkProblem } from "../queries/BrainCommands.ts";
+import type {
+  ConnectionProblem,
+  ConnectionState,
+} from "../queries/ConnectionSupervisor.ts";
+
+export type CommandFailure =
+  | {
+      readonly _tag: "Rejected";
+      readonly rejection: { readonly _tag: string };
+    }
+  | { readonly _tag: "Denied" }
+  | { readonly _tag: "Unknown" }
+  | { readonly _tag: "TimedOut" };
+
+export const commandFailureText = (failure: CommandFailure): string =>
+  Match.valueTags(failure, {
+    Rejected: ({ rejection }) => `The brain refused this (${rejection._tag}).`,
+    Denied: () => "This device may not do that. Pair it again from Settings.",
+    Unknown: () => "The brain did not answer. Try again.",
+    TimedOut: () =>
+      "The brain saved this, but the screen has not caught up yet.",
+  });
+
+export interface CallFailure {
+  readonly _tag: string;
+  readonly reason: string;
+  readonly code?: Option.Option<string>;
+  readonly detail?: Option.Option<string>;
+}
+
+export const ALLOWED_ORIGINS_HINT =
+  "If this page is served from another address, add its origin to the brain's Allowed origins in Settings, or to CAIRN_ALLOWED_ORIGINS on the brain.";
+
+const sentence = (text: string): string =>
+  /[.!?]$/u.test(text) ? text : `${text}.`;
+
+export const callFailureText = (failure: CallFailure): string => {
+  const lead =
+    failure._tag === "BrainUnavailable"
+      ? "The brain is not connected"
+      : "The brain refused the request";
+  const code = Option.getOrElse(failure.code ?? Option.none(), () => "");
+  const label = code === "" ? failure.reason : `${failure.reason}: ${code}`;
+  const said = Option.match(failure.detail ?? Option.none(), {
+    onNone: () => "",
+    onSome: (message) => ` ${sentence(message)}`,
+  });
+  const hint = code === "origin_refused" ? ` ${ALLOWED_ORIGINS_HINT}` : "";
+
+  return `${lead} (${label}).${said}${hint}`;
+};
+
+const LINK_PROBLEM_TEXT: Readonly<Record<LinkProblem, string>> = {
+  not_a_brain_address:
+    "Enter a brain address such as https://brain.example, or paste a cairn://pair link.",
+  not_a_pairing_link: "That link is not a cairn://pair link.",
+  bad_brain_url: "The pairing link names no usable brain address.",
+  missing_code: "The pairing link carries no pairing code.",
+  bad_code: "The pairing code holds characters a code never has.",
+  bad_brain_id: "The pairing link names a malformed brain id.",
+  unreachable: "Nothing answered at that address. Check it and try again.",
+  unauthenticated: "The brain did not accept the code. Ask it for a new one.",
+  forbidden:
+    "The brain refuses pairing from this page's address. Add this page's origin to the brain's Allowed origins or to CAIRN_ALLOWED_ORIGINS, then try again.",
+  refused: "The brain refused. The code may be used or expired.",
+  malformed: "The answer did not look like a Cairn brain.",
+  invalid_input: "That code is too long to be a pairing code.",
+  brain_mismatch: "A different brain answered than the link names.",
+  catalog: "This device could not save the brain. Free some storage.",
+};
+
+export const linkProblemText = (problem: LinkProblem): string =>
+  LINK_PROBLEM_TEXT[problem];
+
+const CONNECTION_WORD: Readonly<Record<ConnectionState, string>> = {
+  connecting: "Connecting",
+  live: "Live",
+  reconnecting: "Reconnecting",
+  unauthenticated: "Sign in needed",
+  offline: "Offline",
+};
+
+export const connectionWord = (state: ConnectionState): string =>
+  CONNECTION_WORD[state];
+
+const PROBLEM_TEXT: Readonly<Record<ConnectionProblem, string>> = {
+  unreachable: "The brain cannot be reached.",
+  brain_mismatch: "A different brain answers at this address.",
+  unauthenticated: "This device's sign-in expired or was revoked.",
+  forbidden:
+    "The brain refuses this device or this page's address. Pair again, or add this page's origin to the brain's Allowed origins or CAIRN_ALLOWED_ORIGINS.",
+  refused: "The brain refused the connection.",
+  malformed: "The brain answered with something unexpected.",
+};
+
+export const connectionProblemText = (problem: ConnectionProblem): string =>
+  PROBLEM_TEXT[problem];
+
+const MICROS_PER_DOLLAR = 1_000_000;
+
+export const moneyOf = (micros: number): string =>
+  `$${(micros / MICROS_PER_DOLLAR).toFixed(2)}`;
+
+export const tokensOf = (tokens: number): string =>
+  tokens >= 1000
+    ? `${(tokens / 1000).toFixed(1)}k tokens`
+    : `${String(tokens)} tokens`;
+
+export const microsOfDollars = (raw: string): Option.Option<number> => {
+  const trimmed = raw.trim();
+
+  if (!/^\d+(?:\.\d{1,2})?$/u.test(trimmed)) {
+    return Option.none();
+  }
+
+  return Option.some(Math.round(Number(trimmed) * MICROS_PER_DOLLAR));
+};
+
+export const dollarsOfMicros = (micros: Option.Option<number>): string =>
+  Option.match(micros, {
+    onNone: () => "",
+    onSome: (value) => (value / MICROS_PER_DOLLAR).toFixed(2),
+  });
+
+export const budgetText = (budget: Budget): string => {
+  const money = Option.map(budget.maxListMicros, moneyOf);
+  const tokens = Option.map(budget.maxTokens, tokensOf);
+  const parts = [money, tokens].flatMap((part) => Option.toArray(part));
+
+  return parts.length === 0 ? "No limit" : parts.join(" or ");
+};
+
+export const spentText = (spent: Spent): string =>
+  spent.unpricedTokens > 0
+    ? `${moneyOf(spent.listMicros)} · ${tokensOf(spent.tokens)} (${tokensOf(spent.unpricedTokens)} unpriced)`
+    : `${moneyOf(spent.listMicros)} · ${tokensOf(spent.tokens)}`;
+
+const MODE_WORD: Readonly<Record<PermissionMode, string>> = {
+  "approval-required": "Ask first",
+  "auto-accept-edits": "Accept edits",
+  auto: "Auto",
+  "full-access": "Full access",
+};
+
+export const modeWord = (mode: PermissionMode): string => MODE_WORD[mode];
+
+export const PERMISSION_MODES: ReadonlyArray<PermissionMode> = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+];
+
+export const titleOr = (
+  title: Option.Option<string>,
+  fallback: string
+): string => Option.getOrElse(title, () => fallback);
+
+export const planUsedText = (used: Option.Option<number>): string =>
+  Option.match(used, {
+    onNone: () => "Unknown",
+    onSome: (share) => `${String(Math.round(share * 100))}%`,
+  });
+
+export const timeText = (at: DateTime.Utc): string =>
+  `${DateTime.formatIso(at).slice(0, 16).replace("T", " ")} UTC`;
+
+export const budgetRequestOf = (budget: Budget): BudgetRequest => ({
+  maxListMicros: budget.maxListMicros,
+  maxTokens: budget.maxTokens,
+  warnPercent: budget.warnPercent,
+});
+
+export const NO_SETTINGS_CHANGE = {
+  brainId: Option.none(),
+  name: Option.none(),
+  defaultModel: Option.none(),
+  titleModel: Option.none(),
+  judgeModel: Option.none(),
+  defaultBudget: Option.none(),
+  bridgeEnabled: Option.none(),
+  bridgeSlotCap: Option.none(),
+} as const;

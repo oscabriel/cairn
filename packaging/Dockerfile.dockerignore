@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/coverage
+**/.alchemy
+**/*.log
+**/.env
+**/.env.*
+.git
+.claude
+.agents
+apps/*/test
+packages/*/test
+ops
+stacks
+docs
+tools
+packaging

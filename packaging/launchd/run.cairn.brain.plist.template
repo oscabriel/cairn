@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>run.cairn.brain</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@NODE_PATH@</string>
+    <string>@CAIRN_ENTRYPOINT@</string>
+    <string>up</string>
+    <string>--data-dir</string>
+    <string>@CAIRN_DATA_DIR@</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CAIRN_DATA_DIR</key>
+    <string>@CAIRN_DATA_DIR@</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>StandardOutPath</key>
+  <string>@CAIRN_LOG_DIR@/brain.log</string>
+  <key>StandardErrorPath</key>
+  <string>@CAIRN_LOG_DIR@/brain.err.log</string>
+</dict>
+</plist>

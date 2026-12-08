@@ -1,0 +1,660 @@
+import * as Domain from "@alchemy.run/domain";
+import { Effect, Option, Schema } from "effect";
+
+import { AuthMiddleware, Forbidden } from "../Auth.ts";
+import { commandThreadFrom, originForLaunch } from "../CommandAccess.ts";
+import { ProjectId, RunId, ThreadId } from "../Ids.ts";
+import {
+  addSpend,
+  Budget,
+  BudgetRequest,
+  isModeWithin,
+  isValidBudget,
+  ModelSpec,
+  NOTHING_SPENT,
+  PeerOrigin,
+  PermissionMode,
+  Permissions,
+  RunActivity,
+  RunFailureClass,
+  RunOutcome,
+  SpendReceipt,
+  Spent,
+  SubagentStopPolicy,
+  ThreadLineage,
+  Title,
+  Workspace,
+} from "../Types.ts";
+
+export const RunState = Schema.Struct({
+  activity: RunActivity,
+  runId: Schema.OptionFromNullOr(RunId),
+  errorClass: Schema.OptionFromNullOr(RunFailureClass),
+  startedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
+  endedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
+});
+
+export type RunState = typeof RunState.Type;
+
+export const ThreadRecord = Schema.TaggedStruct("Thread", {
+  projectId: ProjectId,
+  lineage: Schema.OptionFromNullOr(ThreadLineage),
+  title: Schema.OptionFromNullOr(Title),
+  model: Schema.OptionFromNullOr(ModelSpec),
+  workspace: Workspace,
+  origin: PeerOrigin,
+  modeCeiling: PermissionMode,
+  permissions: Permissions,
+  budget: Budget,
+  spent: Spent,
+  run: RunState,
+  launched: Schema.Boolean,
+  stopRequested: Schema.Boolean,
+  wakeHeld: Schema.Boolean,
+  archived: Schema.Boolean,
+  requestedAt: Schema.DateTimeUtc,
+});
+
+export type ThreadRecord = typeof ThreadRecord.Type;
+
+export const ThreadState = Schema.Union([
+  Schema.TaggedStruct("Absent", {}),
+  ThreadRecord,
+]);
+
+export type ThreadState = typeof ThreadState.Type;
+
+export const LaunchSpec = Schema.Struct({
+  title: Schema.OptionFromNullOr(Title),
+  model: Schema.OptionFromNullOr(ModelSpec),
+  workspace: Workspace,
+  modeCeiling: PermissionMode,
+  permissions: Permissions,
+  budget: BudgetRequest,
+});
+
+export type LaunchSpec = typeof LaunchSpec.Type;
+
+export const RunReport = Schema.Union([
+  Schema.TaggedStruct("Started", { at: Schema.DateTimeUtc }),
+  Schema.TaggedStruct("Settled", {
+    at: Schema.DateTimeUtc,
+    outcome: RunOutcome,
+    errorClass: Schema.OptionFromNullOr(RunFailureClass),
+    receipt: SpendReceipt,
+  }),
+]);
+
+export type RunReport = typeof RunReport.Type;
+
+export class LaunchRequested extends Domain.Event("LaunchRequested", {
+  projectId: ProjectId,
+  lineage: Schema.OptionFromNullOr(ThreadLineage),
+  title: Schema.OptionFromNullOr(Title),
+  model: Schema.OptionFromNullOr(ModelSpec),
+  workspace: Workspace,
+  origin: PeerOrigin,
+  modeCeiling: PermissionMode,
+  permissions: Permissions,
+  budget: Budget,
+}) {}
+
+export class ThreadLaunched extends Domain.Event("ThreadLaunched", {
+  workspace: Workspace,
+}) {}
+
+export class ThreadRenamed extends Domain.Event("ThreadRenamed", {
+  title: Title,
+}) {}
+
+export class PermissionsChanged extends Domain.Event("PermissionsChanged", {
+  permissions: Permissions,
+}) {}
+
+export class BudgetUpdated extends Domain.Event("BudgetUpdated", {
+  budget: Budget,
+}) {}
+
+export class RunStarted extends Domain.Event("RunStarted", {
+  runId: RunId,
+  at: Schema.DateTimeUtc,
+}) {}
+
+export class RunSettled extends Domain.Event("RunSettled", {
+  runId: RunId,
+  at: Schema.DateTimeUtc,
+  outcome: RunOutcome,
+  errorClass: Schema.OptionFromNullOr(RunFailureClass),
+  receipt: SpendReceipt,
+  spentAfter: Spent,
+}) {}
+
+export class StopRequested extends Domain.Event("StopRequested", {
+  subagents: SubagentStopPolicy,
+}) {}
+
+export class WakeHeld extends Domain.Event("WakeHeld", {}) {}
+
+export class ThreadArchived extends Domain.Event("ThreadArchived", {}) {}
+
+export class ThreadUnarchived extends Domain.Event("ThreadUnarchived", {}) {}
+
+export class ThreadExists extends Domain.Rejection(
+  "ThreadExists",
+  { threadId: ThreadId },
+  { httpApiStatus: 409 }
+) {}
+
+export class ThreadNotFound extends Domain.Rejection(
+  "ThreadNotFound",
+  { threadId: ThreadId },
+  { httpApiStatus: 404 }
+) {}
+
+export class ThreadArchivedError extends Domain.Rejection(
+  "ThreadArchivedError",
+  { threadId: ThreadId },
+  { httpApiStatus: 409 }
+) {}
+
+export const ModeCeilingReason = Schema.Literals([
+  "above_ceiling",
+  "scratch_full_access",
+]);
+
+export class InvalidModeCeiling extends Domain.Rejection(
+  "InvalidModeCeiling",
+  {
+    reason: ModeCeilingReason,
+    mode: PermissionMode,
+    ceiling: PermissionMode,
+  },
+  { httpApiStatus: 400 }
+) {}
+
+export class InvalidBudget extends Domain.Rejection(
+  "InvalidBudget",
+  { budget: BudgetRequest },
+  { httpApiStatus: 400 }
+) {}
+
+export class RequestLaunch extends Domain.Command("RequestLaunch", {
+  middleware: [AuthMiddleware],
+  input: {
+    threadId: ThreadId,
+    projectId: ProjectId,
+    lineage: Schema.OptionFromNullOr(ThreadLineage),
+    launch: LaunchSpec,
+  },
+  events: [LaunchRequested],
+  rejects: [ThreadExists, InvalidModeCeiling, InvalidBudget, Forbidden],
+}) {}
+
+export class MarkLaunched extends Domain.Command("MarkLaunched", {
+  input: { threadId: ThreadId, workspace: Workspace },
+  events: [ThreadLaunched],
+  rejects: [ThreadNotFound, ThreadArchivedError],
+}) {}
+
+export class RenameThread extends Domain.Command("RenameThread", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId, title: Title },
+  events: [ThreadRenamed],
+  rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
+}) {}
+
+export class SetPermissions extends Domain.Command("SetPermissions", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId, permissions: Permissions },
+  events: [PermissionsChanged],
+  rejects: [ThreadNotFound, ThreadArchivedError, InvalidModeCeiling, Forbidden],
+}) {}
+
+export class SetBudget extends Domain.Command("SetBudget", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId, budget: BudgetRequest },
+  events: [BudgetUpdated],
+  rejects: [ThreadNotFound, ThreadArchivedError, InvalidBudget, Forbidden],
+}) {}
+
+export class RecordRunState extends Domain.Command("RecordRunState", {
+  input: { threadId: ThreadId, runId: RunId, report: RunReport },
+  events: [RunStarted, RunSettled],
+  rejects: [ThreadNotFound],
+}) {}
+
+export class RequestStop extends Domain.Command("RequestStop", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId, subagents: SubagentStopPolicy },
+  events: [StopRequested, WakeHeld],
+  rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
+}) {}
+
+export class ArchiveThread extends Domain.Command("ArchiveThread", {
+  input: { threadId: ThreadId },
+  events: [StopRequested, WakeHeld, ThreadArchived],
+  rejects: [ThreadNotFound],
+}) {}
+
+export class UnarchiveThread extends Domain.Command("UnarchiveThread", {
+  input: { threadId: ThreadId },
+  events: [ThreadUnarchived],
+  rejects: [ThreadNotFound],
+}) {}
+
+export interface ThreadLaunch {
+  readonly projectId: ProjectId;
+  readonly lineage: Option.Option<ThreadLineage>;
+  readonly title: Option.Option<Title>;
+  readonly model: Option.Option<ModelSpec>;
+  readonly workspace: Workspace;
+  readonly origin: PeerOrigin;
+  readonly modeCeiling: PermissionMode;
+  readonly permissions: Permissions;
+  readonly budget: Budget;
+}
+
+const isScratchRoot = (
+  lineage: Option.Option<ThreadLineage>,
+  workspace: Workspace
+): boolean => Option.isNone(lineage) && workspace._tag === "ScratchDir";
+
+export const modeProblem = (
+  mode: PermissionMode,
+  ceiling: PermissionMode,
+  lineage: Option.Option<ThreadLineage>,
+  workspace: Workspace
+): Option.Option<InvalidModeCeiling> => {
+  if (!isModeWithin(mode, ceiling)) {
+    return Option.some(
+      new InvalidModeCeiling({ reason: "above_ceiling", mode, ceiling })
+    );
+  }
+
+  return isScratchRoot(lineage, workspace) && mode !== "full-access"
+    ? Option.some(
+        new InvalidModeCeiling({ reason: "scratch_full_access", mode, ceiling })
+      )
+    : Option.none();
+};
+
+export const launchRequested = (
+  launch: ThreadLaunch
+): LaunchRequested | InvalidModeCeiling => {
+  const problem = modeProblem(
+    launch.permissions.mode,
+    launch.modeCeiling,
+    launch.lineage,
+    launch.workspace
+  );
+
+  return Option.isSome(problem) ? problem.value : new LaunchRequested(launch);
+};
+
+export const topLevelLaunch = (
+  projectId: ProjectId,
+  launch: LaunchSpec
+): LaunchRequested | InvalidModeCeiling | InvalidBudget =>
+  isValidBudget(launch.budget)
+    ? launchRequested({
+        projectId,
+        lineage: Option.none(),
+        title: launch.title,
+        model: launch.model,
+        workspace: launch.workspace,
+        origin: Option.none(),
+        modeCeiling: launch.modeCeiling,
+        permissions: launch.permissions,
+        budget: launch.budget,
+      })
+    : new InvalidBudget({ budget: launch.budget });
+
+export const launchStopped = (thread: ThreadRecord): boolean =>
+  thread.archived ||
+  thread.stopRequested ||
+  thread.run.activity === "stopped" ||
+  thread.run.activity === "failed";
+
+export const preparedWorkspace = (
+  requested: Workspace,
+  prepared: Workspace
+): Workspace => (prepared._tag === requested._tag ? prepared : requested);
+
+export const presentThread = (
+  state: ThreadState,
+  threadId: ThreadId
+): ThreadRecord | ThreadNotFound =>
+  state._tag === "Thread" ? state : new ThreadNotFound({ threadId });
+
+export const liveThread = (
+  state: ThreadState,
+  threadId: ThreadId
+): ThreadRecord | ThreadNotFound | ThreadArchivedError => {
+  const present = presentThread(state, threadId);
+
+  if (present._tag !== "Thread") {
+    return present;
+  }
+
+  return present.archived ? new ThreadArchivedError({ threadId }) : present;
+};
+
+export const stopEvents = (
+  thread: ThreadRecord,
+  subagents: SubagentStopPolicy
+): ReadonlyArray<StopRequested | WakeHeld> =>
+  subagents === "stop" && !thread.wakeHeld
+    ? [new StopRequested({ subagents }), new WakeHeld({})]
+    : [new StopRequested({ subagents })];
+
+export const archiveEvents = (
+  thread: ThreadRecord
+): ReadonlyArray<StopRequested | WakeHeld | ThreadArchived> =>
+  thread.archived
+    ? []
+    : [...stopEvents(thread, "stop"), new ThreadArchived({})];
+
+const isSameRun = (run: RunState, runId: RunId): boolean =>
+  Option.isSome(run.runId) && run.runId.value === runId;
+
+const settledActivity = (outcome: RunOutcome): RunActivity => {
+  if (outcome === "completed") {
+    return "idle";
+  }
+
+  return outcome === "failed" ? "failed" : "stopped";
+};
+
+const runEvents = (
+  thread: ThreadRecord,
+  runId: RunId,
+  report: RunReport
+): ReadonlyArray<RunStarted | RunSettled> => {
+  const sameRun = isSameRun(thread.run, runId);
+
+  if (report._tag === "Started") {
+    return sameRun && thread.run.activity === "working"
+      ? []
+      : [new RunStarted({ runId, at: report.at })];
+  }
+
+  return sameRun && thread.run.activity !== "working"
+    ? []
+    : [
+        new RunSettled({
+          runId,
+          at: report.at,
+          outcome: report.outcome,
+          errorClass: report.errorClass,
+          receipt: report.receipt,
+          spentAfter: addSpend(thread.spent, report.receipt),
+        }),
+      ];
+};
+
+export class Thread extends Domain.Aggregate(
+  "Thread",
+  {
+    id: ThreadId,
+    state: ThreadState,
+    initial: { _tag: "Absent" },
+    invariants: {
+      ModeWithinCeiling: (thread) =>
+        thread._tag !== "Thread" ||
+        isModeWithin(thread.permissions.mode, thread.modeCeiling),
+      ScratchRootHasFullAccess: (thread) =>
+        thread._tag !== "Thread" ||
+        !isScratchRoot(thread.lineage, thread.workspace) ||
+        thread.permissions.mode === "full-access",
+      SpendIsNonNegative: (thread) =>
+        thread._tag !== "Thread" ||
+        (thread.spent.tokens >= 0 &&
+          thread.spent.listMicros >= 0 &&
+          thread.spent.unpricedTokens >= 0),
+    },
+    commands: [
+      RequestLaunch,
+      MarkLaunched,
+      RenameThread,
+      SetPermissions,
+      SetBudget,
+      RecordRunState,
+      RequestStop,
+      ArchiveThread,
+      UnarchiveThread,
+    ],
+    keyOf: (command) => command.threadId,
+    decide: {
+      RequestLaunch: Effect.fn("Thread.RequestLaunch")(
+        function* (thread, command) {
+          const origin = yield* originForLaunch(Option.isNone(command.lineage));
+
+          if (thread._tag === "Thread") {
+            return yield* new ThreadExists({ threadId: command.threadId });
+          }
+
+          const { launch } = command;
+
+          if (!isValidBudget(launch.budget)) {
+            return yield* new InvalidBudget({ budget: launch.budget });
+          }
+
+          const requested = launchRequested({
+            projectId: command.projectId,
+            lineage: command.lineage,
+            title: launch.title,
+            model: launch.model,
+            workspace: launch.workspace,
+            origin,
+            modeCeiling: launch.modeCeiling,
+            permissions: launch.permissions,
+            budget: launch.budget,
+          });
+
+          return requested._tag === "LaunchRequested"
+            ? [requested]
+            : yield* requested;
+        }
+      ),
+      MarkLaunched: (thread, command) => {
+        const live = liveThread(thread, command.threadId);
+
+        if (live._tag !== "Thread") {
+          return live;
+        }
+
+        return live.launched
+          ? []
+          : [
+              new ThreadLaunched({
+                workspace: preparedWorkspace(live.workspace, command.workspace),
+              }),
+            ];
+      },
+      RenameThread: Effect.fn("Thread.RenameThread")(
+        function* (thread, command) {
+          const live = liveThread(thread, command.threadId);
+
+          if (live._tag !== "Thread") {
+            return yield* live;
+          }
+
+          yield* commandThreadFrom(live.origin);
+
+          return Option.isSome(live.title) && live.title.value === command.title
+            ? []
+            : [new ThreadRenamed({ title: command.title })];
+        }
+      ),
+      SetPermissions: Effect.fn("Thread.SetPermissions")(
+        function* (thread, command) {
+          const live = liveThread(thread, command.threadId);
+
+          if (live._tag !== "Thread") {
+            return yield* live;
+          }
+
+          yield* commandThreadFrom(live.origin);
+
+          const problem = modeProblem(
+            command.permissions.mode,
+            live.modeCeiling,
+            live.lineage,
+            live.workspace
+          );
+
+          return Option.isSome(problem)
+            ? yield* problem.value
+            : [new PermissionsChanged({ permissions: command.permissions })];
+        }
+      ),
+      SetBudget: Effect.fn("Thread.SetBudget")(function* (thread, command) {
+        const live = liveThread(thread, command.threadId);
+
+        if (live._tag !== "Thread") {
+          return yield* live;
+        }
+
+        yield* commandThreadFrom(live.origin);
+
+        return isValidBudget(command.budget)
+          ? [new BudgetUpdated({ budget: command.budget })]
+          : yield* new InvalidBudget({ budget: command.budget });
+      }),
+      RecordRunState: (thread, command) => {
+        const present = presentThread(thread, command.threadId);
+
+        return present._tag === "Thread"
+          ? runEvents(present, command.runId, command.report)
+          : present;
+      },
+      RequestStop: Effect.fn("Thread.RequestStop")(function* (thread, command) {
+        const live = liveThread(thread, command.threadId);
+
+        if (live._tag !== "Thread") {
+          return yield* live;
+        }
+
+        yield* commandThreadFrom(live.origin);
+
+        return stopEvents(live, command.subagents);
+      }),
+      ArchiveThread: (thread, command) => {
+        const present = presentThread(thread, command.threadId);
+
+        return present._tag === "Thread" ? archiveEvents(present) : present;
+      },
+      UnarchiveThread: (thread, command) => {
+        const present = presentThread(thread, command.threadId);
+
+        if (present._tag !== "Thread") {
+          return present;
+        }
+
+        return present.archived ? [new ThreadUnarchived({})] : [];
+      },
+    },
+    evolve: {
+      LaunchRequested: (thread, event, envelope) =>
+        thread._tag === "Thread"
+          ? thread
+          : {
+              _tag: "Thread" as const,
+              projectId: event.projectId,
+              lineage: event.lineage,
+              title: event.title,
+              model: event.model,
+              workspace: event.workspace,
+              origin: event.origin,
+              modeCeiling: event.modeCeiling,
+              permissions: event.permissions,
+              budget: event.budget,
+              spent: NOTHING_SPENT,
+              run: {
+                activity: "preparing" as const,
+                runId: Option.none(),
+                errorClass: Option.none(),
+                startedAt: Option.none(),
+                endedAt: Option.none(),
+              },
+              launched: false,
+              stopRequested: false,
+              wakeHeld: false,
+              archived: false,
+              requestedAt: envelope.at,
+            },
+      ThreadLaunched: (thread, event) =>
+        thread._tag === "Thread" && !thread.launched
+          ? {
+              ...thread,
+              workspace: event.workspace,
+              launched: true,
+              run:
+                thread.run.activity === "preparing"
+                  ? { ...thread.run, activity: "idle" as const }
+                  : thread.run,
+            }
+          : thread,
+      ThreadRenamed: (thread, event) =>
+        thread._tag === "Thread"
+          ? { ...thread, title: Option.some(event.title) }
+          : thread,
+      PermissionsChanged: (thread, event) =>
+        thread._tag === "Thread"
+          ? { ...thread, permissions: event.permissions }
+          : thread,
+      BudgetUpdated: (thread, event) =>
+        thread._tag === "Thread" ? { ...thread, budget: event.budget } : thread,
+      RunStarted: (thread, event) =>
+        thread._tag === "Thread"
+          ? {
+              ...thread,
+              wakeHeld: false,
+              stopRequested: false,
+              run: {
+                activity: "working" as const,
+                runId: Option.some(event.runId),
+                errorClass: Option.none(),
+                startedAt: Option.some(event.at),
+                endedAt: Option.none(),
+              },
+            }
+          : thread,
+      RunSettled: (thread, event) => {
+        if (thread._tag !== "Thread") {
+          return thread;
+        }
+
+        const current =
+          thread.run.activity !== "working" ||
+          isSameRun(thread.run, event.runId);
+
+        return current
+          ? {
+              ...thread,
+              spent: event.spentAfter,
+              run: {
+                ...thread.run,
+                activity: settledActivity(event.outcome),
+                runId: Option.some(event.runId),
+                errorClass: event.errorClass,
+                endedAt: Option.some(event.at),
+              },
+            }
+          : { ...thread, spent: event.spentAfter };
+      },
+      StopRequested: (thread) =>
+        thread._tag === "Thread" ? { ...thread, stopRequested: true } : thread,
+      WakeHeld: (thread) =>
+        thread._tag === "Thread" ? { ...thread, wakeHeld: true } : thread,
+      ThreadArchived: (thread) =>
+        thread._tag === "Thread" ? { ...thread, archived: true } : thread,
+      ThreadUnarchived: (thread) =>
+        thread._tag === "Thread" ? { ...thread, archived: false } : thread,
+    },
+  },
+  {
+    description:
+      "One conversation's control-plane record: its project, lineage, workspace, permissions, budget, spend, wake hold and run activity.",
+  }
+) {}

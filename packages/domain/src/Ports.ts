@@ -1,0 +1,351 @@
+import type { Effect, Option } from "effect";
+import { Context, Schema } from "effect";
+
+import { CancelReason } from "./aggregates/Approval.ts";
+import {
+  ApprovalId,
+  BrainId,
+  DeviceId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  WorkflowId,
+} from "./Ids.ts";
+import type { SubagentStopPolicy } from "./Types.ts";
+import {
+  ApprovalAnswer,
+  ApprovalKind,
+  Budget,
+  BudgetLine,
+  DisplayText,
+  ModelSpec,
+  Permissions,
+  RunFailureClass,
+  RunOutcome,
+  Spent,
+  ThreadLineage,
+  Title,
+  TrimmedNonEmptyString,
+  Workspace,
+} from "./Types.ts";
+
+export const RequestId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(512)
+).pipe(Schema.brand("RequestId"));
+
+export type RequestId = typeof RequestId.Type;
+
+export const requestIdOf = (
+  envelope: { readonly stream: string; readonly seq: number },
+  step: string
+): RequestId => RequestId.make(`${envelope.stream}:${envelope.seq}:${step}`);
+
+export const WorkspaceFailureReason = Schema.Literals([
+  "path_exists",
+  "not_a_repository",
+  "base_ref_missing",
+  "io",
+]);
+
+export class WorkspaceFailed extends Schema.TaggedError<WorkspaceFailed>()(
+  "WorkspaceFailed",
+  {
+    threadId: ThreadId,
+    reason: WorkspaceFailureReason,
+    retryable: Schema.Boolean,
+  }
+) {}
+
+export const PreparedWorkspace = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  workspace: Workspace,
+});
+
+export type PreparedWorkspace = typeof PreparedWorkspace.Type;
+
+export class WorkspacePort extends Context.Service<
+  WorkspacePort,
+  {
+    prepare(
+      request: PreparedWorkspace
+    ): Effect.Effect<Workspace, WorkspaceFailed>;
+    release(threadId: ThreadId): Effect.Effect<void>;
+  }
+>()("cairn/domain/Ports/WorkspacePort") {}
+
+export const HarnessOperation = Schema.Literals([
+  "open",
+  "submit",
+  "signal",
+  "abort",
+  "note",
+]);
+
+export class HarnessFailed extends Schema.TaggedError<HarnessFailed>()(
+  "HarnessFailed",
+  {
+    threadId: ThreadId,
+    operation: HarnessOperation,
+    failureClass: RunFailureClass,
+    retryable: Schema.Boolean,
+  }
+) {}
+
+export const ConversationSpec = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  lineage: Schema.OptionFromNullOr(ThreadLineage),
+  model: Schema.OptionFromNullOr(ModelSpec),
+  workspace: Workspace,
+  permissions: Permissions,
+});
+
+export type ConversationSpec = typeof ConversationSpec.Type;
+
+export const TurnKind = Schema.Literals(["initial", "follow_up"]);
+
+export const TurnRequest = Schema.Struct({
+  threadId: ThreadId,
+  requestId: RequestId,
+  kind: TurnKind,
+  text: Schema.OptionFromNullOr(DisplayText),
+});
+
+export type TurnRequest = typeof TurnRequest.Type;
+
+export const ApprovalSignal = Schema.Union([
+  Schema.TaggedStruct("Answered", {
+    kind: ApprovalKind,
+    answer: ApprovalAnswer,
+  }),
+  Schema.TaggedStruct("Expired", {}),
+  Schema.TaggedStruct("Cancelled", { reason: CancelReason }),
+]);
+
+export type ApprovalSignal = typeof ApprovalSignal.Type;
+
+export const ApprovalSignalRequest = Schema.Struct({
+  threadId: ThreadId,
+  approvalId: ApprovalId,
+  key: RequestId,
+  signal: ApprovalSignal,
+});
+
+export type ApprovalSignalRequest = typeof ApprovalSignalRequest.Type;
+
+export const ApprovalSignalOutcome = Schema.Literals([
+  "delivered",
+  "duplicate",
+  "closed",
+  "invalid",
+  "not_found",
+]);
+
+export type ApprovalSignalOutcome = typeof ApprovalSignalOutcome.Type;
+
+export const isSettledSignal = (outcome: ApprovalSignalOutcome): boolean =>
+  outcome === "delivered" || outcome === "duplicate" || outcome === "closed";
+
+export const AbortScope = Schema.Union([
+  Schema.TaggedStruct("Conversation", {}),
+  Schema.TaggedStruct("WorkflowScript", { workflowId: WorkflowId }),
+]);
+
+export type AbortScope = typeof AbortScope.Type;
+
+export const DoneWhenStatus = Schema.Literals(["met", "not_met", "not_run"]);
+
+export const DoneWhenCheck = Schema.Struct({
+  status: DoneWhenStatus,
+  detail: Schema.OptionFromNullOr(DisplayText),
+});
+
+export type DoneWhenCheck = typeof DoneWhenCheck.Type;
+
+export const HarnessNote = Schema.Union([
+  Schema.TaggedStruct("Settlement", {
+    childThreadId: ThreadId,
+    runId: RunId,
+    outcome: RunOutcome,
+    errorClass: Schema.OptionFromNullOr(RunFailureClass),
+    check: Schema.OptionFromNullOr(DoneWhenCheck),
+  }),
+  Schema.TaggedStruct("BudgetNotice", {
+    workflowId: WorkflowId,
+    line: BudgetLine,
+    budget: Budget,
+    spent: Spent,
+  }),
+]);
+
+export type HarnessNote = typeof HarnessNote.Type;
+
+export const NoteDelivery = Schema.Struct({
+  threadId: ThreadId,
+  requestId: RequestId,
+  note: HarnessNote,
+  wake: Schema.Boolean,
+});
+
+export type NoteDelivery = typeof NoteDelivery.Type;
+
+export class PiHarnessPort extends Context.Service<
+  PiHarnessPort,
+  {
+    open(spec: ConversationSpec): Effect.Effect<void, HarnessFailed>;
+    submitTurn(request: TurnRequest): Effect.Effect<void, HarnessFailed>;
+    signalApproval(
+      request: ApprovalSignalRequest
+    ): Effect.Effect<ApprovalSignalOutcome, HarnessFailed>;
+    abort(
+      threadId: ThreadId,
+      scope: AbortScope
+    ): Effect.Effect<void, HarnessFailed>;
+    deliverNote(delivery: NoteDelivery): Effect.Effect<void, HarnessFailed>;
+  }
+>()("cairn/domain/Ports/PiHarnessPort") {}
+
+export const DoneWhenRequest = Schema.Struct({
+  threadId: ThreadId,
+  runId: RunId,
+  workspace: Workspace,
+});
+
+export type DoneWhenRequest = typeof DoneWhenRequest.Type;
+
+export class DoneWhenPort extends Context.Service<
+  DoneWhenPort,
+  {
+    check(
+      request: DoneWhenRequest
+    ): Effect.Effect<Option.Option<DoneWhenCheck>>;
+  }
+>()("cairn/domain/Ports/DoneWhenPort") {}
+
+export const PeerOperation = Schema.Literals([
+  "placement",
+  "launch",
+  "stop",
+  "settle",
+]);
+
+export class PeerDelegationFailed extends Schema.TaggedError<PeerDelegationFailed>()(
+  "PeerDelegationFailed",
+  {
+    brainId: Schema.OptionFromNullOr(BrainId),
+    threadId: ThreadId,
+    operation: PeerOperation,
+    retryable: Schema.Boolean,
+  }
+) {}
+
+export const PeerLaunch = Schema.Struct({
+  brainId: BrainId,
+  threadId: ThreadId,
+  projectId: ProjectId,
+  lineage: ThreadLineage,
+  title: Schema.OptionFromNullOr(Title),
+  model: Schema.OptionFromNullOr(ModelSpec),
+  workspace: Workspace,
+  permissions: Permissions,
+  budget: Budget,
+  requestId: RequestId,
+});
+
+export type PeerLaunch = typeof PeerLaunch.Type;
+
+export const PeerSettlement = Schema.Struct({
+  brainId: BrainId,
+  parentThreadId: ThreadId,
+  delivery: NoteDelivery,
+});
+
+export type PeerSettlement = typeof PeerSettlement.Type;
+
+export class PeerDelegationPort extends Context.Service<
+  PeerDelegationPort,
+  {
+    placementOf(
+      threadId: ThreadId
+    ): Effect.Effect<Option.Option<BrainId>, PeerDelegationFailed>;
+    launch(request: PeerLaunch): Effect.Effect<void, PeerDelegationFailed>;
+    stop(
+      brainId: BrainId,
+      threadId: ThreadId,
+      subagents: SubagentStopPolicy
+    ): Effect.Effect<void, PeerDelegationFailed>;
+    settle(
+      settlement: PeerSettlement
+    ): Effect.Effect<void, PeerDelegationFailed>;
+  }
+>()("cairn/domain/Ports/PeerDelegationPort") {}
+
+export class BridgeStopPort extends Context.Service<
+  BridgeStopPort,
+  {
+    fire(threadId: ThreadId): Effect.Effect<void>;
+  }
+>()("cairn/domain/Ports/BridgeStopPort") {}
+
+export const PushIntent = Schema.Union([
+  Schema.TaggedStruct("ApprovalWaiting", {
+    approvalId: ApprovalId,
+    threadId: ThreadId,
+    kind: ApprovalKind,
+    fromChild: Schema.Boolean,
+  }),
+  Schema.TaggedStruct("RunSettled", {
+    threadId: ThreadId,
+    runId: RunId,
+    outcome: RunOutcome,
+  }),
+  Schema.TaggedStruct("BudgetLineCrossed", {
+    workflowId: WorkflowId,
+    threadId: ThreadId,
+    line: BudgetLine,
+  }),
+]);
+
+export type PushIntent = typeof PushIntent.Type;
+
+export const PushDelivery = Schema.Struct({
+  dedupeKey: RequestId,
+  deviceIds: Schema.Array(DeviceId),
+  groupThreadId: ThreadId,
+  badge: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  intent: PushIntent,
+});
+
+export type PushDelivery = typeof PushDelivery.Type;
+
+export class PushPort extends Context.Service<
+  PushPort,
+  {
+    deliver(delivery: PushDelivery): Effect.Effect<void>;
+  }
+>()("cairn/domain/Ports/PushPort") {}
+
+export const ModelUnavailableReason = Schema.Literals([
+  "not_in_catalog",
+  "no_credential",
+  "unhealthy",
+  "plan_window_closed",
+]);
+
+export type ModelUnavailableReason = typeof ModelUnavailableReason.Type;
+
+export const ModelAvailability = Schema.Union([
+  Schema.TaggedStruct("Runnable", {}),
+  Schema.TaggedStruct("OnPeer", { brainId: BrainId }),
+  Schema.TaggedStruct("Unavailable", { reason: ModelUnavailableReason }),
+]);
+
+export type ModelAvailability = typeof ModelAvailability.Type;
+
+export class ModelCatalogPort extends Context.Service<
+  ModelCatalogPort,
+  {
+    check(spec: ModelSpec): Effect.Effect<ModelAvailability>;
+  }
+>()("cairn/domain/Ports/ModelCatalogPort") {}

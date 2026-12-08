@@ -2,28 +2,27 @@
   "name": "@cairn/server",
   "private": true,
   "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@alchemy.run/domain": "catalog:",
     "@cairn/bridge": "workspace:*",
-    "@cairn/client-logic": "workspace:*",
-    "@cairn/protocol": "workspace:*",
-    "@earendil-works/chord": "catalog:",
-    "@earendil-works/pi-ai": "catalog:",
-    "@earendil-works/pi-codemode": "catalog:",
-    "@earendil-works/pi-coding-agent": "catalog:",
-    "@earendil-works/pi-durable": "catalog:",
-    "@earendil-works/pi-env": "catalog:",
-    "@earendil-works/pi-mcp": "catalog:",
+    "@cairn/domain": "workspace:*",
+    "@cairn/domain-sqlite": "workspace:*",
+    "@cairn/harness": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
-    "effect": "catalog:",
-    "mammoth": "catalog:",
-    "typebox": "catalog:",
-    "unpdf": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "26.6.11"
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "26.6.11",
+    "vitest": "catalog:"
   }
 }

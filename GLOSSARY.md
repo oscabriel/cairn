@@ -4,37 +4,51 @@ One person's agent harness control plane, run from a brain at home. These words 
 
 ## Places
 
-**Cairn**: The product: the server on the Beelink plus its clients.
+**Cairn**: The product: a brain on the user's own machine plus its clients, the web app (`apps/web`) and the `cairn` CLI (`apps/cli`).
 
-**Brain**: The Cairn server process on the Beelink and the pi-durable harness inside it. Every transcript, tool call, approval and workflow lives in the brain.
+**Brain**: The Cairn server process (`apps/server`) and the pi-durable harness inside it, one per data directory and named by the brain id in its `brain.json`. Every transcript, tool call, approval and workflow lives in the brain.
 
 _Avoid_: backend, host (for the process)
 
-**Arms**: The execution environment a conversation's tools run in. A thread's arms are the Beelink host.
+**Arms**: The execution environment a conversation's tools run in. A thread's arms are the brain's host.
 
 _Avoid_: sandbox, runner
 
-**Project**: A git repo or folder on the Beelink. Every thread has exactly one. "No project" is a real, hidden scratch project.
+**Project**: A git repo or folder on the brain's host. Every thread has exactly one. "No project" is a real, hidden scratch project.
 
 _Avoid_: workspace, repo (for the Cairn concept)
 
 **Scratch project**: The hidden project behind "no project": a fresh folder under Cairn's data directory, with no git repo, so its threads have no diffs. It can become a real project later. It has no project thread; each of its threads is a scratch thread.
 
-**Owner**: The one Tailscale login Cairn admits (`oscabriel@github`), written to `~/.config/cairn/cairn.json` at install and compared exactly. Only the owner's untagged nodes get in.
+**Owner**: The one login a brain admits in tailscale or proxy auth (`CAIRN_OWNER`), stored in `brain.json` by `cairn init --owner` and compared exactly.
 
-**Owner component**: A headless `effect/ui` component mounted at the root for the page's whole life that shares state (`shares`) to descendants (`reads`): settings, push and attachments. _Avoid_: bare "owner" (that word is the Tailscale login).
+**Owner component**: A headless `effect/ui` component mounted at the root for the page's whole life that shares state (`shares`) to descendants (`reads`): settings, push and attachments. _Avoid_: bare "owner" (that word is the admitted login).
 
-**Live worktree**: `~/Developer/projects/cairn-live`, the detached checkout `cairn.service` runs from. Only `ops/cairn/deploy.sh` (`pnpm ship`) moves it, to a commit or to a snapshot of a checkout's working tree.
+**Live worktree**: `~/Developer/projects/cairn-live`, the detached checkout the home server's `cairn.service` (`ops/cairn/cairn.service`) runs from. Only `ops/cairn/deploy.sh` (`pnpm ship`) moves it, to a commit or to a snapshot of a checkout's working tree.
 
 **Agent dir**: pi's own configuration folder (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`): settings, skills, packages and `auth.json`. The brain reads it through pi's own classes and never writes it.
 
-**Server settings**: The settings the brain owns and every device shares (the title model, whether Claude is offered through the bridge, the bridge's generation cap and the default budget), kept in `cairn.sqlite`.
+**Server settings**: The settings the brain owns and every device shares (the title model, whether Claude is offered through the bridge, the bridge's generation cap and the default budget), kept in the `Settings` aggregate in `domain.sqlite`.
 
-**Rolling copy**: A store's daily backup: `brain.sqlite` and `cairn.sqlite` each keep their newest three copies under `<dataDir>/backups` (`brain-daily-<time>.sqlite`, `cairn-daily-<time>.sqlite`), made through SQLite's online backup when the newest on disk is a day old. The second copy folder (`CAIRN_BACKUP_COPY_DIR`, off the NVMe) gets each one too. _Avoid_: mirror (that is an escalated question's record), snapshot.
+**Rolling copy**: A store's daily backup: `domain.sqlite`, `workflows.sqlite` and `brain.sqlite` each keep their newest three copies under `<dataDir>/backups` (`<store>-daily-<time>.sqlite`), made while the brain runs when the newest on disk is a day old (`apps/server/src/ops/RollingBackup.ts`). The second copy folder (`CAIRN_BACKUP_COPY_DIR`, on another disk) gets each one too. _Avoid_: mirror (that is an escalated question's record), snapshot.
+
+**Data directory**: A brain's folder (`CAIRN_DATA_DIR`; `~/.local/share/cairn` by default, `/data` in the container image), owner-only: `brain.json`, the three stores, the credential vault, `backups/`, `worktrees/` and `scratch/`. `cairn init` creates it.
+
+**Brain file**: `brain.json` in the data directory: the brain id and the settings `cairn init` stored (name, listen host and port, auth mode, public URL, owner and proxy settings). A `CAIRN_*` variable overrides its setting for one run, and `CAIRN_WEB_ROOT` always comes from the environment.
+
+**Domain store**: `domain.sqlite`: the domain's events, aggregates and views (`packages/domain-sqlite`, `DomainSqlite.ts`). Every row the web app reads comes from it.
+
+**Workflow store**: `workflows.sqlite`: the state of the durable workflow engine that runs the domain's sagas and policies (`SqliteWorkflowEngine.ts`).
+
+**Brain store**: `brain.sqlite`: pi-durable's own storage of conversations, transcripts, tasks and documents (`packages/harness/src/pi/PiStorage.ts`).
+
+**Credential vault**: `CredentialVault` (`packages/harness/src/vault/CredentialVault.ts`): the brain's secrets (provider keys, the Executor grant, peer brains' tokens and the push keys), encrypted with AES-256-GCM in `vault.enc` under the key in `vault.key`, both mode 600 in the data directory. Secrets never leave it for a client.
+
+**Packaging**: `packaging/`: how anyone runs a brain of their own: a Dockerfile, a Compose file with Executor beside the brain, an environment template, and systemd and launchd templates of the shape `cairn server install` writes. It names no host, user or domain.
 
 ## Conversations
 
-**Thread**: One conversation in the sidebar. Its arms are the project's checkout or its own git worktree on the Beelink.
+**Thread**: One conversation in the sidebar. Its arms are the project's checkout or its own git worktree on the brain's host.
 
 **Project thread**: A folder project's one long-lived thread, the one the user talks to (the user, 2026-10-29), marked on the project row (`projectThreadId`). The first launch in a project makes it; it lives on, compacted as it grows. Every top-level thread in a project comes from the first launch or a refresh. Nothing replaces it unasked: the hero's Send and `chat.new` open it instead of starting a new one, and the brain refuses a launch that would replace it without naming it in `replaces`.
 
@@ -48,17 +62,13 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Turn**: One user message and everything the model did in answer to it, up to the next user message: its thoughts, tool calls and replies. A brain input starts a turn the same way. The transcript folds a settled turn's work behind one row.
 
-**Fold**: The "Worked for <duration>" (or "You stopped after <duration>") row that stands in for a settled turn's intermediate work, leaving its final answer visible. The fold line also counts the work it hides by kind, its fold tally: "Worked for 3m 41s · 4 edits · 9 reads · 2 commands · 2 agents" (`client-logic/FoldTally.ts`); only tool calls count.
+**Fold**: The "Worked for <duration>" (or "You stopped after <duration>") row that stands in for a settled turn's intermediate work, leaving its final answer visible. The fold line counts the work it hides by kind, its fold tally: "Worked for 3m 41s · 4 edits · 9 reads · 2 commands · 2 agents"; only tool calls count.
 
-**Trace bar**: The strip under a fold line that draws the fold's hidden tool calls in order, one segment per call, each as wide as the call ran (`client-logic/FoldTrace.ts`). A call's kind is a depth of ink, not a hue: edits in the ink, commands and agents in the soft ink, the rest faint. It is left out when fewer than two calls have a known length. Decoration: the fold tally says the same in words.
+**Trace bar**: The strip under a fold line that draws the fold's hidden tool calls in order, one segment per call, each as wide as the call ran. A call's kind is a depth of ink, not a hue: edits in the ink, commands and agents in the soft ink, the rest faint. It is left out when fewer than two calls have a known length. Decoration: the fold tally says the same in words.
 
 _Avoid_: timeline (that is the transcript's list), flame chart
 
 _Avoid_: session, chat
-
-**Event conversation**: The ownerless pi-durable conversation, one per UTC month, whose entries are durable events (`event.<name>`, data an `EventEnvelope`). It never runs. A `cairn.events-rotated` marker closes each month's conversation and names the next.
-
-_Avoid_: events log (for this conversation)
 
 **Run**: One stretch of a thread's agent loop, from the input that starts it until the answer is final and nothing is queued for it; steers and follow-ups placed along the way join it. pi-durable shows it as `pi.live.run`; RunStarted and RunTerminal bracket it.
 
@@ -92,7 +102,7 @@ _Avoid_: events log (for this conversation)
 
 **Brief task**: The parent's background task that holds a pending brief's 7-day expiry; if no answer comes by then, it expires the brief and tells the parent.
 
-**Start task**: The parent's background task (`cairn.subagent-start`) that Go's commit creates: it checks the model the brief names at Go (none: the parent's), makes the child's workspace, then creates and starts the child in one commit. Crashes never end it (the crash limit keeps it), so a Go'd brief starts its child once however often the brain dies.
+**Start task**: The parent's background task that Go's commit creates: it checks the model the brief names at Go (none: the parent's), makes the child's workspace, then creates and starts the child in one commit, so a Go'd brief starts its child once however often the brain dies.
 
 **Tell task**: The parent's background task (`cairn.subagent-brief-tell`) that tells it of a Decline, a Send back, an expiry, or a Go whose child could not start.
 
@@ -100,13 +110,9 @@ _Avoid_: events log (for this conversation)
 
 **Stop all**: A parent row's stop that also stops each working subagent, and theirs in turn (`thread.stop` with `subagents: stop`); a settled child with no run, and anything under it, is left as it is. It holds the parent's wakes until its next run, so a stopped child's result reaches it as a note and never wakes it, even when its last run had completed. Archiving or deleting a thread makes this stop.
 
-**Crash point**: A named place in a subagent's reporter or done-when check where a test makes the phase throw (`SubagentCrashes`), to show the failure still settles and reaches the parent. Nothing plants one in production.
-
 **Run mark**: A child run's mark in its parent's `cairn.subagents` document, `nudge` or `settled`, keyed by the run's identity (its answer, its first input, or the submission), so each child run settles once whichever reporter commits first.
 
-**Child scope**: The one way a per-subagent or per-workflow-node layer is built (`ChildScope.build`): a fresh memo map and a scope that closes with the child, so nothing leaks from the parent's layers.
-
-**Child workspace**: A subagent's own git worktree and branch, planned in `cairn.sqlite` before git makes it, so a crash between the two is repaired at boot. Releasing it never deletes a worktree with uncommitted or unmerged work. Every commit a thread's `bash` makes carries a `Cairn-Thread: <thread id>` trailer.
+**Child workspace**: A subagent's own git worktree and branch, planned in the domain store before git makes it, so a crash between the two is repaired at boot. Releasing it never deletes a worktree with uncommitted or unmerged work. Every commit a thread's `bash` makes carries a `Cairn-Thread: <thread id>` trailer.
 
 _Avoid_: child agent, worker
 
@@ -121,8 +127,6 @@ _Avoid_: child agent, worker
 **Brain input**: An input the brain writes into a thread on its own rather than the user: a wake, a subagent's question to its parent, the brief that starts a child, a typed child's nudge, a brief's answer told to its parent, a parent's or a workflow's message. The user's own message is a `cairn.user` entry that names its sender (`data.from`); a brain input is a `pi.user` entry or a brief's answer. The transcript draws it as a quiet line in the notice row's style, never as the user's message, without the instructions meant only for the model, and a turn it started offers no Retry.
 
 _Avoid_: system message, user message (for these)
-
-**Reporter**: The task that delivers one input to a subagent and its result back to the parent, under request ids derived from the child and the settlement's seq, so each lands once across a restart. When the brief names a `done_when` command, it waits for the check of a completed run before the note.
 
 **Mirror**: The record that escalating a subagent's question places in its parent. An answer from either thread settles both, once.
 
@@ -152,17 +156,15 @@ _Avoid_: grant (in prose), allowance
 
 **Workflow gate**: The `beforeTool` hook that lets a workflow script run only against an approved ledger row of its exact hash, rewrites it behind the prelude, and marks the code mode call (`GATE_MEMO`), so the node tools refuse every other caller.
 
-**Node watcher**: The background task (`cairn.workflow-watch`) that records a workflow node or script call that ended without settling: stopped, failed or finished. A node it records keeps a receipt of what its child used, so a stopped node's spend still counts.
+**Node watcher**: The background task that records a workflow node or script call that ended without settling: stopped, failed or finished. A node it records keeps a receipt of what its child used, so a stopped node's spend still counts.
 
 **Node stop**: Stopping one node of a running workflow (`workflow.stopNode`): its task is aborted, the script sees `null` for it and goes on, and nothing reruns. Not offered as a restart; to run a node again, ask the thread. Stopping the whole workflow (`workflow.stop`) aborts its script call, or ends an approved one before it runs.
 
-**Abort polling**: Every node tool ends its waits at a stop (`untilStopped`) and checks for one between its steps, so a stop never waits on something deaf to it.
+**Abort polling**: Every node tool ends its waits at a stop and checks for one between its steps, so a stop never waits on something deaf to it.
 
-**Recipe**: A saved workflow script, named by its `meta.name`: built in (the council) or a project's own under `.cairn/workflows/`.
+**Recipe**: A saved workflow script, named by its `meta.name`, built in or a project's own under `.cairn/workflows/`.
 
-**Recipe reference**: A workflow script that is only `export const meta = { name: "council" };`. Proposed and run like any script, it stands for the built-in recipe it names, so a thread launches a built-in recipe by name. A project's recipe launches by name too: `workflow_plan` reads it from the thread's folder and keeps the source it proposed beside the ledger, which the gate runs on Go.
-
-**Resume (a node)**: `agent(prompt, { resume: nodeId })`: a new node whose child is a fork of a settled node's child, so it continues with that node's whole context under its own receipt and result. The council's cross-examination resumes each advisor's report.
+**Resume (a node)**: `agent(prompt, { resume: nodeId })`: a new node whose child is a fork of a settled node's child, so it continues with that node's whole context under its own receipt and result.
 
 **Prelude**: The fixed JavaScript added to an approved workflow script that gives it `agent`, `parallel`, `pipeline`, `phase`, `log`, `budget`, `args`, `verify` and `approve` over the node tools. Its text is pinned by `PRELUDE_VERSION`.
 
@@ -176,15 +178,15 @@ _Avoid_: role, alias, binding
 
 ## Seams and services
 
-**Harness seam**: The boundary between Cairn's orchestration and UI and the agent loop. pi-durable is the only real agent loop behind it; a scripted test harness also sits behind it for conformance tests.
+**Harness seam**: The boundary between the domain and the agent loop: the ports in `packages/domain/src/Ports.ts` (`PiHarnessPort`, `WorkspacePort`, `DoneWhenPort` and the rest), which `packages/harness` and `apps/server/src/ports/` fill with pi-durable, git and the host. Tests fill them with fakes.
 
 _Avoid_: provider adapter, harness (alone)
 
-**Scripted harness**: The in-memory implementation of the harness seam that plays scripted answers; the backend for UI tests, screenshots and the dev client, and the second side of the conformance suite.
+**Fake brain**: The in-memory brain the web app's tests talk to (`apps/web/test/FakeBrain.ts`): it answers the domain API and the transcript routes as a real brain would, so a test drives the views without a server.
 
-**Conformance suite**: The replay scenarios in `apps/server/src/brain/conformance/` whose hand-written expectations judge every harness behind the seam.
+**End-to-end suite**: The server tests that boot a real brain on a temporary data directory and drive it over HTTP and WebSockets (`apps/server/test/EndToEnd*.test.ts`, with `EndToEndKit.ts`).
 
-**Test slack**: The factor every test deadline scales by (`CAIRN_TEST_SLACK`, at least 1): a half plus the one-minute load average per core, which `pnpm check` reads when it starts and `vitest.config.ts` reads again when the tests start, keeping the larger (a caller can name a value to raise it, not to lower it). It stretches every deadline a test sets for itself: `eventually`'s, Vitest's default test and hook limits, a test's own limit (`testLimit`), its `Effect.timeout` bounds (`slackened`), the budgets of polling loops of its own (`slackenedTries`), and the conformance suite's timeouts. So a quiet machine runs the tests' own numbers, and a busy one does not fail a test because it waited too little. It does not stretch a requirement a test measures (boot ready in under 3 s, a SIGTERM exit within 3 s, a cost ratio), which is the claim under test, not a deadline, and it is fixed when the tests start, so load that arrives later is not counted. _Avoid_: timeout multiplier.
+**Test slack**: The factor every test deadline scales by (`CAIRN_TEST_SLACK`, at least 1): a half plus the one-minute load average per core, which `pnpm check` reads when it starts and `vitest.config.ts` reads again when the tests start, keeping the larger (a caller can name a value to raise it, not to lower it). It stretches every deadline a test sets for itself: `eventually`'s, Vitest's default test and hook limits, a test's own limit (`testLimit`), its `Effect.timeout` bounds and the budgets of polling loops of its own. `apps/server/test/TestKit.ts` holds `TEST_SLACK` and `testLimit`. So a quiet machine runs the tests' own numbers, and a busy one does not fail a test because it waited too little. It does not stretch a requirement a test measures (boot ready in under 3 s, a SIGTERM exit within 3 s, a cost ratio), which is the claim under test, not a deadline, and it is fixed when the tests start, so load that arrives later is not counted. _Avoid_: timeout multiplier.
 
 **Bridge**: Cairn's Claude provider, which serves the Claude subscription to pi-durable through the unmodified `claude` binary.
 
@@ -206,99 +208,93 @@ _Avoid_: parked query
 
 _Avoid_: Claude seat, Claude lane
 
-**Executor**: The self-hosted service on the Beelink that holds every MCP server and third-party credential. Agents reach tools through it.
+**Executor**: The self-hosted service beside the brain that holds every MCP server and third-party credential. Agents reach tools through it. `packaging/docker-compose.yml` runs it on the brain's private network.
 
-**Executor grant**: Cairn's one OAuth grant to its Executor connection, kept in `cairn.sqlite` and held by one brain at a time under a lock. When Executor refuses it, Cairn shows that Executor needs sign-in and pushes once.
+**Executor grant**: Cairn's one OAuth grant to its Executor connection, kept in the credential vault and held by one brain at a time under a lock. When Executor refuses it, Cairn shows that Executor needs sign-in and pushes once.
 
 **Boot sweep**: The boot repair that declines at Executor every Executor approval request the brain recorded and never finished before a restart, so a late accept can never run it.
 
 _Avoid_: MCP gateway, tool server
 
-**Stdio relay**: The supervised process on the Beelink that carries Cairn's stdio MCP servers to Executor over HTTP, one session's server process per call.
+**Stdio relay**: The supervised process on the home server that carries Cairn's stdio MCP servers to Executor over HTTP, one session's server process per call.
 
 _Avoid_: bridge (that is the Claude provider), MCP gateway
 
-**Extension (Cairn's)**: A pi-durable extension Cairn installs in the brain (coding tools, code mode, Executor's tools, the skills, context and Cairn sections, judge tools), in one fixed order: each carries its `ExtensionOrder` key, and a feature lists its extensions in its manifest.
+**Extension (Cairn's)**: A pi-durable extension Cairn installs in the brain (coding tools, code mode, Executor's tools, the skills, context and Cairn sections, judge tools), in one fixed order: each carries its `ExtensionOrder` key (`packages/harness/src/pi/ExtensionOrder.ts`), and `CairnExtensions.ts` lists them.
 
-**Feature**: A part of the product with its own folder under `apps/server/src` that registers with the brain and the app through one manifest: approvals, subagents, workflows, verdicts (goals), usage, Executor, the pi host, models, skills, attachments and push. The brain's own folders (`brain/`, the shell, threads, projects, git, http, rpc) are not features.
+**Domain model**: `Cairn` (`packages/domain/src/Cairn.ts`), the one declaration of the product's state and rules, written with `@alchemy.run/domain`: its aggregates (project, thread, approval, workflow, goal, capacity, settings, provider account, device, peer brain), decisions, views, queries, policies and sagas. It imports no Node, SQLite, Pi or app code (coding standard S45). `CairnApi` (`CairnApi.ts`) is its RPC surface, served at `/api/domain`.
 
-**Manifest**: A feature's one declaration of everything it registers, in a `<Folder>Feature.ts` file of its folder (`CairnFeature` in `brain/Feature.ts`): its extensions and their own services, the `cairn.*` documents the thread stream carries, what an answer does for its records, its part of a submit and a Stop all, its boot repairs, close hooks and reactors, the waits the crash limit keeps, its RPC handlers, and the layers it runs over pi-durable and in the app. `apps/server/src/Features.ts` lists every manifest in order.
+**Aggregate**: One consistency boundary of the domain model (`packages/domain/src/aggregates/`): its commands, the events they commit and the state folded from them. A **decision** commits across several aggregates at once (`decisions/`); a **view** is a read model folded from events (`views/`); a **policy** reacts to an event with a command (`policies/`); a **saga** is a durable, multi-step reaction that runs on the workflow store (`sagas/`).
 
-_Avoid_: plugin, registry entry
+_Avoid_: feature manifest (the server-side registry the domain model replaced), plugin, registry entry
 
-**Feature seam**: Where the brain and the app meet the features: `Features.ts`'s one ordered list of manifests, which each consumer folds whole (the extension set, the reactor host, the boot repairs, the close hooks, the RPC group, the app). The brain defines the manifest's shape and imports no feature folder but the approval ledger.
+**Port**: What the domain needs from the outside world, declared as a service in `packages/domain/src/Ports.ts` and filled by a live layer in `apps/server/src/ports/` or `packages/harness`: the workspace, the harness, done-when checks, peer delegation, push, provider accounts.
 
 **Skill catalog**: The skills a thread can use, per working directory: the project's `.agents/skills` up to the git root first, then the user's skills as pi resolves them.
 
 **Skill expansion**: The turn content stage that turns `/skill:name args` and `$name` references into pi's own `<skill>` block, ahead of the typed text.
 
-**Run pin**: A system prompt section's text held fixed for one run, so a turn's prompt never changes mid-run.
-
 **Context sections**: `addendum` (`APPEND_SYSTEM.md`) and `project_context` (the `AGENTS.md` files), as pi names them.
 
 _Avoid_: plugin
 
-**Guard**: The brain's check on every request and socket: the right host, the owner's Tailscale login copied from Caddy, and the exact origin of Cairn's page.
+**Guard**: The brain's check on every request and socket before routing (`apps/server/src/routes/Guard.ts`): an allowed host, an allowed origin (`CAIRN_PUBLIC_URL`'s and `CAIRN_ALLOWED_ORIGINS`), then the auth gate's actor.
 
-**Boot repair**: A step the brain runs after the Harness opens and before it accepts sockets, in the fixed order of its `RepairOrder` key (`apps/server/src/BootRepair.ts`); `apps/server/src/BootRepairs.ts` gathers the brain's and every manifest's and states the rule the order keeps.
+**Auth gate**: `AuthGate` (`apps/server/src/auth/AuthGate.ts`): admits a request as an actor (a paired device, a peer brain or the system) under the brain's auth mode, and issues pairing codes and WebSocket tickets.
 
-**Stop hook**: A step that runs after a thread's run ends interrupted, whoever stopped it, in the order given to `StopHooks`; the bridge's explicit abort of a held child is one.
+**Auth mode**: How a brain admits requests (`CAIRN_AUTH_MODE`): `token` (a device's bearer token from pairing), `proxy` (a trusted proxy's identity header, from listed proxy addresses), `tailscale` (Tailscale Serve's `Tailscale-User-Login` header, loopback bind only) or `local` (every request, loopback only). The default is local on loopback and token elsewhere.
 
-**Turn content stage**: One step that turns a user turn into model content and its `cairn.user` entry, in the order listed in `apps/server/src/threads/TurnContentStages.ts`.
+**Pairing**: A device trading a six-character pairing code, good for five minutes, for its own bearer token, recorded as a `Device` aggregate. The first code comes only from the brain's own machine over loopback (`cairn pair --uri`, a `cairn://pair` link); after that a paired device issues them.
 
-**Shell projector**: The brain fiber that keeps each thread row's derived fields (activity, run times, queue, last error, waiting, approval, preview) equal to what pi-durable holds, committing at most once per thread per 50 ms window. It is recomputed, never replayed.
+**Peer brain**: Another brain this one has linked (`PeerBrain` aggregate), with its capabilities and health. A thread may delegate work to it, and it calls back as a `PeerBrain` actor.
 
-**Boot reconcile**: The shell projector's pass at boot, after the harness resumes, that rebuilds every thread row from `inspect()` and the rows themselves, so an event lost to a crash cannot leave a row wrong. A row still busy with no run live ends: `failed`, with its class and dated when it failed, when the harness kept the newest run's failure and it is not older than the row's own run's request, `idle` otherwise. An end it has no time for is dated now and recorded as reconcile-dated, in memory, and the push never words one as finished after a time that counts the downtime in, unless the brain dies again before the notifier claims that end (a window of milliseconds). _Avoid_: replay.
+**Boot seed**: What the brain writes into the domain store at boot before it accepts requests (`apps/server/src/model/BootSeed.ts`): the scratch project and the settings the brain file and environment carry.
 
-**Close hook**: A step SIGTERM runs after every socket has closed and before the stores close, in the fixed order `apps/server/src/ShutdownHooks.ts` folds from the manifests (in list order, the brain's own last), each with its own timeout.
+**Stop hook**: The step that runs when a thread is stopped, whoever stopped it (`BridgeStopHook`, fired through the domain's `BridgeStopPort`): the bridge's explicit abort of a held child.
 
-**Command receipt**: The shell store's record of a command id's first answer (the sequence it committed at, or its rejection), so a resent command lands once. Receipts are kept for four times the outbox's resend window, however many events follow.
+**Turn content stage**: One step that turns a user turn into model content and its `cairn.user` entry, in a fixed order.
 
-**Durable event**: A fact with several consumers (a node settled, a child's result, an approval answered), appended to the event conversation in the commit of the change it describes, so it exists exactly when the change does. Not the events log.
+**Commit feed**: The brain fiber (`CommitFeed`, `apps/server/src/rim/CommitFeedRim.ts`) that reads every pi-durable commit and records what the domain must know of it (a run started or settled, its failure class, its spend receipt) as commands in the domain store, each under a command id derived from the commit, so a replayed commit lands once.
 
-**Reactor**: A named handler of some durable event kinds that runs each event once, oldest first, in one commit with its cursor in `cairn.events`. It writes only through `tx` and creates pi-durable tasks for outside work. Its `from` (`now` or `start`) says where a newly added reactor's cursor starts. A feature lists its reactors in its manifest, and `apps/server/src/ReactorSet.ts` runs every manifest's.
+**Boot reconcile**: The commit feed's pass at boot that compares every thread the domain shows as running with what pi-durable holds and settles the ones whose run ended while the brain was down, so a crash cannot leave a row wrong. _Avoid_: replay.
 
-**Dead letter**: An event a reactor passed without handling it, recorded with its error in `cairn.event-dead-letters`: its handler failed on it five times in a row, or could not read it at all. The reactor goes on to the next event; the dead letter is logged, shown as the reactor's last failure and pushed.
+**Close hook**: A step SIGTERM runs after every socket has closed and before the stores close, in a fixed order, the brain's own last, each with its own timeout.
 
-**Pi host**: The brain service that loads the allowlisted pi TUI extensions (pi-web-access, pi-fff) and offers their tools to every thread as pi-durable tools, one instance per brain or per folder.
+**Command receipt**: The domain store's record of a command id's first answer (the sequence it committed at, or its rejection), so a resent command lands once.
 
-**Stored shape**: The shape a pi-durable document or a `cairn.sqlite` row is kept in. A change to a document's shape bumps its `version` with a `migrate` that rewrites the old shape when the store hands the document out; a change to a row's JSON gets a numbered migration; a reader that still tolerates an old shape is a shim, and carries the date after which it goes. A writer's state type is derived from the protocol's schema of the document (`DocumentState`), so the two cannot drift. _Avoid_: legacy reader, compat.
+**Stored shape**: The shape a pi-durable document or a domain store row is kept in. A change to a document's shape bumps its `version` with a `migrate` that rewrites the old shape when the store hands the document out; a change to a row's JSON gets a numbered migration; a reader that still tolerates an old shape is a shim, and carries the date after which it goes. _Avoid_: legacy reader, compat.
 
 **Events log**: The brain's structured JSON log lines (Effect's `Logger.formatJson`). Each line carries an event name (the `event` annotation), for example `listening` with the bound port.
 
 ## Streams and the client
 
-**Shell stream**: The stream of Cairn's own state every client holds: projects and one row per thread, as a snapshot then whole-row updates, resumable from a sequence.
+**Window**: The newest part of a long thread that a transcript stream subscription starts with (at most 10 user turns, 75 entries, 1 MiB). `entriesOffset` counts the active entries before it, and `GET /api/threads/:id/history` pages them in.
 
-**Thread stream**: The stream of one thread's conversation: a snapshot of its projected view, then the changes to it, with a fresh snapshot on every subscribe.
+**Brain catalog**: The web app's list of the brains this browser knows (`apps/web/src/domain/BrainCatalog.ts`): each brain's id, name, URL, device id and auth mode, with the active one, saved in localStorage under `cairn:brains:v1`, and each device token under `cairn:brain-tokens:v1`. A `cairn://pair` link adds a brain to it.
 
-**Window**: The newest part of a long thread that a thread stream subscription starts with (at most 10 user turns, 75 entries, 1 MiB). `entriesOffset` counts the active entries before it, and `thread.history` pages them in.
+**Connection supervisor**: The web app's service that keeps one live connection per catalogued brain (`apps/web/src/queries/ConnectionSupervisor.ts`): it checks each brain's health every 20 seconds, reconnects with a backoff from one to thirty seconds, and runs a request against a brain only while it is live.
 
-**Boot data**: The JSON the brain inlines in `index.html` (shell snapshot, protocol, build id, push key) so the sidebar paints before the socket opens.
-
-**Load report**: The page's own account of one load (time to interactive, requests before it, standalone), logged by the brain as one `load.report` line with the peer's direct or DERP path.
+**Domain UI**: `CairnUi`, the web app's binding of the domain API to `effect/ui` queries and commands (`DomainEffectUI.make(CairnApi)` in `apps/web/src/queries/CairnUi.ts`), carrying the device's bearer token on every command.
 
 **Client settings**: The settings that belong to one device (send shortcut, follow-up behaviour, timestamp format, confirm delete, composer collapse, theme, font sizes, chat width, diff layout), saved in localStorage under `cairn:client-settings:v1`. Server settings are the ones the brain keeps for every device. A setting whose feature has no surface is hidden while that is so and keeps its stored value: confirm delete and diff layout.
 
-**Next (views)**: The old name for the app's views, from when they sat beside the classic views that were deleted at the cutover (2026-10-30). No folder carries it. It survives in a few names kept on purpose: the frame's `data-ui="next"` attribute (which the design tokens are scoped to), the root Model's `nextShell` field and its `NextShell*` messages, the chat header's test ids and the shell's slot ids (`next-header-*`, `next-shell-*`), and the scratch thread's storage key `cairn:next:scratch-thread:v1`. _Avoid_: next for the views or a folder (say the views, or the feature), and classic, except when speaking of history.
+**Kit (view)**: The view helpers in `apps/web/src/kit/` (badge, banner, button, card, chip, field, icons, menu, sheet, tone) drawn with design tokens only. A view builds on the kit rather than raw classes, and every helper is drawn by a live view. _Avoid_: primitive, `ui/` (the kit's old name and folder).
 
 **Design token**: A named value in `apps/web/src/tokens.css` (a surface, ink, stroke, selection ladder step, accent, status tone, radius, space, type step, duration, layer or shadow) that the views use in place of any literal colour or palette utility, in dark and light. _Avoid_: token alone where Spend's model tokens could be meant; say design token or the token's name.
 
-**Look**: The set of design token values the views draw with: one look, in dark and light in `tokens.css`; there is no look switch. The look is Paper and ink (the user, 2026-11-13): off-white and a neutral off-black trading places at night, one sheet with hairlines and no elevation, a tight corner (4 px on controls, 6 px on boxes of text), Geist Sans and Geist Mono, Phosphor icons, and the status tones as the only hue; its layout is Ink's (the user, 2026-11-14): a composer of a prompt line over a status line, one-line sidebar rows, and a transcript with a time gutter. _Avoid_: theme (that is dark or light), skin.
+**Look**: The set of design token values the views draw with: one look, in dark and light in `tokens.css`; there is no look switch, and the tokens are scoped to the frame's `data-ui` attribute. The look is Paper and ink (the user, 2026-11-13): off-white and a neutral off-black trading places at night, one sheet with hairlines and no elevation, a tight corner (4 px on controls, 6 px on boxes of text), Geist Sans and Geist Mono, Phosphor icons, and the status tones as the only hue; its layout is Ink's (the user, 2026-11-14): a composer of a prompt line over a status line, one-line sidebar rows, and a transcript with a time gutter. _Avoid_: theme (that is dark or light), skin.
 
-**Primitive (view)**: A view helper in `apps/web/src/ui/` (button, chip, status chip, row, card, menu, sheet, field, banner, meter...) drawn with design tokens only. A view builds on primitives rather than raw classes, and every primitive is drawn by a live view: one nothing draws is deleted, or adopted where a view hand-rolls a copy of it.
+**Sheet (view)**: The kit helper every overlay is drawn on (`apps/web/src/kit/Sheet.ts`): a bottom sheet on a phone; wider, a side panel, a dialog card or a thread's card. Over the page it is a modal dialog: focus moves in and back to what held it, Tab stays inside, Escape, the scrim and Close close it, and the page behind is inert and does not scroll. The work and goal panels are its parts as a column beside the chat from 1,024 px. The phone's sidebar drawer (the shell's projects and threads, from the start edge over a scrim) is not drawn on it.
 
-**Sheet (view)**: The primitive every overlay is drawn on (`apps/web/src/ui/Sheet.ts`): a bottom sheet on a phone; wider, a side panel, a dialog card or a thread's card. Over the page it is a modal dialog: focus moves in and back to what held it, Tab stays inside, Escape, the scrim and Close close it, and the page behind is inert and does not scroll. The work and goal panels are its parts as a column beside the chat from 1,024 px. The phone's sidebar drawer (the shell's projects and threads, from the start edge over a scrim) is not drawn on it.
+**Pages (view)**: The full-page views outside a thread (`apps/web/src/pages/`): the usage page and settings. A feature's own views live under `apps/web/src/features/` (brains, onboarding, projects, providers, the shell, the thread).
 
-**Look catalogue**: The dev-only page at `/__look` (`apps/web/src/ui/catalogue`) that draws every primitive in every state in dark and light. It is never in the production build.
+**Shell (view)**: The views' frame around the page (`apps/web/src/features/shell`): the project rail and the selected project's list at the left (a sheet on a phone), the chat header and the hold banner. The list shows the project's project thread on top and under it the threads it manages, newest first, each with its status mark from the one thread-state function, then its earlier project threads folded under "Previous (n)"; there are no groups and no inbox. The project's name heads the list with its menu (Rename project, Remove project, which confirms first), and the chat header has the open thread's menu (Rename thread) on every thread but the project thread, whose header and row name its project. Its foot holds Usage and Settings, with no meters. It owns the page's clock, the visits and the favicon badge, and the keys: New thread, Previous and Next thread (over the rows the list draws, in its order), the scratch thread's Cmd+J or Ctrl+J, and Escape, all listed in Settings' Keyboard section.
 
-**Shell (view)**: The views' frame around the page (`apps/web/src/shell`): the project rail and the selected project's list at the left (a sheet on a phone), the chat header and the hold banner. The list shows the project's project thread on top and under it the threads it manages, newest first, each with its status mark from the one thread-state function, then its earlier project threads folded under "Previous (n)"; there are no groups and no inbox. The project's name heads the list with its menu (Rename project, Remove project, which confirms first), and the chat header has the open thread's menu (Rename thread) on every thread but the project thread, whose header and row name its project. Its foot holds Usage and Settings, with no meters. It owns the page's clock, the visits and the favicon badge, and the keys: New thread, Previous and Next thread (over the rows the list draws, in its order), the scratch thread's Cmd+J or Ctrl+J, and Escape, all listed in Settings' Keyboard section.
-
-**Project rail**: The shell's column of project bubbles: one squircle with a low corner radius per folder project, filled edge to edge by the project's favicon (found in the project's root as t3code finds it, served at `/api/projects/<id>/favicon`) or showing its first letter, with a mark when a thread in the project needs the user or is working. A bubble opens its project's project thread, or, when it has none, a new draft in that project whose first message starts it. Below the last bubble, a + bubble of the same shape opens the add-project picker (a sheet on a phone, a dialog on a desktop): a folder on the Beelink, browsed to or typed, becomes a project the rail selects, and a folder that is already a project selects that project. On the hero and a draft's page the rail and the list show the draft's project, the one the hero names, whether the picker chose it or it is the hero's default. _Avoid_: inbox.
+**Project rail**: The shell's column of project bubbles: one squircle with a low corner radius per folder project, filled edge to edge by the project's favicon (found in the project's root as t3code finds it, served at `/api/projects/<id>/favicon`) or showing its first letter, with a mark when a thread in the project needs the user or is working. A bubble opens its project's project thread, or, when it has none, a new draft in that project whose first message starts it. Below the last bubble, a + bubble of the same shape opens the add-project picker (a sheet on a phone, a dialog on a desktop): a folder on the brain's host, browsed to or typed, becomes a project the rail selects, and a folder that is already a project selects that project. On the hero and a draft's page the rail and the list show the draft's project, the one the hero names, whether the picker chose it or it is the hero's default. _Avoid_: inbox.
 
 **Scratch overlay**: The floating panel over any page that holds the scratch thread, a dialog on the sheet: Cmd+J or Ctrl+J shows and hides it without losing it (a header button on a phone, Escape or Hide on any), and shown, it takes the keyboard. At its foot is the composer itself, which serves the overlay while it shows (its model, attachments, queue or steer and Stop), with a draft of its own; its first message launches the scratch thread there, always with full access, since nothing in the overlay answers an approval (its mode shows but cannot be picked), and Clear deletes the thread and its folder.
 
-**Usage page**: `/usage`, opened from the shell's foot (`apps/web/src/meters`): the spend ledger with each figure's basis, the model plans' windows (an unknown share reads Unknown, never zero) and the budgets. The default budget changes there, and each thread with spend recorded takes a budget of its own from its row (Set budget).
+**Usage page**: `/usage`, opened from the shell's foot (`apps/web/src/pages/UsagePage.ts`): the spend ledger with each figure's basis, the model plans' windows (an unknown share reads Unknown, never zero) and the budgets. The default budget changes there, and each thread with spend recorded takes a budget of its own from its row (Set budget).
 
 **Measured list**: The transcript's own scroll list (`timeline/list`). A row counts in the scroll range only once it has been measured (history it never drew is measured off-screen first), parked rows keep frozen heights, the first visible row keeps its offset through any change above it, and a glyph bookmark keeps the reader's place through width changes. _Avoid_: virtual list (that was `@foldkit/ui`'s, which estimated heights).
 
@@ -326,9 +322,9 @@ _Avoid_: plugin
 
 **Approval push**: The push for a request waiting on a thread, in the request's own words, one notification per thread; held back while a page shows it, sent late once it has waited a minute unseen, and reminded once 15 minutes after the last push. A subagent's request pushes under its project thread (the root of its lineage), with the root's tag and link and a "<child> asks:" prefix.
 
-**Needs you**: A thread the user talks to (a folder project's project thread, or the scratch thread this device holds) with a request waiting anywhere in its tree, or a result of its own the user has not seen. A subagent's result reaches its parent, so only its requests count, and they count once, on the root. One predicate and one count in `client-logic/Badge.ts` give the favicon, the app icon's badge, every push's number and the rail's mark. The page passes what only it knows: the scratch thread's identity, which lives in its localStorage, so the brain's count, the push's number, leaves a scratch thread out; and the thread on screen, whose own result the user watches land, so the page's producers do not count that result (its requests still count). An old top-level thread no list shows never counts.
+**Needs you**: A thread the user talks to (a folder project's project thread, or the scratch thread this device holds) with a request waiting anywhere in its tree, or a result of its own the user has not seen. A subagent's result reaches its parent, so only its requests count, and they count once, on the root (`ShellSidebarView.needsYouCount`). An archived earlier project thread never counts.
 
-**State table**: The one table of state to word, tone and mark (`STATE_LOOKS` in `client-logic/ThreadState.ts`) that the sidebar's rows, the chat header, the hold banner, the parent banner, the work panel and the transcript's subagent rows read, so one state has one name and one mark on a screen. Words are sentence case ("Waiting for Go", "To do"); only the states that wait on the user carry the needs-you dot.
+**State table**: The mapping from a thread's state to its word, tone and mark (`apps/web/src/features/Describe.ts`) so the sidebar, chat header, parent banner, work panel and transcript rows use one name and mark per state. Words are sentence case ("Waiting for Go", "To do"); only states waiting on the user carry the needs-you dot.
 
 ## Asking the user
 
@@ -354,15 +350,13 @@ _Avoid_: revise (in prose; it is the decision's wire name), reject
 
 _Avoid_: forward, bubble up
 
-**Relayed question**: A subagent's final plain answer whose last line is a question or numbered options, turned into a question to its parent (source `answer`) instead of a result. It expires, and it ends when the child is stopped.
-
 **Criterion**: One stated, checkable condition of a goal or a brief, naming the outside judge that decides it. It is met only by a verdict recorded after it last changed.
 
 **Verdict**: A judge run's recorded result for a criterion: pass or fail, the judge, and the evidence (exit code, output tail, commit, model). Only the verdict writer records one.
 
-**Judge run**: The durable `cairn.judge-run` task `goal_check` queues for one criterion. It runs the criterion's judge and records the verdict, its index entry and a verdict note in one completing commit; met is set only by that commit, and a rerun or a second check queues nothing.
+**Judge run**: The durable task `goal_check` queues for one criterion. It runs the criterion's judge and records the verdict, its index entry and a verdict note in one completing commit; met is set only by that commit, and a rerun or a second check queues nothing.
 
-**Verdict note**: The `cairn.verdict` note a judge run leaves for the thread's model, saying how the criterion was judged. It does not wake the thread.
+**Verdict note**: The note a judge run leaves for the thread's model, saying how the criterion was judged. It does not wake the thread.
 
 **Request card**: The card above the composer that holds what waits on the user in a thread: an approval, a question or a brief, one at a time with its place among them ("2/3"). On the phone it takes the composer's slot while a request shows. A request that arrives while the user types in the composer waits until they pause for 1.5 s, send or leave the composer, while the thread's row and header show it at once. Every request can be declined with a reason, a question too. A question's answers wait out a 3 second undo window before they are sent; a request settled elsewhere, stopped or expired while it showed closes with that settled line and keeps what the user had typed. Once answered, it leaves one line in the transcript saying who decided and why.
 
@@ -384,7 +378,7 @@ _Avoid_: approval policy, trust level
 
 _Avoid_: cost (for a plan's figure)
 
-**Spend ledger**: The derived cache of each conversation's `pi.usage` in `cairn.sqlite`, priced one response at a time and rebuilt from `pi.usage` at boot when it drifts. A kill never counts a response twice.
+**Spend ledger**: The derived record of each conversation's `pi.usage` in the domain store, priced one response at a time and rebuilt from `pi.usage` at boot when it drifts. A kill never counts a response twice.
 
 **Provider health**: Whether a provider is answering: ok, limited (under a plan's usage limit, until the next success or for an hour) or failing (its login broke, or three transient failures came inside five minutes with no success between; such a streak lapses fifteen minutes after its newest failure, so one request can find out). Each request counts once, by its last attempt. A child named onto a limited or failing provider's model is refused.
 
@@ -400,9 +394,7 @@ _Avoid_: cost (for a plan's figure)
 
 **Raise**: A `budget_raise` approval proposing the larger of double the line and the spend plus one line. Each accepted raise starts a new epoch, as does each declare. A workflow's raise names the run (its scope is the workflow id) and raises that run only. Its card names the scope by its title, reads what it spent against its line and the line proposed, and offers Decline and Approve only. A thread's raise still pending when a new budget is declared is declined, as the user's answer, in the declare's commit.
 
-**Workflow meter**: What a workflow run spent, summed over its nodes' children (tokens, list-price dollars priced one response at a time, model turns) and written into its ledger row in the commit that reserves a node, the one that settles a node, and, while a node runs, at most once a second. The first commit that reaches the warning line or the limit marks it and emits `workflow.budget.soft` or `workflow.budget.spent`, once per epoch.
-
-**Budget stopper**: The background task (`cairn.workflow-budget-stop`) the budget reactor creates when a run reaches its limit: it stops the child of every running node until none runs, so those nodes end `stopped` and the script sees `null`. New nodes are refused `budget_spent` at their reserve; the run ends partial, `budget_spent`.
+**Workflow meter**: What a workflow run spent, summed over its nodes' children (tokens, list-price dollars priced one response at a time, model turns) and recorded on the `Workflow` aggregate. Crossing the soft or hard budget line emits `BudgetThresholdCrossed`, once per threshold, and `WorkflowBudgetGuard` sends a notice or aborts the workflow and stops live node children.
 
 **Usage hold (node)**: A workflow node whose child's run ended on a provider's usage limit is `held` for fifteen minutes, then its child is asked to go on; other nodes keep running.
 
@@ -428,7 +420,7 @@ _Avoid_: reviewer (alone), checker
 
 **Upload URL**: The one-shot, signed address a client posts one attachment's bytes to. It expires after ten minutes.
 
-**Prepared image**: An uploaded image fitted to 1,568 px at upload time (`<id>.prepared`): the bytes the model receives.
+**Prepared image**: An uploaded image fitted to 1,568 px at upload time: the bytes the model receives.
 
 **Checkpoint**: A git ref (`refs/cairn/checkpoints/<thread>/turn/<n>`) the brain records for a thread's working folder before its first run (turn 0) and at the end of each run, so the diff of any turn, or of the whole thread, can be shown. Scratch threads have none.
 

@@ -1,44 +1,33 @@
 import { Predicate } from "effect";
 import { Mount } from "effect/ui";
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import type { Child } from "../../ui/Child.ts";
 import { layoutOf } from "./Layout.ts";
 import type { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
-import { GAP, ObserveList, PROBE, PROBE_KEY, ROW_KEY } from "./Place.ts";
+import { isMeasuredAt } from "./Model.ts";
+import {
+  GAP,
+  ObserveList,
+  PROBE,
+  PROBE_KEY,
+  PROBE_REVISION,
+  ROW_KEY,
+  ROW_REVISION,
+} from "./Place.ts";
 
-export interface ViewInputs<Item extends object, Msg> {
+export interface ViewInputs<Item extends object, Msg, R = never> {
   readonly items: ReadonlyArray<Item>;
   readonly itemToKey: (item: Item) => string;
-  readonly itemToView: (item: Item) => Child<Msg>;
-  readonly itemToOffScreenView: (item: Item) => Child<Msg>;
+  readonly itemToRevision: (item: Item) => string;
+  readonly itemToView: (item: Item) => View.Input<Msg, R>;
+  readonly itemToOffScreenView: (item: Item) => View.Input<Msg>;
   readonly itemToEstimatedHeightPx: (item: Item) => number;
   readonly className: string;
   readonly attributes: Html.Attributes;
   readonly toMessage: (message: Message) => Msg;
 }
-
-const REMEMBERED_LISTS = 24;
-
-const drawnItems = new Map<string, Map<string, object>>();
-
-const drawnItemsOf = (id: string): Map<string, object> => {
-  const known = drawnItems.get(id) ?? new Map<string, object>();
-
-  drawnItems.delete(id);
-  drawnItems.set(id, known);
-
-  for (const key of drawnItems.keys()) {
-    if (drawnItems.size <= REMEMBERED_LISTS) {
-      break;
-    }
-
-    drawnItems.delete(key);
-  }
-
-  return known;
-};
 
 const PROBE_STYLE: Html.Style = {
   position: "absolute",
@@ -61,14 +50,14 @@ const SCROLLER_STYLE: Html.Style = {
   padding: "0",
 };
 
-export const measuredList = <Item extends object, Msg>(
+export const measuredList = <Item extends object, Msg, R = never>(
   h: Html.H<Msg>,
   model: Model,
-  inputs: ViewInputs<Item, Msg>
+  inputs: ViewInputs<Item, Msg, R>
 ) => {
   const { items } = inputs;
   const keys = items.map(inputs.itemToKey);
-  const drawn = drawnItemsOf(model.id);
+  const revisions = items.map(inputs.itemToRevision);
 
   const layout = layoutOf(model, {
     keys,
@@ -77,7 +66,8 @@ export const measuredList = <Item extends object, Msg>(
 
       return item === undefined ? 0 : inputs.itemToEstimatedHeightPx(item);
     },
-    current: (index) => drawn.get(keys[index] ?? "") === items[index],
+    current: (index) =>
+      isMeasuredAt(model, keys[index] ?? "", revisions[index] ?? ""),
   });
 
   const row = (index: number) => {
@@ -88,12 +78,11 @@ export const measuredList = <Item extends object, Msg>(
       return null;
     }
 
-    drawn.set(key, item);
-
     return h.div
       .key(key)
       .attr("role", "listitem")
       .attr(`data-${ROW_KEY}`, key)
+      .attr(`data-${ROW_REVISION}`, revisions[index] ?? "")
       .attr("data-virtual-list-item-index", String(index))
       .attr("aria-setsize", String(items.length))
       .attr("aria-posinset", String(index + 1))
@@ -109,11 +98,10 @@ export const measuredList = <Item extends object, Msg>(
       return null;
     }
 
-    drawn.set(key, item);
-
     return h.div
       .key(key)
       .attr(`data-${PROBE_KEY}`, key)
+      .attr(`data-${PROBE_REVISION}`, revisions[index] ?? "")
       .style(ROW_STYLE)
       .children(inputs.itemToOffScreenView(item));
   };

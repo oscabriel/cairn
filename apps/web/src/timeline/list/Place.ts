@@ -2,11 +2,16 @@ import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Mount } from "effect/ui";
 
 import { Message } from "./Message.ts";
+import type { Measurement } from "./Message.ts";
 import { BrokenControl, Place } from "./Model.ts";
 
 export const ROW_KEY = "virtual-list-item-key";
 
 export const PROBE_KEY = "probe-key";
+
+export const ROW_REVISION = "virtual-list-item-revision";
+
+export const PROBE_REVISION = "probe-revision";
 
 export const PROBE = "list-probe";
 
@@ -61,6 +66,11 @@ const isGap = (element: Element): boolean =>
 const keyOf = (element: Element): string =>
   element instanceof HTMLElement
     ? (element.dataset.virtualListItemKey ?? "")
+    : "";
+
+const revisionOf = (element: Element): string =>
+  element instanceof HTMLElement
+    ? (element.dataset.virtualListItemRevision ?? "")
     : "";
 
 const characterAt = (
@@ -122,13 +132,14 @@ const scrollsList = (
   return true;
 };
 
-const caretAt = (x: number, y: number): Option.Option<Range> => {
-  if (!("caretRangeFromPoint" in document)) {
-    return Option.none();
-  }
+interface CaretRanges {
+  readonly caretRangeFromPoint?: (x: number, y: number) => Range | null;
+}
 
-  // oxlint-disable-next-line typescript/no-deprecated
-  return Option.fromNullishOr(document.caretRangeFromPoint(x, y));
+const caretAt = (x: number, y: number): Option.Option<Range> => {
+  const ranges: CaretRanges = document;
+
+  return Option.fromNullishOr(ranges.caretRangeFromPoint?.(x, y));
 };
 
 const glyphRect = (node: Text, offset: number): Option.Option<DOMRect> => {
@@ -456,6 +467,7 @@ const bind = (
         ? [
             {
               key: row.dataset.probeKey,
+              revision: row.dataset.probeRevision ?? "",
               height: row.getBoundingClientRect().height,
             },
           ]
@@ -492,7 +504,7 @@ const bind = (
 
   const resize = new ResizeObserver((entries) => {
     let reflowed = false;
-    const rows: Array<{ key: string; height: number }> = [];
+    const rows: Array<Measurement> = [];
 
     for (const entry of entries) {
       if (entry.target === scroller) {
@@ -504,6 +516,7 @@ const bind = (
       ) {
         rows.push({
           key: keyOf(entry.target),
+          revision: revisionOf(entry.target),
           height: entry.target.getBoundingClientRect().height,
         });
       }

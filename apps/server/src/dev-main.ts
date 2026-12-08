@@ -1,53 +1,46 @@
 import { parseArgs } from "node:util";
 
-import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Layer } from "effect";
+import { NodeRuntime } from "@effect/platform-node";
+import { Console, Effect } from "effect";
 
-import { AppLayer, PiDurableBrain } from "./AppLayer.ts";
-import { ServerConfig } from "./Config.ts";
-import { DevDemo } from "./DevDemo.ts";
-import { ScriptedBrain } from "./DevLayer.ts";
-import { FakeExecutorLink } from "./executor/FakeExecutor.ts";
-import { Identity } from "./http/Identity.ts";
-import { ModelHealthLive } from "./models/ModelHealth.ts";
-import { PiModelSource } from "./models/PiModelSource.ts";
-import { SettingsLive } from "./models/SettingsStore.ts";
-import { observabilityLayer } from "./Observability.ts";
-import { PiHost } from "./pi-host/PiHost.ts";
+import {
+  BrainServer,
+  brainServer,
+  DEFAULT_BRAIN_SERVER_OPTIONS,
+} from "./BrainServer.ts";
 
-const { values } = parseArgs({
-  options: { models: { type: "string", default: "scripted" } },
-});
+export type DevModels = "real" | "scripted";
 
-const App =
-  values.models === "real"
-    ? AppLayer.pipe(
-        Layer.provide(
-          PiDurableBrain({
-            models: PiModelSource.layer.pipe(
-              Layer.provide(ServerConfig.layerLocal),
-              Layer.provide(NodeServices.layer),
-              Layer.orDie
-            ),
-          })
-        )
-      )
-    : DevDemo.pipe(
-        Layer.provideMerge(AppLayer),
-        Layer.provideMerge(ScriptedBrain)
-      );
+export const devModelsOf = (argv: ReadonlyArray<string>): DevModels => {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: { models: { type: "string", default: "scripted" } },
+    strict: false,
+  });
 
-const DevLayer = App.pipe(
-  Layer.provide(PiHost.layerEmpty),
-  Layer.provide(ModelHealthLive),
-  Layer.provide(SettingsLive),
-  Layer.provide(FakeExecutorLink),
-  Layer.provide(Identity.layerLoopbackOwner),
-  Layer.provide(ServerConfig.layerLocal),
-  Layer.provide(NodeServices.layer),
-  Layer.provide(
-    observabilityLayer("pretty").pipe(Layer.provide(NodeServices.layer))
+  return values.models === "real" ? "real" : "scripted";
+};
+
+const models = devModelsOf(process.argv.slice(2));
+
+const program = Effect.gen(function* () {
+  const server = yield* BrainServer;
+
+  if (models === "scripted") {
+    yield* Effect.logWarning(
+      "scripted models are not wired in this brain; threads use connected providers only. Pass --models real to say so explicitly."
+    );
+  }
+
+  yield* Console.log(
+    `cairn dev brain listening on ${server.baseUrl} (brain ${server.brainId}, models ${models})`
+  );
+
+  return yield* Effect.never;
+}).pipe(
+  Effect.provide(
+    brainServer({ ...DEFAULT_BRAIN_SERVER_OPTIONS, bridge: models === "real" })
   )
 );
 
-NodeRuntime.runMain(Layer.launch(DevLayer));
+NodeRuntime.runMain(program);

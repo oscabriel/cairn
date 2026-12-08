@@ -1,0 +1,107 @@
+import type { ConversationId } from "@earendil-works/pi-durable";
+import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
+import type { Scope } from "effect";
+
+export const LiveDelta = Schema.Union([
+  Schema.TaggedStruct("TextDelta", { text: Schema.String }),
+  Schema.TaggedStruct("ThinkingDelta", { text: Schema.String }),
+  Schema.TaggedStruct("ToolOutput", {
+    callId: Schema.String,
+    chunk: Schema.String,
+  }),
+]);
+
+export type LiveDelta = typeof LiveDelta.Type;
+
+export const LIVE_DELTA_CAPACITY = 4096;
+
+interface Channel {
+  readonly pubsub: PubSub.PubSub<LiveDelta>;
+  subscribers: number;
+}
+
+export class TranscriptHub extends Context.Service<
+  TranscriptHub,
+  {
+    publish(
+      conversationId: ConversationId,
+      delta: LiveDelta
+    ): Effect.Effect<void>;
+    subscribe(
+      conversationId: ConversationId
+    ): Effect.Effect<Stream.Stream<LiveDelta>, never, Scope.Scope>;
+    readonly openChannels: Effect.Effect<number>;
+  }
+>()("cairn/harness/transcript/TranscriptHub") {
+  static readonly layer = Layer.effect(
+    TranscriptHub,
+    Effect.sync(() => {
+      const channels = new Map<ConversationId, Channel>();
+
+      const channelOf = Effect.fnUntraced(function* (
+        conversationId: ConversationId
+      ) {
+        const known = channels.get(conversationId);
+
+        if (known !== undefined) {
+          return known;
+        }
+
+        const pubsub = yield* PubSub.sliding<LiveDelta>(LIVE_DELTA_CAPACITY);
+        const created: Channel = { pubsub, subscribers: 0 };
+
+        channels.set(conversationId, created);
+
+        return created;
+      });
+
+      const release = Effect.fnUntraced(function* (
+        conversationId: ConversationId,
+        channel: Channel
+      ) {
+        channel.subscribers -= 1;
+
+        if (
+          channel.subscribers === 0 &&
+          channels.get(conversationId) === channel
+        ) {
+          channels.delete(conversationId);
+          yield* PubSub.shutdown(channel.pubsub);
+        }
+      });
+
+      const publish = Effect.fn("TranscriptHub.publish")(function* (
+        conversationId: ConversationId,
+        delta: LiveDelta
+      ) {
+        const channel = channels.get(conversationId);
+
+        if (channel !== undefined) {
+          yield* PubSub.publish(channel.pubsub, delta);
+        }
+      });
+
+      const subscribe = Effect.fn("TranscriptHub.subscribe")(function* (
+        conversationId: ConversationId
+      ) {
+        const channel = yield* Effect.acquireRelease(
+          Effect.map(channelOf(conversationId), (found) => {
+            found.subscribers += 1;
+
+            return found;
+          }),
+          (found) => release(conversationId, found)
+        );
+        const subscription = yield* PubSub.subscribe(channel.pubsub);
+
+        return Stream.fromSubscription(subscription);
+      });
+
+      return TranscriptHub.of({
+        publish,
+        subscribe,
+        openChannels: Effect.sync(() => channels.size),
+      });
+    })
+  );
+}

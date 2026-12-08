@@ -1,0 +1,334 @@
+import { Story } from "@alchemy.run/domain/Story";
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
+import { Headers } from "effect/http";
+
+import {
+  Actor,
+  AuthMiddleware,
+  CurrentActor,
+  Unauthenticated,
+} from "../src/Auth.ts";
+import { Cairn, CairnHandlers } from "../src/Cairn.ts";
+import type { BrainId, ThreadId } from "../src/Ids.ts";
+import {
+  BridgeStopPort,
+  DoneWhenPort,
+  HarnessFailed,
+  ModelCatalogPort,
+  PeerDelegationFailed,
+  PeerDelegationPort,
+  PiHarnessPort,
+  PushPort,
+  WorkspaceFailed,
+  WorkspacePort,
+} from "../src/Ports.ts";
+import type {
+  AbortScope,
+  ApprovalSignalOutcome,
+  ApprovalSignalRequest,
+  ConversationSpec,
+  DoneWhenCheck,
+  DoneWhenRequest,
+  ModelAvailability,
+  NoteDelivery,
+  PeerLaunch,
+  PeerSettlement,
+  PreparedWorkspace,
+  PushDelivery,
+  TurnRequest,
+} from "../src/Ports.ts";
+import type {
+  ModelSpec,
+  RunFailureClass,
+  SubagentStopPolicy,
+} from "../src/Types.ts";
+
+export type PortCall =
+  | { readonly _tag: "Prepare"; readonly request: PreparedWorkspace }
+  | { readonly _tag: "Release"; readonly threadId: ThreadId }
+  | { readonly _tag: "Open"; readonly spec: ConversationSpec }
+  | { readonly _tag: "Submit"; readonly request: TurnRequest }
+  | {
+      readonly _tag: "Signal";
+      readonly request: ApprovalSignalRequest;
+      readonly outcome: ApprovalSignalOutcome;
+    }
+  | {
+      readonly _tag: "Abort";
+      readonly threadId: ThreadId;
+      readonly scope: AbortScope;
+    }
+  | { readonly _tag: "Note"; readonly delivery: NoteDelivery }
+  | { readonly _tag: "DoneWhen"; readonly request: DoneWhenRequest }
+  | { readonly _tag: "Placement"; readonly threadId: ThreadId }
+  | { readonly _tag: "PeerLaunch"; readonly request: PeerLaunch }
+  | {
+      readonly _tag: "PeerStop";
+      readonly brainId: BrainId;
+      readonly threadId: ThreadId;
+      readonly subagents: SubagentStopPolicy;
+    }
+  | { readonly _tag: "PeerSettle"; readonly settlement: PeerSettlement }
+  | { readonly _tag: "BridgeStop"; readonly threadId: ThreadId }
+  | { readonly _tag: "Push"; readonly delivery: PushDelivery }
+  | { readonly _tag: "ModelCheck"; readonly spec: ModelSpec };
+
+export type PortCallTag = PortCall["_tag"];
+
+export type PortCallOf<Tag extends PortCallTag> = Extract<
+  PortCall,
+  { readonly _tag: Tag }
+>;
+
+export interface PortScript {
+  readonly failingWorkspaces: ReadonlyArray<ThreadId>;
+  readonly failingOpens: ReadonlyArray<readonly [ThreadId, RunFailureClass]>;
+  readonly models: ReadonlyArray<readonly [ModelSpec, ModelAvailability]>;
+  readonly placements: ReadonlyArray<readonly [ThreadId, BrainId]>;
+  readonly signalOutcomes: ReadonlyArray<ApprovalSignalOutcome>;
+  readonly doneWhen: Option.Option<DoneWhenCheck>;
+  readonly failingPeerLaunches: ReadonlyArray<ThreadId>;
+}
+
+export const calmPorts: PortScript = {
+  failingWorkspaces: [],
+  failingOpens: [],
+  models: [],
+  placements: [],
+  signalOutcomes: [],
+  doneWhen: Option.none(),
+  failingPeerLaunches: [],
+};
+
+export interface TestPorts {
+  readonly layer: Layer.Layer<
+    | WorkspacePort
+    | PiHarnessPort
+    | DoneWhenPort
+    | PeerDelegationPort
+    | BridgeStopPort
+    | PushPort
+    | ModelCatalogPort
+  >;
+  readonly calls: () => ReadonlyArray<PortCall>;
+  readonly callsOf: <Tag extends PortCallTag>(
+    tag: Tag
+  ) => ReadonlyArray<PortCallOf<Tag>>;
+  readonly duringPrepare: (hook: PrepareHook) => void;
+}
+
+export type PrepareHook = (threadId: ThreadId) => Effect.Effect<void>;
+
+const isCallOf =
+  <Tag extends PortCallTag>(tag: Tag) =>
+  (call: PortCall): call is PortCallOf<Tag> =>
+    call._tag === tag;
+
+const lookup = <K, V>(
+  entries: ReadonlyArray<readonly [K, V]>,
+  key: K
+): Option.Option<V> =>
+  Option.fromUndefinedOr(entries.find(([found]) => found === key)?.[1]);
+
+export const makeTestPorts = (script: PortScript): TestPorts => {
+  const log: Array<PortCall> = [];
+  const signals = { sent: 0 };
+  const hooks: { prepare: PrepareHook } = { prepare: () => Effect.void };
+
+  const record = (call: PortCall) =>
+    Effect.sync(() => {
+      log.push(call);
+    });
+
+  const nextSignalOutcome = Effect.sync(() => {
+    const outcome = script.signalOutcomes[signals.sent] ?? "delivered";
+    signals.sent += 1;
+
+    return outcome;
+  });
+
+  const services = Effect.sync(() => {
+    log.length = 0;
+    signals.sent = 0;
+
+    return Context.make(
+      WorkspacePort,
+      WorkspacePort.of({
+        prepare: (request) =>
+          Effect.gen(function* () {
+            yield* record({ _tag: "Prepare", request });
+            yield* hooks.prepare(request.threadId);
+
+            if (script.failingWorkspaces.includes(request.threadId)) {
+              return yield* new WorkspaceFailed({
+                threadId: request.threadId,
+                reason: "io",
+                retryable: false,
+              });
+            }
+
+            return request.workspace;
+          }),
+        release: (threadId) => record({ _tag: "Release", threadId }),
+      })
+    ).pipe(
+      Context.add(
+        PiHarnessPort,
+        PiHarnessPort.of({
+          open: (spec) =>
+            record({ _tag: "Open", spec }).pipe(
+              Effect.andThen(
+                Option.match(lookup(script.failingOpens, spec.threadId), {
+                  onNone: () => Effect.void,
+                  onSome: (failureClass) =>
+                    Effect.fail(
+                      new HarnessFailed({
+                        threadId: spec.threadId,
+                        operation: "open",
+                        failureClass,
+                        retryable: false,
+                      })
+                    ),
+                })
+              )
+            ),
+          submitTurn: (request) => record({ _tag: "Submit", request }),
+          signalApproval: (request) =>
+            Effect.gen(function* () {
+              const outcome = yield* nextSignalOutcome;
+              yield* record({ _tag: "Signal", request, outcome });
+
+              return outcome;
+            }),
+          abort: (threadId, scope) =>
+            record({ _tag: "Abort", threadId, scope }),
+          deliverNote: (delivery) => record({ _tag: "Note", delivery }),
+        })
+      ),
+      Context.add(
+        DoneWhenPort,
+        DoneWhenPort.of({
+          check: (request) =>
+            record({ _tag: "DoneWhen", request }).pipe(
+              Effect.as(script.doneWhen)
+            ),
+        })
+      ),
+      Context.add(
+        PeerDelegationPort,
+        PeerDelegationPort.of({
+          placementOf: (threadId) =>
+            record({ _tag: "Placement", threadId }).pipe(
+              Effect.as(lookup(script.placements, threadId))
+            ),
+          launch: (request) =>
+            record({ _tag: "PeerLaunch", request }).pipe(
+              Effect.andThen(
+                script.failingPeerLaunches.includes(request.threadId)
+                  ? Effect.fail(
+                      new PeerDelegationFailed({
+                        brainId: Option.some(request.brainId),
+                        threadId: request.threadId,
+                        operation: "launch",
+                        retryable: false,
+                      })
+                    )
+                  : Effect.void
+              )
+            ),
+          stop: (brainId, threadId, subagents) =>
+            record({ _tag: "PeerStop", brainId, threadId, subagents }),
+          settle: (settlement) => record({ _tag: "PeerSettle", settlement }),
+        })
+      ),
+      Context.add(
+        BridgeStopPort,
+        BridgeStopPort.of({
+          fire: (threadId) => record({ _tag: "BridgeStop", threadId }),
+        })
+      ),
+      Context.add(
+        PushPort,
+        PushPort.of({
+          deliver: (delivery) => record({ _tag: "Push", delivery }),
+        })
+      ),
+      Context.add(
+        ModelCatalogPort,
+        ModelCatalogPort.of({
+          check: (spec) =>
+            record({ _tag: "ModelCheck", spec }).pipe(
+              Effect.as(
+                Option.getOrElse(
+                  lookup(script.models, spec),
+                  (): ModelAvailability => ({ _tag: "Runnable" })
+                )
+              )
+            ),
+        })
+      )
+    );
+  });
+
+  return {
+    layer: Layer.effectContext(services),
+    calls: () => [...log],
+    callsOf: (tag) => log.filter(isCallOf(tag)),
+    duringPrepare: (hook) => {
+      hooks.prepare = hook;
+    },
+  };
+};
+
+export const frozenClock: Clock.Clock = {
+  currentTimeMillisUnsafe: () => 0,
+  currentTimeMillis: Effect.succeed(0),
+  currentTimeNanosUnsafe: () => 0n,
+  currentTimeNanos: Effect.succeed(0n),
+  monotonicTimeNanosUnsafe: () => 0n,
+  monotonicTimeNanos: Effect.succeed(0n),
+  sleep: () => Effect.void,
+};
+
+export const withFrozenClock = <A, E, R>(
+  effect: Effect.Effect<A, E, R>
+): Effect.Effect<A, E, R> =>
+  Effect.provideService(effect, Clock.Clock, frozenClock);
+
+export const cairnStory = (script: Partial<PortScript> = {}) => {
+  const ports = makeTestPorts({ ...calmPorts, ...script });
+
+  return {
+    story: Story.make(Cairn, {
+      layer: CairnHandlers.pipe(Layer.provide(ports.layer)),
+    }),
+    ports,
+  };
+};
+
+export const { then: committed } = Story;
+
+export const ACTOR_HEADER = "x-cairn-test-actor";
+
+const ActorJson = Schema.fromJsonString(Actor);
+
+const encodeActor = Schema.encodeSync(ActorJson);
+
+const decodeActor = Schema.decodeUnknownOption(ActorJson);
+
+export const actorHeaders = (actor: Actor): Headers.Input => ({
+  [ACTOR_HEADER]: encodeActor(actor),
+});
+
+export const TestAuthMiddleware = Layer.succeed(
+  AuthMiddleware,
+  AuthMiddleware.of((effect, { headers }) =>
+    Option.match(
+      Option.flatMap(Headers.get(headers, ACTOR_HEADER), decodeActor),
+      {
+        onNone: () => Effect.fail(new Unauthenticated()),
+        onSome: (actor) => Effect.provideService(effect, CurrentActor, actor),
+      }
+    )
+  )
+);

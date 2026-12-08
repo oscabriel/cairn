@@ -1,0 +1,27 @@
+{
+  "name": "@cairn/cli",
+  "private": true,
+  "bin": {
+    "cairn": "./src/main.ts"
+  },
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@alchemy.run/domain": "catalog:",
+    "@cairn/domain": "workspace:*",
+    "@cairn/harness": "workspace:*",
+    "@cairn/server": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "26.6.11",
+    "vitest": "catalog:"
+  }
+}

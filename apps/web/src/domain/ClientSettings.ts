@@ -1,0 +1,155 @@
+import { Context, Effect, Layer, Option, Schema } from "effect";
+import { KeyValueStore } from "effect/persistence";
+
+import { ClientStorage } from "./ClientStorage.ts";
+
+export const CLIENT_SETTINGS_KEY = "cairn:client-settings:v1";
+
+export const Theme = Schema.Literals(["dark", "light"]);
+
+export type Theme = typeof Theme.Type;
+
+export const SendShortcut = Schema.Literals(["enter", "mod-enter"]);
+
+export type SendShortcut = typeof SendShortcut.Type;
+
+export const TimestampFormat = Schema.Literals(["relative", "clock"]);
+
+export type TimestampFormat = typeof TimestampFormat.Type;
+
+export const ChatWidth = Schema.Literals(["comfortable", "wide"]);
+
+export type ChatWidth = typeof ChatWidth.Type;
+
+export const MIN_FONT_SCALE = 0.85;
+
+export const MAX_FONT_SCALE = 1.3;
+
+export const FontScale = Schema.Finite.check(
+  Schema.isBetween({ minimum: MIN_FONT_SCALE, maximum: MAX_FONT_SCALE })
+);
+
+export const Settings = Schema.Struct({
+  theme: Theme,
+  sendShortcut: SendShortcut,
+  timestampFormat: TimestampFormat,
+  chatWidth: ChatWidth,
+  composerCollapsed: Schema.Boolean,
+  fontScale: FontScale,
+});
+
+export type Settings = typeof Settings.Type;
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: "dark",
+  sendShortcut: "enter",
+  timestampFormat: "relative",
+  chatWidth: "comfortable",
+  composerCollapsed: false,
+  fontScale: 1,
+};
+
+export const StoredSettings = Schema.Struct({
+  theme: Schema.optionalKey(Theme),
+  sendShortcut: Schema.optionalKey(SendShortcut),
+  timestampFormat: Schema.optionalKey(TimestampFormat),
+  chatWidth: Schema.optionalKey(ChatWidth),
+  composerCollapsed: Schema.optionalKey(Schema.Boolean),
+  fontScale: Schema.optionalKey(FontScale),
+});
+
+export type SettingsPatch = Partial<Settings>;
+
+export class SettingsWriteFailed extends Schema.TaggedError<SettingsWriteFailed>()(
+  "SettingsWriteFailed",
+  { reason: Schema.Literals(["storage", "encoding"]) }
+) {}
+
+export const settingsOf = (stored: typeof StoredSettings.Type): Settings => ({
+  ...DEFAULT_SETTINGS,
+  ...stored,
+});
+
+export const withPatch = (
+  settings: Settings,
+  patch: SettingsPatch
+): Settings => ({
+  ...settings,
+  ...patch,
+});
+
+export const DARK_CLASS = "dark";
+
+export const applyClientSettings = (
+  root: HTMLElement,
+  settings: Settings
+): void => {
+  root.classList.toggle(DARK_CLASS, settings.theme === "dark");
+  root.dataset.theme = settings.theme;
+  root.dataset.chatWidth = settings.chatWidth;
+  root.dataset.sendShortcut = settings.sendShortcut;
+  root.dataset.timestampFormat = settings.timestampFormat;
+  root.dataset.composerCollapsed = settings.composerCollapsed
+    ? "true"
+    : "false";
+  root.style.setProperty("--font-scale", String(settings.fontScale));
+  root.style.fontSize = `${String(settings.fontScale * 100)}%`;
+};
+
+export class ClientSettings extends Context.Service<
+  ClientSettings,
+  {
+    readonly get: Effect.Effect<Settings>;
+    update(patch: SettingsPatch): Effect.Effect<Settings, SettingsWriteFailed>;
+  }
+>()("cairn/web/domain/ClientSettings") {
+  static readonly layerNoDeps = Layer.effect(
+    ClientSettings,
+    Effect.gen(function* () {
+      const store = KeyValueStore.toSchemaStore(
+        yield* KeyValueStore.KeyValueStore,
+        StoredSettings
+      );
+
+      const read = store.get(CLIENT_SETTINGS_KEY).pipe(
+        Effect.map(
+          Option.match({ onNone: () => DEFAULT_SETTINGS, onSome: settingsOf })
+        ),
+        Effect.catchTags({
+          KeyValueStoreError: () => Effect.succeed(DEFAULT_SETTINGS),
+          SchemaError: () =>
+            Effect.logWarning(
+              "ClientSettings: the saved client settings did not decode; using the defaults"
+            ).pipe(Effect.as(DEFAULT_SETTINGS)),
+        })
+      );
+
+      const update = Effect.fn("ClientSettings.update")(function* (
+        patch: SettingsPatch
+      ) {
+        const next = withPatch(yield* read, patch);
+
+        yield* store.set(CLIENT_SETTINGS_KEY, next).pipe(
+          Effect.catchTags({
+            KeyValueStoreError: () =>
+              Effect.fail(new SettingsWriteFailed({ reason: "storage" })),
+            SchemaError: () =>
+              Effect.fail(new SettingsWriteFailed({ reason: "encoding" })),
+          })
+        );
+
+        return next;
+      });
+
+      return ClientSettings.of({ get: read, update });
+    })
+  );
+
+  static readonly layer = ClientSettings.layerNoDeps.pipe(
+    Layer.provide(ClientStorage)
+  );
+
+  static readonly layerTest = ClientSettings.layerNoDeps.pipe(
+    Layer.provide(KeyValueStore.layerMemory)
+  );
+}

@@ -3,13 +3,14 @@ import {
   ProviderAccount,
   RecordProbe,
 } from "@cairn/domain/aggregates/ProviderAccount";
-import { AccountId } from "@cairn/domain/Ids";
+import { AccountId, BRAIN_KEY } from "@cairn/domain/Ids";
 import { HttpUrl, ProviderKind, Title } from "@cairn/domain/Types";
 import type {
   CredentialSource,
   ModelSpec,
   ProviderAuthKind,
 } from "@cairn/domain/Types";
+import { SettingsView } from "@cairn/domain/views/SettingsView";
 import {
   descriptorOf,
   PROVIDER_DESCRIPTORS,
@@ -23,7 +24,16 @@ import {
   keyPrefixOf,
 } from "@cairn/harness/vault/CredentialVault";
 import type { ProviderSecret } from "@cairn/harness/vault/CredentialVault";
-import { DateTime, Effect, Option, Redacted, Result, Schema } from "effect";
+import {
+  DateTime,
+  Duration,
+  Effect,
+  Option,
+  Redacted,
+  Result,
+  Schedule,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 
 import { AuthGate } from "../auth/AuthGate.ts";
@@ -53,6 +63,10 @@ export const OAuthCallbackRequest = Schema.Struct({
   expiresAt: Schema.Int,
   label: Schema.optionalKey(Title),
 });
+
+const LISTED_POLL = Schedule.spaced("25 millis");
+
+const LISTED_TIMEOUT = Duration.seconds(5);
 
 const isKeyless = (provider: ProviderKind, apiKey: string): boolean => {
   const need = descriptorOf(provider).credential;
@@ -87,6 +101,28 @@ export const makeProviderRoutes = Effect.gen(function* () {
       })
     );
 
+  const listed = (accountId: AccountId) =>
+    access
+      .run(
+        Effect.gen(function* () {
+          const view = yield* SettingsView;
+
+          return yield* view.get(BRAIN_KEY);
+        })
+      )
+      .pipe(
+        Effect.map(
+          Option.exists((settings) =>
+            settings.providers.some(
+              (line) =>
+                line.accountId === accountId &&
+                line.account._tag === "Connected"
+            )
+          )
+        ),
+        Effect.orElseSucceed(() => false)
+      );
+
   const connect = Effect.fn("ProviderRoutes.connect")(function* (
     connection: Connection
   ) {
@@ -119,6 +155,11 @@ export const makeProviderRoutes = Effect.gen(function* () {
     if (!connection.probe) {
       return { accountId, health: "unknown", models: [] };
     }
+
+    yield* listed(accountId).pipe(
+      Effect.repeat({ until: Boolean, schedule: LISTED_POLL }),
+      Effect.timeoutOption(LISTED_TIMEOUT)
+    );
 
     const models = yield* probeModels(connection.provider);
     const health = models.length > 0 ? "ok" : "failing";

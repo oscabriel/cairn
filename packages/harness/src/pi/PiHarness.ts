@@ -108,10 +108,11 @@ export class CrashGuardLimit extends Context.Reference<Option.Option<number>>(
 
 const NO_GUARD: CodemodeGuardReport = { preserved: [], ended: [] };
 
-export class DefaultModel extends Context.Reference<Option.Option<ModelSpec>>(
-  "cairn/harness/pi/PiHarness/DefaultModel",
-  { defaultValue: () => Option.none() }
-) {}
+export class DefaultModel extends Context.Reference<
+  Effect.Effect<Option.Option<ModelSpec>>
+>("cairn/harness/pi/PiHarness/DefaultModel", {
+  defaultValue: () => Effect.succeedNone,
+}) {}
 
 export const workspaceCwd = (spec: ConversationSpec): Option.Option<string> => {
   const { workspace } = spec;
@@ -459,8 +460,10 @@ export class PiHarness extends Context.Service<
           return inherited;
         }
 
-        if (Option.isSome(defaultModel)) {
-          return Option.some(yield* models.modelRef(defaultModel.value));
+        const fallback = yield* defaultModel;
+
+        if (Option.isSome(fallback)) {
+          return Option.some(yield* models.modelRef(fallback.value));
         }
 
         return Option.none<ModelRef>();

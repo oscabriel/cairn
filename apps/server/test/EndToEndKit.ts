@@ -100,7 +100,11 @@ export const bootBrain = Effect.fnUntraced(function* (options: BrainOptions) {
     Layer.provide(
       Layer.succeed(
         DefaultModel,
-        options.defaultModel === false ? Option.none() : Option.some(FAUX_MODEL)
+        Effect.succeed(
+          options.defaultModel === false
+            ? Option.none()
+            : Option.some(FAUX_MODEL)
+        )
       )
     )
   );

@@ -110,6 +110,7 @@ describe("CredentialVault.layerFile", () => {
         expiresAt: Option.some(expiresAt),
         clientId: "cairn-brain",
         baseUrl: "https://executor.example",
+        connection: Option.none(),
       });
       yield* vault.setVapidKeys({
         publicKey: "BVapidPublic",

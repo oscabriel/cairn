@@ -20,6 +20,9 @@ export const ExecutorLinkRequest = Schema.Struct({
   ),
   expiresAt: Schema.optionalKey(Schema.Int),
   clientId: Schema.String.check(Schema.isMaxLength(512)),
+  connection: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
+  ),
 });
 
 const isHttpBase = (url: string): boolean =>
@@ -48,7 +51,7 @@ export const makeExecutorRoutes = Effect.gen(function* () {
         return refuse(
           400,
           "bad_request",
-          "Send { baseUrl, accessToken, clientId } with an optional refreshToken and expiresAt (epoch millis)."
+          "Send { baseUrl, accessToken, clientId } with an optional refreshToken, expiresAt (epoch millis) and connection."
         );
       }
 
@@ -66,6 +69,7 @@ export const makeExecutorRoutes = Effect.gen(function* () {
         ),
         clientId: grant.clientId,
         baseUrl: grant.baseUrl,
+        connection: Option.fromUndefinedOr(grant.connection),
       });
 
       yield* executor.disconnect;

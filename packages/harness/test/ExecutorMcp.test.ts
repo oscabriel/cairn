@@ -28,7 +28,11 @@ import {
   runExecutorTool,
 } from "../src/mcp/ExecutorDurableTools.ts";
 import type { EffectRunner } from "../src/mcp/ExecutorDurableTools.ts";
-import { ExecutorEndpoint, ExecutorMcp } from "../src/mcp/ExecutorMcp.ts";
+import {
+  EXECUTOR_AUTHORIZATION_SERVER_PATH,
+  ExecutorEndpoint,
+  ExecutorMcp,
+} from "../src/mcp/ExecutorMcp.ts";
 import type { JsonObject } from "../src/mcp/ExecutorMcp.ts";
 import { CredentialVault } from "../src/vault/CredentialVault.ts";
 
@@ -36,12 +40,24 @@ const GOOD_TOKEN = "executor-test-token-good";
 
 const WRONG_TOKEN = "executor-test-token-wrong";
 
+const ROTATED_TOKEN = "executor-test-token-rotated";
+
+const REFRESH_TOKEN = "executor-test-refresh-one";
+
+const rotatedRefreshToken = (renewals: number) =>
+  `executor-test-refresh-rotated-${String(renewals)}`;
+
+const TOKEN_LIFETIME_SECONDS = 3600;
+
 interface FakeState {
   readonly resumed: Set<string>;
   readonly calls: Array<string>;
   readonly cancelled: Array<unknown>;
   deletes: number;
   initializes: number;
+  renewals: number;
+  accepted: string;
+  refreshToken: string;
   malformed: boolean;
   failStatus: Option.Option<number>;
   onSlow: () => void;
@@ -162,12 +178,58 @@ const callResult = (state: FakeState, request: JsonRpcRequest) => {
   };
 };
 
+const renewalForm = async (req: IncomingMessage) =>
+  new URLSearchParams(await text(req));
+
+const answersSignIn = async (
+  state: FakeState,
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<boolean> => {
+  const origin = `http://${req.headers.host ?? ""}`;
+
+  if (req.url === EXECUTOR_AUTHORIZATION_SERVER_PATH) {
+    reply(res, 200, { token_endpoint: `${origin}/token` });
+    return true;
+  }
+
+  if (req.url !== "/token") {
+    return false;
+  }
+
+  const form = await renewalForm(req);
+  const expected = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: state.refreshToken,
+    client_id: "cairn-brain",
+    resource: `${origin}/mcp`,
+  });
+
+  if ([...expected].some(([name, value]) => form.get(name) !== value)) {
+    reply(res, 400, { error: "invalid_grant" });
+    return true;
+  }
+
+  state.renewals += 1;
+  state.refreshToken = rotatedRefreshToken(state.renewals);
+  reply(res, 200, {
+    access_token: state.accepted,
+    refresh_token: state.refreshToken,
+    expires_in: TOKEN_LIFETIME_SECONDS,
+  });
+  return true;
+};
+
 const handle = async (
   state: FakeState,
   req: IncomingMessage,
   res: ServerResponse
 ) => {
-  if (req.headers.authorization !== `Bearer ${GOOD_TOKEN}`) {
+  if (await answersSignIn(state, req, res)) {
+    return;
+  }
+
+  if (req.headers.authorization !== `Bearer ${state.accepted}`) {
     reply(res, 401, { error: "unauthorized" });
     return;
   }
@@ -270,6 +332,9 @@ const freshState = (): FakeState => ({
   cancelled: [],
   deletes: 0,
   initializes: 0,
+  renewals: 0,
+  accepted: GOOD_TOKEN,
+  refreshToken: REFRESH_TOKEN,
   malformed: false,
   failStatus: Option.none(),
   onSlow: Function.constVoid,
@@ -587,30 +652,58 @@ describe("Executor MCP client", () => {
   );
 });
 
-const endpointWith = (
-  grant: Option.Option<
-    Parameters<CredentialVault["Service"]["setExecutorGrant"]>[0]
-  >
-) =>
+type StoredGrant = Parameters<
+  CredentialVault["Service"]["setExecutorGrant"]
+>[0];
+
+const grantFor = (
+  url: string,
+  overrides: Partial<StoredGrant>
+): StoredGrant => ({
+  accessToken: Redacted.make(GOOD_TOKEN),
+  refreshToken: Option.some(Redacted.make(REFRESH_TOKEN)),
+  expiresAt: Option.none(),
+  clientId: "cairn-brain",
+  baseUrl: new URL(url).origin,
+  connection: Option.none(),
+  ...overrides,
+});
+
+const vaultLayers = ExecutorEndpoint.layerVault().pipe(
+  Layer.provideMerge(CredentialVault.layerMemory),
+  Layer.provideMerge(FetchHttpClient.layer)
+);
+
+const endpointWith = (grant: Option.Option<StoredGrant>) =>
   Effect.gen(function* () {
-    const context = yield* Layer.build(
-      ExecutorEndpoint.layerVault().pipe(
-        Layer.provideMerge(CredentialVault.layerMemory)
-      )
-    );
+    const context = yield* Layer.build(vaultLayers);
     const vault = Context.get(context, CredentialVault);
 
     if (Option.isSome(grant)) {
       yield* vault.setExecutorGrant(grant.value);
     }
 
-    return Context.get(context, ExecutorEndpoint);
+    return {
+      endpoint: Context.get(context, ExecutorEndpoint),
+      vault,
+    };
+  });
+
+const linkedMcp = (grant: StoredGrant) =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(
+      ExecutorMcp.layerNoDeps.pipe(Layer.provideMerge(vaultLayers))
+    );
+
+    yield* Context.get(context, CredentialVault).setExecutorGrant(grant);
+
+    return Context.get(context, ExecutorMcp);
   });
 
 describe("ExecutorEndpoint.layerVault", () => {
   it.effect("needs sign-in without a grant", () =>
     Effect.gen(function* () {
-      const endpoint = yield* endpointWith(Option.none());
+      const { endpoint } = yield* endpointWith(Option.none());
       const error = yield* Effect.flip(endpoint.connection);
 
       assert.strictEqual(error.reason._tag, "Unauthorized");
@@ -619,13 +712,14 @@ describe("ExecutorEndpoint.layerVault", () => {
 
   it.effect("builds the MCP URL and refuses an expired grant", () =>
     Effect.gen(function* () {
-      const endpoint = yield* endpointWith(
+      const { endpoint } = yield* endpointWith(
         Option.some({
           accessToken: Redacted.make(GOOD_TOKEN),
           refreshToken: Option.none(),
           expiresAt: Option.some(DateTime.makeUnsafe(1000)),
           clientId: "cairn-brain",
           baseUrl: "http://127.0.0.1:4400",
+          connection: Option.none(),
         })
       );
 
@@ -640,6 +734,98 @@ describe("ExecutorEndpoint.layerVault", () => {
 
       assert.strictEqual(error.reason._tag, "Unauthorized");
       assert.include(error.message, "expired");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "renews an expired grant, stores the rotated tokens and keeps the scoped connection",
+    () =>
+      Effect.gen(function* () {
+        const { state, url } = yield* fakeExecutor;
+        const { endpoint, vault } = yield* endpointWith(
+          Option.some(
+            grantFor(url, {
+              accessToken: Redacted.make(WRONG_TOKEN),
+              expiresAt: Option.some(DateTime.makeUnsafe(1000)),
+              connection: Option.some("conn-one"),
+            })
+          )
+        );
+
+        yield* TestClock.adjust("2 seconds");
+
+        const connection = yield* endpoint.connection;
+        const stored = Option.getOrThrow(yield* vault.executorGrant);
+
+        assert.deepStrictEqual(
+          {
+            url: connection.url,
+            token: Redacted.value(connection.token),
+            renewals: state.renewals,
+            refreshToken: Option.map(stored.refreshToken, Redacted.value),
+            expiresAt: Option.map(stored.expiresAt, DateTime.toEpochMillis),
+          },
+          {
+            url: `${url}?connection=conn-one`,
+            token: GOOD_TOKEN,
+            renewals: 1,
+            refreshToken: Option.some(rotatedRefreshToken(1)),
+            expiresAt: Option.some(2000 + TOKEN_LIFETIME_SECONDS * 1000),
+          }
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "renews a grant Executor refuses, and again when the token is replaced under a session",
+    () =>
+      Effect.gen(function* () {
+        const { state, url } = yield* fakeExecutor;
+        const mcp = yield* linkedMcp(
+          grantFor(url, { accessToken: Redacted.make(WRONG_TOKEN) })
+        );
+
+        const tools = yield* mcp.listTools;
+
+        state.accepted = ROTATED_TOKEN;
+
+        const found = yield* mcp.callTool("search", { query: "x" });
+
+        assert.deepStrictEqual(
+          {
+            tools: tools.length,
+            text: found.text,
+            renewals: state.renewals,
+          },
+          { tools: TOOLS.length, text: "found x", renewals: 2 }
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("needs sign-in when Executor refuses the renewal", () =>
+    Effect.gen(function* () {
+      const { state, url } = yield* fakeExecutor;
+      const mcp = yield* linkedMcp(
+        grantFor(url, {
+          accessToken: Redacted.make(WRONG_TOKEN),
+          refreshToken: Option.some(Redacted.make("executor-test-refresh-old")),
+        })
+      );
+
+      const error = yield* Effect.flip(mcp.listTools);
+
+      assert.deepStrictEqual(
+        {
+          reason: error.reason._tag,
+          renewals: state.renewals,
+          health: yield* mcp.healthCheck,
+        },
+        {
+          reason: "Unauthorized",
+          renewals: 0,
+          health: { status: "needs-sign-in", toolCount: Option.none() },
+        }
+      );
     }).pipe(Effect.scoped)
   );
 });

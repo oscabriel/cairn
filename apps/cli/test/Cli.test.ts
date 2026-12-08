@@ -5,7 +5,7 @@ import path from "node:path";
 import { AccountId } from "@cairn/domain/Ids";
 import type { ProviderSecret } from "@cairn/harness/vault/CredentialVault";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option, Redacted, Schedule, Schema } from "effect";
+import { DateTime, Effect, Option, Redacted, Schedule, Schema } from "effect";
 
 import { parseArgs } from "../src/Args.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from "../src/Cli.ts";
@@ -35,6 +35,10 @@ const OPENAI_KEY = "sk-cli-test-0123456789abcdefghijklmnop";
 const ENV_KEY = "sk-cli-env-9876543210zyxwvutsrqponmlk";
 
 const EXECUTOR_TOKEN = "executor-cli-test-token-0123456789abcdef";
+
+const EXECUTOR_REFRESH_TOKEN = "executor-cli-test-refresh-0123456789abcdef";
+
+const EXECUTOR_EXPIRES_AT = 4_102_444_800_000;
 
 const closedPort = Effect.callback<number>((resume) => {
   const probe = createServer();
@@ -522,7 +526,11 @@ describe("cairn pair, hosts and auth", () => {
         const server = yield* bootBrain(path.join(dir, "data"));
         const closed = yield* closedPort;
         const configDir = path.join(dir, "config");
-        const env = { HOME: dir, CAIRN_TEST_EXECUTOR_TOKEN: EXECUTOR_TOKEN };
+        const env = {
+          HOME: dir,
+          CAIRN_TEST_EXECUTOR_TOKEN: EXECUTOR_TOKEN,
+          CAIRN_TEST_EXECUTOR_REFRESH: EXECUTOR_REFRESH_TOKEN,
+        };
         const inConfig = (argv: ReadonlyArray<string>) =>
           cli([...argv, "--config-dir", configDir], env);
         const issued = yield* server.authGate.issuePairingCode();
@@ -569,6 +577,31 @@ describe("cairn pair, hosts and auth", () => {
         ]);
         const neither = yield* inConfig(["auth", "executor", executorUrl]);
         const grant = yield* server.vault.executorGrant;
+        const scoped = yield* inConfig([
+          "auth",
+          "executor",
+          executorUrl,
+          "--token-env",
+          "CAIRN_TEST_EXECUTOR_TOKEN",
+          "--refresh-token-env",
+          "CAIRN_TEST_EXECUTOR_REFRESH",
+          "--expires-at",
+          String(EXECUTOR_EXPIRES_AT),
+          "--connection",
+          "conn-one",
+          "--client-id",
+          "client-one",
+        ]);
+        const scopedGrant = yield* server.vault.executorGrant;
+        const badExpiry = yield* inConfig([
+          "auth",
+          "executor",
+          executorUrl,
+          "--token-env",
+          "CAIRN_TEST_EXECUTOR_TOKEN",
+          "--expires-at",
+          "soon",
+        ]);
         const anonymous = yield* cli(
           ["auth", "status", "--url", server.baseUrl],
           env
@@ -577,7 +610,7 @@ describe("cairn pair, hosts and auth", () => {
           ["auth", "status", "--url", `http://127.0.0.1:${String(closed)}`],
           env
         );
-        const printed = [byFlag, byPositional, byEnv, both, neither]
+        const printed = [byFlag, byPositional, byEnv, both, neither, scoped]
           .map((invocation) => invocation.text)
           .join("\n");
 
@@ -592,7 +625,17 @@ describe("cairn pair, hosts and auth", () => {
             found.baseUrl,
             Redacted.value(found.accessToken) === EXECUTOR_TOKEN,
           ]),
-          tokenPrinted: printed.includes(EXECUTOR_TOKEN),
+          scoped: scoped.code,
+          scopedGrant: Option.map(scopedGrant, (found) => ({
+            refreshed: Option.map(found.refreshToken, Redacted.value),
+            expiresAt: Option.map(found.expiresAt, DateTime.toEpochMillis),
+            connection: found.connection,
+            clientId: found.clientId,
+          })),
+          badExpiry: badExpiry.code,
+          tokenPrinted:
+            printed.includes(EXECUTOR_TOKEN) ||
+            printed.includes(EXECUTOR_REFRESH_TOKEN),
           anonymous: [
             anonymous.code,
             anonymous.err.some((line) => line.includes("answered 401")),
@@ -612,6 +655,14 @@ describe("cairn pair, hosts and auth", () => {
           both: EXIT_USAGE,
           neither: EXIT_USAGE,
           grant: Option.some([executorUrl, true]),
+          scoped: EXIT_OK,
+          scopedGrant: Option.some({
+            refreshed: Option.some(EXECUTOR_REFRESH_TOKEN),
+            expiresAt: Option.some(EXECUTOR_EXPIRES_AT),
+            connection: Option.some("conn-one"),
+            clientId: "client-one",
+          }),
+          badExpiry: EXIT_USAGE,
           tokenPrinted: false,
           anonymous: [EXIT_FAILED, true],
           unreachable: [EXIT_FAILED, true],

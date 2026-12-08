@@ -41,6 +41,9 @@ export const AUTH_SPEC: ArgSpec = {
     "client-id",
     "token",
     "token-env",
+    "refresh-token-env",
+    "expires-at",
+    "connection",
   ],
   switches: ["probe"],
 };
@@ -77,6 +80,11 @@ export const ExecutorStatus = Schema.Struct({
   toolCount: Schema.NullOr(Schema.Finite),
   baseUrl: Schema.optionalKey(Schema.String),
 });
+
+const EpochMillis = Schema.NumberFromString.check(
+  Schema.isInt(),
+  Schema.isGreaterThan(0)
+);
 
 const isProviderKind = Schema.is(ProviderKind);
 
@@ -298,6 +306,17 @@ const linkExecutor = Effect.fn("AuthCommands.linkExecutor")(function* (
     "token-env",
     positionalAt(parsed, 2)
   );
+  const refreshToken = yield* Effect.transposeOption(
+    Option.map(optionOf(parsed, "refresh-token-env"), (name) =>
+      readSecretEnv(name, parsed.command)
+    )
+  );
+  const expiresAt = yield* decodeOption(
+    parsed,
+    "expires-at",
+    EpochMillis,
+    "a time in epoch milliseconds"
+  );
   const linked = yield* postJson(
     target,
     "/api/executor/link",
@@ -308,6 +327,11 @@ const linkExecutor = Effect.fn("AuthCommands.linkExecutor")(function* (
         optionOf(parsed, "client-id"),
         () => DEFAULT_EXECUTOR_CLIENT_ID
       ),
+      refreshToken: Option.getOrUndefined(
+        Option.map(refreshToken, Redacted.value)
+      ),
+      expiresAt: Option.getOrUndefined(expiresAt),
+      connection: Option.getOrUndefined(optionOf(parsed, "connection")),
     },
     "linking Executor",
     ExecutorStatus

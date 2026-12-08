@@ -17,9 +17,15 @@ import {
 import { McpClient, McpProtocol } from "effect/ai";
 import type { McpClientError, McpSchema } from "effect/ai";
 import { Base64 } from "effect/encoding";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import { CredentialVault } from "../vault/CredentialVault.ts";
+import type { ExecutorGrantSecret } from "../vault/CredentialVault.ts";
 
 export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   "Unauthorized",
@@ -151,17 +157,60 @@ export interface ExecutorConnection {
 
 export const EXECUTOR_MCP_PATH = "/mcp";
 
-const unauthorized = (operation: ExecutorOperation, detail: string) =>
+export const EXECUTOR_AUTHORIZATION_SERVER_PATH =
+  "/.well-known/oauth-authorization-server";
+
+const AuthorizationServer = Schema.Struct({ token_endpoint: Schema.String });
+
+const RenewedTokens = Schema.Struct({
+  access_token: Schema.String,
+  refresh_token: Schema.optionalKey(Schema.String),
+  expires_in: Schema.optionalKey(Schema.Finite),
+});
+
+const unauthorized = (
+  operation: ExecutorOperation,
+  detail: string,
+  status: Option.Option<number> = Option.none()
+) =>
   new ExecutorMcpError({
     message: `Executor ${operation} needs sign-in: ${detail} Sign in to Executor again from Settings.`,
     operation,
-    reason: new Unauthorized({ status: Option.none(), detail }),
+    reason: new Unauthorized({ status, detail }),
   });
+
+const unreachable = (operation: ExecutorOperation, detail: string) =>
+  new ExecutorMcpError({
+    message: `Executor ${operation} failed: ${detail} Retry once it is back.`,
+    operation,
+    reason: new Unreachable({ detail }),
+  });
+
+const connectionWith = (
+  mcpPath: string,
+  grant: ExecutorGrantSecret
+): ExecutorConnection => {
+  const url = new URL(mcpPath, grant.baseUrl);
+
+  if (Option.isSome(grant.connection)) {
+    url.searchParams.set("connection", grant.connection.value);
+  }
+
+  return { url: url.toString(), token: grant.accessToken };
+};
+
+const isRefused = (error: ExecutorMcpError): boolean =>
+  error.reason._tag === "Unauthorized" &&
+  Option.contains(error.reason.status, 401);
 
 export class ExecutorEndpoint extends Context.Service<
   ExecutorEndpoint,
   {
     readonly connection: Effect.Effect<ExecutorConnection, ExecutorMcpError>;
+    readonly renewed: Effect.Effect<
+      Option.Option<ExecutorConnection>,
+      ExecutorMcpError
+    >;
   }
 >()("cairn/harness/mcp/ExecutorMcp/ExecutorEndpoint") {
   static readonly layerVault = (mcpPath: string = EXECUTOR_MCP_PATH) =>
@@ -169,46 +218,166 @@ export class ExecutorEndpoint extends Context.Service<
       ExecutorEndpoint,
       Effect.gen(function* () {
         const vault = yield* CredentialVault;
+        const http = yield* HttpClient.HttpClient;
 
-        const connection = Effect.gen(function* () {
-          const grant = yield* vault.executorGrant;
+        const renew = Effect.fnUntraced(function* (
+          grant: ExecutorGrantSecret,
+          refreshToken: Redacted.Redacted
+        ) {
+          const server = yield* http
+            .execute(
+              HttpClientRequest.get(
+                new URL(
+                  EXECUTOR_AUTHORIZATION_SERVER_PATH,
+                  grant.baseUrl
+                ).toString()
+              ).pipe(HttpClientRequest.acceptJson)
+            )
+            .pipe(
+              Effect.flatMap(
+                HttpClientResponse.schemaBodyJson(AuthorizationServer)
+              ),
+              Effect.mapError(() =>
+                unreachable(
+                  "connect",
+                  "Executor did not say where to renew the grant."
+                )
+              )
+            );
 
-          if (Option.isNone(grant)) {
-            return yield* unauthorized(
+          const response = yield* http
+            .execute(
+              HttpClientRequest.post(server.token_endpoint).pipe(
+                HttpClientRequest.acceptJson,
+                HttpClientRequest.bodyUrlParams({
+                  grant_type: "refresh_token",
+                  refresh_token: Redacted.value(refreshToken),
+                  client_id: grant.clientId,
+                  resource: new URL(mcpPath, grant.baseUrl).toString(),
+                })
+              )
+            )
+            .pipe(
+              Effect.mapError(() =>
+                unreachable(
+                  "connect",
+                  "Executor did not answer the grant's renewal."
+                )
+              )
+            );
+
+          if (response.status >= 500) {
+            return yield* unreachable(
               "connect",
-              "the brain holds no Executor grant."
+              `Executor answered HTTP ${String(response.status)} to the grant's renewal.`
             );
           }
 
+          if (response.status !== 200) {
+            return yield* unauthorized(
+              "connect",
+              "Executor refused to renew the grant.",
+              Option.some(response.status)
+            );
+          }
+
+          const tokens = yield* HttpClientResponse.schemaBodyJson(
+            RenewedTokens
+          )(response).pipe(
+            Effect.mapError(
+              () =>
+                new ExecutorMcpError({
+                  message:
+                    "Executor connect failed: the grant's renewal was not an OAuth token response.",
+                  operation: "connect",
+                  reason: new ProtocolError({
+                    detail: "malformed token response",
+                  }),
+                })
+            )
+          );
+
           const now = yield* DateTime.now;
 
-          const expired = Option.match(grant.value.expiresAt, {
-            onNone: () => false,
-            onSome: (expiresAt) =>
-              DateTime.isGreaterThanOrEqualTo(now, expiresAt),
-          });
+          const next: ExecutorGrantSecret = {
+            ...grant,
+            accessToken: Redacted.make(tokens.access_token),
+            refreshToken: Option.some(
+              tokens.refresh_token === undefined
+                ? refreshToken
+                : Redacted.make(tokens.refresh_token)
+            ),
+            expiresAt: Option.map(
+              Option.fromUndefinedOr(tokens.expires_in),
+              (seconds) => DateTime.add(now, { seconds })
+            ),
+          };
 
-          if (expired) {
+          yield* vault
+            .setExecutorGrant(next)
+            .pipe(
+              Effect.mapError(() =>
+                unreachable(
+                  "connect",
+                  "the brain could not store the renewed grant."
+                )
+              )
+            );
+
+          return connectionWith(mcpPath, next);
+        });
+
+        const held = Effect.flatMap(
+          vault.executorGrant,
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                unauthorized("connect", "the brain holds no Executor grant.")
+              ),
+            onSome: (grant) => Effect.succeed(grant),
+          })
+        );
+
+        const connection = Effect.gen(function* () {
+          const grant = yield* held;
+          const now = yield* DateTime.now;
+
+          const expired = Option.exists(grant.expiresAt, (expiresAt) =>
+            DateTime.isGreaterThanOrEqualTo(now, expiresAt)
+          );
+
+          if (!expired) {
+            return connectionWith(mcpPath, grant);
+          }
+
+          if (Option.isNone(grant.refreshToken)) {
             return yield* unauthorized(
               "connect",
               "the Executor grant has expired."
             );
           }
 
-          return {
-            url: new URL(mcpPath, grant.value.baseUrl).toString(),
-            token: grant.value.accessToken,
-          };
+          return yield* renew(grant, grant.refreshToken.value);
         });
 
-        return ExecutorEndpoint.of({ connection });
+        const renewed = Effect.flatMap(held, (grant) =>
+          Option.match(grant.refreshToken, {
+            onNone: () => Effect.succeedNone,
+            onSome: (refreshToken) => Effect.asSome(renew(grant, refreshToken)),
+          })
+        );
+
+        return ExecutorEndpoint.of({ connection, renewed });
       })
     );
 
   static readonly layerStatic = (connection: ExecutorConnection) =>
     Layer.succeed(
       ExecutorEndpoint,
-      ExecutorEndpoint.of({ connection: Effect.succeed(connection) })
+      ExecutorEndpoint.of({
+        connection: Effect.succeed(connection),
+        renewed: Effect.succeedNone,
+      })
     );
 }
 
@@ -391,8 +560,9 @@ export class ExecutorMcp extends Context.Service<
 
       const close = (session: Session) => Scope.close(session.scope, Exit.void);
 
-      const connect = Effect.gen(function* () {
-        const connection = yield* endpoint.connection;
+      const open = Effect.fnUntraced(function* (
+        connection: ExecutorConnection
+      ) {
         const scope = yield* Scope.fork(layerScope);
 
         const opened = yield* Effect.gen(function* () {
@@ -426,6 +596,20 @@ export class ExecutorMcp extends Context.Service<
 
         return opened;
       });
+
+      const connect = Effect.flatMap(endpoint.connection, (connection) =>
+        open(connection).pipe(
+          Effect.catchIf(isRefused, (refused) =>
+            Effect.flatMap(
+              endpoint.renewed,
+              Option.match({
+                onNone: () => Effect.fail(refused),
+                onSome: open,
+              })
+            )
+          )
+        )
+      );
 
       const session = SynchronizedRef.modifyEffect(current, (existing) =>
         Option.match(existing, {
@@ -506,7 +690,22 @@ export class ExecutorMcp extends Context.Service<
         options: CallOptions = {}
       ): Effect.Effect<ExecutorToolResult, ExecutorMcpError> =>
         abortable(
-          callOnce(name, args, options.timeout ?? settings.requestTimeout),
+          callOnce(name, args, options.timeout ?? settings.requestTimeout).pipe(
+            Effect.catchIf(isRefused, (refused) =>
+              Effect.flatMap(
+                endpoint.renewed,
+                Option.match({
+                  onNone: () => Effect.fail(refused),
+                  onSome: () =>
+                    callOnce(
+                      name,
+                      args,
+                      options.timeout ?? settings.requestTimeout
+                    ),
+                })
+              )
+            )
+          ),
           Option.fromUndefinedOr(options.signal)
         ).pipe(
           Effect.withSpan("ExecutorMcp.callTool", {

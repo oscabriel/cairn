@@ -57,6 +57,7 @@ export const ExecutorGrantSecret = Schema.Struct({
   expiresAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromMillis),
   clientId: Schema.String,
   baseUrl: Schema.String,
+  connection: Schema.OptionFromOptionalKey(Schema.String),
 });
 
 export type ExecutorGrantSecret = typeof ExecutorGrantSecret.Type;

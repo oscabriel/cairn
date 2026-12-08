@@ -467,58 +467,61 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       )
     );
 
-    const rail = h.nav
-      .attrs({ "data-slot": "rail", "aria-label": "Brains and projects" })
-      .class(
-        "flex w-[52px] shrink-0 flex-col items-center gap-(--space-2) overflow-y-auto bg-surface-rail py-(--space-3)"
-      )
-      .children(
-        BrainSwitcherNoDeps(h, {
-          props: {
-            brains: props.brains,
-            activeBrainId: Option.some(props.brainId),
-          },
-          onEmit: {
-            Selected: ({ brainId }) =>
-              ShellFrameMessage.SelectedBrain({ brainId }),
-            AddBrain: () => ShellFrameMessage.AskedAddBrain(),
-            Reconnect: ({ brainId }) =>
-              ShellFrameMessage.AskedReconnect({ brainId }),
-            Remove: ({ brainId }) => ShellFrameMessage.AskedRemove({ brainId }),
-          },
-        }),
-        h.div.attr("aria-hidden", "true").class("my-1 h-px w-6 bg-stroke-2"),
-        h.ul
-          .attr("aria-label", "Projects")
-          .class("flex flex-col items-center gap-(--space-2)")
-          .children(
-            folders.map((row) =>
-              railBubble(
-                h,
-                row,
-                Option.exists(
-                  active,
-                  (shown) => shown.projectId === row.projectId
-                ) &&
-                  props.route._tag !== "Settings" &&
-                  props.route._tag !== "Usage"
-              )
-            )
-          ),
-        IconButton(
-          h,
-          {
-            ...buttonDefaults<ShellFrameMessage>(),
-            variant: "ghost",
-            size: "small",
-            onPress: Option.some(
-              ShellFrameMessage.ChangedOverlay({ overlay: "add-project" })
-            ),
-          },
-          "Add project",
-          Icon(h, "FolderPlus", "small")
+    const railIn = (placement: "desktop" | "drawer") =>
+      h.nav
+        .attrs({ "data-slot": "rail", "aria-label": "Brains and projects" })
+        .class(
+          "flex w-[52px] shrink-0 flex-col items-center gap-(--space-2) overflow-y-auto bg-surface-rail py-(--space-3)"
         )
-      );
+        .children(
+          BrainSwitcherNoDeps(h, {
+            key: `brain-switcher:${placement}`,
+            props: {
+              brains: props.brains,
+              activeBrainId: Option.some(props.brainId),
+            },
+            onEmit: {
+              Selected: ({ brainId }) =>
+                ShellFrameMessage.SelectedBrain({ brainId }),
+              AddBrain: () => ShellFrameMessage.AskedAddBrain(),
+              Reconnect: ({ brainId }) =>
+                ShellFrameMessage.AskedReconnect({ brainId }),
+              Remove: ({ brainId }) =>
+                ShellFrameMessage.AskedRemove({ brainId }),
+            },
+          }),
+          h.div.attr("aria-hidden", "true").class("my-1 h-px w-6 bg-stroke-2"),
+          h.ul
+            .attr("aria-label", "Projects")
+            .class("flex flex-col items-center gap-(--space-2)")
+            .children(
+              folders.map((row) =>
+                railBubble(
+                  h,
+                  row,
+                  Option.exists(
+                    active,
+                    (shown) => shown.projectId === row.projectId
+                  ) &&
+                    props.route._tag !== "Settings" &&
+                    props.route._tag !== "Usage"
+                )
+              )
+            ),
+          IconButton(
+            h,
+            {
+              ...buttonDefaults<ShellFrameMessage>(),
+              variant: "ghost",
+              size: "small",
+              onPress: Option.some(
+                ShellFrameMessage.ChangedOverlay({ overlay: "add-project" })
+              ),
+            },
+            "Add project",
+            Icon(h, "FolderPlus", "small")
+          )
+        );
 
     const threadList = h.aside
       .attrs({ "data-slot": "sidebar", "aria-label": "Project threads" })
@@ -804,7 +807,10 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       .attrs({ "data-slot": "shell", "data-brain": props.brainId })
       .class("flex h-dvh min-h-0 w-full bg-surface-frame text-ink-1")
       .children(
-        h.div.key("shell-rail-desktop").class("hidden md:flex").children(rail),
+        h.div
+          .key("shell-rail-desktop")
+          .class("hidden md:flex")
+          .children(railIn("desktop")),
         h.div
           .key("shell-inset-window")
           .class(
@@ -824,7 +830,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               )
               .children(
                 model.drawerOpen &&
-                  h.div.class("flex md:hidden").children(rail),
+                  h.div.class("flex md:hidden").children(railIn("drawer")),
                 threadList
               ),
             h.div

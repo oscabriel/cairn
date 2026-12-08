@@ -562,6 +562,26 @@ describe("several brains", () => {
     })
   );
 
+  it.effect("opens the phone drawer with a rail of its own", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ShellFrameNoDeps,
+        shellProps(BRAIN_A, [ATTIC, CELLAR])
+      );
+
+      s.loaded("sidebar", ATTIC_SIDEBAR)
+        .click(button("Open menu"))
+        .expect(slot("drawer"))
+        .toHaveAttributes({ "data-open": "true" })
+        .childEmit(
+          BrainSwitcherNoDeps,
+          "brain-switcher:drawer",
+          BrainSwitcherEvents.Selected({ brainId: BRAIN_B })
+        )
+        .emitted(ShellFrameEvents.SelectedBrain({ brainId: BRAIN_B }));
+    })
+  );
+
   it.effect("shows each brain's own projects and connection mark", () =>
     Effect.gen(function* () {
       const brains = [ATTIC, lineOf(BRAIN_B, "Cellar", "reconnecting")];
@@ -580,6 +600,7 @@ describe("several brains", () => {
         .toBeAbsent()
         .childEmit(
           BrainSwitcherNoDeps,
+          "brain-switcher:desktop",
           BrainSwitcherEvents.Selected({ brainId: BRAIN_B })
         )
         .emitted(ShellFrameEvents.SelectedBrain({ brainId: BRAIN_B }));

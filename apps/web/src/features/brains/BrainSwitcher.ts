@@ -10,7 +10,9 @@ import {
   TYPE,
   WEIGHT_STRONG,
   classNames,
+  FEEDBACK_MOTION,
   FOCUS_RING,
+  PRESS_FEEDBACK,
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import { ActionMenu, menuAction } from "../../kit/Menu.ts";
@@ -72,13 +74,15 @@ export type BrainBubbleProps = typeof BrainBubbleProps.Type;
 
 const bubbleClass = (active: boolean): string =>
   classNames(
-    "relative flex size-10 shrink-0 items-center justify-center rounded-(--radius-medium) border text-ink-1",
-    TYPE.ui,
+    "relative flex size-9 shrink-0 items-center justify-center rounded-[9px] text-ink-1",
+    TYPE.small,
     WEIGHT_STRONG,
     FOCUS_RING,
+    FEEDBACK_MOTION,
+    PRESS_FEEDBACK,
     active
-      ? "border-accent bg-select-3"
-      : "border-stroke-1 bg-surface-raised hover:bg-select-1"
+      ? "bg-select-3 text-ink-1"
+      : "bg-select-1 text-ink-2 hover:bg-select-2 hover:text-ink-1"
   );
 
 export const bubbleView = <Msg>(
@@ -232,7 +236,7 @@ const removeConfirm = (h: Html.H<BrainSwitcherMessage>, brain: BrainLine) =>
       "aria-label": `Remove ${brain.name} from this browser?`,
     })
     .class(
-      "absolute top-0 left-full z-(--layer-sheet) ms-(--space-2) flex w-56 flex-col gap-(--space-2) rounded-(--radius-medium) border border-stroke-2 bg-surface-raised p-(--space-2) text-ink-1",
+      "absolute top-0 left-full z-(--layer-sheet) ms-(--space-2) flex w-56 flex-col gap-(--space-2) rounded-(--radius-medium) bg-surface-overlay p-(--space-3) text-ink-1 shadow-(--elevation-3)",
       TYPE.small
     )
     .children(

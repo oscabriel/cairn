@@ -175,7 +175,7 @@ export const PairFormNoDeps = PairFormDef.make({
         h.div
           .attrs({ "data-slot": "brain-probe", role: "status" })
           .class(
-            "flex flex-col gap-(--space-2) rounded-(--radius-small) border border-stroke-1 bg-surface-sunken p-(--space-3)"
+            "flex flex-col gap-(--space-2) rounded-(--radius-medium) bg-select-1 p-(--space-3)"
           )
           .children(
             RecordLines(h, [
@@ -193,7 +193,7 @@ export const PairFormNoDeps = PairFormDef.make({
           hint: Option.some(
             probe.descriptor.authMode === LOCAL_AUTH_MODE
               ? "This brain trusts its network. Leave the code empty to connect directly."
-              : "Six characters from the brain's Settings, Devices, Pair new device."
+              : "Six characters. For a first device, run cairn pair --uri on the brain's machine; on an already paired browser, open Settings, Devices, Pair new device."
           ),
           isDisabled: pairing,
         }),
@@ -237,6 +237,7 @@ export const PairFormNoDeps = PairFormDef.make({
       )
       .children(
         found,
+        h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
         Option.isSome(model.error) &&
           h.p
             .attr("role", "alert")

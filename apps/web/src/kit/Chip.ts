@@ -8,6 +8,7 @@ import {
   FEEDBACK_MOTION,
   FOCUS_RING,
   HIT_TARGET,
+  PRESS_FEEDBACK,
   TYPE,
   WEIGHT_MEDIUM,
 } from "./Classes.ts";
@@ -15,16 +16,17 @@ import type { Tone } from "./Tone.ts";
 import { TONE_TEXT, TONE_WASH } from "./Tone.ts";
 
 const BASE = classNames(
-  "inline-flex max-w-full min-w-0 shrink-0 items-center gap-(--space-1) rounded-(--radius-small) px-(--space-2) py-(--space-0-5)",
+  "inline-flex max-w-full min-w-0 shrink-0 items-center gap-(--space-1-5) rounded-(--radius-small) px-(--space-2) py-(--space-1)",
   TYPE.small,
   WEIGHT_MEDIUM
 );
 
 const TOGGLE = classNames(
-  "cursor-pointer border border-stroke-2 text-ink-2 not-aria-pressed:hover:bg-select-1 data-hover:bg-select-1 aria-pressed:border-stroke-focus aria-pressed:bg-accent-wash aria-pressed:text-ink-1",
+  "cursor-pointer bg-select-1 text-ink-2 not-aria-pressed:hover:bg-select-2 not-aria-pressed:hover:text-ink-1 data-hover:bg-select-2 aria-pressed:bg-select-3 aria-pressed:text-ink-1",
   HIT_TARGET,
   FOCUS_RING,
-  FEEDBACK_MOTION
+  FEEDBACK_MOTION,
+  PRESS_FEEDBACK
 );
 
 export const chipClass = (tone: Tone): string =>

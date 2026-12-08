@@ -15,7 +15,9 @@ import { CountBadge } from "../../kit/Badge.ts";
 import { Banner } from "../../kit/Banner.ts";
 import { Button, IconButton, buttonDefaults } from "../../kit/Button.ts";
 import {
+  FEEDBACK_MOTION,
   FOCUS_RING,
+  PRESS_FEEDBACK,
   TYPE,
   WEIGHT_MEDIUM,
   WEIGHT_STRONG,
@@ -262,11 +264,15 @@ const railBubble = (
       })
       .class(
         classNames(
-          "relative flex size-10 items-center justify-center rounded-(--radius-medium) text-ink-1",
-          TYPE.ui,
+          "relative flex size-[34px] items-center justify-center rounded-[9px]",
+          TYPE.small,
           WEIGHT_STRONG,
           FOCUS_RING,
-          active ? "bg-select-3" : "bg-surface-raised hover:bg-select-1"
+          FEEDBACK_MOTION,
+          PRESS_FEEDBACK,
+          active
+            ? "bg-accent-fill text-accent-ink shadow-sm"
+            : "bg-select-1 text-ink-2 hover:bg-select-2 hover:text-ink-1"
         )
       )
       .on(
@@ -274,17 +280,19 @@ const railBubble = (
         ShellFrameMessage.ClickedProject({ projectId: row.projectId })
       )
       .children(
-        active &&
-          h.span
-            .attr("aria-hidden", "true")
-            .class(
-              "absolute top-2 bottom-2 -left-2 w-1 rounded-(--radius-round) bg-accent"
-            ),
         brainInitials(row.title),
-        row.pendingRequests > 0 &&
-          h.span
-            .class("absolute -top-1 -right-1")
-            .children(CountBadge(h, "waiting", row.pendingRequests))
+        row.pendingRequests > 0
+          ? h.span
+              .class(
+                "absolute -top-1 -right-1 rounded-(--radius-round) ring-2 ring-surface-frame"
+              )
+              .children(CountBadge(h, "waiting", row.pendingRequests))
+          : row.liveCount > 0 &&
+              h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  "absolute -right-0.5 -bottom-0.5 size-2 rounded-(--radius-round) bg-tone-working ring-2 ring-surface-frame"
+                )
       )
   );
 
@@ -293,21 +301,35 @@ const footerLink = (
   label: string,
   icon: IconName,
   message: ShellFrameMessage,
-  hint: Option.Option<string>
+  hint: Option.Option<string>,
+  active = false
 ) =>
   h.button
-    .attrs({ type: "button", "data-slot": "footer-link" })
+    .attrs({
+      type: "button",
+      "data-slot": "footer-link",
+      "aria-current": active ? "page" : undefined,
+    })
     .class(
-      "flex w-full items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1-5) text-ink-2 hover:bg-sidebar-row-hover",
-      TYPE.ui,
-      FOCUS_RING
+      classNames(
+        "flex h-[30px] w-full items-center gap-(--space-2) rounded-[7px] px-2",
+        TYPE.small,
+        FOCUS_RING,
+        FEEDBACK_MOTION,
+        PRESS_FEEDBACK,
+        active
+          ? classNames("bg-select-3 text-ink-1", WEIGHT_MEDIUM)
+          : "text-ink-2 hover:bg-sidebar-row-hover hover:text-ink-1"
+      )
     )
     .on("click", message)
     .children(
       Icon(h, icon, "small"),
       h.span.class("flex-1 text-start").children(label),
       Option.isSome(hint) &&
-        h.kbd.class("text-ink-3", TYPE.micro).children(hint.value)
+        h.kbd
+          .class("font-(family-name:--font-code) text-ink-3", TYPE.micro)
+          .children(hint.value)
     );
 
 const connectionMark = (
@@ -448,7 +470,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     const rail = h.nav
       .attrs({ "data-slot": "rail", "aria-label": "Brains and projects" })
       .class(
-        "flex w-16 shrink-0 flex-col items-center gap-(--space-3) overflow-y-auto border-r border-stroke-1 bg-surface-rail py-(--space-3)"
+        "flex w-[52px] shrink-0 flex-col items-center gap-(--space-2) overflow-y-auto bg-surface-rail py-(--space-3)"
       )
       .children(
         BrainSwitcherNoDeps(h, {
@@ -465,7 +487,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             Remove: ({ brainId }) => ShellFrameMessage.AskedRemove({ brainId }),
           },
         }),
-        h.hr.class("w-8 border-stroke-1"),
+        h.div.attr("aria-hidden", "true").class("my-1 h-px w-6 bg-stroke-2"),
         h.ul
           .attr("aria-label", "Projects")
           .class("flex flex-col items-center gap-(--space-2)")
@@ -477,7 +499,9 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 Option.exists(
                   active,
                   (shown) => shown.projectId === row.projectId
-                )
+                ) &&
+                  props.route._tag !== "Settings" &&
+                  props.route._tag !== "Usage"
               )
             )
           ),
@@ -486,37 +510,54 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
           {
             ...buttonDefaults<ShellFrameMessage>(),
             variant: "ghost",
+            size: "small",
             onPress: Option.some(
               ShellFrameMessage.ChangedOverlay({ overlay: "add-project" })
             ),
           },
           "Add project",
-          Icon(h, "FolderPlus")
+          Icon(h, "FolderPlus", "small")
         )
       );
 
     const threadList = h.aside
       .attrs({ "data-slot": "sidebar", "aria-label": "Project threads" })
       .class(
-        "flex w-72 shrink-0 flex-col gap-(--space-3) overflow-y-auto border-r border-stroke-1 bg-surface-sidebar p-(--space-2)"
+        "flex w-64 shrink-0 flex-col gap-(--space-2) overflow-y-auto border-r border-stroke-1 bg-surface-sidebar p-2"
       )
       .children(
-        h.p
-          .class("px-(--space-2) text-ink-3", TYPE.micro, WEIGHT_MEDIUM)
-          .children(brainName),
+        h.div
+          .class("flex items-center justify-between px-1.5 pt-1")
+          .children(
+            h.span
+              .class("inline-flex items-center gap-1.5 text-ink-3", TYPE.micro)
+              .children(
+                h.span
+                  .attr("aria-hidden", "true")
+                  .class(
+                    "inline-block size-1.5 rounded-(--radius-round)",
+                    Option.exists(brain, (line) => line.state === "live")
+                      ? "bg-tone-done"
+                      : "bg-tone-waiting"
+                  ),
+                brainName
+              )
+          ),
         AsyncResult.match(h.queries.sidebar, {
           onInitial: () =>
-            h.p.class("px-(--space-2) text-ink-3").children("Loading projects"),
+            h.p
+              .class("px-2 text-ink-3", TYPE.small)
+              .children("Loading projects"),
           onFailure: () =>
             h.p
               .attr("role", "alert")
-              .class("px-(--space-2) text-tone-failed")
+              .class("px-2 text-tone-failed", TYPE.small)
               .children("The projects could not be read."),
           onSuccess: () =>
             Option.match(active, {
               onNone: () =>
                 h.p
-                  .class("px-(--space-2) text-ink-3", TYPE.small)
+                  .class("px-2 text-ink-3", TYPE.small)
                   .children("No projects yet."),
               onSome: (row) =>
                 ProjectThreadsNoDeps(h, {
@@ -533,10 +574,16 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             }),
         }),
         h.div
-          .class(
-            "mt-auto flex flex-col gap-(--space-0-5) border-t border-stroke-1 pt-(--space-2)"
-          )
+          .class("mt-auto flex flex-col gap-0.5 border-t border-stroke-1 pt-2")
           .children(
+            footerLink(
+              h,
+              "Scratch",
+              "SquareTerminal",
+              ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
+              Option.some(scratchShortcutHint(userAgentOf())),
+              props.overlay === "scratch"
+            ),
             footerLink(
               h,
               "Usage",
@@ -544,7 +591,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               ShellFrameMessage.Navigated({
                 path: formatRoute(Route.Usage({ brainId: props.brainId })),
               }),
-              Option.none()
+              Option.none(),
+              props.route._tag === "Usage"
             ),
             footerLink(
               h,
@@ -553,14 +601,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               ShellFrameMessage.Navigated({
                 path: formatRoute(Route.Settings({ brainId: props.brainId })),
               }),
-              Option.none()
-            ),
-            footerLink(
-              h,
-              "Scratch",
-              "SquareTerminal",
-              ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
-              Option.some(scratchShortcutHint(userAgentOf()))
+              Option.none(),
+              props.route._tag === "Settings"
             )
           )
       );
@@ -760,54 +802,70 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
 
     return h.div
       .attrs({ "data-slot": "shell", "data-brain": props.brainId })
-      .class("flex h-dvh min-h-0 w-full bg-surface-ground text-ink-1")
+      .class("flex h-dvh min-h-0 w-full bg-surface-frame text-ink-1")
       .children(
+        h.div.key("shell-rail-desktop").class("hidden md:flex").children(rail),
         h.div
-          .key("shell-drawer")
-          .attrs({
-            "data-slot": "drawer",
-            "data-open": model.drawerOpen ? "true" : "false",
-          })
+          .key("shell-inset-window")
           .class(
-            model.drawerOpen
-              ? "fixed inset-y-0 left-0 z-(--layer-sheet) flex md:static md:z-auto"
-              : "hidden md:flex"
+            "flex min-h-0 min-w-0 flex-1 overflow-hidden bg-surface-ground md:my-2 md:mr-2 md:rounded-xl md:shadow-(--elevation-1)"
           )
-          .children(rail, threadList),
-        h.div
-          .key("shell-column")
-          .class("flex min-h-0 min-w-0 flex-1 flex-col")
           .children(
-            h.header
-              .key("shell-mobile-header")
+            h.div
+              .key("shell-drawer")
+              .attrs({
+                "data-slot": "drawer",
+                "data-open": model.drawerOpen ? "true" : "false",
+              })
               .class(
-                "flex items-center gap-(--space-2) border-b border-stroke-1 px-(--space-2) py-(--space-1) md:hidden"
+                model.drawerOpen
+                  ? "fixed inset-y-0 left-0 z-(--layer-sheet) flex shadow-(--elevation-3) md:static md:z-auto md:shadow-none"
+                  : "hidden md:flex"
               )
               .children(
-                IconButton(
-                  h,
-                  {
-                    ...buttonDefaults<ShellFrameMessage>(),
-                    variant: "ghost",
-                    onPress: Option.some(ShellFrameMessage.ToggledDrawer()),
-                  },
-                  "Open menu",
-                  Icon(h, "Menu")
-                ),
-                h.span
-                  .class("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM)
-                  .children(
-                    Option.match(active, {
-                      onNone: () => brainName,
-                      onSome: (row) => `${brainName} / ${row.title}`,
-                    })
-                  )
+                model.drawerOpen &&
+                  h.div.class("flex md:hidden").children(rail),
+                threadList
               ),
             h.div
-              .key("shell-connection-mark")
-              .class("contents")
-              .children(connectionMark(h, brain)),
-            h.div.key("shell-main").class("flex min-h-0 flex-1").children(main)
+              .key("shell-column")
+              .class("flex min-h-0 min-w-0 flex-1 flex-col bg-surface-ground")
+              .children(
+                h.header
+                  .key("shell-mobile-header")
+                  .class(
+                    "flex h-12 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 px-(--space-2) md:hidden"
+                  )
+                  .children(
+                    IconButton(
+                      h,
+                      {
+                        ...buttonDefaults<ShellFrameMessage>(),
+                        variant: "ghost",
+                        size: "small",
+                        onPress: Option.some(ShellFrameMessage.ToggledDrawer()),
+                      },
+                      "Open menu",
+                      Icon(h, "Menu", "small")
+                    ),
+                    h.span
+                      .class("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM)
+                      .children(
+                        Option.match(active, {
+                          onNone: () => brainName,
+                          onSome: (row) => `${brainName} / ${row.title}`,
+                        })
+                      )
+                  ),
+                h.div
+                  .key("shell-connection-mark")
+                  .class("contents")
+                  .children(connectionMark(h, brain)),
+                h.div
+                  .key("shell-main")
+                  .class("flex min-h-0 flex-1")
+                  .children(main)
+              )
           ),
         h.div
           .key("shell-scrim")

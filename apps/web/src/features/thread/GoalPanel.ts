@@ -124,7 +124,7 @@ const criterionRow = (
       "data-state": criterion.state,
     })
     .class(
-      "flex flex-col gap-(--space-2) rounded-(--radius-small) border border-stroke-1 bg-surface-raised p-(--space-3)"
+      "flex flex-col gap-(--space-2) rounded-(--radius-medium) bg-select-1 p-(--space-3)"
     )
     .children(
       h.div.class("flex flex-wrap items-center gap-(--space-2)").children(

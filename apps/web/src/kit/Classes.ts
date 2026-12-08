@@ -32,10 +32,13 @@ export const HIT_TARGET =
 export const HIT_HEIGHT = "pointer-coarse:min-h-(--hit-target)";
 
 export const FEEDBACK_MOTION =
-  "transition-[background-color,color,border-color,opacity] duration-(--duration-feedback) ease-(--ease-motion)";
+  "transition-[background-color,color,border-color,opacity,transform] duration-(--duration-feedback) ease-(--ease-motion)";
+
+export const PRESS_FEEDBACK =
+  "active:not-disabled:not-aria-disabled:scale-[0.97]";
 
 export const DISABLED =
-  "aria-disabled:cursor-not-allowed aria-disabled:opacity-50 disabled:cursor-not-allowed disabled:opacity-50";
+  "aria-disabled:cursor-not-allowed aria-disabled:opacity-45 disabled:cursor-not-allowed disabled:opacity-45";
 
 export type ClassPart = string | false;
 

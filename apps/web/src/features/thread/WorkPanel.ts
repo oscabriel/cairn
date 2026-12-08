@@ -255,7 +255,7 @@ const workflowCard = (
     .key(step.workflowId)
     .attrs({ "data-slot": "workflow", "data-workflow": step.workflowId })
     .class(
-      "flex flex-col gap-(--space-2) rounded-(--radius-small) border border-stroke-1 bg-surface-raised p-(--space-3)"
+      "flex flex-col gap-(--space-2) rounded-(--radius-medium) bg-select-1 p-(--space-3)"
     )
     .children(
       h.div

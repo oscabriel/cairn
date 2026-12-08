@@ -10,6 +10,7 @@ import {
   FEEDBACK_MOTION,
   FOCUS_RING,
   HIT_TARGET,
+  PRESS_FEEDBACK,
   TYPE,
   WEIGHT_MEDIUM,
 } from "./Classes.ts";
@@ -20,34 +21,34 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 export type ButtonSize = "regular" | "small";
 
 const BASE =
-  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-(--radius-small) border aria-busy:cursor-progress aria-busy:opacity-100!";
+  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-(--radius-small) border border-transparent aria-busy:cursor-progress aria-busy:opacity-100!";
 
 const VARIANT: Readonly<Record<ButtonVariant, string>> = {
   primary:
-    "border-transparent bg-accent-fill text-accent-ink not-aria-disabled:hover:bg-accent-fill/90 data-hover:bg-accent-fill/90",
+    "bg-accent-fill text-accent-ink not-aria-disabled:hover:opacity-90 data-hover:opacity-90",
   secondary:
-    "border-stroke-2 bg-select-1 text-ink-1 not-aria-disabled:hover:bg-select-2 data-hover:bg-select-2 aria-pressed:bg-select-3 aria-pressed:border-stroke-focus",
+    "bg-select-2 text-ink-1 not-aria-disabled:hover:bg-select-3 data-hover:bg-select-3 aria-pressed:bg-select-4",
   ghost:
-    "border-transparent text-ink-2 not-aria-disabled:hover:bg-select-1 not-aria-disabled:hover:text-ink-1 data-hover:bg-select-1 data-hover:text-ink-1 aria-pressed:bg-select-3 aria-pressed:text-ink-1",
+    "text-ink-2 not-aria-disabled:hover:bg-select-1 not-aria-disabled:hover:text-ink-1 data-hover:bg-select-1 data-hover:text-ink-1 aria-pressed:bg-select-3 aria-pressed:text-ink-1",
   danger:
-    "border-stroke-2 bg-tone-failed-wash text-tone-failed not-aria-disabled:hover:border-tone-failed data-hover:border-tone-failed",
+    "bg-tone-failed-wash text-tone-failed not-aria-disabled:hover:bg-tone-failed not-aria-disabled:hover:text-white data-hover:bg-tone-failed data-hover:text-white",
 };
 
 const SIZE: Readonly<Record<ButtonSize, string>> = {
   regular: classNames(
-    "h-9 gap-(--space-2) px-(--space-3)",
+    "h-8 gap-(--space-1-5) px-(--space-3)",
     TYPE.ui,
     WEIGHT_MEDIUM
   ),
   small: classNames(
-    "h-7 gap-(--space-1-5) px-(--space-2)",
+    "h-7 gap-(--space-1-5) px-(--space-2-5,0.625rem)",
     TYPE.small,
     WEIGHT_MEDIUM
   ),
 };
 
 const SQUARE: Readonly<Record<ButtonSize, string>> = {
-  regular: "w-9 px-0",
+  regular: "w-8 px-0",
   small: "w-7 px-0",
 };
 
@@ -59,6 +60,7 @@ export const buttonClass = (variant: ButtonVariant, size: ButtonSize): string =>
     HIT_TARGET,
     FOCUS_RING,
     FEEDBACK_MOTION,
+    PRESS_FEEDBACK,
     DISABLED
   );
 
@@ -84,8 +86,8 @@ export const buttonDefaults = <Msg, R = never>(): ButtonConfig<Msg, R> => ({
   element: Option.none(),
 });
 
-const kitButton = <Msg, R>(h: Html.H<Msg>, config: ButtonConfig<Msg, R>) => {
-  const base = KitButton(h, {
+const kitButton = <Msg, R>(h: Html.H<Msg>, config: ButtonConfig<Msg, R>) =>
+  KitButton(h, {
     element: Option.getOrUndefined(config.element),
     props: {
       disabled: config.isDisabled || config.isBusy,
@@ -101,9 +103,6 @@ const kitButton = <Msg, R>(h: Html.H<Msg>, config: ButtonConfig<Msg, R>) => {
     "aria-busy": config.isBusy ? "true" : undefined,
     "aria-label": Option.getOrUndefined(config.label),
   });
-
-  return base;
-};
 
 const busyGlyph = <Msg>(h: Html.H<Msg>, size: ButtonSize) =>
   StatusGlyph(h, "busy", size === "small" ? "small" : "regular");

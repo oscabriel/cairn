@@ -3,6 +3,7 @@ import { RequestId } from "@cairn/domain/Ports";
 import {
   DEFAULT_PERMISSION_MODE,
   DEFAULT_WARN_PERCENT,
+  ModelSpec,
   PermissionMode,
   Permissions,
 } from "@cairn/domain/Types";
@@ -12,9 +13,10 @@ import { Html } from "effect/ui/html";
 
 import { SendShortcut } from "../../domain/ClientSettings.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
-import { Chip } from "../../kit/Chip.ts";
 import {
   classNames,
+  FEEDBACK_MOTION,
+  FOCUS_RING,
   FOCUS_WITHIN_RING,
   TYPE,
   WEIGHT_MEDIUM,
@@ -29,6 +31,7 @@ import {
   modeWord,
   PERMISSION_MODES,
 } from "../Describe.ts";
+import { ModelPickerNoDeps } from "../models/ModelPicker.ts";
 
 export const ComposerTarget = UiSchema.TaggedEnum({
   Thread: {
@@ -47,6 +50,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { text: Schema.String },
   PressedSend: {},
   PickedMode: { value: Schema.String },
+  PickedModel: { spec: Schema.Option(ModelSpec) },
   ClickedStop: {},
   MintedRequest: { requestId: Schema.String },
   MintedThread: { threadId: Schema.String },
@@ -78,6 +82,7 @@ export type ComposerProps = typeof ComposerProps.Type;
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   heroMode: PermissionMode,
+  heroModel: Schema.Option(ModelSpec),
   error: Schema.Option(Schema.String),
   inFlight: Schema.Boolean,
   requestId: Schema.Option(Schema.String),
@@ -187,7 +192,7 @@ const handleMinted = ComposerDef.update("MintedThread", ($, { threadId }) => {
         threadId: minted,
         launch: {
           title: Option.none(),
-          model: Option.none(),
+          model: $.model.heroModel,
           workspace: { _tag: "ProjectCheckout", branch: Option.none() },
           modeCeiling: DEFAULT_PERMISSION_MODE,
           permissions: { mode: $.model.heroMode, allow: [] },
@@ -317,10 +322,29 @@ const SHORTCUT_HINT: Readonly<Record<SendShortcut, string>> = {
   "mod-enter": "Ctrl+Enter or Cmd+Enter sends",
 };
 
+const isModelSpec = Schema.is(ModelSpec);
+
+const selectedModelOf = (
+  target: ComposerTarget,
+  heroModel: Option.Option<ModelSpec>,
+  modelLabel: string
+): Option.Option<string> => {
+  if (target._tag === "Hero") {
+    return heroModel;
+  }
+
+  if (isModelSpec(modelLabel)) {
+    return Option.some(modelLabel);
+  }
+
+  return Option.none();
+};
+
 export const ComposerNoDeps = ComposerDef.make({
   init: () => ({
     draft: "",
     heroMode: DEFAULT_PERMISSION_MODE,
+    heroModel: Option.none(),
     error: Option.none(),
     inFlight: false,
     requestId: Option.none(),
@@ -337,6 +361,7 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedSend: handleSend,
     MintedRequest: proceed,
     PickedMode: handleMode,
+    PickedModel: ($, { spec }) => $.evolve({ heroModel: spec }),
     ClickedStop: handleStop,
     MintedThread: handleMinted,
     LaunchedThread: handleLaunched,
@@ -349,7 +374,8 @@ export const ComposerNoDeps = ComposerDef.make({
   view: (h, model) => {
     const { target } = h.props;
     const sending = model.inFlight;
-    const hintId = `composer-hint-${composerScope(target)}`;
+    const scope = composerScope(target);
+    const hintId = `composer-hint-${scope}`;
     const stopping = h.isRunning(CairnUi.RequestStop);
     const mode =
       target._tag === "Thread" ? target.permissions.mode : model.heroMode;
@@ -358,12 +384,17 @@ export const ComposerNoDeps = ComposerDef.make({
         ? modesUnder(target.modeCeiling)
         : PERMISSION_MODES;
     const working = target._tag === "Thread" && target.working;
+    const selectedModel = selectedModelOf(
+      target,
+      model.heroModel,
+      h.props.modelLabel
+    );
 
     return h.form
       .attrs({ "data-slot": "composer", "aria-label": "Composer" })
       .class(
         classNames(
-          "flex flex-col gap-(--space-2) rounded-(--radius-medium) border border-stroke-2 bg-surface-raised p-(--space-2)",
+          "relative flex flex-col gap-1 rounded-(--radius-large) bg-surface-raised p-2 shadow-(--elevation-2)",
           FOCUS_WITHIN_RING
         )
       )
@@ -374,10 +405,10 @@ export const ComposerNoDeps = ComposerDef.make({
             "aria-label": "Message",
             "aria-describedby": hintId,
             placeholder: h.props.placeholder,
-            rows: "3",
+            rows: "2",
           })
           .class(
-            "min-h-16 w-full resize-none bg-transparent px-(--space-2) py-(--space-1) text-ink-1 outline-none placeholder:text-ink-3",
+            "min-h-12 w-full resize-none bg-transparent px-2.5 pt-1.5 pb-1 text-ink-1 outline-none placeholder:text-ink-3",
             TYPE.body
           )
           .value(model.draft)
@@ -387,84 +418,114 @@ export const ComposerNoDeps = ComposerDef.make({
           .on("keydown", sendKey(h.props.sendShortcut), {
             preventDefault: true,
           }),
-        h.div.class("flex flex-wrap items-center gap-(--space-2)").children(
-          Chip(h, "accent", {
-            glyph: Option.some(Icon(h, "Bot", "small")),
-            label: h.props.modelLabel,
-            count: Option.none(),
-          }),
-          h.span
-            .attr("data-slot", "workspace-label")
-            .class(
-              "inline-flex min-w-0 items-center gap-(--space-1) text-ink-3",
-              TYPE.small
-            )
-            .children(
-              Icon(h, "GitBranch", "small"),
-              h.span.class("truncate").children(h.props.workspaceLabel)
-            ),
-          h.label
-            .class(
-              "inline-flex items-center gap-(--space-1) text-ink-2",
-              TYPE.small,
-              WEIGHT_MEDIUM
-            )
-            .children(
-              "Mode",
-              h.select
-                .attrs({ "aria-label": "Permission mode", name: "mode" })
+        h.div
+          .class("flex items-center justify-between gap-2 px-1 pt-0.5")
+          .children(
+            h.div.class("flex min-w-0 flex-1 items-center gap-1").children(
+              ModelPickerNoDeps(h, {
+                key: `model:${scope}`,
+                props: {
+                  selected: selectedModel,
+                  fallbackLabel: h.props.modelLabel,
+                  triggerLabel: "Choose model",
+                  placement: "up",
+                  showThinking: true,
+                  excludeBridge: false,
+                  allowClear: target._tag === "Hero",
+                  readOnlyNote:
+                    target._tag === "Thread"
+                      ? Option.some(
+                          "A thread keeps its model once started. Refresh the project thread or change Default model in Settings."
+                        )
+                      : Option.none(),
+                },
+                onEmit: {
+                  Selected: ({ spec }) => ComposerMessage.PickedModel({ spec }),
+                },
+              }),
+              h.label
                 .class(
-                  "rounded-(--radius-small) border border-stroke-2 bg-surface-sunken px-(--space-1) py-(--space-0-5) text-ink-1",
-                  TYPE.small
-                )
-                .value(mode)
-                .on("change", ({ value }) =>
-                  ComposerMessage.PickedMode({ value })
-                )
-                .children(
-                  modes.map((option) =>
-                    h.option
-                      .key(option)
-                      .attr("value", option)
-                      .selected(option === mode)
-                      .children(modeWord(option))
+                  classNames(
+                    "inline-flex h-7 shrink-0 items-center gap-1 rounded-(--radius-small) px-1.5 text-ink-2 hover:bg-select-1 hover:text-ink-1",
+                    TYPE.small,
+                    WEIGHT_MEDIUM,
+                    FEEDBACK_MOTION
                   )
                 )
+                .children(
+                  Icon(h, "LockOpen", "small"),
+                  h.select
+                    .attrs({ "aria-label": "Permission mode", name: "mode" })
+                    .class(
+                      classNames(
+                        "cursor-pointer bg-transparent pr-1 text-ink-2 outline-none hover:text-ink-1",
+                        TYPE.small,
+                        FOCUS_RING
+                      )
+                    )
+                    .value(mode)
+                    .on("change", ({ value }) =>
+                      ComposerMessage.PickedMode({ value })
+                    )
+                    .children(
+                      modes.map((option) =>
+                        h.option
+                          .key(option)
+                          .attr("value", option)
+                          .selected(option === mode)
+                          .class("bg-surface-overlay text-ink-1")
+                          .children(modeWord(option))
+                      )
+                    )
+                ),
+              h.span
+                .attr("data-slot", "workspace-label")
+                .class(
+                  "hidden min-w-0 items-center gap-1 px-1.5 font-(family-name:--font-code) text-ink-3 sm:inline-flex",
+                  TYPE.micro
+                )
+                .children(
+                  Icon(h, "GitBranch", "small"),
+                  h.span.class("truncate").children(h.props.workspaceLabel)
+                )
             ),
-          h.span
-            .attr("id", hintId)
-            .class("ms-auto text-ink-3", TYPE.micro)
-            .children(SHORTCUT_HINT[h.props.sendShortcut]),
-          working &&
-            Button(
-              h,
-              {
-                ...buttonDefaults<ComposerMessage>(),
-                size: "small",
-                variant: "danger",
-                isBusy: stopping,
-                isDisabled: target._tag === "Thread" && target.stopRequested,
-                onPress: Option.some(ComposerMessage.ClickedStop()),
-              },
-              ["Stop"]
-            ),
-          Button(
-            h,
-            {
-              ...buttonDefaults<ComposerMessage>(),
-              size: "small",
-              variant: "primary",
-              isBusy: sending,
-              isDisabled: model.draft.trim() === "" || sending,
-              onPress: Option.some(ComposerMessage.PressedSend()),
-            },
-            ["Send"]
-          )
-        ),
+            h.span
+              .attr("id", hintId)
+              .class("sr-only")
+              .children(SHORTCUT_HINT[h.props.sendShortcut]),
+            h.div.class("flex shrink-0 items-center gap-1.5").children(
+              working &&
+                Button(
+                  h,
+                  {
+                    ...buttonDefaults<ComposerMessage>(),
+                    size: "small",
+                    variant: "danger",
+                    isBusy: stopping,
+                    isDisabled:
+                      target._tag === "Thread" && target.stopRequested,
+                    onPress: Option.some(ComposerMessage.ClickedStop()),
+                  },
+                  [Icon(h, "Square", "small"), "Stop"]
+                ),
+              Button(
+                h,
+                {
+                  ...buttonDefaults<ComposerMessage>(),
+                  size: "small",
+                  variant: "primary",
+                  isBusy: sending,
+                  isDisabled: model.draft.trim() === "" || sending,
+                  onPress: Option.some(ComposerMessage.PressedSend()),
+                },
+                ["Send"]
+              )
+            )
+          ),
         Option.isSome(model.error) &&
           h.p
             .attr("role", "alert")
-            .class("text-tone-failed", TYPE.small)
+            .class("px-2 pt-1 text-tone-failed", TYPE.small)
             .children(model.error.value)
       );
   },

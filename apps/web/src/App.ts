@@ -294,11 +294,11 @@ const offlineScreen = (
 ) =>
   h.div
     .attrs({ "data-slot": "brain-offline" })
-    .class("flex h-dvh w-full bg-surface-ground text-ink-1")
+    .class("flex h-dvh w-full bg-surface-frame text-ink-1")
     .children(
       h.nav
         .class(
-          "flex w-16 shrink-0 flex-col items-center border-r border-stroke-1 bg-surface-rail py-(--space-3)"
+          "flex w-[52px] shrink-0 flex-col items-center bg-surface-rail py-(--space-3)"
         )
         .children(
           BrainSwitcherNoDeps(h, {
@@ -315,51 +315,53 @@ const offlineScreen = (
         ),
       h.main
         .class(
-          "m-auto flex w-full max-w-md flex-col gap-(--space-3) p-(--space-6)"
+          "flex flex-1 flex-col items-center justify-center bg-surface-ground p-(--space-6) md:my-2 md:mr-2 md:rounded-xl md:shadow-(--elevation-1)"
         )
         .children(
-          Option.match(brain, {
-            onNone: () =>
-              model.connectionsKnown
-                ? notPaired(h)
-                : [
-                    h.p
-                      .attrs({
-                        "data-slot": "brain-connecting",
-                        role: "status",
-                      })
-                      .class("text-ink-3", TYPE.ui)
-                      .children("Connecting to this brain"),
-                  ],
-            onSome: (line) => [
-              h.h1
-                .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
-                .children(line.name),
-              Banner(h, {
-                tone: line.state === "offline" ? "failed" : "waiting",
-                mark: Option.some(
-                  line.state === "connecting" || line.state === "reconnecting"
-                    ? "busy"
-                    : "warning"
-                ),
-                title: connectionWord(line.state),
-                detail: Option.map(line.problem, connectionProblemText),
-                actions: [
-                  Button(
-                    h,
-                    {
-                      ...buttonDefaults<AppMessage>(),
-                      size: "small",
-                      onPress: Option.some(
-                        AppMessage.AskedReconnect({ brainId: line.brainId })
-                      ),
-                    },
-                    ["Reconnect"]
+          h.div.class("flex w-full max-w-md flex-col gap-(--space-3)").children(
+            Option.match(brain, {
+              onNone: () =>
+                model.connectionsKnown
+                  ? notPaired(h)
+                  : [
+                      h.p
+                        .attrs({
+                          "data-slot": "brain-connecting",
+                          role: "status",
+                        })
+                        .class("text-ink-3", TYPE.ui)
+                        .children("Connecting to this brain"),
+                    ],
+              onSome: (line) => [
+                h.h1
+                  .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
+                  .children(line.name),
+                Banner(h, {
+                  tone: line.state === "offline" ? "failed" : "waiting",
+                  mark: Option.some(
+                    line.state === "connecting" || line.state === "reconnecting"
+                      ? "busy"
+                      : "warning"
                   ),
-                ],
-              }),
-            ],
-          })
+                  title: connectionWord(line.state),
+                  detail: Option.map(line.problem, connectionProblemText),
+                  actions: [
+                    Button(
+                      h,
+                      {
+                        ...buttonDefaults<AppMessage>(),
+                        size: "small",
+                        onPress: Option.some(
+                          AppMessage.AskedReconnect({ brainId: line.brainId })
+                        ),
+                      },
+                      ["Reconnect"]
+                    ),
+                  ],
+                }),
+              ],
+            })
+          )
         )
     );
 

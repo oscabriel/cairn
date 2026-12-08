@@ -202,7 +202,7 @@ export const OnboardingWizardNoDeps = Html.component({
         h.section
           .attr("aria-label", STEP_TITLE[step._tag])
           .class(
-            "flex flex-col gap-(--space-4) rounded-(--radius-large) border border-stroke-1 bg-surface-raised p-(--space-4)"
+            "flex flex-col gap-(--space-4) rounded-(--radius-large) bg-surface-ground p-(--space-5) shadow-(--elevation-2)"
           )
           .children(body)
       );

@@ -44,7 +44,7 @@ export const MENU_POSITIONER_CLASS =
   "m-0 overflow-visible border-0 bg-transparent p-0 z-(--layer-popover)";
 
 export const MENU_POPUP_CLASS =
-  "flex max-w-[calc(100vw-2rem)] min-w-[min(12rem,calc(100vw-2rem))] flex-col rounded-(--radius-medium) border border-stroke-1 bg-surface-overlay p-(--space-1) text-ink-1 outline-none origin-(--transform-origin) transition-opacity duration-(--duration-feedback) data-starting-style:opacity-0 data-ending-style:opacity-0";
+  "flex max-w-[calc(100vw-2rem)] min-w-[min(12rem,calc(100vw-2rem))] flex-col rounded-(--radius-medium) bg-surface-overlay p-(--space-1) text-ink-1 shadow-(--elevation-3) outline-none origin-(--transform-origin) transition-[opacity,transform] duration-(--duration-feedback) ease-(--ease-motion) data-starting-style:opacity-0 data-starting-style:scale-[0.96] data-ending-style:opacity-0 data-ending-style:scale-[0.96]";
 
 const MENU_ITEM_BASE = classNames(
   "flex min-h-8 w-full cursor-pointer select-none items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1) text-start outline-none data-highlighted:bg-select-2 data-disabled:cursor-not-allowed data-disabled:opacity-50",
@@ -95,7 +95,7 @@ export const ActionMenu = <Msg>(
               })
               .class(
                 buttonClass(config.trigger.variant, config.trigger.size),
-                config.trigger.size === "small" ? "w-7 px-0" : "w-9 px-0"
+                config.trigger.size === "small" ? "w-7 px-0" : "w-8 px-0"
               ),
           })
           .children(Icon(h, config.trigger.icon)),

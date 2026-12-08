@@ -12,7 +12,7 @@ import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
 import { ToggleChip } from "../../kit/Chip.ts";
 import { TYPE, WEIGHT_MEDIUM, WEIGHT_STRONG } from "../../kit/Classes.ts";
-import { Icon } from "../../kit/Icons.ts";
+import { Icon, ProviderMark } from "../../kit/Icons.ts";
 import { SCRIM_CLASS } from "../../kit/Sheet.ts";
 import { LoadEarlierTranscript } from "../../queries/BrainCommands.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
@@ -29,6 +29,7 @@ import {
 import { update as listUpdate } from "../../timeline/list/Update.ts";
 import { measuredList } from "../../timeline/list/View.ts";
 import { commandFailureText, runFailureText, titleOr } from "../Describe.ts";
+import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
 import { ComposerNoDeps, ComposerTarget } from "./Composer.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
@@ -222,18 +223,17 @@ const ROLE_LABEL: Readonly<Record<TranscriptItem["role"], string>> = {
 };
 
 const ROW_CLASS: Readonly<Record<TranscriptItem["role"], string>> = {
-  user: "ms-auto max-w-[85%] rounded-(--radius-medium) bg-select-2 px-(--space-3) py-(--space-2) text-ink-1",
-  brain_input:
-    "rounded-(--radius-small) border border-dashed border-stroke-1 px-(--space-3) py-(--space-1) text-ink-3",
+  user: "ms-auto max-w-[82%] rounded-[14px_14px_4px_14px] bg-select-2 px-3.5 py-2.5 text-ink-1",
+  brain_input: "rounded-(--radius-medium) bg-select-1 px-3 py-2 text-ink-2",
   notice:
-    "rounded-(--radius-small) bg-tone-waiting-wash px-(--space-3) py-(--space-1) text-ink-2",
-  note: "px-(--space-3) py-(--space-1) text-ink-3",
-  assistant: "px-(--space-1) py-(--space-2) text-ink-1",
+    "rounded-(--radius-small) bg-tone-waiting-wash px-3 py-1.5 text-ink-2",
+  note: "px-3 py-1 text-ink-3",
+  assistant: "px-0.5 py-1.5 text-ink-1",
   tool_result:
-    "rounded-(--radius-small) bg-surface-sunken px-(--space-3) py-(--space-1) text-ink-2",
-  compaction: "px-(--space-3) py-(--space-1) text-ink-3",
-  reset: "px-(--space-3) py-(--space-1) text-ink-3",
-  other: "px-(--space-3) py-(--space-1) text-ink-3",
+    "rounded-(--radius-small) bg-surface-sunken px-3 py-1.5 font-(family-name:--font-code) text-ink-2",
+  compaction: "px-3 py-1 text-ink-3",
+  reset: "px-3 py-1 text-ink-3",
+  other: "px-3 py-1 text-ink-3",
 };
 
 const entryView = (h: Html.H<ThreadViewMessage>, item: TranscriptItem) =>
@@ -387,8 +387,8 @@ const panelBody = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) => {
         "aria-label": title,
       })
       .class(
-        "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex max-h-[85%] flex-col gap-(--space-3) overflow-y-auto rounded-t-(--radius-large) border-t border-stroke-2 bg-surface-overlay p-(--space-4)",
-        "lg:static lg:z-auto lg:max-h-none lg:w-[22rem] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:bg-surface-raised"
+        "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex max-h-[85%] flex-col gap-(--space-3) overflow-y-auto rounded-t-(--radius-large) bg-surface-overlay p-(--space-4) shadow-(--elevation-3)",
+        "lg:static lg:z-auto lg:max-h-none lg:w-[20rem] lg:shrink-0 lg:rounded-none lg:border-l lg:border-stroke-1 lg:bg-surface-panel lg:shadow-none"
       )
       .children(
         h.div.class("flex items-center justify-between").children(
@@ -492,14 +492,34 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         shown.workspace._tag !== "ScratchDir"
     );
 
+    const parsedModel = Option.flatMap(thread, (shown) =>
+      Option.map(shown.model, parseModelSpec)
+    );
+    const parentId = Option.flatMap(thread, (shown) =>
+      Option.map(shown.lineage, (lineage) => lineage.parentThreadId)
+    );
+
     const header = h.header
       .class(
-        "flex flex-wrap items-center gap-(--space-2) border-b border-stroke-1 px-(--space-4) py-(--space-2)"
+        "flex h-12 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 px-(--space-4)"
       )
       .children(
+        Option.isSome(parentId) &&
+          Button(
+            h,
+            {
+              ...buttonDefaults<ThreadViewMessage>(),
+              variant: "ghost",
+              size: "small",
+              onPress: Option.some(
+                ThreadViewMessage.OpenedThread({ threadId: parentId.value })
+              ),
+            },
+            [Icon(h, "CornerUpLeft", "small"), "Parent"]
+          ),
         h.h1
           .class(
-            "min-w-0 flex-1 truncate text-ink-1",
+            "min-w-0 truncate tracking-[-0.01em] text-ink-1",
             TYPE.title,
             WEIGHT_STRONG
           )
@@ -510,80 +530,96 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
             })
           ),
         Option.isSome(thread) && StatusBadge(h, runStatus(thread.value)),
-        Option.isSome(goal) &&
-          ToggleChip(
+        h.div.class("ms-auto flex shrink-0 items-center gap-1.5").children(
+          Option.isSome(parentId) &&
+            Option.isSome(parsedModel) &&
+            h.span
+              .class(
+                "hidden items-center gap-1.5 px-1.5 text-ink-3 sm:inline-flex",
+                TYPE.small
+              )
+              .children(
+                ProviderMark(h, parsedModel.value.spec, "small"),
+                h.span.children(parsedModel.value.shortName)
+              ),
+          Option.isSome(goal) &&
+            ToggleChip(
+              h,
+              {
+                isPressed: props.panel === "goal",
+                onPress: Option.some(
+                  ThreadViewMessage.ClickedPanel({ panel: "goal" })
+                ),
+              },
+              {
+                glyph: Option.some(Icon(h, "Target", "small")),
+                label: "Goal",
+                count: Option.some(goal.value.met),
+              }
+            ),
+          Button(
             h,
             {
-              isPressed: props.panel === "goal",
+              ...buttonDefaults<ThreadViewMessage>(),
+              variant: "ghost",
+              size: "small",
+              isPressed: Option.some(props.panel === "work"),
               onPress: Option.some(
-                ThreadViewMessage.ClickedPanel({ panel: "goal" })
+                ThreadViewMessage.ClickedPanel({ panel: "work" })
               ),
             },
-            {
-              glyph: Option.some(Icon(h, "Target", "small")),
-              label: "Goal",
-              count: Option.some(goal.value.met),
-            }
+            [Icon(h, "PanelRight", "small"), "Work"]
           ),
-        Button(
-          h,
-          {
-            ...buttonDefaults<ThreadViewMessage>(),
-            variant: "ghost",
-            size: "small",
-            isPressed: Option.some(props.panel === "work"),
-            onPress: Option.some(
-              ThreadViewMessage.ClickedPanel({ panel: "work" })
-            ),
-          },
-          [Icon(h, "PanelRight", "small"), "Work"]
-        ),
-        canRefresh &&
-          (model.confirmingRefresh
-            ? h.span
-                .attrs({ role: "group", "aria-label": "Refresh this thread?" })
-                .class("inline-flex items-center gap-(--space-1)")
-                .children(
-                  h.span
-                    .class("text-ink-2", TYPE.small)
-                    .children("Start a fresh project thread?"),
-                  Button(
-                    h,
-                    {
-                      ...buttonDefaults<ThreadViewMessage>(),
-                      variant: "ghost",
-                      size: "small",
-                      onPress: Option.some(
-                        ThreadViewMessage.CancelledRefresh()
-                      ),
-                    },
-                    ["Cancel"]
-                  ),
-                  Button(
-                    h,
-                    {
-                      ...buttonDefaults<ThreadViewMessage>(),
-                      variant: "primary",
-                      size: "small",
-                      onPress: Option.some(
-                        ThreadViewMessage.ConfirmedRefresh()
-                      ),
-                    },
-                    ["Refresh"]
+          canRefresh &&
+            (model.confirmingRefresh
+              ? h.span
+                  .attrs({
+                    role: "group",
+                    "aria-label": "Refresh this thread?",
+                  })
+                  .class("inline-flex items-center gap-(--space-1)")
+                  .children(
+                    h.span
+                      .class("text-ink-2", TYPE.small)
+                      .children("Start a fresh project thread?"),
+                    Button(
+                      h,
+                      {
+                        ...buttonDefaults<ThreadViewMessage>(),
+                        variant: "ghost",
+                        size: "small",
+                        onPress: Option.some(
+                          ThreadViewMessage.CancelledRefresh()
+                        ),
+                      },
+                      ["Cancel"]
+                    ),
+                    Button(
+                      h,
+                      {
+                        ...buttonDefaults<ThreadViewMessage>(),
+                        variant: "primary",
+                        size: "small",
+                        onPress: Option.some(
+                          ThreadViewMessage.ConfirmedRefresh()
+                        ),
+                      },
+                      ["Refresh"]
+                    )
                   )
-                )
-            : IconButton(
-                h,
-                {
-                  ...buttonDefaults<ThreadViewMessage>(),
-                  variant: "ghost",
-                  size: "small",
-                  isBusy: refreshing,
-                  onPress: Option.some(ThreadViewMessage.AskedRefresh()),
-                },
-                "Refresh thread",
-                Icon(h, "RefreshCw")
-              ))
+              : IconButton(
+                  h,
+                  {
+                    ...buttonDefaults<ThreadViewMessage>(),
+                    variant: "ghost",
+                    size: "small",
+                    isBusy: refreshing,
+                    onPress: Option.some(ThreadViewMessage.AskedRefresh()),
+                  },
+                  "Refresh thread",
+                  Icon(h, "RefreshCw", "small")
+                ))
+        )
       );
 
     const parentBanner = Banner(h, {
@@ -661,7 +697,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                   }),
                 itemToEstimatedHeightPx: estimateOf,
                 className:
-                  "min-h-0 flex-1 px-(--space-4) py-(--space-3) max-w-(--chat-content-max-width) mx-auto w-full",
+                  "min-h-0 flex-1 px-(--space-5) py-(--space-4) max-w-(--chat-content-max-width) mx-auto w-full",
                 attributes: { "aria-label": "Transcript" },
                 toMessage: (message) => ThreadViewMessage.GotList({ message }),
               })
@@ -685,7 +721,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               )
           : h.div
               .class(
-                "px-(--space-4) pb-(--space-3) max-w-(--chat-content-max-width) mx-auto w-full"
+                "px-(--space-5) pb-(--space-4) max-w-(--chat-content-max-width) mx-auto w-full"
               )
               .children(
                 ComposerNoDeps(h, {

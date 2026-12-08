@@ -146,12 +146,14 @@ const BASIS_WORD: Readonly<Record<SpendBasis, string>> = {
 };
 
 const sectionClass =
-  "flex flex-col gap-(--space-3) rounded-(--radius-medium) border border-stroke-1 bg-surface-raised p-(--space-4)";
+  "flex flex-col gap-(--space-3) border-t border-stroke-1 pt-6 first-of-type:border-t-0 first-of-type:pt-0";
 
 const headingOf = (h: Html.H<UsagePageMessage>, text: string) =>
-  h.h2.class("text-ink-1", TYPE.ui, WEIGHT_STRONG).children(text);
+  h.h2
+    .class("tracking-[-0.01em] text-ink-1", TYPE.title, WEIGHT_STRONG)
+    .children(text);
 
-const cellClass = "px-(--space-2) py-(--space-1) text-start";
+const cellClass = "py-2.5 pe-3 text-start";
 
 const ledgerTable = (
   h: Html.H<UsagePageMessage>,
@@ -201,20 +203,43 @@ const windowLine = (h: Html.H<UsagePageMessage>, window: PlanWindow) =>
       "data-window": window.id,
       "data-known": Option.isSome(window.used) ? "true" : "false",
     })
-    .class("flex flex-wrap items-center gap-(--space-2)", TYPE.ui)
+    .class(
+      "flex flex-col gap-2 rounded-(--radius-medium) bg-select-1 px-3.5 py-3",
+      TYPE.ui
+    )
     .children(
-      h.span.class("min-w-0 flex-1 text-ink-2").children(window.label),
-      h.span
-        .class(
-          "tabular-nums",
-          WEIGHT_MEDIUM,
-          window.exhausted ? "text-tone-failed" : "text-ink-1"
-        )
-        .children(window.exhausted ? "Used up" : planUsedText(window.used)),
-      Option.isSome(window.resetsAt) &&
-        h.span
-          .class("text-ink-3", TYPE.small)
-          .children(`Resets ${timeText(window.resetsAt.value)}`)
+      h.div
+        .class("flex flex-wrap items-center gap-(--space-2)")
+        .children(
+          h.span.class("min-w-0 flex-1 text-ink-2").children(window.label),
+          h.span
+            .class(
+              "font-(family-name:--font-code) tabular-nums",
+              WEIGHT_MEDIUM,
+              window.exhausted ? "text-tone-failed" : "text-ink-1"
+            )
+            .children(window.exhausted ? "Used up" : planUsedText(window.used)),
+          Option.isSome(window.resetsAt) &&
+            h.span
+              .class("text-ink-3", TYPE.small)
+              .children(`Resets ${timeText(window.resetsAt.value)}`)
+        ),
+      Option.isSome(window.used) &&
+        h.div
+          .attr("aria-hidden", "true")
+          .class(
+            "h-1.5 w-full overflow-hidden rounded-(--radius-round) bg-select-2"
+          )
+          .children(
+            h.div
+              .class(
+                "h-full rounded-(--radius-round)",
+                window.exhausted ? "bg-tone-failed" : "bg-tone-working"
+              )
+              .style({
+                width: `${String(Math.min(100, Math.max(0, Math.round(window.used.value * 100))))}%`,
+              })
+          )
     );
 
 const providerBlock = (h: Html.H<UsagePageMessage>, provider: ProviderUsage) =>
@@ -265,10 +290,11 @@ const threadLine = (
         .class("text-ink-2 tabular-nums", TYPE.small)
         .children(`${spentText(thread.spent)} of ${budgetText(thread.budget)}`),
       editing
-        ? h.span
+        ? h.form
             .attr("role", "group")
             .attr("aria-label", "Budget")
             .class("flex items-end gap-(--space-2)")
+            .on("submit", UsagePageMessage.ClickedSaveBudget())
             .children(
               TextField(h, {
                 ...fieldDefaults(
@@ -281,6 +307,7 @@ const threadLine = (
                   dollarsOfMicros(thread.budget.maxListMicros)
                 ),
               }),
+              h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
               Button(
                 h,
                 {
@@ -464,32 +491,40 @@ export const UsagePageNoDeps = UsagePageDef.make({
                         .children(
                           `New threads start with ${budgetText(page.defaultBudget)}.`
                         ),
-                      h.div.class("flex items-end gap-(--space-2)").children(
-                        TextField(h, {
-                          ...fieldDefaults(
-                            "default-budget",
-                            "Default budget ($)",
-                            model.defaultBudget,
-                            (text) =>
-                              UsagePageMessage.UpdatedDefaultBudget({ text })
-                          ),
-                          placeholder: Option.some(
-                            dollarsOfMicros(page.defaultBudget.maxListMicros)
-                          ),
-                        }),
-                        Button(
-                          h,
-                          {
-                            ...buttonDefaults<UsagePageMessage>(),
-                            variant: "primary",
-                            isBusy: busy,
-                            onPress: Option.some(
-                              UsagePageMessage.ClickedSaveDefault()
+                      h.form
+                        .class("flex items-end gap-(--space-2)")
+                        .on("submit", UsagePageMessage.ClickedSaveDefault())
+                        .children(
+                          TextField(h, {
+                            ...fieldDefaults(
+                              "default-budget",
+                              "Default budget ($)",
+                              model.defaultBudget,
+                              (text) =>
+                                UsagePageMessage.UpdatedDefaultBudget({ text })
                             ),
-                          },
-                          ["Save default"]
+                            placeholder: Option.some(
+                              dollarsOfMicros(page.defaultBudget.maxListMicros)
+                            ),
+                          }),
+                          h.input.attrs({
+                            type: "submit",
+                            hidden: "",
+                            tabindex: "-1",
+                          }),
+                          Button(
+                            h,
+                            {
+                              ...buttonDefaults<UsagePageMessage>(),
+                              variant: "primary",
+                              isBusy: busy,
+                              onPress: Option.some(
+                                UsagePageMessage.ClickedSaveDefault()
+                              ),
+                            },
+                            ["Save default"]
+                          )
                         )
-                      )
                     )
                 ),
             }),

@@ -44,13 +44,13 @@ export const fieldDefaults = <Msg>(
 });
 
 const SHELL = classNames(
-  "flex min-w-0 items-center gap-(--space-2) rounded-(--radius-small) border border-stroke-2 bg-surface-sunken px-(--space-2) text-ink-1 hover:border-stroke-focus/60 data-invalid:border-tone-failed data-disabled:cursor-not-allowed data-disabled:opacity-50",
+  "flex min-w-0 items-center gap-(--space-2) rounded-(--radius-small) bg-select-2 px-(--space-2-5,0.625rem) text-ink-1 hover:bg-select-3 data-invalid:shadow-[inset_0_0_0_1px_var(--tone-failed)] data-disabled:cursor-not-allowed data-disabled:opacity-45",
   FOCUS_WITHIN_RING,
   FEEDBACK_MOTION
 );
 
 const CONTROL = classNames(
-  "h-9 min-w-0 flex-1 bg-transparent text-ink-1 outline-none placeholder:text-ink-3 disabled:cursor-not-allowed",
+  "h-8 min-w-0 flex-1 bg-transparent text-ink-1 outline-none placeholder:text-ink-3 disabled:cursor-not-allowed",
   TYPE.ui,
   HIT_HEIGHT
 );
@@ -66,7 +66,7 @@ export const TextField = <Msg>(h: Html.H<Msg>, config: FieldConfig<Msg>) =>
     view: (field) =>
       field
         .root(h.div.attr("data-slot", "field"))
-        .class("flex min-w-0 flex-col gap-(--space-1-5)")
+        .class("flex min-w-0 flex-col gap-(--space-1)")
         .children(
           field
             .label(h.label)
@@ -93,7 +93,7 @@ export const TextField = <Msg>(h: Html.H<Msg>, config: FieldConfig<Msg>) =>
             Option.isNone(config.error) &&
             field
               .description(h.p)
-              ?.class("text-ink-2", TYPE.small)
+              ?.class("text-ink-3", TYPE.small)
               .children(config.hint.value),
           Option.isSome(config.error) &&
             field

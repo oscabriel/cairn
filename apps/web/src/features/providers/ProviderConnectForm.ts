@@ -5,7 +5,12 @@ import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Button, buttonDefaults } from "../../kit/Button.ts";
-import { TYPE, WEIGHT_MEDIUM } from "../../kit/Classes.ts";
+import {
+  FEEDBACK_MOTION,
+  FOCUS_RING,
+  TYPE,
+  WEIGHT_MEDIUM,
+} from "../../kit/Classes.ts";
 import { fieldDefaults, TextField } from "../../kit/Field.ts";
 import {
   ConnectProvider,
@@ -166,8 +171,7 @@ const handleConnect = ProviderConnectDef.update("ClickedConnect", ($) => {
   );
 });
 
-const pickerClass =
-  "rounded-(--radius-small) border border-stroke-2 bg-surface-sunken px-(--space-2) py-(--space-1) text-ink-1";
+const pickerClass = `h-9 rounded-(--radius-medium) bg-select-2 px-3 text-ink-1 hover:bg-select-3 ${FOCUS_RING} ${FEEDBACK_MOTION}`;
 
 const promptField = (
   h: Html.H<ProviderConnectMessage>,
@@ -241,39 +245,13 @@ export const ProviderConnectFormNoDeps = ProviderConnectDef.make({
               methodOf(shown, model.method)
             );
 
-            return h.div.class("flex flex-col gap-(--space-3)").children(
-              h.label
-                .class(
-                  "flex flex-col gap-(--space-1) text-ink-2",
-                  TYPE.ui,
-                  WEIGHT_MEDIUM
-                )
-                .children(
-                  "Provider",
-                  h.select
-                    .attrs({ "aria-label": "Provider", name: "provider" })
-                    .class(pickerClass, TYPE.ui)
-                    .value(model.provider)
-                    .on("change", ({ value: picked }) =>
-                      ProviderConnectMessage.PickedProvider({ value: picked })
-                    )
-                    .children(
-                      h.option
-                        .key("none")
-                        .attr("value", "")
-                        .selected(model.provider === "")
-                        .children("Pick a provider"),
-                      value.providers.map((shown) =>
-                        h.option
-                          .key(shown.kind)
-                          .attr("value", shown.kind)
-                          .selected(shown.kind === model.provider)
-                          .children(shown.label)
-                      )
-                    )
-                ),
-              Option.isSome(provider) &&
-                provider.value.methods.length > 1 &&
+            return h.form
+              .class("flex flex-col gap-(--space-3)")
+              .on("submit", ProviderConnectMessage.ClickedConnect())
+              .children(
+                h.input
+                  .attrs({ type: "submit", hidden: "", tabindex: "-1" })
+                  .class("hidden"),
                 h.label
                   .class(
                     "flex flex-col gap-(--space-1) text-ink-2",
@@ -281,55 +259,90 @@ export const ProviderConnectFormNoDeps = ProviderConnectDef.make({
                     WEIGHT_MEDIUM
                   )
                   .children(
-                    "Sign-in method",
+                    "Provider",
                     h.select
-                      .attrs({ "aria-label": "Sign-in method", name: "method" })
+                      .attrs({ "aria-label": "Provider", name: "provider" })
                       .class(pickerClass, TYPE.ui)
-                      .value(
-                        Option.match(method, {
-                          onNone: () => "",
-                          onSome: (shown) => shown.id,
-                        })
-                      )
+                      .value(model.provider)
                       .on("change", ({ value: picked }) =>
-                        ProviderConnectMessage.PickedMethod({ value: picked })
+                        ProviderConnectMessage.PickedProvider({ value: picked })
                       )
                       .children(
-                        provider.value.methods.map((shown) =>
+                        h.option
+                          .key("none")
+                          .attr("value", "")
+                          .selected(model.provider === "")
+                          .children("Pick a provider"),
+                        value.providers.map((shown) =>
                           h.option
-                            .key(shown.id)
-                            .attr("value", shown.id)
+                            .key(shown.kind)
+                            .attr("value", shown.kind)
+                            .selected(shown.kind === model.provider)
                             .children(shown.label)
                         )
                       )
                   ),
-              Option.isSome(provider) &&
-                Option.isSome(method) &&
-                (isPastable(method.value)
-                  ? promptField(h, model, provider.value, method.value)
-                  : h.p
-                      .class("text-ink-2", TYPE.small)
-                      .children(
-                        `${method.value.label} signs in on the brain's host. Run it there, then come back.`
-                      )),
-              Option.isSome(provider) &&
-                Option.isSome(method) &&
-                isPastable(method.value) &&
-                h.div.class("flex justify-end").children(
-                  Button(
-                    h,
-                    {
-                      ...buttonDefaults<ProviderConnectMessage>(),
-                      variant: "primary",
-                      isBusy: h.isRunning(ConnectProvider),
-                      onPress: Option.some(
-                        ProviderConnectMessage.ClickedConnect()
-                      ),
-                    },
-                    [`Connect ${provider.value.label}`]
+                Option.isSome(provider) &&
+                  provider.value.methods.length > 1 &&
+                  h.label
+                    .class(
+                      "flex flex-col gap-(--space-1) text-ink-2",
+                      TYPE.ui,
+                      WEIGHT_MEDIUM
+                    )
+                    .children(
+                      "Sign-in method",
+                      h.select
+                        .attrs({
+                          "aria-label": "Sign-in method",
+                          name: "method",
+                        })
+                        .class(pickerClass, TYPE.ui)
+                        .value(
+                          Option.match(method, {
+                            onNone: () => "",
+                            onSome: (shown) => shown.id,
+                          })
+                        )
+                        .on("change", ({ value: picked }) =>
+                          ProviderConnectMessage.PickedMethod({ value: picked })
+                        )
+                        .children(
+                          provider.value.methods.map((shown) =>
+                            h.option
+                              .key(shown.id)
+                              .attr("value", shown.id)
+                              .children(shown.label)
+                          )
+                        )
+                    ),
+                Option.isSome(provider) &&
+                  Option.isSome(method) &&
+                  (isPastable(method.value)
+                    ? promptField(h, model, provider.value, method.value)
+                    : h.p
+                        .class("text-ink-2", TYPE.small)
+                        .children(
+                          `${method.value.label} signs in on the brain's host. Run it there, then come back.`
+                        )),
+                Option.isSome(provider) &&
+                  Option.isSome(method) &&
+                  isPastable(method.value) &&
+                  h.div.class("flex justify-end").children(
+                    Button(
+                      h,
+                      {
+                        ...buttonDefaults<ProviderConnectMessage>(),
+                        variant: "primary",
+                        isBusy: h.isRunning(ConnectProvider),
+                        onPress: Option.some(
+                          ProviderConnectMessage.ClickedConnect()
+                        ),
+                      },
+                      [`Connect ${provider.value.label}`]
+                    )
                   )
-                )
-            );
+              );
           },
         }),
         Option.isSome(model.connected) &&

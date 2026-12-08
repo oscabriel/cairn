@@ -1,5 +1,6 @@
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
+import type { RelationToParent } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { ProjectRow } from "@cairn/domain/views/ShellSidebarView";
 import { Option, Schema } from "effect";
@@ -7,20 +8,24 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { CountBadge, Dot } from "../../kit/Badge.ts";
+import { CountBadge } from "../../kit/Badge.ts";
 import { Button, IconButton, buttonDefaults } from "../../kit/Button.ts";
 import {
+  FEEDBACK_MOTION,
   FOCUS_RING_INSET,
+  PRESS_FEEDBACK,
   TYPE,
   WEIGHT_MEDIUM,
   WEIGHT_STRONG,
   classNames,
 } from "../../kit/Classes.ts";
 import { fieldDefaults, TextField } from "../../kit/Field.ts";
-import { Icon } from "../../kit/Icons.ts";
+import { Icon, ProviderMark, StatusGlyph } from "../../kit/Icons.ts";
 import type { Tone } from "../../kit/Tone.ts";
+import { TONE_TEXT } from "../../kit/Tone.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { commandFailureText, titleOr } from "../Describe.ts";
+import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 
 export const ProjectThreadsMessage = UiSchema.TaggedEnum({
   ClickedThread: { threadId: ThreadId },
@@ -124,7 +129,11 @@ const rank = (row: ThreadRow): number => {
     return 0;
   }
 
-  return isLive(row) ? 1 : 2;
+  if (isLive(row)) {
+    return 1;
+  }
+
+  return row.run.activity === "failed" ? 2 : 3;
 };
 
 export const orderedManaged = (
@@ -136,8 +145,16 @@ export const orderedManaged = (
   const sorted = rows.toSorted((left, right) => rank(left) - rank(right));
 
   return {
-    awake: sorted.filter((row) => !row.resting || row.pendingRequests > 0),
-    resting: sorted.filter((row) => row.resting && row.pendingRequests === 0),
+    awake: sorted.filter(
+      (row) =>
+        !row.resting || row.pendingRequests > 0 || row.run.activity === "failed"
+    ),
+    resting: sorted.filter(
+      (row) =>
+        row.resting &&
+        row.pendingRequests === 0 &&
+        row.run.activity !== "failed"
+    ),
   };
 };
 
@@ -153,23 +170,234 @@ const toneOf = (row: ThreadRow): Tone => {
   return isLive(row) ? "working" : "neutral";
 };
 
-const rowClass = (active: boolean): string =>
-  classNames(
-    "flex w-full min-w-0 items-center gap-(--space-2) rounded-(--radius-small) px-(--space-2) py-(--space-1-5) text-start",
-    TYPE.ui,
-    FOCUS_RING_INSET,
-    active
-      ? "bg-sidebar-row-selected text-ink-1"
-      : "text-ink-2 hover:bg-sidebar-row-hover"
-  );
+const stateWordOf = (row: ThreadRow): string => {
+  if (row.pendingRequests > 0) {
+    return "Needs input";
+  }
 
-const threadButton = (
+  if (row.run.activity === "failed") {
+    return "Failed";
+  }
+
+  if (row.run.activity === "preparing") {
+    return "Preparing";
+  }
+
+  return row.run.activity === "working" ? "Working" : "Settled";
+};
+
+const RELATION_WORD: Readonly<Record<RelationToParent, string>> = {
+  subagent: "Subagent",
+  workflow_node: "Workflow",
+  judge: "Judge",
+};
+
+const stateGlyph = (
+  h: Html.H<ProjectThreadsMessage>,
+  tone: Tone,
+  resting: boolean
+) => {
+  if (tone === "waiting") {
+    return h.span
+      .attr("aria-hidden", "true")
+      .class("inline-flex size-4 shrink-0 items-center justify-center")
+      .children(
+        h.span.class(
+          "inline-block size-[7px] rounded-(--radius-round) bg-tone-waiting cairn-pulse-dot"
+        )
+      );
+  }
+
+  if (tone === "working") {
+    return h.span
+      .class(
+        "inline-flex size-4 shrink-0 items-center justify-center",
+        TONE_TEXT.working
+      )
+      .children(StatusGlyph(h, "busy", "small"));
+  }
+
+  if (tone === "failed") {
+    return h.span
+      .class(
+        "inline-flex size-4 shrink-0 items-center justify-center",
+        TONE_TEXT.failed
+      )
+      .children(StatusGlyph(h, "failed", "small"));
+  }
+
+  return h.span
+    .class("inline-flex size-4 shrink-0 items-center justify-center text-ink-3")
+    .children(StatusGlyph(h, resting ? "done" : "idle", "small"));
+};
+
+const projectThreadCard = (
+  h: Html.H<ProjectThreadsMessage>,
+  thread: ThreadRow,
+  active: boolean,
+  awakeCount: number,
+  restingCount: number
+) => {
+  const tone = toneOf(thread);
+  const parsedModel = Option.map(thread.model, parseModelSpec);
+
+  return h.button
+    .attrs({
+      type: "button",
+      "data-slot": "thread-row",
+      "data-thread": thread.threadId,
+      "aria-current": active ? "page" : undefined,
+    })
+    .class(
+      classNames(
+        "flex w-full min-w-0 flex-col gap-(--space-1) rounded-[9px] px-2.5 py-2 text-start",
+        FOCUS_RING_INSET,
+        FEEDBACK_MOTION,
+        PRESS_FEEDBACK,
+        active
+          ? "bg-select-3 text-ink-1"
+          : "bg-select-1 text-ink-1 hover:bg-select-2"
+      )
+    )
+    .on(
+      "click",
+      ProjectThreadsMessage.ClickedThread({ threadId: thread.threadId })
+    )
+    .children(
+      h.div
+        .class("flex min-w-0 items-center gap-(--space-1-5)")
+        .children(
+          stateGlyph(h, tone, thread.resting),
+          h.span
+            .class("min-w-0 flex-1 truncate text-ink-1", TYPE.ui, WEIGHT_STRONG)
+            .children(titleOr(thread.title, "Project thread")),
+          Option.isSome(thread.goal) &&
+            h.span
+              .class(
+                "shrink-0 font-(family-name:--font-code) tabular-nums text-ink-3",
+                TYPE.micro
+              )
+              .children(
+                `${String(thread.goal.value.met)}/${String(thread.goal.value.total)}`
+              ),
+          thread.pendingRequests > 0 &&
+            CountBadge(h, "waiting", thread.pendingRequests)
+        ),
+      h.div
+        .class(
+          "flex items-center justify-between gap-(--space-2) ps-[22px] text-ink-3",
+          TYPE.micro
+        )
+        .children(
+          h.span
+            .class("truncate")
+            .children(
+              awakeCount > 0 || restingCount > 0
+                ? `${String(awakeCount)} active · ${String(restingCount)} settled`
+                : stateWordOf(thread)
+            ),
+          Option.isSome(parsedModel) &&
+            h.span
+              .class("inline-flex shrink-0 items-center gap-1")
+              .children(ProviderMark(h, parsedModel.value.spec, "small"))
+        )
+    );
+};
+
+const stateToneClass = (tone: Tone): string => {
+  if (tone === "waiting") {
+    return TONE_TEXT.waiting;
+  }
+
+  if (tone === "failed") {
+    return TONE_TEXT.failed;
+  }
+
+  if (tone === "working") {
+    return TONE_TEXT.working;
+  }
+
+  return "text-ink-3";
+};
+
+const managedThreadButton = (
+  h: Html.H<ProjectThreadsMessage>,
+  row: ThreadRow,
+  active: boolean
+) => {
+  const tone = toneOf(row);
+  const parsedModel = Option.map(row.model, parseModelSpec);
+  const settled = tone === "neutral";
+  const subtitle = Option.match(parsedModel, {
+    onSome: (parsed) => parsed.shortName,
+    onNone: () =>
+      Option.match(row.relation, {
+        onSome: (relation) => RELATION_WORD[relation],
+        onNone: () => "Thread",
+      }),
+  });
+
+  return h.button
+    .attrs({
+      type: "button",
+      "data-slot": "thread-row",
+      "data-thread": row.threadId,
+      "data-state": stateWordOf(row).toLowerCase(),
+      "aria-current": active ? "page" : undefined,
+    })
+    .class(
+      classNames(
+        "flex w-full min-w-0 flex-col gap-0.5 rounded-[8px] px-2 py-1.5 text-start",
+        FOCUS_RING_INSET,
+        FEEDBACK_MOTION,
+        PRESS_FEEDBACK,
+        active ? "bg-select-3 text-ink-1" : "hover:bg-sidebar-row-hover"
+      )
+    )
+    .on(
+      "click",
+      ProjectThreadsMessage.ClickedThread({ threadId: row.threadId })
+    )
+    .children(
+      h.div
+        .class("flex min-w-0 items-center gap-(--space-1-5)")
+        .children(
+          stateGlyph(h, tone, row.resting),
+          h.span
+            .class(
+              "min-w-0 flex-1 truncate",
+              TYPE.small,
+              settled ? "text-ink-2" : classNames("text-ink-1", WEIGHT_MEDIUM)
+            )
+            .children(titleOr(row.title, "Untitled thread")),
+          row.pendingRequests > 0 &&
+            CountBadge(h, "waiting", row.pendingRequests)
+        ),
+      h.div
+        .class(
+          "flex items-center justify-between gap-(--space-2) ps-[22px] text-ink-3",
+          TYPE.micro
+        )
+        .children(
+          h.span
+            .class("inline-flex min-w-0 items-center gap-1 truncate")
+            .children(
+              Option.isSome(parsedModel) &&
+                ProviderMark(h, parsedModel.value.spec, "small"),
+              h.span.class("truncate").children(subtitle)
+            ),
+          h.span
+            .class("shrink-0", stateToneClass(tone))
+            .children(stateWordOf(row))
+        )
+    );
+};
+
+const earlierThreadButton = (
   h: Html.H<ProjectThreadsMessage>,
   threadId: ThreadId,
   label: string,
-  active: boolean,
-  tone: Tone,
-  pending: number
+  active: boolean
 ) =>
   h.button
     .attrs({
@@ -178,29 +406,22 @@ const threadButton = (
       "data-thread": threadId,
       "aria-current": active ? "page" : undefined,
     })
-    .class(rowClass(active))
+    .class(
+      classNames(
+        "flex w-full min-w-0 items-center gap-(--space-2) rounded-[7px] px-2 py-1.5 text-start",
+        TYPE.small,
+        FOCUS_RING_INSET,
+        FEEDBACK_MOTION,
+        active
+          ? "bg-select-3 text-ink-1"
+          : "text-ink-2 hover:bg-sidebar-row-hover hover:text-ink-1"
+      )
+    )
     .on("click", ProjectThreadsMessage.ClickedThread({ threadId }))
     .children(
-      Dot(h, tone, tone === "working" ? "Working" : "Status"),
-      h.span.class("min-w-0 flex-1 truncate").children(label),
-      pending > 0 && CountBadge(h, "waiting", pending)
+      Icon(h, "ListTree", "small"),
+      h.span.class("min-w-0 flex-1 truncate").children(label)
     );
-
-const rowButton = (
-  h: Html.H<ProjectThreadsMessage>,
-  row: ThreadRow,
-  active: Option.Option<ThreadId>
-) =>
-  h.li.key(row.threadId).children(
-    threadButton(
-      h,
-      row.threadId,
-      titleOr(row.title, "Untitled thread"),
-      Option.exists(active, (id) => id === row.threadId),
-      toneOf(row),
-      row.pendingRequests
-    )
-  );
 
 const foldButton = (
   h: Html.H<ProjectThreadsMessage>,
@@ -215,10 +436,11 @@ const foldButton = (
       "data-slot": "fold",
     })
     .class(
-      "flex w-full items-center gap-(--space-1) px-(--space-2) py-(--space-1) text-ink-3 hover:text-ink-2",
-      TYPE.small,
+      "flex w-full items-center gap-(--space-1) rounded-[7px] px-2 py-1 text-ink-3 hover:bg-select-1 hover:text-ink-2",
+      TYPE.micro,
       WEIGHT_MEDIUM,
-      FOCUS_RING_INSET
+      FOCUS_RING_INSET,
+      FEEDBACK_MOTION
     )
     .on("click", message)
     .children(Icon(h, open ? "ChevronDown" : "ChevronRight", "small"), label);
@@ -275,9 +497,10 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
 
     const header = Option.match(model.renaming, {
       onSome: (title) =>
-        h.div
+        h.form
           .attrs({ role: "group", "aria-label": "Rename project" })
-          .class("flex flex-col gap-(--space-2) px-(--space-2)")
+          .class("flex flex-col gap-(--space-2) px-1")
+          .on("submit", ProjectThreadsMessage.ClickedSaveTitle())
           .children(
             TextField(h, {
               ...fieldDefaults(
@@ -287,6 +510,7 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
                 (text) => ProjectThreadsMessage.UpdatedTitle({ text })
               ),
             }),
+            h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
             h.div
               .class("flex justify-end gap-(--space-1)")
               .children(
@@ -305,40 +529,44 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
               )
           ),
       onNone: () =>
-        h.div
-          .class("flex items-center gap-(--space-1) px-(--space-2)")
-          .children(
-            h.h2
-              .class(
-                "min-w-0 flex-1 truncate text-ink-1",
-                TYPE.ui,
-                WEIGHT_STRONG
-              )
-              .children(row.title),
-            IconButton(
-              h,
-              {
-                ...buttonDefaults<ProjectThreadsMessage>(),
-                variant: "ghost",
-                size: "small",
-                onPress: Option.some(ProjectThreadsMessage.ClickedRename()),
-              },
-              "Rename project",
-              Icon(h, "Pencil", "small")
-            ),
-            IconButton(
-              h,
-              {
-                ...buttonDefaults<ProjectThreadsMessage>(),
-                variant: "ghost",
-                size: "small",
-                isBusy: h.isRunning(CairnUi.RemoveProject),
-                onPress: Option.some(ProjectThreadsMessage.AskedRemove()),
-              },
-              "Remove project",
-              Icon(h, "X", "small")
+        h.div.class("group flex items-center gap-(--space-1) px-1.5").children(
+          h.h2
+            .class(
+              "min-w-0 flex-1 truncate text-ink-1 tracking-[-0.01em]",
+              TYPE.body,
+              WEIGHT_STRONG
             )
-          ),
+            .children(row.title),
+          h.div
+            .class(
+              "flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+            )
+            .children(
+              IconButton(
+                h,
+                {
+                  ...buttonDefaults<ProjectThreadsMessage>(),
+                  variant: "ghost",
+                  size: "small",
+                  onPress: Option.some(ProjectThreadsMessage.ClickedRename()),
+                },
+                "Rename project",
+                Icon(h, "Pencil", "small")
+              ),
+              IconButton(
+                h,
+                {
+                  ...buttonDefaults<ProjectThreadsMessage>(),
+                  variant: "ghost",
+                  size: "small",
+                  isBusy: h.isRunning(CairnUi.RemoveProject),
+                  onPress: Option.some(ProjectThreadsMessage.AskedRemove()),
+                },
+                "Remove project",
+                Icon(h, "X", "small")
+              )
+            )
+        ),
     });
 
     const removeConfirm =
@@ -346,7 +574,7 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
       h.div
         .attrs({ role: "group", "aria-label": `Remove ${row.title}?` })
         .class(
-          "flex flex-col gap-(--space-2) rounded-(--radius-small) bg-tone-failed-wash p-(--space-2)",
+          "flex flex-col gap-(--space-2) rounded-(--radius-medium) bg-tone-failed-wash p-(--space-2-5,0.625rem)",
           TYPE.small
         )
         .children(
@@ -385,36 +613,37 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
       model.previousOpen &&
         AsyncResult.match(earlier, {
           onInitial: () =>
-            h.p
-              .class("px-(--space-2) text-ink-3", TYPE.small)
-              .children("Loading"),
+            h.p.class("px-2 text-ink-3", TYPE.small).children("Loading"),
           onFailure: () =>
             h.p
               .attr("role", "alert")
-              .class("px-(--space-2) text-tone-failed", TYPE.small)
+              .class("px-2 text-tone-failed", TYPE.small)
               .children("Earlier threads could not be read."),
           onSuccess: ({ value }) =>
-            h.div.class("flex flex-col").children(
-              h.ul.attr("aria-label", "Previous project threads").children(
-                value.items.map((thread) =>
-                  h.li.key(thread.threadId).children(
-                    threadButton(
-                      h,
-                      thread.threadId,
-                      titleOr(thread.title, "Earlier thread"),
-                      Option.exists(
-                        activeThreadId,
-                        (id) => id === thread.threadId
-                      ),
-                      "neutral",
-                      0
+            h.div.class("flex flex-col gap-1").children(
+              h.ul
+                .attr("aria-label", "Previous project threads")
+                .class(
+                  "ml-2.5 flex flex-col gap-0.5 border-l border-stroke-1 pl-2.5"
+                )
+                .children(
+                  value.items.map((thread) =>
+                    h.li.key(thread.threadId).children(
+                      earlierThreadButton(
+                        h,
+                        thread.threadId,
+                        titleOr(thread.title, "Earlier thread"),
+                        Option.exists(
+                          activeThreadId,
+                          (id) => id === thread.threadId
+                        )
+                      )
                     )
                   )
-                )
-              ),
+                ),
               (value.more._tag === "Available" ||
                 value.more._tag === "Loading") &&
-                h.div.class("px-(--space-2)").children(
+                h.div.class("px-2").children(
                   Button(
                     h,
                     {
@@ -435,55 +664,95 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
 
     return h.div
       .attrs({ "data-slot": "project-threads", "data-project": row.projectId })
-      .class("flex flex-col gap-(--space-2)")
+      .class("flex flex-col gap-(--space-2-5,0.625rem)")
       .children(
         header,
         removeConfirm,
-        h.ul
-          .attr("aria-label", `${row.title} threads`)
-          .class("flex flex-col")
-          .children(
-            Option.match(row.projectThread, {
-              onNone: () => null,
-              onSome: (thread) =>
-                h.li
-                  .key(`project:${thread.threadId}`)
-                  .attr("data-slot", "project-thread")
-                  .children(
-                    threadButton(
+        Option.match(row.projectThread, {
+          onNone: () =>
+            h.p
+              .class("px-2 text-ink-3", TYPE.small)
+              .children("Send a first message to start this project thread."),
+          onSome: (thread) =>
+            h.div
+              .key(`project:${thread.threadId}`)
+              .attr("data-slot", "project-thread")
+              .children(
+                projectThreadCard(
+                  h,
+                  thread,
+                  Option.exists(activeThreadId, (id) => id === thread.threadId),
+                  awake.length,
+                  resting.length
+                )
+              ),
+        }),
+        awake.length > 0 &&
+          h.div.class("flex flex-col gap-1").children(
+            h.div
+              .class(
+                "flex items-center justify-between px-2 text-ink-3",
+                TYPE.micro,
+                WEIGHT_MEDIUM
+              )
+              .children(
+                h.span("Orchestrated"),
+                h.span.class("tabular-nums").children(String(awake.length))
+              ),
+            h.ul
+              .attr("aria-label", `${row.title} threads`)
+              .class(
+                "ml-2.5 flex flex-col gap-0.5 border-l border-stroke-1 pl-2.5"
+              )
+              .children(
+                awake.map((thread) =>
+                  h.li.key(thread.threadId).children(
+                    managedThreadButton(
                       h,
-                      thread.threadId,
-                      titleOr(thread.title, "Project thread"),
+                      thread,
                       Option.exists(
                         activeThreadId,
                         (id) => id === thread.threadId
-                      ),
-                      toneOf(thread),
-                      thread.pendingRequests
+                      )
                     )
-                  ),
-            }),
-            awake.map((thread) => rowButton(h, thread, activeThreadId))
+                  )
+                )
+              )
           ),
         resting.length > 0 &&
-          foldButton(
-            h,
-            `Resting (${String(resting.length)})`,
-            model.restingOpen,
-            ProjectThreadsMessage.ToggledResting()
-          ),
-        model.restingOpen &&
-          resting.length > 0 &&
-          h.ul
-            .attr("aria-label", "Resting threads")
-            .children(
-              resting.map((thread) => rowButton(h, thread, activeThreadId))
+          h.div.class("flex flex-col gap-1").children(
+            foldButton(
+              h,
+              `Resting (${String(resting.length)})`,
+              model.restingOpen,
+              ProjectThreadsMessage.ToggledResting()
             ),
+            model.restingOpen &&
+              h.ul
+                .attr("aria-label", "Resting threads")
+                .class(
+                  "ml-2.5 flex flex-col gap-0.5 border-l border-stroke-1 pl-2.5"
+                )
+                .children(
+                  resting.map((thread) =>
+                    h.li.key(thread.threadId).children(
+                      managedThreadButton(
+                        h,
+                        thread,
+                        Option.exists(
+                          activeThreadId,
+                          (id) => id === thread.threadId
+                        )
+                      )
+                    )
+                  )
+                )
+          ),
         previous,
         Option.isSome(model.error) &&
           h.p
             .attr("role", "alert")
-            .class("px-(--space-2) text-tone-failed", TYPE.small)
+            .class("px-2 text-tone-failed", TYPE.small)
             .children(model.error.value)
       );
   },

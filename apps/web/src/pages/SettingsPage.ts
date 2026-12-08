@@ -33,14 +33,25 @@ import {
   NO_SETTINGS_CHANGE,
   timeText,
 } from "../features/Describe.ts";
+import { ModelPickerNoDeps } from "../features/models/ModelPicker.ts";
+import { parseModelSpec } from "../features/models/ModelSpecDisplay.ts";
 import { ProviderConnectFormNoDeps } from "../features/providers/ProviderConnectForm.ts";
 import { StatusBadge } from "../kit/Badge.ts";
 import type { Status } from "../kit/Badge.ts";
 import { Button, buttonDefaults } from "../kit/Button.ts";
-import { ToggleChip } from "../kit/Chip.ts";
-import { TYPE, WEIGHT_MEDIUM, WEIGHT_STRONG } from "../kit/Classes.ts";
+import {
+  classNames,
+  FEEDBACK_MOTION,
+  FOCUS_RING,
+  PRESS_FEEDBACK,
+  TYPE,
+  WEIGHT_MEDIUM,
+  WEIGHT_STRONG,
+} from "../kit/Classes.ts";
 import { fieldDefaults, TextField } from "../kit/Field.ts";
 import type { FieldKind } from "../kit/Field.ts";
+import { Icon, ProviderMark } from "../kit/Icons.ts";
+import type { IconName } from "../kit/Icons.ts";
 import { Sheet } from "../kit/Sheet.ts";
 import {
   ExecutorStatusQuery,
@@ -78,6 +89,10 @@ export const IssuedPairing = Schema.Struct({
 
 export const SettingsPageMessage = UiSchema.TaggedEnum({
   UpdatedField: { field: SettingsField, text: Schema.String },
+  PickedBrainModel: {
+    field: Schema.Literals(["defaultModel", "titleModel", "judgeModel"]),
+    spec: Schema.Option(ModelSpec),
+  },
   OpenedConnect: {},
   ClosedConnect: {},
   ConnectedProvider: {},
@@ -435,15 +450,22 @@ const handleClient = SettingsPageDef.update("ClickedClient", ($, { patch }) =>
 );
 
 const sectionClass =
-  "flex flex-col gap-(--space-3) rounded-(--radius-medium) border border-stroke-1 bg-surface-raised p-(--space-4)";
+  "flex flex-col gap-(--space-4) border-t border-stroke-1 pt-7 first-of-type:border-t-0 first-of-type:pt-0";
 
 const lineClass =
-  "flex flex-wrap items-center gap-(--space-2) border-t border-stroke-1 py-(--space-2)";
+  "flex flex-wrap items-center gap-(--space-2) border-t border-stroke-1 py-3 first:border-t-0";
 
 type H = Html.H<SettingsPageMessage>;
 
-const heading = (h: H, text: string) =>
-  h.h2.class("text-ink-1", TYPE.ui, WEIGHT_STRONG).children(text);
+const sectionHeader = (h: H, title: string, subtitle: string) =>
+  h.div
+    .class("flex flex-col gap-0.5")
+    .children(
+      h.h2
+        .class("tracking-[-0.015em] text-ink-1", TYPE.title, WEIGHT_STRONG)
+        .children(title),
+      h.p.class("text-ink-3", TYPE.small).children(subtitle)
+    );
 
 const press = (
   h: H,
@@ -505,6 +527,63 @@ const HEALTH_STATUS: Readonly<Record<string, Status>> = {
 const healthOf = (health: string): Status =>
   HEALTH_STATUS[health] ?? { tone: "neutral", mark: "info", word: health };
 
+const providerModelRow = (
+  h: H,
+  accountId: AccountId,
+  model: ModelSpec,
+  enabled: boolean
+) => {
+  const parsed = parseModelSpec(model);
+
+  return h.div
+    .key(model)
+    .class(
+      "flex items-center justify-between gap-3 border-t border-stroke-1/60 py-2 first:border-t-0"
+    )
+    .children(
+      h.div
+        .class("flex min-w-0 flex-col")
+        .children(
+          h.span
+            .class("truncate text-ink-1", TYPE.ui, WEIGHT_MEDIUM)
+            .children(parsed.shortName),
+          h.span
+            .class(
+              "truncate font-(family-name:--font-code) text-ink-3",
+              TYPE.micro
+            )
+            .children(model)
+        ),
+      h.button
+        .attrs({
+          type: "button",
+          "aria-pressed": enabled ? "true" : "false",
+          "aria-label": model,
+          "data-slot": "model-toggle",
+        })
+        .class(
+          classNames(
+            "relative h-5 w-9 shrink-0 cursor-pointer rounded-(--radius-round)",
+            FOCUS_RING,
+            FEEDBACK_MOTION,
+            PRESS_FEEDBACK,
+            enabled ? "bg-tone-done" : "bg-select-3"
+          )
+        )
+        .on("click", SettingsPageMessage.ToggledModel({ accountId, model }))
+        .children(
+          h.span
+            .attr("aria-hidden", "true")
+            .class(
+              classNames(
+                "pointer-events-none block size-4 rounded-(--radius-round) bg-white shadow-xs transition-transform duration-(--duration-feedback) ease-(--ease-motion)",
+                enabled ? "translate-x-[18px]" : "translate-x-[2px]"
+              )
+            )
+        )
+    );
+};
+
 const providerLine = (h: H, line: ProviderLine) =>
   Match.valueTags(line.account, {
     Absent: () => null,
@@ -513,44 +592,48 @@ const providerLine = (h: H, line: ProviderLine) =>
       h.li
         .key(line.accountId)
         .attrs({ "data-account": line.accountId, "data-slot": "provider" })
-        .class(lineClass, "flex-col items-stretch", TYPE.ui)
+        .class(
+          "flex flex-col gap-2 border-t border-stroke-1 py-4 first:border-t-0",
+          TYPE.ui
+        )
         .children(
-          h.div.class("flex flex-wrap items-center gap-(--space-2)").children(
-            h.span
-              .class("min-w-0 flex-1 text-ink-1", WEIGHT_MEDIUM)
-              .children(account.label),
+          h.div.class("flex flex-wrap items-center gap-2.5").children(
+            ProviderMark(h, account.provider, "regular"),
+            h.div
+              .class("min-w-0 flex-1")
+              .children(
+                h.span
+                  .class("block truncate text-ink-1", TYPE.body, WEIGHT_STRONG)
+                  .children(account.label),
+                Option.isSome(account.keyPrefix) &&
+                  h.code
+                    .class(
+                      "font-(family-name:--font-code) text-ink-3",
+                      TYPE.micro
+                    )
+                    .children(`API key ${account.keyPrefix.value}...`)
+              ),
             StatusBadge(h, healthOf(account.health)),
-            Option.isSome(account.keyPrefix) &&
-              h.code
-                .class("text-ink-3", TYPE.small)
-                .children(`${account.keyPrefix.value}...`),
             press(
               h,
               "Disconnect",
               SettingsPageMessage.ClickedDisconnect({
                 accountId: line.accountId,
               }),
-              { variant: "danger", name: `Disconnect ${account.label}` }
+              { variant: "ghost", name: `Disconnect ${account.label}` }
             )
           ),
           account.availableModels.length > 0 &&
             h.div
               .attrs({ role: "group", "aria-label": `${account.label} models` })
-              .class("flex flex-wrap gap-(--space-1)")
+              .class("flex flex-col ps-6")
               .children(
                 account.availableModels.map((model) =>
-                  ToggleChip(
+                  providerModelRow(
                     h,
-                    {
-                      isPressed: account.enabledModels.includes(model),
-                      onPress: Option.some(
-                        SettingsPageMessage.ToggledModel({
-                          accountId: line.accountId,
-                          model,
-                        })
-                      ),
-                    },
-                    { glyph: Option.none(), label: model, count: Option.none() }
+                    line.accountId,
+                    model,
+                    account.enabledModels.includes(model)
                   )
                 )
               )
@@ -586,23 +669,35 @@ const deviceLine = (h: H, model: SettingsPageModel, line: DeviceLine) =>
         .class(lineClass, TYPE.ui)
         .children(
           renaming
-            ? h.span.class("flex flex-1 items-end gap-(--space-2)").children(
-                field(h, model, "renameLabel", "Device name", {
-                  fallback: device.label,
-                }),
-                press(h, "Cancel", SettingsPageMessage.CancelledRename(), {
-                  variant: "ghost",
-                }),
-                press(h, "Save", SettingsPageMessage.ClickedSaveDevice(), {
-                  variant: "primary",
-                })
-              )
-            : h.span
-                .class("min-w-0 flex-1 truncate text-ink-1")
-                .children(device.label),
-          h.span.class("text-ink-3", TYPE.small).children(device.platform),
-          device.hasPush &&
-            h.span.class("text-ink-3", TYPE.small).children("Notifications on"),
+            ? h.form
+                .class("flex flex-1 items-end gap-(--space-2)")
+                .on("submit", SettingsPageMessage.ClickedSaveDevice())
+                .children(
+                  field(h, model, "renameLabel", "Device name", {
+                    fallback: device.label,
+                  }),
+                  h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
+                  press(h, "Cancel", SettingsPageMessage.CancelledRename(), {
+                    variant: "ghost",
+                  }),
+                  press(h, "Save", SettingsPageMessage.ClickedSaveDevice(), {
+                    variant: "primary",
+                  })
+                )
+            : h.div
+                .class("flex min-w-0 flex-1 flex-col")
+                .children(
+                  h.span
+                    .class("truncate text-ink-1", WEIGHT_MEDIUM)
+                    .children(device.label),
+                  h.span
+                    .class("text-ink-3", TYPE.small)
+                    .children(
+                      device.hasPush
+                        ? `${device.platform} · Notifications on`
+                        : device.platform
+                    )
+                ),
           !renaming &&
             press(
               h,
@@ -638,7 +733,7 @@ const deviceLine = (h: H, model: SettingsPageModel, line: DeviceLine) =>
                 h,
                 "Revoke",
                 SettingsPageMessage.AskedRevoke({ deviceId: line.deviceId }),
-                { variant: "danger", name: `Revoke ${device.label}` }
+                { variant: "ghost", name: `Revoke ${device.label}` }
               )
         );
     },
@@ -662,7 +757,7 @@ const peerLine = (h: H, line: PeerLine) =>
         .class(lineClass, TYPE.ui)
         .children(
           h.span
-            .class("min-w-0 flex-1 truncate text-ink-1")
+            .class("min-w-0 flex-1 truncate text-ink-1", WEIGHT_MEDIUM)
             .children(peer.name),
           h.span.class("text-ink-3", TYPE.small).children(peer.baseUrl),
           StatusBadge(h, healthOf(peer.health)),
@@ -678,27 +773,55 @@ const peerLine = (h: H, line: PeerLine) =>
 const choiceGroup = <A extends string>(
   h: H,
   label: string,
+  hint: string,
   choices: ReadonlyArray<readonly [A, string]>,
   current: A,
   patchOf: (value: A) => typeof StoredSettings.Type
 ) =>
   h.div
     .attrs({ role: "group", "aria-label": label })
-    .class("flex flex-wrap items-center gap-(--space-2)")
+    .class(
+      "flex flex-wrap items-center justify-between gap-3 border-t border-stroke-1 py-3 first:border-t-0"
+    )
     .children(
-      h.span.class("w-36 text-ink-2", TYPE.ui).children(label),
-      choices.map(([value, word]) =>
-        ToggleChip(
-          h,
-          {
-            isPressed: value === current,
-            onPress: Option.some(
-              SettingsPageMessage.ClickedClient({ patch: patchOf(value) })
-            ),
-          },
-          { glyph: Option.none(), label: word, count: Option.none() }
+      h.div
+        .class("flex flex-col gap-0.5")
+        .children(
+          h.span.class("text-ink-1", TYPE.ui, WEIGHT_MEDIUM).children(label),
+          h.span.class("text-ink-3", TYPE.small).children(hint)
+        ),
+      h.div
+        .class("inline-flex gap-0.5 rounded-[8px] bg-surface-sunken p-0.5")
+        .children(
+          choices.map(([value, word]) => {
+            const pressed = value === current;
+
+            return h.button
+              .key(value)
+              .attrs({
+                type: "button",
+                "aria-pressed": pressed ? "true" : "false",
+              })
+              .class(
+                classNames(
+                  "h-7 rounded-[6px] px-2.5",
+                  TYPE.small,
+                  WEIGHT_MEDIUM,
+                  FOCUS_RING,
+                  FEEDBACK_MOTION,
+                  PRESS_FEEDBACK,
+                  pressed
+                    ? "bg-select-3 text-ink-1 shadow-xs"
+                    : "text-ink-3 hover:text-ink-1"
+                )
+              )
+              .on(
+                "click",
+                SettingsPageMessage.ClickedClient({ patch: patchOf(value) })
+              )
+              .children(word);
+          })
         )
-      )
     );
 
 const THEMES: ReadonlyArray<readonly [Theme, string]> = [
@@ -732,6 +855,62 @@ const fontScaleOf = (scale: number): number =>
     Math.max(MIN_FONT_SCALE, Math.round(scale * 100) / 100)
   );
 
+const NAV_ITEMS: ReadonlyArray<{
+  readonly id: string;
+  readonly label: string;
+  readonly icon: IconName;
+}> = [
+  { id: "settings-providers", label: "Providers", icon: "Sparkles" },
+  { id: "settings-executor", label: "Executor", icon: "Wrench" },
+  { id: "settings-devices", label: "Devices", icon: "Lock" },
+  { id: "settings-peers", label: "Peer brains", icon: "Globe" },
+  { id: "settings-brain", label: "Brain settings", icon: "Brain" },
+  { id: "settings-browser", label: "This browser", icon: "Settings" },
+];
+
+const brainModelRow = (
+  h: H,
+  model: SettingsPageModel,
+  name: "defaultModel" | "titleModel" | "judgeModel",
+  label: string,
+  hint: string,
+  current: Option.Option<string>,
+  excludeBridge: boolean
+) => {
+  const value = textOr(model, name, textOf(current)).trim();
+  const selected = value === "" ? Option.none() : Option.some(value);
+
+  return h.div
+    .class(
+      "flex flex-wrap items-center justify-between gap-3 border-t border-stroke-1 py-3 first:border-t-0"
+    )
+    .children(
+      h.div
+        .class("flex min-w-0 flex-1 flex-col gap-0.5")
+        .children(
+          h.span.class("text-ink-1", TYPE.ui, WEIGHT_MEDIUM).children(label),
+          h.span.class("text-ink-3", TYPE.small).children(hint)
+        ),
+      ModelPickerNoDeps(h, {
+        key: `settings-model:${name}`,
+        props: {
+          selected,
+          fallbackLabel: "None",
+          triggerLabel: label,
+          placement: "down",
+          showThinking: false,
+          excludeBridge,
+          allowClear: true,
+          readOnlyNote: Option.none(),
+        },
+        onEmit: {
+          Selected: ({ spec }) =>
+            SettingsPageMessage.PickedBrainModel({ field: name, spec }),
+        },
+      })
+    );
+};
+
 export const SettingsPageNoDeps = SettingsPageDef.make({
   init: () => ({
     fields: {},
@@ -745,6 +924,13 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
   update: {
     UpdatedField: ($, { field: name, text }) =>
       $.evolve({ fields: (fields) => ({ ...fields, [name]: text }) }),
+    PickedBrainModel: ($, { field: name, spec }) =>
+      $.evolve({
+        fields: (fields) => ({
+          ...fields,
+          [name]: Option.getOrElse(spec, () => ""),
+        }),
+      }),
     OpenedConnect: ($) => $.evolve({ connectOpen: true }),
     ClosedConnect: ($) => $.evolve({ connectOpen: false }),
     ConnectedProvider: ($) =>
@@ -838,17 +1024,28 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       : Option.none();
 
     const providers = h.section
-      .attr("aria-label", "Providers")
+      .attrs({ id: "settings-providers", "aria-label": "Providers" })
       .class(sectionClass)
       .children(
-        h.div.class("flex items-center justify-between").children(
-          heading(h, "Providers"),
-          press(h, "Connect a provider", SettingsPageMessage.OpenedConnect(), {
-            variant: "primary",
-          })
-        ),
+        h.div
+          .class("flex flex-wrap items-center justify-between gap-3")
+          .children(
+            sectionHeader(
+              h,
+              "Providers",
+              "Connected model providers and which models appear in the picker."
+            ),
+            press(
+              h,
+              "Connect a provider",
+              SettingsPageMessage.OpenedConnect(),
+              {
+                variant: "primary",
+              }
+            )
+          ),
         Option.match(settings, {
-          onNone: () => h.p.class("text-ink-3").children("Loading"),
+          onNone: () => h.p.class("text-ink-3", TYPE.small).children("Loading"),
           onSome: (shown) => {
             const connected = shown.providers.filter(
               (line) => line.account._tag === "Connected"
@@ -866,36 +1063,46 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       );
 
     const executor = h.section
-      .attr("aria-label", "Executor")
+      .attrs({ id: "settings-executor", "aria-label": "Executor" })
       .class(sectionClass)
       .children(
-        heading(h, "Executor"),
+        sectionHeader(
+          h,
+          "Executor",
+          "Connect MCP servers and third-party tools through Executor."
+        ),
         Option.match(
           Option.flatMap(settings, (shown) => shown.settings.executor),
           {
             onNone: () => [
-              h.p
-                .class("text-ink-2", TYPE.small)
-                .children("Link Executor to give threads its tools."),
-              field(h, model, "executorUrl", "Executor address", {
-                kind: "url",
-                placeholder: "https://executor.example",
-              }),
-              field(h, model, "executorToken", "Access token", {
-                kind: "password",
-              }),
-              field(h, model, "executorClient", "Client id"),
-              h.div.class("flex justify-end").children(
-                press(
-                  h,
-                  "Link Executor",
-                  SettingsPageMessage.ClickedLinkExecutor(),
-                  {
-                    variant: "primary",
-                    busy: h.isRunning(LinkExecutor),
-                  }
-                )
-              ),
+              h.form
+                .class("flex flex-col gap-3")
+                .on("submit", SettingsPageMessage.ClickedLinkExecutor())
+                .children(
+                  h.p
+                    .class("text-ink-2", TYPE.small)
+                    .children("Link Executor to give threads its tools."),
+                  field(h, model, "executorUrl", "Executor address", {
+                    kind: "url",
+                    placeholder: "https://executor.example",
+                  }),
+                  field(h, model, "executorToken", "Access token", {
+                    kind: "password",
+                  }),
+                  field(h, model, "executorClient", "Client id"),
+                  h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
+                  h.div.class("flex justify-end").children(
+                    press(
+                      h,
+                      "Link Executor",
+                      SettingsPageMessage.ClickedLinkExecutor(),
+                      {
+                        variant: "primary",
+                        busy: h.isRunning(LinkExecutor),
+                      }
+                    )
+                  )
+                ),
             ],
             onSome: (link) => [
               h.div
@@ -903,7 +1110,10 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                 .class("flex flex-wrap items-center gap-(--space-2)", TYPE.ui)
                 .children(
                   h.span
-                    .class("min-w-0 flex-1 truncate text-ink-1")
+                    .class(
+                      "min-w-0 flex-1 truncate font-(family-name:--font-code) text-ink-1",
+                      TYPE.small
+                    )
                     .children(link.url),
                   StatusBadge(h, healthOf(link.grant)),
                   Option.match(executorHealth, {
@@ -930,10 +1140,14 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       );
 
     const devices = h.section
-      .attr("aria-label", "Authorized devices")
+      .attrs({ id: "settings-devices", "aria-label": "Authorized devices" })
       .class(sectionClass)
       .children(
-        heading(h, "Authorized devices"),
+        sectionHeader(
+          h,
+          "Authorized devices",
+          "Each paired browser or CLI holds its own revocable bearer token."
+        ),
         Option.match(settings, {
           onNone: () => null,
           onSome: (shown) =>
@@ -941,43 +1155,55 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
               shown.devices.map((line) => deviceLine(h, model, line))
             ),
         }),
-        h.div.class("flex flex-wrap items-end gap-(--space-2)").children(
-          field(h, model, "deviceLabel", "New device name", {
-            placeholder: "Phone",
-          }),
-          press(h, "Pair new device", SettingsPageMessage.ClickedPairDevice(), {
-            variant: "primary",
-            busy: h.isRunning(IssuePairingCode),
-          })
-        ),
+        h.form
+          .class("flex flex-wrap items-end gap-(--space-2)")
+          .on("submit", SettingsPageMessage.ClickedPairDevice())
+          .children(
+            field(h, model, "deviceLabel", "New device name", {
+              placeholder: "Phone",
+            }),
+            h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
+            press(
+              h,
+              "Pair new device",
+              SettingsPageMessage.ClickedPairDevice(),
+              {
+                variant: "primary",
+                busy: h.isRunning(IssuePairingCode),
+              }
+            )
+          ),
         Option.match(model.pairing, {
           onNone: () => null,
           onSome: (pairing) =>
             h.div
               .attrs({ "data-slot": "pairing-code", role: "status" })
               .class(
-                "flex flex-col gap-(--space-2) rounded-(--radius-small) bg-surface-sunken p-(--space-3)"
+                "flex flex-col gap-(--space-2) rounded-(--radius-medium) bg-select-1 p-(--space-4)"
               )
               .children(
                 h.p
                   .class("text-ink-2", TYPE.small)
                   .children(
-                    "Enter this code on the new device, or open the link there."
+                    "Enter this code on the new device, or open the link there. Valid for 5 minutes."
                   ),
                 h.p
                   .attr("data-slot", "code")
                   .class(
-                    "text-ink-1 tracking-widest",
-                    TYPE.title,
+                    "font-(family-name:--font-code) text-ink-1 tracking-[0.16em]",
+                    TYPE.display,
                     WEIGHT_STRONG
                   )
                   .children(pairing.code),
                 h.code
                   .attr("data-slot", "pairing-uri")
-                  .class("break-all text-ink-2", TYPE.small)
+                  .class(
+                    "break-all font-(family-name:--font-code) text-ink-3",
+                    TYPE.micro
+                  )
                   .children(pairing.uri),
                 h.div
-                  .class("flex gap-(--space-2)")
+                  .class("flex gap-(--space-2) pt-1")
                   .children(
                     press(
                       h,
@@ -993,7 +1219,9 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
               ),
         }),
         h.div
-          .class("flex items-center justify-between gap-(--space-2)")
+          .class(
+            "flex flex-wrap items-center justify-between gap-(--space-2) border-t border-stroke-1 pt-3"
+          )
           .children(
             h.span
               .class("text-ink-2", TYPE.small)
@@ -1012,10 +1240,14 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       );
 
     const peers = h.section
-      .attr("aria-label", "Peer brains")
+      .attrs({ id: "settings-peers", "aria-label": "Peer brains" })
       .class(sectionClass)
       .children(
-        heading(h, "Peer brains"),
+        sectionHeader(
+          h,
+          "Peer brains",
+          "Link another Cairn brain to delegate threads across machines."
+        ),
         Option.match(settings, {
           onNone: () => null,
           onSome: (shown) =>
@@ -1023,17 +1255,23 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
               ? h.p.class("text-ink-3", TYPE.small).children("No peers linked.")
               : h.ul.children(shown.peers.map((line) => peerLine(h, line))),
         }),
-        field(h, model, "peerUrl", "Peer address", {
-          kind: "url",
-          placeholder: "https://peer.example",
-        }),
-        field(h, model, "peerCode", "Peer pairing code"),
-        h.div.class("flex justify-end").children(
-          press(h, "Link peer", SettingsPageMessage.ClickedLinkPeer(), {
-            variant: "primary",
-            busy: h.isRunning(LinkPeer),
-          })
-        )
+        h.form
+          .class("flex flex-col gap-3")
+          .on("submit", SettingsPageMessage.ClickedLinkPeer())
+          .children(
+            field(h, model, "peerUrl", "Peer address", {
+              kind: "url",
+              placeholder: "https://peer.example",
+            }),
+            field(h, model, "peerCode", "Peer pairing code"),
+            h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
+            h.div.class("flex justify-end").children(
+              press(h, "Link peer", SettingsPageMessage.ClickedLinkPeer(), {
+                variant: "primary",
+                busy: h.isRunning(LinkPeer),
+              })
+            )
+          )
       );
 
     const brain = Option.match(settings, {
@@ -1042,126 +1280,235 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         const current = shown.settings;
 
         return h.section
-          .attr("aria-label", "Brain settings")
+          .attrs({ id: "settings-brain", "aria-label": "Brain settings" })
           .class(sectionClass)
           .children(
-            heading(h, "Brain settings"),
-            field(h, model, "name", "Brain name", {
-              fallback: textOf(current.name),
-            }),
-            field(h, model, "defaultModel", "Default model", {
-              fallback: textOf(current.defaultModel),
-            }),
-            field(h, model, "titleModel", "Title model", {
-              fallback: textOf(current.titleModel),
-            }),
-            field(h, model, "judgeModel", "Judge model", {
-              fallback: textOf(current.judgeModel),
-            }),
-            field(h, model, "bridgeSlotCap", "Bridge slots", {
-              fallback: String(current.bridgeSlotCap),
-            }),
-            field(h, model, "allowedOrigins", "Allowed origins", {
-              fallback: current.allowedOrigins.join("\n"),
-              hint: "Separate origins with spaces or commas.",
-            }),
-            h.div.class("flex justify-end").children(
-              press(
-                h,
-                "Save brain settings",
-                SettingsPageMessage.ClickedSaveBrain(),
-                {
-                  variant: "primary",
-                  busy:
-                    h.isRunning(CairnUi.UpdateSettings) ||
-                    h.isRunning(CairnUi.SetAllowedOrigins),
-                }
+            h.div
+              .class("flex flex-wrap items-center justify-between gap-3")
+              .children(
+                sectionHeader(
+                  h,
+                  "Brain settings",
+                  "Identity, default models, and bridge concurrency shared across devices."
+                ),
+                press(
+                  h,
+                  "Save brain settings",
+                  SettingsPageMessage.ClickedSaveBrain(),
+                  {
+                    variant: "primary",
+                    busy:
+                      h.isRunning(CairnUi.UpdateSettings) ||
+                      h.isRunning(CairnUi.SetAllowedOrigins),
+                  }
+                )
+              ),
+            h.form
+              .class("flex flex-col gap-3")
+              .on("submit", SettingsPageMessage.ClickedSaveBrain())
+              .children(
+                field(h, model, "name", "Brain name", {
+                  fallback: textOf(current.name),
+                }),
+                h.div
+                  .class("flex flex-col")
+                  .children(
+                    brainModelRow(
+                      h,
+                      model,
+                      "defaultModel",
+                      "Default model",
+                      "Used when a project thread starts without choosing a model",
+                      current.defaultModel,
+                      false
+                    ),
+                    brainModelRow(
+                      h,
+                      model,
+                      "titleModel",
+                      "Title model",
+                      "Cheap model that names threads and branches (never Bridge)",
+                      current.titleModel,
+                      true
+                    ),
+                    brainModelRow(
+                      h,
+                      model,
+                      "judgeModel",
+                      "Judge model",
+                      "Evaluates goal criteria that use a model judge",
+                      current.judgeModel,
+                      false
+                    )
+                  ),
+                field(h, model, "bridgeSlotCap", "Bridge slots", {
+                  fallback: String(current.bridgeSlotCap),
+                  hint: "Maximum parallel Claude generation permits.",
+                }),
+                field(h, model, "allowedOrigins", "Allowed origins", {
+                  fallback: current.allowedOrigins.join("\n"),
+                  hint: "Separate origins with spaces or commas.",
+                }),
+                h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" })
               )
-            )
           );
       },
     });
 
     const clientSection = h.section
-      .attr("aria-label", "This browser")
+      .attrs({ id: "settings-browser", "aria-label": "This browser" })
       .class(sectionClass)
       .children(
-        heading(h, "This browser"),
-        choiceGroup(h, "Theme", THEMES, client.theme, (theme) => ({ theme })),
-        choiceGroup(
+        sectionHeader(
           h,
-          "Send with",
-          SHORTCUTS,
-          client.sendShortcut,
-          (sendShortcut) => ({
-            sendShortcut,
-          })
+          "This browser",
+          "Preferences stored locally on this device."
         ),
-        choiceGroup(
-          h,
-          "Timestamps",
-          TIMESTAMPS,
-          client.timestampFormat,
-          (timestampFormat) => ({
-            timestampFormat,
-          })
-        ),
-        choiceGroup(h, "Chat width", WIDTHS, client.chatWidth, (chatWidth) => ({
-          chatWidth,
-        })),
-        h.div
-          .attrs({ role: "group", "aria-label": "Text size" })
-          .class("flex items-center gap-(--space-2)")
-          .children(
-            h.span.class("w-36 text-ink-2", TYPE.ui).children("Text size"),
-            press(
-              h,
-              "Smaller",
-              SettingsPageMessage.ClickedClient({
-                patch: { fontScale: fontScaleOf(client.fontScale - FONT_STEP) },
-              }),
-              { variant: "ghost" }
-            ),
-            h.span
-              .attr("data-slot", "font-scale")
-              .class("tabular-nums text-ink-1", TYPE.ui)
-              .children(`${String(Math.round(client.fontScale * 100))}%`),
-            press(
-              h,
-              "Larger",
-              SettingsPageMessage.ClickedClient({
-                patch: { fontScale: fontScaleOf(client.fontScale + FONT_STEP) },
-              }),
-              { variant: "ghost" }
+        h.div.class("flex flex-col").children(
+          choiceGroup(
+            h,
+            "Theme",
+            "Dark is the default look; light switches surfaces to daylight",
+            THEMES,
+            client.theme,
+            (theme) => ({ theme })
+          ),
+          choiceGroup(
+            h,
+            "Send with",
+            "Keyboard shortcut to send from the composer",
+            SHORTCUTS,
+            client.sendShortcut,
+            (sendShortcut) => ({ sendShortcut })
+          ),
+          choiceGroup(
+            h,
+            "Timestamps",
+            "How times appear in threads and activity",
+            TIMESTAMPS,
+            client.timestampFormat,
+            (timestampFormat) => ({ timestampFormat })
+          ),
+          choiceGroup(
+            h,
+            "Chat width",
+            "Reading measure for thread transcripts",
+            WIDTHS,
+            client.chatWidth,
+            (chatWidth) => ({ chatWidth })
+          ),
+          h.div
+            .attrs({ role: "group", "aria-label": "Text size" })
+            .class(
+              "flex flex-wrap items-center justify-between gap-3 border-t border-stroke-1 py-3"
             )
-          )
+            .children(
+              h.div
+                .class("flex flex-col gap-0.5")
+                .children(
+                  h.span
+                    .class("text-ink-1", TYPE.ui, WEIGHT_MEDIUM)
+                    .children("Text size"),
+                  h.span
+                    .class("text-ink-3", TYPE.small)
+                    .children("Scales UI and transcript type proportionally")
+                ),
+              h.div.class("flex items-center gap-2").children(
+                press(
+                  h,
+                  "Smaller",
+                  SettingsPageMessage.ClickedClient({
+                    patch: {
+                      fontScale: fontScaleOf(client.fontScale - FONT_STEP),
+                    },
+                  }),
+                  { variant: "secondary" }
+                ),
+                h.span
+                  .attr("data-slot", "font-scale")
+                  .class(
+                    "min-w-10 text-center font-(family-name:--font-code) tabular-nums text-ink-1",
+                    TYPE.small
+                  )
+                  .children(`${String(Math.round(client.fontScale * 100))}%`),
+                press(
+                  h,
+                  "Larger",
+                  SettingsPageMessage.ClickedClient({
+                    patch: {
+                      fontScale: fontScaleOf(client.fontScale + FONT_STEP),
+                    },
+                  }),
+                  { variant: "secondary" }
+                )
+              )
+            )
+        )
       );
 
     return h.main
       .attrs({ "data-slot": "settings-page", "aria-label": "Settings" })
-      .class(
-        "mx-auto flex w-full max-w-3xl flex-col gap-(--space-4) overflow-y-auto px-(--space-4) py-(--space-6)"
-      )
+      .class("flex min-h-0 flex-1 overflow-hidden")
       .children(
-        h.h1
-          .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
-          .children("Settings"),
-        Option.isSome(model.notice) &&
-          h.p
-            .attr("role", "status")
-            .class("text-tone-done", TYPE.small)
-            .children(model.notice.value),
-        Option.isSome(model.error) &&
-          h.p
-            .attr("role", "alert")
-            .class("text-tone-failed", TYPE.small)
-            .children(model.error.value),
-        providers,
-        executor,
-        devices,
-        peers,
-        brain,
-        clientSection,
+        h.nav
+          .attr("aria-label", "Settings sections")
+          .class(
+            "hidden w-48 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-stroke-1 px-3 py-5 lg:flex"
+          )
+          .children(
+            h.h1
+              .class("px-2.5 pb-3 text-ink-1", TYPE.title, WEIGHT_STRONG)
+              .children("Settings"),
+            NAV_ITEMS.map((item) =>
+              h.a
+                .key(item.id)
+                .attr("href", `#${item.id}`)
+                .class(
+                  "flex h-8 items-center gap-2 rounded-[7px] px-2.5 text-ink-2 hover:bg-select-1 hover:text-ink-1",
+                  TYPE.ui,
+                  FOCUS_RING,
+                  FEEDBACK_MOTION
+                )
+                .children(Icon(h, item.icon, "small"), item.label)
+            )
+          ),
+        h.div
+          .class("min-w-0 flex-1 overflow-y-auto")
+          .children(
+            h.div
+              .class(
+                "mx-auto flex w-full max-w-2xl flex-col gap-7 px-5 py-6 md:px-8 md:py-7 lg:mx-0 lg:px-10"
+              )
+              .children(
+                h.h1
+                  .class("text-ink-1 lg:hidden", TYPE.title, WEIGHT_STRONG)
+                  .children("Settings"),
+                Option.isSome(model.notice) &&
+                  h.p
+                    .attr("role", "status")
+                    .class(
+                      "rounded-(--radius-small) bg-tone-done-wash px-3 py-2 text-tone-done",
+                      TYPE.small,
+                      WEIGHT_MEDIUM
+                    )
+                    .children(model.notice.value),
+                Option.isSome(model.error) &&
+                  h.p
+                    .attr("role", "alert")
+                    .class(
+                      "rounded-(--radius-small) bg-tone-failed-wash px-3 py-2 text-tone-failed",
+                      TYPE.small,
+                      WEIGHT_MEDIUM
+                    )
+                    .children(model.error.value),
+                providers,
+                executor,
+                devices,
+                peers,
+                brain,
+                clientSection
+              )
+          ),
         Sheet(h, {
           id: "connect-provider",
           title: "Connect a provider",

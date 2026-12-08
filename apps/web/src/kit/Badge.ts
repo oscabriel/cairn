@@ -14,7 +14,7 @@ export interface Status {
 
 export const statusBadgeClass = (tone: Tone): string =>
   classNames(
-    "inline-flex shrink-0 items-center gap-(--space-1) whitespace-nowrap rounded-(--radius-small) py-(--space-0-5) ps-(--space-1-5) pe-(--space-2)",
+    "inline-flex h-[22px] shrink-0 items-center gap-(--space-1-5) whitespace-nowrap rounded-(--radius-round) px-(--space-2)",
     TYPE.small,
     WEIGHT_MEDIUM,
     TONE_WASH[tone],
@@ -25,7 +25,16 @@ export const StatusBadge = <Msg>(h: Html.H<Msg>, status: Status) =>
   h.span
     .attrs({ "data-slot": "status-badge", "data-tone": status.tone })
     .class(statusBadgeClass(status.tone))
-    .children(StatusGlyph(h, status.mark, "small"), h.span(status.word));
+    .children(
+      status.mark === "needs"
+        ? h.span
+            .attr("aria-hidden", "true")
+            .class(
+              "inline-block size-[7px] shrink-0 rounded-(--radius-round) bg-tone-waiting cairn-pulse-dot"
+            )
+        : StatusGlyph(h, status.mark, "small"),
+      h.span(status.word)
+    );
 
 export const COUNT_BADGE_LIMIT = 99;
 
@@ -36,9 +45,8 @@ export const CountBadge = <Msg>(h: Html.H<Msg>, tone: Tone, count: number) =>
   h.span
     .attrs({ "data-slot": "count-badge", "data-tone": tone })
     .class(
-      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-(--radius-round) px-1 tabular-nums text-surface-ground",
+      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-(--radius-round) px-1 tabular-nums text-surface-frame font-semibold",
       TYPE.micro,
-      WEIGHT_MEDIUM,
       TONE_FILL[tone]
     )
     .children(countLabel(count));
@@ -53,5 +61,6 @@ export const Dot = <Msg>(h: Html.H<Msg>, tone: Tone, label: string) =>
     })
     .class(
       "inline-block size-2 shrink-0 rounded-(--radius-round)",
-      TONE_FILL[tone]
+      TONE_FILL[tone],
+      tone === "waiting" && "cairn-pulse-dot"
     );

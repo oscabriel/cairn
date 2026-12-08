@@ -13,6 +13,7 @@ import {
 } from "../Ids.ts";
 import {
   ApprovalKind,
+  ModelSpec,
   NonNegativeInt,
   RelationToParent,
   ThreadLineage,
@@ -42,6 +43,7 @@ export const SidebarThread = Schema.Struct({
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
   title: Schema.OptionFromNullOr(Title),
+  model: Schema.OptionFromOptionalKey(ModelSpec),
   run: RunState,
   requestedAt: Schema.DateTimeUtc,
 });
@@ -67,6 +69,7 @@ export type SidebarGoal = typeof SidebarGoal.Type;
 export const ThreadRow = Schema.Struct({
   threadId: ThreadId,
   title: Schema.OptionFromNullOr(Title),
+  model: Schema.OptionFromOptionalKey(ModelSpec),
   relation: Schema.OptionFromNullOr(RelationToParent),
   run: RunState,
   resting: Schema.Boolean,
@@ -125,6 +128,7 @@ const threadRow = (facts: SidebarFacts, thread: SidebarThread): ThreadRow => {
   return {
     threadId: thread.threadId,
     title: thread.title,
+    model: thread.model,
     relation: Option.map(thread.lineage, (lineage) => lineage.relation),
     run: thread.run,
     resting: pendingRequests === 0 && !isLiveActivity(thread.run.activity),
@@ -319,6 +323,7 @@ export class ShellSidebarView extends Domain.View(
                   projectId: state.projectId,
                   lineage: state.lineage,
                   title: state.title,
+                  model: state.model,
                   run: state.run,
                   requestedAt: state.requestedAt,
                 }

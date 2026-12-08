@@ -6,7 +6,7 @@ import { classNames, TYPE, WEIGHT_MEDIUM } from "./Classes.ts";
 import { StatusGlyph } from "./Icons.ts";
 import type { StatusMark } from "./Icons.ts";
 import type { Tone } from "./Tone.ts";
-import { markOfTone, TONE_RULE, TONE_TEXT, TONE_WASH } from "./Tone.ts";
+import { markOfTone, TONE_TEXT, TONE_WASH } from "./Tone.ts";
 
 export interface BannerContent<Msg, Actions extends View.Children<Msg>> {
   readonly tone: Tone;
@@ -18,10 +18,9 @@ export interface BannerContent<Msg, Actions extends View.Children<Msg>> {
 
 export const bannerClass = (tone: Tone): string =>
   classNames(
-    "flex min-w-0 flex-wrap items-center gap-x-(--space-3) gap-y-(--space-2) rounded-(--radius-small) border-l-3 px-(--space-3) py-(--space-2) text-ink-1",
+    "flex min-w-0 flex-wrap items-center gap-x-(--space-3) gap-y-(--space-2) rounded-(--radius-medium) px-(--space-3) py-(--space-2) text-ink-1",
     TYPE.ui,
-    TONE_WASH[tone],
-    TONE_RULE[tone]
+    TONE_WASH[tone]
   );
 
 export const Banner = <Msg, Actions extends View.Children<Msg>>(
@@ -39,7 +38,8 @@ export const Banner = <Msg, Actions extends View.Children<Msg>>(
           h.span.class("mt-0.5", TONE_TEXT[content.tone]).children(
             StatusGlyph(
               h,
-              Option.getOrElse(content.mark, () => markOfTone(content.tone))
+              Option.getOrElse(content.mark, () => markOfTone(content.tone)),
+              "small"
             )
           ),
           h.p

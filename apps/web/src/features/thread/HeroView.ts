@@ -5,6 +5,7 @@ import { Html } from "effect/ui/html";
 
 import { SendShortcut } from "../../domain/ClientSettings.ts";
 import { TYPE, WEIGHT_STRONG } from "../../kit/Classes.ts";
+import { brainInitials } from "../brains/BrainSwitcher.ts";
 import { ComposerNoDeps, ComposerTarget } from "./Composer.ts";
 
 export const HeroViewMessage = UiSchema.TaggedEnum({
@@ -47,12 +48,33 @@ export const HeroViewNoDeps = Html.component({
     h.section
       .attrs({ "data-slot": "hero", "aria-label": "New project thread" })
       .class(
-        "mx-auto flex w-full max-w-(--chat-content-max-width) flex-1 flex-col justify-center gap-(--space-4) px-(--space-4) py-(--space-8)"
+        "mx-auto flex w-full max-w-[40rem] flex-1 flex-col justify-center gap-(--space-5) px-(--space-5) py-(--space-8)"
       )
       .children(
-        h.h1
-          .class("text-center text-ink-1", TYPE.display, WEIGHT_STRONG)
-          .children(heroHeading(h.props.projectTitle)),
+        h.div
+          .class("flex flex-col items-center gap-(--space-2) text-center")
+          .children(
+            h.div
+              .attr("aria-hidden", "true")
+              .class(
+                "flex size-10 items-center justify-center rounded-(--radius-medium) bg-select-2 text-ink-1",
+                TYPE.title,
+                WEIGHT_STRONG
+              )
+              .children(brainInitials(h.props.projectTitle)),
+            h.h1
+              .class(
+                "text-center tracking-[-0.02em] text-ink-1",
+                TYPE.display,
+                WEIGHT_STRONG
+              )
+              .children(heroHeading(h.props.projectTitle)),
+            h.p
+              .class("max-w-[44ch] text-ink-3", TYPE.ui)
+              .children(
+                "Your first message starts this project's persistent thread. From there it orchestrates managed threads you can inspect and steer at any time."
+              )
+          ),
         ComposerNoDeps(h, {
           key: h.props.projectId,
           props: {

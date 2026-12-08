@@ -3,7 +3,6 @@ import type { Html } from "effect/ui/html";
 
 import { classNames, TYPE, WEIGHT_STRONG } from "./Classes.ts";
 import type { Tone } from "./Tone.ts";
-import { TONE_RULE } from "./Tone.ts";
 
 export interface CardContent<
   Msg,
@@ -19,10 +18,26 @@ export interface CardContent<
   readonly actions: Actions;
 }
 
+const cardSurfaceClass = (tone: Tone, rule: boolean): string => {
+  if (tone === "waiting") {
+    return "bg-(--approval-bg) shadow-[inset_0_0_0_1px_var(--approval-ring)]";
+  }
+
+  if (tone === "failed") {
+    return "bg-tone-failed-wash";
+  }
+
+  if (rule) {
+    return "bg-surface-raised shadow-[inset_0_0_0_1px_var(--stroke-1)]";
+  }
+
+  return "bg-select-1";
+};
+
 export const cardClass = (tone: Tone, rule: boolean): string =>
   classNames(
-    "flex w-full min-w-0 flex-col gap-(--space-3) rounded-(--radius-medium) border border-stroke-1 bg-surface-raised p-(--space-4) text-ink-1",
-    rule && `border-l-3 ${TONE_RULE[tone]}`
+    "flex w-full min-w-0 flex-col gap-(--space-3) rounded-(--radius-large) p-(--space-4) text-ink-1",
+    cardSurfaceClass(tone, rule)
   );
 
 export const Card = <
@@ -62,8 +77,8 @@ export const RecordLines = <Msg>(
 ) =>
   h.dl
     .class(
-      "grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-(--space-3) gap-y-(--space-1)",
-      TYPE.ui
+      "grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-(--space-4) gap-y-(--space-1-5)",
+      TYPE.small
     )
     .children(
       lines.flatMap(([label, value]) => [

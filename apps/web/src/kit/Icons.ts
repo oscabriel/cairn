@@ -258,3 +258,107 @@ export const StatusGlyph = <Msg>(
       mark === "busy" && "motion-safe:animate-spin"
     )
     .children(Icon(h, STATUS_MARK_ICON[mark], size));
+
+export const CairnMark = <Msg>(h: Html.H<Msg>, size: IconSize = "regular") =>
+  h.svg
+    .attrs({
+      xmlns: "http://www.w3.org/2000/svg",
+      width: "24",
+      height: "24",
+      viewBox: "0 0 24 24",
+      fill: "currentColor",
+      "aria-hidden": "true",
+      "data-icon": "CairnMark",
+    })
+    .class("shrink-0", ICON_SIZE[size])
+    .children(
+      h.rect.attrs({ x: "7", y: "4", width: "10", height: "4", rx: "2" }),
+      h.rect.attrs({
+        x: "5",
+        y: "10",
+        width: "14",
+        height: "4.5",
+        rx: "2.2",
+        opacity: "0.82",
+      }),
+      h.rect.attrs({
+        x: "3",
+        y: "16.5",
+        width: "18",
+        height: "4.5",
+        rx: "2.2",
+        opacity: "0.58",
+      })
+    );
+
+export type ProviderMarkKind = "claude" | "opencode" | "other";
+
+export const providerMarkKind = (providerOrSpec: string): ProviderMarkKind => {
+  const head = (providerOrSpec.split("/")[0] ?? "").toLowerCase();
+
+  if (head === "bridge" || head === "anthropic" || head.includes("claude")) {
+    return "claude";
+  }
+
+  if (head.includes("opencode")) {
+    return "opencode";
+  }
+
+  return "other";
+};
+
+export const ProviderMark = <Msg>(
+  h: Html.H<Msg>,
+  providerOrSpec: string,
+  size: IconSize = "small"
+) => {
+  const kind = providerMarkKind(providerOrSpec);
+
+  if (kind === "claude") {
+    return h.svg
+      .attrs({
+        xmlns: "http://www.w3.org/2000/svg",
+        width: "24",
+        height: "24",
+        viewBox: "0 0 24 24",
+        fill: "currentColor",
+        "aria-hidden": "true",
+        "data-provider-mark": "claude",
+      })
+      .class("shrink-0 text-prov-claude", ICON_SIZE[size])
+      .children(
+        h.path.attr(
+          "d",
+          "M12 2.4l1.7 6.2 5.4-3.5-3.5 5.4 6.2 1.7-6.2 1.7 3.5 5.4-5.4-3.5L12 22l-1.7-6.2-5.4 3.5 3.5-5.4-6.2-1.7 6.2-1.7-3.5-5.4 5.4 3.5z"
+        )
+      );
+  }
+
+  if (kind === "opencode") {
+    return h.svg
+      .attrs({
+        xmlns: "http://www.w3.org/2000/svg",
+        width: "24",
+        height: "24",
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.75",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true",
+        "data-provider-mark": "opencode",
+      })
+      .class("shrink-0 text-prov-opencode", ICON_SIZE[size])
+      .children(
+        h.rect.attrs({ x: "4", y: "4", width: "16", height: "16", rx: "4" }),
+        h.path.attr("d", "M9 10l2.5 2L9 14"),
+        h.path.attr("d", "M13 14h3")
+      );
+  }
+
+  return h.span
+    .attrs({ "aria-hidden": "true", "data-provider-mark": "other" })
+    .class("inline-flex shrink-0 text-ink-3")
+    .children(Icon(h, "Bot", size));
+};

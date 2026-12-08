@@ -2,8 +2,11 @@ import { Layer } from "effect";
 
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import {
+  BrowseFolders,
+  CloneRepo,
   ConnectBrains,
   ConnectProvider,
+  CreateRepo,
   ExecutorStatusQuery,
   ForgetBrain,
   IssuePairingCode,
@@ -43,6 +46,9 @@ export const appCommands = Layer.mergeAll(
   ConnectProvider.layer,
   LinkExecutor.layer,
   LinkPeer.layer,
+  BrowseFolders.layer,
+  CloneRepo.layer,
+  CreateRepo.layer,
   IssuePairingCode.layer,
   SubscribePush.layer,
   SubmitTurn.layer,

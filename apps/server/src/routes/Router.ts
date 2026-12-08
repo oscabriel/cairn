@@ -9,6 +9,7 @@ import { localHostName } from "../ops/MdnsAdvertiser.ts";
 import { makeAuthRoutes } from "./AuthRoutes.ts";
 import { makeDomainRoutes } from "./DomainRoutes.ts";
 import { makeExecutorRoutes } from "./ExecutorRoutes.ts";
+import { makeFolderRoutes } from "./FolderRoutes.ts";
 import {
   hostAllowed,
   hostPolicyOf,
@@ -88,6 +89,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makeDomainRoutes,
     yield* makeProviderRoutes,
     yield* makeExecutorRoutes,
+    yield* makeFolderRoutes,
     yield* makePeerRoutes,
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,

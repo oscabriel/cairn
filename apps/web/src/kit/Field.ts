@@ -1,4 +1,5 @@
 import { Option } from "effect";
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Field as KitField, Input } from "effect/ui/kit";
 
@@ -23,6 +24,7 @@ export interface FieldConfig<Msg> {
   readonly hint: Option.Option<string>;
   readonly error: Option.Option<string>;
   readonly isDisabled: boolean;
+  readonly trailing: Option.Option<View.Input<Msg>>;
   readonly onInput: (value: string) => Msg;
 }
 
@@ -40,6 +42,7 @@ export const fieldDefaults = <Msg>(
   hint: Option.none(),
   error: Option.none(),
   isDisabled: false,
+  trailing: Option.none(),
   onInput,
 });
 
@@ -87,7 +90,8 @@ export const TextField = <Msg>(h: Html.H<Msg>, config: FieldConfig<Msg>) =>
                 ),
                 props: { value: config.value },
                 onUpdate: ({ value }) => config.onInput(value),
-              }).class(CONTROL)
+              }).class(CONTROL),
+              Option.getOrNull(config.trailing)
             ),
           Option.isSome(config.hint) &&
             Option.isNone(config.error) &&

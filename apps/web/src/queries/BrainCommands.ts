@@ -26,13 +26,17 @@ import type { BrainTarget } from "./BrainHttp.ts";
 import {
   AcceptedTurn,
   AuthDescriptor,
+  CloneRepoRequest,
   ConnectedProvider,
   ConnectProviderRequest,
+  CreateRepoRequest,
   ExecutorLinked,
   ExecutorLinkRequest,
   ExecutorStatus,
+  FolderListing,
   IssuedCode,
   LinkedPeer,
+  NewFolder,
   PeerLinkRequest,
   ProviderMethods,
   PushSubscribed,
@@ -410,6 +414,70 @@ export class LinkPeer extends Command.Service<LinkPeer>()(
 
       return ({ brainId, request }) =>
         withTarget(access, brainId, (target) => http.linkPeer(target, request));
+    })
+  );
+}
+
+export class BrowseFolders extends Command.Service<BrowseFolders>()(
+  "cairn/web/BrowseFolders",
+  {
+    args: { brainId: BrainId, folder: Schema.Option(Schema.String) },
+    success: FolderListing,
+    error: BrainCallFailed,
+    mode: "switch",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, folder }) =>
+        withTarget(access, brainId, (target) =>
+          http.listFolders(target, folder)
+        );
+    })
+  );
+}
+
+export class CloneRepo extends Command.Service<CloneRepo>()(
+  "cairn/web/CloneRepo",
+  {
+    args: { brainId: BrainId, request: CloneRepoRequest },
+    success: NewFolder,
+    error: BrainCallFailed,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, request }) =>
+        withTarget(access, brainId, (target) =>
+          http.cloneRepo(target, request)
+        );
+    })
+  );
+}
+
+export class CreateRepo extends Command.Service<CreateRepo>()(
+  "cairn/web/CreateRepo",
+  {
+    args: { brainId: BrainId, request: CreateRepoRequest },
+    success: NewFolder,
+    error: BrainCallFailed,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, request }) =>
+        withTarget(access, brainId, (target) =>
+          http.createRepo(target, request)
+        );
     })
   );
 }

@@ -13,14 +13,18 @@ import {
   AcceptedTurn,
   AuthDescriptor,
   BrainHealth,
+  CloneRepoRequest,
   ConnectedProvider,
   ConnectProviderRequest,
+  CreateRepoRequest,
   ExecutorLinked,
   ExecutorLinkRequest,
   ExecutorStatus,
+  FolderListing,
   IssuedCode,
   IssuedTicket,
   LinkedPeer,
+  NewFolder,
   PairedDevice,
   PairingCodeRequest,
   PairRequest,
@@ -51,6 +55,9 @@ export const BrainOperation = Schema.Literals([
   "connectProvider",
   "linkExecutor",
   "executorStatus",
+  "listFolders",
+  "cloneRepo",
+  "createRepo",
   "linkPeer",
   "fetchVapidKey",
   "subscribePush",
@@ -151,6 +158,18 @@ const historyRequest = (
   );
 };
 
+const foldersRequest = (target: BrainTarget, folder: Option.Option<string>) => {
+  const base = authorized(
+    HttpClientRequest.get(urlOf(target, "/api/folders")),
+    target
+  );
+
+  return Option.match(folder, {
+    onNone: () => base,
+    onSome: (path) => HttpClientRequest.setUrlParam(base, "path", path),
+  });
+};
+
 export class BrainHttp extends Context.Service<
   BrainHttp,
   {
@@ -186,6 +205,18 @@ export class BrainHttp extends Context.Service<
     executorStatus(
       target: BrainTarget
     ): Effect.Effect<ExecutorStatus, BrainRequestFailed>;
+    listFolders(
+      target: BrainTarget,
+      folder: Option.Option<string>
+    ): Effect.Effect<FolderListing, BrainRequestFailed>;
+    cloneRepo(
+      target: BrainTarget,
+      request: CloneRepoRequest
+    ): Effect.Effect<NewFolder, BrainRequestFailed>;
+    createRepo(
+      target: BrainTarget,
+      request: CreateRepoRequest
+    ): Effect.Effect<NewFolder, BrainRequestFailed>;
     linkPeer(
       target: BrainTarget,
       request: PeerLinkRequest
@@ -364,6 +395,27 @@ export class BrainHttp extends Context.Service<
         ),
         executorStatus: Effect.fn("BrainHttp.executorStatus")((target) =>
           get("executorStatus", target, "/api/executor/status", ExecutorStatus)
+        ),
+        listFolders: Effect.fn("BrainHttp.listFolders")((target, folder) =>
+          call("listFolders", foldersRequest(target, folder), FolderListing)
+        ),
+        cloneRepo: Effect.fn("BrainHttp.cloneRepo")((target, request) =>
+          post(
+            "cloneRepo",
+            target,
+            "/api/folders/clone",
+            { schema: CloneRepoRequest, value: request },
+            NewFolder
+          )
+        ),
+        createRepo: Effect.fn("BrainHttp.createRepo")((target, request) =>
+          post(
+            "createRepo",
+            target,
+            "/api/folders/create",
+            { schema: CreateRepoRequest, value: request },
+            NewFolder
+          )
         ),
         linkPeer: Effect.fn("BrainHttp.linkPeer")((target, request) =>
           post(

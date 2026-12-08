@@ -169,6 +169,40 @@ export const ExecutorStatus = Schema.Struct({
 
 export type ExecutorStatus = typeof ExecutorStatus.Type;
 
+export const FolderEntry = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+  isRepo: Schema.Boolean,
+});
+
+export type FolderEntry = typeof FolderEntry.Type;
+
+export const FolderListing = Schema.Struct({
+  path: Schema.String,
+  parent: Schema.OptionFromNullOr(Schema.String),
+  folders: Schema.Array(FolderEntry),
+});
+
+export type FolderListing = typeof FolderListing.Type;
+
+export const CloneRepoRequest = Schema.Struct({
+  address: Schema.String,
+  parent: Schema.String,
+});
+
+export type CloneRepoRequest = typeof CloneRepoRequest.Type;
+
+export const CreateRepoRequest = Schema.Struct({
+  title: Schema.String,
+  parent: Schema.String,
+});
+
+export type CreateRepoRequest = typeof CreateRepoRequest.Type;
+
+export const NewFolder = Schema.Struct({ path: Schema.String });
+
+export type NewFolder = typeof NewFolder.Type;
+
 export const PeerLinkRequest = Schema.Struct({
   baseUrl: HttpUrl,
   pairingCode: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),

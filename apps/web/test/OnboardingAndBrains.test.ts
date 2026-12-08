@@ -7,6 +7,7 @@ import type {
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Option, Queue } from "effect";
 import { Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
@@ -50,12 +51,17 @@ import {
   ShellFrameNoDeps,
 } from "../src/features/shell/ShellFrame.ts";
 import {
+  BrowseFolders,
+  CloneRepo,
   ConnectBrains,
+  CreateRepo,
   PairBrain,
   ProbeBrain,
   SelectBrain,
 } from "../src/queries/BrainCommands.ts";
 import type { BrainProbe } from "../src/queries/BrainCommands.ts";
+import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
+import type { FolderListing } from "../src/queries/BrainWire.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import {
   LoadClient,
@@ -108,6 +114,28 @@ const probeOf = (
     pairingEnabled: true,
     version: "0.0.0-test",
   },
+});
+
+const listingOf = (
+  folder: string,
+  parent: Option.Option<string>,
+  children: ReadonlyArray<readonly [name: string, isRepo: boolean]>
+): FolderListing => ({
+  path: folder,
+  parent,
+  folders: children.map(([name, isRepo]) => ({
+    name,
+    path: `${folder}/${name}`,
+    isRepo,
+  })),
+});
+
+const UNREADABLE_ROOT = new BrainRequestFailed({
+  operation: "listFolders",
+  reason: "refused",
+  status: Option.some(409),
+  code: Option.some("folder_unreadable"),
+  detail: Option.some("The brain cannot read /root."),
 });
 
 describe("the first-run wizard", () => {
@@ -304,6 +332,271 @@ describe("pairing a brain", () => {
           })
         );
     })
+  );
+
+  it.effect("browses the brain's folders and adds the one it opens", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AddProjectFormNoDeps, {
+        brainId: BRAIN_A,
+        submitLabel: "Add project",
+      });
+
+      s.click(button("Browse")).expectExact(BrowseFolders);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        folder: Option.none(),
+      });
+
+      s.resolve(
+        BrowseFolders,
+        listingOf("/home/me", Option.some("/home"), [["code", false]])
+      )
+        .expect(slot("folder-path"))
+        .toHaveText("/home/me")
+        .click(button("code"))
+        .expectExact(BrowseFolders);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        folder: Option.some("/home/me/code"),
+      });
+
+      s.resolve(
+        BrowseFolders,
+        listingOf("/home/me/code", Option.some("/home/me"), [["garden", true]])
+      )
+        .expectExact(HtmlCommand.Focus)
+        .resolve(HtmlCommand.Focus, { found: true })
+        .click(button("garden, git repo"))
+        .resolve(
+          BrowseFolders,
+          listingOf("/home/me/code/garden", Option.some("/home/me/code"), [])
+        )
+        .resolve(HtmlCommand.Focus, { found: true })
+        .expect(Locator.text("No folders in here."))
+        .toExist()
+        .click(button("Use this folder"))
+        .expect(slot("folder-browser"))
+        .toBeAbsent()
+        .expect(textbox("Folder on the brain"))
+        .toHaveValue("/home/me/code/garden")
+        .expect(textbox("Project name"))
+        .toHaveValue("garden")
+        .submit(textbox("Folder on the brain"))
+        .expectExact(MintId)
+        .resolve(MintId, "project-garden")
+        .expectExact(CairnUi.AddProject);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: {
+          projectId: ProjectId.make("project-garden"),
+          title: "garden",
+          root: "/home/me/code/garden",
+          isScratch: false,
+        },
+      });
+
+      s.resolve(CairnUi.AddProject, RECEIPT).emitted(
+        AddProjectEvents.Added({
+          projectId: ProjectId.make("project-garden"),
+        })
+      );
+    })
+  );
+
+  it.effect(
+    "starts browsing at the typed folder, keeps a typed name and says what the brain cannot read",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(AddProjectFormNoDeps, {
+          brainId: BRAIN_A,
+          submitLabel: "Add project",
+        });
+
+        s.type(textbox("Project name"), "Plot")
+          .type(textbox("Folder on the brain"), "/srv/gard")
+          .click(button("Browse"))
+          .expectExact(BrowseFolders);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          brainId: BRAIN_A,
+          folder: Option.some("/srv/gard"),
+        });
+
+        s.resolve(
+          BrowseFolders,
+          listingOf("/srv", Option.some("/"), [["vault", false]])
+        )
+          .click(button("vault"))
+          .fail(
+            BrowseFolders,
+            new BrainRequestFailed({
+              operation: "listFolders",
+              reason: "refused",
+              status: Option.some(409),
+              code: Option.some("folder_unreadable"),
+              detail: Option.some("The brain cannot read /srv/vault."),
+            })
+          )
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText("The brain cannot read /srv/vault.")
+          .expect(slot("folder-path"))
+          .toHaveText("/srv")
+          .click(button("Use this folder"))
+          .expect(textbox("Folder on the brain"))
+          .toHaveValue("/srv")
+          .expect(textbox("Project name"))
+          .toHaveValue("Plot");
+      })
+  );
+
+  it.effect("opens the home folder when the typed folder cannot be read", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AddProjectFormNoDeps, {
+        brainId: BRAIN_A,
+        submitLabel: "Add project",
+      });
+
+      s.type(textbox("Folder on the brain"), "/root/plot")
+        .click(button("Browse"))
+        .fail(BrowseFolders, UNREADABLE_ROOT)
+        .expectExact(BrowseFolders);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        folder: Option.none(),
+      });
+
+      s.fail(BrowseFolders, UNREADABLE_ROOT)
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("The brain cannot read /root.")
+        .expect(button("Use this folder"))
+        .toHaveAttribute("aria-disabled", "true");
+    })
+  );
+
+  it.effect(
+    "clones a GitHub repo into a browsed folder and adds it under the repo's name",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(AddProjectFormNoDeps, {
+          brainId: BRAIN_A,
+          submitLabel: "Add project",
+        });
+
+        s.click(button("GitHub repo"))
+          .click(button("Clone and add"))
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText(
+            "Enter a GitHub repo's address, such as https://github.com/owner/repo."
+          )
+          .type(
+            textbox("GitHub repo"),
+            "https://github.com/garden/raised-beds/tree/main"
+          )
+          .click(button("Browse"))
+          .resolve(
+            BrowseFolders,
+            listingOf("/home/me/code", Option.some("/home/me"), [])
+          )
+          .click(button("Clone here"))
+          .expect(textbox("Clone into"))
+          .toHaveValue("/home/me/code")
+          .expect(Locator.text("Clones to /home/me/code/raised-beds."))
+          .toExist()
+          .click(button("Clone and add"))
+          .expectExact(CloneRepo);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          brainId: BRAIN_A,
+          request: {
+            address: "https://github.com/garden/raised-beds/tree/main",
+            parent: "/home/me/code",
+          },
+        });
+
+        s.keepPending(CloneRepo)
+          .submit(textbox("Clone into"))
+          .expectExact(CloneRepo)
+          .resolve(CloneRepo, { path: "/home/me/code/raised-beds" })
+          .expectExact(MintId)
+          .resolve(MintId, "project-beds")
+          .expectExact(CairnUi.AddProject);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: {
+            projectId: ProjectId.make("project-beds"),
+            title: "raised-beds",
+            root: "/home/me/code/raised-beds",
+            isScratch: false,
+          },
+        });
+
+        s.resolve(CairnUi.AddProject, RECEIPT).emitted(
+          AddProjectEvents.Added({ projectId: ProjectId.make("project-beds") })
+        );
+      })
+  );
+
+  it.effect(
+    "creates a new repo named after the project and says why the brain could not",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(AddProjectFormNoDeps, {
+          brainId: BRAIN_A,
+          submitLabel: "Add project",
+        });
+
+        s.click(button("New project"))
+          .type(textbox("Project name"), "Herb spiral")
+          .click(button("Create and add"))
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText("Pick the folder on the brain to create it in.")
+          .type(textbox("Create in"), "/home/me/code")
+          .expect(Locator.text("Creates /home/me/code/Herb-spiral."))
+          .toExist()
+          .click(button("Create and add"))
+          .expectExact(CreateRepo);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          brainId: BRAIN_A,
+          request: { title: "Herb spiral", parent: "/home/me/code" },
+        });
+
+        s.fail(
+          CreateRepo,
+          new BrainRequestFailed({
+            operation: "createRepo",
+            reason: "refused",
+            status: Option.some(409),
+            code: Option.some("folder_exists"),
+            detail: Option.some("/home/me/code/Herb-spiral already exists."),
+          })
+        )
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText("/home/me/code/Herb-spiral already exists.")
+          .type(textbox("Project name"), "Herb spiral two")
+          .click(button("Create and add"))
+          .resolve(CreateRepo, { path: "/home/me/code/Herb-spiral-two" })
+          .resolve(MintId, "project-spiral")
+          .expectExact(CairnUi.AddProject);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: {
+            projectId: ProjectId.make("project-spiral"),
+            title: "Herb spiral two",
+            root: "/home/me/code/Herb-spiral-two",
+            isScratch: false,
+          },
+        });
+
+        s.resolve(CairnUi.AddProject, RECEIPT).emitted(
+          AddProjectEvents.Added({
+            projectId: ProjectId.make("project-spiral"),
+          })
+        );
+      })
   );
 
   it.effect("takes the code from a cairn://pair link", () =>

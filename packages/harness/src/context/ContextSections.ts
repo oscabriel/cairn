@@ -1,22 +1,30 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
-import {
-  THIRD_PARTY_DOC_PATHS,
-  unsendableFindings,
-} from "@cairn/bridge/ClaudeGuards";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { Extension, PromptInput } from "@earendil-works/pi-durable";
 import { defineExtension, LiveDoc, section } from "@earendil-works/pi-durable";
 import { Context, Effect, FileSystem, Option } from "effect";
 
 import { durableRunner } from "../pi/Durable.ts";
+import { refusedPhrases } from "./PromptSafety.ts";
+import {
+  makeSkillCatalog,
+  NO_SKILLS,
+  PROJECT_CONFIG_DIR,
+} from "./SkillCatalog.ts";
 
 export const CONTEXT_EXTENSION = "cairn.context";
 
 export const PROJECT_CONTEXT_SECTION = "project_context";
 
 export const ADDENDUM_SECTION = "addendum";
+
+export const PREAMBLE_SECTION = "preamble";
+
+export const SKILLS_SECTION = "skills";
+
+export const CWD_SECTION = "cwd";
 
 export const INSTRUCTION_FILE_NAMES = [
   "AGENTS.override.md",
@@ -27,6 +35,8 @@ export const INSTRUCTION_FILE_NAMES = [
 ] as const;
 
 export const APPEND_FILE_NAME = "APPEND_SYSTEM.md";
+
+export const SYSTEM_FILE_NAME = "SYSTEM.md";
 
 export const MAX_INSTRUCTION_CHARS = 64_000;
 
@@ -59,7 +69,7 @@ export class AgentDir extends Context.Reference<Option.Option<string>>(
   { defaultValue: () => Option.none() }
 ) {}
 
-export type InstructionSource = "agent" | "workspace" | "append";
+export type InstructionSource = "system" | "agent" | "workspace" | "append";
 
 export interface InstructionFile {
   readonly source: InstructionSource;
@@ -70,18 +80,12 @@ export interface InstructionFile {
 
 export interface ContextRead {
   readonly files: ReadonlyArray<InstructionFile>;
+  readonly preamble: string;
   readonly projectContext: string;
   readonly addendum: string;
+  readonly skills: string;
+  readonly problems: ReadonlyArray<string>;
 }
-
-export const refusedPhrases = (text: string): ReadonlyArray<string> => [
-  ...unsendableFindings(text),
-  ...THIRD_PARTY_DOC_PATHS.filter(
-    (docPath) =>
-      text.includes(docPath) &&
-      !THIRD_PARTY_DOC_PATHS.every((each) => text.includes(each))
-  ),
-];
 
 export const projectContextText = (
   files: ReadonlyArray<InstructionFile>
@@ -105,6 +109,9 @@ export const projectContextText = (
     ),
   ].join("\n\n");
 };
+
+const textOfFiles = (files: ReadonlyArray<InstructionFile>): string =>
+  files.flatMap((file) => Option.toArray(file.text)).join("");
 
 const isWithin = (parent: string, child: string): boolean => {
   const rel = path.relative(parent, child);
@@ -136,6 +143,7 @@ export interface ContextReader {
 export const makeContextReader = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const agentDir = yield* AgentDir;
+  const catalog = yield* makeSkillCatalog;
 
   const typeOf = (target: string) =>
     Effect.map(
@@ -152,6 +160,26 @@ export const makeContextReader = Effect.gen(function* () {
 
   const realOf = (target: string) =>
     fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
+  const firstOf = Effect.fnUntraced(function* (
+    candidates: ReadonlyArray<string>
+  ) {
+    for (const file of candidates) {
+      if (yield* exists(file)) {
+        return Option.some(file);
+      }
+    }
+
+    return Option.none<string>();
+  });
+
+  const configFileOf = (cwd: Option.Option<string>, name: string) =>
+    firstOf([
+      ...Option.toArray(
+        Option.map(cwd, (dir) => path.join(dir, PROJECT_CONFIG_DIR, name))
+      ),
+      ...Option.toArray(Option.map(agentDir, (dir) => path.join(dir, name))),
+    ]);
 
   const fileIn = Effect.fnUntraced(function* (dir: string) {
     for (const name of INSTRUCTION_FILE_NAMES) {
@@ -331,16 +359,16 @@ export const makeContextReader = Effect.gen(function* () {
       ? yield* fileIn(agentDir.value)
       : Option.none<string>();
 
-    const appendFile = Option.map(agentDir, (dir) =>
-      path.join(dir, APPEND_FILE_NAME)
-    );
-
-    const hasAppend =
-      Option.isSome(appendFile) && (yield* isFile(appendFile.value));
+    const systemFile = yield* configFileOf(cwd, SYSTEM_FILE_NAME);
+    const appendFile = yield* configFileOf(cwd, APPEND_FILE_NAME);
 
     const inWorkspace = Option.isSome(cwd)
       ? yield* workspaceFiles(cwd.value)
       : [];
+
+    const system = yield* Effect.forEach(Option.toArray(systemFile), (file) =>
+      decide("system", file)
+    );
 
     const agent = yield* Effect.forEach(Option.toArray(agentFile), (file) =>
       decide("agent", file)
@@ -351,15 +379,22 @@ export const makeContextReader = Effect.gen(function* () {
       (file) => decide("workspace", file)
     );
 
-    const append = yield* Effect.forEach(
-      hasAppend ? Option.toArray(appendFile) : [],
-      (file) => decide("append", file)
+    const append = yield* Effect.forEach(Option.toArray(appendFile), (file) =>
+      decide("append", file)
     );
 
+    const skills =
+      Option.isSome(agentDir) && Option.isSome(cwd)
+        ? yield* catalog.read(agentDir.value, cwd.value)
+        : NO_SKILLS;
+
     return {
-      files: [...agent, ...workspace, ...append],
+      files: [...system, ...agent, ...workspace, ...append],
+      preamble: textOfFiles(system),
       projectContext: projectContextText([...agent, ...workspace]),
-      addendum: append.flatMap((row) => Option.toArray(row.text)).join(""),
+      addendum: textOfFiles(append),
+      skills: skills.prompt,
+      problems: skills.problems,
     } satisfies ContextRead;
   });
 
@@ -408,6 +443,18 @@ export const contextExtension: Effect.Effect<
       );
     }
 
+    for (const problem of context.problems) {
+      if (logged.has(problem)) {
+        continue;
+      }
+
+      logged.add(problem);
+
+      yield* Effect.logWarning("a skill has a problem").pipe(
+        Effect.annotateLogs({ problem })
+      );
+    }
+
     return context;
   });
 
@@ -441,18 +488,29 @@ export const contextExtension: Effect.Effect<
     return value;
   };
 
-  const sectionOf = (key: string, pick: (context: ContextRead) => string) =>
-    section(key, async (input, chord) => {
-      const text = pick(await pinned(input, chord));
+  const sectionOf = (
+    key: string,
+    pick: (context: ContextRead) => string,
+    tag = true
+  ) =>
+    section(
+      key,
+      async (input, chord) => {
+        const text = pick(await pinned(input, chord));
 
-      return text === "" ? undefined : text;
-    });
+        return text === "" ? undefined : text;
+      },
+      { tag }
+    );
 
   return defineExtension({
     name: CONTEXT_EXTENSION,
     sections: [
+      sectionOf(PREAMBLE_SECTION, (context) => context.preamble, false),
       sectionOf(ADDENDUM_SECTION, (context) => context.addendum),
       sectionOf(PROJECT_CONTEXT_SECTION, (context) => context.projectContext),
+      sectionOf(SKILLS_SECTION, (context) => context.skills),
+      section(CWD_SECTION, (input) => input.agent.cwd?.replaceAll("\\", "/")),
     ],
   });
 });

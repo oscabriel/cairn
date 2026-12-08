@@ -39,6 +39,7 @@ import {
   Ref,
   Scope,
 } from "effect";
+import { vi } from "vitest";
 
 import {
   Codemode,
@@ -79,6 +80,17 @@ export const tempDir = Effect.acquireRelease(
       rmSync(dir, { recursive: true, force: true });
     })
 );
+
+export const homeAt = (home: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      vi.stubEnv("HOME", home);
+    }),
+    () =>
+      Effect.sync(() => {
+        vi.unstubAllEnvs();
+      })
+  );
 
 export const permissionsOf = (
   mode: PermissionMode,

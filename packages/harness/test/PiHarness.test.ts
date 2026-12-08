@@ -41,6 +41,7 @@ import {
 import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
 import { CredentialVault } from "../src/vault/CredentialVault.ts";
 import {
+  homeAt,
   newFaux,
   permissionsOf,
   request,
@@ -203,16 +204,25 @@ describe("PiHarness", () => {
       const sent: Array<string> = [];
       const threadId = thread("thr_context");
 
+      yield* homeAt(agentDir);
       writeFileSync(path.join(agentDir, "APPEND_SYSTEM.md"), "Answer briefly.");
+      writeFileSync(path.join(agentDir, "SYSTEM.md"), "You tend a garden.");
+      mkdirSync(path.join(agentDir, "skills", "prune-roses"), {
+        recursive: true,
+      });
+      writeFileSync(
+        path.join(agentDir, "skills", "prune-roses", "SKILL.md"),
+        "---\nname: prune-roses\ndescription: Prunes the roses.\n---\n\nCut above a bud.\n"
+      );
 
-      yield* Effect.gen(function* () {
+      const nested = yield* Effect.gen(function* () {
         const kit = yield* startKit({ faux });
         const { pi } = yield* kit.current;
-        const nested = path.join(kit.dir, "beds");
+        const beds = path.join(kit.dir, "beds");
 
-        mkdirSync(nested);
+        mkdirSync(beds);
         writeFileSync(path.join(kit.dir, "AGENTS.md"), "Water the beds daily.");
-        yield* pi.createConversation(specOf(threadId, nested));
+        yield* pi.createConversation(specOf(threadId, beds));
         faux.setResponses([
           (context) => {
             sent.push(JSON.stringify(context.messages));
@@ -221,14 +231,28 @@ describe("PiHarness", () => {
           },
         ]);
         yield* runTurn(pi, threadId, "req_1", "hello");
+
+        return beds;
       }).pipe(Effect.provideService(AgentDir, Option.some(agentDir)));
 
-      const [prompt] = sent;
+      const [prompt = ""] = sent;
 
-      assert.include(prompt, "<addendum>");
-      assert.include(prompt, "Answer briefly.");
-      assert.include(prompt, "<project_context>");
-      assert.include(prompt, "Water the beds daily.");
+      const order = [
+        "You tend a garden.",
+        "<addendum>",
+        "Answer briefly.",
+        "<project_context>",
+        "Water the beds daily.",
+        "<skills>",
+        "<name>prune-roses</name>",
+        JSON.stringify(`<cwd>\n${nested}\n</cwd>`).slice(1, -1),
+      ].map((part) => prompt.indexOf(part));
+
+      assert.notInclude(order, -1);
+      assert.deepStrictEqual(
+        order,
+        order.toSorted((left, right) => left - right)
+      );
     }).pipe(Effect.scoped)
   );
 

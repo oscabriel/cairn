@@ -11,7 +11,7 @@ import {
   makeContextReader,
   MAX_INSTRUCTION_CHARS,
 } from "../src/context/ContextSections.ts";
-import { tempDir } from "./PiTestKit.ts";
+import { homeAt, tempDir } from "./PiTestKit.ts";
 
 const write = (file: string, text: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -31,6 +31,9 @@ const readIn = (root: string, cwd: string, agentDir: Option.Option<string>) =>
     Effect.provideService(AgentDir, agentDir),
     Effect.provide(NodeServices.layer)
   );
+
+const skillText = (name: string, description: string, extra = "") =>
+  `---\nname: ${name}\ndescription: ${description}\n${extra}---\n\nSteps for ${name}.\n`;
 
 const shownOf = (files: ReadonlyArray<{ readonly path: string }>) =>
   files.map((file) => file.path);
@@ -77,6 +80,120 @@ describe("the context sections", () => {
         context.projectContext.indexOf("mulch first")
       );
       assert.notInclude(context.projectContext, "never read");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("read a project's own system and append files first", () =>
+    Effect.gen(function* () {
+      const root = yield* tempDir;
+      const agent = path.join(root, "agent");
+      const own = path.join(root, "code", "own");
+      const plain = path.join(root, "code", "plain");
+
+      write(path.join(agent, "SYSTEM.md"), "You are the house agent.\n");
+      write(path.join(agent, "APPEND_SYSTEM.md"), "answer briefly\n");
+      write(path.join(own, ".pi", "SYSTEM.md"), "You tend this garden.\n");
+      write(path.join(own, ".pi", "APPEND_SYSTEM.md"), "answer in verse\n");
+      mkdirSync(plain, { recursive: true });
+
+      const inOwn = yield* readIn(root, own, Option.some(agent));
+      const inPlain = yield* readIn(root, plain, Option.some(agent));
+      const noAgentDir = yield* readIn(root, plain, Option.none());
+
+      assert.deepStrictEqual(
+        inOwn.files.map((file) => [file.source, file.path]),
+        [
+          ["system", path.join(own, ".pi", "SYSTEM.md")],
+          ["append", path.join(own, ".pi", "APPEND_SYSTEM.md")],
+        ]
+      );
+      assert.strictEqual(inOwn.preamble, "You tend this garden.\n");
+      assert.strictEqual(inOwn.addendum, "answer in verse\n");
+      assert.strictEqual(inPlain.preamble, "You are the house agent.\n");
+      assert.strictEqual(inPlain.addendum, "answer briefly\n");
+      assert.strictEqual(noAgentDir.preamble, "");
+      assert.strictEqual(noAgentDir.addendum, "");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("list the skills pi resolves and hide the ones it would", () =>
+    Effect.gen(function* () {
+      const root = yield* tempDir;
+      const home = path.join(root, "home");
+      const agent = path.join(home, ".pi", "agent");
+      const repo = path.join(root, "code", "repo");
+      const cwd = path.join(repo, "beds");
+
+      const places = {
+        agent: path.join(agent, "skills", "agent-skill", "SKILL.md"),
+        off: path.join(agent, "skills", "switched-off", "SKILL.md"),
+        home: path.join(home, ".agents", "skills", "home-skill", "SKILL.md"),
+        project: path.join(cwd, ".pi", "skills", "project-skill", "SKILL.md"),
+        repo: path.join(repo, ".agents", "skills", "repo-skill", "SKILL.md"),
+        typed: path.join(cwd, ".pi", "skills", "typed-only", "SKILL.md"),
+        refused: path.join(cwd, ".pi", "skills", "refused-one", "SKILL.md"),
+        above: path.join(
+          root,
+          "code",
+          ".agents",
+          "skills",
+          "above",
+          "SKILL.md"
+        ),
+      };
+
+      yield* homeAt(home);
+      write(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+      write(
+        path.join(agent, "settings.json"),
+        JSON.stringify({ skills: ["!skills/switched-off/SKILL.md"] })
+      );
+      write(places.agent, skillText("agent-skill", "Prunes the roses."));
+      write(places.off, skillText("switched-off", "Never listed."));
+      write(places.home, skillText("home-skill", "Feeds the soil."));
+      write(places.project, skillText("project-skill", "Waters the beds."));
+      write(places.repo, skillText("repo-skill", "Turns the compost."));
+      write(
+        places.typed,
+        skillText(
+          "typed-only",
+          "Runs when asked.",
+          "disable-model-invocation: true\n"
+        )
+      );
+      write(
+        places.refused,
+        skillText("refused-one", "Installs pi packages for you.")
+      );
+      write(places.above, skillText("above", "Sits above the repo."));
+
+      const context = yield* readIn(root, cwd, Option.some(agent));
+      const noAgentDir = yield* readIn(root, cwd, Option.none());
+
+      for (const listed of [
+        places.agent,
+        places.home,
+        places.project,
+        places.repo,
+      ]) {
+        assert.include(context.skills, `<location>${listed}</location>`);
+      }
+
+      for (const hidden of [
+        places.off,
+        places.typed,
+        places.refused,
+        places.above,
+      ]) {
+        assert.notInclude(context.skills, hidden);
+      }
+
+      assert.include(context.skills, "<available_skills>");
+      assert.include(context.skills, "Waters the beds.");
+      assert.isTrue(
+        context.problems.some((problem) => problem.includes("refused-one"))
+      );
+      assert.strictEqual(noAgentDir.skills, "");
     }).pipe(Effect.scoped)
   );
 

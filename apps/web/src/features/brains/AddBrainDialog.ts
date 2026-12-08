@@ -1,5 +1,5 @@
 import { BrainId } from "@cairn/domain/Ids";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -49,7 +49,7 @@ export const AddBrainDialogNoDeps = Html.component({
             "Each brain keeps its own projects and threads. This browser stays paired to every brain you add."
           ),
         PairFormNoDeps(h, {
-          props: { submitLabel: "Pair" },
+          props: { submitLabel: "Pair", suggested: Option.none() },
           onEmit: {
             Paired: ({ brainId, name }) =>
               AddBrainDialogMessage.PairedBrain({ brainId, name }),

@@ -10,6 +10,7 @@ import {
   BRAINS_KEY,
   brainUrlOf,
   parsePairingUri,
+  typedBrainUrlOf,
 } from "../src/domain/BrainCatalog.ts";
 import type { BrainDraft, BrainUrl } from "../src/domain/BrainCatalog.ts";
 import {
@@ -223,6 +224,55 @@ describe(brainUrlOf, () => {
       "",
     ]) {
       assert.isTrue(Option.isNone(brainUrlOf(raw)), raw);
+    }
+  });
+});
+
+const typed = (raw: string, secure: boolean) =>
+  Option.getOrUndefined(Option.map(typedBrainUrlOf(raw, { secure }), String));
+
+describe(typedBrainUrlOf, () => {
+  it("reaches a named host over https when no scheme is typed", () => {
+    assert.strictEqual(
+      typed("brain.example.test", false),
+      "https://brain.example.test"
+    );
+    assert.strictEqual(
+      typed(" brain.example.test/cairn/ ", true),
+      "https://brain.example.test/cairn"
+    );
+  });
+
+  it("keeps plain http for a brain on this machine or this network", () => {
+    for (const [raw, url] of [
+      ["localhost:3774", "http://localhost:3774"],
+      ["127.0.0.1:3774", "http://127.0.0.1:3774"],
+      ["attic.local:3774", "http://attic.local:3774"],
+      ["192.168.1.20:3774", "http://192.168.1.20:3774"],
+      ["http://brain.example.test:3774", "http://brain.example.test:3774"],
+    ] as const) {
+      assert.strictEqual(typed(raw, false), url, raw);
+    }
+  });
+
+  it("turns http into https on a page that a browser bars from plain http", () => {
+    assert.strictEqual(
+      typed("http://brain.example.test", true),
+      "https://brain.example.test"
+    );
+    assert.strictEqual(
+      typed("attic.local:3774", true),
+      "https://attic.local:3774"
+    );
+    assert.strictEqual(
+      typed("http://localhost:3774", true),
+      "http://localhost:3774"
+    );
+  });
+
+  it("refuses what names no brain", () => {
+    for (const raw of ["", "not a url", "ftp://brain.example.test"]) {
+      assert.isTrue(Option.isNone(typedBrainUrlOf(raw, { secure: true })), raw);
     }
   });
 });

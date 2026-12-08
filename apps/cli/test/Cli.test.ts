@@ -40,6 +40,8 @@ const EXECUTOR_REFRESH_TOKEN = "executor-cli-test-refresh-0123456789abcdef";
 
 const EXECUTOR_EXPIRES_AT = 4_102_444_800_000;
 
+const PUBLIC_URL = "https://brain.example.test";
+
 const closedPort = Effect.callback<number>((resume) => {
   const probe = createServer();
 
@@ -432,7 +434,8 @@ describe("cairn pair, hosts and auth", () => {
           relisted: relisted.out.map((line) => line.slice(0, 9)),
           unknownHost: unknownHost.code,
           uriScheme: link.protocol,
-          uriBrain: link.searchParams.get("brain"),
+          uriBrain: link.searchParams.get("brainId"),
+          uriUrl: link.searchParams.get("url"),
           viaUri: viaUri.code,
           providers: providers.out.some((line) => line.startsWith("openai  ")),
           login: login.code,
@@ -486,6 +489,7 @@ describe("cairn pair, hosts and auth", () => {
           unknownHost: EXIT_FAILED,
           uriScheme: "cairn:",
           uriBrain: server.brainId,
+          uriUrl: server.baseUrl,
           viaUri: EXIT_OK,
           providers: true,
           login: EXIT_OK,
@@ -523,7 +527,9 @@ describe("cairn pair, hosts and auth", () => {
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-cli-executor-");
-        const server = yield* bootBrain(path.join(dir, "data"));
+        const server = yield* bootBrain(path.join(dir, "data"), {
+          publicUrl: Option.some(PUBLIC_URL),
+        });
         const closed = yield* closedPort;
         const configDir = path.join(dir, "config");
         const env = {
@@ -545,6 +551,12 @@ describe("cairn pair, hosts and auth", () => {
           "--name",
           "home",
         ]);
+
+        const uri = yield* inConfig(["pair", "--uri"]);
+
+        expect(
+          new URL(uri.out[0] ?? "cairn://pair").searchParams.get("url")
+        ).toBe(PUBLIC_URL);
 
         const byFlag = yield* inConfig([
           "auth",

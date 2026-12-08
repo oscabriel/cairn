@@ -81,6 +81,7 @@ export const AppModel = Schema.Struct({
   brains: Schema.Array(BrainLine),
   connectionsKnown: Schema.Boolean,
   activeBrainId: Schema.Option(BrainId),
+  pageAddress: Schema.Option(Schema.String),
   overlay: ShellOverlay,
   panel: ThreadPanel,
   settings: Settings,
@@ -153,6 +154,7 @@ const handleLoaded = AppDef.update("LoadedClient", ($, { start }) => {
       brainOfRoute(route),
       () => start.activeBrainId
     ),
+    pageAddress: start.pageAddress,
     settings: start.settings,
   };
   const redirect =
@@ -369,6 +371,7 @@ export const App = AppDef.make({
       brains: [],
       connectionsKnown: false,
       activeBrainId: Option.none(),
+      pageAddress: Option.none(),
       overlay: "none",
       panel: "none",
       settings: DEFAULT_SETTINGS,
@@ -453,7 +456,7 @@ export const App = AppDef.make({
 
     const page = onboarding
       ? OnboardingWizardNoDeps(h, {
-          props: { brains: model.brains },
+          props: { brains: model.brains, pageAddress: model.pageAddress },
           onEmit: {
             Finished: ({ brainId: finished, projectId }) =>
               AppMessage.FinishedOnboarding({ brainId: finished, projectId }),

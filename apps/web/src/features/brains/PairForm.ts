@@ -36,6 +36,7 @@ export const PairFormEvents = UiSchema.TaggedEnum({
 
 export const PairFormProps = Schema.Struct({
   submitLabel: Schema.String,
+  suggested: Schema.Option(Schema.String),
 });
 
 export const PairFormModel = Schema.Struct({
@@ -120,8 +121,8 @@ const handlePair = PairFormDef.update("ClickedPair", ($) => {
 });
 
 export const PairFormNoDeps = PairFormDef.make({
-  init: () => ({
-    address: "",
+  init: ({ props }) => ({
+    address: Option.getOrElse(props.suggested, () => ""),
     code: "",
     probe: Option.none(),
     error: Option.none(),

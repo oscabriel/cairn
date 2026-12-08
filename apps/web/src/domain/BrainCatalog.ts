@@ -101,6 +101,51 @@ export const brainUrlOf = (raw: string): Option.Option<BrainUrl> =>
       : Option.none()
   );
 
+const NAMES_A_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//iu;
+
+const IPV4_HOST = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
+
+const isLoopbackHost = (hostname: string): boolean =>
+  hostname === "localhost" ||
+  hostname.endsWith(".localhost") ||
+  hostname === "127.0.0.1" ||
+  hostname === "[::1]";
+
+const isLocalNetworkHost = (hostname: string): boolean =>
+  isLoopbackHost(hostname) ||
+  hostname.endsWith(".local") ||
+  IPV4_HOST.test(hostname);
+
+const overHttps = (url: URL): string => {
+  const secured = new URL(url.href);
+
+  secured.protocol = "https:";
+
+  return secured.href;
+};
+
+export const typedBrainUrlOf = (
+  raw: string,
+  page: { readonly secure: boolean }
+): Option.Option<BrainUrl> => {
+  const typed = raw.trim();
+  const namesScheme = NAMES_A_SCHEME.test(typed);
+
+  return Option.flatMap(
+    parseUrl(namesScheme ? typed : `http://${typed}`),
+    (url) => {
+      const publicHost = !namesScheme && !isLocalNetworkHost(url.hostname);
+      const blockedByPage = page.secure && !isLoopbackHost(url.hostname);
+
+      return brainUrlOf(
+        url.protocol === "http:" && (publicHost || blockedByPage)
+          ? overHttps(url)
+          : url.href
+      );
+    }
+  );
+};
+
 export const list = (catalog: Catalog): ReadonlyArray<BrainEntry> =>
   catalog.brains;
 

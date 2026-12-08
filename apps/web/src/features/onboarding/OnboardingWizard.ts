@@ -35,6 +35,7 @@ export const OnboardingEvents = UiSchema.TaggedEnum({
 
 export const OnboardingProps = Schema.Struct({
   brains: Schema.Array(BrainLine),
+  pageAddress: Schema.Option(Schema.String),
 });
 
 export const OnboardingModel = Schema.Struct({ step: OnboardingStep });
@@ -105,7 +106,10 @@ export const OnboardingWizardNoDeps = Html.component({
           ),
         PairFormNoDeps(h, {
           key: "onboarding-pair",
-          props: { submitLabel: "Pair this browser" },
+          props: {
+            submitLabel: "Pair this browser",
+            suggested: h.props.pageAddress,
+          },
           onEmit: {
             Paired: ({ brainId, name }) =>
               OnboardingMessage.PairedBrain({ brainId, name }),

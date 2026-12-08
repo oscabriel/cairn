@@ -126,12 +126,15 @@ export const startCli = (
     return { fiber, read: Ref.get(lines), stop: Fiber.interrupt(fiber) };
   });
 
-export const bootBrain = (dataDir: string) =>
+export const bootBrain = (
+  dataDir: string,
+  patch: Parameters<typeof testConfigInput>[1] = {}
+) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const context = yield* Layer.buildWithScope(
       brainServer({
-        config: Option.some(testConfigInput(dataDir)),
+        config: Option.some(testConfigInput(dataDir, patch)),
         domainStore: "sqlite",
         harnessStore: "sqlite",
         harnessModels: Option.none(),

@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Command } from "effect/ui";
 
-import { BrainCatalog } from "../domain/BrainCatalog.ts";
+import { BrainCatalog, brainUrlOf } from "../domain/BrainCatalog.ts";
 import {
   applyClientSettings,
   ClientSettings,
@@ -16,6 +16,7 @@ export const ClientStart = Schema.Struct({
   path: Schema.String,
   activeBrainId: Schema.Option(BrainId),
   pairedBrains: Schema.Int,
+  pageAddress: Schema.Option(Schema.String),
   settings: Settings,
 });
 
@@ -41,6 +42,7 @@ export class LoadClient extends Command.Service<LoadClient>()(
             path: yield* navigation.current,
             activeBrainId: yield* catalog.activeBrainId,
             pairedBrains: (yield* catalog.list).length,
+            pageAddress: brainUrlOf(globalThis.location.origin),
             settings: current,
           };
         });

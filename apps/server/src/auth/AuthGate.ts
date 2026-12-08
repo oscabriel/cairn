@@ -95,6 +95,7 @@ export const AuthDescriptor = Schema.Struct({
   authModes: Schema.Array(Schema.String),
   pairingEnabled: Schema.Boolean,
   version: Schema.String,
+  publicUrl: Schema.optionalKey(Schema.String),
 });
 
 export type AuthDescriptor = typeof AuthDescriptor.Type;
@@ -322,6 +323,10 @@ export class AuthGate extends Context.Service<
         ],
         pairingEnabled: true,
         version: config.version,
+        ...Option.match(config.publicUrl, {
+          onNone: () => ({}),
+          onSome: (publicUrl) => ({ publicUrl }),
+        }),
       };
 
       const isRevokedKey = (key: string) =>

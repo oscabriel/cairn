@@ -113,7 +113,10 @@ const probeOf = (
 describe("the first-run wizard", () => {
   it.effect("pairs, connects a provider, adds a project and finishes", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(OnboardingWizardNoDeps, { brains: [] });
+      const s = yield* HtmlScene.make(OnboardingWizardNoDeps, {
+        brains: [],
+        pageAddress: Option.none(),
+      });
       const garden = ProjectId.make("project-garden");
 
       s.expect(Locator.text("Step 1 of 3"))
@@ -144,7 +147,7 @@ describe("the first-run wizard", () => {
         .toExist()
         .expect(Locator.text("Attic: Connecting"))
         .toExist()
-        .props({ brains: [ATTIC] })
+        .props({ brains: [ATTIC], pageAddress: Option.none() })
         .expect(Locator.text("Attic: Connecting"))
         .toBeAbsent()
         .childEmit(
@@ -165,6 +168,7 @@ describe("the first-run wizard", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(OnboardingWizardNoDeps, {
         brains: [ATTIC],
+        pageAddress: Option.none(),
       });
 
       s.childEmit(
@@ -187,9 +191,34 @@ describe("the first-run wizard", () => {
 });
 
 describe("pairing a brain", () => {
+  it.effect("starts with the address it is handed", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PairFormNoDeps, {
+        submitLabel: "Pair",
+        suggested: Option.some("https://cellar.example"),
+      });
+
+      s.expect(textbox("Brain address"))
+        .toHaveValue("https://cellar.example")
+        .click(button("Find brain"))
+        .expectExact(ProbeBrain);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        address: "https://cellar.example",
+      });
+
+      s.resolve(ProbeBrain, probeOf("https://cellar.example", Option.none()))
+        .expect(slot("brain-probe"))
+        .toExist();
+    })
+  );
+
   it.effect("finds a brain by address, then pairs with its code", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+      const s = yield* HtmlScene.make(PairFormNoDeps, {
+        submitLabel: "Pair",
+        suggested: Option.none(),
+      });
 
       s.click(button("Find brain"))
         .expect(HtmlLocator.role("alert"))
@@ -233,7 +262,10 @@ describe("pairing a brain", () => {
 
   it.effect("finds and pairs when Enter is pressed in a field", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+      const s = yield* HtmlScene.make(PairFormNoDeps, {
+        submitLabel: "Pair",
+        suggested: Option.none(),
+      });
 
       s.type(textbox("Brain address"), "https://cellar.example")
         .submit(textbox("Brain address"))
@@ -282,7 +314,10 @@ describe("pairing a brain", () => {
         brainId: Option.some(BRAIN_B),
         name: Option.some("Cellar"),
       });
-      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+      const s = yield* HtmlScene.make(PairFormNoDeps, {
+        submitLabel: "Pair",
+        suggested: Option.none(),
+      });
 
       s.type(textbox("Brain address"), link)
         .click(button("Find brain"))
@@ -315,7 +350,10 @@ describe("pairing a brain", () => {
 
   it.effect("connects directly to a brain that trusts its network", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+      const s = yield* HtmlScene.make(PairFormNoDeps, {
+        submitLabel: "Pair",
+        suggested: Option.none(),
+      });
 
       s.type(textbox("Brain address"), "http://cellar.local")
         .click(button("Find brain"))
@@ -592,6 +630,7 @@ describe("the app across brains", () => {
             path: formatRoute(Route.BrainHome({ brainId: BRAIN_A })),
             activeBrainId: Option.some(BRAIN_A),
             pairedBrains: 2,
+            pageAddress: Option.none(),
             settings: DEFAULT_SETTINGS,
           })
           .expect(slot("brain-connecting"))

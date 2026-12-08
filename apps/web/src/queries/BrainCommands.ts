@@ -16,8 +16,8 @@ import { Command, Query } from "effect/ui";
 import {
   BrainCatalog,
   BrainUrl,
-  brainUrlOf,
   parsePairingUri,
+  typedBrainUrlOf,
 } from "../domain/BrainCatalog.ts";
 import { PushRegistrar, PushUnavailable } from "../domain/PushRegistrar.ts";
 import { BrainAccess, BrainUnavailable } from "./BrainAccess.ts";
@@ -130,7 +130,9 @@ const addressOf = (raw: string) => {
   }
 
   return Effect.fromOption(
-    brainUrlOf(trimmed),
+    typedBrainUrlOf(trimmed, {
+      secure: globalThis.location.protocol === "https:",
+    }),
     () => new BrainLinkFailed({ reason: "not_a_brain_address" })
   ).pipe(
     Effect.map((url) => ({

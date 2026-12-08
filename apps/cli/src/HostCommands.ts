@@ -64,7 +64,7 @@ export const pairUriOf = (options: {
   const query = new URLSearchParams({
     url: options.url,
     code: options.code,
-    brain: options.brainId,
+    brainId: options.brainId,
     name: options.name,
   });
 
@@ -129,7 +129,7 @@ const printPairUri = Effect.fn("HostCommands.printPairUri")(function* (
 
   yield* output.out(
     pairUriOf({
-      url: target.url,
+      url: descriptor.publicUrl ?? target.url,
       code: issued,
       brainId: descriptor.brainId,
       name: descriptor.name,

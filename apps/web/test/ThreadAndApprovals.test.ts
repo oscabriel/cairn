@@ -182,6 +182,34 @@ describe("the thread transcript", () => {
     })
   );
 
+  it.effect("says why a thread's last run failed", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+
+      s.loaded(
+        "detail",
+        detailOf(
+          threadRecord({
+            run: {
+              activity: "failed",
+              runId: Option.none(),
+              errorClass: Option.some("provider_error"),
+              startedAt: Option.none(),
+              endedAt: Option.none(),
+            },
+          })
+        )
+      )
+        .loaded("goal", NO_GOAL)
+        .loaded("transcript", windowed)
+        .expectMount(TRANSCRIPT_LIST)
+        .expect(Locator.attr("data-slot", "banner"))
+        .toHaveText(
+          "This thread's last run failed. The model provider refused the request. Check that Settings names a default model and that its provider is healthy."
+        );
+    })
+  );
+
   it.effect("opens the work panel from the header", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);

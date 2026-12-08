@@ -419,6 +419,81 @@ describe("Cairn end to end", () => {
   );
 
   it.live(
+    "runs a thread that names no model on the default model saved in settings",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-default-model-");
+        const root = path.join(dir, "project");
+        const ids = {
+          projectId: ProjectId.make("p-e2e-default"),
+          threadId: ThreadId.make("t-e2e-default"),
+        };
+
+        mkdirSync(root);
+
+        const brain = yield* bootBrain({
+          dataDir: path.join(dir, "brain"),
+          defaultModel: false,
+        });
+        const device = yield* pairDevice(brain, "Default model laptop");
+
+        yield* withApi(brain, device.token, (api) =>
+          Effect.gen(function* () {
+            yield* api.UpdateSettings({
+              brainId: Option.none(),
+              name: Option.none(),
+              defaultModel: Option.some(Option.some(FAUX_MODEL)),
+              titleModel: Option.none(),
+              judgeModel: Option.none(),
+              defaultBudget: Option.none(),
+              bridgeEnabled: Option.none(),
+              bridgeSlotCap: Option.none(),
+            });
+            yield* eventually(
+              "the default model in SettingsView",
+              api.SettingsView.get(BRAIN_KEY),
+              (found) =>
+                found !== null &&
+                Option.contains(found.settings.defaultModel, FAUX_MODEL)
+            );
+            yield* addProjectThread(api, ids, root, fullAccess, Option.none());
+            yield* eventually(
+              "the thread to launch",
+              detailOf(api, ids.threadId),
+              (detail) =>
+                Option.exists(threadOf(detail), (thread) => thread.launched)
+            );
+          })
+        );
+        yield* harnessIdle(brain, ids.threadId);
+        yield* respond(brain, [textTurn("An answer on the default model.")]);
+
+        const asked = yield* postJson(
+          `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
+          { text: "Say hello." },
+          bearer(device.token)
+        );
+        const settledDetail = yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the turn to settle with spend",
+            detailOf(api, ids.threadId),
+            settledWithSpend
+          )
+        );
+        const thread = Option.getOrThrow(threadOf(settledDetail));
+
+        yield* brain.stop;
+
+        expect({
+          asked: asked.status,
+          activity: thread.run.activity,
+          named: Option.isSome(thread.model),
+        }).toStrictEqual({ asked: 202, activity: "idle", named: false });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
     "runs real Pi turns on a project thread, records spend and streams the transcript",
     () =>
       Effect.gen(function* () {

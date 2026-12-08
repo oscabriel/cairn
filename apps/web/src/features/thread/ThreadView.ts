@@ -28,7 +28,7 @@ import {
 } from "../../timeline/list/Model.ts";
 import { update as listUpdate } from "../../timeline/list/Update.ts";
 import { measuredList } from "../../timeline/list/View.ts";
-import { commandFailureText, titleOr } from "../Describe.ts";
+import { commandFailureText, runFailureText, titleOr } from "../Describe.ts";
 import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
 import { ComposerNoDeps, ComposerTarget } from "./Composer.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
@@ -612,6 +612,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       ),
     });
 
+    const runFailure = Option.flatMap(thread, (shown) =>
+      shown.run.activity === "failed" ? shown.run.errorClass : Option.none()
+    );
+
     const transcript = AsyncResult.match(h.queries.transcript, {
       onInitial: () =>
         h.p
@@ -729,6 +733,21 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .key("thread-transcript")
               .class("contents")
               .children(transcript),
+            h.div
+              .key("thread-run-failure")
+              .class("contents")
+              .children(
+                Option.isSome(runFailure) &&
+                  h.div.class("px-(--space-4) pb-(--space-2)").children(
+                    Banner(h, {
+                      tone: "failed",
+                      mark: Option.none(),
+                      title: "This thread's last run failed.",
+                      detail: Option.some(runFailureText(runFailure.value)),
+                      actions: [],
+                    })
+                  )
+              ),
             h.div
               .key("thread-error")
               .class("contents")

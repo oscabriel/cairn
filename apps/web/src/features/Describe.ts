@@ -2,6 +2,7 @@ import type {
   Budget,
   BudgetRequest,
   PermissionMode,
+  RunFailureClass,
   Spent,
 } from "@cairn/domain/Types";
 import { DateTime, Match, Option } from "effect";
@@ -104,6 +105,19 @@ const PROBLEM_TEXT: Readonly<Record<ConnectionProblem, string>> = {
 
 export const connectionProblemText = (problem: ConnectionProblem): string =>
   PROBLEM_TEXT[problem];
+
+const RUN_FAILURE_TEXT: Readonly<Record<RunFailureClass, string>> = {
+  usage_limit: "The provider's usage limit is spent. Try again when it resets.",
+  provider_error:
+    "The model provider refused the request. Check that Settings names a default model and that its provider is healthy.",
+  transport_error:
+    "The model provider could not be reached. Check the brain's network and try again.",
+  brain_restart: "The brain restarted while this thread was working.",
+  unknown: "The brain recorded no reason. Its log has the detail.",
+};
+
+export const runFailureText = (failure: RunFailureClass): string =>
+  RUN_FAILURE_TEXT[failure];
 
 const MICROS_PER_DOLLAR = 1_000_000;
 

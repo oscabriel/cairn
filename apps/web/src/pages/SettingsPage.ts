@@ -508,16 +508,7 @@ const healthOf = (health: string): Status =>
 const providerLine = (h: H, line: ProviderLine) =>
   Match.valueTags(line.account, {
     Absent: () => null,
-    Disconnected: (account) =>
-      h.li
-        .key(line.accountId)
-        .attr("data-account", line.accountId)
-        .class(lineClass, TYPE.ui)
-        .children(
-          h.span
-            .class("flex-1 text-ink-3")
-            .children(`${account.label} (disconnected)`)
-        ),
+    Disconnected: () => null,
     Connected: (account) =>
       h.li
         .key(line.accountId)
@@ -858,16 +849,19 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         ),
         Option.match(settings, {
           onNone: () => h.p.class("text-ink-3").children("Loading"),
-          onSome: (shown) =>
-            shown.providers.length === 0
+          onSome: (shown) => {
+            const connected = shown.providers.filter(
+              (line) => line.account._tag === "Connected"
+            );
+
+            return connected.length === 0
               ? h.p
                   .class("text-ink-3", TYPE.small)
                   .children(
                     "No providers yet. Connect one to give the brain models."
                   )
-              : h.ul.children(
-                  shown.providers.map((line) => providerLine(h, line))
-                ),
+              : h.ul.children(connected.map((line) => providerLine(h, line)));
+          },
         })
       );
 

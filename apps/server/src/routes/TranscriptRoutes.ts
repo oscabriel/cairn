@@ -222,7 +222,13 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
       return yield* guardThread(actor.value, threadId, () =>
         Effect.gen(function* () {
-          const conversationId = yield* pi.conversationOf(threadId);
+          const conversationId = yield* pi.conversationOf(threadId).pipe(
+            Effect.retry({
+              while: (error: PiHarnessError) => error._tag === "ThreadNotOpen",
+              schedule: Schedule.spaced(OPENING_RETRY_SPACING),
+              times: OPENING_RETRY_TIMES,
+            })
+          );
           const socket = yield* request.upgrade;
 
           yield* Effect.scoped(
@@ -256,6 +262,11 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
           return HttpServerResponse.empty();
         }).pipe(
+          Effect.catchTag("ThreadNotOpen", () =>
+            Effect.succeed(
+              refuse(409, "thread_not_open", "This thread has not started yet.")
+            )
+          ),
           Effect.catchCause((cause) =>
             Effect.logWarning("could not open a transcript socket", cause).pipe(
               Effect.as(refuse(500, "transcript_failed"))

@@ -225,9 +225,15 @@ export const PairFormNoDeps = PairFormDef.make({
       ],
     });
 
-    return h.div
-      .attr("data-slot", "pair-form")
+    return h.form
+      .attrs({ "data-slot": "pair-form", "aria-label": "Pair with a brain" })
       .class("flex flex-col gap-(--space-3)")
+      .on(
+        "submit",
+        Option.isNone(model.probe)
+          ? PairFormMessage.ClickedProbe()
+          : PairFormMessage.ClickedPair()
+      )
       .children(
         found,
         Option.isSome(model.error) &&

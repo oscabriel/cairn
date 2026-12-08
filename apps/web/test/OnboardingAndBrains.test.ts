@@ -225,6 +225,27 @@ describe("pairing a brain", () => {
     })
   );
 
+  it.effect("finds and pairs when Enter is pressed in a field", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PairFormNoDeps, { submitLabel: "Pair" });
+
+      s.type(textbox("Brain address"), "https://cellar.example")
+        .submit(textbox("Brain address"))
+        .expectExact(ProbeBrain);
+
+      s.resolve(ProbeBrain, probeOf("https://cellar.example", Option.none()))
+        .type(textbox("Pairing code"), "CELLAR-1")
+        .submit(textbox("Pairing code"))
+        .expectExact(PairBrain);
+
+      s.resolve(PairBrain, {
+        brainId: BRAIN_B,
+        name: "Cellar",
+        state: "live",
+      }).emitted(PairFormEvents.Paired({ brainId: BRAIN_B, name: "Cellar" }));
+    })
+  );
+
   it.effect("takes the code from a cairn://pair link", () =>
     Effect.gen(function* () {
       const link = formatPairingUri({

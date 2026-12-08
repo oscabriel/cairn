@@ -385,6 +385,28 @@ describe("settings: providers", () => {
     })
   );
 
+  it.effect("leaves a disconnected provider out of the list", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings(
+        brainSettings({
+          providers: [
+            {
+              accountId: AccountId.make("account-gone"),
+              account: {
+                _tag: "Disconnected",
+                provider: "opencode-go",
+                label: "OpenCode Go",
+                disconnectedAt: AT,
+              },
+            },
+          ],
+        })
+      );
+
+      s.expect(section("Providers")).toHaveText(/No providers yet/u);
+    })
+  );
+
   it.effect("enables a model on a connected provider", () =>
     Effect.gen(function* () {
       const account = AccountId.make("account-go");

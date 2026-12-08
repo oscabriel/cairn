@@ -17,7 +17,6 @@ main() {
 	repo=$(git -C "$here" rev-parse --show-toplevel)
 	local live=$HOME/Developer/projects/cairn-live
 	local config_dir=$HOME/.config/cairn
-	local config=$config_dir/cairn.json
 	local unit_link=$HOME/.config/systemd/user/cairn.service
 	local dirs=("$config_dir" "$HOME/.local/share/cairn" "$HOME/.local/state/cairn" "$HOME/.cache/cairn/node")
 	say() { if [[ $check -eq 1 ]]; then echo "would: $*"; else echo "$*"; fi; }
@@ -31,20 +30,6 @@ main() {
 			[[ $check -eq 1 ]] || install -d -m 0700 "$dir"
 		fi
 	done
-
-	if [[ -f $config ]]; then
-		echo "ok: $config exists, owner $(owner_of "$config")"
-	else
-		local owner
-		owner=$(own_login)
-		say "write $config with owner $owner, host code.gneiss.run"
-		if [[ $check -eq 0 ]]; then
-			(
-				umask 077
-				printf '{\n  "owner": "%s",\n  "host": "code.gneiss.run",\n  "origin": "https://code.gneiss.run"\n}\n' "$owner" >"$config"
-			)
-		fi
-	fi
 
 	if [[ -d $live ]]; then
 		echo "ok: live worktree $live at $(git -C "$live" log --oneline -1)"
@@ -92,31 +77,22 @@ main() {
 		fi
 	fi
 
+	local setting
+	for setting in \
+		"CAIRN_BRAIN_NAME=Beelink" \
+		"CAIRN_AUTH_MODE=token" \
+		"CAIRN_PUBLIC_URL=https://code.gneiss.run" \
+		"CAIRN_WEB_ROOT=$live/apps/web/dist" \
+		"CAIRN_MDNS=false"; do
+		if grep -q "^${setting%%=*}=" "$env_file" 2>/dev/null; then
+			echo "ok: $env_file sets ${setting%%=*}"
+		else
+			say "add $setting to $env_file"
+			[[ $check -eq 1 ]] || (umask 077 && printf '%s\n' "$setting" >>"$env_file")
+		fi
+	done
+
 	[[ $check -eq 1 ]] && echo "check done; nothing changed" || echo "installed; next: ops/cairn/caddy-route.sh, then ops/cairn/deploy.sh"
-}
-
-own_login() {
-	local ip
-	ip=$(tailscale ip -4 | head -1)
-	tailscale whois --json "$ip" | node --input-type=module -e '
-		let text = "";
-		for await (const chunk of process.stdin) text += chunk;
-		const whois = JSON.parse(text);
-		const tags = whois.Node?.Tags ?? [];
-		const login = whois.UserProfile?.LoginName ?? "";
-		if (tags.length > 0 || login === "" || login.includes("@") === false) {
-			console.error(`own node is tagged or has no login (tags ${tags.length})`);
-			process.exit(1);
-		}
-		console.log(login);
-	'
-}
-
-owner_of() {
-	node --input-type=module -e '
-		import { readFileSync } from "node:fs";
-		console.log(JSON.parse(readFileSync(process.argv[1], "utf-8")).owner ?? "(none)");
-	' "$1"
 }
 
 main "$@"

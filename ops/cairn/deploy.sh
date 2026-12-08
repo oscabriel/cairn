@@ -79,13 +79,19 @@ ship() {
 	systemctl --user restart cairn.service || return 1
 	local _
 	for _ in $(seq 1 80); do
-		if curl -fsS --max-time 2 "http://127.0.0.1:${CAIRN_PORT:-3774}/_cairn/health" 2>/dev/null | grep -q '"ready":true'; then
+		if healthy; then
 			return 0
 		fi
 		sleep 0.25
 	done
 	echo "the brain did not report ready within 20 s; see journalctl --user -u cairn" >&2
 	return 1
+}
+
+healthy() {
+	local base="http://127.0.0.1:${CAIRN_PORT:-3774}"
+	curl -fsS --max-time 2 "$base/health" 2>/dev/null | grep -q '"ok":true' ||
+		curl -fsS --max-time 2 "$base/_cairn/health" 2>/dev/null | grep -q '"ready":true'
 }
 
 main "$@"

@@ -1,27 +1,18 @@
 # Cairn
 
-One person's agent harness control plane: a web app whose brain (pi-durable) runs on the Beelink. The brief, requirements, targets and build order live in `~/Developer/agent-artifacts/cairn/v2/KICKOFF.md`; frozen research sits beside it in `research/`. Read the kickoff before starting a phase, and the research report for an area before designing in it.
+One person's agent harness control plane: a web app and a CLI whose brain (pi-durable, with its state in an Alchemy Domain) runs on the Beelink.
 
-## Where the kickoff was amended
+## The shape today
 
-The kickoff is the brief, not the current state. Where a line below disagrees with it, this table wins.
-
-| The kickoff says | Now |
-| --- | --- |
-| t3code pinned at `7e289ae1` | `fe27e8e3`, the installed nightly |
-| The Parity target: match t3code at 1440 and 390 px | Retired at the cutover; nothing replaced it |
-| t3code's inbox sidebar, copied exactly | A project rail, and one project thread per project; the inbox shelf (settle, snooze, pin) was fenced at the cutover, then removed; its `threads` columns, the fields in stored rows and the stored `autoSettleDays` setting stay, unused |
-| Role aliases (`@worker`, `@judge`) | Removed: a child names its model or runs on its parent's |
-| The Composer target on iOS-width WebKit; `playwright` among the MCP servers | WebKit by hand on the iPhone; no Playwright anywhere |
-| Typed results on three providers, Codex the third | Two: the bridge and OpenCode Go; the Codex login was shelved (the user, 2026-10-29), then removed; its `oauth_credentials` table and `model_health.reset_at` stay, unused |
-| Stones: threads whose arms run on Cloudflare | Removed; every thread's arms are the Beelink host |
-| Artifacts and portals through porch | Shelved with porch (the user, 2026-10-29), then removed; their tables stay, unused |
-| Effect 4.0.5 | The catalog's pin, in `pnpm-workspace.yaml` |
-| Alchemy beta.83, `alchemy/Cloudflare`, one stack | The catalog's pin, `@alchemy.run/*` imports, and one stack, `stacks/home.ts`, with no root stack |
-| pi-durable behind one Effect boundary service | A folder boundary the lint enforces (coding standard S42) |
-| Executor as a systemd user unit running `docker run` | Declared in an Alchemy Docker stack, `stacks/home.ts` |
-| Frontend: Foldkit | `effect/ui`, inside `effect` from 4.2.0 |
-| Each target has an outside judge that decides when a step is done | `pnpm check` is the only gate, and nothing gates a deploy |
+- The brain (`apps/server`) is an event-sourced domain. Its aggregates, views, sagas and policies are in `packages/domain`, stored by `packages/domain-sqlite` in `domain.sqlite` and `workflows.sqlite`. pi-durable runs every conversation inside `packages/harness` and keeps its own `brain.sqlite`. The bridge (`packages/bridge`) is the one provider built on the Agent SDK.
+- The clients are the web app (`apps/web`, built on `effect/ui`, inside `effect` from 4.2.0) and the `cairn` CLI (`apps/cli`, run as `node apps/cli/src/main.ts`). The web app's sidebar is a project rail, with one project thread per project.
+- The live brain runs in token auth mode behind Caddy's plain reverse proxy at `code.gneiss.run`. A device pairs once and holds its own token. The first pairing code comes only from the Beelink itself, over loopback (`cairn pair --uri`).
+- Its settings are the `CAIRN_*` variables in `~/.config/cairn/brain.env`, and its data directory is `~/.local/share/cairn`. The cutover on 2026-12-07 started it from empty stores, so no data or schema of the earlier server remains.
+- Every thread's arms are the Beelink host.
+- Two providers are connected on the live brain: the bridge and OpenCode Go. The bridge needs no key.
+- A child names its model or runs on its parent's, and a thread that names none runs on the default model in settings. There are no role aliases.
+- The brain reaches Executor through one scoped connection and one OAuth grant in its vault, which it renews by itself.
+- WebKit is checked by hand on the iPhone. There is no Playwright anywhere.
 
 ## Words
 
@@ -31,7 +22,7 @@ The kickoff is the brief, not the current state. Where a line below disagrees wi
 
 `pnpm check` (format, type-aware lint, typecheck, test) is the only gate, and warnings fail it. It prints one line on success and the failing step's full output otherwise; `VERBOSE=1 pnpm check` streams every step. Nothing runs it for you: there is no git hook and no deploy gate. Run it before calling work done.
 
-`pnpm ship` (`ops/cairn/deploy.sh`) puts this checkout on the live brain as it stands, committed or not; `ops/cairn/deploy.sh <rev>` deploys a commit. It rolls back if the brain does not come up. A restart cuts off a running turn.
+`pnpm ship` (`ops/cairn/deploy.sh`) puts this checkout on the live brain as it stands, committed or not; `ops/cairn/deploy.sh <rev>` deploys a commit. It builds the web app, restarts the brain and waits for `/health`, and it rolls back if the brain does not come up. A restart cuts off a running turn.
 
 Check a change with `pnpm check`, and UI in a real browser. Do not add a test that polices source layout, cost ratios or goldens.
 
@@ -47,8 +38,8 @@ Check a change with `pnpm check`, and UI in a real browser. Do not add a test th
 - `docs/coding-standards.md` is the standard. Effect's own conventions win every conflict.
 - Code drawn from another repo is a port of intent: rewrite it to our standards. t3code is pinned at `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92`, the commit of the `t3code-nightly-bin` build installed on the Beelink, which ports cite. Its sparse clone lives at `~/Developer/clones/github.com/pingdotgg/t3code`; missing paths come from `git show fe27e8e3:<path>`.
 - Code carries no comments, and none are to be added (coding standard S69). Only lint disables without a reason, shebangs and the like remain; meaning lives in names, types and tests.
-- Versions that move together are pinned once, in the `pnpm-workspace.yaml` catalog: `effect` with every `@effect/*` package; oxlint, oxlint-tsgolint, `@oxlint/plugins`, TypeScript and `@effect/tsgo`; the `@earendil-works/*` packages; the Agent SDK with its bundled `claude`.
-- A test's time limit is `testLimit(...)` from `apps/server/src/EventuallyTestKit.ts`, never a raw number (lint: `no-raw-test-limit`).
+- Versions that move together are pinned once, in the `pnpm-workspace.yaml` catalog: `effect` with every `@effect/*` package; oxlint, oxlint-tsgolint, `@oxlint/plugins`, TypeScript and `@effect/tsgo`; the `@earendil-works/*` packages; `alchemy` with every `@alchemy.run/*` package; the Agent SDK with its bundled `claude`.
+- A test's time limit is `testLimit(...)` from the package's `test/TestKit.ts`, never a raw number (lint: `no-raw-test-limit`).
 
 ## What was removed
 
@@ -62,17 +53,18 @@ On 2026-12-06 the user cut what nothing ran, and Cairn keeps no ADRs, phase plan
 | `judges/` | `5d3ea48` |
 | Porch reach (`apps/server/src/reach/`, `packages/protocol/src/Reach.ts`), the Codex login and usage probe (`apps/server/src/models/CodexLogin.ts`, `CodexAccess.ts`, `OAuthStore.ts`, `apps/server/src/usage/CodexUsage.ts`, `CodexSignals.ts`), the shelf (`apps/server/src/shell/Settlement.ts`, `packages/client-logic/src/ThreadSettled.ts`, `ThreadSort.ts`), `apps/server/src/brain/conformance/Mutations.ts`, and the porch edits in `ops/wizards/reach-edits.ts` | `c43314d` |
 | The stone image (`images/stone/`), its workflow (`.github/workflows/stone-image.yml`), `stacks/github.ts`, `ops/wizards/phase-3.sh` and `ops/wizards/caddy-edits.ts` | `b4d06c1` |
+| The server before the Alchemy Domain re-architecture: the shell database, the owner check behind Caddy's `forward_auth`, and the schema that removed features had left behind | `83a4a07` |
 
 `git ls-tree --name-only 18d8a33 docs/decisions/` lists the ADRs, and `git show 18d8a33:<path>` prints one. v1's spike notes are in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md`. Read a spike's notes before measuring the same thing again.
 
 ## The user's machine
 
 - `~/.pi/agent` and `~/Developer/clones` are read-only. Read the pi clone with `git show origin/main:<path>`, because its working tree is stale.
-- Never print values from `auth.json`, `mcp-auth.json`, `~/.alchemy`, `~/.codex` or Executor's data volume. Check a credential's kind by its prefix only.
+- Never print values from `auth.json`, `mcp-auth.json`, `~/.alchemy`, `~/.codex`, `~/.config/cairn`, the brain's vault or Executor's data volume. Check a credential's kind by its prefix only.
 - Docker is for Executor only. Caddy runs in Docker at `~/caddy`; back up `~/caddy/conf/Caddyfile` before editing it. There is no sudo.
 - Thread stores live on the NVMe under `/home`, never the NAS.
 - Loopback ports: t3code nightly holds 3773 (`t3.gneiss.run`) and Executor holds 4400. Cairn uses 3774 to 3776, and `ops/executor/grant.ts` waits for its OAuth callback on 3777.
-- Steps only the user can do (logins, browser consent) go into a `wizard` script under `ops/wizards/`.
+- Steps only the user can do (logins, browser consent) go into a `wizard` script under `ops/wizards/`. `ops/wizards/executor-link.sh` gives the brain its Executor grant.
 
 ## Writing for the user
 

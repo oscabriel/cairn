@@ -6,12 +6,14 @@ import * as DomainSqlite from "@cairn/domain-sqlite/DomainSqlite";
 import { DomainSqliteBackup } from "@cairn/domain-sqlite/DomainSqlite";
 import type { BrainId } from "@cairn/domain/Ids";
 import { Codemode } from "@cairn/harness/codemode/Codemode";
+import { AgentDir } from "@cairn/harness/context/ContextSections";
 import { ExecutorMcp } from "@cairn/harness/mcp/ExecutorMcp";
 import { OneShotRunner } from "@cairn/harness/oneshots/OneShots";
 import { cairnExtensions } from "@cairn/harness/pi/CairnExtensions";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { PiStorage } from "@cairn/harness/pi/PiStorage";
+import { ProviderPlaceHook } from "@cairn/harness/providers/ProviderPlace";
 import {
   ExtraProviders,
   ProviderRegistry,
@@ -22,7 +24,7 @@ import { TranscriptHub } from "@cairn/harness/transcript/TranscriptHub";
 import { TranscriptStream } from "@cairn/harness/transcript/TranscriptStream";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Duration, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient, HttpServer, HttpServerRequest } from "effect/http";
 
@@ -74,12 +76,15 @@ import { makeRouter } from "./routes/Router.ts";
 
 export type StoreKind = "sqlite" | "memory";
 
+const MODEL_PRIME_LIMIT = Duration.seconds(10);
+
 export interface BrainServerOptions {
   readonly config: Option.Option<BrainConfigInput>;
   readonly domainStore: StoreKind;
   readonly harnessStore: StoreKind;
   readonly harnessModels: Option.Option<Layer.Layer<HarnessModels>>;
   readonly bridge: boolean;
+  readonly agentDir: Option.Option<string>;
 }
 
 export const DEFAULT_BRAIN_SERVER_OPTIONS: BrainServerOptions = {
@@ -88,6 +93,7 @@ export const DEFAULT_BRAIN_SERVER_OPTIONS: BrainServerOptions = {
   harnessStore: "sqlite",
   harnessModels: Option.none(),
   bridge: false,
+  agentDir: Option.none(),
 };
 
 export const bridgeProvidersLayer = Layer.effectContext(
@@ -96,6 +102,12 @@ export const bridgeProvidersLayer = Layer.effectContext(
     const sessions = yield* BridgeSessions;
 
     return Context.make(ExtraProviders, [claude.provider]).pipe(
+      Context.add(ProviderPlaceHook, (place) =>
+        claude.noteConversation(place.sessionId, {
+          cwd: place.cwd,
+          threadId: place.threadId,
+        })
+      ),
       Context.add(BridgeClosing, claude.beginClosing),
       Context.add(
         BridgeStopHook,
@@ -200,7 +212,11 @@ const harnessLayer = (options: BrainServerOptions) => {
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(
-    Layer.provide(cairnExtensions()),
+    Layer.provide(
+      cairnExtensions().pipe(
+        Layer.provide(Layer.succeed(AgentDir, options.agentDir))
+      )
+    ),
     Layer.provideMerge(gated),
     Layer.provide(
       Layer.mergeAll(
@@ -300,6 +316,13 @@ const brainServerLayer = Layer.effect(
     const wsUrl = `ws://${authority}`;
 
     yield* seedBrain(config);
+
+    yield* harness.primeModels.pipe(
+      Effect.timeoutOption(MODEL_PRIME_LIMIT),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("the models could not be primed", cause)
+      )
+    );
 
     yield* commits.bootReconcile.pipe(
       Effect.catchCause((cause) =>

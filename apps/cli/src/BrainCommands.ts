@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { BrainId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
+import { agentDirOf } from "@cairn/harness/context/ContextSections";
 import {
   CredentialVault,
   VAULT_KEY_FILE,
@@ -252,6 +253,7 @@ export const runUp = Effect.fn("BrainCommands.runUp")(function* (
           ...DEFAULT_BRAIN_SERVER_OPTIONS,
           config: Option.some(input),
           bridge: !hasSwitch(parsed, "no-bridge"),
+          agentDir: Option.some(agentDirOf(process.env)),
         })
       );
       const server = Context.get(context, BrainServer);

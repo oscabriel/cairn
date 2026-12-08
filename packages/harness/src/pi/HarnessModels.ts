@@ -118,6 +118,7 @@ export class HarnessModels extends Context.Service<
   {
     current(): Models;
     modelRef(spec: ModelSpec): Effect.Effect<ModelRef, ModelUnresolved>;
+    readonly prime: Effect.Effect<void>;
   }
 >()("cairn/harness/pi/HarnessModels") {
   static readonly layerStatic = (models: Models) =>
@@ -125,6 +126,7 @@ export class HarnessModels extends Context.Service<
       HarnessModels,
       HarnessModels.of({
         current: () => models,
+        prime: Effect.void,
         modelRef: (spec) =>
           Option.match(modelRefOfSpec(spec), {
             onNone: () =>
@@ -177,7 +179,28 @@ export class HarnessModels extends Context.Service<
         )
       );
 
-      return HarnessModels.of({ current: () => models, modelRef });
+      const prime = Effect.gen(function* () {
+        const firstOfProvider = new Map<string, ModelSpec>();
+
+        for (const spec of yield* registry.runnable) {
+          const provider = Option.map(
+            modelRefOfSpec(spec),
+            (ref) => ref.provider
+          );
+
+          if (Option.isSome(provider) && !firstOfProvider.has(provider.value)) {
+            firstOfProvider.set(provider.value, spec);
+          }
+        }
+
+        yield* Effect.forEach(
+          firstOfProvider.values(),
+          (spec) => Effect.ignore(modelRef(spec)),
+          { discard: true }
+        );
+      }).pipe(Effect.withSpan("HarnessModels.prime"));
+
+      return HarnessModels.of({ current: () => models, modelRef, prime });
     })
   );
 }

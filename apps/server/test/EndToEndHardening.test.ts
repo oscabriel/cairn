@@ -762,7 +762,12 @@ describe("Cairn hardening end to end", () => {
         );
         yield* launchedThread(brain, device.token, child);
         yield* harnessIdle(brain, child);
-        yield* respond(brain, [textTurn("DONE is there.")]);
+        yield* respond(
+          brain,
+          ["launch note", "subagent turn", "settlement note"].map(() =>
+            textTurn("DONE is there.")
+          )
+        );
         yield* postJson(
           `${brain.server.baseUrl}/api/threads/${child}/messages`,
           { text: "Check for DONE." },

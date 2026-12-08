@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
 
+import { agentDirOf } from "@cairn/harness/context/ContextSections";
 import { NodeRuntime } from "@effect/platform-node";
-import { Console, Effect } from "effect";
+import { Console, Effect, Option } from "effect";
 
 import {
   BrainServer,
@@ -39,7 +40,11 @@ const program = Effect.gen(function* () {
   return yield* Effect.never;
 }).pipe(
   Effect.provide(
-    brainServer({ ...DEFAULT_BRAIN_SERVER_OPTIONS, bridge: models === "real" })
+    brainServer({
+      ...DEFAULT_BRAIN_SERVER_OPTIONS,
+      bridge: models === "real",
+      agentDir: Option.some(agentDirOf(process.env)),
+    })
   )
 );
 

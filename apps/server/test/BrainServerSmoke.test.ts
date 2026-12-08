@@ -94,6 +94,7 @@ const boot = (dataDir: string) =>
         harnessStore: "sqlite",
         harnessModels: Option.some(fauxModels()),
         bridge: false,
+        agentDir: Option.none(),
       }),
       scope
     ).pipe(Effect.orDie);

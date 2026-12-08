@@ -1,4 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -17,13 +23,17 @@ import {
   Layer,
   Option,
   Redacted,
+  Ref,
   Stream,
 } from "effect";
 
+import { AgentDir } from "../src/context/ContextSections.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
 import { liveDeltasOf, noteText } from "../src/pi/PiHarness.ts";
 import type { LiveCursor } from "../src/pi/PiHarness.ts";
 import { ProviderAccounts } from "../src/providers/ProviderAccounts.ts";
+import { ProviderPlaceHook } from "../src/providers/ProviderPlace.ts";
+import type { ProviderPlace } from "../src/providers/ProviderPlace.ts";
 import {
   ExtraProviders,
   ProviderRegistry,
@@ -31,6 +41,7 @@ import {
 import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
 import { CredentialVault } from "../src/vault/CredentialVault.ts";
 import {
+  newFaux,
   permissionsOf,
   request,
   runTurn,
@@ -182,6 +193,80 @@ describe("PiHarness", () => {
         "pi.assistant",
       ]);
       assert.strictEqual(visibleKinds(parentEntries).length, 4);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("gives the model the instruction files pi reads", () =>
+    Effect.gen(function* () {
+      const faux = newFaux();
+      const agentDir = mkdtempSync(path.join(tmpdir(), "cairn-agent-dir-"));
+      const sent: Array<string> = [];
+      const threadId = thread("thr_context");
+
+      writeFileSync(path.join(agentDir, "APPEND_SYSTEM.md"), "Answer briefly.");
+
+      yield* Effect.gen(function* () {
+        const kit = yield* startKit({ faux });
+        const { pi } = yield* kit.current;
+        const nested = path.join(kit.dir, "beds");
+
+        mkdirSync(nested);
+        writeFileSync(path.join(kit.dir, "AGENTS.md"), "Water the beds daily.");
+        yield* pi.createConversation(specOf(threadId, nested));
+        faux.setResponses([
+          (context) => {
+            sent.push(JSON.stringify(context.messages));
+
+            return textTurn("done");
+          },
+        ]);
+        yield* runTurn(pi, threadId, "req_1", "hello");
+      }).pipe(Effect.provideService(AgentDir, Option.some(agentDir)));
+
+      const [prompt] = sent;
+
+      assert.include(prompt, "<addendum>");
+      assert.include(prompt, "Answer briefly.");
+      assert.include(prompt, "<project_context>");
+      assert.include(prompt, "Water the beds daily.");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("tells the provider a thread's folder before each request", () =>
+    Effect.gen(function* () {
+      const faux = newFaux();
+      const told = yield* Ref.make<
+        ReadonlyArray<readonly [ProviderPlace, number]>
+      >([]);
+      const threadId = thread("thr_place");
+
+      const dir = yield* Effect.gen(function* () {
+        const kit = yield* startKit({ faux });
+        const { pi } = yield* kit.current;
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        faux.setResponses([textTurn("one"), textTurn("two")]);
+        yield* runTurn(pi, threadId, "req_1", "first");
+        yield* runTurn(pi, threadId, "req_2", "second");
+
+        return kit.dir;
+      }).pipe(
+        Effect.provideService(ProviderPlaceHook, (place) =>
+          Ref.update(told, (all) => [
+            ...all,
+            [place, faux.state.callCount] as const,
+          ])
+        )
+      );
+
+      const places = yield* Ref.get(told);
+      const sessionId = places[0]?.[0].sessionId ?? "";
+
+      assert.isAbove(sessionId.length, 0);
+      assert.deepStrictEqual(places, [
+        [{ sessionId, cwd: dir, threadId: Option.some(threadId) }, 0],
+        [{ sessionId, cwd: dir, threadId: Option.some(threadId) }, 1],
+      ]);
     }).pipe(Effect.scoped)
   );
 
@@ -418,6 +503,14 @@ describe("PiHarness", () => {
         "pi.assistant",
       ]);
       assert.strictEqual(go.state.callCount, 1);
+
+      const reopened = yield* kit.crashAndReopen;
+
+      yield* reopened.pi.primeModels;
+      go.setResponses([textTurn("routed again")]);
+      yield* runTurn(reopened.pi, threadId, "req_2", "still there?");
+
+      assert.strictEqual(go.state.callCount, 2);
     }).pipe(Effect.scoped)
   );
 

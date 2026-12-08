@@ -7,6 +7,7 @@ export const ExtensionKey = Schema.Literals([
   "codemode",
   "executorTools",
   "context",
+  "providerPlace",
 ]);
 
 export type ExtensionKey = typeof ExtensionKey.Type;

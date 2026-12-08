@@ -96,6 +96,7 @@ export const bootBrain = Effect.fnUntraced(function* (options: BrainOptions) {
     harnessStore: "sqlite",
     harnessModels: Option.some(modelsOf(faux)),
     bridge: false,
+    agentDir: Option.none(),
   }).pipe(
     Layer.provide(
       Layer.succeed(

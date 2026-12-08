@@ -234,7 +234,7 @@ _Avoid_: feature manifest (the server-side registry the domain model replaced), 
 
 **Skill expansion**: The turn content stage that turns `/skill:name args` and `$name` references into pi's own `<skill>` block, ahead of the typed text.
 
-**Context sections**: `addendum` (`APPEND_SYSTEM.md`) and `project_context` (the `AGENTS.md` files), as pi names them.
+**Context sections**: `addendum` (`APPEND_SYSTEM.md`) and `project_context` (the `AGENTS.md` files), as pi names them. The brain reads the files pi reads and no others: the agent dir's `APPEND_SYSTEM.md`, then one instruction file from the agent dir and one from each folder between the filesystem root and the thread's folder, outermost first. In a folder the first of `AGENTS.override.md`, `AGENTS.md` and `CLAUDE.md` is the one read. A file the Claude bridge would refuse, an empty one or one over 64,000 characters is left out and logged.
 
 _Avoid_: plugin
 

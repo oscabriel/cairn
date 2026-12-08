@@ -981,7 +981,12 @@ describe("Cairn end to end", () => {
 
         yield* harnessIdle(brain, child);
 
-        yield* respond(brain, [textTurn("The subagent looked into it.")]);
+        yield* respond(
+          brain,
+          ["launch note", "subagent turn", "settlement note"].map(() =>
+            textTurn("The subagent looked into it.")
+          )
+        );
 
         const asked = yield* postJson(
           `${brain.server.baseUrl}/api/threads/${child}/messages`,

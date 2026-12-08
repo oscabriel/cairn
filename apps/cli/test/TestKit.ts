@@ -139,6 +139,7 @@ export const bootBrain = (
         harnessStore: "sqlite",
         harnessModels: Option.none(),
         bridge: false,
+        agentDir: Option.none(),
       }),
       scope
     ).pipe(Effect.orDie);

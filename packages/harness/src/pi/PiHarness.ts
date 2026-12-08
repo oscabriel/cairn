@@ -292,6 +292,7 @@ export class PiHarness extends Context.Service<
     signalApproval(
       request: ApprovalSignalRequest
     ): Effect.Effect<ApprovalSignalOutcome, PiDurableError>;
+    readonly primeModels: Effect.Effect<void>;
     abortTask(
       taskId: TaskId
     ): Effect.Effect<"marked" | "terminal", PiDurableError>;
@@ -800,6 +801,7 @@ export class PiHarness extends Context.Service<
       return PiHarness.of({
         harness,
         guard,
+        primeModels: models.prime,
         createConversation,
         conversationOf,
         submitTurn,

@@ -6,6 +6,7 @@ import { ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { DisplayText } from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
+import { SlashCommandList } from "@cairn/harness/context/SlashCommands";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import type { PiHarnessError } from "@cairn/harness/pi/PiHarness";
 import { TranscriptWindow } from "@cairn/harness/transcript/TranscriptProjection";
@@ -46,7 +47,7 @@ export const HISTORY_DEFAULT_LIMIT = 50;
 export const HISTORY_MAX_LIMIT = 200;
 
 export const THREAD_ROUTE =
-  /^\/api\/threads\/(?<threadId>[^/]+)\/(?<action>history|transcript|messages)$/u;
+  /^\/api\/threads\/(?<threadId>[^/]+)\/(?<action>history|transcript|messages|commands)$/u;
 
 export const OPENING_RETRY_SPACING = Duration.millis(100);
 
@@ -62,6 +63,8 @@ export const MessageRequest = Schema.Struct({
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
 const encodeWindow = Schema.encodeEffect(TranscriptWindow);
+
+const encodeCommands = Schema.encodeSync(SlashCommandList);
 
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(TranscriptEvent));
 
@@ -331,6 +334,27 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       );
     });
 
+  const commands = (request: Request, threadId: ThreadId): RouteEffect =>
+    Effect.gen(function* () {
+      const actor = yield* actorOf(gate, request, "any");
+
+      if (Result.isFailure(actor)) {
+        return actor.failure;
+      }
+
+      return yield* guardThread(actor.success, threadId, () =>
+        pi.listCommands(threadId).pipe(
+          Effect.catchTag("ThreadNotOpen", () => Effect.succeed([])),
+          Effect.map((listed) => json(encodeCommands({ commands: listed }))),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not list a thread's commands", cause).pipe(
+              Effect.as(refuse(500, "commands_failed"))
+            )
+          )
+        )
+      );
+    });
+
   const handle: Route = (request, path) => {
     const match = THREAD_ROUTE.exec(path);
     const raw = Option.fromNullishOr(match?.groups?.threadId);
@@ -357,6 +381,10 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
     if (action === "history" && request.method === "GET") {
       return Option.some(history(request, threadId.value));
+    }
+
+    if (action === "commands" && request.method === "GET") {
+      return Option.some(commands(request, threadId.value));
     }
 
     if (action === "transcript" && request.method === "GET") {

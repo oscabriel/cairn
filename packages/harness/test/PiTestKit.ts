@@ -51,6 +51,7 @@ import type {
   NodeCall,
   NodeOutcome,
 } from "../src/codemode/Codemode.ts";
+import { SlashCommands } from "../src/context/SlashCommands.ts";
 import { cairnExtensions } from "../src/pi/CairnExtensions.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
 import {
@@ -281,7 +282,7 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(
-    Layer.provide(cairnExtensions()),
+    Layer.provide(Layer.mergeAll(cairnExtensions(), SlashCommands.layerNoDeps)),
     Layer.provideMerge(gated),
     Layer.provide(
       Layer.mergeAll(

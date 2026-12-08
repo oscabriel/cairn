@@ -33,10 +33,12 @@ import {
   PushSubscribed,
   PushSubscription,
   Refusal,
+  SlashCommandList,
   TurnRequest,
   VapidKey,
   WhoAmI,
 } from "./BrainWire.ts";
+import type { CommandScope } from "./BrainWire.ts";
 import { HISTORY_PAGE_LIMIT, TranscriptWindow } from "./TranscriptWire.ts";
 
 export interface BrainTarget {
@@ -56,6 +58,7 @@ export const BrainOperation = Schema.Literals([
   "linkExecutor",
   "executorStatus",
   "listFolders",
+  "listCommands",
   "cloneRepo",
   "createRepo",
   "linkPeer",
@@ -116,6 +119,11 @@ const urlOf = (target: BrainTarget, path: string): string =>
 
 const threadPath = (threadId: ThreadId, action: string): string =>
   `/api/threads/${encodeURIComponent(threadId)}/${action}`;
+
+const commandsPath = (scope: CommandScope): string =>
+  scope._tag === "Thread"
+    ? threadPath(scope.threadId, "commands")
+    : `/api/projects/${encodeURIComponent(scope.projectId)}/commands`;
 
 const authorized = (
   request: HttpClientRequest.HttpClientRequest,
@@ -209,6 +217,10 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       folder: Option.Option<string>
     ): Effect.Effect<FolderListing, BrainRequestFailed>;
+    listCommands(
+      target: BrainTarget,
+      scope: CommandScope
+    ): Effect.Effect<SlashCommandList, BrainRequestFailed>;
     cloneRepo(
       target: BrainTarget,
       request: CloneRepoRequest
@@ -398,6 +410,9 @@ export class BrainHttp extends Context.Service<
         ),
         listFolders: Effect.fn("BrainHttp.listFolders")((target, folder) =>
           call("listFolders", foldersRequest(target, folder), FolderListing)
+        ),
+        listCommands: Effect.fn("BrainHttp.listCommands")((target, scope) =>
+          get("listCommands", target, commandsPath(scope), SlashCommandList)
         ),
         cloneRepo: Effect.fn("BrainHttp.cloneRepo")((target, request) =>
           post(

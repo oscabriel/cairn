@@ -27,6 +27,7 @@ import {
   AcceptedTurn,
   AuthDescriptor,
   CloneRepoRequest,
+  CommandScope,
   ConnectedProvider,
   ConnectProviderRequest,
   CreateRepoRequest,
@@ -40,6 +41,7 @@ import {
   PeerLinkRequest,
   ProviderMethods,
   PushSubscribed,
+  SlashCommandList,
 } from "./BrainWire.ts";
 import {
   ConnectionState,
@@ -631,6 +633,28 @@ export class ExecutorStatusQuery extends Query.Service<ExecutorStatusQuery>()(
 
       return ({ brainId }) =>
         withTarget(access, brainId, (target) => http.executorStatus(target));
+    })
+  );
+}
+
+export class SlashCommandsQuery extends Query.Service<SlashCommandsQuery>()(
+  "cairn/web/SlashCommandsQuery",
+  {
+    args: { brainId: BrainId, scope: CommandScope },
+    success: SlashCommandList,
+    error: BrainCallFailed,
+    staleTime: "30 seconds",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, scope }) =>
+        withTarget(access, brainId, (target) =>
+          http.listCommands(target, scope)
+        );
     })
   );
 }

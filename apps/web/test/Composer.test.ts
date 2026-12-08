@@ -2,7 +2,9 @@ import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
+import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import { scratchShortcutHint } from "../src/features/shell/ShellFrame.ts";
 import {
@@ -34,6 +36,44 @@ const composerProps = (target: ComposerTarget) =>
     modelLabel: "Default model",
     workspaceLabel: "Project checkout",
     placeholder: "Describe the work",
+  }) as const;
+
+const THREAD_TARGET = ComposerTarget.Thread({
+  threadId: THREAD,
+  permissions: { mode: "auto", allow: [] },
+  modeCeiling: "full-access",
+  working: false,
+  stopRequested: false,
+});
+
+const COMMANDS = [
+  {
+    kind: "template",
+    name: "water",
+    description: "Water the beds",
+    argumentHint: Option.some("<bed>"),
+  },
+  {
+    kind: "skill",
+    name: "prune-roses",
+    description: "Cut roses back in late winter",
+    argumentHint: Option.none(),
+  },
+  {
+    kind: "skill",
+    name: "sow-peas",
+    description: "Sow sweet peas",
+    argumentHint: Option.none(),
+  },
+] as const;
+
+const key = (name: string) =>
+  ({
+    key: name,
+    shift: false,
+    ctrl: false,
+    meta: false,
+    composing: false,
   }) as const;
 
 const caughtUp = new BrainRequestFailed({
@@ -121,6 +161,52 @@ describe("the composer", () => {
           ]
         );
       })
+  );
+
+  it.effect("offers the thread's commands and puts the picked one in", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ComposerNoDeps,
+        composerProps(THREAD_TARGET)
+      );
+      const menu = HtmlLocator.role("listbox", { name: "Commands" });
+      s.expect(menu)
+        .toBeAbsent()
+        .type(message, "/")
+        .loaded("commands", { commands: COMMANDS })
+        .expect(Locator.attr("data-command"))
+        .toHaveCount(3)
+        .expect(Locator.attr("aria-selected", "true"))
+        .toHaveAttribute("data-command", "/water")
+        .fire(message, "keydown", key("ArrowUp"))
+        .resolve(HtmlCommand.ScrollIntoView, { found: true })
+        .expect(Locator.attr("aria-selected", "true"))
+        .toHaveAttribute("data-command", "/skill:sow-peas")
+        .fire(message, "keydown", key("Escape"))
+        .expect(menu)
+        .toBeAbsent()
+        .type(message, "tidy the bed /skill:pr")
+        .expect(Locator.attr("data-command"))
+        .toHaveCount(1)
+        .fire(message, "keydown", key("Enter"))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true })
+        .expect(message)
+        .toHaveValue("tidy the bed /skill:prune-roses ")
+        .expect(menu)
+        .toBeAbsent()
+        .type(message, "tidy the bed /skill:prune-roses /skill")
+        .click(Locator.attr("data-command", "/skill:sow-peas"))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true })
+        .expect(message)
+        .toHaveValue("tidy the bed /skill:prune-roses /skill:sow-peas ");
+
+      assert.deepStrictEqual(
+        s.pending.map((pending) => pending.command.args),
+        []
+      );
+    })
   );
 
   it.effect("gives each composer its own shortcut hint", () =>

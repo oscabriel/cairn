@@ -1,5 +1,11 @@
 import { Actor } from "@cairn/domain/Auth";
-import { AccountId, BrainId, DeviceId } from "@cairn/domain/Ids";
+import {
+  AccountId,
+  BrainId,
+  DeviceId,
+  ProjectId,
+  ThreadId,
+} from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import {
   DevicePlatform,
@@ -184,6 +190,28 @@ export const FolderListing = Schema.Struct({
 });
 
 export type FolderListing = typeof FolderListing.Type;
+
+export const SlashCommand = Schema.Struct({
+  kind: Schema.Literals(["template", "skill"]),
+  name: Schema.String,
+  description: Schema.String,
+  argumentHint: Schema.OptionFromNullOr(Schema.String),
+});
+
+export type SlashCommand = typeof SlashCommand.Type;
+
+export const SlashCommandList = Schema.Struct({
+  commands: Schema.Array(SlashCommand),
+});
+
+export type SlashCommandList = typeof SlashCommandList.Type;
+
+export const CommandScope = Schema.Union([
+  Schema.TaggedStruct("Thread", { threadId: ThreadId }),
+  Schema.TaggedStruct("Project", { projectId: ProjectId }),
+]);
+
+export type CommandScope = typeof CommandScope.Type;
 
 export const CloneRepoRequest = Schema.Struct({
   address: Schema.String,

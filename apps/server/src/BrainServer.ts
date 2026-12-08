@@ -7,6 +7,7 @@ import { DomainSqliteBackup } from "@cairn/domain-sqlite/DomainSqlite";
 import type { BrainId } from "@cairn/domain/Ids";
 import { Codemode } from "@cairn/harness/codemode/Codemode";
 import { AgentDir } from "@cairn/harness/context/ContextSections";
+import { SlashCommands } from "@cairn/harness/context/SlashCommands";
 import { ExecutorMcp } from "@cairn/harness/mcp/ExecutorMcp";
 import { OneShotRunner } from "@cairn/harness/oneshots/OneShots";
 import { cairnExtensions } from "@cairn/harness/pi/CairnExtensions";
@@ -211,12 +212,10 @@ const harnessLayer = (options: BrainServerOptions) => {
     Codemode.layerNoDeps
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
+  const agentDir = Layer.succeed(AgentDir, options.agentDir);
   const harness = PiHarness.layerNoDeps.pipe(
-    Layer.provide(
-      cairnExtensions().pipe(
-        Layer.provide(Layer.succeed(AgentDir, options.agentDir))
-      )
-    ),
+    Layer.provide(cairnExtensions().pipe(Layer.provide(agentDir))),
+    Layer.provideMerge(SlashCommands.layerNoDeps.pipe(Layer.provide(agentDir))),
     Layer.provideMerge(gated),
     Layer.provide(
       Layer.mergeAll(

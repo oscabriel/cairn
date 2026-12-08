@@ -256,6 +256,69 @@ describe("PiHarness", () => {
     }).pipe(Effect.scoped)
   );
 
+  it.effect("expands a typed skill command before the model sees it", () =>
+    Effect.gen(function* () {
+      const faux = newFaux();
+      const agentDir = mkdtempSync(path.join(tmpdir(), "cairn-agent-dir-"));
+      const skillDir = path.join(agentDir, "skills", "prune-roses");
+      const sent: Array<string> = [];
+      const threadId = thread("thr_slash");
+
+      yield* homeAt(agentDir);
+      mkdirSync(skillDir, { recursive: true });
+      writeFileSync(
+        path.join(skillDir, "SKILL.md"),
+        "---\nname: prune-roses\ndescription: Prunes the roses.\n---\n\nCut above a bud.\n"
+      );
+
+      const entries = yield* Effect.gen(function* () {
+        const kit = yield* startKit({ faux });
+        const { pi } = yield* kit.current;
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        faux.setResponses([
+          (context) => {
+            sent.push(
+              context.messages
+                .filter((message) => message.role === "user")
+                .map((message) => JSON.stringify(message.content))
+                .join("\n")
+            );
+
+            return textTurn("done");
+          },
+          textTurn("again"),
+        ]);
+        yield* runTurn(
+          pi,
+          threadId,
+          "req_1",
+          "/skill:prune-roses the old ones"
+        );
+        yield* runTurn(pi, threadId, "req_2", "/not-a-command stays");
+
+        return yield* pi.readEntries(threadId);
+      }).pipe(Effect.provideService(AgentDir, Option.some(agentDir)));
+
+      const [typed = ""] = sent;
+
+      assert.deepStrictEqual(
+        entries
+          .filter((entry) => entry.kind === "cairn.user")
+          .map((entry) => entry.data),
+        [
+          { from: "user", typed: "/skill:prune-roses the old ones" },
+          { from: "user" },
+        ]
+      );
+
+      assert.include(typed, "Cut above a bud.");
+      assert.include(typed, "References are relative to");
+      assert.include(typed, "the old ones");
+      assert.notInclude(typed, "/skill:prune-roses");
+    }).pipe(Effect.scoped)
+  );
+
   it.effect("tells the provider a thread's folder before each request", () =>
     Effect.gen(function* () {
       const faux = newFaux();

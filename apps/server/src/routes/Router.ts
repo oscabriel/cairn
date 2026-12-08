@@ -7,6 +7,7 @@ import { AuthGate } from "../auth/AuthGate.ts";
 import { BrainConfig } from "../config/BrainConfig.ts";
 import { localHostName } from "../ops/MdnsAdvertiser.ts";
 import { makeAuthRoutes } from "./AuthRoutes.ts";
+import { makeCommandRoutes } from "./CommandRoutes.ts";
 import { makeDomainRoutes } from "./DomainRoutes.ts";
 import { makeExecutorRoutes } from "./ExecutorRoutes.ts";
 import { makeFolderRoutes } from "./FolderRoutes.ts";
@@ -90,6 +91,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makeProviderRoutes,
     yield* makeExecutorRoutes,
     yield* makeFolderRoutes,
+    yield* makeCommandRoutes,
     yield* makePeerRoutes,
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,

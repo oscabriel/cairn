@@ -18,6 +18,7 @@ import {
   ProviderMethodsQuery,
   ReconnectBrain,
   SelectBrain,
+  SlashCommandsQuery,
   SubmitTurn,
   SubscribePush,
 } from "./queries/BrainCommands.ts";
@@ -54,7 +55,8 @@ export const appCommands = Layer.mergeAll(
   SubmitTurn.layer,
   LoadEarlierTranscript.layer,
   ProviderMethodsQuery.layer,
-  ExecutorStatusQuery.layer
+  ExecutorStatusQuery.layer,
+  SlashCommandsQuery.layer
 ).pipe(Layer.provideMerge(TranscriptQuery.layer));
 
 export const appServices = appCommands.pipe(

@@ -62,7 +62,7 @@ const restrictions = {
       {
         name: "@earendil-works/pi-coding-agent",
         message:
-          "pi-coding-agent is imported only in packages/harness/src/providers/HostFallback.ts and packages/harness/src/context/SkillCatalog.ts (coding standard S42).",
+          "pi-coding-agent is imported only in packages/harness/src/providers/HostFallback.ts and packages/harness/src/context/PiResources.ts (coding standard S42).",
       },
     ],
     patterns: [],
@@ -399,7 +399,7 @@ const zones: ReadonlyArray<{
   {
     files: [
       "packages/harness/src/providers/HostFallback.ts",
-      "packages/harness/src/context/SkillCatalog.ts",
+      "packages/harness/src/context/PiResources.ts",
     ],
     allowed: ["piAi", "durable", "codingAgent"],
   },

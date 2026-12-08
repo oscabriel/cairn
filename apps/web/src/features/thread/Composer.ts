@@ -8,8 +8,9 @@ import {
   Permissions,
 } from "@cairn/domain/Types";
 import { Match, Option, Schema } from "effect";
-import { Command, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 
 import { SendShortcut } from "../../domain/ClientSettings.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
@@ -22,7 +23,8 @@ import {
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
-import { SubmitTurn } from "../../queries/BrainCommands.ts";
+import { SlashCommandsQuery, SubmitTurn } from "../../queries/BrainCommands.ts";
+import type { CommandScope, SlashCommand } from "../../queries/BrainWire.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
 import {
@@ -32,6 +34,15 @@ import {
   PERMISSION_MODES,
 } from "../Describe.ts";
 import { ModelPickerNoDeps } from "../models/ModelPicker.ts";
+import {
+  matchingCommands,
+  mayTrigger,
+  SlashMenu,
+  slashOptionId,
+  slashTriggerOf,
+  withCommand,
+  wrappedIndex,
+} from "./SlashMenu.ts";
 
 export const ComposerTarget = UiSchema.TaggedEnum({
   Thread: {
@@ -47,8 +58,11 @@ export const ComposerTarget = UiSchema.TaggedEnum({
 export type ComposerTarget = typeof ComposerTarget.Type;
 
 export const ComposerMessage = UiSchema.TaggedEnum({
-  UpdatedDraft: { text: Schema.String },
+  UpdatedDraft: { text: Schema.String, caret: Schema.Finite },
   PressedSend: {},
+  MovedHighlight: { step: Schema.Finite },
+  PickedCommand: { index: Schema.Finite },
+  DismissedMenu: {},
   PickedMode: { value: Schema.String },
   PickedModel: { spec: Schema.Option(ModelSpec) },
   ClickedStop: {},
@@ -81,6 +95,9 @@ export type ComposerProps = typeof ComposerProps.Type;
 
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
+  caret: Schema.Finite,
+  highlighted: Schema.Finite,
+  menuDismissed: Schema.Boolean,
   heroMode: PermissionMode,
   heroModel: Schema.Option(ModelSpec),
   error: Schema.Option(Schema.String),
@@ -91,13 +108,45 @@ export const ComposerModel = Schema.Struct({
 
 export type ComposerModel = typeof ComposerModel.Type;
 
+export const commandScopeOf = (target: ComposerTarget): CommandScope =>
+  Match.valueTags(target, {
+    Thread: ({ threadId }): CommandScope => ({ _tag: "Thread", threadId }),
+    Hero: ({ projectId }): CommandScope => ({ _tag: "Project", projectId }),
+  });
+
 const ComposerDef = Html.component({
   name: "Composer",
   props: ComposerProps,
   model: ComposerModel,
   message: ComposerMessage,
   events: ComposerEvents,
+  queries: {
+    commands: {
+      query: SlashCommandsQuery,
+      args: ({ props, model }) =>
+        mayTrigger(model.draft)
+          ? { brainId: props.brainId, scope: commandScopeOf(props.target) }
+          : undefined,
+    },
+  },
 });
+
+const MessageField = Html.ref("Composer.message", "textarea");
+
+const HighlightedCommand = Html.ref("Composer.highlightedCommand", "button");
+
+const NO_COMMANDS: ReadonlyArray<SlashCommand> = [];
+
+export const menuCommandsOf = (
+  model: ComposerModel,
+  commands: ReadonlyArray<SlashCommand>
+): ReadonlyArray<SlashCommand> =>
+  model.menuDismissed
+    ? NO_COMMANDS
+    : Option.match(slashTriggerOf(model.draft, model.caret), {
+        onNone: () => NO_COMMANDS,
+        onSome: (trigger) => matchingCommands(commands, trigger),
+      });
 
 const submitted = (
   brainId: BrainId,
@@ -294,15 +343,34 @@ const handleStop = ComposerDef.update("ClickedStop", ($) => {
   );
 });
 
+interface PressedKey {
+  readonly key: string;
+  readonly shift: boolean;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+  readonly composing: boolean;
+}
+
+const MENU_KEYS: Readonly<Record<string, (index: number) => ComposerMessage>> =
+  {
+    ArrowDown: () => ComposerMessage.MovedHighlight({ step: 1 }),
+    ArrowUp: () => ComposerMessage.MovedHighlight({ step: -1 }),
+    Enter: (index) => ComposerMessage.PickedCommand({ index }),
+    Tab: (index) => ComposerMessage.PickedCommand({ index }),
+    Escape: () => ComposerMessage.DismissedMenu(),
+  };
+
+export const menuKey = (
+  key: PressedKey,
+  highlighted: number
+): ComposerMessage | undefined =>
+  key.composing || key.shift || key.ctrl || key.meta
+    ? undefined
+    : MENU_KEYS[key.key]?.(highlighted);
+
 export const sendKey =
   (shortcut: SendShortcut) =>
-  (key: {
-    readonly key: string;
-    readonly shift: boolean;
-    readonly ctrl: boolean;
-    readonly meta: boolean;
-    readonly composing: boolean;
-  }): ComposerMessage | undefined => {
+  (key: PressedKey): ComposerMessage | undefined => {
     if (key.key !== "Enter" || key.composing) {
       return undefined;
     }
@@ -340,9 +408,57 @@ const selectedModelOf = (
   return Option.none();
 };
 
+const listedCommands = <E>(
+  result: AsyncResult.AsyncResult<
+    { readonly commands: ReadonlyArray<SlashCommand> },
+    E
+  >
+): ReadonlyArray<SlashCommand> =>
+  AsyncResult.isSuccess(result) ? result.value.commands : NO_COMMANDS;
+
+const handleHighlight = ComposerDef.update("MovedHighlight", ($, { step }) => {
+  const shown = menuCommandsOf($.model, listedCommands($.queries.commands));
+
+  return $.evolve({
+    highlighted: wrappedIndex($.model.highlighted + step, shown.length),
+  }).run(
+    HtmlCommand.scrollIntoView(HighlightedCommand, () => Component.noop, {
+      block: "nearest",
+    })
+  );
+});
+
+const handlePick = ComposerDef.update("PickedCommand", ($, { index }) => {
+  const trigger = slashTriggerOf($.model.draft, $.model.caret);
+  const shown = menuCommandsOf($.model, listedCommands($.queries.commands));
+  const picked = Option.fromNullishOr(shown[index]);
+
+  if (Option.isNone(trigger) || Option.isNone(picked)) {
+    return $.model;
+  }
+
+  const applied = withCommand($.model.draft, trigger.value, picked.value);
+
+  return $.evolve({
+    draft: applied.text,
+    caret: applied.caret,
+    highlighted: 0,
+    menuDismissed: true,
+    requestId: $.model.inFlight ? $.model.requestId : Option.none(),
+  }).run(
+    HtmlCommand.focus(MessageField, () => Component.noop),
+    HtmlCommand.select(MessageField, () => Component.noop, {
+      start: applied.caret,
+    })
+  );
+});
+
 export const ComposerNoDeps = ComposerDef.make({
   init: () => ({
     draft: "",
+    caret: 0,
+    highlighted: 0,
+    menuDismissed: false,
     heroMode: DEFAULT_PERMISSION_MODE,
     heroModel: Option.none(),
     error: Option.none(),
@@ -351,14 +467,20 @@ export const ComposerNoDeps = ComposerDef.make({
     launched: Option.none(),
   }),
   update: {
-    UpdatedDraft: ($, { text }) =>
+    UpdatedDraft: ($, { text, caret }) =>
       text === $.model.draft
-        ? $.model
+        ? $.evolve({ caret })
         : $.evolve({
             draft: text,
+            caret,
+            highlighted: 0,
+            menuDismissed: false,
             requestId: $.model.inFlight ? $.model.requestId : Option.none(),
           }),
     PressedSend: handleSend,
+    MovedHighlight: handleHighlight,
+    PickedCommand: handlePick,
+    DismissedMenu: ($) => $.evolve({ menuDismissed: true }),
     MintedRequest: proceed,
     PickedMode: handleMode,
     PickedModel: ($, { spec }) => $.evolve({ heroModel: spec }),
@@ -389,6 +511,14 @@ export const ComposerNoDeps = ComposerDef.make({
       model.heroModel,
       h.props.modelLabel
     );
+    const menuId = `composer-commands-${scope}`;
+    const menuCommands = menuCommandsOf(
+      model,
+      listedCommands(h.queries.commands)
+    );
+    const menuOpen = menuCommands.length > 0;
+    const highlighted = wrappedIndex(model.highlighted, menuCommands.length);
+    const onSendKey = sendKey(h.props.sendShortcut);
 
     return h.form
       .attrs({ "data-slot": "composer", "aria-label": "Composer" })
@@ -400,10 +530,27 @@ export const ComposerNoDeps = ComposerDef.make({
       )
       .on("submit", ComposerMessage.PressedSend())
       .children(
+        menuOpen &&
+          SlashMenu(h, {
+            id: menuId,
+            commands: menuCommands,
+            highlighted,
+            highlightedRef: HighlightedCommand,
+            onPick: (index) => ComposerMessage.PickedCommand({ index }),
+          }),
         h.textarea
+          .ref(MessageField)
           .attrs({
             "aria-label": "Message",
             "aria-describedby": hintId,
+            "aria-autocomplete": "list",
+            "aria-expanded": menuOpen ? "true" : "false",
+            ...(menuOpen
+              ? {
+                  "aria-controls": menuId,
+                  "aria-activedescendant": slashOptionId(menuId, highlighted),
+                }
+              : {}),
             placeholder: h.props.placeholder,
             rows: "2",
           })
@@ -412,12 +559,19 @@ export const ComposerNoDeps = ComposerDef.make({
             TYPE.body
           )
           .value(model.draft)
-          .on("input", ({ value }) =>
-            ComposerMessage.UpdatedDraft({ text: value })
+          .on("input", ({ value, selectionStart }) =>
+            ComposerMessage.UpdatedDraft({
+              text: value,
+              caret: selectionStart ?? value.length,
+            })
           )
-          .on("keydown", sendKey(h.props.sendShortcut), {
-            preventDefault: true,
-          }),
+          .on(
+            "keydown",
+            (key) =>
+              (menuOpen ? menuKey(key, highlighted) : undefined) ??
+              onSendKey(key),
+            { preventDefault: true }
+          ),
         h.div
           .class("flex items-center justify-between gap-2 px-1 pt-0.5")
           .children(

@@ -57,6 +57,8 @@ import {
   tasksOfWorkflow,
 } from "../codemode/Codemode.ts";
 import type { CodemodeGuardReport } from "../codemode/Codemode.ts";
+import { mayHoldCommand, SlashCommands } from "../context/SlashCommands.ts";
+import type { SlashCommand } from "../context/SlashCommands.ts";
 import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import type { LiveDelta } from "../transcript/TranscriptHub.ts";
@@ -293,6 +295,12 @@ export class PiHarness extends Context.Service<
       request: ApprovalSignalRequest
     ): Effect.Effect<ApprovalSignalOutcome, PiDurableError>;
     readonly primeModels: Effect.Effect<void>;
+    listCommands(
+      threadId: ThreadId
+    ): Effect.Effect<
+      ReadonlyArray<SlashCommand>,
+      ThreadNotOpen | PiDurableError
+    >;
     abortTask(
       taskId: TaskId
     ): Effect.Effect<"marked" | "terminal", PiDurableError>;
@@ -350,6 +358,7 @@ export class PiHarness extends Context.Service<
       const guardLimit = yield* CrashGuardLimit;
       const defaultModel = yield* DefaultModel;
       const cwdOf = yield* ConversationCwd;
+      const slash = yield* SlashCommands;
       const runner = yield* durableRunner;
       const opening = yield* Semaphore.make(1);
       const registry = createRegistry();
@@ -519,18 +528,53 @@ export class PiHarness extends Context.Service<
         (effect) => opening.withPermits(1)(effect)
       );
 
+      const folderOf = Effect.fnUntraced(function* (handle: Conversation) {
+        const agent = yield* durable(
+          "agent",
+          async (context) => await handle.agent(context)
+        );
+
+        return Option.fromNullishOr(agent.cwd);
+      });
+
+      const listCommands = Effect.fn("PiHarness.listCommands")(function* (
+        threadId: ThreadId
+      ) {
+        return yield* slash.list(yield* folderOf(yield* handleOf(threadId)));
+      });
+
+      const userInput = Effect.fnUntraced(function* (
+        handle: Conversation,
+        text: string
+      ) {
+        const typed = { from: "user" };
+
+        if (!mayHoldCommand(text)) {
+          return { content: text, data: typed };
+        }
+
+        const content = yield* slash.expand(yield* folderOf(handle), text);
+
+        return {
+          content,
+          data: content === text ? typed : { ...typed, typed: text },
+        };
+      });
+
       const submitTurn = Effect.fn("PiHarness.submitTurn")(function* (
         request: TurnRequest
       ) {
         const handle = yield* handleOf(request.threadId);
 
         if (Option.isSome(request.text)) {
+          const input = yield* userInput(handle, request.text.value);
+
           const submissionId = yield* submitTo(handle, {
             type: "input",
             requestId: request.requestId,
-            content: request.text.value,
+            content: input.content,
             whenBusy: "followUp",
-            entry: { kind: USER_ENTRY_KIND, data: { from: "user" } },
+            entry: { kind: USER_ENTRY_KIND, data: input.data },
           });
 
           return {
@@ -558,13 +602,14 @@ export class PiHarness extends Context.Service<
         text: string
       ) {
         const handle = yield* handleOf(threadId);
+        const input = yield* userInput(handle, text);
 
         return yield* submitTo(handle, {
           type: "input",
           requestId,
-          content: text,
+          content: input.content,
           whenBusy: "steer",
-          entry: { kind: USER_ENTRY_KIND, data: { from: "user" } },
+          entry: { kind: USER_ENTRY_KIND, data: input.data },
         });
       });
 
@@ -805,6 +850,7 @@ export class PiHarness extends Context.Service<
         createConversation,
         conversationOf,
         submitTurn,
+        listCommands,
         steer,
         deliverNote,
         awaitSubmission,

@@ -27,11 +27,15 @@ const ModelMessage = Schema.Struct({
 
 const TextData = Schema.Struct({ text: Schema.String });
 
+const TypedData = Schema.Struct({ typed: Schema.String });
+
 const decodePart = Schema.decodeUnknownOption(ModelPart);
 
 const decodeMessage = Schema.decodeUnknownOption(ModelMessage);
 
 const decodeTextData = Schema.decodeUnknownOption(TextData);
+
+const decodeTypedData = Schema.decodeUnknownOption(TypedData);
 
 const partOf = (value: unknown): ReadonlyArray<ItemPart> => {
   if (Predicate.isString(value)) {
@@ -69,6 +73,12 @@ const messageParts = (message: unknown): ReadonlyArray<ItemPart> =>
   });
 
 export const partsOf = (item: TranscriptItem): ReadonlyArray<ItemPart> => {
+  const typed = decodeTypedData(item.data);
+
+  if (item.role === "user" && Option.isSome(typed)) {
+    return partOf(typed.value.typed);
+  }
+
   const fromContent = Array.isArray(item.content)
     ? item.content.flatMap(messageParts)
     : messageParts(item.content);

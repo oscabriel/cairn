@@ -7,12 +7,12 @@ import { defineExtension, LiveDoc, section } from "@earendil-works/pi-durable";
 import { Context, Effect, FileSystem, Option } from "effect";
 
 import { durableRunner } from "../pi/Durable.ts";
-import { refusedPhrases } from "./PromptSafety.ts";
 import {
-  makeSkillCatalog,
-  NO_SKILLS,
+  makePiResources,
+  NO_RESOURCES,
   PROJECT_CONFIG_DIR,
-} from "./SkillCatalog.ts";
+} from "./PiResources.ts";
+import { refusedPhrases } from "./PromptSafety.ts";
 
 export const CONTEXT_EXTENSION = "cairn.context";
 
@@ -143,7 +143,7 @@ export interface ContextReader {
 export const makeContextReader = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const agentDir = yield* AgentDir;
-  const catalog = yield* makeSkillCatalog;
+  const resources = yield* makePiResources;
 
   const typeOf = (target: string) =>
     Effect.map(
@@ -385,15 +385,15 @@ export const makeContextReader = Effect.gen(function* () {
 
     const skills =
       Option.isSome(agentDir) && Option.isSome(cwd)
-        ? yield* catalog.read(agentDir.value, cwd.value)
-        : NO_SKILLS;
+        ? yield* resources.read(agentDir.value, cwd.value)
+        : NO_RESOURCES;
 
     return {
       files: [...system, ...agent, ...workspace, ...append],
       preamble: textOfFiles(system),
       projectContext: projectContextText([...agent, ...workspace]),
       addendum: textOfFiles(append),
-      skills: skills.prompt,
+      skills: skills.skillsPrompt,
       problems: skills.problems,
     } satisfies ContextRead;
   });

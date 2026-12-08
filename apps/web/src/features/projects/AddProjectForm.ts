@@ -115,10 +115,17 @@ export const AddProjectFormNoDeps = AddProjectDef.make({
       }),
   },
   view: (h, model) =>
-    h.div
-      .attr("data-slot", "add-project")
+    h.form
+      .attrs({ "data-slot": "add-project", "aria-label": "Add a project" })
       .class("flex flex-col gap-(--space-3)")
+      .on("submit", AddProjectMessage.ClickedAdd())
       .children(
+        h.input.attrs({
+          type: "submit",
+          hidden: "",
+          tabindex: "-1",
+          "aria-hidden": "true",
+        }),
         TextField(h, {
           ...fieldDefaults(
             "project-title",

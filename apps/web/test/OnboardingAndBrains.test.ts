@@ -38,6 +38,7 @@ import {
 import {
   AddProjectEvents,
   AddProjectFormForBrain,
+  AddProjectFormNoDeps,
 } from "../src/features/projects/AddProjectForm.ts";
 import {
   ProviderConnectEvents,
@@ -55,11 +56,16 @@ import {
   SelectBrain,
 } from "../src/queries/BrainCommands.ts";
 import type { BrainProbe } from "../src/queries/BrainCommands.ts";
-import { LoadClient, NavigateTo } from "../src/queries/ClientCommands.ts";
+import { CairnUi } from "../src/queries/CairnUi.ts";
+import {
+  LoadClient,
+  MintId,
+  NavigateTo,
+} from "../src/queries/ClientCommands.ts";
 import { ConnectionSupervisor } from "../src/queries/ConnectionSupervisor.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
-import { BRAIN_A, BRAIN_B, viewOf } from "./Fixtures.ts";
+import { BRAIN_A, BRAIN_B, RECEIPT, viewOf } from "./Fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 const textbox = (name: string) => HtmlLocator.role("textbox", { name });
@@ -243,6 +249,28 @@ describe("pairing a brain", () => {
         name: "Cellar",
         state: "live",
       }).emitted(PairFormEvents.Paired({ brainId: BRAIN_B, name: "Cellar" }));
+    })
+  );
+
+  it.effect("adds a project when Enter is pressed in a field", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(AddProjectFormNoDeps, {
+        brainId: BRAIN_A,
+        submitLabel: "Add project",
+      });
+
+      s.type(textbox("Project name"), "Garden")
+        .type(textbox("Folder on the brain"), "/srv/garden")
+        .submit(textbox("Folder on the brain"))
+        .expectExact(MintId)
+        .resolve(MintId, "project-garden")
+        .expectExact(CairnUi.AddProject)
+        .resolve(CairnUi.AddProject, RECEIPT)
+        .emitted(
+          AddProjectEvents.Added({
+            projectId: ProjectId.make("project-garden"),
+          })
+        );
     })
   );
 

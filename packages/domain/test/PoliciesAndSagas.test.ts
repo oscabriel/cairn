@@ -228,7 +228,7 @@ const pushDevice = [
 
 describe(LaunchThread, () => {
   it.effect(
-    "prepares the workspace, opens the conversation, sends the first turn and marks the thread launched",
+    "prepares the workspace, opens the conversation and marks the thread launched, leaving its first run to its first message",
     () =>
       Effect.gen(function* () {
         const { story, ports } = cairnStory();
@@ -262,16 +262,42 @@ describe(LaunchThread, () => {
             },
           ],
           opened: [T1],
-          submitted: [
-            {
-              threadId: T1,
-              requestId: "Thread/t-1:1:first-turn",
-              kind: "initial",
-              text: Option.none(),
-            },
-          ],
+          submitted: [],
           released: [],
         });
+      })
+  );
+
+  it.effect(
+    "sends the first turn of a thread that continues another, such as a workflow node",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const launchNode = childLaunch(
+          {},
+          { parentThreadId: T1, rootThreadId: T1, relation: "workflow_node" }
+        );
+
+        yield* story(
+          asSystemActor,
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.when(launchNode),
+          committed(
+            child,
+            launchRequestedBy(launchNode),
+            new ThreadLaunched({ workspace: launchNode.launch.workspace })
+          )
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports.callsOf("Submit").map((call) => ({
+            threadId: call.request.threadId,
+            kind: call.request.kind,
+            text: call.request.text,
+          }))
+        ).toStrictEqual([
+          { threadId: CHILD, kind: "initial", text: Option.none() },
+        ]);
       })
   );
 

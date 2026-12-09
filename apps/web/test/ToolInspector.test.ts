@@ -49,6 +49,7 @@ const workItem = (
     text: output,
     isError,
     images: [],
+    htmlRender: Option.none(),
     nestedCalls: 0,
     truncated: false,
   }),

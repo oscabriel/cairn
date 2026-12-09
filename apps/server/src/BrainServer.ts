@@ -13,6 +13,8 @@ import { TextExtract } from "@cairn/harness/attachments/TextExtract";
 import { Codemode } from "@cairn/harness/codemode/Codemode";
 import { AgentDir } from "@cairn/harness/context/ContextSections";
 import { SlashCommands } from "@cairn/harness/context/SlashCommands";
+import { ChromiumPath, HtmlBrowser } from "@cairn/harness/html/HeadlessChrome";
+import { HtmlRender } from "@cairn/harness/html/HtmlRender";
 import { ExecutorMcp } from "@cairn/harness/mcp/ExecutorMcp";
 import { OneShotRunner } from "@cairn/harness/oneshots/OneShots";
 import { cairnExtensions } from "@cairn/harness/pi/CairnExtensions";
@@ -26,6 +28,7 @@ import {
 } from "@cairn/harness/providers/ProviderRegistry";
 import { ApprovalGate } from "@cairn/harness/tools/ApprovalGate";
 import { CodingTools, ReadOnlyRoots } from "@cairn/harness/tools/CodingTools";
+import { HtmlRenderTools } from "@cairn/harness/tools/HtmlRenderTools";
 import { TranscriptHub } from "@cairn/harness/transcript/TranscriptHub";
 import { TranscriptStream } from "@cairn/harness/transcript/TranscriptStream";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
@@ -76,6 +79,7 @@ import { ApprovalRequesterLive } from "./rim/ApprovalRequesterLive.ts";
 import { abortBridgeSessions, BridgeSessions } from "./rim/BridgeSessions.ts";
 import { CommitFeed } from "./rim/CommitFeedRim.ts";
 import { HarnessAccess } from "./rim/HarnessAccess.ts";
+import { HtmlRenderRegistrarLive } from "./rim/HtmlRenderRegistrarLive.ts";
 import {
   WorkflowGatePortLive,
   WorkflowNodesLive,
@@ -231,9 +235,21 @@ const harnessLayer = (options: BrainServerOptions) => {
   const readOnlyRoots = configured((config) =>
     Layer.succeed(ReadOnlyRoots, [config.paths.attachments])
   );
+  const chromiumPath = configured((config) =>
+    Layer.succeed(ChromiumPath, config.chromiumPath)
+  );
+  const htmlRender = HtmlRender.layerNoDeps.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        HtmlBrowser.layerNoDeps.pipe(Layer.provide(chromiumPath)),
+        HtmlRenderRegistrarLive
+      )
+    )
+  );
   const tools = Layer.mergeAll(
     CodingTools.layerNoDeps.pipe(Layer.provide(readOnlyRoots)),
-    Codemode.layerNoDeps
+    Codemode.layerNoDeps,
+    HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender))
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const agentDir = Layer.succeed(AgentDir, options.agentDir);

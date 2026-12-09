@@ -190,6 +190,7 @@ const MODEL: ThreadViewModel = {
   wrapped: [],
   copied: Option.none(),
   lightbox: Option.none(),
+  htmlRender: Option.none(),
   findOpen: false,
   findQuery: "",
   findIndex: 0,

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { HTML_RENDER_TOOL } from "@cairn/domain/HtmlRender";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
@@ -10,6 +11,7 @@ import { Effect, Option, Schema } from "effect";
 import { signWith } from "../src/auth/SignedTokens.ts";
 import {
   AssetUrlResponse,
+  HTML_RENDER_POLICY,
   UploadUrlResponse,
 } from "../src/routes/AttachmentRoutes.ts";
 import {
@@ -21,6 +23,7 @@ import {
   postJson,
   send,
   textTurn,
+  toolTurn,
   withApi,
 } from "./EndToEndKit.ts";
 import type { Brain, CairnClient } from "./EndToEndKit.ts";
@@ -460,6 +463,94 @@ describe("attachments end to end", () => {
           forgedAsset: 404,
           expiredAsset: 400,
         });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
+    "serves a page the agent rendered inline in its sandbox",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-html-render-");
+        const root = path.join(dir, "project");
+        const ids = {
+          projectId: ProjectId.make("p-e2e-render"),
+          threadId: ThreadId.make("t-e2e-render"),
+        };
+
+        mkdirSync(root);
+
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Render laptop");
+        const base = brain.server.baseUrl;
+
+        yield* withApi(brain, device.token, (api) => addThread(api, ids, root));
+        yield* harnessIdle(brain, ids.threadId);
+
+        Option.map(brain.faux, (handle) => {
+          handle.setResponses([
+            toolTurn([
+              [
+                HTML_RENDER_TOOL,
+                {
+                  html: "<h1>Rendered nonce kestrel-12</h1>",
+                  title: "Kestrel",
+                  height: 160,
+                },
+              ],
+            ]),
+            textTurn("Above is the page."),
+          ]);
+        });
+
+        yield* postJson(
+          `${base}/api/threads/${ids.threadId}/messages`,
+          { text: "show me a page", requestId: "req-render-1" },
+          bearer(device.token)
+        );
+        yield* harnessIdle(brain, ids.threadId);
+
+        const history = yield* eventually(
+          "the render to reach the history",
+          send(`${base}/api/threads/${ids.threadId}/history`, {
+            headers: bearer(device.token),
+          }).pipe(Effect.map((reply) => JSON.stringify(reply.body))),
+          (text) => text.includes('"htmlRender"')
+        );
+        const attachmentId =
+          /"htmlRender":\{"attachmentId":"(?<id>att-[0-9a-f]+)"/u.exec(history)
+            ?.groups?.id;
+
+        expect(attachmentId).toBeDefined();
+
+        const minted = yield* assetUrl(
+          brain,
+          device.token,
+          attachmentId ?? "",
+          "original"
+        );
+        const page = yield* fetchRaw(`${base}${minted.url}`);
+        const html = new TextDecoder().decode(page.bytes);
+
+        expect({
+          status: page.status,
+          type: page.headers.get("content-type"),
+          disposition: page.headers.get("content-disposition"),
+          policy: page.headers.get("content-security-policy"),
+          shown: html.includes("Rendered nonce kestrel-12"),
+          bootstrapped: html.includes('<style id="cairn-theme">'),
+        }).toStrictEqual({
+          status: 200,
+          type: "text/html; charset=utf-8",
+          disposition: "inline; filename*=UTF-8''Kestrel.html",
+          policy: HTML_RENDER_POLICY,
+          shown: true,
+          bootstrapped: true,
+        });
+        expect(HTML_RENDER_POLICY).toContain(
+          "sandbox allow-scripts allow-forms;"
+        );
+        expect(HTML_RENDER_POLICY).not.toContain("allow-same-origin");
       }).pipe(Effect.scoped),
     E2E_LIMIT
   );

@@ -124,6 +124,22 @@ const SANDBOX = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 export const HTML_SANDBOX = "sandbox allow-scripts allow-forms";
 
+export const HTML_RENDER_TYPE = "text/html; charset=utf-8";
+
+export const HTML_RENDER_POLICY = [
+  HTML_SANDBOX,
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'unsafe-eval' https:",
+  "style-src 'unsafe-inline' https:",
+  "img-src data: blob: https:",
+  "font-src data: https:",
+  "connect-src https:",
+  "media-src data: blob: https:",
+  "frame-src https:",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
 const dispositionOf = (inline: boolean, filename: string): string =>
   `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(filename)}`;
 
@@ -160,6 +176,17 @@ export const assetReplyOf = (
   variant: AttachmentVariant,
   download: boolean
 ): AssetReply => {
+  if (!download && variant === "original" && attachment.ref.kind === "html") {
+    return {
+      contentType: HTML_RENDER_TYPE,
+      headers: {
+        ...ASSET_HEADERS,
+        "content-security-policy": HTML_RENDER_POLICY,
+        "content-disposition": dispositionOf(true, attachment.ref.name),
+      },
+    };
+  }
+
   const contentType = contentTypeOf(attachment, variant);
   const inline = !download && contentType !== OCTET_STREAM;
   const filename =

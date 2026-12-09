@@ -1,3 +1,8 @@
+import {
+  HTML_RENDER_COLUMN_WIDTH,
+  htmlRenderFrameHeight,
+} from "@cairn/domain/HtmlRender";
+import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import type { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { AttachmentKind, AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
@@ -64,6 +69,7 @@ export interface RowContext<Msg> {
   readonly onOpenUrlImage: (url: string, alt: string) => Msg;
   readonly onOpenThread: (threadId: string) => Msg;
   readonly onOpenAttachment: (attachmentId: AttachmentId) => Msg;
+  readonly onOpenHtmlRender: (render: HtmlRenderRef) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
 }
 
@@ -71,16 +77,21 @@ export interface RowSlots<Msg, R> {
   readonly picture: (image: ImageRef, position: number) => View.Input<Msg, R>;
   readonly approval: (line: ApprovalLine) => View.Input<Msg, R>;
   readonly attachmentPicture: (attachment: AttachmentRef) => View.Input<Msg, R>;
+  readonly htmlRender: (render: HtmlRenderRef) => View.Input<Msg, R>;
 }
 
-export const rowSlots = <Msg, PictureR, ApprovalR, AttachmentR>(
+export const rowSlots = <Msg, PictureR, ApprovalR, AttachmentR, RenderR>(
   picture: (image: ImageRef, position: number) => View.Input<Msg, PictureR>,
   approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>,
-  attachmentPicture: (attachment: AttachmentRef) => View.Input<Msg, AttachmentR>
-): RowSlots<Msg, PictureR | ApprovalR | AttachmentR> => ({
+  attachmentPicture: (
+    attachment: AttachmentRef
+  ) => View.Input<Msg, AttachmentR>,
+  htmlRender: (render: HtmlRenderRef) => View.Input<Msg, RenderR>
+): RowSlots<Msg, PictureR | ApprovalR | AttachmentR | RenderR> => ({
   picture,
   approval,
   attachmentPicture,
+  htmlRender,
 });
 
 export const TALL_MESSAGE_LINES = 14;
@@ -810,6 +821,34 @@ const viewedImagesRow = <Msg, R>(
     .class(ROW_GAP)
     .children(imageStrip(h, context, slots, row.images, "start"));
 
+const htmlRenderRow = <Msg, R>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "HtmlRender" }>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) =>
+  h.div
+    .attr("data-slot", "html-render-row")
+    .class(ROW_GAP)
+    .children(
+      slots.htmlRender(row.render),
+      h.div.class("flex min-w-0 items-center pt-(--space-1)").children(
+        h.button
+          .attrs({
+            type: "button",
+            "data-slot": "html-render-expand",
+            title: "Open full screen",
+            "aria-label": `Open ${row.render.title} full screen`,
+          })
+          .class(classNames(QUIET_BUTTON, "min-w-0", TYPE.small))
+          .on("click", context.onOpenHtmlRender(row.render))
+          .children(
+            Icon(h, "Maximize2", "small"),
+            h.span.class("truncate").children(row.render.title)
+          )
+      )
+    );
+
 const TAIL_LINES = 12;
 
 const tailOf = (text: string): string =>
@@ -1124,6 +1163,10 @@ const restRowBody = <Msg, R>(
     return viewedImagesRow(h, row, context, slots);
   }
 
+  if (row._tag === "HtmlRender") {
+    return htmlRenderRow(h, row, context, slots);
+  }
+
   if (row._tag === "LiveWork") {
     return liveWorkRow(h, row, context);
   }
@@ -1214,6 +1257,13 @@ export const estimatedRowHeight = (row: TimelineRow): number => {
 
   if (row._tag === "WorkGroup") {
     return row.expanded ? 60 + Math.min(288, row.items.length * 32) : 52;
+  }
+
+  if (row._tag === "HtmlRender") {
+    return (
+      36 +
+      htmlRenderFrameHeight(row.render, HTML_RENDER_COLUMN_WIDTH, Option.none())
+    );
   }
 
   if (row._tag === "LiveWork") {

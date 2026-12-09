@@ -80,6 +80,12 @@
 
 [data-ui="next"] {
   color-scheme: light;
+  --chart-1: #2468c8;
+  --chart-2: #0d9488;
+  --chart-3: #d97706;
+  --chart-4: #9333ea;
+  --chart-5: #e11d48;
+  --chart-6: #65a30d;
   --surface-frame: #e9ecf1;
   --surface-rail: #e9ecf1;
   --surface-sidebar: #f3f5f8;
@@ -160,6 +166,12 @@
 .dark[data-ui="next"],
 .dark [data-ui="next"] {
   color-scheme: dark;
+  --chart-1: #68a8ff;
+  --chart-2: #2dd4bf;
+  --chart-3: #fbbf24;
+  --chart-4: #c084fc;
+  --chart-5: #fb7185;
+  --chart-6: #a3e635;
   --surface-frame: #0f1013;
   --surface-rail: #0f1013;
   --surface-sidebar: #141519;
@@ -240,6 +252,8 @@
 [data-ui="next"] {
   --background: var(--surface-ground);
   --foreground: var(--ink-1);
+  --code-background: var(--surface-sunken);
+  --code-foreground: var(--ink-1);
   --card: var(--surface-raised);
   --card-foreground: var(--ink-1);
   --popover: var(--surface-overlay);

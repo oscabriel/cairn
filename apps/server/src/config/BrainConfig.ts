@@ -51,6 +51,7 @@ export const BrainSettingsPatch = Schema.Struct({
   owner: Schema.OptionFromOptionalKey(Schema.String),
   backupCopyDir: Schema.OptionFromOptionalKey(Schema.String),
   webRoot: Schema.OptionFromOptionalKey(Schema.String),
+  chromiumPath: Schema.OptionFromOptionalKey(Schema.String),
   mdns: Schema.OptionFromOptionalKey(Schema.Boolean),
   allowInsecureLocal: Schema.OptionFromOptionalKey(Schema.Boolean),
 });
@@ -70,6 +71,7 @@ export const EMPTY_PATCH: BrainSettingsPatch = {
   owner: Option.none(),
   backupCopyDir: Option.none(),
   webRoot: Option.none(),
+  chromiumPath: Option.none(),
   mdns: Option.none(),
   allowInsecureLocal: Option.none(),
 };
@@ -152,6 +154,7 @@ export interface ResolvedBrainConfig {
   readonly owner: Option.Option<string>;
   readonly backupCopyDir: Option.Option<string>;
   readonly webRoot: Option.Option<string>;
+  readonly chromiumPath: Option.Option<string>;
   readonly mdns: boolean;
   readonly allowInsecureLocal: boolean;
   readonly paths: BrainPaths;
@@ -187,6 +190,7 @@ const merge = (
   owner: firstSome(over.owner, under.owner),
   backupCopyDir: firstSome(over.backupCopyDir, under.backupCopyDir),
   webRoot: firstSome(over.webRoot, under.webRoot),
+  chromiumPath: firstSome(over.chromiumPath, under.chromiumPath),
   mdns: firstSome(over.mdns, under.mdns),
   allowInsecureLocal: firstSome(
     over.allowInsecureLocal,
@@ -392,6 +396,7 @@ export const resolveBrainConfig = (
       owner: settings.owner,
       backupCopyDir: settings.backupCopyDir,
       webRoot: settings.webRoot,
+      chromiumPath: settings.chromiumPath,
       mdns: Option.getOrElse(settings.mdns, () => false),
       allowInsecureLocal,
       paths: brainPathsOf(dataDir),
@@ -530,6 +535,7 @@ const envPatchConfig = Config.all({
   owner: optionalString("CAIRN_OWNER"),
   backupCopyDir: optionalString("CAIRN_BACKUP_COPY_DIR"),
   webRoot: optionalString("CAIRN_WEB_ROOT"),
+  chromiumPath: optionalString("CAIRN_CHROMIUM_PATH"),
   mdns: optionalBoolean("CAIRN_MDNS"),
   allowInsecureLocal: optionalBoolean("CAIRN_ALLOW_INSECURE_LOCAL"),
   dataDir: optionalString("CAIRN_DATA_DIR"),
@@ -572,6 +578,7 @@ export const brainConfigInputFromEnv = Effect.gen(function* () {
       owner: env.owner,
       backupCopyDir: env.backupCopyDir,
       webRoot: env.webRoot,
+      chromiumPath: env.chromiumPath,
       mdns: env.mdns,
       allowInsecureLocal: env.allowInsecureLocal,
     },

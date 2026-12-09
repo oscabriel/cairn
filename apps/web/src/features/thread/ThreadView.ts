@@ -1,4 +1,9 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
+import {
+  HTML_RENDER_COLUMN_WIDTH,
+  htmlRenderFrameHeight,
+  HtmlRenderRef,
+} from "@cairn/domain/HtmlRender";
 import { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { AttachmentRef, Title } from "@cairn/domain/Types";
 import type {
@@ -67,6 +72,9 @@ import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
 import { FileTarget } from "./FileLinks.ts";
 import { FilePreviewPanelNoDeps } from "./FilePreviewPanel.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
+import { htmlRenderDialogView, HtmlRenderView } from "./HtmlRenderDialog.ts";
+import { htmlRenderFrame } from "./HtmlRenderFrame.ts";
+import type { FrameImage } from "./HtmlRenderFrame.ts";
 import {
   FIT_ZOOM,
   Lightbox,
@@ -139,6 +147,9 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   SteppedLightbox: { step: Schema.Finite },
   ZoomedLightbox: { zoom: Schema.Finite },
   ClosedLightbox: {},
+  OpenedHtmlRender: { render: HtmlRenderRef },
+  ZoomedHtmlRender: { zoom: Schema.Finite },
+  ClosedHtmlRender: {},
   OpenedFind: {},
   ChangedFind: { query: Schema.String },
   SteppedFind: { step: Schema.Finite },
@@ -208,6 +219,7 @@ export const ThreadViewModel = Schema.Struct({
   wrapped: Keys,
   copied: Schema.Option(Schema.String),
   lightbox: Schema.Option(Lightbox),
+  htmlRender: Schema.Option(HtmlRenderView),
   findOpen: Schema.Boolean,
   findQuery: Schema.String,
   findIndex: Schema.Finite,
@@ -690,6 +702,10 @@ const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
     return $.evolve({ lightbox: Option.none() });
   }
 
+  if (Option.isSome($.model.htmlRender)) {
+    return $.evolve({ htmlRender: Option.none() });
+  }
+
   if ($.model.findOpen) {
     return $.evolve({ findOpen: false, findQuery: "", findIndex: 0 });
   }
@@ -851,6 +867,7 @@ export interface KeyPayload {
 
 const isBusy = (model: ThreadViewModel): boolean =>
   Option.isSome(model.lightbox) ||
+  Option.isSome(model.htmlRender) ||
   model.findOpen ||
   Option.isSome(model.renaming);
 
@@ -1051,6 +1068,7 @@ const rowContext = (
     ThreadViewMessage.OpenedThread({ threadId: ThreadId.make(threadId) }),
   onOpenAttachment: (attachmentId) =>
     ThreadViewMessage.ClickedAttachment({ attachmentId }),
+  onOpenHtmlRender: (render) => ThreadViewMessage.OpenedHtmlRender({ render }),
   files: Option.map(folder, (root) => ({
     folder: { root, baseDir: "" },
     onOpen: (target: FileTarget) => ThreadViewMessage.OpenedFile({ target }),
@@ -1090,6 +1108,9 @@ const scrollPill = (h: Html.H<ThreadViewMessage>) =>
     )
     .on("click", ThreadViewMessage.ClickedScrollToEnd())
     .children(Icon(h, "ArrowDownToLine", "small"), "Scroll to end");
+
+const openedFrameImage = (image: FrameImage) =>
+  ThreadViewMessage.OpenedUrlImage({ url: image.src, alt: image.alt });
 
 const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
   rowSlots(
@@ -1151,7 +1172,14 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
             })
             .class("items-center justify-center text-ink-3")
             .children(Icon(h, "Image", "small"))
-        )
+        ),
+    (render: HtmlRenderRef) =>
+      htmlRenderFrame(h, {
+        brainId: props.brainId,
+        render,
+        sizing: "fit",
+        onOpenImage: openedFrameImage,
+      })
   );
 
 const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
@@ -1161,7 +1189,11 @@ const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
       h.div
         .class("rounded-(--radius-medium) border border-stroke-1 p-(--space-4)")
         .children(approvalTitle(line.approval)),
-    () => h.span.class("block size-full bg-surface-sunken")
+    () => h.span.class("block size-full bg-surface-sunken"),
+    (render: HtmlRenderRef) =>
+      h.div.class("w-full").style({
+        height: `${String(htmlRenderFrameHeight(render, HTML_RENDER_COLUMN_WIDTH, Option.none()))}px`,
+      })
   );
 
 const transcriptBody = (
@@ -1320,6 +1352,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     wrapped: [],
     copied: Option.none(),
     lightbox: Option.none(),
+    htmlRender: Option.none(),
     findOpen: false,
     findQuery: "",
     findIndex: 0,
@@ -1414,6 +1447,16 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         })),
       }),
     ClosedLightbox: ($) => $.evolve({ lightbox: Option.none() }),
+    OpenedHtmlRender: ($, { render }) =>
+      $.evolve({ htmlRender: Option.some({ render, zoom: 1 }) }),
+    ZoomedHtmlRender: ($, { zoom }) =>
+      $.evolve({
+        htmlRender: Option.map($.model.htmlRender, (shown) => ({
+          ...shown,
+          zoom,
+        })),
+      }),
+    ClosedHtmlRender: ($) => $.evolve({ htmlRender: Option.none() }),
     OpenedFind: ($) =>
       $.evolve({
         findOpen: true,
@@ -1640,6 +1683,22 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           .key("thread-panel")
           .class("contents")
           .children(panelBody(h, props, model, folder)),
+        h.div
+          .key("thread-html-render")
+          .class("contents")
+          .children(
+            Option.match(model.htmlRender, {
+              onNone: () => null,
+              onSome: (shown) =>
+                htmlRenderDialogView(h, shown, {
+                  brainId: props.brainId,
+                  onClose: ThreadViewMessage.ClosedHtmlRender(),
+                  onZoom: (zoom) =>
+                    ThreadViewMessage.ZoomedHtmlRender({ zoom }),
+                  onOpenImage: openedFrameImage,
+                }),
+            })
+          ),
         h.div
           .key("thread-lightbox")
           .class("contents")

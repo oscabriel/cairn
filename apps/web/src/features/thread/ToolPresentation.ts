@@ -50,6 +50,8 @@ const KIND_BY_NAME: Readonly<Record<string, ToolKind>> = {
   task: "agent",
   codemode: "code",
   workflow_plan: "code",
+  html_preview: "read",
+  html_render: "tool",
 };
 
 export const toolKindOf = (name: string): ToolKind => {
@@ -518,7 +520,18 @@ const webSearchSummary: Summarizer = (args) =>
 const fetchSummary: Summarizer = (args) =>
   `Fetch ${Option.getOrElse(stringArg(args, "url"), () => "a page")}`;
 
+const htmlPreviewSummary: Summarizer = (_args, _settled, running) =>
+  running ? "Previewing HTML" : "Previewed HTML";
+
+const htmlRenderSummary: Summarizer = (args, _settled, running) => {
+  const title = Option.getOrElse(stringArg(args, "title"), () => "a page");
+
+  return `${running ? "Rendering" : "Rendered"} "${firstLine(title)}"`;
+};
+
 const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
+  html_preview: htmlPreviewSummary,
+  html_render: htmlRenderSummary,
   read_file: readSummary,
   read: readSummary,
   write_file: writeSummary,

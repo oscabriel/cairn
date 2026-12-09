@@ -1,3 +1,5 @@
+import { htmlRenderOfDetails } from "@cairn/domain/HtmlRender";
+import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import { AttachmentRef } from "@cairn/domain/Types";
 import { Option, Predicate, Schema } from "effect";
 
@@ -71,6 +73,7 @@ export type ParsedEntry =
       readonly durationMs: Option.Option<number>;
       readonly timestampMs: Option.Option<number>;
       readonly images: ReadonlyArray<ImageRef>;
+      readonly htmlRender: Option.Option<HtmlRenderRef>;
       readonly nestedCalls: number;
       readonly truncated: boolean;
     }
@@ -159,6 +162,7 @@ const PiMessage = Schema.Struct({
   toolName: Schema.optionalKey(Schema.String),
   isError: Schema.optionalKey(Schema.Boolean),
   nestedCalls: Schema.optionalKey(Schema.Unknown),
+  details: Schema.optionalKey(Schema.Unknown),
 });
 
 type PiMessage = typeof PiMessage.Type;
@@ -418,6 +422,9 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
       durationMs: firstDefined(messages, (message) => message.durationMs),
       timestampMs,
       images: messages.flatMap(imagesOfMessage),
+      htmlRender: Option.firstSomeOf(
+        messages.map((message) => htmlRenderOfDetails(message.details))
+      ),
       nestedCalls: Option.match(
         Option.flatMap(
           firstDefined(messages, (message) => message.nestedCalls),

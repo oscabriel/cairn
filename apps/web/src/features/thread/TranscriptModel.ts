@@ -1,3 +1,5 @@
+import { HTML_PREVIEW_TOOL } from "@cairn/domain/HtmlRender";
+import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import { AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { Option, Schema } from "effect";
@@ -48,6 +50,7 @@ export interface ToolResultInfo {
   readonly text: string;
   readonly isError: boolean;
   readonly images: ReadonlyArray<ImageRef>;
+  readonly htmlRender: Option.Option<HtmlRenderRef>;
   readonly nestedCalls: number;
   readonly truncated: boolean;
 }
@@ -134,6 +137,10 @@ export type TimelineRow =
   | (RowBase & {
       readonly _tag: "ViewedImages";
       readonly images: ReadonlyArray<ImageRef>;
+    })
+  | (RowBase & {
+      readonly _tag: "HtmlRender";
+      readonly render: HtmlRenderRef;
     })
   | (RowBase & {
       readonly _tag: "Assistant";
@@ -329,6 +336,7 @@ const toolWork = (
       text: shown.text,
       isError: shown.isError,
       images: shown.images,
+      htmlRender: shown.htmlRender,
       nestedCalls: shown.nestedCalls,
       truncated: shown.truncated,
     })),
@@ -356,6 +364,7 @@ const orphanWork = (
     text: entry.text,
     isError: entry.isError,
     images: entry.images,
+    htmlRender: entry.htmlRender,
     nestedCalls: entry.nestedCalls,
     truncated: entry.truncated,
   }),
@@ -710,21 +719,45 @@ const openerRows = (turn: Turn): ReadonlyArray<TimelineRow> =>
           ],
   });
 
+const isPreview = (item: WorkItem): boolean =>
+  Option.exists(item.tool, (tool) => tool.name === HTML_PREVIEW_TOOL);
+
 const imagesRow = (
   turnKey: string,
   items: ReadonlyArray<WorkItem>
 ): ReadonlyArray<TimelineRow> => {
   const images = items.flatMap((item) =>
-    Option.match(item.result, {
-      onNone: () => [],
-      onSome: (result) => result.images,
-    })
+    isPreview(item)
+      ? []
+      : Option.match(item.result, {
+          onNone: () => [],
+          onSome: (result) => result.images,
+        })
   );
 
   return images.length === 0
     ? []
     : [{ ...base(`images:${turnKey}`, ""), _tag: "ViewedImages", images }];
 };
+
+const htmlRenderRows = (
+  items: ReadonlyArray<WorkItem>
+): ReadonlyArray<TimelineRow> =>
+  items.flatMap((item) =>
+    Option.match(
+      Option.flatMap(item.result, (result) => result.htmlRender),
+      {
+        onNone: (): ReadonlyArray<TimelineRow> => [],
+        onSome: (render) => [
+          {
+            ...base(`html:${render.attachmentId}`, render.title),
+            _tag: "HtmlRender",
+            render,
+          },
+        ],
+      }
+    )
+  );
 
 const terminalOf = (
   units: ReadonlyArray<Unit>
@@ -874,6 +907,7 @@ const turnRows = (
     return [
       ...head,
       ...placeAfterStep(unitRows(units, NO_KEY, NO_KEY, context), spawned),
+      ...htmlRenderRows(items),
     ];
   }
 
@@ -884,6 +918,7 @@ const turnRows = (
       ...head,
       ...placeAfterStep(unitRows(units, terminalKey, NO_KEY, context), spawned),
       ...imagesRow(turn.key, items),
+      ...htmlRenderRows(items),
       ...tail,
     ];
   }
@@ -908,6 +943,7 @@ const turnRows = (
     },
     ...(open ? placeAfterStep(inner, spawned) : spawned),
     ...imagesRow(turn.key, items),
+    ...htmlRenderRows(items),
     ...tail,
   ];
 };

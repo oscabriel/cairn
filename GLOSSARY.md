@@ -226,7 +226,7 @@ _Avoid_: MCP gateway, tool server
 
 _Avoid_: bridge (that is the Claude provider), MCP gateway
 
-**Extension (Cairn's)**: A pi-durable extension Cairn installs in the brain (coding tools, code mode, Executor's tools, the skills, context and Cairn sections, judge tools), in one fixed order: each carries its `ExtensionOrder` key (`packages/harness/src/pi/ExtensionOrder.ts`), and `CairnExtensions.ts` lists them.
+**Extension (Cairn's)**: A pi-durable extension Cairn installs in the brain (coding tools, the HTML render tools, code mode, Executor's tools, the skills, context and Cairn sections, judge tools), in one fixed order: each carries its `ExtensionOrder` key (`packages/harness/src/pi/ExtensionOrder.ts`; `htmlRender` is `cairn.html-render`, right after the coding tools), and `CairnExtensions.ts` lists them.
 
 **Domain model**: `Cairn` (`packages/domain/src/Cairn.ts`), the one declaration of the product's state and rules, written with `@alchemy.run/domain`: its aggregates (project, thread, approval, workflow, goal, capacity, settings, provider account, device, peer brain), decisions, views, queries, policies and sagas. It imports no Node, SQLite, Pi or app code (coding standard S45). `CairnApi` (`CairnApi.ts`) is its RPC surface, served at `/api/domain`.
 
@@ -433,6 +433,8 @@ _Avoid_: reviewer (alone), checker
 **Upload URL**: The one-shot, signed address a client posts one attachment's raw bytes to, with no bearer token. It expires after ten minutes and takes exactly the size it was asked for.
 
 **Signed asset URL**: A signed address (`/api/assets/<token>`) that serves one stored file, such as an attachment's original, prepared image or extracted text, or an image, PDF or HTML file in a thread's folder, with no bearer token, so an `<img>`, a frame or a download can load it. It expires after an hour, names the thread the file belongs to, and is signed with `asset-signing.key`. A thread's file is checked against the thread's folder again when it is served.
+
+**HTML render**: A page an agent shows the reader inline in a thread, above its reply and outside the folded work. The agent checks it with `html_preview`, which renders it in headless Chromium on the brain's host and returns a screenshot, its content height and its console, and shows it with `html_render`, which stores it as an HTML attachment claimed for the thread, measures its height at a set of widths when Chromium is there, and returns a reference the web app draws. Both tools are read-only and never ask for approval. Before either renders, the brain refuses viewport height units, inlines local images from the thread's folder or the attachments (10 MiB each, 25 MiB a page) and adds a bootstrap that sets Cairn's theme and reports the page's height. The headless browser goes through a proxy that refuses loopback, private, link-local and the host's own addresses; `CAIRN_CHROMIUM_PATH` names its binary. The web app loads the page from a signed asset URL in a frame that runs scripts but never as Cairn's origin, sizes it to the page, passes the theme in and keeps it current, opens its links in a new tab and its images in the lightbox, and offers a full screen view with zoom from 50% to 200%.
 
 **Prepared image**: An uploaded image fitted to 1,568 px at upload time: the bytes the model receives.
 

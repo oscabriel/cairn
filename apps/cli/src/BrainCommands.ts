@@ -168,6 +168,7 @@ const overlay = (file: BrainFile, patch: BrainSettingsPatch): BrainFile => ({
   owner: Option.orElse(patch.owner, () => file.owner),
   backupCopyDir: Option.orElse(patch.backupCopyDir, () => file.backupCopyDir),
   webRoot: Option.orElse(patch.webRoot, () => file.webRoot),
+  chromiumPath: Option.orElse(patch.chromiumPath, () => file.chromiumPath),
   mdns: Option.orElse(patch.mdns, () => file.mdns),
   allowInsecureLocal: Option.orElse(
     patch.allowInsecureLocal,

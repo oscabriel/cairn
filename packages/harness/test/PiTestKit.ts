@@ -39,6 +39,7 @@ import {
   Ref,
   Scope,
 } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { vi } from "vitest";
 
 import { AttachmentStage } from "../src/attachments/AttachmentStage.ts";
@@ -54,6 +55,8 @@ import type {
   NodeOutcome,
 } from "../src/codemode/Codemode.ts";
 import { SlashCommands } from "../src/context/SlashCommands.ts";
+import { HtmlBrowser } from "../src/html/HeadlessChrome.ts";
+import { HtmlRender, HtmlRenderRegistrar } from "../src/html/HtmlRender.ts";
 import { cairnExtensions } from "../src/pi/CairnExtensions.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
 import {
@@ -65,6 +68,7 @@ import { PiStorage } from "../src/pi/PiStorage.ts";
 import { ApprovalGate, ApprovalRequester } from "../src/tools/ApprovalGate.ts";
 import type { ToolApprovalRequest } from "../src/tools/ApprovalGate.ts";
 import { CodingTools } from "../src/tools/CodingTools.ts";
+import { HtmlRenderTools } from "../src/tools/HtmlRenderTools.ts";
 import { TranscriptHub } from "../src/transcript/TranscriptHub.ts";
 import { TranscriptStream } from "../src/transcript/TranscriptStream.ts";
 
@@ -256,7 +260,13 @@ export interface KitOptions {
   readonly harnessModels?: Layer.Layer<HarnessModels>;
   readonly settings?: HarnessSettings;
   readonly attachmentsDirectory?: string;
+  readonly htmlRegistrar?: Layer.Layer<HtmlRenderRegistrar>;
 }
+
+const acceptingRegistrar = Layer.succeed(
+  HtmlRenderRegistrar,
+  HtmlRenderRegistrar.of({ register: () => Effect.void })
+);
 
 export const sandboxResource = Effect.acquireRelease(
   Effect.sync(
@@ -279,11 +289,6 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
     options.requester,
     options.workflow
   );
-  const tools = Layer.mergeAll(
-    CodingTools.layerNoDeps,
-    Codemode.layerWithSandbox(sandbox)
-  ).pipe(Layer.provideMerge(services));
-  const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const attachments = AttachmentStage.layerNoDeps.pipe(
     Layer.provideMerge(
       AttachmentStore.layerAt(
@@ -293,6 +298,23 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
     ),
     Layer.provide(NodeServices.layer)
   );
+  const htmlRender = HtmlRender.layerNoDeps.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        HtmlBrowser.layerNoDeps.pipe(Layer.provide(NodeServices.layer)),
+        options.htmlRegistrar ?? acceptingRegistrar,
+        SecureRandom.layerWebCrypto,
+        NodeServices.layer,
+        attachments
+      )
+    )
+  );
+  const tools = Layer.mergeAll(
+    CodingTools.layerNoDeps,
+    Codemode.layerWithSandbox(sandbox),
+    HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender))
+  ).pipe(Layer.provideMerge(services));
+  const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(
     Layer.provide(Layer.mergeAll(cairnExtensions(), SlashCommands.layerNoDeps)),
     Layer.provideMerge(attachments),

@@ -10,7 +10,7 @@ import {
   Settings,
   StoredSettings,
 } from "../domain/ClientSettings.ts";
-import { DraftStore } from "../domain/DraftStore.ts";
+import { Draft, DraftStore, EMPTY_DRAFT } from "../domain/DraftStore.ts";
 import { Navigation } from "../domain/Navigation.ts";
 
 export const ClientStart = Schema.Struct({
@@ -143,7 +143,20 @@ export class ClearDraft extends Command.Service<ClearDraft>()(
     Effect.gen(function* () {
       const drafts = yield* DraftStore;
 
-      return ({ scope }) => drafts.save(scope, "");
+      return ({ scope }) => drafts.save(scope, EMPTY_DRAFT);
+    })
+  );
+}
+
+export class CarryDraft extends Command.Service<CarryDraft>()(
+  "cairn/web/CarryDraft",
+  { args: { from: Schema.String, to: Schema.String, draft: Draft } }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const drafts = yield* DraftStore;
+
+      return ({ from, to, draft }) => drafts.carry(from, to, draft);
     })
   );
 }

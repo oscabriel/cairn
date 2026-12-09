@@ -1,3 +1,4 @@
+import { AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { Option, Schema } from "effect";
 
@@ -75,6 +76,7 @@ export interface SubagentChild {
 export const OutboxEntry = Schema.Struct({
   requestId: Schema.String,
   text: Schema.String,
+  attachments: Schema.Array(AttachmentRef),
   steer: Schema.Boolean,
   state: Schema.Literals(["sending", "accepted"]),
   afterEntryId: Schema.Finite,
@@ -95,6 +97,7 @@ export type TimelineRow =
       readonly entryId: number;
       readonly text: string;
       readonly images: ReadonlyArray<ImageRef>;
+      readonly files: ReadonlyArray<AttachmentRef>;
       readonly timestampMs: Option.Option<number>;
       readonly groupedWithPrevious: boolean;
       readonly groupedWithNext: boolean;
@@ -171,6 +174,7 @@ export type TimelineRow =
   | (RowBase & {
       readonly _tag: "Outbox";
       readonly text: string;
+      readonly attachments: ReadonlyArray<AttachmentRef>;
       readonly label: string;
       readonly sent: boolean;
     });
@@ -688,6 +692,9 @@ const openerRows = (turn: Turn): ReadonlyArray<TimelineRow> =>
               entryId: opener.entryId,
               text: opener.text,
               images: opener.images,
+              files: opener.attachments.filter(
+                (attachment) => attachment.kind !== "image"
+              ),
               timestampMs: opener.timestampMs,
               groupedWithPrevious: false,
               groupedWithNext: false,
@@ -1041,6 +1048,13 @@ const approvalRows = (
       line,
     }));
 
+const sameAttachments = (
+  shown: ReadonlyArray<AttachmentRef>,
+  held: ReadonlyArray<AttachmentRef>
+): boolean =>
+  shown.length === held.length &&
+  held.every((attachment) => shown.some((ref) => ref.id === attachment.id));
+
 export const unsentOutbox = (
   outbox: ReadonlyArray<OutboxEntry>,
   entries: ReadonlyArray<ParsedEntry>
@@ -1053,7 +1067,8 @@ export const unsentOutbox = (
         entry._tag === "User" &&
         entry.entryId > held.afterEntryId &&
         !claimed.has(entry.entryId) &&
-        entry.text.trim() === held.text.trim()
+        entry.text.trim() === held.text.trim() &&
+        sameAttachments(entry.attachments, held.attachments)
     );
 
     if (shown === undefined) {
@@ -1086,6 +1101,7 @@ const outboxRows = (
     ...base(`outbox:${entry.requestId}`, entry.text),
     _tag: "Outbox",
     text: entry.text,
+    attachments: entry.attachments,
     label: outboxLabel(entry, context.phase),
     sent: entry.state === "accepted",
   }));
@@ -1163,6 +1179,19 @@ export interface UserTurnMark {
   readonly answer: string;
 }
 
+const attachedPrompt = (
+  images: ReadonlyArray<ImageRef>,
+  files: ReadonlyArray<AttachmentRef>
+): string => {
+  const imageLabel =
+    images.length === 1 ? "1 image" : `${String(images.length)} images`;
+  const labels = [
+    ...(images.length > 0 ? [imageLabel] : []),
+    ...files.map((file) => file.name),
+  ];
+  return labels.join(", ");
+};
+
 export const userTurnsOf = (
   rows: ReadonlyArray<TimelineRow>
 ): ReadonlyArray<UserTurnMark> => {
@@ -1170,7 +1199,14 @@ export const userTurnsOf = (
 
   for (const row of rows) {
     if (row._tag === "User") {
-      marks.push({ key: row.key, prompt: row.text, answer: "" });
+      marks.push({
+        key: row.key,
+        prompt:
+          row.text.trim() === ""
+            ? attachedPrompt(row.images, row.files)
+            : row.text,
+        answer: "",
+      });
     } else if (row._tag === "Assistant" && row.isTerminal) {
       const last = marks.at(-1);
 

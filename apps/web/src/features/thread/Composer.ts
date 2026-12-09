@@ -1,6 +1,8 @@
+import type { AttachmentId } from "@cairn/domain/Ids";
 import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import {
+  AttachmentRef,
   DEFAULT_PERMISSION_MODE,
   DEFAULT_WARN_PERCENT,
   ModelSpec,
@@ -13,22 +15,39 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
 import { SendShortcut } from "../../domain/ClientSettings.ts";
-import { DraftStore } from "../../domain/DraftStore.ts";
+import {
+  Draft,
+  DraftStore,
+  EMPTY_DRAFT,
+  parseStoredDraft,
+  storedDraftOf,
+} from "../../domain/DraftStore.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import {
   classNames,
   FEEDBACK_MOTION,
   FOCUS_RING,
   FOCUS_WITHIN_RING,
+  HIT_TARGET,
   TOUCH_INPUT_TEXT,
   TYPE,
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
-import { SlashCommandsQuery, SubmitTurn } from "../../queries/BrainCommands.ts";
+import {
+  DraftAttachmentCheck,
+  SlashCommandsQuery,
+  SubmitTurn,
+  VerifyDraftAttachments,
+} from "../../queries/BrainCommands.ts";
+import { UnavailableAttachment } from "../../queries/BrainWire.ts";
 import type { CommandScope, SlashCommand } from "../../queries/BrainWire.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { ClearDraft, MintId } from "../../queries/ClientCommands.ts";
+import {
+  CarryDraft,
+  ClearDraft,
+  MintId,
+} from "../../queries/ClientCommands.ts";
 import {
   callFailureText,
   commandFailureText,
@@ -36,6 +55,33 @@ import {
   PERMISSION_MODES,
 } from "../Describe.ts";
 import { ModelPickerNoDeps } from "../models/ModelPicker.ts";
+import {
+  ReleaseAttachments,
+  StageAttachment,
+  StagedFile,
+  UploadAttachment,
+  UploadStep,
+} from "./AttachmentQueue.ts";
+import {
+  addedFiles,
+  attachmentTray,
+  DraftAttachment,
+  failedAttachments,
+  goneFailureText,
+  heldFailureText,
+  isBusy,
+  leftOutNotice,
+  readyIds,
+  readyRefs,
+  restoredAttachment,
+  withFailedRetrying,
+  withFailure,
+  withProgress,
+  withRetrying,
+  withStaged,
+  withUnavailable,
+  withUploaded,
+} from "./AttachmentTray.ts";
 import {
   matchingCommands,
   mayTrigger,
@@ -78,7 +124,24 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedChange: { reason: Schema.String },
   PressedSteer: {},
   RecalledHistory: { step: Schema.Finite },
-  LoadedDraft: { text: Schema.String },
+  LoadedDraft: { draft: Draft },
+  AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  EnteredDrag: {},
+  LeftDrag: {},
+  StagedAttachment: { localId: Schema.String, staged: StagedFile },
+  RefusedAttachment: {
+    localId: Schema.String,
+    problem: Schema.String,
+    retryable: Schema.Boolean,
+  },
+  SteppedUpload: { localId: Schema.String, step: UploadStep },
+  ClickedRetryAttachment: { localId: Schema.String },
+  ClickedRemoveAttachment: { localId: Schema.String },
+  ShowedAttachmentImage: {},
+  CheckedDraftAttachments: { checks: Schema.Array(DraftAttachmentCheck) },
+  RefusedSendAttachments: { attachments: Schema.Array(UnavailableAttachment) },
+  FoundProjectThread: { threadId: ThreadId },
+  CarriedDraft: { threadId: ThreadId },
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -93,9 +156,11 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   Outbox: {
     requestId: Schema.String,
     text: Schema.String,
+    attachments: Schema.Array(AttachmentRef),
     steer: Schema.Boolean,
     state: OutboxState,
   },
+  CarriedOver: { threadId: ThreadId },
 });
 
 export const ComposerProps = Schema.Struct({
@@ -124,6 +189,10 @@ export const ComposerModel = Schema.Struct({
   historyIndex: Schema.Finite,
   stash: Schema.String,
   restored: Schema.Boolean,
+  attachments: Schema.Array(DraftAttachment),
+  nextAttachment: Schema.Finite,
+  pendingSend: Schema.Option(Schema.Boolean),
+  dragging: Schema.Boolean,
 });
 
 export type ComposerModel = typeof ComposerModel.Type;
@@ -172,6 +241,7 @@ const submitted = (
   brainId: BrainId,
   threadId: ThreadId,
   text: string,
+  attachments: ReadonlyArray<AttachmentId>,
   requestId: string,
   steer: boolean
 ) =>
@@ -179,13 +249,18 @@ const submitted = (
     brainId,
     threadId,
     text,
+    ...(attachments.length > 0 ? { attachments } : {}),
     requestId: RequestId.make(requestId),
     ...(steer ? { mode: "steer" as const } : {}),
   }).pipe(
     Command.match({
       onSuccess: () => ComposerMessage.SentTurn({ threadId }),
       onFailure: (failure) =>
-        ComposerMessage.FailedSend({ reason: callFailureText(failure) }),
+        failure._tag === "AttachmentsUnavailable"
+          ? ComposerMessage.RefusedSendAttachments({
+              attachments: failure.attachments,
+            })
+          : ComposerMessage.FailedSend({ reason: callFailureText(failure) }),
     })
   );
 
@@ -209,11 +284,25 @@ const nextStep = (
 
   return Match.valueTags(props.target, {
     Thread: ({ threadId }) =>
-      submitted(props.brainId, threadId, text, requestId, model.steer),
+      submitted(
+        props.brainId,
+        threadId,
+        text,
+        readyIds(model.attachments),
+        requestId,
+        model.steer
+      ),
     Hero: () =>
       Option.match(model.launched, {
         onSome: (threadId) =>
-          submitted(props.brainId, threadId, text, requestId, false),
+          submitted(
+            props.brainId,
+            threadId,
+            text,
+            readyIds(model.attachments),
+            requestId,
+            false
+          ),
         onNone: mintThread,
       }),
   });
@@ -230,6 +319,7 @@ const outboxOf = (
         ComposerEvents.Outbox({
           requestId,
           text: model.draft.trim(),
+          attachments: readyRefs(model.attachments),
           steer: model.steer,
           state,
         }),
@@ -242,36 +332,131 @@ const proceed = ComposerDef.update("MintedRequest", ($, { requestId }) =>
     .run(nextStep($.props, $.model, requestId))
 );
 
+const mintRequest = () =>
+  MintId.make({ prefix: "msg" }).pipe(
+    Command.map((requestId) => ComposerMessage.MintedRequest({ requestId }))
+  );
+
+const uploadOf = (brainId: BrainId, localId: string) =>
+  UploadAttachment.make({ brainId, localId }).pipe(
+    Command.match({
+      onSuccess: (step) => ComposerMessage.SteppedUpload({ localId, step }),
+      onFailure: (refused) =>
+        ComposerMessage.RefusedAttachment({
+          localId,
+          problem: refused.message,
+          retryable: refused.retryable,
+        }),
+    })
+  );
+
+type SendCommand =
+  | ReturnType<typeof nextStep>
+  | ReturnType<typeof mintRequest>
+  | ReturnType<typeof uploadOf>;
+
+interface SendPlan {
+  readonly model: ComposerModel;
+  readonly events: ReadonlyArray<typeof ComposerEvents.Type>;
+  readonly commands: ReadonlyArray<SendCommand>;
+}
+
+const hasContent = (model: ComposerModel): boolean =>
+  model.draft.trim() !== "" || model.attachments.length > 0;
+
+const sendPlan = (
+  props: ComposerProps,
+  model: ComposerModel,
+  steer: boolean
+): SendPlan => {
+  if (!hasContent(model) || model.inFlight) {
+    return { model, events: [], commands: [] };
+  }
+
+  const kept = model.attachments.filter(
+    (held) => held.status === "failed" && !held.retryable
+  );
+
+  if (kept.length > 0) {
+    return {
+      model: {
+        ...model,
+        pendingSend: Option.none(),
+        error: Option.some(heldFailureText(kept)),
+      },
+      events: [],
+      commands: [],
+    };
+  }
+
+  const retried = model.attachments.filter((held) => held.status === "failed");
+
+  if (retried.length > 0 || model.attachments.some(isBusy)) {
+    return {
+      model: {
+        ...model,
+        error: Option.none(),
+        pendingSend: Option.some(steer),
+        attachments: withFailedRetrying(model.attachments),
+      },
+      events: [],
+      commands: retried.map((failed) =>
+        uploadOf(props.brainId, failed.localId)
+      ),
+    };
+  }
+
+  const evolved: ComposerModel = {
+    ...model,
+    error: Option.none(),
+    inFlight: true,
+    steer,
+    pendingSend: Option.none(),
+  };
+
+  return Option.match(model.requestId, {
+    onSome: (requestId) => ({
+      model: evolved,
+      events: outboxOf(props, evolved, requestId, "sending"),
+      commands: [nextStep(props, evolved, requestId)],
+    }),
+    onNone: () => ({ model: evolved, events: [], commands: [mintRequest()] }),
+  });
+};
+
+const settledPlan = (props: ComposerProps, model: ComposerModel): SendPlan => {
+  if (Option.isNone(model.pendingSend) || model.attachments.some(isBusy)) {
+    return { model, events: [], commands: [] };
+  }
+
+  const failed = failedAttachments(model.attachments);
+
+  if (failed.length > 0) {
+    return {
+      model: {
+        ...model,
+        pendingSend: Option.none(),
+        error: Option.some(heldFailureText(failed)),
+      },
+      events: [],
+      commands: [],
+    };
+  }
+
+  return sendPlan(
+    props,
+    { ...model, pendingSend: Option.none() },
+    model.pendingSend.value
+  );
+};
+
 const sendAs = (steer: boolean) =>
   ComposerDef.update(($) => {
-    const text = $.model.draft.trim();
+    const plan = sendPlan($.props, $.model, steer);
 
-    if (text === "" || $.model.inFlight) {
-      return $.model;
-    }
-
-    const evolved: ComposerModel = {
-      ...$.model,
-      error: Option.none(),
-      inFlight: true,
-      steer,
-    };
-    const next = $.evolve({ error: Option.none(), inFlight: true, steer });
-
-    return Option.match($.model.requestId, {
-      onSome: (requestId) =>
-        next
-          .emit(...outboxOf($.props, evolved, requestId, "sending"))
-          .run(nextStep($.props, evolved, requestId)),
-      onNone: () =>
-        next.run(
-          MintId.make({ prefix: "msg" }).pipe(
-            Command.map((requestId) =>
-              ComposerMessage.MintedRequest({ requestId })
-            )
-          )
-        ),
-    });
+    return $.set(plan.model)
+      .emit(...plan.events)
+      .run(...plan.commands);
   });
 
 const handleMinted = ComposerDef.update("MintedThread", ($, { threadId }) => {
@@ -309,7 +494,15 @@ const handleMinted = ComposerDef.update("MintedThread", ($, { threadId }) => {
       Command.match({
         onSuccess: () => ComposerMessage.LaunchedThread({ threadId: minted }),
         onFailure: (failure) =>
-          ComposerMessage.FailedSend({ reason: commandFailureText(failure) }),
+          failure._tag === "Rejected" &&
+          failure.rejection._tag === "ProjectThreadConflict" &&
+          Option.isSome(failure.rejection.current)
+            ? ComposerMessage.FoundProjectThread({
+                threadId: failure.rejection.current.value,
+              })
+            : ComposerMessage.FailedSend({
+                reason: commandFailureText(failure),
+              }),
       })
     )
   );
@@ -328,6 +521,7 @@ const handleLaunched = ComposerDef.update(
             $.props.brainId,
             threadId,
             $.model.draft.trim(),
+            readyIds($.model.attachments),
             requestId,
             false
           )
@@ -345,6 +539,8 @@ const handleSent = ComposerDef.update("SentTurn", ($, { threadId }) =>
     inFlight: false,
     requestId: Option.none(),
     launched: Option.none(),
+    attachments: [],
+    pendingSend: Option.none(),
   })
     .emit(
       ...Option.match($.model.requestId, {
@@ -357,7 +553,10 @@ const handleSent = ComposerDef.update("SentTurn", ($, { threadId }) =>
         launched: $.props.target._tag === "Hero",
       })
     )
-    .run(ClearDraft.make({ scope: composerScope($.props.target) }))
+    .run(
+      ClearDraft.make({ scope: composerScope($.props.target) }),
+      ...released($.model.attachments)
+    )
 );
 
 const handleFailedSend = ComposerDef.update("FailedSend", ($, { reason }) => {
@@ -369,6 +568,267 @@ const handleFailedSend = ComposerDef.update("FailedSend", ($, { reason }) => {
       next.emit(...outboxOf($.props, $.model, requestId, "failed")),
   });
 });
+
+const released = (attachments: ReadonlyArray<DraftAttachment>) =>
+  attachments.length === 0
+    ? []
+    : [
+        ReleaseAttachments.make({
+          localIds: attachments.map((held) => held.localId),
+        }),
+      ];
+
+const stagedOf = (localId: string, file: File) =>
+  StageAttachment.make({ localId, file }).pipe(
+    Command.match({
+      onSuccess: (staged) =>
+        ComposerMessage.StagedAttachment({ localId, staged }),
+      onFailure: (refused) =>
+        ComposerMessage.RefusedAttachment({
+          localId,
+          problem: refused.message,
+          retryable: refused.retryable,
+        }),
+    })
+  );
+
+const discarded = (attachmentId: AttachmentId) =>
+  CairnUi.DiscardAttachment.make({ input: { attachmentId } }).pipe(
+    Command.match({
+      onSuccess: () => Component.noop,
+      onFailure: () => Component.noop,
+    })
+  );
+
+const handleAddedFiles = ComposerDef.update("AddedFiles", ($, { files }) => {
+  if (files.length === 0 || $.model.inFlight) {
+    return $.evolve({ dragging: false });
+  }
+
+  const added = addedFiles(
+    composerScope($.props.target),
+    $.model.attachments,
+    files,
+    $.model.nextAttachment
+  );
+
+  return $.evolve({
+    attachments: added.attachments,
+    nextAttachment: added.next,
+    dragging: false,
+    requestId: Option.none(),
+    error:
+      added.left.length > 0
+        ? Option.some(leftOutNotice(added.left))
+        : Option.none(),
+  }).run(...added.staged.map(({ file, localId }) => stagedOf(localId, file)));
+});
+
+const handleStaged = ComposerDef.update(
+  "StagedAttachment",
+  ($, { localId, staged }) =>
+    $.model.attachments.some((held) => held.localId === localId)
+      ? $.evolve({
+          attachments: withStaged($.model.attachments, localId, staged),
+        }).run(uploadOf($.props.brainId, localId))
+      : $.run(ReleaseAttachments.make({ localIds: [localId] }))
+);
+
+const handleStepped = ComposerDef.update(
+  "SteppedUpload",
+  ($, { localId, step }) => {
+    if (step._tag === "Progressed") {
+      return $.evolve({
+        attachments: withProgress($.model.attachments, localId, step.fraction),
+      });
+    }
+
+    const plan = settledPlan($.props, {
+      ...$.model,
+      attachments: withUploaded($.model.attachments, localId, step.attachment),
+    });
+
+    return $.set(plan.model)
+      .emit(...plan.events)
+      .run(...plan.commands);
+  }
+);
+
+const handleRefusedAttachment = ComposerDef.update(
+  "RefusedAttachment",
+  ($, { localId, problem, retryable }) => {
+    const plan = settledPlan($.props, {
+      ...$.model,
+      attachments: withFailure(
+        $.model.attachments,
+        localId,
+        problem,
+        retryable
+      ),
+    });
+
+    return $.set(plan.model)
+      .emit(...plan.events)
+      .run(...plan.commands);
+  }
+);
+
+const handleRetryAttachment = ComposerDef.update(
+  "ClickedRetryAttachment",
+  ($, { localId }) =>
+    $.model.attachments.some(
+      (held) =>
+        held.localId === localId && held.status === "failed" && held.retryable
+    )
+      ? $.evolve({
+          attachments: withRetrying($.model.attachments, localId),
+          error: Option.none(),
+        }).run(uploadOf($.props.brainId, localId))
+      : $.model
+);
+
+const handleRemoveAttachment = ComposerDef.update(
+  "ClickedRemoveAttachment",
+  ($, { localId }) => {
+    const removed = $.model.attachments.find(
+      (held) => held.localId === localId
+    );
+
+    if (removed === undefined || $.model.inFlight) {
+      return $.model;
+    }
+
+    const plan = settledPlan($.props, {
+      ...$.model,
+      attachments: $.model.attachments.filter(
+        (held) => held.localId !== localId
+      ),
+      requestId: Option.none(),
+      error: Option.none(),
+    });
+
+    return $.set(plan.model)
+      .emit(...plan.events)
+      .run(
+        Command.interrupt(UploadAttachment, { localId }),
+        ReleaseAttachments.make({ localIds: [localId] }),
+        ...Option.toArray(Option.map(removed.ref, (ref) => discarded(ref.id))),
+        ...plan.commands
+      );
+  }
+);
+
+const handleLoadedDraft = ComposerDef.update("LoadedDraft", ($, { draft }) => {
+  if (
+    $.model.restored ||
+    $.model.draft !== "" ||
+    $.model.attachments.length > 0
+  ) {
+    return $.evolve({ restored: true });
+  }
+
+  const scope = composerScope($.props.target);
+  const attachments = draft.attachments.map((ref, index) =>
+    restoredAttachment(scope, $.model.nextAttachment + index, ref)
+  );
+  const next = $.evolve({
+    draft: draft.text,
+    caret: draft.text.length,
+    restored: true,
+    attachments,
+    nextAttachment: $.model.nextAttachment + attachments.length,
+  });
+
+  return attachments.length === 0
+    ? next
+    : next.run(
+        VerifyDraftAttachments.make({
+          brainId: $.props.brainId,
+          attachments: draft.attachments.map((ref) => ref.id),
+        }).pipe(
+          Command.map((checks) =>
+            ComposerMessage.CheckedDraftAttachments({ checks })
+          )
+        )
+      );
+});
+
+const handleChecked = ComposerDef.update(
+  "CheckedDraftAttachments",
+  ($, { checks }) => {
+    const gone = new Set(
+      checks.filter((check) => !check.kept).map((check) => check.attachmentId)
+    );
+
+    if (gone.size === 0) {
+      return $.model;
+    }
+
+    const dropped = $.model.attachments.filter((held) =>
+      Option.exists(held.ref, (ref) => gone.has(ref.id))
+    );
+
+    return $.evolve({
+      attachments: $.model.attachments.filter(
+        (held) => !dropped.includes(held)
+      ),
+      error: Option.some(
+        `${dropped.map((held) => held.name).join(", ")} ${dropped.length === 1 ? "is" : "are"} no longer on the brain, so ${dropped.length === 1 ? "it was" : "they were"} taken off this draft.`
+      ),
+    });
+  }
+);
+
+const handleRefusedSend = ComposerDef.update(
+  "RefusedSendAttachments",
+  ($, { attachments }) => {
+    const gone = new Set(attachments.map((entry) => entry.attachmentId));
+    const names = $.model.attachments
+      .filter((held) => Option.exists(held.ref, (ref) => gone.has(ref.id)))
+      .map((held) => held.name);
+    const next = $.evolve({
+      attachments: withUnavailable($.model.attachments, attachments),
+      error: Option.some(goneFailureText(names)),
+      inFlight: false,
+    });
+
+    return Option.match($.model.requestId, {
+      onNone: () => next,
+      onSome: (requestId) =>
+        next.emit(...outboxOf($.props, $.model, requestId, "failed")),
+    });
+  }
+);
+
+const handleFoundProjectThread = ComposerDef.update(
+  "FoundProjectThread",
+  ($, { threadId }) =>
+    $.run(
+      CarryDraft.make({
+        from: composerScope($.props.target),
+        to: threadId,
+        draft: {
+          text: $.model.draft,
+          attachments: readyRefs($.model.attachments),
+        },
+      }).pipe(Command.map(() => ComposerMessage.CarriedDraft({ threadId })))
+    )
+);
+
+const handleCarriedDraft = ComposerDef.update(
+  "CarriedDraft",
+  ($, { threadId }) =>
+    $.evolve({
+      draft: "",
+      attachments: [],
+      inFlight: false,
+      requestId: Option.none(),
+      launched: Option.none(),
+      pendingSend: Option.none(),
+    })
+      .emit(ComposerEvents.CarriedOver({ threadId }))
+      .run(...released($.model.attachments))
+);
 
 const decodeMode = Schema.decodeUnknownOption(PermissionMode);
 
@@ -565,22 +1025,36 @@ const draftLoad = (scope: string) =>
         return yield* drafts.load(held);
       })
     ).pipe(
-      Stream.map((text) =>
-        ComposerMessage.LoadedDraft({ text: Option.getOrElse(text, () => "") })
+      Stream.map((draft) =>
+        ComposerMessage.LoadedDraft({
+          draft: Option.getOrElse(draft, () => EMPTY_DRAFT),
+        })
       )
     )
   );
 
-const draftSave = (scope: string, draft: string) =>
-  Subscription.make("draft-save", [scope, draft], ([held, text]) =>
-    Stream.fromEffect(
-      Effect.gen(function* () {
-        const drafts = yield* DraftStore;
+const draftSave = (scope: string, model: ComposerModel) =>
+  Subscription.make(
+    "draft-save",
+    [
+      scope,
+      storedDraftOf({
+        text: model.draft,
+        attachments: readyRefs(model.attachments),
+      }),
+    ],
+    ([held, stored]) =>
+      Stream.fromEffect(
+        Effect.gen(function* () {
+          const drafts = yield* DraftStore;
 
-        yield* Effect.sleep(DRAFT_SAVE_DELAY);
-        yield* drafts.save(held, text);
-      })
-    ).pipe(Stream.drain)
+          yield* Effect.sleep(DRAFT_SAVE_DELAY);
+          yield* drafts.save(
+            held,
+            Option.getOrElse(parseStoredDraft(stored), () => EMPTY_DRAFT)
+          );
+        })
+      ).pipe(Stream.drain)
   );
 
 const modesUnder = (ceiling: PermissionMode): ReadonlyArray<PermissionMode> =>
@@ -609,6 +1083,45 @@ const STEER_KEY: Readonly<Record<SendShortcut, string>> = {
 };
 
 const DEFAULT_MODEL_LABEL = "Default model";
+
+const attachButton = (h: Html.H<ComposerMessage>, scope: string) =>
+  h.label
+    .attrs({ title: "Attach files", "data-slot": "attach" })
+    .class(
+      classNames(
+        "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-small) text-ink-2 hover:bg-select-1 hover:text-ink-1",
+        FEEDBACK_MOTION,
+        FOCUS_WITHIN_RING,
+        HIT_TARGET
+      )
+    )
+    .children(
+      Icon(h, "Paperclip", "regular"),
+      h.input
+        .attrs({
+          type: "file",
+          multiple: "",
+          id: `composer-files-${scope}`,
+          "aria-label": "Attach files",
+        })
+        .class("sr-only")
+        .value("")
+        .on("change", ({ files }) => ComposerMessage.AddedFiles({ files }))
+    );
+
+const waitingNote = (
+  h: Html.H<ComposerMessage>,
+  attachments: ReadonlyArray<DraftAttachment>
+) => {
+  const busy = attachments.filter(isBusy).length;
+
+  return h.p
+    .attrs({ role: "status", "data-slot": "send-waiting" })
+    .class("px-2 text-ink-3", TYPE.small)
+    .children(
+      `Sends when ${busy === 1 ? "the last upload finishes" : `${String(busy)} uploads finish`}.`
+    );
+};
 
 const listedCommands = <E>(
   result: AsyncResult.AsyncResult<
@@ -682,6 +1195,7 @@ const handleRecall = ComposerDef.update("RecalledHistory", ($, { step }) => {
 interface SendActionsInput {
   readonly working: boolean;
   readonly hasDraft: boolean;
+  readonly waiting: boolean;
   readonly sending: boolean;
   readonly steer: boolean;
   readonly stopping: boolean;
@@ -690,7 +1204,7 @@ interface SendActionsInput {
 }
 
 const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
-  const { hasDraft, sending, shortcut, steer, working } = input;
+  const { hasDraft, sending, shortcut, steer, waiting, working } = input;
 
   return h.div.class("flex shrink-0 items-center gap-1.5").children(
     working &&
@@ -701,8 +1215,8 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
           ...buttonDefaults<ComposerMessage>(),
           size: "small",
           variant: "secondary",
-          isBusy: sending && steer,
-          isDisabled: sending,
+          isBusy: (sending || waiting) && steer,
+          isDisabled: sending || waiting,
           onPress: Option.some(ComposerMessage.PressedSteer()),
           label: Option.some(
             `Steer: send now, between the model's steps (${STEER_KEY[shortcut]})`
@@ -717,8 +1231,8 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
           ...buttonDefaults<ComposerMessage>(),
           size: "small",
           variant: "primary",
-          isBusy: sending && !steer,
-          isDisabled: !hasDraft || sending,
+          isBusy: (sending || waiting) && !steer,
+          isDisabled: !hasDraft || sending || waiting,
           onPress: Option.some(ComposerMessage.PressedSend()),
           label: working
             ? Option.some(
@@ -760,6 +1274,10 @@ export const ComposerNoDeps = ComposerDef.make({
     historyIndex: -1,
     stash: "",
     restored: false,
+    attachments: [],
+    nextAttachment: 0,
+    pendingSend: Option.none(),
+    dragging: false,
   }),
   update: {
     UpdatedDraft: ($, { text, caret }) =>
@@ -776,10 +1294,22 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedSend: sendAs(false),
     PressedSteer: sendAs(true),
     RecalledHistory: handleRecall,
-    LoadedDraft: ($, { text }) =>
-      $.model.draft === "" && !$.model.restored
-        ? $.evolve({ draft: text, caret: text.length, restored: true })
-        : $.evolve({ restored: true }),
+    LoadedDraft: handleLoadedDraft,
+    AddedFiles: handleAddedFiles,
+    EnteredDrag: ($) =>
+      $.model.dragging ? $.model : $.evolve({ dragging: true }),
+    LeftDrag: ($) =>
+      $.model.dragging ? $.evolve({ dragging: false }) : $.model,
+    StagedAttachment: handleStaged,
+    RefusedAttachment: handleRefusedAttachment,
+    SteppedUpload: handleStepped,
+    ClickedRetryAttachment: handleRetryAttachment,
+    ClickedRemoveAttachment: handleRemoveAttachment,
+    ShowedAttachmentImage: ($) => $.model,
+    CheckedDraftAttachments: handleChecked,
+    RefusedSendAttachments: handleRefusedSend,
+    FoundProjectThread: handleFoundProjectThread,
+    CarriedDraft: handleCarriedDraft,
     MovedHighlight: handleHighlight,
     PickedCommand: handlePick,
     DismissedMenu: ($) => $.evolve({ menuDismissed: true }),
@@ -797,10 +1327,7 @@ export const ComposerNoDeps = ComposerDef.make({
   subscriptions: ($) => {
     const scope = composerScope($.props.target);
 
-    return [
-      draftLoad(scope),
-      $.model.restored && draftSave(scope, $.model.draft),
-    ];
+    return [draftLoad(scope), $.model.restored && draftSave(scope, $.model)];
   },
   view: (h, model) => {
     const { target } = h.props;
@@ -825,19 +1352,40 @@ export const ComposerNoDeps = ComposerDef.make({
     const menuOpen = menuCommands.length > 0;
     const highlighted = wrappedIndex(model.highlighted, menuCommands.length);
     const onSendKey = sendKey(h.props.sendShortcut, working);
-    const hasDraft = model.draft.trim() !== "";
+    const hasDraft = hasContent(model);
     const shortcut = h.props.sendShortcut;
+    const waiting = Option.isSome(model.pendingSend);
 
     return h.form
       .attrs({ "data-slot": "composer", "aria-label": "Composer" })
       .class(
         classNames(
           "relative flex flex-col gap-1 rounded-(--radius-large) bg-surface-raised p-2 shadow-(--elevation-2)",
-          FOCUS_WITHIN_RING
+          FOCUS_WITHIN_RING,
+          model.dragging &&
+            "outline-2 outline-offset-1 outline-dashed outline-stroke-focus"
         )
       )
+      .attr("data-dragging", model.dragging ? "true" : "false")
       .on("submit", ComposerMessage.PressedSend())
+      .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+      .on("drop", ({ files }) =>
+        files.length > 0
+          ? ComposerMessage.AddedFiles({ files })
+          : ComposerMessage.LeftDrag()
+      )
+      .on("dragenter", ComposerMessage.EnteredDrag())
+      .on("dragleave", ComposerMessage.LeftDrag())
       .children(
+        model.dragging &&
+          h.div
+            .attrs({ "data-slot": "drop-hint", "aria-hidden": "true" })
+            .class(
+              "pointer-events-none absolute inset-0 z-(--layer-raised) flex items-center justify-center gap-2 rounded-(--radius-large) bg-surface-raised/90 text-ink-1",
+              TYPE.ui,
+              WEIGHT_MEDIUM
+            )
+            .children(Icon(h, "Paperclip", "regular"), "Drop files to attach"),
         menuOpen &&
           SlashMenu(h, {
             id: menuId,
@@ -846,6 +1394,15 @@ export const ComposerNoDeps = ComposerDef.make({
             highlightedRef: HighlightedCommand,
             onPick: (index) => ComposerMessage.PickedCommand({ index }),
           }),
+        attachmentTray(h, model.attachments, {
+          brainId: h.props.brainId,
+          onRemove: (localId) =>
+            ComposerMessage.ClickedRemoveAttachment({ localId }),
+          onRetry: (localId) =>
+            ComposerMessage.ClickedRetryAttachment({ localId }),
+          onImageLoad: ComposerMessage.ShowedAttachmentImage(),
+        }),
+        waiting && waitingNote(h, model.attachments),
         h.textarea
           .ref(MessageField)
           .attrs({
@@ -886,11 +1443,20 @@ export const ComposerNoDeps = ComposerDef.make({
                     h.props.history.length
                   )) ?? onSendKey(key),
             { preventDefault: true }
+          )
+          .on(
+            "paste",
+            ({ files }) =>
+              files.length > 0
+                ? ComposerMessage.AddedFiles({ files })
+                : undefined,
+            { preventDefault: true }
           ),
         h.div
           .class("flex items-center justify-between gap-2 px-1 pt-0.5")
           .children(
             h.div.class("flex min-w-0 flex-1 items-center gap-1").children(
+              attachButton(h, scope),
               ModelPickerNoDeps(h, {
                 key: `model:${scope}`,
                 props: {
@@ -961,6 +1527,7 @@ export const ComposerNoDeps = ComposerDef.make({
             sendActions(h, {
               working,
               hasDraft,
+              waiting,
               sending,
               steer: model.steer,
               stopping,

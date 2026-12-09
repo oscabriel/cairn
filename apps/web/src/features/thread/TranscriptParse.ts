@@ -1,3 +1,4 @@
+import { AttachmentRef } from "@cairn/domain/Types";
 import { Option, Predicate, Schema } from "effect";
 
 import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
@@ -36,6 +37,7 @@ export type ParsedEntry =
       readonly entryId: number;
       readonly text: string;
       readonly images: ReadonlyArray<ImageRef>;
+      readonly attachments: ReadonlyArray<AttachmentRef>;
       readonly timestampMs: Option.Option<number>;
     }
   | {
@@ -168,6 +170,25 @@ const NestedCalls = Schema.Struct({
 const TextData = Schema.Struct({ text: Schema.String });
 
 const TypedData = Schema.Struct({ typed: Schema.String });
+
+const AttachedData = Schema.Struct({
+  attachments: Schema.Array(Schema.Unknown),
+});
+
+const decodeAttachedData = Schema.decodeUnknownOption(AttachedData);
+
+const decodeAttachmentRef = Schema.decodeUnknownOption(AttachmentRef);
+
+export const attachmentsOfData = (
+  data: unknown
+): ReadonlyArray<AttachmentRef> =>
+  Option.match(decodeAttachedData(data), {
+    onNone: () => [],
+    onSome: (attached) =>
+      attached.attachments.flatMap((raw) =>
+        Option.toArray(decodeAttachmentRef(raw))
+      ),
+  });
 
 const decodeBlock = Schema.decodeUnknownOption(Block);
 
@@ -344,6 +365,7 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
         onSome: (shown) => shown.typed,
       }),
       images: messages.flatMap(imagesOfMessage),
+      attachments: attachmentsOfData(item.data),
       timestampMs,
     };
   }

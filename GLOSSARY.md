@@ -306,7 +306,7 @@ _Avoid_: plugin
 
 **Projection**: The client's view of a thread: pi-durable's conversation with brain-only documents and Claude stamps removed, image data replaced by references and long strings cut.
 
-**Draft**: A message not yet sent, kept in the browser per thread (or per new-thread draft) so typing never waits on the network.
+**Draft**: A message not yet sent, kept in the browser per thread (or per new-thread draft, under the hero's scope) so typing never waits on the network: its text and the refs of its attachments that finished uploading. A restored draft asks the brain about each attachment and drops the ones it no longer holds; removing an attachment or clearing the draft discards it on the brain.
 
 **Composer**: Where the user writes a turn: one box of two lines. The prompt line holds the editor (with its `/`, `@` and `$` menus), the paperclip and send; the status line under it names what the turn runs on and where, in the code face: the model tag with its provider's mark, the mode, the checkout and the branch. Docked under an open thread, inside the hero for a draft, or at the scratch overlay's foot while that shows; there is one, wherever it is drawn.
 
@@ -314,7 +314,7 @@ _Avoid_: plugin
 
 **Model picker**: The popup the model pill opens, above the composer on a desktop and as a sheet along the bottom on a phone. Its provider rail runs down the left edge (Favorites first when there are any, then one mark per provider) and picks which provider's models the list shows; it opens on the current model's provider. A search lists matches from every provider, each row with its provider's mark. The thinking levels are a segmented choice in their own band under the list. In a thread that has started, a pick changes that thread's model and level: its next model request uses them, so a running turn changes at its next step. The Default model row clears the choice, and the thread runs on its parent's model and level, or with no parent on the default model in settings. _Avoid_: model menu.
 
-**Attachment tray**: The composer's row of a draft's attachments (image thumbnails, file rows, upload progress, retry and remove). A send pressed while uploads are in flight waits and fires when the last one answers.
+**Attachment tray**: The composer's row of a draft's attachments (image thumbnails, file rows, upload progress, retry and remove), filled from the paperclip, a drop or a paste. Before an upload the web app converts a HEIC photo to JPEG and fits an image to 1,568 px on its long edge and under 10 MiB; a file it refuses stays in the tray saying why. Up to three uploads run at once per brain. A send pressed while uploads are in flight waits and fires when the last one answers, and is held while one has failed. The tray's finished attachments live in the draft, so they survive a reload, and the hero's carry over into the project thread its Send opens.
 
 **Hero**: The new-thread page: "What should we build in <project>?" above the composer, with the project picker and the workspace strip. Its default project is the most recently updated folder project. When the project it names has a project thread, Send opens that thread with the message and its attachments waiting unsent in its composer, rather than starting a thread. Its `/`, `@` and `$` menu opens over the headline, so the box never moves.
 
@@ -422,7 +422,7 @@ _Avoid_: e2e, test suite (for the recipe)
 
 _Avoid_: reviewer (alone), checker
 
-**Attachment**: A file the user adds to a message, up to 50 MiB and 20 to a message: an image, a PDF, a DOCX, text, or any other file, which the model gets only by its saved path (an HTML page a tool renders is one too). The brain sniffs and prepares it when it is uploaded and keeps it in `attachments/` in the data directory. It is pending until a message sends it, which claims it for that thread for good; a pending attachment is discarded after 24 hours. The model gets an image as image content, text and a document's extracted text framed inline within a budget, and every attachment's saved path. HEIC photos are refused.
+**Attachment**: A file the user adds to a message, up to 50 MiB and 20 to a message: an image, a PDF, a DOCX, text, or any other file, which the model gets only by its saved path (an HTML page a tool renders is one too). The brain sniffs and prepares it when it is uploaded and keeps it in `attachments/` in the data directory. It is pending until a message sends it, which claims it for that thread for good; a pending attachment is discarded after 24 hours. The model gets an image as image content, text and a document's extracted text framed inline within a budget, and every attachment's saved path. The brain refuses HEIC photos; the web app converts them to JPEG before it uploads them.
 
 **Upload URL**: The one-shot, signed address a client posts one attachment's raw bytes to, with no bearer token. It expires after ten minutes and takes exactly the size it was asked for.
 

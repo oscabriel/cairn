@@ -107,6 +107,7 @@ const retryOutbox = (state: "sending" | "failed", steer: boolean) =>
   ComposerEvents.Outbox({
     requestId: "msg-retry",
     text: "Water the north bed",
+    attachments: [],
     steer,
     state,
   });
@@ -343,6 +344,7 @@ describe("the composer", () => {
           ComposerEvents.Outbox({
             requestId: "msg-steer",
             text: "Use the north bed instead",
+            attachments: [],
             steer: true,
             state: "sending",
           })
@@ -365,6 +367,7 @@ describe("the composer", () => {
           ComposerEvents.Outbox({
             requestId: "msg-steer",
             text: "Use the north bed instead",
+            attachments: [],
             steer: true,
             state: "accepted",
           }),

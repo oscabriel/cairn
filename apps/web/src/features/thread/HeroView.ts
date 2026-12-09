@@ -91,6 +91,8 @@ export const HeroViewNoDeps = Html.component({
             Sent: ({ threadId }) =>
               HeroViewMessage.LaunchedThread({ threadId }),
             Outbox: Function.constUndefined,
+            CarriedOver: ({ threadId }) =>
+              HeroViewMessage.LaunchedThread({ threadId }),
           },
         })
       ),

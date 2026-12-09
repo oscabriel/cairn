@@ -1,6 +1,6 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
-import { BrainId, ThreadId } from "@cairn/domain/Ids";
-import { Title } from "@cairn/domain/Types";
+import { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
+import { AttachmentRef, Title } from "@cairn/domain/Types";
 import type {
   ApprovalLine,
   ThreadDetail,
@@ -32,7 +32,10 @@ import {
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import { SCRIM_CLASS } from "../../kit/Sheet.ts";
-import { LoadEarlierTranscript } from "../../queries/BrainCommands.ts";
+import {
+  DownloadAttachment,
+  LoadEarlierTranscript,
+} from "../../queries/BrainCommands.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { CopyText, MintId } from "../../queries/ClientCommands.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
@@ -52,12 +55,14 @@ import {
 } from "../../timeline/list/Update.ts";
 import { measuredList } from "../../timeline/list/View.ts";
 import {
+  callFailureText,
   commandFailureText,
   describeThreadState,
   runFailureText,
   titleOr,
 } from "../Describe.ts";
 import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
+import { LoadAttachmentImage } from "./AttachmentImage.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
 import {
@@ -149,9 +154,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   GotOutbox: {
     requestId: Schema.String,
     text: Schema.String,
+    attachments: Schema.Array(AttachmentRef),
     steer: Schema.Boolean,
     state: OutboxState,
   },
+  ClickedAttachment: { attachmentId: AttachmentId },
+  FailedDownload: { reason: Schema.String },
   Ignored: {},
 });
 
@@ -697,7 +705,7 @@ const lastEntryIdOf = (transcript: Option.Option<TranscriptState>): number =>
 
 const handleGotOutbox = ThreadViewDef.update(
   "GotOutbox",
-  ($, { requestId, state, steer, text }) => {
+  ($, { attachments, requestId, state, steer, text }) => {
     const others = $.model.outbox.filter(
       (entry) => entry.requestId !== requestId
     );
@@ -714,6 +722,7 @@ const handleGotOutbox = ThreadViewDef.update(
         {
           requestId,
           text,
+          attachments,
           steer,
           state,
           afterEntryId:
@@ -965,6 +974,8 @@ const rowContext = (
   onOpenUrlImage: (url, alt) => ThreadViewMessage.OpenedUrlImage({ url, alt }),
   onOpenThread: (threadId) =>
     ThreadViewMessage.OpenedThread({ threadId: ThreadId.make(threadId) }),
+  onOpenAttachment: (attachmentId) =>
+    ThreadViewMessage.ClickedAttachment({ attachmentId }),
 });
 
 const currentTurn = (
@@ -1037,7 +1048,31 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
           approval: line.approval,
         },
         onEmit: { Answered: () => ThreadViewMessage.Ignored() },
-      })
+      }),
+    (attachment: AttachmentRef) =>
+      h.span
+        .key(attachment.id)
+        .class("image-frame flex size-full items-center justify-center")
+        .children(
+          h.img
+            .attrs({ alt: attachment.name, decoding: "async" })
+            .class("size-full object-cover")
+            .onMount(
+              LoadAttachmentImage({
+                brainId: props.brainId,
+                localId: Option.none(),
+                attachmentId: Option.some(attachment.id),
+              }).pipe(Mount.map(() => ThreadViewMessage.Ignored()))
+            ),
+          h.span
+            .attrs({
+              "data-slot": "image-fallback",
+              role: "img",
+              "aria-label": `${attachment.name} not loaded`,
+            })
+            .class("items-center justify-center text-ink-3")
+            .children(Icon(h, "Image", "small"))
+        )
   );
 
 const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
@@ -1046,7 +1081,8 @@ const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
     (line: ApprovalLine) =>
       h.div
         .class("rounded-(--radius-medium) border border-stroke-1 p-(--space-4)")
-        .children(approvalTitle(line.approval))
+        .children(approvalTitle(line.approval)),
+    () => h.span.class("block size-full bg-surface-sunken")
   );
 
 const transcriptBody = (
@@ -1168,13 +1204,15 @@ const footerOf = (
                 onEmit: {
                   Launching: Function.constUndefined,
                   Sent: Function.constUndefined,
-                  Outbox: ({ requestId, state, steer, text }) =>
+                  Outbox: ({ attachments, requestId, state, steer, text }) =>
                     ThreadViewMessage.GotOutbox({
                       requestId,
                       text,
+                      attachments,
                       steer,
                       state,
                     }),
+                  CarriedOver: Function.constUndefined,
                 },
               })
             ),
@@ -1316,6 +1354,22 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     TypedToFocus: ($, { key }) =>
       $.run(FocusComposer.make({ key, threadId: $.props.threadId })),
     GotOutbox: handleGotOutbox,
+    ClickedAttachment: ($, { attachmentId }) =>
+      $.run(
+        DownloadAttachment.make({
+          brainId: $.props.brainId,
+          attachmentId,
+        }).pipe(
+          Command.match({
+            onSuccess: () => ThreadViewMessage.Ignored(),
+            onFailure: (failure) =>
+              ThreadViewMessage.FailedDownload({
+                reason: `The attachment did not download. ${callFailureText(failure)}`,
+              }),
+          })
+        )
+      ),
+    FailedDownload: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     Ignored: ($) => $.model,
   },
   subscriptions: ($) => {

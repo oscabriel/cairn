@@ -1,4 +1,4 @@
-import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { Title } from "@cairn/domain/Types";
 import type { DevicePlatform } from "@cairn/domain/Types";
@@ -21,7 +21,11 @@ import {
 } from "../domain/BrainCatalog.ts";
 import { PushRegistrar, PushUnavailable } from "../domain/PushRegistrar.ts";
 import { BrainAccess, BrainUnavailable } from "./BrainAccess.ts";
-import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
+import {
+  AttachmentsUnavailable,
+  BrainHttp,
+  BrainRequestFailed,
+} from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
 import {
   TurnMode,
@@ -567,7 +571,15 @@ export const SUBMIT_RETRY_TIMES = 5;
 
 export const SUBMIT_CATCH_UP_STATUSES: ReadonlyArray<number> = [404, 409];
 
-export const isCatchingUp = (failure: BrainCallFailed): boolean =>
+export const SubmitFailed = Schema.Union([
+  BrainRequestFailed,
+  BrainUnavailable,
+  AttachmentsUnavailable,
+]);
+
+export type SubmitFailed = typeof SubmitFailed.Type;
+
+export const isCatchingUp = (failure: SubmitFailed): boolean =>
   failure._tag === "BrainRequestFailed" &&
   Option.exists(failure.status, (status) =>
     SUBMIT_CATCH_UP_STATUSES.includes(status)
@@ -580,11 +592,12 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
       brainId: BrainId,
       threadId: ThreadId,
       text: Schema.String,
+      attachments: Schema.optionalKey(Schema.Array(AttachmentId)),
       requestId: RequestId,
       mode: Schema.optionalKey(TurnMode),
     },
     success: AcceptedTurn,
-    error: BrainCallFailed,
+    error: SubmitFailed,
   }
 ) {
   static readonly layer = this.toLayer(
@@ -592,13 +605,14 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
       const access = yield* BrainAccess;
       const http = yield* BrainHttp;
 
-      return ({ brainId, threadId, text, requestId, mode }) =>
+      return ({ brainId, threadId, text, attachments, requestId, mode }) =>
         withTarget(access, brainId, (target) =>
-          http.submitTurn(
-            target,
-            threadId,
-            mode === undefined ? { text, requestId } : { text, requestId, mode }
-          )
+          http.submitTurn(target, threadId, {
+            text,
+            requestId,
+            ...(attachments === undefined ? {} : { attachments }),
+            ...(mode === undefined ? {} : { mode }),
+          })
         ).pipe(
           Effect.retry({
             while: isCatchingUp,
@@ -682,6 +696,104 @@ export class SlashCommandsQuery extends Query.Service<SlashCommandsQuery>()(
       return ({ brainId, scope }) =>
         withTarget(access, brainId, (target) =>
           http.listCommands(target, scope)
+        );
+    })
+  );
+}
+
+export const DraftAttachmentCheck = Schema.Struct({
+  attachmentId: AttachmentId,
+  kept: Schema.Boolean,
+});
+
+export type DraftAttachmentCheck = typeof DraftAttachmentCheck.Type;
+
+const keptOf = (
+  status: { readonly state: "pending" | "claimed" },
+  failed: Option.Option<BrainRequestFailed>
+): boolean =>
+  Option.match(failed, {
+    onNone: () => status.state === "pending",
+    onSome: (refused) => !Option.contains(refused.status, 404),
+  });
+
+export class VerifyDraftAttachments extends Command.Service<VerifyDraftAttachments>()(
+  "cairn/web/VerifyDraftAttachments",
+  {
+    args: { brainId: BrainId, attachments: Schema.Array(AttachmentId) },
+    success: Schema.Array(DraftAttachmentCheck),
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, attachments }) =>
+        access.targetOf(brainId).pipe(
+          Effect.flatMap((target) =>
+            Effect.forEach(
+              attachments,
+              (attachmentId) =>
+                http.attachmentStatus(target, attachmentId).pipe(
+                  Effect.map((status) => ({
+                    attachmentId,
+                    kept: keptOf(status, Option.none()),
+                  })),
+                  Effect.catchTag("BrainRequestFailed", (failed) =>
+                    Effect.succeed({
+                      attachmentId,
+                      kept: keptOf({ state: "pending" }, Option.some(failed)),
+                    })
+                  )
+                ),
+              { concurrency: 4 }
+            )
+          ),
+          Effect.catchTag("BrainUnavailable", () =>
+            Effect.succeed(
+              attachments.map((attachmentId) => ({ attachmentId, kept: true }))
+            )
+          )
+        );
+    })
+  );
+}
+
+export class DownloadAttachment extends Command.Service<DownloadAttachment>()(
+  "cairn/web/DownloadAttachment",
+  {
+    args: { brainId: BrainId, attachmentId: AttachmentId },
+    error: BrainCallFailed,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, attachmentId }) =>
+        withTarget(access, brainId, (target) =>
+          http
+            .mintAssetUrl(target, {
+              resource: {
+                _tag: "Attachment",
+                attachmentId,
+                variant: "original",
+              },
+              download: true,
+            })
+            .pipe(
+              Effect.flatMap((minted) =>
+                Effect.sync(() => {
+                  const anchor = globalThis.document.createElement("a");
+
+                  anchor.href = `${target.baseUrl}${minted.url}`;
+                  anchor.rel = "noopener";
+                  anchor.click();
+                })
+              )
+            )
         );
     })
   );

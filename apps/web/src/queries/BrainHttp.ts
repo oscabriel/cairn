@@ -1,4 +1,4 @@
-import type { ThreadId } from "@cairn/domain/Ids";
+import type { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { Redacted } from "effect";
 import {
@@ -11,6 +11,10 @@ import {
 import type { BrainUrl } from "../domain/BrainCatalog.ts";
 import {
   AcceptedTurn,
+  AssetUrl,
+  AssetUrlRequest,
+  AttachmentsRefused,
+  AttachmentStatus,
   AuthDescriptor,
   BrainHealth,
   CloneRepoRequest,
@@ -36,6 +40,9 @@ import {
   Refusal,
   SlashCommandList,
   TurnRequest,
+  UnavailableAttachment,
+  UploadUrl,
+  UploadUrlRequest,
   VapidKey,
   WhoAmI,
 } from "./BrainWire.ts";
@@ -70,6 +77,9 @@ export const BrainOperation = Schema.Literals([
   "submitTurn",
   "fetchTranscriptHistory",
   "fetchTranscriptImage",
+  "createUploadUrl",
+  "attachmentStatus",
+  "mintAssetUrl",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -96,10 +106,19 @@ export class BrainRequestFailed extends Schema.TaggedError<BrainRequestFailed>()
   }
 ) {}
 
+export class AttachmentsUnavailable extends Schema.TaggedError<AttachmentsUnavailable>()(
+  "AttachmentsUnavailable",
+  { attachments: Schema.Array(UnavailableAttachment) }
+) {}
+
 export interface HistoryPage {
   readonly beforeOffset: Option.Option<number>;
   readonly limit: Option.Option<number>;
 }
+
+const decodeRefusal = Schema.decodeUnknownOption(Refusal);
+
+const decodeAttachmentsRefused = Schema.decodeUnknownOption(AttachmentsRefused);
 
 const reasonOfStatus = (status: number): BrainRequestReason => {
   if (status === 401) {
@@ -141,6 +160,9 @@ export const transcriptImagePath = (
     threadId,
     `entries/${String(image.entryId)}/images/${String(image.index)}`
   );
+
+const attachmentPath = (attachmentId: AttachmentId): string =>
+  `/api/attachments/${encodeURIComponent(attachmentId)}`;
 
 const commandsPath = (scope: CommandScope): string =>
   scope._tag === "Thread"
@@ -273,7 +295,19 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       threadId: ThreadId,
       request: TurnRequest
-    ): Effect.Effect<AcceptedTurn, BrainRequestFailed>;
+    ): Effect.Effect<AcceptedTurn, BrainRequestFailed | AttachmentsUnavailable>;
+    createUploadUrl(
+      target: BrainTarget,
+      request: UploadUrlRequest
+    ): Effect.Effect<UploadUrl, BrainRequestFailed>;
+    attachmentStatus(
+      target: BrainTarget,
+      attachmentId: AttachmentId
+    ): Effect.Effect<AttachmentStatus, BrainRequestFailed>;
+    mintAssetUrl(
+      target: BrainTarget,
+      request: AssetUrlRequest
+    ): Effect.Effect<AssetUrl, BrainRequestFailed>;
     fetchTranscriptHistory(
       target: BrainTarget,
       threadId: ThreadId,
@@ -291,31 +325,41 @@ export class BrainHttp extends Context.Service<
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
 
-      const call = Effect.fnUntraced(function* <
-        S extends Schema.Top & { readonly DecodingServices: never },
-      >(
+      const execute = (
         operation: BrainOperation,
-        request: HttpClientRequest.HttpClientRequest,
-        success: S
-      ) {
-        const response = yield* client
+        request: HttpClientRequest.HttpClientRequest
+      ) =>
+        client
           .execute(request)
           .pipe(Effect.mapError(() => failure(operation, "unreachable")));
 
-        if (response.status < 200 || response.status >= 300) {
-          const refusal = yield* HttpClientResponse.schemaBodyJson(Refusal)(
-            response
-          ).pipe(Effect.option);
+      const refused = Effect.fnUntraced(function* (
+        operation: BrainOperation,
+        response: HttpClientResponse.HttpClientResponse
+      ) {
+        const body = yield* response.json.pipe(Effect.option);
+        const refusal = Option.flatMap(body, decodeRefusal);
 
-          return yield* failure(
-            operation,
-            reasonOfStatus(response.status),
-            Option.some(response.status),
-            Option.map(refusal, (body) => body.code),
-            Option.flatMap(refusal, (body) =>
-              Option.fromUndefinedOr(body.message)
-            )
-          );
+        return yield* failure(
+          operation,
+          reasonOfStatus(response.status),
+          Option.some(response.status),
+          Option.map(refusal, (shown) => shown.code),
+          Option.flatMap(refusal, (shown) =>
+            Option.fromUndefinedOr(shown.message)
+          )
+        );
+      });
+
+      const answered = Effect.fnUntraced(function* <
+        S extends Schema.Top & { readonly DecodingServices: never },
+      >(
+        operation: BrainOperation,
+        response: HttpClientResponse.HttpClientResponse,
+        success: S
+      ) {
+        if (response.status < 200 || response.status >= 300) {
+          return yield* refused(operation, response);
         }
 
         return yield* HttpClientResponse.schemaBodyJson(success)(response).pipe(
@@ -323,6 +367,18 @@ export class BrainHttp extends Context.Service<
             failure(operation, "malformed", Option.some(response.status))
           )
         );
+      });
+
+      const call = Effect.fnUntraced(function* <
+        S extends Schema.Top & { readonly DecodingServices: never },
+      >(
+        operation: BrainOperation,
+        request: HttpClientRequest.HttpClientRequest,
+        success: S
+      ) {
+        const response = yield* execute(operation, request);
+
+        return yield* answered(operation, response, success);
       });
 
       const get = <S extends Schema.Top & { readonly DecodingServices: never }>(
@@ -504,14 +560,73 @@ export class BrainHttp extends Context.Service<
           )
         ),
         submitTurn: Effect.fn("BrainHttp.submitTurn")(
-          (target, threadId, request) =>
-            post(
+          function* (target, threadId, request) {
+            const sent = yield* withBody(
               "submitTurn",
+              authorized(
+                HttpClientRequest.post(
+                  urlOf(target, threadPath(threadId, "messages"))
+                ),
+                target
+              ),
+              TurnRequest,
+              request
+            );
+            const response = yield* execute("submitTurn", sent);
+
+            if (response.status !== 409) {
+              return yield* answered("submitTurn", response, AcceptedTurn);
+            }
+
+            const body = yield* response.json.pipe(Effect.option);
+            const unavailable = Option.flatMap(body, decodeAttachmentsRefused);
+
+            if (Option.isSome(unavailable)) {
+              return yield* new AttachmentsUnavailable({
+                attachments: unavailable.value.attachments,
+              });
+            }
+
+            const refusal = Option.flatMap(body, decodeRefusal);
+
+            return yield* failure(
+              "submitTurn",
+              "refused",
+              Option.some(response.status),
+              Option.map(refusal, (shown) => shown.code),
+              Option.flatMap(refusal, (shown) =>
+                Option.fromUndefinedOr(shown.message)
+              )
+            );
+          }
+        ),
+        createUploadUrl: Effect.fn("BrainHttp.createUploadUrl")(
+          (target, request) =>
+            post(
+              "createUploadUrl",
               target,
-              threadPath(threadId, "messages"),
-              { schema: TurnRequest, value: request },
-              AcceptedTurn
+              "/api/attachments/upload-url",
+              { schema: UploadUrlRequest, value: request },
+              UploadUrl
             )
+        ),
+        attachmentStatus: Effect.fn("BrainHttp.attachmentStatus")(
+          (target, attachmentId) =>
+            get(
+              "attachmentStatus",
+              target,
+              attachmentPath(attachmentId),
+              AttachmentStatus
+            )
+        ),
+        mintAssetUrl: Effect.fn("BrainHttp.mintAssetUrl")((target, request) =>
+          post(
+            "mintAssetUrl",
+            target,
+            "/api/assets/url",
+            { schema: AssetUrlRequest, value: request },
+            AssetUrl
+          )
         ),
         fetchTranscriptImage: Effect.fn("BrainHttp.fetchTranscriptImage")(
           function* (target, threadId, image) {

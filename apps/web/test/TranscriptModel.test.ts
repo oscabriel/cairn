@@ -157,6 +157,7 @@ const timed = (kind: "edit" | "command", durationMs: number) => ({
 const SENDING: OutboxEntry = {
   requestId: "req-1",
   text: "Water the beds",
+  attachments: [],
   steer: false,
   state: "sending",
   afterEntryId: 5,

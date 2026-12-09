@@ -1,6 +1,8 @@
+import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import { Actor } from "@cairn/domain/Auth";
 import {
   AccountId,
+  AttachmentId,
   BrainId,
   DeviceId,
   ProjectId,
@@ -8,9 +10,13 @@ import {
 } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import {
+  AttachmentName,
   DevicePlatform,
   DisplayText,
   HttpUrl,
+  MimeType,
+  PositiveInt,
+  PreparedAttachment,
   ProviderAuthKind,
   ProviderKind,
   Title,
@@ -276,7 +282,12 @@ export const TurnMode = Schema.Literals(["follow_up", "steer"]);
 export type TurnMode = typeof TurnMode.Type;
 
 export const TurnRequest = Schema.Struct({
-  text: DisplayText.check(Schema.isMinLength(1)),
+  text: DisplayText,
+  attachments: Schema.optionalKey(
+    Schema.Array(AttachmentId).check(
+      Schema.isMaxLength(MAX_ATTACHMENTS_PER_MESSAGE)
+    )
+  ),
   requestId: Schema.optionalKey(RequestId),
   mode: Schema.optionalKey(TurnMode),
 });
@@ -296,3 +307,67 @@ export const Refusal = Schema.Struct({
 });
 
 export type Refusal = typeof Refusal.Type;
+
+export const UploadUrlRequest = Schema.Struct({
+  name: AttachmentName,
+  mimeType: MimeType,
+  sizeBytes: PositiveInt,
+});
+
+export type UploadUrlRequest = typeof UploadUrlRequest.Type;
+
+export const UploadUrl = Schema.Struct({
+  attachmentId: AttachmentId,
+  uploadPath: Schema.String,
+  expiresAt: Schema.Int,
+});
+
+export type UploadUrl = typeof UploadUrl.Type;
+
+export const AttachmentStatus = Schema.Struct({
+  attachment: PreparedAttachment,
+  state: Schema.Literals(["pending", "claimed"]),
+  threadId: Schema.OptionFromNullOr(ThreadId),
+});
+
+export type AttachmentStatus = typeof AttachmentStatus.Type;
+
+export const AttachmentVariant = Schema.Literals([
+  "original",
+  "prepared",
+  "text",
+]);
+
+export type AttachmentVariant = typeof AttachmentVariant.Type;
+
+export const AssetUrlRequest = Schema.Struct({
+  resource: Schema.TaggedStruct("Attachment", {
+    attachmentId: AttachmentId,
+    variant: AttachmentVariant,
+  }),
+  download: Schema.optionalKey(Schema.Boolean),
+});
+
+export type AssetUrlRequest = typeof AssetUrlRequest.Type;
+
+export const AssetUrl = Schema.Struct({
+  url: Schema.String,
+  expiresAt: Schema.Int,
+});
+
+export type AssetUrl = typeof AssetUrl.Type;
+
+export const UnavailableAttachment = Schema.Struct({
+  attachmentId: AttachmentId,
+  reason: Schema.Literals(["missing", "claimed_elsewhere"]),
+});
+
+export type UnavailableAttachment = typeof UnavailableAttachment.Type;
+
+export const AttachmentsRefused = Schema.Struct({
+  code: Schema.Literal("attachment_unavailable"),
+  message: Schema.optionalKey(Schema.String),
+  attachments: Schema.Array(UnavailableAttachment),
+});
+
+export type AttachmentsRefused = typeof AttachmentsRefused.Type;

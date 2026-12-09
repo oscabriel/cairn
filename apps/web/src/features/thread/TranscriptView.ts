@@ -1,4 +1,5 @@
-import type { BrainId, ThreadId } from "@cairn/domain/Ids";
+import type { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
+import type { AttachmentKind, AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { Option, Schema } from "effect";
 import type { View } from "effect/ui";
@@ -18,6 +19,7 @@ import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import { chatMarkdown } from "./ChatMarkdown.ts";
 import type { MarkdownActions } from "./ChatMarkdown.ts";
+import { formatBytes } from "./ImageFit.ts";
 import {
   formatElapsed,
   formatFullTimestamp,
@@ -61,17 +63,24 @@ export interface RowContext<Msg> {
   ) => Msg;
   readonly onOpenUrlImage: (url: string, alt: string) => Msg;
   readonly onOpenThread: (threadId: string) => Msg;
+  readonly onOpenAttachment: (attachmentId: AttachmentId) => Msg;
 }
 
 export interface RowSlots<Msg, R> {
   readonly picture: (image: ImageRef, position: number) => View.Input<Msg, R>;
   readonly approval: (line: ApprovalLine) => View.Input<Msg, R>;
+  readonly attachmentPicture: (attachment: AttachmentRef) => View.Input<Msg, R>;
 }
 
-export const rowSlots = <Msg, PictureR, ApprovalR>(
+export const rowSlots = <Msg, PictureR, ApprovalR, AttachmentR>(
   picture: (image: ImageRef, position: number) => View.Input<Msg, PictureR>,
-  approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>
-): RowSlots<Msg, PictureR | ApprovalR> => ({ picture, approval });
+  approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>,
+  attachmentPicture: (attachment: AttachmentRef) => View.Input<Msg, AttachmentR>
+): RowSlots<Msg, PictureR | ApprovalR | AttachmentR> => ({
+  picture,
+  approval,
+  attachmentPicture,
+});
 
 export const TALL_MESSAGE_LINES = 14;
 
@@ -191,6 +200,78 @@ const imageStrip = <Msg, R>(
       images.map((_, index) => imageThumb(h, context, slots, images, index))
     );
 
+const KIND_LABEL: Readonly<Record<AttachmentKind, string>> = {
+  image: "Image",
+  text: "Text",
+  pdf: "PDF",
+  docx: "Word document",
+  file: "File",
+  html: "HTML page",
+};
+
+const attachmentChip = <Msg>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  attachment: AttachmentRef
+) =>
+  h.button
+    .key(`attachment:${attachment.id}`)
+    .attrs({
+      type: "button",
+      "data-slot": "attachment-chip",
+      "aria-label": `Download ${attachment.name}, ${KIND_LABEL[attachment.kind]}, ${formatBytes(attachment.sizeBytes)}`,
+      title: `Download ${attachment.name}`,
+    })
+    .class(
+      classNames(
+        "flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-(--radius-medium) border border-stroke-1 bg-surface-raised py-1.5 ps-2.5 pe-2 text-start hover:bg-select-1 sm:max-w-[18rem]",
+        FOCUS_RING
+      )
+    )
+    .on("click", context.onOpenAttachment(attachment.id))
+    .children(
+      h.span.class("text-ink-2").children(Icon(h, "File", "regular")),
+      h.span
+        .class("flex min-w-0 flex-1 flex-col")
+        .children(
+          h.span
+            .class("truncate text-ink-1", TYPE.small, WEIGHT_MEDIUM)
+            .children(attachment.name),
+          h.span
+            .class("text-ink-3", TYPE.micro)
+            .children(
+              `${KIND_LABEL[attachment.kind]} · ${formatBytes(attachment.sizeBytes)}`
+            )
+        ),
+      h.span.class("text-ink-3").children(Icon(h, "ArrowDownToLine", "small"))
+    );
+
+const attachmentChips = <Msg>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  attachments: ReadonlyArray<AttachmentRef>
+) =>
+  attachments.length > 0 &&
+  h.div
+    .attrs({ "data-slot": "attachment-chips" })
+    .class("flex max-w-[80%] flex-wrap justify-end gap-(--space-2)")
+    .children(
+      attachments.map((attachment) => attachmentChip(h, context, attachment))
+    );
+
+const outboxImage = <Msg, R>(
+  h: Html.H<Msg>,
+  slots: RowSlots<Msg, R>,
+  attachment: AttachmentRef
+) =>
+  h.span
+    .key(`outbox-image:${attachment.id}`)
+    .attrs({ "data-slot": "outbox-image" })
+    .class(
+      "flex size-24 overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-sunken opacity-60"
+    )
+    .children(slots.attachmentPicture(attachment));
+
 const foldToggle = <Msg>(
   h: Html.H<Msg>,
   context: RowContext<Msg>,
@@ -228,6 +309,7 @@ const userRow = <Msg, R>(
     )
     .children(
       imageStrip(h, context, slots, row.images, "end"),
+      attachmentChips(h, context, row.files),
       row.text !== "" &&
         h.div
           .attr("data-slot", "user-bubble")
@@ -254,9 +336,11 @@ const userRow = <Msg, R>(
     );
 };
 
-const outboxRow = <Msg>(
+const outboxRow = <Msg, R>(
   h: Html.H<Msg>,
-  row: Extract<TimelineRow, { readonly _tag: "Outbox" }>
+  row: Extract<TimelineRow, { readonly _tag: "Outbox" }>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
 ) =>
   h.article
     .attrs({
@@ -267,12 +351,26 @@ const outboxRow = <Msg>(
     })
     .class("flex flex-col items-end gap-(--space-1)", ROW_GAP, TYPE.body)
     .children(
-      h.div
-        .attr("data-slot", "user-bubble")
-        .class(
-          "max-w-[80%] min-w-0 whitespace-pre-wrap break-words rounded-2xl bg-select-2 px-3.5 py-2.5 text-ink-1 opacity-60"
-        )
-        .children(row.text),
+      row.attachments.some((attachment) => attachment.kind === "image") &&
+        h.div
+          .class("flex flex-wrap justify-end gap-(--space-2)")
+          .children(
+            row.attachments
+              .filter((attachment) => attachment.kind === "image")
+              .map((attachment) => outboxImage(h, slots, attachment))
+          ),
+      attachmentChips(
+        h,
+        context,
+        row.attachments.filter((attachment) => attachment.kind !== "image")
+      ),
+      row.text !== "" &&
+        h.div
+          .attr("data-slot", "user-bubble")
+          .class(
+            "max-w-[80%] min-w-0 whitespace-pre-wrap break-words rounded-2xl bg-select-2 px-3.5 py-2.5 text-ink-1 opacity-60"
+          )
+          .children(row.text),
       h.span
         .attrs({ "data-slot": "outbox-state", role: "status" })
         .class(
@@ -1045,7 +1143,7 @@ const restRowBody = <Msg, R>(
   }
 
   if (row._tag === "Outbox") {
-    return outboxRow(h, row);
+    return outboxRow(h, row, context, slots);
   }
 
   return row._tag === "Approval" ? approvalRow(h, row, slots) : null;

@@ -13,7 +13,8 @@
     "@effect/platform-browser": "catalog:",
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "heic-to": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

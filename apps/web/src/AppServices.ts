@@ -1,5 +1,11 @@
 import { Layer } from "effect";
 
+import {
+  AttachmentQueue,
+  ReleaseAttachments,
+  StageAttachment,
+  UploadAttachment,
+} from "./features/thread/AttachmentQueue.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import {
   BrowseFolders,
@@ -7,6 +13,7 @@ import {
   ConnectBrains,
   ConnectProvider,
   CreateRepo,
+  DownloadAttachment,
   ExecutorStatusQuery,
   ForgetBrain,
   IssuePairingCode,
@@ -22,8 +29,10 @@ import {
   SlashCommandsQuery,
   SubmitTurn,
   SubscribePush,
+  VerifyDraftAttachments,
 } from "./queries/BrainCommands.ts";
 import {
+  CarryDraft,
   ClearDraft,
   CopyText,
   LoadClient,
@@ -41,6 +50,7 @@ export const appCommands = Layer.mergeAll(
   MintId.layer,
   CopyText.layer,
   ClearDraft.layer,
+  CarryDraft.layer,
   ProbeBrain.layer,
   PairBrain.layer,
   SelectBrain.layer,
@@ -60,8 +70,16 @@ export const appCommands = Layer.mergeAll(
   LoadEarlierTranscript.layer,
   ProviderMethodsQuery.layer,
   ExecutorStatusQuery.layer,
-  SlashCommandsQuery.layer
-).pipe(Layer.provideMerge(TranscriptQuery.layer));
+  SlashCommandsQuery.layer,
+  VerifyDraftAttachments.layer,
+  DownloadAttachment.layer,
+  StageAttachment.layer,
+  UploadAttachment.layer,
+  ReleaseAttachments.layer
+).pipe(
+  Layer.provideMerge(TranscriptQuery.layer),
+  Layer.provideMerge(AttachmentQueue.layerNoDeps)
+);
 
 export const appServices = appCommands.pipe(
   Layer.provideMerge(BrainAccess.layer),

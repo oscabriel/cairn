@@ -203,6 +203,7 @@ const waterSend = (state: "sending" | "accepted") =>
   ComposerEvents.Outbox({
     requestId: "req-1",
     text: "Water the beds",
+    attachments: [],
     steer: false,
     state,
   });
@@ -211,6 +212,7 @@ const mulchSend = (state: "sending" | "failed") =>
   ComposerEvents.Outbox({
     requestId: "req-2",
     text: "Mulch the paths",
+    attachments: [],
     steer: true,
     state,
   });

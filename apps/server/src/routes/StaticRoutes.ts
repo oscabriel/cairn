@@ -34,7 +34,7 @@ export const CONTENT_SECURITY_POLICY: string = [
   "img-src 'self' blob: data:",
   "font-src 'self'",
   ["connect-src", ...BRAIN_CONNECT_SOURCES].join(" "),
-  "worker-src 'self'",
+  "worker-src 'self' blob:",
   "manifest-src 'self'",
   "media-src 'none'",
   "object-src 'none'",

@@ -134,11 +134,13 @@ import {
   InvalidBudget,
   InvalidModeCeiling,
   MarkLaunched,
+  ModelChanged,
   PermissionsChanged,
   RecordRunState,
   RenameThread,
   RequestStop,
   SetBudget,
+  SetModel,
   SetPermissions,
   StopRequested,
   Thread,
@@ -704,6 +706,28 @@ describe(Thread, () => {
       ),
       Story.rejected(new ThreadNotFound({ threadId: T2 }))
     ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "changes a thread's model, and clears it back to the default model",
+    () =>
+      story(
+        asDevice,
+        Story.given(t1, ...t1Launched),
+        Story.when(new SetModel({ threadId: T1, model: Option.some(SONNET) })),
+        committed(t1, new ModelChanged({ model: Option.some(SONNET) })),
+        Story.state(t1, (thread) => {
+          expect(thread._tag === "Thread" && thread.model).toStrictEqual(
+            Option.some(SONNET)
+          );
+        }),
+        Story.when(new SetModel({ threadId: T1, model: Option.some(SONNET) })),
+        committed(t1),
+        Story.when(new SetModel({ threadId: T1, model: Option.none() })),
+        committed(t1, new ModelChanged({ model: Option.none() })),
+        Story.when(new SetModel({ threadId: T2, model: Option.some(SONNET) })),
+        Story.rejected(new ThreadNotFound({ threadId: T2 }))
+      ).pipe(withFrozenClock)
   );
 
   it.effect(

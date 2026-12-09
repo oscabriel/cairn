@@ -24,8 +24,10 @@ import {
   ProjectThreadBound,
 } from "../src/aggregates/Project.ts";
 import {
+  ModelChanged,
   RecordRunState,
   RequestStop,
+  SetModel,
   StopRequested,
   Thread,
   ThreadArchived,
@@ -52,6 +54,7 @@ import {
 import { CurrentActor, Forbidden } from "../src/Auth.ts";
 import { BRAIN_KEY, ThreadId, WorkflowId } from "../src/Ids.ts";
 import type { BrainId, RunId } from "../src/Ids.ts";
+import { ApplyModelChange } from "../src/policies/ApplyModelChange.ts";
 import { BriefExpiry } from "../src/policies/BriefExpiry.ts";
 import { DeliverApprovalSignal } from "../src/policies/DeliverApprovalSignal.ts";
 import { EscalateOpenQuestions } from "../src/policies/EscalateOpenQuestions.ts";
@@ -968,6 +971,49 @@ describe(DeliverApprovalSignal, () => {
           answered: answered.ports.callsOf("Signal").length,
         }).toStrictEqual({ cancelled: [0, 0, 0, 0], answered: 0 });
       })
+  );
+});
+
+describe(ApplyModelChange, () => {
+  it.effect(
+    "carries a thread's changed model to its conversation, and the cleared one",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          asDevice,
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.when(
+            new SetModel({ threadId: T1, model: Option.some(SONNET) })
+          ),
+          committed(t1, new ModelChanged({ model: Option.some(SONNET) })),
+          Story.when(new SetModel({ threadId: T1, model: Option.none() })),
+          committed(t1, new ModelChanged({ model: Option.none() }))
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports.callsOf("SetModel").map((call) => call.choice)
+        ).toStrictEqual([
+          { threadId: T1, lineage: Option.none(), model: Option.some(SONNET) },
+          { threadId: T1, lineage: Option.none(), model: Option.none() },
+        ]);
+      })
+  );
+
+  it.effect("leaves a thread a peer brain runs on that brain's model", () =>
+    Effect.gen(function* () {
+      const { story, ports } = cairnStory({ placements: [[T1, PEER]] });
+
+      yield* story(
+        asDevice,
+        Story.given(t1, ...launchedHistory(launchT1)),
+        Story.when(new SetModel({ threadId: T1, model: Option.some(SONNET) })),
+        committed(t1, new ModelChanged({ model: Option.some(SONNET) }))
+      ).pipe(withFrozenClock);
+
+      expect(ports.callsOf("SetModel")).toStrictEqual([]);
+    })
   );
 });
 

@@ -21,6 +21,10 @@ import { LaunchProjectThreadDecision } from "./decisions/LaunchProjectThread.ts"
 import { LaunchScratchThreadDecision } from "./decisions/LaunchScratchThread.ts";
 import { RefreshProjectThreadDecision } from "./decisions/RefreshProjectThread.ts";
 import { UnarchiveProjectThreadDecision } from "./decisions/UnarchiveProjectThread.ts";
+import {
+  ApplyModelChange,
+  ApplyModelChangeLive,
+} from "./policies/ApplyModelChange.ts";
 import { BriefExpiry, BriefExpiryLive } from "./policies/BriefExpiry.ts";
 import {
   DeliverApprovalSignal,
@@ -133,6 +137,7 @@ export class Cairn extends Domain.Model("Cairn", {
     StartSubagentOnLaunch,
     SettleSubagentOnRunSettled,
     DeliverApprovalSignal,
+    ApplyModelChange,
     ExecuteStop,
     ExecuteWorkflowStop,
     EscalateOpenQuestions,
@@ -152,6 +157,7 @@ export const CairnHandlers = Layer.mergeAll(
   SettleSubagentLive,
   SettleSubagentOnRunSettledLive,
   DeliverApprovalSignalLive,
+  ApplyModelChangeLive,
   ExecuteStopLive,
   ExecuteWorkflowStopLive,
   EscalateOpenQuestionsLive,

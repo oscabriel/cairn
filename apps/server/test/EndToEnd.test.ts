@@ -36,6 +36,7 @@ import type {
   Workspace,
 } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
+import { durable } from "@cairn/harness/pi/Durable";
 import { WRITE_FILE } from "@cairn/harness/tools/CodingTools";
 import { NOTE_ENTRY_KIND } from "@cairn/harness/transcript/TranscriptProjection";
 import { NodeServices } from "@effect/platform-node";
@@ -85,6 +86,8 @@ import { tempDir, testLimit } from "./TestKit.ts";
 const E2E_LIMIT = testLimit(120_000);
 
 const PEER_MODEL = ModelSpec.make("faux/faux-peer");
+
+const CHANGED_MODEL = ModelSpec.make("faux/faux-2:high");
 
 const OPENROUTER_KEY = "sk-or-v1-e2e0123456789abcdef0123456789abcdef";
 
@@ -489,6 +492,101 @@ describe("Cairn end to end", () => {
           activity: thread.run.activity,
           named: Option.isSome(thread.model),
         }).toStrictEqual({ asked: 202, activity: "idle", named: false });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
+    "changes a started thread's model and runs its next turn on that model and thinking level",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-model-");
+        const root = path.join(dir, "project");
+        const ids = {
+          projectId: ProjectId.make("p-e2e-model"),
+          threadId: ThreadId.make("t-e2e-model"),
+        };
+
+        mkdirSync(root);
+
+        const brain = yield* bootBrain({
+          dataDir: path.join(dir, "brain"),
+          fauxModels: ["faux-1", "faux-2"],
+        });
+        const device = yield* pairDevice(brain, "Model laptop");
+
+        yield* withApi(brain, device.token, (api) =>
+          Effect.gen(function* () {
+            yield* addProjectThread(api, ids, root);
+
+            return yield* eventually(
+              "the thread to launch",
+              detailOf(api, ids.threadId),
+              (detail) =>
+                Option.exists(threadOf(detail), (thread) => thread.launched)
+            );
+          })
+        );
+        yield* harnessIdle(brain, ids.threadId);
+
+        const asked: Array<ReadonlyArray<string | undefined>> = [];
+
+        Option.map(brain.faux, (handle) => {
+          handle.setResponses([
+            (_context, options, _state, model) => {
+              asked.push([model.id, options?.reasoning]);
+
+              return textTurn("Answered on the changed model.");
+            },
+          ]);
+        });
+        yield* withApi(brain, device.token, (api) =>
+          api.SetModel({
+            threadId: ids.threadId,
+            model: Option.some(CHANGED_MODEL),
+          })
+        );
+
+        const conversationId = yield* brain.pi.conversationOf(ids.threadId);
+
+        yield* eventually(
+          "the conversation to take the changed model",
+          durable("agent", async (context) => {
+            const handle = await brain.pi.harness.conversation(
+              conversationId,
+              context
+            );
+            const agent = await handle?.agent(context);
+
+            return agent?.model?.modelId;
+          }),
+          (modelId) => modelId === "faux-2"
+        );
+
+        const sent = yield* postJson(
+          `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
+          { text: "Which model are you?" },
+          bearer(device.token)
+        );
+        const answered = yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the turn on the changed model to settle with spend",
+            detailOf(api, ids.threadId),
+            settledWithSpend
+          )
+        );
+
+        yield* brain.stop;
+
+        expect({
+          sent: sent.status,
+          model: Option.flatMap(threadOf(answered), (thread) => thread.model),
+          asked,
+        }).toStrictEqual({
+          sent: 202,
+          model: Option.some(CHANGED_MODEL),
+          asked: [["faux-2", "high"]],
+        });
       }).pipe(Effect.scoped),
     E2E_LIMIT
   );

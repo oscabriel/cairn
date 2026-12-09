@@ -1,3 +1,4 @@
+import { ThinkingLevel } from "@cairn/domain/Types";
 import type { ModelSpec } from "@cairn/domain/Types";
 import type { Models } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai";
@@ -25,6 +26,18 @@ export const modelRefOfSpec = (spec: string): Option.Option<ModelRef> =>
       groups.provider === undefined || groups.model === undefined
         ? Option.none()
         : Option.some({ provider: groups.provider, modelId: groups.model })
+  );
+
+const LEVEL_PATTERN = /:(?<level>off|minimal|low|medium|high|xhigh|max)$/u;
+
+const isThinkingLevel = Schema.is(ThinkingLevel);
+
+export const thinkingLevelOfSpec = (
+  spec: string
+): Option.Option<ThinkingLevel> =>
+  Option.filter(
+    Option.fromNullishOr(LEVEL_PATTERN.exec(spec)?.groups?.level),
+    isThinkingLevel
   );
 
 const gathered = async <A>(

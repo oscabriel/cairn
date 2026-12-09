@@ -204,6 +204,7 @@ describe("Prove.report on the aggregates", () => {
           RequestLaunch: "NotTranslated",
           MarkLaunched: "Proved",
           RenameThread: "Proved",
+          SetModel: "Proved",
           SetPermissions: "Proved",
           SetBudget: "NotTranslated",
           RecordRunState: "Unknown",

@@ -13,6 +13,7 @@ import { AccountId, ApprovalId, RunId } from "@cairn/domain/Ids";
 import { HarnessFailed } from "@cairn/domain/Ports";
 import { ModelSpec } from "@cairn/domain/Types";
 import { fauxProvider } from "@earendil-works/pi-ai";
+import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -28,6 +29,7 @@ import {
 } from "effect";
 
 import { AgentDir } from "../src/context/ContextSections.ts";
+import { durable } from "../src/pi/Durable.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
 import {
   freshLiveCursor,
@@ -135,6 +137,88 @@ describe("PiHarness", () => {
       assert.strictEqual(first, second);
       assert.strictEqual(yield* pi.conversationOf(threadId), first);
     }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "asks the model and thinking level a thread names, changes to and falls back on",
+    () =>
+      Effect.gen(function* () {
+        const faux = fauxProvider({
+          models: [
+            { id: "faux-1", reasoning: true },
+            { id: "faux-2", reasoning: true },
+          ],
+        });
+        const kit = yield* startKit({ faux });
+        const { pi } = yield* kit.current;
+        const parent = thread("thr_model_parent");
+        const child = thread("thr_model_child");
+        const lineage = Option.some({
+          parentThreadId: parent,
+          rootThreadId: parent,
+          relation: "subagent" as const,
+        });
+        const asked: Array<ReadonlyArray<string | undefined>> = [];
+        const answer: FauxResponseFactory = (
+          _context,
+          options,
+          _state,
+          model
+        ) => {
+          asked.push([model.id, options?.reasoning]);
+
+          return textTurn("done");
+        };
+
+        yield* pi.createConversation({
+          ...specOf(parent, kit.dir),
+          model: Option.some(ModelSpec.make("faux/faux-1:high")),
+        });
+        yield* pi.createConversation({
+          ...specOf(child, kit.dir),
+          lineage,
+          model: Option.none(),
+        });
+        faux.setResponses([answer, answer, answer, answer]);
+        yield* runTurn(pi, child, "req_1", "inherit");
+        yield* pi.setModel({
+          threadId: child,
+          lineage,
+          model: Option.some(ModelSpec.make("faux/faux-2:low")),
+        });
+        yield* runTurn(pi, child, "req_2", "named");
+        yield* pi.setModel({
+          threadId: child,
+          lineage,
+          model: Option.some(ModelSpec.make("faux/faux-2")),
+        });
+        yield* runTurn(pi, child, "req_3", "no level");
+        yield* pi.setModel({ threadId: child, lineage, model: Option.none() });
+        yield* runTurn(pi, child, "req_4", "cleared");
+        yield* pi.setModel({
+          threadId: child,
+          lineage,
+          model: Option.some(ModelSpec.make("faux/faux-gone:low")),
+        });
+
+        const conversationId = yield* pi.conversationOf(child);
+        const stated = yield* durable("agent", async (context) => {
+          const handle = await pi.harness.conversation(conversationId, context);
+
+          return await handle?.agent(context);
+        });
+
+        assert.deepStrictEqual(asked, [
+          ["faux-1", "high"],
+          ["faux-2", "low"],
+          ["faux-2", undefined],
+          ["faux-1", "high"],
+        ]);
+        assert.deepStrictEqual(
+          [stated?.model, stated?.thinkingLevel],
+          [{ provider: "faux", modelId: "faux-gone" }, "low"]
+        );
+      }).pipe(Effect.scoped)
   );
 
   it.effect("compacts a conversation into a summary entry", () =>

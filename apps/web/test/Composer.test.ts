@@ -1,5 +1,6 @@
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
+import { ModelSpec } from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Component } from "effect/ui";
@@ -7,6 +8,10 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
+import {
+  ModelPickerEvents,
+  ModelPickerNoDeps,
+} from "../src/features/models/ModelPicker.ts";
 import { scratchShortcutHint } from "../src/features/shell/ShellFrame.ts";
 import {
   ComposerEvents,
@@ -24,6 +29,8 @@ const PROJECT = ProjectId.make("project-garden");
 
 const LAUNCHED = ThreadId.make("thread-first");
 
+const OPUS_HIGH = ModelSpec.make("claude-bridge/claude-opus-4-6:high");
+
 const FIRST_MESSAGE = "Plan the raised beds";
 
 const message = HtmlLocator.role("textbox", { name: "Message" });
@@ -35,7 +42,6 @@ const composerProps = (target: ComposerTarget) =>
     brainId: BRAIN_A,
     target,
     sendShortcut: "enter",
-    modelLabel: "Default model",
     workspaceLabel: "Project checkout",
     placeholder: "Describe the work",
     history: [],
@@ -43,6 +49,7 @@ const composerProps = (target: ComposerTarget) =>
 
 const THREAD_TARGET = ComposerTarget.Thread({
   threadId: THREAD,
+  model: Option.none(),
   permissions: { mode: "auto", allow: [] },
   modeCeiling: "full-access",
   working: false,
@@ -51,6 +58,7 @@ const THREAD_TARGET = ComposerTarget.Thread({
 
 const WORKING_TARGET = ComposerTarget.Thread({
   threadId: THREAD,
+  model: Option.none(),
   permissions: { mode: "auto", allow: [] },
   modeCeiling: "full-access",
   working: true,
@@ -241,6 +249,7 @@ describe("the composer", () => {
         composerProps(
           ComposerTarget.Thread({
             threadId: THREAD,
+            model: Option.none(),
             permissions: { mode: "auto", allow: [] },
             modeCeiling: "full-access",
             working: false,
@@ -274,12 +283,48 @@ describe("the composer", () => {
     );
   });
 
+  it.effect(
+    "changes a started thread's model, and clears it back to the default",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          ComposerNoDeps,
+          composerProps(THREAD_TARGET)
+        );
+
+        s.childEmit(
+          ModelPickerNoDeps,
+          `model:${THREAD}`,
+          ModelPickerEvents.Selected({ spec: Option.some(OPUS_HIGH) })
+        ).expectExact(CairnUi.SetModel);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: { threadId: THREAD, model: Option.some(OPUS_HIGH) },
+        });
+
+        s.resolve(CairnUi.SetModel, RECEIPT)
+          .childEmit(
+            ModelPickerNoDeps,
+            `model:${THREAD}`,
+            ModelPickerEvents.Selected({ spec: Option.none() })
+          )
+          .expectExact(CairnUi.SetModel);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: { threadId: THREAD, model: Option.none() },
+        });
+
+        s.resolve(CairnUi.SetModel, RECEIPT);
+      })
+  );
+
   it.effect("steers a working thread between the model's steps", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ComposerNoDeps, {
         ...composerProps(
           ComposerTarget.Thread({
             threadId: THREAD,
+            model: Option.none(),
             permissions: { mode: "auto", allow: [] },
             modeCeiling: "full-access",
             working: true,

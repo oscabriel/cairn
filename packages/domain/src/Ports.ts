@@ -76,6 +76,7 @@ export class WorkspacePort extends Context.Service<
 
 export const HarnessOperation = Schema.Literals([
   "open",
+  "model",
   "submit",
   "signal",
   "abort",
@@ -102,6 +103,14 @@ export const ConversationSpec = Schema.Struct({
 });
 
 export type ConversationSpec = typeof ConversationSpec.Type;
+
+export const ModelChoice = Schema.Struct({
+  threadId: ThreadId,
+  lineage: Schema.OptionFromNullOr(ThreadLineage),
+  model: Schema.OptionFromNullOr(ModelSpec),
+});
+
+export type ModelChoice = typeof ModelChoice.Type;
 
 export const TurnKind = Schema.Literals(["initial", "follow_up"]);
 
@@ -194,6 +203,7 @@ export class PiHarnessPort extends Context.Service<
   PiHarnessPort,
   {
     open(spec: ConversationSpec): Effect.Effect<void, HarnessFailed>;
+    setModel(choice: ModelChoice): Effect.Effect<void, HarnessFailed>;
     submitTurn(request: TurnRequest): Effect.Effect<void, HarnessFailed>;
     signalApproval(
       request: ApprovalSignalRequest

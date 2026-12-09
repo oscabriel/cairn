@@ -1152,6 +1152,7 @@ const footerOf = (
                   brainId: props.brainId,
                   target: ComposerTarget.Thread({
                     threadId: props.threadId,
+                    model: shown.model,
                     permissions: shown.permissions,
                     modeCeiling: shown.modeCeiling,
                     working:
@@ -1160,7 +1161,6 @@ const footerOf = (
                     stopRequested: shown.stopRequested,
                   }),
                   sendShortcut: props.sendShortcut,
-                  modelLabel: titleOr(shown.model, "Default model"),
                   workspaceLabel: workspaceLabel(shown),
                   placeholder: "Write to this thread",
                   history,

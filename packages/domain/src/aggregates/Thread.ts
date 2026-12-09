@@ -107,6 +107,10 @@ export class ThreadRenamed extends Domain.Event("ThreadRenamed", {
   title: Title,
 }) {}
 
+export class ModelChanged extends Domain.Event("ModelChanged", {
+  model: Schema.OptionFromNullOr(ModelSpec),
+}) {}
+
 export class PermissionsChanged extends Domain.Event("PermissionsChanged", {
   permissions: Permissions,
 }) {}
@@ -200,6 +204,13 @@ export class RenameThread extends Domain.Command("RenameThread", {
   middleware: [AuthMiddleware],
   input: { threadId: ThreadId, title: Title },
   events: [ThreadRenamed],
+  rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
+}) {}
+
+export class SetModel extends Domain.Command("SetModel", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId, model: Schema.OptionFromNullOr(ModelSpec) },
+  events: [ModelChanged],
   rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
 }) {}
 
@@ -416,6 +427,7 @@ export class Thread extends Domain.Aggregate(
       RequestLaunch,
       MarkLaunched,
       RenameThread,
+      SetModel,
       SetPermissions,
       SetBudget,
       RecordRunState,
@@ -486,6 +498,19 @@ export class Thread extends Domain.Aggregate(
             : [new ThreadRenamed({ title: command.title })];
         }
       ),
+      SetModel: Effect.fn("Thread.SetModel")(function* (thread, command) {
+        const live = liveThread(thread, command.threadId);
+
+        if (live._tag !== "Thread") {
+          return yield* live;
+        }
+
+        yield* commandThreadFrom(live.origin);
+
+        return Option.getOrNull(live.model) === Option.getOrNull(command.model)
+          ? []
+          : [new ModelChanged({ model: command.model })];
+      }),
       SetPermissions: Effect.fn("Thread.SetPermissions")(
         function* (thread, command) {
           const live = liveThread(thread, command.threadId);
@@ -599,6 +624,8 @@ export class Thread extends Domain.Aggregate(
         thread._tag === "Thread"
           ? { ...thread, title: Option.some(event.title) }
           : thread,
+      ModelChanged: (thread, event) =>
+        thread._tag === "Thread" ? { ...thread, model: event.model } : thread,
       PermissionsChanged: (thread, event) =>
         thread._tag === "Thread"
           ? { ...thread, permissions: event.permissions }

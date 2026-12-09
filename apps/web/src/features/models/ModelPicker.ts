@@ -33,7 +33,6 @@ export const ModelPickerProps = Schema.Struct({
   showThinking: Schema.Boolean,
   excludeBridge: Schema.Boolean,
   allowClear: Schema.Boolean,
-  readOnlyNote: Schema.Option(Schema.String),
 });
 
 export type ModelPickerProps = typeof ModelPickerProps.Type;
@@ -141,20 +140,12 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
     Closed: ($) => $.evolve({ open: false, query: "" }),
     PickedProvider: ($, { provider }) => $.evolve({ providerFilter: provider }),
     UpdatedQuery: ($, { text }) => $.evolve({ query: text }),
-    PickedModel: ($, { spec }) => {
-      if (Option.isSome($.props.readOnlyNote)) {
-        return $.evolve({ open: false, query: "" });
-      }
-
-      return $.evolve({ open: false, query: "" }).emit(
+    PickedModel: ($, { spec }) =>
+      $.evolve({ open: false, query: "" }).emit(
         ModelPickerEvents.Selected({ spec })
-      );
-    },
+      ),
     PickedThinking: ($, { level }) => {
-      if (
-        Option.isSome($.props.readOnlyNote) ||
-        Option.isNone($.props.selected)
-      ) {
+      if (Option.isNone($.props.selected)) {
         return $.model;
       }
 
@@ -204,8 +195,6 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
         })
         .map((spec) => ({ provider, spec, parsed: parseModelSpec(spec) }))
     );
-
-    const readOnly = Option.isSome(props.readOnlyNote);
 
     const trigger = h.button
       .attrs({
@@ -261,20 +250,13 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
         })
         .class(
           classNames(
-            "cairn-popover absolute z-[51] w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-(--radius-large) bg-surface-overlay text-ink-1 shadow-(--elevation-3)",
+            "cairn-popover absolute z-[51] w-[min(24rem,calc(100vw-4rem))] overflow-hidden rounded-(--radius-large) bg-surface-overlay text-ink-1 shadow-(--elevation-3)",
             props.placement === "up"
               ? "bottom-[calc(100%+8px)] left-0 origin-bottom-left"
               : "top-[calc(100%+6px)] right-0 origin-top-right"
           )
         )
         .children(
-          Option.isSome(props.readOnlyNote) &&
-            h.div
-              .class(
-                "border-b border-stroke-1 bg-select-1 px-3 py-2 text-ink-2",
-                TYPE.micro
-              )
-              .children(props.readOnlyNote.value),
           h.div.class("grid min-h-48 grid-cols-[42px_minmax(0,1fr)]").children(
             h.div
               .attrs({
@@ -366,7 +348,6 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
                 .class("flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1.5")
                 .children(
                   props.allowClear &&
-                    !readOnly &&
                     trimmedQuery === "" &&
                     h.button
                       .attrs({
@@ -416,7 +397,6 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
                             type: "button",
                             "data-slot": "model-option",
                             "data-model": spec,
-                            disabled: readOnly ? "" : undefined,
                           })
                           .class(
                             classNames(
@@ -425,8 +405,7 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
                               FEEDBACK_MOTION,
                               isSelected
                                 ? "bg-select-3 text-ink-1"
-                                : "text-ink-1 hover:bg-select-1",
-                              readOnly && "cursor-default opacity-80"
+                                : "text-ink-1 hover:bg-select-1"
                             )
                           )
                           .on(
@@ -463,7 +442,6 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
             )
           ),
           props.showThinking &&
-            !readOnly &&
             Option.isSome(props.selected) &&
             h.div
               .class(

@@ -49,6 +49,7 @@ import {
 export const ComposerTarget = UiSchema.TaggedEnum({
   Thread: {
     threadId: ThreadId,
+    model: Schema.Option(ModelSpec),
     permissions: Permissions,
     modeCeiling: PermissionMode,
     working: Schema.Boolean,
@@ -101,7 +102,6 @@ export const ComposerProps = Schema.Struct({
   brainId: BrainId,
   target: ComposerTarget,
   sendShortcut: SendShortcut,
-  modelLabel: Schema.String,
   workspaceLabel: Schema.String,
   placeholder: Schema.String,
   history: Schema.Array(Schema.String),
@@ -399,6 +399,28 @@ const handleMode = ComposerDef.update("PickedMode", ($, { value }) => {
   );
 });
 
+const handleModel = ComposerDef.update("PickedModel", ($, { spec }) => {
+  const { target } = $.props;
+
+  if (target._tag === "Hero") {
+    return $.evolve({ heroModel: spec });
+  }
+
+  return $.evolve({ error: Option.none() }).run(
+    CairnUi.SetModel.make({
+      input: { threadId: target.threadId, model: spec },
+    }).pipe(
+      Command.match({
+        onSuccess: () => ComposerMessage.SucceededChange(),
+        onFailure: (failure) =>
+          ComposerMessage.FailedChange({
+            reason: commandFailureText(failure),
+          }),
+      })
+    )
+  );
+});
+
 const handleStop = ComposerDef.update("ClickedStop", ($) => {
   const { target } = $.props;
 
@@ -582,23 +604,7 @@ const STEER_KEY: Readonly<Record<SendShortcut, string>> = {
   "mod-enter": "Ctrl+Shift+Enter or Cmd+Shift+Enter",
 };
 
-const isModelSpec = Schema.is(ModelSpec);
-
-const selectedModelOf = (
-  target: ComposerTarget,
-  heroModel: Option.Option<ModelSpec>,
-  modelLabel: string
-): Option.Option<string> => {
-  if (target._tag === "Hero") {
-    return heroModel;
-  }
-
-  if (isModelSpec(modelLabel)) {
-    return Option.some(modelLabel);
-  }
-
-  return Option.none();
-};
+const DEFAULT_MODEL_LABEL = "Default model";
 
 const listedCommands = <E>(
   result: AsyncResult.AsyncResult<
@@ -775,7 +781,7 @@ export const ComposerNoDeps = ComposerDef.make({
     DismissedMenu: ($) => $.evolve({ menuDismissed: true }),
     MintedRequest: proceed,
     PickedMode: handleMode,
-    PickedModel: ($, { spec }) => $.evolve({ heroModel: spec }),
+    PickedModel: handleModel,
     ClickedStop: handleStop,
     MintedThread: handleMinted,
     LaunchedThread: handleLaunched,
@@ -805,11 +811,8 @@ export const ComposerNoDeps = ComposerDef.make({
         ? modesUnder(target.modeCeiling)
         : PERMISSION_MODES;
     const working = target._tag === "Thread" && target.working;
-    const selectedModel = selectedModelOf(
-      target,
-      model.heroModel,
-      h.props.modelLabel
-    );
+    const selectedModel =
+      target._tag === "Thread" ? target.model : model.heroModel;
     const menuId = `composer-commands-${scope}`;
     const menuCommands = menuCommandsOf(
       model,
@@ -888,18 +891,12 @@ export const ComposerNoDeps = ComposerDef.make({
                 key: `model:${scope}`,
                 props: {
                   selected: selectedModel,
-                  fallbackLabel: h.props.modelLabel,
+                  fallbackLabel: DEFAULT_MODEL_LABEL,
                   triggerLabel: "Choose model",
                   placement: "up",
                   showThinking: true,
                   excludeBridge: false,
-                  allowClear: target._tag === "Hero",
-                  readOnlyNote:
-                    target._tag === "Thread"
-                      ? Option.some(
-                          "A thread keeps its model once started. Refresh the project thread or change Default model in Settings."
-                        )
-                      : Option.none(),
+                  allowClear: true,
                 },
                 onEmit: {
                   Selected: ({ spec }) => ComposerMessage.PickedModel({ spec }),

@@ -30,6 +30,7 @@ import type {
   DoneWhenCheck,
   DoneWhenRequest,
   ModelAvailability,
+  ModelChoice,
   NoteDelivery,
   PeerLaunch,
   PeerSettlement,
@@ -59,6 +60,7 @@ export type PortCall =
       readonly scope: AbortScope;
     }
   | { readonly _tag: "Note"; readonly delivery: NoteDelivery }
+  | { readonly _tag: "SetModel"; readonly choice: ModelChoice }
   | { readonly _tag: "DoneWhen"; readonly request: DoneWhenRequest }
   | { readonly _tag: "Placement"; readonly threadId: ThreadId }
   | { readonly _tag: "PeerLaunch"; readonly request: PeerLaunch }
@@ -192,6 +194,7 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
                 })
               )
             ),
+          setModel: (choice) => record({ _tag: "SetModel", choice }),
           submitTurn: (request) => record({ _tag: "Submit", request }),
           signalApproval: (request) =>
             Effect.gen(function* () {

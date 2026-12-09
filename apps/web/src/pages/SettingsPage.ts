@@ -901,7 +901,6 @@ const brainModelRow = (
           showThinking: false,
           excludeBridge,
           allowClear: true,
-          readOnlyNote: Option.none(),
         },
         onEmit: {
           Selected: ({ spec }) =>

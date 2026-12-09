@@ -17,6 +17,7 @@ export class CairnApi extends Domain.Api(
       "LaunchScratchThread",
       "RequestLaunch",
       "RenameThread",
+      "SetModel",
       "SetPermissions",
       "SetBudget",
       "RequestStop",

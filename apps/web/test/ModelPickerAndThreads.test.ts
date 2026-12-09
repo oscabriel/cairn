@@ -152,7 +152,6 @@ describe("the model picker", () => {
           showThinking: true,
           excludeBridge: false,
           allowClear: true,
-          readOnlyNote: Option.none(),
         });
 
         s.loaded("settings", viewOf(settingsWithProviders))
@@ -186,7 +185,6 @@ describe("the model picker", () => {
         showThinking: true,
         excludeBridge: false,
         allowClear: false,
-        readOnlyNote: Option.none(),
       });
 
       s.loaded("settings", viewOf(settingsWithProviders))
@@ -212,7 +210,6 @@ describe("the model picker", () => {
         showThinking: false,
         excludeBridge: true,
         allowClear: true,
-        readOnlyNote: Option.none(),
       });
 
       s.loaded("settings", viewOf(settingsWithProviders))

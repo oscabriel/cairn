@@ -27,6 +27,11 @@ export class ThreadIndexView extends Domain.View(
           ...envelope,
           id: source.id,
         }),
+      ModelChanged: (thread, event, { envelope, source }) =>
+        evolveThread.ModelChanged(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
       PermissionsChanged: (thread, event, { envelope, source }) =>
         evolveThread.PermissionsChanged(thread, event, {
           ...envelope,

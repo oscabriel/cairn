@@ -6,11 +6,16 @@ import type {
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
   ConversationSpec,
+  ModelChoice,
   NoteDelivery,
   RequestId,
   TurnRequest,
 } from "@cairn/domain/Ports";
-import type { ModelSpec, RunFailureClass } from "@cairn/domain/Types";
+import type {
+  ModelSpec,
+  RunFailureClass,
+  ThinkingLevel,
+} from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
@@ -76,7 +81,11 @@ import { durable, durableRunner } from "./Durable.ts";
 import type { PiDurableError } from "./Durable.ts";
 import { HarnessExtensions, orderExtensions } from "./ExtensionOrder.ts";
 import type { ModelUnresolved } from "./HarnessModels.ts";
-import { HarnessModels } from "./HarnessModels.ts";
+import {
+  HarnessModels,
+  modelRefOfSpec,
+  thinkingLevelOfSpec,
+} from "./HarnessModels.ts";
 import { piConversationId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
 import { ThreadDoc } from "./ThreadDoc.ts";
@@ -148,6 +157,18 @@ const unopened = (threadId: ThreadId) =>
     threadId,
     message: `Thread ${threadId} has no conversation on this brain. Open it first.`,
   });
+
+interface ChosenModel {
+  readonly model: ModelRef;
+  readonly thinkingLevel: Option.Option<ThinkingLevel>;
+}
+
+const modelChange = (chosen: ChosenModel) => ({
+  model: chosen.model,
+  thinkingLevel: Option.getOrNull(chosen.thinkingLevel),
+});
+
+const NO_MODEL = { model: null, thinkingLevel: null };
 
 const permissionsState = (spec: ConversationSpec) => ({
   mode: spec.permissions.mode,
@@ -400,6 +421,7 @@ export class PiHarness extends Context.Service<
     conversationOf(
       threadId: ThreadId
     ): Effect.Effect<ConversationId, ThreadNotOpen | PiDurableError>;
+    setModel(choice: ModelChoice): Effect.Effect<void, PiHarnessError>;
     submitTurn(
       request: TurnRequest
     ): Effect.Effect<SubmittedTurn, ThreadNotOpen | PiDurableError>;
@@ -558,18 +580,18 @@ export class PiHarness extends Context.Service<
       });
 
       const parentModel = Effect.fn("PiHarness.parentModel")(function* (
-        spec: ConversationSpec
+        lineage: ModelChoice["lineage"]
       ) {
-        if (Option.isNone(spec.lineage)) {
-          return Option.none<ModelRef>();
+        if (Option.isNone(lineage)) {
+          return Option.none<ChosenModel>();
         }
 
         const parent = yield* Effect.option(
-          handleOf(spec.lineage.value.parentThreadId)
+          handleOf(lineage.value.parentThreadId)
         );
 
         if (Option.isNone(parent)) {
-          return Option.none<ModelRef>();
+          return Option.none<ChosenModel>();
         }
 
         const agent = yield* durable(
@@ -577,17 +599,54 @@ export class PiHarness extends Context.Service<
           async (context) => await parent.value.agent(context)
         );
 
-        return Option.fromUndefinedOr(agent.model);
+        return Option.map(
+          Option.fromUndefinedOr(agent.model),
+          (model): ChosenModel => ({
+            model,
+            thinkingLevel: Option.some(agent.thinkingLevel),
+          })
+        );
       });
 
+      const namedModel = Effect.fnUntraced(function* (spec: ModelSpec) {
+        const chosen: ChosenModel = {
+          model: yield* models.modelRef(spec),
+          thinkingLevel: thinkingLevelOfSpec(spec),
+        };
+
+        return chosen;
+      });
+
+      const statedModel = (spec: ModelSpec) =>
+        namedModel(spec).pipe(
+          Effect.catchTag("ModelUnresolved", (refused) =>
+            Option.match(modelRefOfSpec(spec), {
+              onNone: () => Effect.fail(refused),
+              onSome: (model) =>
+                Effect.logWarning(
+                  "a thread changed to a model that does not resolve; its next run fails on that model"
+                ).pipe(
+                  Effect.annotateLogs({ spec, reason: refused.reason }),
+                  Effect.as<ChosenModel>({
+                    model,
+                    thinkingLevel: thinkingLevelOfSpec(spec),
+                  })
+                ),
+            })
+          )
+        );
+
       const modelOf = Effect.fn("PiHarness.modelOf")(function* (
-        spec: ConversationSpec
+        choice: Pick<ModelChoice, "lineage" | "model">,
+        resolve: (
+          spec: ModelSpec
+        ) => Effect.Effect<ChosenModel, ModelUnresolved> = namedModel
       ) {
-        if (Option.isSome(spec.model)) {
-          return Option.some(yield* models.modelRef(spec.model.value));
+        if (Option.isSome(choice.model)) {
+          return Option.some(yield* resolve(choice.model.value));
         }
 
-        const inherited = yield* parentModel(spec);
+        const inherited = yield* parentModel(choice.lineage);
 
         if (Option.isSome(inherited)) {
           return inherited;
@@ -596,10 +655,27 @@ export class PiHarness extends Context.Service<
         const fallback = yield* defaultModel;
 
         if (Option.isSome(fallback)) {
-          return Option.some(yield* models.modelRef(fallback.value));
+          return Option.some(yield* resolve(fallback.value));
         }
 
-        return Option.none<ModelRef>();
+        return Option.none<ChosenModel>();
+      });
+
+      const setModel = Effect.fn("PiHarness.setModel")(function* (
+        choice: ModelChoice
+      ) {
+        const handle = yield* handleOf(choice.threadId);
+        const chosen = yield* modelOf(choice, statedModel);
+
+        yield* durable("set-model", async (context) => {
+          await handle.configure(
+            Option.match(chosen, {
+              onNone: () => NO_MODEL,
+              onSome: modelChange,
+            }),
+            context
+          );
+        });
       });
 
       const rebind = (conversationId: ConversationId, spec: ConversationSpec) =>
@@ -633,7 +709,7 @@ export class PiHarness extends Context.Service<
                   agent: {
                     ...Option.match(model, {
                       onNone: () => ({}),
-                      onSome: (ref) => ({ model: ref }),
+                      onSome: modelChange,
                     }),
                     ...Option.match(cwd, {
                       onNone: () => ({}),
@@ -836,8 +912,8 @@ export class PiHarness extends Context.Service<
           }
 
           const model = Option.isSome(spec.model)
-            ? Option.some(yield* models.modelRef(spec.model.value))
-            : Option.none<ModelRef>();
+            ? Option.some(yield* namedModel(spec.model.value))
+            : Option.none<ChosenModel>();
           const cwd = cwdOf(spec);
           const forked = yield* durable(
             "fork",
@@ -849,7 +925,7 @@ export class PiHarness extends Context.Service<
                   agent: {
                     ...Option.match(model, {
                       onNone: () => ({}),
-                      onSome: (ref) => ({ model: ref }),
+                      onSome: modelChange,
                     }),
                     ...Option.match(cwd, {
                       onNone: () => ({}),
@@ -980,6 +1056,7 @@ export class PiHarness extends Context.Service<
         guard,
         primeModels: models.prime,
         createConversation,
+        setModel,
         conversationOf,
         submitTurn,
         listCommands,
@@ -1042,6 +1119,10 @@ export class PiHarness extends Context.Service<
               Effect.asVoid,
               Effect.mapError(failedWith(spec.threadId, "open"))
             ),
+        setModel: (choice) =>
+          pi
+            .setModel(choice)
+            .pipe(Effect.mapError(failedWith(choice.threadId, "model"))),
         submitTurn: (request) =>
           pi
             .submitTurn(request)

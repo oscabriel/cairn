@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import { Layer } from "effect";
 
 import { Approval } from "./aggregates/Approval.ts";
+import { Attachment } from "./aggregates/Attachment.ts";
 import { Capacity } from "./aggregates/Capacity.ts";
 import { Device } from "./aggregates/Device.ts";
 import { Goal } from "./aggregates/Goal.ts";
@@ -26,6 +27,10 @@ import {
   ApplyModelChangeLive,
 } from "./policies/ApplyModelChange.ts";
 import { BriefExpiry, BriefExpiryLive } from "./policies/BriefExpiry.ts";
+import {
+  DeleteDiscardedAttachment,
+  DeleteDiscardedAttachmentLive,
+} from "./policies/DeleteDiscardedAttachment.ts";
 import {
   DeliverApprovalSignal,
   DeliverApprovalSignalLive,
@@ -105,6 +110,7 @@ export class Cairn extends Domain.Model("Cairn", {
     ProviderAccount,
     Device,
     PeerBrain,
+    Attachment,
   ],
   decisions: [
     AnswerToolApprovalDecision,
@@ -145,6 +151,7 @@ export class Cairn extends Domain.Model("Cairn", {
     LaunchRunWatcher,
     BriefExpiry,
     PushNotifier,
+    DeleteDiscardedAttachment,
   ],
   sagas: [LaunchThread, StartSubagent, SettleSubagent],
 }) {}
@@ -165,6 +172,7 @@ export const CairnHandlers = Layer.mergeAll(
   LaunchRunWatcherLive,
   BriefExpiryLive,
   PushNotifierLive,
+  DeleteDiscardedAttachmentLive,
   ThreadDetailViewLive,
   GoalPanelViewLive,
   WorkflowStepsViewLive,

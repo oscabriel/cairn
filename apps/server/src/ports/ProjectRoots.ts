@@ -78,7 +78,9 @@ export class ProjectRoots extends Context.Service<
 
       return (spec: ConversationSpec): Option.Option<string> =>
         spec.workspace._tag === "ProjectCheckout"
-          ? roots.rootOf(spec.projectId)
+          ? Option.orElse(workspaceCwd(spec), () =>
+              roots.rootOf(spec.projectId)
+            )
           : workspaceCwd(spec);
     })
   );

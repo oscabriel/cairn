@@ -1,11 +1,14 @@
-import { Thread } from "@cairn/domain/aggregates/Thread";
-import type { ThreadState } from "@cairn/domain/aggregates/Thread";
-import type { Actor } from "@cairn/domain/Auth";
-import { mayCommandThreadFrom } from "@cairn/domain/CommandAccess";
-import { ThreadId } from "@cairn/domain/Ids";
+import {
+  Attachment,
+  ClaimAttachment,
+  isUnclaimedExpired,
+} from "@cairn/domain/aggregates/Attachment";
+import type { AttachmentState } from "@cairn/domain/aggregates/Attachment";
+import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
+import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { DisplayText } from "@cairn/domain/Types";
-import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
+import type { PreparedAttachment } from "@cairn/domain/Types";
 import { SlashCommandList } from "@cairn/harness/context/SlashCommands";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import type { PiHarnessError } from "@cairn/harness/pi/PiHarness";
@@ -18,6 +21,7 @@ import {
   TranscriptStream,
 } from "@cairn/harness/transcript/TranscriptStream";
 import {
+  DateTime,
   Duration,
   Effect,
   Option,
@@ -36,6 +40,7 @@ import { DomainAccess } from "../model/DomainAccess.ts";
 import { actorOf, requestOriginAllowed } from "./Guard.ts";
 import {
   forbidden,
+  isDeviceActor,
   isUpgrade,
   json,
   notFound,
@@ -43,7 +48,14 @@ import {
   readBody,
   refuse,
 } from "./Http.ts";
-import type { Request, Route, RouteEffect, RouteResult } from "./Http.ts";
+import type {
+  Request,
+  Response,
+  Route,
+  RouteEffect,
+  RouteResult,
+} from "./Http.ts";
+import { guardThreadWith } from "./ThreadAccess.ts";
 
 export const HISTORY_DEFAULT_LIMIT = 50;
 
@@ -56,8 +68,6 @@ export const OPENING_RETRY_SPACING = Duration.millis(100);
 
 export const OPENING_RETRY_TIMES = 100;
 
-export type ThreadVerdict = "allowed" | "forbidden" | "missing";
-
 export const IMAGE_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/entries\/(?<entryId>\d+)\/images\/(?<index>\d+)$/u;
 
@@ -66,10 +76,41 @@ export const TurnMode = Schema.Literals(["follow_up", "steer"]);
 export type TurnMode = typeof TurnMode.Type;
 
 export const MessageRequest = Schema.Struct({
-  text: DisplayText.check(Schema.isMinLength(1)),
+  text: DisplayText,
+  attachments: Schema.optionalKey(
+    Schema.Array(AttachmentId).check(
+      Schema.isMaxLength(MAX_ATTACHMENTS_PER_MESSAGE)
+    )
+  ),
   requestId: Schema.optionalKey(RequestId),
   mode: Schema.optionalKey(TurnMode),
 });
+
+export type MessageRequest = typeof MessageRequest.Type;
+
+export const UnavailableAttachment = Schema.Struct({
+  attachmentId: AttachmentId,
+  reason: Schema.Literals(["missing", "claimed_elsewhere"]),
+});
+
+export type UnavailableAttachment = typeof UnavailableAttachment.Type;
+
+const claimableBy =
+  (threadId: ThreadId, now: DateTime.Utc) =>
+  (
+    attachmentId: AttachmentId,
+    state: AttachmentState
+  ): Option.Option<UnavailableAttachment> => {
+    if (state._tag === "Claimed") {
+      return state.threadId === threadId
+        ? Option.none()
+        : Option.some({ attachmentId, reason: "claimed_elsewhere" });
+    }
+
+    return state._tag === "Pending" && !isUnclaimedExpired(state, now)
+      ? Option.none()
+      : Option.some({ attachmentId, reason: "missing" });
+  };
 
 const IMAGE_HEADERS: Readonly<Record<string, string>> = {
   "cache-control": "private, max-age=3600",
@@ -103,6 +144,8 @@ export const imageReplyOf = (mimeType: string): ImageReply => {
 
 const decodeBase64 = Schema.decodeUnknownOption(Schema.Uint8ArrayFromBase64);
 
+const encodeUnavailable = Schema.encodeSync(UnavailableAttachment);
+
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
 const encodeWindow = Schema.encodeEffect(TranscriptWindow);
@@ -122,13 +165,35 @@ const nonNegativeInt = (text: string): Option.Option<number> => {
 export const decodePathSegment = (raw: string): Option.Option<string> =>
   Option.liftThrowable(() => decodeURIComponent(raw))();
 
-export const verdictOf = (actor: Actor, state: ThreadState): ThreadVerdict => {
-  if (state._tag !== "Thread") {
-    return "missing";
-  }
+type Claimed = Result.Result<ReadonlyArray<PreparedAttachment>, Response>;
 
-  return mayCommandThreadFrom(actor, state.origin) ? "allowed" : "forbidden";
-};
+const claimedOk = (attachments: ReadonlyArray<PreparedAttachment>): Claimed =>
+  Result.succeed(attachments);
+
+const claimedRefused = (response: Response): Claimed => Result.fail(response);
+
+const submitted = (
+  submit: Effect.Effect<void, PiHarnessError>,
+  requestId: RequestId
+): RouteEffect =>
+  submit.pipe(
+    Effect.retry({
+      while: (error: PiHarnessError) => error._tag === "ThreadNotOpen",
+      schedule: Schedule.spaced(OPENING_RETRY_SPACING),
+      times: OPENING_RETRY_TIMES,
+    }),
+    Effect.map(() => json({ accepted: true, requestId }, 202)),
+    Effect.catchTag("ThreadNotOpen", () =>
+      Effect.succeed(
+        refuse(409, "thread_not_open", "This thread has not started yet.")
+      )
+    ),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("could not submit a message", cause).pipe(
+        Effect.as(refuse(500, "submit_failed"))
+      )
+    )
+  );
 
 export const makeTranscriptRoutes = Effect.gen(function* () {
   const gate = yield* AuthGate;
@@ -137,54 +202,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const transcripts = yield* TranscriptStream;
   const random = yield* SecureRandom.SecureRandom;
 
-  const fromAggregate = (actor: Actor, threadId: ThreadId) =>
-    access
-      .run(
-        Effect.gen(function* () {
-          const threads = yield* Thread;
-
-          return verdictOf(actor, yield* threads.get(threadId));
-        })
-      )
-      .pipe(Effect.orElseSucceed((): ThreadVerdict => "missing"));
-
-  const mayRead = (actor: Actor, threadId: ThreadId) =>
-    access
-      .run(
-        Effect.gen(function* () {
-          const threads = yield* ThreadIndexView;
-          const thread = yield* threads.get(Thread.ref(threadId));
-
-          return Option.match(thread, {
-            onNone: (): ThreadVerdict => "missing",
-            onSome: (state) => verdictOf(actor, state),
-          });
-        })
-      )
-      .pipe(
-        Effect.orElseSucceed((): ThreadVerdict => "missing"),
-        Effect.filterOrElse(
-          (verdict) => verdict !== "missing",
-          () => fromAggregate(actor, threadId)
-        )
-      );
-
-  const guardThread = (
-    actor: Actor,
-    threadId: ThreadId,
-    use: () => RouteEffect
-  ): RouteEffect =>
-    Effect.flatMap(mayRead(actor, threadId), (verdict) => {
-      if (verdict === "missing") {
-        return Effect.succeed(notFound());
-      }
-
-      return verdict === "forbidden"
-        ? Effect.succeed(
-            forbidden("This thread was not sent here by that peer.")
-          )
-        : use();
-    });
+  const guardThread = guardThreadWith(access);
 
   const history = (request: Request, threadId: ThreadId): RouteEffect =>
     Effect.gen(function* () {
@@ -322,6 +340,65 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       );
     });
 
+  const claimAll = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    requestId: RequestId,
+    attachmentIds: ReadonlyArray<AttachmentId>
+  ) {
+    if (attachmentIds.length === 0) {
+      return claimedOk([]);
+    }
+
+    return yield* access.run(
+      Effect.gen(function* () {
+        const attachments = yield* Attachment;
+        const check = claimableBy(threadId, yield* DateTime.now);
+        const states = yield* Effect.forEach(attachmentIds, (attachmentId) =>
+          attachments.get(attachmentId)
+        );
+        const unavailable = attachmentIds.flatMap((attachmentId, index) =>
+          Option.toArray(
+            Option.flatMap(Option.fromUndefinedOr(states[index]), (state) =>
+              check(attachmentId, state)
+            )
+          )
+        );
+
+        if (unavailable.length > 0) {
+          return claimedRefused(
+            json(
+              {
+                code: "attachment_unavailable",
+                message:
+                  "Some attachments are gone or belong to another thread. Remove them and attach the files again.",
+                attachments: unavailable.map((entry) =>
+                  encodeUnavailable(entry)
+                ),
+              },
+              409
+            )
+          );
+        }
+
+        const claimed: Array<PreparedAttachment> = [];
+
+        for (const attachmentId of attachmentIds) {
+          yield* attachments.send(
+            new ClaimAttachment({ attachmentId, threadId, requestId })
+          );
+
+          const state = yield* attachments.get(attachmentId);
+
+          if (state._tag === "Claimed") {
+            claimed.push({ ref: state.ref, preparation: state.preparation });
+          }
+        }
+
+        return claimedOk(claimed);
+      })
+    );
+  });
+
   const message = (request: Request, threadId: ThreadId): RouteEffect =>
     Effect.gen(function* () {
       const actor = yield* actorOf(gate, request, "any");
@@ -331,46 +408,61 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       }
 
       const body = yield* readBody(request, MessageRequest);
+      const attachmentIds = Option.match(body, {
+        onNone: () => [],
+        onSome: (found) => found.attachments ?? [],
+      });
 
-      if (Option.isNone(body)) {
+      if (
+        Option.isNone(body) ||
+        (body.value.text.length === 0 && attachmentIds.length === 0)
+      ) {
         return refuse(
           400,
           "bad_request",
-          "Send { text } with an optional requestId."
+          "Send { text } or { attachments }, with an optional requestId and mode."
         );
       }
 
+      if (new Set(attachmentIds).size !== attachmentIds.length) {
+        return refuse(
+          400,
+          "bad_request",
+          "Name each attachment once in a message."
+        );
+      }
+
+      if (attachmentIds.length > 0 && !isDeviceActor(actor.success)) {
+        return forbidden("A peer brain may not send attachments.");
+      }
+
+      const { text, mode } = body.value;
       const requestId =
         body.value.requestId ??
         RequestId.make(`msg-${hexOf(yield* random.randomBytes(12))}`);
 
-      const submit =
-        body.value.mode === "steer"
-          ? Effect.asVoid(pi.steer(threadId, requestId, body.value.text))
+      const submit = (attachments: ReadonlyArray<PreparedAttachment>) =>
+        mode === "steer"
+          ? Effect.asVoid(pi.steer({ threadId, requestId, text, attachments }))
           : Effect.asVoid(
               pi.submitTurn({
                 threadId,
                 requestId,
                 kind: "follow_up",
-                text: Option.some(body.value.text),
+                text: text.length === 0 ? Option.none() : Option.some(text),
+                attachments,
               })
             );
 
       return yield* guardThread(actor.success, threadId, () =>
-        submit.pipe(
-          Effect.retry({
-            while: (error: PiHarnessError) => error._tag === "ThreadNotOpen",
-            schedule: Schedule.spaced(OPENING_RETRY_SPACING),
-            times: OPENING_RETRY_TIMES,
-          }),
-          Effect.map(() => json({ accepted: true, requestId }, 202)),
-          Effect.catchTag("ThreadNotOpen", () =>
-            Effect.succeed(
-              refuse(409, "thread_not_open", "This thread has not started yet.")
-            )
+        claimAll(threadId, requestId, attachmentIds).pipe(
+          Effect.flatMap((claimed) =>
+            Result.isFailure(claimed)
+              ? Effect.succeed(claimed.failure)
+              : submitted(submit(claimed.success), requestId)
           ),
           Effect.catchCause((cause) =>
-            Effect.logWarning("could not submit a message", cause).pipe(
+            Effect.logWarning("could not claim attachments", cause).pipe(
               Effect.as(refuse(500, "submit_failed"))
             )
           )

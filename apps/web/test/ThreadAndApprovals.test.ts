@@ -367,7 +367,11 @@ describe("approval cards", () => {
           model: Option.none(),
           mode: "approval-required",
           budget: NO_BUDGET,
-          workspace: { _tag: "ProjectCheckout", branch: Option.none() },
+          workspace: {
+            _tag: "ProjectCheckout",
+            branch: Option.none(),
+            path: Option.none(),
+          },
         })
       );
       const s = yield* HtmlScene.make(ApprovalCardNoDeps, {

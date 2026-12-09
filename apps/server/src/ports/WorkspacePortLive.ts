@@ -87,6 +87,7 @@ const makeWorkspaces = Effect.gen(function* () {
     return {
       _tag: "ProjectCheckout",
       branch: Option.map(branch, (name) => BranchName.make(name)),
+      path: Option.some(WorkspacePath.make(root)),
     } satisfies Workspace;
   });
 

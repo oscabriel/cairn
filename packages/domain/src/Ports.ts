@@ -2,6 +2,7 @@ import type { Effect, Option } from "effect";
 import { Context, Schema } from "effect";
 
 import { CancelReason } from "./aggregates/Approval.ts";
+import type { AttachmentId } from "./Ids.ts";
 import {
   ApprovalId,
   BrainId,
@@ -20,6 +21,7 @@ import {
   DisplayText,
   ModelSpec,
   Permissions,
+  PreparedAttachment,
   RunFailureClass,
   RunOutcome,
   Spent,
@@ -119,6 +121,7 @@ export const TurnRequest = Schema.Struct({
   requestId: RequestId,
   kind: TurnKind,
   text: Schema.OptionFromNullOr(DisplayText),
+  attachments: Schema.Array(PreparedAttachment),
 });
 
 export type TurnRequest = typeof TurnRequest.Type;
@@ -215,6 +218,13 @@ export class PiHarnessPort extends Context.Service<
     deliverNote(delivery: NoteDelivery): Effect.Effect<void, HarnessFailed>;
   }
 >()("cairn/domain/Ports/PiHarnessPort") {}
+
+export class AttachmentCleanupPort extends Context.Service<
+  AttachmentCleanupPort,
+  {
+    remove(attachmentId: AttachmentId): Effect.Effect<void>;
+  }
+>()("cairn/domain/Ports/AttachmentCleanupPort") {}
 
 export const DoneWhenRequest = Schema.Struct({
   threadId: ThreadId,

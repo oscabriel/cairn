@@ -19,7 +19,9 @@
     "@earendil-works/pi-env": "catalog:",
     "@earendil-works/pi-mcp": "catalog:",
     "@effect/platform-node": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "mammoth": "catalog:",
+    "unpdf": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

@@ -291,7 +291,11 @@ const handleMinted = ComposerDef.update("MintedThread", ($, { threadId }) => {
         launch: {
           title: Option.none(),
           model: $.model.heroModel,
-          workspace: { _tag: "ProjectCheckout", branch: Option.none() },
+          workspace: {
+            _tag: "ProjectCheckout",
+            branch: Option.none(),
+            path: Option.none(),
+          },
           modeCeiling: DEFAULT_PERMISSION_MODE,
           permissions: { mode: $.model.heroMode, allow: [] },
           budget: {

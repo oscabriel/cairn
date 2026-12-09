@@ -11,8 +11,10 @@ import type {
   RequestId,
   TurnRequest,
 } from "@cairn/domain/Ports";
+import { AttachmentRef } from "@cairn/domain/Types";
 import type {
   ModelSpec,
+  PreparedAttachment,
   RunFailureClass,
   ThinkingLevel,
 } from "@cairn/domain/Types";
@@ -43,6 +45,7 @@ import type {
   SubmissionId,
   TaskId,
   Tx,
+  UserInput,
 } from "@earendil-works/pi-durable";
 import {
   Clock,
@@ -58,6 +61,7 @@ import {
 } from "effect";
 import type { Cause, Scope } from "effect";
 
+import { AttachmentStage } from "../attachments/AttachmentStage.ts";
 import {
   guardParkedCodemodeWaits,
   tasksOfWorkflow,
@@ -124,6 +128,17 @@ export class CrashGuardLimit extends Context.Reference<Option.Option<number>>(
 
 const NO_GUARD: CodemodeGuardReport = { preserved: [], ended: [] };
 
+export interface SteerRequest {
+  readonly threadId: ThreadId;
+  readonly requestId: RequestId;
+  readonly text: string;
+  readonly attachments: ReadonlyArray<PreparedAttachment>;
+}
+
+const USER_DATA = { from: "user" } as const;
+
+const encodeAttachmentRef = Schema.encodeSync(AttachmentRef);
+
 export class DefaultModel extends Context.Reference<
   Effect.Effect<Option.Option<ModelSpec>>
 >("cairn/harness/pi/PiHarness/DefaultModel", {
@@ -133,7 +148,7 @@ export class DefaultModel extends Context.Reference<
 export const workspaceCwd = (spec: ConversationSpec): Option.Option<string> => {
   const { workspace } = spec;
 
-  return workspace._tag === "ProjectCheckout" ? Option.none() : workspace.path;
+  return workspace.path;
 };
 
 export class ConversationCwd extends Context.Reference<
@@ -426,9 +441,7 @@ export class PiHarness extends Context.Service<
       request: TurnRequest
     ): Effect.Effect<SubmittedTurn, ThreadNotOpen | PiDurableError>;
     steer(
-      threadId: ThreadId,
-      requestId: RequestId,
-      text: string
+      request: SteerRequest
     ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
     deliverNote(
       delivery: NoteDelivery
@@ -504,6 +517,7 @@ export class PiHarness extends Context.Service<
       const defaultModel = yield* DefaultModel;
       const cwdOf = yield* ConversationCwd;
       const slash = yield* SlashCommands;
+      const stage = yield* AttachmentStage;
       const runner = yield* durableRunner;
       const opening = yield* Semaphore.make(1);
       const registry = createRegistry();
@@ -742,21 +756,47 @@ export class PiHarness extends Context.Service<
         return yield* slash.list(yield* folderOf(yield* handleOf(threadId)));
       });
 
-      const userInput = Effect.fnUntraced(function* (
+      const expanded = Effect.fnUntraced(function* (
         handle: Conversation,
         text: string
       ) {
-        const typed = { from: "user" };
+        return mayHoldCommand(text)
+          ? yield* slash.expand(yield* folderOf(handle), text)
+          : text;
+      });
 
-        if (!mayHoldCommand(text)) {
-          return { content: text, data: typed };
+      const userInput = Effect.fnUntraced(function* (
+        handle: Conversation,
+        text: string,
+        attachments: ReadonlyArray<PreparedAttachment>
+      ) {
+        const content =
+          text.length === 0 ? text : yield* expanded(handle, text);
+
+        if (attachments.length === 0) {
+          return {
+            content,
+            data: content === text ? USER_DATA : { ...USER_DATA, typed: text },
+          };
         }
 
-        const content = yield* slash.expand(yield* folderOf(handle), text);
+        const staged = yield* stage.build(attachments);
+        const blocks: UserInput = [
+          ...(content.length === 0
+            ? []
+            : [{ type: "text" as const, text: content }]),
+          ...staged,
+        ];
 
         return {
-          content,
-          data: content === text ? typed : { ...typed, typed: text },
+          content: blocks,
+          data: {
+            ...USER_DATA,
+            typed: text,
+            attachments: attachments.map((attachment) =>
+              encodeAttachmentRef(attachment.ref)
+            ),
+          },
         };
       });
 
@@ -765,8 +805,12 @@ export class PiHarness extends Context.Service<
       ) {
         const handle = yield* handleOf(request.threadId);
 
-        if (Option.isSome(request.text)) {
-          const input = yield* userInput(handle, request.text.value);
+        if (Option.isSome(request.text) || request.attachments.length > 0) {
+          const input = yield* userInput(
+            handle,
+            Option.getOrElse(request.text, () => ""),
+            request.attachments
+          );
 
           const submissionId = yield* submitTo(handle, {
             type: "input",
@@ -796,16 +840,18 @@ export class PiHarness extends Context.Service<
       });
 
       const steer = Effect.fn("PiHarness.steer")(function* (
-        threadId: ThreadId,
-        requestId: RequestId,
-        text: string
+        request: SteerRequest
       ) {
-        const handle = yield* handleOf(threadId);
-        const input = yield* userInput(handle, text);
+        const handle = yield* handleOf(request.threadId);
+        const input = yield* userInput(
+          handle,
+          request.text,
+          request.attachments
+        );
 
         return yield* submitTo(handle, {
           type: "input",
-          requestId,
+          requestId: request.requestId,
           content: input.content,
           whenBusy: "steer",
           entry: { kind: USER_ENTRY_KIND, data: input.data },

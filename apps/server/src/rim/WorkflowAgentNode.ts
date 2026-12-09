@@ -118,7 +118,7 @@ const opened = (child: Option.Option<ThreadRecord>): boolean =>
 const childWorkspaceOf = (parent: ThreadRecord): Workspace =>
   parent.workspace._tag === "ScratchDir"
     ? { _tag: "ScratchDir", path: Option.none() }
-    : { _tag: "ProjectCheckout", branch: Option.none() };
+    : { _tag: "ProjectCheckout", branch: Option.none(), path: Option.none() };
 
 export const planAgentNode = (
   call: NodeCall,
@@ -339,6 +339,7 @@ export const makeAgentNode = Effect.gen(function* () {
         requestId: RequestId.make(`node:${plan.nodeId}:prompt`),
         kind: "follow_up",
         text: Option.some(plan.prompt),
+        attachments: [],
       });
       const settled = yield* Option.match(submitted.submissionId, {
         onNone: () => Effect.succeedNone,

@@ -119,6 +119,8 @@ export interface BrainPaths {
   readonly worktrees: string;
   readonly scratch: string;
   readonly placements: string;
+  readonly attachments: string;
+  readonly signingKey: string;
 }
 
 export const brainPathsOf = (dataDir: string): BrainPaths => ({
@@ -130,6 +132,8 @@ export const brainPathsOf = (dataDir: string): BrainPaths => ({
   worktrees: path.join(dataDir, "worktrees"),
   scratch: path.join(dataDir, "scratch"),
   placements: path.join(dataDir, "placements.json"),
+  attachments: path.join(dataDir, "attachments"),
+  signingKey: path.join(dataDir, "asset-signing.key"),
 });
 
 export interface ResolvedBrainConfig {

@@ -111,6 +111,7 @@ export const systemActor: Actor = { _tag: "System", name: "test" };
 export const checkout: Workspace = {
   _tag: "ProjectCheckout",
   branch: Option.none(),
+  path: Option.none(),
 };
 
 export const scratchDir: Workspace = {

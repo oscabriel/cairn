@@ -69,6 +69,7 @@ const HARDENING_LIMIT = testLimit(120_000);
 const projectCheckout: Workspace = {
   _tag: "ProjectCheckout",
   branch: Option.none(),
+  path: Option.none(),
 };
 
 const addProjectThread = (

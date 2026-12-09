@@ -32,7 +32,7 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Rolling copy**: A store's daily backup: `domain.sqlite`, `workflows.sqlite` and `brain.sqlite` each keep their newest three copies under `<dataDir>/backups` (`<store>-daily-<time>.sqlite`), made while the brain runs when the newest on disk is a day old (`apps/server/src/ops/RollingBackup.ts`). The second copy folder (`CAIRN_BACKUP_COPY_DIR`, on another disk) gets each one too. _Avoid_: mirror (that is an escalated question's record), snapshot.
 
-**Data directory**: A brain's folder (`CAIRN_DATA_DIR`; `~/.local/share/cairn` by default, `/data` in the container image), owner-only: `brain.json`, the three stores, the credential vault, `backups/`, `worktrees/` and `scratch/`. `cairn init` creates it.
+**Data directory**: A brain's folder (`CAIRN_DATA_DIR`; `~/.local/share/cairn` by default, `/data` in the container image), owner-only: `brain.json`, the three stores, the credential vault, `backups/`, `worktrees/`, `scratch/`, `attachments/` and `asset-signing.key`. `cairn init` creates it.
 
 **Brain file**: `brain.json` in the data directory: the brain id and the settings `cairn init` stored (name, listen host and port, auth mode, public URL, owner and proxy settings). A `CAIRN_*` variable overrides its setting for one run, and `CAIRN_WEB_ROOT` always comes from the environment.
 
@@ -422,9 +422,11 @@ _Avoid_: e2e, test suite (for the recipe)
 
 _Avoid_: reviewer (alone), checker
 
-**Attachment**: A file the user adds to a message: an image, a document or text. The brain prepares it when it is uploaded, and the model gets it as content.
+**Attachment**: A file the user adds to a message, up to 50 MiB and 20 to a message: an image, a PDF, a DOCX, text, or any other file, which the model gets only by its saved path (an HTML page a tool renders is one too). The brain sniffs and prepares it when it is uploaded and keeps it in `attachments/` in the data directory. It is pending until a message sends it, which claims it for that thread for good; a pending attachment is discarded after 24 hours. The model gets an image as image content, text and a document's extracted text framed inline within a budget, and every attachment's saved path. HEIC photos are refused.
 
-**Upload URL**: The one-shot, signed address a client posts one attachment's bytes to. It expires after ten minutes.
+**Upload URL**: The one-shot, signed address a client posts one attachment's raw bytes to, with no bearer token. It expires after ten minutes and takes exactly the size it was asked for.
+
+**Signed asset URL**: A signed address (`/api/assets/<token>`) that serves one stored file, such as an attachment's original, prepared image or extracted text, with no bearer token, so an `<img>`, a frame or a download can load it. It expires after an hour, names the thread the file belongs to, and is signed with `asset-signing.key`.
 
 **Prepared image**: An uploaded image fitted to 1,568 px at upload time: the bytes the model receives.
 

@@ -9,9 +9,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount";
-import { AccountId, ApprovalId, RunId } from "@cairn/domain/Ids";
+import { AccountId, ApprovalId, AttachmentId, RunId } from "@cairn/domain/Ids";
 import { HarnessFailed } from "@cairn/domain/Ports";
-import { ModelSpec } from "@cairn/domain/Types";
+import {
+  AttachmentRef,
+  ModelSpec,
+  NOTHING_PREPARED,
+} from "@cairn/domain/Types";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
@@ -25,6 +29,7 @@ import {
   Option,
   Redacted,
   Ref,
+  Schema,
   Stream,
 } from "effect";
 
@@ -46,6 +51,7 @@ import {
 } from "../src/providers/ProviderRegistry.ts";
 import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
 import { CredentialVault } from "../src/vault/CredentialVault.ts";
+import { PNG_1X1 } from "./AttachmentsKit.ts";
 import {
   homeAt,
   newFaux,
@@ -59,6 +65,22 @@ import {
   toolResultTexts,
   toolTurn,
 } from "./PiTestKit.ts";
+
+const attached = (
+  id: string,
+  name: string,
+  mimeType: string,
+  kind: AttachmentRef["kind"]
+): AttachmentRef => ({
+  id: AttachmentId.make(id),
+  name,
+  mimeType,
+  sizeBytes: 64,
+  kind,
+  sha256: "0".repeat(64),
+});
+
+const encodeRef = Schema.encodeSync(AttachmentRef);
 
 const visibleKinds = (entries: ReadonlyArray<EntryRecord>) =>
   entries.map((entry) => entry.kind).filter((kind) => kind !== "pi.system");
@@ -523,6 +545,75 @@ describe("PiHarness", () => {
     }).pipe(Effect.scoped)
   );
 
+  it.effect("sends attachments to the model and keeps them on the entry", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_attach");
+      const directory = path.join(kit.dir, ".attachments");
+      const sent: Array<ReadonlyArray<unknown>> = [];
+      const image = attached("att-image", "dot.png", "image/png", "image");
+      const notes = attached("att-notes", "notes.md", "text/markdown", "text");
+
+      writeFileSync(path.join(directory, "att-image.prepared"), PNG_1X1);
+      writeFileSync(path.join(directory, "att-notes"), "nonce heron-55");
+      yield* pi.createConversation(specOf(threadId, kit.dir));
+      kit.faux.setResponses([
+        (context) => {
+          sent.push(
+            context.messages.flatMap((message) =>
+              message.role === "user" && Array.isArray(message.content)
+                ? message.content
+                : []
+            )
+          );
+
+          return textTurn("seen");
+        },
+      ]);
+
+      const submitted = yield* pi.submitTurn({
+        threadId,
+        requestId: request("req_attach"),
+        kind: "follow_up",
+        text: Option.some("what are these?"),
+        attachments: [
+          {
+            ref: image,
+            preparation: {
+              ...NOTHING_PREPARED,
+              preparedMimeType: Option.some("image/png"),
+            },
+          },
+          {
+            ref: notes,
+            preparation: { ...NOTHING_PREPARED, textChars: Option.some(14) },
+          },
+        ],
+      });
+
+      if (Option.isSome(submitted.submissionId)) {
+        yield* pi.awaitSubmission(submitted.submissionId.value);
+      }
+
+      yield* pi.waitForIdle(threadId);
+
+      const entries = yield* pi.readEntries(threadId);
+      const user = entries.find((entry) => entry.kind === "cairn.user");
+      const blocks = JSON.stringify(sent[0] ?? []);
+
+      assert.deepStrictEqual(user?.data, {
+        from: "user",
+        typed: "what are these?",
+        attachments: [encodeRef(image), encodeRef(notes)],
+      });
+      assert.include(blocks, '"type":"image"');
+      assert.include(blocks, "what are these?");
+      assert.include(blocks, "nonce heron-55");
+      assert.include(blocks, path.join(directory, "att-image"));
+    }).pipe(Effect.scoped)
+  );
+
   it.effect("implements the domain harness port", () =>
     Effect.gen(function* () {
       const kit = yield* startKit();
@@ -538,6 +629,7 @@ describe("PiHarness", () => {
         requestId: request("req_port_1"),
         kind: "initial",
         text: Option.some("hello"),
+        attachments: [],
       });
       yield* pi.waitForIdle(threadId);
       yield* port.deliverNote({
@@ -568,6 +660,7 @@ describe("PiHarness", () => {
           requestId: request("req_missing"),
           kind: "initial",
           text: Option.some("anyone?"),
+          attachments: [],
         })
       );
 

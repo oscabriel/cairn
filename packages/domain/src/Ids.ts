@@ -48,6 +48,10 @@ export const JudgeRunId = OpaqueId.pipe(Schema.brand("JudgeRunId"));
 
 export type JudgeRunId = typeof JudgeRunId.Type;
 
+export const AttachmentId = OpaqueId.pipe(Schema.brand("AttachmentId"));
+
+export type AttachmentId = typeof AttachmentId.Type;
+
 export const BRAIN_KEY = "brain" as const;
 
 export const BrainSingletonKey = Schema.Literal(BRAIN_KEY);

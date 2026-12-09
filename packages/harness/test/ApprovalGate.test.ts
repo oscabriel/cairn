@@ -53,6 +53,7 @@ const submit = (
     requestId: request(requestId),
     kind: "follow_up",
     text: Option.some(text),
+    attachments: [],
   });
 
 const finish = Effect.fnUntraced(function* (

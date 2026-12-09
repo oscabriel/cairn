@@ -149,6 +149,7 @@ const approvalRequired: Permissions = {
 const projectCheckout: Workspace = {
   _tag: "ProjectCheckout",
   branch: Option.none(),
+  path: Option.none(),
 };
 
 const git = (cwd: string, args: ReadonlyArray<string>): string =>

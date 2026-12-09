@@ -1,0 +1,13 @@
+export const MAX_INLINE_CHARS_PER_ATTACHMENT = 40_000;
+
+export const MAX_INLINE_CHARS_PER_TURN = 120_000;
+
+export const MAX_INLINE_IMAGE_BYTES_PER_TURN = 20 * 1024 * 1024;
+
+export const MAX_EXTRACT_CHARS = 2_000_000;
+
+export const MAX_EXTRACT_PAGES = 500;
+
+export const MAX_DOCX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+
+export const PARTIAL_TTL_MILLIS = 60 * 60_000;

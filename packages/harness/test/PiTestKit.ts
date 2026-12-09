@@ -41,6 +41,8 @@ import {
 } from "effect";
 import { vi } from "vitest";
 
+import { AttachmentStage } from "../src/attachments/AttachmentStage.ts";
+import { AttachmentStore } from "../src/attachments/AttachmentStore.ts";
 import {
   Codemode,
   WorkflowGatePort,
@@ -253,6 +255,7 @@ export interface KitOptions {
   readonly guardLimit?: Option.Option<number>;
   readonly harnessModels?: Layer.Layer<HarnessModels>;
   readonly settings?: HarnessSettings;
+  readonly attachmentsDirectory?: string;
 }
 
 export const sandboxResource = Effect.acquireRelease(
@@ -281,8 +284,18 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
     Codemode.layerWithSandbox(sandbox)
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
+  const attachments = AttachmentStage.layerNoDeps.pipe(
+    Layer.provideMerge(
+      AttachmentStore.layerAt(
+        options.attachmentsDirectory ??
+          mkdtempSync(path.join(tmpdir(), "cairn-attachments-"))
+      )
+    ),
+    Layer.provide(NodeServices.layer)
+  );
   const harness = PiHarness.layerNoDeps.pipe(
     Layer.provide(Layer.mergeAll(cairnExtensions(), SlashCommands.layerNoDeps)),
+    Layer.provideMerge(attachments),
     Layer.provideMerge(gated),
     Layer.provide(
       Layer.mergeAll(
@@ -392,6 +405,7 @@ export const runTurn = Effect.fnUntraced(function* (
     requestId: request(requestId),
     kind: "follow_up",
     text: Option.some(text),
+    attachments: [],
   });
 
   if (Option.isSome(submitted.submissionId)) {
@@ -428,6 +442,7 @@ export const startKit = Effect.fnUntraced(function* (
     faux,
     requester: approvals.layer,
     workflow: workflow.layer,
+    attachmentsDirectory: path.join(dir, ".attachments"),
     ...overrides,
   });
   const process = yield* Ref.make(crashable(memory));

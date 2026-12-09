@@ -9,8 +9,9 @@ import {
   Unauthenticated,
 } from "../src/Auth.ts";
 import { Cairn, CairnHandlers } from "../src/Cairn.ts";
-import type { BrainId, ThreadId } from "../src/Ids.ts";
+import type { AttachmentId, BrainId, ThreadId } from "../src/Ids.ts";
 import {
+  AttachmentCleanupPort,
   BridgeStopPort,
   DoneWhenPort,
   HarnessFailed,
@@ -73,7 +74,8 @@ export type PortCall =
   | { readonly _tag: "PeerSettle"; readonly settlement: PeerSettlement }
   | { readonly _tag: "BridgeStop"; readonly threadId: ThreadId }
   | { readonly _tag: "Push"; readonly delivery: PushDelivery }
-  | { readonly _tag: "ModelCheck"; readonly spec: ModelSpec };
+  | { readonly _tag: "ModelCheck"; readonly spec: ModelSpec }
+  | { readonly _tag: "RemoveAttachment"; readonly attachmentId: AttachmentId };
 
 export type PortCallTag = PortCall["_tag"];
 
@@ -111,6 +113,7 @@ export interface TestPorts {
     | BridgeStopPort
     | PushPort
     | ModelCatalogPort
+    | AttachmentCleanupPort
   >;
   readonly calls: () => ReadonlyArray<PortCall>;
   readonly callsOf: <Tag extends PortCallTag>(
@@ -268,6 +271,13 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
                 )
               )
             ),
+        })
+      ),
+      Context.add(
+        AttachmentCleanupPort,
+        AttachmentCleanupPort.of({
+          remove: (attachmentId) =>
+            record({ _tag: "RemoveAttachment", attachmentId }),
         })
       )
     );

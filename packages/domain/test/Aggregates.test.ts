@@ -619,6 +619,7 @@ describe(Thread, () => {
       const prepared = {
         _tag: "ProjectCheckout" as const,
         branch: Option.some("cairn/t-1"),
+        path: Option.some("/srv/cairn"),
       };
 
       return story(
@@ -651,6 +652,7 @@ describe(Thread, () => {
       const prepared = {
         _tag: "ProjectCheckout" as const,
         branch: Option.some("main"),
+        path: Option.some("/srv/cairn"),
       };
 
       return story(

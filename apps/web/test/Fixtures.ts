@@ -46,7 +46,11 @@ export const threadRecord = (
   lineage: Option.none(),
   title: Option.some("Garden planner"),
   model: Option.none(),
-  workspace: { _tag: "ProjectCheckout", branch: Option.none() },
+  workspace: {
+    _tag: "ProjectCheckout",
+    branch: Option.none(),
+    path: Option.none(),
+  },
   origin: Option.none(),
   modeCeiling: "full-access",
   permissions: { mode: "approval-required", allow: [] },

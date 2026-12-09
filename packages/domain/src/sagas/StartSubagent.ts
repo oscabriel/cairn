@@ -208,6 +208,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
             requestId: payload.requestId,
             kind: "initial",
             text: Option.none(),
+            attachments: [],
           }),
         });
       });

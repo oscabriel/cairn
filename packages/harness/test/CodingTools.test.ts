@@ -511,6 +511,7 @@ describe("CodingTools", () => {
         requestId: request("req_1"),
         kind: "follow_up",
         text: Option.some("sleep"),
+        attachments: [],
       });
       yield* Stream.runHead(output);
 

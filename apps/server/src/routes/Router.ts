@@ -6,6 +6,7 @@ import { Headers, HttpServerResponse } from "effect/http";
 import { AuthGate } from "../auth/AuthGate.ts";
 import { BrainConfig } from "../config/BrainConfig.ts";
 import { localHostName } from "../ops/MdnsAdvertiser.ts";
+import { isUploadPath, makeAttachmentRoutes } from "./AttachmentRoutes.ts";
 import { makeAuthRoutes } from "./AuthRoutes.ts";
 import { makeCommandRoutes } from "./CommandRoutes.ts";
 import { makeDomainRoutes } from "./DomainRoutes.ts";
@@ -95,6 +96,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makePeerRoutes,
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,
+    ...(yield* makeAttachmentRoutes),
     yield* makeStaticRoutes,
   ]);
 
@@ -122,7 +124,11 @@ export const makeRouter = Effect.gen(function* () {
       );
     }
 
-    if (isReserved(path) && !contentTypeAllowed(request)) {
+    if (
+      isReserved(path) &&
+      !isUploadPath(path) &&
+      !contentTypeAllowed(request)
+    ) {
       return Effect.succeed(mediaTypeRefused());
     }
 

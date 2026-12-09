@@ -2,6 +2,7 @@ import { Option, Schema } from "effect";
 
 import {
   ApprovalId,
+  AttachmentId,
   BrainId,
   CriterionId,
   DeviceId,
@@ -264,6 +265,9 @@ export const WorkspacePath = TrimmedNonEmptyString.check(
 export const Workspace = Schema.Union([
   Schema.TaggedStruct("ProjectCheckout", {
     branch: Schema.OptionFromNullOr(BranchName),
+    path: Schema.OptionFromOptionalNullOr(WorkspacePath, {
+      onNoneEncoding: null,
+    }),
   }),
   Schema.TaggedStruct("GitWorktree", {
     baseRef: BranchName,
@@ -276,6 +280,63 @@ export const Workspace = Schema.Union([
 ]);
 
 export type Workspace = typeof Workspace.Type;
+
+export const AttachmentKind = Schema.Literals([
+  "image",
+  "text",
+  "pdf",
+  "docx",
+  "file",
+  "html",
+]);
+
+export type AttachmentKind = typeof AttachmentKind.Type;
+
+export const AttachmentName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(255)
+);
+
+export const MimeType = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+
+export type MimeType = typeof MimeType.Type;
+
+export const Sha256Hex = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{64}$/u)
+);
+
+export const AttachmentRef = Schema.Struct({
+  id: AttachmentId,
+  name: AttachmentName,
+  mimeType: MimeType,
+  sizeBytes: PositiveInt,
+  kind: AttachmentKind,
+  sha256: Sha256Hex,
+});
+
+export type AttachmentRef = typeof AttachmentRef.Type;
+
+export const AttachmentPreparation = Schema.Struct({
+  preparedMimeType: Schema.OptionFromNullOr(MimeType),
+  pages: Schema.OptionFromNullOr(NonNegativeInt),
+  textChars: Schema.OptionFromNullOr(NonNegativeInt),
+  textTruncated: Schema.Boolean,
+});
+
+export type AttachmentPreparation = typeof AttachmentPreparation.Type;
+
+export const NOTHING_PREPARED: AttachmentPreparation = {
+  preparedMimeType: Option.none(),
+  pages: Option.none(),
+  textChars: Option.none(),
+  textTruncated: false,
+};
+
+export const PreparedAttachment = Schema.Struct({
+  ref: AttachmentRef,
+  preparation: AttachmentPreparation,
+});
+
+export type PreparedAttachment = typeof PreparedAttachment.Type;
 
 export const RunActivity = Schema.Literals([
   "preparing",

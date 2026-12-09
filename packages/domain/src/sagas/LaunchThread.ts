@@ -132,6 +132,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
             requestId: payload.requestId,
             kind: "initial",
             text: Option.none(),
+            attachments: [],
           }),
         });
       });

@@ -228,7 +228,11 @@ describe("a freshly booted brain", () => {
               launch: {
                 title: Option.none(),
                 model: Option.some(FAUX_MODEL),
-                workspace: { _tag: "ProjectCheckout", branch: Option.none() },
+                workspace: {
+                  _tag: "ProjectCheckout",
+                  branch: Option.none(),
+                  path: Option.none(),
+                },
                 modeCeiling: "full-access",
                 permissions: { mode: "full-access", allow: [] },
                 budget: NO_LIMIT_BUDGET,

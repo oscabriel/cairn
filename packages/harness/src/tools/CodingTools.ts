@@ -411,6 +411,11 @@ const fsFailure = (tool: string, target: string) =>
 const countOf = (haystack: string, needle: string): number =>
   haystack.split(needle).length - 1;
 
+export class ReadOnlyRoots extends Context.Reference<ReadonlyArray<string>>(
+  "cairn/harness/tools/CodingTools/ReadOnlyRoots",
+  { defaultValue: () => [] }
+) {}
+
 export class CodingTools extends Context.Service<
   CodingTools,
   {
@@ -425,6 +430,7 @@ export class CodingTools extends Context.Service<
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const hub = yield* TranscriptHub;
       const runner = yield* durableRunner;
+      const readOnlyRoots = yield* ReadOnlyRoots;
 
       const realParent = (
         candidate: string
@@ -477,6 +483,39 @@ export class CodingTools extends Context.Service<
         }
 
         return real.value;
+      });
+
+      const readOnlyTarget = Effect.fnUntraced(function* (target: string) {
+        if (!path.isAbsolute(target)) {
+          return Option.none<string>();
+        }
+
+        const resolved = path.resolve(target);
+        const root = readOnlyRoots.find((candidate) =>
+          isWithin(candidate, resolved)
+        );
+
+        if (root === undefined) {
+          return Option.none<string>();
+        }
+
+        const realRoot = yield* fs
+          .realPath(root)
+          .pipe(Effect.orElseSucceed(() => root));
+        const real = yield* realTarget(resolved);
+
+        return Option.filter(real, (found) => isWithin(realRoot, found));
+      });
+
+      const confineRead = Effect.fnUntraced(function* (
+        scope: ToolCallScope,
+        target: string
+      ) {
+        const readable = yield* readOnlyTarget(target);
+
+        return Option.isSome(readable)
+          ? readable.value
+          : yield* confine(READ_FILE, scope, target);
       });
 
       const collect = Effect.fnUntraced(function* (
@@ -564,13 +603,13 @@ export class CodingTools extends Context.Service<
       const readFile: EffectTool<typeof ReadFileArgs.Type, never> = {
         name: READ_FILE,
         description:
-          "Read a text file in the working directory. Long files are cut; pass offset and limit to read a part.",
+          "Read a text file in the working directory, or a file the user attached at the path its message gives. Long files are cut; pass offset and limit to read a part.",
         parameters: ReadFileArgs,
         action: "read",
         replay: "safe",
         summarize: (args) => `read ${args.path}`,
         run: Effect.fnUntraced(function* (args, scope) {
-          const target = yield* confine(READ_FILE, scope, args.path);
+          const target = yield* confineRead(scope, args.path);
           const text = yield* fs
             .readFileString(target)
             .pipe(fsFailure(READ_FILE, args.path));

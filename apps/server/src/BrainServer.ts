@@ -5,6 +5,11 @@ import { Claude } from "@cairn/bridge/Claude";
 import * as DomainSqlite from "@cairn/domain-sqlite/DomainSqlite";
 import { DomainSqliteBackup } from "@cairn/domain-sqlite/DomainSqlite";
 import type { BrainId } from "@cairn/domain/Ids";
+import { AttachmentIntake } from "@cairn/harness/attachments/AttachmentIntake";
+import { AttachmentStage } from "@cairn/harness/attachments/AttachmentStage";
+import { AttachmentStore } from "@cairn/harness/attachments/AttachmentStore";
+import { ImagePrepare } from "@cairn/harness/attachments/ImagePrepare";
+import { TextExtract } from "@cairn/harness/attachments/TextExtract";
 import { Codemode } from "@cairn/harness/codemode/Codemode";
 import { AgentDir } from "@cairn/harness/context/ContextSections";
 import { SlashCommands } from "@cairn/harness/context/SlashCommands";
@@ -20,7 +25,7 @@ import {
   ProviderRegistry,
 } from "@cairn/harness/providers/ProviderRegistry";
 import { ApprovalGate } from "@cairn/harness/tools/ApprovalGate";
-import { CodingTools } from "@cairn/harness/tools/CodingTools";
+import { CodingTools, ReadOnlyRoots } from "@cairn/harness/tools/CodingTools";
 import { TranscriptHub } from "@cairn/harness/transcript/TranscriptHub";
 import { TranscriptStream } from "@cairn/harness/transcript/TranscriptStream";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
@@ -30,6 +35,7 @@ import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient, HttpServer, HttpServerRequest } from "effect/http";
 
 import { AuthGate, AuthMiddlewareLive } from "./auth/AuthGate.ts";
+import { SignedTokens } from "./auth/SignedTokens.ts";
 import { BrainConfig } from "./config/BrainConfig.ts";
 import type {
   BrainConfigInput,
@@ -37,6 +43,7 @@ import type {
 } from "./config/BrainConfig.ts";
 import { seedBrain } from "./model/BootSeed.ts";
 import { DomainAccess, DomainModel } from "./model/DomainAccess.ts";
+import { AttachmentSweep } from "./ops/AttachmentSweep.ts";
 import {
   advertise,
   firstLanAddress,
@@ -45,6 +52,7 @@ import {
 } from "./ops/MdnsAdvertiser.ts";
 import { RollingBackup } from "./ops/RollingBackup.ts";
 import type { BackupReport } from "./ops/RollingBackup.ts";
+import { AttachmentCleanupPortLive } from "./ports/AttachmentCleanupPortLive.ts";
 import {
   BridgeClosing,
   BridgeStopHook,
@@ -167,8 +175,18 @@ const basicsLayer = Layer.mergeAll(
   FetchHttpClient.layer
 );
 
+const attachmentsLayer = configured((config) =>
+  AttachmentIntake.layerNoDeps.pipe(
+    Layer.provideMerge(AttachmentStage.layerNoDeps),
+    Layer.provideMerge(AttachmentStore.layerAt(config.paths.attachments)),
+    Layer.provide(Layer.mergeAll(ImagePrepare.layer, TextExtract.layer))
+  )
+);
+
 const foundationLayer = Layer.mergeAll(
   DomainAccess.layer,
+  attachmentsLayer,
+  configured((config) => SignedTokens.layerAt(config.paths.signingKey)),
   HarnessAccess.layer,
   DoneWhenRegistry.layer,
   configured((config) =>
@@ -207,8 +225,11 @@ const harnessLayer = (options: BrainServerOptions) => {
     WorkflowGatePortLive,
     WorkflowNodesLive
   );
+  const readOnlyRoots = configured((config) =>
+    Layer.succeed(ReadOnlyRoots, [config.paths.attachments])
+  );
   const tools = Layer.mergeAll(
-    CodingTools.layerNoDeps,
+    CodingTools.layerNoDeps.pipe(Layer.provide(readOnlyRoots)),
     Codemode.layerNoDeps
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
@@ -236,6 +257,7 @@ const harnessLayer = (options: BrainServerOptions) => {
 };
 
 const portsLayer = Layer.mergeAll(
+  AttachmentCleanupPortLive,
   DoneWhenPortLive.pipe(Layer.provide(DoneWhenRegistry.commands)),
   PeerDelegationPortLive,
   BridgeStopPortLive,
@@ -374,7 +396,8 @@ export const brainServer = (
     DomainAccess.fillFromModel,
     HarnessAccess.fillFromHarness,
     CommitFeed.layer,
-    RollingBackup.schedule
+    RollingBackup.schedule,
+    AttachmentSweep
   ).pipe(Layer.provideMerge(model));
   const listening = Layer.mergeAll(
     httpLayer,

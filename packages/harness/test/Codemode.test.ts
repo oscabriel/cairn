@@ -253,6 +253,7 @@ describe("Codemode", () => {
         requestId: request("req_1"),
         kind: "follow_up",
         text: Option.some("ship"),
+        attachments: [],
       });
 
       const asked = yield* Queue.take(kit.approvals.requests);
@@ -327,6 +328,7 @@ describe("Codemode", () => {
           requestId: request("req_1"),
           kind: "follow_up",
           text: Option.some("go"),
+          attachments: [],
         });
 
         const asked = yield* Queue.take(kit.approvals.requests);
@@ -395,6 +397,7 @@ describe("Codemode", () => {
         requestId: request("req_1"),
         kind: "follow_up",
         text: Option.some("run"),
+        attachments: [],
       });
       yield* settle(agentCallsOf(kit), (calls) => calls > 0);
 
@@ -441,6 +444,7 @@ describe("Codemode", () => {
           requestId: request("req_1"),
           kind: "follow_up",
           text: Option.some("ship"),
+          attachments: [],
         });
         yield* Queue.take(kit.approvals.requests);
 

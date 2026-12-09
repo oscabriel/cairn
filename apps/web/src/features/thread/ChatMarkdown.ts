@@ -1,4 +1,6 @@
-import { Match, Option } from "effect";
+import type { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { Effect, Match, Option, Predicate, Schema, Stream } from "effect";
+import { Component, Mount } from "effect/ui";
 import type { View } from "effect/ui";
 import { Markdown, MarkdownParser } from "effect/ui/html";
 import type { Html } from "effect/ui/html";
@@ -14,7 +16,8 @@ import {
   linkDestinationCandidate,
   parentSuffixes,
   resolveInFolder,
-  rewriteFileLinks,
+  rewriteFileDestination,
+  rewriteLinkDestinations,
 } from "./FileLinks.ts";
 import type {
   FileFolder,
@@ -22,13 +25,34 @@ import type {
   FileTarget,
   ResolvedLink,
 } from "./FileLinks.ts";
+import {
+  endsInOpenFence,
+  markMath,
+  mathParts,
+  soleDisplayMath,
+  unmarkMath,
+} from "./MathParse.ts";
+import { mathView } from "./MathView.ts";
 import { recentCache } from "./RecentCache.ts";
 import { highlight, languageOf } from "./SyntaxHighlight.ts";
 import type { HighlightLine } from "./SyntaxHighlight.ts";
+import {
+  isThreadLinkPath,
+  rewriteThreadDestination,
+  shortThreadId,
+  threadLinkOf,
+} from "./ThreadLinks.ts";
+import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 
 export interface FileLinkActions<Msg> {
   readonly folder: FileFolder;
   readonly onOpen: (target: FileTarget) => Msg;
+}
+
+export interface ThreadLinkActions<Msg> {
+  readonly brainId: BrainId;
+  readonly resolve: (threadId: ThreadId) => Option.Option<ThreadLinkTarget>;
+  readonly onOpen: (threadId: ThreadId) => Msg;
 }
 
 export interface MarkdownActions<Msg> {
@@ -39,6 +63,7 @@ export interface MarkdownActions<Msg> {
   readonly onToggleWrap: (key: string) => Msg;
   readonly onOpenImage: (url: string, alt: string) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
+  readonly threads: Option.Option<ThreadLinkActions<Msg>>;
 }
 
 export const PARSE_CACHE_LIMIT = 200;
@@ -152,7 +177,12 @@ const alertOf = (block: Markdown.Block): Markdown.Block => {
 
 export const parseChatMarkdown = (text: string): Markdown.Document =>
   parseCache.get(text, () => {
-    const parsed = MarkdownParser.parseMarkdownLenient(rewriteFileLinks(text), {
+    const prepared = rewriteLinkDestinations(markMath(text), (destination) =>
+      Option.orElse(rewriteThreadDestination(destination), () =>
+        rewriteFileDestination(destination)
+      )
+    );
+    const parsed = MarkdownParser.parseMarkdownLenient(prepared, {
       islands: {},
     });
 
@@ -165,7 +195,9 @@ export const inlineText = (content: ReadonlyArray<Markdown.Inline>): string =>
   content
     .map((inline) => {
       switch (inline._tag) {
-        case "Text":
+        case "Text": {
+          return unmarkMath(inline.value);
+        }
         case "InlineCode": {
           return inline.value;
         }
@@ -558,6 +590,186 @@ export const fileChip = <Msg>(
     );
 };
 
+const ANCHOR_DROPPED = /[^\p{L}\p{N}\s_-]/gu;
+
+const ANCHOR_SPACE = /\s+/gu;
+
+export const headingAnchor = (text: string): string =>
+  text
+    .trim()
+    .toLowerCase()
+    .replaceAll(ANCHOR_DROPPED, "")
+    .replaceAll(ANCHOR_SPACE, "-");
+
+const fragmentOf = (href: string): Option.Option<string> =>
+  href.startsWith("#") && href.length > 1
+    ? Option.some(
+        Option.getOrElse(
+          Option.liftThrowable(() => decodeURIComponent(href.slice(1)))(),
+          () => href.slice(1)
+        )
+      )
+    : Option.none();
+
+const fragmentTarget = (
+  from: HTMLElement,
+  fragment: string
+): Option.Option<Element> => {
+  const selector = `[data-anchor="${CSS.escape(headingAnchor(fragment))}"]`;
+
+  return Option.orElse(
+    Option.fromNullishOr(
+      from.closest(".chat-markdown")?.querySelector(selector)
+    ),
+    () =>
+      Option.orElse(
+        Option.fromNullishOr(document.querySelector(selector)),
+        () =>
+          Option.fromNullishOr(
+            document.querySelector(`#${CSS.escape(fragment)}`)
+          )
+      )
+  );
+};
+
+export const ScrollToFragment = Mount.make(
+  "ScrollToFragment",
+  { args: { fragment: Schema.String } },
+  (node: HTMLAnchorElement, args, changes) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const shown = { fragment: args.fragment };
+        const scroll = (event: MouseEvent) => {
+          event.preventDefault();
+
+          Option.map(fragmentTarget(node, shown.fragment), (target) => {
+            target.scrollIntoView({
+              behavior: globalThis.matchMedia(
+                "(prefers-reduced-motion: reduce)"
+              ).matches
+                ? "auto"
+                : "smooth",
+              block: "start",
+            });
+          });
+        };
+
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            node.addEventListener("click", scroll);
+          }),
+          () =>
+            Effect.sync(() => {
+              node.removeEventListener("click", scroll);
+            })
+        );
+
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            shown.fragment = next.fragment;
+          })
+        );
+
+        return Component.noop;
+      })
+    )
+);
+
+export const threadChip = <Msg>(
+  h: Html.H<Msg>,
+  threadId: ThreadId,
+  threads: ThreadLinkActions<Msg>
+) => {
+  const target = threads.resolve(threadId);
+  const title = Option.getOrElse(
+    Option.flatMap(target, (known) => known.title),
+    () => shortThreadId(threadId)
+  );
+  const tooltip = Option.match(target, {
+    onNone: () => "Thread not found",
+    onSome: (known) => Option.getOrElse(known.projectTitle, () => title),
+  });
+
+  return h.button
+    .attrs({
+      type: "button",
+      title: tooltip,
+      "aria-label": `Open thread ${title}`,
+      "data-slot": "thread-link",
+      "data-known": Option.isSome(target) ? "true" : "false",
+    })
+    .class(classNames("thread-chip", FOCUS_RING))
+    .on("click", threads.onOpen(threadId))
+    .children(
+      Icon(
+        h,
+        Option.isSome(target) ? "MessageCircle" : "MessageSquareDashed",
+        "small"
+      ),
+      h.span.class("thread-chip-title").children(title)
+    );
+};
+
+const headingView = <Msg>(
+  h: Html.H<Msg>,
+  level: Markdown.HeadingLevel,
+  anchor: string,
+  content: Markdown.InlineContent<Msg>
+) => {
+  if (level === 1) {
+    return h.h1.attr("data-anchor", anchor).children(content);
+  }
+
+  if (level === 2) {
+    return h.h2.attr("data-anchor", anchor).children(content);
+  }
+
+  if (level === 3) {
+    return h.h3.attr("data-anchor", anchor).children(content);
+  }
+
+  if (level === 4) {
+    return h.h4.attr("data-anchor", anchor).children(content);
+  }
+
+  return level === 5
+    ? h.h5.attr("data-anchor", anchor).children(content)
+    : h.h6.attr("data-anchor", anchor).children(content);
+};
+
+const codeBlockCount = (blocks: ReadonlyArray<Markdown.Block>): number =>
+  blocks.reduce(
+    (count, block) =>
+      count +
+      Match.valueTags(block, {
+        CodeBlock: () => 1,
+        Blockquote: (inner) => codeBlockCount(inner.blocks),
+        Island: (inner) => codeBlockCount(inner.blocks),
+        List: ({ items }) =>
+          items.reduce((sum, item) => sum + codeBlockCount(item.blocks), 0),
+        Paragraph: () => 0,
+        Heading: () => 0,
+        Table: () => 0,
+        ThematicBreak: () => 0,
+      }),
+    0
+  );
+
+const textView = <Msg>(h: Html.H<Msg>, value: string) => {
+  const parts = mathParts(value);
+  const [only] = parts;
+
+  if (parts.length === 1 && Predicate.isString(only)) {
+    return only;
+  }
+
+  return h.span.children(
+    parts.map((part) =>
+      Predicate.isString(part) ? part : mathView(h, part, false)
+    )
+  );
+};
+
 export const chatMarkdown = <Msg>(
   h: Html.H<Msg>,
   text: string,
@@ -565,7 +777,11 @@ export const chatMarkdown = <Msg>(
   streaming: boolean
 ) => {
   const document = parseChatMarkdown(text);
-  const { files } = actions;
+  const { files, threads } = actions;
+  const openMathFence =
+    streaming && endsInOpenFence(text)
+      ? codeBlockCount(document.blocks) - 1
+      : -1;
   const suffixes = Option.match(files, {
     onNone: (): ReadonlyMap<string, string> => new Map(),
     onSome: (shown) => fileSuffixesOf(text, shown.folder),
@@ -574,12 +790,38 @@ export const chatMarkdown = <Msg>(
 
   return Markdown.view(h, document, {
     views: {
-      CodeBlock: (inner, block, index) =>
-        codeBlockView(
+      CodeBlock: (inner, block, index) => {
+        const tex = block.value.trim();
+
+        return Option.contains(block.language, "math") &&
+          tex !== "" &&
+          index !== openMathFence
+          ? mathView(inner, { source: block.value, tex, display: true }, true)
+          : codeBlockView(
+              inner,
+              block,
+              `${actions.scope}:code:${String(index)}`,
+              actions
+            );
+      },
+      Text: (inner, node) => textView(inner, node.value),
+      Paragraph: (inner, paragraph, content) => {
+        const [only] = paragraph.content;
+        const sole =
+          paragraph.content.length === 1 && only?._tag === "Text"
+            ? soleDisplayMath(only.value)
+            : Option.none();
+
+        return Option.isSome(sole)
+          ? mathView(inner, sole.value, true)
+          : inner.p.children(content);
+      },
+      Heading: (inner, heading, content) =>
+        headingView(
           inner,
-          block,
-          `${actions.scope}:code:${String(index)}`,
-          actions
+          heading.level,
+          headingAnchor(inlineText(heading.content)),
+          content
         ),
       Table: (inner, table, headerRow, bodyRows) => {
         const key = `${actions.scope}:table:${String(tables)}`;
@@ -589,6 +831,27 @@ export const chatMarkdown = <Msg>(
         return tableView(inner, table, headerRow, bodyRows, key, actions);
       },
       Link: (inner, link, content) => {
+        const thread = Option.flatMap(threads, (shown) =>
+          threadLinkOf(link.url, shown.brainId)
+        );
+
+        if (Option.isSome(thread) && Option.isSome(threads)) {
+          return threadChip(inner, thread.value, threads.value);
+        }
+
+        if (isThreadLinkPath(link.url)) {
+          return inner.span.children(content);
+        }
+
+        const fragment = fragmentOf(link.url);
+
+        if (Option.isSome(fragment)) {
+          return inner.a
+            .attrs({ href: link.url, "data-slot": "fragment-link" })
+            .onMount(ScrollToFragment({ fragment: fragment.value }))
+            .children(content);
+        }
+
         const candidate = Option.flatMap(files, () =>
           linkDestinationCandidate(link.url)
         );
@@ -614,7 +877,7 @@ export const chatMarkdown = <Msg>(
         return inner.a
           .attrs({
             href: link.url,
-            title: Option.getOrUndefined(link.title),
+            title: link.url,
             target: "_blank",
             rel: "noopener noreferrer",
           })

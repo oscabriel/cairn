@@ -505,7 +505,9 @@ const FENCE = /^ {0,3}(?<marker>`{3,}|~{3,})/u;
 const LINK_DESTINATION =
   /\]\((?<space>\s*)(?<destination><[^<>\n]*>|[^\s()<>]+)(?=\s*(?:"[^"\n]*"|'[^'\n]*')?\s*\))/gu;
 
-const rewrittenDestination = (destination: string): Option.Option<string> => {
+export type DestinationRewrite = (destination: string) => Option.Option<string>;
+
+export const rewriteFileDestination: DestinationRewrite = (destination) => {
   const inner = unbracketed(destination);
 
   if (Markdown.isAllowedUrl(inner)) {
@@ -522,17 +524,17 @@ const rewrittenDestination = (destination: string): Option.Option<string> => {
   });
 };
 
-const rewriteProse = (prose: string): string =>
+const rewriteProse = (prose: string, rewrite: DestinationRewrite): string =>
   prose.replaceAll(
     LINK_DESTINATION,
     (whole, _space: string, destination: string) =>
-      Option.match(rewrittenDestination(destination), {
+      Option.match(rewrite(destination), {
         onNone: () => whole,
         onSome: (replaced) => whole.replace(destination, replaced),
       })
   );
 
-const rewriteLine = (line: string): string => {
+const rewriteLine = (line: string, rewrite: DestinationRewrite): string => {
   let rewritten = "";
   let at = 0;
 
@@ -540,7 +542,7 @@ const rewriteLine = (line: string): string => {
     const tick = line.indexOf("`", at);
 
     if (tick === -1) {
-      return rewritten + rewriteProse(line.slice(at));
+      return rewritten + rewriteProse(line.slice(at), rewrite);
     }
 
     let run = tick;
@@ -553,11 +555,11 @@ const rewriteLine = (line: string): string => {
     const close = line.indexOf(fence, run);
 
     if (close === -1) {
-      return rewritten + rewriteProse(line.slice(at));
+      return rewritten + rewriteProse(line.slice(at), rewrite);
     }
 
     rewritten +=
-      rewriteProse(line.slice(at, tick)) +
+      rewriteProse(line.slice(at, tick), rewrite) +
       line.slice(tick, close + fence.length);
     at = close + fence.length;
   }
@@ -565,7 +567,10 @@ const rewriteLine = (line: string): string => {
   return rewritten;
 };
 
-export const rewriteFileLinks = (markdown: string): string => {
+export const rewriteLinkDestinations = (
+  markdown: string,
+  rewrite: DestinationRewrite
+): string => {
   if (!markdown.includes("](")) {
     return markdown;
   }
@@ -595,7 +600,10 @@ export const rewriteFileLinks = (markdown: string): string => {
         return line;
       }
 
-      return rewriteLine(line);
+      return rewriteLine(line, rewrite);
     })
     .join("\n");
 };
+
+export const rewriteFileLinks = (markdown: string): string =>
+  rewriteLinkDestinations(markdown, rewriteFileDestination);

@@ -14,7 +14,8 @@
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
     "effect": "catalog:",
-    "heic-to": "catalog:"
+    "heic-to": "catalog:",
+    "katex": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

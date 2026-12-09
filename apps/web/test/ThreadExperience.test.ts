@@ -1,5 +1,8 @@
+import { ThreadId } from "@cairn/domain/Ids";
+import { Title } from "@cairn/domain/Types";
+import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Dismissal } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
@@ -22,6 +25,7 @@ import {
   focusBlocksTyping,
   isFindShortcut,
   keyMessage,
+  ThreadViewEvents,
   ThreadViewMessage,
   ThreadViewNoDeps,
 } from "../src/features/thread/ThreadView.ts";
@@ -39,8 +43,10 @@ import {
   BRAIN_A,
   detailOf,
   NO_GOAL,
+  PROJECT,
   THREAD,
   threadRecord,
+  viewOf,
 } from "./Fixtures.ts";
 
 const STARTED = 1_765_000_000_000;
@@ -147,6 +153,7 @@ const openedWith = (
     return s
       .loaded("detail", detailOf(record))
       .loaded("goal", NO_GOAL)
+      .keepPending("sidebar")
       .loaded("transcript", transcript)
       .expectMount(ObserveList({ id: LIST_ID }));
   });
@@ -271,6 +278,7 @@ const openedOnFiles = Effect.gen(function* () {
   return s
     .loaded("detail", detailOf(threadRecord()))
     .loaded("goal", NO_GOAL)
+    .keepPending("sidebar")
     .loaded("transcript", fileTranscript)
     .expectMount(ObserveList({ id: LIST_ID }));
 });
@@ -551,6 +559,95 @@ describe("thread keys", () => {
         )
         .expect(filePanel)
         .toBeAbsent();
+    })
+  );
+});
+
+const NORTH_BED = ThreadId.make("thread-north-bed");
+
+const LINK_ITEMS: ReadonlyArray<TranscriptItem> = [
+  ITEMS[0] ?? item(1, "user", []),
+  item(2, "assistant", [
+    {
+      role: "assistant",
+      stopReason: "stop",
+      timestamp: STARTED + 1000,
+      content: [
+        {
+          type: "text",
+          text: `The plan is in [the bed thread](cairn-thread://v1/${NORTH_BED}).`,
+        },
+      ],
+    },
+  ]),
+];
+
+const linkTranscript = applyEvent(
+  emptyTranscript({ brainId: BRAIN_A, threadId: THREAD }),
+  {
+    _tag: "Snapshot",
+    window: {
+      entriesOffset: 0,
+      activeEntries: LINK_ITEMS.length,
+      items: LINK_ITEMS,
+    },
+  }
+);
+
+const LINK_SIDEBAR = viewOf<ShellSidebar>({
+  projects: [
+    {
+      projectId: PROJECT,
+      title: Title.make("Garden"),
+      root: "/home/gardener/garden",
+      isScratch: false,
+      projectThreadId: Option.none(),
+      earlierThreadIds: [],
+    },
+  ],
+  threads: [
+    {
+      threadId: NORTH_BED,
+      projectId: PROJECT,
+      lineage: Option.none(),
+      title: Option.some(Title.make("Water the north bed")),
+      model: Option.none(),
+      run: {
+        activity: "idle",
+        runId: Option.none(),
+        errorClass: Option.none(),
+        startedAt: Option.none(),
+        endedAt: Option.none(),
+      },
+      requestedAt: DateTime.makeUnsafe(STARTED),
+    },
+  ],
+  requests: [],
+  goals: [],
+  rows: [],
+  needsYouCount: 0,
+});
+
+describe("thread links in a reply", () => {
+  it.effect("names the linked thread from the sidebar and opens it", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadViewNoDeps, props);
+
+      s.loaded("detail", detailOf(threadRecord()))
+        .loaded("goal", NO_GOAL)
+        .loaded("sidebar", LINK_SIDEBAR)
+        .loaded("transcript", linkTranscript)
+        .expectMount(ObserveList({ id: LIST_ID }))
+        .expect(Locator.attr("data-slot", "thread-link"))
+        .toHaveText("Water the north bed")
+        .expect(Locator.attr("data-slot", "thread-link"))
+        .toHaveAttribute("title", "Garden")
+        .click(
+          HtmlLocator.role("button", {
+            name: "Open thread Water the north bed",
+          })
+        )
+        .emitted(ThreadViewEvents.OpenedThread({ threadId: NORTH_BED }));
     })
   );
 });

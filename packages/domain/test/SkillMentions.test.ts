@@ -44,13 +44,15 @@ describe("a skill mention", () => {
       code: namesIn("run `$water` and ``a ` $water`` here"),
       fence: namesIn("```sh\necho $water\n```\n$prune"),
       openFence: namesIn("~~~\n$water"),
-      math: namesIn("where $x + $water$ and $$\n$water\n$$ then \\($water\\)"),
+      math: namesIn("where $$\n$water\n$$ then \\($water\\) and $water$"),
+      afterPrice: namesIn("pay $5 for $water$ or \\($prune\\)"),
       spaced: namesIn("use $water and $prune today"),
     }).toStrictEqual({
       code: [],
       fence: ["prune"],
       openFence: [],
       math: [],
+      afterPrice: [],
       spaced: ["water", "prune"],
     });
   });
@@ -62,12 +64,18 @@ describe("literal ranges", () => {
       spans: literalsIn("a `b` c ``d ` e`` f"),
       math: literalsIn("$x^2$ costs \\$5 and $$z$$"),
       prices: literalsIn("$5 or $6 or $7"),
+      priceThenMath: literalsIn("pay $5 for $x$ seeds"),
+      glued: literalsIn("notes/\\[draft\\] and \\[x\\]"),
+      blankLine: literalsIn("$$x\n\ny$$"),
       unclosed: literalsIn("an `open span and $open math"),
       fence: literalsIn("before\n```\ncode $x$\n```\nafter $y$"),
     }).toStrictEqual({
       spans: ["`b`", "``d ` e``"],
       math: ["$x^2$", "$$z$$"],
       prices: [],
+      priceThenMath: ["$x$"],
+      glued: ["\\[x\\]"],
+      blankLine: [],
       unclosed: [],
       fence: ["```\ncode $x$\n```", "$y$"],
     });

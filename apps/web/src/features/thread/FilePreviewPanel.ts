@@ -646,6 +646,7 @@ const markdownView = (
           folder: { root: props.root, baseDir: parentOf(props.target.path) },
           onOpen: (target) => FilePreviewMessage.ClickedOpen({ target }),
         }),
+        threads: Option.none(),
       },
       false
     )

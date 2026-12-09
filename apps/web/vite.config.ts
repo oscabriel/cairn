@@ -13,10 +13,14 @@ const proxy =
 
 const ENTRY_CHUNK = { name: "index", tags: ["$initial" as const] };
 
+const FONT_FILE = /\.(?:woff2?|ttf|otf)$/u;
+
 export default defineConfig({
   build: {
     outDir: "dist",
     target: "es2023",
+    assetsInlineLimit: (filePath: string) =>
+      FONT_FILE.test(filePath) ? false : undefined,
     rolldownOptions: {
       output: {
         codeSplitting: {

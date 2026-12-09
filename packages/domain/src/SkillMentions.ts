@@ -7,11 +7,19 @@ export interface SkillMention extends TextRange {
   readonly name: string;
 }
 
+export type LiteralKind = "fence" | "code" | "inlineMath" | "displayMath";
+
+export interface LiteralSpan extends TextRange {
+  readonly kind: LiteralKind;
+}
+
 const FENCE = /^ {0,3}(?<marker>`{3,}|~{3,})/u;
 
 const WHITESPACE = /\s/u;
 
 const DIGIT = /[0-9]/u;
+
+const BLANK_LINE = /\n[ \t]*\n/u;
 
 const SKILL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9:_-]*$/u;
 
@@ -27,8 +35,8 @@ export const SKILL_MENTION_SIGIL = "$";
 
 export const STARTS_WITH_SKILL_SIGIL = /^\p{Sc}/u;
 
-const fencedRanges = (text: string): Array<TextRange> => {
-  const ranges: Array<TextRange> = [];
+const fencedRanges = (text: string): Array<LiteralSpan> => {
+  const ranges: Array<LiteralSpan> = [];
   let open: { readonly marker: string; readonly start: number } | undefined;
   let at = 0;
 
@@ -45,7 +53,7 @@ const fencedRanges = (text: string): Array<TextRange> => {
       marker.startsWith(open.marker.charAt(0)) &&
       marker.length >= open.marker.length
     ) {
-      ranges.push({ start: open.start, end: lineEnd });
+      ranges.push({ start: open.start, end: lineEnd, kind: "fence" });
       open = undefined;
     }
 
@@ -54,7 +62,7 @@ const fencedRanges = (text: string): Array<TextRange> => {
 
   return open === undefined
     ? ranges
-    : [...ranges, { start: open.start, end: text.length }];
+    : [...ranges, { start: open.start, end: text.length, kind: "fence" }];
 };
 
 const runEnd = (text: string, from: number, char: string): number => {
@@ -111,12 +119,11 @@ const inlineMathEnd = (text: string, from: number, limit: number): number => {
       continue;
     }
 
-    if (
-      char === "$" &&
-      !WHITESPACE.test(text.charAt(at - 1)) &&
-      !DIGIT.test(text.charAt(at + 1))
-    ) {
-      return at + 1;
+    if (char === "$") {
+      return !WHITESPACE.test(text.charAt(at - 1)) &&
+        !DIGIT.test(text.charAt(at + 1))
+        ? at + 1
+        : -1;
     }
 
     at += 1;
@@ -134,47 +141,63 @@ const closedEnd = (
 ): number => {
   const found = text.indexOf(close, from + open);
 
-  return found === -1 || found + close.length > limit
+  return found === -1 ||
+    found + close.length > limit ||
+    BLANK_LINE.test(text.slice(from, found))
     ? -1
     : found + close.length;
 };
 
-const literalEnd = (text: string, at: number, limit: number): number => {
+const spanOf = (
+  start: number,
+  end: number,
+  kind: LiteralKind
+): LiteralSpan | undefined => (end === -1 ? undefined : { start, end, kind });
+
+const literalAt = (
+  text: string,
+  at: number,
+  limit: number
+): LiteralSpan | undefined => {
   const pair = text.slice(at, at + 2);
 
   if (text.charAt(at) === "`") {
-    return codeSpanEnd(text, at, limit);
+    return spanOf(at, codeSpanEnd(text, at, limit), "code");
   }
 
   if (pair === "$$") {
-    return closedEnd(text, at, 2, "$$", limit);
+    return spanOf(at, closedEnd(text, at, 2, "$$", limit), "displayMath");
   }
 
-  if (pair === "\\(") {
-    return closedEnd(text, at, 2, "\\)", limit);
+  const opensWord = at === 0 || WHITESPACE.test(text.charAt(at - 1));
+
+  if (pair === "\\(" && opensWord) {
+    return spanOf(at, closedEnd(text, at, 2, "\\)", limit), "inlineMath");
   }
 
-  if (pair === "\\[") {
-    return closedEnd(text, at, 2, "\\]", limit);
+  if (pair === "\\[" && opensWord) {
+    return spanOf(at, closedEnd(text, at, 2, "\\]", limit), "displayMath");
   }
 
-  return text.charAt(at) === "$" ? inlineMathEnd(text, at, limit) : -1;
+  return text.charAt(at) === "$"
+    ? spanOf(at, inlineMathEnd(text, at, limit), "inlineMath")
+    : undefined;
 };
 
 const proseRanges = (
   text: string,
   from: number,
   limit: number
-): Array<TextRange> => {
-  const ranges: Array<TextRange> = [];
+): Array<LiteralSpan> => {
+  const ranges: Array<LiteralSpan> = [];
   let at = from;
 
   while (at < limit) {
-    const end = literalEnd(text, at, limit);
+    const span = literalAt(text, at, limit);
 
-    if (end !== -1) {
-      ranges.push({ start: at, end });
-      at = end;
+    if (span !== undefined) {
+      ranges.push(span);
+      at = span.end;
     } else if (text.charAt(at) === "\\") {
       at += 2;
     } else if (text.charAt(at) === "`") {
@@ -187,12 +210,17 @@ const proseRanges = (
   return ranges;
 };
 
-export const literalRanges = (text: string): ReadonlyArray<TextRange> => {
+export const literalSpans = (text: string): ReadonlyArray<LiteralSpan> => {
   const fenced = fencedRanges(text);
-  const ranges: Array<TextRange> = [];
+  const ranges: Array<LiteralSpan> = [];
   let at = 0;
+  const last: LiteralSpan = {
+    start: text.length,
+    end: text.length,
+    kind: "fence",
+  };
 
-  for (const fence of [...fenced, { start: text.length, end: text.length }]) {
+  for (const fence of [...fenced, last]) {
     ranges.push(...proseRanges(text, at, fence.start));
 
     if (fence.end > fence.start) {
@@ -204,6 +232,9 @@ export const literalRanges = (text: string): ReadonlyArray<TextRange> => {
 
   return ranges;
 };
+
+export const literalRanges = (text: string): ReadonlyArray<TextRange> =>
+  literalSpans(text);
 
 export const isInsideRanges = (
   ranges: ReadonlyArray<TextRange>,

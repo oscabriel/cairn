@@ -4,8 +4,9 @@ import {
   htmlRenderFrameHeight,
   HtmlRenderRef,
 } from "@cairn/domain/HtmlRender";
-import { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
+import { AttachmentId, BRAIN_KEY, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { AttachmentRef, Title } from "@cairn/domain/Types";
+import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import type {
   ApprovalLine,
   ThreadDetail,
@@ -84,6 +85,7 @@ import {
 } from "./ImageLightbox.ts";
 import { findBar } from "./ThreadFindBar.ts";
 import { HeaderAction, threadHeader } from "./ThreadHeader.ts";
+import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 import { timelineMinimap } from "./TimelineMinimap.ts";
 import { LoadTranscriptImage } from "./TranscriptImage.ts";
 import {
@@ -269,6 +271,10 @@ const ThreadViewDef = Html.component({
         threadId: props.threadId,
       }),
     },
+    sidebar: {
+      query: CairnUi.ShellSidebarView,
+      args: () => ({ key: BRAIN_KEY }),
+    },
   },
 });
 
@@ -316,6 +322,37 @@ const detailOf = (result: DetailResult): Option.Option<ThreadDetail> =>
 const threadOf = (result: DetailResult): Option.Option<ThreadRecord> =>
   Option.flatMap(detailOf(result), ({ thread }) =>
     thread._tag === "Thread" ? Option.some(thread) : Option.none()
+  );
+
+const sidebarOf = (
+  result: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<ShellSidebar> },
+    unknown
+  >
+): Option.Option<ShellSidebar> =>
+  AsyncResult.isSuccess(result) ? result.value.state : Option.none();
+
+const threadLinkTargetOf = (
+  sidebar: Option.Option<ShellSidebar>,
+  threadId: ThreadId
+): Option.Option<ThreadLinkTarget> =>
+  Option.flatMap(sidebar, (shown) =>
+    Option.map(
+      Option.fromUndefinedOr(
+        shown.threads.find((thread) => thread.threadId === threadId)
+      ),
+      (thread) => ({
+        title: thread.title,
+        projectTitle: Option.map(
+          Option.fromUndefinedOr(
+            shown.projects.find(
+              (project) => project.projectId === thread.projectId
+            )
+          ),
+          (project) => project.title
+        ),
+      })
+    )
   );
 
 const transcriptOf = (
@@ -1041,7 +1078,8 @@ const rowContext = (
   props: ThreadViewProps,
   model: ThreadViewModel,
   activeMatch: Option.Option<string>,
-  folder: Option.Option<string>
+  folder: Option.Option<string>,
+  sidebar: Option.Option<ShellSidebar>
 ): RowContext<ThreadViewMessage> => ({
   brainId: props.brainId,
   threadId: props.threadId,
@@ -1066,6 +1104,7 @@ const rowContext = (
   onOpenUrlImage: (url, alt) => ThreadViewMessage.OpenedUrlImage({ url, alt }),
   onOpenThread: (threadId) =>
     ThreadViewMessage.OpenedThread({ threadId: ThreadId.make(threadId) }),
+  resolveThread: (threadId) => threadLinkTargetOf(sidebar, threadId),
   onOpenAttachment: (attachmentId) =>
     ThreadViewMessage.ClickedAttachment({ attachmentId }),
   onOpenHtmlRender: (render) => ThreadViewMessage.OpenedHtmlRender({ render }),
@@ -1202,7 +1241,8 @@ const transcriptBody = (
   model: ThreadViewModel,
   value: TranscriptState,
   detail: Option.Option<ThreadDetail>,
-  folder: Option.Option<string>
+  folder: Option.Option<string>,
+  sidebar: Option.Option<ShellSidebar>
 ) => {
   const { rows } = derive(detail, value, model, false);
   const matches = model.findOpen
@@ -1212,7 +1252,7 @@ const transcriptBody = (
     Option.fromUndefinedOr(matches[model.findIndex]),
     (match) => match.rowKey
   );
-  const context = rowContext(props, model, activeMatch, folder);
+  const context = rowContext(props, model, activeMatch, folder, sidebar);
   const live = onScreenSlots(h, props);
   const quiet = offScreenSlots(h);
 
@@ -1623,7 +1663,15 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           .class("flex-1 px-(--space-4) py-(--space-6) text-tone-failed")
           .children("The transcript could not be opened."),
       onSuccess: ({ value }) =>
-        transcriptBody(h, props, model, value, detail, folder),
+        transcriptBody(
+          h,
+          props,
+          model,
+          value,
+          detail,
+          folder,
+          sidebarOf(h.queries.sidebar)
+        ),
     });
 
     return h.div

@@ -25,6 +25,7 @@ import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import { chatMarkdown } from "./ChatMarkdown.ts";
 import type { FileLinkActions, MarkdownActions } from "./ChatMarkdown.ts";
 import { formatBytes } from "./ImageFit.ts";
+import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 import {
   formatElapsed,
   formatFullTimestamp,
@@ -68,6 +69,9 @@ export interface RowContext<Msg> {
   ) => Msg;
   readonly onOpenUrlImage: (url: string, alt: string) => Msg;
   readonly onOpenThread: (threadId: string) => Msg;
+  readonly resolveThread: (
+    threadId: ThreadId
+  ) => Option.Option<ThreadLinkTarget>;
   readonly onOpenAttachment: (attachmentId: AttachmentId) => Msg;
   readonly onOpenHtmlRender: (render: HtmlRenderRef) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
@@ -120,6 +124,11 @@ const markdownActions = <Msg>(
   onToggleWrap: context.onToggleWrap,
   onOpenImage: context.onOpenUrlImage,
   files: context.files,
+  threads: Option.some({
+    brainId: context.brainId,
+    resolve: context.resolveThread,
+    onOpen: (threadId: ThreadId) => context.onOpenThread(threadId),
+  }),
 });
 
 const copyButton = <Msg>(

@@ -99,6 +99,7 @@ describe("the thread transcript", () => {
 
         s.loaded("detail", detailOf(threadRecord()))
           .loaded("goal", NO_GOAL)
+          .keepPending("sidebar")
           .loaded("transcript", windowed)
           .expectMount(TRANSCRIPT_LIST)
           .expect(HtmlLocator.role("heading", { name: "Garden planner" }))
@@ -160,6 +161,7 @@ describe("the thread transcript", () => {
 
       s.loaded("detail", detailOf(threadRecord(), { approvals: [gate] }))
         .loaded("goal", NO_GOAL)
+        .keepPending("sidebar")
         .loaded("transcript", windowed)
         .expectMount(TRANSCRIPT_LIST)
         .childEmit(
@@ -176,6 +178,7 @@ describe("the thread transcript", () => {
 
       s.loaded("detail", detailOf(threadRecord({ archived: true })))
         .loaded("goal", NO_GOAL)
+        .keepPending("sidebar")
         .loaded("transcript", windowed)
         .expectMount(TRANSCRIPT_LIST)
         .expect(Locator.attr("data-slot", "read-only-bar"))
@@ -206,6 +209,7 @@ describe("the thread transcript", () => {
         )
       )
         .loaded("goal", NO_GOAL)
+        .keepPending("sidebar")
         .loaded("transcript", windowed)
         .expectMount(TRANSCRIPT_LIST)
         .expect(Locator.attr("data-slot", "banner"))
@@ -221,6 +225,7 @@ describe("the thread transcript", () => {
 
       s.loaded("detail", detailOf(threadRecord()))
         .loaded("goal", NO_GOAL)
+        .keepPending("sidebar")
         .loaded("transcript", windowed)
         .expectMount(TRANSCRIPT_LIST)
         .click(button("Work"))

@@ -141,7 +141,12 @@ export const ConnectedProvider = Schema.Struct({
   accountId: AccountId,
   health: Schema.String,
   models: Schema.Array(Schema.String),
+  message: Schema.OptionFromNullOr(Schema.String),
 });
+
+export const RefreshProviderRequest = Schema.Struct({ accountId: AccountId });
+
+export type RefreshProviderRequest = typeof RefreshProviderRequest.Type;
 
 export type ConnectedProvider = typeof ConnectedProvider.Type;
 

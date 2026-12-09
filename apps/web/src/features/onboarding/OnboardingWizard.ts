@@ -21,7 +21,7 @@ export type OnboardingStep = typeof OnboardingStep.Type;
 
 export const OnboardingMessage = UiSchema.TaggedEnum({
   PairedBrain: { brainId: BrainId, name: Schema.String },
-  ConnectedProvider: {},
+  ConnectedProvider: { ready: Schema.Boolean },
   ClickedSkipProvider: {},
   AddedProject: { projectId: ProjectId },
   ClickedSkipProject: {},
@@ -77,7 +77,8 @@ export const OnboardingWizardNoDeps = Html.component({
   update: {
     PairedBrain: ($, { brainId, name }) =>
       $.set({ step: OnboardingStep.Provider({ brainId, name }) }),
-    ConnectedProvider: ($) => $.set({ step: toProject($.model.step) }),
+    ConnectedProvider: ($, { ready }) =>
+      ready ? $.set({ step: toProject($.model.step) }) : $.model,
     ClickedSkipProvider: ($) => $.set({ step: toProject($.model.step) }),
     AddedProject: ($, { projectId }) =>
       Option.match(finish($.model.step, Option.some(projectId)), {
@@ -126,7 +127,10 @@ export const OnboardingWizardNoDeps = Html.component({
           key: `onboarding-provider:${brainId}`,
           props: { brainId },
           onEmit: {
-            Connected: () => OnboardingMessage.ConnectedProvider(),
+            Connected: ({ problem }) =>
+              OnboardingMessage.ConnectedProvider({
+                ready: Option.isNone(problem),
+              }),
           },
         }),
         h.div.class("flex justify-end").children(

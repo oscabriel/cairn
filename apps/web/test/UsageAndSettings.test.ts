@@ -1,6 +1,7 @@
+import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount";
 import type { SettingsState } from "@cairn/domain/aggregates/Settings";
 import { AccountId, BrainId, DeviceId, ThreadId } from "@cairn/domain/Ids";
-import { ModelSpec } from "@cairn/domain/Types";
+import { ModelSpec, Title } from "@cairn/domain/Types";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import type { UsagePage } from "@cairn/domain/views/UsagePageView";
 import { assert, describe, it, layer } from "@effect/vitest";
@@ -29,6 +30,7 @@ import {
   IssuePairingCode,
   LinkExecutor,
   LinkPeer,
+  RefreshProvider,
 } from "../src/queries/BrainCommands.ts";
 import type {
   ExecutorStatus,
@@ -240,6 +242,43 @@ const brainSettings = (fields: Partial<BrainSettings> = {}) =>
     ...fields,
   });
 
+const ENDPOINT_ACCOUNT = AccountId.make("account-shed");
+
+const SHED_SMALL = ModelSpec.make("openai-compatible/shed-small");
+
+const UNANSWERED =
+  "The endpoint at http://127.0.0.1:8080/v1 did not answer. Check the address and that it is running.";
+
+const endpointSettings = (
+  fields: Partial<
+    Pick<ConnectedProvider, "provider" | "baseUrl" | "enabledModels">
+  > = {}
+) =>
+  brainSettings({
+    providers: [
+      {
+        accountId: ENDPOINT_ACCOUNT,
+        account: {
+          _tag: "Connected",
+          provider: "openai-compatible",
+          label: Title.make("Garden shed"),
+          authKind: "custom",
+          source: "custom",
+          keyPrefix: Option.none(),
+          baseUrl: Option.some("http://127.0.0.1:8080/v1"),
+          health: "ok",
+          availableModels: [SHED_SMALL],
+          enabledModels: [],
+          usageReading: "unsupported",
+          planWindows: [],
+          connectedAt: AT,
+          probedAt: Option.none(),
+          ...fields,
+        },
+      },
+    ],
+  });
+
 const NOT_LINKED: ExecutorStatus = {
   status: "unlinked",
   toolCount: Option.none(),
@@ -303,12 +342,33 @@ describe("settings: providers", () => {
           `connect:${BRAIN_A}`,
           ProviderConnectEvents.Connected({
             accountId: AccountId.make("account-go"),
+            problem: Option.none(),
           })
         )
         .expect(dialog)
         .toBeAbsent()
         .expect(HtmlLocator.role("status"))
         .toHaveText("Provider connected.");
+    })
+  );
+
+  it.effect("says why a connected endpoint has no models yet", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings();
+
+      s.click(button("Connect a provider"))
+        .childEmit(
+          ProviderConnectFormNoDeps,
+          `connect:${BRAIN_A}`,
+          ProviderConnectEvents.Connected({
+            accountId: ENDPOINT_ACCOUNT,
+            problem: Option.some(UNANSWERED),
+          })
+        )
+        .expect(HtmlLocator.role("dialog", { name: "Connect a provider" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(UNANSWERED);
     })
   );
 
@@ -374,10 +434,12 @@ describe("settings: providers", () => {
         accountId: AccountId.make("account-go"),
         health: "ok",
         models: ["opencode-go/glm-5", "opencode-go/kimi-k3"],
+        message: Option.none(),
       })
         .emitted(
           ProviderConnectEvents.Connected({
             accountId: AccountId.make("account-go"),
+            problem: Option.none(),
           })
         )
         .expect(HtmlLocator.role("status"))
@@ -454,6 +516,81 @@ describe("settings: providers", () => {
       });
 
       s.resolve(CairnUi.SetEnabledModels, RECEIPT);
+    })
+  );
+
+  it.effect("asks an endpoint for its models again", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings(endpointSettings());
+
+      s.expect(slot("provider-address"))
+        .toHaveText("http://127.0.0.1:8080/v1")
+        .click(button("Refresh Garden shed models"))
+        .expectExact(RefreshProvider);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        request: { accountId: ENDPOINT_ACCOUNT },
+      });
+
+      s.resolve(RefreshProvider, {
+        accountId: ENDPOINT_ACCOUNT,
+        health: "ok",
+        models: [SHED_SMALL, "openai-compatible/shed-large"],
+        message: Option.none(),
+      })
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("2 models listed.")
+        .click(button("Refresh Garden shed models"))
+        .resolve(RefreshProvider, {
+          accountId: ENDPOINT_ACCOUNT,
+          health: "failing",
+          models: [SHED_SMALL],
+          message: Option.some(UNANSWERED),
+        })
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(UNANSWERED);
+    })
+  );
+
+  it.effect("adds a model an endpoint does not list, by its id", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings(endpointSettings());
+
+      s.click(button("Add model"))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("Enter a model id.")
+        .type(textbox("Model id"), "shed-small")
+        .click(button("Add model"))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("That model is already listed.")
+        .type(textbox("Model id"), "team/shed-tuned:8b")
+        .click(button("Add model"))
+        .expectExact(CairnUi.SetEnabledModels);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: {
+          accountId: ENDPOINT_ACCOUNT,
+          models: [SHED_SMALL, "openai-compatible/team/shed-tuned:8b"],
+        },
+      });
+
+      s.resolve(CairnUi.SetEnabledModels, RECEIPT)
+        .expect(textbox("Model id"))
+        .toHaveValue("");
+    })
+  );
+
+  it.effect("offers no model list controls on a catalog provider", () =>
+    Effect.gen(function* () {
+      const s = yield* openSettings(
+        endpointSettings({ provider: "opencode-go", baseUrl: Option.none() })
+      );
+
+      s.expect(button("Refresh Garden shed models"))
+        .toBeAbsent()
+        .expect(button("Add model"))
+        .toBeAbsent();
     })
   );
 });

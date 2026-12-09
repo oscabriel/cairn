@@ -169,6 +169,17 @@ describe("the first-run wizard", () => {
           `onboarding-provider:${BRAIN_A}`,
           ProviderConnectEvents.Connected({
             accountId: AccountId.make("account-go"),
+            problem: Option.some("The endpoint did not answer."),
+          })
+        )
+        .expect(Locator.text("Step 2 of 3"))
+        .toExist()
+        .childEmit(
+          ProviderConnectFormNoDeps,
+          `onboarding-provider:${BRAIN_A}`,
+          ProviderConnectEvents.Connected({
+            accountId: AccountId.make("account-go"),
+            problem: Option.none(),
           })
         )
         .expect(Locator.text("Step 3 of 3"))

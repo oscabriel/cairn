@@ -727,6 +727,72 @@ describe("ProviderRegistry and ModelCatalogPort", () => {
     }).pipe(Effect.scoped)
   );
 
+  it.effect(
+    "runs the models an endpoint listed and the ones added by id, at its address",
+    () =>
+      Effect.gen(function* () {
+        const { registry } = yield* openRegistry({
+          records: [
+            record(
+              "acct_shed",
+              connected("openai-compatible", {
+                authKind: "custom",
+                source: "custom",
+                baseUrl: Option.some("http://127.0.0.1:8080/v1"),
+                availableModels: [
+                  ModelSpec.make("openai-compatible/shed-small"),
+                  ModelSpec.make("openai-compatible/shed-large"),
+                ],
+                enabledModels: [
+                  ModelSpec.make("openai-compatible/shed-small"),
+                  ModelSpec.make("openai-compatible/team/shed-tuned:8b"),
+                ],
+              })
+            ),
+          ],
+        });
+
+        const resolved = yield* registry.resolve(
+          "openai-compatible/team/shed-tuned:8b"
+        );
+
+        assert.strictEqual(resolved.model.id, "team/shed-tuned:8b");
+        assert.strictEqual(resolved.model.baseUrl, "http://127.0.0.1:8080/v1");
+        assert.deepStrictEqual(yield* registry.runnable, [
+          ModelSpec.make("openai-compatible/shed-small"),
+          ModelSpec.make("openai-compatible/team/shed-tuned:8b"),
+        ]);
+        assert.strictEqual(
+          yield* refusalOf(registry, "openai-compatible/shed-large"),
+          "not_enabled"
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("has no model to run on an endpoint that listed none", () =>
+    Effect.gen(function* () {
+      const { registry } = yield* openRegistry({
+        records: [
+          record(
+            "acct_shed",
+            connected("openai-compatible", {
+              authKind: "custom",
+              source: "custom",
+              baseUrl: Option.some("http://127.0.0.1:8080/v1"),
+              health: "unknown",
+            })
+          ),
+        ],
+      });
+
+      assert.deepStrictEqual(yield* registry.runnable, []);
+      assert.strictEqual(
+        yield* refusalOf(registry, "openai-compatible/shed-small"),
+        "not_in_catalog"
+      );
+    }).pipe(Effect.scoped)
+  );
+
   it("converts vault secrets to pi credentials and back", () => {
     const oauth: ProviderSecret = {
       _tag: "OAuth",

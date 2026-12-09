@@ -2,7 +2,13 @@ import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount
 import { Settings as SettingsAggregate } from "@cairn/domain/aggregates/Settings";
 import type { SettingsState } from "@cairn/domain/aggregates/Settings";
 import { AccountId, BRAIN_KEY, BrainId, DeviceId } from "@cairn/domain/Ids";
-import { ModelSpec, Origin, Title } from "@cairn/domain/Types";
+import {
+  isEndpointProvider,
+  isValidModelSpec,
+  ModelSpec,
+  Origin,
+  Title,
+} from "@cairn/domain/Types";
 import type {
   BrainSettings,
   DeviceLine,
@@ -58,6 +64,7 @@ import {
   IssuePairingCode,
   LinkExecutor,
   LinkPeer,
+  RefreshProvider,
   SubscribePush,
 } from "../queries/BrainCommands.ts";
 import { ExecutorLinkRequest, PeerLinkRequest } from "../queries/BrainWire.ts";
@@ -95,8 +102,15 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({
   },
   OpenedConnect: {},
   ClosedConnect: {},
-  ConnectedProvider: {},
+  ConnectedProvider: { problem: Schema.Option(Schema.String) },
   ToggledModel: { accountId: AccountId, model: ModelSpec },
+  UpdatedModelId: { accountId: AccountId, text: Schema.String },
+  ClickedAddModel: { accountId: AccountId },
+  ClickedRefreshModels: { accountId: AccountId },
+  RefreshedModels: {
+    models: Schema.Int,
+    problem: Schema.Option(Schema.String),
+  },
   ClickedDisconnect: { accountId: AccountId },
   ClickedLinkExecutor: {},
   ClickedUnlinkExecutor: {},
@@ -234,6 +248,72 @@ const handleToggleModel = SettingsPageDef.update(
       )
     );
   }
+);
+
+const modelIdField = (accountId: AccountId): string => `modelId:${accountId}`;
+
+export const shownModelsOf = (
+  account: ConnectedProvider
+): ReadonlyArray<ModelSpec> => [
+  ...new Set([...account.availableModels, ...account.enabledModels]),
+];
+
+const handleAddModel = SettingsPageDef.update(
+  "ClickedAddModel",
+  ($, { accountId }) => {
+    const provider = providerOf(settingsOf($.queries.settings), accountId);
+    const id = ($.model.fields[modelIdField(accountId)] ?? "").trim();
+
+    if (Option.isNone(provider) || id === "") {
+      return $.evolve({ error: Option.some("Enter a model id.") });
+    }
+
+    const model = `${provider.value.provider}/${id}`;
+
+    if (!isValidModelSpec(model)) {
+      return $.evolve({
+        error: Option.some("That does not look like a model id."),
+      });
+    }
+
+    if (shownModelsOf(provider.value).includes(model)) {
+      return $.evolve({ error: Option.some("That model is already listed.") });
+    }
+
+    const kept =
+      provider.value.enabledModels.length > 0
+        ? provider.value.enabledModels
+        : provider.value.availableModels;
+
+    return $.evolve({
+      fields: (fields) => ({ ...fields, [modelIdField(accountId)]: "" }),
+    }).run(
+      CairnUi.SetEnabledModels.make({
+        input: { accountId, models: [...kept, model] },
+      }).pipe(Command.match(done("Model added.")))
+    );
+  }
+);
+
+const handleRefreshModels = SettingsPageDef.update(
+  "ClickedRefreshModels",
+  ($, { accountId }) =>
+    $.run(
+      RefreshProvider.make({
+        brainId: $.props.brainId,
+        request: { accountId },
+      }).pipe(
+        Command.match({
+          onSuccess: (refreshed) =>
+            SettingsPageMessage.RefreshedModels({
+              models: refreshed.models.length,
+              problem: refreshed.message,
+            }),
+          onFailure: (failure) =>
+            SettingsPageMessage.Failed({ reason: callFailureText(failure) }),
+        })
+      )
+    )
 );
 
 const handleLinkExecutor = SettingsPageDef.update(
@@ -516,6 +596,8 @@ const field = (
 
 const HEALTH_STATUS: Readonly<Record<string, Status>> = {
   ok: { tone: "done", mark: "done", word: "Healthy" },
+  limited: { tone: "waiting", mark: "warning", word: "Limited" },
+  failing: { tone: "failed", mark: "failed", word: "Failing" },
   connected: { tone: "done", mark: "done", word: "Connected" },
   unknown: { tone: "neutral", mark: "todo", word: "Unchecked" },
   unreachable: { tone: "failed", mark: "failed", word: "Unreachable" },
@@ -584,7 +666,38 @@ const providerModelRow = (
     );
 };
 
-const providerLine = (h: H, line: ProviderLine) =>
+const addModelRow = (h: H, model: SettingsPageModel, line: ProviderLine) =>
+  h.form
+    .attr("data-slot", "add-model")
+    .class("flex items-end gap-2 ps-6")
+    .on(
+      "submit",
+      SettingsPageMessage.ClickedAddModel({ accountId: line.accountId })
+    )
+    .children(
+      h.div.class("min-w-0 flex-1").children(
+        TextField(h, {
+          ...fieldDefaults(
+            `settings-model-id-${line.accountId}`,
+            "Model id",
+            model.fields[modelIdField(line.accountId)] ?? "",
+            (text) =>
+              SettingsPageMessage.UpdatedModelId({
+                accountId: line.accountId,
+                text,
+              })
+          ),
+          placeholder: Option.some("A model this endpoint serves"),
+        })
+      ),
+      press(
+        h,
+        "Add model",
+        SettingsPageMessage.ClickedAddModel({ accountId: line.accountId })
+      )
+    );
+
+const providerLine = (h: H, model: SettingsPageModel, line: ProviderLine) =>
   Match.valueTags(line.account, {
     Absent: () => null,
     Disconnected: () => null,
@@ -600,7 +713,7 @@ const providerLine = (h: H, line: ProviderLine) =>
           h.div.class("flex flex-wrap items-center gap-2.5").children(
             ProviderMark(h, account.provider, "regular"),
             h.div
-              .class("min-w-0 flex-1")
+              .class("min-w-0 flex-1 basis-48")
               .children(
                 h.span
                   .class("block truncate text-ink-1", TYPE.body, WEIGHT_STRONG)
@@ -611,9 +724,31 @@ const providerLine = (h: H, line: ProviderLine) =>
                       "font-(family-name:--font-code) text-ink-3",
                       TYPE.micro
                     )
-                    .children(`API key ${account.keyPrefix.value}...`)
+                    .children(`API key ${account.keyPrefix.value}...`),
+                isEndpointProvider(account.provider) &&
+                  Option.isSome(account.baseUrl) &&
+                  h.code
+                    .attr("data-slot", "provider-address")
+                    .class(
+                      "block truncate font-(family-name:--font-code) text-ink-3",
+                      TYPE.micro
+                    )
+                    .children(account.baseUrl.value)
               ),
             StatusBadge(h, healthOf(account.health)),
+            isEndpointProvider(account.provider) &&
+              press(
+                h,
+                "Refresh models",
+                SettingsPageMessage.ClickedRefreshModels({
+                  accountId: line.accountId,
+                }),
+                {
+                  variant: "ghost",
+                  busy: h.isRunning(RefreshProvider),
+                  name: `Refresh ${account.label} models`,
+                }
+              ),
             press(
               h,
               "Disconnect",
@@ -623,20 +758,21 @@ const providerLine = (h: H, line: ProviderLine) =>
               { variant: "ghost", name: `Disconnect ${account.label}` }
             )
           ),
-          account.availableModels.length > 0 &&
+          shownModelsOf(account).length > 0 &&
             h.div
               .attrs({ role: "group", "aria-label": `${account.label} models` })
               .class("flex flex-col ps-6")
               .children(
-                account.availableModels.map((model) =>
+                shownModelsOf(account).map((shown) =>
                   providerModelRow(
                     h,
                     line.accountId,
-                    model,
-                    account.enabledModels.includes(model)
+                    shown,
+                    account.enabledModels.includes(shown)
                   )
                 )
-              )
+              ),
+          isEndpointProvider(account.provider) && addModelRow(h, model, line)
         ),
   });
 
@@ -932,12 +1068,28 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       }),
     OpenedConnect: ($) => $.evolve({ connectOpen: true }),
     ClosedConnect: ($) => $.evolve({ connectOpen: false }),
-    ConnectedProvider: ($) =>
+    ConnectedProvider: ($, { problem }) =>
       $.evolve({
         connectOpen: false,
-        notice: Option.some("Provider connected."),
+        notice: Option.isSome(problem)
+          ? Option.none()
+          : Option.some("Provider connected."),
+        error: problem,
       }),
     ToggledModel: handleToggleModel,
+    UpdatedModelId: ($, { accountId, text }) =>
+      $.evolve({
+        fields: (fields) => ({ ...fields, [modelIdField(accountId)]: text }),
+      }),
+    ClickedAddModel: handleAddModel,
+    ClickedRefreshModels: handleRefreshModels,
+    RefreshedModels: ($, { models, problem }) =>
+      $.evolve({
+        notice: Option.isSome(problem)
+          ? Option.none()
+          : Option.some(`${String(models)} models listed.`),
+        error: problem,
+      }),
     ClickedDisconnect: ($, { accountId }) =>
       $.run(
         CairnUi.DisconnectProvider.make({ input: { accountId } }).pipe(
@@ -1056,7 +1208,9 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                   .children(
                     "No providers yet. Connect one to give the brain models."
                   )
-              : h.ul.children(connected.map((line) => providerLine(h, line)));
+              : h.ul.children(
+                  connected.map((line) => providerLine(h, model, line))
+                );
           },
         })
       );
@@ -1522,7 +1676,8 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
               key: `connect:${h.props.brainId}`,
               props: { brainId: h.props.brainId },
               onEmit: {
-                Connected: () => SettingsPageMessage.ConnectedProvider(),
+                Connected: ({ problem }) =>
+                  SettingsPageMessage.ConnectedProvider({ problem }),
               },
             }),
           ],

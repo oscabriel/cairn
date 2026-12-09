@@ -6,6 +6,7 @@ import type {
   ModelUnavailableReason,
 } from "@cairn/domain/Ports";
 import {
+  isEndpointProvider,
   isValidModelSpec,
   ModelSpec,
   ProviderKind,
@@ -236,6 +237,8 @@ const ENDPOINT_CONTEXT_WINDOW = 128_000;
 
 const ENDPOINT_MAX_TOKENS = 8192;
 
+const ENDPOINT_EFFORTS = { minimal: "low", xhigh: "high", max: "high" };
+
 const endpointModel = (
   providerId: string,
   baseUrl: string,
@@ -246,7 +249,8 @@ const endpointModel = (
   api: "openai-completions",
   provider: providerId,
   baseUrl,
-  reasoning: false,
+  reasoning: true,
+  thinkingLevelMap: ENDPOINT_EFFORTS,
   input: ["text"],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   contextWindow: ENDPOINT_CONTEXT_WINDOW,
@@ -369,10 +373,7 @@ export class ProviderRegistry extends Context.Service<
           return Option.some(injected);
         }
 
-        if (
-          account.provider === "ollama" ||
-          account.provider === "openai-compatible"
-        ) {
+        if (isEndpointProvider(account.provider)) {
           return Option.map(
             Option.orElse(
               account.baseUrl,

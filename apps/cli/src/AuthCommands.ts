@@ -68,6 +68,7 @@ export const Connected = Schema.Struct({
   accountId: Schema.String,
   health: Schema.String,
   models: Schema.Array(Schema.String),
+  message: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export const WhoAmI = Schema.Struct({
@@ -206,6 +207,10 @@ const login = Effect.fn("AuthCommands.login")(function* (
   yield* output.out(
     `connected ${provider} as account ${connected.accountId} (health ${connected.health}, ${String(connected.models.length)} models)`
   );
+
+  if (typeof connected.message === "string") {
+    yield* output.out(connected.message);
+  }
 
   return connected;
 });

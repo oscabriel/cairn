@@ -30,6 +30,7 @@ import {
   PairRequest,
   PeerLinkRequest,
   ProviderMethods,
+  RefreshProviderRequest,
   PushSubscribed,
   PushSubscription,
   Refusal,
@@ -55,6 +56,7 @@ export const BrainOperation = Schema.Literals([
   "whoami",
   "listProviderMethods",
   "connectProvider",
+  "refreshProvider",
   "linkExecutor",
   "executorStatus",
   "listFolders",
@@ -225,6 +227,10 @@ export class BrainHttp extends Context.Service<
     connectProvider(
       target: BrainTarget,
       request: ConnectProviderRequest
+    ): Effect.Effect<ConnectedProvider, BrainRequestFailed>;
+    refreshProvider(
+      target: BrainTarget,
+      request: RefreshProviderRequest
     ): Effect.Effect<ConnectedProvider, BrainRequestFailed>;
     linkExecutor(
       target: BrainTarget,
@@ -418,6 +424,16 @@ export class BrainHttp extends Context.Service<
               target,
               "/api/providers/connect",
               { schema: ConnectProviderRequest, value: request },
+              ConnectedProvider
+            )
+        ),
+        refreshProvider: Effect.fn("BrainHttp.refreshProvider")(
+          (target, request) =>
+            post(
+              "refreshProvider",
+              target,
+              "/api/providers/refresh",
+              { schema: RefreshProviderRequest, value: request },
               ConnectedProvider
             )
         ),

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -6,6 +7,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -99,6 +101,41 @@ const platform = Layer.mergeAll(
 const Ticket = Schema.Struct({ ticket: Schema.String });
 
 const Connected = Schema.Struct({ accountId: AccountId });
+
+const Probed = Schema.Struct({
+  accountId: AccountId,
+  health: Schema.String,
+  models: Schema.Array(Schema.String),
+  problem: Schema.NullOr(Schema.String),
+});
+
+const SHED_MODELS = ["shed-small", "shed-large"];
+
+const fakeEndpoint = Effect.promise(async () => {
+  const asked: Array<string | undefined> = [];
+  const server = createServer((req, res) => {
+    asked.push(req.headers.authorization);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ data: SHED_MODELS.map((id) => ({ id })) }));
+  });
+
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  const address = server.address();
+  const port =
+    address !== null && typeof address === "object" ? address.port : 0;
+
+  return {
+    asked,
+    baseUrl: `http://127.0.0.1:${String(port)}/v1`,
+    stop: Effect.promise(async () => {
+      server.closeAllConnections();
+      server.close();
+      await once(server, "close");
+    }),
+  };
+});
 
 const History = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
 
@@ -416,6 +453,100 @@ describe("Cairn end to end", () => {
           keyed: 400,
           accounts: ["Connected"],
           vaulted: false,
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
+    "connects an OpenAI-compatible endpoint with the models it lists, and asks again on refresh",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-endpoint-");
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Endpoint laptop");
+        const endpoint = yield* fakeEndpoint;
+        const decode = Schema.decodeUnknownEffect(Probed);
+        const refresh = (accountId: string) =>
+          postJson(
+            `${brain.server.baseUrl}/api/providers/refresh`,
+            { accountId },
+            bearer(device.token)
+          );
+        const accountOf = (accountId: AccountId, health: string) =>
+          eventually(
+            `the endpoint to read ${health} in SettingsView`,
+            withApi(brain, device.token, (api) =>
+              api.SettingsView.get(BRAIN_KEY)
+            ),
+            (found) =>
+              found !== null &&
+              found.providers.some(
+                (line) =>
+                  line.accountId === accountId &&
+                  line.account._tag === "Connected" &&
+                  line.account.health === health
+              )
+          ).pipe(
+            Effect.map((settings) =>
+              (settings?.providers ?? []).flatMap((line) =>
+                line.accountId === accountId &&
+                line.account._tag === "Connected"
+                  ? [line.account.availableModels]
+                  : []
+              )
+            )
+          );
+
+        const connected = yield* postJson(
+          `${brain.server.baseUrl}/api/providers/connect`,
+          {
+            provider: "openai-compatible",
+            apiKey: "shed-key",
+            baseUrl: endpoint.baseUrl,
+            probe: true,
+          },
+          bearer(device.token)
+        ).pipe(Effect.flatMap((reply) => decode(reply.body)));
+        const listed = yield* accountOf(connected.accountId, "ok");
+        const keyless = yield* postJson(
+          `${brain.server.baseUrl}/api/providers/connect`,
+          { provider: "openrouter", apiKey: OPENROUTER_KEY, probe: false },
+          bearer(device.token)
+        ).pipe(Effect.flatMap((reply) => decode(reply.body)));
+
+        yield* accountOf(keyless.accountId, "unknown");
+
+        const catalogRefresh = yield* refresh(keyless.accountId);
+
+        yield* endpoint.stop;
+
+        const silent = yield* refresh(connected.accountId).pipe(
+          Effect.flatMap((reply) => decode(reply.body))
+        );
+        const kept = yield* accountOf(connected.accountId, "failing");
+        const unknown = yield* refresh("acct-openai-compatible-none");
+
+        yield* brain.stop;
+
+        const specs = SHED_MODELS.map((id) => `openai-compatible/${id}`);
+
+        expect({
+          connected: [connected.health, connected.models, connected.problem],
+          asked: endpoint.asked,
+          listed,
+          catalogRefresh: catalogRefresh.status,
+          silent: [silent.health, silent.models, silent.problem],
+          kept,
+          unknown: unknown.status,
+        }).toStrictEqual({
+          connected: ["ok", specs, null],
+          asked: ["Bearer shed-key"],
+          listed: [specs],
+          catalogRefresh: 400,
+          silent: ["failing", specs, "unreachable"],
+          kept: [specs],
+          unknown: 404,
         });
       }).pipe(Effect.scoped),
     E2E_LIMIT

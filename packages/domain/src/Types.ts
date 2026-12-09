@@ -594,6 +594,14 @@ export const ProviderKind = Schema.Literals([
 
 export type ProviderKind = typeof ProviderKind.Type;
 
+export const ENDPOINT_PROVIDER_KINDS: ReadonlyArray<ProviderKind> = [
+  "ollama",
+  "openai-compatible",
+];
+
+export const isEndpointProvider = (kind: ProviderKind): boolean =>
+  ENDPOINT_PROVIDER_KINDS.includes(kind);
+
 export const ProviderAuthKind = Schema.Literals(["api", "oauth", "custom"]);
 
 export type ProviderAuthKind = typeof ProviderAuthKind.Type;

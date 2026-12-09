@@ -29,14 +29,18 @@ export const ProviderConnectMessage = UiSchema.TaggedEnum({
   PickedMethod: { value: Schema.String },
   UpdatedValue: { key: Schema.String, text: Schema.String },
   ClickedConnect: {},
-  Connected: { accountId: AccountId, models: Schema.Int },
+  Connected: {
+    accountId: AccountId,
+    models: Schema.Int,
+    problem: Schema.Option(Schema.String),
+  },
   Failed: { reason: Schema.String },
 });
 
 export type ProviderConnectMessage = typeof ProviderConnectMessage.Type;
 
 export const ProviderConnectEvents = UiSchema.TaggedEnum({
-  Connected: { accountId: AccountId },
+  Connected: { accountId: AccountId, problem: Schema.Option(Schema.String) },
 });
 
 export const ProviderConnectProps = Schema.Struct({ brainId: BrainId });
@@ -163,6 +167,7 @@ const handleConnect = ProviderConnectDef.update("ClickedConnect", ($) => {
           ProviderConnectMessage.Connected({
             accountId: connected.accountId,
             models: connected.models.length,
+            problem: connected.message,
           }),
         onFailure: (failure) =>
           ProviderConnectMessage.Failed({ reason: callFailureText(failure) }),
@@ -215,13 +220,16 @@ export const ProviderConnectFormNoDeps = ProviderConnectDef.make({
     UpdatedValue: ($, { key, text }) =>
       $.evolve({ values: (values) => ({ ...values, [key]: text }) }),
     ClickedConnect: handleConnect,
-    Connected: ($, { accountId, models }) =>
+    Connected: ($, { accountId, models, problem }) =>
       $.evolve({
         values: {},
-        connected: Option.some(
-          `Connected. ${String(models)} models are ready to enable.`
-        ),
-      }).emit(ProviderConnectEvents.Connected({ accountId })),
+        connected: Option.isSome(problem)
+          ? Option.none()
+          : Option.some(
+              `Connected. ${String(models)} models are ready to enable.`
+            ),
+        error: problem,
+      }).emit(ProviderConnectEvents.Connected({ accountId, problem })),
     Failed: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
   },
   view: (h, model) =>

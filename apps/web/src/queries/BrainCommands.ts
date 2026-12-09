@@ -42,6 +42,7 @@ import {
   PeerLinkRequest,
   ProviderMethods,
   PushSubscribed,
+  RefreshProviderRequest,
   SlashCommandList,
 } from "./BrainWire.ts";
 import {
@@ -376,6 +377,27 @@ export class ConnectProvider extends Command.Service<ConnectProvider>()(
       return ({ brainId, request }) =>
         withTarget(access, brainId, (target) =>
           http.connectProvider(target, request)
+        );
+    })
+  );
+}
+
+export class RefreshProvider extends Command.Service<RefreshProvider>()(
+  "cairn/web/RefreshProvider",
+  {
+    args: { brainId: BrainId, request: RefreshProviderRequest },
+    success: ConnectedProvider,
+    error: BrainCallFailed,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, request }) =>
+        withTarget(access, brainId, (target) =>
+          http.refreshProvider(target, request)
         );
     })
   );

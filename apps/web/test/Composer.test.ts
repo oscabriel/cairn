@@ -243,6 +243,106 @@ describe("the composer", () => {
     })
   );
 
+  it.effect("offers skills for $ and leaves money alone", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ComposerNoDeps,
+        composerProps(THREAD_TARGET)
+      );
+      const skills = HtmlLocator.role("listbox", { name: "Skills" });
+
+      s.type(message, "it costs $")
+        .loaded("commands", { commands: COMMANDS })
+        .expect(Locator.attr("data-command"))
+        .toHaveCount(2)
+        .type(message, "it costs $100 so")
+        .expect(skills)
+        .toBeAbsent()
+        .type(message, "it costs $100 so $so")
+        .expect(Locator.attr("data-command"))
+        .toHaveCount(1)
+        .fire(message, "keydown", key("Tab"))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true })
+        .expect(message)
+        .toHaveValue("it costs $100 so $sow-peas ")
+        .expect(skills)
+        .toBeAbsent();
+    })
+  );
+
+  it.effect(
+    "searches the thread's folder for @ and never inserts a stale result",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          ComposerNoDeps,
+          composerProps(THREAD_TARGET)
+        );
+        const files = HtmlLocator.role("listbox", {
+          name: "Files and folders",
+        });
+        const notice = Locator.attr("data-slot", "composer-menu-notice");
+
+        s.type(message, "read @be")
+          .expect(notice)
+          .toHaveText("Searching files…")
+          .loaded("paths", {
+            query: "be",
+            entries: [
+              { path: "beans.md", kind: "file" },
+              { path: "beds", kind: "directory" },
+            ],
+            truncated: false,
+          })
+          .expect(notice)
+          .toBeAbsent()
+          .expect(Locator.attr("data-path"))
+          .toHaveCount(2)
+          .fire(message, "keydown", key("ArrowDown"))
+          .resolve(HtmlCommand.ScrollIntoView, { found: true })
+          .expect(Locator.attr("aria-selected", "true"))
+          .toHaveAttribute("data-path", "beds")
+          .type(message, "read @bed")
+          .expect(notice)
+          .toHaveText("Searching files…")
+          .expect(files)
+          .toHaveAttribute("aria-busy", "true")
+          .keepPending("paths")
+          .fire(message, "keydown", key("Enter"))
+          .expect(message)
+          .toHaveValue("read @bed")
+          .loaded("paths", {
+            query: "bed",
+            entries: [{ path: "beds/north bed.md", kind: "file" }],
+            truncated: false,
+          })
+          .fire(message, "keydown", key("Enter"))
+          .resolve(HtmlCommand.Focus, { found: true })
+          .resolve(HtmlCommand.Select, { found: true })
+          .expect(message)
+          .toHaveValue("read [north bed.md](beds/north%20bed.md) ")
+          .expect(files)
+          .toBeAbsent()
+          .type(message, "read @zz")
+          .loaded("paths", { query: "zz", entries: [], truncated: false })
+          .expect(notice)
+          .toHaveText("No matching files or folders.")
+          .fire(message, "keydown", key("Escape"))
+          .expect(notice)
+          .toBeAbsent()
+          .type(message, "read @zzz")
+          .loaded("paths", { query: "zzz", entries: [], truncated: false })
+          .expect(notice)
+          .toHaveText("No matching files or folders.");
+
+        assert.deepStrictEqual(
+          s.pending.map((pending) => pending.command.args),
+          []
+        );
+      })
+  );
+
   it.effect("gives each composer its own shortcut hint", () =>
     Effect.gen(function* () {
       const thread = yield* HtmlScene.make(

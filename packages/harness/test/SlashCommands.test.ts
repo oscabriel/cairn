@@ -162,6 +162,16 @@ describe("slash commands", () => {
           templated,
         ] = found.texts;
 
+        const mentions = yield* expandIn(Option.some(agent), cwd, [
+          "please $prune-roses the old ones",
+          "keep $PATH and $prune-roses-later as they are",
+          "it costs $100, or $5k with $1e6 spare",
+          "math $prune-roses$ and `$prune-roses` stay",
+          "```\n$prune-roses\n```",
+          "$typed-only then /skill:prune-roses and $prune-roses",
+          "/skill:prune-roses then $prune-roses",
+        ]);
+
         const noAgentDir = yield* expandIn(Option.none(), cwd, [
           "/skill:prune-roses",
         ]);
@@ -185,6 +195,15 @@ describe("slash commands", () => {
           templated,
           `${block}\n\nWater only near the/skill:prune-roses path and /skill:prune-roses.\n`
         );
+        assert.deepStrictEqual(mentions.texts, [
+          `${block}\n\nplease $prune-roses the old ones`,
+          "keep $PATH and $prune-roses-later as they are",
+          "it costs $100, or $5k with $1e6 spare",
+          "math $prune-roses$ and `$prune-roses` stay",
+          "```\n$prune-roses\n```",
+          `${typedBlock}\n\n${block}\n\n$typed-only then /skill:prune-roses and $prune-roses`,
+          `${block}\n\nthen $prune-roses`,
+        ]);
         assert.deepStrictEqual(noAgentDir.texts, ["/skill:prune-roses"]);
         assert.deepStrictEqual(noAgentDir.commands, []);
         assert.deepStrictEqual(

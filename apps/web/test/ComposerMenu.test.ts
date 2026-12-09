@@ -2,12 +2,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 
 import {
-  commandLabel,
+  appliedPick,
+  commandLabelFor,
   matchingCommands,
-  slashTriggerOf,
-  withCommand,
   wrappedIndex,
-} from "../src/features/thread/SlashMenu.ts";
+} from "../src/features/thread/ComposerMenu.ts";
+import type { ComposerMenu } from "../src/features/thread/ComposerMenu.ts";
+import { composerTriggerOf } from "../src/features/thread/ComposerTrigger.ts";
 import type { SlashCommand } from "../src/queries/BrainWire.ts";
 
 const WATER: SlashCommand = {
@@ -34,13 +35,24 @@ const SOW: SlashCommand = {
 const COMMANDS = [WATER, PRUNE, SOW];
 
 const labelsFor = (text: string, caret = text.length) =>
-  Option.match(slashTriggerOf(text, caret), {
+  Option.match(composerTriggerOf(text, caret), {
     onNone: () => "closed",
     onSome: (trigger) =>
-      matchingCommands(COMMANDS, trigger).map(commandLabel).join(" "),
+      matchingCommands(COMMANDS, trigger)
+        .map((command) => commandLabelFor(trigger.kind, command))
+        .join(" "),
   });
 
-describe("the slash menu", () => {
+const picked = (text: string, command: SlashCommand, caret = text.length) =>
+  Option.flatMap(composerTriggerOf(text, caret), (trigger) =>
+    appliedPick(
+      text,
+      { _tag: "Commands", trigger, commands: [command] } satisfies ComposerMenu,
+      0
+    )
+  );
+
+describe("the composer's command menus", () => {
   it("lists every command for a slash that starts the prompt", () => {
     assert.deepStrictEqual(
       [labelsFor("/"), labelsFor("  /"), labelsFor("/wat"), labelsFor("/pea")],
@@ -53,7 +65,7 @@ describe("the slash menu", () => {
     );
   });
 
-  it("lists skills alone for /skill later in the prompt", () => {
+  it("lists skills alone for /skill later in the prompt and for $", () => {
     assert.deepStrictEqual(
       [
         labelsFor("tidy the bed /skill"),
@@ -62,6 +74,9 @@ describe("the slash menu", () => {
         labelsFor("tidy the bed /wat"),
         labelsFor("tidy the bed /"),
         labelsFor("see docs/skill"),
+        labelsFor("$"),
+        labelsFor("tidy the bed $pr"),
+        labelsFor("tidy the bed $wat"),
       ],
       [
         "/skill:prune-roses /skill:sow-peas",
@@ -70,6 +85,9 @@ describe("the slash menu", () => {
         "closed",
         "closed",
         "closed",
+        "$prune-roses $sow-peas",
+        "$prune-roses",
+        "$sow-peas",
       ]
     );
   });
@@ -86,18 +104,15 @@ describe("the slash menu", () => {
   });
 
   it("puts a picked command where its trigger was", () => {
-    const text = "tidy the bed /skill:pr and water";
-    const caret = "tidy the bed /skill:pr".length;
-    const leading = "/wa";
-
     assert.deepStrictEqual(
       [
-        Option.map(slashTriggerOf(text, caret), (trigger) =>
-          withCommand(text, trigger, PRUNE)
+        picked(
+          "tidy the bed /skill:pr and water",
+          PRUNE,
+          "tidy the bed /skill:pr".length
         ),
-        Option.map(slashTriggerOf(leading, leading.length), (trigger) =>
-          withCommand(leading, trigger, WATER)
-        ),
+        picked("/wa", WATER),
+        picked("first $so then water", SOW, "first $so".length),
       ],
       [
         Option.some({
@@ -105,6 +120,10 @@ describe("the slash menu", () => {
           caret: "tidy the bed /skill:prune-roses ".length,
         }),
         Option.some({ text: "/water ", caret: "/water ".length }),
+        Option.some({
+          text: "first $sow-peas then water",
+          caret: "first $sow-peas ".length,
+        }),
       ]
     );
   });

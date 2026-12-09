@@ -10,7 +10,7 @@ import {
   CommandScope,
   DirectoryListing,
   MediaFileKind,
-  PathSearchResult,
+  PathEntry,
   TextFileKind,
 } from "./BrainWire.ts";
 
@@ -37,6 +37,14 @@ export const FilePreview = UiSchema.TaggedEnum({
 export type FilePreview = typeof FilePreview.Type;
 
 export const PATH_SEARCH_LIMIT = 40;
+
+export const PathSearch = Schema.Struct({
+  query: Schema.String,
+  entries: Schema.Array(PathEntry),
+  truncated: Schema.Boolean,
+});
+
+export type PathSearch = typeof PathSearch.Type;
 
 export class FilePreviewQuery extends Query.Service<FilePreviewQuery>()(
   "cairn/web/FilePreviewQuery",
@@ -119,7 +127,7 @@ export class PathSearchQuery extends Query.Service<PathSearchQuery>()(
       query: Schema.String,
       limit: Schema.Finite,
     },
-    success: PathSearchResult,
+    success: PathSearch,
     error: BrainCallFailed,
     staleTime: "10 seconds",
   }
@@ -131,7 +139,10 @@ export class PathSearchQuery extends Query.Service<PathSearchQuery>()(
 
       return ({ brainId, scope, query, limit }) =>
         Effect.flatMap(access.targetOf(brainId), (target) =>
-          http.searchPaths(target, scope, query, limit)
+          Effect.map(
+            http.searchPaths(target, scope, query, limit),
+            (found): PathSearch => ({ query, ...found })
+          )
         );
     })
   );

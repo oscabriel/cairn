@@ -16,6 +16,7 @@ import {
   tableCsv,
   tableMarkdown,
 } from "../src/features/thread/ChatMarkdown.ts";
+import { fileMentionOf } from "../src/features/thread/ComposerTrigger.ts";
 import {
   FileTarget,
   formatPosition,
@@ -230,6 +231,33 @@ describe("chat markdown", () => {
         .toHaveText("index.tsnorth")
         .expect(HtmlLocator.role("button", { name: "Open south/index.ts" }))
         .toHaveText("index.tssouth");
+    })
+  );
+
+  it.effect("shows every kind of picked file mention as a chip", () =>
+    Effect.gen(function* () {
+      const mentions = [
+        fileMentionOf({ path: "beds/south bed.md", kind: "file" }),
+        fileMentionOf({ path: "beds", kind: "directory" }),
+        fileMentionOf({ path: ".gitignore", kind: "file" }),
+        fileMentionOf({ path: "notes/[draft] (v2).md", kind: "file" }),
+      ];
+      const s = yield* HtmlScene.make(MarkdownHost, {
+        text: `Read ${mentions.join(" and ")} first.`,
+        root: Option.some("/home/gardener/garden"),
+      });
+
+      s.expect(Locator.attr("data-slot", "file-link"))
+        .toHaveCount(4)
+        .expect(Locator.attr("data-kind", "folder"))
+        .toHaveText("beds")
+        .expect(Locator.tag("a"))
+        .toBeAbsent()
+        .click(
+          HtmlLocator.role("button", { name: "Open notes/[draft] (v2).md" })
+        )
+        .expect(Locator.tag("output"))
+        .toHaveText("notes/[draft] (v2).md");
     })
   );
 });

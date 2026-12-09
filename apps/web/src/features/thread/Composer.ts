@@ -34,6 +34,7 @@ import {
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
+import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import {
   DraftAttachmentCheck,
   SlashCommandsQuery,
@@ -48,6 +49,11 @@ import {
   ClearDraft,
   MintId,
 } from "../../queries/ClientCommands.ts";
+import {
+  PATH_SEARCH_LIMIT,
+  PathSearchQuery,
+} from "../../queries/FileQueries.ts";
+import type { PathSearch } from "../../queries/FileQueries.ts";
 import {
   callFailureText,
   commandFailureText,
@@ -83,14 +89,19 @@ import {
   withUploaded,
 } from "./AttachmentTray.ts";
 import {
+  appliedPick,
+  CLOSED_MENU,
+  ComposerMenuView,
   matchingCommands,
-  mayTrigger,
-  SlashMenu,
-  slashOptionId,
-  slashTriggerOf,
-  withCommand,
+  menuOptionId,
+  menuRowCount,
+  menuTakesPick,
+  pathMenuOf,
   wrappedIndex,
-} from "./SlashMenu.ts";
+} from "./ComposerMenu.ts";
+import type { ComposerMenu } from "./ComposerMenu.ts";
+import { composerTriggerOf, mayListCommands } from "./ComposerTrigger.ts";
+import type { ComposerTrigger } from "./ComposerTrigger.ts";
 
 export const ComposerTarget = UiSchema.TaggedEnum({
   Thread: {
@@ -110,7 +121,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { text: Schema.String, caret: Schema.Finite },
   PressedSend: {},
   MovedHighlight: { step: Schema.Finite },
-  PickedCommand: { index: Schema.Finite },
+  PickedMenuItem: { index: Schema.Finite },
   DismissedMenu: {},
   PickedMode: { value: Schema.String },
   PickedModel: { spec: Schema.Option(ModelSpec) },
@@ -174,11 +185,18 @@ export const ComposerProps = Schema.Struct({
 
 export type ComposerProps = typeof ComposerProps.Type;
 
+export const DismissedTrigger = Schema.Struct({
+  start: Schema.Finite,
+  token: Schema.String,
+});
+
+export type DismissedTrigger = typeof DismissedTrigger.Type;
+
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   caret: Schema.Finite,
   highlighted: Schema.Finite,
-  menuDismissed: Schema.Boolean,
+  dismissed: Schema.Option(DismissedTrigger),
   heroMode: PermissionMode,
   heroModel: Schema.Option(ModelSpec),
   error: Schema.Option(Schema.String),
@@ -203,6 +221,32 @@ export const commandScopeOf = (target: ComposerTarget): CommandScope =>
     Hero: ({ projectId }): CommandScope => ({ _tag: "Project", projectId }),
   });
 
+const dismissedOf = (
+  draft: string,
+  trigger: ComposerTrigger
+): DismissedTrigger => ({
+  start: trigger.start,
+  token: draft.slice(trigger.start, trigger.end),
+});
+
+const isDismissed = (model: ComposerModel, trigger: ComposerTrigger) =>
+  Option.exists(
+    model.dismissed,
+    (dismissed) =>
+      dismissed.start === trigger.start &&
+      dismissed.token === model.draft.slice(trigger.start, trigger.end)
+  );
+
+export const openTriggerOf = (
+  model: ComposerModel
+): Option.Option<ComposerTrigger> =>
+  Option.filter(
+    composerTriggerOf(model.draft, model.caret),
+    (trigger) => !isDismissed(model, trigger)
+  );
+
+export const PATH_SEARCH_DEBOUNCE = Duration.millis(100);
+
 const ComposerDef = Html.component({
   name: "Composer",
   props: ComposerProps,
@@ -213,29 +257,61 @@ const ComposerDef = Html.component({
     commands: {
       query: SlashCommandsQuery,
       args: ({ props, model }) =>
-        mayTrigger(model.draft)
+        mayListCommands(model.draft)
           ? { brainId: props.brainId, scope: commandScopeOf(props.target) }
           : undefined,
+    },
+    paths: {
+      query: PathSearchQuery,
+      args: ({ props, model }) => {
+        const trigger = openTriggerOf(model);
+
+        return Option.isSome(trigger) && trigger.value.kind === "paths"
+          ? {
+              brainId: props.brainId,
+              scope: commandScopeOf(props.target),
+              query: trigger.value.query,
+              limit: PATH_SEARCH_LIMIT,
+            }
+          : undefined;
+      },
+      debounce: PATH_SEARCH_DEBOUNCE,
     },
   },
 });
 
 const MessageField = Html.ref("Composer.message", "textarea");
 
-const HighlightedCommand = Html.ref("Composer.highlightedCommand", "button");
+const HighlightedItem = Html.ref("Composer.highlightedItem", "button");
 
 const NO_COMMANDS: ReadonlyArray<SlashCommand> = [];
 
-export const menuCommandsOf = (
-  model: ComposerModel,
-  commands: ReadonlyArray<SlashCommand>
-): ReadonlyArray<SlashCommand> =>
-  model.menuDismissed
-    ? NO_COMMANDS
-    : Option.match(slashTriggerOf(model.draft, model.caret), {
-        onNone: () => NO_COMMANDS,
-        onSome: (trigger) => matchingCommands(commands, trigger),
-      });
+interface MenuQueries {
+  readonly commands: AsyncResult.AsyncResult<
+    { readonly commands: ReadonlyArray<SlashCommand> },
+    unknown
+  >;
+  readonly paths: AsyncResult.AsyncResult<PathSearch, BrainCallFailed>;
+}
+
+const menuOf = (model: ComposerModel, queries: MenuQueries): ComposerMenu =>
+  Option.match(openTriggerOf(model), {
+    onNone: () => CLOSED_MENU,
+    onSome: (trigger): ComposerMenu => {
+      if (trigger.kind === "paths") {
+        return pathMenuOf(trigger, queries.paths);
+      }
+
+      const commands = matchingCommands(
+        listedCommands(queries.commands),
+        trigger
+      );
+
+      return commands.length > 0
+        ? { _tag: "Commands", trigger, commands }
+        : CLOSED_MENU;
+    },
+  });
 
 const submitted = (
   brainId: BrainId,
@@ -915,20 +991,27 @@ interface PressedKey {
   readonly composing: boolean;
 }
 
+const PICK_KEYS: ReadonlySet<string> = new Set(["Enter", "Tab"]);
+
 const MENU_KEYS: Readonly<Record<string, (index: number) => ComposerMessage>> =
   {
     ArrowDown: () => ComposerMessage.MovedHighlight({ step: 1 }),
     ArrowUp: () => ComposerMessage.MovedHighlight({ step: -1 }),
-    Enter: (index) => ComposerMessage.PickedCommand({ index }),
-    Tab: (index) => ComposerMessage.PickedCommand({ index }),
+    Enter: (index) => ComposerMessage.PickedMenuItem({ index }),
+    Tab: (index) => ComposerMessage.PickedMenuItem({ index }),
     Escape: () => ComposerMessage.DismissedMenu(),
   };
 
 export const menuKey = (
   key: PressedKey,
-  highlighted: number
+  highlighted: number,
+  takesPick: boolean
 ): ComposerMessage | undefined =>
-  key.composing || key.shift || key.ctrl || key.meta
+  key.composing ||
+  key.shift ||
+  key.ctrl ||
+  key.meta ||
+  (PICK_KEYS.has(key.key) && !takesPick)
     ? undefined
     : MENU_KEYS[key.key]?.(highlighted);
 
@@ -1132,38 +1215,49 @@ const listedCommands = <E>(
   AsyncResult.isSuccess(result) ? result.value.commands : NO_COMMANDS;
 
 const handleHighlight = ComposerDef.update("MovedHighlight", ($, { step }) => {
-  const shown = menuCommandsOf($.model, listedCommands($.queries.commands));
+  const count = menuRowCount(menuOf($.model, $.queries));
+
+  if (count === 0) {
+    return $.model;
+  }
 
   return $.evolve({
-    highlighted: wrappedIndex($.model.highlighted + step, shown.length),
+    highlighted: wrappedIndex($.model.highlighted + step, count),
   }).run(
-    HtmlCommand.scrollIntoView(HighlightedCommand, () => Component.noop, {
+    HtmlCommand.scrollIntoView(HighlightedItem, () => Component.noop, {
       block: "nearest",
     })
   );
 });
 
-const handlePick = ComposerDef.update("PickedCommand", ($, { index }) => {
-  const trigger = slashTriggerOf($.model.draft, $.model.caret);
-  const shown = menuCommandsOf($.model, listedCommands($.queries.commands));
-  const picked = Option.fromNullishOr(shown[index]);
+const handleDismiss = ComposerDef.update("DismissedMenu", ($) =>
+  Option.match(composerTriggerOf($.model.draft, $.model.caret), {
+    onNone: () => $.model,
+    onSome: (trigger) =>
+      $.evolve({
+        dismissed: Option.some(dismissedOf($.model.draft, trigger)),
+        highlighted: 0,
+      }),
+  })
+);
 
-  if (Option.isNone(trigger) || Option.isNone(picked)) {
+const handlePick = ComposerDef.update("PickedMenuItem", ($, { index }) => {
+  const applied = appliedPick($.model.draft, menuOf($.model, $.queries), index);
+
+  if (Option.isNone(applied)) {
     return $.model;
   }
 
-  const applied = withCommand($.model.draft, trigger.value, picked.value);
-
   return $.evolve({
-    draft: applied.text,
-    caret: applied.caret,
+    draft: applied.value.text,
+    caret: applied.value.caret,
     highlighted: 0,
-    menuDismissed: true,
+    dismissed: Option.none(),
     requestId: $.model.inFlight ? $.model.requestId : Option.none(),
   }).run(
     HtmlCommand.focus(MessageField, () => Component.noop),
     HtmlCommand.select(MessageField, () => Component.noop, {
-      start: applied.caret,
+      start: applied.value.caret,
     })
   );
 });
@@ -1184,7 +1278,9 @@ const handleRecall = ComposerDef.update("RecalledHistory", ($, { step }) => {
     caret: text.length,
     historyIndex: index,
     stash,
-    menuDismissed: true,
+    dismissed: Option.map(composerTriggerOf(text, text.length), (trigger) =>
+      dismissedOf(text, trigger)
+    ),
   }).run(
     HtmlCommand.select(MessageField, () => Component.noop, {
       start: text.length,
@@ -1263,7 +1359,7 @@ export const ComposerNoDeps = ComposerDef.make({
     draft: "",
     caret: 0,
     highlighted: 0,
-    menuDismissed: false,
+    dismissed: Option.none(),
     heroMode: DEFAULT_PERMISSION_MODE,
     heroModel: Option.none(),
     error: Option.none(),
@@ -1287,7 +1383,14 @@ export const ComposerNoDeps = ComposerDef.make({
             draft: text,
             caret,
             highlighted: 0,
-            menuDismissed: false,
+            dismissed: Option.filter($.model.dismissed, (dismissed) =>
+              Option.exists(
+                composerTriggerOf(text, caret),
+                (trigger) =>
+                  trigger.start === dismissed.start &&
+                  text.slice(trigger.start, trigger.end) === dismissed.token
+              )
+            ),
             historyIndex: -1,
             requestId: $.model.inFlight ? $.model.requestId : Option.none(),
           }),
@@ -1311,8 +1414,8 @@ export const ComposerNoDeps = ComposerDef.make({
     FoundProjectThread: handleFoundProjectThread,
     CarriedDraft: handleCarriedDraft,
     MovedHighlight: handleHighlight,
-    PickedCommand: handlePick,
-    DismissedMenu: ($) => $.evolve({ menuDismissed: true }),
+    PickedMenuItem: handlePick,
+    DismissedMenu: handleDismiss,
     MintedRequest: proceed,
     PickedMode: handleMode,
     PickedModel: handleModel,
@@ -1344,13 +1447,11 @@ export const ComposerNoDeps = ComposerDef.make({
     const working = target._tag === "Thread" && target.working;
     const selectedModel =
       target._tag === "Thread" ? target.model : model.heroModel;
-    const menuId = `composer-commands-${scope}`;
-    const menuCommands = menuCommandsOf(
-      model,
-      listedCommands(h.queries.commands)
-    );
-    const menuOpen = menuCommands.length > 0;
-    const highlighted = wrappedIndex(model.highlighted, menuCommands.length);
+    const menuId = `composer-menu-${scope}`;
+    const menu = menuOf(model, h.queries);
+    const menuOpen = menu._tag !== "Closed";
+    const menuRows = menuRowCount(menu);
+    const highlighted = wrappedIndex(model.highlighted, menuRows);
     const onSendKey = sendKey(h.props.sendShortcut, working);
     const hasDraft = hasContent(model);
     const shortcut = h.props.sendShortcut;
@@ -1387,12 +1488,12 @@ export const ComposerNoDeps = ComposerDef.make({
             )
             .children(Icon(h, "Paperclip", "regular"), "Drop files to attach"),
         menuOpen &&
-          SlashMenu(h, {
+          ComposerMenuView(h, {
             id: menuId,
-            commands: menuCommands,
+            menu,
             highlighted,
-            highlightedRef: HighlightedCommand,
-            onPick: (index) => ComposerMessage.PickedCommand({ index }),
+            highlightedRef: HighlightedItem,
+            onPick: (index) => ComposerMessage.PickedMenuItem({ index }),
           }),
         attachmentTray(h, model.attachments, {
           brainId: h.props.brainId,
@@ -1409,11 +1510,11 @@ export const ComposerNoDeps = ComposerDef.make({
             "aria-label": "Message",
             "aria-describedby": hintId,
             "aria-autocomplete": "list",
-            "aria-expanded": menuOpen ? "true" : "false",
-            ...(menuOpen
+            "aria-expanded": menuRows > 0 ? "true" : "false",
+            ...(menuRows > 0
               ? {
                   "aria-controls": menuId,
-                  "aria-activedescendant": slashOptionId(menuId, highlighted),
+                  "aria-activedescendant": menuOptionId(menuId, highlighted),
                 }
               : {}),
             placeholder: h.props.placeholder,
@@ -1435,7 +1536,7 @@ export const ComposerNoDeps = ComposerDef.make({
             "keydown",
             (key) =>
               (menuOpen
-                ? menuKey(key, highlighted)
+                ? menuKey(key, highlighted, menuTakesPick(menu))
                 : historyKey(
                     key,
                     model.draft,

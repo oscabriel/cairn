@@ -1,3 +1,7 @@
+import {
+  mayHoldSkillMention,
+  skillMentionsOf,
+} from "@cairn/domain/SkillMentions";
 import { Array, Context, Effect, Layer, Option, Order, Schema } from "effect";
 
 import { AgentDir } from "./ContextSections.ts";
@@ -147,14 +151,26 @@ const SKILL_REFERENCE = /(?<=^|\s)\/skill:(?<name>[a-z0-9-]+)/gu;
 
 export const skillReferencesOf = (text: string): ReadonlyArray<string> => [
   ...new Set(
-    [...text.matchAll(SKILL_REFERENCE)].flatMap((match) =>
-      Option.toArray(Option.fromNullishOr(match.groups?.name))
-    )
+    [
+      ...[...text.matchAll(SKILL_REFERENCE)].flatMap((match) =>
+        Option.toArray(
+          Option.map(Option.fromNullishOr(match.groups?.name), (name) => ({
+            name,
+            start: match.index,
+          }))
+        )
+      ),
+      ...skillMentionsOf(text),
+    ]
+      .toSorted((left, right) => left.start - right.start)
+      .map(({ name }) => name)
   ),
 ];
 
 export const mayHoldCommand = (text: string): boolean =>
-  text.startsWith(COMMAND_PREFIX) || text.includes(SKILL_COMMAND);
+  text.startsWith(COMMAND_PREFIX) ||
+  text.includes(SKILL_COMMAND) ||
+  mayHoldSkillMention(text);
 
 export const skillBlock = (skill: CatalogSkill, body: string): string =>
   `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;

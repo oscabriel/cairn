@@ -398,6 +398,16 @@ describe("PiHarness", () => {
             return textTurn("done");
           },
           textTurn("again"),
+          (context) => {
+            sent.push(
+              JSON.stringify(
+                context.messages.findLast((message) => message.role === "user")
+                  ?.content
+              )
+            );
+
+            return textTurn("mentioned");
+          },
         ]);
         yield* runTurn(
           pi,
@@ -406,11 +416,17 @@ describe("PiHarness", () => {
           "/skill:prune-roses the old ones"
         );
         yield* runTurn(pi, threadId, "req_2", "/not-a-command stays");
+        yield* runTurn(
+          pi,
+          threadId,
+          "req_3",
+          "use $prune-roses then keep $PATH"
+        );
 
         return yield* pi.readEntries(threadId);
       }).pipe(Effect.provideService(AgentDir, Option.some(agentDir)));
 
-      const [typed = ""] = sent;
+      const [typed = "", mentioned = ""] = sent;
 
       assert.deepStrictEqual(
         entries
@@ -419,8 +435,12 @@ describe("PiHarness", () => {
         [
           { from: "user", typed: "/skill:prune-roses the old ones" },
           { from: "user" },
+          { from: "user", typed: "use $prune-roses then keep $PATH" },
         ]
       );
+
+      assert.include(mentioned, "Cut above a bud.");
+      assert.include(mentioned, "use $prune-roses then keep $PATH");
 
       assert.include(typed, "Cut above a bud.");
       assert.include(typed, "References are relative to");

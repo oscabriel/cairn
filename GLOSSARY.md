@@ -82,7 +82,7 @@ _Avoid_: session, chat
 
 **Subagent**: A thread that another thread spawns through a tool, from an approved brief. Its parent owns it; it has no sidebar row of its own but shows under its parent, where it can be steered and stopped. Its result reaches the parent as a note.
 
-**Subagent row**: A spawned child's one line in its parent's transcript, placed after the step that spawned it, its state read from the child's own row through the one thread-state function and linking to the child's thread. Two or more children from one step fold into a group with a tally ("3 subagents · 1 working · 2 done").
+**Subagent row**: A spawned child's one line in its parent's transcript, placed after the step that spawned it, its state read from the child's own row through the one thread-state function and linking to the child's thread. Two or more children from one turn fold into a group with a tally in the state words ("3 subagents · 1 working · 2 settled").
 
 **Way back**: The "Subagent of <parent>" link at the top of a child's transcript, back to the parent thread.
 
@@ -318,7 +318,7 @@ _Avoid_: plugin
 
 **Hero**: The new-thread page: "What should we build in <project>?" above the composer, with the project picker and the workspace strip. Its default project is the most recently updated folder project. When the project it names has a project thread, Send opens that thread with the message and its attachments waiting unsent in its composer, rather than starting a thread. Its `/`, `@` and `$` menu opens over the headline, so the box never moves.
 
-**Outbox**: The browser's list of sends not yet acknowledged. It resends them after a reconnect, and the brain admits each one once. A shell command older than the resend window (seven days) is dropped unsent. It sends in lanes, one item at a time in each: a thread's sends and launch in that thread's lane, shell commands in the shell's (one naming a thread whose launch still waits joins that thread's), so a launch the brain holds holds only its own thread. A send waiting in it shows at the end of its thread's transcript as a pending row, the user's message dimmed and marked "Not sent yet"; once the brain acknowledges it the row says "Sent" and stays until the thread's own row (or the brain's queue) shows it, so the words never blink out between the two.
+**Outbox**: The browser's list of sends not yet acknowledged. It resends them after a reconnect, and the brain admits each one once. A shell command older than the resend window (seven days) is dropped unsent. It sends in lanes, one item at a time in each: a thread's sends and launch in that thread's lane, shell commands in the shell's (one naming a thread whose launch still waits joins that thread's), so a launch the brain holds holds only its own thread. A send waiting in it shows at the end of its thread's transcript as a pending row, the user's message dimmed and marked "Not sent yet"; once the brain acknowledges it the row says "Sent" ("Queued" while the thread works, "Steering" for a steer) and stays until the thread's own row (or the brain's queue) shows it, so the words never blink out between the two.
 
 **Connection mark**: The chat header's word for a socket that is not live, beside a spinner in the waiting tone: Connecting on the page's first dial, Reconnecting while it dials again or waits to, Catching up while the shell stream brings the page current. Hidden while the page is live. A page whose dials keep failing asks the server which build it serves over plain HTTP and reloads for a new one.
 

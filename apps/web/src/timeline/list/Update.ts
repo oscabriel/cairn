@@ -5,10 +5,16 @@ import { aheadPx, nearTop } from "./Layout.ts";
 import type { Measurement } from "./Message.ts";
 import { Message } from "./Message.ts";
 import type { Heights, Model, Revisions } from "./Model.ts";
-import { Place } from "./Model.ts";
+import { JUMP_OFFSET_PX, Place } from "./Model.ts";
 
 export const scrollToEnd = (model: Model): Model =>
   UiStruct.evolve(model, { place: () => Place.End() });
+
+export const scrollToRow = (model: Model, key: string): Model =>
+  UiStruct.evolve(model, {
+    place: () => Place.Row({ key, offset: JUMP_OFFSET_PX }),
+    jumpSeq: (seq) => seq + 1,
+  });
 
 const overlay = (base: Heights, top: Heights): Heights =>
   Record.isEmptyRecord(top) ? base : Record.union(base, top, (_, next) => next);

@@ -2,6 +2,7 @@ import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
+import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -11,11 +12,12 @@ import {
   ComposerEvents,
   ComposerNoDeps,
   ComposerTarget,
+  sendKey,
 } from "../src/features/thread/Composer.ts";
 import { SubmitTurn } from "../src/queries/BrainCommands.ts";
 import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
-import { MintId } from "../src/queries/ClientCommands.ts";
+import { ClearDraft, MintId } from "../src/queries/ClientCommands.ts";
 import { BRAIN_A, RECEIPT, THREAD } from "./Fixtures.ts";
 
 const PROJECT = ProjectId.make("project-garden");
@@ -36,6 +38,7 @@ const composerProps = (target: ComposerTarget) =>
     modelLabel: "Default model",
     workspaceLabel: "Project checkout",
     placeholder: "Describe the work",
+    history: [],
   }) as const;
 
 const THREAD_TARGET = ComposerTarget.Thread({
@@ -43,6 +46,14 @@ const THREAD_TARGET = ComposerTarget.Thread({
   permissions: { mode: "auto", allow: [] },
   modeCeiling: "full-access",
   working: false,
+  stopRequested: false,
+});
+
+const WORKING_TARGET = ComposerTarget.Thread({
+  threadId: THREAD,
+  permissions: { mode: "auto", allow: [] },
+  modeCeiling: "full-access",
+  working: true,
   stopRequested: false,
 });
 
@@ -83,6 +94,14 @@ const caughtUp = new BrainRequestFailed({
   code: Option.some("thread_not_open"),
   detail: Option.some("This thread has not started yet."),
 });
+
+const retryOutbox = (state: "sending" | "failed", steer: boolean) =>
+  ComposerEvents.Outbox({
+    requestId: "msg-retry",
+    text: "Water the north bed",
+    steer,
+    state,
+  });
 
 describe("the composer", () => {
   it.effect(
@@ -140,8 +159,14 @@ describe("the composer", () => {
           requestId: RequestId.make("msg-first"),
         })
           .emitted(ComposerEvents.Sent({ threadId: LAUNCHED, launched: true }))
+          .expectExact(ClearDraft)
           .expect(message)
           .toHaveValue("");
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          scope: `hero-${PROJECT}`,
+        });
+        s.resolve(ClearDraft, Component.noop);
 
         assert.deepStrictEqual(
           [firstAttempt, retried],
@@ -248,4 +273,196 @@ describe("the composer", () => {
       ["Cmd+J", "Cmd+J", "Ctrl+J", "Ctrl+J"]
     );
   });
+
+  it.effect("steers a working thread between the model's steps", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ComposerNoDeps, {
+        ...composerProps(
+          ComposerTarget.Thread({
+            threadId: THREAD,
+            permissions: { mode: "auto", allow: [] },
+            modeCeiling: "full-access",
+            working: true,
+            stopRequested: false,
+          })
+        ),
+      });
+
+      s.type(message, "Use the north bed instead")
+        .expect(HtmlLocator.role("button", { name: /^Queue/u }))
+        .toExist()
+        .click(HtmlLocator.role("button", { name: /^Steer/u }))
+        .expectExact(MintId)
+        .resolve(MintId, "msg-steer")
+        .emitted(
+          ComposerEvents.Outbox({
+            requestId: "msg-steer",
+            text: "Use the north bed instead",
+            steer: true,
+            state: "sending",
+          })
+        )
+        .expectExact(SubmitTurn);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+        text: "Use the north bed instead",
+        requestId: "msg-steer",
+        mode: "steer",
+      });
+
+      s.resolve(SubmitTurn, {
+        accepted: true,
+        requestId: RequestId.make("msg-steer"),
+      })
+        .emitted(
+          ComposerEvents.Outbox({
+            requestId: "msg-steer",
+            text: "Use the north bed instead",
+            steer: true,
+            state: "accepted",
+          }),
+          ComposerEvents.Sent({ threadId: THREAD, launched: false })
+        )
+        .expectExact(ClearDraft)
+        .resolve(ClearDraft, Component.noop)
+        .expect(message)
+        .toHaveValue("");
+    })
+  );
+
+  it.effect("steers on a retry that switches from queue to steer", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ComposerNoDeps,
+        composerProps(WORKING_TARGET)
+      );
+      s.type(message, "Water the north bed")
+        .click(HtmlLocator.role("button", { name: /^Queue/u }))
+        .expectExact(MintId)
+        .resolve(MintId, "msg-retry")
+        .emitted(retryOutbox("sending", false))
+        .expectExact(SubmitTurn);
+
+      const queued = s.pending[0]?.command.args;
+
+      s.fail(SubmitTurn, caughtUp)
+        .emitted(retryOutbox("failed", false))
+        .click(HtmlLocator.role("button", { name: /^Steer/u }))
+        .emitted(retryOutbox("sending", true))
+        .expectExact(SubmitTurn);
+
+      assert.deepStrictEqual(
+        [queued, s.pending[0]?.command.args],
+        [
+          {
+            brainId: BRAIN_A,
+            threadId: THREAD,
+            text: "Water the north bed",
+            requestId: "msg-retry",
+          },
+          {
+            brainId: BRAIN_A,
+            threadId: THREAD,
+            text: "Water the north bed",
+            requestId: "msg-retry",
+            mode: "steer",
+          },
+        ]
+      );
+      s.fail(SubmitTurn, caughtUp).emitted(retryOutbox("failed", true));
+    })
+  );
+
+  it.effect("shows only Stop while a working thread has no draft", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ComposerNoDeps,
+        composerProps(WORKING_TARGET)
+      );
+      const steer = HtmlLocator.role("button", { name: /^Steer/u });
+      const queue = HtmlLocator.role("button", { name: /^Queue/u });
+      const stop = HtmlLocator.role("button", { name: "Stop" });
+
+      s.expect(stop)
+        .toExist()
+        .expect(steer)
+        .toBeAbsent()
+        .expect(queue)
+        .toBeAbsent()
+        .type(message, "Mulch the beds")
+        .expect(steer)
+        .toExist()
+        .expect(queue)
+        .toExist()
+        .expect(stop)
+        .toExist()
+        .type(message, "   ")
+        .expect(queue)
+        .toBeAbsent();
+    })
+  );
+
+  it("queues with the send shortcut and steers with the other one while working", () => {
+    const enter = { ...key("Enter") };
+    const modEnter = { ...key("Enter"), ctrl: true };
+    const modShiftEnter = { ...key("Enter"), meta: true, shift: true };
+
+    assert.deepStrictEqual(
+      [
+        sendKey("enter", true)(enter)?._tag,
+        sendKey("enter", true)(modEnter)?._tag,
+        sendKey("enter", false)(modEnter)?._tag,
+        sendKey("mod-enter", true)(modEnter)?._tag,
+        sendKey("mod-enter", true)(modShiftEnter)?._tag,
+        sendKey("mod-enter", true)(enter)?._tag,
+      ],
+      [
+        "PressedSend",
+        "PressedSteer",
+        "PressedSend",
+        "PressedSend",
+        "PressedSteer",
+        undefined,
+      ]
+    );
+  });
+
+  it.effect("recalls earlier prompts with the up arrow", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ComposerNoDeps, {
+        ...composerProps(THREAD_TARGET),
+        history: ["Plan the raised beds", "Water the beds"],
+      });
+      const up = {
+        key: "ArrowUp",
+        shift: false,
+        ctrl: false,
+        meta: false,
+        alt: false,
+        composing: false,
+        selectionStart: 0,
+        selectionEnd: 0,
+      };
+
+      s.fire(message, "keydown", up)
+        .resolve(HtmlCommand.Select, { found: true })
+        .expect(message)
+        .toHaveValue("Water the beds")
+        .fire(message, "keydown", up)
+        .resolve(HtmlCommand.Select, { found: true })
+        .expect(message)
+        .toHaveValue("Plan the raised beds")
+        .fire(message, "keydown", {
+          ...up,
+          key: "ArrowDown",
+          selectionStart: 20,
+          selectionEnd: 20,
+        })
+        .resolve(HtmlCommand.Select, { found: true })
+        .expect(message)
+        .toHaveValue("Water the beds");
+    })
+  );
 });

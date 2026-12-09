@@ -28,6 +28,8 @@ export const Revisions = Schema.Record(Schema.String, Schema.String);
 
 export type Revisions = typeof Revisions.Type;
 
+export const JUMP_OFFSET_PX = 24;
+
 export const Model = Schema.Struct({
   id: Schema.String,
   width: Schema.Finite,
@@ -40,6 +42,7 @@ export const Model = Schema.Struct({
   scrolling: Schema.Boolean,
   extending: Schema.Boolean,
   broken: BrokenControl,
+  jumpSeq: Schema.Finite,
 });
 
 export type Model = typeof Model.Type;
@@ -56,6 +59,7 @@ export const init = (id: string): Model => ({
   scrolling: false,
   extending: false,
   broken: "none",
+  jumpSeq: 0,
 });
 
 export const isMeasuredAt = (

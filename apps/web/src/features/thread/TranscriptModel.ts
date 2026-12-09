@@ -1,0 +1,1244 @@
+import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import { Option, Schema } from "effect";
+
+import type { Tone } from "../../kit/Tone.ts";
+import type { LiveText } from "../../queries/TranscriptState.ts";
+import type {
+  LiveToolSlot,
+  TranscriptItem,
+} from "../../queries/TranscriptWire.ts";
+import {
+  editDiffStat,
+  foldLabel,
+  tallyLabel,
+  toolKindOf,
+  toolSummary,
+  traceSegments,
+} from "./ToolPresentation.ts";
+import type { DiffStat, ToolKind, TraceSegment } from "./ToolPresentation.ts";
+import { parseTranscriptItems } from "./TranscriptParse.ts";
+import type {
+  AssistantPart,
+  ImageRef,
+  ParsedEntry,
+  UsageSummary,
+} from "./TranscriptParse.ts";
+
+export { parseTranscriptItems } from "./TranscriptParse.ts";
+
+export const ToolVisibility = Schema.Literals([
+  "showAll",
+  "hideSuccessful",
+  "hideAll",
+]);
+
+export type ToolVisibility = typeof ToolVisibility.Type;
+
+export type WorkStatus = "pending" | "running" | "done" | "failed" | "stopped";
+
+export interface ToolCallInfo {
+  readonly callId: string;
+  readonly name: string;
+  readonly args: Schema.Json;
+  readonly argsText: string;
+}
+
+export interface ToolResultInfo {
+  readonly text: string;
+  readonly isError: boolean;
+  readonly images: ReadonlyArray<ImageRef>;
+  readonly nestedCalls: number;
+  readonly truncated: boolean;
+}
+
+export interface WorkItem {
+  readonly key: string;
+  readonly kind: ToolKind;
+  readonly tool: Option.Option<ToolCallInfo>;
+  readonly thinking: Option.Option<string>;
+  readonly result: Option.Option<ToolResultInfo>;
+  readonly status: WorkStatus;
+  readonly summary: string;
+  readonly durationMs: Option.Option<number>;
+  readonly diffStat: Option.Option<DiffStat>;
+  readonly liveOutput: Option.Option<string>;
+}
+
+export interface SubagentChild {
+  readonly threadId: string;
+  readonly title: string;
+  readonly word: string;
+  readonly tone: Tone;
+  readonly spawnedAtMs: Option.Option<number>;
+}
+
+export const OutboxEntry = Schema.Struct({
+  requestId: Schema.String,
+  text: Schema.String,
+  steer: Schema.Boolean,
+  state: Schema.Literals(["sending", "accepted"]),
+  afterEntryId: Schema.Finite,
+});
+
+export type OutboxEntry = typeof OutboxEntry.Type;
+
+interface RowBase {
+  readonly key: string;
+  readonly turnKey: Option.Option<string>;
+  readonly groupKey: Option.Option<string>;
+  readonly searchText: string;
+}
+
+export type TimelineRow =
+  | (RowBase & {
+      readonly _tag: "User";
+      readonly entryId: number;
+      readonly text: string;
+      readonly images: ReadonlyArray<ImageRef>;
+      readonly timestampMs: Option.Option<number>;
+      readonly groupedWithPrevious: boolean;
+      readonly groupedWithNext: boolean;
+    })
+  | (RowBase & {
+      readonly _tag: "BrainInput";
+      readonly text: string;
+      readonly timestampMs: Option.Option<number>;
+    })
+  | (RowBase & {
+      readonly _tag: "WorkingHeader";
+      readonly phase: "working" | "preparing" | "compacting";
+      readonly startedAtMs: Option.Option<number>;
+    })
+  | (RowBase & {
+      readonly _tag: "TurnFold";
+      readonly foldKey: string;
+      readonly label: string;
+      readonly stopped: boolean;
+      readonly expanded: boolean;
+      readonly failures: number;
+      readonly segments: ReadonlyArray<TraceSegment>;
+    })
+  | (RowBase & {
+      readonly _tag: "WorkGroup";
+      readonly label: string;
+      readonly latest: string;
+      readonly expanded: boolean;
+      readonly failures: number;
+      readonly running: boolean;
+      readonly items: ReadonlyArray<WorkItem>;
+    })
+  | (RowBase & { readonly _tag: "WorkItem"; readonly item: WorkItem })
+  | (RowBase & {
+      readonly _tag: "ViewedImages";
+      readonly images: ReadonlyArray<ImageRef>;
+    })
+  | (RowBase & {
+      readonly _tag: "Assistant";
+      readonly entryId: number;
+      readonly text: string;
+      readonly isTerminal: boolean;
+      readonly timestampMs: Option.Option<number>;
+      readonly model: Option.Option<string>;
+      readonly usage: Option.Option<UsageSummary>;
+      readonly stopReason: Option.Option<string>;
+      readonly errorMessage: Option.Option<string>;
+      readonly truncated: boolean;
+    })
+  | (RowBase & {
+      readonly _tag: "LiveWork";
+      readonly thinking: string;
+      readonly tools: ReadonlyArray<LiveToolSlot>;
+      readonly toolOutput: Readonly<Record<string, string>>;
+    })
+  | (RowBase & { readonly _tag: "LiveAssistant"; readonly text: string })
+  | (RowBase & {
+      readonly _tag: "Subagents";
+      readonly children: ReadonlyArray<SubagentChild>;
+      readonly label: string;
+      readonly expanded: boolean;
+    })
+  | (RowBase & {
+      readonly _tag: "Divider";
+      readonly kind: "compaction" | "reset";
+      readonly text: string;
+    })
+  | (RowBase & {
+      readonly _tag: "Notice";
+      readonly kind: "notice" | "note" | "other";
+      readonly text: string;
+    })
+  | (RowBase & { readonly _tag: "Approval"; readonly line: ApprovalLine })
+  | (RowBase & {
+      readonly _tag: "Outbox";
+      readonly text: string;
+      readonly label: string;
+      readonly sent: boolean;
+    });
+
+export type TimelineRowTag = TimelineRow["_tag"];
+
+export type RunPhase =
+  | "idle"
+  | "preparing"
+  | "working"
+  | "stopped"
+  | "failed"
+  | "other";
+
+export interface DeriveContext {
+  readonly phase: RunPhase;
+  readonly runStartedAtMs: Option.Option<number>;
+  readonly live: LiveText;
+  readonly approvals: ReadonlyArray<ApprovalLine>;
+  readonly children: ReadonlyArray<SubagentChild>;
+  readonly visibility: ToolVisibility;
+  readonly expandedTurns: ReadonlySet<string>;
+  readonly expandedGroups: ReadonlySet<string>;
+  readonly expandAll: boolean;
+  readonly outbox: ReadonlyArray<OutboxEntry>;
+}
+
+type Unit =
+  | { readonly _tag: "Work"; readonly item: WorkItem }
+  | {
+      readonly _tag: "Text";
+      readonly key: string;
+      readonly entry: Extract<ParsedEntry, { readonly _tag: "Assistant" }>;
+      readonly text: string;
+    }
+  | { readonly _tag: "Notice"; readonly entry: ParsedEntry }
+  | {
+      readonly _tag: "Divider";
+      readonly entry: Extract<ParsedEntry, { readonly _tag: "Divider" }>;
+    };
+
+interface Turn {
+  readonly key: string;
+  readonly opener: Option.Option<
+    Extract<ParsedEntry, { readonly _tag: "User" | "BrainInput" }>
+  >;
+  readonly entries: ReadonlyArray<ParsedEntry>;
+}
+
+const NO_KEY: Option.Option<string> = Option.none();
+
+const base = (
+  key: string,
+  searchText: string,
+  turnKey: Option.Option<string> = NO_KEY,
+  groupKey: Option.Option<string> = NO_KEY
+): RowBase => ({ key, turnKey, groupKey, searchText });
+
+const turnsOf = (entries: ReadonlyArray<ParsedEntry>): ReadonlyArray<Turn> => {
+  const turns: Array<{
+    key: string;
+    opener: Turn["opener"];
+    entries: Array<ParsedEntry>;
+  }> = [];
+
+  for (const entry of entries) {
+    if (entry._tag === "User" || entry._tag === "BrainInput") {
+      turns.push({ key: entry.key, opener: Option.some(entry), entries: [] });
+    } else {
+      const last = turns.at(-1);
+
+      if (last === undefined) {
+        turns.push({
+          key: `lead:${entry.key}`,
+          opener: Option.none(),
+          entries: [entry],
+        });
+      } else {
+        last.entries.push(entry);
+      }
+    }
+  }
+
+  return turns;
+};
+
+const resultsOf = (
+  entries: ReadonlyArray<ParsedEntry>
+): ReadonlyMap<string, Extract<ParsedEntry, { readonly _tag: "ToolResult" }>> =>
+  new Map(
+    entries.flatMap((entry) =>
+      entry._tag === "ToolResult" && entry.callId !== ""
+        ? [[entry.callId, entry] as const]
+        : []
+    )
+  );
+
+const callIdsOf = (entries: ReadonlyArray<ParsedEntry>): ReadonlySet<string> =>
+  new Set(
+    entries.flatMap((entry) =>
+      entry._tag === "Assistant"
+        ? entry.parts.flatMap((part) =>
+            part._tag === "ToolCall" ? [part.callId] : []
+          )
+        : []
+    )
+  );
+
+interface WorkInputs {
+  readonly active: boolean;
+  readonly stopped: boolean;
+  readonly live: LiveText;
+}
+
+const toolWork = (
+  part: Extract<AssistantPart, { readonly _tag: "ToolCall" }>,
+  result: Option.Option<Extract<ParsedEntry, { readonly _tag: "ToolResult" }>>,
+  inputs: WorkInputs
+): WorkItem => {
+  const liveSlot = inputs.live.tools.find(
+    (tool) => tool.callId === part.callId
+  );
+  const liveOutput = Option.fromUndefinedOr(
+    inputs.live.toolOutput[part.callId]
+  );
+  const status: WorkStatus = Option.match(result, {
+    onSome: (shown) => (shown.isError ? "failed" : "done"),
+    onNone: () => {
+      if (inputs.active) {
+        return liveSlot?.status === "pending" ? "pending" : "running";
+      }
+
+      return "stopped";
+    },
+  });
+  const settled = Option.map(result, (shown) => ({
+    text: shown.text,
+    isError: shown.isError,
+  }));
+
+  return {
+    key: `work:${part.callId}`,
+    kind: toolKindOf(part.name),
+    tool: Option.some({
+      callId: part.callId,
+      name: part.name,
+      args: part.args,
+      argsText: part.argsText,
+    }),
+    thinking: Option.none(),
+    result: Option.map(result, (shown) => ({
+      text: shown.text,
+      isError: shown.isError,
+      images: shown.images,
+      nestedCalls: shown.nestedCalls,
+      truncated: shown.truncated,
+    })),
+    status,
+    summary: toolSummary(part.name, part.args, settled, status === "running"),
+    durationMs: Option.flatMap(result, (shown) => shown.durationMs),
+    diffStat: editDiffStat(part.name, part.args),
+    liveOutput,
+  };
+};
+
+const orphanWork = (
+  entry: Extract<ParsedEntry, { readonly _tag: "ToolResult" }>
+): WorkItem => ({
+  key: `work:${entry.callId === "" ? entry.key : entry.callId}`,
+  kind: toolKindOf(entry.toolName),
+  tool: Option.some({
+    callId: entry.callId,
+    name: entry.toolName,
+    args: {},
+    argsText: "",
+  }),
+  thinking: Option.none(),
+  result: Option.some({
+    text: entry.text,
+    isError: entry.isError,
+    images: entry.images,
+    nestedCalls: entry.nestedCalls,
+    truncated: entry.truncated,
+  }),
+  status: entry.isError ? "failed" : "done",
+  summary: toolSummary(
+    entry.toolName,
+    {},
+    Option.some({ text: entry.text, isError: entry.isError }),
+    false
+  ),
+  durationMs: entry.durationMs,
+  diffStat: Option.none(),
+  liveOutput: Option.none(),
+});
+
+const thinkingWork = (key: string, text: string): WorkItem => ({
+  key,
+  kind: "thinking",
+  tool: Option.none(),
+  thinking: Option.some(text),
+  result: Option.none(),
+  status: "done",
+  summary: "Thought",
+  durationMs: Option.none(),
+  diffStat: Option.none(),
+  liveOutput: Option.none(),
+});
+
+const unitsOf = (turn: Turn, inputs: WorkInputs): ReadonlyArray<Unit> => {
+  const results = resultsOf(turn.entries);
+  const calls = callIdsOf(turn.entries);
+  const units: Array<Unit> = [];
+
+  for (const entry of turn.entries) {
+    if (entry._tag === "Assistant") {
+      for (const [index, part] of entry.parts.entries()) {
+        if (part._tag === "Text") {
+          units.push({
+            _tag: "Text",
+            key: `assistant:${String(entry.entryId)}:${String(index)}`,
+            entry,
+            text: part.text,
+          });
+        } else if (part._tag === "Thinking") {
+          units.push({
+            _tag: "Work",
+            item: thinkingWork(
+              `thinking:${String(entry.entryId)}:${String(index)}`,
+              part.text
+            ),
+          });
+        } else {
+          units.push({
+            _tag: "Work",
+            item: toolWork(
+              part,
+              Option.fromUndefinedOr(results.get(part.callId)),
+              inputs
+            ),
+          });
+        }
+      }
+
+      const hasText = entry.parts.some((part) => part._tag === "Text");
+
+      if (
+        !hasText &&
+        (Option.isSome(entry.errorMessage) ||
+          Option.exists(entry.stopReason, isNotableStop))
+      ) {
+        units.push({
+          _tag: "Text",
+          key: `assistant:${String(entry.entryId)}:error`,
+          entry,
+          text: "",
+        });
+      }
+    } else if (entry._tag === "ToolResult") {
+      if (!calls.has(entry.callId)) {
+        units.push({ _tag: "Work", item: orphanWork(entry) });
+      }
+    } else if (entry._tag === "Divider") {
+      units.push({ _tag: "Divider", entry });
+    } else if (entry._tag !== "User" && entry._tag !== "BrainInput") {
+      units.push({ _tag: "Notice", entry });
+    }
+  }
+
+  return units;
+};
+
+export const NOTABLE_STOPS: ReadonlyArray<string> = ["length", "aborted"];
+
+export const isNotableStop = (reason: string): boolean =>
+  NOTABLE_STOPS.includes(reason);
+
+const visible = (item: WorkItem, visibility: ToolVisibility): boolean => {
+  if (visibility === "showAll") {
+    return true;
+  }
+
+  if (visibility === "hideAll") {
+    return false;
+  }
+
+  return item.kind === "thinking" || item.status !== "done";
+};
+
+const searchOfItem = (item: WorkItem): string =>
+  [
+    item.summary,
+    Option.getOrElse(item.thinking, () => ""),
+    Option.match(item.tool, {
+      onNone: () => "",
+      onSome: (tool) => tool.argsText,
+    }),
+    Option.match(item.result, {
+      onNone: () => "",
+      onSome: (result) => result.text,
+    }),
+  ].join("\n");
+
+const latestOf = (item: WorkItem): number =>
+  item.status === "running" || item.status === "pending" ? 1 : 0;
+
+const workRows = (
+  items: ReadonlyArray<WorkItem>,
+  turnKey: Option.Option<string>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> => {
+  if (items.length === 0) {
+    return [];
+  }
+
+  if (items.length === 1) {
+    const [only] = items;
+
+    return only === undefined
+      ? []
+      : [
+          {
+            ...base(only.key, searchOfItem(only), turnKey),
+            _tag: "WorkItem",
+            item: only,
+          },
+        ];
+  }
+
+  const [first] = items;
+  const last = items.at(-1);
+  const groupKey = `group:${first?.key ?? ""}`;
+  const failures = items.filter((item) => item.status === "failed").length;
+  const running = items.some((item) => latestOf(item) === 1);
+  const tally = tallyLabel(items);
+  const thoughts = items.filter((item) => item.kind === "thinking").length;
+  const label = [
+    tally,
+    thoughts > 0
+      ? `${String(thoughts)} ${thoughts === 1 ? "thought" : "thoughts"}`
+      : "",
+  ]
+    .filter((part) => part !== "")
+    .join(" · ");
+
+  return [
+    {
+      ...base(
+        groupKey,
+        items.map(searchOfItem).join("\n"),
+        turnKey,
+        Option.some(groupKey)
+      ),
+      _tag: "WorkGroup",
+      label: label === "" ? `${String(items.length)} steps` : label,
+      latest: last?.summary ?? "",
+      expanded: context.expandAll || context.expandedGroups.has(groupKey),
+      failures,
+      running,
+      items,
+    },
+  ];
+};
+
+const assistantRow = (
+  unit: Extract<Unit, { readonly _tag: "Text" }>,
+  isTerminal: boolean,
+  turnKey: Option.Option<string>
+): TimelineRow => ({
+  ...base(unit.key, unit.text, turnKey),
+  _tag: "Assistant",
+  entryId: unit.entry.entryId,
+  text: unit.text,
+  isTerminal,
+  timestampMs: unit.entry.timestampMs,
+  model: unit.entry.model,
+  usage: unit.entry.usage,
+  stopReason: unit.entry.stopReason,
+  errorMessage: unit.entry.errorMessage,
+  truncated: unit.entry.truncated,
+});
+
+const unitRows = (
+  units: ReadonlyArray<Unit>,
+  terminalKey: Option.Option<string>,
+  turnKey: Option.Option<string>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> => {
+  const rows: Array<TimelineRow> = [];
+  let pending: Array<WorkItem> = [];
+
+  const flush = () => {
+    rows.push(...workRows(pending, turnKey, context));
+    pending = [];
+  };
+
+  for (const unit of units) {
+    if (unit._tag === "Work") {
+      if (visible(unit.item, context.visibility)) {
+        pending.push(unit.item);
+      }
+    } else if (unit._tag === "Text") {
+      if (!Option.contains(terminalKey, unit.key)) {
+        flush();
+        rows.push(assistantRow(unit, false, turnKey));
+      }
+    } else if (unit._tag === "Divider") {
+      flush();
+      rows.push({
+        ...base(unit.entry.key, unit.entry.text, turnKey),
+        _tag: "Divider",
+        kind: unit.entry.kind,
+        text: unit.entry.text,
+      });
+    } else {
+      flush();
+      rows.push(noticeRow(unit.entry, turnKey));
+    }
+  }
+
+  flush();
+
+  return rows;
+};
+
+const NOTICE_KIND: Partial<Record<ParsedEntry["_tag"], "notice" | "note">> = {
+  Notice: "notice",
+  Note: "note",
+};
+
+const stampOf = (entry: ParsedEntry): Option.Option<number> => {
+  if (entry._tag === "Assistant") {
+    return Option.map(
+      entry.timestampMs,
+      (at) => at + Option.getOrElse(entry.durationMs, () => 0)
+    );
+  }
+
+  return entry._tag === "ToolResult" ||
+    entry._tag === "Notice" ||
+    entry._tag === "Note"
+    ? entry.timestampMs
+    : Option.none();
+};
+
+const noticeRow = (
+  entry: ParsedEntry,
+  turnKey: Option.Option<string>
+): TimelineRow => {
+  const text = entry._tag === "Assistant" ? "" : entry.text;
+  const kind = NOTICE_KIND[entry._tag] ?? "other";
+
+  return { ...base(entry.key, text, turnKey), _tag: "Notice", kind, text };
+};
+
+const timeBounds = (
+  turn: Turn
+): {
+  readonly start: Option.Option<number>;
+  readonly end: Option.Option<number>;
+} => {
+  const start = Option.flatMap(turn.opener, (opener) => opener.timestampMs);
+  let end: Option.Option<number> = Option.none();
+
+  for (const entry of turn.entries) {
+    const stamp = stampOf(entry);
+
+    if (Option.isSome(stamp)) {
+      end = Option.some(
+        Math.max(
+          stamp.value,
+          Option.getOrElse(end, () => 0)
+        )
+      );
+    }
+  }
+
+  return { start, end };
+};
+
+const turnDuration = (
+  turn: Turn,
+  items: ReadonlyArray<WorkItem>
+): Option.Option<number> => {
+  const { end, start } = timeBounds(turn);
+
+  if (Option.isSome(start) && Option.isSome(end) && end.value >= start.value) {
+    return Option.some(end.value - start.value);
+  }
+
+  const known = items.flatMap((item) => Option.toArray(item.durationMs));
+
+  return known.length === 0
+    ? Option.none()
+    : Option.some(known.reduce((sum, ms) => sum + ms, 0));
+};
+
+const wasStopped = (turn: Turn): boolean => {
+  const last = turn.entries.findLast((entry) => entry._tag === "Assistant");
+
+  return (
+    last?._tag === "Assistant" && Option.contains(last.stopReason, "aborted")
+  );
+};
+
+const openerRows = (turn: Turn): ReadonlyArray<TimelineRow> =>
+  Option.match(turn.opener, {
+    onNone: () => [],
+    onSome: (opener): ReadonlyArray<TimelineRow> =>
+      opener._tag === "User"
+        ? [
+            {
+              ...base(opener.key, opener.text),
+              _tag: "User",
+              entryId: opener.entryId,
+              text: opener.text,
+              images: opener.images,
+              timestampMs: opener.timestampMs,
+              groupedWithPrevious: false,
+              groupedWithNext: false,
+            },
+          ]
+        : [
+            {
+              ...base(opener.key, opener.text),
+              _tag: "BrainInput",
+              text: opener.text,
+              timestampMs: opener.timestampMs,
+            },
+          ],
+  });
+
+const imagesRow = (
+  turnKey: string,
+  items: ReadonlyArray<WorkItem>
+): ReadonlyArray<TimelineRow> => {
+  const images = items.flatMap((item) =>
+    Option.match(item.result, {
+      onNone: () => [],
+      onSome: (result) => result.images,
+    })
+  );
+
+  return images.length === 0
+    ? []
+    : [{ ...base(`images:${turnKey}`, ""), _tag: "ViewedImages", images }];
+};
+
+const terminalOf = (
+  units: ReadonlyArray<Unit>
+): Option.Option<Extract<Unit, { readonly _tag: "Text" }>> => {
+  for (let index = units.length - 1; index >= 0; index -= 1) {
+    const unit = units[index];
+
+    if (unit?._tag === "Text") {
+      return Option.some(unit);
+    }
+
+    if (unit?._tag === "Work") {
+      return Option.none();
+    }
+  }
+
+  return Option.none();
+};
+
+const headerPhase = (
+  context: DeriveContext
+): "working" | "preparing" | "compacting" => {
+  if (context.live.compacting) {
+    return "compacting";
+  }
+
+  return context.phase === "preparing" ? "preparing" : "working";
+};
+
+const isWorking = (phase: RunPhase): boolean =>
+  phase === "working" || phase === "preparing";
+
+const STATE_ORDER: ReadonlyArray<Tone> = [
+  "working",
+  "waiting",
+  "failed",
+  "done",
+  "accent",
+  "neutral",
+];
+
+export const subagentTally = (
+  children: ReadonlyArray<SubagentChild>
+): string => {
+  const counts = new Map<string, number>();
+  const ordered = children.toSorted(
+    (left, right) =>
+      STATE_ORDER.indexOf(left.tone) - STATE_ORDER.indexOf(right.tone)
+  );
+
+  for (const child of ordered) {
+    const word = child.word.toLowerCase();
+
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+
+  return [
+    children.length === 1
+      ? "1 subagent"
+      : `${String(children.length)} subagents`,
+    ...[...counts].map(([word, count]) => `${String(count)} ${word}`),
+  ].join(" · ");
+};
+
+const subagentRows = (
+  key: string,
+  children: ReadonlyArray<SubagentChild>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> => {
+  if (children.length === 0) {
+    return [];
+  }
+
+  const groupKey = `subagents:${key}`;
+
+  return [
+    {
+      ...base(
+        groupKey,
+        children.map((child) => `${child.title}\n${child.word}`).join("\n"),
+        NO_KEY,
+        children.length > 1 ? Option.some(groupKey) : NO_KEY
+      ),
+      _tag: "Subagents",
+      children,
+      label: subagentTally(children),
+      expanded:
+        children.length === 1 ||
+        context.expandAll ||
+        context.expandedGroups.has(groupKey),
+    },
+  ];
+};
+
+const hasAgentStep = (row: TimelineRow): boolean => {
+  if (row._tag === "WorkItem") {
+    return row.item.kind === "agent";
+  }
+
+  return (
+    row._tag === "WorkGroup" && row.items.some((item) => item.kind === "agent")
+  );
+};
+
+const placeAfterStep = (
+  rows: ReadonlyArray<TimelineRow>,
+  placed: ReadonlyArray<TimelineRow>
+): ReadonlyArray<TimelineRow> => {
+  if (placed.length === 0) {
+    return rows;
+  }
+
+  const anchor = rows.findLastIndex(hasAgentStep);
+
+  return anchor === -1
+    ? [...rows, ...placed]
+    : [...rows.slice(0, anchor + 1), ...placed, ...rows.slice(anchor + 1)];
+};
+
+const turnRows = (
+  turn: Turn,
+  isLast: boolean,
+  children: ReadonlyArray<SubagentChild>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> => {
+  const active = isLast && isWorking(context.phase);
+  const stoppedNow = isLast && context.phase === "stopped";
+  const units = unitsOf(turn, {
+    active,
+    stopped: stoppedNow,
+    live: context.live,
+  });
+  const items = units.flatMap((unit) =>
+    unit._tag === "Work" ? [unit.item] : []
+  );
+  const shownItems = items.filter((item) => visible(item, context.visibility));
+  const terminal = active ? Option.none() : terminalOf(units);
+  const terminalKey = Option.map(terminal, (unit) => unit.key);
+  const head = openerRows(turn);
+  const tail = Option.match(terminal, {
+    onNone: (): ReadonlyArray<TimelineRow> => [],
+    onSome: (unit) => [assistantRow(unit, true, NO_KEY)],
+  });
+  const spawned = subagentRows(turn.key, children, context);
+
+  if (active) {
+    return [
+      ...head,
+      ...placeAfterStep(unitRows(units, NO_KEY, NO_KEY, context), spawned),
+    ];
+  }
+
+  const foldable = shownItems.length > 0 && !stoppedNow;
+
+  if (!foldable) {
+    return [
+      ...head,
+      ...placeAfterStep(unitRows(units, terminalKey, NO_KEY, context), spawned),
+      ...imagesRow(turn.key, items),
+      ...tail,
+    ];
+  }
+
+  const foldKey = `fold:${turn.key}`;
+  const expanded = context.expandedTurns.has(foldKey);
+  const stopped = wasStopped(turn);
+  const inner = unitRows(units, terminalKey, Option.some(foldKey), context);
+  const open = expanded || context.expandAll;
+
+  return [
+    ...head,
+    {
+      ...base(foldKey, ""),
+      _tag: "TurnFold",
+      foldKey,
+      label: foldLabel(turnDuration(turn, items), shownItems, stopped),
+      stopped,
+      expanded,
+      failures: shownItems.filter((item) => item.status === "failed").length,
+      segments: traceSegments(shownItems),
+    },
+    ...(open ? placeAfterStep(inner, spawned) : spawned),
+    ...imagesRow(turn.key, items),
+    ...tail,
+  ];
+};
+
+const workingHeaderRow = (
+  turns: ReadonlyArray<Turn>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> =>
+  isWorking(context.phase)
+    ? [
+        {
+          ...base("working", ""),
+          _tag: "WorkingHeader",
+          phase: headerPhase(context),
+          startedAtMs: Option.orElse(context.runStartedAtMs, () =>
+            Option.flatMap(
+              Option.flatMap(
+                Option.fromUndefinedOr(turns.at(-1)),
+                (turn) => turn.opener
+              ),
+              (opener) => opener.timestampMs
+            )
+          ),
+        },
+      ]
+    : [];
+
+const childrenByTurn = (
+  turns: ReadonlyArray<Turn>,
+  children: ReadonlyArray<SubagentChild>
+): ReadonlyMap<number, ReadonlyArray<SubagentChild>> => {
+  const placed = new Map<number, Array<SubagentChild>>();
+  const starts = turns.map((turn) =>
+    Option.flatMap(turn.opener, (opener) => opener.timestampMs)
+  );
+
+  for (const child of children) {
+    const at = Option.match(child.spawnedAtMs, {
+      onNone: () => turns.length - 1,
+      onSome: (spawnedAt) => {
+        const found = starts.findLastIndex((start) =>
+          Option.exists(start, (ms) => ms <= spawnedAt)
+        );
+
+        return found === -1 ? turns.length - 1 : found;
+      },
+    });
+    const held = placed.get(at) ?? [];
+
+    held.push(child);
+    placed.set(at, held);
+  }
+
+  return placed;
+};
+
+const groupUsers = (
+  rows: ReadonlyArray<TimelineRow>
+): ReadonlyArray<TimelineRow> =>
+  rows.map((row, index) => {
+    if (row._tag !== "User") {
+      return row;
+    }
+
+    return {
+      ...row,
+      groupedWithPrevious: rows[index - 1]?._tag === "User",
+      groupedWithNext: rows[index + 1]?._tag === "User",
+    };
+  });
+
+const SETTLED_PHASES: ReadonlySet<RunPhase> = new Set<RunPhase>([
+  "idle",
+  "stopped",
+  "failed",
+]);
+
+const liveRows = (
+  entries: ReadonlyArray<ParsedEntry>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> => {
+  const { live } = context;
+  const settled = SETTLED_PHASES.has(context.phase);
+  const committed = callIdsOf(entries);
+  const tools = settled
+    ? []
+    : live.tools.filter(
+        (tool) => tool.status !== "done" && !committed.has(tool.callId)
+      );
+  const output: Readonly<Record<string, string>> = settled
+    ? {}
+    : Object.fromEntries(
+        Object.entries(live.toolOutput).filter(
+          ([callId]) => !committed.has(callId)
+        )
+      );
+  const rows: Array<TimelineRow> = [];
+
+  if (
+    live.thinking !== "" ||
+    tools.length > 0 ||
+    Object.keys(output).length > 0
+  ) {
+    rows.push({
+      ...base(
+        "live-work",
+        `${live.thinking}\n${Object.values(output).join("\n")}`
+      ),
+      _tag: "LiveWork",
+      thinking: live.thinking,
+      tools,
+      toolOutput: output,
+    });
+  }
+
+  if (live.text !== "") {
+    rows.push({
+      ...base("live", live.text),
+      _tag: "LiveAssistant",
+      text: live.text,
+    });
+  }
+
+  return rows;
+};
+
+const approvalRows = (
+  approvals: ReadonlyArray<ApprovalLine>
+): ReadonlyArray<TimelineRow> =>
+  approvals
+    .filter(
+      (line) =>
+        line.approval.status === "pending" && line.approval.route === "user"
+    )
+    .map((line): TimelineRow => ({
+      ...base(`approval:${line.approvalId}`, ""),
+      _tag: "Approval",
+      line,
+    }));
+
+export const unsentOutbox = (
+  outbox: ReadonlyArray<OutboxEntry>,
+  entries: ReadonlyArray<ParsedEntry>
+): ReadonlyArray<OutboxEntry> => {
+  const claimed = new Set<number>();
+
+  return outbox.filter((held) => {
+    const shown = entries.find(
+      (entry) =>
+        entry._tag === "User" &&
+        entry.entryId > held.afterEntryId &&
+        !claimed.has(entry.entryId) &&
+        entry.text.trim() === held.text.trim()
+    );
+
+    if (shown === undefined) {
+      return true;
+    }
+
+    claimed.add(shown.entryId);
+
+    return false;
+  });
+};
+
+export const outboxLabel = (entry: OutboxEntry, phase: RunPhase): string => {
+  if (entry.state === "sending") {
+    return "Not sent yet";
+  }
+
+  if (entry.steer) {
+    return "Steering";
+  }
+
+  return phase === "working" || phase === "preparing" ? "Queued" : "Sent";
+};
+
+const outboxRows = (
+  entries: ReadonlyArray<ParsedEntry>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> =>
+  unsentOutbox(context.outbox, entries).map((entry): TimelineRow => ({
+    ...base(`outbox:${entry.requestId}`, entry.text),
+    _tag: "Outbox",
+    text: entry.text,
+    label: outboxLabel(entry, context.phase),
+    sent: entry.state === "accepted",
+  }));
+
+export const deriveTimelineRows = (
+  entries: ReadonlyArray<ParsedEntry>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> => {
+  const turns = turnsOf(entries);
+  const lastTurn = turns.at(-1);
+  const placed = childrenByTurn(turns, context.children);
+  const rows = turns.flatMap((turn, index) =>
+    turnRows(turn, index === turns.length - 1, placed.get(index) ?? [], context)
+  );
+  const orphans =
+    turns.length === 0 ? subagentRows("none", context.children, context) : [];
+  const lastTurnEntries = lastTurn?.entries ?? [];
+
+  return groupUsers([
+    ...rows,
+    ...orphans,
+    ...liveRows(lastTurnEntries, context),
+    ...approvalRows(context.approvals),
+    ...workingHeaderRow(turns, context),
+    ...outboxRows(entries, context),
+  ]);
+};
+
+export interface RowsMemo {
+  readonly rows: (
+    entries: ReadonlyArray<ParsedEntry>,
+    context: DeriveContext,
+    inputs: ReadonlyArray<unknown>
+  ) => ReadonlyArray<TimelineRow>;
+}
+
+export const makeRowsMemo = (): RowsMemo => {
+  let held:
+    | {
+        readonly entries: ReadonlyArray<ParsedEntry>;
+        readonly inputs: ReadonlyArray<unknown>;
+        readonly rows: ReadonlyArray<TimelineRow>;
+      }
+    | undefined;
+
+  return {
+    rows: (entries, context, inputs) => {
+      if (
+        held !== undefined &&
+        held.entries === entries &&
+        held.inputs.length === inputs.length &&
+        held.inputs.every((input, index) => input === inputs[index])
+      ) {
+        return held.rows;
+      }
+
+      const rows = deriveTimelineRows(entries, context);
+
+      held = { entries, inputs, rows };
+
+      return rows;
+    },
+  };
+};
+
+export const deriveFromItems = (
+  items: ReadonlyArray<TranscriptItem>,
+  context: DeriveContext
+): ReadonlyArray<TimelineRow> =>
+  deriveTimelineRows(parseTranscriptItems(items), context);
+
+export interface UserTurnMark {
+  readonly key: string;
+  readonly prompt: string;
+  readonly answer: string;
+}
+
+export const userTurnsOf = (
+  rows: ReadonlyArray<TimelineRow>
+): ReadonlyArray<UserTurnMark> => {
+  const marks: Array<{ key: string; prompt: string; answer: string }> = [];
+
+  for (const row of rows) {
+    if (row._tag === "User") {
+      marks.push({ key: row.key, prompt: row.text, answer: "" });
+    } else if (row._tag === "Assistant" && row.isTerminal) {
+      const last = marks.at(-1);
+
+      if (last !== undefined && last.answer === "") {
+        last.answer = row.text;
+      }
+    }
+  }
+
+  return marks;
+};
+
+export interface FindMatch {
+  readonly rowKey: string;
+  readonly turnKey: Option.Option<string>;
+  readonly groupKey: Option.Option<string>;
+  readonly itemKey: Option.Option<string>;
+  readonly messageKey: Option.Option<string>;
+}
+
+const matchOf = (
+  row: TimelineRow,
+  itemKey: Option.Option<string>
+): FindMatch => ({
+  rowKey: row.key,
+  turnKey: row.turnKey,
+  groupKey: row.groupKey,
+  itemKey,
+  messageKey: row._tag === "User" ? Option.some(row.key) : NO_KEY,
+});
+
+export const findMatches = (
+  rows: ReadonlyArray<TimelineRow>,
+  query: string
+): ReadonlyArray<FindMatch> => {
+  const needle = query.trim().toLowerCase();
+
+  if (needle === "") {
+    return [];
+  }
+
+  return rows.flatMap((row): ReadonlyArray<FindMatch> => {
+    if (!row.searchText.toLowerCase().includes(needle)) {
+      return [];
+    }
+
+    if (row._tag === "WorkGroup") {
+      const items = row.items.filter((item) =>
+        searchOfItem(item).toLowerCase().includes(needle)
+      );
+
+      return items.length === 0
+        ? [matchOf(row, NO_KEY)]
+        : items.map((item) => matchOf(row, Option.some(item.key)));
+    }
+
+    return [
+      matchOf(
+        row,
+        row._tag === "WorkItem" ? Option.some(row.item.key) : NO_KEY
+      ),
+    ];
+  });
+};
+
+export const userPromptsOf = (
+  entries: ReadonlyArray<ParsedEntry>
+): ReadonlyArray<string> =>
+  entries.flatMap((entry) =>
+    entry._tag === "User" && entry.text.trim() !== "" ? [entry.text] : []
+  );

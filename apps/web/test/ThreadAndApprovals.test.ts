@@ -76,7 +76,11 @@ const threadProps = {
   brainId: BRAIN_A,
   threadId: THREAD,
   sendShortcut: "enter",
+  timestampFormat: "relative",
   panel: "none",
+  keyboardScope: "page",
+  overlayActive: false,
+  isProjectThread: false,
 } as const;
 
 const TRANSCRIPT_LIST = ObserveList({ id: "transcript-thread-garden" });

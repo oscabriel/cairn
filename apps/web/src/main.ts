@@ -8,6 +8,7 @@ import { App } from "./App.ts";
 import { appServices } from "./AppServices.ts";
 import { BrainCatalog } from "./domain/BrainCatalog.ts";
 import { ClientSettings } from "./domain/ClientSettings.ts";
+import { DraftStore } from "./domain/DraftStore.ts";
 import { Navigation } from "./domain/Navigation.ts";
 import { PushRegistrar } from "./domain/PushRegistrar.ts";
 import { BrainHttp } from "./queries/BrainHttp.ts";
@@ -22,6 +23,7 @@ const MOUNT_SELECTOR = "#app";
 const platform = Layer.mergeAll(
   BrainCatalog.layer,
   ClientSettings.layer,
+  DraftStore.layer,
   BrainHttp.layer,
   Navigation.layerBrowser,
   PushRegistrar.layerBrowser,

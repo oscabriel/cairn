@@ -3,7 +3,7 @@ import { Mount } from "effect/ui";
 
 import { Message } from "./Message.ts";
 import type { Measurement } from "./Message.ts";
-import { BrokenControl, Place } from "./Model.ts";
+import { BrokenControl, JUMP_OFFSET_PX, Place } from "./Model.ts";
 
 export const ROW_KEY = "virtual-list-item-key";
 
@@ -555,6 +555,18 @@ const bind = (
     for (const record of records) {
       if (record.type === "attributes") {
         if (record.target === scroller) {
+          if (
+            record.attributeName === "data-jump-seq" &&
+            scroller.dataset.jumpKey !== undefined
+          ) {
+            following = false;
+            anchor = Option.some({
+              key: scroller.dataset.jumpKey,
+              offset: JUMP_OFFSET_PX,
+            });
+            moved = true;
+          }
+
           if (
             record.attributeName === "data-following" &&
             scroller.dataset.following === "true" &&

@@ -9,6 +9,8 @@ export const TYPE: Readonly<Record<TypeStep, string>> = {
   display: "text-(length:--text-display) leading-(--text-display-leading)",
 };
 
+export const TOUCH_INPUT_TEXT = "max-sm:text-[16px] pointer-coarse:text-[16px]";
+
 export const FONT_UI = "font-(family-name:--font-ui)";
 
 export const MEASURED = "font-(family-name:--font-code) tabular-nums";

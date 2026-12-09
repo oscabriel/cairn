@@ -67,6 +67,7 @@ export const BrainOperation = Schema.Literals([
   "unsubscribePush",
   "submitTurn",
   "fetchTranscriptHistory",
+  "fetchTranscriptImage",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -119,6 +120,25 @@ const urlOf = (target: BrainTarget, path: string): string =>
 
 const threadPath = (threadId: ThreadId, action: string): string =>
   `/api/threads/${encodeURIComponent(threadId)}/${action}`;
+
+export interface TranscriptImageRef {
+  readonly entryId: number;
+  readonly index: number;
+}
+
+export interface TranscriptImage {
+  readonly bytes: Uint8Array<ArrayBuffer>;
+  readonly mimeType: string;
+}
+
+export const transcriptImagePath = (
+  threadId: ThreadId,
+  image: TranscriptImageRef
+): string =>
+  threadPath(
+    threadId,
+    `entries/${String(image.entryId)}/images/${String(image.index)}`
+  );
 
 const commandsPath = (scope: CommandScope): string =>
   scope._tag === "Thread"
@@ -253,6 +273,11 @@ export class BrainHttp extends Context.Service<
       threadId: ThreadId,
       page: HistoryPage
     ): Effect.Effect<TranscriptWindow, BrainRequestFailed>;
+    fetchTranscriptImage(
+      target: BrainTarget,
+      threadId: ThreadId,
+      image: TranscriptImageRef
+    ): Effect.Effect<TranscriptImage, BrainRequestFailed>;
   }
 >()("cairn/web/queries/BrainHttp") {
   static readonly layerNoDeps = Layer.effect(
@@ -471,6 +496,56 @@ export class BrainHttp extends Context.Service<
               { schema: TurnRequest, value: request },
               AcceptedTurn
             )
+        ),
+        fetchTranscriptImage: Effect.fn("BrainHttp.fetchTranscriptImage")(
+          function* (target, threadId, image) {
+            const request = Option.match(target.token, {
+              onNone: () =>
+                HttpClientRequest.get(
+                  urlOf(target, transcriptImagePath(threadId, image))
+                ),
+              onSome: (token) =>
+                HttpClientRequest.bearerToken(
+                  HttpClientRequest.get(
+                    urlOf(target, transcriptImagePath(threadId, image))
+                  ),
+                  token
+                ),
+            });
+            const response = yield* client
+              .execute(request)
+              .pipe(
+                Effect.mapError(() =>
+                  failure("fetchTranscriptImage", "unreachable")
+                )
+              );
+
+            if (response.status < 200 || response.status >= 300) {
+              return yield* failure(
+                "fetchTranscriptImage",
+                reasonOfStatus(response.status),
+                Option.some(response.status)
+              );
+            }
+
+            const buffer = yield* response.arrayBuffer.pipe(
+              Effect.mapError(() =>
+                failure(
+                  "fetchTranscriptImage",
+                  "malformed",
+                  Option.some(response.status)
+                )
+              )
+            );
+
+            return {
+              bytes: new Uint8Array(buffer),
+              mimeType: Option.getOrElse(
+                Option.fromUndefinedOr(response.headers["content-type"]),
+                () => "application/octet-stream"
+              ),
+            };
+          }
         ),
         fetchTranscriptHistory: Effect.fn("BrainHttp.fetchTranscriptHistory")(
           (target, threadId, page) =>

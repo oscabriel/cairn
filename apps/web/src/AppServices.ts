@@ -23,6 +23,7 @@ import {
   SubscribePush,
 } from "./queries/BrainCommands.ts";
 import {
+  ClearDraft,
   CopyText,
   LoadClient,
   MintId,
@@ -38,6 +39,7 @@ export const appCommands = Layer.mergeAll(
   SaveClientSettings.layer,
   MintId.layer,
   CopyText.layer,
+  ClearDraft.layer,
   ProbeBrain.layer,
   PairBrain.layer,
   SelectBrain.layer,

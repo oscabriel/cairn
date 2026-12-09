@@ -138,6 +138,11 @@ export const measuredList = <Item extends object, Msg, R = never>(
       "data-place-offset",
       placeRow === undefined ? undefined : String(placeRow.offset)
     )
+    .attr("data-jump-key", model.jumpSeq === 0 ? undefined : placeRow?.key)
+    .attr(
+      "data-jump-seq",
+      model.jumpSeq === 0 ? undefined : String(model.jumpSeq)
+    )
     .attr("data-broken", model.broken === "none" ? undefined : model.broken)
     .onMount(ObserveList({ id: model.id }).pipe(Mount.map(inputs.toMessage)))
     .style(SCROLLER_STYLE)

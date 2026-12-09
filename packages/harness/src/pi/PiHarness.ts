@@ -45,6 +45,7 @@ import {
   Effect,
   Layer,
   Option,
+  Predicate,
   Queue,
   Schema,
   Semaphore,
@@ -61,7 +62,11 @@ import { mayHoldCommand, SlashCommands } from "../context/SlashCommands.ts";
 import type { SlashCommand } from "../context/SlashCommands.ts";
 import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
-import type { LiveDelta } from "../transcript/TranscriptHub.ts";
+import type {
+  LiveDelta,
+  LiveToolSlot,
+  LiveToolStatus,
+} from "../transcript/TranscriptHub.ts";
 import {
   NOTE_ENTRY_KIND,
   USER_ENTRY_KIND,
@@ -199,25 +204,75 @@ const isBusy = (error: PiDurableError): boolean =>
 
 export interface LiveCursor {
   seen: Array<string>;
+  tools: string;
+  compacting: boolean;
 }
+
+export const freshLiveCursor = (): LiveCursor => ({
+  seen: [],
+  tools: "",
+  compacting: false,
+});
 
 type TextDelta = Extract<LiveDelta, { readonly text: string }>;
 
 const contentText = (item: unknown): Option.Option<TextDelta> => {
-  if (typeof item !== "object" || item === null) {
+  if (!Predicate.isObject(item)) {
     return Option.none();
   }
 
-  if ("text" in item && typeof item.text === "string") {
+  if (Predicate.hasProperty(item, "text") && Predicate.isString(item.text)) {
     return Option.some({ _tag: "TextDelta", text: item.text });
   }
 
-  if ("thinking" in item && typeof item.thinking === "string") {
+  if (
+    Predicate.hasProperty(item, "thinking") &&
+    Predicate.isString(item.thinking)
+  ) {
     return Option.some({ _tag: "ThinkingDelta", text: item.thinking });
   }
 
   return Option.none();
 };
+
+export const ARGS_PREVIEW_LIMIT = 400;
+
+interface LiveToolCall {
+  readonly callId: string;
+  readonly name: string;
+  readonly argsPreview: string;
+}
+
+const previewOf = (value: unknown): string => {
+  const text = Predicate.isUndefined(value) ? "" : JSON.stringify(value);
+
+  return text.length > ARGS_PREVIEW_LIMIT
+    ? text.slice(0, ARGS_PREVIEW_LIMIT)
+    : text;
+};
+
+const toolCallOf = (item: unknown): Option.Option<LiveToolCall> =>
+  Predicate.isObject(item) &&
+  Predicate.hasProperty(item, "type") &&
+  item.type === "toolCall" &&
+  Predicate.hasProperty(item, "id") &&
+  Predicate.isString(item.id) &&
+  Predicate.hasProperty(item, "name") &&
+  Predicate.isString(item.name)
+    ? Option.some({
+        callId: item.id,
+        name: item.name,
+        argsPreview: Predicate.hasProperty(item, "arguments")
+          ? previewOf(item.arguments)
+          : "",
+      })
+    : Option.none();
+
+export interface LiveToolState {
+  readonly callId: string;
+  readonly name: string;
+  readonly status: LiveToolStatus;
+}
 
 export interface LiveMessageState {
   readonly generation?:
@@ -227,9 +282,37 @@ export interface LiveMessageState {
           | undefined;
       }
     | undefined;
+  readonly tools?: ReadonlyArray<LiveToolState> | undefined;
+  readonly compactions?: ReadonlyArray<unknown> | undefined;
 }
 
-export const liveDeltasOf = (
+export const liveToolSlotsOf = (
+  state: LiveMessageState
+): ReadonlyArray<LiveToolSlot> => {
+  const calls = (state.generation?.message?.content ?? []).flatMap((item) =>
+    Option.toArray(toolCallOf(item))
+  );
+  const argsOf = new Map(calls.map((call) => [call.callId, call.argsPreview]));
+  const running = (state.tools ?? []).map((tool): LiveToolSlot => ({
+    callId: tool.callId,
+    name: tool.name,
+    status: tool.status,
+    argsPreview: argsOf.get(tool.callId) ?? "",
+  }));
+  const known = new Set(running.map((slot) => slot.callId));
+  const streaming = calls
+    .filter((call) => !known.has(call.callId))
+    .map((call): LiveToolSlot => ({
+      callId: call.callId,
+      name: call.name,
+      status: "pending",
+      argsPreview: call.argsPreview,
+    }));
+
+  return [...running, ...streaming];
+};
+
+const textDeltasOf = (
   cursor: LiveCursor,
   state: LiveMessageState
 ): ReadonlyArray<LiveDelta> => {
@@ -265,6 +348,46 @@ export const liveDeltasOf = (
     })
   );
 };
+
+const slotDeltasOf = (
+  cursor: LiveCursor,
+  state: LiveMessageState
+): ReadonlyArray<LiveDelta> => {
+  const tools = liveToolSlotsOf(state);
+  const signature = tools.length === 0 ? "" : JSON.stringify(tools);
+
+  if (signature === cursor.tools) {
+    return [];
+  }
+
+  cursor.tools = signature;
+
+  return [{ _tag: "ToolSlots", tools }];
+};
+
+const compactionDeltasOf = (
+  cursor: LiveCursor,
+  state: LiveMessageState
+): ReadonlyArray<LiveDelta> => {
+  const active = (state.compactions?.length ?? 0) > 0;
+
+  if (active === cursor.compacting) {
+    return [];
+  }
+
+  cursor.compacting = active;
+
+  return [{ _tag: "Compaction", active }];
+};
+
+export const liveDeltasOf = (
+  cursor: LiveCursor,
+  state: LiveMessageState
+): ReadonlyArray<LiveDelta> => [
+  ...textDeltasOf(cursor, state),
+  ...slotDeltasOf(cursor, state),
+  ...compactionDeltasOf(cursor, state),
+];
 
 export class PiHarness extends Context.Service<
   PiHarness,
@@ -800,7 +923,7 @@ export class PiHarness extends Context.Service<
         conversationId: ConversationId
       ) {
         const queue = yield* Queue.unbounded<LiveDelta, Cause.Done>();
-        const cursor: LiveCursor = { seen: [] };
+        const cursor = freshLiveCursor();
         const offer = (state: Readonly<LiveState>) => {
           for (const delta of liveDeltasOf(cursor, state)) {
             Queue.offerUnsafe(queue, delta);
@@ -838,7 +961,16 @@ export class PiHarness extends Context.Service<
         }
 
         cursor.seen = [];
-        liveDeltasOf(cursor, observation.value);
+        cursor.tools = "";
+        cursor.compacting = false;
+        textDeltasOf(cursor, observation.value);
+
+        for (const delta of [
+          ...slotDeltasOf(cursor, observation.value),
+          ...compactionDeltasOf(cursor, observation.value),
+        ]) {
+          Queue.offerUnsafe(queue, delta);
+        }
 
         return Stream.fromQueue(queue);
       });

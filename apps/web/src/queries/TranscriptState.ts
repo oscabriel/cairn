@@ -1,8 +1,8 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { NonNegativeInt } from "@cairn/domain/Types";
-import { Match, Schema } from "effect";
+import { Match, Option, Schema } from "effect";
 
-import { TranscriptItem } from "./TranscriptWire.ts";
+import { LiveToolSlot, TranscriptItem } from "./TranscriptWire.ts";
 import type {
   LiveDelta,
   TranscriptEvent,
@@ -20,6 +20,8 @@ export const LiveText = Schema.Struct({
   text: Schema.String,
   thinking: Schema.String,
   toolOutput: Schema.Record(Schema.String, Schema.String),
+  tools: Schema.Array(LiveToolSlot),
+  compacting: Schema.Boolean,
 });
 
 export type LiveText = typeof LiveText.Type;
@@ -39,7 +41,16 @@ export const NO_LIVE_TEXT: LiveText = {
   text: "",
   thinking: "",
   toolOutput: {},
+  tools: [],
+  compacting: false,
 };
+
+export const hasLiveContent = (live: LiveText): boolean =>
+  live.text !== "" ||
+  live.thinking !== "" ||
+  Object.keys(live.toolOutput).length > 0 ||
+  live.tools.some((tool) => tool.status !== "done") ||
+  live.compacting;
 
 export const emptyTranscript = (key: TranscriptKey): TranscriptState => ({
   brainId: key.brainId,
@@ -109,12 +120,41 @@ export const applySnapshot = (
   };
 };
 
+const ToolResultCall = Schema.Array(
+  Schema.Struct({ toolCallId: Schema.String })
+);
+
+const decodeToolResultCall = Schema.decodeUnknownOption(ToolResultCall);
+
+const toolCallIdOf = (item: TranscriptItem): string =>
+  Option.match(decodeToolResultCall(item.content), {
+    onNone: () => "",
+    onSome: (messages) => messages[0]?.toolCallId ?? "",
+  });
+
 const liveAfter = (live: LiveText, item: TranscriptItem): LiveText => {
   if (item.role === "assistant") {
     return { ...live, text: "", thinking: "" };
   }
 
-  return item.role === "tool_result" ? { ...live, toolOutput: {} } : live;
+  if (item.role === "tool_result") {
+    const callId = toolCallIdOf(item);
+
+    return {
+      ...live,
+      toolOutput:
+        callId === ""
+          ? {}
+          : Object.fromEntries(
+              Object.entries(live.toolOutput).filter(
+                ([held]) => held !== callId
+              )
+            ),
+      tools: live.tools.filter((tool) => tool.callId !== callId),
+    };
+  }
+
+  return item.role === "compaction" ? { ...live, compacting: false } : live;
 };
 
 export const applyAppended = (
@@ -150,6 +190,14 @@ export const applyLive = (
           [callId]: (state.live.toolOutput[callId] ?? "") + chunk,
         },
       },
+    }),
+    ToolSlots: ({ tools }) => ({
+      ...state,
+      live: { ...state.live, tools },
+    }),
+    Compaction: ({ active }) => ({
+      ...state,
+      live: { ...state.live, compacting: active },
     }),
   });
 

@@ -10,6 +10,7 @@ import {
   Settings,
   StoredSettings,
 } from "../domain/ClientSettings.ts";
+import { DraftStore } from "../domain/DraftStore.ts";
 import { Navigation } from "../domain/Navigation.ts";
 
 export const ClientStart = Schema.Struct({
@@ -131,5 +132,18 @@ export class CopyText extends Command.Service<CopyText>()(
           catch: () => new CopyFailed({ reason: "refused" }),
         }).pipe(Effect.as(true))
       : Effect.fail(new CopyFailed({ reason: "unsupported" }))
+  );
+}
+
+export class ClearDraft extends Command.Service<ClearDraft>()(
+  "cairn/web/ClearDraft",
+  { args: { scope: Schema.String } }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const drafts = yield* DraftStore;
+
+      return ({ scope }) => drafts.save(scope, "");
+    })
   );
 }

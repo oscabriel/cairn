@@ -623,6 +623,16 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         }),
     };
 
+    const isProjectThread = (threadId: ThreadId): boolean =>
+      Option.exists(sidebar, (shown) =>
+        shown.rows.some((row) =>
+          Option.exists(
+            row.projectThread,
+            (thread) => thread.threadId === threadId
+          )
+        )
+      );
+
     const threadView = (threadId: ThreadId) =>
       ThreadViewNoDeps(h, {
         key: threadId,
@@ -630,7 +640,11 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
           brainId: props.brainId,
           threadId,
           sendShortcut: props.clientSettings.sendShortcut,
+          timestampFormat: props.clientSettings.timestampFormat,
           panel: props.panel,
+          keyboardScope: "page",
+          overlayActive: props.overlay !== "none",
+          isProjectThread: isProjectThread(threadId),
         },
         onEmit: onThreadEvents,
       });
@@ -755,7 +769,11 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 brainId: props.brainId,
                 threadId,
                 sendShortcut: props.clientSettings.sendShortcut,
+                timestampFormat: props.clientSettings.timestampFormat,
                 panel: "none",
+                keyboardScope: "overlay",
+                overlayActive: true,
+                isProjectThread: false,
               },
               onEmit: onThreadEvents,
             }),

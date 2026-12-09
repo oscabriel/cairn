@@ -1,5 +1,5 @@
 import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
-import { Schema } from "effect";
+import { Function, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -84,12 +84,14 @@ export const HeroViewNoDeps = Html.component({
             modelLabel: "Default model",
             workspaceLabel: "Project checkout",
             placeholder: "Describe the work",
+            history: [],
           },
           onEmit: {
             Launching: ({ threadId }) =>
               HeroViewMessage.LaunchingThread({ threadId }),
             Sent: ({ threadId }) =>
               HeroViewMessage.LaunchedThread({ threadId }),
+            Outbox: Function.constUndefined,
           },
         })
       ),

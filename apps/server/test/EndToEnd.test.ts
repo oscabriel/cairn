@@ -663,6 +663,81 @@ describe("Cairn end to end", () => {
   );
 
   it.live(
+    "steers an idle thread into a turn and serves transcript images only to a device",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-steer-");
+        const root = path.join(dir, "project");
+        const ids = {
+          projectId: ProjectId.make("p-e2e-steer"),
+          threadId: ThreadId.make("t-e2e-steer"),
+        };
+
+        mkdirSync(root);
+
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Steer laptop");
+
+        yield* withApi(brain, device.token, (api) =>
+          addProjectThread(api, ids, root)
+        );
+        yield* harnessIdle(brain, ids.threadId);
+        yield* respond(brain, [textTurn("Steered into the north bed.")]);
+
+        const steered = yield* postJson(
+          `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
+          { text: "Use the north bed.", mode: "steer" },
+          bearer(device.token)
+        );
+        const badMode = yield* postJson(
+          `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
+          { text: "Use the north bed.", mode: "shout" },
+          bearer(device.token)
+        );
+
+        yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the steered turn to settle with spend",
+            detailOf(api, ids.threadId),
+            settledWithSpend
+          )
+        );
+
+        const history = yield* historyText(brain, device.token, ids.threadId);
+        const imageUrl = `${brain.server.baseUrl}/api/threads/${ids.threadId}/entries/1/images/0`;
+        const anonymousImage = yield* send(imageUrl);
+        const missingImage = yield* send(imageUrl, {
+          headers: bearer(device.token),
+        });
+        const badIndex = yield* send(
+          `${brain.server.baseUrl}/api/threads/${ids.threadId}/entries/1/images/x`,
+          { headers: bearer(device.token) }
+        );
+
+        yield* brain.stop;
+
+        expect({
+          steered: steered.status,
+          badMode: badMode.status,
+          answered: history.text.includes("Steered into the north bed."),
+          asked: history.text.includes("Use the north bed."),
+          anonymousImage: anonymousImage.status,
+          missingImage: missingImage.status,
+          badIndex: badIndex.status,
+        }).toStrictEqual({
+          steered: 202,
+          badMode: 400,
+          answered: true,
+          asked: true,
+          anonymousImage: 401,
+          missingImage: 404,
+          badIndex: 404,
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
     "parks a gated write until a paired client accepts it for the thread, then runs it once",
     () =>
       Effect.gen(function* () {

@@ -193,6 +193,74 @@ const projectValue = (value: Schema.Json, walk: Walk): Schema.Json => {
 
 const jsonOf = (value: JsonValue | undefined): Schema.Json => value ?? null;
 
+export interface EntryImage {
+  readonly mimeType: string;
+  readonly data: string;
+}
+
+const collectImages = (value: Schema.Json, found: Array<EntryImage>): void => {
+  if (isJsonArray(value)) {
+    for (const item of value) {
+      if (!isStamp(item)) {
+        collectImages(item, found);
+      }
+    }
+
+    return;
+  }
+
+  if (!isRecord(value)) {
+    return;
+  }
+
+  const { data, mimeType, type } = value;
+
+  if (type === "image" && Predicate.isString(data)) {
+    found.push({
+      mimeType: Predicate.isString(mimeType)
+        ? mimeType
+        : "application/octet-stream",
+      data,
+    });
+
+    return;
+  }
+
+  for (const [key, field] of Object.entries(value)) {
+    if (key !== CLAUDE_STAMP) {
+      collectImages(field, found);
+    }
+  }
+};
+
+export const imagesOf = (entry: EntryRecord): ReadonlyArray<EntryImage> => {
+  if (HIDDEN_ENTRY_KINDS.has(entry.kind)) {
+    return [];
+  }
+
+  const found: Array<EntryImage> = [];
+
+  collectImages(
+    (entry.model ?? []).map((message) =>
+      isJsonValue(message) ? message : null
+    ),
+    found
+  );
+  collectImages(jsonOf(entry.data), found);
+
+  return found;
+};
+
+export const imageAt = (
+  entries: ReadonlyArray<EntryRecord>,
+  entryId: number,
+  index: number
+): Option.Option<EntryImage> =>
+  Option.flatMap(
+    Arr.findFirst(entries, (entry) => entry.id === entryId),
+    (entry) => Arr.get(imagesOf(entry), index)
+  );
+
 const fromOf = (data: Schema.Json): string | null =>
   isRecord(data) && Predicate.isString(data.from) ? data.from : null;
 

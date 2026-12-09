@@ -24,6 +24,7 @@ import { BrainAccess, BrainUnavailable } from "./BrainAccess.ts";
 import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
 import {
+  TurnMode,
   AcceptedTurn,
   AuthDescriptor,
   CloneRepoRequest,
@@ -558,6 +559,7 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
       threadId: ThreadId,
       text: Schema.String,
       requestId: RequestId,
+      mode: Schema.optionalKey(TurnMode),
     },
     success: AcceptedTurn,
     error: BrainCallFailed,
@@ -568,9 +570,13 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
       const access = yield* BrainAccess;
       const http = yield* BrainHttp;
 
-      return ({ brainId, threadId, text, requestId }) =>
+      return ({ brainId, threadId, text, requestId, mode }) =>
         withTarget(access, brainId, (target) =>
-          http.submitTurn(target, threadId, { text, requestId })
+          http.submitTurn(
+            target,
+            threadId,
+            mode === undefined ? { text, requestId } : { text, requestId, mode }
+          )
         ).pipe(
           Effect.retry({
             while: isCatchingUp,

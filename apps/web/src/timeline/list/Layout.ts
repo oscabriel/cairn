@@ -71,7 +71,13 @@ const rangeStart = (model: Model, rows: Rows, viewport: number): number => {
     Option.isSome(frozenHeight(model, key))
   );
 
-  return measured === -1 ? tailStart(rows, viewport) : measured;
+  const start = measured === -1 ? tailStart(rows, viewport) : measured;
+  const { place } = model;
+  const placed = Predicate.isTagged(place, "Row")
+    ? rows.keys.indexOf(place.key)
+    : -1;
+
+  return placed === -1 || model.jumpSeq === 0 ? start : Math.min(start, placed);
 };
 
 interface Windowed {

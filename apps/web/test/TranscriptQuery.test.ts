@@ -108,6 +108,8 @@ describe("folding transcript events", () => {
       text: "Hello",
       thinking: "hmm",
       toolOutput: { "call-1": "ab" },
+      tools: [],
+      compacting: false,
     });
     assert.isTrue(hasEarlier(state));
 
@@ -122,6 +124,8 @@ describe("folding transcript events", () => {
       text: "",
       thinking: "",
       toolOutput: { "call-1": "ab" },
+      tools: [],
+      compacting: false,
     });
 
     const toolDone = applyEvent(committed, {
@@ -190,6 +194,57 @@ describe("folding transcript events", () => {
       ),
       [1, 2, 3]
     );
+  });
+
+  it("keeps the output of tools still running when one tool finishes", () => {
+    const running = fold([
+      { _tag: "Snapshot", window: windowOf(0, 1, [itemAt(0)]) },
+      {
+        _tag: "Live",
+        delta: { _tag: "ToolOutput", callId: "call-1", chunk: "one" },
+      },
+      {
+        _tag: "Live",
+        delta: { _tag: "ToolOutput", callId: "call-2", chunk: "two" },
+      },
+    ]);
+    const finished = applyEvent(running, {
+      _tag: "Appended",
+      item: {
+        ...itemAt(1, "tool_result"),
+        content: [{ role: "toolResult", toolCallId: "call-1" }],
+      },
+    });
+
+    assert.deepStrictEqual(finished.live.toolOutput, { "call-2": "two" });
+  });
+
+  it("drops every live slot and compaction when a snapshot arrives", () => {
+    const stale = fold([
+      { _tag: "Snapshot", window: windowOf(0, 1, [itemAt(0)]) },
+      {
+        _tag: "Live",
+        delta: {
+          _tag: "ToolSlots",
+          tools: [
+            {
+              callId: "call-1",
+              name: "bash",
+              status: "running",
+              argsPreview: "{}",
+            },
+          ],
+        },
+      },
+      { _tag: "Live", delta: { _tag: "Compaction", active: true } },
+    ]);
+    const reconnected = applyEvent(stale, {
+      _tag: "Snapshot",
+      window: windowOf(0, 1, [itemAt(0)]),
+    });
+
+    assert.deepStrictEqual(reconnected.live.tools, []);
+    assert.isFalse(reconnected.live.compacting);
   });
 });
 

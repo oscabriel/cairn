@@ -7,18 +7,20 @@ import {
   PermissionMode,
   Permissions,
 } from "@cairn/domain/Types";
-import { Match, Option, Schema } from "effect";
+import { Duration, Effect, Match, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
 import { SendShortcut } from "../../domain/ClientSettings.ts";
+import { DraftStore } from "../../domain/DraftStore.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import {
   classNames,
   FEEDBACK_MOTION,
   FOCUS_RING,
   FOCUS_WITHIN_RING,
+  TOUCH_INPUT_TEXT,
   TYPE,
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
@@ -26,7 +28,7 @@ import { Icon } from "../../kit/Icons.ts";
 import { SlashCommandsQuery, SubmitTurn } from "../../queries/BrainCommands.ts";
 import type { CommandScope, SlashCommand } from "../../queries/BrainWire.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { MintId } from "../../queries/ClientCommands.ts";
+import { ClearDraft, MintId } from "../../queries/ClientCommands.ts";
 import {
   callFailureText,
   commandFailureText,
@@ -73,13 +75,26 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedSend: { reason: Schema.String },
   SucceededChange: {},
   FailedChange: { reason: Schema.String },
+  PressedSteer: {},
+  RecalledHistory: { step: Schema.Finite },
+  LoadedDraft: { text: Schema.String },
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
 
+export const OutboxState = Schema.Literals(["sending", "accepted", "failed"]);
+
+export type OutboxState = typeof OutboxState.Type;
+
 export const ComposerEvents = UiSchema.TaggedEnum({
   Launching: { threadId: ThreadId },
   Sent: { threadId: ThreadId, launched: Schema.Boolean },
+  Outbox: {
+    requestId: Schema.String,
+    text: Schema.String,
+    steer: Schema.Boolean,
+    state: OutboxState,
+  },
 });
 
 export const ComposerProps = Schema.Struct({
@@ -89,6 +104,7 @@ export const ComposerProps = Schema.Struct({
   modelLabel: Schema.String,
   workspaceLabel: Schema.String,
   placeholder: Schema.String,
+  history: Schema.Array(Schema.String),
 });
 
 export type ComposerProps = typeof ComposerProps.Type;
@@ -104,6 +120,10 @@ export const ComposerModel = Schema.Struct({
   inFlight: Schema.Boolean,
   requestId: Schema.Option(Schema.String),
   launched: Schema.Option(ThreadId),
+  steer: Schema.Boolean,
+  historyIndex: Schema.Finite,
+  stash: Schema.String,
+  restored: Schema.Boolean,
 });
 
 export type ComposerModel = typeof ComposerModel.Type;
@@ -152,13 +172,15 @@ const submitted = (
   brainId: BrainId,
   threadId: ThreadId,
   text: string,
-  requestId: string
+  requestId: string,
+  steer: boolean
 ) =>
   SubmitTurn.make({
     brainId,
     threadId,
     text,
     requestId: RequestId.make(requestId),
+    ...(steer ? { mode: "steer" as const } : {}),
   }).pipe(
     Command.match({
       onSuccess: () => ComposerMessage.SentTurn({ threadId }),
@@ -187,43 +209,70 @@ const nextStep = (
 
   return Match.valueTags(props.target, {
     Thread: ({ threadId }) =>
-      submitted(props.brainId, threadId, text, requestId),
+      submitted(props.brainId, threadId, text, requestId, model.steer),
     Hero: () =>
       Option.match(model.launched, {
         onSome: (threadId) =>
-          submitted(props.brainId, threadId, text, requestId),
+          submitted(props.brainId, threadId, text, requestId, false),
         onNone: mintThread,
       }),
   });
 };
 
+const outboxOf = (
+  props: ComposerProps,
+  model: ComposerModel,
+  requestId: string,
+  state: OutboxState
+): ReadonlyArray<typeof ComposerEvents.Type> =>
+  props.target._tag === "Thread"
+    ? [
+        ComposerEvents.Outbox({
+          requestId,
+          text: model.draft.trim(),
+          steer: model.steer,
+          state,
+        }),
+      ]
+    : [];
+
 const proceed = ComposerDef.update("MintedRequest", ($, { requestId }) =>
-  $.evolve({ requestId: Option.some(requestId) }).run(
-    nextStep($.props, $.model, requestId)
-  )
+  $.evolve({ requestId: Option.some(requestId) })
+    .emit(...outboxOf($.props, $.model, requestId, "sending"))
+    .run(nextStep($.props, $.model, requestId))
 );
 
-const handleSend = ComposerDef.update("PressedSend", ($) => {
-  const text = $.model.draft.trim();
+const sendAs = (steer: boolean) =>
+  ComposerDef.update(($) => {
+    const text = $.model.draft.trim();
 
-  if (text === "" || $.model.inFlight) {
-    return $.model;
-  }
+    if (text === "" || $.model.inFlight) {
+      return $.model;
+    }
 
-  const next = $.evolve({ error: Option.none(), inFlight: true });
+    const evolved: ComposerModel = {
+      ...$.model,
+      error: Option.none(),
+      inFlight: true,
+      steer,
+    };
+    const next = $.evolve({ error: Option.none(), inFlight: true, steer });
 
-  return Option.match($.model.requestId, {
-    onSome: (requestId) => next.run(nextStep($.props, $.model, requestId)),
-    onNone: () =>
-      next.run(
-        MintId.make({ prefix: "msg" }).pipe(
-          Command.map((requestId) =>
-            ComposerMessage.MintedRequest({ requestId })
+    return Option.match($.model.requestId, {
+      onSome: (requestId) =>
+        next
+          .emit(...outboxOf($.props, evolved, requestId, "sending"))
+          .run(nextStep($.props, evolved, requestId)),
+      onNone: () =>
+        next.run(
+          MintId.make({ prefix: "msg" }).pipe(
+            Command.map((requestId) =>
+              ComposerMessage.MintedRequest({ requestId })
+            )
           )
-        )
-      ),
+        ),
+    });
   });
-});
 
 const handleMinted = ComposerDef.update("MintedThread", ($, { threadId }) => {
   const { target } = $.props;
@@ -271,7 +320,13 @@ const handleLaunched = ComposerDef.update(
       onNone: () => next.evolve({ inFlight: false }),
       onSome: (requestId) =>
         next.run(
-          submitted($.props.brainId, threadId, $.model.draft.trim(), requestId)
+          submitted(
+            $.props.brainId,
+            threadId,
+            $.model.draft.trim(),
+            requestId,
+            false
+          )
         ),
     });
   }
@@ -280,13 +335,36 @@ const handleLaunched = ComposerDef.update(
 const handleSent = ComposerDef.update("SentTurn", ($, { threadId }) =>
   $.evolve({
     draft: "",
+    steer: false,
+    historyIndex: -1,
+    stash: "",
     inFlight: false,
     requestId: Option.none(),
     launched: Option.none(),
-  }).emit(
-    ComposerEvents.Sent({ threadId, launched: $.props.target._tag === "Hero" })
-  )
+  })
+    .emit(
+      ...Option.match($.model.requestId, {
+        onNone: () => [],
+        onSome: (requestId) =>
+          outboxOf($.props, $.model, requestId, "accepted"),
+      }),
+      ComposerEvents.Sent({
+        threadId,
+        launched: $.props.target._tag === "Hero",
+      })
+    )
+    .run(ClearDraft.make({ scope: composerScope($.props.target) }))
 );
+
+const handleFailedSend = ComposerDef.update("FailedSend", ($, { reason }) => {
+  const next = $.evolve({ error: Option.some(reason), inFlight: false });
+
+  return Option.match($.model.requestId, {
+    onNone: () => next,
+    onSome: (requestId) =>
+      next.emit(...outboxOf($.props, $.model, requestId, "failed")),
+  });
+});
 
 const decodeMode = Schema.decodeUnknownOption(PermissionMode);
 
@@ -369,18 +447,115 @@ export const menuKey = (
     : MENU_KEYS[key.key]?.(highlighted);
 
 export const sendKey =
-  (shortcut: SendShortcut) =>
+  (shortcut: SendShortcut, working: boolean) =>
   (key: PressedKey): ComposerMessage | undefined => {
     if (key.key !== "Enter" || key.composing) {
       return undefined;
     }
 
+    const mod = key.ctrl || key.meta;
+
     if (shortcut === "enter") {
-      return key.shift ? undefined : ComposerMessage.PressedSend();
+      if (key.shift) {
+        return undefined;
+      }
+
+      return working && mod
+        ? ComposerMessage.PressedSteer()
+        : ComposerMessage.PressedSend();
     }
 
-    return key.ctrl || key.meta ? ComposerMessage.PressedSend() : undefined;
+    if (!mod) {
+      return undefined;
+    }
+
+    return working && key.shift
+      ? ComposerMessage.PressedSteer()
+      : ComposerMessage.PressedSend();
   };
+
+export const recalledIndex = (
+  count: number,
+  index: number,
+  step: number
+): number => {
+  if (index === -1) {
+    return step < 0 ? count - 1 : -1;
+  }
+
+  return index + step >= count ? -1 : Math.max(0, index + step);
+};
+
+interface HistoryKey extends PressedKey {
+  readonly alt: boolean;
+  readonly selectionStart: number | null;
+  readonly selectionEnd: number | null;
+}
+
+export const historyKey = (
+  key: HistoryKey,
+  draft: string,
+  historyIndex: number,
+  historyCount: number
+): ComposerMessage | undefined => {
+  if (
+    historyCount === 0 ||
+    key.composing ||
+    key.shift ||
+    key.ctrl ||
+    key.meta ||
+    key.alt ||
+    key.selectionStart !== key.selectionEnd
+  ) {
+    return undefined;
+  }
+
+  if (key.key === "ArrowUp" && key.selectionStart === 0) {
+    return ComposerMessage.RecalledHistory({ step: -1 });
+  }
+
+  return key.key === "ArrowDown" &&
+    historyIndex !== -1 &&
+    key.selectionStart === draft.length
+    ? ComposerMessage.RecalledHistory({ step: 1 })
+    : undefined;
+};
+
+export const MIN_ROWS = 2;
+
+export const MAX_ROWS = 12;
+
+export const rowsFor = (draft: string): number =>
+  Math.min(MAX_ROWS, Math.max(MIN_ROWS, draft.split("\n").length));
+
+export const DRAFT_SAVE_DELAY = Duration.millis(400);
+
+const draftLoad = (scope: string) =>
+  Subscription.make("draft-load", scope, (held) =>
+    Stream.fromEffect(
+      Effect.gen(function* () {
+        const drafts = yield* DraftStore;
+
+        return yield* drafts.load(held);
+      })
+    ).pipe(
+      Stream.map((text) =>
+        ComposerMessage.LoadedDraft({ text: Option.getOrElse(text, () => "") })
+      )
+    )
+  );
+
+const draftSave = (scope: string, draft: string) =>
+  Subscription.make("draft-save", [scope, draft], ([held, text]) =>
+    Stream.fromEffect(
+      Effect.gen(function* () {
+        const drafts = yield* DraftStore;
+
+        yield* Effect.sleep(DRAFT_SAVE_DELAY);
+        yield* drafts.save(held, text);
+      })
+    ).pipe(Stream.drain)
+  );
 
 const modesUnder = (ceiling: PermissionMode): ReadonlyArray<PermissionMode> =>
   PERMISSION_MODES.slice(0, PERMISSION_MODES.indexOf(ceiling) + 1);
@@ -388,6 +563,23 @@ const modesUnder = (ceiling: PermissionMode): ReadonlyArray<PermissionMode> =>
 const SHORTCUT_HINT: Readonly<Record<SendShortcut, string>> = {
   enter: "Enter sends, Shift+Enter breaks the line",
   "mod-enter": "Ctrl+Enter or Cmd+Enter sends",
+};
+
+const WORKING_HINT: Readonly<Record<SendShortcut, string>> = {
+  enter:
+    "Enter queues for when this turn ends, Ctrl+Enter or Cmd+Enter steers now, Shift+Enter breaks the line",
+  "mod-enter":
+    "Ctrl+Enter or Cmd+Enter queues for when this turn ends, adding Shift steers now",
+};
+
+const QUEUE_KEY: Readonly<Record<SendShortcut, string>> = {
+  enter: "Enter",
+  "mod-enter": "Ctrl+Enter or Cmd+Enter",
+};
+
+const STEER_KEY: Readonly<Record<SendShortcut, string>> = {
+  enter: "Ctrl+Enter or Cmd+Enter",
+  "mod-enter": "Ctrl+Shift+Enter or Cmd+Shift+Enter",
 };
 
 const isModelSpec = Schema.is(ModelSpec);
@@ -453,6 +645,95 @@ const handlePick = ComposerDef.update("PickedCommand", ($, { index }) => {
   );
 });
 
+const handleRecall = ComposerDef.update("RecalledHistory", ($, { step }) => {
+  const { history } = $.props;
+  const index = recalledIndex(history.length, $.model.historyIndex, step);
+
+  if (history.length === 0 || index === $.model.historyIndex) {
+    return $.model;
+  }
+
+  const stash = $.model.historyIndex === -1 ? $.model.draft : $.model.stash;
+  const text = index === -1 ? stash : (history[index] ?? "");
+
+  return $.evolve({
+    draft: text,
+    caret: text.length,
+    historyIndex: index,
+    stash,
+    menuDismissed: true,
+  }).run(
+    HtmlCommand.select(MessageField, () => Component.noop, {
+      start: text.length,
+    })
+  );
+});
+
+interface SendActionsInput {
+  readonly working: boolean;
+  readonly hasDraft: boolean;
+  readonly sending: boolean;
+  readonly steer: boolean;
+  readonly stopping: boolean;
+  readonly stopRequested: boolean;
+  readonly shortcut: SendShortcut;
+}
+
+const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
+  const { hasDraft, sending, shortcut, steer, working } = input;
+
+  return h.div.class("flex shrink-0 items-center gap-1.5").children(
+    working &&
+      hasDraft &&
+      Button(
+        h,
+        {
+          ...buttonDefaults<ComposerMessage>(),
+          size: "small",
+          variant: "secondary",
+          isBusy: sending && steer,
+          isDisabled: sending,
+          onPress: Option.some(ComposerMessage.PressedSteer()),
+          label: Option.some(
+            `Steer: send now, between the model's steps (${STEER_KEY[shortcut]})`
+          ),
+        },
+        [Icon(h, "CornerDownLeft", "small"), "Steer"]
+      ),
+    (!working || hasDraft) &&
+      Button(
+        h,
+        {
+          ...buttonDefaults<ComposerMessage>(),
+          size: "small",
+          variant: "primary",
+          isBusy: sending && !steer,
+          isDisabled: !hasDraft || sending,
+          onPress: Option.some(ComposerMessage.PressedSend()),
+          label: working
+            ? Option.some(
+                `Queue: send when this turn ends (${QUEUE_KEY[shortcut]})`
+              )
+            : Option.none(),
+        },
+        [working ? "Queue" : "Send"]
+      ),
+    working &&
+      Button(
+        h,
+        {
+          ...buttonDefaults<ComposerMessage>(),
+          size: "small",
+          variant: hasDraft ? "secondary" : "danger",
+          isBusy: input.stopping,
+          isDisabled: input.stopRequested,
+          onPress: Option.some(ComposerMessage.ClickedStop()),
+        },
+        [Icon(h, "Square", "small"), "Stop"]
+      )
+  );
+};
+
 export const ComposerNoDeps = ComposerDef.make({
   init: () => ({
     draft: "",
@@ -465,6 +746,10 @@ export const ComposerNoDeps = ComposerDef.make({
     inFlight: false,
     requestId: Option.none(),
     launched: Option.none(),
+    steer: false,
+    historyIndex: -1,
+    stash: "",
+    restored: false,
   }),
   update: {
     UpdatedDraft: ($, { text, caret }) =>
@@ -475,9 +760,16 @@ export const ComposerNoDeps = ComposerDef.make({
             caret,
             highlighted: 0,
             menuDismissed: false,
+            historyIndex: -1,
             requestId: $.model.inFlight ? $.model.requestId : Option.none(),
           }),
-    PressedSend: handleSend,
+    PressedSend: sendAs(false),
+    PressedSteer: sendAs(true),
+    RecalledHistory: handleRecall,
+    LoadedDraft: ($, { text }) =>
+      $.model.draft === "" && !$.model.restored
+        ? $.evolve({ draft: text, caret: text.length, restored: true })
+        : $.evolve({ restored: true }),
     MovedHighlight: handleHighlight,
     PickedCommand: handlePick,
     DismissedMenu: ($) => $.evolve({ menuDismissed: true }),
@@ -488,10 +780,17 @@ export const ComposerNoDeps = ComposerDef.make({
     MintedThread: handleMinted,
     LaunchedThread: handleLaunched,
     SentTurn: handleSent,
-    FailedSend: ($, { reason }) =>
-      $.evolve({ error: Option.some(reason), inFlight: false }),
+    FailedSend: handleFailedSend,
     SucceededChange: ($) => $.model,
     FailedChange: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+  },
+  subscriptions: ($) => {
+    const scope = composerScope($.props.target);
+
+    return [
+      draftLoad(scope),
+      $.model.restored && draftSave(scope, $.model.draft),
+    ];
   },
   view: (h, model) => {
     const { target } = h.props;
@@ -518,7 +817,9 @@ export const ComposerNoDeps = ComposerDef.make({
     );
     const menuOpen = menuCommands.length > 0;
     const highlighted = wrappedIndex(model.highlighted, menuCommands.length);
-    const onSendKey = sendKey(h.props.sendShortcut);
+    const onSendKey = sendKey(h.props.sendShortcut, working);
+    const hasDraft = model.draft.trim() !== "";
+    const shortcut = h.props.sendShortcut;
 
     return h.form
       .attrs({ "data-slot": "composer", "aria-label": "Composer" })
@@ -552,11 +853,12 @@ export const ComposerNoDeps = ComposerDef.make({
                 }
               : {}),
             placeholder: h.props.placeholder,
-            rows: "2",
+            rows: String(rowsFor(model.draft)),
           })
           .class(
-            "min-h-12 w-full resize-none bg-transparent px-2.5 pt-1.5 pb-1 text-ink-1 outline-none placeholder:text-ink-3",
-            TYPE.body
+            "field-sizing-content max-h-[40dvh] min-h-12 w-full resize-none overflow-y-auto bg-transparent px-2.5 pt-1.5 pb-1 text-ink-1 outline-none placeholder:text-ink-3",
+            TYPE.body,
+            TOUCH_INPUT_TEXT
           )
           .value(model.draft)
           .on("input", ({ value, selectionStart }) =>
@@ -568,8 +870,14 @@ export const ComposerNoDeps = ComposerDef.make({
           .on(
             "keydown",
             (key) =>
-              (menuOpen ? menuKey(key, highlighted) : undefined) ??
-              onSendKey(key),
+              (menuOpen
+                ? menuKey(key, highlighted)
+                : historyKey(
+                    key,
+                    model.draft,
+                    model.historyIndex,
+                    h.props.history.length
+                  )) ?? onSendKey(key),
             { preventDefault: true }
           ),
         h.div
@@ -646,35 +954,18 @@ export const ComposerNoDeps = ComposerDef.make({
             h.span
               .attr("id", hintId)
               .class("sr-only")
-              .children(SHORTCUT_HINT[h.props.sendShortcut]),
-            h.div.class("flex shrink-0 items-center gap-1.5").children(
-              working &&
-                Button(
-                  h,
-                  {
-                    ...buttonDefaults<ComposerMessage>(),
-                    size: "small",
-                    variant: "danger",
-                    isBusy: stopping,
-                    isDisabled:
-                      target._tag === "Thread" && target.stopRequested,
-                    onPress: Option.some(ComposerMessage.ClickedStop()),
-                  },
-                  [Icon(h, "Square", "small"), "Stop"]
-                ),
-              Button(
-                h,
-                {
-                  ...buttonDefaults<ComposerMessage>(),
-                  size: "small",
-                  variant: "primary",
-                  isBusy: sending,
-                  isDisabled: model.draft.trim() === "" || sending,
-                  onPress: Option.some(ComposerMessage.PressedSend()),
-                },
-                ["Send"]
-              )
-            )
+              .children(
+                working ? WORKING_HINT[shortcut] : SHORTCUT_HINT[shortcut]
+              ),
+            sendActions(h, {
+              working,
+              hasDraft,
+              sending,
+              steer: model.steer,
+              stopping,
+              stopRequested: target._tag === "Thread" && target.stopRequested,
+              shortcut,
+            })
           ),
         Option.isSome(model.error) &&
           h.p

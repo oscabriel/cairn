@@ -14,7 +14,13 @@ import type { Status } from "../../kit/Badge.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import { TYPE, WEIGHT_MEDIUM, WEIGHT_STRONG } from "../../kit/Classes.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { commandFailureText, spentText, titleOr } from "../Describe.ts";
+import {
+  commandFailureText,
+  moneyOf,
+  spentText,
+  titleOr,
+  tokensOf,
+} from "../Describe.ts";
 
 export const StopTarget = UiSchema.TaggedEnum({
   Thread: {},
@@ -324,6 +330,116 @@ const section = <C extends View.Children<WorkPanelMessage>>(
       children
     );
 
+export type BudgetTone = "done" | "waiting" | "failed";
+
+export const budgetTone = (
+  percent: number,
+  warnPercent: number
+): BudgetTone => {
+  if (percent >= 100) {
+    return "failed";
+  }
+
+  return percent >= warnPercent ? "waiting" : "done";
+};
+
+const BUDGET_FILL: Readonly<Record<BudgetTone, string>> = {
+  done: "bg-tone-done",
+  waiting: "bg-tone-waiting",
+  failed: "bg-tone-failed",
+};
+
+export const budgetPercent = (spent: number, limit: number): number =>
+  limit <= 0 ? 100 : Math.min(100, Math.round((spent / limit) * 100));
+
+const budgetBar = (
+  h: Html.H<WorkPanelMessage>,
+  label: string,
+  spentLabel: string,
+  percent: number,
+  warnPercent: number
+) => {
+  const tone = budgetTone(percent, warnPercent);
+
+  return h.div
+    .attrs({ "data-slot": "budget-bar", "data-tone": tone })
+    .class("flex flex-col gap-1")
+    .children(
+      h.div
+        .class(
+          "flex items-baseline justify-between gap-2 text-ink-2",
+          TYPE.small
+        )
+        .children(
+          h.span.children(label),
+          h.span.class("text-ink-3 tabular-nums").children(spentLabel)
+        ),
+      h.div
+        .attrs({
+          role: "meter",
+          "aria-label": label,
+          "aria-valuemin": "0",
+          "aria-valuemax": "100",
+          "aria-valuenow": String(percent),
+        })
+        .class("h-1.5 overflow-hidden rounded-full bg-select-2")
+        .children(
+          h.span
+            .class("block h-full rounded-full", BUDGET_FILL[tone])
+            .style({ width: `${String(percent)}%` })
+        )
+    );
+};
+
+const usageRow = (h: Html.H<WorkPanelMessage>, label: string, value: string) =>
+  h.div
+    .class("flex items-baseline justify-between gap-2", TYPE.small)
+    .children(
+      h.dt.class("text-ink-3").children(label),
+      h.dd.class("text-ink-1 tabular-nums").children(value)
+    );
+
+const usageSection = (h: Html.H<WorkPanelMessage>, thread: ThreadRecord) => {
+  const { budget, spent } = thread;
+
+  return [
+    h.dl
+      .attr("data-slot", "usage")
+      .class("flex flex-col gap-1")
+      .children(
+        usageRow(h, "Spent", moneyOf(spent.listMicros)),
+        usageRow(h, "Tokens", tokensOf(spent.tokens)),
+        spent.unpricedTokens > 0 &&
+          usageRow(h, "Unpriced", tokensOf(spent.unpricedTokens))
+      ),
+    Option.match(budget.maxListMicros, {
+      onNone: () => null,
+      onSome: (limit) =>
+        budgetBar(
+          h,
+          "Spend budget",
+          `${moneyOf(spent.listMicros)} of ${moneyOf(limit)}`,
+          budgetPercent(spent.listMicros, limit),
+          budget.warnPercent
+        ),
+    }),
+    Option.match(budget.maxTokens, {
+      onNone: () => null,
+      onSome: (limit) =>
+        budgetBar(
+          h,
+          "Token budget",
+          `${tokensOf(spent.tokens)} of ${tokensOf(limit)}`,
+          budgetPercent(spent.tokens, limit),
+          budget.warnPercent
+        ),
+    }),
+    Option.isNone(budget.maxListMicros) &&
+      Option.isNone(budget.maxTokens) &&
+      h.p.class("text-ink-3", TYPE.small).children("No budget limit."),
+  ];
+};
+
 export const WorkPanelNoDeps = WorkPanelDef.make({
   init: () => ({ confirming: Option.none(), error: Option.none() }),
   update: {
@@ -443,11 +559,21 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
       },
     });
 
+    const usage = AsyncResult.isSuccess(h.queries.detail)
+      ? Option.flatMap(h.queries.detail.value.state, (state) =>
+          state.thread._tag === "Thread"
+            ? Option.some(state.thread)
+            : Option.none()
+        )
+      : Option.none();
+
     return h.div
       .attr("data-slot", "work-panel")
       .class("flex flex-col gap-(--space-4)")
       .children(
         section(h, "This thread", lineage),
+        Option.isSome(usage) &&
+          section(h, "Context and usage", usageSection(h, usage.value)),
         section(h, "Workflows", workflows),
         Option.isSome(model.error) &&
           h.p

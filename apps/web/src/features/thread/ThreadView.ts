@@ -1,44 +1,109 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
-import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
-import { Match, Option, Schema } from "effect";
+import { Title } from "@cairn/domain/Types";
+import type {
+  ApprovalLine,
+  ThreadDetail,
+} from "@cairn/domain/views/ThreadDetailView";
+import {
+  Clock,
+  DateTime,
+  Duration,
+  Effect,
+  Function,
+  Match,
+  Option,
+  Schedule,
+  Schema,
+  Stream,
+} from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
-import { SendShortcut } from "../../domain/ClientSettings.ts";
-import { StatusBadge } from "../../kit/Badge.ts";
+import { SendShortcut, TimestampFormat } from "../../domain/ClientSettings.ts";
 import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
-import { ToggleChip } from "../../kit/Chip.ts";
-import { TYPE, WEIGHT_MEDIUM, WEIGHT_STRONG } from "../../kit/Classes.ts";
-import { Icon, ProviderMark } from "../../kit/Icons.ts";
+import {
+  classNames,
+  FOCUS_RING,
+  TYPE,
+  WEIGHT_STRONG,
+} from "../../kit/Classes.ts";
+import { Icon } from "../../kit/Icons.ts";
 import { SCRIM_CLASS } from "../../kit/Sheet.ts";
 import { LoadEarlierTranscript } from "../../queries/BrainCommands.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { MintId } from "../../queries/ClientCommands.ts";
+import { CopyText, MintId } from "../../queries/ClientCommands.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import { hasEarlier } from "../../queries/TranscriptState.ts";
-import type { LiveText } from "../../queries/TranscriptState.ts";
+import type { TranscriptState } from "../../queries/TranscriptState.ts";
 import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
 import { Message as ListMessage } from "../../timeline/list/Message.ts";
 import {
+  isFollowingEnd,
   Model as ListModel,
   init as listInit,
 } from "../../timeline/list/Model.ts";
-import { update as listUpdate } from "../../timeline/list/Update.ts";
+import {
+  scrollToEnd,
+  scrollToRow,
+  update as listUpdate,
+} from "../../timeline/list/Update.ts";
 import { measuredList } from "../../timeline/list/View.ts";
-import { commandFailureText, runFailureText, titleOr } from "../Describe.ts";
-import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
+import {
+  commandFailureText,
+  describeThreadState,
+  runFailureText,
+  titleOr,
+} from "../Describe.ts";
 import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
-import { ComposerNoDeps, ComposerTarget } from "./Composer.ts";
+import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
-import { estimatedHeightOf, partsOf, plainTextOf } from "./TranscriptRows.ts";
-import { runStatus, WorkPanelNoDeps } from "./WorkPanel.ts";
+import {
+  FIT_ZOOM,
+  Lightbox,
+  LightboxImage,
+  lightboxView,
+  steppedIndex,
+} from "./ImageLightbox.ts";
+import { findBar } from "./ThreadFindBar.ts";
+import { HeaderAction, threadHeader } from "./ThreadHeader.ts";
+import { timelineMinimap } from "./TimelineMinimap.ts";
+import { LoadTranscriptImage } from "./TranscriptImage.ts";
+import {
+  findMatches,
+  makeRowsMemo,
+  OutboxEntry,
+  parseTranscriptItems,
+  ToolVisibility,
+  unsentOutbox,
+  userPromptsOf,
+  userTurnsOf,
+} from "./TranscriptModel.ts";
+import type {
+  DeriveContext,
+  FindMatch,
+  RowsMemo,
+  RunPhase,
+  SubagentChild,
+  TimelineRow,
+} from "./TranscriptModel.ts";
+import type { ImageRef, ParsedEntry } from "./TranscriptParse.ts";
+import {
+  estimatedRowHeight,
+  rowRevision,
+  rowSlots,
+  timelineRowView,
+} from "./TranscriptView.ts";
+import type { RowContext } from "./TranscriptView.ts";
+import { WorkPanelNoDeps } from "./WorkPanel.ts";
 
 export const ThreadPanel = Schema.Literals(["none", "work", "goal"]);
 
 export type ThreadPanel = typeof ThreadPanel.Type;
+
+const ImageAt = Schema.Struct({ entryId: Schema.Finite, index: Schema.Finite });
 
 export const ThreadViewMessage = UiSchema.TaggedEnum({
   GotList: { message: ListMessage },
@@ -51,6 +116,42 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   FailedRefresh: { reason: Schema.String },
   ClickedPanel: { panel: ThreadPanel },
   OpenedThread: { threadId: ThreadId },
+  Ticked: { nowMs: Schema.Finite },
+  ToggledTurn: { key: Schema.String },
+  ToggledGroup: { key: Schema.String },
+  ToggledItem: { key: Schema.String },
+  ToggledMessage: { key: Schema.String },
+  ToggledWrap: { key: Schema.String },
+  ClickedCopy: { key: Schema.String, text: Schema.String },
+  Copied: { key: Schema.String },
+  ClearedCopy: { key: Schema.String },
+  OpenedImages: { images: Schema.Array(ImageAt), index: Schema.Finite },
+  OpenedUrlImage: { url: Schema.String, alt: Schema.String },
+  SteppedLightbox: { step: Schema.Finite },
+  ZoomedLightbox: { zoom: Schema.Finite },
+  ClosedLightbox: {},
+  OpenedFind: {},
+  ChangedFind: { query: Schema.String },
+  SteppedFind: { step: Schema.Finite },
+  ClosedFind: {},
+  ChangedMenu: { open: Schema.Boolean },
+  PickedMenu: { value: Schema.String },
+  StartedRename: {},
+  ChangedRename: { title: Schema.String },
+  SubmittedRename: {},
+  CancelledRename: {},
+  Renamed: {},
+  FailedRename: { reason: Schema.String },
+  ClickedScrollToEnd: {},
+  JumpedTo: { key: Schema.String },
+  PressedEscape: {},
+  TypedToFocus: { key: Schema.String },
+  GotOutbox: {
+    requestId: Schema.String,
+    text: Schema.String,
+    steer: Schema.Boolean,
+    state: OutboxState,
+  },
   Ignored: {},
 });
 
@@ -62,27 +163,63 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   Replaced: { threadId: ThreadId },
 });
 
+export const KeyboardScope = Schema.Literals(["page", "overlay"]);
+
+export type KeyboardScope = typeof KeyboardScope.Type;
+
 export const ThreadViewProps = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
   sendShortcut: SendShortcut,
+  timestampFormat: TimestampFormat,
   panel: ThreadPanel,
+  keyboardScope: KeyboardScope,
+  overlayActive: Schema.Boolean,
+  isProjectThread: Schema.Boolean,
 });
 
 export type ThreadViewProps = typeof ThreadViewProps.Type;
+
+const Keys = Schema.Array(Schema.String);
 
 export const ThreadViewModel = Schema.Struct({
   list: ListModel,
   confirmingRefresh: Schema.Boolean,
   error: Schema.Option(Schema.String),
+  nowMs: Schema.Finite,
+  visibility: ToolVisibility,
+  expandedTurns: Keys,
+  expandedGroups: Keys,
+  expandedItems: Keys,
+  expandedMessages: Keys,
+  wrapped: Keys,
+  copied: Schema.Option(Schema.String),
+  lightbox: Schema.Option(Lightbox),
+  findOpen: Schema.Boolean,
+  findQuery: Schema.String,
+  findIndex: Schema.Finite,
+  findFocus: Schema.Finite,
+  outbox: Schema.Array(OutboxEntry),
+  menuOpen: Schema.Boolean,
+  renaming: Schema.Option(Schema.String),
+  autoLoadedAt: Schema.Finite,
 });
 
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
-type Row =
-  | { readonly _tag: "Entry"; readonly item: TranscriptItem }
-  | { readonly _tag: "Live"; readonly live: LiveText }
-  | { readonly _tag: "Approval"; readonly line: ApprovalLine };
+export const COPIED_FOR = Duration.millis(1500);
+
+export const AUTO_LOAD_TOP_PX = 240;
+
+export const TICK_WORKING = Duration.seconds(1);
+
+export const TICK_IDLE = Duration.seconds(30);
+
+export const threadViewSelector = (threadId: string): string =>
+  `[data-slot="thread-view"][data-thread="${threadId}"]`;
+
+export const composerSelector = (threadId: string): string =>
+  `${threadViewSelector(threadId)} textarea[aria-label="Message"]`;
 
 const ThreadViewDef = Html.component({
   name: "ThreadView",
@@ -109,21 +246,234 @@ const ThreadViewDef = Html.component({
   },
 });
 
-const threadOf = (
-  result: AsyncResult.AsyncResult<
-    {
-      readonly state: Option.Option<{
-        readonly thread: ThreadRecord | { readonly _tag: "Absent" };
-      }>;
-    },
-    unknown
-  >
-): Option.Option<ThreadRecord> =>
-  AsyncResult.isSuccess(result)
-    ? Option.flatMap(result.value.state, ({ thread }) =>
-        thread._tag === "Thread" ? Option.some(thread) : Option.none()
-      )
-    : Option.none();
+export const ClearCopiedLater = Command.make(
+  "ClearCopiedLater",
+  { args: { key: Schema.String } },
+  ({ key }) =>
+    Effect.sleep(COPIED_FOR).pipe(
+      Effect.as(ThreadViewMessage.ClearedCopy({ key }))
+    )
+);
+
+const FocusComposer = Command.make(
+  "FocusComposer",
+  { args: { key: Schema.String, threadId: Schema.String } },
+  ({ key, threadId }) =>
+    Effect.sync(() => {
+      const field = document.querySelector<HTMLTextAreaElement>(
+        composerSelector(threadId)
+      );
+
+      if (field !== null) {
+        field.focus();
+        field.setRangeText(
+          key,
+          field.selectionStart,
+          field.selectionEnd,
+          "end"
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+
+      return ThreadViewMessage.Ignored();
+    })
+);
+
+type DetailResult = AsyncResult.AsyncResult<
+  { readonly state: Option.Option<ThreadDetail> },
+  unknown
+>;
+
+const detailOf = (result: DetailResult): Option.Option<ThreadDetail> =>
+  AsyncResult.isSuccess(result) ? result.value.state : Option.none();
+
+const threadOf = (result: DetailResult): Option.Option<ThreadRecord> =>
+  Option.flatMap(detailOf(result), ({ thread }) =>
+    thread._tag === "Thread" ? Option.some(thread) : Option.none()
+  );
+
+const transcriptOf = (
+  result: AsyncResult.AsyncResult<TranscriptState, unknown>
+): Option.Option<TranscriptState> =>
+  AsyncResult.isSuccess(result) ? Option.some(result.value) : Option.none();
+
+interface Parsed {
+  readonly entries: ReadonlyArray<ParsedEntry>;
+  readonly collapsed: RowsMemo;
+  readonly expanded: RowsMemo;
+}
+
+const parsedCache = new WeakMap<ReadonlyArray<TranscriptItem>, Parsed>();
+
+const parsedRecordOf = (items: ReadonlyArray<TranscriptItem>): Parsed => {
+  const held = parsedCache.get(items);
+
+  if (held !== undefined) {
+    return held;
+  }
+
+  const parsed: Parsed = {
+    entries: parseTranscriptItems(items),
+    collapsed: makeRowsMemo(),
+    expanded: makeRowsMemo(),
+  };
+
+  parsedCache.set(items, parsed);
+
+  return parsed;
+};
+
+const parsedOf = (
+  items: ReadonlyArray<TranscriptItem>
+): ReadonlyArray<ParsedEntry> => parsedRecordOf(items).entries;
+
+const PHASE: Readonly<Record<ThreadRecord["run"]["activity"], RunPhase>> = {
+  preparing: "preparing",
+  idle: "idle",
+  working: "working",
+  failed: "failed",
+  stopped: "stopped",
+};
+
+const isWorking = (thread: Option.Option<ThreadRecord>): boolean =>
+  Option.exists(
+    thread,
+    (shown) =>
+      shown.run.activity === "working" || shown.run.activity === "preparing"
+  );
+
+const childrenOf = (detail: ThreadDetail): ReadonlyArray<SubagentChild> =>
+  detail.children.map((child) => {
+    const state = describeThreadState({
+      activity: child.thread.run.activity,
+      pendingRequests: detail.descendantRequests.filter(
+        (line) =>
+          line.approval.threadId === child.threadId &&
+          line.approval.status === "pending" &&
+          line.approval.route === "user"
+      ).length,
+    });
+
+    return {
+      threadId: child.threadId,
+      title: titleOr(child.thread.title, "Subagent"),
+      word: state.word,
+      tone: state.tone,
+      spawnedAtMs: Option.some(
+        DateTime.toEpochMillis(child.thread.requestedAt)
+      ),
+    };
+  });
+
+interface Derived {
+  readonly entries: ReadonlyArray<ParsedEntry>;
+  readonly rows: ReadonlyArray<TimelineRow>;
+}
+
+const deriveContext = (
+  detail: Option.Option<ThreadDetail>,
+  transcript: TranscriptState,
+  model: ThreadViewModel,
+  expandAll: boolean
+): DeriveContext => {
+  const thread = Option.flatMap(detail, ({ thread: state }) =>
+    state._tag === "Thread" ? Option.some(state) : Option.none()
+  );
+
+  return {
+    phase: Option.match(thread, {
+      onNone: () => "other" as const,
+      onSome: (shown) => PHASE[shown.run.activity],
+    }),
+    runStartedAtMs: Option.flatMap(thread, (shown) =>
+      Option.map(shown.run.startedAt, DateTime.toEpochMillis)
+    ),
+    live: transcript.live,
+    approvals: Option.match(detail, {
+      onNone: (): ReadonlyArray<ApprovalLine> => [],
+      onSome: (state) => state.approvals,
+    }),
+    children: Option.match(detail, {
+      onNone: (): ReadonlyArray<SubagentChild> => [],
+      onSome: childrenOf,
+    }),
+    visibility: model.visibility,
+    expandedTurns: new Set(model.expandedTurns),
+    expandedGroups: new Set(model.expandedGroups),
+    expandAll,
+    outbox: model.outbox,
+  };
+};
+
+const derive = (
+  detail: Option.Option<ThreadDetail>,
+  transcript: TranscriptState,
+  model: ThreadViewModel,
+  expandAll: boolean
+): Derived => {
+  const parsed = parsedRecordOf(transcript.items);
+  const memo = expandAll ? parsed.expanded : parsed.collapsed;
+
+  return {
+    entries: parsed.entries,
+    rows: memo.rows(
+      parsed.entries,
+      deriveContext(detail, transcript, model, expandAll),
+      [
+        transcript.live,
+        detail,
+        model.visibility,
+        model.expandedTurns,
+        model.expandedGroups,
+        model.outbox,
+      ]
+    ),
+  };
+};
+
+const matchesFor = (
+  detail: Option.Option<ThreadDetail>,
+  transcript: Option.Option<TranscriptState>,
+  model: ThreadViewModel,
+  query: string
+): ReadonlyArray<FindMatch> =>
+  Option.match(transcript, {
+    onNone: () => [],
+    onSome: (state) =>
+      findMatches(derive(detail, state, model, true).rows, query),
+  });
+
+const toggled = (
+  keys: ReadonlyArray<string>,
+  key: string
+): ReadonlyArray<string> =>
+  keys.includes(key) ? keys.filter((held) => held !== key) : [...keys, key];
+
+const including = (
+  keys: ReadonlyArray<string>,
+  key: Option.Option<string>
+): ReadonlyArray<string> =>
+  Option.match(key, {
+    onNone: () => keys,
+    onSome: (held) => (keys.includes(held) ? keys : [...keys, held]),
+  });
+
+const revealed = (
+  model: ThreadViewModel,
+  match: FindMatch | undefined,
+  index: number
+): ThreadViewModel =>
+  match === undefined
+    ? { ...model, findIndex: 0 }
+    : {
+        ...model,
+        findIndex: index,
+        expandedTurns: including(model.expandedTurns, match.turnKey),
+        expandedGroups: including(model.expandedGroups, match.groupKey),
+        expandedItems: including(model.expandedItems, match.itemKey),
+        expandedMessages: including(model.expandedMessages, match.messageKey),
+        list: scrollToRow(model.list, match.rowKey),
+      };
 
 const handleConfirmedRefresh = ThreadViewDef.update("ConfirmedRefresh", ($) =>
   $.evolve({ confirmingRefresh: false, error: Option.none() }).run(
@@ -179,184 +529,347 @@ const handleMintedRefresh = ThreadViewDef.update(
   }
 );
 
-const keyOf = (row: Row): string =>
-  Match.valueTags(row, {
-    Entry: ({ item }) => `entry:${String(item.entryId)}`,
-    Live: () => "live",
-    Approval: ({ line }) => `approval:${line.approvalId}`,
+const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
+  const list = listUpdate($.model.list, message);
+  const transcript = transcriptOf($.queries.transcript);
+  const nearTop =
+    message._tag === "Scrolled" &&
+    message.byUser &&
+    message.scrollTop < AUTO_LOAD_TOP_PX;
+  const offset = Option.match(transcript, {
+    onNone: () => -1,
+    onSome: (state) => (hasEarlier(state) ? state.entriesOffset : -1),
   });
 
-export const toolOutputRevision = (
-  output: Readonly<Record<string, string>>
-): string => {
-  const chunks = Object.values(output);
+  if (!nearTop || offset === -1 || offset === $.model.autoLoadedAt) {
+    return $.evolve({ list });
+  }
 
-  return `${String(chunks.length)}:${String(chunks.reduce((total, chunk) => total + chunk.length, 0))}`;
-};
-
-const revisionOf = (row: Row): string =>
-  Match.valueTags(row, {
-    Entry: ({ item }) =>
-      `${String(item.offset)}:${item.truncated ? "cut" : "whole"}`,
-    Live: ({ live }) =>
-      `${String(live.text.length)}:${String(live.thinking.length)}:${toolOutputRevision(live.toolOutput)}`,
-    Approval: ({ line }) => line.approval.status,
-  });
-
-const estimateOf = (row: Row): number =>
-  Match.valueTags(row, {
-    Entry: ({ item }) => estimatedHeightOf(plainTextOf(item)),
-    Live: ({ live }) => estimatedHeightOf(live.text),
-    Approval: () => 260,
-  });
-
-const ROLE_LABEL: Readonly<Record<TranscriptItem["role"], string>> = {
-  user: "You",
-  brain_input: "Brain",
-  notice: "Notice",
-  note: "Note",
-  assistant: "Assistant",
-  tool_result: "Tool result",
-  compaction: "Compacted",
-  reset: "Reset",
-  other: "Entry",
-};
-
-const ROW_CLASS: Readonly<Record<TranscriptItem["role"], string>> = {
-  user: "ms-auto max-w-[82%] rounded-[14px_14px_4px_14px] bg-select-2 px-3.5 py-2.5 text-ink-1",
-  brain_input: "rounded-(--radius-medium) bg-select-1 px-3 py-2 text-ink-2",
-  notice:
-    "rounded-(--radius-small) bg-tone-waiting-wash px-3 py-1.5 text-ink-2",
-  note: "px-3 py-1 text-ink-3",
-  assistant: "px-0.5 py-1.5 text-ink-1",
-  tool_result:
-    "rounded-(--radius-small) bg-surface-sunken px-3 py-1.5 font-(family-name:--font-code) text-ink-2",
-  compaction: "px-3 py-1 text-ink-3",
-  reset: "px-3 py-1 text-ink-3",
-  other: "px-3 py-1 text-ink-3",
-};
-
-const entryView = (h: Html.H<ThreadViewMessage>, item: TranscriptItem) =>
-  h.article
-    .attrs({
-      "data-slot": "transcript-row",
-      "data-role": item.role,
-      "aria-label": ROLE_LABEL[item.role],
-    })
-    .class("flex flex-col gap-(--space-1) pb-(--space-3)", TYPE.body)
-    .children(
-      h.div
-        .class(
-          "flex flex-col gap-(--space-1) whitespace-pre-wrap break-words",
-          ROW_CLASS[item.role]
-        )
-        .children(
-          (item.role === "brain_input" ||
-            item.role === "notice" ||
-            item.role === "tool_result") &&
-            h.span
-              .class("text-ink-3", TYPE.micro, WEIGHT_MEDIUM)
-              .children(ROLE_LABEL[item.role]),
-          partsOf(item).map((part) =>
-            Match.valueTags(part, {
-              Text: ({ text }) => h.p.children(text),
-              Thinking: ({ text }) =>
-                h.details
-                  .class("text-ink-3", TYPE.small)
-                  .children(h.summary.children("Thinking"), h.p.children(text)),
-              ToolCall: ({ name, input }) =>
-                h.div
-                  .attrs({ "data-slot": "tool-call", "data-tool": name })
-                  .class(
-                    "flex min-w-0 items-center gap-(--space-1) rounded-(--radius-small) bg-surface-sunken px-(--space-2) py-(--space-1) text-ink-2",
-                    TYPE.small
-                  )
-                  .children(
-                    Icon(h, "Wrench", "small"),
-                    h.span.class(WEIGHT_MEDIUM).children(name),
-                    h.code.class("min-w-0 truncate text-ink-3").children(input)
-                  ),
-            })
-          ),
-          item.truncated &&
-            h.span
-              .class("text-ink-3", TYPE.micro)
-              .children("Shortened for the screen.")
-        )
-    );
-
-const liveView = (h: Html.H<ThreadViewMessage>, live: LiveText) =>
-  h.article
-    .attrs({
-      "data-slot": "live-row",
-      "aria-live": "polite",
-      "aria-label": "Assistant is writing",
-    })
-    .class(
-      "flex flex-col gap-(--space-1) whitespace-pre-wrap break-words px-(--space-1) pb-(--space-3) text-ink-1",
-      TYPE.body
-    )
-    .children(
-      live.thinking !== "" &&
-        h.p.class("text-ink-3", TYPE.small).children(live.thinking),
-      live.text !== "" && h.p.children(live.text),
-      Object.entries(live.toolOutput).map(([callId, chunk]) =>
-        h.pre
-          .key(callId)
-          .class(
-            "max-h-40 overflow-auto rounded-(--radius-small) bg-surface-sunken p-(--space-2) text-ink-2",
-            TYPE.small
-          )
-          .children(chunk)
-      )
-    );
-
-const approvalPlaceholder = (
-  h: Html.H<ThreadViewMessage>,
-  line: ApprovalLine
-) =>
-  h.div
-    .class("rounded-(--radius-medium) border border-stroke-1 p-(--space-4)")
-    .children(approvalTitle(line.approval));
-
-const approvalRow = (h: Html.H<ThreadViewMessage>, line: ApprovalLine) =>
-  h.div.class("pb-(--space-3)").children(
-    ApprovalCardNoDeps(h, {
-      key: line.approvalId,
-      props: {
-        threadId: line.approval.threadId,
-        approvalId: line.approvalId,
-        approval: line.approval,
-      },
-      onEmit: { Answered: () => ThreadViewMessage.Ignored() },
+  return $.evolve({ list, autoLoadedAt: offset }).run(
+    LoadEarlierTranscript.make({
+      brainId: $.props.brainId,
+      threadId: $.props.threadId,
     })
   );
+});
 
-const rowView = (h: Html.H<ThreadViewMessage>, row: Row) =>
-  Match.valueTags(row, {
-    Entry: ({ item }) => entryView(h, item),
-    Live: ({ live }) => liveView(h, live),
-    Approval: ({ line }) => approvalRow(h, line),
+const handleCopy = ThreadViewDef.update("ClickedCopy", ($, { key, text }) =>
+  $.run(
+    CopyText.make({ text }).pipe(
+      Command.match({
+        onSuccess: () => ThreadViewMessage.Copied({ key }),
+        onFailure: () => ThreadViewMessage.Ignored(),
+      })
+    )
+  )
+);
+
+const handleChangedFind = ThreadViewDef.update(
+  "ChangedFind",
+  ($, { query }) => {
+    const matches = matchesFor(
+      detailOf($.queries.detail),
+      transcriptOf($.queries.transcript),
+      $.model,
+      query
+    );
+
+    return revealed({ ...$.model, findQuery: query }, matches[0], 0);
+  }
+);
+
+const handleSteppedFind = ThreadViewDef.update("SteppedFind", ($, { step }) => {
+  const matches = matchesFor(
+    detailOf($.queries.detail),
+    transcriptOf($.queries.transcript),
+    $.model,
+    $.model.findQuery
+  );
+
+  if (matches.length === 0) {
+    return $.model;
+  }
+
+  const index =
+    ($.model.findIndex + step + matches.length * 2) % matches.length;
+
+  return revealed($.model, matches[index], index);
+});
+
+const startedRename = (
+  model: ThreadViewModel,
+  thread: Option.Option<ThreadRecord>
+): ThreadViewModel => ({
+  ...model,
+  menuOpen: false,
+  renaming: Option.some(
+    Option.match(thread, {
+      onNone: () => "",
+      onSome: (shown) => Option.getOrElse(shown.title, () => ""),
+    })
+  ),
+});
+
+const decodeTitle = Schema.decodeUnknownOption(Title);
+
+export const canRenameThread = (
+  props: ThreadViewProps,
+  thread: Option.Option<ThreadRecord>
+): boolean =>
+  !props.isProjectThread && Option.exists(thread, (shown) => !shown.archived);
+
+const handleSubmittedRename = ThreadViewDef.update("SubmittedRename", ($) =>
+  Option.match(Option.flatMap($.model.renaming, decodeTitle), {
+    onNone: () =>
+      $.evolve({
+        error: Option.some("A title needs 1 to 200 characters."),
+      }),
+    onSome: (title) =>
+      $.evolve({ error: Option.none() }).run(
+        CairnUi.RenameThread.make({
+          input: { threadId: $.props.threadId, title },
+        }).pipe(
+          Command.match({
+            onSuccess: () => ThreadViewMessage.Renamed(),
+            onFailure: (failure) =>
+              ThreadViewMessage.FailedRename({
+                reason: commandFailureText(failure),
+              }),
+          })
+        )
+      ),
+  })
+);
+
+const isVisibility = (value: string): value is ToolVisibility =>
+  value === "showAll" || value === "hideSuccessful" || value === "hideAll";
+
+const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
+  const closed = { ...$.model, menuOpen: false };
+
+  if (value === HeaderAction.rename) {
+    return canRenameThread($.props, threadOf($.queries.detail))
+      ? startedRename(closed, threadOf($.queries.detail))
+      : closed;
+  }
+
+  if (value === HeaderAction.find) {
+    return { ...closed, findOpen: true, findFocus: closed.findFocus + 1 };
+  }
+
+  if (value === HeaderAction.copyId) {
+    return $.evolve({ menuOpen: false }).run(
+      CopyText.make({ text: $.props.threadId }).pipe(
+        Command.match({
+          onSuccess: () => ThreadViewMessage.Copied({ key: "thread-id" }),
+          onFailure: () => ThreadViewMessage.Ignored(),
+        })
+      )
+    );
+  }
+
+  return isVisibility(value) ? { ...closed, visibility: value } : closed;
+});
+
+const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
+  if (Option.isSome($.model.lightbox)) {
+    return $.evolve({ lightbox: Option.none() });
+  }
+
+  if ($.model.findOpen) {
+    return $.evolve({ findOpen: false, findQuery: "", findIndex: 0 });
+  }
+
+  if (Option.isSome($.model.renaming)) {
+    return $.evolve({ renaming: Option.none() });
+  }
+
+  return $.model.confirmingRefresh
+    ? $.evolve({ confirmingRefresh: false })
+    : $.model;
+});
+
+const lastEntryIdOf = (transcript: Option.Option<TranscriptState>): number =>
+  Option.match(transcript, {
+    onNone: () => -1,
+    onSome: (state) => state.items.at(-1)?.entryId ?? -1,
   });
 
-const rowsOf = (
-  items: ReadonlyArray<TranscriptItem>,
-  live: LiveText,
-  approvals: ReadonlyArray<ApprovalLine>
-): ReadonlyArray<Row> => [
-  ...items.map((item): Row => ({ _tag: "Entry", item })),
-  ...(live.text === "" &&
-  live.thinking === "" &&
-  Object.keys(live.toolOutput).length === 0
-    ? []
-    : [{ _tag: "Live", live } satisfies Row]),
-  ...approvals
-    .filter(
-      (line) =>
-        line.approval.status === "pending" && line.approval.route === "user"
-    )
-    .map((line): Row => ({ _tag: "Approval", line })),
-];
+const handleGotOutbox = ThreadViewDef.update(
+  "GotOutbox",
+  ($, { requestId, state, steer, text }) => {
+    const others = $.model.outbox.filter(
+      (entry) => entry.requestId !== requestId
+    );
+
+    if (state === "failed") {
+      return $.evolve({ outbox: others });
+    }
+
+    const held = $.model.outbox.find((entry) => entry.requestId === requestId);
+
+    return $.evolve({
+      outbox: [
+        ...others,
+        {
+          requestId,
+          text,
+          steer,
+          state,
+          afterEntryId:
+            held?.afterEntryId ??
+            lastEntryIdOf(transcriptOf($.queries.transcript)),
+        },
+      ],
+    });
+  }
+);
+
+const prunedOutbox = (
+  outbox: ReadonlyArray<OutboxEntry>,
+  transcript: Option.Option<TranscriptState>
+): ReadonlyArray<OutboxEntry> => {
+  if (outbox.length === 0 || Option.isNone(transcript)) {
+    return outbox;
+  }
+
+  const unsent = unsentOutbox(outbox, parsedOf(transcript.value.items));
+
+  return unsent.length === outbox.length ? outbox : unsent;
+};
+
+const lightboxFrom = (
+  images: ReadonlyArray<{ readonly entryId: number; readonly index: number }>,
+  index: number
+): Lightbox => ({
+  images: images.map((image, at) =>
+    LightboxImage.Transcript({
+      entryId: image.entryId,
+      index: image.index,
+      alt: `Image ${String(at + 1)}`,
+    })
+  ),
+  index,
+  zoom: FIT_ZOOM,
+});
+
+const clockTicks = (interval: Duration.Duration) =>
+  Subscription.make("clock", Duration.toMillis(interval), (millis) =>
+    Stream.fromEffectSchedule(
+      Clock.currentTimeMillis,
+      Schedule.spaced(Duration.millis(millis))
+    ).pipe(Stream.map((nowMs) => ThreadViewMessage.Ticked({ nowMs })))
+  );
+
+const isPrintable = (payload: { readonly key: string }) =>
+  payload.key.length === 1 && payload.key !== " ";
+
+export const isApplePlatform = (userAgent: string): boolean =>
+  /Mac|iPhone|iPad|iPod/u.test(userAgent);
+
+export const isFindShortcut = (
+  payload: {
+    readonly key: string;
+    readonly ctrl: boolean;
+    readonly meta: boolean;
+    readonly alt: boolean;
+  },
+  apple: boolean
+): boolean =>
+  payload.key.toLowerCase() === "f" &&
+  !payload.alt &&
+  (apple ? payload.meta && !payload.ctrl : payload.ctrl && !payload.meta);
+
+const INTERACTIVE_SELECTOR = [
+  "button",
+  "a[href]",
+  "select",
+  "summary",
+  '[role="button"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="tab"]',
+  '[role="listbox"]',
+].join(", ");
+
+export const focusBlocksTyping = (
+  focused: Element | null,
+  threadId: string
+): boolean => {
+  if (focused === null) {
+    return false;
+  }
+
+  if (focused.closest(INTERACTIVE_SELECTOR) !== null) {
+    return true;
+  }
+
+  const dialog = focused.closest('[role="dialog"], [role="alertdialog"]');
+
+  return (
+    dialog !== null &&
+    dialog.querySelector(threadViewSelector(threadId)) === null
+  );
+};
+
+export interface KeyContext {
+  readonly model: ThreadViewModel;
+  readonly props: ThreadViewProps;
+  readonly apple: boolean;
+  readonly focused: () => Element | null;
+}
+
+export interface KeyPayload {
+  readonly key: string;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+  readonly alt: boolean;
+  readonly composing: boolean;
+  readonly editable: boolean;
+  readonly defaultPrevented: boolean;
+  readonly modal: boolean;
+}
+
+export const keyMessage =
+  (context: KeyContext) =>
+  (payload: KeyPayload): ThreadViewMessage | undefined => {
+    const { model, props } = context;
+    const overlay = props.keyboardScope === "overlay";
+
+    if (
+      payload.composing ||
+      payload.defaultPrevented ||
+      (!overlay && (payload.modal || props.overlayActive))
+    ) {
+      return undefined;
+    }
+
+    if (isFindShortcut(payload, context.apple)) {
+      return ThreadViewMessage.OpenedFind();
+    }
+
+    const busy =
+      Option.isSome(model.lightbox) ||
+      model.findOpen ||
+      Option.isSome(model.renaming);
+
+    if (payload.key === "Escape") {
+      return busy || model.confirmingRefresh
+        ? ThreadViewMessage.PressedEscape()
+        : undefined;
+    }
+
+    return busy ||
+      model.menuOpen ||
+      payload.editable ||
+      payload.ctrl ||
+      payload.meta ||
+      payload.alt ||
+      !isPrintable(payload) ||
+      focusBlocksTyping(context.focused(), props.threadId)
+      ? undefined
+      : ThreadViewMessage.TypedToFocus({ key: payload.key });
+  };
 
 const workspaceLabel = (thread: ThreadRecord): string =>
   Match.valueTags(thread.workspace, {
@@ -424,15 +937,282 @@ const panelBody = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) => {
   ];
 };
 
+const rowContext = (
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  activeMatch: Option.Option<string>
+): RowContext<ThreadViewMessage> => ({
+  brainId: props.brainId,
+  threadId: props.threadId,
+  nowMs: model.nowMs,
+  timestampFormat: props.timestampFormat,
+  expandedItems: new Set(model.expandedItems),
+  expandedMessages: new Set(model.expandedMessages),
+  wrapped: new Set(model.wrapped),
+  copied: model.copied,
+  activeMatch,
+  onToggleTurn: (key) => ThreadViewMessage.ToggledTurn({ key }),
+  onToggleGroup: (key) => ThreadViewMessage.ToggledGroup({ key }),
+  onToggleItem: (key) => ThreadViewMessage.ToggledItem({ key }),
+  onToggleMessage: (key) => ThreadViewMessage.ToggledMessage({ key }),
+  onToggleWrap: (key) => ThreadViewMessage.ToggledWrap({ key }),
+  onCopy: (key, text) => ThreadViewMessage.ClickedCopy({ key, text }),
+  onOpenImages: (images, index) =>
+    ThreadViewMessage.OpenedImages({
+      images: images.map(({ entryId, index: at }) => ({ entryId, index: at })),
+      index,
+    }),
+  onOpenUrlImage: (url, alt) => ThreadViewMessage.OpenedUrlImage({ url, alt }),
+  onOpenThread: (threadId) =>
+    ThreadViewMessage.OpenedThread({ threadId: ThreadId.make(threadId) }),
+});
+
+const currentTurn = (
+  rows: ReadonlyArray<TimelineRow>,
+  model: ThreadViewModel
+): string => {
+  const { place } = model.list;
+  const at =
+    place._tag === "Row"
+      ? rows.findIndex((row) => row.key === place.key)
+      : rows.length - 1;
+  const upTo = at === -1 ? rows.length - 1 : at;
+
+  return (
+    rows.slice(0, upTo + 1).findLast((row) => row._tag === "User")?.key ?? ""
+  );
+};
+
+const scrollPill = (h: Html.H<ThreadViewMessage>) =>
+  h.button
+    .key("scroll-to-end")
+    .attrs({
+      type: "button",
+      "data-slot": "scroll-to-end",
+      "aria-label": "Scroll to end",
+    })
+    .class(
+      classNames(
+        "glass-bar absolute bottom-(--space-3) left-1/2 z-(--layer-raised) inline-flex -translate-x-1/2 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-ink-2 shadow-(--elevation-2) hover:text-ink-1",
+        FOCUS_RING
+      ),
+      TYPE.small
+    )
+    .on("click", ThreadViewMessage.ClickedScrollToEnd())
+    .children(Icon(h, "ArrowDownToLine", "small"), "Scroll to end");
+
+const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
+  rowSlots(
+    (image: ImageRef, position: number) =>
+      h.span
+        .key(`${String(image.entryId)}:${String(image.index)}`)
+        .class("image-frame flex size-full items-center justify-center")
+        .children(
+          h.img
+            .attrs({ alt: `Image ${String(position + 1)}`, decoding: "async" })
+            .class("size-full object-cover")
+            .onMount(
+              LoadTranscriptImage({
+                brainId: props.brainId,
+                threadId: props.threadId,
+                entryId: image.entryId,
+                index: image.index,
+              }).pipe(Mount.map(() => ThreadViewMessage.Ignored()))
+            ),
+          h.span
+            .attrs({
+              "data-slot": "image-fallback",
+              role: "img",
+              "aria-label": "Image not loaded",
+            })
+            .class("items-center justify-center text-ink-3")
+            .children(Icon(h, "Image", "small"))
+        ),
+    (line: ApprovalLine) =>
+      ApprovalCardNoDeps(h, {
+        key: line.approvalId,
+        props: {
+          threadId: line.approval.threadId,
+          approvalId: line.approvalId,
+          approval: line.approval,
+        },
+        onEmit: { Answered: () => ThreadViewMessage.Ignored() },
+      })
+  );
+
+const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
+  rowSlots(
+    () => h.span.class("block size-full bg-surface-sunken"),
+    (line: ApprovalLine) =>
+      h.div
+        .class("rounded-(--radius-medium) border border-stroke-1 p-(--space-4)")
+        .children(approvalTitle(line.approval))
+  );
+
+const transcriptBody = (
+  h: Html.H<ThreadViewMessage>,
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  value: TranscriptState,
+  detail: Option.Option<ThreadDetail>
+) => {
+  const { rows } = derive(detail, value, model, false);
+  const matches = model.findOpen
+    ? matchesFor(detail, Option.some(value), model, model.findQuery)
+    : [];
+  const activeMatch = Option.map(
+    Option.fromUndefinedOr(matches[model.findIndex]),
+    (match) => match.rowKey
+  );
+  const context = rowContext(props, model, activeMatch);
+  const live = onScreenSlots(h, props);
+  const quiet = offScreenSlots(h);
+
+  return h.div.class("relative flex min-h-0 flex-1 flex-col").children(
+    hasEarlier(value) &&
+      h.div.class("flex justify-center py-(--space-2)").children(
+        Button(
+          h,
+          {
+            ...buttonDefaults<ThreadViewMessage>(),
+            variant: "ghost",
+            size: "small",
+            isBusy: h.isRunning(LoadEarlierTranscript),
+            onPress: Option.some(ThreadViewMessage.ClickedLoadEarlier()),
+          },
+          ["Load earlier"]
+        )
+      ),
+    model.findOpen &&
+      findBar(h, {
+        listId: model.list.id,
+        query: model.findQuery,
+        index: model.findIndex,
+        total: matches.length,
+        focusToken: model.findFocus,
+        onChange: (query) => ThreadViewMessage.ChangedFind({ query }),
+        onStep: (step) => ThreadViewMessage.SteppedFind({ step }),
+        onClose: ThreadViewMessage.ClosedFind(),
+      }),
+    rows.length === 0
+      ? h.p
+          .class("flex-1 px-(--space-4) py-(--space-6) text-ink-3")
+          .children("Nothing here yet.")
+      : measuredList(h, model.list, {
+          items: rows,
+          itemToKey: (row) => row.key,
+          itemToRevision: (row) => rowRevision(row, context),
+          itemToView: (row) => timelineRowView(h, row, context, live),
+          itemToOffScreenView: (row) => timelineRowView(h, row, context, quiet),
+          itemToEstimatedHeightPx: estimatedRowHeight,
+          className:
+            "min-h-0 flex-1 max-w-(--chat-content-max-width) mx-auto w-full",
+          attributes: { "aria-label": "Transcript" },
+          toMessage: (message) => ThreadViewMessage.GotList({ message }),
+        }),
+    timelineMinimap(h, {
+      listId: model.list.id,
+      marks: userTurnsOf(rows),
+      current: currentTurn(rows, model),
+      onJump: (key) => ThreadViewMessage.JumpedTo({ key }),
+      onIgnored: ThreadViewMessage.Ignored(),
+    }),
+    rows.length > 0 && !isFollowingEnd(model.list) && scrollPill(h)
+  );
+};
+
+const footerOf = (
+  h: Html.H<ThreadViewMessage>,
+  props: ThreadViewProps,
+  thread: Option.Option<ThreadRecord>,
+  history: ReadonlyArray<string>
+) =>
+  Option.match(thread, {
+    onNone: () => null,
+    onSome: (shown) =>
+      shown.archived
+        ? h.div
+            .attrs({ "data-slot": "read-only-bar", role: "status" })
+            .class(
+              "flex items-center gap-(--space-2) border-t border-stroke-1 bg-surface-sunken px-(--space-4) py-(--space-3) text-ink-2",
+              TYPE.ui
+            )
+            .children(
+              Icon(h, "Lock", "small"),
+              "This earlier project thread is read only. A fresh thread replaced it."
+            )
+        : h.div
+            .class(
+              "px-(--space-5) pb-(--space-4) max-w-(--chat-content-max-width) mx-auto w-full"
+            )
+            .children(
+              ComposerNoDeps(h, {
+                key: props.threadId,
+                props: {
+                  brainId: props.brainId,
+                  target: ComposerTarget.Thread({
+                    threadId: props.threadId,
+                    permissions: shown.permissions,
+                    modeCeiling: shown.modeCeiling,
+                    working:
+                      shown.run.activity === "working" ||
+                      shown.run.activity === "preparing",
+                    stopRequested: shown.stopRequested,
+                  }),
+                  sendShortcut: props.sendShortcut,
+                  modelLabel: titleOr(shown.model, "Default model"),
+                  workspaceLabel: workspaceLabel(shown),
+                  placeholder: "Write to this thread",
+                  history,
+                },
+                onEmit: {
+                  Launching: Function.constUndefined,
+                  Sent: Function.constUndefined,
+                  Outbox: ({ requestId, state, steer, text }) =>
+                    ThreadViewMessage.GotOutbox({
+                      requestId,
+                      text,
+                      steer,
+                      state,
+                    }),
+                },
+              })
+            ),
+  });
+
+export const toolOutputRevision = (
+  output: Readonly<Record<string, string>>
+): string => {
+  const chunks = Object.values(output);
+
+  return `${String(chunks.length)}:${String(chunks.reduce((total, chunk) => total + chunk.length, 0))}`;
+};
+
 export const ThreadViewNoDeps = ThreadViewDef.make({
   init: ({ props }) => ({
     list: listInit(`transcript-${props.threadId}`),
     confirmingRefresh: false,
     error: Option.none(),
+    nowMs: 0,
+    visibility: "showAll",
+    expandedTurns: [],
+    expandedGroups: [],
+    expandedItems: [],
+    expandedMessages: [],
+    wrapped: [],
+    copied: Option.none(),
+    lightbox: Option.none(),
+    findOpen: false,
+    findQuery: "",
+    findIndex: 0,
+    findFocus: 0,
+    outbox: [],
+    menuOpen: false,
+    renaming: Option.none(),
+    autoLoadedAt: -1,
   }),
   update: {
-    GotList: ($, { message }) =>
-      $.evolve({ list: listUpdate($.model.list, message) }),
+    GotList: handleGotList,
     ClickedLoadEarlier: ($) =>
       $.run(
         LoadEarlierTranscript.make({
@@ -455,18 +1235,110 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       ),
     OpenedThread: ($, { threadId }) =>
       $.emit(ThreadViewEvents.OpenedThread({ threadId })),
+    Ticked: ($, { nowMs }) =>
+      $.evolve({
+        nowMs,
+        outbox: prunedOutbox(
+          $.model.outbox,
+          transcriptOf($.queries.transcript)
+        ),
+      }),
+    ToggledTurn: ($, { key }) =>
+      $.evolve({ expandedTurns: (keys) => toggled(keys, key) }),
+    ToggledGroup: ($, { key }) =>
+      $.evolve({ expandedGroups: (keys) => toggled(keys, key) }),
+    ToggledItem: ($, { key }) =>
+      $.evolve({ expandedItems: (keys) => toggled(keys, key) }),
+    ToggledMessage: ($, { key }) =>
+      $.evolve({ expandedMessages: (keys) => toggled(keys, key) }),
+    ToggledWrap: ($, { key }) =>
+      $.evolve({ wrapped: (keys) => toggled(keys, key) }),
+    ClickedCopy: handleCopy,
+    Copied: ($, { key }) =>
+      $.evolve({ copied: Option.some(key) }).run(
+        ClearCopiedLater.make({ key })
+      ),
+    ClearedCopy: ($, { key }) =>
+      Option.contains($.model.copied, key)
+        ? $.evolve({ copied: Option.none() })
+        : $.model,
+    OpenedImages: ($, { images, index }) =>
+      $.evolve({ lightbox: Option.some(lightboxFrom(images, index)) }),
+    OpenedUrlImage: ($, { alt, url }) =>
+      $.evolve({
+        lightbox: Option.some({
+          images: [LightboxImage.Remote({ url, alt })],
+          index: 0,
+          zoom: FIT_ZOOM,
+        }),
+      }),
+    SteppedLightbox: ($, { step }) =>
+      $.evolve({
+        lightbox: Option.map($.model.lightbox, (shown) => ({
+          ...shown,
+          index: steppedIndex(shown, step),
+          zoom: FIT_ZOOM,
+        })),
+      }),
+    ZoomedLightbox: ($, { zoom }) =>
+      $.evolve({
+        lightbox: Option.map($.model.lightbox, (shown) => ({
+          ...shown,
+          zoom,
+        })),
+      }),
+    ClosedLightbox: ($) => $.evolve({ lightbox: Option.none() }),
+    OpenedFind: ($) =>
+      $.evolve({
+        findOpen: true,
+        menuOpen: false,
+        findFocus: $.model.findFocus + 1,
+      }),
+    ChangedFind: handleChangedFind,
+    SteppedFind: handleSteppedFind,
+    ClosedFind: ($) =>
+      $.evolve({ findOpen: false, findQuery: "", findIndex: 0 }),
+    ChangedMenu: ($, { open }) => $.evolve({ menuOpen: open }),
+    PickedMenu: handlePickedMenu,
+    StartedRename: ($) =>
+      canRenameThread($.props, threadOf($.queries.detail))
+        ? startedRename($.model, threadOf($.queries.detail))
+        : $.model,
+    ChangedRename: ($, { title }) => $.evolve({ renaming: Option.some(title) }),
+    SubmittedRename: handleSubmittedRename,
+    CancelledRename: ($) => $.evolve({ renaming: Option.none() }),
+    Renamed: ($) => $.evolve({ renaming: Option.none() }),
+    FailedRename: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    ClickedScrollToEnd: ($) => $.evolve({ list: scrollToEnd($.model.list) }),
+    JumpedTo: ($, { key }) =>
+      $.evolve({ list: scrollToRow($.model.list, key) }),
+    PressedEscape: handlePressedEscape,
+    TypedToFocus: ($, { key }) =>
+      $.run(FocusComposer.make({ key, threadId: $.props.threadId })),
+    GotOutbox: handleGotOutbox,
     Ignored: ($) => $.model,
+  },
+  subscriptions: ($) => {
+    const working = isWorking(threadOf($.queries.detail));
+
+    return [
+      clockTicks(working ? TICK_WORKING : TICK_IDLE),
+      HtmlSubscription.onDocument(
+        "keydown",
+        keyMessage({
+          model: $.model,
+          props: $.props,
+          apple: isApplePlatform(globalThis.navigator.userAgent),
+          focused: () => globalThis.document.activeElement,
+        }),
+        { preventDefault: true }
+      ),
+    ];
   },
   view: (h, model) => {
     const { props } = h;
     const thread = threadOf(h.queries.detail);
-    const detail = AsyncResult.isSuccess(h.queries.detail)
-      ? h.queries.detail.value.state
-      : Option.none();
-    const approvals = Option.match(detail, {
-      onNone: (): ReadonlyArray<ApprovalLine> => [],
-      onSome: (state) => state.approvals,
-    });
+    const detail = detailOf(h.queries.detail);
     const descendantAsks = Option.match(detail, {
       onNone: (): ReadonlyArray<ApprovalLine> => [],
       onSome: (state) =>
@@ -477,13 +1349,13 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
             line.approval.threadId !== props.threadId
         ),
     });
-    const goal = AsyncResult.isSuccess(h.queries.goal)
+    const goalMet = AsyncResult.isSuccess(h.queries.goal)
       ? Option.flatMap(h.queries.goal.value.state, (panel) =>
-          panel.goal._tag === "Bound" ? Option.some(panel.tally) : Option.none()
+          panel.goal._tag === "Bound"
+            ? Option.some(panel.tally.met)
+            : Option.none()
         )
       : Option.none();
-    const refreshing =
-      h.isRunning(MintId) || h.isRunning(CairnUi.RefreshProjectThread);
     const canRefresh = Option.exists(
       thread,
       (shown) =>
@@ -491,136 +1363,38 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         !shown.archived &&
         shown.workspace._tag !== "ScratchDir"
     );
+    const transcriptState = transcriptOf(h.queries.transcript);
+    const history = Option.match(transcriptState, {
+      onNone: (): ReadonlyArray<string> => [],
+      onSome: (state) => userPromptsOf(parsedOf(state.items)),
+    });
 
-    const parsedModel = Option.flatMap(thread, (shown) =>
-      Option.map(shown.model, parseModelSpec)
-    );
-    const parentId = Option.flatMap(thread, (shown) =>
-      Option.map(shown.lineage, (lineage) => lineage.parentThreadId)
-    );
-
-    const header = h.header
-      .class(
-        "flex h-12 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 px-(--space-4)"
-      )
-      .children(
-        Option.isSome(parentId) &&
-          Button(
-            h,
-            {
-              ...buttonDefaults<ThreadViewMessage>(),
-              variant: "ghost",
-              size: "small",
-              onPress: Option.some(
-                ThreadViewMessage.OpenedThread({ threadId: parentId.value })
-              ),
-            },
-            [Icon(h, "CornerUpLeft", "small"), "Parent"]
-          ),
-        h.h1
-          .class(
-            "min-w-0 truncate tracking-[-0.01em] text-ink-1",
-            TYPE.title,
-            WEIGHT_STRONG
-          )
-          .children(
-            Option.match(thread, {
-              onNone: () => "Loading thread",
-              onSome: (shown) => titleOr(shown.title, "Untitled thread"),
-            })
-          ),
-        Option.isSome(thread) && StatusBadge(h, runStatus(thread.value)),
-        h.div.class("ms-auto flex shrink-0 items-center gap-1.5").children(
-          Option.isSome(parentId) &&
-            Option.isSome(parsedModel) &&
-            h.span
-              .class(
-                "hidden items-center gap-1.5 px-1.5 text-ink-3 sm:inline-flex",
-                TYPE.small
-              )
-              .children(
-                ProviderMark(h, parsedModel.value.spec, "small"),
-                h.span.children(parsedModel.value.shortName)
-              ),
-          Option.isSome(goal) &&
-            ToggleChip(
-              h,
-              {
-                isPressed: props.panel === "goal",
-                onPress: Option.some(
-                  ThreadViewMessage.ClickedPanel({ panel: "goal" })
-                ),
-              },
-              {
-                glyph: Option.some(Icon(h, "Target", "small")),
-                label: "Goal",
-                count: Option.some(goal.value.met),
-              }
-            ),
-          Button(
-            h,
-            {
-              ...buttonDefaults<ThreadViewMessage>(),
-              variant: "ghost",
-              size: "small",
-              isPressed: Option.some(props.panel === "work"),
-              onPress: Option.some(
-                ThreadViewMessage.ClickedPanel({ panel: "work" })
-              ),
-            },
-            [Icon(h, "PanelRight", "small"), "Work"]
-          ),
-          canRefresh &&
-            (model.confirmingRefresh
-              ? h.span
-                  .attrs({
-                    role: "group",
-                    "aria-label": "Refresh this thread?",
-                  })
-                  .class("inline-flex items-center gap-(--space-1)")
-                  .children(
-                    h.span
-                      .class("text-ink-2", TYPE.small)
-                      .children("Start a fresh project thread?"),
-                    Button(
-                      h,
-                      {
-                        ...buttonDefaults<ThreadViewMessage>(),
-                        variant: "ghost",
-                        size: "small",
-                        onPress: Option.some(
-                          ThreadViewMessage.CancelledRefresh()
-                        ),
-                      },
-                      ["Cancel"]
-                    ),
-                    Button(
-                      h,
-                      {
-                        ...buttonDefaults<ThreadViewMessage>(),
-                        variant: "primary",
-                        size: "small",
-                        onPress: Option.some(
-                          ThreadViewMessage.ConfirmedRefresh()
-                        ),
-                      },
-                      ["Refresh"]
-                    )
-                  )
-              : IconButton(
-                  h,
-                  {
-                    ...buttonDefaults<ThreadViewMessage>(),
-                    variant: "ghost",
-                    size: "small",
-                    isBusy: refreshing,
-                    onPress: Option.some(ThreadViewMessage.AskedRefresh()),
-                  },
-                  "Refresh thread",
-                  Icon(h, "RefreshCw", "small")
-                ))
-        )
-      );
+    const header = threadHeader(h, {
+      thread,
+      panel: props.panel,
+      goalMet,
+      canRefresh,
+      confirmingRefresh: model.confirmingRefresh,
+      refreshing:
+        h.isRunning(MintId) || h.isRunning(CairnUi.RefreshProjectThread),
+      renaming: model.renaming,
+      canRename: canRenameThread(props, thread),
+      renameBusy: h.isRunning(CairnUi.RenameThread),
+      menuOpen: model.menuOpen,
+      visibility: model.visibility,
+      onOpenThread: (threadId) => ThreadViewMessage.OpenedThread({ threadId }),
+      onPanel: (panel) => ThreadViewMessage.ClickedPanel({ panel }),
+      onAskRefresh: ThreadViewMessage.AskedRefresh(),
+      onCancelRefresh: ThreadViewMessage.CancelledRefresh(),
+      onConfirmRefresh: ThreadViewMessage.ConfirmedRefresh(),
+      onStartRename: ThreadViewMessage.StartedRename(),
+      onChangeRename: (title) => ThreadViewMessage.ChangedRename({ title }),
+      onSubmitRename: ThreadViewMessage.SubmittedRename(),
+      onCancelRename: ThreadViewMessage.CancelledRename(),
+      onMenuOpen: (open) => ThreadViewMessage.ChangedMenu({ open }),
+      onMenuPick: (value) => ThreadViewMessage.PickedMenu({ value }),
+      onFind: ThreadViewMessage.OpenedFind(),
+    });
 
     const parentBanner = Banner(h, {
       tone: "waiting",
@@ -662,93 +1436,12 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           .attr("role", "alert")
           .class("flex-1 px-(--space-4) py-(--space-6) text-tone-failed")
           .children("The transcript could not be opened."),
-      onSuccess: ({ value }) => {
-        const rows = rowsOf(value.items, value.live, approvals);
-
-        return h.div.class("flex min-h-0 flex-1 flex-col").children(
-          hasEarlier(value) &&
-            h.div.class("flex justify-center py-(--space-2)").children(
-              Button(
-                h,
-                {
-                  ...buttonDefaults<ThreadViewMessage>(),
-                  variant: "ghost",
-                  size: "small",
-                  isBusy: h.isRunning(LoadEarlierTranscript),
-                  onPress: Option.some(ThreadViewMessage.ClickedLoadEarlier()),
-                },
-                ["Load earlier"]
-              )
-            ),
-          rows.length === 0
-            ? h.p
-                .class("flex-1 px-(--space-4) py-(--space-6) text-ink-3")
-                .children("Nothing here yet.")
-            : measuredList(h, model.list, {
-                items: rows,
-                itemToKey: keyOf,
-                itemToRevision: revisionOf,
-                itemToView: (row) => rowView(h, row),
-                itemToOffScreenView: (row) =>
-                  Match.valueTags(row, {
-                    Entry: ({ item }) => entryView(h, item),
-                    Live: ({ live }) => liveView(h, live),
-                    Approval: ({ line }) => approvalPlaceholder(h, line),
-                  }),
-                itemToEstimatedHeightPx: estimateOf,
-                className:
-                  "min-h-0 flex-1 px-(--space-5) py-(--space-4) max-w-(--chat-content-max-width) mx-auto w-full",
-                attributes: { "aria-label": "Transcript" },
-                toMessage: (message) => ThreadViewMessage.GotList({ message }),
-              })
-        );
-      },
-    });
-
-    const footer = Option.match(thread, {
-      onNone: () => null,
-      onSome: (shown) =>
-        shown.archived
-          ? h.div
-              .attrs({ "data-slot": "read-only-bar", role: "status" })
-              .class(
-                "flex items-center gap-(--space-2) border-t border-stroke-1 bg-surface-sunken px-(--space-4) py-(--space-3) text-ink-2",
-                TYPE.ui
-              )
-              .children(
-                Icon(h, "Lock", "small"),
-                "This earlier project thread is read only. A fresh thread replaced it."
-              )
-          : h.div
-              .class(
-                "px-(--space-5) pb-(--space-4) max-w-(--chat-content-max-width) mx-auto w-full"
-              )
-              .children(
-                ComposerNoDeps(h, {
-                  key: props.threadId,
-                  props: {
-                    brainId: props.brainId,
-                    target: ComposerTarget.Thread({
-                      threadId: props.threadId,
-                      permissions: shown.permissions,
-                      modeCeiling: shown.modeCeiling,
-                      working:
-                        shown.run.activity === "working" ||
-                        shown.run.activity === "preparing",
-                      stopRequested: shown.stopRequested,
-                    }),
-                    sendShortcut: props.sendShortcut,
-                    modelLabel: titleOr(shown.model, "Default model"),
-                    workspaceLabel: workspaceLabel(shown),
-                    placeholder: "Write to this thread",
-                  },
-                })
-              ),
+      onSuccess: ({ value }) => transcriptBody(h, props, model, value, detail),
     });
 
     return h.div
       .attrs({ "data-slot": "thread-view", "data-thread": props.threadId })
-      .class("flex min-h-0 flex-1")
+      .class("flex min-h-0 min-w-0 flex-1")
       .children(
         h.section
           .key("thread-main")
@@ -794,12 +1487,33 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                     .class("px-(--space-4) text-tone-failed", TYPE.small)
                     .children(model.error.value)
               ),
-            h.div.key("thread-footer").class("contents").children(footer)
+            h.div
+              .key("thread-footer")
+              .class("contents")
+              .children(footerOf(h, props, thread, history))
           ),
         h.div
           .key("thread-panel")
           .class("contents")
-          .children(panelBody(h, props))
+          .children(panelBody(h, props)),
+        h.div
+          .key("thread-lightbox")
+          .class("contents")
+          .children(
+            Option.match(model.lightbox, {
+              onNone: () => null,
+              onSome: (shown) =>
+                lightboxView(h, shown, {
+                  brainId: props.brainId,
+                  threadId: props.threadId,
+                  onClose: ThreadViewMessage.ClosedLightbox(),
+                  onStep: (step) => ThreadViewMessage.SteppedLightbox({ step }),
+                  onZoom: (zoom) => ThreadViewMessage.ZoomedLightbox({ zoom }),
+                  onLoaded: ThreadViewMessage.Ignored(),
+                  onIgnored: ThreadViewMessage.Ignored(),
+                }),
+            })
+          )
       );
   },
 });

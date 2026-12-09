@@ -123,6 +123,38 @@
   --approval-bg: rgb(217 130 20 / 0.075);
   --approval-ring: rgb(178 105 10 / 0.24);
   --selection-bg: rgb(37 99 235 / 0.16);
+  --syn-keyword: #cf222e;
+  --syn-string: #0a3069;
+  --syn-number: #0550ae;
+  --syn-comment: #6e7781;
+  --syn-function: #8250df;
+  --syn-type: #953800;
+  --syn-constant: #0550ae;
+  --syn-property: #0550ae;
+  --syn-variable: #953800;
+  --syn-operator: #cf222e;
+  --syn-punctuation: #57606a;
+  --syn-tag: #116329;
+  --syn-attribute: #0550ae;
+  --syn-meta: #6e7781;
+  --syn-heading: #0550ae;
+  --diff-added: #1a7f37;
+  --diff-added-wash: rgb(26 127 55 / 0.1);
+  --diff-removed: #cf222e;
+  --diff-removed-wash: rgb(207 34 46 / 0.09);
+  --ansi-black: #24292f;
+  --ansi-red: #cf222e;
+  --ansi-green: #116329;
+  --ansi-yellow: #8a6100;
+  --ansi-blue: #0969da;
+  --ansi-magenta: #8250df;
+  --ansi-cyan: #1b7c83;
+  --ansi-white: #6e7781;
+  --glass-fill: rgb(255 255 255 / 0.8);
+  --glass-stroke: rgb(15 23 42 / 0.1);
+  --find-match: rgb(250 204 21 / 0.4);
+  --find-current: rgb(249 115 22 / 0.5);
+  --find-ring: rgb(249 115 22 / 0.45);
 }
 
 .dark[data-ui="next"],
@@ -171,6 +203,38 @@
   --approval-bg: rgb(240 178 74 / 0.075);
   --approval-ring: rgb(240 178 74 / 0.28);
   --selection-bg: rgb(91 156 246 / 0.28);
+  --syn-keyword: #ff7b72;
+  --syn-string: #a5d6ff;
+  --syn-number: #79c0ff;
+  --syn-comment: #8b949e;
+  --syn-function: #d2a8ff;
+  --syn-type: #ffa657;
+  --syn-constant: #79c0ff;
+  --syn-property: #79c0ff;
+  --syn-variable: #ffa657;
+  --syn-operator: #ff7b72;
+  --syn-punctuation: #8b949e;
+  --syn-tag: #7ee787;
+  --syn-attribute: #79c0ff;
+  --syn-meta: #8b949e;
+  --syn-heading: #79c0ff;
+  --diff-added: #3fb950;
+  --diff-added-wash: rgb(63 185 80 / 0.14);
+  --diff-removed: #f85149;
+  --diff-removed-wash: rgb(248 81 73 / 0.14);
+  --ansi-black: #8b949e;
+  --ansi-red: #ff7b72;
+  --ansi-green: #3fb950;
+  --ansi-yellow: #d29922;
+  --ansi-blue: #58a6ff;
+  --ansi-magenta: #bc8cff;
+  --ansi-cyan: #39c5cf;
+  --ansi-white: #e6edf3;
+  --glass-fill: rgb(34 37 45 / 0.8);
+  --glass-stroke: rgb(255 255 255 / 0.1);
+  --find-match: rgb(250 204 21 / 0.3);
+  --find-current: rgb(249 115 22 / 0.5);
+  --find-ring: rgb(249 115 22 / 0.5);
 }
 
 [data-ui="next"] {

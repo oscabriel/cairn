@@ -29,7 +29,11 @@ import {
 
 import { AgentDir } from "../src/context/ContextSections.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
-import { liveDeltasOf, noteText } from "../src/pi/PiHarness.ts";
+import {
+  freshLiveCursor,
+  liveDeltasOf,
+  noteText,
+} from "../src/pi/PiHarness.ts";
 import type { LiveCursor } from "../src/pi/PiHarness.ts";
 import { ProviderAccounts } from "../src/providers/ProviderAccounts.ts";
 import { ProviderPlaceHook } from "../src/providers/ProviderPlace.ts";
@@ -601,8 +605,92 @@ describe("PiHarness", () => {
     }).pipe(Effect.scoped)
   );
 
+  it("reads the live tool round and a running compaction once each change", () => {
+    const cursor = freshLiveCursor();
+    const streaming = liveDeltasOf(cursor, {
+      generation: {
+        message: {
+          content: [
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "bash",
+              arguments: { command: "ls" },
+            },
+          ],
+        },
+      },
+    });
+    const running = liveDeltasOf(cursor, {
+      generation: {
+        message: {
+          content: [
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "bash",
+              arguments: { command: "ls" },
+            },
+          ],
+        },
+      },
+      tools: [{ callId: "call-1", name: "bash", status: "running" }],
+      compactions: [{}],
+    });
+    const unchanged = liveDeltasOf(cursor, {
+      generation: {
+        message: {
+          content: [
+            {
+              type: "toolCall",
+              id: "call-1",
+              name: "bash",
+              arguments: { command: "ls" },
+            },
+          ],
+        },
+      },
+      tools: [{ callId: "call-1", name: "bash", status: "running" }],
+      compactions: [{}],
+    });
+    const settled = liveDeltasOf(cursor, {});
+
+    assert.deepStrictEqual(streaming, [
+      {
+        _tag: "ToolSlots",
+        tools: [
+          {
+            callId: "call-1",
+            name: "bash",
+            status: "pending",
+            argsPreview: '{"command":"ls"}',
+          },
+        ],
+      },
+    ]);
+    assert.deepStrictEqual(running, [
+      {
+        _tag: "ToolSlots",
+        tools: [
+          {
+            callId: "call-1",
+            name: "bash",
+            status: "running",
+            argsPreview: '{"command":"ls"}',
+          },
+        ],
+      },
+      { _tag: "Compaction", active: true },
+    ]);
+    assert.deepStrictEqual(unchanged, []);
+    assert.deepStrictEqual(settled, [
+      { _tag: "ToolSlots", tools: [] },
+      { _tag: "Compaction", active: false },
+    ]);
+  });
+
   it("reads live token deltas as suffixes of the streamed message", () => {
-    const cursor: LiveCursor = { seen: [] };
+    const cursor: LiveCursor = freshLiveCursor();
     const first = liveDeltasOf(cursor, {
       generation: {
         message: {

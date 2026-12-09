@@ -2,11 +2,13 @@ import type {
   Budget,
   BudgetRequest,
   PermissionMode,
+  RunActivity,
   RunFailureClass,
   Spent,
 } from "@cairn/domain/Types";
 import { DateTime, Match, Option } from "effect";
 
+import type { Tone } from "../kit/Tone.ts";
 import type { LinkProblem } from "../queries/BrainCommands.ts";
 import type {
   ConnectionProblem,
@@ -204,3 +206,33 @@ export const NO_SETTINGS_CHANGE = {
   bridgeEnabled: Option.none(),
   bridgeSlotCap: Option.none(),
 } as const;
+
+export interface ThreadStateInput {
+  readonly activity: RunActivity;
+  readonly pendingRequests: number;
+}
+
+export interface ThreadStateWord {
+  readonly word: string;
+  readonly tone: Tone;
+}
+
+export const describeThreadState = (
+  input: ThreadStateInput
+): ThreadStateWord => {
+  if (input.pendingRequests > 0) {
+    return { word: "Needs input", tone: "waiting" };
+  }
+
+  if (input.activity === "failed") {
+    return { word: "Failed", tone: "failed" };
+  }
+
+  if (input.activity === "preparing") {
+    return { word: "Preparing", tone: "working" };
+  }
+
+  return input.activity === "working"
+    ? { word: "Working", tone: "working" }
+    : { word: "Settled", tone: "neutral" };
+};

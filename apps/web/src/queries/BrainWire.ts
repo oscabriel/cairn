@@ -266,9 +266,14 @@ export const PushSubscribed = Schema.Struct({ subscribed: Schema.Boolean });
 
 export type PushSubscribed = typeof PushSubscribed.Type;
 
+export const TurnMode = Schema.Literals(["follow_up", "steer"]);
+
+export type TurnMode = typeof TurnMode.Type;
+
 export const TurnRequest = Schema.Struct({
   text: DisplayText.check(Schema.isMinLength(1)),
   requestId: Schema.optionalKey(RequestId),
+  mode: Schema.optionalKey(TurnMode),
 });
 
 export type TurnRequest = typeof TurnRequest.Type;

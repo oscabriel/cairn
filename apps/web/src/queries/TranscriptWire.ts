@@ -36,6 +36,25 @@ export const TranscriptWindow = Schema.Struct({
 
 export type TranscriptWindow = typeof TranscriptWindow.Type;
 
+export const LiveToolStatus = Schema.Literals([
+  "pending",
+  "running",
+  "sleeping",
+  "waiting",
+  "done",
+]);
+
+export type LiveToolStatus = typeof LiveToolStatus.Type;
+
+export const LiveToolSlot = Schema.Struct({
+  callId: Schema.String,
+  name: Schema.String,
+  status: LiveToolStatus,
+  argsPreview: Schema.String,
+});
+
+export type LiveToolSlot = typeof LiveToolSlot.Type;
+
 export const LiveDelta = Schema.Union([
   Schema.TaggedStruct("TextDelta", { text: Schema.String }),
   Schema.TaggedStruct("ThinkingDelta", { text: Schema.String }),
@@ -43,6 +62,8 @@ export const LiveDelta = Schema.Union([
     callId: Schema.String,
     chunk: Schema.String,
   }),
+  Schema.TaggedStruct("ToolSlots", { tools: Schema.Array(LiveToolSlot) }),
+  Schema.TaggedStruct("Compaction", { active: Schema.Boolean }),
 ]);
 
 export type LiveDelta = typeof LiveDelta.Type;

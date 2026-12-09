@@ -24,7 +24,11 @@ import { Icon, ProviderMark, StatusGlyph } from "../../kit/Icons.ts";
 import type { Tone } from "../../kit/Tone.ts";
 import { TONE_TEXT } from "../../kit/Tone.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { commandFailureText, titleOr } from "../Describe.ts";
+import {
+  commandFailureText,
+  describeThreadState,
+  titleOr,
+} from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 
 export const ProjectThreadsMessage = UiSchema.TaggedEnum({
@@ -158,33 +162,15 @@ export const orderedManaged = (
   };
 };
 
-const toneOf = (row: ThreadRow): Tone => {
-  if (row.pendingRequests > 0) {
-    return "waiting";
-  }
+const stateOf = (row: ThreadRow) =>
+  describeThreadState({
+    activity: row.run.activity,
+    pendingRequests: row.pendingRequests,
+  });
 
-  if (row.run.activity === "failed") {
-    return "failed";
-  }
+const toneOf = (row: ThreadRow): Tone => stateOf(row).tone;
 
-  return isLive(row) ? "working" : "neutral";
-};
-
-const stateWordOf = (row: ThreadRow): string => {
-  if (row.pendingRequests > 0) {
-    return "Needs input";
-  }
-
-  if (row.run.activity === "failed") {
-    return "Failed";
-  }
-
-  if (row.run.activity === "preparing") {
-    return "Preparing";
-  }
-
-  return row.run.activity === "working" ? "Working" : "Settled";
-};
+const stateWordOf = (row: ThreadRow): string => stateOf(row).word;
 
 const RELATION_WORD: Readonly<Record<RelationToParent, string>> = {
   subagent: "Subagent",

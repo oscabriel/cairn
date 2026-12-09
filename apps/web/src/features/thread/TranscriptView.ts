@@ -1,0 +1,1182 @@
+import type { BrainId, ThreadId } from "@cairn/domain/Ids";
+import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import { Option, Schema } from "effect";
+import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
+
+import type { TimestampFormat } from "../../domain/ClientSettings.ts";
+import {
+  classNames,
+  FOCUS_RING,
+  MEASURED,
+  TYPE,
+  WEIGHT_MEDIUM,
+} from "../../kit/Classes.ts";
+import { Icon, StatusGlyph } from "../../kit/Icons.ts";
+import type { StatusMark } from "../../kit/Icons.ts";
+import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
+import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
+import { chatMarkdown } from "./ChatMarkdown.ts";
+import type { MarkdownActions } from "./ChatMarkdown.ts";
+import {
+  formatElapsed,
+  formatFullTimestamp,
+  formatTimestamp,
+} from "./TimeFormat.ts";
+import { parseAnsi, toolInspector } from "./ToolInspector.ts";
+import {
+  humanToolName,
+  TOOL_ICON,
+  toolKindOf,
+  toolSummary,
+} from "./ToolPresentation.ts";
+import type { TraceSegment } from "./ToolPresentation.ts";
+import type {
+  SubagentChild,
+  TimelineRow,
+  WorkItem,
+  WorkStatus,
+} from "./TranscriptModel.ts";
+import type { ImageRef, UsageSummary } from "./TranscriptParse.ts";
+
+export interface RowContext<Msg> {
+  readonly brainId: BrainId;
+  readonly threadId: ThreadId;
+  readonly nowMs: number;
+  readonly timestampFormat: TimestampFormat;
+  readonly expandedItems: ReadonlySet<string>;
+  readonly expandedMessages: ReadonlySet<string>;
+  readonly wrapped: ReadonlySet<string>;
+  readonly copied: Option.Option<string>;
+  readonly activeMatch: Option.Option<string>;
+  readonly onToggleTurn: (key: string) => Msg;
+  readonly onToggleGroup: (key: string) => Msg;
+  readonly onToggleItem: (key: string) => Msg;
+  readonly onToggleMessage: (key: string) => Msg;
+  readonly onToggleWrap: (key: string) => Msg;
+  readonly onCopy: (key: string, text: string) => Msg;
+  readonly onOpenImages: (
+    images: ReadonlyArray<ImageRef>,
+    index: number
+  ) => Msg;
+  readonly onOpenUrlImage: (url: string, alt: string) => Msg;
+  readonly onOpenThread: (threadId: string) => Msg;
+}
+
+export interface RowSlots<Msg, R> {
+  readonly picture: (image: ImageRef, position: number) => View.Input<Msg, R>;
+  readonly approval: (line: ApprovalLine) => View.Input<Msg, R>;
+}
+
+export const rowSlots = <Msg, PictureR, ApprovalR>(
+  picture: (image: ImageRef, position: number) => View.Input<Msg, PictureR>,
+  approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>
+): RowSlots<Msg, PictureR | ApprovalR> => ({ picture, approval });
+
+export const TALL_MESSAGE_LINES = 14;
+
+export const TALL_MESSAGE_CHARS = 1200;
+
+export const isTallMessage = (text: string): boolean =>
+  text.length > TALL_MESSAGE_CHARS ||
+  text.split("\n").length > TALL_MESSAGE_LINES;
+
+const ROW_GAP = "pb-(--space-3)";
+
+const QUIET_BUTTON = classNames(
+  "inline-flex cursor-pointer items-center gap-1 rounded-(--radius-small) px-1.5 py-0.5 text-ink-3 hover:bg-select-1 hover:text-ink-1",
+  FOCUS_RING
+);
+
+const markdownActions = <Msg>(
+  context: RowContext<Msg>,
+  scope: string
+): MarkdownActions<Msg> => ({
+  scope,
+  copied: context.copied,
+  wrapped: context.wrapped,
+  onCopy: context.onCopy,
+  onToggleWrap: context.onToggleWrap,
+  onOpenImage: context.onOpenUrlImage,
+});
+
+const copyButton = <Msg>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  key: string,
+  text: string,
+  label: string
+) => {
+  const copied = Option.contains(context.copied, key);
+
+  return h.button
+    .attrs({
+      type: "button",
+      "aria-label": copied ? "Copied" : label,
+      title: copied ? "Copied" : label,
+      "data-copied": copied ? "true" : "false",
+    })
+    .class(QUIET_BUTTON, TYPE.micro)
+    .on("click", context.onCopy(key, text))
+    .children(Icon(h, copied ? "Check" : "Copy", "small"));
+};
+
+const timestampView = <Msg>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  atMs: Option.Option<number>
+) =>
+  Option.match(atMs, {
+    onNone: () => null,
+    onSome: (ms) =>
+      h.time
+        .attrs({
+          "data-slot": "message-time",
+          title: formatFullTimestamp(ms),
+        })
+        .class("text-ink-3 tabular-nums", TYPE.micro)
+        .children(
+          context.nowMs > 0
+            ? formatTimestamp(ms, context.nowMs, context.timestampFormat)
+            : formatFullTimestamp(ms)
+        ),
+  });
+
+const imageThumb = <Msg, R>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>,
+  images: ReadonlyArray<ImageRef>,
+  index: number
+) => {
+  const image = images[index];
+
+  if (image === undefined) {
+    return null;
+  }
+
+  const picture = slots.picture(image, index);
+
+  return h.button
+    .key(`image:${String(image.entryId)}:${String(image.index)}`)
+    .attrs({
+      type: "button",
+      "aria-label": `Open image ${String(index + 1)}`,
+      "data-slot": "transcript-image",
+    })
+    .class(
+      classNames(
+        "size-24 cursor-zoom-in overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-sunken",
+        FOCUS_RING
+      )
+    )
+    .on("click", context.onOpenImages(images, index))
+    .children(picture);
+};
+
+const imageStrip = <Msg, R>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>,
+  images: ReadonlyArray<ImageRef>,
+  align: "start" | "end"
+) =>
+  images.length > 0 &&
+  h.div
+    .class(
+      "flex flex-wrap gap-(--space-2)",
+      align === "end" ? "justify-end" : "justify-start"
+    )
+    .children(
+      images.map((_, index) => imageThumb(h, context, slots, images, index))
+    );
+
+const foldToggle = <Msg>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  key: string,
+  expanded: boolean
+) =>
+  h.button
+    .attrs({ type: "button", "aria-expanded": expanded ? "true" : "false" })
+    .class(QUIET_BUTTON, TYPE.small)
+    .on("click", context.onToggleMessage(key))
+    .children(
+      Icon(h, expanded ? "ChevronUp" : "ChevronDown", "small"),
+      expanded ? "Show less" : "Show more"
+    );
+
+const userRow = <Msg, R>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "User" }>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) => {
+  const tall = isTallMessage(row.text);
+  const expanded = context.expandedMessages.has(row.key);
+
+  return h.article
+    .attrs({
+      "data-slot": "transcript-row",
+      "data-role": "user",
+      "aria-label": "You",
+    })
+    .class(
+      "group/message flex flex-col items-end gap-(--space-1)",
+      row.groupedWithNext ? "pb-(--space-1)" : ROW_GAP,
+      TYPE.body
+    )
+    .children(
+      imageStrip(h, context, slots, row.images, "end"),
+      row.text !== "" &&
+        h.div
+          .attr("data-slot", "user-bubble")
+          .class(
+            "user-markdown relative max-w-[80%] min-w-0 break-words rounded-2xl bg-select-2 px-3.5 py-2.5 text-ink-1",
+            row.groupedWithPrevious && "rounded-tr-md",
+            row.groupedWithNext && "rounded-br-md",
+            tall && !expanded && "max-h-44 overflow-hidden fade-bottom"
+          )
+          .children(
+            chatMarkdown(h, row.text, markdownActions(context, row.key), false)
+          ),
+      h.div
+        .class(
+          "flex items-center gap-(--space-1) opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 pointer-coarse:opacity-100",
+          tall && "opacity-100"
+        )
+        .children(
+          tall && foldToggle(h, context, row.key, expanded),
+          timestampView(h, context, row.timestampMs),
+          row.text !== "" &&
+            copyButton(h, context, `copy:${row.key}`, row.text, "Copy message")
+        )
+    );
+};
+
+const outboxRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "Outbox" }>
+) =>
+  h.article
+    .attrs({
+      "data-slot": "transcript-row",
+      "data-role": "outbox",
+      "data-sent": row.sent ? "true" : "false",
+      "aria-label": `You, ${row.label.toLowerCase()}`,
+    })
+    .class("flex flex-col items-end gap-(--space-1)", ROW_GAP, TYPE.body)
+    .children(
+      h.div
+        .attr("data-slot", "user-bubble")
+        .class(
+          "max-w-[80%] min-w-0 whitespace-pre-wrap break-words rounded-2xl bg-select-2 px-3.5 py-2.5 text-ink-1 opacity-60"
+        )
+        .children(row.text),
+      h.span
+        .attrs({ "data-slot": "outbox-state", role: "status" })
+        .class(
+          "inline-flex items-center gap-(--space-1) text-ink-3",
+          TYPE.micro
+        )
+        .children(Icon(h, row.sent ? "Check" : "Clock", "small"), row.label)
+    );
+
+const brainInputRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "BrainInput" }>,
+  context: RowContext<Msg>
+) =>
+  h.article
+    .attrs({
+      "data-slot": "transcript-row",
+      "data-role": "brain_input",
+      "aria-label": "Brain",
+    })
+    .class(ROW_GAP, TYPE.small)
+    .children(
+      h.div
+        .class(
+          "flex flex-col gap-(--space-1) rounded-(--radius-medium) bg-select-1 px-3 py-2 text-ink-2"
+        )
+        .children(
+          h.div
+            .class("flex items-center gap-(--space-1) text-ink-3", TYPE.micro)
+            .children(
+              Icon(h, "Brain", "small"),
+              h.span.class(WEIGHT_MEDIUM).children("Brain"),
+              timestampView(h, context, row.timestampMs)
+            ),
+          h.p.class("whitespace-pre-wrap break-words").children(row.text)
+        )
+    );
+
+const tokensLabel = (tokens: number): string =>
+  tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens);
+
+const usageLabel = (usage: UsageSummary): string => {
+  const tokens = `${tokensLabel(usage.totalTokens)} tokens`;
+
+  return usage.costTotal > 0
+    ? `${tokens} · $${usage.costTotal.toFixed(usage.costTotal < 0.01 ? 4 : 2)}`
+    : tokens;
+};
+
+const modelLabel = (model: string): string => model.split("/").at(-1) ?? model;
+
+const assistantMeta = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "Assistant" }>,
+  context: RowContext<Msg>
+) =>
+  h.div
+    .attr("data-slot", "assistant-meta")
+    .class(
+      "flex flex-wrap items-center gap-x-(--space-2) gap-y-1 text-ink-3 opacity-70 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100",
+      TYPE.micro
+    )
+    .children(
+      timestampView(h, context, row.timestampMs),
+      Option.match(row.model, {
+        onNone: () => null,
+        onSome: (model) => h.span.children(modelLabel(model)),
+      }),
+      Option.match(row.usage, {
+        onNone: () => null,
+        onSome: (usage) =>
+          h.span.class("tabular-nums").children(usageLabel(usage)),
+      }),
+      copyButton(h, context, `copy:${row.key}`, row.text, "Copy response")
+    );
+
+const STOP_BADGE: Readonly<Record<string, string>> = {
+  length: "Output limit reached",
+  aborted: "Stopped",
+};
+
+export const stopBadgeText = (
+  stopReason: Option.Option<string>
+): Option.Option<string> =>
+  Option.flatMap(stopReason, (reason) =>
+    Option.fromUndefinedOr(STOP_BADGE[reason])
+  );
+
+const stopBadge = <Msg>(h: Html.H<Msg>, stopReason: Option.Option<string>) =>
+  Option.match(stopBadgeText(stopReason), {
+    onNone: () => null,
+    onSome: (text) =>
+      h.span
+        .attrs({ "data-slot": "stop-reason", role: "note" })
+        .class(
+          "inline-flex w-fit items-center gap-1 rounded-full bg-tone-waiting-wash px-2 py-0.5 text-tone-waiting",
+          TYPE.micro
+        )
+        .children(Icon(h, "CircleAlert", "small"), text),
+  });
+
+const assistantRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "Assistant" }>,
+  context: RowContext<Msg>
+) =>
+  h.article
+    .attrs({
+      "data-slot": "transcript-row",
+      "data-role": "assistant",
+      "aria-label": "Assistant",
+    })
+    .class(
+      "group/message flex min-w-0 flex-col gap-(--space-1) px-0.5",
+      ROW_GAP,
+      TYPE.body
+    )
+    .children(
+      row.text !== "" &&
+        chatMarkdown(h, row.text, markdownActions(context, row.key), false),
+      Option.match(row.errorMessage, {
+        onNone: () => null,
+        onSome: (message) =>
+          h.p
+            .attr("role", "note")
+            .class(
+              "flex items-start gap-(--space-1) rounded-(--radius-small) bg-tone-failed-wash px-2 py-1.5 text-tone-failed",
+              TYPE.small
+            )
+            .children(
+              Icon(h, "OctagonAlert", "small"),
+              h.span.children(message)
+            ),
+      }),
+      stopBadge(h, row.stopReason),
+      row.truncated &&
+        h.span
+          .class("text-ink-3", TYPE.micro)
+          .children("Shortened for the screen."),
+      row.isTerminal && assistantMeta(h, row, context)
+    );
+
+const WORKING_LABEL: Readonly<
+  Record<
+    Extract<TimelineRow, { readonly _tag: "WorkingHeader" }>["phase"],
+    string
+  >
+> = {
+  working: "Working",
+  preparing: "Preparing",
+  compacting: "Compacting context",
+};
+
+const workingHeaderRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "WorkingHeader" }>,
+  context: RowContext<Msg>
+) => {
+  const elapsed = Option.filter(
+    Option.map(row.startedAtMs, (startedAt) => context.nowMs - startedAt),
+    (ms) => context.nowMs > 0 && ms >= 0
+  );
+
+  return h.div
+    .attrs({ "data-slot": "working-header", role: "status" })
+    .class(
+      "flex items-center gap-(--space-2) pb-(--space-2) text-ink-2",
+      TYPE.small
+    )
+    .children(
+      h.span.class("shimmer", WEIGHT_MEDIUM).children(WORKING_LABEL[row.phase]),
+      Option.match(elapsed, {
+        onNone: () => null,
+        onSome: (ms) =>
+          h.span
+            .class("text-ink-3 tabular-nums")
+            .children(`for ${formatElapsed(ms)}`),
+      })
+    );
+};
+
+const TRACE_CLASS: Readonly<Record<TraceSegment["kind"], string>> = {
+  read: "bg-trace-read",
+  edit: "bg-trace-edit",
+  command: "bg-trace-command",
+  search: "bg-trace-search",
+  web: "bg-trace-web",
+  agent: "bg-trace-agent",
+  code: "bg-trace-code",
+  tool: "bg-trace-tool",
+  thinking: "bg-trace-thinking",
+};
+
+const traceBar = <Msg>(h: Html.H<Msg>, segments: ReadonlyArray<TraceSegment>) =>
+  segments.length > 1 &&
+  h.span
+    .attrs({ "data-slot": "trace-bar", "aria-hidden": "true" })
+    .class(
+      "ms-7 me-1.5 flex h-1 max-w-80 gap-px overflow-hidden rounded-full bg-select-1"
+    )
+    .children(
+      segments.map((segment, index) =>
+        h.span
+          .key(String(index))
+          .attr("data-kind", segment.kind)
+          .class("h-full min-w-0.5", TRACE_CLASS[segment.kind])
+          .style({ width: `${(segment.share * 100).toFixed(2)}%` })
+      )
+    );
+
+const failureBadge = <Msg>(h: Html.H<Msg>, failures: number) =>
+  failures > 0 &&
+  h.span
+    .attr("data-slot", "failure-count")
+    .class(
+      "inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-tone-failed-wash px-1.5 text-tone-failed tabular-nums",
+      TYPE.micro
+    )
+    .children(
+      Icon(h, "CircleX", "small"),
+      failures === 1 ? "1 failed" : `${String(failures)} failed`
+    );
+
+const turnFoldRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "TurnFold" }>,
+  context: RowContext<Msg>
+) =>
+  h.div.class("flex flex-col gap-1", ROW_GAP).children(
+    h.button
+      .attrs({
+        type: "button",
+        "data-slot": "turn-fold",
+        "aria-expanded": row.expanded ? "true" : "false",
+        "data-stopped": row.stopped ? "true" : "false",
+      })
+      .class(
+        classNames(
+          "flex w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-1.5 py-1 text-start text-ink-3 hover:bg-select-1 hover:text-ink-1",
+          FOCUS_RING
+        ),
+        TYPE.small
+      )
+      .on("click", context.onToggleTurn(row.foldKey))
+      .attr("data-findable", "true")
+      .children(
+        Icon(h, row.expanded ? "ChevronDown" : "ChevronRight", "small"),
+        h.span.class("min-w-0 truncate").children(row.label),
+        failureBadge(h, row.failures)
+      ),
+    traceBar(h, row.segments)
+  );
+
+const STATUS_MARK: Readonly<Record<WorkStatus, StatusMark>> = {
+  pending: "todo",
+  running: "busy",
+  done: "done",
+  failed: "failed",
+  stopped: "idle",
+};
+
+const diffStatView = <Msg>(h: Html.H<Msg>, item: WorkItem) =>
+  Option.match(item.diffStat, {
+    onNone: () => null,
+    onSome: ({ additions, deletions }) =>
+      h.span
+        .class("shrink-0 tabular-nums", MEASURED, TYPE.micro)
+        .children(
+          h.span.class("text-diff-added").children(`+${String(additions)}`),
+          " ",
+          h.span.class("text-diff-removed").children(`−${String(deletions)}`)
+        ),
+  });
+
+const durationView = <Msg>(h: Html.H<Msg>, item: WorkItem) =>
+  Option.match(item.durationMs, {
+    onNone: () => null,
+    onSome: (ms) =>
+      ms >= 1000 &&
+      h.span
+        .class("shrink-0 text-ink-3 tabular-nums", TYPE.micro)
+        .children(formatElapsed(ms)),
+  });
+
+const hasDetail = (item: WorkItem): boolean =>
+  Option.isSome(item.tool) || Option.isSome(item.thinking);
+
+const workDetail = <Msg>(
+  h: Html.H<Msg>,
+  item: WorkItem,
+  context: RowContext<Msg>
+) =>
+  Option.match(item.thinking, {
+    onSome: (text) =>
+      h.div
+        .attr("data-slot", "reasoning-trace")
+        .class(
+          "ms-5 max-h-96 overflow-y-auto overscroll-contain border-s border-stroke-1 ps-3 text-ink-3",
+          TYPE.small
+        )
+        .children(
+          chatMarkdown(h, text, markdownActions(context, item.key), false)
+        ),
+    onNone: () =>
+      h.div.class("ms-5").children(
+        toolInspector(h, item, {
+          copied: context.copied,
+          onCopy: context.onCopy,
+        })
+      ),
+  });
+
+const workLine = <Msg>(
+  h: Html.H<Msg>,
+  item: WorkItem,
+  context: RowContext<Msg>
+) => {
+  const expanded = context.expandedItems.has(item.key);
+  const expandable = hasDetail(item);
+  const ariaExpanded = expanded ? "true" : "false";
+  const icon =
+    item.status === "running" || item.status === "failed"
+      ? StatusGlyph(h, STATUS_MARK[item.status], "small")
+      : Icon(h, TOOL_ICON[item.kind], "small");
+
+  return h.div
+    .key(item.key)
+    .attrs({
+      "data-slot": "work-item",
+      "data-kind": item.kind,
+      "data-status": item.status,
+    })
+    .class("flex min-w-0 flex-col gap-(--space-1)")
+    .children(
+      h.button
+        .attrs({
+          type: "button",
+          "aria-expanded": expandable ? ariaExpanded : undefined,
+        })
+        .disabled(!expandable)
+        .attr("data-findable", "true")
+        .class(
+          classNames(
+            "flex w-full min-w-0 items-center gap-(--space-2) rounded-(--radius-small) px-1.5 py-1 text-start text-ink-2 enabled:cursor-pointer enabled:hover:bg-select-1 enabled:hover:text-ink-1",
+            FOCUS_RING
+          ),
+          item.status === "failed" && "text-tone-failed",
+          TYPE.small
+        )
+        .on("click", context.onToggleItem(item.key))
+        .children(
+          icon,
+          h.span
+            .class(
+              "min-w-0 flex-1 truncate",
+              item.status === "running" && "shimmer"
+            )
+            .children(item.summary),
+          diffStatView(h, item),
+          durationView(h, item)
+        ),
+      expanded && expandable && workDetail(h, item, context)
+    );
+};
+
+const workGroupRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "WorkGroup" }>,
+  context: RowContext<Msg>
+) =>
+  h.div.class(ROW_GAP).children(
+    h.section
+      .attrs({ "data-slot": "work-group", "aria-label": row.label })
+      .class(
+        "flex flex-col rounded-(--radius-medium) border border-stroke-1 bg-surface-raised"
+      )
+      .children(
+        h.button
+          .attrs({
+            type: "button",
+            "aria-expanded": row.expanded ? "true" : "false",
+            "data-findable": "true",
+          })
+          .class(
+            classNames(
+              "flex w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-medium) px-2.5 py-1.5 text-start text-ink-2 hover:text-ink-1",
+              FOCUS_RING
+            ),
+            TYPE.small
+          )
+          .on("click", context.onToggleGroup(row.key))
+          .children(
+            row.running
+              ? StatusGlyph(h, "busy", "small")
+              : Icon(h, "ListTree", "small"),
+            h.span.class("min-w-0 truncate", WEIGHT_MEDIUM).children(row.label),
+            !row.expanded &&
+              h.span
+                .class(
+                  "min-w-0 flex-1 truncate text-ink-3",
+                  row.running && "shimmer"
+                )
+                .children(row.latest),
+            failureBadge(h, row.failures),
+            h.span
+              .class("ms-auto shrink-0")
+              .children(
+                Icon(h, row.expanded ? "ChevronUp" : "ChevronDown", "small")
+              )
+          ),
+        row.expanded &&
+          h.div
+            .attr("data-slot", "work-group-items")
+            .class(
+              "flex max-h-72 flex-col gap-0.5 overflow-y-auto border-t border-stroke-1 p-1"
+            )
+            .children(row.items.map((item) => workLine(h, item, context)))
+      )
+  );
+
+const workItemRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "WorkItem" }>,
+  context: RowContext<Msg>
+) => h.div.class("pb-(--space-2)").children(workLine(h, row.item, context));
+
+const viewedImagesRow = <Msg, R>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "ViewedImages" }>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) =>
+  h.div
+    .attr("data-slot", "viewed-images")
+    .class(ROW_GAP)
+    .children(imageStrip(h, context, slots, row.images, "start"));
+
+const TAIL_LINES = 12;
+
+const tailOf = (text: string): string =>
+  text.split("\n").slice(-TAIL_LINES).join("\n");
+
+const ArgsJson = Schema.fromJsonString(Schema.Json);
+
+const decodeArgs = Schema.decodeUnknownOption(ArgsJson);
+
+export const liveArgsSummary = (slot: LiveToolSlot): string =>
+  Option.match(decodeArgs(slot.argsPreview), {
+    onNone: () => slot.argsPreview,
+    onSome: (args) => toolSummary(slot.name, args, Option.none(), true),
+  });
+
+const ansiOutput = <Msg>(h: Html.H<Msg>, text: string) =>
+  parseAnsi(text).map((segment) =>
+    segment.classes.length === 0
+      ? segment.text
+      : h.span.class(segment.classes.join(" ")).children(segment.text)
+  );
+
+const liveToolLine = <Msg>(
+  h: Html.H<Msg>,
+  slot: LiveToolSlot,
+  output: Option.Option<string>
+) => {
+  const running = slot.status === "running" || slot.status === "pending";
+
+  return h.div
+    .key(slot.callId)
+    .attrs({ "data-slot": "live-tool", "data-status": slot.status })
+    .class("flex min-w-0 flex-col gap-(--space-1)")
+    .children(
+      h.div
+        .class(
+          "flex min-w-0 items-center gap-(--space-2) px-1.5 py-1 text-ink-2",
+          TYPE.small
+        )
+        .children(
+          running
+            ? StatusGlyph(h, "busy", "small")
+            : Icon(h, TOOL_ICON[toolKindOf(slot.name)], "small"),
+          h.span
+            .class("min-w-0 truncate", WEIGHT_MEDIUM, running && "shimmer")
+            .children(liveArgsSummary(slot) || humanToolName(slot.name))
+        ),
+      Option.match(
+        Option.filter(output, (text) => text !== ""),
+        {
+          onNone: () => null,
+          onSome: (text) =>
+            h.pre
+              .class(
+                "tool-output ms-5 max-h-40 overflow-auto rounded-(--radius-small) p-(--space-2)",
+                TYPE.micro
+              )
+              .children(ansiOutput(h, tailOf(text))),
+        }
+      )
+    );
+};
+
+const liveWorkRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "LiveWork" }>,
+  context: RowContext<Msg>
+) => {
+  const slotted = new Set(row.tools.map((slot) => slot.callId));
+  const orphanOutput = Object.entries(row.toolOutput).filter(
+    ([callId]) => !slotted.has(callId)
+  );
+
+  return h.div
+    .attrs({ "data-slot": "live-work", "aria-live": "polite" })
+    .class("flex flex-col gap-(--space-1)", ROW_GAP)
+    .children(
+      row.thinking !== "" &&
+        h.div
+          .attr("data-slot", "live-thinking")
+          .class("flex flex-col gap-(--space-1) px-1.5", TYPE.small)
+          .children(
+            h.span
+              .class("flex items-center gap-(--space-2) text-ink-2")
+              .children(
+                Icon(h, "Lightbulb", "small"),
+                h.span.class("shimmer", WEIGHT_MEDIUM).children("Thinking")
+              ),
+            h.div
+              .attr("data-slot", "live-thinking-text")
+              .class(
+                "ms-5 flex max-h-96 flex-col-reverse overflow-y-auto overscroll-contain text-ink-3"
+              )
+              .children(
+                h.div.children(
+                  chatMarkdown(
+                    h,
+                    row.thinking,
+                    markdownActions(context, "live-thinking"),
+                    true
+                  )
+                )
+              )
+          ),
+      row.tools.map((slot) =>
+        liveToolLine(
+          h,
+          slot,
+          Option.fromUndefinedOr(row.toolOutput[slot.callId])
+        )
+      ),
+      orphanOutput.map(([callId, chunk]) =>
+        h.pre
+          .key(callId)
+          .class(
+            "tool-output max-h-40 overflow-auto rounded-(--radius-small) p-(--space-2)",
+            TYPE.micro
+          )
+          .children(ansiOutput(h, tailOf(chunk)))
+      )
+    );
+};
+
+const liveAssistantRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "LiveAssistant" }>,
+  context: RowContext<Msg>
+) =>
+  h.article
+    .attrs({
+      "data-slot": "live-row",
+      "aria-live": "polite",
+      "aria-label": "Assistant is writing",
+    })
+    .class("flex min-w-0 flex-col px-0.5 text-ink-1", ROW_GAP, TYPE.body)
+    .children(
+      chatMarkdown(h, row.text, markdownActions(context, "live"), true)
+    );
+
+const subagentLine = <Msg>(
+  h: Html.H<Msg>,
+  child: SubagentChild,
+  context: RowContext<Msg>
+) =>
+  h.button
+    .key(child.threadId)
+    .attrs({
+      type: "button",
+      "data-slot": "subagent-row",
+      "data-tone": child.tone,
+      "data-findable": "true",
+    })
+    .class(
+      classNames(
+        "flex w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-2 py-1 text-start text-ink-2 hover:bg-select-1 hover:text-ink-1",
+        FOCUS_RING
+      ),
+      TYPE.small
+    )
+    .on("click", context.onOpenThread(child.threadId))
+    .children(
+      StatusGlyph(h, markOfTone(child.tone), "small"),
+      h.span.class("min-w-0 flex-1 truncate").children(child.title),
+      h.span
+        .attr("data-slot", "subagent-state")
+        .class("shrink-0", TONE_TEXT[child.tone], TYPE.micro)
+        .children(child.word),
+      Icon(h, "ChevronRight", "small")
+    );
+
+const subagentsRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "Subagents" }>,
+  context: RowContext<Msg>
+) => {
+  const [only] = row.children;
+
+  if (row.children.length === 1 && only !== undefined) {
+    return h.div
+      .class(ROW_GAP)
+      .children(
+        h.section
+          .attrs({ "data-slot": "subagents", "aria-label": "Subagent" })
+          .children(subagentLine(h, only, context))
+      );
+  }
+
+  return h.div.class(ROW_GAP).children(
+    h.section
+      .attrs({ "data-slot": "subagents", "aria-label": "Subagents" })
+      .class(
+        "flex flex-col gap-0.5 rounded-(--radius-medium) border border-stroke-1 bg-surface-raised p-1"
+      )
+      .children(
+        h.button
+          .attrs({
+            type: "button",
+            "aria-expanded": row.expanded ? "true" : "false",
+            "data-slot": "subagent-tally",
+            "data-findable": "true",
+          })
+          .class(
+            classNames(
+              "flex w-full min-w-0 cursor-pointer items-center gap-(--space-1) rounded-(--radius-small) px-2 py-1 text-start text-ink-3 hover:text-ink-1",
+              FOCUS_RING
+            ),
+            TYPE.micro,
+            WEIGHT_MEDIUM
+          )
+          .on("click", context.onToggleGroup(row.key))
+          .children(
+            Icon(h, "Bot", "small"),
+            h.span.class("min-w-0 flex-1 truncate").children(row.label),
+            Icon(h, row.expanded ? "ChevronUp" : "ChevronDown", "small")
+          ),
+        row.expanded &&
+          row.children.map((child) => subagentLine(h, child, context))
+      )
+  );
+};
+
+const dividerRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "Divider" }>
+) =>
+  h.div
+    .attrs({ "data-slot": "transcript-divider", role: "separator" })
+    .class(
+      "flex items-center gap-(--space-3) py-(--space-2) text-ink-3",
+      ROW_GAP,
+      TYPE.micro
+    )
+    .children(
+      h.span.class("h-px flex-1 bg-stroke-1"),
+      h.span
+        .class("shrink-0")
+        .children(row.kind === "compaction" ? "Context compacted" : "Reset"),
+      h.span.class("h-px flex-1 bg-stroke-1")
+    );
+
+const noticeRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "Notice" }>
+) =>
+  h.div
+    .attrs({ "data-slot": "transcript-notice", "data-kind": row.kind })
+    .class(ROW_GAP, TYPE.small)
+    .children(
+      h.p
+        .class(
+          "flex items-start gap-(--space-2) whitespace-pre-wrap break-words",
+          row.kind === "notice"
+            ? "rounded-(--radius-small) bg-tone-waiting-wash px-3 py-1.5 text-ink-2"
+            : "px-3 py-1 text-ink-3"
+        )
+        .children(
+          Icon(h, row.kind === "notice" ? "Info" : "MessageCircle", "small"),
+          h.span.class("min-w-0").children(row.text)
+        )
+    );
+
+const approvalRow = <Msg, R>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "Approval" }>,
+  slots: RowSlots<Msg, R>
+) => h.div.class(ROW_GAP).children(slots.approval(row.line));
+
+const rowBody = <Msg, R>(
+  h: Html.H<Msg>,
+  row: TimelineRow,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) => {
+  if (row._tag === "User") {
+    return userRow(h, row, context, slots);
+  }
+
+  if (row._tag === "Assistant") {
+    return assistantRow(h, row, context);
+  }
+
+  if (row._tag === "BrainInput") {
+    return brainInputRow(h, row, context);
+  }
+
+  if (row._tag === "WorkingHeader") {
+    return workingHeaderRow(h, row, context);
+  }
+
+  if (row._tag === "TurnFold") {
+    return turnFoldRow(h, row, context);
+  }
+
+  if (row._tag === "WorkGroup") {
+    return workGroupRow(h, row, context);
+  }
+
+  if (row._tag === "WorkItem") {
+    return workItemRow(h, row, context);
+  }
+
+  return restRowBody(h, row, context, slots);
+};
+
+const restRowBody = <Msg, R>(
+  h: Html.H<Msg>,
+  row: TimelineRow,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) => {
+  if (row._tag === "ViewedImages") {
+    return viewedImagesRow(h, row, context, slots);
+  }
+
+  if (row._tag === "LiveWork") {
+    return liveWorkRow(h, row, context);
+  }
+
+  if (row._tag === "LiveAssistant") {
+    return liveAssistantRow(h, row, context);
+  }
+
+  if (row._tag === "Subagents") {
+    return subagentsRow(h, row, context);
+  }
+
+  if (row._tag === "Divider") {
+    return dividerRow(h, row);
+  }
+
+  if (row._tag === "Notice") {
+    return noticeRow(h, row);
+  }
+
+  if (row._tag === "Outbox") {
+    return outboxRow(h, row);
+  }
+
+  return row._tag === "Approval" ? approvalRow(h, row, slots) : null;
+};
+
+export const timelineRowView = <Msg, R>(
+  h: Html.H<Msg>,
+  row: TimelineRow,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) =>
+  h.div.class("min-w-0 px-(--space-5)").children(
+    h.div
+      .attrs({
+        "data-row-tag": row._tag,
+        "data-find-active": Option.contains(context.activeMatch, row.key)
+          ? "true"
+          : undefined,
+      })
+      .class(
+        "min-w-0 rounded-(--radius-medium) data-[find-active=true]:find-active"
+      )
+      .children(rowBody(h, row, context, slots))
+  );
+
+const lineEstimate = (text: string, charsPerLine: number): number =>
+  text
+    .split("\n")
+    .reduce(
+      (total, line) =>
+        total + Math.max(1, Math.ceil(line.length / charsPerLine)),
+      0
+    );
+
+const BODY_LINE_PX = 24;
+
+const textHeight = (text: string, charsPerLine: number, cap: number): number =>
+  Math.min(cap, lineEstimate(text, charsPerLine) * BODY_LINE_PX);
+
+const ESTIMATE_BY_TAG: Readonly<Partial<Record<TimelineRow["_tag"], number>>> =
+  {
+    WorkingHeader: 32,
+    TurnFold: 40,
+    WorkItem: 36,
+    ViewedImages: 120,
+    Divider: 44,
+    Approval: 260,
+  };
+
+export const estimatedRowHeight = (row: TimelineRow): number => {
+  const fixed = ESTIMATE_BY_TAG[row._tag];
+
+  if (fixed !== undefined) {
+    return fixed;
+  }
+
+  if (row._tag === "User") {
+    return (
+      64 + textHeight(row.text, 60, 176) + (row.images.length > 0 ? 104 : 0)
+    );
+  }
+
+  if (row._tag === "Assistant" || row._tag === "LiveAssistant") {
+    return 40 + textHeight(row.text, 80, 4000);
+  }
+
+  if (row._tag === "WorkGroup") {
+    return row.expanded ? 60 + Math.min(288, row.items.length * 32) : 52;
+  }
+
+  if (row._tag === "LiveWork") {
+    return 60 + row.tools.length * 40;
+  }
+
+  if (row._tag === "Subagents") {
+    return row.expanded ? 48 + row.children.length * 32 : 48;
+  }
+
+  return 48;
+};
+
+const setKey = (
+  keys: ReadonlySet<string>,
+  ...candidates: ReadonlyArray<string>
+) => candidates.map((key) => (keys.has(key) ? "1" : "0")).join("");
+
+export const rowRevision = <Msg>(
+  row: TimelineRow,
+  context: RowContext<Msg>
+): string => {
+  if (row._tag === "User") {
+    return `u:${String(row.text.length)}:${String(row.images.length)}:${setKey(context.expandedMessages, row.key)}:${row.groupedWithNext ? "g" : "s"}`;
+  }
+
+  if (row._tag === "Assistant") {
+    return `a:${String(row.text.length)}:${row.isTerminal ? "t" : "m"}:${Option.getOrElse(row.stopReason, () => "")}:${setKey(context.wrapped, ...[...context.wrapped].filter((key) => key.startsWith(row.key)))}`;
+  }
+
+  if (row._tag === "WorkGroup") {
+    return `g:${String(row.items.length)}:${row.expanded ? "o" : "c"}:${row.items.map((item) => `${item.status}${setKey(context.expandedItems, item.key)}`).join("")}`;
+  }
+
+  if (row._tag === "WorkItem") {
+    return `i:${row.item.status}:${setKey(context.expandedItems, row.item.key)}:${row.item.kind === "thinking" ? String(Option.getOrElse(row.item.thinking, () => "").length) : ""}`;
+  }
+
+  return liveRevision(row);
+};
+
+const liveRevision = (row: TimelineRow): string => {
+  if (row._tag === "TurnFold") {
+    return `f:${row.label}:${row.expanded ? "o" : "c"}:${String(row.segments.length)}`;
+  }
+
+  if (row._tag === "LiveAssistant") {
+    return `l:${String(row.text.length)}`;
+  }
+
+  if (row._tag === "LiveWork") {
+    return `w:${String(row.thinking.length)}:${row.tools.map((slot) => `${slot.callId}${slot.status}`).join(",")}:${String(Object.values(row.toolOutput).reduce((total, chunk) => total + chunk.length, 0))}`;
+  }
+
+  if (row._tag === "Approval") {
+    return row.line.approval.status;
+  }
+
+  if (row._tag === "Outbox") {
+    return `o:${row.label}`;
+  }
+
+  return row._tag === "Subagents"
+    ? `s:${row.label}:${row.expanded ? "o" : "c"}:${row.children.map((child) => child.title).join(",")}`
+    : row._tag;
+};

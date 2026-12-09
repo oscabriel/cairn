@@ -64,6 +64,8 @@ import {
 import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
 import { LoadAttachmentImage } from "./AttachmentImage.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
+import { FileTarget } from "./FileLinks.ts";
+import { FilePreviewPanelNoDeps } from "./FilePreviewPanel.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
 import {
   FIT_ZOOM,
@@ -120,6 +122,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   Refreshed: { threadId: ThreadId },
   FailedRefresh: { reason: Schema.String },
   ClickedPanel: { panel: ThreadPanel },
+  OpenedFile: { target: FileTarget },
+  ClosedFile: {},
   OpenedThread: { threadId: ThreadId },
   Ticked: { nowMs: Schema.Finite },
   ToggledTurn: { key: Schema.String },
@@ -184,6 +188,7 @@ export const ThreadViewProps = Schema.Struct({
   keyboardScope: KeyboardScope,
   overlayActive: Schema.Boolean,
   isProjectThread: Schema.Boolean,
+  projectRoot: Schema.Option(Schema.String),
 });
 
 export type ThreadViewProps = typeof ThreadViewProps.Type;
@@ -211,6 +216,7 @@ export const ThreadViewModel = Schema.Struct({
   menuOpen: Schema.Boolean,
   renaming: Schema.Option(Schema.String),
   autoLoadedAt: Schema.Finite,
+  file: Schema.Option(FileTarget),
 });
 
 export type ThreadViewModel = typeof ThreadViewModel.Type;
@@ -692,8 +698,12 @@ const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
     return $.evolve({ renaming: Option.none() });
   }
 
-  return $.model.confirmingRefresh
-    ? $.evolve({ confirmingRefresh: false })
+  if ($.model.confirmingRefresh) {
+    return $.evolve({ confirmingRefresh: false });
+  }
+
+  return Option.isSome($.model.file)
+    ? $.evolve({ file: Option.none() })
     : $.model;
 });
 
@@ -839,6 +849,14 @@ export interface KeyPayload {
   readonly modal: boolean;
 }
 
+const isBusy = (model: ThreadViewModel): boolean =>
+  Option.isSome(model.lightbox) ||
+  model.findOpen ||
+  Option.isSome(model.renaming);
+
+const escapes = (model: ThreadViewModel): boolean =>
+  isBusy(model) || model.confirmingRefresh || Option.isSome(model.file);
+
 export const keyMessage =
   (context: KeyContext) =>
   (payload: KeyPayload): ThreadViewMessage | undefined => {
@@ -857,15 +875,10 @@ export const keyMessage =
       return ThreadViewMessage.OpenedFind();
     }
 
-    const busy =
-      Option.isSome(model.lightbox) ||
-      model.findOpen ||
-      Option.isSome(model.renaming);
+    const busy = isBusy(model);
 
     if (payload.key === "Escape") {
-      return busy || model.confirmingRefresh
-        ? ThreadViewMessage.PressedEscape()
-        : undefined;
+      return escapes(model) ? ThreadViewMessage.PressedEscape() : undefined;
     }
 
     return busy ||
@@ -888,7 +901,68 @@ const workspaceLabel = (thread: ThreadRecord): string =>
     ScratchDir: () => "Scratch",
   });
 
-const panelBody = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) => {
+export const threadFolderOf = (
+  thread: Option.Option<ThreadRecord>,
+  projectRoot: Option.Option<string>
+): Option.Option<string> =>
+  Option.flatMap(thread, ({ workspace }) =>
+    Option.orElse(workspace.path, () =>
+      workspace._tag === "ProjectCheckout" ? projectRoot : Option.none()
+    )
+  );
+
+const filePanel = (
+  h: Html.H<ThreadViewMessage>,
+  props: ThreadViewProps,
+  root: string,
+  target: FileTarget
+) => [
+  h.div
+    .key("file-scrim")
+    .class(SCRIM_CLASS, "lg:hidden")
+    .attr("aria-hidden", "true")
+    .on("click", ThreadViewMessage.ClosedFile()),
+  h.aside
+    .key("file-panel")
+    .attrs({
+      "data-slot": "thread-panel",
+      "data-panel": "file",
+      "aria-label": "File preview",
+    })
+    .class(
+      "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex h-[85%] flex-col overflow-hidden rounded-t-(--radius-large) bg-surface-overlay shadow-(--elevation-3)",
+      "lg:static lg:z-auto lg:h-auto lg:w-[min(42rem,48%)] lg:shrink-0 lg:rounded-none lg:border-l lg:border-stroke-1 lg:bg-surface-panel lg:shadow-none"
+    )
+    .children(
+      FilePreviewPanelNoDeps(h, {
+        key: `${props.threadId}:${target.path}`,
+        props: {
+          brainId: props.brainId,
+          threadId: props.threadId,
+          root,
+          target,
+        },
+        onEmit: {
+          Opened: ({ target: next }) =>
+            ThreadViewMessage.OpenedFile({ target: next }),
+          Closed: () => ThreadViewMessage.ClosedFile(),
+          OpenedImage: ({ alt, url }) =>
+            ThreadViewMessage.OpenedUrlImage({ url, alt }),
+        },
+      })
+    ),
+];
+
+const panelBody = (
+  h: Html.H<ThreadViewMessage>,
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  folder: Option.Option<string>
+) => {
+  if (Option.isSome(model.file) && Option.isSome(folder)) {
+    return filePanel(h, props, folder.value, model.file.value);
+  }
+
   if (props.panel === "none") {
     return null;
   }
@@ -949,7 +1023,8 @@ const panelBody = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) => {
 const rowContext = (
   props: ThreadViewProps,
   model: ThreadViewModel,
-  activeMatch: Option.Option<string>
+  activeMatch: Option.Option<string>,
+  folder: Option.Option<string>
 ): RowContext<ThreadViewMessage> => ({
   brainId: props.brainId,
   threadId: props.threadId,
@@ -976,6 +1051,10 @@ const rowContext = (
     ThreadViewMessage.OpenedThread({ threadId: ThreadId.make(threadId) }),
   onOpenAttachment: (attachmentId) =>
     ThreadViewMessage.ClickedAttachment({ attachmentId }),
+  files: Option.map(folder, (root) => ({
+    folder: { root, baseDir: "" },
+    onOpen: (target: FileTarget) => ThreadViewMessage.OpenedFile({ target }),
+  })),
 });
 
 const currentTurn = (
@@ -1090,7 +1169,8 @@ const transcriptBody = (
   props: ThreadViewProps,
   model: ThreadViewModel,
   value: TranscriptState,
-  detail: Option.Option<ThreadDetail>
+  detail: Option.Option<ThreadDetail>,
+  folder: Option.Option<string>
 ) => {
   const { rows } = derive(detail, value, model, false);
   const matches = model.findOpen
@@ -1100,7 +1180,7 @@ const transcriptBody = (
     Option.fromUndefinedOr(matches[model.findIndex]),
     (match) => match.rowKey
   );
-  const context = rowContext(props, model, activeMatch);
+  const context = rowContext(props, model, activeMatch, folder);
   const live = onScreenSlots(h, props);
   const quiet = offScreenSlots(h);
 
@@ -1248,6 +1328,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     menuOpen: false,
     renaming: Option.none(),
     autoLoadedAt: -1,
+    file: Option.none(),
   }),
   update: {
     GotList: handleGotList,
@@ -1266,11 +1347,18 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       $.emit(ThreadViewEvents.Replaced({ threadId })),
     FailedRefresh: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ClickedPanel: ($, { panel }) =>
-      $.emit(
+      $.evolve({ file: Option.none() }).emit(
         ThreadViewEvents.ToggledPanel({
           panel: panel === $.props.panel ? "none" : panel,
         })
       ),
+    OpenedFile: ($, { target }) =>
+      $.props.panel === "none"
+        ? $.evolve({ file: Option.some(target) })
+        : $.evolve({ file: Option.some(target) }).emit(
+            ThreadViewEvents.ToggledPanel({ panel: "none" })
+          ),
+    ClosedFile: ($) => $.evolve({ file: Option.none() }),
     OpenedThread: ($, { threadId }) =>
       $.emit(ThreadViewEvents.OpenedThread({ threadId })),
     Ticked: ($, { nowMs }) =>
@@ -1417,6 +1505,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         !shown.archived &&
         shown.workspace._tag !== "ScratchDir"
     );
+    const folder = threadFolderOf(thread, props.projectRoot);
     const transcriptState = transcriptOf(h.queries.transcript);
     const history = Option.match(transcriptState, {
       onNone: (): ReadonlyArray<string> => [],
@@ -1490,7 +1579,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           .attr("role", "alert")
           .class("flex-1 px-(--space-4) py-(--space-6) text-tone-failed")
           .children("The transcript could not be opened."),
-      onSuccess: ({ value }) => transcriptBody(h, props, model, value, detail),
+      onSuccess: ({ value }) =>
+        transcriptBody(h, props, model, value, detail, folder),
     });
 
     return h.div
@@ -1549,7 +1639,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         h.div
           .key("thread-panel")
           .class("contents")
-          .children(panelBody(h, props)),
+          .children(panelBody(h, props, model, folder)),
         h.div
           .key("thread-lightbox")
           .class("contents")

@@ -26,7 +26,17 @@ export const AttachmentResource = Schema.TaggedStruct("Attachment", {
 
 export type AttachmentResource = typeof AttachmentResource.Type;
 
-export const AssetResource = Schema.Union([AttachmentResource]);
+export const ThreadFileResource = Schema.TaggedStruct("ThreadFile", {
+  threadId: ThreadId,
+  path: Schema.String.check(Schema.isMaxLength(4096)),
+});
+
+export type ThreadFileResource = typeof ThreadFileResource.Type;
+
+export const AssetResource = Schema.Union([
+  AttachmentResource,
+  ThreadFileResource,
+]);
 
 export type AssetResource = typeof AssetResource.Type;
 

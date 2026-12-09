@@ -29,9 +29,18 @@ import { Headers, HttpServerResponse } from "effect/http";
 
 import { AuthGate } from "../auth/AuthGate.ts";
 import { AssetResource, SignedTokens } from "../auth/SignedTokens.ts";
-import type { AssetClaims, SignedTokenRefused } from "../auth/SignedTokens.ts";
+import type {
+  AssetClaims,
+  AttachmentResource,
+  SignedTokenRefused,
+  ThreadFileResource,
+} from "../auth/SignedTokens.ts";
 import { hexOf } from "../auth/Tokens.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
+import { FolderFiles, mimeTypeOfName } from "../workspace/FolderFiles.ts";
+import type { ServedFile } from "../workspace/FolderFiles.ts";
+import { ThreadFolders } from "../workspace/ThreadFolders.ts";
+import { fileRefusal, noFolder } from "./FileRoutes.ts";
 import { actorOf } from "./Guard.ts";
 import {
   forbidden,
@@ -113,6 +122,11 @@ const ASSET_HEADERS: Readonly<Record<string, string>> = {
 
 const SANDBOX = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
+export const HTML_SANDBOX = "sandbox allow-scripts allow-forms";
+
+const dispositionOf = (inline: boolean, filename: string): string =>
+  `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(filename)}`;
+
 const encodePrepared = Schema.encodeSync(PreparedAttachment);
 
 const encodeStatus = Schema.encodeSync(AttachmentStatus);
@@ -156,10 +170,33 @@ export const assetReplyOf = (
     headers: {
       ...ASSET_HEADERS,
       ...(contentType === PDF ? {} : { "content-security-policy": SANDBOX }),
-      "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      "content-disposition": dispositionOf(inline, filename),
     },
   };
 };
+
+const policyOf = (file: ServedFile): Readonly<Record<string, string>> => {
+  if (file.kind === "pdf") {
+    return {};
+  }
+
+  return {
+    "content-security-policy": file.kind === "html" ? HTML_SANDBOX : SANDBOX,
+  };
+};
+
+export const threadFileReplyOf = (
+  file: ServedFile,
+  download: boolean
+): AssetReply => ({
+  contentType: download ? OCTET_STREAM : file.mimeType,
+  headers: {
+    ...ASSET_HEADERS,
+    "cache-control": "no-store",
+    ...(download ? { "content-security-policy": SANDBOX } : policyOf(file)),
+    "content-disposition": dispositionOf(!download, file.name),
+  },
+});
 
 export const isHeicClaim = (request: UploadUrlRequest): boolean =>
   HEIC_MIME_PATTERN.test(request.mimeType) ||
@@ -222,6 +259,8 @@ export const makeAttachmentRoutes = Effect.gen(function* () {
   const store = yield* AttachmentStore;
   const tokens = yield* SignedTokens;
   const random = yield* SecureRandom.SecureRandom;
+  const files = yield* FolderFiles;
+  const folders = yield* ThreadFolders;
   const guardThread = guardThreadWith(access);
 
   const stateOf = (attachmentId: AttachmentId) =>
@@ -455,14 +494,47 @@ export const makeAttachmentRoutes = Effect.gen(function* () {
         return refuse(
           400,
           "bad_request",
-          'Send { resource: { _tag: "Attachment", attachmentId, variant } } with an optional download.'
+          'Send { resource } with an optional download: { _tag: "Attachment", attachmentId, variant } or { _tag: "ThreadFile", threadId, path }.'
         );
       }
 
       const { resource } = body.value;
+      const download = body.value.download ?? false;
+
+      return yield* resource._tag === "Attachment"
+        ? mintAttachment(actor.success, resource, download)
+        : mintThreadFile(actor.success, resource, download);
+    });
+
+  const signedUrl = (
+    resource: AssetResource,
+    threadId: Option.Option<ThreadId>,
+    download: boolean
+  ) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      const expiresAt = now + ASSET_URL_TTL_MILLIS;
+      const token = tokens.sign({
+        _tag: "Asset",
+        resource,
+        threadId,
+        download,
+        expiresAt,
+      });
+
+      return json(
+        encodeAssetUrl({ url: `${ASSET_PREFIX}${token}`, expiresAt })
+      );
+    });
+
+  const mintAttachment = (
+    actor: Actor,
+    resource: AttachmentResource,
+    download: boolean
+  ): RouteEffect =>
+    Effect.gen(function* () {
       const state = yield* stateOf(resource.attachmentId);
 
-      return yield* visibleTo(actor.success, presentOf(state), (_, threadId) =>
+      return yield* visibleTo(actor, presentOf(state), (_, threadId) =>
         Effect.gen(function* () {
           const stored = yield* store
             .has(resource.attachmentId, resource.variant)
@@ -476,29 +548,84 @@ export const makeAttachmentRoutes = Effect.gen(function* () {
             );
           }
 
-          const expiresAt =
-            (yield* Clock.currentTimeMillis) + ASSET_URL_TTL_MILLIS;
-          const token = tokens.sign({
-            _tag: "Asset",
-            resource,
-            threadId,
-            download: body.value.download ?? false,
-            expiresAt,
-          });
-
-          return json(
-            encodeAssetUrl({
-              url: `${ASSET_PREFIX}${token}`,
-              expiresAt,
-            })
-          );
+          return yield* signedUrl(resource, threadId, download);
         })
       );
     });
 
-  const serveAttachment = (claims: AssetClaims): RouteEffect =>
+  const mintThreadFile = (
+    actor: Actor,
+    resource: ThreadFileResource,
+    download: boolean
+  ): RouteEffect =>
+    guardThread(actor, resource.threadId, () =>
+      Effect.gen(function* () {
+        const folder = yield* folders.folderOf(resource.threadId);
+
+        if (Option.isNone(folder)) {
+          return noFolder();
+        }
+
+        const confined = yield* Effect.result(
+          files.confine(folder.value, resource.path)
+        );
+
+        if (Result.isFailure(confined)) {
+          return fileRefusal(confined.failure);
+        }
+
+        if (Option.isNone(mimeTypeOfName(confined.success.real))) {
+          return refuse(
+            415,
+            "not_servable",
+            `${resource.path} is not an image, a PDF or an HTML page, so the brain does not serve it.`
+          );
+        }
+
+        return yield* signedUrl(
+          {
+            _tag: "ThreadFile",
+            threadId: resource.threadId,
+            path: confined.success.relative,
+          },
+          Option.some(resource.threadId),
+          download
+        );
+      })
+    );
+
+  const serveThreadFile = (
+    claims: AssetClaims,
+    resource: ThreadFileResource
+  ): RouteEffect =>
     Effect.gen(function* () {
-      const { resource } = claims;
+      const folder = yield* folders.folderOf(resource.threadId);
+
+      if (Option.isNone(folder)) {
+        return refuse(404, "not_found", "This thread has no folder now.");
+      }
+
+      return yield* files.serve(folder.value, resource.path).pipe(
+        Effect.map((served) => {
+          const reply = threadFileReplyOf(served, claims.download);
+
+          return HttpServerResponse.uint8Array(served.bytes, {
+            status: 200,
+            contentType: reply.contentType,
+            headers: reply.headers,
+          });
+        }),
+        Effect.catchTag("FolderFileRefused", (failure) =>
+          Effect.succeed(fileRefusal(failure))
+        )
+      );
+    });
+
+  const serveAttachment = (
+    claims: AssetClaims,
+    resource: AttachmentResource
+  ): RouteEffect =>
+    Effect.gen(function* () {
       const found = presentOf(yield* stateOf(resource.attachmentId));
 
       if (
@@ -535,9 +662,13 @@ export const makeAttachmentRoutes = Effect.gen(function* () {
 
       const claims = verified.success;
 
-      return claims._tag === "Asset"
-        ? yield* serveAttachment(claims)
-        : refuse(404, "not_found", "This is not an asset address.");
+      if (claims._tag !== "Asset") {
+        return refuse(404, "not_found", "This is not an asset address.");
+      }
+
+      return claims.resource._tag === "Attachment"
+        ? yield* serveAttachment(claims, claims.resource)
+        : yield* serveThreadFile(claims, claims.resource);
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("could not serve an asset", cause).pipe(

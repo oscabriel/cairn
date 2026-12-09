@@ -11,6 +11,7 @@ import { makeAuthRoutes } from "./AuthRoutes.ts";
 import { makeCommandRoutes } from "./CommandRoutes.ts";
 import { makeDomainRoutes } from "./DomainRoutes.ts";
 import { makeExecutorRoutes } from "./ExecutorRoutes.ts";
+import { makeFileRoutes } from "./FileRoutes.ts";
 import { makeFolderRoutes } from "./FolderRoutes.ts";
 import {
   hostAllowed,
@@ -96,6 +97,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makePeerRoutes,
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,
+    yield* makeFileRoutes,
     ...(yield* makeAttachmentRoutes),
     yield* makeStaticRoutes,
   ]);

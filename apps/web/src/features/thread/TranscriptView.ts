@@ -18,7 +18,7 @@ import type { StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import { chatMarkdown } from "./ChatMarkdown.ts";
-import type { MarkdownActions } from "./ChatMarkdown.ts";
+import type { FileLinkActions, MarkdownActions } from "./ChatMarkdown.ts";
 import { formatBytes } from "./ImageFit.ts";
 import {
   formatElapsed,
@@ -64,6 +64,7 @@ export interface RowContext<Msg> {
   readonly onOpenUrlImage: (url: string, alt: string) => Msg;
   readonly onOpenThread: (threadId: string) => Msg;
   readonly onOpenAttachment: (attachmentId: AttachmentId) => Msg;
+  readonly files: Option.Option<FileLinkActions<Msg>>;
 }
 
 export interface RowSlots<Msg, R> {
@@ -107,6 +108,7 @@ const markdownActions = <Msg>(
   onCopy: context.onCopy,
   onToggleWrap: context.onToggleWrap,
   onOpenImage: context.onOpenUrlImage,
+  files: context.files,
 });
 
 const copyButton = <Msg>(
@@ -1230,7 +1232,18 @@ const setKey = (
   ...candidates: ReadonlyArray<string>
 ) => candidates.map((key) => (keys.has(key) ? "1" : "0")).join("");
 
+const folderRevision = <Msg>(context: RowContext<Msg>): string =>
+  Option.match(context.files, {
+    onNone: () => "",
+    onSome: (files) => files.folder.root,
+  });
+
 export const rowRevision = <Msg>(
+  row: TimelineRow,
+  context: RowContext<Msg>
+): string => `${folderRevision(context)}|${contentRevision(row, context)}`;
+
+const contentRevision = <Msg>(
   row: TimelineRow,
   context: RowContext<Msg>
 ): string => {

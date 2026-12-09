@@ -17,6 +17,10 @@ import {
   tableMarkdown,
 } from "../src/features/thread/ChatMarkdown.ts";
 import {
+  FileTarget,
+  formatPosition,
+} from "../src/features/thread/FileLinks.ts";
+import {
   highlight,
   HIGHLIGHT_CACHE_LIMIT,
   highlightCacheSize,
@@ -27,24 +31,30 @@ const HostMessage = UiSchema.TaggedEnum({
   Copied: { key: Schema.String, text: Schema.String },
   Wrapped: { key: Schema.String },
   OpenedImage: { url: Schema.String, alt: Schema.String },
+  OpenedFile: { target: FileTarget },
 });
 
 type HostMessage = typeof HostMessage.Type;
 
 const MarkdownHost = Html.component({
   name: "MarkdownHost",
-  props: Schema.Struct({ text: Schema.String }),
+  props: Schema.Struct({
+    text: Schema.String,
+    root: Schema.Option(Schema.String),
+  }),
   model: Schema.Struct({
     copied: Schema.Option(Schema.String),
     wrapped: Schema.Array(Schema.String),
+    opened: Schema.Option(FileTarget),
   }),
   message: HostMessage,
 }).make({
-  init: () => ({ copied: Option.none(), wrapped: [] }),
+  init: () => ({ copied: Option.none(), wrapped: [], opened: Option.none() }),
   update: {
     Copied: ($, { key }) => $.evolve({ copied: Option.some(key) }),
     Wrapped: ($, { key }) => $.evolve({ wrapped: [...$.model.wrapped, key] }),
     OpenedImage: ($) => $.model,
+    OpenedFile: ($, { target }) => $.evolve({ opened: Option.some(target) }),
   },
   view: (h, model) =>
     h.div.children(
@@ -58,9 +68,15 @@ const MarkdownHost = Html.component({
           onCopy: (key, text) => HostMessage.Copied({ key, text }),
           onToggleWrap: (key) => HostMessage.Wrapped({ key }),
           onOpenImage: (url, alt) => HostMessage.OpenedImage({ url, alt }),
+          files: Option.map(h.props.root, (root) => ({
+            folder: { root, baseDir: "" },
+            onOpen: (target: FileTarget) => HostMessage.OpenedFile({ target }),
+          })),
         },
         false
-      )
+      ),
+      Option.isSome(model.opened) &&
+        h.output.children(formatPosition(model.opened.value))
     ),
 });
 
@@ -131,6 +147,7 @@ describe("chat markdown", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(MarkdownHost, {
         text: "Run this:\n\n```bash\npnpm check\n```",
+        root: Option.none(),
       });
 
       s.expect(Locator.attr("data-slot", "code-block"))
@@ -148,6 +165,7 @@ describe("chat markdown", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(MarkdownHost, {
         text: "> [!TIP]\n> Mulch keeps the soil damp.",
+        root: Option.none(),
       });
 
       s.expect(Locator.attr("data-slot", "markdown-alert"))
@@ -170,6 +188,7 @@ describe("chat markdown", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(MarkdownHost, {
         text: "![South bed](https://plots.example/beds.png)",
+        root: Option.none(),
       });
 
       s.expect(HtmlLocator.role("img", { name: "South bed" }))
@@ -178,6 +197,39 @@ describe("chat markdown", () => {
         .toHaveText("South bedplots.example")
         .expect(Locator.attr("href", "https://plots.example/beds.png"))
         .toExist();
+    })
+  );
+
+  it.effect("shows file references inside the folder as chips", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(MarkdownHost, {
+        text: "Edit `beds/south.ts:12`, read [the plan](docs/plan.md), skip `../shed/saw.ts` and [this](/etc/passwd).",
+        root: Option.some("/home/gardener/garden"),
+      });
+
+      s.expect(Locator.attr("data-slot", "file-link"))
+        .toHaveCount(2)
+        .expect(Locator.attr("data-file-reference", "true"))
+        .toHaveText("../shed/saw.ts")
+        .expect(Locator.tag("a"))
+        .toBeAbsent()
+        .click(HtmlLocator.role("button", { name: "Open beds/south.ts:12" }))
+        .expect(Locator.tag("output"))
+        .toHaveText("beds/south.ts:12");
+    })
+  );
+
+  it.effect("names repeated files by their parent folders", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(MarkdownHost, {
+        text: "Compare `north/index.ts` with `south/index.ts`.",
+        root: Option.some("/home/gardener/garden"),
+      });
+
+      s.expect(HtmlLocator.role("button", { name: "Open north/index.ts" }))
+        .toHaveText("index.tsnorth")
+        .expect(HtmlLocator.role("button", { name: "Open south/index.ts" }))
+        .toHaveText("index.tssouth");
     })
   );
 });

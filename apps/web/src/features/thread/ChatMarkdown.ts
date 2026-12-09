@@ -1,4 +1,4 @@
-import { Option } from "effect";
+import { Match, Option } from "effect";
 import type { View } from "effect/ui";
 import { Markdown, MarkdownParser } from "effect/ui/html";
 import type { Html } from "effect/ui/html";
@@ -6,9 +6,30 @@ import type { Html } from "effect/ui/html";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
+import {
+  basenameOf,
+  formatPosition,
+  inlineCodeCandidate,
+  isLabelOf,
+  linkDestinationCandidate,
+  parentSuffixes,
+  resolveInFolder,
+  rewriteFileLinks,
+} from "./FileLinks.ts";
+import type {
+  FileFolder,
+  FilePosition,
+  FileTarget,
+  ResolvedLink,
+} from "./FileLinks.ts";
 import { recentCache } from "./RecentCache.ts";
 import { highlight, languageOf } from "./SyntaxHighlight.ts";
 import type { HighlightLine } from "./SyntaxHighlight.ts";
+
+export interface FileLinkActions<Msg> {
+  readonly folder: FileFolder;
+  readonly onOpen: (target: FileTarget) => Msg;
+}
 
 export interface MarkdownActions<Msg> {
   readonly scope: string;
@@ -17,6 +38,7 @@ export interface MarkdownActions<Msg> {
   readonly onCopy: (key: string, text: string) => Msg;
   readonly onToggleWrap: (key: string) => Msg;
   readonly onOpenImage: (url: string, alt: string) => Msg;
+  readonly files: Option.Option<FileLinkActions<Msg>>;
 }
 
 export const PARSE_CACHE_LIMIT = 200;
@@ -130,7 +152,9 @@ const alertOf = (block: Markdown.Block): Markdown.Block => {
 
 export const parseChatMarkdown = (text: string): Markdown.Document =>
   parseCache.get(text, () => {
-    const parsed = MarkdownParser.parseMarkdownLenient(text, { islands: {} });
+    const parsed = MarkdownParser.parseMarkdownLenient(rewriteFileLinks(text), {
+      islands: {},
+    });
 
     return { blocks: parsed.document.blocks.map(alertOf) };
   });
@@ -215,7 +239,7 @@ export const highlightedLines = <Msg>(
       )
   );
 
-const toolbarButton = <Msg>(
+export const toolbarButton = <Msg>(
   h: Html.H<Msg>,
   label: string,
   icon: IconName,
@@ -438,6 +462,102 @@ const imageView = <Msg>(
   );
 };
 
+const NO_CANDIDATES: ReadonlyArray<FilePosition> = [];
+
+const candidatesIn = (
+  content: ReadonlyArray<Markdown.Inline>
+): ReadonlyArray<FilePosition> =>
+  content.flatMap((inline) =>
+    Match.valueTags(inline, {
+      InlineCode: ({ value }) => Option.toArray(inlineCodeCandidate(value)),
+      Link: (link): ReadonlyArray<FilePosition> => [
+        ...Option.toArray(linkDestinationCandidate(link.url)),
+        ...candidatesIn(link.content),
+      ],
+      Emphasis: (inner) => candidatesIn(inner.content),
+      Strong: (inner) => candidatesIn(inner.content),
+      Strikethrough: (inner) => candidatesIn(inner.content),
+      Text: () => NO_CANDIDATES,
+      HardBreak: () => NO_CANDIDATES,
+      Image: () => NO_CANDIDATES,
+    })
+  );
+
+const candidatesOf = (block: Markdown.Block): ReadonlyArray<FilePosition> =>
+  Match.valueTags(block, {
+    Paragraph: ({ content }) => candidatesIn(content),
+    Heading: ({ content }) => candidatesIn(content),
+    Blockquote: ({ blocks }) => blocks.flatMap(candidatesOf),
+    Island: ({ blocks }) => blocks.flatMap(candidatesOf),
+    List: ({ items }) =>
+      items.flatMap((item) => item.blocks.flatMap(candidatesOf)),
+    Table: ({ bodyRows, headerRow }) =>
+      [headerRow, ...bodyRows].flatMap((row) =>
+        row.cells.flatMap((cell) => candidatesIn(cell.content))
+      ),
+    CodeBlock: () => NO_CANDIDATES,
+    ThematicBreak: () => NO_CANDIDATES,
+  });
+
+const suffixCache = recentCache<ReadonlyMap<string, string>>(PARSE_CACHE_LIMIT);
+
+export const fileSuffixesOf = (
+  text: string,
+  folder: FileFolder
+): ReadonlyMap<string, string> =>
+  suffixCache.get(`${folder.root}\0${folder.baseDir}\0${text}`, () =>
+    parentSuffixes([
+      ...new Set(
+        parseChatMarkdown(text)
+          .blocks.flatMap(candidatesOf)
+          .flatMap((position) =>
+            Option.toArray(resolveInFolder(position, folder))
+          )
+          .filter((resolved) => resolved.target.path !== "")
+          .map((resolved) => resolved.target.path)
+      ),
+    ])
+  );
+
+export const fileChip = <Msg>(
+  h: Html.H<Msg>,
+  resolved: ResolvedLink,
+  files: FileLinkActions<Msg>,
+  suffixes: ReadonlyMap<string, string>
+) => {
+  const { target } = resolved;
+  const name = basenameOf(target.path, files.folder.root);
+  const suffix = Option.fromUndefinedOr(suffixes.get(target.path));
+  const shown = formatPosition({
+    ...target,
+    path: target.path === "" ? name : target.path,
+  });
+
+  return h.button
+    .attrs({
+      type: "button",
+      title: shown,
+      "aria-label": `Open ${shown}`,
+      "data-slot": "file-link",
+      "data-kind": resolved.isFolder ? "folder" : "file",
+    })
+    .class(classNames("file-chip", FOCUS_RING))
+    .on("click", files.onOpen(target))
+    .children(
+      Icon(h, resolved.isFolder ? "Folder" : "File", "small"),
+      h.span.class("file-chip-name").children(name),
+      Option.isSome(suffix) &&
+        h.span.class("file-chip-parent").children(suffix.value),
+      Option.isSome(target.line) &&
+        h.span.class("file-chip-line").children(
+          `:${String(target.line.value)}${Option.match(target.column, {
+            onNone: () => "",
+            onSome: (column) => `:${String(column)}`,
+          })}`
+        )
+    );
+};
+
 export const chatMarkdown = <Msg>(
   h: Html.H<Msg>,
   text: string,
@@ -445,6 +565,11 @@ export const chatMarkdown = <Msg>(
   streaming: boolean
 ) => {
   const document = parseChatMarkdown(text);
+  const { files } = actions;
+  const suffixes = Option.match(files, {
+    onNone: (): ReadonlyMap<string, string> => new Map(),
+    onSome: (shown) => fileSuffixesOf(text, shown.folder),
+  });
   let tables = 0;
 
   return Markdown.view(h, document, {
@@ -463,20 +588,54 @@ export const chatMarkdown = <Msg>(
 
         return tableView(inner, table, headerRow, bodyRows, key, actions);
       },
-      Link: (inner, link, content) =>
-        inner.a
+      Link: (inner, link, content) => {
+        const candidate = Option.flatMap(files, () =>
+          linkDestinationCandidate(link.url)
+        );
+
+        if (Option.isSome(candidate) && Option.isSome(files)) {
+          return Option.match(
+            resolveInFolder(candidate.value, files.value.folder),
+            {
+              onNone: () => inner.span.children(content),
+              onSome: (resolved) =>
+                isLabelOf(inlineText(link.content), resolved.target)
+                  ? fileChip(inner, resolved, files.value, suffixes)
+                  : inner.span
+                      .class("file-link-labeled")
+                      .children(
+                        content,
+                        fileChip(inner, resolved, files.value, suffixes)
+                      ),
+            }
+          );
+        }
+
+        return inner.a
           .attrs({
             href: link.url,
             title: Option.getOrUndefined(link.title),
             target: "_blank",
             rel: "noopener noreferrer",
           })
-          .children(content),
+          .children(content);
+      },
       Image: (inner, image) => imageView(inner, image, actions),
-      InlineCode: (inner, code) =>
-        isFileReference(code.value)
+      InlineCode: (inner, code) => {
+        const resolved = Option.flatMap(files, (shown) =>
+          Option.flatMap(inlineCodeCandidate(code.value), (position) =>
+            resolveInFolder(position, shown.folder)
+          )
+        );
+
+        if (Option.isSome(resolved) && Option.isSome(files)) {
+          return fileChip(inner, resolved.value, files.value, suffixes);
+        }
+
+        return isFileReference(code.value)
           ? inner.code.attr("data-file-reference", "true").children(code.value)
-          : inner.code.children(code.value),
+          : inner.code.children(code.value);
+      },
       ListItem: (inner, item, blocks) =>
         Option.isSome(item.checked)
           ? inner.li

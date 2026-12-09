@@ -96,6 +96,12 @@ _Avoid_: session, chat
 
 **Goal panel**: The panel the goal chip opens: the objective, the progress line, and each criterion with its state, the judge that decides it and the verdict's evidence. Only a criterion the user judges offers Met and Not met, which send `goal.mark`; the state changes only when the verdict writer records it. A column beside the chat column from 1,024 px, which leaves the chat in use; below, a modal sheet (a dialog).
 
+**File link**: A path a reply names, shown as a chip that opens it in the file preview panel: a Markdown link to a path (`file://`, `path:line`, `path:line:col` or `#L10`), or inline code that holds a slash or a line ("`src/a.ts:12`"). It shows the file's name, its parent folders when two links in the reply share a name, and its line; the full path is its title. It resolves against the thread's folder, and one that leaves the folder stays plain text. Code blocks and inline code spans are never read for links.
+
+**Thread's folder**: The folder a thread's files are read from: its workspace path, or the project's root for a project checkout that names none. The brain reads, lists and searches only inside it, follows no link out of it and refuses special files.
+
+**File preview panel**: The panel a file link opens beside the chat (a column from 1,024 px; below, a sheet), in place of the work or goal panel: the path as breadcrumbs, copy actions (path, full path, `path:line`, contents), a wrap toggle, and the file. Source shows highlighted with line numbers and scrolls to the asked line; Markdown and CSV or TSV show rendered or as source, a Markdown file's own links opening in the panel; an image opens in the lightbox; a PDF or an HTML page loads from a signed asset URL, the page in a sandbox that runs scripts but never as Cairn's origin; a folder lists its entries to walk. It shows the first 1 MiB of a text file and says when a path is binary, missing or outside the thread's folder. Escape or Close closes it.
+
 **Asked its parent**: A subagent row's state while the child's question is with its parent's model, so the user is not asked yet and nothing above it lights.
 
 **Subagent anchor**: The background task a parent owns for each child. It owns the child's conversation, so the parent's run is never held open by its children.
@@ -426,7 +432,7 @@ _Avoid_: reviewer (alone), checker
 
 **Upload URL**: The one-shot, signed address a client posts one attachment's raw bytes to, with no bearer token. It expires after ten minutes and takes exactly the size it was asked for.
 
-**Signed asset URL**: A signed address (`/api/assets/<token>`) that serves one stored file, such as an attachment's original, prepared image or extracted text, with no bearer token, so an `<img>`, a frame or a download can load it. It expires after an hour, names the thread the file belongs to, and is signed with `asset-signing.key`.
+**Signed asset URL**: A signed address (`/api/assets/<token>`) that serves one stored file, such as an attachment's original, prepared image or extracted text, or an image, PDF or HTML file in a thread's folder, with no bearer token, so an `<img>`, a frame or a download can load it. It expires after an hour, names the thread the file belongs to, and is signed with `asset-signing.key`. A thread's file is checked against the thread's folder again when it is served.
 
 **Prepared image**: An uploaded image fitted to 1,568 px at upload time: the bytes the model receives.
 

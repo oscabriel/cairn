@@ -38,7 +38,7 @@ export const CONTENT_SECURITY_POLICY: string = [
   "manifest-src 'self'",
   "media-src 'none'",
   "object-src 'none'",
-  "frame-src 'none'",
+  ["frame-src", "'self'", "http:", "https:"].join(" "),
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",

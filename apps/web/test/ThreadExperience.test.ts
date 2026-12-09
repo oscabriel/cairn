@@ -9,6 +9,10 @@ import {
   ComposerNoDeps,
 } from "../src/features/thread/Composer.ts";
 import {
+  FilePreviewEvents,
+  FilePreviewPanelNoDeps,
+} from "../src/features/thread/FilePreviewPanel.ts";
+import {
   FocusInput,
   HighlightFind,
 } from "../src/features/thread/ThreadFindBar.ts";
@@ -128,6 +132,7 @@ const props = {
   keyboardScope: "page",
   overlayActive: false,
   isProjectThread: false,
+  projectRoot: Option.none(),
 } as const;
 
 const LIST_ID = "transcript-thread-garden";
@@ -193,6 +198,7 @@ const MODEL: ThreadViewModel = {
   menuOpen: false,
   renaming: Option.none(),
   autoLoadedAt: -1,
+  file: Option.none(),
 };
 
 const fold = Locator.attr("data-slot", "turn-fold");
@@ -225,6 +231,47 @@ const keyContext = (
   props: { ...props, keyboardScope, overlayActive },
   apple: false,
   focused: () => null,
+});
+
+const FILE_ITEMS: ReadonlyArray<TranscriptItem> = [
+  ITEMS[0] ?? item(1, "user", []),
+  item(2, "assistant", [
+    {
+      role: "assistant",
+      stopReason: "stop",
+      timestamp: STARTED + 1000,
+      content: [
+        { type: "text", text: "The bed sizes are in `beds/south.ts:12`." },
+      ],
+    },
+  ]),
+];
+
+const fileTranscript = applyEvent(
+  emptyTranscript({ brainId: BRAIN_A, threadId: THREAD }),
+  {
+    _tag: "Snapshot",
+    window: {
+      entriesOffset: 0,
+      activeEntries: FILE_ITEMS.length,
+      items: FILE_ITEMS,
+    },
+  }
+);
+
+const filePanel = Locator.attr("data-panel", "file");
+
+const openedOnFiles = Effect.gen(function* () {
+  const s = yield* HtmlScene.make(ThreadViewNoDeps, {
+    ...props,
+    projectRoot: Option.some("/home/gardener/garden"),
+  });
+
+  return s
+    .loaded("detail", detailOf(threadRecord()))
+    .loaded("goal", NO_GOAL)
+    .loaded("transcript", fileTranscript)
+    .expectMount(ObserveList({ id: LIST_ID }));
 });
 
 describe("the thread experience", () => {
@@ -459,4 +506,50 @@ describe("thread keys", () => {
       canRenameThread(props, Option.some(threadRecord({ archived: true })))
     ).toBeFalsy();
   });
+
+  it.effect(
+    "opens a file from a reply in the panel and closes it on Escape",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openedOnFiles;
+
+        s.expect(filePanel)
+          .toBeAbsent()
+          .click(HtmlLocator.role("button", { name: "Open beds/south.ts:12" }))
+          .expect(filePanel)
+          .toExist()
+          .fireDocument("keydown", { key: "Escape" })
+          .expect(filePanel)
+          .toBeAbsent();
+      })
+  );
+
+  it.effect("follows the panel to another path and closes when it asks", () =>
+    Effect.gen(function* () {
+      const s = yield* openedOnFiles;
+      const key = `${THREAD}:beds/south.ts`;
+
+      s.click(HtmlLocator.role("button", { name: "Open beds/south.ts:12" }))
+        .childEmit(
+          FilePreviewPanelNoDeps,
+          key,
+          FilePreviewEvents.Opened({
+            target: {
+              path: "beds",
+              line: Option.none(),
+              column: Option.none(),
+            },
+          })
+        )
+        .expect(Locator.attr("data-panel", "file"))
+        .toExist()
+        .childEmit(
+          FilePreviewPanelNoDeps,
+          `${THREAD}:beds`,
+          FilePreviewEvents.Closed()
+        )
+        .expect(filePanel)
+        .toBeAbsent();
+    })
+  );
 });

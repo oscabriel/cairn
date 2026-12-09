@@ -81,6 +81,7 @@ const threadProps = {
   keyboardScope: "page",
   overlayActive: false,
   isProjectThread: false,
+  projectRoot: Option.none(),
 } as const;
 
 const TRANSCRIPT_LIST = ObserveList({ id: "transcript-thread-garden" });

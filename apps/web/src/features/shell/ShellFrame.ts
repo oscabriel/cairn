@@ -159,6 +159,19 @@ export const projectOfThread = (
       )
   );
 
+export const projectRootOf = (
+  sidebar: ShellSidebar,
+  threadId: ThreadId
+): Option.Option<string> =>
+  Option.flatMap(projectOfThread(sidebar, threadId), (projectId) =>
+    Option.map(
+      Option.fromNullishOr(
+        sidebar.projects.find((project) => project.projectId === projectId)
+      ),
+      (project): string => project.root
+    )
+  );
+
 export const activeProjectOf = (
   sidebar: ShellSidebar,
   route: Route,
@@ -645,6 +658,9 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
           keyboardScope: "page",
           overlayActive: props.overlay !== "none",
           isProjectThread: isProjectThread(threadId),
+          projectRoot: Option.flatMap(sidebar, (shown) =>
+            projectRootOf(shown, threadId)
+          ),
         },
         onEmit: onThreadEvents,
       });
@@ -774,6 +790,9 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 keyboardScope: "overlay",
                 overlayActive: true,
                 isProjectThread: false,
+                projectRoot: Option.flatMap(sidebar, (shown) =>
+                  projectRootOf(shown, threadId)
+                ),
               },
               onEmit: onThreadEvents,
             }),

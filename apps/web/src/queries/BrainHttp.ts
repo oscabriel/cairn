@@ -21,9 +21,11 @@ import {
   ConnectedProvider,
   ConnectProviderRequest,
   CreateRepoRequest,
+  DirectoryListing,
   ExecutorLinked,
   ExecutorLinkRequest,
   ExecutorStatus,
+  FileRead,
   FolderListing,
   IssuedCode,
   IssuedTicket,
@@ -32,6 +34,7 @@ import {
   PairedDevice,
   PairingCodeRequest,
   PairRequest,
+  PathSearchResult,
   PeerLinkRequest,
   ProviderMethods,
   RefreshProviderRequest,
@@ -80,6 +83,9 @@ export const BrainOperation = Schema.Literals([
   "createUploadUrl",
   "attachmentStatus",
   "mintAssetUrl",
+  "readFile",
+  "listDirectory",
+  "searchPaths",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -168,6 +174,26 @@ const commandsPath = (scope: CommandScope): string =>
   scope._tag === "Thread"
     ? threadPath(scope.threadId, "commands")
     : `/api/projects/${encodeURIComponent(scope.projectId)}/commands`;
+
+export const filePath = (
+  threadId: ThreadId,
+  action: "read" | "list",
+  path: string
+): string =>
+  `${threadPath(threadId, `files/${action}`)}?path=${encodeURIComponent(path)}`;
+
+export const pathSearchPath = (
+  scope: CommandScope,
+  query: string,
+  limit: number
+): string => {
+  const base =
+    scope._tag === "Thread"
+      ? threadPath(scope.threadId, "files/search")
+      : `/api/projects/${encodeURIComponent(scope.projectId)}/files/search`;
+
+  return `${base}?q=${encodeURIComponent(query)}&limit=${String(limit)}`;
+};
 
 const authorized = (
   request: HttpClientRequest.HttpClientRequest,
@@ -313,6 +339,22 @@ export class BrainHttp extends Context.Service<
       threadId: ThreadId,
       page: HistoryPage
     ): Effect.Effect<TranscriptWindow, BrainRequestFailed>;
+    readFile(
+      target: BrainTarget,
+      threadId: ThreadId,
+      path: string
+    ): Effect.Effect<FileRead, BrainRequestFailed>;
+    listDirectory(
+      target: BrainTarget,
+      threadId: ThreadId,
+      path: string
+    ): Effect.Effect<DirectoryListing, BrainRequestFailed>;
+    searchPaths(
+      target: BrainTarget,
+      scope: CommandScope,
+      query: string,
+      limit: number
+    ): Effect.Effect<PathSearchResult, BrainRequestFailed>;
     fetchTranscriptImage(
       target: BrainTarget,
       threadId: ThreadId,
@@ -677,6 +719,27 @@ export class BrainHttp extends Context.Service<
               ),
             };
           }
+        ),
+        readFile: Effect.fn("BrainHttp.readFile")((target, threadId, path) =>
+          get("readFile", target, filePath(threadId, "read", path), FileRead)
+        ),
+        listDirectory: Effect.fn("BrainHttp.listDirectory")(
+          (target, threadId, path) =>
+            get(
+              "listDirectory",
+              target,
+              filePath(threadId, "list", path),
+              DirectoryListing
+            )
+        ),
+        searchPaths: Effect.fn("BrainHttp.searchPaths")(
+          (target, scope, query, limit) =>
+            get(
+              "searchPaths",
+              target,
+              pathSearchPath(scope, query, limit),
+              PathSearchResult
+            )
         ),
         fetchTranscriptHistory: Effect.fn("BrainHttp.fetchTranscriptHistory")(
           (target, threadId, page) =>

@@ -82,6 +82,9 @@ import {
 } from "./rim/WorkflowBridge.ts";
 import { DOMAIN_PATH } from "./routes/DomainRoutes.ts";
 import { makeRouter } from "./routes/Router.ts";
+import { FolderFiles } from "./workspace/FolderFiles.ts";
+import { PathSearch } from "./workspace/PathSearch.ts";
+import { ThreadFolders } from "./workspace/ThreadFolders.ts";
 
 export type StoreKind = "sqlite" | "memory";
 
@@ -282,6 +285,10 @@ const httpLayer = Layer.unwrap(
         return yield* router(yield* HttpServerRequest.HttpServerRequest);
       })
     )
+  )
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(FolderFiles.layer, PathSearch.layer, ThreadFolders.layer)
   )
 );
 

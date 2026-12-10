@@ -1,5 +1,14 @@
 import { BrainId, DeviceId } from "@cairn/domain/Ids";
-import { Effect, Layer, Option, Queue, Redacted } from "effect";
+import {
+  Array as Arr,
+  Deferred,
+  Effect,
+  Latch,
+  Layer,
+  Option,
+  Queue,
+  Redacted,
+} from "effect";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import type { Socket } from "effect/socket";
 
@@ -20,6 +29,20 @@ export interface FakeServer {
   reachable: boolean;
   tickets: number;
   readonly history: Array<unknown>;
+  readonly routes: Array<RouteAnswer>;
+  readonly holds: Map<string, Hold>;
+}
+
+export type RouteAnswer = (request: SeenRequest) => Option.Option<Response>;
+
+interface Hold {
+  readonly arrived: Deferred.Deferred<SeenRequest>;
+  readonly released: Latch.Latch;
+}
+
+export interface HeldReply {
+  readonly arrived: Effect.Effect<SeenRequest>;
+  readonly release: Effect.Effect<void>;
 }
 
 export interface SeenRequest {
@@ -49,6 +72,8 @@ export const serverOf = (host: string, name: string, token: string) => {
     reachable: true,
     tickets: 0,
     history: [],
+    routes: [],
+    holds: new Map(),
   };
 
   return server;
@@ -70,11 +95,66 @@ const json = (status: number, body: unknown) => Response.json(body, { status });
 
 const UNAUTHENTICATED = json(401, { code: "unauthenticated" });
 
+const admits = (server: FakeServer, request: SeenRequest) =>
+  Option.contains(request.authorization, `Bearer ${server.token}`);
+
+export const jsonRoute =
+  (
+    server: FakeServer,
+    method: string,
+    path: string,
+    reply: (request: SeenRequest) => unknown,
+    status = 200
+  ): RouteAnswer =>
+  (request) => {
+    if (request.method !== method || request.path !== path) {
+      return Option.none();
+    }
+
+    return Option.some(
+      admits(server, request)
+        ? json(status, reply(request))
+        : UNAUTHENTICATED.clone()
+    );
+  };
+
+const holdKeyOf = (method: string, path: string) => `${method} ${path}`;
+
+export const holdReply = Effect.fn("FakeBrain.holdReply")(function* (
+  server: FakeServer,
+  method: string,
+  path: string
+) {
+  const key = holdKeyOf(method, path);
+  const hold: Hold = {
+    arrived: yield* Deferred.make<SeenRequest>(),
+    released: yield* Latch.make(false),
+  };
+
+  server.holds.set(key, hold);
+
+  const held: HeldReply = {
+    arrived: Deferred.await(hold.arrived),
+    release: Effect.gen(function* () {
+      if (server.holds.get(key) === hold) {
+        server.holds.delete(key);
+      }
+
+      yield* hold.released.open;
+    }),
+  };
+
+  return held;
+});
+
 const answer = (server: FakeServer, request: SeenRequest): Response => {
-  const admitted = Option.contains(
-    request.authorization,
-    `Bearer ${server.token}`
-  );
+  const registered = Arr.findFirst(server.routes, (route) => route(request));
+
+  if (Option.isSome(registered)) {
+    return registered.value;
+  }
+
+  const admitted = admits(server, request);
 
   if (request.method === "GET" && request.path === "/api/auth/descriptor") {
     return json(200, {
@@ -174,9 +254,22 @@ export const fakeHttpClient = (
       );
     }
 
-    return Effect.succeed(
-      HttpClientResponse.fromWeb(request, answer(server, seenRequest))
+    const hold = server.holds.get(
+      holdKeyOf(seenRequest.method, seenRequest.path)
     );
+
+    if (hold === undefined) {
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(request, answer(server, seenRequest))
+      );
+    }
+
+    return Effect.gen(function* () {
+      yield* Deferred.succeed(hold.arrived, seenRequest);
+      yield* hold.released.await;
+
+      return HttpClientResponse.fromWeb(request, answer(server, seenRequest));
+    });
   });
 
 type SocketListener = (event: Socket.WebSocketEvent) => void;

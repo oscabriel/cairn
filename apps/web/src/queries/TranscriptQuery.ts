@@ -7,7 +7,6 @@ import {
   Exit,
   Layer,
   Option,
-  Predicate,
   Queue,
   Ref,
   Schema,
@@ -76,10 +75,13 @@ export class TranscriptSocketSilent extends Schema.TaggedError<TranscriptSocketS
   { reason: Schema.Literals(["no_frames", "probe_unanswered"]) }
 ) {}
 
-const wentSilent = (cause: Cause.Cause<unknown>): boolean =>
-  Option.exists(Cause.findErrorOption(cause), (found) =>
-    Predicate.isTagged(found, "TranscriptSocketSilent")
-  );
+const SILENCE_NOTE: Readonly<Record<TranscriptSocketSilent["reason"], string>> =
+  {
+    no_frames:
+      "TranscriptQuery: the transcript socket carried no frame within the silence limit; dialing a replacement",
+    probe_unanswered:
+      "TranscriptQuery: the transcript socket did not answer a probe while the brain answers whoami; dialing a replacement",
+  };
 
 const decodeFrame = Schema.decodeUnknownOption(
   Schema.fromJsonString(TranscriptFrame)
@@ -185,24 +187,25 @@ const pumpFrames = (
 
     while (true) {
       const exit = yield* Effect.exit(
-        readFrames(socket, signals, failures, liveness)
+        readFrames(socket, signals, failures, liveness).pipe(
+          Effect.catchTag("TranscriptSocketSilent", (silent) =>
+            Effect.succeed(silent.reason)
+          )
+        )
       );
 
-      if (Exit.isFailure(exit) && closedUnauthorized(exit.cause)) {
+      if (Exit.isSuccess(exit)) {
+        yield* Effect.logDebug(SILENCE_NOTE[exit.value]);
+
+        continue;
+      }
+
+      if (closedUnauthorized(exit.cause)) {
         yield* Effect.logDebug(
           "TranscriptQuery: the brain refused this device; the transcript stops dialing"
         );
 
         return;
-      }
-
-      if (Exit.isFailure(exit) && wentSilent(exit.cause)) {
-        yield* Effect.logDebug(
-          "TranscriptQuery: the transcript socket went silent while the brain answers; dialing a replacement",
-          exit
-        );
-
-        continue;
       }
 
       yield* Effect.logDebug(

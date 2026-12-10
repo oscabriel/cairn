@@ -71,8 +71,8 @@ export const OPENING_RETRY_TIMES = 100;
 
 export const MODEL_CHANGE_RETRY_TIMES = 10;
 
-export const TranscriptHeartbeat = Context.Reference<Duration.Duration>(
-  "cairn/server/routes/TranscriptRoutes/TranscriptHeartbeat",
+export const HeartbeatInterval = Context.Reference<Duration.Duration>(
+  "cairn/server/routes/TranscriptRoutes/HeartbeatInterval",
   { defaultValue: () => Duration.seconds(15) }
 );
 
@@ -234,7 +234,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const pi = yield* PiHarness;
   const transcripts = yield* TranscriptStream;
   const random = yield* SecureRandom.SecureRandom;
-  const heartbeatEvery = yield* TranscriptHeartbeat;
+  const heartbeatEvery = yield* HeartbeatInterval;
 
   const guardThread = guardThreadWith(access);
 

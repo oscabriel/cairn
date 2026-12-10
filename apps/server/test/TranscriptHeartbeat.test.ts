@@ -9,7 +9,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, Option, Queue, Schema } from "effect";
 import type { Scope } from "effect";
 
-import { TranscriptHeartbeat } from "../src/routes/TranscriptRoutes.ts";
+import { HeartbeatInterval } from "../src/routes/TranscriptRoutes.ts";
 import {
   bearer,
   bootBrain,
@@ -181,7 +181,7 @@ const withBrain = <A, E>(
   Effect.gen(function* () {
     const dir = yield* tempDir(prefix);
     const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") }).pipe(
-      Effect.provideService(TranscriptHeartbeat, heartbeatEvery)
+      Effect.provideService(HeartbeatInterval, heartbeatEvery)
     );
 
     yield* Effect.addFinalizer(() => brain.stop);

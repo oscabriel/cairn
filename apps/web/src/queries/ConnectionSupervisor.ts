@@ -161,13 +161,14 @@ const targetOf = (
   token: Option.Option<Redacted.Redacted>
 ): BrainTarget => ({ baseUrl: entry.url, token });
 
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "[::1]"]);
+const isLoopbackHost = (hostname: string): boolean =>
+  hostname === "localhost" ||
+  hostname.endsWith(".localhost") ||
+  hostname === "127.0.0.1" ||
+  hostname === "[::1]";
 
-const isLoopback = (target: BrainTarget): boolean => {
-  const { hostname } = new URL(target.baseUrl);
-
-  return LOOPBACK_HOSTS.has(hostname) || hostname.startsWith("127.");
-};
+const isLoopback = (target: BrainTarget): boolean =>
+  isLoopbackHost(new URL(target.baseUrl).hostname);
 
 const isAuthProblem = (problem: ConnectionProblem): boolean =>
   problem === "unauthenticated" || problem === "forbidden";
@@ -177,6 +178,9 @@ const stateOfProblem = (problem: ConnectionProblem): ConnectionState =>
 
 const endsRecovery = (problem: ConnectionProblem): boolean =>
   problem === "brain_mismatch" || problem === "no_network";
+
+const waitingState = (problem: ConnectionProblem): ConnectionState =>
+  problem === "no_network" ? "offline" : "reconnecting";
 
 const isRecoverable = (connection: BrainConnection): boolean =>
   (connection.state === "offline" || connection.state === "reconnecting") &&
@@ -222,6 +226,7 @@ export class ConnectionSupervisor extends Context.Service<
         >();
       const connections = yield* SubscriptionRef.make<Connections>(new Map());
       const mounted = yield* Ref.make<ReadonlyMap<BrainId, Mounted>>(new Map());
+      const outages = yield* Ref.make<ReadonlyMap<BrainId, number>>(new Map());
       const recoveries = yield* FiberMap.make<BrainId>();
       const supervision = yield* Effect.scope;
       const wake = yield* ConnectionWake;
@@ -302,6 +307,25 @@ export class ConnectionSupervisor extends Context.Service<
       const unmount = (brainId: BrainId) =>
         Effect.flatMap(claim(brainId), ({ previous }) => closeScope(previous));
 
+      const outageSince = (brainId: BrainId, now: number) =>
+        Ref.modify(
+          outages,
+          (current): readonly [number, ReadonlyMap<BrainId, number>] => {
+            const since = current.get(brainId);
+
+            return since === undefined
+              ? [now, new Map([...current, [brainId, now]])]
+              : [since, current];
+          }
+        );
+
+      const endOutage = (brainId: BrainId) =>
+        Ref.update(
+          outages,
+          (current) =>
+            new Map([...current].filter(([known]) => known !== brainId))
+        );
+
       const withoutNetwork = (target: BrainTarget) =>
         Effect.map(network.online, (online) => !online && !isLoopback(target));
 
@@ -380,6 +404,7 @@ export class ConnectionSupervisor extends Context.Service<
         const before = yield* get(brainId);
         const { generation, previous } = yield* claim(brainId);
 
+        yield* endOutage(brainId);
         yield* closeScope(previous);
 
         const target = targetOf(entry, yield* catalog.tokenOf(brainId));
@@ -462,21 +487,26 @@ export class ConnectionSupervisor extends Context.Service<
         brainId: BrainId,
         immediate: boolean
       ): Effect.fn.Return<void> {
-        const started = yield* Clock.currentTimeMillis;
         const first = yield* get(brainId);
 
         if (Option.isNone(first)) {
           return;
         }
 
+        const started = yield* outageSince(
+          brainId,
+          yield* Clock.currentTimeMillis
+        );
         const wasLive =
           first.value.state === "live" || first.value.state === "reconnecting";
 
         if (first.value.state === "live") {
+          const problem = yield* blame(first.value.target, "unreachable");
+
           yield* publish({
             ...first.value,
-            state: "reconnecting",
-            problem: Option.some("unreachable"),
+            state: waitingState(problem),
+            problem: Option.some(problem),
           });
         }
 
@@ -503,6 +533,7 @@ export class ConnectionSupervisor extends Context.Service<
 
           if (answer._tag === "Answered") {
             if (fresh && Option.isSome(current.value.services)) {
+              yield* endOutage(brainId);
               yield* publish({
                 ...current.value,
                 target,
@@ -525,7 +556,7 @@ export class ConnectionSupervisor extends Context.Service<
             return;
           }
 
-          const keep = fresh && !endsRecovery(answer.problem);
+          const keep = fresh && answer.problem !== "brain_mismatch";
 
           if (!keep && Option.isSome(current.value.services)) {
             yield* unmount(brainId);
@@ -533,7 +564,7 @@ export class ConnectionSupervisor extends Context.Service<
 
           yield* publish({
             ...current.value,
-            state: keep && wasLive ? "reconnecting" : "offline",
+            state: keep && wasLive ? waitingState(answer.problem) : "offline",
             problem: Option.some(answer.problem),
             descriptor: Option.orElse(
               answer.descriptor,

@@ -282,6 +282,14 @@ const lineOf = (brainId: BrainId) =>
     })
   );
 
+const mountOf = (brainId: BrainId) =>
+  Effect.flatMap(ConnectionSupervisor, (supervisor) =>
+    Effect.map(
+      supervisor.get(brainId),
+      (connection) => Option.getOrThrow(connection).mount
+    )
+  );
+
 const reportNetwork = (device: Offline, online: boolean) =>
   Effect.andThen(
     Ref.set(device.online, online),
@@ -328,7 +336,7 @@ describe("the device's own network", () => {
   );
 
   it.effect(
-    "parks a live brain when the device loses its network, without asking it again",
+    "asks a live brain once when the device loses its network, then parks it without asking again",
     () =>
       offlineDevice((device) =>
         Effect.gen(function* () {
@@ -338,11 +346,15 @@ describe("the device's own network", () => {
           yield* supervisor.connectAll;
 
           const live = yield* lineOf(device.attic.brainId);
+          const askedLive = requestsTo(device.seen, device.attic);
 
           device.attic.reachable = false;
 
           yield* reportNetwork(device, false);
           yield* settle;
+
+          const dropped = yield* lineOf(device.attic.brainId);
+
           yield* advance(reconnectDelay(0));
 
           const parked = yield* lineOf(device.attic.brainId);
@@ -355,13 +367,106 @@ describe("the device's own network", () => {
           assert.deepStrictEqual(
             {
               live,
+              dropped,
               parked,
+              askedAtLoss: asked - askedLive,
+              released: yield* lineOf(device.attic.brainId),
               askedSince: requestsTo(device.seen, device.attic) - asked,
             },
             {
               live: ["live", Option.none(), true],
-              parked: ["offline", Option.some("no_network"), false],
+              dropped: ["offline", Option.some("no_network"), true],
+              parked: ["offline", Option.some("no_network"), true],
+              askedAtLoss: 1,
+              released: ["offline", Option.some("no_network"), false],
               askedSince: 0,
+            }
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "keeps the brain's services through a short loss of the device's network",
+    () =>
+      offlineDevice((device) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* Ref.set(device.online, true);
+          yield* supervisor.connectAll;
+
+          const before = yield* mountOf(device.attic.brainId);
+
+          device.attic.reachable = false;
+
+          yield* reportNetwork(device, false);
+          yield* settle;
+          yield* advance(Duration.seconds(2));
+
+          const parked = yield* lineOf(device.attic.brainId);
+
+          device.attic.reachable = true;
+
+          yield* reportNetwork(device, true);
+          yield* settle;
+
+          assert.deepStrictEqual(
+            {
+              parked,
+              back: yield* lineOf(device.attic.brainId),
+              sameMount: (yield* mountOf(device.attic.brainId)) === before,
+            },
+            {
+              parked: ["offline", Option.some("no_network"), true],
+              back: ["live", Option.none(), true],
+              sameMount: true,
+            }
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "mounts fresh services after a long loss of the device's network, however often the device wakes",
+    () =>
+      offlineDevice((device) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* Ref.set(device.online, true);
+          yield* supervisor.connectAll;
+
+          const before = yield* mountOf(device.attic.brainId);
+
+          device.attic.reachable = false;
+
+          yield* reportNetwork(device, false);
+          yield* settle;
+
+          for (const _ of [1, 2, 3, 4]) {
+            yield* advance(Duration.seconds(10));
+            yield* reportNetwork(device, false);
+            yield* settle;
+          }
+
+          const parked = yield* lineOf(device.attic.brainId);
+
+          device.attic.reachable = true;
+
+          yield* reportNetwork(device, true);
+          yield* settle;
+
+          assert.deepStrictEqual(
+            {
+              parked,
+              back: yield* lineOf(device.attic.brainId),
+              freshMount: (yield* mountOf(device.attic.brainId)) > before,
+            },
+            {
+              parked: ["offline", Option.some("no_network"), false],
+              back: ["live", Option.none(), true],
+              freshMount: true,
             }
           );
         })

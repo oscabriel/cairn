@@ -1,4 +1,5 @@
-import { AccountId, BrainId, ProjectId } from "@cairn/domain/Ids";
+import { AccountId, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { ModelSpec, NonNegativeInt, Title } from "@cairn/domain/Types";
 import type {
   ProjectRow,
   ShellSidebar,
@@ -71,7 +72,16 @@ import {
 import { ConnectionSupervisor } from "../src/queries/ConnectionSupervisor.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
-import { BRAIN_A, BRAIN_B, RECEIPT, viewOf } from "./Fixtures.ts";
+import {
+  BRAIN_A,
+  BRAIN_B,
+  brainSettings,
+  KIMI,
+  launchModelOf,
+  RECEIPT,
+  SONNET,
+  viewOf,
+} from "./Fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 const textbox = (name: string) => HtmlLocator.role("textbox", { name });
@@ -1179,5 +1189,95 @@ describe("pairing against fake brains", () => {
         assert.strictEqual(mismatch.reason, "brain_mismatch");
       })
     )
+  );
+});
+
+const scratchRow = (model: Option.Option<ModelSpec>): ProjectRow => ({
+  ...projectRow("project-scratch", "Scratch", false),
+  isScratch: true,
+  topLevel: Option.toArray(
+    Option.map(model, (spec) => ({
+      threadId: ThreadId.make("thread-scratch-old"),
+      title: Option.some(Title.make("Scratch")),
+      model: Option.some(spec),
+      relation: Option.none(),
+      run: {
+        activity: "idle" as const,
+        runId: Option.none(),
+        errorClass: Option.none(),
+        startedAt: Option.none(),
+        endedAt: Option.none(),
+      },
+      resting: false,
+      pendingRequests: NonNegativeInt.make(0),
+      goal: Option.none(),
+    }))
+  ),
+});
+
+const scratchModelOnStart = (
+  row: ProjectRow,
+  settings: ReturnType<typeof brainSettings>
+) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ShellFrameNoDeps, {
+      ...shellProps(BRAIN_A, [ATTIC]),
+      overlay: "scratch" as const,
+    });
+
+    s.loaded("sidebar", sidebarOf([row], 0))
+      .loaded("settings", viewOf(settings))
+      .click(button(row.topLevel.length > 0 ? "Clear" : "Start scratch thread"))
+      .resolve(MintId, "scratch-new")
+      .expectExact(CairnUi.LaunchScratchThread);
+
+    const model = launchModelOf(s.pending[0]?.command.args);
+
+    s.resolve(CairnUi.LaunchScratchThread, RECEIPT);
+
+    return { s, model };
+  });
+
+describe("the scratch thread", () => {
+  it.effect(
+    "starts on the last used model, keeps the old scratch thread's model when it is still offered, and explains when there is none",
+    () =>
+      Effect.gen(function* () {
+        const first = yield* scratchModelOnStart(
+          scratchRow(Option.none()),
+          brainSettings()
+        );
+
+        assert.deepStrictEqual(first.model, Option.some(SONNET));
+
+        const kept = yield* scratchModelOnStart(
+          scratchRow(Option.some(KIMI)),
+          brainSettings()
+        );
+
+        assert.deepStrictEqual(kept.model, Option.some(KIMI));
+
+        const gone = yield* scratchModelOnStart(
+          scratchRow(Option.some(ModelSpec.make("openrouter/gone"))),
+          brainSettings()
+        );
+
+        assert.deepStrictEqual(gone.model, Option.some(SONNET));
+
+        const s = yield* HtmlScene.make(ShellFrameNoDeps, {
+          ...shellProps(BRAIN_A, [ATTIC]),
+          overlay: "scratch" as const,
+        });
+
+        s.loaded("sidebar", sidebarOf([scratchRow(Option.none())], 0))
+          .loaded("settings", viewOf(brainSettings({}, [])))
+          .click(button("Start scratch thread"))
+          .resolve(MintId, "scratch-new")
+          .expectNone()
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText(
+            "No provider is connected. Connect one in Settings to choose a model."
+          );
+      })
   );
 });

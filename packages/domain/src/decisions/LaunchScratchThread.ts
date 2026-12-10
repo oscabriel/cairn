@@ -8,18 +8,21 @@ import {
   ProjectRemovedError,
   ProjectThreadConflict,
 } from "../aggregates/Project.ts";
+import { Settings } from "../aggregates/Settings.ts";
 import {
   InvalidBudget,
   InvalidModeCeiling,
+  launchWithModel,
   LaunchRequested,
   LaunchSpec,
+  ModelRequired,
   Thread,
   ThreadExists,
   topLevelLaunch,
 } from "../aggregates/Thread.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandBrainWide } from "../CommandAccess.ts";
-import { ProjectId, ThreadId } from "../Ids.ts";
+import { BRAIN_KEY, ProjectId, ThreadId } from "../Ids.ts";
 
 export class LaunchScratchThread extends Domain.Command(
   "LaunchScratchThread",
@@ -34,30 +37,33 @@ export class LaunchScratchThread extends Domain.Command(
       ThreadExists,
       InvalidModeCeiling,
       InvalidBudget,
+      ModelRequired,
       Forbidden,
     ],
   },
   {
     description:
-      "Launch a scratch thread in the scratch project. A folder project's top-level threads come only from its first launch or a refresh, so it refuses any other project.",
+      "Launch a scratch thread in the scratch project, on the model it names or else the last used model, refused when there is neither. A folder project's top-level threads come only from its first launch or a refresh, so it refuses any other project.",
   }
 ) {}
 
 interface LaunchScratchThreadReads {
   readonly project: Domain.Decision.Read<typeof Project>;
   readonly thread: Domain.Decision.Read<typeof Thread>;
+  readonly settings: Domain.Decision.Read<typeof Settings>;
 }
 
 export class LaunchScratchThreadDecision extends Domain.Decision(
   LaunchScratchThread,
   {
-    reads: { project: Project, thread: Thread },
+    reads: { project: Project, thread: Thread, settings: Settings },
     keyOf: (command) => ({
       project: command.projectId,
       thread: command.threadId,
+      settings: BRAIN_KEY,
     }),
     decide: Effect.fn("LaunchScratchThread.decide")(function* (
-      { project, thread }: LaunchScratchThreadReads,
+      { project, thread, settings }: LaunchScratchThreadReads,
       command: LaunchScratchThread
     ) {
       yield* commandBrainWide();
@@ -79,7 +85,17 @@ export class LaunchScratchThreadDecision extends Domain.Decision(
         return yield* new ThreadExists({ threadId: command.threadId });
       }
 
-      const requested = topLevelLaunch(command.projectId, command.launch);
+      const launch = launchWithModel(
+        command.threadId,
+        command.launch,
+        settings.state.lastUsedModel
+      );
+
+      if (launch instanceof ModelRequired) {
+        return yield* launch;
+      }
+
+      const requested = topLevelLaunch(command.projectId, launch);
 
       return requested._tag === "LaunchRequested"
         ? [thread.record(requested)]

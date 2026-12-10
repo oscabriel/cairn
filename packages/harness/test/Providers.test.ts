@@ -561,21 +561,22 @@ describe("ProviderRegistry and ModelCatalogPort", () => {
     }).pipe(Effect.scoped)
   );
 
-  it.effect("refuses a model its account has not enabled", () =>
-    Effect.gen(function* () {
-      const { registry } = yield* openRegistry(
-        goSetup({ enabledModels: [ModelSpec.make("opencode-go/gpt-6-sol")] })
-      );
+  it.effect(
+    "runs every model in its provider's list, whichever models its account names",
+    () =>
+      Effect.gen(function* () {
+        const { registry } = yield* openRegistry(
+          goSetup({ enabledModels: [ModelSpec.make("opencode-go/gpt-6-sol")] })
+        );
 
-      assert.strictEqual(
-        yield* refusalOf(registry, "opencode-go/gpt-6-luna"),
-        "not_enabled"
-      );
+        const luna = yield* registry.resolve("opencode-go/gpt-6-luna");
+        const sol = yield* registry.resolve("opencode-go/gpt-6-sol:low");
 
-      const sol = yield* registry.resolve("opencode-go/gpt-6-sol:low");
-
-      assert.strictEqual(sol.model.id, "gpt-6-sol");
-    }).pipe(Effect.scoped)
+        assert.deepStrictEqual(
+          [luna.model.id, sol.model.id],
+          ["gpt-6-luna", "gpt-6-sol"]
+        );
+      }).pipe(Effect.scoped)
   );
 
   it.effect("refuses a subscription token stored for Anthropic", () =>
@@ -706,25 +707,40 @@ describe("ProviderRegistry and ModelCatalogPort", () => {
       }).pipe(Effect.scoped)
   );
 
-  it.effect("lists runnable models without the unusable ones", () =>
-    Effect.gen(function* () {
-      const { registry } = yield* openRegistry({
-        records: [
-          record(
-            "acct_go",
-            connected("opencode-go", {
-              enabledModels: [ModelSpec.make("opencode-go/gpt-6-luna")],
-            })
-          ),
-        ],
-        secrets: [["acct_go", apiKey(GO_KEY)]],
-        extra: [goFaux().provider],
-      });
+  it.effect(
+    "lists every model of a usable provider whichever models its account names, and none of an unusable one",
+    () =>
+      Effect.gen(function* () {
+        const named = {
+          enabledModels: [ModelSpec.make("opencode-go/gpt-6-luna")],
+        };
+        const usable = yield* openRegistry({
+          records: [record("acct_go", connected("opencode-go", named))],
+          secrets: [["acct_go", apiKey(GO_KEY)]],
+          extra: [goFaux().provider],
+        });
+        const failing = yield* openRegistry({
+          records: [
+            record(
+              "acct_go",
+              connected("opencode-go", { ...named, health: "failing" })
+            ),
+          ],
+          secrets: [["acct_go", apiKey(GO_KEY)]],
+          extra: [goFaux().provider],
+        });
 
-      assert.deepStrictEqual(yield* registry.runnable, [
-        ModelSpec.make("opencode-go/gpt-6-luna"),
-      ]);
-    }).pipe(Effect.scoped)
+        assert.deepStrictEqual(
+          [yield* usable.registry.runnable, yield* failing.registry.runnable],
+          [
+            [
+              ModelSpec.make("opencode-go/gpt-6-luna"),
+              ModelSpec.make("opencode-go/gpt-6-sol"),
+            ],
+            [],
+          ]
+        );
+      }).pipe(Effect.scoped)
   );
 
   it.effect(
@@ -760,12 +776,9 @@ describe("ProviderRegistry and ModelCatalogPort", () => {
         assert.strictEqual(resolved.model.baseUrl, "http://127.0.0.1:8080/v1");
         assert.deepStrictEqual(yield* registry.runnable, [
           ModelSpec.make("openai-compatible/shed-small"),
+          ModelSpec.make("openai-compatible/shed-large"),
           ModelSpec.make("openai-compatible/team/shed-tuned:8b"),
         ]);
-        assert.strictEqual(
-          yield* refusalOf(registry, "openai-compatible/shed-large"),
-          "not_enabled"
-        );
       }).pipe(Effect.scoped)
   );
 

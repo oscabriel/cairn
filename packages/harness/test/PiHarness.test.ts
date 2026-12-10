@@ -243,6 +243,86 @@ describe("PiHarness", () => {
       }).pipe(Effect.scoped)
   );
 
+  it.effect(
+    "refuses to open a thread with no model of its own or its parent's",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_no_model");
+
+        const refused = yield* Effect.flip(
+          pi.createConversation({
+            ...specOf(threadId, kit.dir),
+            model: Option.none(),
+          })
+        );
+        const opened = yield* Effect.flip(pi.conversationOf(threadId));
+
+        assert.deepStrictEqual(
+          [refused._tag, opened._tag],
+          ["NoModelConfigured", "ThreadNotOpen"]
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "refuses a message or a steer to a conversation with no model, before anything is admitted",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_lost_model");
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        const conversationId = yield* pi.conversationOf(threadId);
+        yield* durable("clear-model", async (context) => {
+          const handle = await pi.harness.conversation(conversationId, context);
+
+          await handle?.configure(
+            { model: null, thinkingLevel: null },
+            context
+          );
+        });
+
+        const sent = yield* Effect.flip(
+          pi.submitTurn({
+            threadId,
+            requestId: request("req_lost"),
+            kind: "follow_up",
+            text: Option.some("hello"),
+            attachments: [],
+          })
+        );
+        const steered = yield* Effect.flip(
+          pi.steer({
+            threadId,
+            requestId: request("req_steer"),
+            text: "now",
+            attachments: [],
+          })
+        );
+        const inspection = yield* pi.inspect;
+
+        assert.deepStrictEqual(
+          {
+            sent: sent._tag,
+            steered: steered._tag,
+            entries: visibleKinds(yield* pi.readEntries(threadId)),
+            submissions: inspection.submissions.length,
+            asked: kit.faux.state.callCount,
+          },
+          {
+            sent: "NoModelConfigured",
+            steered: "NoModelConfigured",
+            entries: [],
+            submissions: 0,
+            asked: 0,
+          }
+        );
+      }).pipe(Effect.scoped)
+  );
+
   it.effect("compacts a conversation into a summary entry", () =>
     Effect.gen(function* () {
       const kit = yield* startKit({

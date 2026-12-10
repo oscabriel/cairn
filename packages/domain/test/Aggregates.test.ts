@@ -118,11 +118,18 @@ import {
   DEFAULT_BRIDGE_SLOT_CAP,
   ExecutorLinked,
   ExecutorUnlinked,
+  FavoriteModelAdded,
+  FavoriteModelRemoved,
   InvalidSettings,
+  LastUsedModelRecorded,
   LinkExecutor,
   MAX_BRIDGE_SLOT_CAP,
+  MAX_FAVORITE_MODELS,
+  RecordLastUsedModel,
   SetAllowedOrigins,
+  SetFavoriteModel,
   Settings,
+  SettingsState,
   SettingsUpdated,
   UnlinkExecutor,
   UpdateSettings,
@@ -135,6 +142,7 @@ import {
   InvalidModeCeiling,
   MarkLaunched,
   ModelChanged,
+  ModelRequired,
   PermissionsChanged,
   RecordRunState,
   RenameThread,
@@ -293,6 +301,7 @@ const p1 = Project.ref(P1);
 const scratchProject = Project.ref(SCRATCH);
 const t1 = Thread.ref(T1);
 const t2 = Thread.ref(T2);
+const settings = Settings.ref(BRAIN_KEY);
 
 const addP1 = new AddProject({
   projectId: P1,
@@ -498,6 +507,7 @@ describe(Thread, () => {
           launchRequestedBy(launchT1),
           new ThreadLaunched({ workspace: checkout })
         ),
+        committed(settings, new LastUsedModelRecorded({ model: SONNET })),
         Story.state(t1, (thread) => {
           expect(thread._tag).toBe("Thread");
           expect(thread._tag === "Thread" && thread.run.activity).toBe("idle");
@@ -711,24 +721,62 @@ describe(Thread, () => {
   );
 
   it.effect(
-    "changes a thread's model, and clears it back to the default model",
+    "changes a thread's model to another model and remembers it as the last used model",
     () =>
       story(
         asDevice,
         Story.given(t1, ...t1Launched),
-        Story.when(new SetModel({ threadId: T1, model: Option.some(SONNET) })),
-        committed(t1, new ModelChanged({ model: Option.some(SONNET) })),
+        Story.when(new SetModel({ threadId: T1, model: SONNET })),
+        committed(t1),
+        Story.when(new SetModel({ threadId: T1, model: HAIKU })),
+        committed(t1, new ModelChanged({ model: Option.some(HAIKU) })),
+        committed(settings, new LastUsedModelRecorded({ model: HAIKU })),
         Story.state(t1, (thread) => {
           expect(thread._tag === "Thread" && thread.model).toStrictEqual(
-            Option.some(SONNET)
+            Option.some(HAIKU)
           );
         }),
-        Story.when(new SetModel({ threadId: T1, model: Option.some(SONNET) })),
-        committed(t1),
-        Story.when(new SetModel({ threadId: T1, model: Option.none() })),
-        committed(t1, new ModelChanged({ model: Option.none() })),
-        Story.when(new SetModel({ threadId: T2, model: Option.some(SONNET) })),
+        Story.when(new SetModel({ threadId: T2, model: SONNET })),
         Story.rejected(new ThreadNotFound({ threadId: T2 }))
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "refuses a top-level launch that names no model, and lets a child inherit its parent's",
+    () =>
+      story(
+        asSystemActor,
+        Story.when(requestLaunch(T1, P1, launchSpec({ model: Option.none() }))),
+        Story.rejected(new ModelRequired({ threadId: T1 })),
+        committed(t1),
+        Story.when(
+          requestLaunch(
+            T2,
+            P1,
+            launchSpec({ model: Option.none() }),
+            Option.some({
+              parentThreadId: T1,
+              rootThreadId: T1,
+              relation: "workflow_node",
+            })
+          )
+        ),
+        committed(
+          t2,
+          launchRequestedBy(
+            requestLaunch(
+              T2,
+              P1,
+              launchSpec({ model: Option.none() }),
+              Option.some({
+                parentThreadId: T1,
+                rootThreadId: T1,
+                relation: "workflow_node",
+              })
+            )
+          ),
+          new ThreadLaunched({ workspace: checkout })
+        )
       ).pipe(withFrozenClock)
   );
 
@@ -1359,12 +1407,21 @@ describe(PeerBrain, () => {
   );
 });
 
-const settings = Settings.ref(BRAIN_KEY);
+const SONNET_HIGH = ModelSpec.make(`${SONNET}:high`);
+
+const manyModels = Array.from({ length: MAX_FAVORITE_MODELS }, (_, index) =>
+  ModelSpec.make(`openrouter/model-${index}`)
+);
+
+const StoredSettingsJson = Schema.toCodecJson(SettingsState);
+
+const decodeStoredSettings = Schema.decodeUnknownSync(StoredSettingsJson);
+
+const encodeStoredSettings = Schema.encodeSync(StoredSettingsJson);
 
 const coreSettings = (overrides: Partial<CoreSettings> = {}): CoreSettings => ({
   brainId: Option.none(),
   name: Option.none(),
-  defaultModel: Option.none(),
   titleModel: Option.none(),
   judgeModel: Option.none(),
   defaultBudget: NO_LIMIT_BUDGET,
@@ -1379,7 +1436,6 @@ const updateSettings = (
   new UpdateSettings({
     brainId: Option.none(),
     name: Option.none(),
-    defaultModel: Option.none(),
     titleModel: Option.none(),
     judgeModel: Option.none(),
     defaultBudget: Option.none(),
@@ -1398,7 +1454,6 @@ describe(Settings, () => {
           new UpdateSettings({
             brainId: Option.some(SELF),
             name: Option.some(Option.some("Home server")),
-            defaultModel: Option.some(Option.some(SONNET)),
             titleModel: Option.some(Option.some(HAIKU)),
             judgeModel: Option.some(Option.some(OPUS)),
             defaultBudget: Option.none(),
@@ -1412,7 +1467,6 @@ describe(Settings, () => {
             settings: coreSettings({
               brainId: Option.some(SELF),
               name: Option.some("Home server"),
-              defaultModel: Option.some(SONNET),
               titleModel: Option.some(HAIKU),
               judgeModel: Option.some(OPUS),
               bridgeEnabled: true,
@@ -1424,7 +1478,6 @@ describe(Settings, () => {
           new UpdateSettings({
             brainId: Option.none(),
             name: Option.none(),
-            defaultModel: Option.none(),
             titleModel: Option.some(Option.none()),
             judgeModel: Option.some(Option.none()),
             defaultBudget: Option.some(budgetOf(Option.some(500))),
@@ -1438,7 +1491,6 @@ describe(Settings, () => {
             settings: coreSettings({
               brainId: Option.some(SELF),
               name: Option.some("Home server"),
-              defaultModel: Option.some(SONNET),
               defaultBudget: budgetOf(Option.some(500)),
               bridgeEnabled: true,
               bridgeSlotCap: 1,
@@ -1448,7 +1500,7 @@ describe(Settings, () => {
         Story.state(settings, (state) => {
           expect(state.titleModel).toStrictEqual(Option.none());
           expect(state.judgeModel).toStrictEqual(Option.none());
-          expect(state.defaultModel).toStrictEqual(Option.some(SONNET));
+          expect(state.lastUsedModel).toStrictEqual(Option.none());
           expect(state.bridgeSlotCap).toBe(1);
         })
       ).pipe(withFrozenClock)
@@ -1481,10 +1533,6 @@ describe(Settings, () => {
       Story.when(updateSettings({ name: Option.some(Option.some("  ")) })),
       Story.rejected(new InvalidSettings({ field: "name" })),
       Story.when(
-        updateSettings({ defaultModel: Option.some(Option.some("@coder")) })
-      ),
-      Story.rejected(new InvalidSettings({ field: "defaultModel" })),
-      Story.when(
         updateSettings({ titleModel: Option.some(Option.some("no-slash")) })
       ),
       Story.rejected(new InvalidSettings({ field: "titleModel" })),
@@ -1506,6 +1554,169 @@ describe(Settings, () => {
       Story.state(settings, { bridgeSlotCap: DEFAULT_BRIDGE_SLOT_CAP })
     ).pipe(withFrozenClock)
   );
+
+  it.effect(
+    "records the last used model once per change, thinking level and all",
+    () =>
+      story(
+        Story.when(new RecordLastUsedModel({ model: SONNET })),
+        committed(settings, new LastUsedModelRecorded({ model: SONNET })),
+        Story.when(new RecordLastUsedModel({ model: SONNET })),
+        committed(settings),
+        Story.when(new RecordLastUsedModel({ model: SONNET_HIGH })),
+        committed(settings, new LastUsedModelRecorded({ model: SONNET_HIGH })),
+        Story.state(settings, (state) => {
+          expect(state.lastUsedModel).toStrictEqual(Option.some(SONNET_HIGH));
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "takes the default model an update kept as the last used model, until a newer model is recorded",
+    () =>
+      story(
+        asDevice,
+        Story.given(
+          settings,
+          new SettingsUpdated({
+            settings: {
+              ...coreSettings({ titleModel: Option.some(HAIKU) }),
+              defaultModel: Option.some(SONNET_HIGH),
+            },
+          })
+        ),
+        Story.state(settings, (state) => {
+          expect([state.lastUsedModel, state.titleModel]).toStrictEqual([
+            Option.some(SONNET_HIGH),
+            Option.some(HAIKU),
+          ]);
+          expect(Object.keys(state)).not.toContain("defaultModel");
+        }),
+        Story.when(updateSettings({ name: Option.some(Option.some("Desk")) })),
+        committed(
+          settings,
+          new SettingsUpdated({
+            settings: coreSettings({
+              name: Option.some("Desk"),
+              titleModel: Option.some(HAIKU),
+            }),
+          })
+        ),
+        Story.state(settings, (state) => {
+          expect(state.lastUsedModel).toStrictEqual(Option.some(SONNET_HIGH));
+        }),
+        Story.when(new RecordLastUsedModel({ model: OPUS })),
+        committed(settings, new LastUsedModelRecorded({ model: OPUS })),
+        Story.state(settings, (state) => {
+          expect(state.lastUsedModel).toStrictEqual(Option.some(OPUS));
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect("stars and unstars a model to the state asked for, once each", () =>
+    story(
+      asDevice,
+      Story.when(new SetFavoriteModel({ model: SONNET, favorite: true })),
+      committed(settings, new FavoriteModelAdded({ model: SONNET })),
+      Story.when(new SetFavoriteModel({ model: HAIKU, favorite: true })),
+      committed(settings, new FavoriteModelAdded({ model: HAIKU })),
+      Story.when(new SetFavoriteModel({ model: SONNET, favorite: true })),
+      committed(settings),
+      Story.state(settings, { favoriteModels: [SONNET, HAIKU] }),
+      Story.when(new SetFavoriteModel({ model: SONNET, favorite: false })),
+      committed(settings, new FavoriteModelRemoved({ model: SONNET })),
+      Story.when(new SetFavoriteModel({ model: SONNET, favorite: false })),
+      committed(settings),
+      Story.state(settings, { favoriteModels: [HAIKU] })
+    ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "refuses a favorite with a thinking level, a malformed one, one past the limit and a peer brain",
+    () =>
+      story(
+        asDevice,
+        Story.given(
+          settings,
+          ...manyModels.map((model) => new FavoriteModelAdded({ model }))
+        ),
+        Story.when(
+          new SetFavoriteModel({ model: SONNET_HIGH, favorite: true })
+        ),
+        Story.rejected(new InvalidSettings({ field: "favoriteModels" })),
+        Story.when(new SetFavoriteModel({ model: "no-slash", favorite: true })),
+        Story.rejected(new InvalidSettings({ field: "favoriteModels" })),
+        Story.when(new SetFavoriteModel({ model: SONNET, favorite: true })),
+        Story.rejected(new InvalidSettings({ field: "favoriteModels" })),
+        Story.when(
+          new SetFavoriteModel({
+            model: manyModels[0] ?? SONNET,
+            favorite: false,
+          })
+        ),
+        committed(
+          settings,
+          new FavoriteModelRemoved({ model: manyModels[0] ?? SONNET })
+        ),
+        Story.when(new SetFavoriteModel({ model: SONNET, favorite: true })),
+        committed(settings, new FavoriteModelAdded({ model: SONNET })),
+        asPeer,
+        Story.when(new SetFavoriteModel({ model: HAIKU, favorite: true })),
+        Story.rejected(new Forbidden({ reason: "peer_scope" }))
+      ).pipe(withFrozenClock)
+  );
+
+  it("reads a settings row kept with a default model as one with that last used model and no favorites", () => {
+    const keptBefore = {
+      brainId: "brain-self",
+      name: null,
+      defaultModel: SONNET_HIGH,
+      titleModel: HAIKU,
+      judgeModel: null,
+      defaultBudget: { maxListMicros: null, maxTokens: null, warnPercent: 80 },
+      bridgeEnabled: true,
+      bridgeSlotCap: 4,
+      executor: null,
+      allowedOrigins: [],
+    };
+    const stored = decodeStoredSettings(keptBefore);
+
+    expect({
+      lastUsedModel: stored.lastUsedModel,
+      favoriteModels: stored.favoriteModels,
+      titleModel: stored.titleModel,
+      bridgeEnabled: stored.bridgeEnabled,
+      encoded: encodeStoredSettings(stored),
+      recorded: decodeStoredSettings({
+        ...keptBefore,
+        lastUsedModel: OPUS,
+        favoriteModels: [HAIKU],
+      }).lastUsedModel,
+    }).toStrictEqual({
+      lastUsedModel: Option.some(SONNET_HIGH),
+      favoriteModels: [],
+      titleModel: Option.some(HAIKU),
+      bridgeEnabled: true,
+      encoded: {
+        brainId: "brain-self",
+        name: null,
+        titleModel: HAIKU,
+        judgeModel: null,
+        defaultBudget: {
+          maxListMicros: null,
+          maxTokens: null,
+          warnPercent: 80,
+        },
+        bridgeEnabled: true,
+        bridgeSlotCap: 4,
+        lastUsedModel: SONNET_HIGH,
+        favoriteModels: [],
+        executor: null,
+        allowedOrigins: [],
+      },
+      recorded: Option.some(OPUS),
+    });
+  });
 
   it.effect("links and unlinks Executor", () =>
     story(

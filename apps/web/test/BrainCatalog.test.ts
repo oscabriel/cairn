@@ -464,6 +464,7 @@ describe(ClientSettings, () => {
       chatWidth: "wide",
       composerCollapsed: true,
       fontScale: 1.2,
+      thinkingByModel: {},
     });
 
     assert.isFalse(root.classList.contains("dark"));

@@ -11,7 +11,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./Ids.ts";
-import { ModelRef, ThinkingLevel } from "./Models.ts";
+import { ThinkingLevel } from "./Models.ts";
 import { RuntimeMode, RuntimeRequestKind } from "./Policy.ts";
 import { SpendSummary } from "./Spend.ts";
 import { NO_SUBAGENTS, SubagentTally, ThreadLineage } from "./Subagents.ts";
@@ -27,7 +27,6 @@ export const ProjectShell = Schema.Struct({
   kind: Schema.Literals(["folder", "scratch"]),
   workspaceRoot: TrimmedNonEmptyString,
   repository: Schema.OptionFromNullOr(TrimmedNonEmptyString),
-  defaultModel: Schema.OptionFromNullOr(ModelRef),
   projectThreadId: added(Schema.OptionFromNullOr(ThreadId), null),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,

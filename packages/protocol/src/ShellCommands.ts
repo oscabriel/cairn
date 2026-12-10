@@ -8,7 +8,6 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./Ids.ts";
-import { ModelRef } from "./Models.ts";
 
 export const ProjectCreate = Schema.TaggedStruct("ProjectCreate", {
   commandId: CommandId,
@@ -20,7 +19,6 @@ export const ProjectUpdate = Schema.TaggedStruct("ProjectUpdate", {
   commandId: CommandId,
   projectId: ProjectId,
   title: Schema.OptionFromOptionalKey(DisplayText),
-  defaultModel: Schema.OptionFromOptionalKey(Schema.OptionFromNullOr(ModelRef)),
 });
 
 export const ProjectDelete = Schema.TaggedStruct("ProjectDelete", {

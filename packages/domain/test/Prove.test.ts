@@ -82,6 +82,15 @@ const broken = (report: Prove.Report) =>
       verdict._tag === "Unconfirmed"
   );
 
+const settingsVerdicts = {
+  UpdateSettings: "NotTranslated",
+  RecordLastUsedModel: "Bounded",
+  SetFavoriteModel: "NotTranslated",
+  LinkExecutor: "NotTranslated",
+  UnlinkExecutor: "Bounded",
+  SetAllowedOrigins: "NotTranslated",
+};
+
 describe("Prove.report on the aggregates", () => {
   it.live(
     "proves every Project invariant for every command",
@@ -183,12 +192,8 @@ describe("Prove.report on the aggregates", () => {
             },
           },
           settings: {
-            BridgeSlotCapInRange: {
-              UpdateSettings: "NotTranslated",
-              LinkExecutor: "NotTranslated",
-              UnlinkExecutor: "Proved",
-              SetAllowedOrigins: "NotTranslated",
-            },
+            BridgeSlotCapInRange: settingsVerdicts,
+            FavoriteModelsWithinMax: settingsVerdicts,
           },
         });
       }),

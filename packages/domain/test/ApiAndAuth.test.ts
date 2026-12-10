@@ -327,6 +327,7 @@ describe("DomainEffectUI.make(CairnApi)", () => {
         "UnarchiveThread",
         "RegisterAttachment",
         "ClaimAttachment",
+        "RecordLastUsedModel",
       ].filter((tag) => served.has(tag))
     ).toStrictEqual([]);
   });
@@ -348,7 +349,7 @@ describe("DomainEffectUI.make(CairnApi)", () => {
       served: served.filter((name) => !(name in ui)),
       commands: CairnApi.commands.length,
       layer: Layer.isLayer(ui.layer),
-    }).toStrictEqual({ served: [], commands: 34, layer: true });
+    }).toStrictEqual({ served: [], commands: 35, layer: true });
   });
 
   it("types each entry from the Api", () => {

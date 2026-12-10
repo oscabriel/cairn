@@ -10,12 +10,15 @@ import {
   ProjectThreadConflict,
   projectThreadConflict,
 } from "../aggregates/Project.ts";
+import { Settings } from "../aggregates/Settings.ts";
 import {
   archiveEvents,
   InvalidBudget,
   InvalidModeCeiling,
+  launchWithModel,
   LaunchRequested,
   LaunchSpec,
+  ModelRequired,
   StopRequested,
   Thread,
   ThreadArchived,
@@ -25,7 +28,7 @@ import {
 } from "../aggregates/Thread.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandBrainWide } from "../CommandAccess.ts";
-import { ProjectId, ThreadId } from "../Ids.ts";
+import { BRAIN_KEY, ProjectId, ThreadId } from "../Ids.ts";
 
 export class RefreshProjectThread extends Domain.Command(
   "RefreshProjectThread",
@@ -51,12 +54,13 @@ export class RefreshProjectThread extends Domain.Command(
       ThreadExists,
       InvalidModeCeiling,
       InvalidBudget,
+      ModelRequired,
       Forbidden,
     ],
   },
   {
     description:
-      "Replace a project's project thread: archive the one it names, launch the new one and move the mark, in one commit. Refused unless replaces names the current project thread.",
+      "Replace a project's project thread: archive the one it names, launch the new one (on the model it names, or else the last used model) and move the mark, in one commit. Refused unless replaces names the current project thread.",
   }
 ) {}
 
@@ -64,19 +68,26 @@ interface RefreshProjectThreadReads {
   readonly project: Domain.Decision.Read<typeof Project>;
   readonly oldThread: Domain.Decision.Read<typeof Thread>;
   readonly newThread: Domain.Decision.Read<typeof Thread>;
+  readonly settings: Domain.Decision.Read<typeof Settings>;
 }
 
 export class RefreshProjectThreadDecision extends Domain.Decision(
   RefreshProjectThread,
   {
-    reads: { project: Project, oldThread: Thread, newThread: Thread },
+    reads: {
+      project: Project,
+      oldThread: Thread,
+      newThread: Thread,
+      settings: Settings,
+    },
     keyOf: (command) => ({
       project: command.projectId,
       oldThread: command.replaces,
       newThread: command.threadId,
+      settings: BRAIN_KEY,
     }),
     decide: Effect.fn("RefreshProjectThread.decide")(function* (
-      { project, oldThread, newThread }: RefreshProjectThreadReads,
+      { project, oldThread, newThread, settings }: RefreshProjectThreadReads,
       command: RefreshProjectThread
     ) {
       yield* commandBrainWide();
@@ -100,7 +111,17 @@ export class RefreshProjectThreadDecision extends Domain.Decision(
         return yield* new ThreadExists({ threadId: command.threadId });
       }
 
-      const requested = topLevelLaunch(command.projectId, command.launch);
+      const launch = launchWithModel(
+        command.threadId,
+        command.launch,
+        settings.state.lastUsedModel
+      );
+
+      if (launch instanceof ModelRequired) {
+        return yield* launch;
+      }
+
+      const requested = topLevelLaunch(command.projectId, launch);
 
       if (requested._tag !== "LaunchRequested") {
         return yield* requested;

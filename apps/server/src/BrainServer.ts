@@ -62,7 +62,6 @@ import {
   BridgeShutdown,
   BridgeStopPortLive,
 } from "./ports/BridgeStopPortLive.ts";
-import { DefaultModelLive } from "./ports/DefaultModelLive.ts";
 import { DoneWhenPortLive } from "./ports/DoneWhenPortLive.ts";
 import { DoneWhenRegistry } from "./ports/DoneWhenRegistry.ts";
 import {
@@ -260,8 +259,7 @@ const harnessLayer = (options: BrainServerOptions) => {
     Layer.provide(
       Layer.mergeAll(
         harnessStoreLayer(options.harnessStore),
-        ProjectRoots.conversationCwd,
-        DefaultModelLive
+        ProjectRoots.conversationCwd
       )
     ),
     Layer.provideMerge(models)

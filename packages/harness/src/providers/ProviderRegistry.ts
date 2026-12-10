@@ -67,7 +67,6 @@ export const ModelRefusalReason = Schema.Literals([
   "unknown_provider",
   "no_account",
   "not_in_catalog",
-  "not_enabled",
   "no_credential",
   "refused_credential",
   "unhealthy",
@@ -93,7 +92,6 @@ export const UNAVAILABLE_REASON: {
   unknown_provider: "not_in_catalog",
   no_account: "not_in_catalog",
   not_in_catalog: "not_in_catalog",
-  not_enabled: "not_in_catalog",
   no_credential: "no_credential",
   refused_credential: "no_credential",
   unhealthy: "unhealthy",
@@ -109,7 +107,6 @@ const REFUSAL_TEXT: { readonly [K in ModelRefusalReason]: string } = {
   no_account:
     "names a provider with no connected account. Connect it in Settings.",
   not_in_catalog: "is not in its provider's model catalog.",
-  not_enabled: "is not enabled for its account. Enable it in Settings.",
   no_credential: "has no usable credential. Add one in Settings.",
   refused_credential:
     "has only a credential Cairn refuses (a Claude subscription token or an unmetered Anthropic key).",
@@ -286,12 +283,6 @@ export const endpointProvider = (
     ),
     api: openAICompletionsApi(),
   });
-
-const specKey = (parsed: ParsedModelSpec): string =>
-  `${parsed.provider}/${parsed.modelId}`;
-
-const enabledKeys = (account: ConnectedProvider): ReadonlySet<string> =>
-  new Set(account.enabledModels.map((spec) => spec.replace(LEVEL_SUFFIX, "")));
 
 const windowClosed = (account: ConnectedProvider, now: DateTime.Utc): boolean =>
   account.planWindows.some(
@@ -550,12 +541,6 @@ export class ProviderRegistry extends Context.Service<
 
         if (model === undefined) {
           return yield* refuse(input, "not_in_catalog");
-        }
-
-        const enabled = enabledKeys(account);
-
-        if (enabled.size > 0 && !enabled.has(specKey(parsed))) {
-          return yield* refuse(input, "not_enabled");
         }
 
         if (account.health === "failing") {

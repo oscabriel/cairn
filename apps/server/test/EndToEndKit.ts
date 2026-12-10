@@ -5,7 +5,7 @@ import { CairnApi } from "@cairn/domain/CairnApi";
 import { ModelSpec } from "@cairn/domain/Types";
 import { WorkflowNodes } from "@cairn/harness/codemode/Codemode";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
-import { DefaultModel, PiHarness } from "@cairn/harness/pi/PiHarness";
+import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import {
   createModels,
   fauxAssistantMessage,
@@ -65,7 +65,6 @@ export interface BrainOptions {
   readonly patch?: Partial<BrainSettingsPatch>;
   readonly faux?: boolean;
   readonly fauxModels?: ReadonlyArray<string>;
-  readonly defaultModel?: boolean;
 }
 
 const modelsOf = (faux: Option.Option<FauxProviderHandle>) => {
@@ -97,18 +96,7 @@ export const bootBrain = Effect.fnUntraced(function* (options: BrainOptions) {
     harnessModels: Option.some(modelsOf(faux)),
     bridge: false,
     agentDir: Option.none(),
-  }).pipe(
-    Layer.provide(
-      Layer.succeed(
-        DefaultModel,
-        Effect.succeed(
-          options.defaultModel === false
-            ? Option.none()
-            : Option.some(FAUX_MODEL)
-        )
-      )
-    )
-  );
+  });
   const context = yield* Layer.buildWithScope(brain, scope).pipe(
     Effect.tapCause(() => Scope.close(scope, Exit.void))
   );

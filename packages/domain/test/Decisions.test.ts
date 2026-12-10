@@ -29,11 +29,13 @@ import {
   ProjectThreadCleared,
   ProjectThreadConflict,
 } from "../src/aggregates/Project.ts";
+import { LastUsedModelRecorded, Settings } from "../src/aggregates/Settings.ts";
 import {
   BudgetUpdated,
   InvalidBudget,
   InvalidModeCeiling,
   LaunchRequested,
+  ModelRequired,
   PermissionsChanged,
   StopRequested,
   Thread,
@@ -89,15 +91,19 @@ import {
   deviceActor,
   peerActor,
   systemActor,
+  checkout,
   envelopeOf,
   GRANDCHILD,
+  HAIKU,
   goalCriteria,
   launchedHistory,
   launchRequestedBy,
   launchSpec,
   modelJudge,
+  OPUS,
   OTHER_HASH,
   P1,
+  P2,
   parentRoute,
   PEER,
   proposeWorkflow,
@@ -140,6 +146,9 @@ const t2 = Thread.ref(T2);
 const child = Thread.ref(CHILD);
 const a1 = Approval.ref(A1);
 const capacity = Capacity.ref(BRAIN_KEY);
+const settings = Settings.ref(BRAIN_KEY);
+
+const sonnetRecorded = new LastUsedModelRecorded({ model: SONNET });
 const w1 = Workflow.ref(W1);
 const goalT1 = Goal.ref(T1);
 
@@ -200,6 +209,7 @@ describe(RefreshProjectThread, () => {
             new ThreadLaunched({ workspace: launchSpec().workspace })
           ),
           committed(p1, boundTo(T2, Option.some(T1))),
+          committed(settings, sonnetRecorded),
           Story.state(p1, (project) => {
             expect(
               project._tag === "Active" && project.projectThreadId
@@ -236,7 +246,8 @@ describe(RefreshProjectThread, () => {
           t2Launch,
           new ThreadLaunched({ workspace: launchSpec().workspace })
         ),
-        committed(p1, boundTo(T2, Option.some(T1)))
+        committed(p1, boundTo(T2, Option.some(T1))),
+        committed(settings, sonnetRecorded)
       ).pipe(withFrozenClock)
   );
 
@@ -263,6 +274,7 @@ describe(RefreshProjectThread, () => {
           new ThreadLaunched({ workspace: launchSpec().workspace })
         ),
         committed(p1, boundTo(T2, Option.some(T1))),
+        committed(settings, sonnetRecorded),
         committed(
           a1,
           new ApprovalCancelled({ threadId: T1, reason: "run_stopped" })
@@ -402,6 +414,7 @@ describe(RefreshProjectThread, () => {
           new ThreadLaunched({ workspace: launchSpec().workspace })
         ),
         committed(p1, boundTo(T2, Option.some(T1))),
+        committed(settings, sonnetRecorded),
         Story.when(refresh(), { commandId: "refresh-1" }),
         committed(t1),
         committed(t2),
@@ -450,7 +463,7 @@ const childLaunch = (
     projectId: P1,
     lineage: Option.some(subagentOf(T1)),
     title: Option.some("Investigate"),
-    model: Option.none(),
+    model: Option.some(SONNET),
     workspace: worktree,
     origin: Option.none(),
     modeCeiling: "full-access",
@@ -491,6 +504,7 @@ describe(LaunchProjectThread, () => {
           new ThreadLaunched({ workspace: launchSpec().workspace })
         ),
         committed(p1, boundTo(T1, Option.none())),
+        committed(settings, sonnetRecorded),
         Story.when(
           new LaunchProjectThread({
             projectId: P1,
@@ -523,6 +537,120 @@ describe(LaunchProjectThread, () => {
   );
 });
 
+describe("a launch that names no model", () => {
+  const unnamed = launchSpec({ model: Option.none() });
+  const scratchUnnamed = launchSpec({
+    model: Option.none(),
+    workspace: scratchDir,
+  });
+  const haikuRecorded = new LastUsedModelRecorded({ model: HAIKU });
+
+  it.effect(
+    "starts a project, scratch or refreshed thread on the last used model, and keeps a named one",
+    () =>
+      story(
+        asDevice,
+        Story.given(settings, haikuRecorded),
+        Story.given(p1, p1Added),
+        Story.given(Project.ref(SCRATCH), scratchAdded),
+        Story.when(
+          new LaunchProjectThread({
+            projectId: P1,
+            threadId: T1,
+            launch: unnamed,
+          })
+        ),
+        committed(
+          t1,
+          launchRequestedBy(
+            requestLaunch(T1, P1, launchSpec({ model: Option.some(HAIKU) }))
+          ),
+          new ThreadLaunched({ workspace: checkout })
+        ),
+        committed(p1, boundTo(T1, Option.none())),
+        committed(settings),
+        Story.when(
+          new LaunchScratchThread({
+            projectId: SCRATCH,
+            threadId: T3,
+            launch: scratchUnnamed,
+          })
+        ),
+        committed(
+          Thread.ref(T3),
+          launchRequestedBy(
+            requestLaunch(
+              T3,
+              SCRATCH,
+              launchSpec({ model: Option.some(HAIKU), workspace: scratchDir })
+            )
+          ),
+          new ThreadLaunched({ workspace: scratchDir })
+        ),
+        committed(Project.ref(SCRATCH)),
+        Story.when(
+          refresh({ launch: launchSpec({ model: Option.some(OPUS) }) })
+        ),
+        committed(
+          t1,
+          new StopRequested({ subagents: "stop" }),
+          new WakeHeld({}),
+          new ThreadArchived({})
+        ),
+        committed(
+          t2,
+          launchRequestedBy(
+            requestLaunch(T2, P1, launchSpec({ model: Option.some(OPUS) }))
+          ),
+          new ThreadLaunched({ workspace: checkout })
+        ),
+        committed(p1, boundTo(T2, Option.some(T1))),
+        committed(settings, new LastUsedModelRecorded({ model: OPUS })),
+        Story.state(settings, (state) => {
+          expect(state.lastUsedModel).toStrictEqual(Option.some(OPUS));
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "refuses a project, scratch or refreshed thread when there is no last used model",
+    () =>
+      story(
+        asDevice,
+        Story.given(p1, p1Added, boundTo(T1, Option.none())),
+        Story.given(Project.ref(SCRATCH), scratchAdded),
+        Story.given(Project.ref(P2), p1Added),
+        Story.given(t1, ...launchedHistory(launchT1)),
+        Story.when(
+          new LaunchProjectThread({
+            projectId: P2,
+            threadId: T4,
+            launch: unnamed,
+          })
+        ),
+        Story.rejected(new ModelRequired({ threadId: T4 })),
+        Story.when(refresh({ launch: unnamed })),
+        Story.rejected(new ModelRequired({ threadId: T2 })),
+        Story.when(
+          new LaunchScratchThread({
+            projectId: SCRATCH,
+            threadId: T3,
+            launch: scratchUnnamed,
+          })
+        ),
+        Story.rejected(new ModelRequired({ threadId: T3 })),
+        committed(t1),
+        committed(t2),
+        committed(Thread.ref(T3)),
+        committed(Thread.ref(T4)),
+        committed(p1),
+        committed(Project.ref(P2)),
+        committed(settings),
+        Story.state(t1, { archived: false })
+      ).pipe(withFrozenClock)
+  );
+});
+
 describe(LaunchScratchThread, () => {
   it.effect(
     "launches a thread in a scratch project without marking it, and refuses a folder project",
@@ -546,6 +674,7 @@ describe(LaunchScratchThread, () => {
           new ThreadLaunched({ workspace: scratchDir })
         ),
         committed(Project.ref(SCRATCH)),
+        committed(settings, sonnetRecorded),
         Story.when(
           new LaunchScratchThread({
             projectId: P1,
@@ -710,6 +839,67 @@ describe(ApproveAndReserveSubagent, () => {
           ports.callsOf("Signal").map((call) => call.request.approvalId)
         ).toStrictEqual([]);
       })
+  );
+
+  it.effect(
+    "runs the child on the brief's model, else its parent's, else the last used model, and refuses it with none",
+    () => {
+      const modelless = requestLaunch(
+        T1,
+        P1,
+        launchSpec({ model: Option.none() })
+      );
+      const briefNaming = requestApproval(
+        A1,
+        T1,
+        brief({ model: Option.some(OPUS) })
+      );
+      const launchedModelless = [
+        launchRequestedBy(modelless),
+        new ThreadLaunched({ workspace: checkout }),
+      ] as const;
+
+      return Effect.all([
+        story(
+          asDevice,
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(a1, approvalRequestedBy(briefNaming)),
+          Story.when(go()),
+          committed(a1, answered(goAnswer())),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(
+            child,
+            childLaunch({ model: Option.some(OPUS) }),
+            new ThreadLaunched({ workspace: worktree })
+          )
+        ),
+        story(
+          asDevice,
+          Story.given(settings, new LastUsedModelRecorded({ model: HAIKU })),
+          Story.given(t1, ...launchedModelless),
+          Story.given(a1, approvalRequestedBy(briefRequest)),
+          Story.when(go()),
+          committed(a1, answered(goAnswer())),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(
+            child,
+            childLaunch({ model: Option.some(HAIKU) }),
+            new ThreadLaunched({ workspace: worktree })
+          )
+        ),
+        story(
+          asDevice,
+          Story.given(t1, ...launchedModelless),
+          Story.given(a1, approvalRequestedBy(briefRequest)),
+          Story.when(go()),
+          Story.rejected(new ModelRequired({ threadId: CHILD })),
+          committed(a1),
+          committed(capacity),
+          committed(child),
+          Story.state(a1, { status: "pending" })
+        ),
+      ]).pipe(withFrozenClock);
+    }
   );
 
   it.effect(

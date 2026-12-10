@@ -49,6 +49,7 @@ import {
   classNames,
   FEEDBACK_MOTION,
   FOCUS_RING,
+  HIT_TARGET,
   PRESS_FEEDBACK,
   TYPE,
   WEIGHT_MEDIUM,
@@ -73,7 +74,6 @@ import { CopyText, SaveClientSettings } from "../queries/ClientCommands.ts";
 
 export const SettingsField = Schema.Literals([
   "name",
-  "defaultModel",
   "titleModel",
   "judgeModel",
   "bridgeSlotCap",
@@ -97,13 +97,13 @@ export const IssuedPairing = Schema.Struct({
 export const SettingsPageMessage = UiSchema.TaggedEnum({
   UpdatedField: { field: SettingsField, text: Schema.String },
   PickedBrainModel: {
-    field: Schema.Literals(["defaultModel", "titleModel", "judgeModel"]),
+    field: Schema.Literals(["titleModel", "judgeModel"]),
     spec: Schema.Option(ModelSpec),
   },
   OpenedConnect: {},
   ClosedConnect: {},
   ConnectedProvider: { problem: Schema.Option(Schema.String) },
-  ToggledModel: { accountId: AccountId, model: ModelSpec },
+  ToggledFavorite: { model: ModelSpec, favorite: Schema.Boolean },
   UpdatedModelId: { accountId: AccountId, text: Schema.String },
   ClickedAddModel: { accountId: AccountId },
   ClickedRefreshModels: { accountId: AccountId },
@@ -228,26 +228,16 @@ const providerOf = (
     )
   );
 
-const handleToggleModel = SettingsPageDef.update(
-  "ToggledModel",
-  ($, { accountId, model }) => {
-    const provider = providerOf(settingsOf($.queries.settings), accountId);
-
-    if (Option.isNone(provider)) {
-      return $.model;
-    }
-
-    const enabled = provider.value.enabledModels;
-    const models = enabled.includes(model)
-      ? enabled.filter((shown) => shown !== model)
-      : [...enabled, model];
-
-    return $.run(
-      CairnUi.SetEnabledModels.make({ input: { accountId, models } }).pipe(
-        Command.match(done("Models saved."))
+const handleToggleFavorite = SettingsPageDef.update(
+  "ToggledFavorite",
+  ($, { model, favorite }) =>
+    $.run(
+      CairnUi.SetFavoriteModel.make({ input: { model, favorite } }).pipe(
+        Command.match(
+          done(favorite ? "Added to favorites." : "Removed from favorites.")
+        )
       )
-    );
-  }
+    )
 );
 
 const modelIdField = (accountId: AccountId): string => `modelId:${accountId}`;
@@ -280,16 +270,14 @@ const handleAddModel = SettingsPageDef.update(
       return $.evolve({ error: Option.some("That model is already listed.") });
     }
 
-    const kept =
-      provider.value.enabledModels.length > 0
-        ? provider.value.enabledModels
-        : provider.value.availableModels;
-
     return $.evolve({
       fields: (fields) => ({ ...fields, [modelIdField(accountId)]: "" }),
     }).run(
       CairnUi.SetEnabledModels.make({
-        input: { accountId, models: [...kept, model] },
+        input: {
+          accountId,
+          models: [...provider.value.enabledModels, model],
+        },
       }).pipe(Command.match(done("Model added.")))
     );
   }
@@ -498,7 +486,6 @@ const handleSaveBrain = SettingsPageDef.update("ClickedSaveBrain", ($) => {
         input: {
           ...NO_SETTINGS_CHANGE,
           name: field("name", current.name),
-          defaultModel: field("defaultModel", current.defaultModel),
           titleModel: field("titleModel", current.titleModel),
           judgeModel: field("judgeModel", current.judgeModel),
           bridgeSlotCap:
@@ -609,16 +596,15 @@ const HEALTH_STATUS: Readonly<Record<string, Status>> = {
 const healthOf = (health: string): Status =>
   HEALTH_STATUS[health] ?? { tone: "neutral", mark: "info", word: health };
 
-const providerModelRow = (
-  h: H,
-  accountId: AccountId,
-  model: ModelSpec,
-  enabled: boolean
-) => {
+const providerModelRow = (h: H, model: ModelSpec, favorite: boolean) => {
   const parsed = parseModelSpec(model);
 
   return h.div
     .key(model)
+    .attrs({
+      "data-slot": "provider-model",
+      "data-favorite": favorite ? "true" : "false",
+    })
     .class(
       "flex items-center justify-between gap-3 border-t border-stroke-1/60 py-2 first:border-t-0"
     )
@@ -639,30 +625,28 @@ const providerModelRow = (
       h.button
         .attrs({
           type: "button",
-          "aria-pressed": enabled ? "true" : "false",
-          "aria-label": model,
-          "data-slot": "model-toggle",
+          "aria-pressed": favorite ? "true" : "false",
+          "aria-label": favorite
+            ? `Remove ${model} from favorites`
+            : `Add ${model} to favorites`,
+          title: favorite ? "Remove from favorites" : "Add to favorites",
+          "data-star": model,
         })
         .class(
           classNames(
-            "relative h-5 w-9 shrink-0 cursor-pointer rounded-(--radius-round)",
+            "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-small) hover:bg-select-2",
             FOCUS_RING,
             FEEDBACK_MOTION,
             PRESS_FEEDBACK,
-            enabled ? "bg-tone-done" : "bg-select-3"
+            HIT_TARGET,
+            favorite ? "text-tone-waiting" : "text-ink-3 hover:text-ink-1"
           )
         )
-        .on("click", SettingsPageMessage.ToggledModel({ accountId, model }))
-        .children(
-          h.span
-            .attr("aria-hidden", "true")
-            .class(
-              classNames(
-                "pointer-events-none block size-4 rounded-(--radius-round) bg-white shadow-xs transition-transform duration-(--duration-feedback) ease-(--ease-motion)",
-                enabled ? "translate-x-[18px]" : "translate-x-[2px]"
-              )
-            )
+        .on(
+          "click",
+          SettingsPageMessage.ToggledFavorite({ model, favorite: !favorite })
         )
+        .children(Icon(h, favorite ? "StarFilled" : "Star", "regular"))
     );
 };
 
@@ -697,7 +681,12 @@ const addModelRow = (h: H, model: SettingsPageModel, line: ProviderLine) =>
       )
     );
 
-const providerLine = (h: H, model: SettingsPageModel, line: ProviderLine) =>
+const providerLine = (
+  h: H,
+  model: SettingsPageModel,
+  line: ProviderLine,
+  favorites: ReadonlySet<string>
+) =>
   Match.valueTags(line.account, {
     Absent: () => null,
     Disconnected: () => null,
@@ -764,12 +753,7 @@ const providerLine = (h: H, model: SettingsPageModel, line: ProviderLine) =>
               .class("flex flex-col ps-6")
               .children(
                 shownModelsOf(account).map((shown) =>
-                  providerModelRow(
-                    h,
-                    line.accountId,
-                    shown,
-                    account.enabledModels.includes(shown)
-                  )
+                  providerModelRow(h, shown, favorites.has(shown))
                 )
               ),
           isEndpointProvider(account.provider) && addModelRow(h, model, line)
@@ -1007,7 +991,7 @@ const NAV_ITEMS: ReadonlyArray<{
 const brainModelRow = (
   h: H,
   model: SettingsPageModel,
-  name: "defaultModel" | "titleModel" | "judgeModel",
+  name: "titleModel" | "judgeModel",
   label: string,
   hint: string,
   current: Option.Option<string>,
@@ -1076,7 +1060,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
           : Option.some("Provider connected."),
         error: problem,
       }),
-    ToggledModel: handleToggleModel,
+    ToggledFavorite: handleToggleFavorite,
     UpdatedModelId: ($, { accountId, text }) =>
       $.evolve({
         fields: (fields) => ({ ...fields, [modelIdField(accountId)]: text }),
@@ -1209,7 +1193,14 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                     "No providers yet. Connect one to give the brain models."
                   )
               : h.ul.children(
-                  connected.map((line) => providerLine(h, model, line))
+                  connected.map((line) =>
+                    providerLine(
+                      h,
+                      model,
+                      line,
+                      new Set(shown.settings.favoriteModels)
+                    )
+                  )
                 );
           },
         })
@@ -1442,7 +1433,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                 sectionHeader(
                   h,
                   "Brain settings",
-                  "Identity, default models, and bridge concurrency shared across devices."
+                  "Identity, title and judge models, and bridge concurrency shared across devices."
                 ),
                 press(
                   h,
@@ -1466,15 +1457,6 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                 h.div
                   .class("flex flex-col")
                   .children(
-                    brainModelRow(
-                      h,
-                      model,
-                      "defaultModel",
-                      "Default model",
-                      "Used when a project thread starts without choosing a model",
-                      current.defaultModel,
-                      false
-                    ),
                     brainModelRow(
                       h,
                       model,

@@ -69,7 +69,6 @@ export const seedSettings = Effect.fn("BootSeed.seedSettings")(function* (
             new UpdateSettings({
               brainId: Option.some(config.brainId),
               name: Option.some(Option.some(config.name)),
-              defaultModel: Option.none(),
               titleModel: Option.none(),
               judgeModel: Option.none(),
               defaultBudget: Option.none(),

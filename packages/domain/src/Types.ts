@@ -76,6 +76,11 @@ export type ModelSpec = typeof ModelSpec.Type;
 
 export const isValidModelSpec = Schema.is(ModelSpec);
 
+const THINKING_SUFFIX_PATTERN = /:(?:off|minimal|low|medium|high|xhigh|max)$/u;
+
+export const isBaseModelSpec = (spec: string): spec is ModelSpec =>
+  isValidModelSpec(spec) && !THINKING_SUFFIX_PATTERN.test(spec);
+
 export const PermissionMode = Schema.Literals([
   "approval-required",
   "auto-accept-edits",

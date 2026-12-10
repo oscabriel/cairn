@@ -38,6 +38,9 @@ import {
 import {
   AllowedOriginsUpdated,
   ExecutorLinked,
+  FavoriteModelAdded,
+  FavoriteModelRemoved,
+  LastUsedModelRecorded,
   Settings,
   SettingsUpdated,
 } from "../src/aggregates/Settings.ts";
@@ -127,6 +130,7 @@ import {
   SCRATCH,
   scratchDir,
   SELF,
+  SONNET,
   STORY_START,
   subagentOf,
   T1,
@@ -777,7 +781,6 @@ const weekWindow = {
 const coreSettings = {
   brainId: Option.some(SELF),
   name: Option.none(),
-  defaultModel: Option.none(),
   titleModel: Option.none(),
   judgeModel: Option.none(),
   defaultBudget: budgetOf(Option.some(9000)),
@@ -998,6 +1001,53 @@ describe(SettingsView, () => {
           view.peers.map((line) => line.peer._tag),
           phone?.device._tag === "Paired" && phone.device.hasPush,
         ]).toStrictEqual([["Unlinked"], false]);
+      })
+    ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "rebuilds the last used model from a default model an update kept",
+    () =>
+      story(
+        Story.given(
+          Settings.ref(BRAIN_KEY),
+          new SettingsUpdated({
+            settings: { ...coreSettings, defaultModel: Option.some(SONNET) },
+          }),
+          new SettingsUpdated({ settings: coreSettings })
+        ),
+        Story.view(SettingsView, BRAIN_KEY, (view) => {
+          expect({
+            lastUsedModel: view.settings.lastUsedModel,
+            favoriteModels: view.settings.favoriteModels,
+          }).toStrictEqual({
+            lastUsedModel: Option.some(SONNET),
+            favoriteModels: [],
+          });
+          expect(Object.keys(view.settings)).not.toContain("defaultModel");
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect("shows the last used model and the favorite models in order", () =>
+    story(
+      Story.view(SettingsView, BRAIN_KEY, Story.none),
+      Story.given(
+        Settings.ref(BRAIN_KEY),
+        new LastUsedModelRecorded({ model: SONNET }),
+        new FavoriteModelAdded({ model: HAIKU }),
+        new FavoriteModelAdded({ model: SONNET }),
+        new FavoriteModelRemoved({ model: HAIKU }),
+        new LastUsedModelRecorded({ model: HAIKU })
+      ),
+      Story.view(SettingsView, BRAIN_KEY, (view) => {
+        expect({
+          lastUsedModel: view.settings.lastUsedModel,
+          favoriteModels: view.settings.favoriteModels,
+        }).toStrictEqual({
+          lastUsedModel: Option.some(HAIKU),
+          favoriteModels: [SONNET],
+        });
       })
     ).pipe(withFrozenClock)
   );

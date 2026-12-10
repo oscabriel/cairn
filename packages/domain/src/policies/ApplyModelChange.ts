@@ -10,7 +10,7 @@ export class ApplyModelChange extends Domain.Policy(
   { from: Thread, on: [ModelChanged] },
   {
     description:
-      "Carry a thread's changed model to its conversation: the model and thinking level it names, or with none named its parent's or the default model. The next model request uses it, so a running turn changes model at its next step. A thread a peer brain runs keeps the model that brain gave it.",
+      "Carry a thread's changed model to its conversation: the model and thinking level it names. The next model request uses it, so a running turn changes model at its next step. A thread a peer brain runs keeps the model that brain gave it.",
   }
 ) {}
 
@@ -23,7 +23,7 @@ export const ApplyModelChangeLive = ApplyModelChange.toLayer(
     return Effect.fn("ApplyModelChange.handle")(function* ({ source }) {
       const thread = yield* threads.get(source).pipe(Effect.orDie);
 
-      if (thread._tag !== "Thread") {
+      if (thread._tag !== "Thread" || Option.isNone(thread.model)) {
         return;
       }
 

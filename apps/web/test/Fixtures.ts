@@ -2,20 +2,26 @@ import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
 import type { CriterionRecord } from "@cairn/domain/aggregates/Goal";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import {
+  AccountId,
   ApprovalId,
   BrainId,
   CriterionId,
   ProjectId,
   ThreadId,
 } from "@cairn/domain/Ids";
+import { ModelSpec } from "@cairn/domain/Types";
 import type { ApprovalPayload, Budget, Judge } from "@cairn/domain/Types";
 import type { GoalPanel } from "@cairn/domain/views/GoalPanelView";
+import type {
+  BrainSettings,
+  ProviderLine,
+} from "@cairn/domain/views/SettingsView";
 import type {
   ApprovalLine,
   ThreadDetail,
 } from "@cairn/domain/views/ThreadDetailView";
 import type { WorkflowSteps } from "@cairn/domain/views/WorkflowStepsView";
-import { DateTime, Option } from "effect";
+import { DateTime, Option, Predicate } from "effect";
 
 export const AT = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
 
@@ -157,3 +163,69 @@ export const NOT_ANSWERED = {
   _tag: "Unknown",
   commandId: "command-1",
 } as const;
+
+export const SONNET = ModelSpec.make("claude-bridge/claude-sonnet-4-6");
+
+export const OPUS = ModelSpec.make("claude-bridge/claude-opus-4-6");
+
+export const KIMI = ModelSpec.make("opencode-go/kimi-k2-5");
+
+export const GLM = ModelSpec.make("opencode-go/glm-5");
+
+export const providerLine = (
+  provider: "claude-bridge" | "opencode-go",
+  label: string,
+  models: ReadonlyArray<ModelSpec>,
+  fields: { readonly health?: "ok" | "unknown" | "failing" } = {}
+): ProviderLine => ({
+  accountId: AccountId.make(`account-${provider}`),
+  account: {
+    _tag: "Connected",
+    provider,
+    label,
+    authKind: provider === "claude-bridge" ? "oauth" : "api",
+    source: provider === "claude-bridge" ? "pi-host" : "vault",
+    keyPrefix: Option.none(),
+    baseUrl: Option.none(),
+    health: fields.health ?? "ok",
+    availableModels: models,
+    enabledModels: [],
+    usageReading: "read",
+    planWindows: [],
+    connectedAt: AT,
+    probedAt: Option.some(AT),
+  },
+});
+
+export const brainSettings = (
+  fields: Partial<BrainSettings["settings"]> = {},
+  providers: ReadonlyArray<ProviderLine> = [
+    providerLine("claude-bridge", "Claude Bridge", [SONNET, OPUS]),
+    providerLine("opencode-go", "OpenCode Go", [KIMI, GLM]),
+  ]
+): BrainSettings => ({
+  settings: {
+    brainId: Option.none(),
+    name: Option.some("Attic"),
+    titleModel: Option.none(),
+    judgeModel: Option.none(),
+    defaultBudget: NO_BUDGET,
+    bridgeEnabled: true,
+    bridgeSlotCap: 4,
+    lastUsedModel: Option.some(SONNET),
+    favoriteModels: [],
+    executor: Option.none(),
+    allowedOrigins: [],
+    ...fields,
+  },
+  providers,
+  devices: [],
+  peers: [],
+});
+
+export const launchModelOf = (args: unknown): unknown =>
+  Predicate.hasProperty(args, "input") &&
+  Predicate.hasProperty(args.input, "launch") &&
+  Predicate.hasProperty(args.input.launch, "model")
+    ? args.input.launch.model
+    : undefined;

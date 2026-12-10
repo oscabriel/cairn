@@ -50,6 +50,10 @@ import {
 } from "./policies/LaunchRunWatcher.ts";
 import { PushNotifier, PushNotifierLive } from "./policies/PushNotifier.ts";
 import {
+  TrackLastUsedModel,
+  TrackLastUsedModelLive,
+} from "./policies/TrackLastUsedModel.ts";
+import {
   WorkflowBudgetGuard,
   WorkflowBudgetGuardLive,
 } from "./policies/WorkflowBudgetGuard.ts";
@@ -144,6 +148,7 @@ export class Cairn extends Domain.Model("Cairn", {
     SettleSubagentOnRunSettled,
     DeliverApprovalSignal,
     ApplyModelChange,
+    TrackLastUsedModel,
     ExecuteStop,
     ExecuteWorkflowStop,
     EscalateOpenQuestions,
@@ -165,6 +170,7 @@ export const CairnHandlers = Layer.mergeAll(
   SettleSubagentOnRunSettledLive,
   DeliverApprovalSignalLive,
   ApplyModelChangeLive,
+  TrackLastUsedModelLive,
   ExecuteStopLive,
   ExecuteWorkflowStopLive,
   EscalateOpenQuestionsLive,

@@ -1,4 +1,4 @@
-import { CriterionId, WorkflowId } from "@cairn/domain/Ids";
+import { CriterionId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
 import { ScriptHash } from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
@@ -22,6 +22,7 @@ import {
 } from "../src/features/thread/WorkPanel.ts";
 import { LoadEarlierTranscript } from "../src/queries/BrainCommands.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
+import { MintId } from "../src/queries/ClientCommands.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
 import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
@@ -30,16 +31,20 @@ import {
   approvalLine,
   approvalOf,
   BRAIN_A,
+  brainSettings,
   criterion,
   detailOf,
   goalOf,
+  launchModelOf,
   NO_BUDGET,
   NO_GOAL,
   NO_STEPS,
   RECEIPT,
   NOT_ANSWERED,
+  SONNET,
   THREAD,
   threadRecord,
+  viewOf,
 } from "./Fixtures.ts";
 
 const itemAt = (
@@ -190,6 +195,36 @@ describe("the thread transcript", () => {
     })
   );
 
+  it.effect(
+    "refreshes a project thread that names no model onto the resolved model",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+
+        s.loaded("detail", detailOf(threadRecord({ model: Option.none() })))
+          .loaded("goal", NO_GOAL)
+          .keepPending("sidebar")
+          .loaded("transcript", windowed)
+          .expectMount(TRANSCRIPT_LIST)
+          .click(button("Refresh thread"))
+          .loaded("settings", viewOf(brainSettings()))
+          .click(button("Refresh"))
+          .resolve(MintId, "thread-fresh")
+          .expectExact(CairnUi.RefreshProjectThread);
+
+        assert.deepStrictEqual(
+          launchModelOf(s.pending[0]?.command.args),
+          Option.some(SONNET)
+        );
+
+        s.resolve(CairnUi.RefreshProjectThread, RECEIPT).emitted(
+          ThreadViewEvents.Replaced({
+            threadId: ThreadId.make("thread-fresh"),
+          })
+        );
+      })
+  );
+
   it.effect("says why a thread's last run failed", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
@@ -214,7 +249,7 @@ describe("the thread transcript", () => {
         .expectMount(TRANSCRIPT_LIST)
         .expect(Locator.attr("data-slot", "banner"))
         .toHaveText(
-          "This thread's last run failed. The model provider refused the request. Check that Settings names a default model and that its provider is healthy."
+          "This thread's last run failed. The model provider refused the request. Check that the thread's model is still offered and that its provider is healthy."
         );
     })
   );

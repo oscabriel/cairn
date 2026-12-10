@@ -256,6 +256,147 @@ const harnessIdle = (brain: Brain, threadId: ThreadId) =>
     (idle) => idle
   );
 
+interface StoredRow {
+  readonly object: string;
+  readonly key: string;
+  readonly value: string;
+  readonly at: number | null;
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const REBUILT_SETTINGS_VIEW = "view:SettingsView#1";
+
+const KEPT_SETTINGS_VIEW = "view:SettingsView";
+
+const keptBeforeFavorites = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map((item: unknown) => keptBeforeFavorites(item));
+  }
+
+  if (value === REBUILT_SETTINGS_VIEW) {
+    return KEPT_SETTINGS_VIEW;
+  }
+
+  if (value === "LastUsedModelRecorded") {
+    return "AllowedOriginsUpdated";
+  }
+
+  if (!isRecord(value)) {
+    return value;
+  }
+
+  if (value._tag === "LastUsedModelRecorded") {
+    return { _tag: "AllowedOriginsUpdated", origins: [] };
+  }
+
+  const { lastUsedModel, favoriteModels, ...rest } = value;
+  const namesNoModel = value.model === FAUX_MODEL;
+  const kept = Object.fromEntries(
+    Object.entries(
+      favoriteModels === undefined
+        ? value
+        : { ...rest, defaultModel: lastUsedModel }
+    )
+      .filter(
+        ([key]) => !(namesNoModel && key === "model" && "threadId" in value)
+      )
+      .map(([key, field]) => [
+        key === REBUILT_SETTINGS_VIEW ? KEPT_SETTINGS_VIEW : key,
+        namesNoModel && key === "model" ? null : keptBeforeFavorites(field),
+      ])
+  );
+
+  return value._tag === "SettingsUpdated" && isRecord(kept.settings)
+    ? { ...kept, settings: { ...kept.settings, defaultModel: FAUX_MODEL } }
+    : kept;
+};
+
+const rewriteAsKeptBeforeFavorites = (file: string) => {
+  const db = new DatabaseSync(file);
+  const rows = db
+    .prepare("SELECT object, key, value, at FROM alchemy_domain_objects")
+    .all()
+    .map((row): StoredRow => ({
+      object: String(row.object),
+      key: String(row.key),
+      value: String(row.value),
+      at: row.at === null ? null : Number(row.at),
+    }));
+  const insert = db.prepare(
+    "INSERT INTO alchemy_domain_objects (object, key, value, at) VALUES (?, ?, ?, ?)"
+  );
+
+  db.exec("BEGIN");
+  db.exec("DELETE FROM alchemy_domain_objects");
+  for (const row of rows) {
+    const value: unknown = JSON.parse(row.value);
+
+    insert.run(
+      row.object.replace(
+        /^Cairn\.SettingsViewViewV1(?<run>Run)?\//u,
+        "Cairn.SettingsViewView$<run>/"
+      ),
+      row.key.replace(/SettingsView%231$/u, "SettingsView"),
+      JSON.stringify(keptBeforeFavorites(value)),
+      row.at
+    );
+  }
+  db.exec("COMMIT");
+  db.close();
+};
+
+const storedJson = (file: string, object: string, key: string): unknown => {
+  const db = new DatabaseSync(file, { readOnly: true });
+  const row = db
+    .prepare(
+      "SELECT value FROM alchemy_domain_objects WHERE object = ? AND key = ?"
+    )
+    .get(object, key);
+
+  db.close();
+
+  return row === undefined ? null : JSON.parse(String(row.value));
+};
+
+const modelFieldsOf = (settings: unknown) =>
+  isRecord(settings)
+    ? Object.keys(settings).filter(
+        (key) => key.endsWith("Model") || key.endsWith("Models")
+      )
+    : [];
+
+const stateOf = (stored: unknown) =>
+  isRecord(stored) ? stored.state : undefined;
+
+const phaseOf = (stored: unknown) =>
+  isRecord(stored) ? stored.phase : undefined;
+
+const viewSettingsOf = (stored: unknown) => {
+  const state = stateOf(stored);
+
+  return isRecord(state) ? state.settings : undefined;
+};
+
+const settingsEventTags = (file: string) =>
+  [1, 2].map((seq) => {
+    const stored = storedJson(
+      file,
+      "Cairn.SettingsAggregate/brain",
+      `event:${String(seq).padStart(12, "0")}`
+    );
+
+    return isRecord(stored) && isRecord(stored.event)
+      ? [
+          stored.event._tag,
+          isRecord(stored.event.settings)
+            ? stored.event.settings.defaultModel
+            : undefined,
+        ]
+      : null;
+  });
+
 const brief = (
   model: Option.Option<ModelSpec>,
   workspace: Workspace
@@ -554,44 +695,292 @@ describe("Cairn end to end", () => {
   );
 
   it.live(
-    "runs a thread that names no model on the default model saved in settings",
+    "starts a thread that names no model on the last used model, and refuses one on a brain that has none",
     () =>
       Effect.gen(function* () {
-        const dir = yield* tempDir("cairn-e2e-default-model-");
+        const dir = yield* tempDir("cairn-e2e-last-used-");
+        const first = {
+          projectId: ProjectId.make("p-e2e-first"),
+          threadId: ThreadId.make("t-e2e-first"),
+        };
+        const second = {
+          projectId: ProjectId.make("p-e2e-second"),
+          threadId: ThreadId.make("t-e2e-second"),
+        };
+        const firstRoot = path.join(dir, "first");
+        const secondRoot = path.join(dir, "second");
+
+        mkdirSync(firstRoot);
+        mkdirSync(secondRoot);
+
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Last used model laptop");
+
+        const refused = yield* withApi(brain, device.token, (api) =>
+          Effect.gen(function* () {
+            const unnamed = yield* Effect.flip(
+              addProjectThread(
+                api,
+                second,
+                secondRoot,
+                fullAccess,
+                Option.none()
+              )
+            );
+
+            yield* addProjectThread(api, first, firstRoot);
+            yield* eventually(
+              "the last used model in SettingsView",
+              api.SettingsView.get(BRAIN_KEY),
+              (found) =>
+                found !== null &&
+                Option.contains(found.settings.lastUsedModel, FAUX_MODEL)
+            );
+            yield* api.LaunchProjectThread(
+              {
+                threadId: second.threadId,
+                projectId: second.projectId,
+                launch: {
+                  title: Option.none(),
+                  model: Option.none(),
+                  workspace: projectCheckout,
+                  modeCeiling: "full-access",
+                  permissions: fullAccess,
+                  budget: NO_LIMIT_BUDGET,
+                },
+              },
+              { consistency: "strong" }
+            );
+            yield* eventually(
+              "the second thread to launch",
+              detailOf(api, second.threadId),
+              (detail) =>
+                Option.exists(threadOf(detail), (thread) => thread.launched)
+            );
+
+            return unnamed;
+          })
+        );
+        yield* harnessIdle(brain, second.threadId);
+        yield* respond(brain, [textTurn("An answer on the last used model.")]);
+
+        const asked = yield* postJson(
+          `${brain.server.baseUrl}/api/threads/${second.threadId}/messages`,
+          { text: "Say hello." },
+          bearer(device.token)
+        );
+        const settledDetail = yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the turn to settle with spend",
+            detailOf(api, second.threadId),
+            settledWithSpend
+          )
+        );
+        const thread = Option.getOrThrow(threadOf(settledDetail));
+
+        yield* brain.stop;
+
+        expect({
+          refused: refused._tag,
+          asked: asked.status,
+          activity: thread.run.activity,
+          model: thread.model,
+        }).toStrictEqual({
+          refused: "ModelRequired",
+          asked: 202,
+          activity: "idle",
+          model: Option.some(FAUX_MODEL),
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
+    "reads a store kept with a default model as one with that last used model, and keeps its threads running",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-kept-default-");
+        const dataDir = path.join(dir, "brain");
+        const domainFile = path.join(dataDir, "domain.sqlite");
+        const kept = {
+          projectId: ProjectId.make("p-e2e-kept"),
+          threadId: ThreadId.make("t-e2e-kept"),
+        };
+        const fresh = {
+          projectId: ProjectId.make("p-e2e-fresh"),
+          threadId: ThreadId.make("t-e2e-fresh"),
+        };
+        const keptRoot = path.join(dir, "kept");
+        const freshRoot = path.join(dir, "fresh");
+
+        mkdirSync(keptRoot);
+        mkdirSync(freshRoot);
+
+        const before = yield* bootBrain({ dataDir });
+        const pairedBefore = yield* pairDevice(before, "Kept store laptop");
+
+        yield* withApi(before, pairedBefore.token, (api) =>
+          Effect.gen(function* () {
+            yield* addProjectThread(api, kept, keptRoot);
+            yield* eventually(
+              "the kept thread to launch",
+              detailOf(api, kept.threadId),
+              (detail) =>
+                Option.exists(threadOf(detail), (thread) => thread.launched)
+            );
+            yield* eventually(
+              "the launch to reach SettingsView",
+              api.SettingsView.get(BRAIN_KEY),
+              (found) =>
+                found !== null &&
+                Option.contains(found.settings.lastUsedModel, FAUX_MODEL)
+            );
+          })
+        );
+        yield* harnessIdle(before, kept.threadId);
+        yield* before.stop;
+
+        rewriteAsKeptBeforeFavorites(domainFile);
+
+        const keptBefore = {
+          settings: modelFieldsOf(
+            stateOf(
+              storedJson(domainFile, "Cairn.SettingsAggregate/brain", "meta")
+            )
+          ),
+          view: modelFieldsOf(
+            viewSettingsOf(
+              storedJson(domainFile, "Cairn.SettingsViewView/brain", "snapshot")
+            )
+          ),
+          events: settingsEventTags(domainFile),
+        };
+
+        const brain = yield* bootBrain({ dataDir });
+        const device = yield* pairDevice(brain, "Kept store phone");
+        const read = yield* withApi(brain, device.token, (api) =>
+          Effect.gen(function* () {
+            const settings = yield* eventually(
+              "the rebuilt SettingsView",
+              api.SettingsView.get(BRAIN_KEY),
+              (found) => found !== null
+            );
+            const keptDetail = yield* detailOf(api, kept.threadId);
+
+            yield* addProjectThread(
+              api,
+              fresh,
+              freshRoot,
+              fullAccess,
+              Option.none()
+            );
+            const freshDetail = yield* eventually(
+              "the thread that names no model to launch",
+              detailOf(api, fresh.threadId),
+              (detail) =>
+                Option.exists(threadOf(detail), (thread) => thread.launched)
+            );
+
+            return { settings, keptDetail, freshDetail };
+          })
+        );
+        yield* harnessIdle(brain, kept.threadId);
+        yield* harnessIdle(brain, fresh.threadId);
+        yield* respond(brain, [
+          textTurn("The kept thread still answers."),
+          textTurn("The fresh thread answers on the kept default."),
+        ]);
+
+        const askedKept = yield* postJson(
+          `${brain.server.baseUrl}/api/threads/${kept.threadId}/messages`,
+          { text: "Are you still there?" },
+          bearer(device.token)
+        );
+        const askedFresh = yield* postJson(
+          `${brain.server.baseUrl}/api/threads/${fresh.threadId}/messages`,
+          { text: "Say hello." },
+          bearer(device.token)
+        );
+        const turns = yield* withApi(brain, device.token, (api) =>
+          Effect.all([
+            eventually(
+              "the kept thread's turn to settle",
+              detailOf(api, kept.threadId),
+              settledWithSpend
+            ),
+            eventually(
+              "the fresh thread's turn to settle",
+              detailOf(api, fresh.threadId),
+              settledWithSpend
+            ),
+          ])
+        );
+
+        yield* brain.stop;
+
+        expect({
+          keptBefore,
+          lastUsedModel: read.settings?.settings.lastUsedModel,
+          favoriteModels: read.settings?.settings.favoriteModels,
+          rebuilt: phaseOf(
+            storedJson(
+              domainFile,
+              "Cairn.SettingsViewViewV1Run/~run",
+              "run:view%3ASettingsView%231"
+            )
+          ),
+          keptModel: Option.map(
+            threadOf(read.keptDetail),
+            (thread) => thread.model
+          ),
+          freshModel: Option.map(
+            threadOf(read.freshDetail),
+            (thread) => thread.model
+          ),
+          asked: [askedKept.status, askedFresh.status],
+          settled: turns.map((detail) =>
+            Option.map(threadOf(detail), (thread) => thread.run.activity)
+          ),
+        }).toStrictEqual({
+          keptBefore: {
+            settings: ["titleModel", "judgeModel", "defaultModel"],
+            view: ["titleModel", "judgeModel", "defaultModel"],
+            events: [
+              ["SettingsUpdated", FAUX_MODEL],
+              ["AllowedOriginsUpdated", undefined],
+            ],
+          },
+          lastUsedModel: Option.some(FAUX_MODEL),
+          favoriteModels: [],
+          rebuilt: "complete",
+          keptModel: Option.some(Option.none()),
+          freshModel: Option.some(Option.some(FAUX_MODEL)),
+          asked: [202, 202],
+          settled: [Option.some("idle"), Option.some("idle")],
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
+    "refuses a message to a conversation with no model and admits nothing",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-no-model-");
         const root = path.join(dir, "project");
         const ids = {
-          projectId: ProjectId.make("p-e2e-default"),
-          threadId: ThreadId.make("t-e2e-default"),
+          projectId: ProjectId.make("p-e2e-no-model"),
+          threadId: ThreadId.make("t-e2e-no-model"),
         };
 
         mkdirSync(root);
 
-        const brain = yield* bootBrain({
-          dataDir: path.join(dir, "brain"),
-          defaultModel: false,
-        });
-        const device = yield* pairDevice(brain, "Default model laptop");
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "No model laptop");
 
         yield* withApi(brain, device.token, (api) =>
           Effect.gen(function* () {
-            yield* api.UpdateSettings({
-              brainId: Option.none(),
-              name: Option.none(),
-              defaultModel: Option.some(Option.some(FAUX_MODEL)),
-              titleModel: Option.none(),
-              judgeModel: Option.none(),
-              defaultBudget: Option.none(),
-              bridgeEnabled: Option.none(),
-              bridgeSlotCap: Option.none(),
-            });
-            yield* eventually(
-              "the default model in SettingsView",
-              api.SettingsView.get(BRAIN_KEY),
-              (found) =>
-                found !== null &&
-                Option.contains(found.settings.defaultModel, FAUX_MODEL)
-            );
-            yield* addProjectThread(api, ids, root, fullAccess, Option.none());
+            yield* addProjectThread(api, ids, root);
             yield* eventually(
               "the thread to launch",
               detailOf(api, ids.threadId),
@@ -601,29 +990,85 @@ describe("Cairn end to end", () => {
           })
         );
         yield* harnessIdle(brain, ids.threadId);
-        yield* respond(brain, [textTurn("An answer on the default model.")]);
+
+        const conversationId = yield* brain.pi.conversationOf(ids.threadId);
+
+        yield* durable("clear-model", async (context) => {
+          const handle = await brain.pi.harness.conversation(
+            conversationId,
+            context
+          );
+
+          await handle?.configure(
+            { model: null, thinkingLevel: null },
+            context
+          );
+        });
 
         const asked = yield* postJson(
           `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
           { text: "Say hello." },
           bearer(device.token)
         );
-        const settledDetail = yield* withApi(brain, device.token, (api) =>
-          eventually(
-            "the turn to settle with spend",
-            detailOf(api, ids.threadId),
-            settledWithSpend
-          )
-        );
-        const thread = Option.getOrThrow(threadOf(settledDetail));
+        const inspection = yield* brain.pi.inspect;
 
         yield* brain.stop;
 
         expect({
-          asked: asked.status,
-          activity: thread.run.activity,
-          named: Option.isSome(thread.model),
-        }).toStrictEqual({ asked: 202, activity: "idle", named: false });
+          status: asked.status,
+          body: asked.body,
+          submissions: inspection.submissions.length,
+        }).toMatchObject({
+          status: 409,
+          body: { code: "no_model_configured" },
+          submissions: 0,
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
+    "stars and unstars a favorite model for every device to see",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-favorites-");
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Favorites laptop");
+
+        const seen = yield* withApi(brain, device.token, (api) =>
+          Effect.gen(function* () {
+            yield* api.SetFavoriteModel({ model: FAUX_MODEL, favorite: true });
+            yield* api
+              .SetFavoriteModel({
+                model: CHANGED_MODEL,
+                favorite: true,
+              })
+              .pipe(Effect.flip);
+            const starred = yield* eventually(
+              "the favorite in SettingsView",
+              api.SettingsView.get(BRAIN_KEY),
+              (found) =>
+                found !== null && found.settings.favoriteModels.length === 1
+            );
+
+            yield* api.SetFavoriteModel({ model: FAUX_MODEL, favorite: false });
+            const unstarred = yield* eventually(
+              "no favorite in SettingsView",
+              api.SettingsView.get(BRAIN_KEY),
+              (found) =>
+                found !== null && found.settings.favoriteModels.length === 0
+            );
+
+            return [
+              starred?.settings.favoriteModels,
+              unstarred?.settings.favoriteModels,
+            ];
+          })
+        );
+
+        yield* brain.stop;
+
+        expect(seen).toStrictEqual([[FAUX_MODEL], []]);
       }).pipe(Effect.scoped),
     E2E_LIMIT
   );
@@ -673,10 +1118,7 @@ describe("Cairn end to end", () => {
           ]);
         });
         yield* withApi(brain, device.token, (api) =>
-          api.SetModel({
-            threadId: ids.threadId,
-            model: Option.some(CHANGED_MODEL),
-          })
+          api.SetModel({ threadId: ids.threadId, model: CHANGED_MODEL })
         );
 
         const conversationId = yield* brain.pi.conversationOf(ids.threadId);

@@ -23,6 +23,7 @@ import {
   ProjectAdded,
   ProjectThreadBound,
 } from "../src/aggregates/Project.ts";
+import { LastUsedModelRecorded, Settings } from "../src/aggregates/Settings.ts";
 import {
   ModelChanged,
   RecordRunState,
@@ -62,12 +63,13 @@ import { ExecuteStop } from "../src/policies/ExecuteStop.ts";
 import { ExecuteWorkflowStop } from "../src/policies/ExecuteWorkflowStop.ts";
 import { LaunchRunWatcher } from "../src/policies/LaunchRunWatcher.ts";
 import { PushNotifier } from "../src/policies/PushNotifier.ts";
+import { TrackLastUsedModel } from "../src/policies/TrackLastUsedModel.ts";
 import { WorkflowBudgetGuard } from "../src/policies/WorkflowBudgetGuard.ts";
 import type { ApprovalSignalOutcome } from "../src/Ports.ts";
 import { LaunchThread } from "../src/sagas/LaunchThread.ts";
 import { SettleSubagent } from "../src/sagas/SettleSubagent.ts";
 import { StartSubagent } from "../src/sagas/StartSubagent.ts";
-import { NO_LIMIT_BUDGET } from "../src/Types.ts";
+import { ModelSpec, NO_LIMIT_BUDGET } from "../src/Types.ts";
 import type {
   ApprovalPayload,
   Decider,
@@ -97,6 +99,7 @@ import {
   launchSpec,
   N1,
   NO_SPEND,
+  OPUS,
   P1,
   parentRoute,
   PEER,
@@ -113,6 +116,7 @@ import {
   subagentOf,
   T1,
   T2,
+  T3,
   toolGate,
   userRoute,
   W1,
@@ -140,6 +144,11 @@ const t1 = Thread.ref(T1);
 const child = Thread.ref(CHILD);
 const a1 = Approval.ref(A1);
 const capacity = Capacity.ref(BRAIN_KEY);
+const settings = Settings.ref(BRAIN_KEY);
+
+const sonnetRecorded = new LastUsedModelRecorded({ model: SONNET });
+
+const OPUS_HIGH = ModelSpec.make(`${OPUS}:high`);
 
 const launchT1 = requestLaunch(T1);
 
@@ -239,6 +248,7 @@ describe(LaunchThread, () => {
         yield* story(
           asSystemActor,
           Story.when(launchT1),
+          committed(settings, sonnetRecorded),
           committed(
             t1,
             launchRequestedBy(launchT1),
@@ -315,6 +325,7 @@ describe(LaunchThread, () => {
         yield* story(
           asSystemActor,
           Story.when(launchT1),
+          committed(settings, sonnetRecorded),
           committed(
             t1,
             launchRequestedBy(launchT1),
@@ -343,6 +354,7 @@ describe(LaunchThread, () => {
         yield* story(
           asSystemActor,
           Story.when(launchT1),
+          committed(settings, sonnetRecorded),
           committed(
             t1,
             launchRequestedBy(launchT1),
@@ -368,6 +380,7 @@ describe(LaunchThread, () => {
         yield* story(
           asSystemActor,
           Story.when(launchT1),
+          committed(settings, sonnetRecorded),
           committed(
             t1,
             launchRequestedBy(launchT1),
@@ -975,30 +988,24 @@ describe(DeliverApprovalSignal, () => {
 });
 
 describe(ApplyModelChange, () => {
-  it.effect(
-    "carries a thread's changed model to its conversation, and the cleared one",
-    () =>
-      Effect.gen(function* () {
-        const { story, ports } = cairnStory();
+  it.effect("carries a thread's changed model to its conversation", () =>
+    Effect.gen(function* () {
+      const { story, ports } = cairnStory();
 
-        yield* story(
-          asDevice,
-          Story.given(t1, ...launchedHistory(launchT1)),
-          Story.when(
-            new SetModel({ threadId: T1, model: Option.some(SONNET) })
-          ),
-          committed(t1, new ModelChanged({ model: Option.some(SONNET) })),
-          Story.when(new SetModel({ threadId: T1, model: Option.none() })),
-          committed(t1, new ModelChanged({ model: Option.none() }))
-        ).pipe(withFrozenClock);
+      yield* story(
+        asDevice,
+        Story.given(t1, ...launchedHistory(launchT1)),
+        Story.when(new SetModel({ threadId: T1, model: HAIKU })),
+        committed(t1, new ModelChanged({ model: Option.some(HAIKU) })),
+        committed(settings, new LastUsedModelRecorded({ model: HAIKU }))
+      ).pipe(withFrozenClock);
 
-        expect(
-          ports.callsOf("SetModel").map((call) => call.choice)
-        ).toStrictEqual([
-          { threadId: T1, lineage: Option.none(), model: Option.some(SONNET) },
-          { threadId: T1, lineage: Option.none(), model: Option.none() },
-        ]);
-      })
+      expect(
+        ports.callsOf("SetModel").map((call) => call.choice)
+      ).toStrictEqual([
+        { threadId: T1, lineage: Option.none(), model: Option.some(HAIKU) },
+      ]);
+    })
   );
 
   it.effect("leaves a thread a peer brain runs on that brain's model", () =>
@@ -1008,12 +1015,89 @@ describe(ApplyModelChange, () => {
       yield* story(
         asDevice,
         Story.given(t1, ...launchedHistory(launchT1)),
-        Story.when(new SetModel({ threadId: T1, model: Option.some(SONNET) })),
-        committed(t1, new ModelChanged({ model: Option.some(SONNET) }))
+        Story.when(new SetModel({ threadId: T1, model: HAIKU })),
+        committed(t1, new ModelChanged({ model: Option.some(HAIKU) })),
+        committed(settings, new LastUsedModelRecorded({ model: HAIKU }))
       ).pipe(withFrozenClock);
 
       expect(ports.callsOf("SetModel")).toStrictEqual([]);
     })
+  );
+});
+
+describe(TrackLastUsedModel, () => {
+  it.effect(
+    "remembers a top-level launch's model and a changed model, thinking level and all",
+    () =>
+      cairnStory()
+        .story(
+          asSystemActor,
+          Story.when(launchT1),
+          committed(settings, sonnetRecorded),
+          committed(
+            t1,
+            launchRequestedBy(launchT1),
+            new ThreadLaunched({ workspace: launchT1.launch.workspace })
+          ),
+          asDevice,
+          Story.when(new SetModel({ threadId: T1, model: OPUS_HIGH })),
+          committed(t1, new ModelChanged({ model: Option.some(OPUS_HIGH) })),
+          committed(settings, new LastUsedModelRecorded({ model: OPUS_HIGH })),
+          Story.state(settings, (state) => {
+            expect(state.lastUsedModel).toStrictEqual(Option.some(OPUS_HIGH));
+          })
+        )
+        .pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "leaves the last used model alone for a subagent's or workflow node's launch and a thread a peer brain started",
+    () => {
+      const nodeLaunch = requestLaunch(
+        T2,
+        P1,
+        launchSpec({ model: Option.some(HAIKU) }),
+        Option.some({
+          parentThreadId: T1,
+          rootThreadId: T1,
+          relation: "workflow_node",
+        })
+      );
+      const fromPeer = requestLaunch(
+        T3,
+        P1,
+        launchSpec({ model: Option.some(OPUS) }),
+        Option.some(subagentOf(T1))
+      );
+
+      return cairnStory()
+        .story(
+          Story.given(settings, sonnetRecorded),
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(
+            Thread.ref(T3),
+            ...launchedHistory(fromPeer, Option.some(PEER))
+          ),
+          asSystemActor,
+          Story.when(nodeLaunch),
+          committed(
+            t2,
+            launchRequestedBy(nodeLaunch),
+            new ThreadLaunched({ workspace: nodeLaunch.launch.workspace })
+          ),
+          asPeer,
+          Story.when(new SetModel({ threadId: T3, model: HAIKU })),
+          committed(
+            Thread.ref(T3),
+            new ModelChanged({ model: Option.some(HAIKU) })
+          ),
+          committed(settings),
+          Story.state(settings, (state) => {
+            expect(state.lastUsedModel).toStrictEqual(Option.some(SONNET));
+          })
+        )
+        .pipe(withFrozenClock);
+    }
   );
 });
 

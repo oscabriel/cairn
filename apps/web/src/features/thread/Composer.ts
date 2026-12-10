@@ -1,5 +1,5 @@
 import type { AttachmentId } from "@cairn/domain/Ids";
-import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import {
   AttachmentRef,
@@ -9,6 +9,7 @@ import {
   PermissionMode,
   Permissions,
 } from "@cairn/domain/Types";
+import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import { Duration, Effect, Match, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
@@ -61,6 +62,10 @@ import {
   PERMISSION_MODES,
 } from "../Describe.ts";
 import { ModelPickerNoDeps } from "../models/ModelPicker.ts";
+import {
+  modelNeededText,
+  resolveFallbackModel,
+} from "../models/ModelResolution.ts";
 import {
   ReleaseAttachments,
   StageAttachment,
@@ -131,6 +136,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   LaunchedThread: { threadId: ThreadId },
   SentTurn: { threadId: ThreadId },
   FailedSend: { reason: Schema.String },
+  StampedModel: { requestId: Schema.String },
   SucceededChange: {},
   FailedChange: { reason: Schema.String },
   PressedSteer: {},
@@ -254,6 +260,10 @@ const ComposerDef = Html.component({
   message: ComposerMessage,
   events: ComposerEvents,
   queries: {
+    settings: {
+      query: CairnUi.SettingsView,
+      args: () => ({ key: BRAIN_KEY }),
+    },
     commands: {
       query: SlashCommandsQuery,
       args: ({ props, model }) =>
@@ -285,6 +295,50 @@ const MessageField = Html.ref("Composer.message", "textarea");
 const HighlightedItem = Html.ref("Composer.highlightedItem", "button");
 
 const NO_COMMANDS: ReadonlyArray<SlashCommand> = [];
+
+export const CHOOSE_MODEL_LABEL = "Choose a model";
+
+export const LOADING_MODELS_LABEL = "Loading models";
+
+const SETTINGS_LOADING_TEXT =
+  "The brain's model list has not loaded yet. Try again in a moment.";
+
+interface ModelChoice {
+  readonly chosen: Option.Option<ModelSpec>;
+  readonly stamp: Option.Option<ModelSpec>;
+  readonly loaded: boolean;
+  readonly neededText: string;
+}
+
+const brainSettingsOf = (
+  result: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<BrainSettings> },
+    unknown
+  >
+): Option.Option<BrainSettings> =>
+  AsyncResult.isSuccess(result) ? result.value.state : Option.none();
+
+export const modelChoiceOf = (
+  target: ComposerTarget,
+  heroModel: Option.Option<ModelSpec>,
+  settings: Option.Option<BrainSettings>
+): ModelChoice => {
+  const fallback = Option.flatMap(settings, resolveFallbackModel);
+  const named = target._tag === "Thread" ? target.model : heroModel;
+
+  return {
+    chosen: Option.orElse(named, () => fallback),
+    stamp:
+      target._tag === "Thread" && Option.isNone(target.model)
+        ? fallback
+        : Option.none(),
+    loaded: Option.isSome(settings),
+    neededText: Option.match(settings, {
+      onNone: () => SETTINGS_LOADING_TEXT,
+      onSome: modelNeededText,
+    }),
+  };
+};
 
 interface MenuQueries {
   readonly commands: AsyncResult.AsyncResult<
@@ -351,23 +405,37 @@ const mintThread = () =>
     Command.map((threadId) => ComposerMessage.MintedThread({ threadId }))
   );
 
+const stamped = (threadId: ThreadId, spec: ModelSpec, requestId: string) =>
+  CairnUi.SetModel.make({ input: { threadId, model: spec } }).pipe(
+    Command.match({
+      onSuccess: () => ComposerMessage.StampedModel({ requestId }),
+      onFailure: (failure) =>
+        ComposerMessage.FailedSend({ reason: commandFailureText(failure) }),
+    })
+  );
+
 const nextStep = (
   props: ComposerProps,
   model: ComposerModel,
-  requestId: string
+  requestId: string,
+  choice: ModelChoice
 ) => {
   const text = model.draft.trim();
 
   return Match.valueTags(props.target, {
     Thread: ({ threadId }) =>
-      submitted(
-        props.brainId,
-        threadId,
-        text,
-        readyIds(model.attachments),
-        requestId,
-        model.steer
-      ),
+      Option.match(choice.stamp, {
+        onSome: (spec) => stamped(threadId, spec, requestId),
+        onNone: () =>
+          submitted(
+            props.brainId,
+            threadId,
+            text,
+            readyIds(model.attachments),
+            requestId,
+            model.steer
+          ),
+      }),
     Hero: () =>
       Option.match(model.launched, {
         onSome: (threadId) =>
@@ -402,11 +470,46 @@ const outboxOf = (
       ]
     : [];
 
+const choiceNow = ($: {
+  readonly props: ComposerProps;
+  readonly model: ComposerModel;
+  readonly queries: {
+    readonly settings: AsyncResult.AsyncResult<
+      { readonly state: Option.Option<BrainSettings> },
+      unknown
+    >;
+  };
+}): ModelChoice =>
+  modelChoiceOf(
+    $.props.target,
+    $.model.heroModel,
+    brainSettingsOf($.queries.settings)
+  );
+
 const proceed = ComposerDef.update("MintedRequest", ($, { requestId }) =>
   $.evolve({ requestId: Option.some(requestId) })
     .emit(...outboxOf($.props, $.model, requestId, "sending"))
-    .run(nextStep($.props, $.model, requestId))
+    .run(nextStep($.props, $.model, requestId, choiceNow($)))
 );
+
+const handleStamped = ComposerDef.update("StampedModel", ($, { requestId }) => {
+  const { target } = $.props;
+
+  if (target._tag !== "Thread" || !$.model.inFlight) {
+    return $.model;
+  }
+
+  return $.run(
+    submitted(
+      $.props.brainId,
+      target.threadId,
+      $.model.draft.trim(),
+      readyIds($.model.attachments),
+      requestId,
+      $.model.steer
+    )
+  );
+});
 
 const mintRequest = () =>
   MintId.make({ prefix: "msg" }).pipe(
@@ -443,10 +546,23 @@ const hasContent = (model: ComposerModel): boolean =>
 const sendPlan = (
   props: ComposerProps,
   model: ComposerModel,
-  steer: boolean
+  steer: boolean,
+  choice: ModelChoice
 ): SendPlan => {
   if (!hasContent(model) || model.inFlight) {
     return { model, events: [], commands: [] };
+  }
+
+  if (Option.isNone(choice.chosen)) {
+    return {
+      model: {
+        ...model,
+        pendingSend: Option.none(),
+        error: Option.some(choice.neededText),
+      },
+      events: [],
+      commands: [],
+    };
   }
 
   const kept = model.attachments.filter(
@@ -494,13 +610,17 @@ const sendPlan = (
     onSome: (requestId) => ({
       model: evolved,
       events: outboxOf(props, evolved, requestId, "sending"),
-      commands: [nextStep(props, evolved, requestId)],
+      commands: [nextStep(props, evolved, requestId, choice)],
     }),
     onNone: () => ({ model: evolved, events: [], commands: [mintRequest()] }),
   });
 };
 
-const settledPlan = (props: ComposerProps, model: ComposerModel): SendPlan => {
+const settledPlan = (
+  props: ComposerProps,
+  model: ComposerModel,
+  choice: ModelChoice
+): SendPlan => {
   if (Option.isNone(model.pendingSend) || model.attachments.some(isBusy)) {
     return { model, events: [], commands: [] };
   }
@@ -522,13 +642,14 @@ const settledPlan = (props: ComposerProps, model: ComposerModel): SendPlan => {
   return sendPlan(
     props,
     { ...model, pendingSend: Option.none() },
-    model.pendingSend.value
+    model.pendingSend.value,
+    choice
   );
 };
 
 const sendAs = (steer: boolean) =>
   ComposerDef.update(($) => {
-    const plan = sendPlan($.props, $.model, steer);
+    const plan = sendPlan($.props, $.model, steer, choiceNow($));
 
     return $.set(plan.model)
       .emit(...plan.events)
@@ -543,6 +664,14 @@ const handleMinted = ComposerDef.update("MintedThread", ($, { threadId }) => {
   }
 
   const minted = ThreadId.make(threadId);
+  const choice = choiceNow($);
+
+  if (Option.isNone(choice.chosen)) {
+    return $.evolve({
+      error: Option.some(choice.neededText),
+      inFlight: false,
+    });
+  }
 
   return $.emit(ComposerEvents.Launching({ threadId: minted })).run(
     CairnUi.LaunchProjectThread.make({
@@ -551,7 +680,7 @@ const handleMinted = ComposerDef.update("MintedThread", ($, { threadId }) => {
         threadId: minted,
         launch: {
           title: Option.none(),
-          model: $.model.heroModel,
+          model: choice.chosen,
           workspace: {
             _tag: "ProjectCheckout",
             branch: Option.none(),
@@ -719,10 +848,18 @@ const handleStepped = ComposerDef.update(
       });
     }
 
-    const plan = settledPlan($.props, {
-      ...$.model,
-      attachments: withUploaded($.model.attachments, localId, step.attachment),
-    });
+    const plan = settledPlan(
+      $.props,
+      {
+        ...$.model,
+        attachments: withUploaded(
+          $.model.attachments,
+          localId,
+          step.attachment
+        ),
+      },
+      choiceNow($)
+    );
 
     return $.set(plan.model)
       .emit(...plan.events)
@@ -733,15 +870,19 @@ const handleStepped = ComposerDef.update(
 const handleRefusedAttachment = ComposerDef.update(
   "RefusedAttachment",
   ($, { localId, problem, retryable }) => {
-    const plan = settledPlan($.props, {
-      ...$.model,
-      attachments: withFailure(
-        $.model.attachments,
-        localId,
-        problem,
-        retryable
-      ),
-    });
+    const plan = settledPlan(
+      $.props,
+      {
+        ...$.model,
+        attachments: withFailure(
+          $.model.attachments,
+          localId,
+          problem,
+          retryable
+        ),
+      },
+      choiceNow($)
+    );
 
     return $.set(plan.model)
       .emit(...plan.events)
@@ -774,14 +915,18 @@ const handleRemoveAttachment = ComposerDef.update(
       return $.model;
     }
 
-    const plan = settledPlan($.props, {
-      ...$.model,
-      attachments: $.model.attachments.filter(
-        (held) => held.localId !== localId
-      ),
-      requestId: Option.none(),
-      error: Option.none(),
-    });
+    const plan = settledPlan(
+      $.props,
+      {
+        ...$.model,
+        attachments: $.model.attachments.filter(
+          (held) => held.localId !== localId
+        ),
+        requestId: Option.none(),
+        error: Option.none(),
+      },
+      choiceNow($)
+    );
 
     return $.set(plan.model)
       .emit(...plan.events)
@@ -946,9 +1091,13 @@ const handleModel = ComposerDef.update("PickedModel", ($, { spec }) => {
     return $.evolve({ heroModel: spec });
   }
 
+  if (Option.isNone(spec)) {
+    return $.model;
+  }
+
   return $.evolve({ error: Option.none() }).run(
     CairnUi.SetModel.make({
-      input: { threadId: target.threadId, model: spec },
+      input: { threadId: target.threadId, model: spec.value },
     }).pipe(
       Command.match({
         onSuccess: () => ComposerMessage.SucceededChange(),
@@ -1165,8 +1314,6 @@ const STEER_KEY: Readonly<Record<SendShortcut, string>> = {
   "mod-enter": "Ctrl+Shift+Enter or Cmd+Shift+Enter",
 };
 
-const DEFAULT_MODEL_LABEL = "Default model";
-
 const attachButton = (h: Html.H<ComposerMessage>, scope: string) =>
   h.label
     .attrs({ title: "Attach files", "data-slot": "attach" })
@@ -1291,6 +1438,7 @@ const handleRecall = ComposerDef.update("RecalledHistory", ($, { step }) => {
 interface SendActionsInput {
   readonly working: boolean;
   readonly hasDraft: boolean;
+  readonly blocked: boolean;
   readonly waiting: boolean;
   readonly sending: boolean;
   readonly steer: boolean;
@@ -1328,7 +1476,7 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
           size: "small",
           variant: "primary",
           isBusy: (sending || waiting) && !steer,
-          isDisabled: !hasDraft || sending || waiting,
+          isDisabled: !hasDraft || input.blocked || sending || waiting,
           onPress: Option.some(ComposerMessage.PressedSend()),
           label: working
             ? Option.some(
@@ -1423,6 +1571,7 @@ export const ComposerNoDeps = ComposerDef.make({
     MintedThread: handleMinted,
     LaunchedThread: handleLaunched,
     SentTurn: handleSent,
+    StampedModel: handleStamped,
     FailedSend: handleFailedSend,
     SucceededChange: ($) => $.model,
     FailedChange: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
@@ -1445,8 +1594,12 @@ export const ComposerNoDeps = ComposerDef.make({
         ? modesUnder(target.modeCeiling)
         : PERMISSION_MODES;
     const working = target._tag === "Thread" && target.working;
-    const selectedModel =
-      target._tag === "Thread" ? target.model : model.heroModel;
+    const choice = modelChoiceOf(
+      target,
+      model.heroModel,
+      brainSettingsOf(h.queries.settings)
+    );
+    const needsModel = Option.isNone(choice.chosen);
     const menuId = `composer-menu-${scope}`;
     const menu = menuOf(model, h.queries);
     const menuOpen = menu._tag !== "Closed";
@@ -1561,13 +1714,15 @@ export const ComposerNoDeps = ComposerDef.make({
               ModelPickerNoDeps(h, {
                 key: `model:${scope}`,
                 props: {
-                  selected: selectedModel,
-                  fallbackLabel: DEFAULT_MODEL_LABEL,
+                  selected: choice.chosen,
+                  fallbackLabel: choice.loaded
+                    ? CHOOSE_MODEL_LABEL
+                    : LOADING_MODELS_LABEL,
                   triggerLabel: "Choose model",
                   placement: "up",
                   showThinking: true,
                   excludeBridge: false,
-                  allowClear: true,
+                  allowClear: false,
                 },
                 onEmit: {
                   Selected: ({ spec }) => ComposerMessage.PickedModel({ spec }),
@@ -1628,6 +1783,7 @@ export const ComposerNoDeps = ComposerDef.make({
             sendActions(h, {
               working,
               hasDraft,
+              blocked: needsModel,
               waiting,
               sending,
               steer: model.steer,
@@ -1636,6 +1792,13 @@ export const ComposerNoDeps = ComposerDef.make({
               shortcut,
             })
           ),
+        needsModel &&
+          choice.loaded &&
+          Option.isNone(model.error) &&
+          h.p
+            .attrs({ role: "status", "data-slot": "model-needed" })
+            .class("px-2 pt-1 text-ink-2", TYPE.small)
+            .children(choice.neededText),
         Option.isSome(model.error) &&
           h.p
             .attr("role", "alert")

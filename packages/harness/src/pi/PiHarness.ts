@@ -114,7 +114,19 @@ export class ThreadNotOpen extends Schema.TaggedError<ThreadNotOpen>()(
   }
 ) {}
 
-export type PiHarnessError = PiDurableError | ThreadNotOpen | ModelUnresolved;
+export class NoModelConfigured extends Schema.TaggedError<NoModelConfigured>()(
+  "NoModelConfigured",
+  {
+    threadId: ThreadId,
+    message: Schema.String,
+  }
+) {}
+
+export type PiHarnessError =
+  | PiDurableError
+  | ThreadNotOpen
+  | ModelUnresolved
+  | NoModelConfigured;
 
 export class PiHarnessSettings extends Context.Reference<HarnessSettings>(
   "cairn/harness/pi/PiHarness/PiHarnessSettings",
@@ -139,12 +151,6 @@ const USER_DATA = { from: "user" } as const;
 
 const encodeAttachmentRef = Schema.encodeSync(AttachmentRef);
 
-export class DefaultModel extends Context.Reference<
-  Effect.Effect<Option.Option<ModelSpec>>
->("cairn/harness/pi/PiHarness/DefaultModel", {
-  defaultValue: () => Effect.succeedNone,
-}) {}
-
 export const workspaceCwd = (spec: ConversationSpec): Option.Option<string> => {
   const { workspace } = spec;
 
@@ -167,6 +173,15 @@ const encodeNote = toJsonValue(HarnessNote);
 export const noteText = (note: HarnessNote): string =>
   `Cairn note: ${JSON.stringify(encodeNote(note))}`;
 
+const modelless = (threadId: ThreadId) =>
+  new NoModelConfigured({
+    threadId,
+    message: `NoModelConfigured: thread ${threadId} has no model to run on, so nothing was sent. Choose a model for the thread, then send again.`,
+  });
+
+const agentOf = (handle: Conversation) =>
+  durable("agent", async (context) => await handle.agent(context));
+
 const unopened = (threadId: ThreadId) =>
   new ThreadNotOpen({
     threadId,
@@ -182,8 +197,6 @@ const modelChange = (chosen: ChosenModel) => ({
   model: chosen.model,
   thinkingLevel: Option.getOrNull(chosen.thinkingLevel),
 });
-
-const NO_MODEL = { model: null, thinkingLevel: null };
 
 const permissionsState = (spec: ConversationSpec) => ({
   mode: spec.permissions.mode,
@@ -208,6 +221,7 @@ const FAILURE_CLASSES: Readonly<
   PiDurableError: "unknown",
   ThreadNotOpen: "unknown",
   ModelUnresolved: "provider_error",
+  NoModelConfigured: "provider_error",
 };
 
 export const failureClassOf = (error: PiHarnessError): RunFailureClass =>
@@ -439,10 +453,16 @@ export class PiHarness extends Context.Service<
     setModel(choice: ModelChoice): Effect.Effect<void, PiHarnessError>;
     submitTurn(
       request: TurnRequest
-    ): Effect.Effect<SubmittedTurn, ThreadNotOpen | PiDurableError>;
+    ): Effect.Effect<
+      SubmittedTurn,
+      ThreadNotOpen | NoModelConfigured | PiDurableError
+    >;
     steer(
       request: SteerRequest
-    ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
+    ): Effect.Effect<
+      SubmissionId,
+      ThreadNotOpen | NoModelConfigured | PiDurableError
+    >;
     deliverNote(
       delivery: NoteDelivery
     ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
@@ -514,7 +534,6 @@ export class PiHarness extends Context.Service<
       const { extensions } = yield* HarnessExtensions;
       const settings = yield* PiHarnessSettings;
       const guardLimit = yield* CrashGuardLimit;
-      const defaultModel = yield* DefaultModel;
       const cwdOf = yield* ConversationCwd;
       const slash = yield* SlashCommands;
       const stage = yield* AttachmentStage;
@@ -660,35 +679,29 @@ export class PiHarness extends Context.Service<
           return Option.some(yield* resolve(choice.model.value));
         }
 
-        const inherited = yield* parentModel(choice.lineage);
+        return yield* parentModel(choice.lineage);
+      });
 
-        if (Option.isSome(inherited)) {
-          return inherited;
-        }
-
-        const fallback = yield* defaultModel;
-
-        if (Option.isSome(fallback)) {
-          return Option.some(yield* resolve(fallback.value));
-        }
-
-        return Option.none<ChosenModel>();
+      const requireModel = Effect.fnUntraced(function* (
+        threadId: ThreadId,
+        chosen: Option.Option<ChosenModel>
+      ) {
+        return yield* Effect.fromOption(chosen).pipe(
+          Effect.mapError(() => modelless(threadId))
+        );
       });
 
       const setModel = Effect.fn("PiHarness.setModel")(function* (
         choice: ModelChoice
       ) {
         const handle = yield* handleOf(choice.threadId);
-        const chosen = yield* modelOf(choice, statedModel);
+        const chosen = yield* requireModel(
+          choice.threadId,
+          yield* modelOf(choice, statedModel)
+        );
 
         yield* durable("set-model", async (context) => {
-          await handle.configure(
-            Option.match(chosen, {
-              onNone: () => NO_MODEL,
-              onSome: modelChange,
-            }),
-            context
-          );
+          await handle.configure(modelChange(chosen), context);
         });
       });
 
@@ -712,7 +725,10 @@ export class PiHarness extends Context.Service<
             return existing.value;
           }
 
-          const model = yield* modelOf(spec);
+          const model = yield* requireModel(
+            spec.threadId,
+            yield* modelOf(spec)
+          );
           const cwd = cwdOf(spec);
           const created = yield* durable(
             "create-conversation",
@@ -721,10 +737,7 @@ export class PiHarness extends Context.Service<
                 {
                   ownership: { kind: "ownerless" },
                   agent: {
-                    ...Option.match(model, {
-                      onNone: () => ({}),
-                      onSome: modelChange,
-                    }),
+                    ...modelChange(model),
                     ...Option.match(cwd, {
                       onNone: () => ({}),
                       onSome: (path) => ({ cwd: path }),
@@ -742,12 +755,22 @@ export class PiHarness extends Context.Service<
       );
 
       const folderOf = Effect.fnUntraced(function* (handle: Conversation) {
-        const agent = yield* durable(
-          "agent",
-          async (context) => await handle.agent(context)
-        );
+        const agent = yield* agentOf(handle);
 
         return Option.fromNullishOr(agent.cwd);
+      });
+
+      const runnableHandleOf = Effect.fnUntraced(function* (
+        threadId: ThreadId
+      ) {
+        const handle = yield* handleOf(threadId);
+        const agent = yield* agentOf(handle);
+
+        if (agent.model === undefined) {
+          return yield* modelless(threadId);
+        }
+
+        return handle;
       });
 
       const listCommands = Effect.fn("PiHarness.listCommands")(function* (
@@ -803,7 +826,7 @@ export class PiHarness extends Context.Service<
       const submitTurn = Effect.fn("PiHarness.submitTurn")(function* (
         request: TurnRequest
       ) {
-        const handle = yield* handleOf(request.threadId);
+        const handle = yield* runnableHandleOf(request.threadId);
 
         if (Option.isSome(request.text) || request.attachments.length > 0) {
           const input = yield* userInput(
@@ -842,7 +865,7 @@ export class PiHarness extends Context.Service<
       const steer = Effect.fn("PiHarness.steer")(function* (
         request: SteerRequest
       ) {
-        const handle = yield* handleOf(request.threadId);
+        const handle = yield* runnableHandleOf(request.threadId);
         const input = yield* userInput(
           handle,
           request.text,

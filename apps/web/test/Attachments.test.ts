@@ -43,7 +43,15 @@ import {
   ClearDraft,
   MintId,
 } from "../src/queries/ClientCommands.ts";
-import { BRAIN_A, PROJECT, RECEIPT, THREAD } from "./Fixtures.ts";
+import {
+  BRAIN_A,
+  brainSettings,
+  PROJECT,
+  RECEIPT,
+  SONNET,
+  THREAD,
+  viewOf,
+} from "./Fixtures.ts";
 
 const SHA = "a".repeat(64);
 
@@ -94,7 +102,7 @@ const attach = Locator.attr("type", "file");
 
 const THREAD_TARGET = ComposerTarget.Thread({
   threadId: THREAD,
-  model: Option.none(),
+  model: Option.some(SONNET),
   permissions: { mode: "auto", allow: [] },
   modeCeiling: "full-access",
   working: false,
@@ -298,6 +306,7 @@ describe("the attachment tray", () => {
           ComposerNoDeps,
           composerProps(THREAD_TARGET)
         );
+        s.loaded("settings", viewOf(brainSettings()));
         const image = fileOf("beds.png", "image/png", "png");
         const text = fileOf("notes.txt", "", "Notes");
         const imageId = `${THREAD}:0`;
@@ -398,6 +407,7 @@ describe("the attachment tray", () => {
           ComposerNoDeps,
           composerProps(THREAD_TARGET)
         );
+        s.loaded("settings", viewOf(brainSettings()));
 
         s.fire(attach, "change", chosen([fileOf("empty.csv", "text/csv", "")]))
           .expectNone()
@@ -429,6 +439,7 @@ describe("the attachment tray", () => {
           ComposerNoDeps,
           composerProps(THREAD_TARGET)
         );
+        s.loaded("settings", viewOf(brainSettings()));
         const localId = `${THREAD}:0`;
         const upload = uploading(localId);
 
@@ -479,6 +490,7 @@ describe("the attachment tray", () => {
           ComposerNoDeps,
           composerProps(THREAD_TARGET)
         );
+        s.loaded("settings", viewOf(brainSettings()));
         const upload = uploading(`${THREAD}:0`);
 
         s.fire(
@@ -540,6 +552,7 @@ describe("the attachment tray", () => {
           ComposerNoDeps,
           composerProps(HERO_TARGET)
         );
+        s.loaded("settings", viewOf(brainSettings()));
         const existing = ThreadId.make("thread-existing");
         const upload = uploading(`hero-${PROJECT}:0`);
 
@@ -595,6 +608,7 @@ describe("the attachment tray", () => {
         ComposerNoDeps,
         composerProps(THREAD_TARGET)
       );
+      s.loaded("settings", viewOf(brainSettings()));
 
       s.fire(message, "paste", { text: "Water the north bed", files: [] })
         .expectIgnored()

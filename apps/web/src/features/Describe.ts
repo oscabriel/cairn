@@ -24,9 +24,18 @@ export type CommandFailure =
   | { readonly _tag: "Unknown" }
   | { readonly _tag: "TimedOut" };
 
+export const MODEL_REQUIRED_TEXT =
+  "The brain needs a model to start this thread. Choose one from the model menu, or connect a provider in Settings.";
+
+export const NO_MODEL_CONFIGURED_TEXT =
+  "This thread has no model yet. Choose one from the model menu, then send again.";
+
 export const commandFailureText = (failure: CommandFailure): string =>
   Match.valueTags(failure, {
-    Rejected: ({ rejection }) => `The brain refused this (${rejection._tag}).`,
+    Rejected: ({ rejection }) =>
+      rejection._tag === "ModelRequired"
+        ? MODEL_REQUIRED_TEXT
+        : `The brain refused this (${rejection._tag}).`,
     Denied: () => "This device may not do that. Pair it again from Settings.",
     Unknown: () => "The brain did not answer. Try again.",
     TimedOut: () =>
@@ -47,11 +56,16 @@ const sentence = (text: string): string =>
   /[.!?]$/u.test(text) ? text : `${text}.`;
 
 export const callFailureText = (failure: CallFailure): string => {
+  const code = Option.getOrElse(failure.code ?? Option.none(), () => "");
+
+  if (code === "no_model_configured") {
+    return NO_MODEL_CONFIGURED_TEXT;
+  }
+
   const lead =
     failure._tag === "BrainUnavailable"
       ? "The brain is not connected"
       : "The brain refused the request";
-  const code = Option.getOrElse(failure.code ?? Option.none(), () => "");
   const label = code === "" ? failure.reason : `${failure.reason}: ${code}`;
   const said = Option.match(failure.detail ?? Option.none(), {
     onNone: () => "",
@@ -111,7 +125,7 @@ export const connectionProblemText = (problem: ConnectionProblem): string =>
 const RUN_FAILURE_TEXT: Readonly<Record<RunFailureClass, string>> = {
   usage_limit: "The provider's usage limit is spent. Try again when it resets.",
   provider_error:
-    "The model provider refused the request. Check that Settings names a default model and that its provider is healthy.",
+    "The model provider refused the request. Check that the thread's model is still offered and that its provider is healthy.",
   transport_error:
     "The model provider could not be reached. Check the brain's network and try again.",
   brain_restart: "The brain restarted while this thread was working.",
@@ -199,7 +213,6 @@ export const budgetRequestOf = (budget: Budget): BudgetRequest => ({
 export const NO_SETTINGS_CHANGE = {
   brainId: Option.none(),
   name: Option.none(),
-  defaultModel: Option.none(),
   titleModel: Option.none(),
   judgeModel: Option.none(),
   defaultBudget: Option.none(),

@@ -35,7 +35,6 @@ const project = ProjectShell.make({
   kind: "folder",
   workspaceRoot: "/home/me/Developer/projects/cairn",
   repository: Option.some("owner/cairn"),
-  defaultModel: Option.none(),
   projectThreadId: Option.none(),
   createdAt: at,
   updatedAt: at,

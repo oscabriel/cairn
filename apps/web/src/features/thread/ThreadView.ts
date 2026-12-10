@@ -5,7 +5,7 @@ import {
   HtmlRenderRef,
 } from "@cairn/domain/HtmlRender";
 import { AttachmentId, BRAIN_KEY, BrainId, ThreadId } from "@cairn/domain/Ids";
-import { AttachmentRef, Title } from "@cairn/domain/Types";
+import { AttachmentRef, ModelSpec, Title } from "@cairn/domain/Types";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import type {
   ApprovalLine,
@@ -67,6 +67,7 @@ import {
   runFailureText,
   titleOr,
 } from "../Describe.ts";
+import { resolveFallbackModel } from "../models/ModelResolution.ts";
 import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
 import { LoadAttachmentImage } from "./AttachmentImage.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
@@ -128,7 +129,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   AskedRefresh: {},
   CancelledRefresh: {},
   ConfirmedRefresh: {},
-  MintedRefresh: { threadId: Schema.String },
+  MintedRefresh: {
+    threadId: Schema.String,
+    fallback: Schema.Option(ModelSpec),
+  },
   Refreshed: { threadId: ThreadId },
   FailedRefresh: { reason: Schema.String },
   ClickedPanel: { panel: ThreadPanel },
@@ -274,6 +278,11 @@ const ThreadViewDef = Html.component({
     sidebar: {
       query: CairnUi.ShellSidebarView,
       args: () => ({ key: BRAIN_KEY }),
+    },
+    settings: {
+      query: CairnUi.SettingsView,
+      args: ({ model }) =>
+        model.confirmingRefresh ? { key: BRAIN_KEY } : undefined,
     },
   },
 });
@@ -538,17 +547,23 @@ const revealed = (
         list: scrollToRow(model.list, match.rowKey),
       };
 
-const handleConfirmedRefresh = ThreadViewDef.update("ConfirmedRefresh", ($) =>
-  $.evolve({ confirmingRefresh: false, error: Option.none() }).run(
+const handleConfirmedRefresh = ThreadViewDef.update("ConfirmedRefresh", ($) => {
+  const fallback = AsyncResult.isSuccess($.queries.settings)
+    ? Option.flatMap($.queries.settings.value.state, resolveFallbackModel)
+    : Option.none();
+
+  return $.evolve({ confirmingRefresh: false, error: Option.none() }).run(
     MintId.make({ prefix: "thread" }).pipe(
-      Command.map((threadId) => ThreadViewMessage.MintedRefresh({ threadId }))
+      Command.map((threadId) =>
+        ThreadViewMessage.MintedRefresh({ threadId, fallback })
+      )
     )
-  )
-);
+  );
+});
 
 const handleMintedRefresh = ThreadViewDef.update(
   "MintedRefresh",
-  ($, { threadId }) => {
+  ($, { threadId, fallback }) => {
     const thread = threadOf($.queries.detail);
 
     if (Option.isNone(thread)) {
@@ -559,6 +574,7 @@ const handleMintedRefresh = ThreadViewDef.update(
 
     const current = thread.value;
     const fresh = ThreadId.make(threadId);
+    const model = Option.orElse(current.model, () => fallback);
 
     return $.run(
       CairnUi.RefreshProjectThread.make({
@@ -568,7 +584,7 @@ const handleMintedRefresh = ThreadViewDef.update(
           threadId: fresh,
           launch: {
             title: Option.none(),
-            model: current.model,
+            model,
             workspace: current.workspace,
             modeCeiling: current.modeCeiling,
             permissions: current.permissions,

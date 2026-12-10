@@ -38,6 +38,8 @@ import {
   LoadClient,
   MintId,
   NavigateTo,
+  RecallThinking,
+  RememberThinking,
   SaveClientSettings,
 } from "./queries/ClientCommands.ts";
 import { ConnectionSupervisor } from "./queries/ConnectionSupervisor.ts";
@@ -48,6 +50,8 @@ export const appCommands = Layer.mergeAll(
   LoadClient.layer,
   NavigateTo.layer,
   SaveClientSettings.layer,
+  RecallThinking.layer,
+  RememberThinking.layer,
   MintId.layer,
   CopyText.layer,
   ClearDraft.layer,

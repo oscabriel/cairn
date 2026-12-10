@@ -17,11 +17,13 @@ import {
   SlotReserved,
   slotFor,
 } from "../aggregates/Capacity.ts";
+import { Settings } from "../aggregates/Settings.ts";
 import {
   InvalidModeCeiling,
   LaunchRequested,
   launchRequested,
   liveThread,
+  ModelRequired,
   Thread,
   ThreadArchivedError,
   ThreadExists,
@@ -54,12 +56,13 @@ export class ApproveAndReserveSubagent extends Domain.Command(
       CapacityFull,
       SlotAlreadyReserved,
       InvalidModeCeiling,
+      ModelRequired,
       Forbidden,
     ],
   },
   {
     description:
-      "Go on a subagent's brief: accept it, claim a live slot and launch the child under its parent, in one commit. The decider is the actor who answers.",
+      "Go on a subagent's brief: accept it, claim a live slot and launch the child under its parent, in one commit. The child runs on the brief's model, else its parent's, else the last used model, and is refused when there is none. The decider is the actor who answers.",
   }
 ) {}
 
@@ -68,6 +71,7 @@ interface ApproveAndReserveSubagentReads {
   readonly capacity: Domain.Decision.Read<typeof Capacity>;
   readonly parentThread: Domain.Decision.Read<typeof Thread>;
   readonly childThread: Domain.Decision.Read<typeof Thread>;
+  readonly settings: Domain.Decision.Read<typeof Settings>;
 }
 
 export class ApproveAndReserveSubagentDecision extends Domain.Decision(
@@ -78,12 +82,14 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
       capacity: Capacity,
       parentThread: Thread,
       childThread: Thread,
+      settings: Settings,
     },
     keyOf: (command) => ({
       approval: command.approvalId,
       capacity: BRAIN_KEY,
       parentThread: command.parentThreadId,
       childThread: command.childThreadId,
+      settings: BRAIN_KEY,
     }),
     decide: Effect.fn("ApproveAndReserveSubagent.decide")(function* (
       {
@@ -91,6 +97,7 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
         capacity,
         parentThread,
         childThread,
+        settings,
       }: ApproveAndReserveSubagentReads,
       command: ApproveAndReserveSubagent
     ) {
@@ -138,6 +145,15 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
         return yield* new ThreadExists({ threadId: command.childThreadId });
       }
 
+      const model = Option.orElse(
+        Option.orElse(brief.model, () => parent.model),
+        () => settings.state.lastUsedModel
+      );
+
+      if (Option.isNone(model)) {
+        return yield* new ModelRequired({ threadId: command.childThreadId });
+      }
+
       const slot = slotFor(capacity.state, command.childThreadId);
 
       if (slot._tag !== "SlotReserved") {
@@ -155,7 +171,7 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
           relation: "subagent" as const,
         }),
         title: Option.some(brief.title),
-        model: Option.orElse(brief.model, () => parent.model),
+        model,
         workspace: brief.workspace,
         origin: Option.none(),
         modeCeiling: parent.permissions.mode,

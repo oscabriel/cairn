@@ -1,5 +1,7 @@
 import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { DEFAULT_WARN_PERCENT } from "@cairn/domain/Types";
+import type { ModelSpec } from "@cairn/domain/Types";
+import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import type {
   ProjectRow,
   ShellSidebar,
@@ -41,6 +43,11 @@ import {
   connectionProblemText,
   connectionWord,
 } from "../Describe.ts";
+import {
+  isModelOffered,
+  modelNeededText,
+  resolveFallbackModel,
+} from "../models/ModelResolution.ts";
 import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
@@ -122,6 +129,11 @@ const ShellFrameDef = Html.component({
     sidebar: {
       query: CairnUi.ShellSidebarView,
       args: () => ({ key: BRAIN_KEY }),
+    },
+    settings: {
+      query: CairnUi.SettingsView,
+      args: ({ props }) =>
+        props.overlay === "scratch" ? { key: BRAIN_KEY } : undefined,
     },
   },
 });
@@ -210,6 +222,21 @@ const handleClearScratch = ShellFrameDef.update("ClickedClearScratch", ($) =>
   )
 );
 
+const scratchModelOf = (
+  settings: BrainSettings,
+  scratch: ProjectRow
+): Option.Option<ModelSpec> =>
+  Option.orElse(
+    Option.filter(
+      Option.flatMap(
+        Option.fromNullishOr(scratch.topLevel[0]),
+        (thread) => thread.model
+      ),
+      (spec) => isModelOffered(settings, spec)
+    ),
+    () => resolveFallbackModel(settings)
+  );
+
 const handleMintedScratch = ShellFrameDef.update(
   "MintedScratch",
   ($, { threadId }) => {
@@ -218,6 +245,26 @@ const handleMintedScratch = ShellFrameDef.update(
     if (Option.isNone(scratch)) {
       return $.evolve({
         error: Option.some("This brain has no scratch project."),
+      });
+    }
+
+    const settings = AsyncResult.isSuccess($.queries.settings)
+      ? $.queries.settings.value.state
+      : Option.none();
+
+    if (Option.isNone(settings)) {
+      return $.evolve({
+        error: Option.some(
+          "The brain's model list has not loaded yet. Try again in a moment."
+        ),
+      });
+    }
+
+    const model = scratchModelOf(settings.value, scratch.value);
+
+    if (Option.isNone(model)) {
+      return $.evolve({
+        error: Option.some(modelNeededText(settings.value)),
       });
     }
 
@@ -230,7 +277,7 @@ const handleMintedScratch = ShellFrameDef.update(
           threadId: minted,
           launch: {
             title: Option.some("Scratch"),
-            model: Option.none(),
+            model,
             workspace: { _tag: "ScratchDir", path: Option.none() },
             modeCeiling: "full-access",
             permissions: { mode: "full-access", allow: [] },

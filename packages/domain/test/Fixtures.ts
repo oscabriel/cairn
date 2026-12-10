@@ -136,7 +136,7 @@ export const launchSpec = (
   overrides: Partial<LaunchSpec> = {}
 ): LaunchSpec => ({
   title: Option.none(),
-  model: Option.none(),
+  model: Option.some(SONNET),
   workspace: checkout,
   modeCeiling: "full-access",
   permissions: { mode: "full-access", allow: [] },

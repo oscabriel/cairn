@@ -1,5 +1,6 @@
 import { BrainId } from "@cairn/domain/Ids";
-import { Effect, Schema } from "effect";
+import { ThinkingLevel } from "@cairn/domain/Types";
+import { Effect, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Command } from "effect/ui";
 
@@ -9,6 +10,7 @@ import {
   ClientSettings,
   Settings,
   StoredSettings,
+  withRememberedThinking,
 } from "../domain/ClientSettings.ts";
 import { Draft, DraftStore, EMPTY_DRAFT } from "../domain/DraftStore.ts";
 import { Navigation } from "../domain/Navigation.ts";
@@ -89,6 +91,57 @@ export class SaveClientSettings extends Command.Service<SaveClientSettings>()(
               applyClientSettings(globalThis.document.documentElement, next);
             })
           ),
+          Effect.mapError(
+            (failed) => new SettingsNotSaved({ reason: failed.reason })
+          )
+        );
+    })
+  );
+}
+
+export class RecallThinking extends Command.Service<RecallThinking>()(
+  "cairn/web/RecallThinking",
+  {
+    args: { baseSpec: Schema.String },
+    success: Schema.Option(ThinkingLevel),
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const settings = yield* ClientSettings;
+
+      return ({ baseSpec }) =>
+        Effect.map(settings.get, (current) =>
+          Option.fromNullishOr(current.thinkingByModel[baseSpec])
+        );
+    })
+  );
+}
+
+export class RememberThinking extends Command.Service<RememberThinking>()(
+  "cairn/web/RememberThinking",
+  {
+    args: { baseSpec: Schema.String, level: ThinkingLevel },
+    error: SettingsNotSaved,
+    mode: "queue",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const settings = yield* ClientSettings;
+
+      return ({ baseSpec, level }) =>
+        Effect.gen(function* () {
+          const current = yield* settings.get;
+
+          yield* settings.update({
+            thinkingByModel: withRememberedThinking(
+              current.thinkingByModel,
+              baseSpec,
+              level
+            ),
+          });
+        }).pipe(
           Effect.mapError(
             (failed) => new SettingsNotSaved({ reason: failed.reason })
           )

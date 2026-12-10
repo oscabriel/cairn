@@ -68,6 +68,8 @@ export const OPENING_RETRY_SPACING = Duration.millis(100);
 
 export const OPENING_RETRY_TIMES = 100;
 
+export const MODEL_CHANGE_RETRY_TIMES = 10;
+
 export const IMAGE_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/entries\/(?<entryId>\d+)\/images\/(?<index>\d+)$/u;
 
@@ -178,16 +180,30 @@ const submitted = (
 ): RouteEffect =>
   submit.pipe(
     Effect.retry({
+      while: (error: PiHarnessError) => error._tag === "NoModelConfigured",
+      schedule: Schedule.spaced(OPENING_RETRY_SPACING),
+      times: MODEL_CHANGE_RETRY_TIMES,
+    }),
+    Effect.retry({
       while: (error: PiHarnessError) => error._tag === "ThreadNotOpen",
       schedule: Schedule.spaced(OPENING_RETRY_SPACING),
       times: OPENING_RETRY_TIMES,
     }),
     Effect.map(() => json({ accepted: true, requestId }, 202)),
-    Effect.catchTag("ThreadNotOpen", () =>
-      Effect.succeed(
-        refuse(409, "thread_not_open", "This thread has not started yet.")
-      )
-    ),
+    Effect.catchTags({
+      ThreadNotOpen: () =>
+        Effect.succeed(
+          refuse(409, "thread_not_open", "This thread has not started yet.")
+        ),
+      NoModelConfigured: () =>
+        Effect.succeed(
+          refuse(
+            409,
+            "no_model_configured",
+            "This thread has no model to run on, so nothing was sent. Choose a model for it, then send again."
+          )
+        ),
+    }),
     Effect.catchCause((cause) =>
       Effect.logWarning("could not submit a message", cause).pipe(
         Effect.as(refuse(500, "submit_failed"))

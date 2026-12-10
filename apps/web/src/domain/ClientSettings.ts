@@ -1,3 +1,4 @@
+import { ThinkingLevel } from "@cairn/domain/Types";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { KeyValueStore } from "effect/persistence";
 
@@ -29,6 +30,24 @@ export const FontScale = Schema.Finite.check(
   Schema.isBetween({ minimum: MIN_FONT_SCALE, maximum: MAX_FONT_SCALE })
 );
 
+export const MAX_REMEMBERED_THINKING = 64;
+
+export const ThinkingByModel = Schema.Record(Schema.String, ThinkingLevel);
+
+export type ThinkingByModel = typeof ThinkingByModel.Type;
+
+export const withRememberedThinking = (
+  remembered: ThinkingByModel,
+  baseSpec: string,
+  level: ThinkingLevel
+): ThinkingByModel => {
+  const kept = Object.entries(remembered).filter(([spec]) => spec !== baseSpec);
+
+  return Object.fromEntries(
+    [...kept, [baseSpec, level] as const].slice(-MAX_REMEMBERED_THINKING)
+  );
+};
+
 export const Settings = Schema.Struct({
   theme: Theme,
   sendShortcut: SendShortcut,
@@ -36,6 +55,7 @@ export const Settings = Schema.Struct({
   chatWidth: ChatWidth,
   composerCollapsed: Schema.Boolean,
   fontScale: FontScale,
+  thinkingByModel: ThinkingByModel,
 });
 
 export type Settings = typeof Settings.Type;
@@ -47,6 +67,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chatWidth: "comfortable",
   composerCollapsed: false,
   fontScale: 1,
+  thinkingByModel: {},
 };
 
 export const StoredSettings = Schema.Struct({
@@ -56,6 +77,7 @@ export const StoredSettings = Schema.Struct({
   chatWidth: Schema.optionalKey(ChatWidth),
   composerCollapsed: Schema.optionalKey(Schema.Boolean),
   fontScale: Schema.optionalKey(FontScale),
+  thinkingByModel: Schema.optionalKey(ThinkingByModel),
 });
 
 export type SettingsPatch = Partial<Settings>;

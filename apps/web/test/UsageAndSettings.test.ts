@@ -50,6 +50,10 @@ import {
 const button = (name: string) => HtmlLocator.role("button", { name });
 const textbox = (name: string) => HtmlLocator.role("textbox", { name });
 const slot = (name: string) => Locator.attr("data-slot", name);
+const star = (model: string, favorite: boolean) =>
+  button(
+    favorite ? `Remove ${model} from favorites` : `Add ${model} to favorites`
+  );
 
 const BEDS = ThreadId.make("thread-beds");
 
@@ -192,12 +196,13 @@ const PHONE = DeviceId.make("device-phone");
 const settingsState = (fields: Partial<SettingsState> = {}): SettingsState => ({
   brainId: Option.some(BRAIN_A),
   name: Option.some("Attic"),
-  defaultModel: Option.none(),
   titleModel: Option.none(),
   judgeModel: Option.none(),
   defaultBudget: NO_BUDGET,
   bridgeEnabled: true,
   bridgeSlotCap: 4,
+  lastUsedModel: Option.none(),
+  favoriteModels: [],
   executor: Option.none(),
   allowedOrigins: [],
   ...fields,
@@ -469,54 +474,88 @@ describe("settings: providers", () => {
     })
   );
 
-  it.effect("enables a model on a connected provider", () =>
-    Effect.gen(function* () {
-      const account = AccountId.make("account-go");
-      const s = yield* openSettings(
-        brainSettings({
-          providers: [
-            {
-              accountId: account,
-              account: {
-                _tag: "Connected",
-                provider: "opencode-go",
-                label: "OpenCode Go",
-                authKind: "api",
-                source: "vault",
-                keyPrefix: Option.none(),
-                baseUrl: Option.none(),
-                health: "ok",
-                availableModels: [
-                  ModelSpec.make("opencode-go/glm-5"),
-                  ModelSpec.make("opencode-go/kimi-k3"),
-                ],
-                enabledModels: [ModelSpec.make("opencode-go/glm-5")],
-                usageReading: "unsupported",
-                planWindows: [],
-                connectedAt: AT,
-                probedAt: Option.none(),
-              },
+  it.effect(
+    "stars and unstars any model in a provider's full list as a favorite",
+    () =>
+      Effect.gen(function* () {
+        const account = AccountId.make("account-go");
+        const GLM = ModelSpec.make("opencode-go/glm-5");
+        const KIMI = ModelSpec.make("opencode-go/kimi-k3");
+        const TUNED = ModelSpec.make("opencode-go/glm-5-tuned");
+        const providers = [
+          {
+            accountId: account,
+            account: {
+              _tag: "Connected" as const,
+              provider: "opencode-go" as const,
+              label: Title.make("OpenCode Go"),
+              authKind: "api" as const,
+              source: "vault" as const,
+              keyPrefix: Option.none(),
+              baseUrl: Option.none(),
+              health: "ok" as const,
+              availableModels: [GLM, KIMI],
+              enabledModels: [GLM, TUNED],
+              usageReading: "unsupported" as const,
+              planWindows: [],
+              connectedAt: AT,
+              probedAt: Option.none(),
             },
-          ],
-        })
-      );
+          },
+        ];
+        const withFavorites = (favoriteModels: ReadonlyArray<ModelSpec>) =>
+          brainSettings({
+            settings: settingsState({ favoriteModels }),
+            providers,
+          });
 
-      s.click(button("opencode-go/kimi-k3")).expectExact(
-        CairnUi.SetEnabledModels
-      );
+        const s = yield* openSettings(withFavorites([GLM]));
 
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        input: {
-          accountId: account,
-          models: [
-            ModelSpec.make("opencode-go/glm-5"),
-            ModelSpec.make("opencode-go/kimi-k3"),
-          ],
-        },
-      });
+        s.expect(slot("provider-model"))
+          .toHaveCount(3)
+          .expect(star(GLM, true))
+          .toHaveAttribute("aria-pressed", "true")
+          .expect(star(KIMI, false))
+          .toHaveAttribute("aria-pressed", "false")
+          .expect(star(TUNED, false))
+          .toExist()
+          .click(star(KIMI, false))
+          .expectExact(CairnUi.SetFavoriteModel);
 
-      s.resolve(CairnUi.SetEnabledModels, RECEIPT);
-    })
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: { model: KIMI, favorite: true },
+        });
+
+        s.resolve(CairnUi.SetFavoriteModel, RECEIPT)
+          .loaded("settings", withFavorites([GLM, KIMI]))
+          .expect(star(KIMI, true))
+          .toHaveAttribute("aria-pressed", "true")
+          .click(star(GLM, true))
+          .expectExact(CairnUi.SetFavoriteModel);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: { model: GLM, favorite: false },
+        });
+
+        s.resolve(CairnUi.SetFavoriteModel, RECEIPT);
+      })
+  );
+
+  it.effect(
+    "keeps the title and judge models and offers no default model",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openSettings();
+
+        s.expect(Locator.text("Title model"))
+          .toExist()
+          .expect(Locator.text("Judge model"))
+          .toExist()
+          .expect(Locator.text("Default model"))
+          .toBeAbsent()
+          .expect(Locator.text("default model"))
+          .toBeAbsent();
+      })
   );
 
   it.effect("asks an endpoint for its models again", () =>
@@ -571,7 +610,7 @@ describe("settings: providers", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         input: {
           accountId: ENDPOINT_ACCOUNT,
-          models: [SHED_SMALL, "openai-compatible/team/shed-tuned:8b"],
+          models: ["openai-compatible/team/shed-tuned:8b"],
         },
       });
 

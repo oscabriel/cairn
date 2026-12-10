@@ -176,6 +176,12 @@ export class InvalidModeCeiling extends Domain.Rejection(
   { httpApiStatus: 400 }
 ) {}
 
+export class ModelRequired extends Domain.Rejection(
+  "ModelRequired",
+  { threadId: ThreadId },
+  { httpApiStatus: 400 }
+) {}
+
 export class InvalidBudget extends Domain.Rejection(
   "InvalidBudget",
   { budget: BudgetRequest },
@@ -191,7 +197,13 @@ export class RequestLaunch extends Domain.Command("RequestLaunch", {
     launch: LaunchSpec,
   },
   events: [LaunchRequested],
-  rejects: [ThreadExists, InvalidModeCeiling, InvalidBudget, Forbidden],
+  rejects: [
+    ThreadExists,
+    InvalidModeCeiling,
+    InvalidBudget,
+    ModelRequired,
+    Forbidden,
+  ],
 }) {}
 
 export class MarkLaunched extends Domain.Command("MarkLaunched", {
@@ -209,7 +221,7 @@ export class RenameThread extends Domain.Command("RenameThread", {
 
 export class SetModel extends Domain.Command("SetModel", {
   middleware: [AuthMiddleware],
-  input: { threadId: ThreadId, model: Schema.OptionFromNullOr(ModelSpec) },
+  input: { threadId: ThreadId, model: ModelSpec },
   events: [ModelChanged],
   rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
 }) {}
@@ -301,6 +313,19 @@ export const launchRequested = (
 
   return Option.isSome(problem) ? problem.value : new LaunchRequested(launch);
 };
+
+export const launchWithModel = (
+  threadId: ThreadId,
+  launch: LaunchSpec,
+  lastUsedModel: Option.Option<ModelSpec>
+): LaunchSpec | ModelRequired =>
+  Option.match(
+    Option.orElse(launch.model, () => lastUsedModel),
+    {
+      onNone: () => new ModelRequired({ threadId }),
+      onSome: (model) => ({ ...launch, model: Option.some(model) }),
+    }
+  );
 
 export const topLevelLaunch = (
   projectId: ProjectId,
@@ -447,6 +472,10 @@ export class Thread extends Domain.Aggregate(
 
           const { launch } = command;
 
+          if (Option.isNone(command.lineage) && Option.isNone(launch.model)) {
+            return yield* new ModelRequired({ threadId: command.threadId });
+          }
+
           if (!isValidBudget(launch.budget)) {
             return yield* new InvalidBudget({ budget: launch.budget });
           }
@@ -507,9 +536,9 @@ export class Thread extends Domain.Aggregate(
 
         yield* commandThreadFrom(live.origin);
 
-        return Option.getOrNull(live.model) === Option.getOrNull(command.model)
+        return Option.contains(live.model, command.model)
           ? []
-          : [new ModelChanged({ model: command.model })];
+          : [new ModelChanged({ model: Option.some(command.model) })];
       }),
       SetPermissions: Effect.fn("Thread.SetPermissions")(
         function* (thread, command) {

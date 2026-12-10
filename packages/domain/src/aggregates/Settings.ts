@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, SchemaTransformation } from "effect";
 
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandBrainWide } from "../CommandAccess.ts";
@@ -9,6 +9,7 @@ import {
   BudgetRequest,
   ExecutorGrantStatus,
   HttpUrl,
+  isBaseModelSpec,
   isHttpUrl,
   isOrigin,
   isValidBudget,
@@ -31,7 +32,6 @@ export const BridgeSlotCap = PositiveInt.check(
 export const CoreSettings = Schema.Struct({
   brainId: Schema.OptionFromNullOr(BrainId),
   name: Schema.OptionFromNullOr(Title),
-  defaultModel: Schema.OptionFromNullOr(ModelSpec),
   titleModel: Schema.OptionFromNullOr(ModelSpec),
   judgeModel: Schema.OptionFromNullOr(ModelSpec),
   defaultBudget: Budget,
@@ -48,30 +48,93 @@ export const ExecutorLink = Schema.Struct({
 
 export type ExecutorLink = typeof ExecutorLink.Type;
 
-export const SettingsState = Schema.Struct({
+export const MAX_FAVORITE_MODELS = 64;
+
+export const FavoriteModels = Schema.Array(ModelSpec).check(
+  Schema.isMaxLength(MAX_FAVORITE_MODELS)
+);
+
+const CurrentSettingsState = Schema.Struct({
   ...CoreSettings.fields,
+  lastUsedModel: Schema.OptionFromNullOr(ModelSpec),
+  favoriteModels: FavoriteModels,
   executor: Schema.OptionFromNullOr(ExecutorLink),
   allowedOrigins: Schema.Array(Origin),
 });
 
-export type SettingsState = typeof SettingsState.Type;
+export type SettingsState = typeof CurrentSettingsState.Type;
+
+export const DEFAULT_MODEL_SHIM_ENDS = "2027-03-01";
+
+const StoredSettingsState = Schema.Struct({
+  ...CoreSettings.fields,
+  defaultModel: Schema.optionalKey(Schema.OptionFromNullOr(ModelSpec)),
+  lastUsedModel: Schema.optionalKey(Schema.OptionFromNullOr(ModelSpec)),
+  favoriteModels: Schema.optionalKey(FavoriteModels),
+  executor: Schema.OptionFromNullOr(ExecutorLink),
+  allowedOrigins: Schema.Array(Origin),
+}).annotate({
+  description: `Settings as stored: a row kept before favorites and the last used model has a defaultModel, read as the last used model. This shim goes after ${DEFAULT_MODEL_SHIM_ENDS}.`,
+});
+
+export const SettingsState = StoredSettingsState.pipe(
+  Schema.decodeTo(
+    Schema.toType(CurrentSettingsState),
+    SchemaTransformation.transform<
+      SettingsState,
+      typeof StoredSettingsState.Type
+    >({
+      decode: ({
+        defaultModel,
+        lastUsedModel,
+        favoriteModels,
+        ...settings
+      }) => ({
+        ...settings,
+        lastUsedModel: lastUsedModel ?? defaultModel ?? Option.none(),
+        favoriteModels: favoriteModels ?? [],
+      }),
+      encode: (settings) => settings,
+    })
+  )
+);
 
 export const SettingsField = Schema.Literals([
   "brainId",
   "name",
-  "defaultModel",
   "titleModel",
   "judgeModel",
   "defaultBudget",
   "bridgeSlotCap",
   "executorUrl",
   "allowedOrigins",
+  "favoriteModels",
 ]);
 
 export type SettingsField = typeof SettingsField.Type;
 
+const StoredCoreSettings = Schema.Struct({
+  ...CoreSettings.fields,
+  defaultModel: Schema.optionalKey(Schema.OptionFromNullOr(ModelSpec)),
+}).annotate({
+  description: `Settings as an update stored them: an update kept before favorites and the last used model has a defaultModel, read as the last used model. This shim goes after ${DEFAULT_MODEL_SHIM_ENDS}.`,
+});
+
 export class SettingsUpdated extends Domain.Event("SettingsUpdated", {
-  settings: CoreSettings,
+  settings: StoredCoreSettings,
+}) {}
+
+export class LastUsedModelRecorded extends Domain.Event(
+  "LastUsedModelRecorded",
+  { model: ModelSpec }
+) {}
+
+export class FavoriteModelAdded extends Domain.Event("FavoriteModelAdded", {
+  model: ModelSpec,
+}) {}
+
+export class FavoriteModelRemoved extends Domain.Event("FavoriteModelRemoved", {
+  model: ModelSpec,
 }) {}
 
 export class ExecutorLinked extends Domain.Event("ExecutorLinked", {
@@ -101,7 +164,6 @@ export class UpdateSettings extends Domain.Command("UpdateSettings", {
   input: {
     brainId: Schema.OptionFromOptionalKey(BrainId),
     name: ClearableText,
-    defaultModel: ClearableText,
     titleModel: ClearableText,
     judgeModel: ClearableText,
     defaultBudget: Schema.OptionFromOptionalKey(BudgetRequest),
@@ -109,6 +171,19 @@ export class UpdateSettings extends Domain.Command("UpdateSettings", {
     bridgeSlotCap: Schema.OptionFromOptionalKey(Schema.Int),
   },
   events: [SettingsUpdated],
+  rejects: [InvalidSettings, Forbidden],
+}) {}
+
+export class RecordLastUsedModel extends Domain.Command("RecordLastUsedModel", {
+  input: { model: ModelSpec },
+  events: [LastUsedModelRecorded],
+  rejects: [],
+}) {}
+
+export class SetFavoriteModel extends Domain.Command("SetFavoriteModel", {
+  middleware: [AuthMiddleware],
+  input: { model: Schema.String, favorite: Schema.Boolean },
+  events: [FavoriteModelAdded, FavoriteModelRemoved],
   rejects: [InvalidSettings, Forbidden],
 }) {}
 
@@ -176,16 +251,6 @@ const nextSettings = (
     return new InvalidSettings({ field: "name" });
   }
 
-  const defaultModel = nextClearable(
-    command.defaultModel,
-    settings.defaultModel,
-    isValidModelSpec
-  );
-
-  if (Option.isNone(defaultModel)) {
-    return new InvalidSettings({ field: "defaultModel" });
-  }
-
   const titleModel = nextClearable(
     command.titleModel,
     settings.titleModel,
@@ -227,7 +292,6 @@ const nextSettings = (
   return {
     brainId: Option.orElse(command.brainId, () => settings.brainId),
     name: name.value,
-    defaultModel: defaultModel.value,
     titleModel: titleModel.value,
     judgeModel: judgeModel.value,
     defaultBudget,
@@ -237,6 +301,33 @@ const nextSettings = (
     ),
     bridgeSlotCap,
   };
+};
+
+const favoriteChange = (
+  favorites: ReadonlyArray<ModelSpec>,
+  command: SetFavoriteModel
+):
+  | ReadonlyArray<FavoriteModelAdded | FavoriteModelRemoved>
+  | InvalidSettings => {
+  const { model } = command;
+
+  if (!isBaseModelSpec(model)) {
+    return new InvalidSettings({ field: "favoriteModels" });
+  }
+
+  const starred = favorites.includes(model);
+
+  if (!command.favorite) {
+    return starred ? [new FavoriteModelRemoved({ model })] : [];
+  }
+
+  if (starred) {
+    return [];
+  }
+
+  return favorites.length < MAX_FAVORITE_MODELS
+    ? [new FavoriteModelAdded({ model })]
+    : new InvalidSettings({ field: "favoriteModels" });
 };
 
 const uniqueOrigins = (origins: ReadonlyArray<Origin>): ReadonlyArray<Origin> =>
@@ -250,12 +341,13 @@ export class Settings extends Domain.Aggregate(
     initial: {
       brainId: Option.none(),
       name: Option.none(),
-      defaultModel: Option.none(),
       titleModel: Option.none(),
       judgeModel: Option.none(),
       defaultBudget: NO_LIMIT_BUDGET,
       bridgeEnabled: false,
       bridgeSlotCap: DEFAULT_BRIDGE_SLOT_CAP,
+      lastUsedModel: Option.none(),
+      favoriteModels: [],
       executor: Option.none(),
       allowedOrigins: [],
     },
@@ -263,8 +355,17 @@ export class Settings extends Domain.Aggregate(
       BridgeSlotCapInRange: (settings) =>
         settings.bridgeSlotCap >= 1 &&
         settings.bridgeSlotCap <= MAX_BRIDGE_SLOT_CAP,
+      FavoriteModelsWithinMax: (settings) =>
+        settings.favoriteModels.length <= MAX_FAVORITE_MODELS,
     },
-    commands: [UpdateSettings, LinkExecutor, UnlinkExecutor, SetAllowedOrigins],
+    commands: [
+      UpdateSettings,
+      RecordLastUsedModel,
+      SetFavoriteModel,
+      LinkExecutor,
+      UnlinkExecutor,
+      SetAllowedOrigins,
+    ],
     keyOf: () => BRAIN_KEY,
     decide: {
       UpdateSettings: Effect.fn("Settings.UpdateSettings")(
@@ -276,6 +377,19 @@ export class Settings extends Domain.Aggregate(
           return next instanceof InvalidSettings
             ? yield* next
             : [new SettingsUpdated({ settings: next })];
+        }
+      ),
+      RecordLastUsedModel: (settings, command) =>
+        Option.contains(settings.lastUsedModel, command.model)
+          ? []
+          : [new LastUsedModelRecorded({ model: command.model })],
+      SetFavoriteModel: Effect.fn("Settings.SetFavoriteModel")(
+        function* (settings, command) {
+          yield* commandBrainWide();
+
+          const change = favoriteChange(settings.favoriteModels, command);
+
+          return change instanceof InvalidSettings ? yield* change : change;
         }
       ),
       LinkExecutor: (settings, command) => {
@@ -313,9 +427,31 @@ export class Settings extends Domain.Aggregate(
       ),
     },
     evolve: {
-      SettingsUpdated: (settings, event) => ({
+      SettingsUpdated: (settings, event) => {
+        const { defaultModel, ...core } = event.settings;
+
+        return {
+          ...settings,
+          ...core,
+          lastUsedModel: defaultModel ?? settings.lastUsedModel,
+        };
+      },
+      LastUsedModelRecorded: (settings, event) => ({
         ...settings,
-        ...event.settings,
+        lastUsedModel: Option.some(event.model),
+      }),
+      FavoriteModelAdded: (settings, event) =>
+        settings.favoriteModels.includes(event.model)
+          ? settings
+          : {
+              ...settings,
+              favoriteModels: [...settings.favoriteModels, event.model],
+            },
+      FavoriteModelRemoved: (settings, event) => ({
+        ...settings,
+        favoriteModels: settings.favoriteModels.filter(
+          (model) => model !== event.model
+        ),
       }),
       ExecutorLinked: (settings, event) => ({
         ...settings,
@@ -333,6 +469,6 @@ export class Settings extends Domain.Aggregate(
   },
   {
     description:
-      "This brain's identity and shared server settings: models, default budget, bridge cap, Executor link and allowed origins.",
+      "This brain's identity and shared server settings: the title and judge models, the last used model, favorite models, default budget, bridge cap, Executor link and allowed origins.",
   }
 ) {}

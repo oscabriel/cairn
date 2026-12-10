@@ -294,30 +294,6 @@
                             }
                           ]
                         },
-                        "defaultModel": {
-                          "anyOf": [
-                            {
-                              "type": "object",
-                              "properties": {
-                                "provider": {
-                                  "type": "string",
-                                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                                  "minLength": 1
-                                },
-                                "modelId": {
-                                  "type": "string",
-                                  "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                                  "minLength": 1
-                                }
-                              },
-                              "required": ["provider", "modelId"],
-                              "additionalProperties": true
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
                         "projectThreadId": {
                           "anyOf": [
                             {
@@ -343,7 +319,6 @@
                         "kind",
                         "workspaceRoot",
                         "repository",
-                        "defaultModel",
                         "createdAt",
                         "updatedAt"
                       ],
@@ -872,30 +847,6 @@
                       }
                     ]
                   },
-                  "defaultModel": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "provider": {
-                            "type": "string",
-                            "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                            "minLength": 1
-                          },
-                          "modelId": {
-                            "type": "string",
-                            "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                            "minLength": 1
-                          }
-                        },
-                        "required": ["provider", "modelId"],
-                        "additionalProperties": true
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
                   "projectThreadId": {
                     "anyOf": [
                       {
@@ -921,7 +872,6 @@
                   "kind",
                   "workspaceRoot",
                   "repository",
-                  "defaultModel",
                   "createdAt",
                   "updatedAt"
                 ],
@@ -1654,30 +1604,6 @@
               "title": {
                 "type": "string",
                 "maxLength": 4096
-              },
-              "defaultModel": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "provider": {
-                        "type": "string",
-                        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                        "minLength": 1
-                      },
-                      "modelId": {
-                        "type": "string",
-                        "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                        "minLength": 1
-                      }
-                    },
-                    "required": ["provider", "modelId"],
-                    "additionalProperties": true
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
               }
             },
             "required": ["_tag", "commandId", "projectId"],
@@ -7462,30 +7388,6 @@
               }
             ]
           },
-          "defaultModel": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string",
-                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                    "minLength": 1
-                  },
-                  "modelId": {
-                    "type": "string",
-                    "pattern": "^\\S[\\s\\S]*\\S$|^\\S$|^$",
-                    "minLength": 1
-                  }
-                },
-                "required": ["provider", "modelId"],
-                "additionalProperties": true
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "projectThreadId": {
             "anyOf": [
               {
@@ -7511,7 +7413,6 @@
           "kind",
           "workspaceRoot",
           "repository",
-          "defaultModel",
           "createdAt",
           "updatedAt"
         ],

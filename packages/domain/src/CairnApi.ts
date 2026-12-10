@@ -27,6 +27,7 @@ export class CairnApi extends Domain.Api(
       "MarkUserCriterion",
       "ConfigureCapacity",
       "UpdateSettings",
+      "SetFavoriteModel",
       "UnlinkExecutor",
       "SetAllowedOrigins",
       "SetEnabledModels",

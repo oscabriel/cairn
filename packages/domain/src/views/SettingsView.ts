@@ -152,12 +152,13 @@ export class SettingsView extends Domain.View(
       settings: {
         brainId: Option.none(),
         name: Option.none(),
-        defaultModel: Option.none(),
         titleModel: Option.none(),
         judgeModel: Option.none(),
         defaultBudget: NO_LIMIT_BUDGET,
         bridgeEnabled: false,
         bridgeSlotCap: DEFAULT_BRIDGE_SLOT_CAP,
+        lastUsedModel: Option.none(),
+        favoriteModels: [],
         executor: Option.none(),
         allowedOrigins: [],
       },
@@ -171,10 +172,35 @@ export class SettingsView extends Domain.View(
       Device: () => BRAIN_KEY,
       PeerBrain: () => BRAIN_KEY,
     },
+    version: 1,
     evolve: {
       SettingsUpdated: (view, event, { envelope, source }) => ({
         ...view,
         settings: evolveSettings.SettingsUpdated(
+          view.settings,
+          event,
+          at(envelope, source.id)
+        ),
+      }),
+      LastUsedModelRecorded: (view, event, { envelope, source }) => ({
+        ...view,
+        settings: evolveSettings.LastUsedModelRecorded(
+          view.settings,
+          event,
+          at(envelope, source.id)
+        ),
+      }),
+      FavoriteModelAdded: (view, event, { envelope, source }) => ({
+        ...view,
+        settings: evolveSettings.FavoriteModelAdded(
+          view.settings,
+          event,
+          at(envelope, source.id)
+        ),
+      }),
+      FavoriteModelRemoved: (view, event, { envelope, source }) => ({
+        ...view,
+        settings: evolveSettings.FavoriteModelRemoved(
           view.settings,
           event,
           at(envelope, source.id)
@@ -293,7 +319,7 @@ export class SettingsView extends Domain.View(
   },
   {
     description:
-      "This brain's settings page: its identity, models, default budget, bridge cap, Executor link and allowed origins; its providers with their non-secret metadata and enabled models; its paired and revoked devices; and its linked and unlinked peer brains.",
+      "This brain's settings page: its identity, title and judge models, last used model, favorite models, default budget, bridge cap, Executor link and allowed origins; its providers with their non-secret metadata and enabled models; its paired and revoked devices; and its linked and unlinked peer brains.",
   }
 ) {}
 

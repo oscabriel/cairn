@@ -347,6 +347,7 @@ describe("DomainEffectUI.make(CairnApi)", () => {
       "GoalPanelView",
       "UsagePageView",
       "SettingsView",
+      "ScheduledTasksView",
       "EarlierThreadsQuery",
       "EarlierThreadQuery",
     ];
@@ -355,7 +356,7 @@ describe("DomainEffectUI.make(CairnApi)", () => {
       served: served.filter((name) => !(name in ui)),
       commands: CairnApi.commands.length,
       layer: Layer.isLayer(ui.layer),
-    }).toStrictEqual({ served: [], commands: 35, layer: true });
+    }).toStrictEqual({ served: [], commands: 40, layer: true });
   });
 
   it("types each entry from the Api", () => {

@@ -9,6 +9,7 @@ import { Goal } from "./aggregates/Goal.ts";
 import { PeerBrain } from "./aggregates/PeerBrain.ts";
 import { Project } from "./aggregates/Project.ts";
 import { ProviderAccount } from "./aggregates/ProviderAccount.ts";
+import { ScheduledTask } from "./aggregates/ScheduledTask.ts";
 import { Settings } from "./aggregates/Settings.ts";
 import { Thread } from "./aggregates/Thread.ts";
 import { Workflow } from "./aggregates/Workflow.ts";
@@ -50,6 +51,12 @@ import {
   ExecuteWorkflowStopLive,
 } from "./policies/ExecuteWorkflowStop.ts";
 import {
+  ArmScheduledTask,
+  ArmScheduledTaskLive,
+  SendScheduledPrompt,
+  SendScheduledPromptLive,
+} from "./policies/FireScheduledTask.ts";
+import {
   LaunchRunWatcher,
   LaunchRunWatcherLive,
 } from "./policies/LaunchRunWatcher.ts";
@@ -90,6 +97,10 @@ import {
 } from "./views/EarlierThreadsQuery.ts";
 import { GoalPanelView, GoalPanelViewLive } from "./views/GoalPanelView.ts";
 import { LaunchRunWorkflowsView } from "./views/LaunchRunWorkflowsView.ts";
+import {
+  ScheduledTasksView,
+  ScheduledTasksViewLive,
+} from "./views/ScheduledTasksView.ts";
 import { SettingsView, SettingsViewLive } from "./views/SettingsView.ts";
 import {
   ShellSidebarView,
@@ -120,6 +131,7 @@ export class Cairn extends Domain.Model("Cairn", {
     Device,
     PeerBrain,
     Attachment,
+    ScheduledTask,
   ],
   decisions: [
     AnswerToolApprovalDecision,
@@ -146,6 +158,7 @@ export class Cairn extends Domain.Model("Cairn", {
     ShellSidebarView,
     UsagePageView,
     SettingsView,
+    ScheduledTasksView,
   ],
   queries: [EarlierThreadsQuery, EarlierThreadQuery],
   policies: [
@@ -164,6 +177,8 @@ export class Cairn extends Domain.Model("Cairn", {
     BriefExpiry,
     PushNotifier,
     DeleteDiscardedAttachment,
+    ArmScheduledTask,
+    SendScheduledPrompt,
   ],
   sagas: [LaunchThread, StartSubagent, SettleSubagent],
 }) {}
@@ -187,12 +202,15 @@ export const CairnHandlers = Layer.mergeAll(
   BriefExpiryLive,
   PushNotifierLive,
   DeleteDiscardedAttachmentLive,
+  ArmScheduledTaskLive,
+  SendScheduledPromptLive,
   ThreadDetailViewLive,
   GoalPanelViewLive,
   WorkflowStepsViewLive,
   ShellSidebarViewLive,
   UsagePageViewLive,
   SettingsViewLive,
+  ScheduledTasksViewLive,
   EarlierThreadsQueryLive,
   EarlierThreadQueryLive
 );

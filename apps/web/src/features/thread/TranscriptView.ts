@@ -133,7 +133,7 @@ const QUIET_BUTTON = classNames(
 const markdownActions = <Msg, R = never>(
   context: RowContext<Msg>,
   scope: string,
-  folderImage: Option.Option<FolderImageView<Msg, R>> = Option.none()
+  folderImage: Option.Option<FolderImageView<Msg, R>>
 ): MarkdownActions<Msg, R> => ({
   scope,
   copied: context.copied,
@@ -734,7 +734,12 @@ const workDetail = <Msg>(
           TYPE.small
         )
         .children(
-          chatMarkdown(h, text, markdownActions(context, item.key), false)
+          chatMarkdown(
+            h,
+            text,
+            markdownActions(context, item.key, Option.none()),
+            false
+          )
         ),
     onNone: () =>
       h.div.class("ms-5").children(
@@ -996,7 +1001,7 @@ const liveWorkRow = <Msg>(
                   chatMarkdown(
                     h,
                     row.thinking,
-                    markdownActions(context, "live-thinking"),
+                    markdownActions(context, "live-thinking", Option.none()),
                     true
                   )
                 )

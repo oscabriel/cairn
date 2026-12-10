@@ -20,18 +20,15 @@ export const MarkdownImageProps = Schema.Struct({
 
 export type MarkdownImageProps = typeof MarkdownImageProps.Type;
 
-const ImageOutcome = Schema.Literals(["loaded", "failed"]);
-
 export const MarkdownImageModel = Schema.Struct({
-  settled: Schema.Option(
-    Schema.Struct({ url: Schema.String, outcome: ImageOutcome })
-  ),
+  loaded: Schema.Boolean,
+  failedUrl: Schema.Option(Schema.String),
 });
 
 export type MarkdownImageModel = typeof MarkdownImageModel.Type;
 
 export const MarkdownImageMessage = UiSchema.TaggedEnum({
-  LoadedImage: { url: Schema.String },
+  LoadedImage: {},
   FailedImage: { url: Schema.String },
   ClickedImage: { url: Schema.String },
 });
@@ -129,7 +126,7 @@ const picture = (
       type: "button",
       "data-slot": "markdown-image",
       "data-state": loaded ? "loaded" : "loading",
-      "aria-label": `Open image ${nameOf(props)}`,
+      "aria-label": `Open image: ${nameOf(props)}`,
       title: props.path,
     })
     .class(
@@ -152,17 +149,9 @@ const picture = (
         .class(
           "block h-auto max-h-[30rem] w-auto max-w-full object-contain group-data-[state=loading]/image:absolute group-data-[state=loading]/image:inset-0 group-data-[state=loading]/image:opacity-0"
         )
-        .on("load", MarkdownImageMessage.LoadedImage({ url }))
+        .on("load", MarkdownImageMessage.LoadedImage())
         .on("error", MarkdownImageMessage.FailedImage({ url }))
     );
-
-const settledAs = (
-  model: MarkdownImageModel,
-  url: string
-): Option.Option<"loaded" | "failed"> =>
-  Option.flatMap(model.settled, (settled) =>
-    settled.url === url ? Option.some(settled.outcome) : Option.none()
-  );
 
 export const MarkdownImageNoDeps = Html.component({
   name: "MarkdownImage",
@@ -181,36 +170,38 @@ export const MarkdownImageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ settled: Option.none() }),
+  init: () => ({ loaded: false, failedUrl: Option.none() }),
   update: {
-    LoadedImage: ($, { url }) =>
-      $.evolve({ settled: Option.some({ url, outcome: "loaded" as const }) }),
+    LoadedImage: ($) => $.evolve({ loaded: true, failedUrl: Option.none() }),
     FailedImage: ($, { url }) =>
-      $.evolve({ settled: Option.some({ url, outcome: "failed" as const }) }),
+      $.evolve({ loaded: false, failedUrl: Option.some(url) }),
     ClickedImage: ($, { url }) =>
       $.emit(MarkdownImageEvents.Opened({ url, alt: $.props.alt })),
   },
   view: (h, model) => {
-    const { props } = h;
+    const {
+      props,
+      queries: { preview },
+    } = h;
 
-    return AsyncResult.matchWithError(h.queries.preview, {
-      onInitial: () => folderImageFrame(h, props),
-      onError: (failure) =>
-        unavailableNote(h, props, unavailableDetail(failure)),
-      onDefect: () => unavailableNote(h, props, "the brain could not read it"),
-      onSuccess: ({ value }) =>
-        Option.match(imageUrlOf(value), {
-          onNone: () => unavailableNote(h, props, "not an image"),
-          onSome: (url) =>
-            Option.match(settledAs(model, url), {
-              onNone: () => picture(h, props, url, false),
-              onSome: (outcome) =>
-                outcome === "loaded"
-                  ? picture(h, props, url, true)
-                  : unavailableNote(h, props, "it could not be loaded"),
-            }),
-        }),
-    });
+    return Option.match(
+      Option.flatMap(AsyncResult.value(preview), imageUrlOf),
+      {
+        onSome: (url) =>
+          Option.contains(model.failedUrl, url)
+            ? unavailableNote(h, props, "it could not be loaded")
+            : picture(h, props, url, model.loaded),
+        onNone: () =>
+          AsyncResult.matchWithError(preview, {
+            onInitial: () => folderImageFrame(h, props),
+            onError: (failure) =>
+              unavailableNote(h, props, unavailableDetail(failure)),
+            onDefect: () =>
+              unavailableNote(h, props, "the brain could not read it"),
+            onSuccess: () => unavailableNote(h, props, "not an image"),
+          }),
+      }
+    );
   },
 });
 

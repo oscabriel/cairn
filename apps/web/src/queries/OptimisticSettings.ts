@@ -43,7 +43,7 @@ const repermitted =
   (permissions: Permissions): RecordChange =>
   (thread) => ({ ...thread, permissions });
 
-export const changedDetail = (
+const changedDetail = (
   detail: ThreadDetail,
   shownThreadId: ThreadId,
   threadId: ThreadId,
@@ -61,7 +61,7 @@ export const changedDetail = (
   ),
 });
 
-export const changedSidebar = (
+const changedSidebar = (
   sidebar: ShellSidebar,
   threadId: ThreadId,
   change: RowChange

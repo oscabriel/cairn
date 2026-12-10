@@ -51,7 +51,7 @@ const sidebarOf = (model: Option.Option<ModelSpec>): ShellSidebar =>
         title: "Garden",
         root: "/home/garden",
         isScratch: false,
-        projectThreadId: Option.none(),
+        projectThreadId: Option.some(THREAD),
         earlierThreadIds: [],
       },
     ],
@@ -62,6 +62,19 @@ const sidebarOf = (model: Option.Option<ModelSpec>): ShellSidebar =>
         lineage: Option.none(),
         title: Option.some("Garden planner"),
         model,
+        run: idle,
+        requestedAt: AT,
+      },
+      {
+        threadId: CHILD,
+        projectId: PROJECT,
+        lineage: Option.some({
+          parentThreadId: THREAD,
+          rootThreadId: THREAD,
+          relation: "subagent",
+        }),
+        title: Option.some("Seedlings"),
+        model: Option.none(),
         run: idle,
         requestedAt: AT,
       },
@@ -119,10 +132,12 @@ describe("thread settings patches", () => {
     );
     assert.deepStrictEqual(
       sidebar.threads.map((thread) => thread.model),
-      [Option.some(OPUS)]
+      [Option.some(OPUS), Option.none()]
     );
     assert.deepStrictEqual(
-      sidebar.rows.flatMap((row) => row.topLevel.map((shown) => shown.model)),
+      sidebar.rows.map((row) =>
+        Option.flatMap(row.projectThread, (shown) => shown.model)
+      ),
       [Option.some(OPUS)]
     );
   });
@@ -132,6 +147,7 @@ describe("thread settings patches", () => {
       input: { threadId: CHILD, title: "Seed trays" },
     }).optimistic;
     const parent = patchedDetail(patches, THREAD);
+    const sidebar = patchedSidebar(patches);
 
     assert.deepStrictEqual(
       Option.flatMap(recordOf(parent), (thread) => thread.title),
@@ -156,6 +172,14 @@ describe("thread settings patches", () => {
         (thread) => thread.title
       ),
       Option.some("Seed trays")
+    );
+    assert.deepStrictEqual(
+      sidebar.threads.map((thread) => thread.title),
+      [Option.some("Garden planner"), Option.some("Seed trays")]
+    );
+    assert.deepStrictEqual(
+      sidebar.rows.flatMap((row) => row.managed.map((shown) => shown.title)),
+      [Option.some("Seed trays")]
     );
   });
 

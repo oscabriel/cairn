@@ -12,6 +12,7 @@ import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import { MakeProjectThreadNoDeps } from "../src/features/thread/MakeProjectThread.ts";
+import { ReadOnlyBarNoDeps } from "../src/features/thread/ReadOnlyBar.ts";
 import {
   ArchiveConfirmEvents,
   ArchiveConfirmNoDeps,
@@ -94,6 +95,13 @@ const openThread = (thread: ThreadRecord) =>
       .loaded("goal", NO_GOAL)
       .keepPending("sidebar")
       .loaded("transcript", EMPTY_TRANSCRIPT);
+  });
+
+const openBar = (thread: ThreadRecord) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ReadOnlyBarNoDeps, { threadId: THREAD });
+
+    return s.loaded("detail", detailOf(thread));
   });
 
 interface PlacedChild {
@@ -517,13 +525,11 @@ describe("making an earlier project thread current again", () => {
 
   it.effect("sits in an earlier project thread's read-only bar only", () =>
     Effect.gen(function* () {
-      const earlier = yield* openThread(threadRecord({ archived: true }));
+      const earlier = yield* openBar(threadRecord({ archived: true }));
 
       earlier
         .expect(readOnlyBar)
-        .toHaveText(
-          "This earlier project thread is read only. A fresh thread replaced it."
-        );
+        .toHaveText("This earlier project thread is read only.");
 
       assert.include(placedChildKeys(earlier.get(readOnlyBar)), THREAD);
       assert.deepStrictEqual(
@@ -531,7 +537,7 @@ describe("making an earlier project thread current again", () => {
         []
       );
 
-      const archivedSubagent = yield* openThread(subagent({ archived: true }));
+      const archivedSubagent = yield* openBar(subagent({ archived: true }));
 
       archivedSubagent
         .expect(readOnlyBar)

@@ -11,6 +11,8 @@ import {
   ApprovalCardNoDeps,
 } from "../src/features/thread/ApprovalCard.ts";
 import { GoalPanelNoDeps } from "../src/features/thread/GoalPanel.ts";
+import { ReadOnlyBarNoDeps } from "../src/features/thread/ReadOnlyBar.ts";
+import { RunBannerNoDeps } from "../src/features/thread/RunBanner.ts";
 import {
   ThreadViewEvents,
   ThreadViewNoDeps,
@@ -187,12 +189,17 @@ describe("the thread transcript", () => {
         .keepPending("sidebar")
         .loaded("transcript", windowed)
         .expectMount(TRANSCRIPT_LIST)
-        .expect(Locator.attr("data-slot", "read-only-bar"))
-        .toHaveText(
-          "This earlier project thread is read only. A fresh thread replaced it."
-        )
         .expect(button("Refresh thread"))
         .toBeAbsent();
+
+      const bar = yield* HtmlScene.make(ReadOnlyBarNoDeps, {
+        threadId: THREAD,
+      });
+
+      bar
+        .loaded("detail", detailOf(threadRecord({ archived: true })))
+        .expect(Locator.attr("data-slot", "read-only-bar"))
+        .toHaveText("This earlier project thread is read only.");
     })
   );
 
@@ -228,7 +235,7 @@ describe("the thread transcript", () => {
 
   it.effect("says why a thread's last run failed", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+      const s = yield* HtmlScene.make(RunBannerNoDeps, { threadId: THREAD });
 
       s.loaded(
         "detail",
@@ -244,10 +251,6 @@ describe("the thread transcript", () => {
           })
         )
       )
-        .loaded("goal", NO_GOAL)
-        .keepPending("sidebar")
-        .loaded("transcript", windowed)
-        .expectMount(TRANSCRIPT_LIST)
         .expect(Locator.attr("data-slot", "banner"))
         .toHaveText(
           "This thread's last run failed. The model provider refused the request. Check that the thread's model is still offered and that its provider is healthy."

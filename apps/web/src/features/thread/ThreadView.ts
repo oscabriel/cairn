@@ -32,7 +32,6 @@ import {
   SendShortcut,
   TimestampFormat,
 } from "../../domain/ClientSettings.ts";
-import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
 import {
   classNames,
@@ -68,11 +67,9 @@ import {
   callFailureText,
   commandFailureText,
   describeThreadState,
-  runFailureText,
   titleOr,
 } from "../Describe.ts";
 import { resolveFallbackModel } from "../models/ModelResolution.ts";
-import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
 import { LoadAttachmentImage } from "./AttachmentImage.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
 import { FileTarget } from "./FileLinks.ts";
@@ -88,7 +85,9 @@ import {
   lightboxView,
   steppedIndex,
 } from "./ImageLightbox.ts";
-import { MakeProjectThreadNoDeps } from "./MakeProjectThread.ts";
+import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
+import { RunBannerNoDeps } from "./RunBanner.ts";
+import { detailOf, threadOf } from "./ThreadDetailResult.ts";
 import { findBar } from "./ThreadFindBar.ts";
 import {
   canArchiveThread,
@@ -96,6 +95,11 @@ import {
   threadHeader,
 } from "./ThreadHeader.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
+import {
+  requestCard,
+  requestCardPlaceholder,
+  ThreadRequestsNoDeps,
+} from "./ThreadRequests.ts";
 import { timelineMinimap } from "./TimelineMinimap.ts";
 import { LoadTranscriptImage } from "./TranscriptImage.ts";
 import {
@@ -331,19 +335,6 @@ const FocusComposer = Command.make(
       return ThreadViewMessage.Ignored();
     })
 );
-
-type DetailResult = AsyncResult.AsyncResult<
-  { readonly state: Option.Option<ThreadDetail> },
-  unknown
->;
-
-const detailOf = (result: DetailResult): Option.Option<ThreadDetail> =>
-  AsyncResult.isSuccess(result) ? result.value.state : Option.none();
-
-const threadOf = (result: DetailResult): Option.Option<ThreadRecord> =>
-  Option.flatMap(detailOf(result), ({ thread }) =>
-    thread._tag === "Thread" ? Option.some(thread) : Option.none()
-  );
 
 const sidebarOf = (
   result: AsyncResult.AsyncResult<
@@ -1220,16 +1211,7 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
             .class("items-center justify-center text-ink-3")
             .children(Icon(h, "Image", "small"))
         ),
-    (line: ApprovalLine) =>
-      ApprovalCardNoDeps(h, {
-        key: line.approvalId,
-        props: {
-          threadId: line.approval.threadId,
-          approvalId: line.approvalId,
-          approval: line.approval,
-        },
-        onEmit: { Answered: () => ThreadViewMessage.Ignored() },
-      }),
+    (line: ApprovalLine) => requestCard(h, line),
     (attachment: AttachmentRef) =>
       h.span
         .key(attachment.id)
@@ -1266,10 +1248,7 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
 const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
   rowSlots(
     () => h.span.class("block size-full bg-surface-sunken"),
-    (line: ApprovalLine) =>
-      h.div
-        .class("rounded-(--radius-medium) border border-stroke-1 p-(--space-4)")
-        .children(approvalTitle(line.approval)),
+    (line: ApprovalLine) => requestCardPlaceholder(h, line),
     () => h.span.class("block size-full bg-surface-sunken"),
     (render: HtmlRenderRef) =>
       h.div.class("w-full").style({
@@ -1361,31 +1340,10 @@ const footerOf = (
     onNone: () => null,
     onSome: (shown) =>
       shown.archived
-        ? h.div
-            .attr("data-slot", "read-only-bar")
-            .class(
-              "flex flex-wrap items-center gap-(--space-2) border-t border-stroke-1 bg-surface-sunken px-(--space-4) py-(--space-3) text-ink-2",
-              TYPE.ui
-            )
-            .children(
-              Icon(h, "Lock", "small"),
-              h.span
-                .attr("role", "status")
-                .class("min-w-0 flex-1 basis-56")
-                .children(
-                  Option.isSome(shown.lineage)
-                    ? "This archived thread is read only."
-                    : "This earlier project thread is read only. A fresh thread replaced it."
-                ),
-              Option.isNone(shown.lineage) &&
-                MakeProjectThreadNoDeps(h, {
-                  key: props.threadId,
-                  props: {
-                    projectId: shown.projectId,
-                    threadId: props.threadId,
-                  },
-                })
-            )
+        ? ReadOnlyBarNoDeps(h, {
+            key: props.threadId,
+            props: { threadId: props.threadId },
+          })
         : h.div
             .class(
               "px-(--space-5) pb-(--space-4) max-w-(--chat-content-max-width) mx-auto w-full"
@@ -1624,16 +1582,6 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     const { props } = h;
     const thread = threadOf(h.queries.detail);
     const detail = detailOf(h.queries.detail);
-    const descendantAsks = Option.match(detail, {
-      onNone: (): ReadonlyArray<ApprovalLine> => [],
-      onSome: (state) =>
-        state.descendantRequests.filter(
-          (line) =>
-            line.approval.status === "pending" &&
-            line.approval.route === "user" &&
-            line.approval.threadId !== props.threadId
-        ),
-    });
     const goalMet = AsyncResult.isSuccess(h.queries.goal)
       ? Option.flatMap(h.queries.goal.value.state, (panel) =>
           panel.goal._tag === "Bound"
@@ -1685,36 +1633,6 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       onFind: ThreadViewMessage.OpenedFind(),
     });
 
-    const parentBanner = Banner(h, {
-      tone: "waiting",
-      mark: Option.some("needs"),
-      title:
-        descendantAsks.length === 1
-          ? "A subagent is asking you"
-          : `${String(descendantAsks.length)} subagents are asking you`,
-      detail: Option.none(),
-      actions: descendantAsks.map((line) =>
-        Button(
-          h,
-          {
-            ...buttonDefaults<ThreadViewMessage>(),
-            variant: "secondary",
-            size: "small",
-            onPress: Option.some(
-              ThreadViewMessage.OpenedThread({
-                threadId: line.approval.threadId,
-              })
-            ),
-          },
-          [approvalTitle(line.approval)]
-        )
-      ),
-    });
-
-    const runFailure = Option.flatMap(thread, (shown) =>
-      shown.run.activity === "failed" ? shown.run.errorClass : Option.none()
-    );
-
     const transcript = AsyncResult.match(h.queries.transcript, {
       onInitial: () =>
         h.p
@@ -1751,10 +1669,14 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .key("thread-parent-banner")
               .class("contents")
               .children(
-                descendantAsks.length > 0 &&
-                  h.div
-                    .class("px-(--space-4) pt-(--space-2)")
-                    .children(parentBanner)
+                ThreadRequestsNoDeps(h, {
+                  key: props.threadId,
+                  props: { threadId: props.threadId },
+                  onEmit: {
+                    OpenedThread: ({ threadId }) =>
+                      ThreadViewMessage.OpenedThread({ threadId }),
+                  },
+                })
               ),
             h.div
               .key("thread-transcript")
@@ -1764,16 +1686,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .key("thread-run-failure")
               .class("contents")
               .children(
-                Option.isSome(runFailure) &&
-                  h.div.class("px-(--space-4) pb-(--space-2)").children(
-                    Banner(h, {
-                      tone: "failed",
-                      mark: Option.none(),
-                      title: "This thread's last run failed.",
-                      detail: Option.some(runFailureText(runFailure.value)),
-                      actions: [],
-                    })
-                  )
+                RunBannerNoDeps(h, {
+                  key: props.threadId,
+                  props: { threadId: props.threadId },
+                })
               ),
             h.div
               .key("thread-error")

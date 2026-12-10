@@ -11,6 +11,7 @@ import { Locator } from "effect/ui/testing";
 import {
   draftKeyOf,
   DraftStore,
+  DraftTab,
   EMPTY_HELD,
   heldKeyOf,
   StoredChanges,
@@ -30,7 +31,10 @@ import {
 } from "../src/features/thread/Composer.ts";
 import { AttachmentRefused } from "../src/features/thread/ImageFit.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
-import { SubmitTurn } from "../src/queries/BrainCommands.ts";
+import {
+  SubmitTurn,
+  VerifyDraftAttachments,
+} from "../src/queries/BrainCommands.ts";
 import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import { MintId } from "../src/queries/ClientCommands.ts";
 import {
@@ -48,6 +52,15 @@ const NOTES: AttachmentRef = {
   sizeBytes: 42,
   kind: "text",
   sha256: "a".repeat(64),
+};
+
+const BEDS: AttachmentRef = {
+  id: AttachmentId.make("att-beds"),
+  name: "beds.txt",
+  mimeType: "text/plain",
+  sizeBytes: 12,
+  kind: "text",
+  sha256: "b".repeat(64),
 };
 
 const message = HtmlLocator.role("textbox", { name: "Message" });
@@ -96,14 +109,26 @@ const storedRaw = (text: string, savedAt: number) =>
     savedAt,
   });
 
-const longOutbox = (text: string, state: "sending" | "failed") =>
+const outboxOf = (
+  requestId: string,
+  text: string,
+  state: "sending" | "failed"
+) =>
   ComposerEvents.Outbox({
-    requestId: "msg-long",
+    requestId,
     text,
     attachments: [],
     steer: false,
     state,
   });
+
+const longOutbox = (text: string, state: "sending" | "failed") =>
+  outboxOf("msg-long", text, state);
+
+const heldWith = (
+  text: string,
+  attachments: ReadonlyArray<AttachmentRef>
+): HeldDraft => ({ draft: { text, attachments }, uploading: [] });
 
 const loadedScene = (held: HeldDraft) =>
   Effect.gen(function* () {
@@ -116,6 +141,17 @@ const loadedScene = (held: HeldDraft) =>
 const storeWith = (changes: Queue.Queue<StoredChange>) =>
   DraftStore.layerNoDeps.pipe(
     Layer.provideMerge(KeyValueStore.layerMemory),
+    Layer.provide(Layer.succeed(StoredChanges, Stream.fromQueue(changes)))
+  );
+
+const tabStore = (
+  tab: string,
+  shared: KeyValueStore.KeyValueStore,
+  changes: Queue.Queue<StoredChange>
+) =>
+  DraftStore.layerNoDeps.pipe(
+    Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, shared)),
+    Layer.provide(Layer.succeed(DraftTab, tab)),
     Layer.provide(Layer.succeed(StoredChanges, Stream.fromQueue(changes)))
   );
 
@@ -179,6 +215,65 @@ describe("a draft written in another tab", () => {
       })
   );
 
+  it.effect(
+    "keeps this tab's uploads in flight for its own reload, while another tab neither shows them nor drops them",
+    () =>
+      Effect.gen(function* () {
+        const shared = yield* KeyValueStore.KeyValueStore.pipe(
+          Effect.provide(KeyValueStore.layerMemory)
+        );
+        const changes = yield* Queue.unbounded<StoredChange>();
+        const inTab = <A>(
+          tab: string,
+          use: (drafts: DraftStore["Service"]) => Effect.Effect<A>
+        ) =>
+          Effect.gen(function* () {
+            return yield* use(yield* DraftStore);
+          }).pipe(Effect.provide(tabStore(tab, shared, changes)));
+        const uploadingHere: HeldDraft = {
+          draft: { text: "Here are the notes", attachments: [] },
+          uploading: ["notes.txt"],
+        };
+
+        yield* inTab("tab-a", (drafts) => drafts.keep(THREAD, uploadingHere));
+        const raw = yield* shared.get(draftKeyOf(THREAD));
+
+        const [reloaded, opened, seen] = yield* Effect.all([
+          inTab("tab-a", (drafts) => drafts.restore(THREAD)),
+          inTab("tab-b", (drafts) => drafts.restore(THREAD)),
+          inTab("tab-b", (drafts) =>
+            Queue.offer(changes, {
+              key: draftKeyOf(THREAD),
+              value: Option.fromUndefinedOr(raw),
+            }).pipe(
+              Effect.andThen(
+                drafts.changes(THREAD).pipe(Stream.take(1), Stream.runCollect)
+              )
+            )
+          ),
+        ]);
+
+        assert.deepStrictEqual(reloaded, Option.some(uploadingHere));
+        assert.deepStrictEqual(
+          opened,
+          Option.some(heldText("Here are the notes"))
+        );
+        assert.deepStrictEqual(seen, [heldText("Here are the notes")]);
+
+        yield* inTab("tab-b", (drafts) =>
+          drafts.keep(THREAD, heldText("Here are the notes, and more"))
+        );
+
+        assert.deepStrictEqual(
+          yield* inTab("tab-a", (drafts) => drafts.restore(THREAD)),
+          Option.some({
+            draft: { text: "Here are the notes, and more", attachments: [] },
+            uploading: ["notes.txt"],
+          })
+        );
+      })
+  );
+
   it.effect("replaces the draft of a composer that is not focused", () =>
     Effect.gen(function* () {
       const s = yield* loadedScene(heldText("Water the beds"));
@@ -227,6 +322,172 @@ describe("a draft written in another tab", () => {
           )
           .expect(message)
           .toHaveValue("Something newer from the other tab");
+      })
+  );
+
+  it.effect("leaves the draft alone until this composer's own has loaded", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ComposerNoDeps, composerProps);
+      s.loaded("settings", viewOf(brainSettings()));
+
+      s.subscription(
+        CHANGES,
+        ComposerMessage.ChangedDraftElsewhere({
+          held: heldText("From another tab"),
+        })
+      )
+        .expect(message)
+        .toHaveValue("")
+        .subscription(
+          LOAD,
+          ComposerMessage.LoadedDraft({ held: heldText("Water the beds") })
+        )
+        .expect(message)
+        .toHaveValue("Water the beds");
+    })
+  );
+
+  it.effect("leaves the draft alone while one of its files uploads", () =>
+    Effect.gen(function* () {
+      const s = yield* loadedScene(EMPTY_HELD);
+
+      s.fire(attach, "change", {
+        value: "",
+        checked: false,
+        files: [new File(["Notes"], "notes.txt", { type: "text/plain" })],
+      })
+        .keepPending(StageAttachment)
+        .subscription(
+          CHANGES,
+          ComposerMessage.ChangedDraftElsewhere({
+            held: heldText("From another tab"),
+          })
+        )
+        .expectExact(StageAttachment)
+        .expect(message)
+        .toHaveValue("")
+        .fail(
+          StageAttachment,
+          new AttachmentRefused({
+            fileName: "notes.txt",
+            message: "notes.txt could not be read.",
+            retryable: false,
+          })
+        );
+    })
+  );
+
+  it.effect("leaves the draft alone while it is being sent", () =>
+    Effect.gen(function* () {
+      const s = yield* loadedScene(EMPTY_HELD);
+
+      s.type(message, "Plan the beds")
+        .click(HtmlLocator.role("button", { name: "Send" }))
+        .keepPending(MintId)
+        .subscription(
+          CHANGES,
+          ComposerMessage.ChangedDraftElsewhere({
+            held: heldText("From another tab"),
+          })
+        )
+        .expectExact(MintId)
+        .expect(message)
+        .toHaveValue("Plan the beds")
+        .resolve(MintId, "msg-beds")
+        .emitted(outboxOf("msg-beds", "Plan the beds", "sending"))
+        .fail(
+          SubmitTurn,
+          new BrainRequestFailed({
+            operation: "submitTurn",
+            reason: "unreachable",
+            status: Option.none(),
+            code: Option.none(),
+            detail: Option.none(),
+          })
+        )
+        .emitted(outboxOf("msg-beds", "Plan the beds", "failed"));
+    })
+  );
+
+  it.effect(
+    "takes another tab's draft while a notice about an attachment shows, and clears it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedScene(heldWith("Look at the notes", [NOTES]));
+
+        s.resolve(VerifyDraftAttachments, [
+          { attachmentId: NOTES.id, kept: false },
+        ])
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText(
+            "notes.txt is no longer on the brain, so it was taken off this draft."
+          )
+          .subscription(
+            CHANGES,
+            ComposerMessage.ChangedDraftElsewhere({
+              held: heldText("A draft from another tab"),
+            })
+          )
+          .expect(message)
+          .toHaveValue("A draft from another tab")
+          .expect(HtmlLocator.role("alert"))
+          .toBeAbsent();
+      })
+  );
+
+  it.effect(
+    "keeps the tray when another tab's draft holds the same attachments, and asks the brain only about new ones",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedScene(heldWith("Look at the notes", [NOTES]));
+
+        s.resolve(VerifyDraftAttachments, [
+          { attachmentId: NOTES.id, kept: true },
+        ])
+          .subscription(
+            CHANGES,
+            ComposerMessage.ChangedDraftElsewhere({
+              held: heldWith("Look at the notes again", [NOTES]),
+            })
+          )
+          .expectNone()
+          .expect(message)
+          .toHaveValue("Look at the notes again")
+          .subscription(
+            CHANGES,
+            ComposerMessage.ChangedDraftElsewhere({
+              held: heldWith("And the beds", [NOTES, BEDS]),
+            })
+          )
+          .expectExact(VerifyDraftAttachments);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          brainId: BRAIN_A,
+          attachments: [BEDS.id],
+        });
+
+        s.resolve(VerifyDraftAttachments, [
+          { attachmentId: BEDS.id, kept: true },
+        ])
+          .expect(HtmlLocator.role("listitem", { name: "beds.txt, Ready" }))
+          .toExist()
+          .subscription(
+            CHANGES,
+            ComposerMessage.ChangedDraftElsewhere({
+              held: heldWith("Only the beds", [BEDS]),
+            })
+          )
+          .expectExact(ReleaseAttachments);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          localIds: [`${THREAD}:0`],
+        });
+
+        s.resolve(ReleaseAttachments, Component.noop)
+          .expect(HtmlLocator.role("listitem", { name: "notes.txt, Ready" }))
+          .toBeAbsent()
+          .expect(HtmlLocator.role("listitem", { name: "beds.txt, Ready" }))
+          .toExist();
       })
   );
 

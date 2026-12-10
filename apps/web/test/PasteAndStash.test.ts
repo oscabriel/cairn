@@ -1,7 +1,8 @@
+import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import { AttachmentId } from "@cairn/domain/Ids";
 import type { AttachmentRef } from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Option, Predicate, Stream } from "effect";
+import { Effect, Fiber, Layer, Option, Predicate, Queue, Stream } from "effect";
 import { KeyValueStore } from "effect/persistence";
 import { TestClock } from "effect/testing";
 import { Component, Subscription } from "effect/ui";
@@ -11,12 +12,18 @@ import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import {
+  draftKeyOf,
   DraftStore,
   EMPTY_HELD,
+  STASH_KEY,
   STASH_LIMIT,
   StoredChanges,
 } from "../src/domain/DraftStore.ts";
-import type { StashEntry } from "../src/domain/DraftStore.ts";
+import type {
+  HeldDraft,
+  StashEntry,
+  StoredChange,
+} from "../src/domain/DraftStore.ts";
 import {
   ReleaseAttachments,
   StageAttachment,
@@ -29,14 +36,23 @@ import {
 import { AttachmentRefused } from "../src/features/thread/ImageFit.ts";
 import {
   LONG_PASTE_BYTES,
+  lengthNoticeOf,
   pastedFileName,
+  pastesAsFile,
 } from "../src/features/thread/LongPaste.ts";
 import {
   StashDraft,
   UnstashDraft,
 } from "../src/features/thread/PromptStash.ts";
 import { VerifyDraftAttachments } from "../src/queries/BrainCommands.ts";
-import { BRAIN_A, brainSettings, SONNET, THREAD, viewOf } from "./Fixtures.ts";
+import {
+  BRAIN_A,
+  BRAIN_B,
+  brainSettings,
+  SONNET,
+  THREAD,
+  viewOf,
+} from "./Fixtures.ts";
 
 const NOTES: AttachmentRef = {
   id: AttachmentId.make("att-notes"),
@@ -96,7 +112,25 @@ const entryOf = (
   id: string,
   text: string,
   attachments: ReadonlyArray<AttachmentRef>
-): StashEntry => ({ id, scope: THREAD, text, attachments, stashedAt: 1000 });
+): StashEntry => ({
+  id,
+  scope: THREAD,
+  brainId: BRAIN_A,
+  text,
+  attachments,
+  stashedAt: 1000,
+});
+
+const heldText = (text: string): HeldDraft => ({
+  draft: { text, attachments: [] },
+  uploading: [],
+});
+
+const storeWith = (changes: Stream.Stream<StoredChange>) =>
+  DraftStore.layerNoDeps.pipe(
+    Layer.provide(KeyValueStore.layerMemory),
+    Layer.provide(Layer.succeed(StoredChanges, changes))
+  );
 
 const loadedScene = Effect.gen(function* () {
   const s = yield* HtmlScene.make(ComposerNoDeps, composerProps);
@@ -249,6 +283,42 @@ describe("a long paste", () => {
     );
   });
 
+  it("is a file from 32 KiB, and never while sending or with the tray full", () => {
+    const facts = {
+      text: "x".repeat(32 * 1024),
+      draftLength: 0,
+      attachmentCount: 0,
+      inFlight: false,
+    };
+
+    assert.deepStrictEqual(
+      [
+        pastesAsFile(facts),
+        pastesAsFile({ ...facts, text: "x".repeat(32 * 1024 - 1) }),
+        pastesAsFile({
+          ...facts,
+          attachmentCount: MAX_ATTACHMENTS_PER_MESSAGE - 1,
+        }),
+        pastesAsFile({
+          ...facts,
+          attachmentCount: MAX_ATTACHMENTS_PER_MESSAGE,
+        }),
+        pastesAsFile({ ...facts, inFlight: true }),
+      ],
+      [true, false, true, false, false]
+    );
+  });
+
+  it("starts counting what is left 5,000 characters from the limit", () => {
+    assert.deepStrictEqual(
+      [lengthNoticeOf(60_536), lengthNoticeOf(60_535)],
+      [
+        Option.some({ text: "5,000 characters left", over: false }),
+        Option.none(),
+      ]
+    );
+  });
+
   it.effect(
     "says how many characters are left near the limit and how far over it is",
     () =>
@@ -277,7 +347,7 @@ describe("the prompt stash", () => {
 
       for (let index = 0; index <= STASH_LIMIT; index += 1) {
         yield* TestClock.adjust("1 second");
-        yield* drafts.stash(THREAD, {
+        yield* drafts.stash(THREAD, BRAIN_A, {
           text: `Prompt ${String(index)}`,
           attachments: index === STASH_LIMIT ? [NOTES] : [],
         });
@@ -293,8 +363,8 @@ describe("the prompt stash", () => {
       );
 
       const id = newest?.id ?? "";
-      const taken = yield* drafts.unstash(id);
-      const again = yield* drafts.unstash(id);
+      const taken = yield* drafts.unstash(id, THREAD, EMPTY_HELD);
+      const again = yield* drafts.unstash(id, THREAD, EMPTY_HELD);
 
       assert.deepStrictEqual(
         Option.map(taken, (entry) => entry.text),
@@ -302,14 +372,73 @@ describe("the prompt stash", () => {
       );
       assert.isTrue(Option.isNone(again));
       assert.strictEqual((yield* drafts.stashes).length, STASH_LIMIT - 1);
-    }).pipe(
-      Effect.provide(
-        DraftStore.layerNoDeps.pipe(
-          Layer.provide(KeyValueStore.layerMemory),
-          Layer.provide(Layer.succeed(StoredChanges, Stream.never))
-        )
-      )
-    )
+    }).pipe(Effect.provide(storeWith(Stream.never)))
+  );
+
+  it.effect(
+    "saves the draft a pick makes before the prompt leaves the stash",
+    () =>
+      Effect.gen(function* () {
+        const drafts = yield* DraftStore;
+        const entry = yield* drafts.stash(THREAD, BRAIN_A, {
+          text: "Plan the beds",
+          attachments: [NOTES],
+        });
+
+        yield* drafts.unstash(entry.id, THREAD, heldText("Earlier note"));
+
+        assert.deepStrictEqual(
+          yield* drafts.restore(THREAD),
+          Option.some({
+            draft: {
+              text: "Earlier note\n\nPlan the beds",
+              attachments: [NOTES],
+            },
+            uploading: [],
+          })
+        );
+        assert.deepStrictEqual(yield* drafts.stashes, []);
+      }).pipe(Effect.provide(storeWith(Stream.never)))
+  );
+
+  it.effect(
+    "tells every composer when the stash changes, in this tab or another",
+    () =>
+      Effect.gen(function* () {
+        const changes = yield* Queue.unbounded<StoredChange>();
+        const elsewhere = entryOf("stash-other", "From another tab", []);
+
+        const seen = yield* Effect.gen(function* () {
+          const drafts = yield* DraftStore;
+          const watching = yield* drafts.stashChanges.pipe(
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkChild
+          );
+
+          yield* Effect.repeat(Effect.yieldNow, { times: 10 });
+          const here = yield* drafts.stash(THREAD, BRAIN_A, {
+            text: "Plan the beds",
+            attachments: [],
+          });
+          yield* Queue.offerAll(changes, [
+            {
+              key: draftKeyOf(THREAD),
+              value: Option.some("Not the stash"),
+            },
+            {
+              key: STASH_KEY,
+              value: Option.some(
+                JSON.stringify({ v: 1, entries: [elsewhere] })
+              ),
+            },
+          ]);
+
+          return [here, yield* Fiber.join(watching)] as const;
+        }).pipe(Effect.provide(storeWith(Stream.fromQueue(changes))));
+
+        assert.deepStrictEqual(seen[1], [[seen[0]], [elsewhere]]);
+      })
   );
 
   it.effect("parks a draft on Cmd or Ctrl+S and empties the composer", () =>
@@ -324,6 +453,7 @@ describe("the prompt stash", () => {
 
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         scope: THREAD,
+        brainId: BRAIN_A,
         draft: { text: "Plan the beds", attachments: [] },
       });
 
@@ -359,7 +489,11 @@ describe("the prompt stash", () => {
           )
           .expectExact(UnstashDraft);
 
-        assert.deepStrictEqual(s.pending[0]?.command.args, { id: "stash-2" });
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          id: "stash-2",
+          scope: THREAD,
+          held: EMPTY_HELD,
+        });
 
         s.resolve(UnstashDraft, Option.some(entry))
           .expectExact(HtmlCommand.Focus, VerifyDraftAttachments)
@@ -376,42 +510,108 @@ describe("the prompt stash", () => {
       })
   );
 
-  it.effect("says so when Cmd or Ctrl+S finds nothing stashed", () =>
-    Effect.gen(function* () {
-      const s = yield* loadedScene;
+  it.effect(
+    "says so when Cmd or Ctrl+S finds nothing stashed, until the user types",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedScene;
 
-      s.keydown(message, "s", { ctrl: true })
-        .expectDefaultPrevented()
-        .expect(Locator.attr("data-slot", "stash-note"))
-        .toHaveText(
-          "Nothing is stashed. Cmd+S or Ctrl+S stashes the draft you are writing."
-        )
-        .expect(Locator.attr("data-slot", "stash"))
-        .toBeAbsent();
-    })
+        s.keydown(message, "s", { ctrl: true })
+          .expectDefaultPrevented()
+          .expect(Locator.attr("data-slot", "stash-note"))
+          .toHaveText(
+            "Nothing is stashed. Cmd+S or Ctrl+S stashes the draft you are writing."
+          )
+          .expect(Locator.attr("data-slot", "stash"))
+          .toBeAbsent()
+          .type(message, "Plan the beds")
+          .expect(Locator.attr("data-slot", "stash-note"))
+          .toBeAbsent();
+      })
   );
 
-  it.effect("waits for uploads to finish before it stashes", () =>
-    Effect.gen(function* () {
-      const s = yield* loadedScene;
+  it.effect(
+    "keeps a prompt whose files are on another brain in the stash, and says where to pick it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedScene;
+        const away = {
+          ...entryOf("stash-3", "Look at the notes", [NOTES]),
+          brainId: BRAIN_B,
+        };
+        const textOnly = {
+          ...entryOf("stash-4", "Plan the beds", []),
+          brainId: BRAIN_B,
+        };
 
-      s.type(message, "With notes")
-        .fire(Locator.attr("type", "file"), "change", {
-          value: "",
-          checked: false,
-          files: [new File(["Notes"], "notes.txt", { type: "text/plain" })],
-        })
-        .keepPending(StageAttachment)
-        .keydown(message, "s", { ctrl: true })
-        .expectExact(StageAttachment)
-        .expect(Locator.attr("data-slot", "stash-note"))
-        .toHaveText(
-          "The draft has uploads in flight. Stash it once they finish."
+        s.subscription(
+          STASH,
+          ComposerMessage.ListedStash({ entries: [away, textOnly] })
         )
-        .fail(StageAttachment, refused)
-        .click(HtmlLocator.role("button", { name: "Remove notes.txt" }))
-        .expectExact(ReleaseAttachments)
-        .resolve(ReleaseAttachments, Component.noop);
-    })
+          .keydown(message, "s", { meta: true })
+          .expect(Locator.attr("data-slot", "stash-menu"))
+          .toHaveText("Look at the notesFiles on another brainPlan the beds")
+          .childEmit(
+            KitMenu,
+            `stash:${THREAD}`,
+            MenuEvents.Picked({ value: "stash-3" })
+          )
+          .childEmit(
+            KitMenu,
+            `stash:${THREAD}`,
+            MenuEvents.RequestedClose({ reason: "item-press" })
+          )
+          .expectNone()
+          .expect(Locator.attr("data-slot", "stash-note"))
+          .toHaveText(
+            "That prompt's files are on another brain, so it stays in the stash. Pick it from a thread on that brain."
+          )
+          .expect(message)
+          .toHaveValue("")
+          .keydown(message, "s", { meta: true })
+          .childEmit(
+            KitMenu,
+            `stash:${THREAD}`,
+            MenuEvents.Picked({ value: "stash-4" })
+          )
+          .expectExact(UnstashDraft)
+          .resolve(UnstashDraft, Option.some(textOnly))
+          .expectExact(HtmlCommand.Focus)
+          .resolve(HtmlCommand.Focus, { found: true })
+          .expect(message)
+          .toHaveValue("Plan the beds");
+      })
+  );
+
+  it.effect(
+    "refuses to stash while an upload runs or a file did not upload, and says which",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedScene;
+
+        s.type(message, "With notes")
+          .fire(Locator.attr("type", "file"), "change", {
+            value: "",
+            checked: false,
+            files: [new File(["Notes"], "notes.txt", { type: "text/plain" })],
+          })
+          .keepPending(StageAttachment)
+          .keydown(message, "s", { ctrl: true })
+          .expectExact(StageAttachment)
+          .expect(Locator.attr("data-slot", "stash-note"))
+          .toHaveText(
+            "The draft has uploads in flight. Stash it once they finish."
+          )
+          .fail(StageAttachment, refused)
+          .keydown(message, "s", { ctrl: true })
+          .expectNone()
+          .expect(Locator.attr("data-slot", "stash-note"))
+          .toHaveText(
+            "A file in the draft did not upload. Remove it, then stash the draft."
+          )
+          .click(HtmlLocator.role("button", { name: "Remove notes.txt" }))
+          .expectExact(ReleaseAttachments)
+          .resolve(ReleaseAttachments, Component.noop);
+      })
   );
 });

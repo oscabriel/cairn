@@ -1,4 +1,5 @@
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
+import { BrainId } from "@cairn/domain/Ids";
 import { AttachmentRef } from "@cairn/domain/Types";
 import {
   Clock,
@@ -21,6 +22,8 @@ export const DRAFT_KEY_PREFIX = "cairn:draft:";
 export const STASH_KEY = "cairn:stash:prompts";
 
 export const STASH_LIMIT = 100;
+
+const TAB_KEY = "cairn:tab";
 
 export const draftKeyOf = (scope: string): string =>
   `${DRAFT_KEY_PREFIX}${scope}`;
@@ -46,6 +49,7 @@ export const EMPTY_HELD: HeldDraft = { draft: EMPTY_DRAFT, uploading: [] };
 export const StashEntry = Schema.Struct({
   id: Schema.String,
   scope: Schema.String,
+  brainId: BrainId,
   text: Schema.String,
   attachments: Schema.Array(AttachmentRef),
   stashedAt: Schema.Finite,
@@ -88,6 +92,49 @@ export const StoredChanges = Context.Reference<Stream.Stream<StoredChange>>(
   }
 );
 
+export const DraftTab = Context.Reference<string>(
+  "cairn/web/domain/DraftStore/DraftTab",
+  { defaultValue: () => "this-tab" }
+);
+
+const sessionStore = Layer.unwrap(
+  Effect.map(
+    Effect.option(Effect.try(() => globalThis.sessionStorage)),
+    (session) =>
+      Option.match(session, {
+        onNone: () => KeyValueStore.layerMemory,
+        onSome: (storage) => KeyValueStore.layerStorage(() => storage),
+      })
+  )
+);
+
+const sessionTab = Layer.effect(
+  DraftTab,
+  Effect.gen(function* () {
+    const session = yield* KeyValueStore.KeyValueStore;
+    const known = yield* session.get(TAB_KEY).pipe(
+      Effect.map(Option.fromUndefinedOr),
+      Effect.orElseSucceed(() => Option.none<string>())
+    );
+
+    if (Option.isSome(known)) {
+      return known.value;
+    }
+
+    const openedAt = yield* Clock.currentTimeMillis;
+    const salt = yield* Random.nextIntBetween(0, 1_679_616);
+    const tab = `tab-${openedAt.toString(36)}-${salt.toString(36)}`;
+
+    yield* session.set(TAB_KEY, tab).pipe(Effect.orElseSucceed(() => {}));
+
+    return tab;
+  })
+).pipe(Layer.provide(sessionStore));
+
+const UploadingIn = Schema.Struct({ tab: Schema.String, name: Schema.String });
+
+type UploadingIn = typeof UploadingIn.Type;
+
 const StoredDraftV2 = Schema.Struct({
   v: Schema.Literal(2),
   text: Schema.String,
@@ -98,7 +145,7 @@ const StoredDraftV3 = Schema.Struct({
   v: Schema.Literal(3),
   text: Schema.String,
   attachments: Schema.Array(AttachmentRef),
-  uploading: Schema.Array(Schema.String),
+  uploading: Schema.Array(UploadingIn),
   savedAt: Schema.Finite,
 });
 
@@ -130,6 +177,12 @@ const decodeStash = Schema.decodeOption(StoredStashJson);
 
 const encodeStash = Schema.encodeSync(StoredStashJson);
 
+interface StoredDraft {
+  readonly draft: Draft;
+  readonly uploading: ReadonlyArray<UploadingIn>;
+  readonly savedAt: number;
+}
+
 interface StampedDraft {
   readonly held: HeldDraft;
   readonly savedAt: number;
@@ -141,32 +194,31 @@ export const isEmptyDraft = (draft: Draft): boolean =>
 export const isEmptyHeld = (held: HeldDraft): boolean =>
   isEmptyDraft(held.draft) && held.uploading.length === 0;
 
-const stampedOf = (raw: string): StampedDraft =>
+const storedOf = (raw: string): StoredDraft =>
   Option.getOrElse(
     Option.map(decodeStored(raw), (stored) => ({
-      held: {
-        draft: { text: stored.text, attachments: stored.attachments },
-        uploading: stored.v === 3 ? stored.uploading : [],
-      },
+      draft: { text: stored.text, attachments: stored.attachments },
+      uploading: stored.v === 3 ? stored.uploading : [],
       savedAt: stored.v === 3 ? stored.savedAt : 0,
     })),
-    () => ({
-      held: { draft: { text: raw, attachments: [] }, uploading: [] },
-      savedAt: 0,
-    })
+    () => ({ draft: { text: raw, attachments: [] }, uploading: [], savedAt: 0 })
   );
 
-export const parseStoredHeld = (raw: string): Option.Option<HeldDraft> => {
-  const { held } = stampedOf(raw);
+const heldIn = (stored: StoredDraft, tab: string): HeldDraft => ({
+  draft: stored.draft,
+  uploading: stored.uploading
+    .filter((upload) => upload.tab === tab)
+    .map((upload) => upload.name),
+});
 
-  return isEmptyHeld(held) ? Option.none() : Option.some(held);
+const unlessEmpty = (held: HeldDraft): Option.Option<HeldDraft> =>
+  isEmptyHeld(held) ? Option.none() : Option.some(held);
+
+export const parseStoredDraft = (raw: string): Option.Option<Draft> => {
+  const { draft } = storedOf(raw);
+
+  return isEmptyDraft(draft) ? Option.none() : Option.some(draft);
 };
-
-export const parseStoredDraft = (raw: string): Option.Option<Draft> =>
-  Option.filter(
-    Option.map(parseStoredHeld(raw), (held) => held.draft),
-    (draft) => !isEmptyDraft(draft)
-  );
 
 export const storedDraftOf = (draft: Draft): string =>
   encodeStoredV2({ v: 2, text: draft.text, attachments: draft.attachments });
@@ -193,12 +245,17 @@ export const joinedDraft = (held: Draft, added: Draft): Draft => {
   };
 };
 
-const entriesOf = (raw: string | undefined): ReadonlyArray<StashEntry> =>
+export const withStashed = (current: Draft, entry: StashEntry): Draft => {
+  const joined = joinedDraft(current, entry);
+
+  return current.text.trim() === ""
+    ? { text: entry.text, attachments: joined.attachments }
+    : joined;
+};
+
+const entriesOf = (raw: Option.Option<string>): ReadonlyArray<StashEntry> =>
   Option.getOrElse(
-    Option.map(
-      Option.flatMap(Option.fromUndefinedOr(raw), decodeStash),
-      (stored) => stored.entries
-    ),
+    Option.map(Option.flatMap(raw, decodeStash), (stored) => stored.entries),
     () => []
   );
 
@@ -229,11 +286,14 @@ export class DraftStore extends Context.Service<
     changes(scope: string): Stream.Stream<HeldDraft>;
     stash(
       scope: string,
+      brainId: BrainId,
       draft: Draft
     ): Effect.Effect<StashEntry, StashNotSaved>;
     readonly stashes: Effect.Effect<ReadonlyArray<StashEntry>>;
     unstash(
-      id: string
+      id: string,
+      scope: string,
+      held: HeldDraft
     ): Effect.Effect<Option.Option<StashEntry>, StashNotSaved>;
     readonly stashChanges: Stream.Stream<ReadonlyArray<StashEntry>>;
   }
@@ -242,15 +302,21 @@ export class DraftStore extends Context.Service<
     DraftStore,
     Effect.gen(function* () {
       const store = yield* KeyValueStore.KeyValueStore;
+      const tab = yield* DraftTab;
       const stored = yield* StoredChanges;
       const stashed = yield* PubSub.unbounded<ReadonlyArray<StashEntry>>();
 
-      const restore = (scope: string) =>
+      const storedAt = (scope: string) =>
         store.get(draftKeyOf(scope)).pipe(
           Effect.map((raw) =>
-            Option.flatMap(Option.fromUndefinedOr(raw), parseStoredHeld)
+            Option.map(Option.fromUndefinedOr(raw), storedOf)
           ),
-          Effect.orElseSucceed(() => Option.none<HeldDraft>())
+          Effect.orElseSucceed(() => Option.none<StoredDraft>())
+        );
+
+      const restore = (scope: string) =>
+        Effect.map(storedAt(scope), (found) =>
+          Option.flatMap(found, (draft) => unlessEmpty(heldIn(draft, tab)))
         );
 
       const keep = Effect.fn("DraftStore.keep")(function* (
@@ -258,8 +324,9 @@ export class DraftStore extends Context.Service<
         held: HeldDraft
       ) {
         const key = draftKeyOf(scope);
+        const found = yield* storedAt(scope);
         const current = Option.getOrElse(
-          yield* restore(scope),
+          Option.flatMap(found, (draft) => unlessEmpty(heldIn(draft, tab))),
           () => EMPTY_HELD
         );
 
@@ -274,6 +341,11 @@ export class DraftStore extends Context.Service<
         }
 
         const savedAt = yield* Clock.currentTimeMillis;
+        const elsewhere = Option.match(found, {
+          onNone: (): ReadonlyArray<UploadingIn> => [],
+          onSome: (draft) =>
+            draft.uploading.filter((upload) => upload.tab !== tab),
+        });
 
         yield* store
           .set(
@@ -282,7 +354,10 @@ export class DraftStore extends Context.Service<
               v: 3,
               text: held.draft.text,
               attachments: held.draft.attachments,
-              uploading: held.uploading,
+              uploading: [
+                ...elsewhere,
+                ...held.uploading.map((name) => ({ tab, name })),
+              ],
               savedAt,
             })
           )
@@ -320,12 +395,18 @@ export class DraftStore extends Context.Service<
       const changes = (scope: string) =>
         stored.pipe(
           Stream.filter((change) => change.key === draftKeyOf(scope)),
-          Stream.map((change) => Option.map(change.value, stampedOf)),
+          Stream.map((change) =>
+            Option.map(change.value, (raw): StampedDraft => {
+              const draft = storedOf(raw);
+
+              return { held: heldIn(draft, tab), savedAt: draft.savedAt };
+            })
+          ),
           Stream.mapAccum(() => ({ savedAt: 0 }), newerOnly)
         );
 
       const stashes = store.get(STASH_KEY).pipe(
-        Effect.map(entriesOf),
+        Effect.map((raw) => entriesOf(Option.fromUndefinedOr(raw))),
         Effect.orElseSucceed((): ReadonlyArray<StashEntry> => [])
       );
 
@@ -344,6 +425,7 @@ export class DraftStore extends Context.Service<
 
       const stash = Effect.fn("DraftStore.stash")(function* (
         scope: string,
+        brainId: BrainId,
         draft: Draft
       ) {
         const stashedAt = yield* Clock.currentTimeMillis;
@@ -351,6 +433,7 @@ export class DraftStore extends Context.Service<
         const entry: StashEntry = {
           id: `stash-${stashedAt.toString(36)}-${salt.toString(36)}`,
           scope,
+          brainId,
           text: draft.text,
           attachments: draft.attachments,
           stashedAt,
@@ -362,13 +445,21 @@ export class DraftStore extends Context.Service<
         return entry;
       });
 
-      const unstash = Effect.fn("DraftStore.unstash")(function* (id: string) {
+      const unstash = Effect.fn("DraftStore.unstash")(function* (
+        id: string,
+        scope: string,
+        held: HeldDraft
+      ) {
         const entries = yield* stashes;
         const found = Option.fromUndefinedOr(
           entries.find((entry) => entry.id === id)
         );
 
         if (Option.isSome(found)) {
+          yield* keep(scope, {
+            draft: withStashed(held.draft, found.value),
+            uploading: held.uploading,
+          });
           yield* written(entries.filter((entry) => entry.id !== id));
         }
 
@@ -379,7 +470,7 @@ export class DraftStore extends Context.Service<
         Stream.fromPubSub(stashed),
         stored.pipe(
           Stream.filter((change) => change.key === STASH_KEY),
-          Stream.map((change) => entriesOf(Option.getOrUndefined(change.value)))
+          Stream.map((change) => entriesOf(change.value))
         )
       );
 
@@ -399,7 +490,8 @@ export class DraftStore extends Context.Service<
   );
 
   static readonly layer = DraftStore.layerNoDeps.pipe(
-    Layer.provide(ClientStorage)
+    Layer.provide(ClientStorage),
+    Layer.provide(sessionTab)
   );
 
   static readonly layerTest = DraftStore.layerNoDeps.pipe(

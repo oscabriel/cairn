@@ -34,9 +34,9 @@ import {
   HeldDraft,
   heldKeyOf,
   heldOfKey,
-  joinedDraft,
   sameHeld,
   StashEntry,
+  withStashed,
 } from "../../domain/DraftStore.ts";
 import {
   isSoftwareEnter,
@@ -155,10 +155,13 @@ import {
   pastesAsFile,
 } from "./LongPaste.ts";
 import {
+  isFromOtherBrain,
   isStashChord,
   STASH_BUSY_TEXT,
+  STASH_ELSEWHERE_TEXT,
   STASH_EMPTY_TEXT,
   STASH_GONE_TEXT,
+  STASH_UNSENT_TEXT,
   StashDraft,
   stashMenu,
   UnstashDraft,
@@ -830,6 +833,7 @@ const handleSent = ComposerDef.update("SentTurn", ($, { threadId }) =>
     launched: Option.none(),
     attachments: [],
     pendingSend: Option.none(),
+    stashNote: Option.none(),
   })
     .emit(
       ...Option.match($.model.requestId, {
@@ -1143,11 +1147,71 @@ export const takesDraftFromElsewhere = (
   return (
     model.restored &&
     !model.inFlight &&
-    Option.isNone(model.error) &&
+    Option.isNone(model.requestId) &&
     !model.attachments.some(isBusy) &&
     !sameHeld(current, held) &&
     (!model.focused || sameHeld(current, model.loaded))
   );
+};
+
+interface TakenTray {
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+  readonly next: number;
+  readonly added: ReadonlyArray<AttachmentRef>;
+  readonly dropped: ReadonlyArray<DraftAttachment>;
+}
+
+const takenTray = (
+  scope: string,
+  model: ComposerModel,
+  held: HeldDraft
+): TakenTray => {
+  const ready = new Map(
+    model.attachments.flatMap((item) =>
+      item.status === "ready"
+        ? Option.toArray(Option.map(item.ref, (ref) => [ref.id, item] as const))
+        : []
+    )
+  );
+  const markers = new Map(
+    model.attachments
+      .filter((item) => item.status === "reattach")
+      .map((item) => [item.name, item] as const)
+  );
+  const attachments: Array<DraftAttachment> = [];
+  const added: Array<AttachmentRef> = [];
+  let next = model.nextAttachment;
+
+  for (const ref of held.draft.attachments) {
+    const kept = ready.get(ref.id);
+
+    if (kept === undefined) {
+      attachments.push(restoredAttachment(scope, next, ref));
+      added.push(ref);
+      next += 1;
+    } else {
+      attachments.push(kept);
+    }
+  }
+
+  for (const name of held.uploading) {
+    const kept = markers.get(name);
+    markers.delete(name);
+
+    if (kept === undefined) {
+      attachments.push(reattachMarker(scope, next, name));
+      next += 1;
+    } else {
+      attachments.push(kept);
+    }
+  }
+
+  return {
+    attachments,
+    next,
+    added,
+    dropped: model.attachments.filter((item) => !attachments.includes(item)),
+  };
 };
 
 const handleChangedElsewhere = ComposerDef.update(
@@ -1157,24 +1221,22 @@ const handleChangedElsewhere = ComposerDef.update(
       return $.model;
     }
 
-    const restoring = restoringOf(
-      composerScope($.props.target),
-      $.model.nextAttachment,
-      held
-    );
+    const taken = takenTray(composerScope($.props.target), $.model, held);
 
     return $.evolve({
       draft: held.draft.text,
       caret: held.draft.text.length,
-      attachments: restoring.attachments,
-      nextAttachment: restoring.next,
+      attachments: taken.attachments,
+      nextAttachment: taken.next,
       loaded: held,
       historyIndex: -1,
       requestId: Option.none(),
       pendingSend: Option.none(),
+      error: Option.none(),
+      stashNote: Option.none(),
     }).run(
-      ...released($.model.attachments),
-      ...verifying($.props.brainId, held.draft.attachments)
+      ...released(taken.dropped),
+      ...verifying($.props.brainId, taken.added)
     );
   }
 );
@@ -1197,13 +1259,18 @@ const handlePressedStash = ComposerDef.update("PressedStash", ($) => {
     return $.model;
   }
 
-  if ($.model.attachments.some((held) => held.status !== "ready")) {
+  if ($.model.attachments.some(isBusy)) {
     return $.evolve({ stashNote: Option.some(STASH_BUSY_TEXT) });
+  }
+
+  if ($.model.attachments.some((held) => held.status !== "ready")) {
+    return $.evolve({ stashNote: Option.some(STASH_UNSENT_TEXT) });
   }
 
   return $.evolve({ stashNote: Option.none() }).run(
     StashDraft.make({
       scope: composerScope($.props.target),
+      brainId: $.props.brainId,
       draft: {
         text: $.model.draft,
         attachments: readyRefs($.model.attachments),
@@ -1247,21 +1314,36 @@ const handleStashMenu = ComposerDef.update(
       : $.evolve({
           stashMenuOpen: open,
           stashMenuByKey: open && byKey,
-          stashNote: Option.none(),
+          stashNote: open ? Option.none() : $.model.stashNote,
         })
 );
 
-const handlePickedStash = ComposerDef.update("PickedStash", ($, { id }) =>
-  $.evolve({ stashMenuOpen: false }).run(
-    UnstashDraft.make({ id }).pipe(
+const handlePickedStash = ComposerDef.update("PickedStash", ($, { id }) => {
+  if (
+    $.model.stashed.some(
+      (entry) => entry.id === id && isFromOtherBrain(entry, $.props.brainId)
+    )
+  ) {
+    return $.evolve({
+      stashMenuOpen: false,
+      stashNote: Option.some(STASH_ELSEWHERE_TEXT),
+    });
+  }
+
+  return $.evolve({ stashMenuOpen: false }).run(
+    UnstashDraft.make({
+      id,
+      scope: composerScope($.props.target),
+      held: heldOf($.model),
+    }).pipe(
       Command.match({
         onSuccess: (entry) => ComposerMessage.UnstashedDraft({ entry }),
         onFailure: (failed) =>
           ComposerMessage.FailedStash({ reason: failed.message }),
       })
     )
-  )
-);
+  );
+});
 
 const handleUnstashed = ComposerDef.update("UnstashedDraft", ($, { entry }) => {
   if (Option.isNone(entry)) {
@@ -1272,7 +1354,7 @@ const handleUnstashed = ComposerDef.update("UnstashedDraft", ($, { entry }) => {
     text: $.model.draft,
     attachments: readyRefs($.model.attachments),
   };
-  const joined = joinedDraft(current, entry.value);
+  const joined = withStashed(current, entry.value);
   const known = new Set(current.attachments.map((ref) => ref.id));
   const added = joined.attachments.filter((ref) => !known.has(ref.id));
   const restoring = restoringOf(
@@ -1280,11 +1362,9 @@ const handleUnstashed = ComposerDef.update("UnstashedDraft", ($, { entry }) => {
     $.model.nextAttachment,
     { draft: { text: "", attachments: added }, uploading: [] }
   );
-  const text = $.model.draft.trim() === "" ? entry.value.text : joined.text;
-
   return $.evolve({
-    draft: text,
-    caret: text.length,
+    draft: joined.text,
+    caret: joined.text.length,
     attachments: [...$.model.attachments, ...restoring.attachments],
     nextAttachment: restoring.next,
     historyIndex: -1,
@@ -2136,6 +2216,7 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
             historyIndex: -1,
             requestId: $.model.inFlight ? $.model.requestId : Option.none(),
+            stashNote: Option.none(),
           }),
     PressedSend: sendAs(false),
     PressedSteer: sendAs(true),
@@ -2395,6 +2476,7 @@ export const ComposerNoDeps = ComposerDef.make({
               }),
               stashMenu(h, {
                 scope,
+                brainId: h.props.brainId,
                 entries: model.stashed,
                 open: model.stashMenuOpen,
                 byKey: model.stashMenuByKey,

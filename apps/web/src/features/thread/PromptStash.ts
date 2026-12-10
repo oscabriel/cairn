@@ -1,3 +1,4 @@
+import { BrainId } from "@cairn/domain/Ids";
 import { Effect, Function, Option, Schema } from "effect";
 import { Command } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -6,6 +7,7 @@ import { Menu as KitMenu } from "effect/ui/kit";
 import {
   Draft,
   DraftStore,
+  HeldDraft,
   StashEntry,
   StashNotSaved,
 } from "../../domain/DraftStore.ts";
@@ -29,7 +31,7 @@ import type { ChordKeys } from "./LongPaste.ts";
 export class StashDraft extends Command.Service<StashDraft>()(
   "cairn/web/StashDraft",
   {
-    args: { scope: Schema.String, draft: Draft },
+    args: { scope: Schema.String, brainId: BrainId, draft: Draft },
     success: StashEntry,
     error: StashNotSaved,
   }
@@ -38,7 +40,7 @@ export class StashDraft extends Command.Service<StashDraft>()(
     Effect.gen(function* () {
       const drafts = yield* DraftStore;
 
-      return ({ scope, draft }) => drafts.stash(scope, draft);
+      return ({ scope, brainId, draft }) => drafts.stash(scope, brainId, draft);
     })
   );
 }
@@ -46,7 +48,7 @@ export class StashDraft extends Command.Service<StashDraft>()(
 export class UnstashDraft extends Command.Service<UnstashDraft>()(
   "cairn/web/UnstashDraft",
   {
-    args: { id: Schema.String },
+    args: { id: Schema.String, scope: Schema.String, held: HeldDraft },
     success: Schema.Option(StashEntry),
     error: StashNotSaved,
   }
@@ -55,7 +57,7 @@ export class UnstashDraft extends Command.Service<UnstashDraft>()(
     Effect.gen(function* () {
       const drafts = yield* DraftStore;
 
-      return ({ id }) => drafts.unstash(id);
+      return ({ id, scope, held }) => drafts.unstash(id, scope, held);
     })
   );
 }
@@ -86,11 +88,23 @@ export const STASH_EMPTY_TEXT =
 export const STASH_BUSY_TEXT =
   "The draft has uploads in flight. Stash it once they finish.";
 
+export const STASH_UNSENT_TEXT =
+  "A file in the draft did not upload. Remove it, then stash the draft.";
+
+export const STASH_ELSEWHERE_TEXT =
+  "That prompt's files are on another brain, so it stays in the stash. Pick it from a thread on that brain.";
+
 export const STASH_GONE_TEXT =
   "That prompt is no longer in the stash. Another tab may have taken it.";
 
+export const isFromOtherBrain = (
+  entry: StashEntry,
+  brainId: BrainId
+): boolean => entry.brainId !== brainId && entry.attachments.length > 0;
+
 export interface StashMenuInput<Msg> {
   readonly scope: string;
+  readonly brainId: BrainId;
   readonly entries: ReadonlyArray<StashEntry>;
   readonly open: boolean;
   readonly byKey: boolean;
@@ -174,12 +188,15 @@ export const stashMenu = <Msg>(h: Html.H<Msg>, input: StashMenuInput<Msg>) =>
                             .class("truncate text-ink-1")
                             .children(stashLabelOf(entry)),
                           entry.attachments.length > 0 &&
-                            entry.text.trim() !== "" &&
+                            (entry.text.trim() !== "" ||
+                              isFromOtherBrain(entry, input.brainId)) &&
                             h.span
                               .attr("data-slot", "stash-attachments")
                               .class("text-ink-3", TYPE.small)
                               .children(
-                                attachmentWords(entry.attachments.length)
+                                isFromOtherBrain(entry, input.brainId)
+                                  ? "Files on another brain"
+                                  : attachmentWords(entry.attachments.length)
                               )
                         )
                     )

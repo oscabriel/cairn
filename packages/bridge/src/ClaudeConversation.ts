@@ -42,8 +42,9 @@ import { MCP_SERVER_NAME, toolDeclaration } from "./ClaudeMcp.ts";
 import { effortFor, servedModel } from "./ClaudeModels.ts";
 import type { PromptBlock } from "./ClaudePrompt.ts";
 import {
+  budgetedSeed,
   CONTINUE_AFTER_RESUME_PROMPT,
-  seedPrompt,
+  SEED_BUDGET_TOKENS,
   toolResultsPrompt,
   userTurnBlocks,
 } from "./ClaudePrompt.ts";
@@ -929,7 +930,9 @@ export const openConversation = Effect.fnUntraced(function* (
             append: renderInstructions(state),
             reminder: Option.none<string>(),
             held: current_,
-            blocks: seed ? seedPrompt(messages, turnBlocks) : turnBlocks,
+            blocks: seed
+              ? yield* budgetedSeed(messages, turnBlocks, SEED_BUDGET_TOKENS)
+              : turnBlocks,
           };
         });
 
@@ -1195,14 +1198,38 @@ export const openConversation = Effect.fnUntraced(function* (
         executable: settings.executable,
       } satisfies Omit<ChildOptions, "session" | "append">;
 
-      const opened = yield* openFor(
+      const seeded = yield* openFor(
         call,
         decision,
         base,
         state,
         bridge.messages,
         call.messages
+      ).pipe(
+        Effect.asSome,
+        Effect.catchTag("SeedOverBudget", (refused) =>
+          Effect.logInfo("claude seed refused").pipe(
+            Effect.annotateLogs({
+              event: "claude_seed_refused",
+              sessionId: deps.piSessionId,
+              turnTokens: refused.turnTokens,
+              budgetTokens: refused.budgetTokens,
+            }),
+            Effect.andThen(
+              Effect.sync(() => {
+                failSink(call.sink, call.model, refused.message, now());
+              })
+            ),
+            Effect.as(Option.none())
+          )
+        )
       );
+
+      if (Option.isNone(seeded)) {
+        return Option.none<Routed>();
+      }
+
+      const opened = seeded.value;
 
       const unsendable = [
         ...Option.toArray(opened.append),

@@ -218,6 +218,8 @@ _Avoid_: parked query
 
 **Stamp**: The record on a Claude reply's final assistant message (`cairn.claude`) naming the Claude Code session that answered, so the next turn resumes it. Committed with the reply, and never sent to clients.
 
+**Handoff**: The history the bridge sends a fresh Claude Code session when no stamp can be resumed (the history diverged, another provider answered, the model or folder changed): the thread's active messages as a transcript ahead of the newest turn, together within the handoff budget of 16,000 tokens, counted at four characters a token (`budgetedSeed`). The first request goes in first, then the newest messages, then tool results. Reasoning, images and attachment text become short markers (an attachment's marker keeps its path), a message that does not fit is left out whole and named by its position in a closing line, and a turn that leaves no room for the history is refused before any child starts. A compaction summary still reads the whole history.
+
 **Claude slot**: One of the bridge's generation permits (four by default). A child holds one only while it generates, never across a tool call; a thread waiting for one shows "waiting for a Claude slot".
 
 **Usage probe**: A Claude Code child the bridge starts with no prompt, to read the login and the plan windows. It costs nothing and runs at boot, when a client starts watching usage, every five minutes while usage is watched or Claude turns run, and once after a rejection.

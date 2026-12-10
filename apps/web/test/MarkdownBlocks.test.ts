@@ -1,0 +1,293 @@
+import { describe, expect, it } from "@effect/vitest";
+import { Effect, Option, Schema } from "effect";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import type { Markdown } from "effect/ui/html";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+
+import {
+  chatMarkdown,
+  parseCacheSize,
+  parseChatBlocks,
+  parseChatMarkdown,
+  tableHtml,
+  tableTsv,
+} from "../src/features/thread/ChatMarkdown.ts";
+import {
+  documentDirection,
+  markdownBlocks,
+  textDirection,
+} from "../src/features/thread/MarkdownBlocks.ts";
+
+const StreamMessage = UiSchema.TaggedEnum({
+  Arrived: { delta: Schema.String },
+  Settled: {},
+  Copied: { key: Schema.String, text: Schema.String },
+  Wrapped: { key: Schema.String },
+  OpenedImage: { url: Schema.String, alt: Schema.String },
+});
+
+type StreamMessage = typeof StreamMessage.Type;
+
+const StreamHost = Html.component({
+  name: "StreamHost",
+  props: Schema.Struct({
+    text: Schema.String,
+    delta: Schema.String,
+  }),
+  model: Schema.Struct({
+    arrived: Schema.String,
+    streaming: Schema.Boolean,
+    copied: Schema.Option(Schema.String),
+    wrapped: Schema.Array(Schema.String),
+  }),
+  message: StreamMessage,
+}).make({
+  init: () => ({
+    arrived: "",
+    streaming: true,
+    copied: Option.none(),
+    wrapped: [],
+  }),
+  update: {
+    Arrived: ($, { delta }) => $.evolve({ arrived: $.model.arrived + delta }),
+    Settled: ($) => $.evolve({ streaming: false }),
+    Copied: ($, { key }) => $.evolve({ copied: Option.some(key) }),
+    Wrapped: ($, { key }) => $.evolve({ wrapped: [...$.model.wrapped, key] }),
+    OpenedImage: ($) => $.model,
+  },
+  view: (h, model) =>
+    h.div.children(
+      h.button
+        .attr("type", "button")
+        .on("click", StreamMessage.Arrived({ delta: h.props.delta }))
+        .children("More"),
+      h.button
+        .attr("type", "button")
+        .on("click", StreamMessage.Settled())
+        .children("Settle"),
+      chatMarkdown<StreamMessage>(
+        h,
+        h.props.text + model.arrived,
+        {
+          scope: "entry:9",
+          copied: model.copied,
+          wrapped: new Set(model.wrapped),
+          onCopy: (key, text) => StreamMessage.Copied({ key, text }),
+          onToggleWrap: (key) => StreamMessage.Wrapped({ key }),
+          onOpenImage: (url, alt) => StreamMessage.OpenedImage({ url, alt }),
+          files: Option.none(),
+          threads: Option.none(),
+        },
+        model.streaming
+      ),
+      Option.isSome(model.copied) && h.output.children(model.copied.value)
+    ),
+});
+
+const block = Locator.attr("data-slot", "markdown-block");
+
+const FENCED =
+  "Run the seed script:\n\n```ts\nconst beds = 4;\n\n\nconst rows = 12;\n```\n\nThen water the beds.";
+
+const tablesOf = (text: string): ReadonlyArray<Markdown.Table> =>
+  parseChatMarkdown(text).blocks.flatMap((node) =>
+    node._tag === "Table" ? [node] : []
+  );
+
+const lastOf = (locator: Locator.Locator): Locator.Locator =>
+  Locator.make(`last ${locator.description}`, (root) =>
+    locator.all(root).slice(-1)
+  );
+
+const SAME_AS_WHOLE: ReadonlyArray<string> = [
+  FENCED,
+  "~~~\nfirst\n\nsecond\n~~~\n\nafter",
+  "````md\n```ts\ninner\n\n```\n````\n\nafter",
+  "- sow beans\n\n- sow peas\n\n  water them\n\nDone.",
+  "1. dig\n\n2. sow\n\n3. water",
+  "> [!WARNING]\n> Frost tonight.\n\nCover the beds.",
+  "Intro\n\n    indented code\n\n    more code\n\nOutro",
+  "| Bed | Crop |\n| --- | --- |\n| North | Beans |\n\nThat is all.",
+  "Area $a = w h$ here.\n\n$$\nx^2\n$$\n\nDone.",
+  "```math\nx^2\n\ny^2\n```\n\nafter",
+  "# Plan\nFirst line\n\n## Beds\n\n---\n\nEnd",
+  "\n\nleading blank lines\n\n\n\ntrailing\n\n",
+  "- a\n\n  ```\n  code\n\n  more\n  ```\n\nnext",
+  " - a\n\n- b\n\n * c",
+  "Para\n\n- a\n\n- b\n\nText\n\n2. c\n\n3. d",
+  "- a\nlazy line\n\n- b\n\n  1. nested\n\n  2. nested",
+  ":::Note\none\n\ntwo\n:::",
+];
+
+describe("markdown blocks", () => {
+  it("keeps a fenced block with blank lines whole", () => {
+    expect(markdownBlocks(FENCED)).toStrictEqual([
+      "Run the seed script:\n\n",
+      "```ts\nconst beds = 4;\n\n\nconst rows = 12;\n```\n\n",
+      "Then water the beds.",
+    ]);
+    expect(markdownBlocks("```\nopen fence\n\nstill open")).toStrictEqual([
+      "```\nopen fence\n\nstill open",
+    ]);
+  });
+
+  it("keeps a list parted by blank lines in one block", () => {
+    expect(
+      markdownBlocks("- beans\n\n- peas\n\n  water them\n\nDone.")
+    ).toStrictEqual(["- beans\n\n- peas\n\n  water them\n\n", "Done."]);
+  });
+
+  it("starts a new block for a list after a paragraph", () => {
+    expect(
+      markdownBlocks("שלום, הערוגות מוכנות.\n\n- beans\n\n- peas")
+    ).toStrictEqual(["שלום, הערוגות מוכנות.\n\n", "- beans\n\n- peas"]);
+  });
+
+  it("parses the blocks into the same document as the whole text", () => {
+    expect(
+      SAME_AS_WHOLE.map((text) =>
+        parseChatBlocks(text).flatMap((document) => document.blocks)
+      )
+    ).toStrictEqual(
+      SAME_AS_WHOLE.map((text) => parseChatMarkdown(text).blocks)
+    );
+  });
+
+  it("re-parses only the last block when a delta arrives", () => {
+    const reply =
+      "The north bed gets beans.\n\n## South bed\n\nThe south bed gets tom";
+    const before = parseCacheSize();
+    const first = parseChatBlocks(reply);
+
+    expect(parseCacheSize() - before).toBe(3);
+
+    const next = parseChatBlocks(`${reply}atoes`);
+
+    expect(parseCacheSize() - before).toBe(4);
+    expect(next[0]).toBe(first[0]);
+    expect(next[1]).toBe(first[1]);
+    expect(next[2]).not.toBe(first[2]);
+  });
+
+  it("takes a text's direction from its first letter", () => {
+    expect(textDirection("שלום, the beds are ready")).toStrictEqual(
+      Option.some("rtl")
+    );
+    expect(textDirection("42 — مرحبا")).toStrictEqual(Option.some("rtl"));
+    expect(textDirection("The beds, שלום")).toStrictEqual(Option.some("ltr"));
+    expect(textDirection("42 + 7 = 49")).toStrictEqual(Option.none());
+  });
+
+  it("reads a block's direction from its prose, not its code", () => {
+    const [hebrew, english] = parseChatBlocks(
+      "`npm test` עובר בהצלחה.\n\nThe tests pass."
+    );
+
+    expect(
+      Option.flatMap(Option.fromUndefinedOr(hebrew), documentDirection)
+    ).toStrictEqual(Option.some("rtl"));
+    expect(
+      Option.flatMap(Option.fromUndefinedOr(english), documentDirection)
+    ).toStrictEqual(Option.some("ltr"));
+  });
+
+  it("escapes cells when it copies a table as HTML", () => {
+    const tables = tablesOf(
+      '| Tag | Note |\n| :--- | ---: |\n| <b> & "x" | a\\|b |'
+    );
+
+    expect(tables.map(tableHtml)).toStrictEqual([
+      [
+        "<table>",
+        "  <thead>",
+        '    <tr><th style="text-align:left">Tag</th><th style="text-align:right">Note</th></tr>',
+        "  </thead>",
+        "  <tbody>",
+        '    <tr><td style="text-align:left">&lt;b&gt; &amp; &quot;x&quot;</td><td style="text-align:right">a|b</td></tr>',
+        "  </tbody>",
+        "</table>",
+      ].join("\n"),
+    ]);
+  });
+
+  it("copies a table for chat apps as tab-separated rows", () => {
+    const tables = tablesOf(
+      "| Bed | Crop |\n| --- | --- |\n| North | Beans, peas |\n| South | Tomatoes |"
+    );
+
+    expect(tables.map(tableTsv)).toStrictEqual([
+      "Bed\tCrop\nNorth\tBeans, peas\nSouth\tTomatoes",
+    ]);
+  });
+
+  it.effect(
+    "renders each block with its own direction and fades in streamed ones",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(StreamHost, {
+          text: "שלום, הערוגות מוכנות.\n\nThe beds are ready.",
+          delta: "\n\nWater them at dawn.",
+        });
+
+        s.expect(block)
+          .toHaveCount(2)
+          .expect(Locator.and(block, Locator.attr("dir", "rtl")))
+          .toHaveText("שלום, הערוגות מוכנות.")
+          .expect(Locator.and(block, Locator.attr("dir", "ltr")))
+          .toHaveText("The beds are ready.")
+          .expect(Locator.attr("data-entering", "true"))
+          .toHaveCount(2)
+          .click("More")
+          .expect(block)
+          .toHaveCount(3)
+          .expect(Locator.attr("data-entering", "true"))
+          .toHaveCount(3)
+          .click("Settle")
+          .expect(block)
+          .toHaveCount(3)
+          .expect(Locator.attr("data-entering"))
+          .toBeAbsent();
+      })
+  );
+
+  it.effect("keeps code blocks in different blocks apart", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(StreamHost, {
+        text: "```bash\npnpm check\n```\n\nThen:\n\n```bash\npnpm ship\n```",
+        delta: "",
+      });
+
+      s.click("Settle")
+        .expect(Locator.attr("data-slot", "code-block"))
+        .toHaveCount(2)
+        .expect(Locator.attr("data-wrapped", "true"))
+        .toBeAbsent()
+        .click(lastOf(HtmlLocator.role("button", { name: "Wrap lines" })))
+        .expect(Locator.attr("data-wrapped", "true"))
+        .toHaveText(/pnpm ship/u);
+    })
+  );
+
+  it.effect("offers HTML and chat copies of a table", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(StreamHost, {
+        text: "| Bed | Crop |\n| --- | --- |\n| North | Beans |",
+        delta: "",
+      });
+
+      s.click("Settle")
+        .click(HtmlLocator.role("button", { name: "Copy table as HTML" }))
+        .expect(Locator.tag("output"))
+        .toHaveText("entry:9:table:0:html")
+        .click(
+          HtmlLocator.role("button", {
+            name: "Copy table for chat apps, tab-separated",
+          })
+        )
+        .expect(Locator.tag("output"))
+        .toHaveText("entry:9:table:0:chat");
+    })
+  );
+});

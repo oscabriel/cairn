@@ -25,6 +25,7 @@ import type {
   FileTarget,
   ResolvedLink,
 } from "./FileLinks.ts";
+import { markdownBlocks, markdownBlockViews } from "./MarkdownBlocks.ts";
 import {
   endsInOpenFence,
   markMath,
@@ -189,6 +190,11 @@ export const parseChatMarkdown = (text: string): Markdown.Document =>
     return { blocks: parsed.document.blocks.map(alertOf) };
   });
 
+export const parseChatBlocks = (
+  text: string
+): ReadonlyArray<Markdown.Document> =>
+  markdownBlocks(text).map(parseChatMarkdown);
+
 export const parseCacheSize = (): number => parseCache.size();
 
 export const inlineText = (content: ReadonlyArray<Markdown.Inline>): string =>
@@ -240,6 +246,61 @@ export const tableCsv = (table: Markdown.Table): string =>
   [table.headerRow, ...table.bodyRows]
     .map((row) =>
       row.cells.map((cell) => csvCell(inlineText(cell.content))).join(",")
+    )
+    .join("\n");
+
+const escapeHtml = (text: string): string =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+const HTML_ALIGN: Readonly<Record<Markdown.Alignment, string>> = {
+  None: "",
+  Left: ' style="text-align:left"',
+  Center: ' style="text-align:center"',
+  Right: ' style="text-align:right"',
+};
+
+const htmlRow = (
+  row: Markdown.TableRow,
+  tag: "th" | "td",
+  alignments: ReadonlyArray<Markdown.Alignment>
+): string =>
+  `    <tr>${row.cells
+    .map(
+      (cell, column) =>
+        `<${tag}${HTML_ALIGN[alignments[column] ?? "None"]}>${escapeHtml(
+          inlineText(cell.content)
+        ).replaceAll("\n", "<br>")}</${tag}>`
+    )
+    .join("")}</tr>`;
+
+export const tableHtml = (table: Markdown.Table): string =>
+  [
+    "<table>",
+    "  <thead>",
+    htmlRow(table.headerRow, "th", table.alignments),
+    "  </thead>",
+    ...(table.bodyRows.length === 0
+      ? []
+      : [
+          "  <tbody>",
+          ...table.bodyRows.map((row) => htmlRow(row, "td", table.alignments)),
+          "  </tbody>",
+        ]),
+    "</table>",
+  ].join("\n");
+
+const TSV_BREAK = /[\t\n]+/gu;
+
+export const tableTsv = (table: Markdown.Table): string =>
+  [table.headerRow, ...table.bodyRows]
+    .map((row) =>
+      row.cells
+        .map((cell) => inlineText(cell.content).replaceAll(TSV_BREAK, " "))
+        .join("\t")
     )
     .join("\n");
 
@@ -329,6 +390,7 @@ export const codeBlockView = <Msg>(
   return h.div
     .attrs({
       "data-slot": "code-block",
+      dir: "ltr",
       "data-language": language,
       "data-wrapped": wrapped ? "true" : "false",
     })
@@ -380,6 +442,10 @@ const tableView = <Msg>(
   const copied = Option.contains(actions.copied, key);
   const csvKey = `${key}:csv`;
   const copiedCsv = Option.contains(actions.copied, csvKey);
+  const htmlKey = `${key}:html`;
+  const copiedHtml = Option.contains(actions.copied, htmlKey);
+  const chatKey = `${key}:chat`;
+  const copiedChat = Option.contains(actions.copied, chatKey);
 
   return h.div
     .attr("data-slot", "markdown-table")
@@ -411,6 +477,22 @@ const tableView = <Msg>(
             actions.onCopy(csvKey, tableCsv(table)),
             Option.none(),
             Option.some(copiedCsv ? "Copied" : "CSV")
+          ),
+          toolbarButton(
+            h,
+            copiedHtml ? "Copied" : "Copy table as HTML",
+            copiedHtml ? "Check" : "Globe",
+            actions.onCopy(htmlKey, tableHtml(table)),
+            Option.none(),
+            Option.some(copiedHtml ? "Copied" : "HTML")
+          ),
+          toolbarButton(
+            h,
+            copiedChat ? "Copied" : "Copy table for chat apps, tab-separated",
+            copiedChat ? "Check" : "MessageCircle",
+            actions.onCopy(chatKey, tableTsv(table)),
+            Option.none(),
+            Option.some(copiedChat ? "Copied" : "Chat")
           )
         )
     );
@@ -540,8 +622,9 @@ export const fileSuffixesOf = (
   suffixCache.get(`${folder.root}\0${folder.baseDir}\0${text}`, () =>
     parentSuffixes([
       ...new Set(
-        parseChatMarkdown(text)
-          .blocks.flatMap(candidatesOf)
+        parseChatBlocks(text)
+          .flatMap((document) => document.blocks)
+          .flatMap(candidatesOf)
           .flatMap((position) =>
             Option.toArray(resolveInFolder(position, folder))
           )
@@ -776,22 +859,23 @@ export const chatMarkdown = <Msg>(
   actions: MarkdownActions<Msg>,
   streaming: boolean
 ) => {
-  const document = parseChatMarkdown(text);
+  const documents = parseChatBlocks(text);
   const { files, threads } = actions;
   const openMathFence =
     streaming && endsInOpenFence(text)
-      ? codeBlockCount(document.blocks) - 1
+      ? codeBlockCount(documents.flatMap((document) => document.blocks)) - 1
       : -1;
   const suffixes = Option.match(files, {
     onNone: (): ReadonlyMap<string, string> => new Map(),
     onSome: (shown) => fileSuffixesOf(text, shown.folder),
   });
   let tables = 0;
-
-  return Markdown.view(h, document, {
+  let codeBlocks = 0;
+  const config: Markdown.ViewConfig<Msg> = {
     views: {
-      CodeBlock: (inner, block, index) => {
+      CodeBlock: (inner, block, occurrence) => {
         const tex = block.value.trim();
+        const index = codeBlocks + occurrence;
 
         return Option.contains(block.language, "math") &&
           tex !== "" &&
@@ -896,8 +980,10 @@ export const chatMarkdown = <Msg>(
         }
 
         return isFileReference(code.value)
-          ? inner.code.attr("data-file-reference", "true").children(code.value)
-          : inner.code.children(code.value);
+          ? inner.code
+              .attrs({ dir: "ltr", "data-file-reference": "true" })
+              .children(code.value)
+          : inner.code.attr("dir", "ltr").children(code.value);
       },
       ListItem: (inner, item, blocks) =>
         Option.isSome(item.checked)
@@ -919,7 +1005,18 @@ export const chatMarkdown = <Msg>(
       Alert: (inner, attributes, content) =>
         alertView(inner, attributes, content),
     },
-  })
+  };
+
+  return h.div
     .class("chat-markdown")
-    .attr("data-streaming", streaming ? "true" : undefined);
+    .attr("data-streaming", streaming ? "true" : undefined)
+    .children(
+      markdownBlockViews(h, documents, streaming, (document) => {
+        const rendered = Markdown.viewBlocks(h, document, config);
+
+        codeBlocks += codeBlockCount(document.blocks);
+
+        return rendered;
+      })
+    );
 };

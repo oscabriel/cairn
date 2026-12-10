@@ -110,7 +110,7 @@ export const stashMenu = <Msg>(h: Html.H<Msg>, input: StashMenuInput<Msg>) =>
         disabled: false,
       })),
       side: "top",
-      align: "end",
+      align: "start",
       ...(input.byKey ? { openMethod: "keyboard" as const } : {}),
     },
     onEmit: {

@@ -9,7 +9,7 @@ import { Effect, Option, Queue } from "effect";
 import { durable } from "../src/pi/Durable.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import { readThreadBinding } from "../src/pi/ThreadDoc.ts";
-import { WRITE_FILE } from "../src/tools/CodingTools.ts";
+import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
 import {
   permissionsOf,
   request,
@@ -21,15 +21,17 @@ import {
   toolTurn,
 } from "./PiTestKit.ts";
 
-const acceptForThread: ApprovalSignal = {
+const accepted = (
+  decision: "accept_once" | "accept_for_thread"
+): ApprovalSignal => ({
   _tag: "Answered",
   kind: "tool_gate",
   answer: {
     _tag: "tool_gate",
-    decision: "accept_for_thread",
+    decision,
     note: Option.none(),
   },
-};
+});
 
 const permissionsIn = Effect.fnUntraced(function* (
   pi: PiHarness["Service"],
@@ -93,6 +95,47 @@ describe("thread permissions", () => {
   );
 
   it.effect(
+    "asks before the next call of a running turn once the mode narrows",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi, port } = yield* kit.current;
+        const threadId = thread("thr_narrowed_mid_turn");
+
+        yield* pi.createConversation(
+          specOf(threadId, kit.dir, permissionsOf("auto-accept-edits"))
+        );
+        kit.faux.setResponses([
+          toolTurn([[BASH, { command: "echo first" }]]),
+          toolTurn([[WRITE_FILE, { path: "second.txt", content: "s" }]]),
+          textTurn("done"),
+        ]);
+        yield* writeTurn(pi, threadId, "second.txt");
+
+        const first = yield* Queue.take(kit.approvals.requests);
+
+        yield* port.setPermissions({
+          threadId,
+          permissions: permissionsOf("approval-required"),
+        });
+        yield* pi.signalApproval({
+          threadId,
+          approvalId: first.approvalId,
+          key: request("sig_first"),
+          signal: accepted("accept_once"),
+        });
+
+        const second = yield* Queue.take(kit.approvals.requests);
+
+        assert.deepStrictEqual(
+          [first.toolName, second.toolName],
+          [BASH, WRITE_FILE]
+        );
+        assert.isFalse(existsSync(path.join(kit.dir, "second.txt")));
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
     "keeps a tool the gate allowed for the thread when the mode changes",
     () =>
       Effect.gen(function* () {
@@ -117,7 +160,7 @@ describe("thread permissions", () => {
           threadId,
           approvalId: asked.approvalId,
           key: request("sig_kept"),
-          signal: acceptForThread,
+          signal: accepted("accept_for_thread"),
         });
         yield* pi.waitForIdle(threadId);
         yield* port.setPermissions({

@@ -9,7 +9,7 @@ import { durable } from "@cairn/harness/pi/Durable";
 import { readThreadBinding } from "@cairn/harness/pi/ThreadDoc";
 import { BASH } from "@cairn/harness/tools/CodingTools";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { Array, Effect, Option } from "effect";
 
 import {
   bearer,
@@ -53,12 +53,11 @@ const conversationPermissions = (brain: Brain, threadId: ThreadId) =>
   });
 
 const pendingGateOf = (detail: ThreadDetail | null) =>
-  Option.fromUndefinedOr(
-    detail?.approvals.find(
-      (line) =>
-        line.approval.payload._tag === "tool_gate" &&
-        line.approval.status === "pending"
-    )
+  Array.findFirst(detail?.approvals ?? [], (line) =>
+    line.approval.payload._tag === "tool_gate" &&
+    line.approval.status === "pending"
+      ? Option.some(line.approval.payload.toolName)
+      : Option.none()
   );
 
 describe("a permission mode changed after launch", () => {
@@ -145,11 +144,7 @@ describe("a permission mode changed after launch", () => {
         expect({
           asked: asked.status,
           stored,
-          toolName: Option.map(pending, (line) =>
-            line.approval.payload._tag === "tool_gate"
-              ? line.approval.payload.toolName
-              : null
-          ),
+          toolName: pending,
           ranUnasked,
         }).toStrictEqual({
           asked: 202,

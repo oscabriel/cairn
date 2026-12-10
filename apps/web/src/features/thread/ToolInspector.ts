@@ -13,6 +13,8 @@ import {
   stringArg,
 } from "./ToolPresentation.ts";
 import type { WorkItem } from "./TranscriptModel.ts";
+import { webSearchOf } from "./WebSearchResults.ts";
+import type { WebResult, WebSearch } from "./WebSearchResults.ts";
 
 export interface InspectorActions<Msg> {
   readonly copied: Option.Option<string>;
@@ -743,6 +745,80 @@ const genericInspector = <Msg>(
     );
 };
 
+const webResultRow = <Msg>(h: Html.H<Msg>, result: WebResult) =>
+  h.li
+    .key(result.url)
+    .class("border-t border-stroke-1 px-3 py-2 first:border-t-0")
+    .children(
+      h.a
+        .attrs({
+          href: result.url,
+          target: "_blank",
+          rel: "noopener noreferrer",
+          title: result.url,
+        })
+        .class(
+          classNames(
+            "group flex min-w-0 flex-col rounded-(--radius-small)",
+            FOCUS_RING
+          )
+        )
+        .children(
+          h.span
+            .class("break-words font-medium text-ink-1 group-hover:underline")
+            .children(Option.getOrElse(result.title, () => result.host)),
+          h.span
+            .attr("data-slot", "web-result-host")
+            .class(
+              "truncate font-(family-name:--font-code) text-ink-3",
+              TYPE.micro
+            )
+            .children(result.host)
+        ),
+      Option.match(result.snippet, {
+        onNone: () => null,
+        onSome: (snippet) =>
+          h.p
+            .attr("data-slot", "web-result-snippet")
+            .class("mt-0.5 line-clamp-3 break-words text-ink-2")
+            .children(snippet),
+      })
+    );
+
+const webSearchInspector = <Msg>(h: Html.H<Msg>, search: WebSearch) => {
+  const count = search.results.length;
+
+  return h.div
+    .attr("data-slot", "tool-inspector")
+    .attr("data-tool", "web_search")
+    .class("tool-card")
+    .children(
+      h.div.class("tool-card-header").children(
+        Icon(h, "Globe", "small"),
+        h.span
+          .attr("data-slot", "web-queries")
+          .class(
+            "min-w-0 flex-1 truncate font-(family-name:--font-code) text-ink-1"
+          )
+          .attr("title", search.queries.join("\n"))
+          .children(
+            search.queries.length === 0
+              ? "Web search"
+              : search.queries.join(" · ")
+          ),
+        h.span
+          .class("tool-pill shrink-0")
+          .children(`${String(count)} ${count === 1 ? "result" : "results"}`)
+      ),
+      count === 0
+        ? h.p.class("px-3 py-2 text-ink-3", TYPE.small).children("No results")
+        : h.ol
+            .attr("data-slot", "web-results")
+            .class("max-h-80 overflow-auto")
+            .children(search.results.map((result) => webResultRow(h, result)))
+    );
+};
+
 const INSPECTORS = [
   "bash",
   "shell",
@@ -770,6 +846,15 @@ export const toolInspector = <Msg>(
     onNone: () => null,
     onSome: (tool) => {
       const name = tool.name.toLowerCase();
+      const search = Option.flatMap(item.result, (result) =>
+        result.isError
+          ? Option.none()
+          : webSearchOf(name, tool.args, result.text)
+      );
+
+      if (Option.isSome(search)) {
+        return webSearchInspector(h, search.value);
+      }
 
       if (!isInspectorName(name)) {
         return genericInspector(h, item, tool.args, actions);

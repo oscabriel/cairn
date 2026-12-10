@@ -20,6 +20,7 @@ import type { IconName } from "../../kit/Icons.ts";
 import { recentCache } from "./RecentCache.ts";
 import { formatElapsed } from "./TimeFormat.ts";
 import type { DelegationDetails } from "./TranscriptParse.ts";
+import { searchResultsOf } from "./WebSearchResults.ts";
 
 export type ToolKind =
   | "read"
@@ -794,8 +795,23 @@ const reportSummary: Summarizer = (args, settled, running) => {
   });
 };
 
-const webSearchSummary: Summarizer = (args) =>
-  `Search the web for "${Option.getOrElse(stringArg(args, "query"), () => "")}"`;
+const webResultCount = (
+  args: Schema.Json,
+  settled: Option.Option<ToolSettlement>
+): string =>
+  Option.match(
+    Option.flatMap(settled, ({ isError, text }) =>
+      isError ? Option.none() : searchResultsOf(args, text)
+    ),
+    {
+      onNone: () => "",
+      onSome: ({ results }) =>
+        ` · ${results.length === 0 ? "no" : String(results.length)} ${results.length === 1 ? "result" : "results"}`,
+    }
+  );
+
+const webSearchSummary: Summarizer = (args, settled) =>
+  `Search the web for "${Option.getOrElse(stringArg(args, "query"), () => "")}"${webResultCount(args, settled)}`;
 
 const fetchSummary: Summarizer = (args) =>
   `Fetch ${Option.getOrElse(stringArg(args, "url"), () => "a page")}`;

@@ -127,6 +127,7 @@ export const InvalidDecisionReason = Schema.Literals([
   "route_mismatch",
   "needs_decision",
   "stale_budget",
+  "once_only",
 ]);
 
 export type InvalidDecisionReason = typeof InvalidDecisionReason.Type;

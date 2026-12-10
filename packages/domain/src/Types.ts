@@ -631,6 +631,16 @@ export const ToolGateDecision = Schema.Literals([
 
 export type ToolGateDecision = typeof ToolGateDecision.Type;
 
+export const APPROVE_STEP_TOOL = "approve";
+
+export const toolGateOffers = (
+  toolName: string,
+  decision: ToolGateDecision
+): boolean =>
+  toolName !== APPROVE_STEP_TOOL ||
+  decision === "accept_once" ||
+  decision === "decline";
+
 export const BriefDecision = Schema.Literals(["go", "send_back", "decline"]);
 
 export const QuestionDecision = Schema.Literals(["answer", "decline"]);

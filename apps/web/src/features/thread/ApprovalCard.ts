@@ -5,6 +5,7 @@ import {
   BriefDecision,
   LaunchDecision,
   ToolGateDecision,
+  toolGateOffers,
 } from "@cairn/domain/Types";
 import type { Budget, DisplayText } from "@cairn/domain/Types";
 import { Match, Option, Schema } from "effect";
@@ -359,6 +360,21 @@ const choice = (
     [label]
   );
 
+const TOOL_GATE_CHOICES: ReadonlyArray<{
+  readonly label: string;
+  readonly decision: ToolGateDecision;
+  readonly variant: ButtonVariant;
+}> = [
+  { label: "Decline", decision: "decline", variant: "danger" },
+  { label: "Always allow", decision: "accept_always", variant: "secondary" },
+  {
+    label: "Allow for this thread",
+    decision: "accept_for_thread",
+    variant: "secondary",
+  },
+  { label: "Allow once", decision: "accept_once", variant: "primary" },
+];
+
 const noteField = (
   h: Html.H<ApprovalCardMessage>,
   model: ApprovalCardModel,
@@ -491,38 +507,20 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
     });
 
     const actions = Match.valueTags(payload, {
-      tool_gate: () => [
-        choice(
-          h,
-          "Decline",
-          ApprovalCardMessage.ClickedToolGate({ decision: "decline" }),
-          "danger",
-          idle
+      tool_gate: (shown) =>
+        TOOL_GATE_CHOICES.filter((offered) =>
+          toolGateOffers(shown.toolName, offered.decision)
+        ).map((offered) =>
+          choice(
+            h,
+            offered.label,
+            ApprovalCardMessage.ClickedToolGate({
+              decision: offered.decision,
+            }),
+            offered.variant,
+            idle
+          )
         ),
-        choice(
-          h,
-          "Always allow",
-          ApprovalCardMessage.ClickedToolGate({ decision: "accept_always" }),
-          "secondary",
-          idle
-        ),
-        choice(
-          h,
-          "Allow for this thread",
-          ApprovalCardMessage.ClickedToolGate({
-            decision: "accept_for_thread",
-          }),
-          "secondary",
-          idle
-        ),
-        choice(
-          h,
-          "Allow once",
-          ApprovalCardMessage.ClickedToolGate({ decision: "accept_once" }),
-          "primary",
-          idle
-        ),
-      ],
       subagent_brief: () => [
         choice(
           h,

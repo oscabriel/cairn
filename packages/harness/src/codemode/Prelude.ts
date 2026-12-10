@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { ScriptHash } from "@cairn/domain/Types";
+import { APPROVE_STEP_TOOL, ScriptHash } from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 
 export const PRELUDE_VERSION = 1;
@@ -14,7 +14,7 @@ export const TOO_MANY_ITEMS = "Too many items";
 export const WORKFLOW_BEGIN = "workflow_begin";
 export const NODE_AGENT = "agent";
 export const NODE_VERIFY = "verify";
-export const NODE_APPROVE = "approve";
+export const NODE_APPROVE = APPROVE_STEP_TOOL;
 export const NODE_PHASE = "phase";
 export const NODE_LOG = "log";
 export const NODE_BUDGET = "budget";

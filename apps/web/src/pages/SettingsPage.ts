@@ -1127,7 +1127,9 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       $.run(
         CairnUi.RemoveAlwaysAllowedTool.make({ input: { tool } }).pipe(
           Command.match(
-            done(`Removed ${tool}. New threads will ask before it runs.`)
+            done(
+              `Removed ${tool}. Threads launched from now on follow their mode for it.`
+            )
           )
         )
       ),
@@ -1334,7 +1336,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         sectionHeader(
           h,
           "Allowed tools",
-          "Tools every thread launched from now on runs without asking. Threads already open keep allowing them."
+          "Tools every thread launched from now on runs without asking. Removing one does not take it back from threads already open."
         ),
         Option.match(settings, {
           onNone: () => null,

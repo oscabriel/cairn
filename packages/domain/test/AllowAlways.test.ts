@@ -25,6 +25,7 @@ import {
 import { CurrentActor, Forbidden } from "../src/Auth.ts";
 import { AnswerToolApproval } from "../src/decisions/AnswerToolApproval.ts";
 import { BRAIN_KEY } from "../src/Ids.ts";
+import { APPROVE_STEP_TOOL } from "../src/Types.ts";
 import type { Permissions, ToolGateDecision } from "../src/Types.ts";
 import { SettingsView } from "../src/views/SettingsView.ts";
 import {
@@ -191,7 +192,7 @@ describe("Always allow", () => {
   );
 
   it.effect(
-    "opens a subagent with the tool allowed and its mode no wider than its parent's",
+    "opens a subagent with the tool allowed and its mode as launched",
     () =>
       Effect.gen(function* () {
         const { story, ports } = cairnStory();
@@ -319,6 +320,29 @@ describe("Always allow", () => {
         )
       ).pipe(withFrozenClock);
     })
+  );
+
+  it.effect.each(["accept_always", "accept_for_thread"] as const)(
+    "refuses %s on a workflow's approve step, which asks every time",
+    (decision) =>
+      Effect.gen(function* () {
+        const { story } = cairnStory();
+
+        yield* story(
+          asDevice,
+          Story.given(t1, ...launchedHistory(supervisedLaunch(T1))),
+          Story.given(
+            Approval.ref(A1),
+            approvalRequestedBy(
+              requestApproval(A1, T1, toolGate(APPROVE_STEP_TOOL))
+            )
+          ),
+          Story.when(answer(decision)),
+          Story.rejected(
+            new InvalidDecision({ approvalId: A1, reason: "once_only" })
+          )
+        ).pipe(withFrozenClock);
+      })
   );
 
   it("reads a settings row kept before standing allows as one with none", () => {

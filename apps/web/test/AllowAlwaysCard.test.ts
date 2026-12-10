@@ -87,6 +87,33 @@ describe("Always allow", () => {
     })
   );
 
+  it.effect("offers a workflow's approve step only once or a decline", () =>
+    Effect.gen(function* () {
+      const step = approvalLine(
+        "approval-step",
+        approvalOf({
+          _tag: "tool_gate",
+          toolName: "approve",
+          summary: "Ship the release",
+        })
+      );
+      const s = yield* HtmlScene.make(ApprovalCardNoDeps, {
+        threadId: THREAD,
+        approvalId: step.approvalId,
+        approval: step.approval,
+      });
+
+      s.expect(button("Decline"))
+        .toExist()
+        .expect(button("Allow once"))
+        .toExist()
+        .expect(button("Always allow"))
+        .toBeAbsent()
+        .expect(button("Allow for this thread"))
+        .toBeAbsent();
+    })
+  );
+
   it.effect("lists the always allowed tools in Settings and removes one", () =>
     Effect.gen(function* () {
       const s = yield* openSettings(["bash", "write_file"]);
@@ -104,7 +131,9 @@ describe("Always allow", () => {
 
       s.resolve(CairnUi.RemoveAlwaysAllowedTool, RECEIPT)
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Removed bash. New threads will ask before it runs.")
+        .toHaveText(
+          "Removed bash. Threads launched from now on follow their mode for it."
+        )
         .loaded("settings", viewOf(brainSettings({ alwaysAllowedTools: [] })))
         .expect(Locator.attr("data-slot", "always-allowed-tool"))
         .toHaveCount(0)

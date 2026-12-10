@@ -12,7 +12,6 @@ import { RequestId } from "@cairn/domain/Ports";
 import {
   AttachmentName,
   DevicePlatform,
-  DisplayText,
   HttpUrl,
   MimeType,
   PositiveInt,
@@ -282,7 +281,7 @@ export const TurnMode = Schema.Literals(["follow_up", "steer"]);
 export type TurnMode = typeof TurnMode.Type;
 
 export const TurnRequest = Schema.Struct({
-  text: DisplayText,
+  text: Schema.String,
   attachments: Schema.optionalKey(
     Schema.Array(AttachmentId).check(
       Schema.isMaxLength(MAX_ATTACHMENTS_PER_MESSAGE)

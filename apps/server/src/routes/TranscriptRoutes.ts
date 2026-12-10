@@ -7,7 +7,7 @@ import type { AttachmentState } from "@cairn/domain/aggregates/Attachment";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
-import { DisplayText } from "@cairn/domain/Types";
+import { MESSAGE_TEXT_MAX_LENGTH } from "@cairn/domain/Types";
 import type { PreparedAttachment } from "@cairn/domain/Types";
 import { SlashCommandList } from "@cairn/harness/context/SlashCommands";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
@@ -78,7 +78,7 @@ export const TurnMode = Schema.Literals(["follow_up", "steer"]);
 export type TurnMode = typeof TurnMode.Type;
 
 export const MessageRequest = Schema.Struct({
-  text: DisplayText,
+  text: Schema.String,
   attachments: Schema.optionalKey(
     Schema.Array(AttachmentId).check(
       Schema.isMaxLength(MAX_ATTACHMENTS_PER_MESSAGE)
@@ -89,6 +89,15 @@ export const MessageRequest = Schema.Struct({
 });
 
 export type MessageRequest = typeof MessageRequest.Type;
+
+const characterCount = (count: number): string => count.toLocaleString("en-US");
+
+export const messageTooLong = (length: number): Response =>
+  refuse(
+    400,
+    "message_too_long",
+    `This message has ${characterCount(length)} characters, over the ${characterCount(MESSAGE_TEXT_MAX_LENGTH)} a message may hold, so nothing was sent. Shorten it, or attach the long text as a file.`
+  );
 
 export const UnavailableAttachment = Schema.Struct({
   attachmentId: AttachmentId,
@@ -428,6 +437,13 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         onNone: () => [],
         onSome: (found) => found.attachments ?? [],
       });
+
+      if (
+        Option.isSome(body) &&
+        body.value.text.length > MESSAGE_TEXT_MAX_LENGTH
+      ) {
+        return messageTooLong(body.value.text.length);
+      }
 
       if (
         Option.isNone(body) ||

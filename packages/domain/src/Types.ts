@@ -282,6 +282,8 @@ export type BriefText = typeof BriefText.Type;
 
 export const isBriefText = Schema.is(BriefText);
 
+export const MESSAGE_TEXT_MAX_LENGTH = BRIEF_TEXT_MAX_LENGTH;
+
 export const briefTextOf = (text: string): Option.Option<BriefText> =>
   Option.liftPredicate(text.trim(), isBriefText);
 

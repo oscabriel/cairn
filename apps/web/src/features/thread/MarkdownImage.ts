@@ -142,6 +142,7 @@ const picture = (
         .attrs({
           src: url,
           alt: props.alt,
+          crossorigin: "anonymous",
           loading: "lazy",
           decoding: "async",
           referrerpolicy: "no-referrer",

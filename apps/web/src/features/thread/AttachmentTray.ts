@@ -446,7 +446,11 @@ const imageTile = <Msg>(
         )
         .children(
           h.img
-            .attrs({ alt: attachment.name, decoding: "async" })
+            .attrs({
+              alt: attachment.name,
+              crossorigin: "anonymous",
+              decoding: "async",
+            })
             .class("size-full object-cover", isBusy(attachment) && "opacity-60")
             .onMount(
               LoadAttachmentImage({

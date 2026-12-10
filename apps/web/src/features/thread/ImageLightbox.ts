@@ -203,7 +203,12 @@ export const imageElement = <Msg>(
         .children(
           h.img
             .key(`${String(entryId)}:${String(index)}`)
-            .attrs({ alt, decoding: "async", "data-zoom": scale })
+            .attrs({
+              alt,
+              crossorigin: "anonymous",
+              decoding: "async",
+              "data-zoom": scale,
+            })
             .class(IMAGE_CLASS)
             .style(style)
             .onMount(
@@ -226,6 +231,7 @@ export const imageElement = <Msg>(
         .attrs({
           src: url,
           alt,
+          crossorigin: "anonymous",
           decoding: "async",
           referrerpolicy: "no-referrer",
           "data-zoom": scale,

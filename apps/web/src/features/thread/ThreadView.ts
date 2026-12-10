@@ -1193,7 +1193,11 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
         .class("image-frame flex size-full items-center justify-center")
         .children(
           h.img
-            .attrs({ alt: `Image ${String(position + 1)}`, decoding: "async" })
+            .attrs({
+              alt: `Image ${String(position + 1)}`,
+              crossorigin: "anonymous",
+              decoding: "async",
+            })
             .class("size-full object-cover")
             .onMount(
               LoadTranscriptImage({
@@ -1219,7 +1223,11 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
         .class("image-frame flex size-full items-center justify-center")
         .children(
           h.img
-            .attrs({ alt: attachment.name, decoding: "async" })
+            .attrs({
+              alt: attachment.name,
+              crossorigin: "anonymous",
+              decoding: "async",
+            })
             .class("size-full object-cover")
             .onMount(
               LoadAttachmentImage({

@@ -821,6 +821,7 @@ const mediaBody = (
           .attrs({
             src: value.url,
             alt,
+            crossorigin: "anonymous",
             decoding: "async",
             referrerpolicy: "no-referrer",
           })

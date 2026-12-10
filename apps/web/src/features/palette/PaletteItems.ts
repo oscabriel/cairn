@@ -343,7 +343,13 @@ const tokenScore = (
   }
 
   return token.length >= 3
-    ? Option.map(subsequenceGaps(field, token), (gaps) => base + 100 + gaps)
+    ? Option.map(
+        Option.filter(
+          subsequenceGaps(field, token),
+          (gaps) => gaps <= token.length
+        ),
+        (gaps) => base + 100 + gaps
+      )
     : Option.none();
 };
 

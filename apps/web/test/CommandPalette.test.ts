@@ -408,7 +408,12 @@ describe("finding with the command palette", () => {
     assert.deepStrictEqual(labels("settings"), [
       ["Actions", ["Open settings"]],
     ]);
-    assert.deepStrictEqual(labels("cellar")[0]?.[1]?.[0], "Switch to Cellar");
+    assert.deepStrictEqual(labels("cellar"), [
+      ["Actions", ["Switch to Cellar"]],
+    ]);
+    assert.deepStrictEqual(labels("lumbr"), [
+      ["Threads", ["North bed lumber"]],
+    ]);
     assert.deepStrictEqual(labels("")[0], [
       "Threads",
       ["Garden", "East bed", "Workshop", "North bed lumber"],

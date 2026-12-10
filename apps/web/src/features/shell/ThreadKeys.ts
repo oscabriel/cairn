@@ -70,6 +70,13 @@ export const THREAD_KEYS = [
     whileModal: true,
   },
   {
+    id: "command-palette",
+    chords: [letter("K", false)],
+    label: "Search threads and actions",
+    scope: "app",
+    whileModal: true,
+  },
+  {
     id: "model-picker",
     chords: [letter("M", true)],
     label: "Choose the model",

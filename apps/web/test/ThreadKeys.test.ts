@@ -494,13 +494,15 @@ describe("the Keyboard section", () => {
         .toHaveText(/Open the thread in that row of the list.*Ctrl\+1 to 9/u)
         .expect(section)
         .toHaveText(/Choose the permission mode.*Ctrl\+Shift\+A/u)
+        .expect(section)
+        .toHaveText(/Search threads and actions.*Ctrl\+K/u)
         .expect(
           Locator.inside(
             Locator.attr("data-slot", "key-list"),
             Locator.tag("dt")
           )
         )
-        .toHaveCount(7);
+        .toHaveCount(8);
     })
   );
 });

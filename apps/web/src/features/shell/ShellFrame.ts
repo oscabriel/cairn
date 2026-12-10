@@ -48,6 +48,11 @@ import {
   modelNeededText,
   resolveFallbackModel,
 } from "../models/ModelResolution.ts";
+import {
+  CommandPaletteNoDeps,
+  PALETTE_LABEL,
+} from "../palette/CommandPalette.ts";
+import { shownThreadOf } from "../palette/PaletteItems.ts";
 import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
@@ -65,6 +70,7 @@ export const ShellOverlay = Schema.Literals([
   "add-brain",
   "scratch",
   "add-project",
+  "palette",
 ]);
 
 export type ShellOverlay = typeof ShellOverlay.Type;
@@ -151,6 +157,8 @@ export const scratchShortcutHint = (userAgent: string): string =>
   keyTextOf("scratch", isApplePlatform(userAgent));
 
 const userAgentOf = (): string => globalThis.navigator.userAgent;
+
+const pageOriginOf = (): string => globalThis.location.origin;
 
 const routeThread = (route: Route): Option.Option<ThreadId> =>
   route._tag === "Thread" ? Option.some(route.threadId) : Option.none();
@@ -665,23 +673,34 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         "flex w-64 shrink-0 flex-col gap-(--space-2) overflow-y-auto border-r border-stroke-1 bg-surface-sidebar p-2"
       )
       .children(
-        h.div
-          .class("flex items-center justify-between px-1.5 pt-1")
-          .children(
-            h.span
-              .class("inline-flex items-center gap-1.5 text-ink-3", TYPE.micro)
-              .children(
-                h.span
-                  .attr("aria-hidden", "true")
-                  .class(
-                    "inline-block size-1.5 rounded-(--radius-round)",
-                    Option.exists(brain, (line) => line.state === "live")
-                      ? "bg-tone-done"
-                      : "bg-tone-waiting"
-                  ),
-                brainName
-              )
-          ),
+        h.div.class("flex items-center justify-between px-1.5 pt-1").children(
+          h.span
+            .class("inline-flex items-center gap-1.5 text-ink-3", TYPE.micro)
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  "inline-block size-1.5 rounded-(--radius-round)",
+                  Option.exists(brain, (line) => line.state === "live")
+                    ? "bg-tone-done"
+                    : "bg-tone-waiting"
+                ),
+              brainName
+            ),
+          IconButton(
+            h,
+            {
+              ...buttonDefaults<ShellFrameMessage>(),
+              variant: "ghost",
+              size: "small",
+              onPress: Option.some(
+                ShellFrameMessage.ChangedOverlay({ overlay: "palette" })
+              ),
+            },
+            PALETTE_LABEL,
+            Icon(h, "Search", "small")
+          )
+        ),
         AsyncResult.match(h.queries.sidebar, {
           onInitial: () =>
             h.p
@@ -1046,6 +1065,40 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 .on("click", ShellFrameMessage.ToggledDrawer())
           ),
         h.div.key("shell-scratch").class("contents").children(scratchSheet),
+        h.div
+          .key("shell-palette")
+          .class("contents")
+          .children(
+            CommandPaletteNoDeps(h, {
+              key: `palette:${props.brainId}`,
+              props: {
+                brainId: props.brainId,
+                brains: props.brains,
+                open: props.overlay === "palette",
+                activeProject: Option.map(active, (row) => row.projectId),
+                openThread: shownThreadOf(
+                  props.route,
+                  active,
+                  model.heroLaunch
+                ),
+                theme: props.clientSettings.theme,
+                pageOrigin: pageOriginOf(),
+              },
+              onEmit: {
+                Closed: () =>
+                  ShellFrameMessage.ChangedOverlay({ overlay: "none" }),
+                Navigate: ({ path }) => ShellFrameMessage.Navigated({ path }),
+                ShowScratch: () =>
+                  ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
+                AddProject: () =>
+                  ShellFrameMessage.ChangedOverlay({ overlay: "add-project" }),
+                SelectedBrain: ({ brainId }) =>
+                  ShellFrameMessage.SelectedBrain({ brainId }),
+                ChangedClientSettings: ({ settings }) =>
+                  ShellFrameMessage.ChangedClientSettings({ settings }),
+              },
+            })
+          ),
         h.div
           .key("shell-add-project")
           .class("contents")

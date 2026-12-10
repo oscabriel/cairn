@@ -68,6 +68,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedPanel: { panel: ThreadPanel },
   ChangedClientSettings: { settings: Settings },
   PressedScratch: { modal: Schema.Boolean },
+  PressedPalette: { modal: Schema.Boolean },
   FinishedOnboarding: {
     brainId: BrainId,
     projectId: Schema.Option(ProjectId),
@@ -132,6 +133,17 @@ export const overlayAfterScratchKey = (
   }
 
   return modal ? overlay : "scratch";
+};
+
+export const overlayAfterPaletteKey = (
+  overlay: ShellOverlay,
+  modal: boolean
+): ShellOverlay => {
+  if (overlay === "palette") {
+    return "none";
+  }
+
+  return modal ? overlay : "palette";
 };
 
 const homeOf = (brainId: BrainId): string =>
@@ -433,6 +445,8 @@ export const App = AppDef.make({
     ChangedClientSettings: ($, { settings }) => $.evolve({ settings }),
     PressedScratch: ($, { modal }) =>
       $.evolve({ overlay: overlayAfterScratchKey($.model.overlay, modal) }),
+    PressedPalette: ($, { modal }) =>
+      $.evolve({ overlay: overlayAfterPaletteKey($.model.overlay, modal) }),
     FinishedOnboarding: ($, { brainId }) =>
       $.evolve({
         activeBrainId: Option.some(brainId),
@@ -444,6 +458,8 @@ export const App = AppDef.make({
     connectionChanges,
     threadKeys<"app", AppMessage>("app", {
       scratch: (_index, modal) => AppMessage.PressedScratch({ modal }),
+      "command-palette": (_index, modal) =>
+        AppMessage.PressedPalette({ modal }),
     }),
   ],
   view: (h, model) => {

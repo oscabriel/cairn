@@ -21,11 +21,11 @@ import {
   withApi,
 } from "./EndToEndKit.ts";
 import type { Brain, CairnClient } from "./EndToEndKit.ts";
-import { tempDir, testLimit } from "./TestKit.ts";
+import { TEST_SLACK, tempDir, testLimit } from "./TestKit.ts";
 
 const E2E_LIMIT = testLimit(120_000);
 
-const DUE_AFTER = Duration.seconds(6);
+const DUE_AFTER = Duration.seconds(6 * TEST_SLACK);
 
 const TASK = ScheduledTaskId.make("st-e2e-restart");
 

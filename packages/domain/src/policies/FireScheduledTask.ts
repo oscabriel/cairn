@@ -22,6 +22,7 @@ import type {
 } from "../aggregates/ScheduledTask.ts";
 import { Thread } from "../aggregates/Thread.ts";
 import type { ThreadRecord } from "../aggregates/Thread.ts";
+import type { ThreadId } from "../Ids.ts";
 import { PiHarnessPort, RequestId } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import { policyRetry } from "./PolicyRetry.ts";
@@ -50,7 +51,17 @@ export const ArmScheduledTaskLive = ArmScheduledTask.toLayer(
   Effect.gen(function* () {
     const tasks = yield* ScheduledTask;
 
-    return Effect.fn("ArmScheduledTask.handle")(function* ({ source }) {
+    return Effect.fn("ArmScheduledTask.handle")(function* ({ source, event }) {
+      if (event._tag === "ScheduledSlotMissed") {
+        yield* Effect.logInfo("scheduled task slot missed").pipe(
+          Effect.annotateLogs({
+            event: "scheduled_task.missed",
+            scheduledTaskId: source.id,
+            slot: DateTime.formatIso(event.slot),
+          })
+        );
+      }
+
       const task = yield* tasks.get(source);
       const commandId = fireCommandIdOf(source.id);
 
@@ -86,23 +97,35 @@ export class SendScheduledPrompt extends Domain.Policy(
   { from: ScheduledTask, on: [ScheduledTaskDue] },
   {
     description:
-      "Send a due scheduled task's prompt into its project's project thread as a brain input under a request id made from the task and its slot, so a redelivery sends it once, then record the occurrence as sent, failed (the project or its project thread is gone or archived, or the harness refused it) or skipped (the last occurrence sent still waits behind the run that was working when it was sent).",
+      "Send a due scheduled task's prompt into its project's project thread as a brain input under a request id made from the task and its slot, so a redelivery sends it once, then record the occurrence as sent, failed (the project or its project thread is gone or archived, or the harness refused it) or skipped (a later slot follows and the last occurrence sent still waits behind the run that was working when it was sent).",
   }
 ) {}
 
 interface Outcome {
   readonly status: RecordedRunStatus;
   readonly error: Option.Option<ScheduledRunFailure>;
+  readonly threadId: Option.Option<ThreadId>;
 }
 
-const failed = (error: ScheduledRunFailure): Outcome => ({
-  status: "failed",
-  error: Option.some(error),
+const failed = (
+  error: ScheduledRunFailure,
+  threadId: Option.Option<ThreadId>
+): Outcome => ({ status: "failed", error: Option.some(error), threadId });
+
+const sentTo = (threadId: ThreadId): Outcome => ({
+  status: "sent",
+  error: Option.none(),
+  threadId: Option.some(threadId),
 });
 
-const SENT: Outcome = { status: "sent", error: Option.none() };
+const skippedOn = (threadId: ThreadId): Outcome => ({
+  status: "skipped",
+  error: Option.none(),
+  threadId: Option.some(threadId),
+});
 
-const SKIPPED: Outcome = { status: "skipped", error: Option.none() };
+const mayBeSkipped = (event: ScheduledTaskDue): boolean =>
+  !event.manual && Option.isSome(event.nextDueAt);
 
 export const scheduledRequestIdOf = (
   taskId: ScheduledTaskId,
@@ -142,22 +165,25 @@ export const SendScheduledPromptLive = SendScheduledPrompt.toLayer(
       const project = yield* projects.get(Project.ref(event.projectId));
 
       if (project._tag !== "Active") {
-        return failed("project_missing");
+        return failed("project_missing", Option.none());
       }
 
       if (Option.isNone(project.projectThreadId)) {
-        return failed("no_project_thread");
+        return failed("no_project_thread", Option.none());
       }
 
       const threadId = project.projectThreadId.value;
       const thread = yield* threads.get(Thread.ref(threadId));
 
       if (thread._tag !== "Thread" || thread.archived) {
-        return failed("thread_archived");
+        return failed("thread_archived", Option.some(threadId));
       }
 
-      if (!event.manual && lastSentStillWaiting(event.lastSentAt, thread)) {
-        return SKIPPED;
+      if (
+        mayBeSkipped(event) &&
+        lastSentStillWaiting(event.lastSentAt, thread)
+      ) {
+        return skippedOn(threadId);
       }
 
       return yield* harness
@@ -174,9 +200,9 @@ export const SendScheduledPromptLive = SendScheduledPrompt.toLayer(
             schedule: policyRetry,
             while: (error) => error.retryable,
           }),
-          Effect.as(SENT),
+          Effect.as(sentTo(threadId)),
           Effect.catchTag("HarnessFailed", () =>
-            Effect.succeed(failed("harness_failed"))
+            Effect.succeed(failed("harness_failed", Option.some(threadId)))
           )
         );
     });
@@ -198,8 +224,10 @@ export const SendScheduledPromptLive = SendScheduledPrompt.toLayer(
       yield* Effect.logInfo("scheduled task occurrence recorded").pipe(
         Effect.annotateLogs({
           event: "scheduled_task.occurrence",
-          taskId: source.id,
+          scheduledTaskId: source.id,
           projectId: event.projectId,
+          threadId: Option.getOrElse(outcome.threadId, () => "none"),
+          slot: DateTime.formatIso(event.slot),
           status: outcome.status,
           reason: Option.getOrElse(outcome.error, () => "none"),
         })

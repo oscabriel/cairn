@@ -1,6 +1,6 @@
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@effect/vitest";
-import { DateTime, Duration, Effect, Option } from "effect";
+import { DateTime, Duration, Effect, Layer, Option } from "effect";
 
 import {
   Project,
@@ -28,10 +28,19 @@ import {
   slotAfterFiring,
   UpdateScheduledTask,
 } from "../src/aggregates/ScheduledTask.ts";
-import type { TaskSchedule } from "../src/aggregates/ScheduledTask.ts";
-import { RunStarted, Thread } from "../src/aggregates/Thread.ts";
+import type {
+  ScheduledRunFailure,
+  TaskSchedule,
+} from "../src/aggregates/ScheduledTask.ts";
+import {
+  RunStarted,
+  Thread,
+  ThreadArchived,
+} from "../src/aggregates/Thread.ts";
 import { CurrentActor, Forbidden } from "../src/Auth.ts";
+import { Cairn, CairnHandlers } from "../src/Cairn.ts";
 import { BRAIN_KEY } from "../src/Ids.ts";
+import { HarnessFailed, PiHarnessPort } from "../src/Ports.ts";
 import { ScheduledTasksView } from "../src/views/ScheduledTasksView.ts";
 import {
   deviceActor,
@@ -44,7 +53,12 @@ import {
   runStarted,
   T1,
 } from "./Fixtures.ts";
-import { cairnStory, committed } from "./TestPorts.ts";
+import {
+  cairnStory,
+  committed,
+  makeTestPorts,
+  calmPorts,
+} from "./TestPorts.ts";
 
 const TASK = ScheduledTaskId.make("st-1");
 
@@ -117,9 +131,7 @@ const due = (
 const recorded = (
   slot: DateTime.Utc,
   status: "sent" | "skipped" | "failed" = "sent",
-  error: Option.Option<
-    "project_missing" | "no_project_thread" | "thread_archived"
-  > = Option.none()
+  error: Option.Option<ScheduledRunFailure> = Option.none()
 ) => new ScheduledRunRecorded({ slot, status, error });
 
 const projectWithThread = Story.given(
@@ -138,6 +150,57 @@ const workingProjectThread = Story.given(
   ...launchedHistory(requestLaunch(T1)),
   runStarted(R1)
 );
+
+const archivedProjectThread = Story.given(
+  Thread.ref(T1),
+  ...launchedHistory(requestLaunch(T1)),
+  new ThreadArchived({})
+);
+
+const ranNow = (
+  slot: DateTime.Utc,
+  nextDueAt: Option.Option<DateTime.Utc>,
+  lastSentAt: Option.Option<DateTime.Utc> = Option.none()
+) =>
+  new ScheduledTaskDue({
+    slot,
+    projectId: P1,
+    title: "Inbox",
+    prompt: "Check the inbox",
+    manual: true,
+    lastSentAt,
+    nextDueAt,
+  });
+
+const refusingHarnessStory = () => {
+  const ports = makeTestPorts(calmPorts);
+  const refusingHarness = Layer.effect(
+    PiHarnessPort,
+    Effect.gen(function* () {
+      const harness = yield* PiHarnessPort;
+
+      return PiHarnessPort.of({
+        ...harness,
+        submitTurn: (request) =>
+          Effect.fail(
+            new HarnessFailed({
+              threadId: request.threadId,
+              operation: "submit",
+              failureClass: "provider_error",
+              retryable: false,
+            })
+          ),
+      });
+    })
+  ).pipe(Layer.provide(ports.layer));
+
+  return Story.make(Cairn, {
+    layer: CairnHandlers.pipe(
+      Layer.provide(refusingHarness),
+      Layer.provide(ports.layer)
+    ),
+  });
+};
 
 describe("scheduled task arithmetic", () => {
   it("moves a daily slot with the zone's daylight saving time", () => {
@@ -288,6 +351,57 @@ describe(ScheduledTask, () => {
         Option.some("Scheduled task Inbox: Check the inbox and the calendar"),
       ]);
     })
+  );
+
+  it.effect(
+    "moves the due time to the new schedule when an edit changes it",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const oldSlot = plus(MONDAY_MORNING, 5);
+        const newSlot = plus(MONDAY_MORNING, 12);
+
+        yield* story(
+          projectWithThread,
+          idleProjectThread,
+          Story.clock(MONDAY_MORNING),
+          asDevice,
+          Story.when(create(everyMinutes(5))),
+          committed(task, created(everyMinutes(5), oldSlot)),
+          Story.advance("2 minutes"),
+          Story.when(
+            new UpdateScheduledTask({
+              taskId: TASK,
+              title: "Inbox",
+              prompt: "Check the inbox",
+              schedule: everyMinutes(10),
+            })
+          ),
+          committed(
+            task,
+            new ScheduledTaskUpdated({
+              title: "Inbox",
+              prompt: "Check the inbox",
+              schedule: everyMinutes(10),
+              nextDueAt: Option.some(newSlot),
+            })
+          ),
+          Story.advance("3 minutes"),
+          committed(task),
+          Story.advance("7 minutes"),
+          committed(
+            task,
+            due(newSlot, Option.some(plus(MONDAY_MORNING, 22))),
+            recorded(newSlot)
+          )
+        );
+
+        expect(
+          ports.callsOf("Submit").map(({ request }) => request.requestId)
+        ).toStrictEqual([
+          `scheduled:st-1:${String(DateTime.toEpochMillis(newSlot))}`,
+        ]);
+      })
   );
 
   it.effect("stops firing once disabled, and once deleted", () =>
@@ -539,6 +653,162 @@ describe(ScheduledTask, () => {
       );
 
       expect(ports.callsOf("Submit")).toStrictEqual([]);
+    })
+  );
+
+  it.effect(
+    "sends a one-off task's slot that Run now preceded on a working thread",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const slot = plus(MONDAY_MORNING, 30);
+        const now = plus(MONDAY_MORNING, 10);
+        const once: TaskSchedule = { _tag: "Once", at: slot };
+
+        yield* story(
+          projectWithThread,
+          workingProjectThread,
+          Story.clock(MONDAY_MORNING),
+          asDevice,
+          Story.when(create(once)),
+          committed(task, created(once, slot)),
+          Story.advance("10 minutes"),
+          Story.when(new RunScheduledTaskNow({ taskId: TASK })),
+          committed(task, ranNow(now, Option.some(slot)), recorded(now)),
+          Story.advance("20 minutes"),
+          committed(
+            task,
+            due(slot, Option.none(), Option.some(now)),
+            recorded(slot)
+          ),
+          Story.state(task, { runCount: 2 })
+        );
+
+        expect(ports.callsOf("Submit")).toHaveLength(2);
+      })
+  );
+
+  it.effect(
+    "runs a task now on a working thread its last occurrence was sent to",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const first = plus(MONDAY_MORNING, 1);
+        const second = plus(MONDAY_MORNING, 2);
+        const now = DateTime.addDuration(first, Duration.seconds(30));
+
+        yield* story(
+          projectWithThread,
+          workingProjectThread,
+          Story.clock(MONDAY_MORNING),
+          asDevice,
+          Story.when(create(everyMinutes(1))),
+          committed(task, created(everyMinutes(1), first)),
+          Story.advance("1 minute"),
+          committed(task, due(first, Option.some(second)), recorded(first)),
+          Story.advance("30 seconds"),
+          Story.when(new RunScheduledTaskNow({ taskId: TASK })),
+          committed(
+            task,
+            ranNow(now, Option.some(second), Option.some(first)),
+            recorded(now)
+          )
+        );
+
+        expect(ports.callsOf("Submit")).toHaveLength(2);
+      })
+  );
+
+  it.effect("records a missed one-off slot and arms nothing after it", () =>
+    Effect.gen(function* () {
+      const { story, ports } = cairnStory();
+      const slot = plus(MONDAY_MORNING, 5);
+      const once: TaskSchedule = { _tag: "Once", at: slot };
+
+      yield* story(
+        projectWithThread,
+        idleProjectThread,
+        Story.clock(MONDAY_MORNING),
+        asDevice,
+        Story.when(create(once)),
+        committed(task, created(once, slot)),
+        Story.clock("2026-01-05T07:30:00Z"),
+        committed(
+          task,
+          new ScheduledSlotMissed({ slot, nextDueAt: Option.none() })
+        ),
+        Story.state(task, { nextDueAt: Option.none(), runCount: 0 })
+      );
+
+      expect(ports.callsOf("Submit")).toStrictEqual([]);
+    })
+  );
+
+  it.effect("records a failure when the project is gone", () =>
+    Effect.gen(function* () {
+      const { story, ports } = cairnStory();
+      const first = plus(MONDAY_MORNING, 1);
+
+      yield* story(
+        Story.clock(MONDAY_MORNING),
+        asDevice,
+        Story.when(create(everyMinutes(1))),
+        committed(task, created(everyMinutes(1), first)),
+        Story.advance("1 minute"),
+        committed(
+          task,
+          due(first, Option.some(plus(MONDAY_MORNING, 2))),
+          recorded(first, "failed", Option.some("project_missing"))
+        )
+      );
+
+      expect(ports.callsOf("Submit")).toStrictEqual([]);
+    })
+  );
+
+  it.effect("records a failure when the project thread is archived", () =>
+    Effect.gen(function* () {
+      const { story, ports } = cairnStory();
+      const first = plus(MONDAY_MORNING, 1);
+
+      yield* story(
+        projectWithThread,
+        archivedProjectThread,
+        Story.clock(MONDAY_MORNING),
+        asDevice,
+        Story.when(create(everyMinutes(1))),
+        committed(task, created(everyMinutes(1), first)),
+        Story.advance("1 minute"),
+        committed(
+          task,
+          due(first, Option.some(plus(MONDAY_MORNING, 2))),
+          recorded(first, "failed", Option.some("thread_archived"))
+        )
+      );
+
+      expect(ports.callsOf("Submit")).toStrictEqual([]);
+    })
+  );
+
+  it.effect("records a failure when the harness refuses the prompt", () =>
+    Effect.gen(function* () {
+      const first = plus(MONDAY_MORNING, 1);
+
+      yield* refusingHarnessStory()(
+        projectWithThread,
+        idleProjectThread,
+        Story.clock(MONDAY_MORNING),
+        asDevice,
+        Story.when(create(everyMinutes(1))),
+        committed(task, created(everyMinutes(1), first)),
+        Story.advance("1 minute"),
+        committed(
+          task,
+          due(first, Option.some(plus(MONDAY_MORNING, 2))),
+          recorded(first, "failed", Option.some("harness_failed"))
+        ),
+        Story.state(task, { runCount: 0, lastSentAt: Option.none() })
+      );
     })
   );
 

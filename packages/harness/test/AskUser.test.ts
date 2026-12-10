@@ -31,6 +31,11 @@ const ASK_LIMIT = testLimit(20_000);
 
 const QUESTION = "Which branch should the release go out from?";
 
+const TEN_CHOICES = Array.from(
+  { length: 10 },
+  (_, index) => `branch ${String(index + 1)}`
+);
+
 const roleSpec = (
   threadId: ThreadId,
   dir: string,
@@ -245,6 +250,39 @@ describe("ask_user", () => {
           seen.result?.text,
           "Your question was cancelled before the user answered it (your run was stopped)."
         );
+      }).pipe(Effect.scoped),
+    ASK_LIMIT
+  );
+
+  it.effect(
+    "refuses a single choice or ten choices, and asks nothing",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_ask_user_bounds");
+
+        yield* pi.createConversation(roleSpec(threadId, kit.dir, "project"));
+        kit.faux.setResponses([
+          toolTurn([
+            [ASK_USER_TOOL, { question: QUESTION, options: ["main"] }],
+            [ASK_USER_TOOL, { question: QUESTION, options: TEN_CHOICES }],
+          ]),
+          textTurn("Going on."),
+        ]);
+        yield* submit(pi, threadId, "req_bounds", "Ship it.");
+        yield* pi.waitForIdle(threadId);
+
+        const results = resultsOf(yield* pi.readEntries(threadId));
+
+        assert.deepStrictEqual(
+          results.map((found) => [found.name, found.isError]),
+          [
+            [ASK_USER_TOOL, true],
+            [ASK_USER_TOOL, true],
+          ]
+        );
+        assert.strictEqual(yield* Queue.size(kit.approvals.questions), 0);
       }).pipe(Effect.scoped),
     ASK_LIMIT
   );

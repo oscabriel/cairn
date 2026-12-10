@@ -30,7 +30,17 @@ const SCRIPT_STEPS = 50;
 
 const QUESTION = "Which branch should the release go out from?";
 
-const OPTIONS = ["main", "release"];
+const OPTIONS = [
+  "main",
+  "release",
+  "hotfix",
+  "staging",
+  "next",
+  "beta",
+  "lts",
+  "canary",
+  "Hold the release",
+];
 
 class MessageRefused extends Schema.TaggedError<MessageRefused>()(
   "MessageRefused",

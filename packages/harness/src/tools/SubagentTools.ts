@@ -58,6 +58,7 @@ import {
   ModelSpec,
   NonNegativeInt,
   PermissionMode,
+  QUESTION_PAYLOAD_MAX_OPTIONS,
   ReportStatus,
   RunActivity,
   ThinkingLevel,
@@ -138,8 +139,6 @@ export const QUESTION_OPTION_MAX_LENGTH = 200;
 export const QUESTION_MIN_OPTIONS = 2;
 
 export const QUESTION_MAX_OPTIONS = 6;
-
-export const USER_QUESTION_MAX_OPTIONS = 9;
 
 export const ASK_USER_REQUESTED_MEMO = "cairn.user.ask.requested";
 
@@ -609,10 +608,10 @@ export const AskUserArgs = Schema.Struct({
     Schema.Array(trimmed(OptionText, "One short choice."))
       .check(
         Schema.isMinLength(QUESTION_MIN_OPTIONS),
-        Schema.isMaxLength(USER_QUESTION_MAX_OPTIONS)
+        Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS)
       )
       .annotate({
-        description: `Optional. ${String(QUESTION_MIN_OPTIONS)} to ${String(USER_QUESTION_MAX_OPTIONS)} choices when there are a few clear ones; the user can still answer in their own words.`,
+        description: `Optional. ${String(QUESTION_MIN_OPTIONS)} to ${String(QUESTION_PAYLOAD_MAX_OPTIONS)} choices when there are a few clear ones; the user can still answer in their own words.`,
       })
   ),
 });

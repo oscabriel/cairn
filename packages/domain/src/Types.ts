@@ -570,9 +570,13 @@ export const SubagentBriefPayload = Schema.TaggedStruct("subagent_brief", {
 
 export type SubagentBriefPayload = typeof SubagentBriefPayload.Type;
 
+export const QUESTION_PAYLOAD_MAX_OPTIONS = 9;
+
 export const QuestionPayload = Schema.TaggedStruct("question", {
   question: DisplayText,
-  options: Schema.Array(DisplayText).check(Schema.isMaxLength(9)),
+  options: Schema.Array(DisplayText).check(
+    Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS)
+  ),
 });
 
 export const WorkflowLaunchPayload = Schema.TaggedStruct("workflow_launch", {

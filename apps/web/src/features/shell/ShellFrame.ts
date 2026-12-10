@@ -88,6 +88,7 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   FailedScratch: { reason: Schema.String },
   SelectedBrain: { brainId: BrainId },
   AskedAddBrain: {},
+  AskedPalette: {},
   AskedReconnect: { brainId: BrainId },
   AskedRemove: { brainId: BrainId },
   ChangedClientSettings: { settings: Settings },
@@ -555,6 +556,10 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     SelectedBrain: ($, { brainId }) =>
       $.emit(ShellFrameEvents.SelectedBrain({ brainId })),
     AskedAddBrain: ($) => $.emit(ShellFrameEvents.AddBrain()),
+    AskedPalette: ($) =>
+      $.evolve({ drawerOpen: false }).emit(
+        ShellFrameEvents.ChangedOverlay({ overlay: "palette" })
+      ),
     AskedReconnect: ($, { brainId }) =>
       $.emit(ShellFrameEvents.ReconnectBrain({ brainId })),
     AskedRemove: ($, { brainId }) =>
@@ -693,9 +698,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               ...buttonDefaults<ShellFrameMessage>(),
               variant: "ghost",
               size: "small",
-              onPress: Option.some(
-                ShellFrameMessage.ChangedOverlay({ overlay: "palette" })
-              ),
+              onPress: Option.some(ShellFrameMessage.AskedPalette()),
             },
             PALETTE_LABEL,
             Icon(h, "Search", "small")

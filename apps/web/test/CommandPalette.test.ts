@@ -327,6 +327,33 @@ describe("opening the command palette", () => {
       ).emitted(ShellFrameEvents.Navigate({ path: threadPath(NORTH) }));
     })
   );
+
+  it.effect("closes the phone drawer when its search button opens it", () =>
+    Effect.gen(function* () {
+      const props = {
+        brainId: BRAIN_A,
+        brains: BRAINS,
+        route: Route.Thread({ brainId: BRAIN_A, threadId: EAST }),
+        panel: "none",
+        overlay: "none",
+        clientSettings: DEFAULT_SETTINGS,
+        brainUrl: PAGE,
+      } as const;
+      const s = yield* HtmlScene.make(ShellFrameNoDeps, props);
+      const drawer = Locator.attr("data-slot", "drawer");
+
+      s.loaded("sidebar", viewOf(SIDEBAR))
+        .click(HtmlLocator.role("button", { name: "Open menu" }))
+        .expect(drawer)
+        .toHaveAttributes({ "data-open": "true" })
+        .click(
+          HtmlLocator.role("button", { name: "Search threads and actions" })
+        )
+        .emitted(ShellFrameEvents.ChangedOverlay({ overlay: "palette" }))
+        .expect(drawer)
+        .toHaveAttributes({ "data-open": "false" });
+    })
+  );
 });
 
 describe("finding with the command palette", () => {
@@ -374,6 +401,30 @@ describe("finding with the command palette", () => {
           .click(option(/North bed lumber/u))
           .emitted(CommandPaletteEvents.Navigate({ path: threadPath(NORTH) }));
       })
+  );
+
+  it.effect("runs the row it shows highlighted after the list shrinks", () =>
+    Effect.gen(function* () {
+      const s = yield* openPalette;
+      const shrunk: ShellSidebar = {
+        ...SIDEBAR,
+        rows: [
+          projectRow(GARDEN, "Garden", threadRow(THREAD, "Garden", false), []),
+        ],
+      };
+
+      s.fire(search, "keydown", key("ArrowUp"))
+        .expectExact(HtmlCommand.ScrollIntoView)
+        .resolve(HtmlCommand.ScrollIntoView, { found: true })
+        .expect(highlighted)
+        .toHaveText("Switch to Cellar")
+        .loaded("sidebar", viewOf(shrunk))
+        .expect(highlighted)
+        .toHaveText("Find in this thread")
+        .fire(search, "keydown", key("Enter"))
+        .expectDefaultPrevented()
+        .emitted(CommandPaletteEvents.Closed());
+    })
   );
 
   it.effect("says so when nothing matches", () =>

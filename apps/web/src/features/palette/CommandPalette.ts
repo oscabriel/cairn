@@ -246,6 +246,14 @@ const sectionsFor = (
 ): ReadonlyArray<PaletteSection> =>
   paletteSectionsOf(sourceOf(props, sidebar, earlier), model.query);
 
+const shownHighlightOf = (
+  model: CommandPaletteModel,
+  options: ReadonlyArray<PaletteItem>
+): Option.Option<number> =>
+  options.length === 0
+    ? Option.none()
+    : Option.some(wrappedIndex(model.highlighted, options.length));
+
 const handlePickedHighlighted = CommandPaletteDef.update(
   "PickedHighlighted",
   ($) => {
@@ -258,35 +266,45 @@ const handlePickedHighlighted = CommandPaletteDef.update(
       )
     );
 
-    return Option.match(Option.fromUndefinedOr(options[$.model.highlighted]), {
-      onNone: () => $.model,
-      onSome: (item) =>
-        handlePicked($, CommandPaletteMessage.Picked({ target: item.target })),
-    });
+    return Option.match(
+      Option.flatMap(shownHighlightOf($.model, options), (index) =>
+        Option.fromUndefinedOr(options[index])
+      ),
+      {
+        onNone: () => $.model,
+        onSome: (item) =>
+          handlePicked(
+            $,
+            CommandPaletteMessage.Picked({ target: item.target })
+          ),
+      }
+    );
   }
 );
 
 const handleMovedHighlight = CommandPaletteDef.update(
   "MovedHighlight",
   ($, { step }) => {
-    const count = optionsOf(
+    const options = optionsOf(
       sectionsFor(
         $.props,
         $.model,
         sidebarOf($.queries.sidebar),
         earlierOf($.queries.earlier)
       )
-    ).length;
+    );
 
-    return count === 0
-      ? $.model
-      : $.evolve({
-          highlighted: wrappedIndex($.model.highlighted + step, count),
+    return Option.match(shownHighlightOf($.model, options), {
+      onNone: () => $.model,
+      onSome: (shown) =>
+        $.evolve({
+          highlighted: wrappedIndex(shown + step, options.length),
         }).run(
           HtmlCommand.scrollIntoView(Highlighted, () => Component.noop, {
             block: "nearest",
           })
-        );
+        ),
+    });
   }
 );
 
@@ -433,10 +451,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       earlierOf(h.queries.earlier)
     );
     const options = optionsOf(sections);
-    const highlighted =
-      options.length === 0
-        ? -1
-        : wrappedIndex(model.highlighted, options.length);
+    const highlighted = shownHighlightOf(model, options);
 
     const listChildren = sections.map((section, index) => {
       const start = sections
@@ -459,7 +474,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             .class("px-2.5 pt-2 pb-1 text-ink-3", TYPE.micro, WEIGHT_MEDIUM)
             .children(section.label),
           section.items.map((item, offset) =>
-            optionRow(h, item, start + offset, start + offset === highlighted)
+            optionRow(
+              h,
+              item,
+              start + offset,
+              Option.contains(highlighted, start + offset)
+            )
           )
         );
     });
@@ -510,10 +530,10 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       "aria-expanded": "true",
                       "aria-controls": LIST_ID,
                       "aria-autocomplete": "list",
-                      "aria-activedescendant":
-                        highlighted === -1
-                          ? undefined
-                          : paletteOptionId(highlighted),
+                      "aria-activedescendant": Option.match(highlighted, {
+                        onNone: Function.constUndefined,
+                        onSome: paletteOptionId,
+                      }),
                       placeholder: "Search threads and actions",
                       autocomplete: "off",
                       autocapitalize: "off",

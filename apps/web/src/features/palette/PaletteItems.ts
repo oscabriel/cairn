@@ -17,6 +17,12 @@ import type { BrainLine } from "../brains/BrainSwitcher.ts";
 import { describeThreadState, titleOr } from "../Describe.ts";
 import { orderedManaged } from "../shell/ProjectThreads.ts";
 import { keyTextOf } from "../shell/ThreadKeys.ts";
+import {
+  EXACT_MATCH_SCORE,
+  normalizedSearchText,
+  scoreSearchTokens,
+  searchTokensOf,
+} from "../TokenSearch.ts";
 
 export const PaletteTarget = UiSchema.TaggedEnum({
   OpenThread: { threadId: ThreadId },
@@ -282,112 +288,24 @@ export const actionItemsOf = (
   ];
 };
 
-const BOUNDARY_MARKERS: ReadonlyArray<string> = [" ", "-", "_", "/", "."];
-
-const EXACT_LABEL_SCORE = -1000;
-
-const normalized = (text: string): string =>
-  text.trim().toLowerCase().replaceAll(/\s+/gu, " ");
-
-const subsequenceGaps = (
-  value: string,
-  query: string
-): Option.Option<number> => {
-  let queryIndex = 0;
-  let previous = -1;
-  let gaps = 0;
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (value.charAt(index) !== query.charAt(queryIndex)) {
-      continue;
-    }
-
-    if (previous !== -1) {
-      gaps += index - previous - 1;
-    }
-
-    previous = index;
-    queryIndex += 1;
-
-    if (queryIndex === query.length) {
-      return Option.some(gaps);
-    }
-  }
-
-  return Option.none();
-};
-
-const tokenScore = (
-  field: string,
-  token: string,
-  base: number
-): Option.Option<number> => {
-  if (field === "") {
-    return Option.none();
-  }
-
-  if (field === token) {
-    return Option.some(base);
-  }
-
-  if (field.startsWith(token)) {
-    return Option.some(base + 2);
-  }
-
-  if (BOUNDARY_MARKERS.some((marker) => field.includes(`${marker}${token}`))) {
-    return Option.some(base + 4);
-  }
-
-  if (field.includes(token)) {
-    return Option.some(base + 6);
-  }
-
-  return token.length >= 3
-    ? Option.map(
-        Option.filter(
-          subsequenceGaps(field, token),
-          (gaps) => gaps <= token.length
-        ),
-        (gaps) => base + 100 + gaps
-      )
-    : Option.none();
-};
-
-const bestTokenScore = (
-  fields: ReadonlyArray<string>,
-  token: string
-): Option.Option<number> => {
-  const scores = fields.flatMap((field, index) =>
-    Option.toArray(tokenScore(field, token, index * 10))
-  );
-
-  return scores.length === 0 ? Option.none() : Option.some(Math.min(...scores));
-};
-
 export const scorePaletteItem = (
   item: PaletteItem,
   query: string
 ): Option.Option<number> => {
-  const tokens = normalized(query)
-    .split(" ")
-    .filter((token) => token !== "");
+  const tokens = searchTokensOf(query);
 
   if (tokens.length === 0) {
     return Option.some(0);
   }
 
-  const label = normalized(item.label);
-
-  if (tokens.join(" ") === label) {
-    return Option.some(EXACT_LABEL_SCORE);
+  if (tokens.join(" ") === normalizedSearchText(item.label)) {
+    return Option.some(EXACT_MATCH_SCORE);
   }
 
-  const fields = [label, ...item.terms.map(normalized)];
-  const searchable = [...fields, fields.join(" ")];
-
-  return Option.map(
-    Option.all(tokens.map((token) => bestTokenScore(searchable, token))),
-    (scores) => scores.reduce((sum, score) => sum + score, 0)
+  return scoreSearchTokens(
+    [item.label, ...item.terms],
+    tokens,
+    "within-token-length"
   );
 };
 
@@ -447,7 +365,7 @@ export const paletteSectionsOf = (
   });
   const actions = actionItemsOf(source);
 
-  if (normalized(query) === "") {
+  if (searchTokensOf(query).length === 0) {
     return [
       ...sectionOf(
         "threads",

@@ -76,6 +76,7 @@ export const threadRecord = (
   requestedAt: AT,
   doneWhen: Option.none(),
   autoWakes: Option.none(),
+  stop: Option.none(),
   ...fields,
 });
 

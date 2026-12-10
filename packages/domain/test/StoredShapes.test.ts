@@ -151,6 +151,7 @@ describe("data kept before subagent briefs and the wake guard", () => {
         }),
         errorDetail: Option.some("It broke"),
         wakesPaused: true,
+        parentStop: Option.none(),
       };
 
       expect(
@@ -199,6 +200,7 @@ describe("data kept before subagent briefs and the wake guard", () => {
         title: Option.some("Investigate"),
         doneWhen: Option.some("pnpm test"),
         requestId: RequestId.make("settle:child-1:r-1"),
+        parentStop: Option.none(),
       };
       const launch = {
         projectId: P1,

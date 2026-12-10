@@ -18,7 +18,7 @@ import {
 import type { ProjectState } from "@cairn/domain/aggregates/Project";
 import { Settings } from "@cairn/domain/aggregates/Settings";
 import {
-  RequestStop,
+  RequestSubagentStop,
   Thread,
   ThreadArchivedError,
   ThreadExists,
@@ -695,9 +695,10 @@ export const SubagentOperationsLive = Layer.effect(
 
             yield* threads
               .send(
-                new RequestStop({
+                new RequestSubagentStop({
                   threadId: request.childThreadId,
-                  subagents: "stop",
+                  parentThreadId: request.callerThreadId,
+                  reason: request.reason,
                 }),
                 { commandId: request.commandId }
               )
@@ -720,7 +721,6 @@ export const SubagentOperationsLive = Layer.effect(
       stopChecked(request).pipe(
         Effect.catchTags({
           CommandIdReused: unavailable("stop", false),
-          Forbidden: unavailable("stop", false),
         }),
         Effect.catchDefect(unavailable("stop", false))
       );

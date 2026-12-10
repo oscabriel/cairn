@@ -1,6 +1,7 @@
 import { Context, Effect, Option, Schema } from "effect";
 
 import { CancelReason } from "./aggregates/Approval.ts";
+import { ParentStop } from "./aggregates/Thread.ts";
 import type { AttachmentId } from "./Ids.ts";
 import {
   ApprovalId,
@@ -243,6 +244,7 @@ export const HarnessNote = Schema.Union([
     summary: OptionFromAbsentOrNull(SettlementSummary),
     errorDetail: OptionFromAbsentOrNull(DisplayText),
     wakesPaused: FalseWhenAbsent,
+    parentStop: OptionFromAbsentOrNull(ParentStop),
   }),
   Schema.TaggedStruct("Question", {
     childThreadId: ThreadId,

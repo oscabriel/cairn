@@ -182,7 +182,8 @@ const stopControl = (
   model: WorkPanelModel,
   target: StopTarget,
   label: string,
-  busy: boolean
+  busy: boolean,
+  text: string
 ) => {
   const confirming = Option.exists(model.confirming, (shown) =>
     sameTarget(shown, target)
@@ -199,7 +200,7 @@ const stopControl = (
         label: Option.some(label),
         onPress: Option.some(WorkPanelMessage.AskedStop({ target })),
       },
-      ["Stop"]
+      [text]
     );
   }
 
@@ -230,6 +231,38 @@ const stopControl = (
         ["Stop now"]
       )
     );
+};
+
+const isStoppableChild = (child: ChildLine): boolean =>
+  isLiveChild(child) && !child.thread.stopRequested;
+
+const threadStop = (
+  h: Html.H<WorkPanelMessage>,
+  model: WorkPanelModel,
+  thread: ThreadRecord,
+  children: ReadonlyArray<ChildLine>,
+  busy: boolean
+) => {
+  const working =
+    (thread.run.activity === "working" ||
+      thread.run.activity === "preparing") &&
+    !thread.stopRequested;
+
+  if (children.some(isStoppableChild)) {
+    return stopControl(
+      h,
+      model,
+      StopTarget.Thread(),
+      "Stop all",
+      busy,
+      "Stop all"
+    );
+  }
+
+  return (
+    working &&
+    stopControl(h, model, StopTarget.Thread(), "Stop this thread", busy, "Stop")
+  );
 };
 
 export const canArchiveChild = (child: ChildLine): boolean =>
@@ -383,7 +416,8 @@ const nodeRow = (
           model,
           StopTarget.Node({ workflowId: step.workflowId, nodeId: node.nodeId }),
           `Stop ${node.label}`,
-          busy
+          busy,
+          "Stop"
         )
     );
 
@@ -413,7 +447,8 @@ const workflowCard = (
               model,
               StopTarget.Workflow({ workflowId: step.workflowId }),
               `Stop ${step.workflow.name}`,
-              busy
+              busy,
+              "Stop"
             )
         ),
       h.p
@@ -622,9 +657,6 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
         }
 
         const { thread, children } = value.state.value;
-        const working =
-          thread.run.activity === "working" ||
-          thread.run.activity === "preparing";
 
         return [
           h.div
@@ -634,15 +666,7 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
               h.span
                 .class("text-ink-3 tabular-nums", TYPE.small)
                 .children(spentText(thread.spent)),
-              working &&
-                !thread.stopRequested &&
-                stopControl(
-                  h,
-                  model,
-                  StopTarget.Thread(),
-                  "Stop this thread",
-                  busy
-                )
+              threadStop(h, model, thread, children, busy)
             ),
           Option.isSome(thread.lineage) &&
             h.p

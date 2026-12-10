@@ -1,3 +1,4 @@
+import type { ParentStop } from "@cairn/domain/aggregates/Thread";
 import { RunId, ThreadId } from "@cairn/domain/Ids";
 import type { WorkflowId } from "@cairn/domain/Ids";
 import {
@@ -261,6 +262,11 @@ const outcomeText = (note: SettlementNote): string =>
     onSome: (errorClass) => `${note.outcome} (${errorClass})`,
   });
 
+const parentStopLines = (stop: ParentStop): ReadonlyArray<string> => [
+  "Stopped by: this thread, with subagent_stop, so this note did not wake it",
+  ...Option.toArray(Option.map(stop.reason, (reason) => `Reason: ${reason}`)),
+];
+
 const summaryLabel = (summary: SettlementSummary): string =>
   summary.from === "report"
     ? Option.match(summary.status, {
@@ -280,6 +286,10 @@ const settlementText = (note: SettlementNote): string => {
     "Cairn note: a subagent settled.",
     subagentLine(note.title, note.childThreadId),
     `Outcome: ${outcomeText(note)}`,
+    ...Option.match(note.parentStop, {
+      onNone: () => [],
+      onSome: parentStopLines,
+    }),
     ...Option.toArray(
       Option.map(
         note.workspace,

@@ -7,6 +7,8 @@ import { Capacity, ReleaseSlot } from "../aggregates/Capacity.ts";
 import {
   CountAutoWake,
   endsTurn,
+  ParentStop,
+  parentStopOf,
   RunSettled,
   Thread,
 } from "../aggregates/Thread.ts";
@@ -60,6 +62,7 @@ export const SettleSubagentInput = {
   title: OptionFromAbsentOrNull(Title),
   doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   requestId: RequestId,
+  parentStop: OptionFromAbsentOrNull(ParentStop),
 };
 
 export type SettleSubagentPayload = Schema.Struct.Type<
@@ -71,11 +74,12 @@ export class SettleSubagent extends Domain.Saga(
   { key: SettlementKey, input: SettleSubagentInput },
   {
     description:
-      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported, and hand the parent its settlement as a note, with a wake unless the parent's wakes are held or its run stopped or failed, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
+      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported, and hand the parent its settlement as a note, with a wake unless the parent's wakes are held or its run stopped or failed, the parent stopped the child itself, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
   }
 ) {}
 
 export const childAllowsWake = (payload: SettleSubagentPayload): boolean =>
+  Option.isNone(payload.parentStop) &&
   !(
     payload.outcome === "failed" &&
     Option.exists(
@@ -243,6 +247,7 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
           summary: outcome.summary,
           errorDetail: outcome.errorDetail,
           wakesPaused: wanted && !counted,
+          parentStop: payload.parentStop,
         },
         wake: counted,
       }).pipe(
@@ -290,6 +295,8 @@ export const SettleSubagentOnRunSettledLive =
             title: state.title,
             doneWhen: state.doneWhen,
             requestId: RequestId.make(`settle:${source.id}:${event.runId}`),
+            parentStop:
+              event.outcome === "stopped" ? parentStopOf(state) : Option.none(),
           });
         }
       });

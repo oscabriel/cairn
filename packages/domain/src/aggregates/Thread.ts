@@ -27,6 +27,7 @@ import {
   SubagentStopPolicy,
   ThreadLineage,
   Title,
+  TrimmedNonEmptyString,
   Workspace,
 } from "../Types.ts";
 
@@ -51,6 +52,27 @@ export const AutoWakeWindow = Schema.Struct({
 
 export type AutoWakeWindow = typeof AutoWakeWindow.Type;
 
+export const STOP_REASON_MAX_LENGTH = 500;
+
+export const StopReason = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(STOP_REASON_MAX_LENGTH)
+);
+
+export type StopReason = typeof StopReason.Type;
+
+export const AttributedStop = Schema.Struct({
+  requestedBy: ThreadId,
+  reason: Schema.OptionFromNullOr(StopReason),
+});
+
+export type AttributedStop = typeof AttributedStop.Type;
+
+export const ParentStop = Schema.Struct({
+  reason: Schema.OptionFromNullOr(StopReason),
+});
+
+export type ParentStop = typeof ParentStop.Type;
+
 export const ThreadRecord = Schema.TaggedStruct("Thread", {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
@@ -70,6 +92,7 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
   requestedAt: Schema.DateTimeUtc,
   doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   autoWakes: OptionFromAbsentOrNull(AutoWakeWindow),
+  stop: OptionFromAbsentOrNull(AttributedStop),
 });
 
 export type ThreadRecord = typeof ThreadRecord.Type;
@@ -158,8 +181,15 @@ export const endsTurn = (settled: {
   readonly continuedBy: Option.Option<RunId>;
 }): boolean => Option.isNone(settled.continuedBy);
 
+const absentByDefault = <S extends Schema.Constraint>(schema: S) =>
+  OptionFromAbsentOrNull(schema).pipe(
+    Schema.withConstructorDefault(Effect.succeedNone)
+  );
+
 export class StopRequested extends Domain.Event("StopRequested", {
   subagents: SubagentStopPolicy,
+  reason: absentByDefault(StopReason),
+  requestedBy: absentByDefault(ThreadId),
 }) {}
 
 export class WakeHeld extends Domain.Event("WakeHeld", {}) {}
@@ -308,6 +338,16 @@ export class RequestStop extends Domain.Command("RequestStop", {
   input: { threadId: ThreadId, subagents: SubagentStopPolicy },
   events: [StopRequested, WakeHeld],
   rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
+}) {}
+
+export class RequestSubagentStop extends Domain.Command("RequestSubagentStop", {
+  input: {
+    threadId: ThreadId,
+    parentThreadId: ThreadId,
+    reason: OptionFromAbsentOrNull(StopReason),
+  },
+  events: [StopRequested, WakeHeld],
+  rejects: [ThreadNotFound, ThreadArchivedError],
 }) {}
 
 export class ArchiveThread extends Domain.Command("ArchiveThread", {
@@ -465,20 +505,54 @@ export const liveThread = (
   return present.archived ? new ThreadArchivedError({ threadId }) : present;
 };
 
+export interface StopAttribution {
+  readonly reason: Option.Option<StopReason>;
+  readonly requestedBy: Option.Option<ThreadId>;
+}
+
+const UNATTRIBUTED_STOP: StopAttribution = {
+  reason: Option.none(),
+  requestedBy: Option.none(),
+};
+
 export const stopEvents = (
   thread: ThreadRecord,
-  subagents: SubagentStopPolicy
+  subagents: SubagentStopPolicy,
+  attribution: StopAttribution
 ): ReadonlyArray<StopRequested | WakeHeld> =>
   subagents === "stop" && !thread.wakeHeld
-    ? [new StopRequested({ subagents }), new WakeHeld({})]
-    : [new StopRequested({ subagents })];
+    ? [new StopRequested({ subagents, ...attribution }), new WakeHeld({})]
+    : [new StopRequested({ subagents, ...attribution })];
+
+const stopRecorded = (
+  thread: ThreadRecord,
+  event: StopRequested
+): ThreadRecord => ({
+  ...thread,
+  stopRequested: true,
+  stop: Option.map(event.requestedBy, (requestedBy) => ({
+    requestedBy,
+    reason: event.reason,
+  })),
+});
+
+export const parentStopOf = (thread: ThreadRecord): Option.Option<ParentStop> =>
+  Option.filter(thread.stop, (stop) =>
+    Option.exists(
+      thread.lineage,
+      (lineage) => lineage.parentThreadId === stop.requestedBy
+    )
+  ).pipe(Option.map((stop) => ({ reason: stop.reason })));
 
 export const archiveEvents = (
   thread: ThreadRecord
 ): ReadonlyArray<StopRequested | WakeHeld | ThreadArchived> =>
   thread.archived
     ? []
-    : [...stopEvents(thread, "stop"), new ThreadArchived({})];
+    : [
+        ...stopEvents(thread, "stop", UNATTRIBUTED_STOP),
+        new ThreadArchived({}),
+      ];
 
 const isSameRun = (run: RunState, runId: RunId): boolean =>
   Option.isSome(run.runId) && run.runId.value === runId;
@@ -499,6 +573,7 @@ const startedRun = (
   ...thread,
   wakeHeld: false,
   stopRequested: false,
+  stop: Option.none(),
   run: {
     activity: "working",
     runId: Option.some(runId),
@@ -589,6 +664,7 @@ export class Thread extends Domain.Aggregate(
       SetBudget,
       RecordRunState,
       RequestStop,
+      RequestSubagentStop,
       ArchiveThread,
       UnarchiveThread,
       CountAutoWake,
@@ -726,8 +802,18 @@ export class Thread extends Domain.Aggregate(
 
         yield* commandThreadFrom(live.origin);
 
-        return stopEvents(live, command.subagents);
+        return stopEvents(live, command.subagents, UNATTRIBUTED_STOP);
       }),
+      RequestSubagentStop: (thread, command) => {
+        const live = liveThread(thread, command.threadId);
+
+        return live._tag === "Thread"
+          ? stopEvents(live, "stop", {
+              reason: command.reason,
+              requestedBy: Option.some(command.parentThreadId),
+            })
+          : live;
+      },
       ArchiveThread: (thread, command) => {
         const present = presentThread(thread, command.threadId);
 
@@ -792,6 +878,7 @@ export class Thread extends Domain.Aggregate(
               requestedAt: envelope.at,
               doneWhen: event.doneWhen,
               autoWakes: Option.none(),
+              stop: Option.none(),
             },
       ThreadLaunched: (thread, event) =>
         thread._tag === "Thread" && !thread.launched
@@ -823,8 +910,8 @@ export class Thread extends Domain.Aggregate(
           : thread,
       RunSettled: (thread, event) =>
         thread._tag === "Thread" ? settledRun(thread, event) : thread,
-      StopRequested: (thread) =>
-        thread._tag === "Thread" ? { ...thread, stopRequested: true } : thread,
+      StopRequested: (thread, event) =>
+        thread._tag === "Thread" ? stopRecorded(thread, event) : thread,
       WakeHeld: (thread) =>
         thread._tag === "Thread" ? { ...thread, wakeHeld: true } : thread,
       ThreadArchived: (thread) =>

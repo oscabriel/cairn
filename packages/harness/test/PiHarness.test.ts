@@ -1087,6 +1087,7 @@ describe(PiHarness, () => {
           summary: Option.none(),
           errorDetail: Option.none(),
           wakesPaused: false,
+          parentStop: Option.none(),
         },
         wake: false,
       });
@@ -1157,6 +1158,7 @@ describe(PiHarness, () => {
           summary: Option.none(),
           errorDetail: Option.none(),
           wakesPaused: false,
+          parentStop: Option.none(),
         },
         wake: true,
       });
@@ -1355,6 +1357,7 @@ describe(PiHarness, () => {
         summary: Option.none(),
         errorDetail: Option.none(),
         wakesPaused: false,
+        parentStop: Option.none(),
       }),
       "Cairn note: a subagent settled.\nSubagent: thread thr_kid\nOutcome: stopped"
     );

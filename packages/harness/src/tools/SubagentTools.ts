@@ -12,6 +12,7 @@ import type {
   ThreadNotFound,
   CannotSpawnReason,
 } from "@cairn/domain/aggregates/Thread";
+import { StopReason } from "@cairn/domain/aggregates/Thread";
 import { ApprovalId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import {
   ModelUnavailableReason,
@@ -144,8 +145,6 @@ export const ASK_USER_REQUESTED_MEMO = "cairn.user.ask.requested";
 
 export const REPLY_MAX_LENGTH = 4096;
 
-export const STOP_REASON_MAX_LENGTH = 500;
-
 export const DELEGATING_ROLES: ReadonlyArray<ThreadRole> = [
   "project",
   "scratch",
@@ -200,7 +199,7 @@ export const StopSubagentRequest = Schema.Struct({
   callerThreadId: ThreadId,
   childThreadId: ThreadId,
   commandId: RequestId,
-  reason: Schema.Option(DisplayText),
+  reason: Schema.Option(StopReason),
 });
 
 export type StopSubagentRequest = typeof StopSubagentRequest.Type;
@@ -445,10 +444,6 @@ const trimmed = <A>(schema: Schema.Codec<A, string>, description: string) =>
   Schema.String.annotate({ description }).pipe(
     Schema.decodeTo(schema, SchemaTransformation.trim())
   );
-
-const StopReason = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(STOP_REASON_MAX_LENGTH)
-);
 
 const ReplyText = TrimmedNonEmptyString.check(
   Schema.isMaxLength(REPLY_MAX_LENGTH)
@@ -904,7 +899,7 @@ export const sendText = (details: SubagentSendDetails): string =>
 export const stopText = (details: SubagentStopDetails): string =>
   details.alreadyStopped
     ? `Subagent ${nameOf(details.childThreadId, details.title)} was not running, so there was nothing to stop.`
-    : `Stopping subagent ${nameOf(details.childThreadId, details.title)}. It settles as stopped, and its settlement note reaches this thread.`;
+    : `Stopping subagent ${nameOf(details.childThreadId, details.title)}. It settles as stopped, and its settlement note reaches this thread without waking it.`;
 
 export const replyText = (details: SubagentReplyDetails): string =>
   `Answered question ${details.approvalId} from subagent ${details.childThreadId}; it goes on with your answer.`;

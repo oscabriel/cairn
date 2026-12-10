@@ -215,6 +215,7 @@ describe("Prove.report on the aggregates", () => {
           SetBudget: "NotTranslated",
           RecordRunState: "Unknown",
           RequestStop: "Proved",
+          RequestSubagentStop: "Proved",
           ArchiveThread: "Proved",
           UnarchiveThread: "Proved",
           CountAutoWake: "Proved",

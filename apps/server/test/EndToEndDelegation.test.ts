@@ -1579,7 +1579,7 @@ describe("delegation through a booted brain", () => {
   );
 
   it.live(
-    "stops a working child with subagent_stop and hands the parent a stopped settlement",
+    "stops a working child with subagent_stop and hands the parent a stopped settlement that does not wake it",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-e2e-delegation-halt-");
@@ -1634,12 +1634,15 @@ describe("delegation through a booted brain", () => {
         );
 
         yield* eventually(
-          "the parent to answer the stopped settlement",
+          "the parent to hold the stopped settlement",
           brain.pi.readEntries(parent.threadId),
-          (entries) => replied(entries, "Stop noted.") > 0
+          (entries) => settlementsOf(entries, child).length > 0
         );
 
         const record = yield* resting(brain, child);
+
+        yield* idleIn(brain, parent.threadId);
+
         const entries = yield* brain.pi.readEntries(parent.threadId);
 
         expect({
@@ -1669,7 +1672,7 @@ describe("delegation through a booted brain", () => {
           ],
           settlements: ["stopped"],
           activity: Option.some("stopped"),
-          wakes: 1,
+          wakes: 0,
           slots: [],
         });
       }).pipe(Effect.scoped),

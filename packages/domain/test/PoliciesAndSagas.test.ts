@@ -727,6 +727,7 @@ describe(SettleSubagent, () => {
                 summary: Option.none(),
                 errorDetail: Option.none(),
                 wakesPaused: false,
+                parentStop: Option.none(),
               },
               wake: true,
             },
@@ -2515,6 +2516,7 @@ describe("a settlement note", () => {
               summary: outcome.summary,
               errorDetail: Option.none(),
               wakesPaused: false,
+              parentStop: Option.none(),
             },
           ],
         });

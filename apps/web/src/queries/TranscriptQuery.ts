@@ -1,11 +1,13 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import {
   Cause,
+  Clock,
   Duration,
   Effect,
   Exit,
   Layer,
   Option,
+  Predicate,
   Queue,
   Ref,
   Schema,
@@ -17,6 +19,7 @@ import { Query } from "effect/ui";
 import { BrainAccess } from "./BrainAccess.ts";
 import { BrainHttp } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
+import { ConnectionWake } from "./ConnectionSupervisor.ts";
 import {
   TicketWebSocket,
   UNAUTHORIZED_CLOSE,
@@ -32,11 +35,17 @@ import {
   TranscriptState,
 } from "./TranscriptState.ts";
 import type { TranscriptKey } from "./TranscriptState.ts";
-import { HISTORY_PAGE_LIMIT, TranscriptEvent } from "./TranscriptWire.ts";
+import { HISTORY_PAGE_LIMIT, TranscriptFrame } from "./TranscriptWire.ts";
 
 export const REDIAL_BASE = Duration.seconds(1);
 
 export const REDIAL_CAP = Duration.seconds(30);
+
+export const SILENCE_LIMIT = Duration.seconds(35);
+
+export const PROBE_WINDOW = Duration.millis(2500);
+
+export const PROBE_FRAME = "ping";
 
 export const redialDelay = (failures: number): Duration.Duration =>
   Duration.min(
@@ -62,8 +71,18 @@ export class TranscriptUnavailable extends Schema.TaggedError<TranscriptUnavaila
   }
 ) {}
 
-const decodeEvent = Schema.decodeUnknownOption(
-  Schema.fromJsonString(TranscriptEvent)
+export class TranscriptSocketSilent extends Schema.TaggedError<TranscriptSocketSilent>()(
+  "TranscriptSocketSilent",
+  { reason: Schema.Literals(["no_frames", "probe_unanswered"]) }
+) {}
+
+const wentSilent = (cause: Cause.Cause<unknown>): boolean =>
+  Option.exists(Cause.findErrorOption(cause), (found) =>
+    Predicate.isTagged(found, "TranscriptSocketSilent")
+  );
+
+const decodeFrame = Schema.decodeUnknownOption(
+  Schema.fromJsonString(TranscriptFrame)
 );
 
 const textOf = (data: string | Uint8Array): string =>
@@ -77,38 +96,97 @@ export const transcriptUrlOf = (
     `${target.baseUrl}/api/threads/${encodeURIComponent(key.threadId)}/transcript`
   );
 
-const readFrames = (
+interface Heard {
+  readonly frames: number;
+  readonly at: number;
+}
+
+interface Liveness {
+  readonly probes: Queue.Dequeue<true>;
+  readonly brainAnswers: Effect.Effect<boolean>;
+}
+
+const readFrames = Effect.fnUntraced(function* (
   socket: Socket.Socket,
   signals: Queue.Queue<TranscriptSignal>,
-  failures: Ref.Ref<number>
-) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const reader = yield* socket.reader;
+  failures: Ref.Ref<number>,
+  liveness: Liveness
+) {
+  const reader = yield* socket.reader;
+  const writer = yield* socket.writer;
+  const heard = yield* Ref.make<Heard>({
+    frames: 0,
+    at: yield* Clock.currentTimeMillis,
+  });
 
-      return yield* Effect.forever(
-        Effect.flatMap(reader.pull, (frames) =>
-          Effect.andThen(
-            Ref.set(failures, 0),
-            Queue.offerAll(
-              signals,
-              frames.map((data): TranscriptSignal => ({ _tag: "Frame", data }))
-            )
-          )
-        )
+  const read = Effect.forever(
+    Effect.gen(function* () {
+      const frames = yield* reader.pull;
+      const at = yield* Clock.currentTimeMillis;
+
+      yield* Ref.update(heard, (last) => ({
+        frames: last.frames + frames.length,
+        at,
+      }));
+      yield* Ref.set(failures, 0);
+      yield* Queue.offerAll(
+        signals,
+        frames.map((data): TranscriptSignal => ({ _tag: "Frame", data }))
       );
     })
   );
 
+  const watch = Effect.gen(function* () {
+    while (true) {
+      const { at } = yield* Ref.get(heard);
+      const now = yield* Clock.currentTimeMillis;
+      const left = at + Duration.toMillis(SILENCE_LIMIT) - now;
+
+      if (left <= 0) {
+        return yield* new TranscriptSocketSilent({ reason: "no_frames" });
+      }
+
+      yield* Effect.sleep(Duration.millis(left));
+    }
+  });
+
+  const probe = Effect.gen(function* () {
+    while (true) {
+      yield* Queue.take(liveness.probes);
+
+      const before = yield* Ref.get(heard);
+
+      yield* writer.write(PROBE_FRAME);
+
+      const [answers] = yield* Effect.all(
+        [liveness.brainAnswers, Effect.sleep(PROBE_WINDOW)],
+        { concurrency: 2 }
+      );
+      const after = yield* Ref.get(heard);
+
+      if (answers && after.frames === before.frames) {
+        return yield* new TranscriptSocketSilent({
+          reason: "probe_unanswered",
+        });
+      }
+    }
+  });
+
+  return yield* Effect.raceAllFirst([read, watch, probe]);
+}, Effect.scoped);
+
 const pumpFrames = (
   socket: Socket.Socket,
-  signals: Queue.Queue<TranscriptSignal>
+  signals: Queue.Queue<TranscriptSignal>,
+  liveness: Liveness
 ) =>
   Effect.gen(function* () {
     const failures = yield* Ref.make(0);
 
     while (true) {
-      const exit = yield* Effect.exit(readFrames(socket, signals, failures));
+      const exit = yield* Effect.exit(
+        readFrames(socket, signals, failures, liveness)
+      );
 
       if (Exit.isFailure(exit) && closedUnauthorized(exit.cause)) {
         yield* Effect.logDebug(
@@ -116,6 +194,15 @@ const pumpFrames = (
         );
 
         return;
+      }
+
+      if (Exit.isFailure(exit) && wentSilent(exit.cause)) {
+        yield* Effect.logDebug(
+          "TranscriptQuery: the transcript socket went silent while the brain answers; dialing a replacement",
+          exit
+        );
+
+        continue;
       }
 
       yield* Effect.logDebug(
@@ -141,6 +228,7 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
       const http = yield* BrainHttp;
       const paging = yield* TranscriptPaging;
       const outer = yield* Effect.context<BrainHttp>();
+      const wake = yield* ConnectionWake;
 
       const earlierOf = Effect.fnUntraced(function* (
         target: BrainTarget,
@@ -176,9 +264,13 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
             return [next, next === state ? [] : [next]] as const;
           }
 
-          return Option.match(decodeEvent(textOf(signal.data)), {
+          return Option.match(decodeFrame(textOf(signal.data)), {
             onNone: () => [state, []] as const,
             onSome: (event) => {
+              if (event._tag === "Heartbeat") {
+                return [state, []] as const;
+              }
+
               const next = applyEvent(state, event);
 
               return [next, [next]] as const;
@@ -212,7 +304,17 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
               transcriptUrlOf(target, key)
             ).pipe(Effect.provideContext(sockets));
 
-            yield* Effect.forkScoped(pumpFrames(socket, signals));
+            const probes = yield* Queue.sliding<true>(1);
+
+            yield* Stream.runForEach(wake, () =>
+              Queue.offer(probes, true)
+            ).pipe(Effect.forkScoped);
+            yield* Effect.forkScoped(
+              pumpFrames(socket, signals, {
+                probes,
+                brainAnswers: Effect.isSuccess(http.whoami(target)),
+              })
+            );
 
             return Stream.fromQueue(signals).pipe(
               Stream.mapAccumEffect(() => emptyTranscript(key), step(target))

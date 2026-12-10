@@ -18,6 +18,7 @@ export const TranscriptEvent = Schema.Union([
   Schema.TaggedStruct("Snapshot", { window: TranscriptWindow }),
   Schema.TaggedStruct("Appended", { item: TranscriptItem }),
   Schema.TaggedStruct("Live", { delta: LiveDelta }),
+  Schema.TaggedStruct("Heartbeat", {}),
 ]);
 
 export type TranscriptEvent = typeof TranscriptEvent.Type;

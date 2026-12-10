@@ -21,6 +21,7 @@ import {
   TranscriptStream,
 } from "@cairn/harness/transcript/TranscriptStream";
 import {
+  Context,
   DateTime,
   Duration,
   Effect,
@@ -69,6 +70,13 @@ export const OPENING_RETRY_SPACING = Duration.millis(100);
 export const OPENING_RETRY_TIMES = 100;
 
 export const MODEL_CHANGE_RETRY_TIMES = 10;
+
+export const TranscriptHeartbeat = Context.Reference<Duration.Duration>(
+  "cairn/server/routes/TranscriptRoutes/TranscriptHeartbeat",
+  { defaultValue: () => Duration.seconds(15) }
+);
+
+const HEARTBEAT: TranscriptEvent = { _tag: "Heartbeat" };
 
 export const IMAGE_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/entries\/(?<entryId>\d+)\/images\/(?<index>\d+)$/u;
@@ -226,6 +234,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const pi = yield* PiHarness;
   const transcripts = yield* TranscriptStream;
   const random = yield* SecureRandom.SecureRandom;
+  const heartbeatEvery = yield* TranscriptHeartbeat;
 
   const guardThread = guardThreadWith(access);
 
@@ -324,14 +333,25 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
             Effect.gen(function* () {
               const reader = yield* socket.reader;
               const writer = yield* socket.writer;
-              const pump = transcripts.stream(conversationId).pipe(
+              const beats = Stream.tick(heartbeatEvery).pipe(
+                Stream.drop(1),
+                Stream.as(HEARTBEAT)
+              );
+              const pump = Stream.merge(
+                transcripts.stream(conversationId),
+                beats,
+                { haltStrategy: "left" }
+              ).pipe(
                 Stream.mapEffect((event) => encodeEvent(event)),
                 Stream.runForEach((text) => writer.write(text)),
                 Effect.andThen(
                   writer.write(new Socket.CloseEvent(1000, "done"))
                 )
               );
-              const drain = Effect.forever(reader.pull);
+              const answer = Effect.flatMap(encodeEvent(HEARTBEAT), (text) =>
+                writer.write(text)
+              );
+              const drain = Effect.forever(Effect.andThen(reader.pull, answer));
               const revoked = gate
                 .awaitRevoked(actor.value)
                 .pipe(

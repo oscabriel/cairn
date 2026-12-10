@@ -76,6 +76,15 @@ export const TranscriptEvent = Schema.Union([
 
 export type TranscriptEvent = typeof TranscriptEvent.Type;
 
+export const TranscriptHeartbeat = Schema.TaggedStruct("Heartbeat", {});
+
+export const TranscriptFrame = Schema.Union([
+  ...TranscriptEvent.members,
+  TranscriptHeartbeat,
+]);
+
+export type TranscriptFrame = typeof TranscriptFrame.Type;
+
 export const HISTORY_PAGE_LIMIT = 50;
 
 export const HISTORY_MAX_LIMIT = 200;

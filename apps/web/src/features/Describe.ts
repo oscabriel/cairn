@@ -111,6 +111,8 @@ export const connectionWord = (state: ConnectionState): string =>
 
 const PROBLEM_TEXT: Readonly<Record<ConnectionProblem, string>> = {
   unreachable: "The brain cannot be reached.",
+  no_network:
+    "This device has no network. Cairn connects again as soon as it returns.",
   brain_mismatch: "A different brain answers at this address.",
   unauthenticated: "This device's sign-in expired or was revoked.",
   forbidden:

@@ -463,6 +463,7 @@ describe(ClientSettings, () => {
       followUp: "queue",
       timestampFormat: "clock",
       chatWidth: "wide",
+      sounds: "on",
       composerCollapsed: true,
       fontScale: 1.2,
       thinkingByModel: {},

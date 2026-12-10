@@ -56,6 +56,7 @@ import { shownThreadOf } from "../palette/PaletteItems.ts";
 import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
+import { PageSignals } from "./PageSignals.ts";
 import { ProjectThreadsNoDeps } from "./ProjectThreads.ts";
 import {
   isApplePlatform,
@@ -1105,7 +1106,20 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         h.div
           .key("shell-add-project")
           .class("contents")
-          .children(addProjectSheet)
+          .children(addProjectSheet),
+        h.div
+          .key("shell-page-signals")
+          .class("contents")
+          .children(
+            PageSignals(h, {
+              key: `page-signals:${props.brainId}`,
+              props: {
+                route: props.route,
+                activeProject: Option.map(active, (row) => row.projectId),
+                sounds: props.clientSettings.sounds,
+              },
+            })
+          )
       );
   },
 });

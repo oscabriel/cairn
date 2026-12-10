@@ -26,6 +26,7 @@ import type {
   ChatWidth,
   FollowUpBehaviour,
   SendShortcut,
+  Sounds,
   Theme,
   TimestampFormat,
 } from "../domain/ClientSettings.ts";
@@ -997,6 +998,11 @@ const WIDTHS: ReadonlyArray<readonly [ChatWidth, string]> = [
   ["wide", "Wide"],
 ];
 
+const SOUNDS: ReadonlyArray<readonly [Sounds, string]> = [
+  ["off", "Off"],
+  ["on", "On"],
+];
+
 const FONT_STEP = 0.05;
 
 const textOf = (value: Option.Option<string>): string =>
@@ -1611,6 +1617,14 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
             WIDTHS,
             client.chatWidth,
             (chatWidth) => ({ chatWidth })
+          ),
+          choiceGroup(
+            h,
+            "Sounds",
+            "A short tone when a thread finishes or asks for you while no tab on this device shows it",
+            SOUNDS,
+            client.sounds,
+            (sounds) => ({ sounds })
           ),
           h.div
             .attrs({ role: "group", "aria-label": "Text size" })

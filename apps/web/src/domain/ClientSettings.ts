@@ -30,6 +30,10 @@ export const ChatWidth = Schema.Literals(["comfortable", "wide"]);
 
 export type ChatWidth = typeof ChatWidth.Type;
 
+export const Sounds = Schema.Literals(["off", "on"]);
+
+export type Sounds = typeof Sounds.Type;
+
 export const MIN_FONT_SCALE = 0.85;
 
 export const MAX_FONT_SCALE = 1.3;
@@ -62,6 +66,7 @@ export const Settings = Schema.Struct({
   followUp: FollowUpBehaviour,
   timestampFormat: TimestampFormat,
   chatWidth: ChatWidth,
+  sounds: Sounds,
   composerCollapsed: Schema.Boolean,
   fontScale: FontScale,
   thinkingByModel: ThinkingByModel,
@@ -75,6 +80,7 @@ export const DEFAULT_SETTINGS: Settings = {
   followUp: "queue",
   timestampFormat: "relative",
   chatWidth: "comfortable",
+  sounds: "off",
   composerCollapsed: false,
   fontScale: 1,
   thinkingByModel: {},
@@ -86,6 +92,7 @@ export const StoredSettings = Schema.Struct({
   followUp: Schema.optionalKey(FollowUpBehaviour),
   timestampFormat: Schema.optionalKey(TimestampFormat),
   chatWidth: Schema.optionalKey(ChatWidth),
+  sounds: Schema.optionalKey(Sounds),
   composerCollapsed: Schema.optionalKey(Schema.Boolean),
   fontScale: Schema.optionalKey(FontScale),
   thinkingByModel: Schema.optionalKey(ThinkingByModel),

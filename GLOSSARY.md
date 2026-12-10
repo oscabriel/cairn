@@ -346,9 +346,9 @@ _Avoid_: plugin
 
 **Connection mark**: The chat header's word for a socket that is not live, beside a spinner in the waiting tone: Connecting on the page's first dial, Reconnecting while it dials again or waits to, Catching up while the shell stream brings the page current. Hidden while the page is live. A page whose dials keep failing asks the server which build it serves over plain HTTP and reloads for a new one.
 
-**Presence**: A device telling the brain whether Cairn is on screen and which thread it shows, so a push waits while the user is looking at that thread or one above it.
+**Presence**: Whether a focused, visible Cairn window shows a thread. The service worker (`apps/web/public/sw.js`) asks its windows when a push arrives and shows no notification while one shows the push's own thread (`sourceThreadId`) or its root (the push's tag); the badge still updates. The brain does not track it and sends every push to every pushable device.
 
-**Approval push**: The push for a request waiting on a thread, in the request's own words, one notification per thread; held back while a page shows it, sent late once it has waited a minute unseen, and reminded once 15 minutes after the last push. A subagent's request pushes under its project thread (the root of its lineage), with the root's tag and link and a "<child> asks:" prefix.
+**Approval push**: The push for a request that comes to the user, directly or by escalation, sent at once: "Cairn needs you", or "A subagent needs you" for a subagent's request, naming the request's kind. It is tagged with the root of the thread's lineage, so a project thread and its subagents share one notification that each push replaces. No notification shows while presence finds the requesting thread or its root on screen.
 
 **Needs you**: A thread the user talks to (a folder project's project thread, or the scratch thread this device holds) with a request waiting anywhere in its tree, or a result of its own the user has not seen. A subagent's result reaches its parent, so only its requests count, and they count once, on the root (`ShellSidebarView.needsYouCount`). An archived earlier project thread never counts.
 

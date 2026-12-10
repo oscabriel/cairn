@@ -50,26 +50,74 @@ const showBadge = async (count) => {
   } catch {}
 };
 
+const threadShownAt = (url) => {
+  try {
+    const segments = new URL(url).pathname
+      .split("/")
+      .filter((segment) => segment !== "")
+      .map((segment) => decodeURIComponent(segment));
+
+    return segments.length === 4 && segments[0] === "b" && segments[2] === "t"
+      ? segments[3]
+      : "";
+  } catch {
+    return "";
+  }
+};
+
+const isWatched = async (threadIds) => {
+  if (threadIds.length === 0) {
+    return false;
+  }
+
+  try {
+    const windows = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+
+    return windows.some(
+      (client) =>
+        client.focused === true &&
+        client.visibilityState === "visible" &&
+        threadIds.includes(threadShownAt(client.url))
+    );
+  } catch {
+    return false;
+  }
+};
+
+const nonEmptyString = (value) =>
+  typeof value === "string" && value !== "" ? value : undefined;
+
 self.addEventListener("push", (event) => {
   const data = readPush(event);
 
-  const title =
-    typeof data.title === "string" && data.title !== "" ? data.title : "Cairn";
+  const title = nonEmptyString(data.title) ?? "Cairn";
 
-  const tag =
-    typeof data.tag === "string" && data.tag !== "" ? data.tag : undefined;
+  const tag = nonEmptyString(data.tag);
+
+  const threadIds = [nonEmptyString(data.sourceThreadId), tag].filter(
+    (threadId) => threadId !== undefined
+  );
 
   event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(title, {
-        body: typeof data.body === "string" ? data.body : "",
-        tag,
-        renotify: tag !== undefined,
-        icon: "/icons/icon-192.png",
-        data: { url: pathOf(data.url) },
-      }),
-      showBadge(data.badge),
-    ])
+    (async () => {
+      const watched = await isWatched(threadIds);
+
+      await Promise.all([
+        watched
+          ? undefined
+          : self.registration.showNotification(title, {
+              body: typeof data.body === "string" ? data.body : "",
+              tag,
+              renotify: tag !== undefined,
+              icon: "/icons/icon-192.png",
+              data: { url: pathOf(data.url) },
+            }),
+        showBadge(data.badge),
+      ]);
+    })()
   );
 });
 

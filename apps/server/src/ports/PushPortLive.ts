@@ -156,6 +156,7 @@ export const pushMessageOf = (delivery: PushDelivery): string =>
     ...pushTextOf(delivery.intent),
     kind: delivery.intent._tag,
     threadId: delivery.groupThreadId,
+    sourceThreadId: delivery.intent.threadId,
     tag: delivery.groupThreadId,
     badge: delivery.badge,
   });

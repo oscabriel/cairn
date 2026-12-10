@@ -27,7 +27,11 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
-import { SendShortcut, TimestampFormat } from "../../domain/ClientSettings.ts";
+import {
+  FollowUpBehaviour,
+  SendShortcut,
+  TimestampFormat,
+} from "../../domain/ClientSettings.ts";
 import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
 import {
@@ -200,6 +204,7 @@ export const ThreadViewProps = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
   sendShortcut: SendShortcut,
+  followUp: FollowUpBehaviour,
   timestampFormat: TimestampFormat,
   panel: ThreadPanel,
   keyboardScope: KeyboardScope,
@@ -1365,6 +1370,7 @@ const footerOf = (
                     stopRequested: shown.stopRequested,
                   }),
                   sendShortcut: props.sendShortcut,
+                  followUp: props.followUp,
                   workspaceLabel: workspaceLabel(shown),
                   placeholder: "Write to this thread",
                   history,

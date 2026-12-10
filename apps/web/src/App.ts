@@ -1,7 +1,7 @@
 import { BrainId, ProjectId } from "@cairn/domain/Ids";
 import { Effect, Option, Schema, Stream } from "effect";
 import { Command, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 
 import { DEFAULT_SETTINGS, Settings } from "./domain/ClientSettings.ts";
 import { Navigation } from "./domain/Navigation.ts";
@@ -19,6 +19,7 @@ import {
 import { connectionProblemText, connectionWord } from "./features/Describe.ts";
 import { OnboardingWizardNoDeps } from "./features/onboarding/OnboardingWizard.ts";
 import { ShellFrame, ShellOverlay } from "./features/shell/ShellFrame.ts";
+import { threadKeys } from "./features/shell/ThreadKeys.ts";
 import { ThreadPanel } from "./features/thread/ThreadView.ts";
 import { Banner } from "./kit/Banner.ts";
 import { Button, buttonDefaults } from "./kit/Button.ts";
@@ -432,14 +433,9 @@ export const App = AppDef.make({
   subscriptions: () => [
     navigationChanges,
     connectionChanges,
-    HtmlSubscription.shortcuts([
-      {
-        key: "j",
-        mod: true,
-        message: AppMessage.PressedScratch(),
-        whileTyping: true,
-      },
-    ]),
+    threadKeys<"app", AppMessage>("app", {
+      scratch: () => AppMessage.PressedScratch(),
+    }),
   ],
   view: (h, model) => {
     if (!model.loaded) {

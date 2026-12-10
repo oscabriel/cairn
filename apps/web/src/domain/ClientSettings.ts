@@ -10,9 +10,17 @@ export const Theme = Schema.Literals(["dark", "light"]);
 
 export type Theme = typeof Theme.Type;
 
-export const SendShortcut = Schema.Literals(["enter", "mod-enter"]);
+export const SendShortcut = Schema.Literals([
+  "enter",
+  "mod-enter-multiline",
+  "mod-enter",
+]);
 
 export type SendShortcut = typeof SendShortcut.Type;
+
+export const FollowUpBehaviour = Schema.Literals(["queue", "steer"]);
+
+export type FollowUpBehaviour = typeof FollowUpBehaviour.Type;
 
 export const TimestampFormat = Schema.Literals(["relative", "clock"]);
 
@@ -51,6 +59,7 @@ export const withRememberedThinking = (
 export const Settings = Schema.Struct({
   theme: Theme,
   sendShortcut: SendShortcut,
+  followUp: FollowUpBehaviour,
   timestampFormat: TimestampFormat,
   chatWidth: ChatWidth,
   composerCollapsed: Schema.Boolean,
@@ -63,6 +72,7 @@ export type Settings = typeof Settings.Type;
 export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   sendShortcut: "enter",
+  followUp: "queue",
   timestampFormat: "relative",
   chatWidth: "comfortable",
   composerCollapsed: false,
@@ -73,6 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
 export const StoredSettings = Schema.Struct({
   theme: Schema.optionalKey(Theme),
   sendShortcut: Schema.optionalKey(SendShortcut),
+  followUp: Schema.optionalKey(FollowUpBehaviour),
   timestampFormat: Schema.optionalKey(TimestampFormat),
   chatWidth: Schema.optionalKey(ChatWidth),
   composerCollapsed: Schema.optionalKey(Schema.Boolean),

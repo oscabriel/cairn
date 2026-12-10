@@ -53,6 +53,7 @@ const composerProps = (target: ComposerTarget) =>
     brainId: BRAIN_A,
     target,
     sendShortcut: "enter",
+    followUp: "queue",
     workspaceLabel: "Project checkout",
     placeholder: "Describe the work",
     history: [],
@@ -100,11 +101,21 @@ const COMMANDS = [
 const key = (name: string) =>
   ({
     key: name,
+    code: name,
     shift: false,
     ctrl: false,
     meta: false,
     composing: false,
   }) as const;
+
+const keysFor = (shortcut: "enter" | "mod-enter", working: boolean) =>
+  sendKey({
+    shortcut,
+    followUp: "queue",
+    working,
+    keyboardOpen: false,
+    draft: "",
+  });
 
 const caughtUp = new BrainRequestFailed({
   operation: "submitTurn",
@@ -583,12 +594,12 @@ describe("the composer", () => {
 
     assert.deepStrictEqual(
       [
-        sendKey("enter", true)(enter)?._tag,
-        sendKey("enter", true)(modEnter)?._tag,
-        sendKey("enter", false)(modEnter)?._tag,
-        sendKey("mod-enter", true)(modEnter)?._tag,
-        sendKey("mod-enter", true)(modShiftEnter)?._tag,
-        sendKey("mod-enter", true)(enter)?._tag,
+        keysFor("enter", true)(enter)?._tag,
+        keysFor("enter", true)(modEnter)?._tag,
+        keysFor("enter", false)(modEnter)?._tag,
+        keysFor("mod-enter", true)(modEnter)?._tag,
+        keysFor("mod-enter", true)(modShiftEnter)?._tag,
+        keysFor("mod-enter", true)(enter)?._tag,
       ],
       [
         "PressedSend",

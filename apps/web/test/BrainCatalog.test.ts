@@ -460,6 +460,7 @@ describe(ClientSettings, () => {
     applyClientSettings(root, {
       theme: "light",
       sendShortcut: "mod-enter",
+      followUp: "queue",
       timestampFormat: "clock",
       chatWidth: "wide",
       composerCollapsed: true,

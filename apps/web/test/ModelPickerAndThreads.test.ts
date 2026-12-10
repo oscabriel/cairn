@@ -14,6 +14,7 @@ import { Locator } from "effect/ui/testing";
 import {
   ModelPickerEvents,
   ModelPickerNoDeps,
+  NO_OPEN_REQUEST,
 } from "../src/features/models/ModelPicker.ts";
 import type { ModelPickerProps } from "../src/features/models/ModelPicker.ts";
 import { resolveFallbackModel } from "../src/features/models/ModelResolution.ts";
@@ -113,6 +114,7 @@ const pickerProps = (
   showThinking: true,
   excludeBridge: false,
   allowClear: false,
+  openRequest: NO_OPEN_REQUEST,
   ...fields,
 });
 

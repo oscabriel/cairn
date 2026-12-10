@@ -190,6 +190,20 @@ export const PERMISSION_MODES: ReadonlyArray<PermissionMode> = [
   "full-access",
 ];
 
+export const PICKABLE_MODES: ReadonlyArray<PermissionMode> =
+  PERMISSION_MODES.filter((mode) => mode !== "auto");
+
+const MODE_DESCRIPTION: Readonly<Record<PermissionMode, string>> = {
+  "approval-required": "Reads run; edits, commands and other tools ask first.",
+  "auto-accept-edits":
+    "Reads and edits run; commands and other tools ask first.",
+  auto: "Runs as Accept edits until Auto has a rule of its own.",
+  "full-access": "Every tool runs without asking.",
+};
+
+export const modeDescription = (mode: PermissionMode): string =>
+  MODE_DESCRIPTION[mode];
+
 export const titleOr = (
   title: Option.Option<string>,
   fallback: string

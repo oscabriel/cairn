@@ -52,6 +52,13 @@ import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
 import { ProjectThreadsNoDeps } from "./ProjectThreads.ts";
+import {
+  isApplePlatform,
+  keyTextOf,
+  steppedThreadOf,
+  threadKeys,
+  threadWalkOf,
+} from "./ThreadKeys.ts";
 
 export const ShellOverlay = Schema.Literals([
   "none",
@@ -82,6 +89,8 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   FailedScope: {},
   HeroLaunching: { projectId: ProjectId },
   HeroLaunched: { threadId: ThreadId },
+  SteppedThread: { step: Schema.Finite },
+  JumpedToRow: { index: Schema.Finite },
 });
 
 export type ShellFrameMessage = typeof ShellFrameMessage.Type;
@@ -138,11 +147,8 @@ const ShellFrameDef = Html.component({
   },
 });
 
-export const isApplePlatform = (userAgent: string): boolean =>
-  /Mac|iPhone|iPad|iPod/u.test(userAgent);
-
 export const scratchShortcutHint = (userAgent: string): string =>
-  isApplePlatform(userAgent) ? "Cmd+J" : "Ctrl+J";
+  keyTextOf("scratch", isApplePlatform(userAgent));
 
 const userAgentOf = (): string => globalThis.navigator.userAgent;
 
@@ -306,6 +312,67 @@ const navigate = (path: string) => ShellFrameEvents.Navigate({ path });
 
 const threadPath = (brainId: BrainId, threadId: ThreadId): string =>
   formatRoute(Route.Thread({ brainId, threadId }));
+
+type WalkPick = (
+  walk: ReadonlyArray<ThreadId>,
+  current: Option.Option<ThreadId>
+) => Option.Option<ThreadId>;
+
+const walkTargetOf = (
+  sidebar: Option.Option<ShellSidebar>,
+  route: Route,
+  selected: Option.Option<ProjectId>,
+  pick: WalkPick
+): Option.Option<ThreadId> => {
+  const row = Option.flatMap(sidebar, (shown) =>
+    activeProjectOf(shown, route, selected)
+  );
+  const current = Option.orElse(routeThread(route), () =>
+    Option.flatMap(row, (shown) =>
+      Option.map(shown.projectThread, (thread) => thread.threadId)
+    )
+  );
+
+  return Option.flatMap(row, (shown) => pick(threadWalkOf(shown), current));
+};
+
+const handleSteppedThread = ShellFrameDef.update(
+  "SteppedThread",
+  ($, { step }) =>
+    Option.match(
+      walkTargetOf(
+        sidebarOf($.queries.sidebar),
+        $.props.route,
+        $.model.selectedProject,
+        (walk, current) => steppedThreadOf(walk, current, step)
+      ),
+      {
+        onNone: () => $.model,
+        onSome: (threadId) =>
+          $.evolve({ drawerOpen: false }).emit(
+            navigate(threadPath($.props.brainId, threadId))
+          ),
+      }
+    )
+);
+
+const handleJumpedToRow = ShellFrameDef.update("JumpedToRow", ($, { index }) =>
+  Option.match(
+    walkTargetOf(
+      sidebarOf($.queries.sidebar),
+      $.props.route,
+      $.model.selectedProject,
+      (walk) => Option.fromNullishOr(walk[index])
+    ),
+    {
+      onNone: () => $.model,
+      onSome: (threadId) =>
+        $.evolve({ drawerOpen: false }).emit(
+          navigate(threadPath($.props.brainId, threadId))
+        ),
+    }
+  )
+);
 
 const railBubble = (
   h: Html.H<ShellFrameMessage>,
@@ -498,7 +565,16 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       $.evolve({ heroLaunch: Option.none(), drawerOpen: false }).emit(
         navigate(threadPath($.props.brainId, threadId))
       ),
+    SteppedThread: handleSteppedThread,
+    JumpedToRow: handleJumpedToRow,
   },
+  subscriptions: () => [
+    threadKeys<"shell", ShellFrameMessage>("shell", {
+      "previous-thread": () => ShellFrameMessage.SteppedThread({ step: -1 }),
+      "next-thread": () => ShellFrameMessage.SteppedThread({ step: 1 }),
+      "numbered-thread": (index) => ShellFrameMessage.JumpedToRow({ index }),
+    }),
+  ],
   view: (h, model) => {
     const { props } = h;
     const sidebar = sidebarOf(h.queries.sidebar);
@@ -700,6 +776,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
           brainId: props.brainId,
           threadId,
           sendShortcut: props.clientSettings.sendShortcut,
+          followUp: props.clientSettings.followUp,
           timestampFormat: props.clientSettings.timestampFormat,
           panel: props.panel,
           keyboardScope: "page",
@@ -832,6 +909,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 brainId: props.brainId,
                 threadId,
                 sendShortcut: props.clientSettings.sendShortcut,
+                followUp: props.clientSettings.followUp,
                 timestampFormat: props.clientSettings.timestampFormat,
                 panel: "none",
                 keyboardScope: "overlay",

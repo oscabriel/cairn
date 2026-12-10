@@ -116,6 +116,7 @@ const composerProps = (target: ComposerTarget) =>
     brainId: BRAIN_A,
     target,
     sendShortcut: "enter",
+    followUp: "queue",
     workspaceLabel: "Project checkout",
     placeholder: "Describe the work",
     history: [],

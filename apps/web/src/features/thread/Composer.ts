@@ -10,12 +10,24 @@ import {
   Permissions,
 } from "@cairn/domain/Types";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
-import { Duration, Effect, Match, Option, Schema, Stream } from "effect";
+import {
+  Duration,
+  Effect,
+  Function,
+  Match,
+  Option,
+  Schema,
+  Stream,
+} from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import { Menu as KitMenu } from "effect/ui/kit";
 
-import { SendShortcut } from "../../domain/ClientSettings.ts";
+import {
+  FollowUpBehaviour,
+  SendShortcut,
+} from "../../domain/ClientSettings.ts";
 import {
   Draft,
   DraftStore,
@@ -23,18 +35,29 @@ import {
   parseStoredDraft,
   storedDraftOf,
 } from "../../domain/DraftStore.ts";
+import {
+  isSoftwareEnter,
+  SoftwareKeyboard,
+} from "../../domain/SoftwareKeyboard.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import {
   classNames,
   FEEDBACK_MOTION,
   FOCUS_RING,
   FOCUS_WITHIN_RING,
+  HIT_HEIGHT,
   HIT_TARGET,
   TOUCH_INPUT_TEXT,
   TYPE,
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
+import type { IconName } from "../../kit/Icons.ts";
+import {
+  MENU_POPUP_CLASS,
+  MENU_POSITIONER_CLASS,
+  menuItemClass,
+} from "../../kit/Menu.ts";
 import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import {
   DraftAttachmentCheck,
@@ -58,14 +81,22 @@ import type { PathSearch } from "../../queries/FileQueries.ts";
 import {
   callFailureText,
   commandFailureText,
+  modeDescription,
   modeWord,
   PERMISSION_MODES,
+  PICKABLE_MODES,
 } from "../Describe.ts";
-import { ModelPickerNoDeps } from "../models/ModelPicker.ts";
+import {
+  ModelPickerNoDeps,
+  NO_OPEN_REQUEST,
+  OpenRequest,
+  PickerPart,
+} from "../models/ModelPicker.ts";
 import {
   modelNeededText,
   resolveFallbackModel,
 } from "../models/ModelResolution.ts";
+import { threadKeys } from "../shell/ThreadKeys.ts";
 import {
   ReleaseAttachments,
   StageAttachment,
@@ -159,6 +190,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   RefusedSendAttachments: { attachments: Schema.Array(UnavailableAttachment) },
   FoundProjectThread: { threadId: ThreadId },
   CarriedDraft: { threadId: ThreadId },
+  ChangedKeyboard: { open: Schema.Boolean },
+  PressedPickerKey: { part: PickerPart },
+  ChangedModeMenu: { open: Schema.Boolean, byKey: Schema.Boolean },
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -184,6 +218,7 @@ export const ComposerProps = Schema.Struct({
   brainId: BrainId,
   target: ComposerTarget,
   sendShortcut: SendShortcut,
+  followUp: FollowUpBehaviour,
   workspaceLabel: Schema.String,
   placeholder: Schema.String,
   history: Schema.Array(Schema.String),
@@ -217,6 +252,10 @@ export const ComposerModel = Schema.Struct({
   nextAttachment: Schema.Finite,
   pendingSend: Schema.Option(Schema.Boolean),
   dragging: Schema.Boolean,
+  keyboardOpen: Schema.Boolean,
+  pickerRequest: OpenRequest,
+  modeMenuOpen: Schema.Boolean,
+  modeMenuByKey: Schema.Boolean,
 });
 
 export type ComposerModel = typeof ComposerModel.Type;
@@ -1063,10 +1102,10 @@ const handleMode = ComposerDef.update("PickedMode", ($, { value }) => {
   const { target } = $.props;
 
   if (target._tag === "Hero") {
-    return $.evolve({ heroMode: picked.value });
+    return $.evolve({ heroMode: picked.value, modeMenuOpen: false });
   }
 
-  return $.evolve({ error: Option.none() }).run(
+  return $.evolve({ error: Option.none(), modeMenuOpen: false }).run(
     CairnUi.SetPermissions.make({
       input: {
         threadId: target.threadId,
@@ -1140,6 +1179,10 @@ interface PressedKey {
   readonly composing: boolean;
 }
 
+interface SendPress extends PressedKey {
+  readonly code: string;
+}
+
 const PICK_KEYS: ReadonlySet<string> = new Set(["Enter", "Tab"]);
 
 const MENU_KEYS: Readonly<Record<string, (index: number) => ComposerMessage>> =
@@ -1164,32 +1207,49 @@ export const menuKey = (
     ? undefined
     : MENU_KEYS[key.key]?.(highlighted);
 
+export interface SendKeyContext {
+  readonly shortcut: SendShortcut;
+  readonly followUp: FollowUpBehaviour;
+  readonly working: boolean;
+  readonly keyboardOpen: boolean;
+  readonly draft: string;
+}
+
+export const requiresMod = (shortcut: SendShortcut, draft: string): boolean =>
+  shortcut === "mod-enter" ||
+  (shortcut === "mod-enter-multiline" && /[\r\n]/u.test(draft));
+
+const sendMessage = (
+  context: SendKeyContext,
+  alternate: boolean
+): ComposerMessage => {
+  if (!context.working) {
+    return ComposerMessage.PressedSend();
+  }
+
+  return alternate === (context.followUp === "steer")
+    ? ComposerMessage.PressedSend()
+    : ComposerMessage.PressedSteer();
+};
+
 export const sendKey =
-  (shortcut: SendShortcut, working: boolean) =>
-  (key: PressedKey): ComposerMessage | undefined => {
+  (context: SendKeyContext) =>
+  (key: SendPress): ComposerMessage | undefined => {
     if (key.key !== "Enter" || key.composing) {
       return undefined;
     }
 
     const mod = key.ctrl || key.meta;
 
-    if (shortcut === "enter") {
-      if (key.shift) {
-        return undefined;
-      }
-
-      return working && mod
-        ? ComposerMessage.PressedSteer()
-        : ComposerMessage.PressedSend();
-    }
-
-    if (!mod) {
+    if (!mod && isSoftwareEnter(context.keyboardOpen, key.code)) {
       return undefined;
     }
 
-    return working && key.shift
-      ? ComposerMessage.PressedSteer()
-      : ComposerMessage.PressedSend();
+    if (requiresMod(context.shortcut, context.draft)) {
+      return mod ? sendMessage(context, key.shift) : undefined;
+    }
+
+    return key.shift ? undefined : sendMessage(context, mod);
   };
 
 export const recalledIndex = (
@@ -1265,6 +1325,26 @@ const draftLoad = (scope: string) =>
     )
   );
 
+const keyboardChanges = Subscription.make(
+  "software-keyboard",
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const changes = yield* SoftwareKeyboard;
+
+      return changes.pipe(
+        Stream.map((open) => ComposerMessage.ChangedKeyboard({ open }))
+      );
+    })
+  )
+);
+
+const pickerKeys = threadKeys<"composer", ComposerMessage>("composer", {
+  "model-picker": () => ComposerMessage.PressedPickerKey({ part: "models" }),
+  thinking: () => ComposerMessage.PressedPickerKey({ part: "thinking" }),
+  "permission-mode": () =>
+    ComposerMessage.ChangedModeMenu({ open: true, byKey: true }),
+});
+
 const draftSave = (scope: string, model: ComposerModel) =>
   Subscription.make(
     "draft-save",
@@ -1290,28 +1370,49 @@ const draftSave = (scope: string, model: ComposerModel) =>
   );
 
 const modesUnder = (ceiling: PermissionMode): ReadonlyArray<PermissionMode> =>
-  PERMISSION_MODES.slice(0, PERMISSION_MODES.indexOf(ceiling) + 1);
+  PICKABLE_MODES.filter(
+    (mode) =>
+      PERMISSION_MODES.indexOf(mode) <= PERMISSION_MODES.indexOf(ceiling)
+  );
 
-const SHORTCUT_HINT: Readonly<Record<SendShortcut, string>> = {
-  enter: "Enter sends, Shift+Enter breaks the line",
-  "mod-enter": "Ctrl+Enter or Cmd+Enter sends",
-};
+const MOD_ENTER = "Ctrl+Enter or Cmd+Enter";
 
-const WORKING_HINT: Readonly<Record<SendShortcut, string>> = {
-  enter:
-    "Enter queues for when this turn ends, Ctrl+Enter or Cmd+Enter steers now, Shift+Enter breaks the line",
-  "mod-enter":
-    "Ctrl+Enter or Cmd+Enter queues for when this turn ends, adding Shift steers now",
-};
+const MOD_SHIFT_ENTER = "Ctrl+Shift+Enter or Cmd+Shift+Enter";
 
-const QUEUE_KEY: Readonly<Record<SendShortcut, string>> = {
-  enter: "Enter",
-  "mod-enter": "Ctrl+Enter or Cmd+Enter",
-};
+export interface SendKeys {
+  readonly primary: string;
+  readonly alternate: string;
+  readonly breaksLine: string;
+}
 
-const STEER_KEY: Readonly<Record<SendShortcut, string>> = {
-  enter: "Ctrl+Enter or Cmd+Enter",
-  "mod-enter": "Ctrl+Shift+Enter or Cmd+Shift+Enter",
+export const sendKeysOf = (context: SendKeyContext): SendKeys =>
+  requiresMod(context.shortcut, context.draft)
+    ? { primary: MOD_ENTER, alternate: MOD_SHIFT_ENTER, breaksLine: "Enter" }
+    : { primary: "Enter", alternate: MOD_ENTER, breaksLine: "Shift+Enter" };
+
+const QUEUE_WORDS = "queues for when this turn ends";
+
+const STEER_WORDS = "steers now";
+
+export const sendHint = (context: SendKeyContext): string => {
+  if (context.keyboardOpen) {
+    return context.working
+      ? `Return breaks the line; the ${context.followUp === "steer" ? "Steer" : "Queue"} button sends`
+      : "Return breaks the line; the Send button sends";
+  }
+
+  const keys = sendKeysOf(context);
+
+  if (!context.working) {
+    return `${keys.primary} sends, ${keys.breaksLine} breaks the line`;
+  }
+
+  const [first, second] =
+    context.followUp === "steer"
+      ? [STEER_WORDS, QUEUE_WORDS]
+      : [QUEUE_WORDS, STEER_WORDS];
+
+  return `${keys.primary} ${first}, ${keys.alternate} ${second}, ${keys.breaksLine} breaks the line`;
 };
 
 const attachButton = (h: Html.H<ComposerMessage>, scope: string) =>
@@ -1444,31 +1545,51 @@ interface SendActionsInput {
   readonly steer: boolean;
   readonly stopping: boolean;
   readonly stopRequested: boolean;
-  readonly shortcut: SendShortcut;
+  readonly keys: SendKeys;
+  readonly followUp: FollowUpBehaviour;
 }
 
+const followUpButton = (
+  h: Html.H<ComposerMessage>,
+  input: SendActionsInput,
+  steers: boolean
+) => {
+  const primary = steers === (input.followUp === "steer");
+  const key = primary ? input.keys.primary : input.keys.alternate;
+  const busy = input.sending || input.waiting;
+
+  return Button(
+    h,
+    {
+      ...buttonDefaults<ComposerMessage>(),
+      size: "small",
+      variant: primary ? "primary" : "secondary",
+      isBusy: busy && input.steer === steers,
+      isDisabled: busy || (!steers && input.blocked),
+      onPress: Option.some(
+        steers ? ComposerMessage.PressedSteer() : ComposerMessage.PressedSend()
+      ),
+      label: Option.some(
+        steers
+          ? `Steer: send now, between the model's steps (${key})`
+          : `Queue: send when this turn ends (${key})`
+      ),
+    },
+    steers ? [Icon(h, "CornerDownLeft", "small"), "Steer"] : ["Queue"]
+  );
+};
+
 const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
-  const { hasDraft, sending, shortcut, steer, waiting, working } = input;
+  const { hasDraft, sending, steer, waiting, working } = input;
+  const steersFirst = input.followUp === "steer";
 
   return h.div.class("flex shrink-0 items-center gap-1.5").children(
     working &&
-      hasDraft &&
-      Button(
-        h,
-        {
-          ...buttonDefaults<ComposerMessage>(),
-          size: "small",
-          variant: "secondary",
-          isBusy: (sending || waiting) && steer,
-          isDisabled: sending || waiting,
-          onPress: Option.some(ComposerMessage.PressedSteer()),
-          label: Option.some(
-            `Steer: send now, between the model's steps (${STEER_KEY[shortcut]})`
-          ),
-        },
-        [Icon(h, "CornerDownLeft", "small"), "Steer"]
-      ),
-    (!working || hasDraft) &&
+      hasDraft && [
+        followUpButton(h, input, !steersFirst),
+        followUpButton(h, input, steersFirst),
+      ],
+    !working &&
       Button(
         h,
         {
@@ -1478,13 +1599,8 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
           isBusy: (sending || waiting) && !steer,
           isDisabled: !hasDraft || input.blocked || sending || waiting,
           onPress: Option.some(ComposerMessage.PressedSend()),
-          label: working
-            ? Option.some(
-                `Queue: send when this turn ends (${QUEUE_KEY[shortcut]})`
-              )
-            : Option.none(),
         },
-        [working ? "Queue" : "Send"]
+        ["Send"]
       ),
     working &&
       Button(
@@ -1500,6 +1616,128 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
         [Icon(h, "Square", "small"), "Stop"]
       )
   );
+};
+
+interface ModeMenuInput {
+  readonly scope: string;
+  readonly mode: PermissionMode;
+  readonly modes: ReadonlyArray<PermissionMode>;
+  readonly open: boolean;
+  readonly byKey: boolean;
+}
+
+export const modeChoicesOf = (
+  mode: PermissionMode,
+  pickable: ReadonlyArray<PermissionMode>
+): ReadonlyArray<{
+  readonly mode: PermissionMode;
+  readonly pickable: boolean;
+}> =>
+  pickable.includes(mode)
+    ? pickable.map((each) => ({ mode: each, pickable: true }))
+    : [
+        { mode, pickable: false },
+        ...pickable.map((each) => ({ mode: each, pickable: true })),
+      ];
+
+const MODE_ICON: Readonly<Record<PermissionMode, IconName>> = {
+  "approval-required": "Lock",
+  "auto-accept-edits": "PenLine",
+  auto: "ShieldCheck",
+  "full-access": "LockOpen",
+};
+
+const modeMenu = (h: Html.H<ComposerMessage>, input: ModeMenuInput) => {
+  const choices = modeChoicesOf(input.mode, input.modes);
+
+  return KitMenu(h, {
+    key: `mode:${input.scope}`,
+    props: {
+      open: input.open,
+      items: choices.map((choice) => ({
+        value: choice.mode,
+        label: modeWord(choice.mode),
+        disabled: !choice.pickable,
+      })),
+      side: "top",
+      align: "start",
+      ...(input.byKey ? { openMethod: "keyboard" as const } : {}),
+    },
+    onEmit: {
+      RequestedOpen: () =>
+        ComposerMessage.ChangedModeMenu({ open: true, byKey: false }),
+      RequestedClose: () =>
+        ComposerMessage.ChangedModeMenu({ open: false, byKey: false }),
+      Picked: ({ value }) => ComposerMessage.PickedMode({ value }),
+      Highlighted: Function.constUndefined,
+      RequestedQuery: Function.constUndefined,
+      Settled: Function.constUndefined,
+    },
+    view: (menu) =>
+      h.div.class("contents").children(
+        menu
+          .trigger({
+            element: h.button.attrs({
+              type: "button",
+              "data-slot": "permission-mode",
+              "aria-label": `Permission mode: ${modeWord(input.mode)}`,
+              title: modeDescription(input.mode),
+            }),
+          })
+          .class(
+            classNames(
+              "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-small) px-1.5 text-ink-2 hover:bg-select-1 hover:text-ink-1 data-popup-open:bg-select-2 data-popup-open:text-ink-1",
+              TYPE.small,
+              WEIGHT_MEDIUM,
+              FOCUS_RING,
+              FEEDBACK_MOTION,
+              HIT_HEIGHT
+            )
+          )
+          .children(
+            Icon(h, MODE_ICON[input.mode], "small"),
+            h.span.children(modeWord(input.mode)),
+            Icon(h, "ChevronDown", "small")
+          ),
+        menu
+          .positioner(h.div)
+          .class(MENU_POSITIONER_CLASS)
+          .children(
+            menu
+              .popup(h.div)
+              .attrs({
+                "data-slot": "permission-menu",
+                "aria-label": "Permission mode",
+              })
+              .class(MENU_POPUP_CLASS, "w-[min(20rem,calc(100vw-2rem))]")
+              .children(
+                choices.map((choice) =>
+                  menu
+                    .item({ element: h.div, value: choice.mode })
+                    .attr(
+                      "aria-current",
+                      choice.mode === input.mode ? "true" : undefined
+                    )
+                    .class(menuItemClass(false), "items-start")
+                    .children(
+                      h.span
+                        .class("flex min-w-0 flex-1 flex-col gap-0.5")
+                        .children(
+                          h.span
+                            .class("text-ink-1", WEIGHT_MEDIUM)
+                            .children(modeWord(choice.mode)),
+                          h.span
+                            .attr("data-slot", "mode-description")
+                            .class("text-ink-3", TYPE.small)
+                            .children(modeDescription(choice.mode))
+                        ),
+                      choice.mode === input.mode && Icon(h, "Check", "small")
+                    )
+                )
+              )
+          )
+      ),
+  });
 };
 
 export const ComposerNoDeps = ComposerDef.make({
@@ -1522,6 +1760,10 @@ export const ComposerNoDeps = ComposerDef.make({
     nextAttachment: 0,
     pendingSend: Option.none(),
     dragging: false,
+    keyboardOpen: false,
+    pickerRequest: NO_OPEN_REQUEST,
+    modeMenuOpen: false,
+    modeMenuByKey: false,
   }),
   update: {
     UpdatedDraft: ($, { text, caret }) =>
@@ -1575,11 +1817,23 @@ export const ComposerNoDeps = ComposerDef.make({
     FailedSend: handleFailedSend,
     SucceededChange: ($) => $.model,
     FailedChange: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    ChangedKeyboard: ($, { open }) => $.evolve({ keyboardOpen: open }),
+    PressedPickerKey: ($, { part }) =>
+      $.evolve({
+        pickerRequest: { count: $.model.pickerRequest.count + 1, part },
+      }),
+    ChangedModeMenu: ($, { open, byKey }) =>
+      $.evolve({ modeMenuOpen: open, modeMenuByKey: open && byKey }),
   },
   subscriptions: ($) => {
     const scope = composerScope($.props.target);
 
-    return [draftLoad(scope), $.model.restored && draftSave(scope, $.model)];
+    return [
+      draftLoad(scope),
+      $.model.restored && draftSave(scope, $.model),
+      keyboardChanges,
+      pickerKeys,
+    ];
   },
   view: (h, model) => {
     const { target } = h.props;
@@ -1592,7 +1846,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const modes =
       target._tag === "Thread"
         ? modesUnder(target.modeCeiling)
-        : PERMISSION_MODES;
+        : PICKABLE_MODES;
     const working = target._tag === "Thread" && target.working;
     const choice = modelChoiceOf(
       target,
@@ -1605,9 +1859,15 @@ export const ComposerNoDeps = ComposerDef.make({
     const menuOpen = menu._tag !== "Closed";
     const menuRows = menuRowCount(menu);
     const highlighted = wrappedIndex(model.highlighted, menuRows);
-    const onSendKey = sendKey(h.props.sendShortcut, working);
+    const sendContext: SendKeyContext = {
+      shortcut: h.props.sendShortcut,
+      followUp: h.props.followUp,
+      working,
+      keyboardOpen: model.keyboardOpen,
+      draft: model.draft,
+    };
+    const onSendKey = sendKey(sendContext);
     const hasDraft = hasContent(model);
-    const shortcut = h.props.sendShortcut;
     const waiting = Option.isSome(model.pendingSend);
 
     return h.form
@@ -1723,46 +1983,19 @@ export const ComposerNoDeps = ComposerDef.make({
                   showThinking: true,
                   excludeBridge: false,
                   allowClear: false,
+                  openRequest: model.pickerRequest,
                 },
                 onEmit: {
                   Selected: ({ spec }) => ComposerMessage.PickedModel({ spec }),
                 },
               }),
-              h.label
-                .class(
-                  classNames(
-                    "inline-flex h-7 shrink-0 items-center gap-1 rounded-(--radius-small) px-1.5 text-ink-2 hover:bg-select-1 hover:text-ink-1",
-                    TYPE.small,
-                    WEIGHT_MEDIUM,
-                    FEEDBACK_MOTION
-                  )
-                )
-                .children(
-                  Icon(h, "LockOpen", "small"),
-                  h.select
-                    .attrs({ "aria-label": "Permission mode", name: "mode" })
-                    .class(
-                      classNames(
-                        "cursor-pointer bg-transparent pr-1 text-ink-2 outline-none hover:text-ink-1",
-                        TYPE.small,
-                        FOCUS_RING
-                      )
-                    )
-                    .value(mode)
-                    .on("change", ({ value }) =>
-                      ComposerMessage.PickedMode({ value })
-                    )
-                    .children(
-                      modes.map((option) =>
-                        h.option
-                          .key(option)
-                          .attr("value", option)
-                          .selected(option === mode)
-                          .class("bg-surface-overlay text-ink-1")
-                          .children(modeWord(option))
-                      )
-                    )
-                ),
+              modeMenu(h, {
+                scope,
+                mode,
+                modes,
+                open: model.modeMenuOpen,
+                byKey: model.modeMenuByKey,
+              }),
               h.span
                 .attr("data-slot", "workspace-label")
                 .class(
@@ -1777,9 +2010,7 @@ export const ComposerNoDeps = ComposerDef.make({
             h.span
               .attr("id", hintId)
               .class("sr-only")
-              .children(
-                working ? WORKING_HINT[shortcut] : SHORTCUT_HINT[shortcut]
-              ),
+              .children(sendHint(sendContext)),
             sendActions(h, {
               working,
               hasDraft,
@@ -1789,7 +2020,8 @@ export const ComposerNoDeps = ComposerDef.make({
               steer: model.steer,
               stopping,
               stopRequested: target._tag === "Thread" && target.stopRequested,
-              shortcut,
+              keys: sendKeysOf(sendContext),
+              followUp: h.props.followUp,
             })
           ),
         needsModel &&

@@ -1,9 +1,9 @@
 import { BRAIN_KEY } from "@cairn/domain/Ids";
 import { ModelSpec, ThinkingLevel } from "@cairn/domain/Types";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
-import { Option, Schema } from "effect";
+import { Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import type { View } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
@@ -39,6 +39,19 @@ import type { ParsedModelSpec } from "./ModelSpecDisplay.ts";
 
 export const ModelPickerPlacement = Schema.Literals(["up", "down"]);
 
+export const PickerPart = Schema.Literals(["models", "thinking"]);
+
+export type PickerPart = typeof PickerPart.Type;
+
+export const OpenRequest = Schema.Struct({
+  count: Schema.Finite,
+  part: PickerPart,
+});
+
+export type OpenRequest = typeof OpenRequest.Type;
+
+export const NO_OPEN_REQUEST: OpenRequest = { count: 0, part: "models" };
+
 export const ModelPickerProps = Schema.Struct({
   selected: Schema.Option(Schema.String),
   fallbackLabel: Schema.String,
@@ -47,6 +60,7 @@ export const ModelPickerProps = Schema.Struct({
   showThinking: Schema.Boolean,
   excludeBridge: Schema.Boolean,
   allowClear: Schema.Boolean,
+  openRequest: OpenRequest,
 });
 
 export type ModelPickerProps = typeof ModelPickerProps.Type;
@@ -63,6 +77,7 @@ export type ModelPickerModel = typeof ModelPickerModel.Type;
 
 export const ModelPickerMessage = UiSchema.TaggedEnum({
   Toggled: {},
+  RequestedOpen: { part: PickerPart },
   Closed: {},
   PressedEscape: {},
   PickedTab: { tab: Schema.String },
@@ -105,6 +120,8 @@ const SearchField = Html.ref("ModelPicker.search", "input");
 const Trigger = Html.ref("ModelPicker.trigger", "button");
 
 const HighlightedOption = Html.ref("ModelPicker.highlighted", "button");
+
+const ThinkingChoice = Html.ref("ModelPicker.thinking", "button");
 
 const THINKING_CHOICES: ReadonlyArray<ThinkingLevel> = [
   "off",
@@ -259,6 +276,20 @@ const CLOSED = {
   problem: Option.none<string>(),
 };
 
+const providerStep = (key: string): ModelPickerMessage | undefined => {
+  switch (key) {
+    case "ArrowDown": {
+      return ModelPickerMessage.MovedTab({ step: 1 });
+    }
+    case "ArrowUp": {
+      return ModelPickerMessage.MovedTab({ step: -1 });
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
 const pickerKey = (key: {
   readonly key: string;
   readonly shift: boolean;
@@ -266,7 +297,15 @@ const pickerKey = (key: {
   readonly meta: boolean;
   readonly composing: boolean;
 }): ModelPickerMessage | undefined => {
-  if (key.composing || key.ctrl || key.meta) {
+  if (key.composing) {
+    return undefined;
+  }
+
+  if (key.ctrl !== key.meta && key.shift) {
+    return providerStep(key.key);
+  }
+
+  if (key.ctrl || key.meta) {
     return undefined;
   }
 
@@ -348,6 +387,25 @@ const handlePickedHighlighted = ModelPickerDef.update(
   }
 );
 
+const handleRequestedOpen = ModelPickerDef.update(
+  "RequestedOpen",
+  ($, { part }) => {
+    const opened = $.model.open
+      ? $
+      : $.evolve({ ...CLOSED, open: true, tab: Option.none() });
+    const thinking =
+      part === "thinking" &&
+      $.props.showThinking &&
+      Option.isSome($.props.selected);
+
+    return opened.run(
+      thinking
+        ? HtmlCommand.focus(ThinkingChoice, () => Component.noop)
+        : HtmlCommand.focus(SearchField, () => Component.noop)
+    );
+  }
+);
+
 export const ModelPickerNoDeps = ModelPickerDef.make({
   init: () => ({ ...CLOSED, tab: Option.none() }),
   update: {
@@ -357,6 +415,7 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
         : $.evolve({ ...CLOSED, open: true, tab: Option.none() }).run(
             HtmlCommand.focus(SearchField, () => Component.noop)
           ),
+    RequestedOpen: handleRequestedOpen,
     Closed: ($) => $.evolve(CLOSED),
     PressedEscape: ($) =>
       $.evolve(CLOSED).run(HtmlCommand.focus(Trigger, () => Component.noop)),
@@ -377,7 +436,7 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
 
       return next === undefined
         ? $.model
-        : $.evolve({ tab: Option.some(next), highlighted: -1 });
+        : $.evolve({ tab: Option.some(next), query: "", highlighted: -1 });
     },
     UpdatedQuery: ($, { text }) => $.evolve({ query: text, highlighted: -1 }),
     MovedHighlight: ($, { step }) => {
@@ -458,6 +517,14 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
     FailedFavorite: ($, { reason }) =>
       $.evolve({ problem: Option.some(reason) }),
   },
+  subscriptions: ({ props }) => [
+    props.openRequest.count > 0 &&
+      Subscription.make("open-request", props.openRequest.count, () =>
+        Stream.make(
+          ModelPickerMessage.RequestedOpen({ part: props.openRequest.part })
+        )
+      ),
+  ],
   view: (h, model) => {
     const { props } = h;
     const settings = settingsOf(h.queries.settings);
@@ -843,9 +910,9 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
                   .children(
                     THINKING_CHOICES.map((level) => {
                       const pressed = currentThinking === level;
+                      const choice = h.button.key(level);
 
-                      return h.button
-                        .key(level)
+                      return (pressed ? choice.ref(ThinkingChoice) : choice)
                         .attrs({
                           type: "button",
                           "aria-pressed": pressed ? "true" : "false",

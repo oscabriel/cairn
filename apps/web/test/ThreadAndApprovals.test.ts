@@ -81,6 +81,7 @@ const threadProps = {
   brainId: BRAIN_A,
   threadId: THREAD,
   sendShortcut: "enter",
+  followUp: "queue",
   timestampFormat: "relative",
   panel: "none",
   keyboardScope: "page",

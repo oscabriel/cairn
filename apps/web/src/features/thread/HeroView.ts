@@ -81,6 +81,7 @@ export const HeroViewNoDeps = Html.component({
             brainId: h.props.brainId,
             target: ComposerTarget.Hero({ projectId: h.props.projectId }),
             sendShortcut: h.props.sendShortcut,
+            followUp: "queue",
             workspaceLabel: "Project checkout",
             placeholder: "Describe the work",
             history: [],

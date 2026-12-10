@@ -23,6 +23,7 @@ import { Html } from "effect/ui/html";
 import { formatPairingUri } from "../domain/BrainCatalog.ts";
 import type {
   ChatWidth,
+  FollowUpBehaviour,
   SendShortcut,
   Theme,
   TimestampFormat,
@@ -39,9 +40,13 @@ import {
   NO_SETTINGS_CHANGE,
   timeText,
 } from "../features/Describe.ts";
-import { ModelPickerNoDeps } from "../features/models/ModelPicker.ts";
+import {
+  ModelPickerNoDeps,
+  NO_OPEN_REQUEST,
+} from "../features/models/ModelPicker.ts";
 import { parseModelSpec } from "../features/models/ModelSpecDisplay.ts";
 import { ProviderConnectFormNoDeps } from "../features/providers/ProviderConnectForm.ts";
+import { isApplePlatform, keyList } from "../features/shell/ThreadKeys.ts";
 import { StatusBadge } from "../kit/Badge.ts";
 import type { Status } from "../kit/Badge.ts";
 import { Button, buttonDefaults } from "../kit/Button.ts";
@@ -951,7 +956,13 @@ const THEMES: ReadonlyArray<readonly [Theme, string]> = [
 
 const SHORTCUTS: ReadonlyArray<readonly [SendShortcut, string]> = [
   ["enter", "Enter"],
-  ["mod-enter", "Ctrl or Cmd+Enter"],
+  ["mod-enter-multiline", "Ctrl/Cmd+Enter when multi-line"],
+  ["mod-enter", "Ctrl/Cmd+Enter"],
+];
+
+const FOLLOW_UPS: ReadonlyArray<readonly [FollowUpBehaviour, string]> = [
+  ["queue", "Queue"],
+  ["steer", "Steer"],
 ];
 
 const TIMESTAMPS: ReadonlyArray<readonly [TimestampFormat, string]> = [
@@ -986,6 +997,7 @@ const NAV_ITEMS: ReadonlyArray<{
   { id: "settings-peers", label: "Peer brains", icon: "Globe" },
   { id: "settings-brain", label: "Brain settings", icon: "Brain" },
   { id: "settings-browser", label: "This browser", icon: "Settings" },
+  { id: "settings-keyboard", label: "Keyboard", icon: "CornerDownLeft" },
 ];
 
 const brainModelRow = (
@@ -1021,6 +1033,7 @@ const brainModelRow = (
           showThinking: false,
           excludeBridge,
           allowClear: true,
+          openRequest: NO_OPEN_REQUEST,
         },
         onEmit: {
           Selected: ({ spec }) =>
@@ -1511,10 +1524,18 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
           choiceGroup(
             h,
             "Send with",
-            "Keyboard shortcut to send from the composer",
+            "Keyboard shortcut to send from the composer. On a phone, Return breaks the line and the Send button sends.",
             SHORTCUTS,
             client.sendShortcut,
             (sendShortcut) => ({ sendShortcut })
+          ),
+          choiceGroup(
+            h,
+            "While a turn runs",
+            "What sending does while the thread works; the other shortcut does the other",
+            FOLLOW_UPS,
+            client.followUp,
+            (followUp) => ({ followUp })
           ),
           choiceGroup(
             h,
@@ -1581,6 +1602,18 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         )
       );
 
+    const keyboardSection = h.section
+      .attrs({ id: "settings-keyboard", "aria-label": "Keyboard" })
+      .class(sectionClass)
+      .children(
+        sectionHeader(
+          h,
+          "Keyboard",
+          "Shortcuts for threads and the composer. A browser can keep some of them for its own tabs."
+        ),
+        keyList(h, isApplePlatform(globalThis.navigator.userAgent))
+      );
+
     return h.main
       .attrs({ "data-slot": "settings-page", "aria-label": "Settings" })
       .class("flex min-h-0 flex-1 overflow-hidden")
@@ -1641,7 +1674,8 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                 devices,
                 peers,
                 brain,
-                clientSection
+                clientSection,
+                keyboardSection
               )
           ),
         Sheet(h, {

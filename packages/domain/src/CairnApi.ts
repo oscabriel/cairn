@@ -30,6 +30,7 @@ export class CairnApi extends Domain.Api(
       "SetFavoriteModel",
       "UnlinkExecutor",
       "SetAllowedOrigins",
+      "RemoveAlwaysAllowedTool",
       "SetEnabledModels",
       "DisconnectProvider",
       "RenameDevice",

@@ -161,6 +161,7 @@ export class SettingsView extends Domain.View(
         favoriteModels: [],
         executor: Option.none(),
         allowedOrigins: [],
+        alwaysAllowedTools: [],
       },
       providers: [],
       devices: [],
@@ -225,6 +226,22 @@ export class SettingsView extends Domain.View(
       AllowedOriginsUpdated: (view, event, { envelope, source }) => ({
         ...view,
         settings: evolveSettings.AllowedOriginsUpdated(
+          view.settings,
+          event,
+          at(envelope, source.id)
+        ),
+      }),
+      AlwaysAllowedToolAdded: (view, event, { envelope, source }) => ({
+        ...view,
+        settings: evolveSettings.AlwaysAllowedToolAdded(
+          view.settings,
+          event,
+          at(envelope, source.id)
+        ),
+      }),
+      AlwaysAllowedToolRemoved: (view, event, { envelope, source }) => ({
+        ...view,
+        settings: evolveSettings.AlwaysAllowedToolRemoved(
           view.settings,
           event,
           at(envelope, source.id)
@@ -319,7 +336,7 @@ export class SettingsView extends Domain.View(
   },
   {
     description:
-      "This brain's settings page: its identity, title and judge models, last used model, favorite models, default budget, bridge cap, Executor link and allowed origins; its providers with their non-secret metadata and enabled models; its paired and revoked devices; and its linked and unlinked peer brains.",
+      "This brain's settings page: its identity, title and judge models, last used model, favorite models, default budget, bridge cap, Executor link, allowed origins and always allowed tools; its providers with their non-secret metadata and enabled models; its paired and revoked devices; and its linked and unlinked peer brains.",
   }
 ) {}
 

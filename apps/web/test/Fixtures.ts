@@ -219,6 +219,7 @@ export const brainSettings = (
     favoriteModels: [],
     executor: Option.none(),
     allowedOrigins: [],
+    alwaysAllowedTools: [],
     ...fields,
   },
   providers,

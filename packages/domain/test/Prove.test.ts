@@ -90,6 +90,7 @@ const settingsVerdicts = {
   LinkExecutor: "NotTranslated",
   UnlinkExecutor: "Bounded",
   SetAllowedOrigins: "NotTranslated",
+  RemoveAlwaysAllowedTool: "Bounded",
 };
 
 describe("Prove.report on the aggregates", () => {

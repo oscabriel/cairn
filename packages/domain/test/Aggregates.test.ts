@@ -1717,6 +1717,7 @@ describe(Settings, () => {
         favoriteModels: [],
         executor: null,
         allowedOrigins: [],
+        alwaysAllowedTools: [],
       },
       recorded: Option.some(OPUS),
     });

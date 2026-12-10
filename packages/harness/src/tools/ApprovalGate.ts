@@ -4,6 +4,7 @@ import type {
   ApprovalSignalRequest,
 } from "@cairn/domain/Ports";
 import { DisplayText, ToolName } from "@cairn/domain/Types";
+import type { ToolGateDecision } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
@@ -372,6 +373,9 @@ const atMostOnceWrap = (name: string): Wrap => ({
   wrap: atMostOnce,
 });
 
+const decisionForThread = (decision: ToolGateDecision): GateDecision =>
+  decision === "accept_always" ? "accept_for_thread" : decision;
+
 export const signalValueOf = (
   request: ApprovalSignalRequest
 ): Option.Option<ApprovalAnswered> => {
@@ -388,7 +392,7 @@ export const signalValueOf = (
   switch (signal.answer._tag) {
     case "tool_gate": {
       return Option.some({
-        decision: signal.answer.decision,
+        decision: decisionForThread(signal.answer.decision),
         note: Option.getOrNull(signal.answer.note),
       });
     }

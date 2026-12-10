@@ -501,6 +501,13 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
         ),
         choice(
           h,
+          "Always allow",
+          ApprovalCardMessage.ClickedToolGate({ decision: "accept_always" }),
+          "secondary",
+          idle
+        ),
+        choice(
+          h,
           "Allow for this thread",
           ApprovalCardMessage.ClickedToolGate({
             decision: "accept_for_thread",

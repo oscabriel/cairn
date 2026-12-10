@@ -10,6 +10,7 @@ import {
   InvalidDecision,
   pendingApproval,
 } from "../aggregates/Approval.ts";
+import { AlwaysAllowedToolAdded, Settings } from "../aggregates/Settings.ts";
 import {
   liveThread,
   PermissionsChanged,
@@ -18,7 +19,8 @@ import {
   ThreadNotFound,
 } from "../aggregates/Thread.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
-import { ApprovalId, ThreadId } from "../Ids.ts";
+import { commandBrainWide } from "../CommandAccess.ts";
+import { ApprovalId, BRAIN_KEY, ThreadId } from "../Ids.ts";
 import { Decider, Note, ToolGateDecision, withAllowedTool } from "../Types.ts";
 
 export class AnswerToolApproval extends Domain.Command(
@@ -32,7 +34,7 @@ export class AnswerToolApproval extends Domain.Command(
       note: Note,
       decider: Schema.OptionFromOptionalKey(Decider),
     },
-    events: [ApprovalAnswered, PermissionsChanged],
+    events: [ApprovalAnswered, PermissionsChanged, AlwaysAllowedToolAdded],
     rejects: [
       ApprovalNotFound,
       AlreadySettled,
@@ -44,25 +46,27 @@ export class AnswerToolApproval extends Domain.Command(
   },
   {
     description:
-      "Answer a gated tool call once, for the rest of the thread, or decline it; allowing it for the thread adds the tool to the thread's permissions in the same commit. The decider is the actor who answers.",
+      "Answer a gated tool call once, for the rest of the thread, always, or decline it; allowing it for the thread adds the tool to the thread's permissions in the same commit, and allowing it always also adds it to this brain's standing allows, which every thread launched from now on opens with. Only this brain's user may allow a tool always. The decider is the actor who answers.",
   }
 ) {}
 
 interface AnswerToolApprovalReads {
   readonly approval: Domain.Decision.Read<typeof Approval>;
   readonly thread: Domain.Decision.Read<typeof Thread>;
+  readonly settings: Domain.Decision.Read<typeof Settings>;
 }
 
 export class AnswerToolApprovalDecision extends Domain.Decision(
   AnswerToolApproval,
   {
-    reads: { approval: Approval, thread: Thread },
+    reads: { approval: Approval, thread: Thread, settings: Settings },
     keyOf: (command) => ({
       approval: command.approvalId,
       thread: command.threadId,
+      settings: BRAIN_KEY,
     }),
     decide: Effect.fn("AnswerToolApproval.decide")(function* (
-      { approval, thread }: AnswerToolApprovalReads,
+      { approval, thread, settings }: AnswerToolApprovalReads,
       command: AnswerToolApproval
     ) {
       const pending = pendingApproval(approval.state, command.approvalId);
@@ -94,7 +98,10 @@ export class AnswerToolApprovalDecision extends Domain.Decision(
         command.decider
       );
 
-      if (command.decision !== "accept_for_thread") {
+      if (
+        command.decision !== "accept_for_thread" &&
+        command.decision !== "accept_always"
+      ) {
         return [approval.record(answered)];
       }
 
@@ -104,14 +111,28 @@ export class AnswerToolApprovalDecision extends Domain.Decision(
         return yield* live;
       }
 
-      const permissions = withAllowedTool(live.permissions, gate.toolName);
+      if (command.decision === "accept_always") {
+        yield* commandBrainWide();
+      }
 
-      return permissions === live.permissions
-        ? [approval.record(answered)]
-        : [
-            approval.record(answered),
-            thread.record(new PermissionsChanged({ permissions })),
-          ];
+      const permissions = withAllowedTool(live.permissions, gate.toolName);
+      const standing =
+        command.decision === "accept_always" &&
+        !settings.state.alwaysAllowedTools.includes(gate.toolName)
+          ? [
+              settings.record(
+                new AlwaysAllowedToolAdded({ tool: gate.toolName })
+              ),
+            ]
+          : [];
+
+      return [
+        approval.record(answered),
+        ...standing,
+        ...(permissions === live.permissions
+          ? []
+          : [thread.record(new PermissionsChanged({ permissions }))]),
+      ];
     }),
   }
 ) {}

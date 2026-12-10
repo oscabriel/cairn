@@ -19,6 +19,7 @@ import {
   Origin,
   PositiveInt,
   Title,
+  ToolName,
 } from "../Types.ts";
 
 export const MAX_BRIDGE_SLOT_CAP = 16;
@@ -60,6 +61,7 @@ const CurrentSettingsState = Schema.Struct({
   favoriteModels: FavoriteModels,
   executor: Schema.OptionFromNullOr(ExecutorLink),
   allowedOrigins: Schema.Array(Origin),
+  alwaysAllowedTools: Schema.Array(ToolName),
 });
 
 export type SettingsState = typeof CurrentSettingsState.Type;
@@ -73,8 +75,9 @@ const StoredSettingsState = Schema.Struct({
   favoriteModels: Schema.optionalKey(FavoriteModels),
   executor: Schema.OptionFromNullOr(ExecutorLink),
   allowedOrigins: Schema.Array(Origin),
+  alwaysAllowedTools: Schema.optionalKey(Schema.Array(ToolName)),
 }).annotate({
-  description: `Settings as stored: a row kept before favorites and the last used model has a defaultModel, read as the last used model. This shim goes after ${DEFAULT_MODEL_SHIM_ENDS}.`,
+  description: `Settings as stored: a row kept before favorites and the last used model has a defaultModel, read as the last used model. This shim goes after ${DEFAULT_MODEL_SHIM_ENDS}. A row kept before standing allows has no alwaysAllowedTools, read as none.`,
 });
 
 export const SettingsState = StoredSettingsState.pipe(
@@ -88,11 +91,13 @@ export const SettingsState = StoredSettingsState.pipe(
         defaultModel,
         lastUsedModel,
         favoriteModels,
+        alwaysAllowedTools,
         ...settings
       }) => ({
         ...settings,
         lastUsedModel: lastUsedModel ?? defaultModel ?? Option.none(),
         favoriteModels: favoriteModels ?? [],
+        alwaysAllowedTools: alwaysAllowedTools ?? [],
       }),
       encode: (settings) => settings,
     })
@@ -149,6 +154,16 @@ export class AllowedOriginsUpdated extends Domain.Event(
   { origins: Schema.Array(Origin) }
 ) {}
 
+export class AlwaysAllowedToolAdded extends Domain.Event(
+  "AlwaysAllowedToolAdded",
+  { tool: ToolName }
+) {}
+
+export class AlwaysAllowedToolRemoved extends Domain.Event(
+  "AlwaysAllowedToolRemoved",
+  { tool: ToolName }
+) {}
+
 export class InvalidSettings extends Domain.Rejection(
   "InvalidSettings",
   { field: SettingsField },
@@ -173,6 +188,20 @@ export class UpdateSettings extends Domain.Command("UpdateSettings", {
   events: [SettingsUpdated],
   rejects: [InvalidSettings, Forbidden],
 }) {}
+
+export class RemoveAlwaysAllowedTool extends Domain.Command(
+  "RemoveAlwaysAllowedTool",
+  {
+    middleware: [AuthMiddleware],
+    input: { tool: ToolName },
+    events: [AlwaysAllowedToolRemoved],
+    rejects: [Forbidden],
+  },
+  {
+    description:
+      "Remove a standing allow, so threads launched from now on ask for the tool again under their mode. Threads already open keep allowing it.",
+  }
+) {}
 
 export class RecordLastUsedModel extends Domain.Command("RecordLastUsedModel", {
   input: { model: ModelSpec },
@@ -350,6 +379,7 @@ export class Settings extends Domain.Aggregate(
       favoriteModels: [],
       executor: Option.none(),
       allowedOrigins: [],
+      alwaysAllowedTools: [],
     },
     invariants: {
       BridgeSlotCapInRange: (settings) =>
@@ -365,7 +395,9 @@ export class Settings extends Domain.Aggregate(
       LinkExecutor,
       UnlinkExecutor,
       SetAllowedOrigins,
+      RemoveAlwaysAllowedTool,
     ],
+    events: [AlwaysAllowedToolAdded],
     keyOf: () => BRAIN_KEY,
     decide: {
       UpdateSettings: Effect.fn("Settings.UpdateSettings")(
@@ -425,6 +457,15 @@ export class Settings extends Domain.Aggregate(
             : yield* new InvalidSettings({ field: "allowedOrigins" });
         }
       ),
+      RemoveAlwaysAllowedTool: Effect.fn("Settings.RemoveAlwaysAllowedTool")(
+        function* (settings, command) {
+          yield* commandBrainWide();
+
+          return settings.alwaysAllowedTools.includes(command.tool)
+            ? [new AlwaysAllowedToolRemoved({ tool: command.tool })]
+            : [];
+        }
+      ),
     },
     evolve: {
       SettingsUpdated: (settings, event) => {
@@ -465,10 +506,23 @@ export class Settings extends Domain.Aggregate(
         ...settings,
         allowedOrigins: event.origins,
       }),
+      AlwaysAllowedToolAdded: (settings, event) =>
+        settings.alwaysAllowedTools.includes(event.tool)
+          ? settings
+          : {
+              ...settings,
+              alwaysAllowedTools: [...settings.alwaysAllowedTools, event.tool],
+            },
+      AlwaysAllowedToolRemoved: (settings, event) => ({
+        ...settings,
+        alwaysAllowedTools: settings.alwaysAllowedTools.filter(
+          (tool) => tool !== event.tool
+        ),
+      }),
     },
   },
   {
     description:
-      "This brain's identity and shared server settings: the title and judge models, the last used model, favorite models, default budget, bridge cap, Executor link and allowed origins.",
+      "This brain's identity and shared server settings: the title and judge models, the last used model, favorite models, default budget, bridge cap, Executor link, allowed origins and the tools always allowed in every thread launched from now on.",
   }
 ) {}

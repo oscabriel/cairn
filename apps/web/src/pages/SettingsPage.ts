@@ -8,6 +8,7 @@ import {
   ModelSpec,
   Origin,
   Title,
+  ToolName,
 } from "@cairn/domain/Types";
 import type {
   BrainSettings,
@@ -119,6 +120,7 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({
   ClickedDisconnect: { accountId: AccountId },
   ClickedLinkExecutor: {},
   ClickedUnlinkExecutor: {},
+  ClickedRemoveAlwaysAllowed: { tool: ToolName },
   ClickedPairDevice: {},
   IssuedCode: { pairing: IssuedPairing },
   ClickedCopy: { text: Schema.String },
@@ -895,6 +897,26 @@ const peerLine = (h: H, line: PeerLine) =>
         ),
   });
 
+const alwaysAllowedLine = (h: H, tool: ToolName) =>
+  h.li
+    .key(tool)
+    .attr("data-slot", "always-allowed-tool")
+    .class(lineClass, TYPE.ui)
+    .children(
+      h.span
+        .class(
+          "min-w-0 flex-1 truncate font-(family-name:--font-code) text-ink-1",
+          TYPE.small
+        )
+        .children(tool),
+      press(
+        h,
+        "Remove",
+        SettingsPageMessage.ClickedRemoveAlwaysAllowed({ tool }),
+        { variant: "danger", name: `Remove ${tool}` }
+      )
+    );
+
 const choiceGroup = <A extends string>(
   h: H,
   label: string,
@@ -993,6 +1015,7 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   { id: "settings-providers", label: "Providers", icon: "Sparkles" },
   { id: "settings-executor", label: "Executor", icon: "Wrench" },
+  { id: "settings-tools", label: "Allowed tools", icon: "ShieldCheck" },
   { id: "settings-devices", label: "Devices", icon: "Lock" },
   { id: "settings-peers", label: "Peer brains", icon: "Globe" },
   { id: "settings-brain", label: "Brain settings", icon: "Brain" },
@@ -1098,6 +1121,14 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       $.run(
         CairnUi.UnlinkExecutor.make({ input: {} }).pipe(
           Command.match(done("Executor unlinked."))
+        )
+      ),
+    ClickedRemoveAlwaysAllowed: ($, { tool }) =>
+      $.run(
+        CairnUi.RemoveAlwaysAllowedTool.make({ input: { tool } }).pipe(
+          Command.match(
+            done(`Removed ${tool}. New threads will ask before it runs.`)
+          )
         )
       ),
     ClickedPairDevice: handlePair,
@@ -1294,6 +1325,32 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
             ],
           }
         )
+      );
+
+    const tools = h.section
+      .attrs({ id: "settings-tools", "aria-label": "Allowed tools" })
+      .class(sectionClass)
+      .children(
+        sectionHeader(
+          h,
+          "Allowed tools",
+          "Tools every thread launched from now on runs without asking. Threads already open keep allowing them."
+        ),
+        Option.match(settings, {
+          onNone: () => null,
+          onSome: (shown) =>
+            shown.settings.alwaysAllowedTools.length === 0
+              ? h.p
+                  .class("text-ink-3", TYPE.small)
+                  .children(
+                    "No tools yet. Choose Always allow on a tool approval to add one."
+                  )
+              : h.ul.children(
+                  shown.settings.alwaysAllowedTools.map((tool) =>
+                    alwaysAllowedLine(h, tool)
+                  )
+                ),
+        })
       );
 
     const devices = h.section
@@ -1671,6 +1728,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                     .children(model.error.value),
                 providers,
                 executor,
+                tools,
                 devices,
                 peers,
                 brain,

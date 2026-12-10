@@ -129,6 +129,20 @@ export const withAllowedTool = (
     ? permissions
     : { ...permissions, allow: [...permissions.allow, tool] };
 
+export const withAllowedTools = (
+  permissions: Permissions,
+  tools: ReadonlyArray<ToolName>
+): Permissions => {
+  const added = tools.filter(
+    (tool, index) =>
+      !permissions.allow.includes(tool) && tools.indexOf(tool) === index
+  );
+
+  return added.length === 0
+    ? permissions
+    : { ...permissions, allow: [...permissions.allow, ...added] };
+};
+
 export const clampPermissions = (
   permissions: Permissions,
   ceiling: PermissionMode
@@ -611,6 +625,7 @@ export type ApprovalPayload = typeof ApprovalPayload.Type;
 export const ToolGateDecision = Schema.Literals([
   "accept_once",
   "accept_for_thread",
+  "accept_always",
   "decline",
 ]);
 
@@ -679,7 +694,9 @@ export const ApprovalAnswer = Schema.Union([
 export type ApprovalAnswer = typeof ApprovalAnswer.Type;
 
 export const answerNeedsDecision = (answer: ApprovalAnswer): boolean =>
-  (answer._tag === "tool_gate" && answer.decision === "accept_for_thread") ||
+  (answer._tag === "tool_gate" &&
+    (answer.decision === "accept_for_thread" ||
+      answer.decision === "accept_always")) ||
   (answer._tag === "subagent_brief" && answer.decision === "go") ||
   answer._tag === "workflow_launch" ||
   ((answer._tag === "budget_raise" || answer._tag === "goal_criteria") &&

@@ -205,6 +205,7 @@ const settingsState = (fields: Partial<SettingsState> = {}): SettingsState => ({
   favoriteModels: [],
   executor: Option.none(),
   allowedOrigins: [],
+  alwaysAllowedTools: [],
   ...fields,
 });
 

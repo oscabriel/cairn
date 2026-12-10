@@ -7,8 +7,9 @@ import {
   Project,
   projectTitleOf,
 } from "../aggregates/Project.ts";
+import { Settings } from "../aggregates/Settings.ts";
 import { LaunchRequested, MarkLaunched, Thread } from "../aggregates/Thread.ts";
-import { BrainId, ProjectId, ThreadId } from "../Ids.ts";
+import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "../Ids.ts";
 import {
   HarnessFailed,
   PiHarnessPort,
@@ -24,6 +25,7 @@ import {
   Permissions,
   ThreadLineage,
   threadRoleOf,
+  withAllowedTools,
   Workspace,
 } from "../Types.ts";
 import {
@@ -62,6 +64,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
     const harness = yield* PiHarnessPort;
     const threads = yield* Thread;
     const projects = yield* Project;
+    const settings = yield* Settings;
     const recordFailure = recordLaunchFailure(threads);
     const recordStopped = recordLaunchStopped(threads);
 
@@ -109,6 +112,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
           error: HarnessFailed,
           execute: Effect.gen(function* () {
             const project = yield* projects.get(Project.ref(payload.projectId));
+            const standing = yield* settings.get(BRAIN_KEY);
 
             yield* harness.open({
               threadId: payload.key,
@@ -119,7 +123,10 @@ export const LaunchThreadLive = LaunchThread.toLayer(
               projectTitle: projectTitleOf(project),
               model: payload.model,
               workspace,
-              permissions: payload.permissions,
+              permissions: withAllowedTools(
+                payload.permissions,
+                standing.alwaysAllowedTools
+              ),
             });
           }),
         });

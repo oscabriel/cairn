@@ -5,8 +5,9 @@ import type { WorkflowEngine } from "effect/workflow";
 
 import { Capacity, ReleaseSlot } from "../aggregates/Capacity.ts";
 import { Project, projectTitleOf } from "../aggregates/Project.ts";
+import { Settings } from "../aggregates/Settings.ts";
 import { LaunchRequested, MarkLaunched, Thread } from "../aggregates/Thread.ts";
-import { ProjectId, ThreadId } from "../Ids.ts";
+import { BRAIN_KEY, ProjectId, ThreadId } from "../Ids.ts";
 import type { BrainId } from "../Ids.ts";
 import {
   HarnessFailed,
@@ -33,6 +34,7 @@ import {
   ThreadLineage,
   threadRoleOf,
   Title,
+  withAllowedTools,
   Workspace,
 } from "../Types.ts";
 import type { RunFailureClass } from "../Types.ts";
@@ -97,6 +99,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
     const catalog = yield* ModelCatalogPort;
     const threads = yield* Thread;
     const projects = yield* Project;
+    const settings = yield* Settings;
     const capacity = yield* Capacity;
     const recordFailure = recordLaunchFailure(threads);
     const recordStopped = recordLaunchStopped(threads);
@@ -196,6 +199,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
           error: HarnessFailed,
           execute: Effect.gen(function* () {
             const project = yield* projects.get(Project.ref(payload.projectId));
+            const standing = yield* settings.get(BRAIN_KEY);
 
             yield* harness.open({
               threadId: payload.key,
@@ -206,7 +210,10 @@ export const StartSubagentLive = StartSubagent.toLayer(
               projectTitle: projectTitleOf(project),
               model: payload.model,
               workspace,
-              permissions: payload.permissions,
+              permissions: withAllowedTools(
+                payload.permissions,
+                standing.alwaysAllowedTools
+              ),
             });
           }),
         });

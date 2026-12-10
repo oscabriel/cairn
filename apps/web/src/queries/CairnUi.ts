@@ -5,12 +5,15 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import { Query } from "effect/ui";
 
 import type { BrainTarget } from "./BrainHttp.ts";
+import { OptimisticSettings } from "./OptimisticSettings.ts";
 import { TicketWebSocket } from "./TicketWebSocket.ts";
 import type { TicketRefused } from "./TicketWebSocket.ts";
 
 export const DOMAIN_PATH = "/api/domain";
 
-export const CairnUi = DomainEffectUI.make(CairnApi);
+export const CairnUi = DomainEffectUI.make(CairnApi, {
+  commands: OptimisticSettings,
+});
 
 export const BrainApiTransport = Context.Reference<
   (target: BrainTarget) => ReturnType<typeof CairnApi.layerClientWebSocket>

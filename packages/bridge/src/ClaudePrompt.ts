@@ -187,7 +187,15 @@ export const seedPrompt = (
   ];
 };
 
-export const SEED_BUDGET_TOKENS = 16_000;
+export interface SeedBudget {
+  readonly historyTokens: number;
+  readonly turnLimitTokens: number;
+}
+
+export const SEED_BUDGET: SeedBudget = {
+  historyTokens: 16_000,
+  turnLimitTokens: 100_000,
+};
 
 export const SEED_CHARS_PER_TOKEN = 4;
 
@@ -208,7 +216,7 @@ export class SeedOverBudget extends Schema.TaggedError<SeedOverBudget>()(
   {
     message: Schema.String,
     turnTokens: Schema.Int,
-    budgetTokens: Schema.Int,
+    turnLimitTokens: Schema.Int,
   }
 ) {}
 
@@ -239,15 +247,16 @@ const seedText = (text: string): string =>
   );
 
 const seedContent = (
-  content: string | ReadonlyArray<TextContent | ImageContent>
+  content: string | ReadonlyArray<TextContent | ImageContent>,
+  shown: (text: string) => string
 ): ReadonlyArray<string> => {
   if (Predicate.isString(content)) {
-    return content.length > 0 ? [seedText(content)] : [];
+    return content.length > 0 ? [shown(content)] : [];
   }
 
   return content.flatMap((block) => {
     if (block.type === "text") {
-      return block.text.length > 0 ? [seedText(block.text)] : [];
+      return block.text.length > 0 ? [shown(block.text)] : [];
     }
 
     return [`[An image of type ${block.mimeType} was left out.]`];
@@ -263,7 +272,7 @@ const seedItem = (
       return Option.some({
         position,
         kind: "user",
-        text: ["[user]", ...seedContent(message.content)].join("\n"),
+        text: ["[user]", ...seedContent(message.content, seedText)].join("\n"),
       });
     }
 
@@ -293,9 +302,10 @@ const seedItem = (
       return Option.some({
         position,
         kind: "tool result",
-        text: [toolResultHeader(message), ...seedContent(message.content)].join(
-          "\n"
-        ),
+        text: [
+          toolResultHeader(message),
+          ...seedContent(message.content, (text) => text),
+        ].join("\n"),
       });
     }
 
@@ -312,12 +322,23 @@ const seedPriority = (
     items.find((item) => item.kind === "user")
   );
 
+  const answered = items.findLastIndex((item) => item.kind === "assistant");
+
+  const waiting = items.filter(
+    (item, at) => at > answered && item.kind === "tool result"
+  );
+
   const newest = items
     .toReversed()
-    .filter((item) => !Option.exists(first, (head) => head === item));
+    .filter(
+      (item) =>
+        !Option.exists(first, (head) => head === item) &&
+        !waiting.includes(item)
+    );
 
   return [
     ...Option.toArray(first),
+    ...waiting,
     ...newest.filter((item) => item.kind !== "tool result"),
     ...newest.filter((item) => item.kind === "tool result"),
   ];
@@ -386,18 +407,42 @@ const lineUnits = (line: Option.Option<string>): number =>
     onSome: (text) => text.length + 1,
   });
 
-const seedOverBudgetText = (turnTokens: number, budgetTokens: number) =>
-  `Claude bridge did not start a fresh Claude Code session: this turn is about ${turnTokens.toLocaleString("en-US")} tokens, which leaves no room in the ${budgetTokens.toLocaleString("en-US")}-token handoff budget for the thread's history. Send a shorter message, or split it over several.`;
+const SEED_REFUSED =
+  "Claude bridge did not start a fresh Claude Code session: this message is larger than a new session takes as one turn beside the thread's history. Send a shorter message or fewer attachments, or split it over several messages.";
+
+const currentStart = (
+  messages: ReadonlyArray<ConversationMessage>,
+  turnLimitTokens: number
+): number => {
+  const start = turnStart(messages);
+  const newest = messages.length - 1;
+
+  return start < newest &&
+    tokensOf(unitsOf(userTurnBlocks(messages))) > turnLimitTokens
+    ? newest
+    : start;
+};
 
 export const budgetedSeed = Effect.fnUntraced(function* (
   messages: ReadonlyArray<ConversationMessage>,
-  current: ReadonlyArray<PromptBlock>,
-  budgetTokens: number
+  budget: SeedBudget
 ): Effect.fn.Return<ReadonlyArray<PromptBlock>, SeedOverBudget> {
-  const history = messages.slice(0, turnStart(messages));
+  const start = currentStart(messages, budget.turnLimitTokens);
+  const current = userTurnBlocks(messages.slice(start));
+  const history = messages.slice(0, start);
 
   if (history.length === 0) {
     return current;
+  }
+
+  const turnTokens = tokensOf(unitsOf(current));
+
+  if (turnTokens > budget.turnLimitTokens) {
+    return yield* new SeedOverBudget({
+      message: SEED_REFUSED,
+      turnTokens,
+      turnLimitTokens: budget.turnLimitTokens,
+    });
   }
 
   const items = history.flatMap((message, at) =>
@@ -405,21 +450,10 @@ export const budgetedSeed = Effect.fnUntraced(function* (
   );
 
   const room =
-    budgetTokens * SEED_CHARS_PER_TOKEN -
-    unitsOf(current) -
+    budget.historyTokens * SEED_CHARS_PER_TOKEN -
     HISTORY_OPENING.length -
     HISTORY_CLOSING.length -
     2;
-
-  if (lineUnits(omissionLine(items, new Set())) > room) {
-    const turnTokens = tokensOf(unitsOf(current));
-
-    return yield* new SeedOverBudget({
-      message: seedOverBudgetText(turnTokens, budgetTokens),
-      turnTokens,
-      budgetTokens,
-    });
-  }
 
   const chosen: Array<SeedItem> = [];
   let used = 0;

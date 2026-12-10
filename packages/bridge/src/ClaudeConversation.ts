@@ -44,7 +44,7 @@ import type { PromptBlock } from "./ClaudePrompt.ts";
 import {
   budgetedSeed,
   CONTINUE_AFTER_RESUME_PROMPT,
-  SEED_BUDGET_TOKENS,
+  SEED_BUDGET,
   toolResultsPrompt,
   userTurnBlocks,
 } from "./ClaudePrompt.ts";
@@ -931,7 +931,7 @@ export const openConversation = Effect.fnUntraced(function* (
             reminder: Option.none<string>(),
             held: current_,
             blocks: seed
-              ? yield* budgetedSeed(messages, turnBlocks, SEED_BUDGET_TOKENS)
+              ? yield* budgetedSeed(messages, SEED_BUDGET)
               : turnBlocks,
           };
         });
@@ -1208,20 +1208,20 @@ export const openConversation = Effect.fnUntraced(function* (
       ).pipe(
         Effect.asSome,
         Effect.catchTag("SeedOverBudget", (refused) =>
-          Effect.logInfo("claude seed refused").pipe(
-            Effect.annotateLogs({
-              event: "claude_seed_refused",
-              sessionId: deps.piSessionId,
-              turnTokens: refused.turnTokens,
-              budgetTokens: refused.budgetTokens,
-            }),
-            Effect.andThen(
-              Effect.sync(() => {
-                failSink(call.sink, call.model, refused.message, now());
+          Effect.gen(function* () {
+            yield* Effect.logInfo("claude seed refused").pipe(
+              Effect.annotateLogs({
+                event: "claude_seed_refused",
+                sessionId: deps.piSessionId,
+                turnTokens: refused.turnTokens,
+                turnLimitTokens: refused.turnLimitTokens,
               })
-            ),
-            Effect.as(Option.none())
-          )
+            );
+
+            failSink(call.sink, call.model, refused.message, now());
+
+            return Option.none();
+          })
         )
       );
 

@@ -1581,13 +1581,13 @@ const followUpButton = (
 
 const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
   const { hasDraft, sending, steer, waiting, working } = input;
-  const steersFirst = input.followUp === "steer";
+  const steersByDefault = input.followUp === "steer";
 
   return h.div.class("flex shrink-0 items-center gap-1.5").children(
     working &&
       hasDraft && [
-        followUpButton(h, input, !steersFirst),
-        followUpButton(h, input, steersFirst),
+        followUpButton(h, input, !steersByDefault),
+        followUpButton(h, input, steersByDefault),
       ],
     !working &&
       Button(

@@ -130,6 +130,9 @@ const THINKING_CHOICES: ReadonlyArray<ThinkingLevel> = [
   "high",
 ];
 
+const thinkingFocusOf = (current: ThinkingLevel): ThinkingLevel =>
+  THINKING_CHOICES.includes(current) ? current : "off";
+
 const decodeModelSpec = Schema.decodeUnknownOption(ModelSpec);
 
 interface PickerRow {
@@ -534,6 +537,7 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
       onNone: () => "off",
       onSome: (parsed) => Option.getOrElse(parsed.thinking, () => "off"),
     });
+    const thinkingFocus = thinkingFocusOf(currentThinking);
     const clearOffset = view.options.length - view.rows.length;
 
     const trigger = h.button
@@ -912,7 +916,11 @@ export const ModelPickerNoDeps = ModelPickerDef.make({
                       const pressed = currentThinking === level;
                       const choice = h.button.key(level);
 
-                      return (pressed ? choice.ref(ThinkingChoice) : choice)
+                      return (
+                        level === thinkingFocus
+                          ? choice.ref(ThinkingChoice)
+                          : choice
+                      )
                         .attrs({
                           type: "button",
                           "aria-pressed": pressed ? "true" : "false",

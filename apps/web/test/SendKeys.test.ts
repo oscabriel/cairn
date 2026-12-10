@@ -1,7 +1,7 @@
 import { RequestId } from "@cairn/domain/Ports";
 import type { PermissionMode } from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Option, Stream } from "effect";
+import { Effect, Latch, Layer, Option, Queue, Stream } from "effect";
 import { KeyValueStore } from "effect/persistence";
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -20,7 +20,7 @@ import type {
 import {
   keyboardAfterResize,
   keyboardAtMount,
-  SoftwareKeyboard,
+  watchViewport,
 } from "../src/domain/SoftwareKeyboard.ts";
 import {
   ComposerEvents,
@@ -48,6 +48,26 @@ import {
   THREAD,
   viewOf,
 } from "./Fixtures.ts";
+
+class FakeViewport extends EventTarget {
+  width = 390;
+  height = 844;
+  scale = 1;
+  readonly listening = Latch.makeUnsafe(false);
+
+  override addEventListener(
+    ...listener: Parameters<EventTarget["addEventListener"]>
+  ): void {
+    super.addEventListener(...listener);
+    this.listening.openUnsafe();
+  }
+
+  resizeTo(width: number, height: number): void {
+    this.width = width;
+    this.height = height;
+    this.dispatchEvent(new Event("resize"));
+  }
+}
 
 const enter = {
   key: "Enter",
@@ -229,12 +249,36 @@ describe("the composer on a phone", () => {
     })
   );
 
-  it.effect("reads the keyboard from the service it is given", () =>
+  it.effect("watches the visual viewport as a keyboard rises and falls", () =>
     Effect.gen(function* () {
-      const opened = yield* Stream.runCollect(yield* SoftwareKeyboard);
+      const viewport = new FakeViewport();
+      const seen = yield* Queue.unbounded<boolean>();
+      yield* Effect.forkChild(
+        Stream.runForEach(
+          watchViewport(viewport, { innerHeight: 844 }),
+          (open) => Queue.offer(seen, open)
+        )
+      );
+      yield* viewport.listening.await;
+      const mounted = yield* Queue.take(seen);
 
-      assert.deepStrictEqual(opened, [false, true]);
-    }).pipe(Effect.provideService(SoftwareKeyboard, Stream.make(false, true)))
+      viewport.resizeTo(390, 500);
+      const risen = yield* Queue.take(seen);
+
+      viewport.resizeTo(390, 844);
+      const fallen = yield* Queue.take(seen);
+
+      const raised = new FakeViewport();
+      raised.height = 500;
+      const mountedOpen = yield* Stream.runHead(
+        watchViewport(raised, { innerHeight: 844 })
+      );
+
+      assert.deepStrictEqual(
+        [mounted, risen, fallen, mountedOpen],
+        [false, true, false, Option.some(true)]
+      );
+    })
   );
 
   it("sees a keyboard rise when the visual viewport shrinks at the same width", () => {
@@ -258,9 +302,30 @@ describe("the composer on a phone", () => {
   });
 });
 
+const SEND_ACTIONS = new Set(["Send", "Queue", "Steer", "Stop"]);
+
+const sendActionsOf = (
+  all: (locator: Locator.Locator) => ReadonlyArray<Locator.Node>
+) => {
+  const named = (locator: Locator.Locator) =>
+    all(locator)
+      .map(Locator.textOf)
+      .filter((text) => SEND_ACTIONS.has(text));
+
+  return {
+    order: named(Locator.attr("data-slot", "button")),
+    primary: named(
+      Locator.and(
+        Locator.attr("data-slot", "button"),
+        Locator.className("bg-accent-fill")
+      )
+    ),
+  };
+};
+
 describe("following up while a turn runs", () => {
   it.effect(
-    "puts Steer first and steers on Enter when steering is the follow-up",
+    "makes Steer the primary button beside Stop and steers on Enter when steering is the follow-up",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(
@@ -281,8 +346,17 @@ describe("following up while a turn runs", () => {
           .expect(Locator.attr("id", `composer-hint-${THREAD}`))
           .toHaveText(
             "Enter steers now, Ctrl+Enter or Cmd+Enter queues for when this turn ends, Shift+Enter breaks the line"
-          )
-          .fire(message, "keydown", enter)
+          );
+
+        assert.deepStrictEqual(
+          sendActionsOf((locator) => s.all(locator)),
+          {
+            order: ["Queue", "Steer", "Stop"],
+            primary: ["Steer"],
+          }
+        );
+
+        s.fire(message, "keydown", enter)
           .expectExact(MintId)
           .resolve(MintId, "msg-steer")
           .emitted(

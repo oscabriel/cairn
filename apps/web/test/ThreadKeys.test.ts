@@ -10,6 +10,7 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
+import { overlayAfterScratchKey } from "../src/App.ts";
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import { formatRoute, Route } from "../src/domain/Route.ts";
 import {
@@ -48,6 +49,8 @@ const SOUTH = ThreadId.make("thread-south");
 
 const WEST = ThreadId.make("thread-west");
 
+const EAST = ThreadId.make("thread-east");
+
 const press = (
   key: string,
   code: string,
@@ -83,13 +86,17 @@ const idle = {
   endedAt: Option.none(),
 } as const;
 
-const threadRow = (threadId: ThreadId, title: string): ThreadRow => ({
+const threadRow = (
+  threadId: ThreadId,
+  title: string,
+  resting: boolean
+): ThreadRow => ({
   threadId,
   title: Option.some(title),
   model: Option.none(),
   relation: Option.none(),
   run: idle,
-  resting: true,
+  resting,
   pendingRequests: 0,
   goal: Option.none(),
 });
@@ -98,15 +105,16 @@ const gardenRow: ProjectRow = {
   projectId: PROJECT,
   title: "Garden",
   isScratch: false,
-  projectThread: Option.some(threadRow(THREAD, "Garden")),
+  projectThread: Option.some(threadRow(THREAD, "Garden", false)),
   managed: [
-    threadRow(NORTH, "North bed"),
-    threadRow(SOUTH, "South bed"),
-    threadRow(WEST, "West bed"),
+    threadRow(NORTH, "North bed", false),
+    threadRow(EAST, "East bed", true),
+    threadRow(SOUTH, "South bed", false),
+    threadRow(WEST, "West bed", false),
   ],
   topLevel: [],
-  liveCount: 0,
-  restingCount: 3,
+  liveCount: 3,
+  restingCount: 1,
   earlierCount: 0,
   pendingRequests: 0,
   needsYou: false,
@@ -185,6 +193,29 @@ const openRequestOf = (node: unknown, key: string) =>
       : Option.none()
   );
 
+const refTargetsOf = (
+  node: unknown,
+  refKey: string
+): ReadonlyArray<{ readonly key: unknown; readonly pressed: unknown }> => {
+  if (Predicate.isIterable(node) && !Predicate.isString(node)) {
+    return [...node].flatMap((each) => refTargetsOf(each, refKey));
+  }
+
+  const own =
+    Predicate.hasProperty(node, "refKey") &&
+    node.refKey === refKey &&
+    Predicate.hasProperty(node, "elementKey") &&
+    Predicate.hasProperty(node, "attrs") &&
+    Predicate.hasProperty(node.attrs, "aria-pressed")
+      ? [{ key: node.elementKey, pressed: node.attrs["aria-pressed"] }]
+      : [];
+
+  return Predicate.hasProperty(node, "children") &&
+    Predicate.isIterable(node.children)
+    ? [...own, ...refTargetsOf(node.children, refKey)]
+    : own;
+};
+
 describe("the thread keys", () => {
   it("match the physical key, or the character when a key has no code", () => {
     assert.deepStrictEqual(
@@ -197,6 +228,7 @@ describe("the thread keys", () => {
         pressedKey("shell", { ...next, composing: true }),
         pressedKey("composer", press("M", "KeyM", { ctrl: true, shift: true })),
         pressedKey("app", press("j", "KeyJ", { meta: true })),
+        pressedKey("app", press("j", "KeyJ", { ctrl: true, modal: true })),
         pressedKey("composer", next),
       ],
       [
@@ -208,8 +240,21 @@ describe("the thread keys", () => {
         Option.none(),
         Option.some({ id: "model-picker", index: 0 }),
         Option.some({ id: "scratch", index: 0 }),
+        Option.some({ id: "scratch", index: 0 }),
         Option.none(),
       ]
+    );
+  });
+
+  it("hides the scratch thread from its own sheet and opens it over no other dialog", () => {
+    assert.deepStrictEqual(
+      [
+        overlayAfterScratchKey("none", false),
+        overlayAfterScratchKey("scratch", true),
+        overlayAfterScratchKey("none", true),
+        overlayAfterScratchKey("add-project", true),
+      ],
+      ["scratch", "none", "none", "add-project"]
     );
   });
 
@@ -249,7 +294,7 @@ describe("the thread keys", () => {
 
 describe("moving between threads", () => {
   it.effect(
-    "steps to the next row, wraps at the end and jumps to a numbered row",
+    "steps through the rows the list draws, wraps at the end and jumps to a numbered row",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ShellFrameNoDeps, shellProps(THREAD));
@@ -265,8 +310,13 @@ describe("moving between threads", () => {
           .emitted(opened(SOUTH))
           .fireDocument("keydown", press("2", "Digit2", { ctrl: true }))
           .emitted(opened(NORTH))
-          .fireDocument("keydown", press("9", "Digit9", { ctrl: true }))
-          .expectNone();
+          .fireDocument("keydown", press("4", "Digit4", { ctrl: true }))
+          .emitted(opened(WEST))
+          .fireDocument("keydown", press("5", "Digit5", { ctrl: true }))
+          .expectNone()
+          .props(shellProps(EAST))
+          .fireDocument("keydown", next)
+          .emitted(opened(THREAD));
       })
   );
 
@@ -382,33 +432,47 @@ describe("opening the composer's pickers from the keyboard", () => {
       })
   );
 
-  it.effect("focuses the thinking level when asked for it", () =>
-    Effect.gen(function* () {
-      const props = {
-        selected: Option.some(OPUS),
-        fallbackLabel: "Choose a model",
-        triggerLabel: "Choose model",
-        placement: "up",
-        showThinking: true,
-        excludeBridge: false,
-        allowClear: false,
-        openRequest: { count: 3, part: "thinking" },
-      } as const;
-      const s = yield* HtmlScene.make(ModelPickerNoDeps, props);
-      s.loaded("settings", viewOf(brainSettings()));
+  it.effect(
+    "focuses the chosen thinking level, or the first when it has no button",
+    () =>
+      Effect.gen(function* () {
+        const targets = yield* Effect.forEach(
+          [`${OPUS}:high`, `${OPUS}:xhigh`],
+          (spec) =>
+            Effect.gen(function* () {
+              const s = yield* HtmlScene.make(ModelPickerNoDeps, {
+                selected: Option.some(spec),
+                fallbackLabel: "Choose a model",
+                triggerLabel: "Choose model",
+                placement: "up",
+                showThinking: true,
+                excludeBridge: false,
+                allowClear: false,
+                openRequest: { count: 3, part: "thinking" },
+              });
+              s.loaded("settings", viewOf(brainSettings()));
 
-      s.subscription(
-        "open-request:3",
-        ModelPickerMessage.RequestedOpen({ part: "thinking" })
-      ).expectExact(HtmlCommand.Focus);
+              s.subscription(
+                "open-request:3",
+                ModelPickerMessage.RequestedOpen({ part: "thinking" })
+              ).expectExact(HtmlCommand.Focus);
 
-      assert.nestedPropertyVal(
-        s.pending[0]?.command.args,
-        "ref.key",
-        "ModelPicker.thinking"
-      );
-      s.resolve(HtmlCommand.Focus, { found: true });
-    })
+              assert.nestedPropertyVal(
+                s.pending[0]?.command.args,
+                "ref.key",
+                "ModelPicker.thinking"
+              );
+              s.resolve(HtmlCommand.Focus, { found: true });
+
+              return refTargetsOf(s.view, "ModelPicker.thinking");
+            })
+        );
+
+        assert.deepStrictEqual(targets, [
+          [{ key: "high", pressed: "true" }],
+          [{ key: "off", pressed: "false" }],
+        ]);
+      })
   );
 });
 

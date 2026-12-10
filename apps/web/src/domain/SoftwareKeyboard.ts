@@ -41,18 +41,27 @@ export const keyboardAfterResize = (
 export const isSoftwareEnter = (keyboardOpen: boolean, code: string): boolean =>
   keyboardOpen || code === "";
 
-const sizeOf = (viewport: VisualViewport): ViewportSize => ({
+export interface ViewportTarget extends Stream.EventListener, ViewportSize {}
+
+export interface ViewportWindow {
+  readonly innerHeight: number;
+}
+
+const sizeOf = (viewport: ViewportSize): ViewportSize => ({
   width: Math.round(viewport.width),
   height: Math.round(viewport.height),
   scale: viewport.scale,
 });
 
-const watchViewport = (viewport: VisualViewport): Stream.Stream<boolean> =>
+export const watchViewport = (
+  viewport: ViewportTarget,
+  window: ViewportWindow
+): Stream.Stream<boolean> =>
   Stream.fromEventListener(viewport, "resize").pipe(
     Stream.scan(
-      () => keyboardAtMount(sizeOf(viewport), globalThis.innerHeight),
+      () => keyboardAtMount(sizeOf(viewport), window.innerHeight),
       (watch) =>
-        keyboardAfterResize(watch, sizeOf(viewport), globalThis.innerHeight)
+        keyboardAfterResize(watch, sizeOf(viewport), window.innerHeight)
     ),
     Stream.map((watch) => watch.open),
     Stream.changes
@@ -64,7 +73,7 @@ export const SoftwareKeyboard = Context.Reference<Stream.Stream<boolean>>(
     defaultValue: () =>
       Option.match(Option.fromNullishOr(globalThis.visualViewport), {
         onNone: () => Stream.never,
-        onSome: watchViewport,
+        onSome: (viewport) => watchViewport(viewport, globalThis),
       }),
   }
 );

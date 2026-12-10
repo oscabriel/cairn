@@ -23,6 +23,7 @@ export interface ThreadKey {
   readonly chords: ReadonlyArray<KeyChord>;
   readonly label: string;
   readonly scope: KeyScope;
+  readonly whileModal: boolean;
 }
 
 const modChord = (
@@ -43,12 +44,14 @@ export const THREAD_KEYS = [
     chords: [modChord("BracketLeft", ["[", "{"], "[", true)],
     label: "Previous thread in the list",
     scope: "shell",
+    whileModal: false,
   },
   {
     id: "next-thread",
     chords: [modChord("BracketRight", ["]", "}"], "]", true)],
     label: "Next thread in the list",
     scope: "shell",
+    whileModal: false,
   },
   {
     id: "numbered-thread",
@@ -57,30 +60,35 @@ export const THREAD_KEYS = [
     ),
     label: "Open the thread in that row of the list",
     scope: "shell",
+    whileModal: false,
   },
   {
     id: "scratch",
     chords: [letter("J", false)],
     label: "Show or hide the scratch thread",
     scope: "app",
+    whileModal: true,
   },
   {
     id: "model-picker",
     chords: [letter("M", true)],
     label: "Choose the model",
     scope: "composer",
+    whileModal: false,
   },
   {
     id: "thinking",
     chords: [letter("E", true)],
     label: "Choose the thinking level",
     scope: "composer",
+    whileModal: false,
   },
   {
     id: "permission-mode",
     chords: [letter("A", true)],
     label: "Choose the permission mode",
     scope: "composer",
+    whileModal: false,
   },
 ] as const satisfies ReadonlyArray<ThreadKey>;
 
@@ -114,39 +122,33 @@ export const pressedKey = (
   scope: KeyScope,
   payload: ThreadKeyPayload
 ): Option.Option<KeyPress> => {
-  if (
-    payload.composing ||
-    payload.defaultPrevented ||
-    payload.modal ||
-    payload.repeat
-  ) {
+  if (payload.composing || payload.defaultPrevented || payload.repeat) {
     return Option.none();
   }
 
   return Option.firstSomeOf(
-    THREAD_KEYS.filter((row) => row.scope === scope).map(
-      (row): Option.Option<KeyPress> => {
-        const chords: ReadonlyArray<KeyChord> = row.chords;
-        const index = chords.findIndex((chord) => chordMatches(chord, payload));
+    THREAD_KEYS.filter(
+      (row) => row.scope === scope && (row.whileModal || !payload.modal)
+    ).map((row): Option.Option<KeyPress> => {
+      const chords: ReadonlyArray<KeyChord> = row.chords;
+      const index = chords.findIndex((chord) => chordMatches(chord, payload));
 
-        return index === -1
-          ? Option.none()
-          : Option.some({ id: row.id, index });
-      }
-    )
+      return index === -1 ? Option.none() : Option.some({ id: row.id, index });
+    })
   );
 };
 
 export type ScopeHandlers<S extends KeyScope, Msg> = {
-  readonly [Id in ScopeKeyId<S>]: (index: number) => Msg;
+  readonly [Id in ScopeKeyId<S>]: (index: number, modal: boolean) => Msg;
 };
 
 export const threadKeys = <S extends KeyScope, Msg>(
   scope: S,
   handlers: ScopeHandlers<S, Msg>
 ): Subscription.Subscription<Msg> => {
-  const table: Readonly<Partial<Record<ThreadKeyId, (index: number) => Msg>>> =
-    handlers;
+  const table: Readonly<
+    Partial<Record<ThreadKeyId, (index: number, modal: boolean) => Msg>>
+  > = handlers;
 
   return HtmlSubscription.onDocument(
     "keydown",
@@ -154,7 +156,7 @@ export const threadKeys = <S extends KeyScope, Msg>(
       Option.getOrUndefined(
         Option.flatMap(pressedKey(scope, payload), (press) =>
           Option.map(Option.fromNullishOr(table[press.id]), (handler) =>
-            handler(press.index)
+            handler(press.index, payload.modal)
           )
         )
       ),
@@ -194,14 +196,13 @@ export const keyTextOf = (id: ThreadKeyId, apple: boolean): string =>
   });
 
 export const threadWalkOf = (row: ProjectRow): ReadonlyArray<ThreadId> => {
-  const { awake, resting } = orderedManaged(row.managed);
+  const { awake } = orderedManaged(row.managed);
 
   return [
     ...Option.toArray(
       Option.map(row.projectThread, (thread) => thread.threadId)
     ),
     ...awake.map((thread) => thread.threadId),
-    ...resting.map((thread) => thread.threadId),
   ];
 };
 

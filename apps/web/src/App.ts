@@ -67,7 +67,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedOverlay: { overlay: ShellOverlay },
   ChangedPanel: { panel: ThreadPanel },
   ChangedClientSettings: { settings: Settings },
-  PressedScratch: {},
+  PressedScratch: { modal: Schema.Boolean },
   FinishedOnboarding: {
     brainId: BrainId,
     projectId: Schema.Option(ProjectId),
@@ -122,6 +122,17 @@ export const linesOf = (
     problem: status.problem,
     generation: status.mount,
   }));
+
+export const overlayAfterScratchKey = (
+  overlay: ShellOverlay,
+  modal: boolean
+): ShellOverlay => {
+  if (overlay === "scratch") {
+    return "none";
+  }
+
+  return modal ? overlay : "scratch";
+};
 
 const homeOf = (brainId: BrainId): string =>
   formatRoute(Route.BrainHome({ brainId }));
@@ -420,10 +431,8 @@ export const App = AppDef.make({
     ChangedOverlay: ($, { overlay }) => $.evolve({ overlay }),
     ChangedPanel: ($, { panel }) => $.evolve({ panel }),
     ChangedClientSettings: ($, { settings }) => $.evolve({ settings }),
-    PressedScratch: ($) =>
-      $.evolve({
-        overlay: $.model.overlay === "scratch" ? "none" : "scratch",
-      }),
+    PressedScratch: ($, { modal }) =>
+      $.evolve({ overlay: overlayAfterScratchKey($.model.overlay, modal) }),
     FinishedOnboarding: ($, { brainId }) =>
       $.evolve({
         activeBrainId: Option.some(brainId),
@@ -434,7 +443,7 @@ export const App = AppDef.make({
     navigationChanges,
     connectionChanges,
     threadKeys<"app", AppMessage>("app", {
-      scratch: () => AppMessage.PressedScratch(),
+      scratch: (_index, modal) => AppMessage.PressedScratch({ modal }),
     }),
   ],
   view: (h, model) => {

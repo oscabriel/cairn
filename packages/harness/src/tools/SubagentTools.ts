@@ -20,7 +20,9 @@ import {
 } from "@cairn/domain/Ports";
 import {
   ASK_PARENT_TOOL,
+  ASK_USER_TOOL,
   AskParentDetails,
+  AskUserDetails,
   MODELS_TOOL,
   ModelsDetails,
   ModelsFilter,
@@ -95,7 +97,9 @@ import {
   ApprovalAnswered,
   ApprovalAnsweredSignal,
   approvalIdOf,
+  ApprovalRequester,
 } from "./ApprovalGate.ts";
+import type { UserQuestionRequest } from "./ApprovalGate.ts";
 import { errorResult } from "./CodingTools.ts";
 import {
   toJsonValue,
@@ -134,6 +138,10 @@ export const QUESTION_OPTION_MAX_LENGTH = 200;
 export const QUESTION_MIN_OPTIONS = 2;
 
 export const QUESTION_MAX_OPTIONS = 6;
+
+export const USER_QUESTION_MAX_OPTIONS = 9;
+
+export const ASK_USER_REQUESTED_MEMO = "cairn.user.ask.requested";
 
 export const REPLY_MAX_LENGTH = 4096;
 
@@ -592,6 +600,36 @@ export const AskParentArgs = Schema.Struct({
 
 export type AskParentArgs = typeof AskParentArgs.Type;
 
+export const AskUserArgs = Schema.Struct({
+  question: trimmed(
+    QuestionText,
+    "One clear question, with the context the user needs to answer it."
+  ),
+  options: Schema.optionalKey(
+    Schema.Array(trimmed(OptionText, "One short choice."))
+      .check(
+        Schema.isMinLength(QUESTION_MIN_OPTIONS),
+        Schema.isMaxLength(USER_QUESTION_MAX_OPTIONS)
+      )
+      .annotate({
+        description: `Optional. ${String(QUESTION_MIN_OPTIONS)} to ${String(USER_QUESTION_MAX_OPTIONS)} choices when there are a few clear ones; the user can still answer in their own words.`,
+      })
+  ),
+});
+
+export type AskUserArgs = typeof AskUserArgs.Type;
+
+export const userQuestionOf = (
+  args: AskUserArgs,
+  caller: { readonly threadId: ThreadId },
+  approvalId: ApprovalId
+): UserQuestionRequest => ({
+  approvalId,
+  threadId: caller.threadId,
+  question: args.question,
+  options: args.options ?? [],
+});
+
 export const ReportArgs = Schema.Struct({
   summary: trimmed(
     ReportSummary,
@@ -636,6 +674,9 @@ export const REPLY_DESCRIPTION =
 export const ASK_PARENT_DESCRIPTION =
   "Ask the thread that started you one question, when something blocks you that the code and the machine cannot settle. Your run waits until your parent, or the user, answers, and the answer comes back as this tool's result. Do not use it to ask for permission to use a tool.";
 
+export const ASK_USER_DESCRIPTION =
+  "Ask the user one question, when a choice only they can make blocks the work, instead of asking in your reply and ending your turn. They see it as a card with your choices and can answer in their own words. Your run waits until they answer, and the answer comes back as this tool's result. Do not use it to ask for permission to use a tool.";
+
 export const REPORT_DESCRIPTION =
   "Record your final report for the thread that started you, before you end your turn. Your parent sees this report, not your conversation, so say plainly what failed or was not done. Calling it again replaces the earlier report.";
 
@@ -645,6 +686,7 @@ const encodeStatus = toJsonValue(SubagentStatusDetails);
 const encodeStop = toJsonValue(SubagentStopDetails);
 const encodeReply = toJsonValue(SubagentReplyDetails);
 const encodeAskParent = toJsonValue(AskParentDetails);
+const encodeAskUser = toJsonValue(AskUserDetails);
 const encodeReport = toJsonValue(ReportDetails);
 const encodeModels = toJsonValue(ModelsDetails);
 
@@ -1041,6 +1083,20 @@ const askStatusOf = (answer: ApprovalAnswered): AskParentStatus => {
 const GO_ON_TEXT =
   "Decide from what you know, or report that you are blocked and why.";
 
+const USER_GO_ON_TEXT =
+  "Decide from what you know, or tell the user in your reply what blocks you.";
+
+const reasonText = (note: Option.Option<string>): string =>
+  Option.match(note, { onNone: () => "", onSome: (text) => `: ${text}` });
+
+const cancelText = (note: Option.Option<string>): string =>
+  Option.match(
+    Option.flatMap(note, (reason) =>
+      Option.fromUndefinedOr(CANCEL_WORDS[reason])
+    ),
+    { onNone: () => "", onSome: (why) => ` (${why})` }
+  );
+
 export const askParentText = (
   status: AskParentStatus,
   note: Option.Option<string>
@@ -1050,24 +1106,91 @@ export const askParentText = (
       return `Answer: ${Option.getOrElse(note, () => "(empty)")}`;
     }
     case "declined": {
-      return `Your question was declined${Option.match(note, { onNone: () => "", onSome: (text) => `: ${text}` })}. ${GO_ON_TEXT}`;
+      return `Your question was declined${reasonText(note)}. ${GO_ON_TEXT}`;
     }
     case "expired": {
       return `No answer came for your question before it expired. ${GO_ON_TEXT}`;
     }
     case "cancelled": {
-      return `Your question was cancelled before anyone answered it${Option.match(
-        Option.flatMap(note, (reason) =>
-          Option.fromUndefinedOr(CANCEL_WORDS[reason])
-        ),
-        { onNone: () => "", onSome: (why) => ` (${why})` }
-      )}. ${GO_ON_TEXT}`;
+      return `Your question was cancelled before anyone answered it${cancelText(note)}. ${GO_ON_TEXT}`;
     }
     default: {
       return status satisfies never;
     }
   }
 };
+
+export const askUserText = (
+  status: AskParentStatus,
+  note: Option.Option<string>
+): string => {
+  switch (status) {
+    case "answered": {
+      return `The user answered: ${Option.getOrElse(note, () => "(empty)")}`;
+    }
+    case "declined": {
+      return `The user declined your question${reasonText(note)}. ${USER_GO_ON_TEXT}`;
+    }
+    case "expired": {
+      return `The user did not answer your question before it expired. ${USER_GO_ON_TEXT}`;
+    }
+    case "cancelled": {
+      return `Your question was cancelled before the user answered it${cancelText(note)}. ${USER_GO_ON_TEXT}`;
+    }
+    default: {
+      return status satisfies never;
+    }
+  }
+};
+
+export const ASK_USER_REFUSED_TEXT = (tool: string, role: ThreadRole) =>
+  role === "judge"
+    ? `${tool} is not available to a judge, so it did nothing.`
+    : `${tool} is for top-level threads, and this thread is ${ROLE_NAMES[role]}, so nothing was asked. Call ask_parent instead: your parent answers, or passes the question to the user.`;
+
+export const askUserUnavailableText = (retryable: boolean): string =>
+  retryable
+    ? "Cairn could not put your question to the user just now. Try once more; if it fails again, ask in your reply instead."
+    : "Cairn could not put your question to the user, so nothing was asked. Ask in your reply instead.";
+
+interface QuestionOutcome {
+  readonly status: AskParentStatus;
+  readonly note: Option.Option<string>;
+}
+
+const questionOutcome = async (
+  api: ToolExecutionApi,
+  approvalId: ApprovalId,
+  context: ChordContext
+): Promise<Option.Option<QuestionOutcome>> => {
+  const signal = await api.readSignal(
+    ApprovalAnsweredSignal,
+    approvalId,
+    context
+  );
+
+  if (signal === undefined) {
+    return Option.none();
+  }
+
+  const answer =
+    signal.kind === "expired"
+      ? Option.some<ApprovalAnswered>({ decision: "expired", note: null })
+      : decodeAnswered(signal.value);
+
+  return Option.some({
+    status: Option.match(answer, {
+      onNone: (): AskParentStatus => "cancelled",
+      onSome: askStatusOf,
+    }),
+    note: Option.flatMap(answer, (found) => Option.fromNullishOr(found.note)),
+  });
+};
+
+const parkOnQuestion = (approvalId: ApprovalId): ToolPark => ({
+  kind: "sleep",
+  signals: [ApprovalAnsweredSignal.key(approvalId)],
+});
 
 export const REPORT_RECORDED_TEXT =
   "Report recorded. Your parent receives it when your run ends, so end your turn now unless work remains.";
@@ -1163,6 +1286,7 @@ export class SubagentTools extends Context.Service<
     SubagentTools,
     Effect.gen(function* () {
       const operations = yield* SubagentOperations;
+      const requester = yield* ApprovalRequester;
       const runner = yield* durableRunner;
 
       const models = delegating({
@@ -1576,27 +1700,10 @@ export class SubagentTools extends Context.Service<
         parameters: AskParentArgs,
         run: async (args, caller, api, context) => {
           const approvalId = approvalIdOf(api.taskId);
-          const signal = await api.readSignal(
-            ApprovalAnsweredSignal,
-            approvalId,
-            context
-          );
+          const outcome = await questionOutcome(api, approvalId, context);
 
-          if (signal !== undefined) {
-            const answer =
-              signal.kind === "expired"
-                ? Option.some<ApprovalAnswered>({
-                    decision: "expired",
-                    note: null,
-                  })
-                : decodeAnswered(signal.value);
-            const askStatus = Option.match(answer, {
-              onNone: (): AskParentStatus => "cancelled",
-              onSome: askStatusOf,
-            });
-            const note = Option.flatMap(answer, (found) =>
-              Option.fromNullishOr(found.note)
-            );
+          if (Option.isSome(outcome)) {
+            const { status: askStatus, note } = outcome.value;
 
             return said(
               askParentText(askStatus, note),
@@ -1637,10 +1744,55 @@ export class SubagentTools extends Context.Service<
             await api.memo(ASK_REQUESTED_MEMO, posted.success, context);
           }
 
-          return {
-            kind: "sleep",
-            signals: [ApprovalAnsweredSignal.key(approvalId)],
-          };
+          return parkOnQuestion(approvalId);
+        },
+      });
+
+      const askUser = registrationOf({
+        name: ASK_USER_TOOL,
+        description: ASK_USER_DESCRIPTION,
+        parameters: AskUserArgs,
+        roles: DELEGATING_ROLES,
+        refused: ASK_USER_REFUSED_TEXT,
+        run: async (args, caller, api, context) => {
+          const approvalId = approvalIdOf(api.taskId);
+          const outcome = await questionOutcome(api, approvalId, context);
+
+          if (Option.isSome(outcome)) {
+            const { status: askStatus, note } = outcome.value;
+
+            return said(
+              askUserText(askStatus, note),
+              encodeAskUser({ approvalId, status: askStatus })
+            );
+          }
+
+          const requested = await api.memo<string>(
+            ASK_USER_REQUESTED_MEMO,
+            context
+          );
+
+          if (requested === undefined) {
+            const posted = await run(
+              runner,
+              requester.askUser(userQuestionOf(args, caller, approvalId)).pipe(
+                Effect.as(Result.succeed<ApprovalRoute>("user")),
+                Effect.catchTags({
+                  ApprovalRequestFailed: (error) =>
+                    refuse(askUserUnavailableText(error.retryable)),
+                })
+              ),
+              context
+            );
+
+            if (Result.isFailure(posted)) {
+              return errorResult(posted.failure);
+            }
+
+            await api.memo(ASK_USER_REQUESTED_MEMO, posted.success, context);
+          }
+
+          return parkOnQuestion(approvalId);
         },
       });
 
@@ -1664,7 +1816,17 @@ export class SubagentTools extends Context.Service<
       return SubagentTools.of({
         extension: defineExtension({
           name: SUBAGENT_TOOLS_EXTENSION,
-          tools: [models, spawn, send, status, stop, reply, askParent, report],
+          tools: [
+            models,
+            spawn,
+            send,
+            status,
+            stop,
+            reply,
+            askParent,
+            askUser,
+            report,
+          ],
         }),
       });
     })

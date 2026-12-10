@@ -90,6 +90,7 @@ const UNSCRIPTED = "Nothing was scripted for this request.";
 const CODEMODE_TOOL = "codemode";
 
 const DELEGATING_NAMES = [
+  "ask_user",
   "models",
   "subagent_reply",
   "subagent_send",

@@ -112,6 +112,15 @@ export const ToolApprovalRequest = Schema.Struct({
 
 export type ToolApprovalRequest = typeof ToolApprovalRequest.Type;
 
+export const UserQuestionRequest = Schema.Struct({
+  approvalId: ApprovalId,
+  threadId: ThreadId,
+  question: DisplayText,
+  options: Schema.Array(DisplayText),
+});
+
+export type UserQuestionRequest = typeof UserQuestionRequest.Type;
+
 export class ApprovalRequestFailed extends Schema.TaggedError<ApprovalRequestFailed>()(
   "ApprovalRequestFailed",
   {
@@ -126,6 +135,9 @@ export class ApprovalRequester extends Context.Service<
   {
     request(
       request: ToolApprovalRequest
+    ): Effect.Effect<void, ApprovalRequestFailed>;
+    askUser(
+      request: UserQuestionRequest
     ): Effect.Effect<void, ApprovalRequestFailed>;
   }
 >()("cairn/harness/tools/ApprovalGate/ApprovalRequester") {}

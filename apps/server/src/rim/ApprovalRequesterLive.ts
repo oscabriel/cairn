@@ -1,21 +1,33 @@
 import { Approval, RequestApproval } from "@cairn/domain/aggregates/Approval";
 import { Thread } from "@cairn/domain/aggregates/Thread";
+import type { ApprovalId, ThreadId } from "@cairn/domain/Ids";
+import type { ApprovalPayload } from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import {
   ApprovalRequester,
   ApprovalRequestFailed,
 } from "@cairn/harness/tools/ApprovalGate";
-import type { ToolApprovalRequest } from "@cairn/harness/tools/ApprovalGate";
+import type {
+  ToolApprovalRequest,
+  UserQuestionRequest,
+} from "@cairn/harness/tools/ApprovalGate";
 import { Effect, Layer, Option } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 
-export const approvalCommandId = (request: ToolApprovalRequest): string =>
-  `approval:${request.approvalId}`;
+interface UserApproval {
+  readonly approvalId: ApprovalId;
+  readonly threadId: ThreadId;
+  readonly payload: ApprovalPayload;
+}
 
-const failed = (request: ToolApprovalRequest, retryable: boolean) =>
+export const approvalCommandId = (request: {
+  readonly approvalId: ApprovalId;
+}): string => `approval:${request.approvalId}`;
+
+const failed = (approvalId: ApprovalId, retryable: boolean) =>
   new ApprovalRequestFailed({
-    approvalId: request.approvalId,
+    approvalId,
     message: retryable
       ? "The approval could not be recorded yet. It is retried."
       : "The approval names a thread this brain does not hold.",
@@ -27,16 +39,16 @@ export const ApprovalRequesterLive = Layer.effect(
   Effect.gen(function* () {
     const access = yield* DomainAccess;
 
-    const request = (toolRequest: ToolApprovalRequest) =>
+    const askTheUser = (approval: UserApproval) =>
       access
         .run(
           Effect.gen(function* () {
             const threads = yield* ThreadIndexView;
             const approvals = yield* Approval;
-            const thread = yield* threads.get(Thread.ref(toolRequest.threadId));
+            const thread = yield* threads.get(Thread.ref(approval.threadId));
 
             if (Option.isNone(thread) || thread.value._tag !== "Thread") {
-              return yield* failed(toolRequest, false);
+              return yield* failed(approval.approvalId, false);
             }
 
             const { lineage, origin } = thread.value;
@@ -44,25 +56,21 @@ export const ApprovalRequesterLive = Layer.effect(
             yield* approvals
               .send(
                 new RequestApproval({
-                  approvalId: toolRequest.approvalId,
-                  threadId: toolRequest.threadId,
+                  approvalId: approval.approvalId,
+                  threadId: approval.threadId,
                   parentThreadId: Option.map(
                     lineage,
                     (line) => line.parentThreadId
                   ),
                   rootThreadId: Option.match(lineage, {
-                    onNone: () => toolRequest.threadId,
+                    onNone: () => approval.threadId,
                     onSome: (line) => line.rootThreadId,
                   }),
                   origin,
                   route: "user",
-                  payload: {
-                    _tag: "tool_gate",
-                    toolName: toolRequest.toolName,
-                    summary: toolRequest.summary,
-                  },
+                  payload: approval.payload,
                 }),
-                { commandId: approvalCommandId(toolRequest) }
+                { commandId: approvalCommandId(approval) }
               )
               .pipe(
                 Effect.catchTag("ApprovalExists", () =>
@@ -70,18 +78,52 @@ export const ApprovalRequesterLive = Layer.effect(
                 )
               );
 
-            return toolRequest.approvalId;
+            return approval.approvalId;
           })
         )
         .pipe(
           Effect.asVoid,
           Effect.catchTags({
-            ConsistencyTimeout: () => Effect.fail(failed(toolRequest, true)),
-            CommandIdReused: () => Effect.fail(failed(toolRequest, false)),
-            InvalidRoute: () => Effect.fail(failed(toolRequest, false)),
+            ConsistencyTimeout: () =>
+              Effect.fail(failed(approval.approvalId, true)),
+            CommandIdReused: () =>
+              Effect.fail(failed(approval.approvalId, false)),
+            InvalidRoute: () => Effect.fail(failed(approval.approvalId, false)),
           })
         );
 
-    return ApprovalRequester.of({ request });
+    const request = (toolRequest: ToolApprovalRequest) =>
+      askTheUser({
+        approvalId: toolRequest.approvalId,
+        threadId: toolRequest.threadId,
+        payload: {
+          _tag: "tool_gate",
+          toolName: toolRequest.toolName,
+          summary: toolRequest.summary,
+        },
+      });
+
+    const askUser = Effect.fn("ApprovalRequester.askUser")(function* (
+      question: UserQuestionRequest
+    ) {
+      yield* askTheUser({
+        approvalId: question.approvalId,
+        threadId: question.threadId,
+        payload: {
+          _tag: "question",
+          question: question.question,
+          options: question.options,
+        },
+      });
+      yield* Effect.logInfo("user.question_raised").pipe(
+        Effect.annotateLogs({
+          threadId: question.threadId,
+          approvalId: question.approvalId,
+          route: "user",
+        })
+      );
+    });
+
+    return ApprovalRequester.of({ request, askUser });
   })
 );

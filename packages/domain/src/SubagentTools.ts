@@ -29,6 +29,8 @@ export const ASK_PARENT_TOOL = "ask_parent";
 
 export const REPORT_TOOL = "report";
 
+export const ASK_USER_TOOL = "ask_user";
+
 export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_SPAWN_TOOL,
   SUBAGENT_SEND_TOOL,
@@ -36,6 +38,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_STOP_TOOL,
   SUBAGENT_REPLY_TOOL,
   MODELS_TOOL,
+  ASK_USER_TOOL,
 ];
 
 export const DELEGATED_TOOLS: ReadonlyArray<string> = [
@@ -138,6 +141,13 @@ export const AskParentDetails = Schema.Struct({
 
 export type AskParentDetails = typeof AskParentDetails.Type;
 
+export const AskUserDetails = Schema.Struct({
+  approvalId: ApprovalId,
+  status: AskParentStatus,
+});
+
+export type AskUserDetails = typeof AskUserDetails.Type;
+
 export const ReportSummary = TrimmedNonEmptyString.check(
   Schema.isMaxLength(REPORT_SUMMARY_MAX_LENGTH)
 );
@@ -163,6 +173,7 @@ const decodeStatusDetails = Schema.decodeUnknownOption(SubagentStatusDetails);
 const decodeStopDetails = Schema.decodeUnknownOption(SubagentStopDetails);
 const decodeReplyDetails = Schema.decodeUnknownOption(SubagentReplyDetails);
 const decodeAskParentDetails = Schema.decodeUnknownOption(AskParentDetails);
+const decodeAskUserDetails = Schema.decodeUnknownOption(AskUserDetails);
 const decodeReportDetails = Schema.decodeUnknownOption(ReportDetails);
 
 export const modelsOfDetails = (
@@ -192,6 +203,10 @@ export const replyOfDetails = (
 export const askParentOfDetails = (
   details: unknown
 ): Option.Option<AskParentDetails> => decodeAskParentDetails(details);
+
+export const askUserOfDetails = (
+  details: unknown
+): Option.Option<AskUserDetails> => decodeAskUserDetails(details);
 
 export const reportOfDetails = (
   details: unknown

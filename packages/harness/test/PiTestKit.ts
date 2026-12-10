@@ -66,7 +66,10 @@ import {
 } from "../src/pi/PiHarness.ts";
 import { PiStorage } from "../src/pi/PiStorage.ts";
 import { ApprovalGate, ApprovalRequester } from "../src/tools/ApprovalGate.ts";
-import type { ToolApprovalRequest } from "../src/tools/ApprovalGate.ts";
+import type {
+  ToolApprovalRequest,
+  UserQuestionRequest,
+} from "../src/tools/ApprovalGate.ts";
 import { CodingTools } from "../src/tools/CodingTools.ts";
 import { HtmlRenderTools } from "../src/tools/HtmlRenderTools.ts";
 import {
@@ -186,17 +189,23 @@ export const freshStorage = () => new MemoryStorage();
 
 export interface Recorder {
   readonly requests: Queue.Queue<ToolApprovalRequest>;
+  readonly questions: Queue.Queue<UserQuestionRequest>;
   readonly layer: Layer.Layer<ApprovalRequester>;
 }
 
 export const recorder = Effect.map(
-  Queue.unbounded<ToolApprovalRequest>(),
-  (requests): Recorder => ({
+  Effect.all([
+    Queue.unbounded<ToolApprovalRequest>(),
+    Queue.unbounded<UserQuestionRequest>(),
+  ]),
+  ([requests, questions]): Recorder => ({
     requests,
+    questions,
     layer: Layer.succeed(
       ApprovalRequester,
       ApprovalRequester.of({
         request: (approval) => Effect.asVoid(Queue.offer(requests, approval)),
+        askUser: (question) => Effect.asVoid(Queue.offer(questions, question)),
       })
     ),
   })

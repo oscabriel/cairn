@@ -102,7 +102,7 @@ import type {
   StopSubagentRequest,
   SubagentSummary,
 } from "../src/tools/SubagentTools.ts";
-import { crashable } from "./PiTestKit.ts";
+import { crashable, recorder } from "./PiTestKit.ts";
 import { testLimit } from "./TestKit.ts";
 
 const PARENT = ThreadId.make("thread-parent");
@@ -383,7 +383,9 @@ const rigWith = Effect.fnUntraced(function* (
 ) {
   const fake = yield* makeFake(overrides);
   const services = yield* Layer.build(
-    SubagentTools.layerNoDeps.pipe(Layer.provide(fake.layer))
+    SubagentTools.layerNoDeps.pipe(
+      Layer.provide(Layer.mergeAll(fake.layer, (yield* recorder).layer))
+    )
   );
   const { extension } = Context.get(services, SubagentTools);
   const faux = fauxProvider();
@@ -566,7 +568,7 @@ const unavailable = (operation: SubagentsUnavailable["operation"]) =>
 
 describe(SubagentTools, () => {
   it.effect(
-    "registers the eight tools the domain names, every one replay-safe",
+    "registers each tool the domain names for delegation, every one replay-safe",
     () =>
       Effect.gen(function* () {
         const rig = yield* rigWith();
@@ -873,7 +875,9 @@ describe(SubagentTools, () => {
             };
           });
           const services = yield* Layer.build(
-            SubagentTools.layerNoDeps.pipe(Layer.provide(fake.layer))
+            SubagentTools.layerNoDeps.pipe(
+              Layer.provide(Layer.mergeAll(fake.layer, (yield* recorder).layer))
+            )
           );
           const { extension } = Context.get(services, SubagentTools);
           const faux = fauxProvider();

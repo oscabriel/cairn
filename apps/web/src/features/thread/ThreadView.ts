@@ -1362,7 +1362,7 @@ const footerOf = (
     onSome: (shown) =>
       shown.archived
         ? h.div
-            .attrs({ "data-slot": "read-only-bar", role: "status" })
+            .attr("data-slot", "read-only-bar")
             .class(
               "flex flex-wrap items-center gap-(--space-2) border-t border-stroke-1 bg-surface-sunken px-(--space-4) py-(--space-3) text-ink-2",
               TYPE.ui
@@ -1370,6 +1370,7 @@ const footerOf = (
             .children(
               Icon(h, "Lock", "small"),
               h.span
+                .attr("role", "status")
                 .class("min-w-0 flex-1 basis-56")
                 .children(
                   Option.isSome(shown.lineage)

@@ -23,6 +23,7 @@ import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { WorkPanelNoDeps } from "../src/features/thread/WorkPanel.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { emptyTranscript } from "../src/queries/TranscriptState.ts";
+import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,
   detailOf,
@@ -94,14 +95,26 @@ const openThread = (thread: ThreadRecord) =>
       .loaded("transcript", EMPTY_TRANSCRIPT);
   });
 
-const placedChildKeys = (node: Locator.Node): ReadonlyArray<string> => [
+interface PlacedChild {
+  readonly key: string;
+  readonly props: Locator.Node["props"];
+}
+
+const placedChildren = (node: Locator.Node): ReadonlyArray<PlacedChild> => [
   ...(node.tag === undefined &&
   Predicate.hasProperty(node, "key") &&
   Predicate.isString(node.key)
-    ? [node.key]
+    ? [{ key: node.key, props: node.props }]
     : []),
-  ...(node.children ?? []).flatMap(placedChildKeys),
+  ...(node.children ?? []).flatMap(placedChildren),
 ];
+
+const placedChildKeys = (node: Locator.Node): ReadonlyArray<string> =>
+  placedChildren(node).map((child) => child.key);
+
+const archiveItem = Locator.attr("data-menu-item", HeaderAction.archive);
+
+const pickedArchive = MenuEvents.Picked({ value: HeaderAction.archive });
 
 const archiveOffered = (thread: ThreadRecord): boolean =>
   headerActions("showAll", true, canArchiveThread(Option.some(thread)))
@@ -129,11 +142,7 @@ describe("archiving a subagent from its header", () => {
 
       assert.notInclude(placedChildKeys(s.root), ARCHIVE_KEY);
 
-      s.childEmit(
-        KitMenu,
-        "thread-menu",
-        MenuEvents.Picked({ value: HeaderAction.archive })
-      );
+      s.childEmit(KitMenu, "thread-menu", pickedArchive);
 
       assert.include(placedChildKeys(s.root), ARCHIVE_KEY);
 
@@ -147,15 +156,69 @@ describe("archiving a subagent from its header", () => {
     })
   );
 
+  it.effect("puts Archive thread in the header's menu only on a subagent", () =>
+    Effect.gen(function* () {
+      const offered = yield* openThread(subagent());
+
+      offered.expect(archiveItem).toExist();
+
+      const topLevel = yield* openThread(threadRecord());
+
+      topLevel.expect(archiveItem).toBeAbsent();
+
+      const archived = yield* openThread(subagent({ archived: true }));
+
+      archived.expect(archiveItem).toBeAbsent();
+    })
+  );
+
+  it.effect(
+    "hands the confirm the thread's project and that it is working",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openThread(
+          subagent({ projectId: OTHER_PROJECT, run: WORKING_RUN })
+        );
+
+        s.expectMount(ObserveList({ id: `transcript-${THREAD}` })).childEmit(
+          KitMenu,
+          "thread-menu",
+          pickedArchive
+        );
+
+        assert.deepStrictEqual(
+          placedChildren(s.root).find((child) => child.key === ARCHIVE_KEY),
+          {
+            key: ARCHIVE_KEY,
+            props: {
+              projectId: OTHER_PROJECT,
+              threadId: THREAD,
+              working: true,
+            },
+          }
+        );
+      })
+  );
+
+  it.effect("closes the confirm on Escape", () =>
+    Effect.gen(function* () {
+      const s = yield* openThread(subagent());
+
+      s.childEmit(KitMenu, "thread-menu", pickedArchive);
+
+      assert.include(placedChildKeys(s.root), ARCHIVE_KEY);
+
+      s.fireDocument("keydown", { key: "Escape" });
+
+      assert.notInclude(placedChildKeys(s.root), ARCHIVE_KEY);
+    })
+  );
+
   it.effect("opens no confirm on a thread that is not a subagent", () =>
     Effect.gen(function* () {
       const s = yield* openThread(threadRecord());
 
-      s.childEmit(
-        KitMenu,
-        "thread-menu",
-        MenuEvents.Picked({ value: HeaderAction.archive })
-      );
+      s.childEmit(KitMenu, "thread-menu", pickedArchive);
 
       assert.notInclude(placedChildKeys(s.root), ARCHIVE_KEY);
     })
@@ -295,6 +358,67 @@ describe("archiving a subagent from the work panel", () => {
         .toBeAbsent();
     })
   );
+
+  it.effect("offers no archive on a resting workflow node or judge", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const NODE = ThreadId.make("thread-node");
+      const JUDGE = ThreadId.make("thread-judge");
+
+      s.loaded("steps", NO_STEPS)
+        .loaded(
+          "detail",
+          detailOf(threadRecord(), {
+            children: [
+              {
+                threadId: NODE,
+                thread: threadRecord({
+                  lineage: managedBy("workflow_node"),
+                  title: Option.some("Bed layout"),
+                }),
+              },
+              {
+                threadId: JUDGE,
+                thread: threadRecord({
+                  lineage: managedBy("judge"),
+                  title: Option.some("Layout check"),
+                }),
+              },
+            ],
+          })
+        )
+        .expect(Locator.text("Bed layout"))
+        .toExist()
+        .expect(Locator.text("Layout check"))
+        .toExist()
+        .expect(button("Archive Bed layout"))
+        .toBeAbsent()
+        .expect(button("Archive Layout check"))
+        .toBeAbsent();
+    })
+  );
+
+  it.effect("keeps asking and says why when the archive fails", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const asking = HtmlLocator.role("group", { name: "Archive Seed list?" });
+
+      s.loaded("steps", NO_STEPS)
+        .loaded(
+          "detail",
+          detailOf(threadRecord(), {
+            children: [{ threadId: CHILD, thread: restingChild }],
+          })
+        )
+        .click(button("Archive Seed list"))
+        .click(button("Archive now"))
+        .fail(CairnUi.ArchiveProjectThread, NOT_ANSWERED)
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("The brain did not answer. Try again.")
+        .expect(asking)
+        .toExist();
+    })
+  );
 });
 
 const projectRow = (projectThread: Option.Option<ThreadId>): ProjectRow => ({
@@ -401,6 +525,10 @@ describe("making an earlier project thread current again", () => {
         );
 
       assert.include(placedChildKeys(earlier.get(readOnlyBar)), THREAD);
+      assert.deepStrictEqual(
+        placedChildKeys(earlier.get(HtmlLocator.role("status"))),
+        []
+      );
 
       const archivedSubagent = yield* openThread(subagent({ archived: true }));
 

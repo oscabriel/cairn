@@ -85,6 +85,7 @@ import {
   lightboxView,
   steppedIndex,
 } from "./ImageLightbox.ts";
+import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
 import { RunBannerNoDeps } from "./RunBanner.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
@@ -1242,7 +1243,10 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
         render,
         sizing: "fit",
         onOpenImage: openedFrameImage,
-      })
+      }),
+    folderImageView<ThreadViewMessage>(props, (url, alt) =>
+      ThreadViewMessage.OpenedUrlImage({ url, alt })
+    )
   );
 
 const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
@@ -1253,7 +1257,8 @@ const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
     (render: HtmlRenderRef) =>
       h.div.class("w-full").style({
         height: `${String(htmlRenderFrameHeight(render, HTML_RENDER_COLUMN_WIDTH, Option.none()))}px`,
-      })
+      }),
+    folderImageFrame
   );
 
 const transcriptBody = (

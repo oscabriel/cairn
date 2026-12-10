@@ -81,6 +81,7 @@ const StreamHost = Html.component({
           onToggleWrap: (key) => StreamMessage.Wrapped({ key }),
           onOpenImage: (url, alt) => StreamMessage.OpenedImage({ url, alt }),
           files: Option.none(),
+          folderImage: Option.none(),
           threads: Option.none(),
         },
         model.streaming

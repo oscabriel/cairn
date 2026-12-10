@@ -56,7 +56,18 @@ export interface ThreadLinkActions<Msg> {
   readonly onOpen: (threadId: ThreadId) => Msg;
 }
 
-export interface MarkdownActions<Msg> {
+export interface FolderImage {
+  readonly key: string;
+  readonly path: string;
+  readonly alt: string;
+}
+
+export type FolderImageView<Msg, R> = (
+  h: Html.H<Msg>,
+  image: FolderImage
+) => View.Content<Msg, R>;
+
+export interface MarkdownActions<Msg, R = never> {
   readonly scope: string;
   readonly copied: Option.Option<string>;
   readonly wrapped: ReadonlySet<string>;
@@ -64,6 +75,7 @@ export interface MarkdownActions<Msg> {
   readonly onToggleWrap: (key: string) => Msg;
   readonly onOpenImage: (url: string, alt: string) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
+  readonly folderImage: Option.Option<FolderImageView<Msg, R>>;
   readonly threads: Option.Option<ThreadLinkActions<Msg>>;
 }
 
@@ -390,11 +402,11 @@ const metaLabel = (meta: Option.Option<string>): Option.Option<string> =>
       : Option.none();
   });
 
-export const codeBlockView = <Msg>(
+export const codeBlockView = <Msg, R>(
   h: Html.H<Msg>,
   block: Markdown.CodeBlock,
   key: string,
-  actions: MarkdownActions<Msg>
+  actions: MarkdownActions<Msg, R>
 ) => {
   const language = Option.getOrElse(block.language, () => "text");
   const label = Option.getOrElse(metaLabel(block.meta), () => language);
@@ -445,13 +457,13 @@ export const codeBlockView = <Msg>(
     );
 };
 
-const tableView = <Msg>(
+const tableView = <Msg, R>(
   h: Html.H<Msg>,
   table: Markdown.Table,
-  headerRow: View.Content<Msg>,
-  bodyRows: ReadonlyArray<View.Content<Msg>>,
+  headerRow: View.Content<Msg, R>,
+  bodyRows: ReadonlyArray<View.Content<Msg, R>>,
   key: string,
-  actions: MarkdownActions<Msg>
+  actions: MarkdownActions<Msg, R>
 ) => {
   const copied = Option.contains(actions.copied, key);
   const csvKey = `${key}:csv`;
@@ -512,10 +524,10 @@ const tableView = <Msg>(
     );
 };
 
-const alertView = <Msg>(
+const alertView = <Msg, R>(
   h: Html.H<Msg>,
   attributes: Readonly<Record<string, string>>,
-  content: ReadonlyArray<View.Content<Msg>>
+  content: ReadonlyArray<View.Content<Msg, R>>
 ) => {
   const kind = attributes.kind ?? "note";
   const shown: AlertKind = isAlertKind(kind) ? kind : "note";
@@ -540,10 +552,10 @@ const INLINE_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/u;
 
 export const isInlineImage = (url: string): boolean => INLINE_IMAGE.test(url);
 
-const imageView = <Msg>(
+const imageView = <Msg, R>(
   h: Html.H<Msg>,
   image: { readonly url: string; readonly alt: string },
-  actions: MarkdownActions<Msg>
+  actions: MarkdownActions<Msg, R>
 ) => {
   if (isInlineImage(image.url)) {
     return h.button
@@ -589,6 +601,16 @@ const imageView = <Msg>(
     }
   );
 };
+
+export const folderImagePath = (
+  url: string,
+  folder: FileFolder
+): Option.Option<string> =>
+  Option.flatMap(linkDestinationCandidate(url), (position) =>
+    Option.flatMap(resolveInFolder(position, folder), (resolved) =>
+      resolved.isFolder ? Option.none() : Option.some(resolved.target.path)
+    )
+  );
 
 const NO_CANDIDATES: ReadonlyArray<FilePosition> = [];
 
@@ -807,11 +829,11 @@ export const threadChip = <Msg>(
     );
 };
 
-const headingView = <Msg>(
+const headingView = <Msg, R>(
   h: Html.H<Msg>,
   level: Markdown.HeadingLevel,
   anchor: string,
-  content: Markdown.InlineContent<Msg>
+  content: Markdown.InlineContent<Msg, R>
 ) => {
   if (level === 1) {
     return h.h1.attr("data-anchor", anchor).children(content);
@@ -867,14 +889,14 @@ const textView = <Msg>(h: Html.H<Msg>, value: string) => {
   );
 };
 
-export const chatMarkdown = <Msg>(
+export const chatMarkdown = <Msg, R = never>(
   h: Html.H<Msg>,
   text: string,
-  actions: MarkdownActions<Msg>,
+  actions: MarkdownActions<Msg, R>,
   streaming: boolean
 ) => {
   const documents = parseChatBlocks(text);
-  const { files, threads } = actions;
+  const { files, folderImage, threads } = actions;
   const openMathFence =
     streaming && endsInOpenFence(text)
       ? codeBlockCount(documents.flatMap((document) => document.blocks)) - 1
@@ -884,8 +906,9 @@ export const chatMarkdown = <Msg>(
     onSome: (shown) => fileSuffixesOf(text, shown.folder),
   });
   let tables = 0;
+  let images = 0;
   let codeBlocks = 0;
-  const config: Markdown.ViewConfig<Msg> = {
+  const config: Markdown.ViewConfig<Msg, R> = {
     views: {
       CodeBlock: (inner, block, occurrence) => {
         const tex = block.value.trim();
@@ -981,7 +1004,25 @@ export const chatMarkdown = <Msg>(
           })
           .children(content);
       },
-      Image: (inner, image) => imageView(inner, image, actions),
+      Image: (inner, image) => {
+        const path = Option.flatMap(files, (shown) =>
+          folderImagePath(image.url, shown.folder)
+        );
+
+        if (Option.isNone(path) || Option.isNone(folderImage)) {
+          return imageView(inner, image, actions);
+        }
+
+        const key = `${actions.scope}:image:${String(images)}`;
+
+        images += 1;
+
+        return folderImage.value(inner, {
+          key,
+          path: path.value,
+          alt: image.alt,
+        });
+      },
       InlineCode: (inner, code) => {
         const resolved = Option.flatMap(files, (shown) =>
           Option.flatMap(inlineCodeCandidate(code.value), (position) =>

@@ -56,6 +56,7 @@ const MarkdownHost = Html.component({
           onToggleWrap: () => HostMessage.Ignored(),
           onOpenImage: () => HostMessage.Ignored(),
           files: Option.none(),
+          folderImage: Option.none(),
           threads: Option.some({
             brainId: BRAIN_A,
             resolve: (threadId) =>

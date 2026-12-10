@@ -26,6 +26,7 @@ import {
   parentOf,
 } from "./FileLinks.ts";
 import { formatBytes } from "./ImageFit.ts";
+import { folderImageView } from "./MarkdownImage.ts";
 import { highlight, languageOfPath } from "./SyntaxHighlight.ts";
 
 export const FilePreviewMessage = UiSchema.TaggedEnum({
@@ -646,6 +647,11 @@ const markdownView = (
           folder: { root: props.root, baseDir: parentOf(props.target.path) },
           onOpen: (target) => FilePreviewMessage.ClickedOpen({ target }),
         }),
+        folderImage: Option.some(
+          folderImageView<FilePreviewMessage>(props, (url, alt) =>
+            FilePreviewMessage.ClickedImage({ url, alt })
+          )
+        ),
         threads: Option.none(),
       },
       false

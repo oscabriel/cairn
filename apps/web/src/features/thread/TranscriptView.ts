@@ -23,7 +23,11 @@ import type { StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import { chatMarkdown } from "./ChatMarkdown.ts";
-import type { FileLinkActions, MarkdownActions } from "./ChatMarkdown.ts";
+import type {
+  FileLinkActions,
+  FolderImageView,
+  MarkdownActions,
+} from "./ChatMarkdown.ts";
 import { formatBytes } from "./ImageFit.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 import {
@@ -82,20 +86,33 @@ export interface RowSlots<Msg, R> {
   readonly approval: (line: ApprovalLine) => View.Input<Msg, R>;
   readonly attachmentPicture: (attachment: AttachmentRef) => View.Input<Msg, R>;
   readonly htmlRender: (render: HtmlRenderRef) => View.Input<Msg, R>;
+  readonly folderImage: FolderImageView<Msg, R>;
 }
 
-export const rowSlots = <Msg, PictureR, ApprovalR, AttachmentR, RenderR>(
+export const rowSlots = <
+  Msg,
+  PictureR,
+  ApprovalR,
+  AttachmentR,
+  RenderR,
+  FolderImageR,
+>(
   picture: (image: ImageRef, position: number) => View.Input<Msg, PictureR>,
   approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>,
   attachmentPicture: (
     attachment: AttachmentRef
   ) => View.Input<Msg, AttachmentR>,
-  htmlRender: (render: HtmlRenderRef) => View.Input<Msg, RenderR>
-): RowSlots<Msg, PictureR | ApprovalR | AttachmentR | RenderR> => ({
+  htmlRender: (render: HtmlRenderRef) => View.Input<Msg, RenderR>,
+  folderImage: FolderImageView<Msg, FolderImageR>
+): RowSlots<
+  Msg,
+  PictureR | ApprovalR | AttachmentR | RenderR | FolderImageR
+> => ({
   picture,
   approval,
   attachmentPicture,
   htmlRender,
+  folderImage,
 });
 
 export const TALL_MESSAGE_LINES = 14;
@@ -113,10 +130,11 @@ const QUIET_BUTTON = classNames(
   FOCUS_RING
 );
 
-const markdownActions = <Msg>(
+const markdownActions = <Msg, R = never>(
   context: RowContext<Msg>,
-  scope: string
-): MarkdownActions<Msg> => ({
+  scope: string,
+  folderImage: Option.Option<FolderImageView<Msg, R>> = Option.none()
+): MarkdownActions<Msg, R> => ({
   scope,
   copied: context.copied,
   wrapped: context.wrapped,
@@ -124,6 +142,7 @@ const markdownActions = <Msg>(
   onToggleWrap: context.onToggleWrap,
   onOpenImage: context.onOpenUrlImage,
   files: context.files,
+  folderImage,
   threads: Option.some({
     brainId: context.brainId,
     resolve: context.resolveThread,
@@ -342,7 +361,12 @@ const userRow = <Msg, R>(
             tall && !expanded && "max-h-44 overflow-hidden fade-bottom"
           )
           .children(
-            chatMarkdown(h, row.text, markdownActions(context, row.key), false)
+            chatMarkdown(
+              h,
+              row.text,
+              markdownActions(context, row.key, Option.some(slots.folderImage)),
+              false
+            )
           ),
       h.div
         .class(
@@ -504,10 +528,11 @@ const stopBadge = <Msg>(h: Html.H<Msg>, stopReason: Option.Option<string>) =>
         .children(Icon(h, "CircleAlert", "small"), text),
   });
 
-const assistantRow = <Msg>(
+const assistantRow = <Msg, R>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "Assistant" }>,
-  context: RowContext<Msg>
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
 ) =>
   h.article
     .attrs({
@@ -522,7 +547,12 @@ const assistantRow = <Msg>(
     )
     .children(
       row.text !== "" &&
-        chatMarkdown(h, row.text, markdownActions(context, row.key), false),
+        chatMarkdown(
+          h,
+          row.text,
+          markdownActions(context, row.key, Option.some(slots.folderImage)),
+          false
+        ),
       Option.match(row.errorMessage, {
         onNone: () => null,
         onSome: (message) =>
@@ -991,10 +1021,11 @@ const liveWorkRow = <Msg>(
     );
 };
 
-const liveAssistantRow = <Msg>(
+const liveAssistantRow = <Msg, R>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "LiveAssistant" }>,
-  context: RowContext<Msg>
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
 ) =>
   h.article
     .attrs({
@@ -1004,7 +1035,12 @@ const liveAssistantRow = <Msg>(
     })
     .class("flex min-w-0 flex-col px-0.5 text-ink-1", ROW_GAP, TYPE.body)
     .children(
-      chatMarkdown(h, row.text, markdownActions(context, "live"), true)
+      chatMarkdown(
+        h,
+        row.text,
+        markdownActions(context, "live", Option.some(slots.folderImage)),
+        true
+      )
     );
 
 const subagentLine = <Msg>(
@@ -1214,7 +1250,7 @@ const rowBody = <Msg, R>(
   }
 
   if (row._tag === "Assistant") {
-    return assistantRow(h, row, context);
+    return assistantRow(h, row, context, slots);
   }
 
   if (row._tag === "BrainInput") {
@@ -1259,7 +1295,7 @@ const restRowBody = <Msg, R>(
   }
 
   if (row._tag === "LiveAssistant") {
-    return liveAssistantRow(h, row, context);
+    return liveAssistantRow(h, row, context, slots);
   }
 
   if (row._tag === "Subagents") {

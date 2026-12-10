@@ -73,6 +73,7 @@ const MarkdownHost = Html.component({
             folder: { root, baseDir: "" },
             onOpen: (target: FileTarget) => HostMessage.OpenedFile({ target }),
           })),
+          folderImage: Option.none(),
           threads: Option.none(),
         },
         false

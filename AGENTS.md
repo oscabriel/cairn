@@ -48,15 +48,15 @@ On 2026-12-06 the user cut what nothing ran, and Cairn keeps no ADRs, phase plan
 
 | What | Last commit that holds it |
 | --- | --- |
-| `docs/decisions/` (ADRs 0001 to 0059) and `docs/phase-3/` (the plan and notes for stones) | `18d8a33` |
-| `docs/phase-1/`, `docs/phase-2/` | `1d510f0` |
-| `spikes/<n>-<name>/`, each with a `NOTES.md` of measured numbers | `62377fa` |
-| `judges/` | `5d3ea48` |
-| Porch reach (`apps/server/src/reach/`, `packages/protocol/src/Reach.ts`), the Codex login and usage probe (`apps/server/src/models/CodexLogin.ts`, `CodexAccess.ts`, `OAuthStore.ts`, `apps/server/src/usage/CodexUsage.ts`, `CodexSignals.ts`), the shelf (`apps/server/src/shell/Settlement.ts`, `packages/client-logic/src/ThreadSettled.ts`, `ThreadSort.ts`), `apps/server/src/brain/conformance/Mutations.ts`, and the porch edits in `ops/wizards/reach-edits.ts` | `c43314d` |
-| The stone image (`images/stone/`), its workflow (`.github/workflows/stone-image.yml`), `stacks/github.ts`, `ops/wizards/phase-3.sh` and `ops/wizards/caddy-edits.ts` | `b4d06c1` |
-| The server before the Alchemy Domain re-architecture: the shell database, the owner check behind Caddy's `forward_auth`, and the schema that removed features had left behind | `83a4a07` |
+| `docs/decisions/` (ADRs 0001 to 0059) and `docs/phase-3/` (the plan and notes for stones) | `503898d` |
+| `docs/phase-1/`, `docs/phase-2/` | `b670af9` |
+| `spikes/<n>-<name>/`, each with a `NOTES.md` of measured numbers | `eba2250` |
+| `judges/` | `ae256ee` |
+| Porch reach (`apps/server/src/reach/`, `packages/protocol/src/Reach.ts`), the Codex login and usage probe (`apps/server/src/models/CodexLogin.ts`, `CodexAccess.ts`, `OAuthStore.ts`, `apps/server/src/usage/CodexUsage.ts`, `CodexSignals.ts`), the shelf (`apps/server/src/shell/Settlement.ts`, `packages/client-logic/src/ThreadSettled.ts`, `ThreadSort.ts`), `apps/server/src/brain/conformance/Mutations.ts`, and the porch edits in `ops/wizards/reach-edits.ts` | `cd3cb2c` |
+| The stone image (`images/stone/`), its workflow (`.github/workflows/stone-image.yml`), `stacks/github.ts`, `ops/wizards/phase-3.sh` and `ops/wizards/caddy-edits.ts` | `ee0c34b` |
+| The server before the Alchemy Domain re-architecture: the shell database, the owner check behind Caddy's `forward_auth`, and the schema that removed features had left behind | `659561d` |
 
-`git ls-tree --name-only 18d8a33 docs/decisions/` lists the ADRs, and `git show 18d8a33:<path>` prints one. v1's spike notes are in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md`. Read a spike's notes before measuring the same thing again.
+`git ls-tree --name-only 503898d docs/decisions/` lists the ADRs, and `git show 503898d:<path>` prints one. v1's spike notes are in `~/Developer/projects/cairn-v1/spikes/*/NOTES.md`. Read a spike's notes before measuring the same thing again.
 
 ## The user's machine
 

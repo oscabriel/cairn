@@ -11,8 +11,9 @@ import { Project } from "../src/aggregates/Project.ts";
 import { ProviderAccount } from "../src/aggregates/ProviderAccount.ts";
 import { Settings } from "../src/aggregates/Settings.ts";
 import { Thread } from "../src/aggregates/Thread.ts";
+import { testLimit } from "./TestKit.ts";
 
-const PROVE_LIMIT_MILLIS = 30_000;
+const PROVE_LIMIT_MILLIS = testLimit(30_000);
 
 const unreadable =
   (method: string, path: string) =>

@@ -190,7 +190,7 @@ const distinct = (
 interface ParsedOutput {
   readonly queries: ReadonlyArray<string>;
   readonly results: ReadonlyArray<WebResult>;
-  readonly listed: boolean;
+  readonly listedNothing: boolean;
 }
 
 const linkedOutput = (output: string): Option.Option<ParsedOutput> => {
@@ -215,7 +215,9 @@ const linkedOutput = (output: string): Option.Option<ParsedOutput> => {
       Option.toArray(textOf(found.groups?.query))
     ),
     results: distinct(results),
-    listed: true,
+    listedNothing: lists.every(
+      (list) => isJsonArray(list) && list.length === 0
+    ),
   });
 };
 
@@ -224,7 +226,7 @@ const jsonOutput = (output: string): ParsedOutput => {
 
   collectResults(output, 0, found);
 
-  return { queries: [], results: distinct(found), listed: false };
+  return { queries: [], results: distinct(found), listedNothing: false };
 };
 
 const parsedCache = recentCache<ParsedOutput>(RESULTS_CACHE_LIMIT);
@@ -274,25 +276,36 @@ const searchQueriesOf = (args: Schema.Json): ReadonlyArray<string> => {
   return Arr.dedupe(found);
 };
 
-const pathsOf = (args: Schema.Json, depth: number): ReadonlyArray<string> => {
-  if (depth > WALK_DEPTH) {
-    return [];
+const callPathOf = (call: Schema.Json): Option.Option<string> => {
+  if (!isJsonObject(call)) {
+    return Option.none();
   }
 
-  if (isJsonArray(args)) {
-    return args.flatMap((element) => pathsOf(element, depth + 1));
-  }
+  const { path } = call;
 
-  if (!isJsonObject(args)) {
-    return [];
-  }
-
-  return Object.entries(args).flatMap(([key, value]) =>
-    key === "path" && Predicate.isString(value)
-      ? [value]
-      : pathsOf(value, depth + 1)
-  );
+  return Predicate.isString(path) ? Option.some(path) : Option.none();
 };
+
+const executorCallPaths = (
+  args: Schema.Json
+): Option.Option<ReadonlyArray<string>> => {
+  if (!isJsonObject(args)) {
+    return Option.none();
+  }
+
+  const { calls } = args;
+
+  if (isJsonArray(calls)) {
+    return calls.length === 0
+      ? Option.none()
+      : Option.all(calls.map(callPathOf));
+  }
+
+  return Option.map(callPathOf(calls ?? args), Arr.of);
+};
+
+const isSearchPath = (path: string): boolean =>
+  SEARCH_PATH.test(path.split(".").at(-1) ?? path);
 
 const isWebSearchCall = (name: string, args: Schema.Json): boolean => {
   const lowered = name.toLowerCase();
@@ -300,8 +313,8 @@ const isWebSearchCall = (name: string, args: Schema.Json): boolean => {
   return (
     WEB_SEARCH_TOOLS.has(lowered) ||
     (lowered === EXECUTOR_CALL_TOOL &&
-      pathsOf(args, 0).some((path) =>
-        SEARCH_PATH.test(path.split(".").at(-1) ?? path)
+      Option.exists(executorCallPaths(args), (paths) =>
+        paths.every(isSearchPath)
       ))
   );
 };
@@ -312,7 +325,7 @@ export const searchResultsOf = (
 ): Option.Option<WebSearch> => {
   const parsed = parseOutput(output);
 
-  if (!parsed.listed && parsed.results.length === 0) {
+  if (parsed.results.length === 0 && !parsed.listedNothing) {
     return Option.none();
   }
 

@@ -47,6 +47,11 @@ const firecrawlReply = {
         description: "x".repeat(SNIPPET_LIMIT + 50),
         position: 2,
       },
+      {
+        url: "https://untitled.example/page",
+        description: "A record with a url and no title.",
+        position: 3,
+      },
     ],
   },
 };
@@ -66,6 +71,58 @@ const EXECUTOR_ARGS = {
   path: "tools.firecrawl.search",
   input: { query: "compost turning", limit: 2 },
 };
+
+const issuesReply = [
+  {
+    title: "Fix the compost timer",
+    url: "https://api.github.com/repos/garden/beds/issues/7",
+    state: "open",
+  },
+];
+
+const BATCH_OUTPUT = JSON.stringify({
+  status: "completed",
+  execution: {
+    ok: true,
+    value: [
+      { ok: true, value: firecrawlReply },
+      { ok: true, value: issuesReply },
+    ],
+  },
+});
+
+const linkedOutput = (links: string): string =>
+  [
+    `Web search results for query: "${QUERY}"`,
+    "",
+    `Links: ${links}`,
+    "",
+    "Most guides recommend between 30 and 45 cm of soil.",
+  ].join("\n");
+
+const UNUSABLE_LINKS = linkedOutput("[1,2]");
+
+const FTP_ONLY_LINKS = linkedOutput(
+  JSON.stringify([{ title: "Mirror", url: "ftp://files.example/beds.txt" }])
+);
+
+const EMPTY_LINKS = linkedOutput("[]");
+
+const executorUrlsOf = (
+  args: Schema.Json,
+  output: string
+): Option.Option<ReadonlyArray<string>> =>
+  Option.map(webSearchOf("executor_call", args, output), (found) =>
+    found.results.map((result) => result.url)
+  );
+
+const searchLabel = (output: string, isError: boolean): string =>
+  toolSummary(
+    "WebSearch",
+    { query: QUERY },
+    Option.some({ text: output, isError, delegation: Option.none() }),
+    false
+  );
 
 const InspectorMessage = UiSchema.TaggedEnum({
   Copied: { key: Schema.String },
@@ -164,7 +221,7 @@ describe("web search results", () => {
     );
   });
 
-  it("finds an Executor search's results once, with short snippets", () => {
+  it("finds an Executor search's titled results once, with short snippets", () => {
     const search = webSearchOf("executor_call", EXECUTOR_ARGS, EXECUTOR_OUTPUT);
     const results = Option.getOrElse(
       Option.map(search, (found) => found.results),
@@ -202,19 +259,88 @@ describe("web search results", () => {
     ).toStrictEqual(Option.none());
   });
 
-  it("counts a web search's results in its row", () => {
+  it("reads an Executor call as a search only when every call it makes searches", () => {
+    const firecrawlCall = {
+      path: "tools.firecrawl.search",
+      input: { query: "compost turning" },
+    };
+
     expect(
-      toolSummary(
-        "WebSearch",
-        { query: QUERY },
-        Option.some({
-          text: WEB_SEARCH_OUTPUT,
-          isError: false,
-          delegation: Option.none(),
-        }),
-        false
+      executorUrlsOf({ calls: firecrawlCall }, EXECUTOR_OUTPUT)
+    ).toStrictEqual(
+      Option.some(["https://compost.example/guide", "https://mulch.example/"])
+    );
+    expect(
+      executorUrlsOf(
+        {
+          calls: [
+            firecrawlCall,
+            { path: "tools.exa.search", input: { query: "mulch" } },
+          ],
+        },
+        EXECUTOR_OUTPUT
       )
-    ).toBe(`Search the web for "${QUERY}" · 2 results`);
+    ).toStrictEqual(
+      Option.some(["https://compost.example/guide", "https://mulch.example/"])
+    );
+    expect(
+      executorUrlsOf(
+        {
+          calls: [
+            firecrawlCall,
+            {
+              path: "tools.github.issues.list",
+              input: { repo: "garden/beds" },
+            },
+          ],
+        },
+        BATCH_OUTPUT
+      )
+    ).toStrictEqual(Option.none());
+    expect(
+      executorUrlsOf(
+        { path: "tools.fs.read", input: { path: "notes/search" } },
+        EXECUTOR_OUTPUT
+      )
+    ).toStrictEqual(Option.none());
+    expect(
+      executorUrlsOf(
+        { calls: { path: "tools.fs.read", input: { path: "notes/search" } } },
+        EXECUTOR_OUTPUT
+      )
+    ).toStrictEqual(Option.none());
+  });
+
+  it("reads a Links line with no usable link as unreadable, and an empty one as no results", () => {
+    expect(
+      webSearchOf("web_search", { query: QUERY }, UNUSABLE_LINKS)
+    ).toStrictEqual(Option.none());
+    expect(
+      webSearchOf("web_search", { query: QUERY }, FTP_ONLY_LINKS)
+    ).toStrictEqual(Option.none());
+    expect(
+      Option.map(
+        webSearchOf("web_search", { query: QUERY }, EMPTY_LINKS),
+        (found) => found.results
+      )
+    ).toStrictEqual(Option.some([]));
+  });
+
+  it("counts a web search's results in its row", () => {
+    expect(searchLabel(WEB_SEARCH_OUTPUT, false)).toBe(
+      `Search the web for "${QUERY}" · 2 results`
+    );
+    expect(searchLabel(EMPTY_LINKS, false)).toBe(
+      `Search the web for "${QUERY}" · no results`
+    );
+  });
+
+  it("counts nothing in the row of a failed search or of links it cannot show", () => {
+    const plain = `Search the web for "${QUERY}"`;
+
+    expect(searchLabel(WEB_SEARCH_OUTPUT, true)).toBe(plain);
+    expect(searchLabel(UNUSABLE_LINKS, false)).toBe(plain);
+    expect(searchLabel(FTP_ONLY_LINKS, false)).toBe(plain);
   });
 
   it.effect("lists each result as a link that opens in a new tab", () =>
@@ -283,6 +409,42 @@ describe("web search results", () => {
           .expect(Locator.attr("data-tool", "web_search"))
           .toBeAbsent();
       })
+  );
+
+  it.effect(
+    "keeps the generic inspector when no listed link can be shown",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SearchHost, {
+          name: "web_search",
+          args: { query: QUERY },
+          output: FTP_ONLY_LINKS,
+          isError: false,
+        });
+
+        s.expect(Locator.attr("data-tool", "generic"))
+          .toExist()
+          .expect(Locator.attr("data-tool", "web_search"))
+          .toBeAbsent()
+          .expect(Locator.text("No results"))
+          .toBeAbsent();
+      })
+  );
+
+  it.effect("shows an empty Links line as no results", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SearchHost, {
+        name: "web_search",
+        args: { query: QUERY },
+        output: EMPTY_LINKS,
+        isError: false,
+      });
+
+      s.expect(Locator.attr("data-tool", "web_search"))
+        .toExist()
+        .expect(Locator.text("No results"))
+        .toExist();
+    })
   );
 
   it.effect("shows a failed search as an error, not as results", () =>

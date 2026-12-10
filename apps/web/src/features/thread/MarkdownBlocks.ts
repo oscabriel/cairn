@@ -4,15 +4,36 @@ import type { Html, Markdown } from "effect/ui/html";
 
 export type TextDirection = "ltr" | "rtl";
 
-const FENCE_OPEN = /^ {0,3}(?<marker>`{3,}(?=[^`]*$)|~{3,})/u;
+interface OpenFence {
+  readonly marker: string;
+  readonly column: number;
+}
 
-const FENCE_CLOSE = /^ {0,3}(?<marker>`{3,}|~{3,})[ \t]*$/u;
+const LONE_CARRIAGE_RETURN = /\r(?!\n|$)/u;
 
-const BLANK_LINE = /^[ \t\r]*$/u;
+const CARRIAGE_RETURN = /\r$/u;
+
+const LEADING_SPACE = /^[ \t]*/u;
+
+const FENCE_OPEN = /^(?:`{3,}(?!.*`)|~{3,})/u;
+
+const FENCE_CLOSE = /^(?:`{3,}|~{3,})(?=[ \t]*$)/u;
+
+const LIST_MARKER = /^(?:[-*+]|(?<number>\d{1,9})[.)])(?=[ \t]|$)/u;
+
+const HEADING = /^#{1,6}(?:[ \t]|$)/u;
+
+const THEMATIC_BREAK =
+  /^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/u;
+
+const SETEXT_UNDERLINE = /^(?:=+|-+)[ \t]*$/u;
+
+const DELIMITER_ROW =
+  /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/u;
+
+const QUOTE_AND_ITEM_MARKERS = /^(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)*/u;
 
 const DIRECTIVE_LINE = /^ {0,3}:::/mu;
-
-const INDENTED = /^[ \t]/u;
 
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/u;
 
@@ -21,55 +42,243 @@ const RTL_LETTER =
 
 const LETTER = /\p{L}/u;
 
-const fenceOpenedBy = (line: string): Option.Option<string> =>
-  Option.fromNullishOr(FENCE_OPEN.exec(line)?.groups?.marker);
+interface Scan {
+  items: ReadonlyArray<number>;
+  emptyItem: boolean;
+  fence: Option.Option<OpenFence>;
+  paragraph: boolean;
+  quoted: boolean;
+  table: boolean;
+}
 
-const closesFence = (line: string, opener: string): boolean => {
-  const marker = FENCE_CLOSE.exec(line)?.groups?.marker ?? "";
+interface ListItemStart {
+  readonly column: number;
+  readonly content: string;
+  readonly holdsBlocks: boolean;
+}
 
-  return marker.startsWith(opener.charAt(0)) && marker.length >= opener.length;
+const columnAfter = (start: number, space: string): number => {
+  let column = start;
+
+  for (const char of space) {
+    column = char === "\t" ? column + 4 - (column % 4) : column + 1;
+  }
+
+  return column;
+};
+
+const leadingSpace = (text: string): string =>
+  LEADING_SPACE.exec(text)?.[0] ?? "";
+
+const startsBlock = (rest: string): boolean =>
+  rest.startsWith(">") ||
+  HEADING.test(rest) ||
+  FENCE_OPEN.test(rest) ||
+  THEMATIC_BREAK.test(rest) ||
+  LIST_MARKER.test(rest);
+
+const quoteHoldsParagraph = (rest: string): boolean => {
+  const inner = rest.replace(QUOTE_AND_ITEM_MARKERS, "").trimStart();
+
+  return inner !== "" && !startsBlock(inner);
+};
+
+const closesFence = (
+  rest: string,
+  indent: number,
+  fence: OpenFence
+): boolean => {
+  const marker = FENCE_CLOSE.exec(rest)?.[0] ?? "";
+
+  return (
+    indent <= 3 &&
+    marker.startsWith(fence.marker.charAt(0)) &&
+    marker.length >= fence.marker.length
+  );
+};
+
+const listItemStart = (
+  column: number,
+  rest: string,
+  interruptsParagraph: boolean
+): Option.Option<ListItemStart> => {
+  const marker = LIST_MARKER.exec(rest);
+
+  if (marker === null) {
+    return Option.none();
+  }
+
+  const after = rest.slice(marker[0].length);
+  const content = after.trimStart();
+  const markerEnd = column + marker[0].length;
+  const contentColumn = columnAfter(markerEnd, leadingSpace(after));
+  const holdsBlocks = content !== "" && contentColumn - markerEnd < 5;
+
+  if (
+    interruptsParagraph &&
+    (content === "" || (marker.groups?.number ?? "1") !== "1")
+  ) {
+    return Option.none();
+  }
+
+  return Option.some({
+    column: holdsBlocks ? contentColumn : markerEnd + 1,
+    content,
+    holdsBlocks,
+  });
+};
+
+const enterBlocks = (
+  scan: Scan,
+  open: ReadonlyArray<number>,
+  column: number,
+  rest: string,
+  continuing: boolean
+): void => {
+  const container = open.at(-1) ?? 0;
+  const opener = FENCE_OPEN.exec(rest)?.[0];
+
+  scan.items = open;
+
+  if (column - container >= 4) {
+    scan.paragraph = continuing;
+
+    return;
+  }
+
+  if (rest.startsWith(">")) {
+    scan.paragraph = quoteHoldsParagraph(rest);
+    scan.quoted = true;
+
+    return;
+  }
+
+  if (opener !== undefined) {
+    scan.fence = Option.some({ marker: opener, column: container });
+
+    return;
+  }
+
+  if (
+    HEADING.test(rest) ||
+    THEMATIC_BREAK.test(rest) ||
+    (continuing && SETEXT_UNDERLINE.test(rest))
+  ) {
+    return;
+  }
+
+  const item = listItemStart(column, rest, continuing);
+
+  if (Option.isNone(item)) {
+    scan.table = continuing && DELIMITER_ROW.test(rest);
+    scan.paragraph = !scan.table;
+  } else if (item.value.holdsBlocks) {
+    enterBlocks(
+      scan,
+      [...open, item.value.column],
+      item.value.column,
+      item.value.content,
+      false
+    );
+  } else {
+    scan.items = [...open, item.value.column];
+    scan.emptyItem = item.value.content === "";
+  }
+};
+
+const enterLine = (scan: Scan, column: number, rest: string): void => {
+  const matched = scan.items.filter((item) => item <= column).length;
+  const indent = column - (scan.items[matched - 1] ?? 0);
+  const allMatched = matched === scan.items.length && !scan.quoted;
+  const blockStarts = indent < 4 && startsBlock(rest);
+  const lazy = scan.paragraph && !allMatched && !blockStarts;
+  const tableRow = scan.table && allMatched && indent < 4 && !blockStarts;
+  const continuing = scan.paragraph && allMatched;
+
+  scan.emptyItem = false;
+
+  if (lazy || tableRow) {
+    return;
+  }
+
+  scan.paragraph = false;
+  scan.quoted = false;
+  scan.table = false;
+  enterBlocks(scan, scan.items.slice(0, matched), column, rest, continuing);
+};
+
+const leaveBlankLine = (scan: Scan): void => {
+  scan.items =
+    scan.emptyItem && Option.isNone(scan.fence)
+      ? scan.items.slice(0, -1)
+      : scan.items;
+  scan.emptyItem = false;
+  scan.paragraph = false;
+  scan.quoted = false;
+  scan.table = false;
+};
+
+const readsFenceLine = (scan: Scan, column: number, rest: string): boolean => {
+  if (Option.isNone(scan.fence) || column < scan.fence.value.column) {
+    return false;
+  }
+
+  if (closesFence(rest, column - scan.fence.value.column, scan.fence.value)) {
+    scan.fence = Option.none();
+  }
+
+  return true;
 };
 
 export const markdownBlocks = (text: string): ReadonlyArray<string> => {
-  if (DIRECTIVE_LINE.test(text)) {
+  if (DIRECTIVE_LINE.test(text) || LONE_CARRIAGE_RETURN.test(text)) {
     return [text];
   }
 
+  const scan: Scan = {
+    items: [],
+    emptyItem: false,
+    fence: Option.none(),
+    paragraph: false,
+    quoted: false,
+    table: false,
+  };
   const blocks: Array<string> = [];
   let blockStart = 0;
   let lineStart = 0;
-  let fence: Option.Option<string> = Option.none();
   let afterBlankLine = false;
   let holdsContent = false;
   let inList = false;
 
-  for (const line of text.split("\n")) {
-    if (Option.isSome(fence)) {
-      if (closesFence(line, fence.value)) {
-        fence = Option.none();
-      }
-    } else if (BLANK_LINE.test(line)) {
+  for (const piece of text.split("\n")) {
+    const line = piece.replace(CARRIAGE_RETURN, "");
+    const space = leadingSpace(line);
+    const column = columnAfter(0, space);
+    const rest = line.slice(space.length);
+
+    if (rest === "") {
       afterBlankLine = true;
+      leaveBlankLine(scan);
+    } else if (readsFenceLine(scan, column, rest)) {
+      afterBlankLine = false;
     } else {
       const listItem = LIST_ITEM.test(line);
-      const startsBlock: boolean =
-        afterBlankLine &&
-        holdsContent &&
-        !INDENTED.test(line) &&
-        !(listItem && inList);
+      const startsNewBlock: boolean =
+        afterBlankLine && holdsContent && column === 0 && !(listItem && inList);
 
-      if (startsBlock) {
+      if (startsNewBlock) {
         blocks.push(text.slice(blockStart, lineStart));
         blockStart = lineStart;
       }
 
-      inList = (inList && !startsBlock) || listItem;
+      inList = (inList && !startsNewBlock) || listItem;
       afterBlankLine = false;
       holdsContent = true;
-      fence = fenceOpenedBy(line);
+      scan.fence = Option.none();
+      enterLine(scan, column, rest);
     }
 
-    lineStart += line.length + 1;
+    lineStart += piece.length + 1;
   }
 
   blocks.push(text.slice(blockStart));

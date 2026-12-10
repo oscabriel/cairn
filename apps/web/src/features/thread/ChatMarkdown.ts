@@ -67,9 +67,14 @@ export interface MarkdownActions<Msg> {
   readonly threads: Option.Option<ThreadLinkActions<Msg>>;
 }
 
-export const PARSE_CACHE_LIMIT = 200;
+export const PARSE_CACHE_LIMIT = 2000;
+
+const TEXT_CACHE_LIMIT = 200;
 
 const parseCache = recentCache<Markdown.Document>(PARSE_CACHE_LIMIT);
+
+const blocksCache =
+  recentCache<ReadonlyArray<Markdown.Document>>(TEXT_CACHE_LIMIT);
 
 export const AlertKind = [
   "note",
@@ -176,24 +181,33 @@ const alertOf = (block: Markdown.Block): Markdown.Block => {
   });
 };
 
-export const parseChatMarkdown = (text: string): Markdown.Document =>
-  parseCache.get(text, () => {
-    const prepared = rewriteLinkDestinations(markMath(text), (destination) =>
-      Option.orElse(rewriteThreadDestination(destination), () =>
-        rewriteFileDestination(destination)
-      )
-    );
-    const parsed = MarkdownParser.parseMarkdownLenient(prepared, {
-      islands: {},
-    });
-
-    return { blocks: parsed.document.blocks.map(alertOf) };
+const parseUncached = (text: string): Markdown.Document => {
+  const prepared = rewriteLinkDestinations(markMath(text), (destination) =>
+    Option.orElse(rewriteThreadDestination(destination), () =>
+      rewriteFileDestination(destination)
+    )
+  );
+  const parsed = MarkdownParser.parseMarkdownLenient(prepared, {
+    islands: {},
   });
+
+  return { blocks: parsed.document.blocks.map(alertOf) };
+};
+
+export const parseChatMarkdown = (text: string): Markdown.Document =>
+  parseCache.get(text, () => parseUncached(text));
 
 export const parseChatBlocks = (
   text: string
 ): ReadonlyArray<Markdown.Document> =>
-  markdownBlocks(text).map(parseChatMarkdown);
+  blocksCache.get(text, () => {
+    const blocks = markdownBlocks(text);
+    const last = blocks.length - 1;
+
+    return blocks.map((block, index) =>
+      index === last ? parseUncached(block) : parseChatMarkdown(block)
+    );
+  });
 
 export const parseCacheSize = (): number => parseCache.size();
 
@@ -613,7 +627,7 @@ const candidatesOf = (block: Markdown.Block): ReadonlyArray<FilePosition> =>
     ThematicBreak: () => NO_CANDIDATES,
   });
 
-const suffixCache = recentCache<ReadonlyMap<string, string>>(PARSE_CACHE_LIMIT);
+const suffixCache = recentCache<ReadonlyMap<string, string>>(TEXT_CACHE_LIMIT);
 
 export const fileSuffixesOf = (
   text: string,

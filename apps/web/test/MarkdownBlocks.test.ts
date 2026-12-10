@@ -40,6 +40,7 @@ const StreamHost = Html.component({
     arrived: Schema.String,
     streaming: Schema.Boolean,
     copied: Schema.Option(Schema.String),
+    clipboard: Schema.String,
     wrapped: Schema.Array(Schema.String),
   }),
   message: StreamMessage,
@@ -48,12 +49,14 @@ const StreamHost = Html.component({
     arrived: "",
     streaming: true,
     copied: Option.none(),
+    clipboard: "",
     wrapped: [],
   }),
   update: {
     Arrived: ($, { delta }) => $.evolve({ arrived: $.model.arrived + delta }),
     Settled: ($) => $.evolve({ streaming: false }),
-    Copied: ($, { key }) => $.evolve({ copied: Option.some(key) }),
+    Copied: ($, { key, text }) =>
+      $.evolve({ copied: Option.some(key), clipboard: text }),
     Wrapped: ($, { key }) => $.evolve({ wrapped: [...$.model.wrapped, key] }),
     OpenedImage: ($) => $.model,
   },
@@ -82,11 +85,24 @@ const StreamHost = Html.component({
         },
         model.streaming
       ),
-      Option.isSome(model.copied) && h.output.children(model.copied.value)
+      Option.isSome(model.copied) && h.output.children(model.copied.value),
+      h.div.attr("data-clipboard", model.clipboard)
     ),
 });
 
 const block = Locator.attr("data-slot", "markdown-block");
+
+const clipboardHolds = (text: string): Locator.Locator =>
+  Locator.attr("data-clipboard", text);
+
+const LIST_FENCE_THEN_FENCE =
+  "1. ```bash\n   pnpm install\n   ```\n\nThen run:\n\n```\npnpm check\n\npnpm ship\n```\n\nDone.";
+
+const paragraphs = (count: number): string =>
+  Array.from(
+    { length: count },
+    (_, index) => `Bed ${String(index)} gets beans.`
+  ).join("\n\n");
 
 const FENCED =
   "Run the seed script:\n\n```ts\nconst beds = 4;\n\n\nconst rows = 12;\n```\n\nThen water the beds.";
@@ -119,6 +135,12 @@ const SAME_AS_WHOLE: ReadonlyArray<string> = [
   "Para\n\n- a\n\n- b\n\nText\n\n2. c\n\n3. d",
   "- a\nlazy line\n\n- b\n\n  1. nested\n\n  2. nested",
   ":::Note\none\n\ntwo\n:::",
+  LIST_FENCE_THEN_FENCE,
+  "- ```sh\n  pnpm install\n  ```\n\n```\npnpm check\n\npnpm ship\n```\n\nDone.",
+  "- a\n\n  ```\n  code\n\nAfter\n\n```\nx\n\ny\n```\n\nEnd",
+  "1. a\n  ```\ncode\n\nmore\n```\n\nEnd",
+  "- a\nlazy\n  ```\n  x\n\n```\n\ny\n\n```",
+  "```\r\nfirst\r\n\r\nsecond\r\n```\r\n\r\nafter",
 ];
 
 describe("markdown blocks", () => {
@@ -130,6 +152,25 @@ describe("markdown blocks", () => {
     ]);
     expect(markdownBlocks("```\nopen fence\n\nstill open")).toStrictEqual([
       "```\nopen fence\n\nstill open",
+    ]);
+  });
+
+  it("cuts text with Windows line endings, even while one is half arrived", () => {
+    expect(
+      markdownBlocks("```\r\na\r\n\r\nb\r\n```\r\n\r\nafter")
+    ).toStrictEqual(["```\r\na\r\n\r\nb\r\n```\r\n\r\n", "after"]);
+    expect(markdownBlocks("Beans.\r\n\r\nPeas.\r")).toStrictEqual([
+      "Beans.\r\n\r\n",
+      "Peas.\r",
+    ]);
+  });
+
+  it("keeps a fence that follows a list item's marker apart from the fences after it", () => {
+    expect(markdownBlocks(LIST_FENCE_THEN_FENCE)).toStrictEqual([
+      "1. ```bash\n   pnpm install\n   ```\n\n",
+      "Then run:\n\n",
+      "```\npnpm check\n\npnpm ship\n```\n\n",
+      "Done.",
     ]);
   });
 
@@ -161,14 +202,36 @@ describe("markdown blocks", () => {
     const before = parseCacheSize();
     const first = parseChatBlocks(reply);
 
-    expect(parseCacheSize() - before).toBe(3);
+    expect(parseCacheSize() - before).toBe(2);
 
     const next = parseChatBlocks(`${reply}atoes`);
 
-    expect(parseCacheSize() - before).toBe(4);
+    expect(parseCacheSize() - before).toBe(2);
     expect(next[0]).toBe(first[0]);
     expect(next[1]).toBe(first[1]);
     expect(next[2]).not.toBe(first[2]);
+  });
+
+  it("caches a block once a later block starts", () => {
+    const reply = "The east bed gets beans.\n\nThe west bed gets tom";
+    const before = parseCacheSize();
+
+    parseChatBlocks(reply);
+    parseChatBlocks(`${reply}atoes.\n\nWater at dawn`);
+
+    expect(parseCacheSize() - before).toBe(2);
+  });
+
+  it("keeps the parsed blocks of a text with more blocks than a reply usually holds", () => {
+    const reply = paragraphs(300);
+    const first = parseChatBlocks(reply);
+    const next = parseChatBlocks(`${reply} And peas.`);
+
+    expect(parseChatBlocks(reply)).toBe(first);
+    expect(first).toHaveLength(300);
+    expect(
+      next.slice(0, -1).every((document, index) => document === first[index])
+    ).toBeTruthy();
   });
 
   it("takes a text's direction from its first letter", () => {
@@ -220,6 +283,11 @@ describe("markdown blocks", () => {
     expect(tables.map(tableTsv)).toStrictEqual([
       "Bed\tCrop\nNorth\tBeans, peas\nSouth\tTomatoes",
     ]);
+    expect(
+      tablesOf("| Bed | Crop |\n| --- | --- |\n| North\tside | Beans |").map(
+        tableTsv
+      )
+    ).toStrictEqual(["Bed\tCrop\nNorth side\tBeans"]);
   });
 
   it.effect(
@@ -281,13 +349,68 @@ describe("markdown blocks", () => {
         .click(HtmlLocator.role("button", { name: "Copy table as HTML" }))
         .expect(Locator.tag("output"))
         .toHaveText("entry:9:table:0:html")
+        .expect(
+          clipboardHolds(
+            [
+              "<table>",
+              "  <thead>",
+              "    <tr><th>Bed</th><th>Crop</th></tr>",
+              "  </thead>",
+              "  <tbody>",
+              "    <tr><td>North</td><td>Beans</td></tr>",
+              "  </tbody>",
+              "</table>",
+            ].join("\n")
+          )
+        )
+        .toExist()
         .click(
           HtmlLocator.role("button", {
             name: "Copy table for chat apps, tab-separated",
           })
         )
         .expect(Locator.tag("output"))
-        .toHaveText("entry:9:table:0:chat");
+        .toHaveText("entry:9:table:0:chat")
+        .expect(clipboardHolds("Bed\tCrop\nNorth\tBeans"))
+        .toExist();
+    })
+  );
+
+  it.effect(
+    "keeps an open math fence as code when a code block came before it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(StreamHost, {
+          text: "```bash\npnpm check\n```\n\nWorking:\n\n```math\n\\frac{1}{",
+          delta: "",
+        });
+
+        s.expect(Locator.attr("data-markdown-math"))
+          .toBeAbsent()
+          .expect(Locator.attr("data-slot", "code-block"))
+          .toHaveCount(2);
+      })
+  );
+
+  it.effect("keeps code left to right inside a right-to-left block", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(StreamHost, {
+        text: "- הריצו `pnpm check` לפני:\n\n  ```bash\n  pnpm ship\n  ```",
+        delta: "",
+      });
+
+      s.click("Settle")
+        .expect(Locator.and(block, Locator.attr("dir", "rtl")))
+        .toHaveCount(1)
+        .expect(
+          Locator.and(
+            Locator.attr("data-slot", "code-block"),
+            Locator.attr("dir", "ltr")
+          )
+        )
+        .toHaveText(/pnpm ship/u)
+        .expect(Locator.and(Locator.tag("code"), Locator.attr("dir", "ltr")))
+        .toHaveText("pnpm check");
     })
   );
 });

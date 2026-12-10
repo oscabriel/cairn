@@ -1,5 +1,4 @@
-import type { Effect, Option } from "effect";
-import { Context, Schema } from "effect";
+import { Context, Effect, Option, Schema } from "effect";
 
 import { CancelReason } from "./aggregates/Approval.ts";
 import type { AttachmentId } from "./Ids.ts";
@@ -16,16 +15,24 @@ import type { SubagentStopPolicy } from "./Types.ts";
 import {
   ApprovalAnswer,
   ApprovalKind,
+  BRIEF_TEXT_MAX_LENGTH,
+  BriefText,
   Budget,
   BudgetLine,
   DisplayText,
+  DoneWhenCommand,
   ModelSpec,
+  OptionFromAbsentOrNull,
+  PeerOrigin,
   Permissions,
   PreparedAttachment,
+  ReportStatus,
   RunFailureClass,
   RunOutcome,
+  SettlementText,
   Spent,
   ThreadLineage,
+  ThreadRole,
   Title,
   TrimmedNonEmptyString,
   Workspace,
@@ -99,6 +106,9 @@ export const ConversationSpec = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
+  role: ThreadRole,
+  origin: PeerOrigin,
+  projectTitle: Schema.OptionFromNullOr(Title),
   model: Schema.OptionFromNullOr(ModelSpec),
   workspace: Workspace,
   permissions: Permissions,
@@ -116,11 +126,20 @@ export type ModelChoice = typeof ModelChoice.Type;
 
 export const TurnKind = Schema.Literals(["initial", "follow_up"]);
 
+export const TurnInputKind = Schema.Literals(["user", "brain"]);
+
+export type TurnInputKind = typeof TurnInputKind.Type;
+
+export const TurnText = Schema.String.check(
+  Schema.isMaxLength(BRIEF_TEXT_MAX_LENGTH)
+);
+
 export const TurnRequest = Schema.Struct({
   threadId: ThreadId,
   requestId: RequestId,
   kind: TurnKind,
-  text: Schema.OptionFromNullOr(DisplayText),
+  inputKind: TurnInputKind,
+  text: Schema.OptionFromNullOr(TurnText),
   attachments: Schema.Array(PreparedAttachment),
 });
 
@@ -175,6 +194,35 @@ export const DoneWhenCheck = Schema.Struct({
 
 export type DoneWhenCheck = typeof DoneWhenCheck.Type;
 
+export const SummarySource = Schema.Literals(["report", "last_message"]);
+
+export type SummarySource = typeof SummarySource.Type;
+
+export const SettlementSummary = Schema.Struct({
+  text: SettlementText,
+  from: SummarySource,
+  status: Schema.OptionFromNullOr(ReportStatus),
+  truncated: Schema.Boolean,
+});
+
+export type SettlementSummary = typeof SettlementSummary.Type;
+
+export const RunOutcomeSummary = Schema.Struct({
+  summary: Schema.OptionFromNullOr(SettlementSummary),
+  errorDetail: Schema.OptionFromNullOr(DisplayText),
+});
+
+export type RunOutcomeSummary = typeof RunOutcomeSummary.Type;
+
+export const NO_RUN_OUTCOME: RunOutcomeSummary = {
+  summary: Option.none(),
+  errorDetail: Option.none(),
+};
+
+const FalseWhenAbsent = Schema.Boolean.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(false))
+);
+
 export const HarnessNote = Schema.Union([
   Schema.TaggedStruct("Settlement", {
     childThreadId: ThreadId,
@@ -182,6 +230,18 @@ export const HarnessNote = Schema.Union([
     outcome: RunOutcome,
     errorClass: Schema.OptionFromNullOr(RunFailureClass),
     check: Schema.OptionFromNullOr(DoneWhenCheck),
+    title: OptionFromAbsentOrNull(Title),
+    workspace: OptionFromAbsentOrNull(Workspace),
+    summary: OptionFromAbsentOrNull(SettlementSummary),
+    errorDetail: OptionFromAbsentOrNull(DisplayText),
+    wakesPaused: FalseWhenAbsent,
+  }),
+  Schema.TaggedStruct("Question", {
+    childThreadId: ThreadId,
+    approvalId: ApprovalId,
+    title: Schema.OptionFromNullOr(Title),
+    question: DisplayText,
+    options: Schema.Array(DisplayText),
   }),
   Schema.TaggedStruct("BudgetNotice", {
     workflowId: WorkflowId,
@@ -216,6 +276,10 @@ export class PiHarnessPort extends Context.Service<
       scope: AbortScope
     ): Effect.Effect<void, HarnessFailed>;
     deliverNote(delivery: NoteDelivery): Effect.Effect<void, HarnessFailed>;
+    readOutcome(
+      threadId: ThreadId,
+      runId: RunId
+    ): Effect.Effect<RunOutcomeSummary>;
   }
 >()("cairn/domain/Ports/PiHarnessPort") {}
 
@@ -230,6 +294,7 @@ export const DoneWhenRequest = Schema.Struct({
   threadId: ThreadId,
   runId: RunId,
   workspace: Workspace,
+  command: Schema.OptionFromNullOr(DoneWhenCommand),
 });
 
 export type DoneWhenRequest = typeof DoneWhenRequest.Type;
@@ -270,6 +335,8 @@ export const PeerLaunch = Schema.Struct({
   workspace: Workspace,
   permissions: Permissions,
   budget: Budget,
+  initialPrompt: Schema.OptionFromNullOr(BriefText),
+  doneWhen: Schema.OptionFromNullOr(DoneWhenCommand),
   requestId: RequestId,
 });
 

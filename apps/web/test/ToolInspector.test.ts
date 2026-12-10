@@ -20,9 +20,15 @@ import {
   diffStatOf,
   editDiffStat,
   foldLabel,
+  toolKindOf,
   toolSummary,
 } from "../src/features/thread/ToolPresentation.ts";
+import type {
+  ChildTitles,
+  ToolSettlement,
+} from "../src/features/thread/ToolPresentation.ts";
 import type { WorkItem } from "../src/features/thread/TranscriptModel.ts";
+import { parseTranscriptItems } from "../src/features/thread/TranscriptParse.ts";
 
 const ESC = String.fromCodePoint(27);
 
@@ -62,6 +68,54 @@ const workItem = (
       : Option.none(),
   liveOutput: Option.none(),
 });
+
+const settledCall = (
+  toolName: string,
+  details: Schema.Json | undefined,
+  isError = false
+): Option.Option<ToolSettlement> => {
+  const [entry] = parseTranscriptItems([
+    {
+      offset: 1,
+      entryId: 1,
+      kind: "pi.tool-result",
+      role: "tool_result",
+      from: null,
+      content: [
+        {
+          role: "toolResult",
+          toolCallId: "call-1",
+          toolName,
+          content: [{ type: "text", text: isError ? "Refused." : "Done." }],
+          isError,
+          ...(details === undefined ? {} : { details }),
+        },
+      ],
+      data: null,
+      truncated: false,
+    },
+  ]);
+
+  return entry?._tag === "ToolResult"
+    ? Option.some({
+        text: entry.text,
+        isError: entry.isError,
+        delegation: entry.delegation,
+      })
+    : Option.none();
+};
+
+const BEDS = "thr-beds";
+
+const childTitles: ChildTitles = (threadId) =>
+  threadId === BEDS ? Option.some("Measure the beds") : Option.none();
+
+const summaryOf = (
+  name: string,
+  args: Schema.Json,
+  details: Schema.Json | undefined
+): string =>
+  toolSummary(name, args, settledCall(name, details), false, childTitles);
 
 const InspectorHost = Html.component({
   name: "InspectorHost",
@@ -173,6 +227,180 @@ describe("the tool inspector", () => {
         false
       )
     ).toBe("Worked for 3m 41s · 1 edit");
+  });
+
+  it("counts only starting a subagent as an agent step", () => {
+    expect(
+      [
+        "subagent_spawn",
+        "subagent_send",
+        "subagent_status",
+        "subagent_stop",
+        "subagent_reply",
+        "models",
+        "ask_parent",
+        "report",
+      ].map(toolKindOf)
+    ).toStrictEqual([
+      "agent",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+      "tool",
+    ]);
+    expect(toolKindOf("spawn_subagent")).toBe("tool");
+    expect(
+      foldLabel(
+        Option.none(),
+        [
+          { kind: toolKindOf("subagent_spawn"), durationMs: Option.none() },
+          { kind: toolKindOf("subagent_spawn"), durationMs: Option.none() },
+          { kind: toolKindOf("subagent_send"), durationMs: Option.none() },
+        ],
+        false
+      )
+    ).toBe("Worked · 2 agents · 1 tool call");
+  });
+
+  it("summarizes each delegation call from the details its result carries", () => {
+    const spawned = {
+      childThreadId: BEDS,
+      title: "Measure the beds",
+      model: "opencode-go/kimi-k2:high",
+      workspaceKind: "ProjectCheckout",
+      mode: "auto-accept-edits",
+      status: "starting",
+    };
+    const stopped = { childThreadId: BEDS, title: "Measure the beds" };
+
+    expect([
+      summaryOf(
+        "subagent_spawn",
+        { title: "Beds", task: "Measure.", model: "opencode-go/kimi-k2:high" },
+        spawned
+      ),
+      summaryOf("subagent_spawn", { title: "Beds", task: "Measure." }, spawned),
+      summaryOf(
+        "subagent_send",
+        { thread_id: BEDS, message: "Also the paths." },
+        { childThreadId: BEDS, title: null, delivery: "queued" }
+      ),
+      summaryOf(
+        "subagent_status",
+        {},
+        { childThreadId: null, count: 3, activeCount: 2 }
+      ),
+      summaryOf(
+        "subagent_status",
+        { thread_id: BEDS },
+        { childThreadId: BEDS, count: 1, activeCount: 0 }
+      ),
+      summaryOf(
+        "subagent_stop",
+        { thread_id: BEDS },
+        { ...stopped, alreadyStopped: false }
+      ),
+      summaryOf(
+        "subagent_stop",
+        { thread_id: BEDS },
+        { ...stopped, alreadyStopped: true }
+      ),
+      summaryOf(
+        "subagent_reply",
+        { approval_id: "apr-1", answer: "South." },
+        { approvalId: "apr-1", childThreadId: BEDS }
+      ),
+      summaryOf(
+        "models",
+        { filter: "kimi" },
+        { count: 12, currentModel: null, filter: "kimi" }
+      ),
+      summaryOf("models", {}, { count: 0, currentModel: null, filter: null }),
+      summaryOf(
+        "ask_parent",
+        { question: "Which fence?\nThe plan names two." },
+        { approvalId: "apr-2", status: "answered" }
+      ),
+      summaryOf(
+        "report",
+        { summary: "Two of three." },
+        {
+          status: "partial",
+          summary: "Two of three beds measured.",
+          artifacts: [],
+        }
+      ),
+    ]).toStrictEqual([
+      'Started subagent "Measure the beds" on kimi-k2:high',
+      'Started subagent "Measure the beds"',
+      'Messaged subagent "Measure the beds" · queued',
+      "Checked 3 subagents · 2 working",
+      'Checked subagent "Measure the beds"',
+      'Stopped subagent "Measure the beds"',
+      'Subagent "Measure the beds" had already stopped',
+      'Answered subagent "Measure the beds"',
+      'Listed 12 models matching "kimi"',
+      "No models",
+      "Asked the parent: Which fence? · answered",
+      "Reported partial work: Two of three beds measured.",
+    ]);
+  });
+
+  it("falls back to the call's arguments when its details are missing or unreadable", () => {
+    const beds = { title: "Measure the beds", task: "Measure." };
+    const send = { thread_id: BEDS, message: "More." };
+
+    expect([
+      toolSummary(
+        "subagent_spawn",
+        beds,
+        settledCall("subagent_spawn", undefined, true),
+        false
+      ),
+      toolSummary("subagent_spawn", beds, Option.none(), true),
+      summaryOf("subagent_spawn", beds, { childThreadId: 7 }),
+      toolSummary("subagent_spawn", {}, Option.none(), false),
+      toolSummary("subagent_send", send, Option.none(), false, childTitles),
+      toolSummary("subagent_send", send, Option.none(), false),
+      summaryOf("subagent_status", {}, undefined),
+      summaryOf("subagent_stop", { thread_id: "thr-gone" }, null),
+      toolSummary(
+        "subagent_reply",
+        {},
+        settledCall("subagent_reply", undefined, true),
+        false
+      ),
+      toolSummary("models", {}, Option.none(), true),
+      toolSummary(
+        "ask_parent",
+        { question: "Which fence?" },
+        Option.none(),
+        true
+      ),
+      summaryOf(
+        "report",
+        { summary: "All three measured." },
+        { status: "done" }
+      ),
+      toolSummary("report", {}, Option.none(), false),
+    ]).toStrictEqual([
+      'Start subagent "Measure the beds"',
+      'Starting subagent "Measure the beds"',
+      'Started subagent "Measure the beds"',
+      "Start a subagent",
+      'Message subagent "Measure the beds"',
+      "Message a subagent",
+      "Checked subagents",
+      "Stopped a subagent",
+      "Answer a subagent",
+      "Listing models",
+      "Asking the parent: Which fence?",
+      "Reported: All three measured.",
+      "Report to the parent",
+    ]);
   });
 
   it.effect("shows a failed command with its exit code and a copy button", () =>

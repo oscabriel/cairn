@@ -7,12 +7,14 @@ import { defineExtension, LiveDoc, section } from "@earendil-works/pi-durable";
 import { Context, Effect, FileSystem, Option } from "effect";
 
 import { durableRunner } from "../pi/Durable.ts";
+import { readThreadBinding } from "../pi/ThreadDoc.ts";
 import {
   makePiResources,
   NO_RESOURCES,
   PROJECT_CONFIG_DIR,
 } from "./PiResources.ts";
 import { refusedPhrases } from "./PromptSafety.ts";
+import { ROLE_SECTION, rolePromptOf } from "./RolePrompt.ts";
 
 export const CONTEXT_EXTENSION = "cairn.context";
 
@@ -401,6 +403,16 @@ export const makeContextReader = Effect.gen(function* () {
   return { read } satisfies ContextReader;
 });
 
+const roleTextOf = async (
+  input: PromptInput,
+  context: ChordContext
+): Promise<string | undefined> =>
+  Option.getOrUndefined(
+    rolePromptOf(
+      await readThreadBinding(input.read, input.conversationId, context)
+    )
+  );
+
 const runKeyOf = async (
   input: PromptInput,
   context: ChordContext
@@ -507,6 +519,7 @@ export const contextExtension: Effect.Effect<
     name: CONTEXT_EXTENSION,
     sections: [
       sectionOf(PREAMBLE_SECTION, (context) => context.preamble, false),
+      section(ROLE_SECTION, roleTextOf),
       sectionOf(ADDENDUM_SECTION, (context) => context.addendum),
       sectionOf(PROJECT_CONTEXT_SECTION, (context) => context.projectContext),
       sectionOf(SKILLS_SECTION, (context) => context.skills),

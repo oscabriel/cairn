@@ -1,6 +1,6 @@
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { DateTime, Effect, Option, Predicate, Schema } from "effect";
 
 import {
   Approval,
@@ -14,6 +14,7 @@ import {
 } from "../src/aggregates/Approval.ts";
 import {
   Capacity,
+  ReserveSlot,
   SlotReleased,
   SlotReserved,
 } from "../src/aggregates/Capacity.ts";
@@ -25,9 +26,15 @@ import {
 } from "../src/aggregates/Project.ts";
 import { LastUsedModelRecorded, Settings } from "../src/aggregates/Settings.ts";
 import {
+  ArchiveThread,
+  MAX_AUTO_WAKES_PER_HOUR,
   ModelChanged,
+  nextAutoWakeWindow,
   RecordRunState,
+  RequestLaunch,
   RequestStop,
+  RunSettled,
+  RunStarted,
   SetModel,
   StopRequested,
   Thread,
@@ -35,7 +42,11 @@ import {
   ThreadLaunched,
   WakeHeld,
 } from "../src/aggregates/Thread.ts";
-import type { RunReport } from "../src/aggregates/Thread.ts";
+import type {
+  AutoWakeCounted,
+  RunReport,
+  ThreadState,
+} from "../src/aggregates/Thread.ts";
 import {
   BudgetThresholdCrossed,
   InvalidWorkflowTransition,
@@ -53,8 +64,8 @@ import {
   NodeReserved,
 } from "../src/aggregates/Workflow.ts";
 import { CurrentActor, Forbidden } from "../src/Auth.ts";
-import { BRAIN_KEY, ThreadId, WorkflowId } from "../src/Ids.ts";
-import type { BrainId, RunId } from "../src/Ids.ts";
+import { BRAIN_KEY, RunId, ThreadId, WorkflowId } from "../src/Ids.ts";
+import type { BrainId } from "../src/Ids.ts";
 import { ApplyModelChange } from "../src/policies/ApplyModelChange.ts";
 import { BriefExpiry } from "../src/policies/BriefExpiry.ts";
 import { DeliverApprovalSignal } from "../src/policies/DeliverApprovalSignal.ts";
@@ -65,7 +76,7 @@ import { LaunchRunWatcher } from "../src/policies/LaunchRunWatcher.ts";
 import { PushNotifier } from "../src/policies/PushNotifier.ts";
 import { TrackLastUsedModel } from "../src/policies/TrackLastUsedModel.ts";
 import { WorkflowBudgetGuard } from "../src/policies/WorkflowBudgetGuard.ts";
-import type { ApprovalSignalOutcome } from "../src/Ports.ts";
+import type { ApprovalSignalOutcome, RunOutcomeSummary } from "../src/Ports.ts";
 import { LaunchThread } from "../src/sagas/LaunchThread.ts";
 import { SettleSubagent } from "../src/sagas/SettleSubagent.ts";
 import { StartSubagent } from "../src/sagas/StartSubagent.ts";
@@ -82,9 +93,11 @@ import {
   A2,
   A3,
   approvalRequestedBy,
+  autoWakeCounted,
   brief,
   budgetRaise,
   CHILD,
+  CLOCK_START,
   DEVICE,
   deviceActor,
   peerActor,
@@ -112,6 +125,7 @@ import {
   requestLaunch,
   runSettled,
   runStarted,
+  SCRATCH,
   SONNET,
   subagentOf,
   T1,
@@ -176,26 +190,42 @@ const started = (threadId: ThreadId, runId: RunId = R1) =>
 
 const settledReport = (
   outcome: RunOutcome,
-  errorClass: Option.Option<RunFailureClass> = Option.none()
+  errorClass: Option.Option<RunFailureClass> = Option.none(),
+  continuedBy: Option.Option<RunId> = Option.none()
 ): RunReport => ({
   _tag: "Settled",
   at: runStarted(R1).at,
   outcome,
   errorClass,
   receipt: NO_SPEND,
+  continuedBy,
 });
 
 const settled = (
   threadId: ThreadId,
   outcome: RunOutcome,
   errorClass: Option.Option<RunFailureClass> = Option.none(),
-  runId: RunId = R1
+  runId: RunId = R1,
+  continuedBy: Option.Option<RunId> = Option.none()
 ) =>
   new RecordRunState({
     threadId,
     runId,
-    report: settledReport(outcome, errorClass),
+    report: settledReport(outcome, errorClass, continuedBy),
   });
+
+const handedOn = (threadId: ThreadId, runId: RunId, successor: RunId) =>
+  settled(threadId, "completed", Option.none(), runId, Option.some(successor));
+
+const handedOnRun = (runId: RunId, successor: RunId) =>
+  runSettled(
+    runId,
+    "completed",
+    NO_SPEND,
+    undefined,
+    Option.none(),
+    Option.some(successor)
+  );
 
 const childLaunch = (
   overrides: Parameters<typeof launchSpec>[0] = {},
@@ -483,6 +513,8 @@ describe(StartSubagent, () => {
             workspace: worktree,
             permissions: { mode: "auto", allow: [] },
             budget: subagent.launch.budget,
+            initialPrompt: Option.none(),
+            doneWhen: Option.none(),
             requestId: "Thread/child-1:1:brief",
           },
         ],
@@ -578,7 +610,8 @@ describe(StartSubagent, () => {
               child,
               launchRequestedBy(subagent),
               launchFailed(CHILD, "brain_restart")
-            )
+            ),
+            committed(t1, autoWakeCounted(1))
           )
           .pipe(withFrozenClock);
         yield* remote
@@ -591,7 +624,8 @@ describe(StartSubagent, () => {
               launchRequestedBy(subagent),
               new ThreadLaunched({ workspace: worktree }),
               launchFailed(CHILD, "transport_error")
-            )
+            ),
+            committed(t1, autoWakeCounted(1))
           )
           .pipe(withFrozenClock);
 
@@ -622,7 +656,8 @@ describe(StartSubagent, () => {
             new WakeHeld({}),
             launchStoppedRun(CHILD)
           ),
-          committed(capacity, new SlotReleased({ threadId: CHILD }))
+          committed(capacity, new SlotReleased({ threadId: CHILD })),
+          committed(t1, autoWakeCounted(1))
         ).pipe(withFrozenClock);
 
         expect({
@@ -663,6 +698,7 @@ describe(SettleSubagent, () => {
           Story.when(settled(CHILD, "completed")),
           committed(child, runSettled(R1, "completed", NO_SPEND)),
           committed(capacity, new SlotReleased({ threadId: CHILD })),
+          committed(t1, autoWakeCounted(1)),
           Story.when(settled(CHILD, "completed")),
           committed(child),
           committed(capacity)
@@ -686,6 +722,11 @@ describe(SettleSubagent, () => {
                 outcome: "completed",
                 errorClass: Option.none(),
                 check: Option.some(check),
+                title: Option.none(),
+                workspace: Option.some(worktree),
+                summary: Option.none(),
+                errorDetail: Option.none(),
+                wakesPaused: false,
               },
               wake: true,
             },
@@ -790,6 +831,301 @@ const answeredGate = new ApprovalAnswered({
 });
 
 const gateRequested = approvalRequestedBy(requestApproval(A1, T1, toolGate()));
+
+const R3 = RunId.make("r-3");
+
+const settlementsOf = (ports: TestPorts) =>
+  ports.callsOf("Note").flatMap((call) =>
+    call.delivery.note._tag === "Settlement"
+      ? [
+          {
+            runId: call.delivery.note.runId,
+            outcome: call.delivery.note.outcome,
+            wake: call.delivery.wake,
+          },
+        ]
+      : []
+  );
+
+const workingOn =
+  (runId: RunId) =>
+  (state: ThreadState): void => {
+    expect(
+      state._tag === "Thread" ? [state.run.activity, state.run.runId] : []
+    ).toStrictEqual(["working", Option.some(runId)]);
+  };
+
+describe("a subagent's turn", () => {
+  it.effect(
+    "settles once, after the run that ends the turn, whichever of a hand-over's start and settle was recorded first",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(child, ...settlingChild()),
+          Story.given(capacity, new SlotReserved({ threadId: CHILD })),
+          Story.when(started(CHILD)),
+          committed(child, runStarted(R1)),
+          Story.when(started(CHILD, R2)),
+          committed(child, runStarted(R2)),
+          Story.when(handedOn(CHILD, R1, R2)),
+          committed(child, handedOnRun(R1, R2)),
+          committed(capacity),
+          committed(t1),
+          Story.state(child, workingOn(R2)),
+          Story.when(handedOn(CHILD, R2, R3)),
+          committed(child, handedOnRun(R2, R3)),
+          committed(capacity),
+          committed(t1),
+          Story.state(child, workingOn(R3)),
+          Story.when(started(CHILD, R3)),
+          committed(child),
+          Story.when(settled(CHILD, "completed", Option.none(), R3)),
+          committed(child, runSettled(R3, "completed", NO_SPEND)),
+          committed(capacity, new SlotReleased({ threadId: CHILD })),
+          committed(t1, autoWakeCounted(1))
+        ).pipe(withFrozenClock);
+
+        expect({
+          checked: ports.callsOf("DoneWhen").map((call) => call.request.runId),
+          read: ports.callsOf("ReadOutcome").map((call) => call.runId),
+          settlements: settlementsOf(ports),
+        }).toStrictEqual({
+          checked: [R3],
+          read: [R3],
+          settlements: [{ runId: R3, outcome: "completed", wake: true }],
+        });
+      })
+  );
+
+  it.effect("settles a stopped or a failed child once, when it ends", () =>
+    Effect.forEach(
+      [
+        ["stopped", Option.none<RunFailureClass>()],
+        ["failed", Option.some<RunFailureClass>("provider_error")],
+      ] as const,
+      ([outcome, errorClass]) =>
+        Effect.gen(function* () {
+          const { story, ports } = cairnStory();
+
+          yield* story(
+            Story.given(t1, ...launchedHistory(launchT1)),
+            Story.given(child, ...settlingChild(), runStarted(R1)),
+            Story.given(capacity, new SlotReserved({ threadId: CHILD })),
+            Story.when(handedOn(CHILD, R1, R2)),
+            committed(child, handedOnRun(R1, R2)),
+            committed(capacity),
+            Story.when(settled(CHILD, outcome, errorClass, R2)),
+            committed(
+              child,
+              runSettled(R2, outcome, NO_SPEND, undefined, errorClass)
+            ),
+            committed(capacity, new SlotReleased({ threadId: CHILD })),
+            committed(t1, autoWakeCounted(1))
+          ).pipe(withFrozenClock);
+
+          expect({
+            checks: ports.callsOf("DoneWhen").length,
+            settlements: settlementsOf(ports),
+          }).toStrictEqual({
+            checks: 0,
+            settlements: [{ runId: R2, outcome, wake: true }],
+          });
+        }),
+      { discard: true }
+    )
+  );
+
+  it.effect(
+    "keeps the slot through a queued follow-up that its turn runs straight into, and settles once after it",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(child, ...settlingChild(), runStarted(R1)),
+          Story.given(capacity, new SlotReserved({ threadId: CHILD })),
+          Story.when(handedOn(CHILD, R1, R2)),
+          committed(child, handedOnRun(R1, R2)),
+          committed(capacity),
+          Story.state(capacity, { slots: [CHILD] }),
+          Story.when(settled(CHILD, "completed", Option.none(), R2)),
+          committed(child, runSettled(R2, "completed", NO_SPEND)),
+          committed(capacity, new SlotReleased({ threadId: CHILD })),
+          committed(t1, autoWakeCounted(1)),
+          Story.state(capacity, { slots: [] })
+        ).pipe(withFrozenClock);
+
+        expect(settlementsOf(ports)).toStrictEqual([
+          { runId: R2, outcome: "completed", wake: true },
+        ]);
+      })
+  );
+
+  it.effect(
+    "wakes the parent once for each finished turn, and a later turn on a slot it regains settles again",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(child, ...settlingChild(), runStarted(R1)),
+          Story.given(capacity, new SlotReserved({ threadId: CHILD })),
+          Story.when(settled(CHILD, "completed")),
+          committed(child, runSettled(R1, "completed", NO_SPEND)),
+          committed(capacity, new SlotReleased({ threadId: CHILD })),
+          committed(t1, autoWakeCounted(1)),
+          Story.when(new ReserveSlot({ threadId: CHILD })),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          Story.when(started(CHILD, R2)),
+          committed(child, runStarted(R2)),
+          Story.when(handedOn(CHILD, R2, R3)),
+          committed(child, handedOnRun(R2, R3)),
+          committed(capacity),
+          committed(t1),
+          Story.when(settled(CHILD, "completed", Option.none(), R3)),
+          committed(child, runSettled(R3, "completed", NO_SPEND)),
+          committed(capacity, new SlotReleased({ threadId: CHILD })),
+          committed(t1, autoWakeCounted(2))
+        ).pipe(withFrozenClock);
+
+        expect(settlementsOf(ports)).toStrictEqual([
+          { runId: R1, outcome: "completed", wake: true },
+          { runId: R3, outcome: "completed", wake: true },
+        ]);
+      })
+  );
+
+  it.effect(
+    "reads a settled run kept before hand-overs were recorded as one that ended the turn",
+    () =>
+      Effect.gen(function* () {
+        const codec = Schema.toCodecJson(RunSettled);
+        const stored = yield* Schema.encodeEffect(codec)(
+          runSettled(R1, "completed", NO_SPEND)
+        );
+        const kept = Predicate.isObject(stored)
+          ? Object.fromEntries(
+              Object.entries(stored).filter(([key]) => key !== "continuedBy")
+            )
+          : stored;
+        const read = yield* Schema.decodeUnknownEffect(codec)(kept);
+        const { story, ports } = cairnStory();
+
+        expect({
+          storedWithIt: Predicate.isObject(stored) && "continuedBy" in stored,
+          read,
+        }).toStrictEqual({
+          storedWithIt: true,
+          read: runSettled(R1, "completed", NO_SPEND),
+        });
+
+        yield* story(
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(child, ...settlingChild(), runStarted(R1), read),
+          Story.given(capacity, new SlotReserved({ threadId: CHILD })),
+          Story.state(child, (state) => {
+            expect(
+              state._tag === "Thread" ? state.run.activity : "absent"
+            ).toBe("idle");
+          }),
+          Story.when(started(CHILD, R2)),
+          committed(child, runStarted(R2)),
+          Story.when(settled(CHILD, "completed", Option.none(), R2)),
+          committed(child, runSettled(R2, "completed", NO_SPEND)),
+          committed(capacity, new SlotReleased({ threadId: CHILD })),
+          committed(t1, autoWakeCounted(1))
+        ).pipe(withFrozenClock);
+
+        expect(settlementsOf(ports)).toStrictEqual([
+          { runId: R2, outcome: "completed", wake: true },
+        ]);
+      })
+  );
+});
+
+describe("a parent's turn", () => {
+  const openQuestion = approvalRequestedBy(
+    requestApproval(A2, CHILD, question(), parentRoute(T1))
+  );
+
+  it.effect(
+    "passes no question up while the parent's runs hand its turn on, and passes it up when the turn ends",
+    () =>
+      cairnStory()
+        .story(
+          Story.given(t1, ...launchedHistory(launchT1), runStarted(R1)),
+          Story.given(child, ...settlingChild()),
+          Story.given(Approval.ref(A2), openQuestion),
+          Story.when(handedOn(T1, R1, R2)),
+          committed(t1, handedOnRun(R1, R2)),
+          committed(Approval.ref(A2)),
+          Story.when(
+            settled(
+              T1,
+              "failed",
+              Option.some("provider_error"),
+              R2,
+              Option.some(R3)
+            )
+          ),
+          committed(
+            t1,
+            runSettled(
+              R2,
+              "failed",
+              NO_SPEND,
+              undefined,
+              Option.some("provider_error"),
+              Option.some(R3)
+            )
+          ),
+          committed(Approval.ref(A2)),
+          Story.state(Approval.ref(A2), { route: "parent" }),
+          Story.when(settled(T1, "completed", Option.none(), R3)),
+          committed(t1, runSettled(R3, "completed", NO_SPEND)),
+          committed(
+            Approval.ref(A2),
+            new ApprovalEscalated({ threadId: CHILD, reason: "run_ended" })
+          ),
+          Story.state(Approval.ref(A2), { route: "user" })
+        )
+        .pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "pushes a top-level thread's turn once, when its last run settles",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          ...pushDevice,
+          ...p1WithProjectThread(T1),
+          Story.given(t1, ...launchedHistory(launchT1), runStarted(R1)),
+          Story.when(handedOn(T1, R1, R2)),
+          committed(t1, handedOnRun(R1, R2)),
+          Story.when(settled(T1, "completed", Option.none(), R2)),
+          committed(t1, runSettled(R2, "completed", NO_SPEND))
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports.callsOf("Push").map((call) => call.delivery.intent)
+        ).toStrictEqual([
+          {
+            _tag: "RunSettled",
+            threadId: T1,
+            runId: R2,
+            outcome: "completed",
+          },
+        ]);
+      })
+  );
+});
 
 describe(DeliverApprovalSignal, () => {
   it.effect(
@@ -1266,7 +1602,11 @@ describe(ExecuteWorkflowStop, () => {
           Story.when(new StopWorkflow({ workflowId: W1 })),
           committed(
             Workflow.ref(W1),
-            new WorkflowStopped({ threadId: T1, approvalId: A1, started: true })
+            new WorkflowStopped({
+              threadId: T1,
+              approvalId: A1,
+              started: true,
+            })
           ),
           committed(
             child,
@@ -1813,7 +2153,8 @@ describe(PushNotifier, () => {
           Story.when(childRequest),
           committed(a1, approvalRequestedBy(childRequest)),
           Story.when(settled(CHILD, "completed")),
-          committed(child, runSettled(R1, "completed", NO_SPEND))
+          committed(child, runSettled(R1, "completed", NO_SPEND)),
+          committed(t1, autoWakeCounted(1))
         ).pipe(withFrozenClock);
 
         expect(
@@ -1951,7 +2292,10 @@ describe(PushNotifier, () => {
           committed(t1, runSettled(R2, "stopped", NO_SPEND)),
           committed(
             Approval.ref(A2),
-            new ApprovalEscalated({ threadId: CHILD, reason: "parent_stopped" })
+            new ApprovalEscalated({
+              threadId: CHILD,
+              reason: "parent_stopped",
+            })
           )
         ).pipe(withFrozenClock);
 
@@ -1974,5 +2318,348 @@ describe(PushNotifier, () => {
 
       expect(ports.callsOf("Push")).toStrictEqual([]);
     })
+  );
+});
+
+describe("a launched thread's role and first input", () => {
+  const scratchLaunch = requestLaunch(T2, SCRATCH, launchSpec());
+  const briefed = new RequestLaunch({
+    threadId: CHILD,
+    projectId: P1,
+    lineage: Option.some(subagentOf(T1)),
+    launch: launchSpec({ workspace: worktree }),
+    initialPrompt: Option.some("Look into it"),
+    doneWhen: Option.some("pnpm test"),
+  });
+
+  it.effect(
+    "opens a project, scratch or child conversation with the role its lineage and project give it",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          asSystemActor,
+          ...p1WithProjectThread(T1),
+          Story.given(
+            Project.ref(SCRATCH),
+            new ProjectAdded({
+              title: "Scratch",
+              root: "/srv/scratch",
+              isScratch: true,
+            })
+          ),
+          Story.when(launchT1),
+          committed(settings, sonnetRecorded),
+          committed(
+            t1,
+            launchRequestedBy(launchT1),
+            new ThreadLaunched({ workspace: launchT1.launch.workspace })
+          ),
+          Story.when(scratchLaunch),
+          committed(
+            t2,
+            launchRequestedBy(scratchLaunch),
+            new ThreadLaunched({ workspace: scratchLaunch.launch.workspace })
+          ),
+          Story.when(briefed),
+          committed(
+            child,
+            launchRequestedBy(briefed),
+            new ThreadLaunched({ workspace: worktree })
+          )
+        ).pipe(withFrozenClock);
+
+        expect({
+          opened: ports
+            .callsOf("Open")
+            .map((call) => [
+              call.spec.threadId,
+              call.spec.role,
+              call.spec.projectTitle,
+            ]),
+          submitted: ports
+            .callsOf("Submit")
+            .map((call) => [
+              call.request.threadId,
+              call.request.inputKind,
+              call.request.text,
+            ]),
+        }).toStrictEqual({
+          opened: [
+            [T1, "project", Option.some("Cairn")],
+            [T2, "scratch", Option.some("Scratch")],
+            [CHILD, "subagent", Option.some("Cairn")],
+          ],
+          submitted: [[CHILD, "brain", Option.some("Look into it")]],
+        });
+      })
+  );
+
+  it.effect(
+    "starts a child launched with no brief with no text, and hands a peer the brief and done_when",
+    () =>
+      Effect.gen(function* () {
+        const local = cairnStory();
+        const remote = cairnStory({
+          models: [[SONNET, { _tag: "OnPeer", brainId: PEER }]],
+        });
+        const plain = childLaunch({ workspace: worktree });
+
+        yield* local
+          .story(
+            asSystemActor,
+            Story.given(t1, ...launchedHistory(launchT1)),
+            Story.when(plain),
+            committed(
+              child,
+              launchRequestedBy(plain),
+              new ThreadLaunched({ workspace: worktree })
+            )
+          )
+          .pipe(withFrozenClock);
+        yield* remote
+          .story(
+            asSystemActor,
+            Story.given(t1, ...launchedHistory(launchT1)),
+            Story.when(briefed),
+            committed(
+              child,
+              launchRequestedBy(briefed),
+              new ThreadLaunched({ workspace: worktree })
+            )
+          )
+          .pipe(withFrozenClock);
+
+        expect({
+          submitted: local.ports
+            .callsOf("Submit")
+            .map((call) => [call.request.inputKind, call.request.text]),
+          delegated: remote.ports
+            .callsOf("PeerLaunch")
+            .map((call) => [call.request.initialPrompt, call.request.doneWhen]),
+        }).toStrictEqual({
+          submitted: [["brain", Option.none()]],
+          delegated: [[Option.some("Look into it"), Option.some("pnpm test")]],
+        });
+      })
+  );
+});
+
+describe("a settlement note", () => {
+  const titled = new RequestLaunch({
+    threadId: CHILD,
+    projectId: P1,
+    lineage: Option.some(subagentOf(T1)),
+    launch: launchSpec({
+      title: Option.some("Investigate"),
+      workspace: worktree,
+    }),
+    initialPrompt: Option.some("Look into it"),
+    doneWhen: Option.some("pnpm test"),
+  });
+  const outcome: RunOutcomeSummary = {
+    summary: Option.some({
+      text: "Found it in the parser",
+      from: "report",
+      status: Option.some("done"),
+      truncated: false,
+    }),
+    errorDetail: Option.none(),
+  };
+
+  it.effect(
+    "checks the child's own done_when command and carries its title and what it reported",
+    () =>
+      Effect.gen(function* () {
+        const check = { status: "met" as const, detail: Option.none() };
+        const { story, ports } = cairnStory({
+          doneWhen: Option.some(check),
+          outcomes: [[CHILD, outcome]],
+        });
+
+        yield* story(
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(
+            child,
+            launchRequestedBy(titled),
+            new ThreadLaunched({ workspace: worktree }),
+            runStarted(R1)
+          ),
+          Story.when(settled(CHILD, "completed")),
+          committed(child, runSettled(R1, "completed", NO_SPEND)),
+          committed(t1, autoWakeCounted(1))
+        ).pipe(withFrozenClock);
+
+        expect({
+          checked: ports
+            .callsOf("DoneWhen")
+            .map((call) => call.request.command),
+          read: ports
+            .callsOf("ReadOutcome")
+            .map((call) => [call.threadId, call.runId]),
+          notes: ports.callsOf("Note").map((call) => call.delivery.note),
+        }).toStrictEqual({
+          checked: [Option.some("pnpm test")],
+          read: [[CHILD, R1]],
+          notes: [
+            {
+              _tag: "Settlement",
+              childThreadId: CHILD,
+              runId: R1,
+              outcome: "completed",
+              errorClass: Option.none(),
+              check: Option.some(check),
+              title: Option.some("Investigate"),
+              workspace: Option.some(worktree),
+              summary: outcome.summary,
+              errorDetail: Option.none(),
+              wakesPaused: false,
+            },
+          ],
+        });
+      })
+  );
+});
+
+describe("the settlement wake guard", () => {
+  const settle = (
+    window: AutoWakeCounted,
+    parentCommit: ReturnType<typeof committed>
+  ) =>
+    Effect.gen(function* () {
+      const { story, ports } = cairnStory();
+
+      yield* story(
+        Story.given(t1, ...launchedHistory(launchT1), window),
+        Story.given(child, ...settlingChild(), runStarted(R1)),
+        Story.when(settled(CHILD, "completed")),
+        committed(child, runSettled(R1, "completed", NO_SPEND)),
+        parentCommit,
+        Story.state(t1, (thread) => {
+          expect(thread._tag === "Thread" && thread.autoWakes).toStrictEqual(
+            Option.some(
+              parentCommit === pausedCommit
+                ? window.window
+                : { startedAt: CLOCK_START, count: 1 }
+            )
+          );
+        })
+      ).pipe(withFrozenClock);
+
+      return ports
+        .callsOf("Note")
+        .map((call) => [
+          call.delivery.wake,
+          call.delivery.note._tag === "Settlement" &&
+            call.delivery.note.wakesPaused,
+        ]);
+    });
+  const pausedCommit = committed(t1);
+
+  it.effect(
+    "pauses wakes after sixty in the hour and starts a fresh hour once it has passed",
+    () =>
+      Effect.gen(function* () {
+        const full = yield* settle(
+          autoWakeCounted(MAX_AUTO_WAKES_PER_HOUR),
+          pausedCommit
+        );
+        const lapsed = yield* settle(
+          autoWakeCounted(
+            MAX_AUTO_WAKES_PER_HOUR,
+            DateTime.subtract(CLOCK_START, { hours: 2 })
+          ),
+          committed(t1, autoWakeCounted(1))
+        );
+
+        expect([full, lapsed]).toStrictEqual([
+          [[false, true]],
+          [[true, false]],
+        ]);
+      })
+  );
+
+  it("counts wakes inside a rolling hour and refuses the sixty-first", () => {
+    const start = CLOCK_START;
+    const later = DateTime.add(start, { minutes: 30 });
+    const anHourOn = DateTime.add(start, { hours: 1 });
+    const before = DateTime.subtract(start, { minutes: 1 });
+    const window = (count: number) => Option.some({ startedAt: start, count });
+
+    expect([
+      nextAutoWakeWindow(Option.none(), start),
+      nextAutoWakeWindow(window(1), later),
+      nextAutoWakeWindow(window(MAX_AUTO_WAKES_PER_HOUR - 1), later),
+      nextAutoWakeWindow(window(MAX_AUTO_WAKES_PER_HOUR), later),
+      nextAutoWakeWindow(window(MAX_AUTO_WAKES_PER_HOUR), anHourOn),
+      nextAutoWakeWindow(window(MAX_AUTO_WAKES_PER_HOUR), before),
+    ]).toStrictEqual([
+      Option.some({ startedAt: start, count: 1 }),
+      Option.some({ startedAt: start, count: 2 }),
+      Option.some({ startedAt: start, count: MAX_AUTO_WAKES_PER_HOUR }),
+      Option.none(),
+      Option.some({ startedAt: anHourOn, count: 1 }),
+      Option.some({ startedAt: before, count: 1 }),
+    ]);
+  });
+});
+
+describe("escalation timing", () => {
+  const openQuestion = approvalRequestedBy(
+    requestApproval(A2, CHILD, question(), parentRoute(T1))
+  );
+  const anHourBefore = DateTime.subtract(CLOCK_START, { hours: 1 });
+
+  it.effect(
+    "keeps a question asked during a completed run for the run it wakes, and passes it up when that run ends",
+    () =>
+      cairnStory()
+        .story(
+          Story.given(
+            t1,
+            ...launchedHistory(launchT1),
+            new RunStarted({ runId: R1, at: anHourBefore })
+          ),
+          Story.given(child, ...settlingChild()),
+          Story.given(Approval.ref(A2), openQuestion),
+          Story.when(settled(T1, "completed")),
+          committed(t1, runSettled(R1, "completed", NO_SPEND)),
+          committed(Approval.ref(A2)),
+          Story.state(Approval.ref(A2), { route: "parent" }),
+          Story.when(started(T1, R2)),
+          committed(t1, runStarted(R2)),
+          Story.when(settled(T1, "completed", Option.none(), R2)),
+          committed(t1, runSettled(R2, "completed", NO_SPEND)),
+          committed(
+            Approval.ref(A2),
+            new ApprovalEscalated({ threadId: CHILD, reason: "run_ended" })
+          ),
+          Story.state(Approval.ref(A2), { route: "user" })
+        )
+        .pipe(withFrozenClock)
+  );
+
+  it.effect("passes every open question up when the parent is archived", () =>
+    cairnStory()
+      .story(
+        asSystemActor,
+        Story.given(t1, ...launchedHistory(launchT1)),
+        Story.given(child, ...settlingChild()),
+        Story.given(Approval.ref(A2), openQuestion),
+        Story.when(new ArchiveThread({ threadId: T1 })),
+        committed(
+          t1,
+          new StopRequested({ subagents: "stop" }),
+          new WakeHeld({}),
+          new ThreadArchived({})
+        ),
+        committed(
+          Approval.ref(A2),
+          new ApprovalEscalated({ threadId: CHILD, reason: "parent_archived" })
+        ),
+        Story.state(Approval.ref(A2), { route: "user" })
+      )
+      .pipe(withFrozenClock)
   );
 });

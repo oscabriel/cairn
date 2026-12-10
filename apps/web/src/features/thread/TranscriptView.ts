@@ -406,8 +406,11 @@ const brainInputRow = <Msg>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "BrainInput" }>,
   context: RowContext<Msg>
-) =>
-  h.article
+) => {
+  const tall = isTallMessage(row.text);
+  const expanded = context.expandedMessages.has(row.key);
+
+  return h.article
     .attrs({
       "data-slot": "transcript-row",
       "data-role": "brain_input",
@@ -427,9 +430,16 @@ const brainInputRow = <Msg>(
               h.span.class(WEIGHT_MEDIUM).children("Brain"),
               timestampView(h, context, row.timestampMs)
             ),
-          h.p.class("whitespace-pre-wrap break-words").children(row.text)
+          h.p
+            .class(
+              "whitespace-pre-wrap break-words",
+              tall && !expanded && "max-h-44 overflow-hidden fade-bottom"
+            )
+            .children(row.text),
+          tall && h.div.children(foldToggle(h, context, row.key, expanded))
         )
     );
+};
 
 const tokensLabel = (tokens: number): string =>
   tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens);
@@ -1119,6 +1129,74 @@ const noticeRow = <Msg>(
         )
     );
 
+const subagentNoteRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "SubagentNote" }>,
+  context: RowContext<Msg>
+) => {
+  const { note } = row;
+  const tall = isTallMessage(note.body);
+  const expanded = context.expandedMessages.has(row.key);
+
+  return h.div
+    .attrs({
+      "data-slot": "subagent-note",
+      "data-kind": note.kind,
+      "data-tone": note.tone,
+    })
+    .class(ROW_GAP, TYPE.small)
+    .children(
+      h.div
+        .class("flex items-start gap-(--space-2) px-3 py-1 text-ink-3")
+        .children(
+          h.span
+            .class("flex h-5 shrink-0 items-center")
+            .children(
+              Icon(
+                h,
+                note.kind === "question" ? "MessageCircle" : "Bot",
+                "small"
+              )
+            ),
+          h.div.class("flex min-w-0 flex-1 flex-col gap-(--space-1)").children(
+            h.p
+              .attr("data-slot", "subagent-note-head")
+              .class("flex min-w-0 flex-wrap items-baseline gap-x-(--space-1)")
+              .children(
+                h.button
+                  .attrs({ type: "button", "data-findable": "true" })
+                  .class(
+                    classNames(
+                      "min-w-0 max-w-full cursor-pointer truncate rounded-(--radius-small) text-start text-ink-2 hover:text-ink-1 hover:underline",
+                      FOCUS_RING
+                    ),
+                    WEIGHT_MEDIUM
+                  )
+                  .on("click", context.onOpenThread(note.childThreadId))
+                  .children(note.title),
+                h.span
+                  .attr("data-slot", "subagent-note-word")
+                  .class(TONE_TEXT[note.tone])
+                  .children(note.word),
+                note.facts.length > 0 &&
+                  h.span
+                    .attr("data-slot", "subagent-note-facts")
+                    .children(`· ${note.facts.join(" · ")}`)
+              ),
+            note.body !== "" &&
+              h.p
+                .attr("data-slot", "subagent-note-body")
+                .class(
+                  "whitespace-pre-wrap break-words",
+                  tall && !expanded && "max-h-44 overflow-hidden fade-bottom"
+                )
+                .children(note.body),
+            tall && h.div.children(foldToggle(h, context, row.key, expanded))
+          )
+        )
+    );
+};
+
 const approvalRow = <Msg, R>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "Approval" }>,
@@ -1194,6 +1272,10 @@ const restRowBody = <Msg, R>(
 
   if (row._tag === "Notice") {
     return noticeRow(h, row);
+  }
+
+  if (row._tag === "SubagentNote") {
+    return subagentNoteRow(h, row, context);
   }
 
   if (row._tag === "Outbox") {
@@ -1283,6 +1365,14 @@ export const estimatedRowHeight = (row: TimelineRow): number => {
     return row.expanded ? 48 + row.children.length * 32 : 48;
   }
 
+  if (row._tag === "SubagentNote") {
+    return 40 + textHeight(row.note.body, 80, 176);
+  }
+
+  if (row._tag === "BrainInput") {
+    return 64 + textHeight(row.text, 80, 176);
+  }
+
   return 48;
 };
 
@@ -1320,6 +1410,21 @@ const contentRevision = <Msg>(
 
   if (row._tag === "WorkItem") {
     return `i:${row.item.status}:${setKey(context.expandedItems, row.item.key)}:${row.item.kind === "thinking" ? String(Option.getOrElse(row.item.thinking, () => "").length) : ""}`;
+  }
+
+  return quietRevision(row, context);
+};
+
+const quietRevision = <Msg>(
+  row: TimelineRow,
+  context: RowContext<Msg>
+): string => {
+  if (row._tag === "BrainInput") {
+    return `b:${String(row.text.length)}:${setKey(context.expandedMessages, row.key)}`;
+  }
+
+  if (row._tag === "SubagentNote") {
+    return `n:${row.note.title}:${row.note.word}:${row.note.facts.join(",")}:${String(row.note.body.length)}:${setKey(context.expandedMessages, row.key)}`;
   }
 
   return liveRevision(row);

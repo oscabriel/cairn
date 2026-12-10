@@ -1,6 +1,10 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import type { ThreadId } from "@cairn/domain/Ids";
+import { Title } from "@cairn/domain/Types";
+import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import type { Context as AiContext } from "@earendil-works/pi-ai";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
@@ -11,7 +15,20 @@ import {
   makeContextReader,
   MAX_INSTRUCTION_CHARS,
 } from "../src/context/ContextSections.ts";
-import { homeAt, tempDir } from "./PiTestKit.ts";
+import { ROLE_SECTION } from "../src/context/RolePrompt.ts";
+import { durable } from "../src/pi/Durable.ts";
+import type { PiHarness } from "../src/pi/PiHarness.ts";
+import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
+import {
+  homeAt,
+  newFaux,
+  runTurn,
+  specOf,
+  startKit,
+  tempDir,
+  textTurn,
+  thread,
+} from "./PiTestKit.ts";
 
 const write = (file: string, text: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -37,6 +54,40 @@ const skillText = (name: string, description: string, extra = "") =>
 
 const shownOf = (files: ReadonlyArray<{ readonly path: string }>) =>
   files.map((file) => file.path);
+
+const roleSectionOf = (context: AiContext): Option.Option<string> =>
+  Option.flatMap(
+    Option.fromUndefinedOr(getCurrentSystemMessage(context.messages)),
+    (system) => Option.fromNullishOr(system.sections?.[ROLE_SECTION])
+  );
+
+const recordingRoles =
+  (sent: Array<Option.Option<string>>) => (context: AiContext) => {
+    sent.push(roleSectionOf(context));
+
+    return textTurn("noted");
+  };
+
+const forgetRole = (pi: PiHarness["Service"], threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const conversationId = yield* pi.conversationOf(threadId);
+
+    yield* durable("forget-role", async (context) => {
+      await pi.harness.commit(async (tx) => {
+        const doc = await tx.doc(ThreadDoc, conversationId);
+
+        doc.role = null;
+        doc.origin = null;
+        doc.projectTitle = null;
+      }, context);
+    });
+  });
+
+const systemEntries = (pi: PiHarness["Service"], threadId: ThreadId) =>
+  Effect.map(
+    pi.readEntries(threadId),
+    (entries) => entries.filter((entry) => entry.kind === "pi.system").length
+  );
 
 describe("the context sections", () => {
   it.effect("read the files pi reads, outermost folder first", () =>
@@ -276,6 +327,130 @@ describe("the context sections", () => {
         path.join(main, "AGENTS.md"),
       ]);
     }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "put the thread's role after the preamble and before the rest",
+    () =>
+      Effect.gen(function* () {
+        const faux = newFaux();
+        const agentDir = yield* tempDir;
+        const sent: Array<string> = [];
+        const threadId = thread("thr_role_order");
+
+        yield* homeAt(agentDir);
+        write(path.join(agentDir, "SYSTEM.md"), "You tend a garden.");
+        write(path.join(agentDir, "APPEND_SYSTEM.md"), "Answer briefly.");
+
+        yield* Effect.gen(function* () {
+          const kit = yield* startKit({ faux });
+          const { pi } = yield* kit.current;
+
+          write(path.join(kit.dir, "AGENTS.md"), "Water the beds daily.");
+          yield* pi.createConversation({
+            ...specOf(threadId, kit.dir),
+            projectTitle: Option.some(Title.make("Garden")),
+          });
+          faux.setResponses([
+            (context) => {
+              sent.push(JSON.stringify(context.messages));
+
+              return textTurn("done");
+            },
+          ]);
+          yield* runTurn(pi, threadId, "req_1", "hello");
+        }).pipe(Effect.provideService(AgentDir, Option.some(agentDir)));
+
+        const [prompt = ""] = sent;
+        const order = [
+          "You tend a garden.",
+          `<${ROLE_SECTION}>`,
+          "You are the project thread for Garden. You run in Cairn,",
+          "<addendum>",
+          "<project_context>",
+          "Water the beds daily.",
+        ].map((part) => prompt.indexOf(part));
+
+        assert.notInclude(order, -1);
+        assert.deepStrictEqual(
+          order,
+          order.toSorted((left, right) => left - right)
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("render the same role text on every request", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_role_stable");
+      const sent: Array<Option.Option<string>> = [];
+
+      yield* pi.createConversation({
+        ...specOf(threadId, kit.dir),
+        role: "subagent",
+      });
+      kit.faux.setResponses([
+        recordingRoles(sent),
+        recordingRoles(sent),
+        recordingRoles(sent),
+      ]);
+      yield* runTurn(pi, threadId, "req_1", "one");
+
+      const afterFirst = yield* systemEntries(pi, threadId);
+
+      yield* runTurn(pi, threadId, "req_2", "two");
+      yield* runTurn(pi, threadId, "req_3", "three");
+
+      const [first, ...rest] = sent;
+
+      assert.strictEqual(sent.length, 3);
+      assert.isTrue(
+        Option.exists(first ?? Option.none(), (text) =>
+          text.includes("You are a subagent in Cairn")
+        )
+      );
+
+      for (const later of rest) {
+        assert.deepStrictEqual(later, first);
+      }
+
+      assert.strictEqual(yield* systemEntries(pi, threadId), afterFirst);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "render no role for a thread whose document has none, until it is rebound",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_role_backfill");
+        const sent: Array<Option.Option<string>> = [];
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        yield* forgetRole(pi, threadId);
+        kit.faux.setResponses([recordingRoles(sent), recordingRoles(sent)]);
+        yield* runTurn(pi, threadId, "req_1", "before");
+        yield* pi.rebindRole({
+          threadId,
+          role: "project",
+          origin: Option.none(),
+          projectTitle: Option.some(Title.make("Garden")),
+        });
+        yield* runTurn(pi, threadId, "req_2", "after");
+
+        const [before = Option.none(), after = Option.none()] = sent;
+
+        assert.isTrue(Option.isNone(before));
+        assert.isTrue(
+          Option.exists(after, (text) =>
+            text.includes(
+              "You are the project thread for Garden. You run in Cairn,"
+            )
+          )
+        );
+      }).pipe(Effect.scoped)
   );
 
   it("find pi's agent dir as pi does", () => {

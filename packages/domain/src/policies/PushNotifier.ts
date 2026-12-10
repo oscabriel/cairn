@@ -5,7 +5,7 @@ import {
   ApprovalEscalated,
   ApprovalRequested,
 } from "../aggregates/Approval.ts";
-import { RunSettled } from "../aggregates/Thread.ts";
+import { endsTurn, RunSettled } from "../aggregates/Thread.ts";
 import { requestIdOf } from "../Ports.ts";
 import { ApprovalIndexView } from "../views/ApprovalIndexView.ts";
 import { ThreadIndexView } from "../views/ThreadIndexView.ts";
@@ -20,7 +20,7 @@ export class PushNotifier extends Domain.Policy(
   },
   {
     description:
-      "Tell the user's push devices when a request comes to them, directly or by escalation, and when a top-level thread's run settles, grouped under the thread's root. A subagent's or workflow node's result reaches its parent, so its run settling pushes nothing.",
+      "Tell the user's push devices when a request comes to them, directly or by escalation, and when a top-level thread's work ends (a run that hands the thread to a later one pushes nothing), grouped under the thread's root. A subagent's or workflow node's result reaches its parent, so its run settling pushes nothing.",
   }
 ) {}
 
@@ -39,6 +39,7 @@ export const PushNotifierLive = PushNotifier.toLayer(
       if (source.aggregate === "Thread") {
         if (
           event._tag !== "RunSettled" ||
+          !endsTurn(event) ||
           state === null ||
           state._tag !== "Thread" ||
           Option.isSome(state.lineage)

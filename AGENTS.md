@@ -10,6 +10,7 @@ One person's agent harness control plane: a web app and a CLI whose brain (pi-du
 - Its settings are the `CAIRN_*` variables in `~/.config/cairn/brain.env`, and its data directory is `~/.local/share/cairn`. The cutover on 2026-12-07 started it from empty stores, so no data or schema of the earlier server remains.
 - Every thread's arms are the Beelink host.
 - Two providers are connected on the live brain: the bridge and OpenCode Go. The bridge needs no key.
+- A project thread delegates project work to subagents it spawns itself with `subagent_spawn`, with no Go, and reports their settlements to the user. The brain bounds a spawn: the parent's run is working, one level of nesting, a free live slot, and a permission mode no wider than the parent's.
 - A child names its model or runs on its parent's, and a top-level thread that names none starts on the last used model. There are no role aliases.
 - The brain reaches Executor through one scoped connection and one OAuth grant in its vault, which it renews by itself.
 - WebKit is checked by hand on the iPhone. There is no Playwright anywhere.

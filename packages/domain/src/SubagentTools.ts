@@ -1,0 +1,198 @@
+import type { Option } from "effect";
+import { Schema } from "effect";
+
+import { ApprovalId, ThreadId } from "./Ids.ts";
+import {
+  ModelSpec,
+  NonNegativeInt,
+  PermissionMode,
+  ReportStatus,
+  SETTLEMENT_INLINE_LIMIT,
+  Title,
+  TrimmedNonEmptyString,
+  WorkspaceKind,
+} from "./Types.ts";
+
+export const MODELS_TOOL = "models";
+
+export const SUBAGENT_SPAWN_TOOL = "subagent_spawn";
+
+export const SUBAGENT_SEND_TOOL = "subagent_send";
+
+export const SUBAGENT_STATUS_TOOL = "subagent_status";
+
+export const SUBAGENT_STOP_TOOL = "subagent_stop";
+
+export const SUBAGENT_REPLY_TOOL = "subagent_reply";
+
+export const ASK_PARENT_TOOL = "ask_parent";
+
+export const REPORT_TOOL = "report";
+
+export const DELEGATING_TOOLS: ReadonlyArray<string> = [
+  SUBAGENT_SPAWN_TOOL,
+  SUBAGENT_SEND_TOOL,
+  SUBAGENT_STATUS_TOOL,
+  SUBAGENT_STOP_TOOL,
+  SUBAGENT_REPLY_TOOL,
+  MODELS_TOOL,
+];
+
+export const DELEGATED_TOOLS: ReadonlyArray<string> = [
+  ASK_PARENT_TOOL,
+  REPORT_TOOL,
+];
+
+export const SUBAGENT_TOOLS: ReadonlyArray<string> = [
+  ...DELEGATING_TOOLS,
+  ...DELEGATED_TOOLS,
+];
+
+export const REPORT_SUMMARY_MAX_LENGTH = SETTLEMENT_INLINE_LIMIT;
+
+export const REPORT_MAX_ARTIFACTS = 32;
+
+export const SubagentWorkspaceChoice = Schema.Literals(["project", "worktree"]);
+
+export type SubagentWorkspaceChoice = typeof SubagentWorkspaceChoice.Type;
+
+export const SubagentSendMode = Schema.Literals(["follow_up", "steer"]);
+
+export type SubagentSendMode = typeof SubagentSendMode.Type;
+
+export const SpawnStatus = Schema.Literals(["starting", "already_started"]);
+
+export type SpawnStatus = typeof SpawnStatus.Type;
+
+export const SendDelivery = Schema.Literals(["started", "queued", "steered"]);
+
+export type SendDelivery = typeof SendDelivery.Type;
+
+export const AskParentStatus = Schema.Literals([
+  "answered",
+  "declined",
+  "cancelled",
+  "expired",
+]);
+
+export type AskParentStatus = typeof AskParentStatus.Type;
+
+export const ModelsFilter = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(200)
+);
+
+export const ModelsDetails = Schema.Struct({
+  count: NonNegativeInt,
+  currentModel: Schema.OptionFromNullOr(ModelSpec),
+  filter: Schema.OptionFromNullOr(ModelsFilter),
+});
+
+export type ModelsDetails = typeof ModelsDetails.Type;
+
+export const SubagentSpawnDetails = Schema.Struct({
+  childThreadId: ThreadId,
+  title: Title,
+  model: ModelSpec,
+  workspaceKind: WorkspaceKind,
+  mode: PermissionMode,
+  status: SpawnStatus,
+});
+
+export type SubagentSpawnDetails = typeof SubagentSpawnDetails.Type;
+
+export const SubagentSendDetails = Schema.Struct({
+  childThreadId: ThreadId,
+  title: Schema.OptionFromNullOr(Title),
+  delivery: SendDelivery,
+});
+
+export type SubagentSendDetails = typeof SubagentSendDetails.Type;
+
+export const SubagentStatusDetails = Schema.Struct({
+  childThreadId: Schema.OptionFromNullOr(ThreadId),
+  count: NonNegativeInt,
+  activeCount: NonNegativeInt,
+});
+
+export type SubagentStatusDetails = typeof SubagentStatusDetails.Type;
+
+export const SubagentStopDetails = Schema.Struct({
+  childThreadId: ThreadId,
+  title: Schema.OptionFromNullOr(Title),
+  alreadyStopped: Schema.Boolean,
+});
+
+export type SubagentStopDetails = typeof SubagentStopDetails.Type;
+
+export const SubagentReplyDetails = Schema.Struct({
+  approvalId: ApprovalId,
+  childThreadId: ThreadId,
+});
+
+export type SubagentReplyDetails = typeof SubagentReplyDetails.Type;
+
+export const AskParentDetails = Schema.Struct({
+  approvalId: ApprovalId,
+  status: AskParentStatus,
+});
+
+export type AskParentDetails = typeof AskParentDetails.Type;
+
+export const ReportSummary = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(REPORT_SUMMARY_MAX_LENGTH)
+);
+
+export const ReportArtifact = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(1024)
+);
+
+export const ReportDetails = Schema.Struct({
+  status: ReportStatus,
+  summary: ReportSummary,
+  artifacts: Schema.Array(ReportArtifact).check(
+    Schema.isMaxLength(REPORT_MAX_ARTIFACTS)
+  ),
+});
+
+export type ReportDetails = typeof ReportDetails.Type;
+
+const decodeModelsDetails = Schema.decodeUnknownOption(ModelsDetails);
+const decodeSpawnDetails = Schema.decodeUnknownOption(SubagentSpawnDetails);
+const decodeSendDetails = Schema.decodeUnknownOption(SubagentSendDetails);
+const decodeStatusDetails = Schema.decodeUnknownOption(SubagentStatusDetails);
+const decodeStopDetails = Schema.decodeUnknownOption(SubagentStopDetails);
+const decodeReplyDetails = Schema.decodeUnknownOption(SubagentReplyDetails);
+const decodeAskParentDetails = Schema.decodeUnknownOption(AskParentDetails);
+const decodeReportDetails = Schema.decodeUnknownOption(ReportDetails);
+
+export const modelsOfDetails = (
+  details: unknown
+): Option.Option<ModelsDetails> => decodeModelsDetails(details);
+
+export const spawnOfDetails = (
+  details: unknown
+): Option.Option<SubagentSpawnDetails> => decodeSpawnDetails(details);
+
+export const sendOfDetails = (
+  details: unknown
+): Option.Option<SubagentSendDetails> => decodeSendDetails(details);
+
+export const statusOfDetails = (
+  details: unknown
+): Option.Option<SubagentStatusDetails> => decodeStatusDetails(details);
+
+export const stopOfDetails = (
+  details: unknown
+): Option.Option<SubagentStopDetails> => decodeStopDetails(details);
+
+export const replyOfDetails = (
+  details: unknown
+): Option.Option<SubagentReplyDetails> => decodeReplyDetails(details);
+
+export const askParentOfDetails = (
+  details: unknown
+): Option.Option<AskParentDetails> => decodeAskParentDetails(details);
+
+export const reportOfDetails = (
+  details: unknown
+): Option.Option<ReportDetails> => decodeReportDetails(details);

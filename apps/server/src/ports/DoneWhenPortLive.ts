@@ -104,7 +104,9 @@ export const DoneWhenPortLive = Layer.effect(
           return remote.value;
         }
 
-        const command = yield* commands(request.threadId);
+        const command = Option.isSome(request.command)
+          ? request.command
+          : yield* commands(request.threadId);
 
         if (Option.isNone(command)) {
           return Option.none<DoneWhenCheck>();

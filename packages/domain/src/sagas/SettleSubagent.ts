@@ -1,10 +1,15 @@
 import * as Domain from "@alchemy.run/domain";
-import { Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Option, Schema } from "effect";
 import { Activity } from "effect/workflow";
 import type { WorkflowEngine } from "effect/workflow";
 
 import { Capacity, ReleaseSlot } from "../aggregates/Capacity.ts";
-import { RunSettled, Thread } from "../aggregates/Thread.ts";
+import {
+  CountAutoWake,
+  endsTurn,
+  RunSettled,
+  Thread,
+} from "../aggregates/Thread.ts";
 import type { ThreadState } from "../aggregates/Thread.ts";
 import { RunId, ThreadId } from "../Ids.ts";
 import {
@@ -15,14 +20,18 @@ import {
   PeerDelegationPort,
   PiHarnessPort,
   RequestId,
+  RunOutcomeSummary,
 } from "../Ports.ts";
 import type { NoteDelivery } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import {
+  DoneWhenCommand,
+  OptionFromAbsentOrNull,
   PeerOrigin,
   RunFailureClass,
   RunOutcome,
   ThreadLineage,
+  Title,
   TrimmedNonEmptyString,
   Workspace,
 } from "../Types.ts";
@@ -48,6 +57,8 @@ export const SettleSubagentInput = {
   workspace: Workspace,
   outcome: RunOutcome,
   errorClass: Schema.OptionFromNullOr(RunFailureClass),
+  title: OptionFromAbsentOrNull(Title),
+  doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   requestId: RequestId,
 };
 
@@ -60,7 +71,7 @@ export class SettleSubagent extends Domain.Saga(
   { key: SettlementKey, input: SettleSubagentInput },
   {
     description:
-      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, and hand the parent its settlement as a note, with a wake unless the parent's wakes are held or its run stopped or failed, or the child hit a usage limit.",
+      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported, and hand the parent its settlement as a note, with a wake unless the parent's wakes are held or its run stopped or failed, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
   }
 ) {}
 
@@ -93,6 +104,7 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
     const peers = yield* PeerDelegationPort;
     const capacity = yield* Capacity;
     const threads = yield* ThreadIndexView;
+    const parents = yield* Thread;
 
     const checkDoneWhen = (payload: SettleSubagentPayload) =>
       payload.outcome === "completed"
@@ -103,6 +115,7 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
               threadId: payload.childThreadId,
               runId: payload.runId,
               workspace: payload.workspace,
+              command: payload.doneWhen,
             }),
           })
         : Effect.succeed(Option.none<DoneWhenCheck>());
@@ -138,6 +151,47 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
         }),
       });
 
+    const countWake = (payload: SettleSubagentPayload) =>
+      Activity.make({
+        name: "count-auto-wake",
+        success: Schema.Boolean,
+        execute: Effect.gen(function* () {
+          const at = yield* DateTime.now;
+
+          return yield* parents
+            .send(
+              new CountAutoWake({
+                threadId: payload.lineage.parentThreadId,
+                at,
+              })
+            )
+            .pipe(
+              Effect.as(true),
+              Effect.catchTags({
+                AutoWakeLimitReached: (limit) =>
+                  Effect.logInfo("settlement wake paused").pipe(
+                    Effect.annotateLogs({
+                      event: "subagent.wake_paused",
+                      threadId: limit.threadId,
+                      childThreadId: payload.childThreadId,
+                      runId: payload.runId,
+                      wakes: limit.window.count,
+                    }),
+                    Effect.as(false)
+                  ),
+                ThreadNotFound: () => Effect.succeed(false),
+              })
+            );
+        }),
+      });
+
+    const readOutcome = (payload: SettleSubagentPayload) =>
+      Activity.make({
+        name: "read-outcome",
+        success: RunOutcomeSummary,
+        execute: harness.readOutcome(payload.childThreadId, payload.runId),
+      });
+
     const deliver = (
       origin: PeerOrigin,
       delivery: NoteDelivery
@@ -167,7 +221,12 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
     ) {
       const check = yield* checkDoneWhen(payload);
       yield* releaseSlot(payload.childThreadId);
-      const wake = yield* decideWake(payload);
+      const wanted = yield* decideWake(payload);
+      const counted =
+        wanted && Option.isNone(payload.origin)
+          ? yield* countWake(payload)
+          : wanted;
+      const outcome = yield* readOutcome(payload);
 
       yield* deliver(payload.origin, {
         threadId: payload.lineage.parentThreadId,
@@ -179,8 +238,13 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
           outcome: payload.outcome,
           errorClass: payload.errorClass,
           check,
+          title: payload.title,
+          workspace: Option.some(payload.workspace),
+          summary: outcome.summary,
+          errorDetail: outcome.errorDetail,
+          wakesPaused: wanted && !counted,
         },
-        wake,
+        wake: counted,
       }).pipe(
         Activity.retry({ times: SETTLEMENT_DELIVERY_ATTEMPTS }),
         Effect.orDie
@@ -194,7 +258,7 @@ export class SettleSubagentOnRunSettled extends Domain.Policy(
   { from: ThreadIndexView, on: [RunSettled] },
   {
     description:
-      "Start the SettleSubagent saga for every settled run of a subagent, keyed by the child and its run.",
+      "Start the SettleSubagent saga when a subagent's work ends, keyed by the child and the run that ended it: a run that hands the thread to a later run in the same commit, a tool round's next step or a queued follow-up, settles nothing, and the later run settles for both.",
   }
 ) {}
 
@@ -208,7 +272,7 @@ export const SettleSubagentOnRunSettledLive =
         event,
         state,
       }) {
-        if (state === null || state._tag !== "Thread") {
+        if (!endsTurn(event) || state === null || state._tag !== "Thread") {
           return;
         }
 
@@ -223,6 +287,8 @@ export const SettleSubagentOnRunSettledLive =
             workspace: state.workspace,
             outcome: event.outcome,
             errorClass: event.errorClass,
+            title: state.title,
+            doneWhen: state.doneWhen,
             requestId: RequestId.make(`settle:${source.id}:${event.runId}`),
           });
         }

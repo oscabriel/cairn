@@ -270,6 +270,8 @@ export const makeAgentNode = Effect.gen(function* () {
                 permissions: { mode: plan.mode, allow: [] },
                 budget: NO_LIMIT_BUDGET,
               },
+              initialPrompt: Option.none(),
+              doneWhen: Option.none(),
             }),
             { commandId: `launch:${plan.nodeId}` }
           )
@@ -338,6 +340,7 @@ export const makeAgentNode = Effect.gen(function* () {
         threadId: plan.childThreadId,
         requestId: RequestId.make(`node:${plan.nodeId}:prompt`),
         kind: "follow_up",
+        inputKind: "brain",
         text: Option.some(plan.prompt),
         attachments: [],
       });

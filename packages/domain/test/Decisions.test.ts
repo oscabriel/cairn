@@ -32,12 +32,14 @@ import {
 import { LastUsedModelRecorded, Settings } from "../src/aggregates/Settings.ts";
 import {
   BudgetUpdated,
+  CannotSpawnSubagent,
   InvalidBudget,
   InvalidModeCeiling,
   LaunchRequested,
   ModelRequired,
   PermissionsChanged,
   StopRequested,
+  SubagentAlreadySpawned,
   Thread,
   ThreadArchived,
   ThreadArchivedError,
@@ -64,6 +66,7 @@ import { ArchiveProjectThread } from "../src/decisions/ArchiveProjectThread.ts";
 import { LaunchProjectThread } from "../src/decisions/LaunchProjectThread.ts";
 import { LaunchScratchThread } from "../src/decisions/LaunchScratchThread.ts";
 import { RefreshProjectThread } from "../src/decisions/RefreshProjectThread.ts";
+import { SpawnSubagent } from "../src/decisions/SpawnSubagent.ts";
 import { UnarchiveProjectThread } from "../src/decisions/UnarchiveProjectThread.ts";
 import { BRAIN_KEY } from "../src/Ids.ts";
 import type { ApprovalId, ThreadId } from "../src/Ids.ts";
@@ -108,8 +111,11 @@ import {
   PEER,
   proposeWorkflow,
   question,
+  R1,
+  R2,
   requestApproval,
   requestLaunch,
+  runStarted,
   SCRATCH,
   scratchDir,
   SONNET,
@@ -469,6 +475,8 @@ const childLaunch = (
     modeCeiling: "full-access",
     permissions: { mode: "auto", allow: [] },
     budget: NO_LIMIT_BUDGET,
+    initialPrompt: Option.some("Look into it"),
+    doneWhen: Option.none(),
     ...overrides,
   });
 
@@ -836,6 +844,11 @@ describe(ApproveAndReserveSubagent, () => {
           ports.callsOf("Open").map((call) => call.spec.lineage)
         ).toStrictEqual([Option.some(subagentOf(T1))]);
         expect(
+          ports
+            .callsOf("Submit")
+            .map((call) => [call.request.inputKind, call.request.text])
+        ).toStrictEqual([["brain", Option.some("Look into it")]]);
+        expect(
           ports.callsOf("Signal").map((call) => call.request.approvalId)
         ).toStrictEqual([]);
       })
@@ -1132,6 +1145,289 @@ const autoLaunch = requestLaunch(
   P1,
   launchSpec({ permissions: { mode: "auto", allow: ["read"] } })
 );
+
+const spawn = (
+  overrides: Partial<ConstructorParameters<typeof SpawnSubagent>[0]> = {}
+) =>
+  new SpawnSubagent({
+    parentThreadId: T1,
+    childThreadId: CHILD,
+    title: "Investigate",
+    task: "Look into it",
+    model: Option.none(),
+    workspace: worktree,
+    mode: Option.some("auto"),
+    budget: Option.none(),
+    doneWhen: Option.none(),
+    ...overrides,
+  });
+
+const working = [...launchedHistory(launchT1), runStarted(R1)] as const;
+
+const spawnedChild = (
+  overrides: Partial<ConstructorParameters<typeof LaunchRequested>[0]> = {}
+) => [childLaunch(overrides), new ThreadLaunched({ workspace: worktree })];
+
+const unspawned = [
+  committed(capacity),
+  committed(child),
+  Story.state(child, { _tag: "Absent" }),
+] as const;
+
+const cannotSpawn = (
+  reason: ConstructorParameters<typeof CannotSpawnSubagent>[0]["reason"],
+  parentThreadId: ThreadId = T1
+) => new CannotSpawnSubagent({ parentThreadId, reason });
+
+describe(SpawnSubagent, () => {
+  it.effect(
+    "claims a slot and launches the child with its brief as the first input, with no Go",
+    () =>
+      Effect.gen(function* () {
+        const { story: tracked, ports } = cairnStory();
+
+        yield* tracked(
+          asSystemActor,
+          Story.given(t1, ...working),
+          Story.when(spawn({ doneWhen: Option.some("pnpm test") })),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(
+            child,
+            ...spawnedChild({ doneWhen: Option.some("pnpm test") })
+          ),
+          committed(t1),
+          Story.state(child, { doneWhen: Option.some("pnpm test") })
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports
+            .callsOf("Open")
+            .map((call) => [call.spec.role, call.spec.lineage])
+        ).toStrictEqual([["subagent", Option.some(subagentOf(T1))]]);
+        expect(
+          ports
+            .callsOf("Submit")
+            .map((call) => [
+              call.request.threadId,
+              call.request.inputKind,
+              call.request.text,
+            ])
+        ).toStrictEqual([[CHILD, "brain", Option.some("Look into it")]]);
+      })
+  );
+
+  it.effect(
+    "runs the child on the named model, else its parent's, else the last used model, and refuses it with none",
+    () => {
+      const modelless = requestLaunch(
+        T1,
+        P1,
+        launchSpec({ model: Option.none() })
+      );
+      const workingModelless = [
+        ...launchedHistory(modelless),
+        runStarted(R1),
+      ] as const;
+
+      return Effect.all([
+        story(
+          asSystemActor,
+          Story.given(t1, ...working),
+          Story.when(spawn({ model: Option.some(OPUS) })),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(child, ...spawnedChild({ model: Option.some(OPUS) }))
+        ),
+        story(
+          asSystemActor,
+          Story.given(t1, ...working),
+          Story.when(spawn()),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(child, ...spawnedChild())
+        ),
+        story(
+          asSystemActor,
+          Story.given(settings, new LastUsedModelRecorded({ model: HAIKU })),
+          Story.given(t1, ...workingModelless),
+          Story.when(spawn()),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(child, ...spawnedChild({ model: Option.some(HAIKU) }))
+        ),
+        story(
+          asSystemActor,
+          Story.given(t1, ...workingModelless),
+          Story.when(spawn()),
+          Story.rejected(new ModelRequired({ threadId: CHILD })),
+          ...unspawned
+        ),
+      ]).pipe(withFrozenClock);
+    }
+  );
+
+  it.effect(
+    "starts the child in its parent's mode unless it names a narrower one, and refuses a wider one",
+    () => {
+      const autoParent = requestLaunch(
+        T1,
+        P1,
+        launchSpec({
+          modeCeiling: "auto",
+          permissions: { mode: "auto", allow: [] },
+        })
+      );
+
+      return Effect.all([
+        story(
+          asSystemActor,
+          Story.given(t1, ...working),
+          Story.when(spawn({ mode: Option.none() })),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(
+            child,
+            ...spawnedChild({
+              permissions: { mode: "full-access", allow: [] },
+            })
+          )
+        ),
+        story(
+          asSystemActor,
+          Story.given(t1, ...launchedHistory(autoParent), runStarted(R1)),
+          Story.when(spawn({ mode: Option.some("full-access") })),
+          Story.rejected(
+            new InvalidModeCeiling({
+              reason: "above_ceiling",
+              mode: "full-access",
+              ceiling: "auto",
+            })
+          ),
+          ...unspawned
+        ),
+      ]).pipe(withFrozenClock);
+    }
+  );
+
+  it.effect(
+    "refuses a parent that is missing, archived, idle, stopping or itself a child, and commits nothing",
+    () => {
+      const childOfT1 = requestLaunch(
+        CHILD,
+        P1,
+        launchSpec(),
+        Option.some(subagentOf(T1))
+      );
+
+      return Effect.all([
+        story(
+          asSystemActor,
+          Story.when(spawn()),
+          Story.rejected(new ThreadNotFound({ threadId: T1 })),
+          ...unspawned
+        ),
+        story(
+          asSystemActor,
+          Story.given(t1, ...working, new ThreadArchived({})),
+          Story.when(spawn()),
+          Story.rejected(new ThreadArchivedError({ threadId: T1 })),
+          ...unspawned
+        ),
+        story(
+          asSystemActor,
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.when(spawn()),
+          Story.rejected(cannotSpawn("not_working")),
+          ...unspawned
+        ),
+        story(
+          asSystemActor,
+          Story.given(t1, ...working, new StopRequested({ subagents: "stop" })),
+          Story.when(spawn()),
+          Story.rejected(cannotSpawn("stop_requested")),
+          ...unspawned
+        ),
+        story(
+          asSystemActor,
+          Story.given(child, ...launchedHistory(childOfT1), runStarted(R1)),
+          Story.when(
+            spawn({ parentThreadId: CHILD, childThreadId: GRANDCHILD })
+          ),
+          Story.rejected(cannotSpawn("depth_exceeded", CHILD)),
+          committed(capacity),
+          committed(Thread.ref(GRANDCHILD)),
+          committed(child)
+        ),
+      ]).pipe(withFrozenClock);
+    }
+  );
+
+  it.effect("refuses when no slot is free or the budget is not allowed", () => {
+    const badBudget = { ...NO_LIMIT_BUDGET, warnPercent: 0 };
+
+    return Effect.all([
+      story(
+        asSystemActor,
+        Story.given(t1, ...working),
+        Story.given(
+          capacity,
+          new CapacityConfigured({ maxSlots: 1 }),
+          new SlotReserved({ threadId: T4 })
+        ),
+        Story.when(spawn()),
+        Story.rejected(new CapacityFull({ maxSlots: 1, active: 1 })),
+        ...unspawned,
+        Story.state(capacity, { slots: [T4] })
+      ),
+      story(
+        asSystemActor,
+        Story.given(t1, ...working),
+        Story.when(spawn({ budget: Option.some(badBudget) })),
+        Story.rejected(new InvalidBudget({ budget: badBudget })),
+        ...unspawned
+      ),
+    ]).pipe(withFrozenClock);
+  });
+
+  it.effect(
+    "starts one child for a repeated command and tells its own child apart from someone else's thread",
+    () =>
+      Effect.gen(function* () {
+        const { story: tracked, ports } = cairnStory();
+
+        yield* tracked(
+          asSystemActor,
+          Story.given(t1, ...working),
+          Story.given(
+            t2,
+            ...launchedHistory(requestLaunch(T2)),
+            runStarted(R2)
+          ),
+          Story.when(spawn(), { commandId: "spawn-1" }),
+          committed(capacity, new SlotReserved({ threadId: CHILD })),
+          committed(child, ...spawnedChild()),
+          Story.when(spawn(), { commandId: "spawn-1" }),
+          committed(capacity),
+          committed(child),
+          Story.when(spawn(), { commandId: "spawn-2" }),
+          Story.rejected(
+            new SubagentAlreadySpawned({
+              parentThreadId: T1,
+              childThreadId: CHILD,
+            })
+          ),
+          Story.when(spawn({ parentThreadId: T2 }), { commandId: "spawn-3" }),
+          Story.rejected(new ThreadExists({ threadId: CHILD })),
+          Story.when(spawn({ childThreadId: T2 }), { commandId: "spawn-4" }),
+          Story.rejected(new ThreadExists({ threadId: T2 })),
+          committed(capacity),
+          committed(child),
+          committed(t2),
+          Story.state(capacity, { slots: [CHILD] })
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports.callsOf("Submit").map((call) => call.request.threadId)
+        ).toStrictEqual([CHILD]);
+      })
+  );
+});
 
 describe(AnswerToolApproval, () => {
   it.effect(
@@ -1766,7 +2062,10 @@ describe(AnswerBudgetRaise, () => {
           Story.when(answerRaise("accept")),
           committed(
             a1,
-            answered(raiseAnswer("accept"), T1, { _tag: "Peer", brainId: PEER })
+            answered(raiseAnswer("accept"), T1, {
+              _tag: "Peer",
+              brainId: PEER,
+            })
           ),
           committed(t1, new BudgetUpdated({ budget: budgetTo }))
         ),

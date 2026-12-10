@@ -2,8 +2,13 @@ import * as Domain from "@alchemy.run/domain";
 import { Effect, Option, Schema } from "effect";
 import { Activity } from "effect/workflow";
 
+import {
+  isScratchProject,
+  Project,
+  projectTitleOf,
+} from "../aggregates/Project.ts";
 import { LaunchRequested, MarkLaunched, Thread } from "../aggregates/Thread.ts";
-import { ProjectId, ThreadId } from "../Ids.ts";
+import { BrainId, ProjectId, ThreadId } from "../Ids.ts";
 import {
   HarnessFailed,
   PiHarnessPort,
@@ -13,7 +18,14 @@ import {
   WorkspacePort,
 } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
-import { ModelSpec, Permissions, ThreadLineage, Workspace } from "../Types.ts";
+import {
+  ModelSpec,
+  OptionFromAbsentOrNull,
+  Permissions,
+  ThreadLineage,
+  threadRoleOf,
+  Workspace,
+} from "../Types.ts";
 import {
   launchStillWanted,
   recordLaunchFailure,
@@ -24,6 +36,7 @@ import { isSubagentLaunch } from "./StartSubagent.ts";
 export const LaunchThreadInput = {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
+  origin: OptionFromAbsentOrNull(BrainId),
   model: Schema.OptionFromNullOr(ModelSpec),
   workspace: Workspace,
   permissions: Permissions,
@@ -48,6 +61,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
     const workspaces = yield* WorkspacePort;
     const harness = yield* PiHarnessPort;
     const threads = yield* Thread;
+    const projects = yield* Project;
     const recordFailure = recordLaunchFailure(threads);
     const recordStopped = recordLaunchStopped(threads);
 
@@ -93,13 +107,20 @@ export const LaunchThreadLive = LaunchThread.toLayer(
         yield* Activity.make({
           name: "open-conversation",
           error: HarnessFailed,
-          execute: harness.open({
-            threadId: payload.key,
-            projectId: payload.projectId,
-            lineage: payload.lineage,
-            model: payload.model,
-            workspace,
-            permissions: payload.permissions,
+          execute: Effect.gen(function* () {
+            const project = yield* projects.get(Project.ref(payload.projectId));
+
+            yield* harness.open({
+              threadId: payload.key,
+              projectId: payload.projectId,
+              lineage: payload.lineage,
+              role: threadRoleOf(payload.lineage, isScratchProject(project)),
+              origin: payload.origin,
+              projectTitle: projectTitleOf(project),
+              model: payload.model,
+              workspace,
+              permissions: payload.permissions,
+            });
           }),
         });
         yield* Activity.make({
@@ -131,6 +152,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
             threadId: payload.key,
             requestId: payload.requestId,
             kind: "initial",
+            inputKind: "brain",
             text: Option.none(),
             attachments: [],
           }),
@@ -172,6 +194,7 @@ export const LaunchThreadOnLaunchLive = LaunchThreadOnLaunch.toLayer(
         yield* launches.start(source, {
           projectId: event.projectId,
           lineage: event.lineage,
+          origin: event.origin,
           model: event.model,
           workspace: event.workspace,
           permissions: event.permissions,

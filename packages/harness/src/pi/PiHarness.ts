@@ -1,27 +1,51 @@
-import { ThreadId } from "@cairn/domain/Ids";
+import { RunId, ThreadId } from "@cairn/domain/Ids";
 import type { WorkflowId } from "@cairn/domain/Ids";
-import { HarnessFailed, HarnessNote, PiHarnessPort } from "@cairn/domain/Ports";
+import {
+  HarnessFailed,
+  HarnessNote,
+  NO_RUN_OUTCOME,
+  PiHarnessPort,
+} from "@cairn/domain/Ports";
 import type {
   AbortScope,
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
   ConversationSpec,
+  DoneWhenCheck,
   ModelChoice,
   NoteDelivery,
   RequestId,
+  RunOutcomeSummary,
+  SettlementSummary,
   TurnRequest,
 } from "@cairn/domain/Ports";
-import { AttachmentRef } from "@cairn/domain/Types";
+import {
+  DELEGATED_TOOLS,
+  DELEGATING_TOOLS,
+  REPORT_TOOL,
+  reportOfDetails,
+  SUBAGENT_TOOLS,
+} from "@cairn/domain/SubagentTools";
+import type { ReportDetails } from "@cairn/domain/SubagentTools";
+import {
+  AttachmentRef,
+  DisplayText,
+  SETTLEMENT_INLINE_LIMIT,
+} from "@cairn/domain/Types";
 import type {
   ModelSpec,
   PreparedAttachment,
   RunFailureClass,
   ThinkingLevel,
+  ThreadRole,
+  Workspace,
 } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
+  AgentDoc,
   ConversationBusy,
+  ConversationIdle,
   createRegistry,
   defineDoc,
   DEFAULT_RESTART_LIMIT,
@@ -29,6 +53,7 @@ import {
   LiveDoc,
 } from "@earendil-works/pi-durable";
 import type {
+  AgentState,
   CommitPublication,
   CompactionResult,
   Conversation,
@@ -48,6 +73,7 @@ import type {
   UserInput,
 } from "@earendil-works/pi-durable";
 import {
+  Array as Arr,
   Clock,
   Context,
   Effect,
@@ -90,9 +116,10 @@ import {
   modelRefOfSpec,
   thinkingLevelOfSpec,
 } from "./HarnessModels.ts";
-import { piConversationId } from "./PiIds.ts";
+import { piConversationId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
-import { ThreadDoc } from "./ThreadDoc.ts";
+import { ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
+import type { ThreadDocState } from "./ThreadDoc.ts";
 
 export type ThreadIndexState = JsonObject & {
   items: Record<string, number>;
@@ -147,6 +174,12 @@ export interface SteerRequest {
   readonly attachments: ReadonlyArray<PreparedAttachment>;
 }
 
+export interface BrainSteerRequest {
+  readonly threadId: ThreadId;
+  readonly requestId: RequestId;
+  readonly text: string;
+}
+
 const USER_DATA = { from: "user" } as const;
 
 const encodeAttachmentRef = Schema.encodeSync(AttachmentRef);
@@ -170,8 +203,131 @@ export interface SubmittedTurn {
 
 const encodeNote = toJsonValue(HarnessNote);
 
-export const noteText = (note: HarnessNote): string =>
-  `Cairn note: ${JSON.stringify(encodeNote(note))}`;
+type SettlementNote = Extract<HarnessNote, { readonly _tag: "Settlement" }>;
+
+type QuestionNote = Extract<HarnessNote, { readonly _tag: "Question" }>;
+
+const subagentLine = (
+  title: Option.Option<string>,
+  childThreadId: ThreadId
+): string =>
+  Option.match(title, {
+    onNone: () => `Subagent: thread ${childThreadId}`,
+    onSome: (named) => `Subagent: ${named} (thread ${childThreadId})`,
+  });
+
+const atPath = (path: Option.Option<string>): string =>
+  Option.match(path, { onNone: () => "", onSome: (found) => ` at ${found}` });
+
+const workspaceText = (workspace: Workspace): string => {
+  if (workspace._tag === "GitWorktree") {
+    const branch = Option.match(workspace.branch, {
+      onNone: () => "git worktree",
+      onSome: (named) => `git worktree on branch ${named}`,
+    });
+
+    return `${branch}${atPath(workspace.path)}, from ${workspace.baseRef}`;
+  }
+
+  if (workspace._tag === "ProjectCheckout") {
+    const branch = Option.match(workspace.branch, {
+      onNone: () => "",
+      onSome: (named) => `, on branch ${named}`,
+    });
+
+    return `the project's checkout${atPath(workspace.path)}${branch}`;
+  }
+
+  return `a scratch folder${atPath(workspace.path)}`;
+};
+
+const CHECK_WORDS: Readonly<Record<DoneWhenCheck["status"], string>> = {
+  met: "met",
+  not_met: "not met",
+  not_run: "not run",
+};
+
+const checkText = (check: DoneWhenCheck): string =>
+  `Done-when check: ${CHECK_WORDS[check.status]}${Option.match(check.detail, {
+    onNone: () => "",
+    onSome: (detail) => ` (${detail})`,
+  })}`;
+
+const outcomeText = (note: SettlementNote): string =>
+  Option.match(note.errorClass, {
+    onNone: () => note.outcome,
+    onSome: (errorClass) => `${note.outcome} (${errorClass})`,
+  });
+
+const summaryLabel = (summary: SettlementSummary): string =>
+  summary.from === "report"
+    ? Option.match(summary.status, {
+        onNone: () => "Its report:",
+        onSome: (status) => `Its report (status: ${status}):`,
+      })
+    : "It did not call report. Its last message:";
+
+export const WAKES_PAUSED_TEXT =
+  "Wakes are paused: settlements woke this thread too often in the last hour, so this one did not. They resume once that hour has passed; until then, call subagent_status to see what settled.";
+
+const cutLine = (childThreadId: ThreadId): string =>
+  `The summary was cut at ${String(SETTLEMENT_INLINE_LIMIT)} characters. Call subagent_status with thread_id "${childThreadId}" to read the rest.`;
+
+const settlementText = (note: SettlementNote): string => {
+  const head = [
+    "Cairn note: a subagent settled.",
+    subagentLine(note.title, note.childThreadId),
+    `Outcome: ${outcomeText(note)}`,
+    ...Option.toArray(
+      Option.map(
+        note.workspace,
+        (found) => `Workspace: ${workspaceText(found)}`
+      )
+    ),
+    ...Option.toArray(Option.map(note.check, checkText)),
+    ...Option.toArray(
+      Option.map(note.errorDetail, (detail) => `Error: ${detail}`)
+    ),
+  ];
+  const body = Option.match(note.summary, {
+    onNone: () => ["It left no report and no final message."],
+    onSome: (summary) => [
+      `${summaryLabel(summary)}\n${summary.text}`,
+      ...(summary.truncated ? [cutLine(note.childThreadId)] : []),
+    ],
+  });
+
+  return [
+    head.join("\n"),
+    ...body,
+    ...(note.wakesPaused ? [WAKES_PAUSED_TEXT] : []),
+  ].join("\n\n");
+};
+
+const questionText = (note: QuestionNote): string =>
+  [
+    [
+      "Cairn note: a subagent asks a question.",
+      subagentLine(note.title, note.childThreadId),
+      `Question: ${note.question}`,
+      ...(note.options.length === 0
+        ? []
+        : ["Choices:", ...note.options.map((option) => `- ${option}`)]),
+    ].join("\n"),
+    `Answer it with subagent_reply, approval_id "${note.approvalId}". If only the user can decide, ask the user.`,
+  ].join("\n\n");
+
+export const noteText = (note: HarnessNote): string => {
+  if (note._tag === "Settlement") {
+    return settlementText(note);
+  }
+
+  if (note._tag === "Question") {
+    return questionText(note);
+  }
+
+  return `Cairn note: ${JSON.stringify(encodeNote(note))}`;
+};
 
 const modelless = (threadId: ThreadId) =>
   new NoModelConfigured({
@@ -198,21 +354,120 @@ const modelChange = (chosen: ChosenModel) => ({
   thinkingLevel: Option.getOrNull(chosen.thinkingLevel),
 });
 
-const permissionsState = (spec: ConversationSpec) => ({
-  mode: spec.permissions.mode,
-  allow: [...spec.permissions.allow],
-});
+const writeThreadDoc = (
+  thread: ThreadDocState,
+  spec: ConversationSpec
+): void => {
+  const state = threadStateOf(spec);
+
+  thread.threadId = state.threadId;
+  thread.permissions = state.permissions;
+  thread.role = state.role;
+  thread.origin = state.origin;
+  thread.projectTitle = state.projectTitle;
+};
+
+const HIDDEN_TOOLS: Readonly<Record<ThreadRole, ReadonlyArray<string>>> = {
+  project: DELEGATED_TOOLS,
+  scratch: DELEGATED_TOOLS,
+  subagent: DELEGATING_TOOLS,
+  workflow_node: DELEGATING_TOOLS,
+  judge: SUBAGENT_TOOLS,
+};
+
+export const hiddenToolsOf = (role: ThreadRole): ReadonlyArray<string> =>
+  HIDDEN_TOOLS[role];
+
+const sameNames = (
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string>
+): boolean =>
+  left !== undefined &&
+  left.length === right.length &&
+  left.every((name, index) => name === right[index]);
+
+const scopeModelTools = (agent: AgentState, role: ThreadRole): boolean => {
+  const hidden = hiddenToolsOf(role);
+  const current = agent.modelTools;
+
+  if (Arr.isArray(current)) {
+    const offered = current.filter((name) => !hidden.includes(name));
+
+    if (offered.length === current.length) {
+      return false;
+    }
+
+    agent.modelTools = offered;
+
+    return true;
+  }
+
+  const remove = [
+    ...(current?.remove ?? []).filter((name) => !SUBAGENT_TOOLS.includes(name)),
+    ...hidden,
+  ];
+
+  if (sameNames(current?.remove, remove)) {
+    return false;
+  }
+
+  agent.modelTools =
+    current?.add === undefined ? { remove } : { remove, add: [...current.add] };
+
+  return true;
+};
+
+export type RoleRebind = Pick<
+  ConversationSpec,
+  "threadId" | "role" | "origin" | "projectTitle"
+>;
+
+export type RoleRebound = "changed" | "unchanged";
+
+const writeRole = (thread: ThreadDocState, rebind: RoleRebind): boolean => {
+  const { role } = rebind;
+  const origin = Option.getOrNull(rebind.origin);
+  const projectTitle = Option.getOrNull(rebind.projectTitle);
+
+  if (
+    thread.role === role &&
+    thread.origin === origin &&
+    thread.projectTitle === projectTitle
+  ) {
+    return false;
+  }
+
+  thread.role = role;
+  thread.origin = origin;
+  thread.projectTitle = projectTitle;
+
+  return true;
+};
+
+const bindRole = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  rebind: RoleRebind
+): Promise<RoleRebound> => {
+  const thread = await tx.doc(ThreadDoc, conversationId);
+  const agent = await tx.doc(AgentDoc, conversationId);
+  const wrote = writeRole(thread, rebind);
+  const scoped = scopeModelTools(agent, rebind.role);
+
+  return wrote || scoped ? "changed" : "unchanged";
+};
 
 const bindThread =
   (spec: ConversationSpec) =>
   async (tx: Tx, conversationId: ConversationId): Promise<void> => {
     const index = await tx.doc(ThreadIndexDoc);
     const thread = await tx.doc(ThreadDoc, conversationId);
+    const agent = await tx.doc(AgentDoc, conversationId);
 
     await tx.doc(LiveDoc, conversationId);
     index.items[spec.threadId] = Number(conversationId);
-    thread.threadId = spec.threadId;
-    thread.permissions = permissionsState(spec);
+    writeThreadDoc(thread, spec);
+    scopeModelTools(agent, spec.role);
   };
 
 const FAILURE_CLASSES: Readonly<
@@ -251,6 +506,9 @@ const submitTo = (
 
 const isBusy = (error: PiDurableError): boolean =>
   error.cause instanceof ConversationBusy;
+
+const isIdle = (error: PiDurableError): boolean =>
+  error.cause instanceof ConversationIdle;
 
 export interface LiveCursor {
   seen: Array<string>;
@@ -439,6 +697,228 @@ export const liveDeltasOf = (
   ...compactionDeltasOf(cursor, state),
 ];
 
+export const runIdOfTask = (taskId: number): RunId =>
+  RunId.make(`run-${String(taskId)}`);
+
+const RUN_ID_PATTERN = /^run-(?<taskId>\d+)$/u;
+
+export const taskIdOfRun = (runId: RunId): Option.Option<TaskId> =>
+  Option.flatMap(
+    Option.fromNullishOr(RUN_ID_PATTERN.exec(runId)?.groups?.taskId),
+    (digits) => piTaskId(Number(digits))
+  );
+
+type EntryMessage = NonNullable<EntryRecord["model"]>[number];
+
+type AssistantEntryMessage = Extract<EntryMessage, { role: "assistant" }>;
+
+type ToolResultEntryMessage = Extract<EntryMessage, { role: "toolResult" }>;
+
+const ASSISTANT_ENTRY_KIND = "pi.assistant";
+
+const TOOL_RESULT_ENTRY_KIND = "pi.tool-result";
+
+const isAssistantMessage = (
+  message: EntryMessage
+): message is AssistantEntryMessage => message.role === "assistant";
+
+const isToolResultMessage = (
+  message: EntryMessage
+): message is ToolResultEntryMessage => message.role === "toolResult";
+
+const assistantOf = (
+  entry: EntryRecord
+): Option.Option<AssistantEntryMessage> =>
+  entry.kind === ASSISTANT_ENTRY_KIND
+    ? Option.fromUndefinedOr((entry.model ?? []).find(isAssistantMessage))
+    : Option.none();
+
+const writerOf = (entry: EntryRecord): Option.Option<number> =>
+  Option.map(Option.fromUndefinedOr(entry.byTaskId), Number);
+
+const handsOver = (entry: EntryRecord): boolean =>
+  Option.exists(
+    assistantOf(entry),
+    (message) => message.stopReason === "toolUse"
+  );
+
+const anchorOf = (
+  entries: ReadonlyArray<EntryRecord>,
+  taskId: number
+): Option.Option<number> => {
+  const own = entries.findLastIndex(
+    (entry) =>
+      entry.kind === ASSISTANT_ENTRY_KIND &&
+      Option.contains(writerOf(entry), taskId)
+  );
+
+  if (own !== -1) {
+    return Option.some(own);
+  }
+
+  const before = entries.findLastIndex(
+    (entry) =>
+      entry.kind === ASSISTANT_ENTRY_KIND &&
+      Option.exists(writerOf(entry), (writer) => writer < taskId)
+  );
+  const found = entries[before];
+
+  return found !== undefined && handsOver(found)
+    ? Option.some(before)
+    : Option.none();
+};
+
+export const runEntriesOf = (
+  entries: ReadonlyArray<EntryRecord>,
+  taskId: number
+): ReadonlyArray<EntryRecord> =>
+  Option.match(anchorOf(entries, taskId), {
+    onNone: () => [],
+    onSome: (anchor) => {
+      let start = anchor;
+
+      for (let index = anchor - 1; index >= 0; index -= 1) {
+        const entry = entries[index];
+
+        if (entry === undefined || entry.kind !== ASSISTANT_ENTRY_KIND) {
+          continue;
+        }
+
+        if (!handsOver(entry)) {
+          break;
+        }
+
+        start = index;
+      }
+
+      let end = anchor + 1;
+
+      while (entries[end]?.kind === TOOL_RESULT_ENTRY_KIND) {
+        end += 1;
+      }
+
+      return entries.slice(start, end);
+    },
+  });
+
+const reportOf = (entry: EntryRecord): Option.Option<ReportDetails> =>
+  entry.kind === TOOL_RESULT_ENTRY_KIND
+    ? Option.flatMap(
+        Option.fromUndefinedOr(
+          (entry.model ?? [])
+            .filter(isToolResultMessage)
+            .find(
+              (message) => message.toolName === REPORT_TOOL && !message.isError
+            )
+        ),
+        (message) => reportOfDetails(message.details)
+      )
+    : Option.none();
+
+const textOf = (message: AssistantEntryMessage): string =>
+  message.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("");
+
+const reportText = (report: ReportDetails): string =>
+  report.artifacts.length === 0
+    ? report.summary
+    : `${report.summary}\n\nArtifacts:\n${report.artifacts
+        .map((artifact) => `- ${artifact}`)
+        .join("\n")}`;
+
+const HIGH_SURROGATE = /[\uD800-\uDBFF]$/u;
+
+const cutAt = (
+  text: string,
+  limit: number
+): { readonly text: string; readonly truncated: boolean } =>
+  text.length <= limit
+    ? { text, truncated: false }
+    : {
+        text: text.slice(0, limit).replace(HIGH_SURROGATE, ""),
+        truncated: true,
+      };
+
+const summaryOf = (
+  text: string,
+  from: SettlementSummary["from"],
+  status: SettlementSummary["status"]
+): SettlementSummary => ({
+  ...cutAt(text, SETTLEMENT_INLINE_LIMIT),
+  from,
+  status,
+});
+
+const DISPLAY_TEXT_LIMIT = 4096;
+
+const isDisplayText = Schema.is(DisplayText);
+
+const errorDetailOf = (text: string): Option.Option<string> =>
+  Option.liftPredicate(
+    cutAt(text.trim(), DISPLAY_TEXT_LIMIT).text,
+    (cut) => cut.length > 0 && isDisplayText(cut)
+  );
+
+export const runOutcomeOf = (
+  entries: ReadonlyArray<EntryRecord>,
+  taskId: number,
+  failure: Option.Option<string>
+): RunOutcomeSummary => {
+  const run = runEntriesOf(entries, taskId);
+  const assistants = run.flatMap((entry) => Option.toArray(assistantOf(entry)));
+  const report = Option.fromUndefinedOr(
+    run.flatMap((entry) => Option.toArray(reportOf(entry))).at(-1)
+  );
+  const lastText = Option.fromUndefinedOr(
+    assistants.map(textOf).findLast((text) => text.trim().length > 0)
+  );
+  const modelError = Option.flatMap(
+    Option.fromUndefinedOr(assistants.at(-1)),
+    (message) =>
+      message.stopReason === "error"
+        ? Option.fromUndefinedOr(message.errorMessage)
+        : Option.none()
+  );
+
+  return {
+    summary: Option.match(report, {
+      onNone: () =>
+        Option.map(lastText, (text) =>
+          summaryOf(text.trim(), "last_message", Option.none())
+        ),
+      onSome: (found) =>
+        Option.some(
+          summaryOf(reportText(found), "report", Option.some(found.status))
+        ),
+    }),
+    errorDetail: Option.flatMap(
+      Option.orElse(failure, () => modelError),
+      errorDetailOf
+    ),
+  };
+};
+
+type GenerationRecord = Awaited<ReturnType<Harness["getTask"]>>;
+
+export const failureOfTask = (
+  task: GenerationRecord
+): Option.Option<string> => {
+  if (task === undefined || task.state.status !== "terminal") {
+    return Option.none();
+  }
+
+  const { outcome } = task.state;
+
+  if (outcome.status === "failed" || outcome.status === "faulted") {
+    return Option.some(outcome.error.message);
+  }
+
+  return outcome.status === "orphaned"
+    ? Option.some(outcome.reason)
+    : Option.none();
+};
+
 export class PiHarness extends Context.Service<
   PiHarness,
   {
@@ -450,6 +930,13 @@ export class PiHarness extends Context.Service<
     conversationOf(
       threadId: ThreadId
     ): Effect.Effect<ConversationId, ThreadNotOpen | PiDurableError>;
+    rebindRole(
+      binding: RoleRebind
+    ): Effect.Effect<RoleRebound, ThreadNotOpen | PiDurableError>;
+    readOutcome(
+      threadId: ThreadId,
+      runId: RunId
+    ): Effect.Effect<RunOutcomeSummary, ThreadNotOpen | PiDurableError>;
     setModel(choice: ModelChoice): Effect.Effect<void, PiHarnessError>;
     submitTurn(
       request: TurnRequest
@@ -461,6 +948,12 @@ export class PiHarness extends Context.Service<
       request: SteerRequest
     ): Effect.Effect<
       SubmissionId,
+      ThreadNotOpen | NoModelConfigured | PiDurableError
+    >;
+    steerAsBrain(
+      request: BrainSteerRequest
+    ): Effect.Effect<
+      Option.Option<SubmissionId>,
       ThreadNotOpen | NoModelConfigured | PiDurableError
     >;
     deliverNote(
@@ -709,11 +1202,27 @@ export class PiHarness extends Context.Service<
         durable("rebind", async (context) => {
           await harness.commit(async (tx) => {
             const thread = await tx.doc(ThreadDoc, conversationId);
+            const agent = await tx.doc(AgentDoc, conversationId);
 
-            thread.threadId = spec.threadId;
-            thread.permissions = permissionsState(spec);
+            writeThreadDoc(thread, spec);
+            scopeModelTools(agent, spec.role);
           }, context);
         });
+
+      const rebindRole = Effect.fn("PiHarness.rebindRole")(function* (
+        binding: RoleRebind
+      ) {
+        const conversationId = yield* conversationOf(binding.threadId);
+
+        return yield* durable(
+          "rebind-role",
+          async (context) =>
+            await harness.commit(
+              async (tx) => await bindRole(tx, conversationId, binding),
+              context
+            )
+        );
+      });
 
       const createConversation = Effect.fn("PiHarness.createConversation")(
         function* (spec: ConversationSpec) {
@@ -823,12 +1332,48 @@ export class PiHarness extends Context.Service<
         };
       });
 
+      const brainInput = Effect.fnUntraced(function* (
+        text: string,
+        attachments: ReadonlyArray<PreparedAttachment>
+      ) {
+        if (attachments.length === 0) {
+          return text;
+        }
+
+        const staged = yield* stage.build(attachments);
+        const blocks: UserInput = [
+          ...(text.length === 0 ? [] : [{ type: "text" as const, text }]),
+          ...staged,
+        ];
+
+        return blocks;
+      });
+
       const submitTurn = Effect.fn("PiHarness.submitTurn")(function* (
         request: TurnRequest
       ) {
         const handle = yield* runnableHandleOf(request.threadId);
+        const hasInput =
+          Option.isSome(request.text) || request.attachments.length > 0;
 
-        if (Option.isSome(request.text) || request.attachments.length > 0) {
+        if (hasInput && request.inputKind === "brain") {
+          const submissionId = yield* submitTo(handle, {
+            type: "input",
+            requestId: request.requestId,
+            content: yield* brainInput(
+              Option.getOrElse(request.text, () => ""),
+              request.attachments
+            ),
+            whenBusy: "followUp",
+          });
+
+          return {
+            conversationId: handle.id,
+            submissionId: Option.some(submissionId),
+          };
+        }
+
+        if (hasInput) {
           const input = yield* userInput(
             handle,
             Option.getOrElse(request.text, () => ""),
@@ -879,6 +1424,23 @@ export class PiHarness extends Context.Service<
           whenBusy: "steer",
           entry: { kind: USER_ENTRY_KIND, data: input.data },
         });
+      });
+
+      const steerAsBrain = Effect.fn("PiHarness.steerAsBrain")(function* (
+        request: BrainSteerRequest
+      ) {
+        const handle = yield* runnableHandleOf(request.threadId);
+
+        return yield* submitTo(handle, {
+          type: "input",
+          requestId: request.requestId,
+          content: request.text,
+          whenBusy: "steer",
+          whenIdle: "reject",
+        }).pipe(
+          Effect.asSome,
+          Effect.catchIf(isIdle, () => Effect.succeedNone)
+        );
       });
 
       const deliverNote = Effect.fn("PiHarness.deliverNote")(function* (
@@ -1031,6 +1593,30 @@ export class PiHarness extends Context.Service<
         return yield* activeEntries(yield* conversationOf(threadId));
       });
 
+      const readOutcome = Effect.fn("PiHarness.readOutcome")(function* (
+        threadId: ThreadId,
+        runId: RunId
+      ) {
+        const conversationId = yield* conversationOf(threadId);
+        const taskId = taskIdOfRun(runId);
+
+        if (Option.isNone(taskId)) {
+          return NO_RUN_OUTCOME;
+        }
+
+        const entries = yield* activeEntries(conversationId);
+        const task = yield* durable(
+          "get-task",
+          async (context) => await harness.getTask(taskId.value, context)
+        );
+        const failure =
+          task?.conversationId === conversationId
+            ? failureOfTask(task)
+            : Option.none<string>();
+
+        return runOutcomeOf(entries, taskId.value, failure);
+      });
+
       const waitForIdle = Effect.fn("PiHarness.waitForIdle")(function* (
         threadId: ThreadId
       ) {
@@ -1127,9 +1713,12 @@ export class PiHarness extends Context.Service<
         createConversation,
         setModel,
         conversationOf,
+        rebindRole,
+        readOutcome,
         submitTurn,
         listCommands,
         steer,
+        steerAsBrain,
         deliverNote,
         awaitSubmission,
         signalApproval: (request) => deliverApprovalSignal(harness, request),
@@ -1213,6 +1802,17 @@ export class PiHarness extends Context.Service<
             .pipe(
               Effect.asVoid,
               Effect.mapError(failedWith(delivery.threadId, "note"))
+            ),
+        readOutcome: (threadId, runId) =>
+          pi
+            .readOutcome(threadId, runId)
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("could not read a run's outcome", cause).pipe(
+                  Effect.annotateLogs({ threadId, runId }),
+                  Effect.as(NO_RUN_OUTCOME)
+                )
+              )
             ),
       });
     })

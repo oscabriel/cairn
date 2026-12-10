@@ -202,6 +202,8 @@ export const PeerDelegationPortLive = Layer.effect(
                 permissions: request.permissions,
                 budget: request.budget,
               },
+              initialPrompt: request.initialPrompt,
+              doneWhen: request.doneWhen,
             },
             { commandId: request.requestId }
           )

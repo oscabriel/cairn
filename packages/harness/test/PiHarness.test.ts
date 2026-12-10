@@ -9,18 +9,57 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount";
-import { AccountId, ApprovalId, AttachmentId, RunId } from "@cairn/domain/Ids";
-import { HarnessFailed } from "@cairn/domain/Ports";
+import {
+  AccountId,
+  ApprovalId,
+  AttachmentId,
+  BrainId,
+  RunId,
+} from "@cairn/domain/Ids";
+import type { ThreadId } from "@cairn/domain/Ids";
+import {
+  HarnessFailed,
+  HarnessNote,
+  NO_RUN_OUTCOME,
+} from "@cairn/domain/Ports";
+import type { ConversationSpec } from "@cairn/domain/Ports";
+import {
+  DELEGATED_TOOLS,
+  DELEGATING_TOOLS,
+  ReportDetails,
+  SUBAGENT_TOOLS,
+} from "@cairn/domain/SubagentTools";
 import {
   AttachmentRef,
   ModelSpec,
   NOTHING_PREPARED,
+  SETTLEMENT_INLINE_LIMIT,
+  Title,
 } from "@cairn/domain/Types";
-import { fauxProvider } from "@earendil-works/pi-ai";
-import type { FauxResponseFactory } from "@earendil-works/pi-ai";
-import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { ThreadRole } from "@cairn/domain/Types";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  getCurrentSystemMessage,
+  getCurrentTools,
+} from "@earendil-works/pi-ai";
+import type {
+  Context as AiContext,
+  FauxProviderHandle,
+  FauxResponseFactory,
+} from "@earendil-works/pi-ai";
+import {
+  AgentDoc,
+  defineExtension,
+  MemoryStorage,
+} from "@earendil-works/pi-durable";
+import type { EntryRecord, ToolRegistration } from "@earendil-works/pi-durable";
+import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  Context,
   DateTime,
   Effect,
   Exit,
@@ -29,19 +68,31 @@ import {
   Option,
   Redacted,
   Ref,
+  Result,
   Schema,
   Stream,
 } from "effect";
 
-import { AgentDir } from "../src/context/ContextSections.ts";
+import { AttachmentStage } from "../src/attachments/AttachmentStage.ts";
+import { AttachmentStore } from "../src/attachments/AttachmentStore.ts";
+import { AgentDir, contextExtension } from "../src/context/ContextSections.ts";
+import { ROLE_SECTION } from "../src/context/RolePrompt.ts";
+import { SlashCommands } from "../src/context/SlashCommands.ts";
 import { durable } from "../src/pi/Durable.ts";
+import { HarnessExtensions } from "../src/pi/ExtensionOrder.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
 import {
   freshLiveCursor,
   liveDeltasOf,
   noteText,
+  PiHarness,
+  PiHarnessSettings,
+  runIdOfTask,
+  WAKES_PAUSED_TEXT,
 } from "../src/pi/PiHarness.ts";
 import type { LiveCursor } from "../src/pi/PiHarness.ts";
+import { PiStorage } from "../src/pi/PiStorage.ts";
+import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
 import { ProviderAccounts } from "../src/providers/ProviderAccounts.ts";
 import { ProviderPlaceHook } from "../src/providers/ProviderPlace.ts";
 import type { ProviderPlace } from "../src/providers/ProviderPlace.ts";
@@ -50,6 +101,8 @@ import {
   ProviderRegistry,
 } from "../src/providers/ProviderRegistry.ts";
 import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
+import { toJsonValue, toolParameters } from "../src/tools/SchemaParams.ts";
+import { projectEntry } from "../src/transcript/TranscriptProjection.ts";
 import { CredentialVault } from "../src/vault/CredentialVault.ts";
 import { PNG_1X1 } from "./AttachmentsKit.ts";
 import {
@@ -60,10 +113,12 @@ import {
   runTurn,
   specOf,
   startKit,
+  tempDir,
   textTurn,
   thread,
   toolResultTexts,
   toolTurn,
+  unregisteredSubagentTools,
 } from "./PiTestKit.ts";
 
 const attached = (
@@ -102,7 +157,198 @@ const goAccount: ConnectedProvider = {
   probedAt: Option.none(),
 };
 
-describe("PiHarness", () => {
+const ReportArgs = Schema.Struct({
+  summary: Schema.String,
+  status: Schema.Literals(["done", "partial", "blocked"]),
+  artifacts: Schema.Array(Schema.String),
+});
+
+const decodeReportArgs = Schema.decodeUnknownResult(ReportArgs);
+
+const encodeReport = toJsonValue(ReportDetails);
+
+const standInTool = (name: string): ToolRegistration => ({
+  name,
+  description: `Stands in for ${name}.`,
+  parameters: toolParameters(Schema.Struct({})),
+  execute: async () => {
+    await Promise.resolve();
+
+    return { output: [{ type: "text", text: `${name} ran.` }] };
+  },
+});
+
+const reportTool: ToolRegistration = {
+  name: "report",
+  description: "Stands in for report.",
+  parameters: toolParameters(ReportArgs),
+  execute: async (args) => {
+    await Promise.resolve();
+
+    const decoded = decodeReportArgs(args);
+
+    return Result.isSuccess(decoded)
+      ? {
+          output: [{ type: "text", text: "Report recorded." }],
+          details: encodeReport(decoded.success),
+        }
+      : {
+          output: [{ type: "text", text: "Report refused." }],
+          isError: true,
+        };
+  },
+};
+
+const subagentToolsStandIn = defineExtension({
+  name: "test.subagent-tools",
+  tools: [
+    ...SUBAGENT_TOOLS.filter((name) => name !== "report").map(standInTool),
+    reportTool,
+    standInTool("plain_tool"),
+  ],
+});
+
+const openRoleKit = Effect.fnUntraced(function* (faux: FauxProviderHandle) {
+  const dir = yield* tempDir;
+  const models = createModels();
+
+  models.setProvider(faux.provider);
+
+  const extensions = Layer.effect(
+    HarnessExtensions,
+    Effect.map(contextExtension, (context) =>
+      HarnessExtensions.of({
+        extensions: [
+          { key: "codingTools", extension: subagentToolsStandIn },
+          { key: "context", extension: context },
+        ],
+      })
+    )
+  );
+  const attachments = AttachmentStage.layerNoDeps.pipe(
+    Layer.provide(AttachmentStore.layerAt(path.join(dir, ".attachments")))
+  );
+  const harness = PiHarness.layerNoDeps.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        extensions,
+        SlashCommands.layerNoDeps,
+        attachments,
+        PiStorage.layerOf(new MemoryStorage()),
+        HarnessModels.layerStatic(models),
+        Layer.succeed(PiHarnessSettings, {})
+      )
+    ),
+    Layer.provide(NodeServices.layer)
+  );
+  const services = yield* Layer.build(harness);
+
+  return { dir, pi: Context.get(services, PiHarness) };
+});
+
+const roleSpec = (
+  threadId: ReturnType<typeof thread>,
+  dir: string,
+  role: ThreadRole
+): ConversationSpec => ({ ...specOf(threadId, dir), role });
+
+const offeredTools = (pi: PiHarness["Service"], threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const conversationId = yield* pi.conversationOf(threadId);
+    const agent = yield* durable("agent", async (context) => {
+      const handle = await pi.harness.conversation(conversationId, context);
+
+      return handle === undefined ? undefined : await handle.agent(context);
+    });
+
+    return (agent?.tools ?? []).map((tool) => tool.name);
+  });
+
+const storedModelTools = (pi: PiHarness["Service"], threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const conversationId = yield* pi.conversationOf(threadId);
+    const agent = yield* durable(
+      "agent-doc",
+      async (context) =>
+        await pi.harness.snapshot(AgentDoc, conversationId, context)
+    );
+
+    return agent?.modelTools;
+  });
+
+const storedThread = (pi: PiHarness["Service"], threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const conversationId = yield* pi.conversationOf(threadId);
+
+    return yield* durable(
+      "thread-doc",
+      async (context) =>
+        await pi.harness.snapshot(ThreadDoc, conversationId, context)
+    );
+  });
+
+const subagentToolsOffered = (offered: ReadonlyArray<string>) =>
+  offered.filter((name) => SUBAGENT_TOOLS.includes(name)).toSorted();
+
+const sorted = (names: ReadonlyArray<string>) => [...names].toSorted();
+
+const lastRunOf = (entries: ReadonlyArray<EntryRecord>): RunId => {
+  const last = entries.findLast(
+    (entry) => entry.kind === "pi.assistant" && entry.byTaskId !== undefined
+  );
+
+  return runIdOfTask(Number(last?.byTaskId ?? -1));
+};
+
+const roleSectionOf = (context: AiContext): Option.Option<string> =>
+  Option.flatMap(
+    Option.fromUndefinedOr(getCurrentSystemMessage(context.messages)),
+    (system) => Option.fromNullishOr(system.sections?.[ROLE_SECTION])
+  );
+
+const lastUserOf = (context: AiContext) =>
+  JSON.stringify(
+    context.messages.findLast((message) => message.role === "user")?.content
+  );
+
+const toolNamesOf = (context: AiContext): ReadonlyArray<string> =>
+  getCurrentTools(context.messages).map((tool) => tool.name);
+
+const decodeNote = Schema.decodeUnknownSync(HarnessNote);
+
+const settlementOf = (fields: Record<string, unknown>) =>
+  decodeNote({
+    _tag: "Settlement",
+    childThreadId: "thr_kid",
+    runId: "run-7",
+    outcome: "completed",
+    errorClass: null,
+    check: null,
+    ...fields,
+  });
+
+const fullSettlement = settlementOf({
+  outcome: "failed",
+  errorClass: "provider_error",
+  check: { status: "not_met", detail: "exit code 1" },
+  title: "Map the parser",
+  workspace: {
+    _tag: "GitWorktree",
+    baseRef: "main",
+    branch: "cairn/map-parser",
+    path: "/work/trees/map-parser",
+  },
+  summary: {
+    text: "Found the parser in src/parse.ts.",
+    from: "report",
+    status: "partial",
+    truncated: true,
+  },
+  errorDetail: "the provider fell over",
+  wakesPaused: true,
+});
+
+describe(PiHarness, () => {
   it.effect("runs a multi-turn conversation on the faux provider", () =>
     Effect.gen(function* () {
       const kit = yield* startKit();
@@ -290,6 +536,7 @@ describe("PiHarness", () => {
             threadId,
             requestId: request("req_lost"),
             kind: "follow_up",
+            inputKind: "user",
             text: Option.some("hello"),
             attachments: [],
           })
@@ -318,6 +565,97 @@ describe("PiHarness", () => {
             entries: [],
             submissions: 0,
             asked: 0,
+          }
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "steers a working run with a brain input, and leaves an idle conversation alone",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_brain_steer");
+        const started = Promise.withResolvers<undefined>();
+        const release = Promise.withResolvers<undefined>();
+        const seen: Array<string> = [];
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+
+        const idle = yield* pi.steerAsBrain({
+          threadId,
+          requestId: request("req_steer_idle"),
+          text: "Nothing is running.",
+        });
+        const idleSubmissions = (yield* pi.inspect).submissions.length;
+
+        kit.faux.setResponses([
+          async () => {
+            started.resolve(undefined);
+            await release.promise;
+
+            return textTurn("first");
+          },
+          (context) => {
+            seen.push(lastUserOf(context));
+
+            return textTurn("second");
+          },
+        ]);
+
+        const submitted = yield* pi.submitTurn({
+          threadId,
+          requestId: request("req_steer_go"),
+          kind: "follow_up",
+          inputKind: "user",
+          text: Option.some("go"),
+          attachments: [],
+        });
+
+        yield* Effect.promise(async () => {
+          await started.promise;
+        });
+
+        const steered = yield* pi.steerAsBrain({
+          threadId,
+          requestId: request("req_steer_busy"),
+          text: "Use the other file.",
+        });
+
+        release.resolve(undefined);
+
+        if (Option.isSome(submitted.submissionId)) {
+          yield* pi.awaitSubmission(submitted.submissionId.value);
+        }
+
+        if (Option.isSome(steered)) {
+          yield* pi.awaitSubmission(steered.value);
+        }
+
+        yield* pi.waitForIdle(threadId);
+
+        const turns = (yield* pi.readEntries(threadId)).filter(
+          (entry) => entry.kind === "pi.user" || entry.kind === "cairn.user"
+        );
+
+        assert.deepStrictEqual(
+          {
+            idle: Option.isNone(idle),
+            idleSubmissions,
+            steered: Option.isSome(steered),
+            turns: turns.map((entry) => [entry.kind, entry.data]),
+            seen,
+          },
+          {
+            idle: true,
+            idleSubmissions: 0,
+            steered: true,
+            turns: [
+              ["cairn.user", { from: "user" }],
+              ["pi.user", undefined],
+            ],
+            seen: [JSON.stringify("Use the other file.")],
           }
         );
       }).pipe(Effect.scoped)
@@ -676,6 +1014,7 @@ describe("PiHarness", () => {
         threadId,
         requestId: request("req_attach"),
         kind: "follow_up",
+        inputKind: "user",
         text: Option.some("what are these?"),
         attachments: [
           {
@@ -728,6 +1067,7 @@ describe("PiHarness", () => {
         threadId,
         requestId: request("req_port_1"),
         kind: "initial",
+        inputKind: "user",
         text: Option.some("hello"),
         attachments: [],
       });
@@ -742,6 +1082,11 @@ describe("PiHarness", () => {
           outcome: "completed",
           errorClass: Option.none(),
           check: Option.none(),
+          title: Option.none(),
+          workspace: Option.none(),
+          summary: Option.none(),
+          errorDetail: Option.none(),
+          wakesPaused: false,
         },
         wake: false,
       });
@@ -759,6 +1104,7 @@ describe("PiHarness", () => {
           threadId: thread("thr_missing"),
           requestId: request("req_missing"),
           kind: "initial",
+          inputKind: "user",
           text: Option.some("anyone?"),
           attachments: [],
         })
@@ -806,6 +1152,11 @@ describe("PiHarness", () => {
           outcome: "failed",
           errorClass: Option.some("provider_error"),
           check: Option.none(),
+          title: Option.none(),
+          workspace: Option.none(),
+          summary: Option.none(),
+          errorDetail: Option.none(),
+          wakesPaused: false,
         },
         wake: true,
       });
@@ -999,8 +1350,587 @@ describe("PiHarness", () => {
         outcome: "stopped",
         errorClass: Option.none(),
         check: Option.none(),
+        title: Option.none(),
+        workspace: Option.none(),
+        summary: Option.none(),
+        errorDetail: Option.none(),
+        wakesPaused: false,
       }),
-      "Settlement"
+      "Cairn note: a subagent settled.\nSubagent: thread thr_kid\nOutcome: stopped"
     );
   });
+
+  it.effect("offers each role only its own subagent tools", () =>
+    Effect.gen(function* () {
+      const { dir, pi } = yield* openRoleKit(newFaux());
+      const roles: ReadonlyArray<ThreadRole> = [
+        "project",
+        "scratch",
+        "subagent",
+        "workflow_node",
+        "judge",
+      ];
+      const offered = new Map<ThreadRole, ReadonlyArray<string>>();
+
+      for (const role of roles) {
+        const threadId = thread(`thr_offer_${role}`);
+
+        yield* pi.createConversation(roleSpec(threadId, dir, role));
+        offered.set(role, yield* offeredTools(pi, threadId));
+      }
+
+      const subagentsOf = (role: ThreadRole) =>
+        subagentToolsOffered(offered.get(role) ?? []);
+
+      assert.deepStrictEqual(subagentsOf("project"), sorted(DELEGATING_TOOLS));
+      assert.deepStrictEqual(subagentsOf("scratch"), sorted(DELEGATING_TOOLS));
+      assert.deepStrictEqual(subagentsOf("subagent"), sorted(DELEGATED_TOOLS));
+      assert.deepStrictEqual(
+        subagentsOf("workflow_node"),
+        sorted(DELEGATED_TOOLS)
+      );
+      assert.deepStrictEqual(subagentsOf("judge"), []);
+
+      for (const role of roles) {
+        assert.include(offered.get(role) ?? [], "plain_tool");
+      }
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("scopes a thread's tools again when it is rebound", () =>
+    Effect.gen(function* () {
+      const { dir, pi } = yield* openRoleKit(newFaux());
+      const threadId = thread("thr_rescope");
+      const other = thread("thr_rescope_other");
+
+      yield* pi.createConversation(roleSpec(threadId, dir, "project"));
+      yield* pi.createConversation(roleSpec(threadId, dir, "subagent"));
+
+      const reopened = subagentToolsOffered(yield* offeredTools(pi, threadId));
+
+      yield* pi.createConversation(roleSpec(other, dir, "subagent"));
+
+      const changed = yield* pi.rebindRole({
+        threadId: other,
+        role: "scratch",
+        origin: Option.none(),
+        projectTitle: Option.none(),
+      });
+      const rebound = subagentToolsOffered(yield* offeredTools(pi, other));
+
+      assert.deepStrictEqual(reopened, sorted(DELEGATED_TOOLS));
+      assert.strictEqual(changed, "changed");
+      assert.deepStrictEqual(rebound, sorted(DELEGATING_TOOLS));
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "rebinds an open thread's role once and finds nothing to change after",
+    () =>
+      Effect.gen(function* () {
+        const { dir, pi } = yield* openRoleKit(newFaux());
+        const threadId = thread("thr_rebind_twice");
+        const permissions = permissionsOf("auto", ["bash"]);
+        const binding = {
+          threadId,
+          role: "subagent",
+          origin: Option.some(BrainId.make("brain_peer")),
+          projectTitle: Option.some(Title.make("Garden")),
+        } as const;
+
+        yield* pi.createConversation({
+          ...specOf(threadId, dir, permissions),
+          role: "project",
+        });
+
+        const first = yield* pi.rebindRole(binding);
+        const toolsAfterFirst = yield* storedModelTools(pi, threadId);
+        const second = yield* pi.rebindRole(binding);
+        const doc = yield* storedThread(pi, threadId);
+
+        assert.strictEqual(first, "changed");
+        assert.strictEqual(second, "unchanged");
+        assert.deepStrictEqual(
+          yield* storedModelTools(pi, threadId),
+          toolsAfterFirst
+        );
+        assert.deepStrictEqual(doc, {
+          threadId,
+          permissions: { mode: "auto", allow: ["bash"] },
+          role: "subagent",
+          origin: "brain_peer",
+          projectTitle: "Garden",
+        });
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "rebinds a thread in the middle of a run, and the run's next request uses it",
+    () =>
+      Effect.gen(function* () {
+        const faux = newFaux();
+        const { dir, pi } = yield* openRoleKit(faux);
+        const threadId = thread("thr_rebind_busy");
+        const started = Promise.withResolvers<undefined>();
+        const release = Promise.withResolvers<undefined>();
+        const roles: Array<Option.Option<string>> = [];
+        const offered: Array<ReadonlyArray<string>> = [];
+
+        yield* pi.createConversation(roleSpec(threadId, dir, "project"));
+        faux.setResponses([
+          async (context) => {
+            roles.push(roleSectionOf(context));
+            offered.push(toolNamesOf(context));
+            started.resolve(undefined);
+            await release.promise;
+
+            return toolTurn([["plain_tool", {}]]);
+          },
+          (context) => {
+            roles.push(roleSectionOf(context));
+            offered.push(toolNamesOf(context));
+
+            return textTurn("done");
+          },
+        ]);
+
+        const submitted = yield* pi.submitTurn({
+          threadId,
+          requestId: request("req_busy"),
+          kind: "follow_up",
+          inputKind: "user",
+          text: Option.some("go"),
+          attachments: [],
+        });
+
+        yield* Effect.promise(async () => {
+          await started.promise;
+        });
+
+        const rebound = yield* pi.rebindRole({
+          threadId,
+          role: "subagent",
+          origin: Option.none(),
+          projectTitle: Option.none(),
+        });
+
+        release.resolve(undefined);
+
+        if (Option.isSome(submitted.submissionId)) {
+          yield* pi.awaitSubmission(submitted.submissionId.value);
+        }
+
+        yield* pi.waitForIdle(threadId);
+
+        const entries = yield* pi.readEntries(threadId);
+        const [before = Option.none(), after = Option.none()] = roles;
+
+        assert.strictEqual(rebound, "changed");
+        assert.deepStrictEqual(visibleKinds(entries), [
+          "cairn.user",
+          "pi.assistant",
+          "pi.tool-result",
+          "pi.assistant",
+        ]);
+        assert.isTrue(
+          Option.exists(before, (text) =>
+            text.includes("You are the project thread")
+          )
+        );
+        assert.isTrue(
+          Option.exists(after, (text) => text.includes("You are a subagent"))
+        );
+        assert.deepStrictEqual(
+          subagentToolsOffered(offered[0] ?? []),
+          sorted(DELEGATING_TOOLS)
+        );
+        assert.deepStrictEqual(
+          subagentToolsOffered(offered[1] ?? []),
+          sorted(DELEGATED_TOOLS)
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "hides subagent tools by name before they exist and still runs the thread",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit({
+          subagentTools: unregisteredSubagentTools,
+        });
+        const { pi } = yield* kit.current;
+        const child = thread("thr_unregistered_child");
+        const parent = thread("thr_unregistered_parent");
+
+        yield* pi.createConversation(roleSpec(child, kit.dir, "subagent"));
+        yield* pi.createConversation(roleSpec(parent, kit.dir, "project"));
+        kit.faux.setResponses([textTurn("working")]);
+
+        const entries = yield* runTurn(pi, child, "req_child", "brief");
+
+        assert.deepStrictEqual(yield* storedModelTools(pi, child), {
+          remove: [...DELEGATING_TOOLS],
+        });
+        assert.deepStrictEqual(yield* storedModelTools(pi, parent), {
+          remove: [...DELEGATED_TOOLS],
+        });
+        assert.deepStrictEqual(
+          yield* offeredTools(pi, child),
+          yield* offeredTools(pi, parent)
+        );
+        assert.deepStrictEqual(visibleKinds(entries), [
+          "cairn.user",
+          "pi.assistant",
+        ]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("refuses to rebind a thread with no conversation", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const refused = yield* Effect.flip(
+        pi.rebindRole({
+          threadId: thread("thr_nowhere"),
+          role: "project",
+          origin: Option.none(),
+          projectTitle: Option.none(),
+        })
+      );
+
+      assert.strictEqual(refused._tag, "ThreadNotOpen");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "records a brief as a brain input and never expands it as a command",
+    () =>
+      Effect.gen(function* () {
+        const faux = newFaux();
+        const agentDir = yield* tempDir;
+        const skillDir = path.join(agentDir, "skills", "prune-roses");
+        const sent: Array<string> = [];
+        const threadId = thread("thr_brain_input");
+        yield* homeAt(agentDir);
+        mkdirSync(skillDir, { recursive: true });
+        writeFileSync(
+          path.join(skillDir, "SKILL.md"),
+          "---\nname: prune-roses\ndescription: Prunes the roses.\n---\n\nCut above a bud.\n"
+        );
+
+        const entries = yield* Effect.gen(function* () {
+          const kit = yield* startKit({ faux });
+          const { pi } = yield* kit.current;
+
+          yield* pi.createConversation(specOf(threadId, kit.dir));
+          faux.setResponses([
+            (context) => {
+              sent.push(lastUserOf(context));
+
+              return textTurn("on it");
+            },
+            (context) => {
+              sent.push(lastUserOf(context));
+
+              return textTurn("pruned");
+            },
+          ]);
+
+          const brief = yield* pi.submitTurn({
+            threadId,
+            requestId: request("req_brief"),
+            kind: "initial",
+            inputKind: "brain",
+            text: Option.some("/skill:prune-roses the old ones"),
+            attachments: [],
+          });
+
+          if (Option.isSome(brief.submissionId)) {
+            yield* pi.awaitSubmission(brief.submissionId.value);
+          }
+
+          yield* pi.waitForIdle(threadId);
+
+          return yield* runTurn(
+            pi,
+            threadId,
+            "req_person",
+            "/skill:prune-roses the old ones"
+          );
+        }).pipe(Effect.provideService(AgentDir, Option.some(agentDir)));
+
+        const [briefSent = "", personSent = ""] = sent;
+        const turns = entries.filter(
+          (entry) => entry.kind === "pi.user" || entry.kind === "cairn.user"
+        );
+
+        assert.deepStrictEqual(
+          turns.map((entry) => [entry.kind, entry.data]),
+          [
+            ["pi.user", undefined],
+            [
+              "cairn.user",
+              { from: "user", typed: "/skill:prune-roses the old ones" },
+            ],
+          ]
+        );
+        assert.strictEqual(
+          briefSent,
+          JSON.stringify("/skill:prune-roses the old ones")
+        );
+        assert.notInclude(briefSent, "Cut above a bud.");
+        assert.include(personSent, "Cut above a bud.");
+        assert.deepStrictEqual(
+          turns.map((entry) =>
+            Option.map(projectEntry(entry, 0), (item) => [item.role, item.from])
+          ),
+          [Option.some(["brain_input", null]), Option.some(["user", "user"])]
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it("writes a settlement note the model can read", () => {
+    const text = noteText(fullSettlement);
+
+    assert.isTrue(text.startsWith("Cairn note: a subagent settled."));
+    assert.include(text, "Subagent: Map the parser (thread thr_kid)");
+    assert.include(text, "Outcome: failed (provider_error)");
+    assert.include(
+      text,
+      "Workspace: git worktree on branch cairn/map-parser at /work/trees/map-parser, from main"
+    );
+    assert.include(text, "Done-when check: not met (exit code 1)");
+    assert.include(text, "Error: the provider fell over");
+    assert.include(
+      text,
+      "Its report (status: partial):\nFound the parser in src/parse.ts."
+    );
+    assert.include(
+      text,
+      `cut at ${String(SETTLEMENT_INLINE_LIMIT)} characters. Call subagent_status with thread_id "thr_kid"`
+    );
+    assert.include(text, WAKES_PAUSED_TEXT);
+    assert.notInclude(text, "{");
+  });
+
+  it("leaves out the lines a plain settlement has no use for", () => {
+    const text = noteText(
+      settlementOf({
+        workspace: { _tag: "ProjectCheckout", branch: null, path: "/work" },
+        summary: {
+          text: "All done.",
+          from: "last_message",
+          status: null,
+          truncated: false,
+        },
+      })
+    );
+    const bare = noteText(settlementOf({ outcome: "stopped" }));
+
+    assert.include(text, "Subagent: thread thr_kid");
+    assert.include(text, "Outcome: completed");
+    assert.include(text, "Workspace: the project's checkout at /work");
+    assert.include(
+      text,
+      "It did not call report. Its last message:\nAll done."
+    );
+    assert.notInclude(text, "Done-when");
+    assert.notInclude(text, "Error:");
+    assert.notInclude(text, "subagent_status");
+    assert.notInclude(text, "Wakes are paused");
+    assert.include(bare, "Outcome: stopped");
+    assert.include(bare, "It left no report and no final message.");
+  });
+
+  it("writes a question note that names the approval to answer", () => {
+    const question = decodeNote({
+      _tag: "Question",
+      childThreadId: "thr_kid",
+      approvalId: "question.q1",
+      title: "Map the parser",
+      question: "Which parser should I keep?",
+      options: ["the old one", "the new one"],
+    });
+    const text = noteText(question);
+    const plain = noteText(
+      decodeNote({
+        _tag: "Question",
+        childThreadId: "thr_kid",
+        approvalId: "question.q2",
+        title: null,
+        question: "Is the build broken on main?",
+        options: [],
+      })
+    );
+
+    assert.isTrue(text.startsWith("Cairn note: a subagent asks a question."));
+    assert.include(text, "Subagent: Map the parser (thread thr_kid)");
+    assert.include(text, "Question: Which parser should I keep?");
+    assert.include(text, "Choices:\n- the old one\n- the new one");
+    assert.include(text, 'subagent_reply, approval_id "question.q1"');
+    assert.include(plain, "Subagent: thread thr_kid");
+    assert.notInclude(plain, "Choices:");
+    assert.include(plain, 'approval_id "question.q2"');
+  });
+
+  it.effect("keeps a note's data as the encoded note it was given", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_note_data");
+
+      yield* pi.createConversation(specOf(threadId, kit.dir));
+      yield* pi.deliverNote({
+        threadId,
+        requestId: request("req_note_data"),
+        note: fullSettlement,
+        wake: false,
+      });
+
+      const entries = yield* pi.readEntries(threadId);
+      const note = entries.find((entry) => entry.kind === "cairn.note");
+
+      assert.deepStrictEqual(decodeNote(note?.data), fullSettlement);
+      assert.include(
+        JSON.stringify(note?.model),
+        "Subagent: Map the parser (thread thr_kid)"
+      );
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "reads a run's report over its last message, from an earlier round of the run",
+    () =>
+      Effect.gen(function* () {
+        const faux = newFaux();
+        const { dir, pi } = yield* openRoleKit(faux);
+        const threadId = thread("thr_outcome_report");
+
+        yield* pi.createConversation(roleSpec(threadId, dir, "subagent"));
+        faux.setResponses([
+          toolTurn([
+            [
+              "report",
+              {
+                summary: "Mapped the parser.",
+                status: "partial",
+                artifacts: ["src/parse.ts", "branch cairn/map"],
+              },
+            ],
+          ]),
+          textTurn("Sent my report."),
+          textTurn("A later answer."),
+        ]);
+
+        const first = yield* runTurn(pi, threadId, "req_1", "map it");
+        const firstRun = lastRunOf(first);
+        const writers = new Set(
+          first
+            .filter((entry) => entry.kind === "pi.assistant")
+            .map((entry) => entry.byTaskId)
+        );
+        const later = yield* runTurn(pi, threadId, "req_2", "anything else?");
+        const outcome = yield* pi.readOutcome(threadId, firstRun);
+        const laterOutcome = yield* pi.readOutcome(threadId, lastRunOf(later));
+
+        assert.strictEqual(writers.size, 2);
+        assert.deepStrictEqual(
+          outcome.summary,
+          Option.some({
+            text: "Mapped the parser.\n\nArtifacts:\n- src/parse.ts\n- branch cairn/map",
+            from: "report",
+            status: Option.some("partial"),
+            truncated: false,
+          })
+        );
+        assert.isTrue(Option.isNone(outcome.errorDetail));
+        assert.deepStrictEqual(
+          laterOutcome.summary,
+          Option.some({
+            text: "A later answer.",
+            from: "last_message",
+            status: Option.none(),
+            truncated: false,
+          })
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("cuts a run's last message at the settlement limit", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_outcome_long");
+      const long = `${"a".repeat(SETTLEMENT_INLINE_LIMIT - 1)}😀 and more`;
+
+      yield* pi.createConversation(roleSpec(threadId, kit.dir, "subagent"));
+      kit.faux.setResponses([textTurn(long)]);
+
+      const entries = yield* runTurn(pi, threadId, "req_1", "write a lot");
+      const outcome = yield* pi.readOutcome(threadId, lastRunOf(entries));
+      const summary = Option.getOrUndefined(outcome.summary);
+
+      assert.strictEqual(summary?.from, "last_message");
+      assert.isTrue(summary?.truncated);
+      assert.strictEqual(
+        summary?.text,
+        "a".repeat(SETTLEMENT_INLINE_LIMIT - 1)
+      );
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("carries the error of a failed run", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit({
+        settings: { retry: { maxRetries: 0 } },
+      });
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_outcome_failed");
+
+      yield* pi.createConversation(roleSpec(threadId, kit.dir, "subagent"));
+      kit.faux.setResponses([
+        textTurn("Looking at the parser first."),
+        fauxAssistantMessage([fauxText("")], {
+          stopReason: "error",
+          errorMessage: "the provider fell over",
+        }),
+      ]);
+
+      yield* runTurn(pi, threadId, "req_1", "start");
+
+      const entries = yield* runTurn(pi, threadId, "req_2", "go on");
+      const failedRun = lastRunOf(entries);
+      const outcome = yield* pi.readOutcome(threadId, failedRun);
+
+      assert.isTrue(
+        Option.exists(outcome.errorDetail, (detail) =>
+          detail.includes("the provider fell over")
+        )
+      );
+      assert.isTrue(Option.isNone(outcome.summary));
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("reads no outcome for a run it does not know", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi, port } = yield* kit.current;
+      const threadId = thread("thr_outcome_none");
+
+      yield* pi.createConversation(specOf(threadId, kit.dir));
+
+      assert.deepStrictEqual(
+        yield* port.readOutcome(threadId, RunId.make("run-9999")),
+        NO_RUN_OUTCOME
+      );
+      assert.deepStrictEqual(
+        yield* port.readOutcome(threadId, RunId.make("not-a-run")),
+        NO_RUN_OUTCOME
+      );
+      assert.deepStrictEqual(
+        yield* port.readOutcome(thread("thr_nowhere"), RunId.make("run-1")),
+        NO_RUN_OUTCOME
+      );
+    }).pipe(Effect.scoped)
+  );
 });

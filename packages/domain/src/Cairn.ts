@@ -21,6 +21,7 @@ import { ArchiveProjectThreadDecision } from "./decisions/ArchiveProjectThread.t
 import { LaunchProjectThreadDecision } from "./decisions/LaunchProjectThread.ts";
 import { LaunchScratchThreadDecision } from "./decisions/LaunchScratchThread.ts";
 import { RefreshProjectThreadDecision } from "./decisions/RefreshProjectThread.ts";
+import { SpawnSubagentDecision } from "./decisions/SpawnSubagent.ts";
 import { UnarchiveProjectThreadDecision } from "./decisions/UnarchiveProjectThread.ts";
 import {
   ApplyModelChange,
@@ -119,6 +120,7 @@ export class Cairn extends Domain.Model("Cairn", {
   decisions: [
     AnswerToolApprovalDecision,
     ApproveAndReserveSubagentDecision,
+    SpawnSubagentDecision,
     AnswerWorkflowLaunchDecision,
     AnswerBudgetRaiseDecision,
     AnswerGoalCriteriaDecision,

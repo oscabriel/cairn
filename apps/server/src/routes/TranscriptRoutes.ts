@@ -465,6 +465,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
                 threadId,
                 requestId,
                 kind: "follow_up",
+                inputKind: "user",
                 text: text.length === 0 ? Option.none() : Option.some(text),
                 attachments,
               })

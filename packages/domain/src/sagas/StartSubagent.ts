@@ -4,6 +4,7 @@ import { Activity } from "effect/workflow";
 import type { WorkflowEngine } from "effect/workflow";
 
 import { Capacity, ReleaseSlot } from "../aggregates/Capacity.ts";
+import { Project, projectTitleOf } from "../aggregates/Project.ts";
 import { LaunchRequested, MarkLaunched, Thread } from "../aggregates/Thread.ts";
 import { ProjectId, ThreadId } from "../Ids.ts";
 import type { BrainId } from "../Ids.ts";
@@ -22,11 +23,15 @@ import {
 import type { ModelUnavailableReason } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import {
+  BriefText,
   Budget,
+  DoneWhenCommand,
   ModelSpec,
+  OptionFromAbsentOrNull,
   PeerOrigin,
   Permissions,
   ThreadLineage,
+  threadRoleOf,
   Title,
   Workspace,
 } from "../Types.ts";
@@ -55,6 +60,8 @@ export const StartSubagentInput = {
   origin: PeerOrigin,
   permissions: Permissions,
   budget: Budget,
+  initialPrompt: OptionFromAbsentOrNull(BriefText),
+  doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   requestId: RequestId,
 };
 
@@ -67,7 +74,7 @@ export class StartSubagent extends Domain.Saga(
   { key: ThreadId, input: StartSubagentInput },
   {
     description:
-      "Start an approved subagent: check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model, marking it launched before its brief is sent. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, whose settlement tells the parent.",
+      "Start a subagent, approved or spawned: check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model with its brief, marking it launched before its brief is sent as its first input; a launch with no brief text continues its empty conversation. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, whose settlement tells the parent.",
   }
 ) {}
 
@@ -89,6 +96,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
     const peers = yield* PeerDelegationPort;
     const catalog = yield* ModelCatalogPort;
     const threads = yield* Thread;
+    const projects = yield* Project;
     const capacity = yield* Capacity;
     const recordFailure = recordLaunchFailure(threads);
     const recordStopped = recordLaunchStopped(threads);
@@ -158,6 +166,8 @@ export const StartSubagentLive = StartSubagent.toLayer(
             workspace: payload.workspace,
             permissions: payload.permissions,
             budget: payload.budget,
+            initialPrompt: payload.initialPrompt,
+            doneWhen: payload.doneWhen,
             requestId: payload.requestId,
           }),
         });
@@ -184,13 +194,20 @@ export const StartSubagentLive = StartSubagent.toLayer(
         yield* Activity.make({
           name: "open-conversation",
           error: HarnessFailed,
-          execute: harness.open({
-            threadId: payload.key,
-            projectId: payload.projectId,
-            lineage: Option.some(payload.lineage),
-            model: payload.model,
-            workspace,
-            permissions: payload.permissions,
+          execute: Effect.gen(function* () {
+            const project = yield* projects.get(Project.ref(payload.projectId));
+
+            yield* harness.open({
+              threadId: payload.key,
+              projectId: payload.projectId,
+              lineage: Option.some(payload.lineage),
+              role: threadRoleOf(Option.some(payload.lineage), false),
+              origin: payload.origin,
+              projectTitle: projectTitleOf(project),
+              model: payload.model,
+              workspace,
+              permissions: payload.permissions,
+            });
           }),
         });
         yield* markLaunched(payload.key, workspace);
@@ -207,7 +224,8 @@ export const StartSubagentLive = StartSubagent.toLayer(
             threadId: payload.key,
             requestId: payload.requestId,
             kind: "initial",
-            text: Option.none(),
+            inputKind: "brain",
+            text: payload.initialPrompt,
             attachments: [],
           }),
         });
@@ -285,6 +303,8 @@ export const StartSubagentOnLaunchLive = StartSubagentOnLaunch.toLayer(
           origin: event.origin,
           permissions: event.permissions,
           budget: event.budget,
+          initialPrompt: event.initialPrompt,
+          doneWhen: event.doneWhen,
           requestId: requestIdOf(envelope, "brief"),
         });
       }

@@ -154,6 +154,71 @@ const timed = (kind: "edit" | "command", durationMs: number) => ({
   durationMs: Option.some(durationMs),
 });
 
+const BEDS = "thr-beds";
+
+const note = (entryId: number, data: TranscriptItem["data"], text: string) =>
+  item(
+    entryId,
+    "note",
+    [{ role: "user", content: text, timestamp: STARTED + entryId * 1000 }],
+    data
+  );
+
+const settlement = (
+  overrides: Record<string, TranscriptItem["data"]> = {}
+) => ({
+  _tag: "Settlement",
+  childThreadId: BEDS,
+  runId: "run-1",
+  outcome: "completed",
+  errorClass: null,
+  check: { status: "met", detail: null },
+  title: "Measure the beds",
+  workspace: { _tag: "ProjectCheckout", branch: null, path: null },
+  summary: {
+    text: "South bed 4m, north bed 3m.",
+    from: "report",
+    status: "done",
+    truncated: true,
+  },
+  errorDetail: null,
+  wakesPaused: false,
+  ...overrides,
+});
+
+const spawnTurn: ReadonlyArray<TranscriptItem> = [
+  user(1, "Measure the beds"),
+  assistant(
+    2,
+    [
+      toolCall("call-spawn", "subagent_spawn", {
+        title: "Measure the beds",
+        task: "Measure each bed.",
+      }),
+    ],
+    "toolUse"
+  ),
+  toolResult(3, "call-spawn", "subagent_spawn", "Starting."),
+  assistant(
+    4,
+    [
+      { type: "text", text: "Checking the plot meanwhile." },
+      toolCall("call-bash", "bash", { command: "ls beds" }),
+      toolCall("call-send", "subagent_send", {
+        thread_id: BEDS,
+        message: "Include the paths.",
+      }),
+    ],
+    "toolUse"
+  ),
+  toolResult(5, "call-bash", "bash", "south\nnorth"),
+  toolResult(6, "call-send", "subagent_send", "Sent."),
+  assistant(7, [{ type: "text", text: "Started a subagent on the beds." }]),
+];
+
+const notesOf = (rows: ReadonlyArray<TimelineRow>) =>
+  rows.flatMap((row) => (row._tag === "SubagentNote" ? [row.note] : []));
+
 const SENDING: OutboxEntry = {
   requestId: "req-1",
   text: "Water the beds",
@@ -398,6 +463,240 @@ describe("the transcript model", () => {
     expect(subagentTally([child("solo", "Failed", "failed", 1)])).toBe(
       "1 subagent · 1 failed"
     );
+  });
+
+  it("places a directly spawned subagent right after the step that started it", () => {
+    const children = [
+      child(BEDS, "Working", "working", 2),
+      child("thr-paths", "Settled", "neutral", 2),
+    ];
+    const [fold] = foldOf(deriveFromItems(spawnTurn, settled({ children })));
+    const open = deriveFromItems(
+      spawnTurn,
+      settled({ children, expandedTurns: new Set([fold?.foldKey ?? ""]) })
+    );
+    const at = tags(open).indexOf("Subagents");
+    const spawnRow = open[at - 1];
+
+    expect(fold?.label).toMatch(/1 command · 1 agent · 1 tool call$/u);
+    expect(
+      spawnRow?._tag === "WorkItem" &&
+        Option.map(spawnRow.item.tool, (tool) => tool.name)
+    ).toStrictEqual(Option.some("subagent_spawn"));
+    expect(spawnRow?._tag === "WorkItem" && spawnRow.item.summary).toBe(
+      'Started subagent "Measure the beds"'
+    );
+    expect(tags(open).slice(at + 1, at + 3)).toStrictEqual([
+      "Assistant",
+      "WorkGroup",
+    ]);
+    expect(groupOf(open)[0]?.items.map((work) => work.summary)).toStrictEqual([
+      "$ ls beds",
+      'Messaged subagent "thr-beds"',
+    ]);
+  });
+
+  it("tallies directly spawned subagents with no brief approval behind them", () => {
+    const rows = deriveFromItems(
+      spawnTurn,
+      settled({
+        approvals: [],
+        children: [
+          child(BEDS, "Working", "working", 2),
+          child("thr-paths", "Settled", "neutral", 2),
+        ],
+      })
+    );
+    const group = rows.find((row) => row._tag === "Subagents");
+
+    expect(tags(rows)).toStrictEqual([
+      "User",
+      "TurnFold",
+      "Subagents",
+      "Assistant",
+    ]);
+    expect(group?._tag === "Subagents" && group.label).toBe(
+      "2 subagents · 1 working · 1 settled"
+    );
+  });
+
+  it("shows a settlement as a quiet note that opens the parent's reply to it", () => {
+    const items = [
+      ...spawnTurn,
+      note(8, settlement(), "[Subagent settled]"),
+      assistant(9, [{ type: "text", text: "The south bed is 4m." }]),
+    ];
+    const [parsed] = parseTranscriptItems([note(8, settlement(), "x")]);
+    const rows = deriveFromItems(items, settled());
+    const [shown] = notesOf(rows);
+
+    expect(
+      parsed?._tag === "Note" && Option.map(parsed.note, (read) => read._tag)
+    ).toStrictEqual(Option.some("Settlement"));
+    expect(tags(rows)).toStrictEqual([
+      "User",
+      "TurnFold",
+      "Assistant",
+      "SubagentNote",
+      "Assistant",
+    ]);
+    expect(shown).toStrictEqual({
+      kind: "settlement",
+      childThreadId: BEDS,
+      title: "Measure the beds",
+      word: "finished",
+      tone: "done",
+      facts: ["done-when met", "summary cut short"],
+      body: "South bed 4m, north bed 3m.",
+    });
+    expect(rows.at(-1)?._tag === "Assistant" && rows.at(-1)).toMatchObject({
+      text: "The south bed is 4m.",
+      isTerminal: true,
+    });
+  });
+
+  it("says why a settlement failed and names a child its note leaves untitled", () => {
+    const rows = deriveFromItems(
+      [
+        user(1, "Measure the beds"),
+        assistant(2, [{ type: "text", text: "Started." }]),
+        note(
+          3,
+          settlement({
+            outcome: "failed",
+            errorClass: "usage_limit",
+            check: { status: "not_run", detail: "The run failed." },
+            title: null,
+            summary: null,
+            errorDetail: "The provider's limit was reached.",
+            wakesPaused: true,
+          }),
+          "[Subagent settled]"
+        ),
+        note(
+          4,
+          {
+            _tag: "Settlement",
+            childThreadId: BEDS,
+            runId: "run-0",
+            outcome: "stopped",
+            errorClass: null,
+            check: null,
+          },
+          "Cairn note"
+        ),
+      ],
+      settled({ children: [child(BEDS, "Failed", "failed", 1)] })
+    );
+
+    expect(notesOf(rows)).toStrictEqual([
+      {
+        kind: "settlement",
+        childThreadId: BEDS,
+        title: BEDS,
+        word: "failed",
+        tone: "failed",
+        facts: ["usage limit", "done-when not run", "wakes paused"],
+        body: "The provider's limit was reached.\n\nDone-when: The run failed.",
+      },
+      {
+        kind: "settlement",
+        childThreadId: BEDS,
+        title: BEDS,
+        word: "stopped",
+        tone: "neutral",
+        facts: [],
+        body: "",
+      },
+    ]);
+  });
+
+  it("shows a child's question with its choices and leaves an unknown note as it was", () => {
+    const rows = deriveFromItems(
+      [
+        user(1, "Measure the beds"),
+        assistant(2, [{ type: "text", text: "Started." }]),
+        note(
+          3,
+          {
+            _tag: "Question",
+            childThreadId: BEDS,
+            approvalId: "apr-1",
+            title: "Measure the beds",
+            question: "Which fence?",
+            options: ["South", "North"],
+          },
+          "[Subagent asks]"
+        ),
+        note(4, { _tag: "Mystery" }, 'Cairn note: {"_tag":"Mystery"}'),
+      ],
+      settled()
+    );
+
+    expect(notesOf(rows)).toStrictEqual([
+      {
+        kind: "question",
+        childThreadId: BEDS,
+        title: "Measure the beds",
+        word: "asks",
+        tone: "waiting",
+        facts: [],
+        body: "Which fence?\n\nChoices: South · North",
+      },
+    ]);
+    expect(rows.find((row) => row._tag === "Notice")).toMatchObject({
+      kind: "note",
+      text: 'Cairn note: {"_tag":"Mystery"}',
+    });
+  });
+
+  it("keeps a note that lands mid-run inside the running turn", () => {
+    const rows = deriveFromItems(
+      [
+        user(1, "Measure the beds"),
+        assistant(
+          2,
+          [toolCall("call-bash", "bash", { command: "ls beds" })],
+          "toolUse"
+        ),
+        toolResult(3, "call-bash", "bash", "south"),
+        note(4, settlement(), "[Subagent settled]"),
+      ],
+      settled({ phase: "working", runStartedAtMs: Option.some(STARTED) })
+    );
+
+    expect(tags(rows)).toStrictEqual([
+      "User",
+      "WorkItem",
+      "SubagentNote",
+      "WorkingHeader",
+    ]);
+  });
+
+  it("draws a child's brief as a brain input, never as the user's message", () => {
+    const items: ReadonlyArray<TranscriptItem> = [
+      {
+        offset: 1,
+        entryId: 1,
+        kind: "pi.user",
+        role: "brain_input",
+        from: null,
+        content: [
+          { role: "user", content: "Measure each bed.", timestamp: STARTED },
+        ],
+        data: null,
+        truncated: false,
+      },
+      assistant(2, [{ type: "text", text: "South bed is 4m." }]),
+    ];
+    const rows = deriveFromItems(items, settled());
+
+    expect(tags(rows)).toStrictEqual(["BrainInput", "Assistant"]);
+    expect(rows[0]?._tag === "BrainInput" && rows[0].text).toBe(
+      "Measure each bed."
+    );
+    expect(userPromptsOf(parseTranscriptItems(items))).toStrictEqual([]);
+    expect(userTurnsOf(rows)).toStrictEqual([]);
   });
 
   it("leaves the time trace out until two calls are timed", () => {

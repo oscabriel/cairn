@@ -1,7 +1,7 @@
 import { RecordRunState, Thread } from "@cairn/domain/aggregates/Thread";
 import type { RunReport } from "@cairn/domain/aggregates/Thread";
-import type { ThreadId } from "@cairn/domain/Ids";
-import { BRAIN_KEY, RunId } from "@cairn/domain/Ids";
+import type { RunId, ThreadId } from "@cairn/domain/Ids";
+import { BRAIN_KEY } from "@cairn/domain/Ids";
 import { ModelSpec } from "@cairn/domain/Types";
 import type {
   RunFailureClass,
@@ -10,7 +10,11 @@ import type {
 } from "@cairn/domain/Types";
 import { ShellSidebarView } from "@cairn/domain/views/ShellSidebarView";
 import { ExecutorMcp } from "@cairn/harness/mcp/ExecutorMcp";
-import { PiHarness } from "@cairn/harness/pi/PiHarness";
+import {
+  PiHarness,
+  runIdOfTask,
+  taskIdOfRun,
+} from "@cairn/harness/pi/PiHarness";
 import {
   Context,
   DateTime,
@@ -164,9 +168,6 @@ export const receiptOfUsage = (usage: RunUsage): SpendReceipt => {
   };
 };
 
-export const runIdOfTask = (taskId: number): RunId =>
-  RunId.make(`run-${String(taskId)}`);
-
 export const commitCommandId = (
   seq: number,
   threadId: ThreadId,
@@ -211,6 +212,26 @@ export const generationOfChange = (
   change: Change
 ): Option.Option<GenerationTask> =>
   change.type === "task" ? generationOf(change.value) : Option.none();
+
+const laterRunIn = (
+  generations: ReadonlyArray<GenerationTask>,
+  conversationId: number,
+  taskId: number
+): Option.Option<RunId> =>
+  Option.map(
+    Option.fromUndefinedOr(
+      generations.findLast(
+        (other) => other.conversationId === conversationId && other.id > taskId
+      )
+    ),
+    (successor) => runIdOfTask(successor.id)
+  );
+
+export const successorIn = (
+  generations: ReadonlyArray<GenerationTask>,
+  task: GenerationTask
+): Option.Option<RunId> =>
+  laterRunIn(generations, task.conversationId, task.id);
 
 export const failureClassOf = (message: string): RunFailureClass => {
   const lower = message.toLowerCase();
@@ -270,19 +291,32 @@ export interface ReconcileReport {
   readonly scratchRemoved: number;
 }
 
+const generationsOf = (inspection: Inspection) =>
+  inspection.tasks.flatMap((task) => Option.toArray(generationOf(task.record)));
+
+export const liveSuccessorOf = (
+  inspection: Inspection,
+  conversationId: number,
+  runId: RunId
+): Option.Option<RunId> =>
+  Option.flatMap(taskIdOfRun(runId), (taskId) =>
+    laterRunIn(
+      generationsOf(inspection).filter((task) => task.status !== "terminal"),
+      conversationId,
+      Number(taskId)
+    )
+  );
+
 export const generationForRun = (
   inspection: Inspection,
   conversationId: number,
   runId: RunId
 ): Option.Option<GenerationTask> =>
   Option.fromUndefinedOr(
-    inspection.tasks
-      .flatMap((task) => Option.toArray(generationOf(task.record)))
-      .find(
-        (task) =>
-          task.conversationId === conversationId &&
-          runIdOfTask(task.id) === runId
-      )
+    generationsOf(inspection).find(
+      (task) =>
+        task.conversationId === conversationId && runIdOfTask(task.id) === runId
+    )
   );
 
 const seenBefore = (ref: Ref.Ref<ReadonlySet<number>>, taskId: number) =>
@@ -405,7 +439,11 @@ export class CommitFeed extends Context.Service<
           )
         );
 
-      const handleTask = (seq: number, task: GenerationTask) =>
+      const handleTask = (
+        seq: number,
+        task: GenerationTask,
+        successor: Option.Option<RunId>
+      ) =>
         Effect.gen(function* () {
           const threadId = yield* threadOf(task.conversationId);
 
@@ -444,6 +482,7 @@ export class CommitFeed extends Context.Service<
                 outcome: settlement.value.outcome,
                 errorClass: settlement.value.errorClass,
                 receipt: yield* receiptFor(threadId.value, task.id),
+                continuedBy: successor,
               },
               commitCommandId(seq, threadId.value, runId, "settled")
             );
@@ -474,11 +513,18 @@ export class CommitFeed extends Context.Service<
             noteSession,
             { discard: true }
           );
+          const generations = publication.changes.flatMap((change) =>
+            Option.toArray(generationOfChange(change))
+          );
+
           yield* Effect.forEach(
-            publication.changes.flatMap((change) =>
-              Option.toArray(generationOfChange(change))
-            ),
-            (task) => handleTask(Number(publication.seq), task),
+            generations,
+            (task) =>
+              handleTask(
+                Number(publication.seq),
+                task,
+                successorIn(generations, task)
+              ),
             { discard: true }
           );
         });
@@ -502,47 +548,63 @@ export class CommitFeed extends Context.Service<
             .conversationOf(threadId)
             .pipe(Effect.option);
           const now = yield* DateTime.now;
+          const commandId = `pi-reconcile:${threadId}:${runId}`;
+          const lostRun: RunReport = {
+            _tag: "Settled",
+            at: now,
+            outcome: "failed",
+            errorClass: Option.some("brain_restart"),
+            receipt: UNPRICED_RECEIPT,
+            continuedBy: Option.none(),
+          };
 
           if (Option.isNone(conversation)) {
-            return yield* record(
-              threadId,
-              runId,
-              {
-                _tag: "Settled",
-                at: now,
-                outcome: "failed",
-                errorClass: Option.some("brain_restart"),
-                receipt: UNPRICED_RECEIPT,
-              },
-              `pi-reconcile:${threadId}:${runId}`
-            );
+            return yield* record(threadId, runId, lostRun, commandId);
           }
 
+          const conversationId = Number(conversation.value);
           const generation = generationForRun(
             inspection,
-            Number(conversation.value),
+            conversationId,
             runId
           );
+          const settlement = Option.flatMap(generation, settlementOf);
 
-          if (Option.isNone(generation)) {
-            return yield* record(
+          if (Option.isSome(generation) && Option.isNone(settlement)) {
+            return false;
+          }
+
+          const successor = liveSuccessorOf(inspection, conversationId, runId);
+
+          if (Option.isSome(successor)) {
+            yield* record(
               threadId,
               runId,
               {
                 _tag: "Settled",
                 at: now,
-                outcome: "failed",
-                errorClass: Option.some("brain_restart"),
-                receipt: UNPRICED_RECEIPT,
+                outcome: Option.match(settlement, {
+                  onNone: () => "completed" as const,
+                  onSome: (found) => found.outcome,
+                }),
+                errorClass: Option.flatMap(
+                  settlement,
+                  (found) => found.errorClass
+                ),
+                receipt: yield* Option.match(taskIdOfRun(runId), {
+                  onNone: () => Effect.succeed(UNPRICED_RECEIPT),
+                  onSome: (taskId) => receiptFor(threadId, Number(taskId)),
+                }),
+                continuedBy: successor,
               },
-              `pi-reconcile:${threadId}:${runId}`
+              commandId
             );
+
+            return false;
           }
 
-          const settlement = settlementOf(generation.value);
-
-          if (Option.isNone(settlement)) {
-            return false;
+          if (Option.isNone(generation) || Option.isNone(settlement)) {
+            return yield* record(threadId, runId, lostRun, commandId);
           }
 
           return yield* record(
@@ -554,8 +616,9 @@ export class CommitFeed extends Context.Service<
               outcome: settlement.value.outcome,
               errorClass: settlement.value.errorClass,
               receipt: yield* receiptFor(threadId, generation.value.id),
+              continuedBy: Option.none(),
             },
-            `pi-reconcile:${threadId}:${runId}`
+            commandId
           );
         });
 

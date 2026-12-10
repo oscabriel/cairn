@@ -1,9 +1,25 @@
+import {
+  ASK_PARENT_TOOL,
+  MODELS_TOOL,
+  REPORT_TOOL,
+  SUBAGENT_REPLY_TOOL,
+  SUBAGENT_SEND_TOOL,
+  SUBAGENT_SPAWN_TOOL,
+  SUBAGENT_STATUS_TOOL,
+  SUBAGENT_STOP_TOOL,
+} from "@cairn/domain/SubagentTools";
+import type {
+  AskParentStatus,
+  SendDelivery,
+} from "@cairn/domain/SubagentTools";
+import type { ReportStatus } from "@cairn/domain/Types";
 import { Array as Arr, Option, Predicate } from "effect";
 import type { Schema } from "effect";
 
 import type { IconName } from "../../kit/Icons.ts";
 import { recentCache } from "./RecentCache.ts";
 import { formatElapsed } from "./TimeFormat.ts";
+import type { DelegationDetails } from "./TranscriptParse.ts";
 
 export type ToolKind =
   | "read"
@@ -44,7 +60,14 @@ const KIND_BY_NAME: Readonly<Record<string, ToolKind>> = {
   web_search: "web",
   web_fetch: "web",
   fetch: "web",
-  spawn_subagent: "agent",
+  [SUBAGENT_SPAWN_TOOL]: "agent",
+  [SUBAGENT_SEND_TOOL]: "tool",
+  [SUBAGENT_STATUS_TOOL]: "tool",
+  [SUBAGENT_STOP_TOOL]: "tool",
+  [SUBAGENT_REPLY_TOOL]: "tool",
+  [MODELS_TOOL]: "tool",
+  [ASK_PARENT_TOOL]: "tool",
+  [REPORT_TOOL]: "tool",
   subagent: "agent",
   agent: "agent",
   task: "agent",
@@ -430,6 +453,7 @@ const primaryArgOf = (args: Schema.Json): Option.Option<string> => {
 export interface ToolSettlement {
   readonly text: string;
   readonly isError: boolean;
+  readonly delegation: Option.Option<DelegationDetails>;
 }
 
 const countLines = (text: string): number =>
@@ -470,10 +494,15 @@ const grepCount = (settled: Option.Option<ToolSettlement>): string =>
     },
   });
 
+export type ChildTitles = (threadId: string) => Option.Option<string>;
+
+export const NO_CHILD_TITLES: ChildTitles = () => Option.none();
+
 type Summarizer = (
   args: Schema.Json,
   settled: Option.Option<ToolSettlement>,
-  running: boolean
+  running: boolean,
+  childTitles: ChildTitles
 ) => string;
 
 const pathOf = (args: Schema.Json): string =>
@@ -514,6 +543,257 @@ const agentSummary: Summarizer = (args) =>
     }
   );
 
+type CallPhase = "running" | "done" | "attempted";
+
+const phaseOf = (
+  settled: Option.Option<ToolSettlement>,
+  running: boolean
+): CallPhase => {
+  if (running) {
+    return "running";
+  }
+
+  return Option.exists(settled, (shown) => !shown.isError)
+    ? "done"
+    : "attempted";
+};
+
+const verb = (
+  phase: CallPhase,
+  forms: Readonly<Record<CallPhase, string>>
+): string => forms[phase];
+
+const delegationOfSettled = (
+  settled: Option.Option<ToolSettlement>
+): Option.Option<DelegationDetails> =>
+  Option.flatMap(settled, (shown) =>
+    shown.isError ? Option.none() : shown.delegation
+  );
+
+const quoted = (title: string): string => `"${firstLine(title)}"`;
+
+const childNameOf = (...known: ReadonlyArray<Option.Option<string>>): string =>
+  Option.match(Option.firstSomeOf(known), {
+    onNone: () => "a subagent",
+    onSome: (title) => `subagent ${quoted(title)}`,
+  });
+
+const modelShortName = (spec: string): string =>
+  spec.split("/").slice(1).join("/") || spec;
+
+const spawnSummary: Summarizer = (args, settled, running) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Spawn" ? Option.some(shown.details) : Option.none()
+  );
+  const title = Option.orElse(
+    Option.map(delegated, (details) => details.title),
+    () => stringArg(args, "title")
+  );
+  const named = Option.map(stringArg(args, "model"), (spec) =>
+    Option.getOrElse(
+      Option.map(delegated, (details) => details.model),
+      () => spec
+    )
+  );
+  const phase = phaseOf(settled, running);
+  const head = Option.match(title, {
+    onNone: () =>
+      verb(phase, {
+        running: "Starting a subagent",
+        done: "Started a subagent",
+        attempted: "Start a subagent",
+      }),
+    onSome: (shown) =>
+      `${verb(phase, { running: "Starting", done: "Started", attempted: "Start" })} subagent ${quoted(shown)}`,
+  });
+
+  return Option.match(named, {
+    onNone: () => head,
+    onSome: (spec) => `${head} on ${modelShortName(spec)}`,
+  });
+};
+
+const SEND_DELIVERY: Readonly<Record<SendDelivery, string>> = {
+  started: "",
+  queued: " · queued",
+  steered: " · steered",
+};
+
+const sendSummary: Summarizer = (args, settled, running, childTitles) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Send" ? Option.some(shown.details) : Option.none()
+  );
+  const childId = Option.orElse(
+    Option.map(delegated, (details): string => details.childThreadId),
+    () => stringArg(args, "thread_id")
+  );
+  const name = childNameOf(
+    Option.flatMap(delegated, (details) => details.title),
+    Option.flatMap(childId, childTitles)
+  );
+  const head = verb(phaseOf(settled, running), {
+    running: "Messaging",
+    done: "Messaged",
+    attempted: "Message",
+  });
+  const delivery = Option.match(delegated, {
+    onNone: () => "",
+    onSome: (details) => SEND_DELIVERY[details.delivery],
+  });
+
+  return `${head} ${name}${delivery}`;
+};
+
+const stopSummary: Summarizer = (args, settled, running, childTitles) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Stop" ? Option.some(shown.details) : Option.none()
+  );
+  const childId = Option.orElse(
+    Option.map(delegated, (details): string => details.childThreadId),
+    () => stringArg(args, "thread_id")
+  );
+  const name = childNameOf(
+    Option.flatMap(delegated, (details) => details.title),
+    Option.flatMap(childId, childTitles)
+  );
+
+  if (Option.exists(delegated, (details) => details.alreadyStopped)) {
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)} had already stopped`;
+  }
+
+  return `${verb(phaseOf(settled, running), { running: "Stopping", done: "Stopped", attempted: "Stop" })} ${name}`;
+};
+
+const replySummary: Summarizer = (_args, settled, running, childTitles) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Reply" ? Option.some(shown.details) : Option.none()
+  );
+  const name = childNameOf(
+    Option.flatMap(delegated, (details) => childTitles(details.childThreadId))
+  );
+
+  return `${verb(phaseOf(settled, running), { running: "Answering", done: "Answered", attempted: "Answer" })} ${name}`;
+};
+
+const plural = (count: number, one: string, many: string): string =>
+  `${String(count)} ${count === 1 ? one : many}`;
+
+const statusSummary: Summarizer = (args, settled, running, childTitles) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Status" ? Option.some(shown.details) : Option.none()
+  );
+  const phase = phaseOf(settled, running);
+  const head = verb(phase, {
+    running: "Checking",
+    done: "Checked",
+    attempted: "Check",
+  });
+  const childId = Option.orElse(
+    Option.flatMap(delegated, (details) => details.childThreadId),
+    () => stringArg(args, "thread_id")
+  );
+
+  if (Option.isSome(childId)) {
+    return `${head} ${childNameOf(childTitles(childId.value))}`;
+  }
+
+  return Option.match(delegated, {
+    onNone: () => `${head} subagents`,
+    onSome: ({ activeCount, count }) => {
+      if (count === 0) {
+        return `${head} subagents · none yet`;
+      }
+
+      const working =
+        activeCount > 0 ? ` · ${String(activeCount)} working` : "";
+
+      return `${head} ${plural(count, "subagent", "subagents")}${working}`;
+    },
+  });
+};
+
+const modelsSummary: Summarizer = (args, settled, running) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Models" ? Option.some(shown.details) : Option.none()
+  );
+  const filter = Option.orElse(
+    Option.flatMap(delegated, (details) => details.filter),
+    () => stringArg(args, "filter")
+  );
+  const matching = Option.match(filter, {
+    onNone: () => "",
+    onSome: (shown) => ` matching "${firstLine(shown)}"`,
+  });
+
+  return Option.match(delegated, {
+    onNone: () =>
+      `${verb(phaseOf(settled, running), { running: "Listing", done: "Listed", attempted: "List" })} models${matching}`,
+    onSome: ({ count }) =>
+      count === 0
+        ? `No models${matching}`
+        : `Listed ${plural(count, "model", "models")}${matching}`,
+  });
+};
+
+const ASK_STATUS: Readonly<Record<AskParentStatus, string>> = {
+  answered: " · answered",
+  declined: " · declined",
+  cancelled: " · cancelled",
+  expired: " · expired",
+};
+
+const askParentSummary: Summarizer = (args, settled, running) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "AskParent" ? Option.some(shown.details) : Option.none()
+  );
+  const head = verb(phaseOf(settled, running), {
+    running: "Asking the parent",
+    done: "Asked the parent",
+    attempted: "Ask the parent",
+  });
+  const question = Option.match(stringArg(args, "question"), {
+    onNone: () => "",
+    onSome: (shown) => `: ${firstLine(shown)}`,
+  });
+  const status = Option.match(delegated, {
+    onNone: () => "",
+    onSome: (details) => ASK_STATUS[details.status],
+  });
+
+  return `${head}${question}${status}`;
+};
+
+const REPORT_HEAD: Readonly<Record<ReportStatus, string>> = {
+  done: "Reported",
+  partial: "Reported partial work",
+  blocked: "Reported a blocker",
+};
+
+const reportSummary: Summarizer = (args, settled, running) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Report" ? Option.some(shown.details) : Option.none()
+  );
+  const summary = Option.orElse(
+    Option.map(delegated, (details) => details.summary),
+    () => stringArg(args, "summary")
+  );
+  const phase = phaseOf(settled, running);
+  const head = Option.match(delegated, {
+    onNone: () =>
+      verb(phase, {
+        running: "Reporting",
+        done: "Reported",
+        attempted: "Report",
+      }),
+    onSome: (details) => REPORT_HEAD[details.status],
+  });
+
+  return Option.match(summary, {
+    onNone: () => (phase === "attempted" ? `${head} to the parent` : head),
+    onSome: (shown) => `${head}: ${firstLine(shown)}`,
+  });
+};
+
 const webSearchSummary: Summarizer = (args) =>
   `Search the web for "${Option.getOrElse(stringArg(args, "query"), () => "")}"`;
 
@@ -545,13 +825,19 @@ const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   grep: grepSummary,
   codemode: () => "Run workflow script",
   workflow_plan: () => "Plan a workflow",
-  spawn_subagent: agentSummary,
+  [SUBAGENT_SPAWN_TOOL]: spawnSummary,
+  [SUBAGENT_SEND_TOOL]: sendSummary,
+  [SUBAGENT_STATUS_TOOL]: statusSummary,
+  [SUBAGENT_STOP_TOOL]: stopSummary,
+  [SUBAGENT_REPLY_TOOL]: replySummary,
+  [MODELS_TOOL]: modelsSummary,
+  [ASK_PARENT_TOOL]: askParentSummary,
+  [REPORT_TOOL]: reportSummary,
   subagent: agentSummary,
   agent: agentSummary,
   task: agentSummary,
   ask_user: () => "Ask you",
   propose_goal: () => "Propose a goal",
-  models: () => "List models",
   websearch: webSearchSummary,
   web_search: webSearchSummary,
   webfetch: fetchSummary,
@@ -563,12 +849,13 @@ export const toolSummary = (
   name: string,
   args: Schema.Json,
   settled: Option.Option<ToolSettlement>,
-  running: boolean
+  running: boolean,
+  childTitles: ChildTitles = NO_CHILD_TITLES
 ): string => {
   const summarize = SUMMARIZERS[name.toLowerCase()];
 
   if (summarize !== undefined) {
-    return summarize(args, settled, running);
+    return summarize(args, settled, running, childTitles);
   }
 
   return Option.match(primaryArgOf(args), {

@@ -62,8 +62,15 @@ export const GateDecision = Schema.Literals([
 
 export type GateDecision = typeof GateDecision.Type;
 
+export const AnsweredDecision = Schema.Literals([
+  ...GateDecision.literals,
+  "answer",
+]);
+
+export type AnsweredDecision = typeof AnsweredDecision.Type;
+
 export const ApprovalAnswered = Schema.Struct({
-  decision: GateDecision,
+  decision: AnsweredDecision,
   note: Schema.NullOr(Schema.String),
 });
 
@@ -175,13 +182,14 @@ type GateResult =
     };
 
 const VERDICTS: Readonly<
-  Record<GateDecision, (summary: string) => Option.Option<string>>
+  Record<AnsweredDecision, (summary: string) => Option.Option<string>>
 > = {
   accept_once: () => Option.none(),
   accept_for_thread: () => Option.none(),
   decline: (summary) => Option.some(DECLINED_TEXT(summary)),
   expired: (summary) => Option.some(EXPIRED_TEXT(summary)),
   cancelled: (summary) => Option.some(CANCELLED_TEXT(summary)),
+  answer: (summary) => Option.some(CANCELLED_TEXT(summary)),
 };
 
 const cut = (text: string, max: number): string =>
@@ -365,12 +373,29 @@ export const signalValueOf = (
     return Option.some({ decision: "cancelled", note: signal.reason });
   }
 
-  return signal.answer._tag === "tool_gate"
-    ? Option.some({
+  switch (signal.answer._tag) {
+    case "tool_gate": {
+      return Option.some({
         decision: signal.answer.decision,
         note: Option.getOrNull(signal.answer.note),
-      })
-    : Option.none();
+      });
+    }
+    case "question": {
+      return Option.some({
+        decision: signal.answer.decision,
+        note: signal.answer.text === "" ? null : signal.answer.text,
+      });
+    }
+    case "subagent_brief":
+    case "workflow_launch":
+    case "budget_raise":
+    case "goal_criteria": {
+      return Option.none();
+    }
+    default: {
+      return signal.answer satisfies never;
+    }
+  }
 };
 
 const allowedToolOf = (

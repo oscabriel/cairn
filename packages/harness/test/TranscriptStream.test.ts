@@ -1,10 +1,15 @@
 import type { ConversationId, EntryDraft } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Queue, Stream } from "effect";
+import { Effect, Option, Queue, Stream } from "effect";
 
 import { durable } from "../src/pi/Durable.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
-import { bindingOf, FAIL_CLOSED_PERMISSIONS } from "../src/pi/ThreadDoc.ts";
+import {
+  bindingOf,
+  FAIL_CLOSED_PERMISSIONS,
+  migrateThreadDoc,
+  THREAD_DOC_VERSION,
+} from "../src/pi/ThreadDoc.ts";
 import {
   CLAUDE_STAMP,
   HISTORY_MAX_LIMIT,
@@ -72,6 +77,9 @@ describe("history windows and thread bindings", () => {
       bindingOf({
         threadId: "thr_bad",
         permissions: { mode: "everything", allow: [] },
+        role: null,
+        origin: null,
+        projectTitle: null,
       }).permissions,
       FAIL_CLOSED_PERMISSIONS
     );
@@ -79,8 +87,70 @@ describe("history windows and thread bindings", () => {
       bindingOf({
         threadId: "thr_ok",
         permissions: { mode: "auto", allow: ["bash"] },
+        role: null,
+        origin: null,
+        projectTitle: null,
       }).permissions,
       { mode: "auto", allow: ["bash"] }
+    );
+  });
+
+  it("reads a version 1 thread doc as one with no role, origin or project title", () => {
+    const kept = {
+      threadId: "thr_kept",
+      permissions: { mode: "auto", allow: ["bash"] },
+    };
+    const migrated = migrateThreadDoc(kept, 1);
+
+    assert.deepStrictEqual(migrated, {
+      threadId: "thr_kept",
+      permissions: { mode: "auto", allow: ["bash"] },
+      role: null,
+      origin: null,
+      projectTitle: null,
+    });
+    assert.deepStrictEqual(
+      migrateThreadDoc({ threadId: "thr_kept", permissions: "garbled" }, 1)
+        .permissions,
+      { mode: FAIL_CLOSED_PERMISSIONS.mode, allow: [] }
+    );
+
+    const binding = bindingOf(migrated);
+
+    assert.deepStrictEqual(
+      [binding.role, binding.origin, binding.projectTitle],
+      [Option.none(), Option.none(), Option.none()]
+    );
+  });
+
+  it("binds the role, origin and project title a thread doc keeps, and none it cannot read", () => {
+    const binding = bindingOf(
+      migrateThreadDoc(
+        {
+          threadId: "thr_child",
+          permissions: { mode: "auto", allow: [] },
+          role: "subagent",
+          origin: "brain-peer",
+          projectTitle: "Cairn",
+        },
+        THREAD_DOC_VERSION
+      )
+    );
+    const unreadable = bindingOf({
+      threadId: "thr_child",
+      permissions: { mode: "auto", allow: [] },
+      role: "overlord",
+      origin: "",
+      projectTitle: "   ",
+    });
+
+    assert.deepStrictEqual(
+      [binding.role, binding.origin, binding.projectTitle],
+      [Option.some("subagent"), Option.some("brain-peer"), Option.some("Cairn")]
+    );
+    assert.deepStrictEqual(
+      [unreadable.role, unreadable.origin, unreadable.projectTitle],
+      [Option.none(), Option.none(), Option.none()]
     );
   });
 });

@@ -5,6 +5,7 @@ import {
   RequestApproval,
 } from "../src/aggregates/Approval.ts";
 import {
+  AutoWakeCounted,
   LaunchRequested,
   RequestLaunch,
   RunSettled,
@@ -154,7 +155,15 @@ export const requestLaunch = (
   projectId: ProjectId = P1,
   launch: LaunchSpec = launchSpec(),
   lineage: Option.Option<ThreadLineage> = Option.none()
-): RequestLaunch => new RequestLaunch({ threadId, projectId, lineage, launch });
+): RequestLaunch =>
+  new RequestLaunch({
+    threadId,
+    projectId,
+    lineage,
+    launch,
+    initialPrompt: Option.none(),
+    doneWhen: Option.none(),
+  });
 
 export const launchRequestedBy = (
   command: RequestLaunch,
@@ -170,6 +179,8 @@ export const launchRequestedBy = (
     modeCeiling: command.launch.modeCeiling,
     permissions: command.launch.permissions,
     budget: command.launch.budget,
+    initialPrompt: command.initialPrompt,
+    doneWhen: command.doneWhen,
   });
 
 export const launchedHistory = (
@@ -201,7 +212,8 @@ export const runSettled = (
   outcome: RunOutcome,
   receipt: SpendReceipt = receiptOf(0, 0),
   spentBefore: Spent = NOTHING_SPENT,
-  errorClass: Option.Option<RunFailureClass> = Option.none()
+  errorClass: Option.Option<RunFailureClass> = Option.none(),
+  continuedBy: Option.Option<RunId> = Option.none()
 ): RunSettled =>
   new RunSettled({
     runId,
@@ -210,7 +222,13 @@ export const runSettled = (
     errorClass,
     receipt,
     spentAfter: addSpend(spentBefore, receipt),
+    continuedBy,
   });
+
+export const autoWakeCounted = (
+  count: number,
+  startedAt: DateTime.Utc = CLOCK_START
+): AutoWakeCounted => new AutoWakeCounted({ window: { startedAt, count } });
 
 export const NO_SPEND: SpendReceipt = {
   model: Option.none(),
@@ -231,6 +249,7 @@ export const launchFailed = (
     errorClass: Option.some(errorClass),
     receipt: NO_SPEND,
     spentAfter: NOTHING_SPENT,
+    continuedBy: Option.none(),
   });
 
 export const launchStoppedRun = (threadId: ThreadId): RunSettled =>
@@ -241,6 +260,7 @@ export const launchStoppedRun = (threadId: ThreadId): RunSettled =>
     errorClass: Option.none(),
     receipt: NO_SPEND,
     spentAfter: NOTHING_SPENT,
+    continuedBy: Option.none(),
   });
 
 export const toolGate = (toolName = "bash"): ApprovalPayload => ({

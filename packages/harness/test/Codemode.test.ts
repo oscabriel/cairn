@@ -252,6 +252,7 @@ describe("Codemode", () => {
         threadId,
         requestId: request("req_1"),
         kind: "follow_up",
+        inputKind: "user",
         text: Option.some("ship"),
         attachments: [],
       });
@@ -327,6 +328,7 @@ describe("Codemode", () => {
           threadId,
           requestId: request("req_1"),
           kind: "follow_up",
+          inputKind: "user",
           text: Option.some("go"),
           attachments: [],
         });
@@ -396,6 +398,7 @@ describe("Codemode", () => {
         threadId,
         requestId: request("req_1"),
         kind: "follow_up",
+        inputKind: "user",
         text: Option.some("run"),
         attachments: [],
       });
@@ -443,6 +446,7 @@ describe("Codemode", () => {
           threadId,
           requestId: request("req_1"),
           kind: "follow_up",
+          inputKind: "user",
           text: Option.some("ship"),
           attachments: [],
         });

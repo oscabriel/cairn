@@ -136,6 +136,12 @@ export const sameThread = (
     ? Option.isNone(right)
     : Option.isSome(right) && left.value === right.value;
 
+export const projectTitleOf = (state: ProjectState): Option.Option<Title> =>
+  state._tag === "Absent" ? Option.none() : Option.some(state.title);
+
+export const isScratchProject = (state: ProjectState): boolean =>
+  state._tag !== "Absent" && state.isScratch;
+
 export const activeProject = (
   state: ProjectState,
   projectId: ProjectId

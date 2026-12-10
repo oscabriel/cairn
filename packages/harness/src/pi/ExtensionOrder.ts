@@ -4,6 +4,7 @@ import { Context, Layer, Order, Schema, Array as Arr } from "effect";
 export const ExtensionKey = Schema.Literals([
   "codingTools",
   "htmlRender",
+  "subagentTools",
   "approvalGate",
   "codemode",
   "executorTools",

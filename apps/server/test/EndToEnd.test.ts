@@ -347,6 +347,58 @@ const rewriteAsKeptBeforeFavorites = (file: string) => {
   db.close();
 };
 
+const KEYS_ADDED_FOR_BRIEFS: ReadonlyArray<string> = [
+  "initialPrompt",
+  "doneWhen",
+  "autoWakes",
+];
+
+const keptBeforeBriefs = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(keptBeforeBriefs);
+  }
+
+  return isRecord(value)
+    ? Object.fromEntries(
+        Object.entries(value)
+          .filter(([key]) => !KEYS_ADDED_FOR_BRIEFS.includes(key))
+          .map(([key, field]) => [key, keptBeforeBriefs(field)])
+      )
+    : value;
+};
+
+const rowsNamingBriefKeys = (file: string): number => {
+  const db = new DatabaseSync(file, { readOnly: true });
+  const rows = db.prepare("SELECT value FROM alchemy_domain_objects").all();
+
+  db.close();
+
+  return rows.filter((row) =>
+    KEYS_ADDED_FOR_BRIEFS.some((key) => String(row.value).includes(`"${key}"`))
+  ).length;
+};
+
+const rewriteAsKeptBeforeBriefs = (file: string) => {
+  const db = new DatabaseSync(file);
+  const rows = db
+    .prepare("SELECT object, key, value FROM alchemy_domain_objects")
+    .all();
+  const update = db.prepare(
+    "UPDATE alchemy_domain_objects SET value = ? WHERE object = ? AND key = ?"
+  );
+
+  db.exec("BEGIN");
+  for (const row of rows) {
+    update.run(
+      JSON.stringify(keptBeforeBriefs(JSON.parse(String(row.value)))),
+      String(row.object),
+      String(row.key)
+    );
+  }
+  db.exec("COMMIT");
+  db.close();
+};
+
 const storedJson = (file: string, object: string, key: string): unknown => {
   const db = new DatabaseSync(file, { readOnly: true });
   const row = db
@@ -1662,6 +1714,152 @@ describe("Cairn end to end", () => {
   );
 
   it.live(
+    "reads threads and a subagent kept before briefs and the wake guard, and keeps them running",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-kept-briefs-");
+        const repo = path.join(dir, "repo");
+        const dataDir = path.join(dir, "brain");
+        const domainFile = path.join(dataDir, "domain.sqlite");
+        const ids = {
+          projectId: ProjectId.make("p-e2e-kept-briefs"),
+          threadId: ThreadId.make("t-e2e-kept-parent"),
+        };
+        const child = ThreadId.make("t-e2e-kept-child");
+        const keptBrief = ApprovalId.make("brief-e2e-kept");
+        const settlementsFor = (
+          entries: ReadonlyArray<{
+            readonly kind: string;
+            readonly data?: unknown;
+          }>
+        ) =>
+          entries.filter(
+            (entry) =>
+              entry.kind === NOTE_ENTRY_KIND &&
+              JSON.stringify(entry.data).includes(child)
+          ).length;
+
+        gitRepo(repo);
+
+        const before = yield* bootBrain({ dataDir });
+        const pairedBefore = yield* pairDevice(before, "Kept briefs laptop");
+
+        yield* withApi(before, pairedBefore.token, (api) =>
+          addProjectThread(api, ids, repo)
+        );
+        yield* harnessIdle(before, ids.threadId);
+        yield* requestApproval(
+          before,
+          keptBrief,
+          ids.threadId,
+          brief(Option.none(), { _tag: "ScratchDir", path: Option.none() })
+        );
+        yield* respond(
+          before,
+          ["brief turn", "settlement note"].map(() =>
+            textTurn("The kept subagent looked into it.")
+          )
+        );
+        yield* withApi(before, pairedBefore.token, (api) =>
+          Effect.gen(function* () {
+            yield* api.ApproveAndReserveSubagent(
+              {
+                approvalId: keptBrief,
+                parentThreadId: ids.threadId,
+                childThreadId: child,
+                note: Option.none(),
+                budget: Option.none(),
+                decider: Option.none(),
+              },
+              { consistency: "strong" }
+            );
+            yield* eventually(
+              "the kept subagent's brief turn to settle",
+              detailOf(api, child),
+              settledWithSpend
+            );
+          })
+        );
+        yield* eventually(
+          "the kept settlement note to reach the parent",
+          before.pi.readEntries(ids.threadId),
+          (entries) => settlementsFor(entries) >= 1
+        );
+        yield* harnessIdle(before, child);
+        yield* harnessIdle(before, ids.threadId);
+        yield* before.stop;
+
+        const namingBefore = rowsNamingBriefKeys(domainFile);
+
+        rewriteAsKeptBeforeBriefs(domainFile);
+
+        const namingAfter = rowsNamingBriefKeys(domainFile);
+        const brain = yield* bootBrain({ dataDir });
+        const device = yield* pairDevice(brain, "Kept briefs phone");
+
+        yield* harnessIdle(brain, ids.threadId);
+        yield* harnessIdle(brain, child);
+        yield* respond(
+          brain,
+          ["parent turn", "child turn", "settlement note"].map(() =>
+            textTurn("Still here after the upgrade.")
+          )
+        );
+
+        const asked = yield* Effect.all([
+          postJson(
+            `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
+            { text: "Are you still there?" },
+            bearer(device.token)
+          ),
+          postJson(
+            `${brain.server.baseUrl}/api/threads/${child}/messages`,
+            { text: "Check once more." },
+            bearer(device.token)
+          ),
+        ]);
+        const notes = yield* eventually(
+          "the second settlement note to reach the kept parent",
+          brain.pi.readEntries(ids.threadId),
+          (entries) => settlementsFor(entries) >= 2
+        );
+        const details = yield* withApi(brain, device.token, (api) =>
+          Effect.all([
+            eventually(
+              "the kept parent to settle",
+              detailOf(api, ids.threadId),
+              settled
+            ),
+            eventually(
+              "the kept child to settle",
+              detailOf(api, child),
+              settled
+            ),
+          ])
+        );
+
+        yield* brain.stop;
+
+        expect({
+          namingBefore: namingBefore > 0,
+          namingAfter,
+          asked: asked.map((reply) => reply.status),
+          settlements: settlementsFor(notes),
+          activity: details.map((detail) =>
+            Option.map(threadOf(detail), (thread) => thread.run.activity)
+          ),
+        }).toStrictEqual({
+          namingBefore: true,
+          namingAfter: 0,
+          asked: [202, 202],
+          settlements: 2,
+          activity: [Option.some("idle"), Option.some("idle")],
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
     "launches an approved subagent in a git worktree, runs its turn and settles it back to the parent",
     () =>
       Effect.gen(function* () {
@@ -1701,6 +1899,15 @@ describe("Cairn end to end", () => {
           ids.threadId,
           brief(Option.none(), worktree)
         );
+        yield* respond(
+          brain,
+          [
+            "brief turn",
+            "brief settlement note",
+            "subagent turn",
+            "settlement note",
+          ].map(() => textTurn("The subagent looked into it."))
+        );
 
         const launched = yield* withApi(brain, device.token, (api) =>
           Effect.gen(function* () {
@@ -1725,15 +1932,19 @@ describe("Cairn end to end", () => {
           })
         );
         const launchedChild = Option.getOrThrow(threadOf(launched));
-
-        yield* harnessIdle(brain, child);
-
-        yield* respond(
-          brain,
-          ["launch note", "subagent turn", "settlement note"].map(() =>
-            textTurn("The subagent looked into it.")
+        const briefRun = yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the brief's own turn to settle with spend",
+            detailOf(api, child),
+            settledWithSpend
           )
         );
+        const briefRunId = Option.flatMap(
+          threadOf(briefRun),
+          (thread) => thread.run.runId
+        );
+
+        yield* harnessIdle(brain, child);
 
         const asked = yield* postJson(
           `${brain.server.baseUrl}/api/threads/${child}/messages`,
@@ -1742,9 +1953,16 @@ describe("Cairn end to end", () => {
         );
         const ran = yield* withApi(brain, device.token, (api) =>
           eventually(
-            "the subagent's faux turn to settle with spend",
+            "the subagent's second turn to settle with spend",
             detailOf(api, child),
-            settledWithSpend
+            (detail) =>
+              settledWithSpend(detail) &&
+              Option.exists(
+                threadOf(detail),
+                (thread) =>
+                  Option.getOrNull(thread.run.runId) !==
+                  Option.getOrNull(briefRunId)
+              )
           )
         );
         const ranChild = Option.getOrThrow(threadOf(ran));
@@ -1790,6 +2008,7 @@ describe("Cairn end to end", () => {
         );
         const worktreePath = path.join(dataDir, "worktrees", child);
         const worktrees = git(repo, ["worktree", "list", "--porcelain"]);
+        const childEntries = yield* brain.pi.readEntries(child);
 
         yield* brain.stop;
 
@@ -1808,6 +2027,10 @@ describe("Cairn end to end", () => {
             parent?.children.some((line) => line.threadId === child) ?? false,
           notes: notes.filter((entry) => entry.kind === NOTE_ENTRY_KIND).length,
           slotFreed: Exit.isSuccess(sibling_),
+          briefSeen: occurrences(
+            JSON.stringify(childEntries),
+            "Look into the repository"
+          ),
         }).toStrictEqual({
           workspace: "GitWorktree",
           lineage: Option.some([ids.threadId, "subagent"]),
@@ -1819,6 +2042,7 @@ describe("Cairn end to end", () => {
           childListed: true,
           notes: 2,
           slotFreed: true,
+          briefSeen: 1,
         });
       }).pipe(Effect.scoped),
     E2E_LIMIT

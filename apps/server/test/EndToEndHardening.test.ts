@@ -549,6 +549,8 @@ describe("Cairn hardening end to end", () => {
                     permissions: { mode: "auto", allow: [] },
                     budget: NO_LIMIT_BUDGET,
                   },
+                  initialPrompt: Option.none(),
+                  doneWhen: Option.none(),
                 })
               )
               .pipe(asSystem("test"));

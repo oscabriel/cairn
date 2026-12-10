@@ -510,6 +510,7 @@ describe("CodingTools", () => {
         threadId,
         requestId: request("req_1"),
         kind: "follow_up",
+        inputKind: "user",
         text: Option.some("sleep"),
         attachments: [],
       });

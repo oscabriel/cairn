@@ -68,6 +68,8 @@ const rootLaunch = (threadId: ThreadId = T1) => ({
   projectId: P1,
   lineage: Option.none(),
   launch: launchSpec(),
+  initialPrompt: Option.none(),
+  doneWhen: Option.none(),
 });
 
 const peerChildLaunch = {
@@ -79,6 +81,8 @@ const peerChildLaunch = {
     modeCeiling: "auto",
     permissions: { mode: "auto", allow: [] },
   }),
+  initialPrompt: Option.none(),
+  doneWhen: Option.none(),
 };
 
 const tagOf = (error: { readonly _tag: string }) => error._tag;
@@ -309,7 +313,7 @@ describe(AuthMiddleware, () => {
 describe("DomainEffectUI.make(CairnApi)", () => {
   const ui = DomainEffectUI.make(CairnApi);
 
-  it("keeps secret and handshake commands and the project thread mark off the client Api", () => {
+  it("keeps secret and handshake commands, the project thread mark and the brain's own subagent commands off the client Api", () => {
     const served = new Set<string>(
       CairnApi.commands.map((command) => command.tag)
     );
@@ -328,6 +332,8 @@ describe("DomainEffectUI.make(CairnApi)", () => {
         "RegisterAttachment",
         "ClaimAttachment",
         "RecordLastUsedModel",
+        "SpawnSubagent",
+        "CountAutoWake",
       ].filter((tag) => served.has(tag))
     ).toStrictEqual([]);
   });

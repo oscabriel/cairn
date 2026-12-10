@@ -65,6 +65,7 @@ export interface BrainOptions {
   readonly patch?: Partial<BrainSettingsPatch>;
   readonly faux?: boolean;
   readonly fauxModels?: ReadonlyArray<string>;
+  readonly fauxProvider?: string;
 }
 
 const modelsOf = (faux: Option.Option<FauxProviderHandle>) => {
@@ -82,11 +83,14 @@ export const bootBrain = Effect.fnUntraced(function* (options: BrainOptions) {
     options.faux === false
       ? Option.none()
       : Option.some(
-          fauxProvider(
-            options.fauxModels === undefined
+          fauxProvider({
+            ...(options.fauxProvider === undefined
               ? {}
-              : { models: options.fauxModels.map((id) => ({ id })) }
-          )
+              : { provider: options.fauxProvider }),
+            ...(options.fauxModels === undefined
+              ? {}
+              : { models: options.fauxModels.map((id) => ({ id })) }),
+          })
         );
   const scope = yield* Scope.make();
   const brain = brainServer({

@@ -229,6 +229,7 @@ export const makePeerRoutes = Effect.gen(function* () {
                 outcome: note.outcome,
                 errorClass: note.errorClass,
                 receipt: UNPRICED_RECEIPT,
+                continuedBy: Option.none(),
               },
             }),
             { commandId: `peer-settle:${note.childThreadId}:${note.runId}` }

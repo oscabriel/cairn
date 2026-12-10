@@ -31,7 +31,13 @@ import {
 } from "../aggregates/Thread.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { ApprovalId, BRAIN_KEY, ThreadId } from "../Ids.ts";
-import { Budget, clampPermissions, Decider, Note } from "../Types.ts";
+import {
+  briefTextOf,
+  Budget,
+  clampPermissions,
+  Decider,
+  Note,
+} from "../Types.ts";
 
 export class ApproveAndReserveSubagent extends Domain.Command(
   "ApproveAndReserveSubagent",
@@ -62,7 +68,7 @@ export class ApproveAndReserveSubagent extends Domain.Command(
   },
   {
     description:
-      "Go on a subagent's brief: accept it, claim a live slot and launch the child under its parent, in one commit. The child runs on the brief's model, else its parent's, else the last used model, and is refused when there is none. The decider is the actor who answers.",
+      "Go on a subagent's brief: accept it, claim a live slot and launch the child under its parent with the brief's task as its first input, in one commit. The child runs on the brief's model, else its parent's, else the last used model, and is refused when there is none. The decider is the actor who answers.",
   }
 ) {}
 
@@ -180,6 +186,8 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
           parent.permissions.mode
         ),
         budget: Option.getOrElse(command.budget, () => brief.budget),
+        initialPrompt: briefTextOf(brief.task),
+        doneWhen: Option.none(),
       });
 
       if (requested._tag !== "LaunchRequested") {

@@ -55,7 +55,7 @@ export const ApprovalRequesterLive = Layer.effect(
                     onSome: (line) => line.rootThreadId,
                   }),
                   origin,
-                  route: Option.isSome(lineage) ? "parent" : "user",
+                  route: "user",
                   payload: {
                     _tag: "tool_gate",
                     toolName: toolRequest.toolName,

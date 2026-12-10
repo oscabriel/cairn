@@ -904,6 +904,7 @@ describe(Thread, () => {
               outcome: "completed",
               errorClass: Option.none(),
               receipt: first,
+              continuedBy: Option.none(),
             },
           })
         ),
@@ -918,6 +919,7 @@ describe(Thread, () => {
               outcome: "completed",
               errorClass: Option.none(),
               receipt: first,
+              continuedBy: Option.none(),
             },
           })
         ),
@@ -940,6 +942,7 @@ describe(Thread, () => {
               outcome: "failed",
               errorClass: Option.some("provider_error"),
               receipt: second,
+              continuedBy: Option.none(),
             },
           })
         ),
@@ -987,6 +990,7 @@ describe(Thread, () => {
               outcome: "completed",
               errorClass: Option.none(),
               receipt: late,
+              continuedBy: Option.none(),
             },
           })
         ),

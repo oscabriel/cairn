@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
-import { Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Option, Schema } from "effect";
 
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandThreadFrom, originForLaunch } from "../CommandAccess.ts";
@@ -7,12 +7,16 @@ import { ProjectId, RunId, ThreadId } from "../Ids.ts";
 import {
   addSpend,
   Budget,
+  BriefText,
   BudgetRequest,
+  DoneWhenCommand,
   isModeWithin,
   isValidBudget,
   ModelSpec,
   NOTHING_SPENT,
+  OptionFromAbsentOrNull,
   PeerOrigin,
+  PositiveInt,
   PermissionMode,
   Permissions,
   RunActivity,
@@ -36,6 +40,17 @@ export const RunState = Schema.Struct({
 
 export type RunState = typeof RunState.Type;
 
+export const MAX_AUTO_WAKES_PER_HOUR = 60;
+
+export const AUTO_WAKE_WINDOW_MILLIS = 60 * 60 * 1000;
+
+export const AutoWakeWindow = Schema.Struct({
+  startedAt: Schema.DateTimeUtc,
+  count: PositiveInt,
+});
+
+export type AutoWakeWindow = typeof AutoWakeWindow.Type;
+
 export const ThreadRecord = Schema.TaggedStruct("Thread", {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
@@ -53,6 +68,8 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
   wakeHeld: Schema.Boolean,
   archived: Schema.Boolean,
   requestedAt: Schema.DateTimeUtc,
+  doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
+  autoWakes: OptionFromAbsentOrNull(AutoWakeWindow),
 });
 
 export type ThreadRecord = typeof ThreadRecord.Type;
@@ -82,6 +99,7 @@ export const RunReport = Schema.Union([
     outcome: RunOutcome,
     errorClass: Schema.OptionFromNullOr(RunFailureClass),
     receipt: SpendReceipt,
+    continuedBy: OptionFromAbsentOrNull(RunId),
   }),
 ]);
 
@@ -97,6 +115,8 @@ export class LaunchRequested extends Domain.Event("LaunchRequested", {
   modeCeiling: PermissionMode,
   permissions: Permissions,
   budget: Budget,
+  initialPrompt: OptionFromAbsentOrNull(BriefText),
+  doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
 }) {}
 
 export class ThreadLaunched extends Domain.Event("ThreadLaunched", {
@@ -131,7 +151,12 @@ export class RunSettled extends Domain.Event("RunSettled", {
   errorClass: Schema.OptionFromNullOr(RunFailureClass),
   receipt: SpendReceipt,
   spentAfter: Spent,
+  continuedBy: OptionFromAbsentOrNull(RunId),
 }) {}
+
+export const endsTurn = (settled: {
+  readonly continuedBy: Option.Option<RunId>;
+}): boolean => Option.isNone(settled.continuedBy);
 
 export class StopRequested extends Domain.Event("StopRequested", {
   subagents: SubagentStopPolicy,
@@ -142,6 +167,10 @@ export class WakeHeld extends Domain.Event("WakeHeld", {}) {}
 export class ThreadArchived extends Domain.Event("ThreadArchived", {}) {}
 
 export class ThreadUnarchived extends Domain.Event("ThreadUnarchived", {}) {}
+
+export class AutoWakeCounted extends Domain.Event("AutoWakeCounted", {
+  window: AutoWakeWindow,
+}) {}
 
 export class ThreadExists extends Domain.Rejection(
   "ThreadExists",
@@ -188,6 +217,32 @@ export class InvalidBudget extends Domain.Rejection(
   { httpApiStatus: 400 }
 ) {}
 
+export const CannotSpawnReason = Schema.Literals([
+  "not_working",
+  "stop_requested",
+  "depth_exceeded",
+]);
+
+export type CannotSpawnReason = typeof CannotSpawnReason.Type;
+
+export class CannotSpawnSubagent extends Domain.Rejection(
+  "CannotSpawnSubagent",
+  { parentThreadId: ThreadId, reason: CannotSpawnReason },
+  { httpApiStatus: 409 }
+) {}
+
+export class SubagentAlreadySpawned extends Domain.Rejection(
+  "SubagentAlreadySpawned",
+  { parentThreadId: ThreadId, childThreadId: ThreadId },
+  { httpApiStatus: 409 }
+) {}
+
+export class AutoWakeLimitReached extends Domain.Rejection(
+  "AutoWakeLimitReached",
+  { threadId: ThreadId, window: AutoWakeWindow },
+  { httpApiStatus: 409 }
+) {}
+
 export class RequestLaunch extends Domain.Command("RequestLaunch", {
   middleware: [AuthMiddleware],
   input: {
@@ -195,6 +250,8 @@ export class RequestLaunch extends Domain.Command("RequestLaunch", {
     projectId: ProjectId,
     lineage: Schema.OptionFromNullOr(ThreadLineage),
     launch: LaunchSpec,
+    initialPrompt: OptionFromAbsentOrNull(BriefText),
+    doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   },
   events: [LaunchRequested],
   rejects: [
@@ -265,6 +322,12 @@ export class UnarchiveThread extends Domain.Command("UnarchiveThread", {
   rejects: [ThreadNotFound],
 }) {}
 
+export class CountAutoWake extends Domain.Command("CountAutoWake", {
+  input: { threadId: ThreadId, at: Schema.DateTimeUtc },
+  events: [AutoWakeCounted],
+  rejects: [ThreadNotFound, AutoWakeLimitReached],
+}) {}
+
 export interface ThreadLaunch {
   readonly projectId: ProjectId;
   readonly lineage: Option.Option<ThreadLineage>;
@@ -275,7 +338,32 @@ export interface ThreadLaunch {
   readonly modeCeiling: PermissionMode;
   readonly permissions: Permissions;
   readonly budget: Budget;
+  readonly initialPrompt: Option.Option<BriefText>;
+  readonly doneWhen: Option.Option<DoneWhenCommand>;
 }
+
+export const nextAutoWakeWindow = (
+  current: Option.Option<AutoWakeWindow>,
+  at: DateTime.Utc
+): Option.Option<AutoWakeWindow> => {
+  const fresh = Option.some({ startedAt: at, count: 1 });
+
+  if (Option.isNone(current)) {
+    return fresh;
+  }
+
+  const window = current.value;
+  const elapsed =
+    DateTime.toEpochMillis(at) - DateTime.toEpochMillis(window.startedAt);
+
+  if (elapsed >= AUTO_WAKE_WINDOW_MILLIS || elapsed < 0) {
+    return fresh;
+  }
+
+  return window.count < MAX_AUTO_WAKES_PER_HOUR
+    ? Option.some({ ...window, count: window.count + 1 })
+    : Option.none();
+};
 
 const isScratchRoot = (
   lineage: Option.Option<ThreadLineage>,
@@ -342,6 +430,8 @@ export const topLevelLaunch = (
         modeCeiling: launch.modeCeiling,
         permissions: launch.permissions,
         budget: launch.budget,
+        initialPrompt: Option.none(),
+        doneWhen: Option.none(),
       })
     : new InvalidBudget({ budget: launch.budget });
 
@@ -401,6 +491,47 @@ const settledActivity = (outcome: RunOutcome): RunActivity => {
   return outcome === "failed" ? "failed" : "stopped";
 };
 
+const startedRun = (
+  thread: ThreadRecord,
+  runId: RunId,
+  at: DateTime.Utc
+): ThreadRecord => ({
+  ...thread,
+  wakeHeld: false,
+  stopRequested: false,
+  run: {
+    activity: "working",
+    runId: Option.some(runId),
+    errorClass: Option.none(),
+    startedAt: Option.some(at),
+    endedAt: Option.none(),
+  },
+});
+
+const settledRun = (thread: ThreadRecord, event: RunSettled): ThreadRecord => {
+  const current =
+    thread.run.activity !== "working" || isSameRun(thread.run, event.runId);
+  const spent = { ...thread, spent: event.spentAfter };
+
+  if (!current) {
+    return spent;
+  }
+
+  return Option.match(event.continuedBy, {
+    onSome: (successor) => startedRun(spent, successor, event.at),
+    onNone: () => ({
+      ...spent,
+      run: {
+        ...thread.run,
+        activity: settledActivity(event.outcome),
+        runId: Option.some(event.runId),
+        errorClass: event.errorClass,
+        endedAt: Option.some(event.at),
+      },
+    }),
+  });
+};
+
 const runEvents = (
   thread: ThreadRecord,
   runId: RunId,
@@ -424,6 +555,7 @@ const runEvents = (
           errorClass: report.errorClass,
           receipt: report.receipt,
           spentAfter: addSpend(thread.spent, report.receipt),
+          continuedBy: report.continuedBy,
         }),
       ];
 };
@@ -459,6 +591,7 @@ export class Thread extends Domain.Aggregate(
       RequestStop,
       ArchiveThread,
       UnarchiveThread,
+      CountAutoWake,
     ],
     keyOf: (command) => command.threadId,
     decide: {
@@ -490,6 +623,8 @@ export class Thread extends Domain.Aggregate(
             modeCeiling: launch.modeCeiling,
             permissions: launch.permissions,
             budget: launch.budget,
+            initialPrompt: command.initialPrompt,
+            doneWhen: command.doneWhen,
           });
 
           return requested._tag === "LaunchRequested"
@@ -607,6 +742,25 @@ export class Thread extends Domain.Aggregate(
 
         return present.archived ? [new ThreadUnarchived({})] : [];
       },
+      CountAutoWake: (thread, command) => {
+        const present = presentThread(thread, command.threadId);
+
+        if (present._tag !== "Thread") {
+          return present;
+        }
+
+        return Option.match(nextAutoWakeWindow(present.autoWakes, command.at), {
+          onNone: () =>
+            new AutoWakeLimitReached({
+              threadId: command.threadId,
+              window: Option.getOrElse(present.autoWakes, () => ({
+                startedAt: command.at,
+                count: MAX_AUTO_WAKES_PER_HOUR,
+              })),
+            }),
+          onSome: (window) => [new AutoWakeCounted({ window })],
+        });
+      },
     },
     evolve: {
       LaunchRequested: (thread, event, envelope) =>
@@ -636,6 +790,8 @@ export class Thread extends Domain.Aggregate(
               wakeHeld: false,
               archived: false,
               requestedAt: envelope.at,
+              doneWhen: event.doneWhen,
+              autoWakes: Option.none(),
             },
       ThreadLaunched: (thread, event) =>
         thread._tag === "Thread" && !thread.launched
@@ -663,42 +819,10 @@ export class Thread extends Domain.Aggregate(
         thread._tag === "Thread" ? { ...thread, budget: event.budget } : thread,
       RunStarted: (thread, event) =>
         thread._tag === "Thread"
-          ? {
-              ...thread,
-              wakeHeld: false,
-              stopRequested: false,
-              run: {
-                activity: "working" as const,
-                runId: Option.some(event.runId),
-                errorClass: Option.none(),
-                startedAt: Option.some(event.at),
-                endedAt: Option.none(),
-              },
-            }
+          ? startedRun(thread, event.runId, event.at)
           : thread,
-      RunSettled: (thread, event) => {
-        if (thread._tag !== "Thread") {
-          return thread;
-        }
-
-        const current =
-          thread.run.activity !== "working" ||
-          isSameRun(thread.run, event.runId);
-
-        return current
-          ? {
-              ...thread,
-              spent: event.spentAfter,
-              run: {
-                ...thread.run,
-                activity: settledActivity(event.outcome),
-                runId: Option.some(event.runId),
-                errorClass: event.errorClass,
-                endedAt: Option.some(event.at),
-              },
-            }
-          : { ...thread, spent: event.spentAfter };
-      },
+      RunSettled: (thread, event) =>
+        thread._tag === "Thread" ? settledRun(thread, event) : thread,
       StopRequested: (thread) =>
         thread._tag === "Thread" ? { ...thread, stopRequested: true } : thread,
       WakeHeld: (thread) =>
@@ -707,6 +831,10 @@ export class Thread extends Domain.Aggregate(
         thread._tag === "Thread" ? { ...thread, archived: true } : thread,
       ThreadUnarchived: (thread) =>
         thread._tag === "Thread" ? { ...thread, archived: false } : thread,
+      AutoWakeCounted: (thread, event) =>
+        thread._tag === "Thread"
+          ? { ...thread, autoWakes: Option.some(event.window) }
+          : thread,
     },
   },
   {

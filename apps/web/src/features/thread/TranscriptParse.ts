@@ -1,5 +1,34 @@
 import { htmlRenderOfDetails } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
+import { HarnessNote } from "@cairn/domain/Ports";
+import {
+  ASK_PARENT_TOOL,
+  askParentOfDetails,
+  MODELS_TOOL,
+  modelsOfDetails,
+  replyOfDetails,
+  REPORT_TOOL,
+  reportOfDetails,
+  sendOfDetails,
+  spawnOfDetails,
+  statusOfDetails,
+  stopOfDetails,
+  SUBAGENT_REPLY_TOOL,
+  SUBAGENT_SEND_TOOL,
+  SUBAGENT_SPAWN_TOOL,
+  SUBAGENT_STATUS_TOOL,
+  SUBAGENT_STOP_TOOL,
+} from "@cairn/domain/SubagentTools";
+import type {
+  AskParentDetails,
+  ModelsDetails,
+  ReportDetails,
+  SubagentReplyDetails,
+  SubagentSendDetails,
+  SubagentSpawnDetails,
+  SubagentStatusDetails,
+  SubagentStopDetails,
+} from "@cairn/domain/SubagentTools";
 import { AttachmentRef } from "@cairn/domain/Types";
 import { Option, Predicate, Schema } from "effect";
 
@@ -20,6 +49,72 @@ export interface UsageSummary {
   readonly totalTokens: number;
   readonly costTotal: number;
 }
+
+export type DelegationDetails =
+  | { readonly _tag: "Models"; readonly details: ModelsDetails }
+  | { readonly _tag: "Spawn"; readonly details: SubagentSpawnDetails }
+  | { readonly _tag: "Send"; readonly details: SubagentSendDetails }
+  | { readonly _tag: "Status"; readonly details: SubagentStatusDetails }
+  | { readonly _tag: "Stop"; readonly details: SubagentStopDetails }
+  | { readonly _tag: "Reply"; readonly details: SubagentReplyDetails }
+  | { readonly _tag: "AskParent"; readonly details: AskParentDetails }
+  | { readonly _tag: "Report"; readonly details: ReportDetails };
+
+const DELEGATION_PARSERS: Readonly<
+  Record<string, (details: unknown) => Option.Option<DelegationDetails>>
+> = {
+  [MODELS_TOOL]: (details) =>
+    Option.map(modelsOfDetails(details), (parsed) => ({
+      _tag: "Models",
+      details: parsed,
+    })),
+  [SUBAGENT_SPAWN_TOOL]: (details) =>
+    Option.map(spawnOfDetails(details), (parsed) => ({
+      _tag: "Spawn",
+      details: parsed,
+    })),
+  [SUBAGENT_SEND_TOOL]: (details) =>
+    Option.map(sendOfDetails(details), (parsed) => ({
+      _tag: "Send",
+      details: parsed,
+    })),
+  [SUBAGENT_STATUS_TOOL]: (details) =>
+    Option.map(statusOfDetails(details), (parsed) => ({
+      _tag: "Status",
+      details: parsed,
+    })),
+  [SUBAGENT_STOP_TOOL]: (details) =>
+    Option.map(stopOfDetails(details), (parsed) => ({
+      _tag: "Stop",
+      details: parsed,
+    })),
+  [SUBAGENT_REPLY_TOOL]: (details) =>
+    Option.map(replyOfDetails(details), (parsed) => ({
+      _tag: "Reply",
+      details: parsed,
+    })),
+  [ASK_PARENT_TOOL]: (details) =>
+    Option.map(askParentOfDetails(details), (parsed) => ({
+      _tag: "AskParent",
+      details: parsed,
+    })),
+  [REPORT_TOOL]: (details) =>
+    Option.map(reportOfDetails(details), (parsed) => ({
+      _tag: "Report",
+      details: parsed,
+    })),
+};
+
+const delegationOf = (
+  toolName: string,
+  details: unknown
+): Option.Option<DelegationDetails> => {
+  const parse = DELEGATION_PARSERS[toolName];
+
+  return parse === undefined || details === undefined
+    ? Option.none()
+    : parse(details);
+};
 
 export type AssistantPart =
   | { readonly _tag: "Text"; readonly text: string }
@@ -74,6 +169,7 @@ export type ParsedEntry =
       readonly timestampMs: Option.Option<number>;
       readonly images: ReadonlyArray<ImageRef>;
       readonly htmlRender: Option.Option<HtmlRenderRef>;
+      readonly delegation: Option.Option<DelegationDetails>;
       readonly nestedCalls: number;
       readonly truncated: boolean;
     }
@@ -89,6 +185,7 @@ export type ParsedEntry =
       readonly key: string;
       readonly entryId: number;
       readonly text: string;
+      readonly note: Option.Option<HarnessNote>;
       readonly timestampMs: Option.Option<number>;
     }
   | {
@@ -203,6 +300,8 @@ const decodeNested = Schema.decodeUnknownOption(NestedCalls);
 const decodeTextData = Schema.decodeUnknownOption(TextData);
 
 const decodeTypedData = Schema.decodeUnknownOption(TypedData);
+
+const decodeHarnessNote = Schema.decodeUnknownOption(HarnessNote);
 
 const messagesOf = (content: Schema.Json): ReadonlyArray<PiMessage> => {
   if (Predicate.isString(content)) {
@@ -402,6 +501,11 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
     };
   }
   if (item.role === "tool_result") {
+    const toolName = Option.getOrElse(
+      firstDefined(messages, (message) => message.toolName),
+      () => "tool"
+    );
+
     return {
       _tag: "ToolResult",
       key,
@@ -410,10 +514,7 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
         firstDefined(messages, (message) => message.toolCallId),
         () => ""
       ),
-      toolName: Option.getOrElse(
-        firstDefined(messages, (message) => message.toolName),
-        () => "tool"
-      ),
+      toolName,
       text,
       isError: Option.getOrElse(
         firstDefined(messages, (message) => message.isError),
@@ -424,6 +525,11 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
       images: messages.flatMap(imagesOfMessage),
       htmlRender: Option.firstSomeOf(
         messages.map((message) => htmlRenderOfDetails(message.details))
+      ),
+      delegation: Option.firstSomeOf(
+        messages.map((message) =>
+          delegationOf(toolName.toLowerCase(), message.details)
+        )
       ),
       nestedCalls: Option.match(
         Option.flatMap(
@@ -442,7 +548,14 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
     return { _tag: "Notice", key, entryId: item.entryId, text, timestampMs };
   }
   if (item.role === "note") {
-    return { _tag: "Note", key, entryId: item.entryId, text, timestampMs };
+    return {
+      _tag: "Note",
+      key,
+      entryId: item.entryId,
+      text,
+      note: decodeHarnessNote(item.data),
+      timestampMs,
+    };
   }
   if (item.role === "compaction" || item.role === "reset") {
     return {

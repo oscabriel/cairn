@@ -21,7 +21,7 @@ import type {
   ToolCall,
 } from "@earendil-works/pi-ai";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { defineExtension, MemoryStorage } from "@earendil-works/pi-durable";
 import type {
   EntryRecord,
   HarnessSettings,
@@ -69,6 +69,12 @@ import { ApprovalGate, ApprovalRequester } from "../src/tools/ApprovalGate.ts";
 import type { ToolApprovalRequest } from "../src/tools/ApprovalGate.ts";
 import { CodingTools } from "../src/tools/CodingTools.ts";
 import { HtmlRenderTools } from "../src/tools/HtmlRenderTools.ts";
+import {
+  SUBAGENT_TOOLS_EXTENSION,
+  SubagentOperations,
+  SubagentsUnavailable,
+  SubagentTools,
+} from "../src/tools/SubagentTools.ts";
 import { TranscriptHub } from "../src/transcript/TranscriptHub.ts";
 import { TranscriptStream } from "../src/transcript/TranscriptStream.ts";
 
@@ -112,6 +118,9 @@ export const specOf = (
   threadId,
   projectId: PROJECT,
   lineage: Option.none(),
+  role: "project",
+  origin: Option.none(),
+  projectTitle: Option.none(),
   model: Option.some(FAUX_MODEL),
   workspace: { _tag: "ScratchDir", path: Option.some(cwd) },
   permissions,
@@ -261,7 +270,39 @@ export interface KitOptions {
   readonly settings?: HarnessSettings;
   readonly attachmentsDirectory?: string;
   readonly htmlRegistrar?: Layer.Layer<HtmlRenderRegistrar>;
+  readonly subagents?: Layer.Layer<SubagentOperations>;
+  readonly subagentTools?: Layer.Layer<SubagentTools>;
 }
+
+const noSubagents = (operation: SubagentsUnavailable["operation"]) =>
+  Effect.fail(
+    new SubagentsUnavailable({
+      operation,
+      retryable: false,
+      cause: "this kit runs no subagents",
+    })
+  );
+
+export const unavailableSubagents = Layer.succeed(
+  SubagentOperations,
+  SubagentOperations.of({
+    spawn: () => noSubagents("spawn"),
+    send: () => noSubagents("send"),
+    list: () => noSubagents("list"),
+    inspect: () => noSubagents("inspect"),
+    stop: () => noSubagents("stop"),
+    reply: () => noSubagents("reply"),
+    askParent: () => noSubagents("ask_parent"),
+    listModels: () => noSubagents("list_models"),
+  })
+);
+
+export const unregisteredSubagentTools = Layer.succeed(
+  SubagentTools,
+  SubagentTools.of({
+    extension: defineExtension({ name: SUBAGENT_TOOLS_EXTENSION, tools: [] }),
+  })
+);
 
 const acceptingRegistrar = Layer.succeed(
   HtmlRenderRegistrar,
@@ -312,7 +353,11 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
   const tools = Layer.mergeAll(
     CodingTools.layerNoDeps,
     Codemode.layerWithSandbox(sandbox),
-    HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender))
+    HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender)),
+    options.subagentTools ??
+      SubagentTools.layerNoDeps.pipe(
+        Layer.provide(options.subagents ?? unavailableSubagents)
+      )
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(
@@ -426,6 +471,7 @@ export const runTurn = Effect.fnUntraced(function* (
     threadId,
     requestId: request(requestId),
     kind: "follow_up",
+    inputKind: "user",
     text: Option.some(text),
     attachments: [],
   });

@@ -1,0 +1,1135 @@
+import {
+  Approval,
+  AnswerApproval,
+  CancelApproval,
+  RequestApproval,
+} from "@cairn/domain/aggregates/Approval";
+import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
+import {
+  Capacity,
+  ReleaseSlot,
+  ReserveSlot,
+} from "@cairn/domain/aggregates/Capacity";
+import {
+  isScratchProject,
+  Project,
+  projectTitleOf,
+} from "@cairn/domain/aggregates/Project";
+import type { ProjectState } from "@cairn/domain/aggregates/Project";
+import { Settings } from "@cairn/domain/aggregates/Settings";
+import {
+  RequestStop,
+  Thread,
+  ThreadArchivedError,
+  ThreadExists,
+  ThreadNotFound,
+} from "@cairn/domain/aggregates/Thread";
+import type {
+  ThreadRecord,
+  ThreadState,
+} from "@cairn/domain/aggregates/Thread";
+import { asSystem } from "@cairn/domain/AsSystem";
+import {
+  SpawnSubagent,
+  SpawnSubagentDecision,
+} from "@cairn/domain/decisions/SpawnSubagent";
+import { BRAIN_KEY, ThreadId } from "@cairn/domain/Ids";
+import type { ApprovalId, BrainId } from "@cairn/domain/Ids";
+import { ModelCatalogPort, RequestId } from "@cairn/domain/Ports";
+import { parentAcceptsWake } from "@cairn/domain/sagas/SettleSubagent";
+import type {
+  SubagentReplyDetails,
+  SubagentSendDetails,
+  SubagentSpawnDetails,
+  SubagentStopDetails,
+  SpawnStatus,
+} from "@cairn/domain/SubagentTools";
+import { BranchName, threadRoleOf } from "@cairn/domain/Types";
+import type {
+  ApprovalRoute,
+  BudgetRequest,
+  DisplayText,
+  ModelSpec,
+  ThinkingLevel,
+  Workspace,
+} from "@cairn/domain/Types";
+import { SettingsView } from "@cairn/domain/views/SettingsView";
+import type { BrainSettings } from "@cairn/domain/views/SettingsView";
+import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
+import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import { durable } from "@cairn/harness/pi/Durable";
+import { modelRefOfSpec } from "@cairn/harness/pi/HarnessModels";
+import { PiHarness, ThreadIndexDoc } from "@cairn/harness/pi/PiHarness";
+import type { RoleRebound } from "@cairn/harness/pi/PiHarness";
+import { ProviderRegistry } from "@cairn/harness/providers/ProviderRegistry";
+import {
+  NoParentThread,
+  NotAQuestion,
+  NotYourSubagent,
+  QuestionNotFound,
+  QuestionNotYours,
+  QuestionSettled,
+  QuestionWithUser,
+  SubagentArchived,
+  SubagentModelUnavailable,
+  SubagentNotFound,
+  SubagentOperations,
+  SubagentsUnavailable,
+  SubagentWorktreeUnavailable,
+} from "@cairn/harness/tools/SubagentTools";
+import type {
+  AskParentRequest,
+  InspectSubagentRequest,
+  ModelChoice,
+  ModelListing,
+  ReplyToQuestionRequest,
+  SendToSubagentRequest,
+  SpawnSubagentRequest,
+  StopSubagentRequest,
+  SubagentInspection,
+  SubagentOperation,
+  SubagentOutput,
+  SubagentSummary,
+} from "@cairn/harness/tools/SubagentTools";
+import { Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { ChildProcessSpawner } from "effect/process";
+
+import { DomainAccess } from "../model/DomainAccess.ts";
+import { firstLine, git, gitOk } from "../ports/Git.ts";
+import { HarnessAccess } from "./HarnessAccess.ts";
+
+export const RUN_CATCH_UP = Duration.seconds(5);
+
+const RUN_CATCH_UP_POLL = Schedule.spaced(Duration.millis(50));
+
+export const MODEL_THINKING_LEVELS: ReadonlyArray<ThinkingLevel> = [
+  "off",
+  "low",
+  "medium",
+  "high",
+];
+
+const decodeBranch = Schema.decodeUnknownOption(BranchName);
+
+const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+
+const recordOf = (state: ThreadState): Option.Option<ThreadRecord> =>
+  state._tag === "Thread" ? Option.some(state) : Option.none();
+
+const parentOf = (thread: ThreadRecord): Option.Option<ThreadId> =>
+  Option.map(thread.lineage, (lineage) => lineage.parentThreadId);
+
+const isLive = (thread: ThreadRecord): boolean =>
+  !thread.archived &&
+  (thread.run.activity === "working" || thread.run.activity === "preparing");
+
+const withParent = (approval: RequestedApproval): boolean =>
+  approval.route === "parent" && Option.isNone(approval.escalation);
+
+const pendingOf = (
+  threadId: ThreadId,
+  lines: ReadonlyArray<ApprovalLine>
+): ReadonlyArray<ApprovalLine> =>
+  lines.filter(
+    ({ approval }) =>
+      approval.threadId === threadId && approval.status === "pending"
+  );
+
+export const summaryOf = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  requests: ReadonlyArray<ApprovalLine>
+): SubagentSummary => {
+  const pending = pendingOf(threadId, requests);
+
+  return {
+    threadId,
+    title: thread.title,
+    activity: thread.run.activity,
+    stopRequested: thread.stopRequested,
+    archived: thread.archived,
+    model: thread.model,
+    workspace: thread.workspace,
+    questions: pending.flatMap(({ approvalId, approval }) =>
+      approval.payload._tag === "question" && withParent(approval)
+        ? [{ approvalId, question: approval.payload.question }]
+        : []
+    ),
+    approvalsWithUser: pending.filter(
+      ({ approval }) =>
+        approval.payload._tag !== "question" || !withParent(approval)
+    ).length,
+  };
+};
+
+const baseSpecOf = (spec: ModelSpec): string =>
+  Option.match(modelRefOfSpec(spec), {
+    onNone: () => spec,
+    onSome: (ref) => `${ref.provider}/${ref.modelId}`,
+  });
+
+interface LocalModel {
+  readonly spec: ModelSpec;
+  readonly label: DisplayText;
+}
+
+export const localModelsOf = (
+  settings: BrainSettings
+): ReadonlyArray<LocalModel> => {
+  const seen = new Map<ModelSpec, LocalModel>();
+
+  for (const { account } of settings.providers) {
+    if (account._tag !== "Connected" || account.health === "failing") {
+      continue;
+    }
+
+    for (const spec of [...account.availableModels, ...account.enabledModels]) {
+      if (!seen.has(spec)) {
+        seen.set(spec, { spec, label: account.label });
+      }
+    }
+  }
+
+  return [...seen.values()];
+};
+
+export const isFavorite = (
+  favorites: ReadonlyArray<ModelSpec>,
+  spec: ModelSpec
+): boolean => favorites.includes(spec);
+
+const projectRootOf = (project: ProjectState): Option.Option<string> =>
+  project._tag === "Absent" ? Option.none() : Option.some(project.root);
+
+const budgetOver = (
+  request: SpawnSubagentRequest,
+  settings: { readonly defaultBudget: BudgetRequest }
+): Option.Option<BudgetRequest> =>
+  Option.map(request.budget, (budget) => ({
+    maxListMicros: Option.orElse(
+      budget.maxListMicros,
+      () => settings.defaultBudget.maxListMicros
+    ),
+    maxTokens: Option.orElse(
+      budget.maxTokens,
+      () => settings.defaultBudget.maxTokens
+    ),
+    warnPercent: settings.defaultBudget.warnPercent,
+  }));
+
+const questionCommandIdOf = (approvalId: ApprovalId): string =>
+  `question:${approvalId}`;
+
+const unavailable =
+  (operation: SubagentOperation, retryable: boolean) => (cause: unknown) =>
+    Effect.logWarning("a subagent operation could not finish", cause).pipe(
+      Effect.annotateLogs({ operation }),
+      Effect.andThen(
+        Effect.fail(new SubagentsUnavailable({ operation, retryable, cause }))
+      )
+    );
+
+export const SubagentOperationsLive = Layer.effect(
+  SubagentOperations,
+  Effect.gen(function* () {
+    const access = yield* DomainAccess;
+    const harnessAccess = yield* HarnessAccess;
+    const catalog = yield* ModelCatalogPort;
+    const registry = yield* ProviderRegistry;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+
+    const threadState = (threadId: ThreadId) =>
+      access.run(
+        Effect.gen(function* () {
+          const threads = yield* Thread;
+
+          return yield* threads.get(threadId);
+        })
+      );
+
+    const projectState = (thread: ThreadRecord) =>
+      access.run(
+        Effect.gen(function* () {
+          const projects = yield* Project;
+
+          return yield* projects.get(thread.projectId);
+        })
+      );
+
+    const brainSettings = access.run(
+      Effect.gen(function* () {
+        const settings = yield* Settings;
+
+        return yield* settings.get(BRAIN_KEY);
+      })
+    );
+
+    const detailOf = (threadId: ThreadId) =>
+      access.run(
+        Effect.gen(function* () {
+          const details = yield* ThreadDetailView;
+
+          return yield* details.get(Thread.ref(threadId));
+        })
+      );
+
+    const ownedChild = Effect.fn("SubagentOperations.ownedChild")(function* (
+      callerThreadId: ThreadId,
+      childThreadId: ThreadId
+    ) {
+      const child = recordOf(yield* threadState(childThreadId));
+
+      if (Option.isNone(child)) {
+        return yield* new SubagentNotFound({ threadId: childThreadId });
+      }
+
+      if (!Option.contains(parentOf(child.value), callerThreadId)) {
+        return yield* new NotYourSubagent({
+          threadId: childThreadId,
+          callerThreadId,
+        });
+      }
+
+      return child.value;
+    });
+
+    const worktreeBase = Effect.fn("SubagentOperations.worktreeBase")(
+      function* (parentThreadId: ThreadId, root: Option.Option<string>) {
+        const refuse = (reason: SubagentWorktreeUnavailable["reason"]) =>
+          new SubagentWorktreeUnavailable({ parentThreadId, reason });
+
+        if (Option.isNone(root)) {
+          return yield* refuse("not_a_git_checkout");
+        }
+
+        const inRepo = yield* git(root.value, [
+          "rev-parse",
+          "--is-inside-work-tree",
+        ]);
+
+        if (!gitOk(inRepo)) {
+          return yield* refuse("not_a_git_checkout");
+        }
+
+        const head = yield* git(root.value, [
+          "symbolic-ref",
+          "--quiet",
+          "--short",
+          "HEAD",
+        ]);
+        const branch = gitOk(head)
+          ? decodeBranch(firstLine(head.stdout))
+          : Option.none();
+
+        if (Option.isNone(branch)) {
+          return yield* refuse("no_base_branch");
+        }
+
+        return branch.value;
+      },
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
+    );
+
+    const workspaceFor = Effect.fn("SubagentOperations.workspaceFor")(
+      function* (
+        request: SpawnSubagentRequest,
+        parent: ThreadRecord,
+        project: ProjectState
+      ) {
+        if (
+          isScratchProject(project) ||
+          parent.workspace._tag === "ScratchDir"
+        ) {
+          return {
+            _tag: "ScratchDir",
+            path: Option.none(),
+          } satisfies Workspace;
+        }
+
+        if (request.workspace === "project") {
+          return {
+            _tag: "ProjectCheckout",
+            branch: Option.none(),
+            path: Option.none(),
+          } satisfies Workspace;
+        }
+
+        const baseRef = yield* worktreeBase(
+          request.parentThreadId,
+          projectRootOf(project)
+        );
+
+        return {
+          _tag: "GitWorktree",
+          baseRef,
+          branch: Option.none(),
+          path: Option.none(),
+        } satisfies Workspace;
+      }
+    );
+
+    const caughtUp = (parentThreadId: ThreadId) =>
+      threadState(parentThreadId).pipe(
+        Effect.map(
+          (state) => state._tag === "Thread" && state.run.activity === "working"
+        ),
+        Effect.repeat({
+          until: (working) => working,
+          schedule: RUN_CATCH_UP_POLL,
+        }),
+        Effect.timeoutOption(RUN_CATCH_UP),
+        Effect.map(Option.isSome)
+      );
+
+    const sendSpawn = (command: SpawnSubagent, commandId: RequestId) => {
+      const once = access
+        .run(
+          Effect.gen(function* () {
+            const decision = yield* SpawnSubagentDecision;
+
+            return yield* decision.send(command, { commandId });
+          })
+        )
+        .pipe(Effect.as<SpawnStatus>("starting"));
+
+      return once.pipe(
+        Effect.catchTag("CannotSpawnSubagent", (refused) =>
+          refused.reason === "not_working"
+            ? Effect.flatMap(caughtUp(command.parentThreadId), (working) =>
+                working ? once : Effect.fail(refused)
+              )
+            : Effect.fail(refused)
+        ),
+        Effect.catchTag("SubagentAlreadySpawned", () =>
+          Effect.succeed<SpawnStatus>("already_started")
+        )
+      );
+    };
+
+    const spawnDetails = Effect.fn("SubagentOperations.spawnDetails")(
+      function* (request: SpawnSubagentRequest, status: SpawnStatus) {
+        const child = recordOf(yield* threadState(request.childThreadId));
+        const model = Option.orElse(
+          Option.flatMap(child, (thread) => thread.model),
+          () => request.model
+        );
+
+        if (Option.isNone(child) || Option.isNone(model)) {
+          return yield* unavailable(
+            "spawn",
+            true
+          )("the spawned child has no record or model yet");
+        }
+
+        return {
+          childThreadId: request.childThreadId,
+          title: Option.getOrElse(child.value.title, () => request.title),
+          model: model.value,
+          workspaceKind: child.value.workspace._tag,
+          mode: child.value.permissions.mode,
+          status,
+        } satisfies SubagentSpawnDetails;
+      }
+    );
+
+    const spawnChecked = Effect.fn("SubagentOperations.spawnChecked")(
+      function* (request: SpawnSubagentRequest) {
+        const parent = recordOf(yield* threadState(request.parentThreadId));
+
+        if (Option.isNone(parent)) {
+          return yield* new ThreadNotFound({
+            threadId: request.parentThreadId,
+          });
+        }
+
+        if (parent.value.archived) {
+          return yield* new ThreadArchivedError({
+            threadId: request.parentThreadId,
+          });
+        }
+
+        const existing = recordOf(yield* threadState(request.childThreadId));
+
+        if (Option.isSome(existing)) {
+          return Option.contains(
+            parentOf(existing.value),
+            request.parentThreadId
+          )
+            ? yield* spawnDetails(request, "already_started")
+            : yield* new ThreadExists({ threadId: request.childThreadId });
+        }
+
+        if (Option.isSome(request.model)) {
+          const availability = yield* catalog.check(request.model.value);
+
+          if (availability._tag === "Unavailable") {
+            return yield* new SubagentModelUnavailable({
+              model: request.model.value,
+              reason: availability.reason,
+            });
+          }
+        }
+
+        const project = yield* projectState(parent.value);
+        const workspace = yield* workspaceFor(request, parent.value, project);
+        const settings = yield* brainSettings;
+        const status = yield* sendSpawn(
+          new SpawnSubagent({
+            parentThreadId: request.parentThreadId,
+            childThreadId: request.childThreadId,
+            title: request.title,
+            task: request.task,
+            model: request.model,
+            workspace,
+            mode: request.mode,
+            budget: budgetOver(request, settings),
+            doneWhen: request.doneWhen,
+          }),
+          request.commandId
+        );
+
+        return yield* spawnDetails(request, status);
+      }
+    );
+
+    const spawn = (request: SpawnSubagentRequest) =>
+      spawnChecked(request).pipe(
+        Effect.catchTag("PlatformError", unavailable("spawn", true)),
+        Effect.catchDefect(unavailable("spawn", false))
+      );
+
+    const reserveSlot = (threadId: ThreadId) =>
+      access
+        .run(
+          Effect.gen(function* () {
+            const capacity = yield* Capacity;
+
+            yield* capacity.send(new ReserveSlot({ threadId }));
+          })
+        )
+        .pipe(
+          Effect.as(true),
+          Effect.catchTag("SlotAlreadyReserved", () => Effect.succeed(false))
+        );
+
+    const releaseSlot = (threadId: ThreadId) =>
+      access
+        .run(
+          Effect.gen(function* () {
+            const capacity = yield* Capacity;
+
+            yield* capacity.send(new ReleaseSlot({ threadId }));
+          })
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not release a follow-up's slot", cause)
+          )
+        );
+
+    const sendChecked = Effect.fn("SubagentOperations.sendChecked")(function* (
+      request: SendToSubagentRequest
+    ) {
+      const child = yield* ownedChild(
+        request.callerThreadId,
+        request.childThreadId
+      );
+
+      if (child.archived) {
+        return yield* new SubagentArchived({ threadId: request.childThreadId });
+      }
+
+      const pi = yield* harnessAccess.harness;
+      const sent = (delivery: SubagentSendDetails["delivery"]) =>
+        ({
+          childThreadId: request.childThreadId,
+          title: child.title,
+          delivery,
+        }) satisfies SubagentSendDetails;
+
+      if (request.mode === "steer") {
+        const steered = yield* pi.steerAsBrain({
+          threadId: request.childThreadId,
+          requestId: request.requestId,
+          text: request.message,
+        });
+
+        if (Option.isSome(steered)) {
+          return sent("steered");
+        }
+      }
+
+      const reserved = yield* reserveSlot(request.childThreadId);
+
+      yield* pi
+        .submitTurn({
+          threadId: request.childThreadId,
+          requestId: request.requestId,
+          kind: "follow_up",
+          inputKind: "brain",
+          text: Option.some(request.message),
+          attachments: [],
+        })
+        .pipe(
+          Effect.tapError(() =>
+            reserved ? releaseSlot(request.childThreadId) : Effect.void
+          )
+        );
+
+      return sent(isLive(child) ? "queued" : "started");
+    });
+
+    const send = (request: SendToSubagentRequest) =>
+      sendChecked(request).pipe(
+        Effect.catchTags({
+          ThreadNotOpen: unavailable("send", true),
+          NoModelConfigured: unavailable("send", false),
+          PiDurableError: unavailable("send", true),
+        }),
+        Effect.catchDefect(unavailable("send", false))
+      );
+
+    const listChecked = Effect.fn("SubagentOperations.listChecked")(function* (
+      callerThreadId: ThreadId
+    ) {
+      const detail = yield* detailOf(callerThreadId);
+
+      return Option.match(detail, {
+        onNone: (): ReadonlyArray<SubagentSummary> => [],
+        onSome: (view) =>
+          view.children.map((line) =>
+            summaryOf(line.threadId, line.thread, view.descendantRequests)
+          ),
+      });
+    });
+
+    const list = (callerThreadId: ThreadId) =>
+      listChecked(callerThreadId).pipe(
+        Effect.catchTags({
+          ConsistencyTimeout: unavailable("list", true),
+        }),
+        Effect.catchDefect(unavailable("list", false))
+      );
+
+    const outputOf = Effect.fn("SubagentOperations.outputOf")(function* (
+      child: ThreadRecord,
+      childThreadId: ThreadId
+    ) {
+      if (Option.isNone(child.run.runId)) {
+        return Option.none<SubagentOutput>();
+      }
+
+      const pi = yield* harnessAccess.harness;
+      const outcome = yield* pi
+        .readOutcome(childThreadId, child.run.runId.value)
+        .pipe(
+          Effect.asSome,
+          Effect.catchTag("ThreadNotOpen", () => Effect.succeedNone)
+        );
+
+      return Option.flatMap(outcome, (found) =>
+        Option.map(found.summary, (summary) => ({
+          text: summary.text,
+          from: summary.from,
+        }))
+      );
+    });
+
+    const inspectChecked = Effect.fn("SubagentOperations.inspectChecked")(
+      function* (request: InspectSubagentRequest) {
+        const child = yield* ownedChild(
+          request.callerThreadId,
+          request.childThreadId
+        );
+        const detail = yield* detailOf(request.childThreadId);
+        const requests = Option.match(detail, {
+          onNone: (): ReadonlyArray<ApprovalLine> => [],
+          onSome: (view) => view.approvals,
+        });
+        const output = request.includeOutput
+          ? yield* outputOf(child, request.childThreadId)
+          : Option.none();
+
+        return {
+          subagent: summaryOf(request.childThreadId, child, requests),
+          output,
+        } satisfies SubagentInspection;
+      }
+    );
+
+    const inspect = (request: InspectSubagentRequest) =>
+      inspectChecked(request).pipe(
+        Effect.catchTags({
+          ConsistencyTimeout: unavailable("inspect", true),
+          PiDurableError: unavailable("inspect", true),
+        }),
+        Effect.catchDefect(unavailable("inspect", false))
+      );
+
+    const stopChecked = Effect.fn("SubagentOperations.stopChecked")(function* (
+      request: StopSubagentRequest
+    ) {
+      const child = yield* ownedChild(
+        request.callerThreadId,
+        request.childThreadId
+      );
+      const stopped = (alreadyStopped: boolean) =>
+        ({
+          childThreadId: request.childThreadId,
+          title: child.title,
+          alreadyStopped,
+        }) satisfies SubagentStopDetails;
+
+      if (!isLive(child)) {
+        return stopped(true);
+      }
+
+      if (child.stopRequested) {
+        return stopped(false);
+      }
+
+      return yield* access
+        .run(
+          Effect.gen(function* () {
+            const threads = yield* Thread;
+
+            yield* threads
+              .send(
+                new RequestStop({
+                  threadId: request.childThreadId,
+                  subagents: "stop",
+                }),
+                { commandId: request.commandId }
+              )
+              .pipe(asSystem("subagent-stop"));
+          })
+        )
+        .pipe(
+          Effect.as(stopped(false)),
+          Effect.catchTags({
+            ThreadArchivedError: () => Effect.succeed(stopped(true)),
+            ThreadNotFound: () =>
+              Effect.fail(
+                new SubagentNotFound({ threadId: request.childThreadId })
+              ),
+          })
+        );
+    });
+
+    const stop = (request: StopSubagentRequest) =>
+      stopChecked(request).pipe(
+        Effect.catchTags({
+          CommandIdReused: unavailable("stop", false),
+          Forbidden: unavailable("stop", false),
+        }),
+        Effect.catchDefect(unavailable("stop", false))
+      );
+
+    const approvalState = (approvalId: ApprovalId) =>
+      access.run(
+        Effect.gen(function* () {
+          const approvals = yield* Approval;
+
+          return yield* approvals.get(approvalId);
+        })
+      );
+
+    const replyChecked = Effect.fn("SubagentOperations.replyChecked")(
+      function* (request: ReplyToQuestionRequest) {
+        const { approvalId, callerThreadId } = request;
+        const approval = yield* approvalState(approvalId);
+
+        if (approval._tag === "Absent") {
+          return yield* new QuestionNotFound({ approvalId });
+        }
+
+        if (approval.kind !== "question") {
+          return yield* new NotAQuestion({ approvalId, kind: approval.kind });
+        }
+
+        const asker = recordOf(yield* threadState(approval.threadId));
+
+        if (
+          !Option.exists(asker, (thread) =>
+            Option.contains(parentOf(thread), callerThreadId)
+          )
+        ) {
+          return yield* new QuestionNotYours({
+            approvalId,
+            threadId: approval.threadId,
+            callerThreadId,
+          });
+        }
+
+        if (approval.status !== "pending") {
+          return yield* new QuestionSettled({
+            approvalId,
+            status: approval.status,
+          });
+        }
+
+        if (!withParent(approval)) {
+          return yield* new QuestionWithUser({ approvalId });
+        }
+
+        yield* access
+          .run(
+            Effect.gen(function* () {
+              const approvals = yield* Approval;
+
+              yield* approvals
+                .send(
+                  new AnswerApproval({
+                    approvalId,
+                    answer: {
+                      _tag: "question",
+                      decision: "answer",
+                      text: request.answer,
+                    },
+                    decider: Option.some({
+                      _tag: "ParentThread",
+                      threadId: callerThreadId,
+                    }),
+                  }),
+                  { commandId: request.commandId }
+                )
+                .pipe(asSystem("subagent-reply"));
+            })
+          )
+          .pipe(
+            Effect.catchTags({
+              ApprovalNotFound: () =>
+                Effect.fail(new QuestionNotFound({ approvalId })),
+              AlreadySettled: (settled) =>
+                settled.status === "pending"
+                  ? Effect.fail(new QuestionWithUser({ approvalId }))
+                  : Effect.fail(
+                      new QuestionSettled({
+                        approvalId,
+                        status: settled.status,
+                      })
+                    ),
+              InvalidDecision: (invalid) =>
+                invalid.reason === "route_mismatch"
+                  ? Effect.fail(new QuestionWithUser({ approvalId }))
+                  : unavailable("reply", false)(invalid),
+            })
+          );
+
+        return {
+          approvalId,
+          childThreadId: approval.threadId,
+        } satisfies SubagentReplyDetails;
+      }
+    );
+
+    const reply = (request: ReplyToQuestionRequest) =>
+      replyChecked(request).pipe(
+        Effect.catchTags({
+          CommandIdReused: unavailable("reply", false),
+          Forbidden: unavailable("reply", false),
+        }),
+        Effect.catchDefect(unavailable("reply", false))
+      );
+
+    const routeOf = Effect.fn("SubagentOperations.routeOf")(function* (
+      child: ThreadRecord,
+      parentThreadId: ThreadId
+    ) {
+      if (Option.isSome(child.origin)) {
+        return "parent" satisfies ApprovalRoute;
+      }
+
+      const parent = yield* threadState(parentThreadId);
+
+      return parentAcceptsWake(Option.some(parent))
+        ? ("parent" satisfies ApprovalRoute)
+        : ("user" satisfies ApprovalRoute);
+    });
+
+    const recordQuestion = (
+      request: AskParentRequest,
+      child: ThreadRecord,
+      parentThreadId: ThreadId,
+      rootThreadId: ThreadId,
+      route: ApprovalRoute
+    ) =>
+      access.run(
+        Effect.gen(function* () {
+          const approvals = yield* Approval;
+
+          yield* approvals
+            .send(
+              new RequestApproval({
+                approvalId: request.approvalId,
+                threadId: request.threadId,
+                parentThreadId: Option.some(parentThreadId),
+                rootThreadId,
+                origin: child.origin,
+                route,
+                payload: {
+                  _tag: "question",
+                  question: request.question,
+                  options: request.options,
+                },
+              }),
+              { commandId: questionCommandIdOf(request.approvalId) }
+            )
+            .pipe(
+              Effect.catchTag("ApprovalExists", () =>
+                Effect.logDebug("the question was already recorded")
+              )
+            );
+
+          const stored = yield* approvals.get(request.approvalId);
+
+          return stored._tag === "Requested" ? stored.route : route;
+        })
+      );
+
+    const withdrawQuestion = (approvalId: ApprovalId) =>
+      access
+        .run(
+          Effect.gen(function* () {
+            const approvals = yield* Approval;
+
+            yield* approvals.send(
+              new CancelApproval({ approvalId, reason: "superseded" })
+            );
+          })
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "could not withdraw an undelivered question",
+              cause
+            )
+          )
+        );
+
+    const askParentChecked = Effect.fn("SubagentOperations.askParentChecked")(
+      function* (request: AskParentRequest) {
+        const child = recordOf(yield* threadState(request.threadId));
+        const lineage = Option.flatMap(child, (thread) => thread.lineage);
+
+        if (Option.isNone(child) || Option.isNone(lineage)) {
+          return yield* new NoParentThread({ threadId: request.threadId });
+        }
+
+        const { parentThreadId, rootThreadId } = lineage.value;
+        const wanted = yield* routeOf(child.value, parentThreadId);
+        const route = yield* recordQuestion(
+          request,
+          child.value,
+          parentThreadId,
+          rootThreadId,
+          wanted
+        );
+
+        if (route === "parent" && Option.isNone(child.value.origin)) {
+          const pi = yield* harnessAccess.harness;
+
+          yield* pi
+            .deliverNote({
+              threadId: parentThreadId,
+              requestId: RequestId.make(
+                questionCommandIdOf(request.approvalId)
+              ),
+              note: {
+                _tag: "Question",
+                childThreadId: request.threadId,
+                approvalId: request.approvalId,
+                title: child.value.title,
+                question: request.question,
+                options: request.options,
+              },
+              wake: true,
+            })
+            .pipe(Effect.tapError(() => withdrawQuestion(request.approvalId)));
+        }
+
+        yield* Effect.logInfo("subagent.question_routed").pipe(
+          Effect.annotateLogs({
+            threadId: request.threadId,
+            parentThreadId,
+            approvalId: request.approvalId,
+            route,
+          })
+        );
+
+        return { route };
+      }
+    );
+
+    const askParent = (request: AskParentRequest) =>
+      askParentChecked(request).pipe(
+        Effect.catchTags({
+          CommandIdReused: unavailable("ask_parent", false),
+          InvalidRoute: unavailable("ask_parent", false),
+          ThreadNotOpen: unavailable("ask_parent", true),
+          PiDurableError: unavailable("ask_parent", true),
+        }),
+        Effect.catchDefect(unavailable("ask_parent", false))
+      );
+
+    const levelsOf = (spec: ModelSpec) =>
+      registry.resolve(spec).pipe(
+        Effect.map((resolved) =>
+          resolved.model.reasoning ? MODEL_THINKING_LEVELS : []
+        ),
+        Effect.orElseSucceed((): ReadonlyArray<ThinkingLevel> => [])
+      );
+
+    const peerChoice = (spec: ModelSpec, favorites: ReadonlyArray<ModelSpec>) =>
+      catalog.check(spec).pipe(
+        Effect.map((availability) =>
+          availability._tag === "OnPeer"
+            ? Option.some<ModelChoice>({
+                spec,
+                label: Option.none(),
+                thinkingLevels: [],
+                favorite: isFavorite(favorites, spec),
+                peer: Option.some<BrainId>(availability.brainId),
+              })
+            : Option.none<ModelChoice>()
+        )
+      );
+
+    const listModelsChecked = Effect.fn("SubagentOperations.listModelsChecked")(
+      function* (callerThreadId: ThreadId) {
+        const view = yield* access.run(
+          Effect.gen(function* () {
+            const settings = yield* SettingsView;
+
+            return yield* settings.get(BRAIN_KEY);
+          })
+        );
+        const settings = yield* brainSettings;
+        const caller = recordOf(yield* threadState(callerThreadId));
+        const local = Option.match(view, {
+          onNone: (): ReadonlyArray<LocalModel> => [],
+          onSome: localModelsOf,
+        });
+        const favorites = settings.favoriteModels;
+        const localChoices = yield* Effect.forEach(local, (model) =>
+          Effect.map(levelsOf(model.spec), (thinkingLevels): ModelChoice => ({
+            spec: model.spec,
+            label: Option.some(model.label),
+            thinkingLevels,
+            favorite: isFavorite(favorites, model.spec),
+            peer: Option.none(),
+          }))
+        );
+        const localBases = new Set<string>(local.map((model) => model.spec));
+        const elsewhere = [
+          ...new Set([...favorites, ...Option.toArray(settings.lastUsedModel)]),
+        ].filter((spec) => !localBases.has(baseSpecOf(spec)));
+        const peerChoices = yield* Effect.forEach(elsewhere, (spec) =>
+          peerChoice(spec, favorites)
+        );
+
+        return {
+          models: [...localChoices, ...peerChoices.flatMap(Option.toArray)],
+          currentModel: Option.flatMap(caller, (thread) => thread.model),
+          lastUsedModel: settings.lastUsedModel,
+        } satisfies ModelListing;
+      }
+    );
+
+    const listModels = (callerThreadId: ThreadId) =>
+      listModelsChecked(callerThreadId).pipe(
+        Effect.catchTags({
+          ConsistencyTimeout: unavailable("list_models", true),
+        }),
+        Effect.catchDefect(unavailable("list_models", false))
+      );
+
+    return SubagentOperations.of({
+      spawn,
+      send,
+      list,
+      inspect,
+      stop,
+      reply,
+      askParent,
+      listModels,
+    });
+  })
+);
+
+export interface RolePassCounts {
+  readonly changed: number;
+  readonly unchanged: number;
+  readonly skipped: number;
+  readonly failed: number;
+}
+
+type RolePassOutcome = RoleRebound | "skipped" | "failed";
+
+const rebindThread = Effect.fn("RolePass.rebindThread")(function* (
+  threadId: ThreadId
+) {
+  const access = yield* DomainAccess;
+  const pi = yield* PiHarness;
+  const read = yield* access.run(
+    Effect.gen(function* () {
+      const threads = yield* Thread;
+      const projects = yield* Project;
+      const thread = recordOf(yield* threads.get(threadId));
+
+      if (Option.isNone(thread)) {
+        return Option.none<readonly [ThreadRecord, ProjectState]>();
+      }
+
+      const project = yield* projects.get(thread.value.projectId);
+
+      return Option.some([thread.value, project] as const);
+    })
+  );
+
+  if (Option.isNone(read) || read.value[0].archived) {
+    return "skipped" satisfies RolePassOutcome;
+  }
+
+  const [thread, project] = read.value;
+
+  return yield* pi.rebindRole({
+    threadId,
+    role: threadRoleOf(thread.lineage, isScratchProject(project)),
+    origin: thread.origin,
+    projectTitle: projectTitleOf(project),
+  });
+});
+
+export const rebindThreadRoles = Effect.gen(function* () {
+  const pi = yield* PiHarness;
+  const index = yield* durable(
+    "thread-index",
+    async (context) => await pi.harness.snapshot(ThreadIndexDoc, context)
+  );
+  const threadIds = Object.keys(index?.items ?? {}).flatMap((key) =>
+    Option.toArray(decodeThreadId(key))
+  );
+  const outcomes = yield* Effect.forEach(threadIds, (threadId) =>
+    rebindThread(threadId).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not give a thread its role", cause).pipe(
+          Effect.annotateLogs({ threadId }),
+          Effect.as<RolePassOutcome>("failed")
+        )
+      )
+    )
+  );
+  const count = (outcome: RolePassOutcome) =>
+    outcomes.filter((one) => one === outcome).length;
+  const counts = {
+    changed: count("changed"),
+    unchanged: count("unchanged"),
+    skipped: count("skipped"),
+    failed: count("failed"),
+  } satisfies RolePassCounts;
+
+  yield* Effect.logInfo("thread roles bound").pipe(Effect.annotateLogs(counts));
+
+  return counts;
+});

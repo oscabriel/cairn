@@ -69,6 +69,11 @@ export class ThreadIndexView extends Domain.View(
           ...envelope,
           id: source.id,
         }),
+      AutoWakeCounted: (thread, event, { envelope, source }) =>
+        evolveThread.AutoWakeCounted(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
     },
   },
   {

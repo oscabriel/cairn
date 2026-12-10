@@ -13,8 +13,10 @@ import type { PiHarness } from "../src/pi/PiHarness.ts";
 import { piTaskId } from "../src/pi/PiIds.ts";
 import {
   approvalIdOf,
+  CANCELLED_TEXT,
   CUT_OFF_TEXT,
   DECLINED_TEXT,
+  signalValueOf,
 } from "../src/tools/ApprovalGate.ts";
 import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
 import {
@@ -37,6 +39,23 @@ const answered = (
   answer: { _tag: "tool_gate", decision, note: Option.none() },
 });
 
+const questionAnswer = (
+  decision: "answer" | "decline",
+  text: string
+): ApprovalSignal => ({
+  _tag: "Answered",
+  kind: "question",
+  answer: { _tag: "question", decision, text },
+});
+
+const signalFor = (signal: ApprovalSignal) =>
+  signalValueOf({
+    threadId: thread("thr_question"),
+    approvalId: ApprovalId.make("tool.t3"),
+    key: request("sig_question"),
+    signal,
+  });
+
 const toolTasks = (inspection: HarnessInspection) =>
   inspection.tasks
     .map((task) => task.record)
@@ -52,6 +71,7 @@ const submit = (
     threadId,
     requestId: request(requestId),
     kind: "follow_up",
+    inputKind: "user",
     text: Option.some(text),
     attachments: [],
   });
@@ -274,6 +294,67 @@ describe("ApprovalGate", () => {
       assert.include(
         toolResultTexts(entries).join("\n"),
         DECLINED_TEXT(asked.summary)
+      );
+    }).pipe(Effect.scoped)
+  );
+
+  it("carries a question's answer or decline, with its text as the note", () => {
+    assert.deepStrictEqual(
+      signalFor(questionAnswer("answer", "Use main.")),
+      Option.some({ decision: "answer" as const, note: "Use main." })
+    );
+    assert.deepStrictEqual(
+      signalFor(questionAnswer("decline", "")),
+      Option.some({ decision: "decline" as const, note: null })
+    );
+    assert.deepStrictEqual(
+      signalFor({
+        _tag: "Answered",
+        kind: "subagent_brief",
+        answer: {
+          _tag: "subagent_brief",
+          decision: "decline",
+          note: Option.none(),
+          budget: Option.none(),
+        },
+      }),
+      Option.none()
+    );
+  });
+
+  it.effect("keeps a gated call shut when a question's answer reaches it", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = thread("thr_gate_question");
+
+      yield* pi.createConversation(
+        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+      );
+      kit.faux.setResponses([
+        toolTurn([[WRITE_FILE, { path: "asked.txt", content: "no" }]]),
+        textTurn("ok, not writing"),
+      ]);
+      yield* submit(pi, threadId, "req_1", "write it");
+
+      const asked = yield* Queue.take(kit.approvals.requests);
+      const outcome = yield* pi.signalApproval({
+        threadId,
+        approvalId: asked.approvalId,
+        key: request("sig_question"),
+        signal: {
+          _tag: "Answered",
+          kind: "question",
+          answer: { _tag: "question", decision: "answer", text: "yes" },
+        },
+      });
+      const entries = yield* finish(pi, threadId);
+
+      assert.strictEqual(outcome, "delivered");
+      assert.isFalse(existsSync(path.join(kit.dir, "asked.txt")));
+      assert.include(
+        toolResultTexts(entries).join("\n"),
+        CANCELLED_TEXT(asked.summary)
       );
     }).pipe(Effect.scoped)
   );

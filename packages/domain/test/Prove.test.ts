@@ -216,6 +216,7 @@ describe("Prove.report on the aggregates", () => {
           RequestStop: "Proved",
           ArchiveThread: "Proved",
           UnarchiveThread: "Proved",
+          CountAutoWake: "Proved",
         };
 
         expect({

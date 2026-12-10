@@ -253,6 +253,58 @@ export const ThreadLineage = Schema.Struct({
 
 export type ThreadLineage = typeof ThreadLineage.Type;
 
+export const ThreadRole = Schema.Literals([
+  "project",
+  "scratch",
+  "subagent",
+  "workflow_node",
+  "judge",
+]);
+
+export type ThreadRole = typeof ThreadRole.Type;
+
+export const threadRoleOf = (
+  lineage: Option.Option<ThreadLineage>,
+  inScratchProject: boolean
+): ThreadRole =>
+  Option.match(lineage, {
+    onNone: () => (inScratchProject ? "scratch" : "project"),
+    onSome: (found) => found.relation,
+  });
+
+export const BRIEF_TEXT_MAX_LENGTH = 65_536;
+
+export const BriefText = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(BRIEF_TEXT_MAX_LENGTH)
+);
+
+export type BriefText = typeof BriefText.Type;
+
+export const isBriefText = Schema.is(BriefText);
+
+export const briefTextOf = (text: string): Option.Option<BriefText> =>
+  Option.liftPredicate(text.trim(), isBriefText);
+
+export const DONE_WHEN_COMMAND_MAX_LENGTH = 4096;
+
+export const DoneWhenCommand = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(DONE_WHEN_COMMAND_MAX_LENGTH)
+);
+
+export type DoneWhenCommand = typeof DoneWhenCommand.Type;
+
+export const SETTLEMENT_INLINE_LIMIT = 16_000;
+
+export const SettlementText = Schema.String.check(
+  Schema.isMaxLength(SETTLEMENT_INLINE_LIMIT)
+);
+
+export type SettlementText = typeof SettlementText.Type;
+
+export const ReportStatus = Schema.Literals(["done", "partial", "blocked"]);
+
+export type ReportStatus = typeof ReportStatus.Type;
+
 export const WorkspaceKind = Schema.Literals([
   "ProjectCheckout",
   "GitWorktree",
@@ -765,3 +817,8 @@ export type ExecutorGrantStatus = typeof ExecutorGrantStatus.Type;
 export const PeerOrigin = Schema.OptionFromNullOr(BrainId);
 
 export type PeerOrigin = typeof PeerOrigin.Type;
+
+export const OptionFromAbsentOrNull = <S extends Schema.Constraint>(
+  schema: S
+): Schema.OptionFromOptionalNullOr<S> =>
+  Schema.OptionFromOptionalNullOr(schema, { onNoneEncoding: null });

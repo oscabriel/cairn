@@ -9,13 +9,14 @@ import {
   Unauthenticated,
 } from "../src/Auth.ts";
 import { Cairn, CairnHandlers } from "../src/Cairn.ts";
-import type { AttachmentId, BrainId, ThreadId } from "../src/Ids.ts";
+import type { AttachmentId, BrainId, RunId, ThreadId } from "../src/Ids.ts";
 import {
   AttachmentCleanupPort,
   BridgeStopPort,
   DoneWhenPort,
   HarnessFailed,
   ModelCatalogPort,
+  NO_RUN_OUTCOME,
   PeerDelegationFailed,
   PeerDelegationPort,
   PiHarnessPort,
@@ -37,6 +38,7 @@ import type {
   PeerSettlement,
   PreparedWorkspace,
   PushDelivery,
+  RunOutcomeSummary,
   TurnRequest,
 } from "../src/Ports.ts";
 import type {
@@ -61,6 +63,11 @@ export type PortCall =
       readonly scope: AbortScope;
     }
   | { readonly _tag: "Note"; readonly delivery: NoteDelivery }
+  | {
+      readonly _tag: "ReadOutcome";
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }
   | { readonly _tag: "SetModel"; readonly choice: ModelChoice }
   | { readonly _tag: "DoneWhen"; readonly request: DoneWhenRequest }
   | { readonly _tag: "Placement"; readonly threadId: ThreadId }
@@ -92,6 +99,7 @@ export interface PortScript {
   readonly signalOutcomes: ReadonlyArray<ApprovalSignalOutcome>;
   readonly doneWhen: Option.Option<DoneWhenCheck>;
   readonly failingPeerLaunches: ReadonlyArray<ThreadId>;
+  readonly outcomes: ReadonlyArray<readonly [ThreadId, RunOutcomeSummary]>;
 }
 
 export const calmPorts: PortScript = {
@@ -102,6 +110,7 @@ export const calmPorts: PortScript = {
   signalOutcomes: [],
   doneWhen: Option.none(),
   failingPeerLaunches: [],
+  outcomes: [],
 };
 
 export interface TestPorts {
@@ -209,6 +218,15 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
           abort: (threadId, scope) =>
             record({ _tag: "Abort", threadId, scope }),
           deliverNote: (delivery) => record({ _tag: "Note", delivery }),
+          readOutcome: (threadId, runId) =>
+            record({ _tag: "ReadOutcome", threadId, runId }).pipe(
+              Effect.as(
+                Option.getOrElse(
+                  lookup(script.outcomes, threadId),
+                  () => NO_RUN_OUTCOME
+                )
+              )
+            ),
         })
       ),
       Context.add(

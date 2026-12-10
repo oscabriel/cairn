@@ -1,5 +1,7 @@
 import { HTML_PREVIEW_TOOL } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
+import type { DoneWhenCheck, HarnessNote } from "@cairn/domain/Ports";
+import type { RunFailureClass, RunOutcome } from "@cairn/domain/Types";
 import { AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { Option, Schema } from "effect";
@@ -18,7 +20,12 @@ import {
   toolSummary,
   traceSegments,
 } from "./ToolPresentation.ts";
-import type { DiffStat, ToolKind, TraceSegment } from "./ToolPresentation.ts";
+import type {
+  ChildTitles,
+  DiffStat,
+  ToolKind,
+  TraceSegment,
+} from "./ToolPresentation.ts";
 import { parseTranscriptItems } from "./TranscriptParse.ts";
 import type {
   AssistantPart,
@@ -74,6 +81,16 @@ export interface SubagentChild {
   readonly word: string;
   readonly tone: Tone;
   readonly spawnedAtMs: Option.Option<number>;
+}
+
+export interface SubagentNoteLine {
+  readonly kind: "settlement" | "question";
+  readonly childThreadId: string;
+  readonly title: string;
+  readonly word: string;
+  readonly tone: Tone;
+  readonly facts: ReadonlyArray<string>;
+  readonly body: string;
 }
 
 export const OutboxEntry = Schema.Struct({
@@ -177,6 +194,11 @@ export type TimelineRow =
       readonly kind: "notice" | "note" | "other";
       readonly text: string;
     })
+  | (RowBase & {
+      readonly _tag: "SubagentNote";
+      readonly note: SubagentNoteLine;
+      readonly timestampMs: Option.Option<number>;
+    })
   | (RowBase & { readonly _tag: "Approval"; readonly line: ApprovalLine })
   | (RowBase & {
       readonly _tag: "Outbox";
@@ -223,11 +245,14 @@ type Unit =
       readonly entry: Extract<ParsedEntry, { readonly _tag: "Divider" }>;
     };
 
+type TurnOpener = Extract<
+  ParsedEntry,
+  { readonly _tag: "User" | "BrainInput" | "Note" }
+>;
+
 interface Turn {
   readonly key: string;
-  readonly opener: Option.Option<
-    Extract<ParsedEntry, { readonly _tag: "User" | "BrainInput" }>
-  >;
+  readonly opener: Option.Option<TurnOpener>;
   readonly entries: ReadonlyArray<ParsedEntry>;
 }
 
@@ -240,6 +265,10 @@ const base = (
   groupKey: Option.Option<string> = NO_KEY
 ): RowBase => ({ key, turnKey, groupKey, searchText });
 
+const endsRun = (entry: ParsedEntry | undefined): boolean =>
+  entry?._tag === "Assistant" &&
+  Option.exists(entry.stopReason, (reason) => reason !== "toolUse");
+
 const turnsOf = (entries: ReadonlyArray<ParsedEntry>): ReadonlyArray<Turn> => {
   const turns: Array<{
     key: string;
@@ -248,20 +277,22 @@ const turnsOf = (entries: ReadonlyArray<ParsedEntry>): ReadonlyArray<Turn> => {
   }> = [];
 
   for (const entry of entries) {
-    if (entry._tag === "User" || entry._tag === "BrainInput") {
-      turns.push({ key: entry.key, opener: Option.some(entry), entries: [] });
-    } else {
-      const last = turns.at(-1);
+    const last = turns.at(-1);
 
-      if (last === undefined) {
-        turns.push({
-          key: `lead:${entry.key}`,
-          opener: Option.none(),
-          entries: [entry],
-        });
-      } else {
-        last.entries.push(entry);
-      }
+    if (
+      entry._tag === "User" ||
+      entry._tag === "BrainInput" ||
+      (entry._tag === "Note" && endsRun(last?.entries.at(-1)))
+    ) {
+      turns.push({ key: entry.key, opener: Option.some(entry), entries: [] });
+    } else if (last === undefined) {
+      turns.push({
+        key: `lead:${entry.key}`,
+        opener: Option.none(),
+        entries: [entry],
+      });
+    } else {
+      last.entries.push(entry);
     }
   }
 
@@ -294,7 +325,18 @@ interface WorkInputs {
   readonly active: boolean;
   readonly stopped: boolean;
   readonly live: LiveText;
+  readonly childTitles: ChildTitles;
 }
+
+const childTitlesOf =
+  (children: ReadonlyArray<SubagentChild>): ChildTitles =>
+  (threadId) =>
+    Option.map(
+      Option.fromUndefinedOr(
+        children.find((child) => child.threadId === threadId)
+      ),
+      (child) => child.title
+    );
 
 const toolWork = (
   part: Extract<AssistantPart, { readonly _tag: "ToolCall" }>,
@@ -320,6 +362,7 @@ const toolWork = (
   const settled = Option.map(result, (shown) => ({
     text: shown.text,
     isError: shown.isError,
+    delegation: shown.delegation,
   }));
 
   return {
@@ -341,7 +384,13 @@ const toolWork = (
       truncated: shown.truncated,
     })),
     status,
-    summary: toolSummary(part.name, part.args, settled, status === "running"),
+    summary: toolSummary(
+      part.name,
+      part.args,
+      settled,
+      status === "running",
+      inputs.childTitles
+    ),
     durationMs: Option.flatMap(result, (shown) => shown.durationMs),
     diffStat: editDiffStat(part.name, part.args),
     liveOutput,
@@ -349,7 +398,8 @@ const toolWork = (
 };
 
 const orphanWork = (
-  entry: Extract<ParsedEntry, { readonly _tag: "ToolResult" }>
+  entry: Extract<ParsedEntry, { readonly _tag: "ToolResult" }>,
+  childTitles: ChildTitles
 ): WorkItem => ({
   key: `work:${entry.callId === "" ? entry.key : entry.callId}`,
   kind: toolKindOf(entry.toolName),
@@ -372,8 +422,13 @@ const orphanWork = (
   summary: toolSummary(
     entry.toolName,
     {},
-    Option.some({ text: entry.text, isError: entry.isError }),
-    false
+    Option.some({
+      text: entry.text,
+      isError: entry.isError,
+      delegation: entry.delegation,
+    }),
+    false,
+    childTitles
   ),
   durationMs: entry.durationMs,
   diffStat: Option.none(),
@@ -444,7 +499,10 @@ const unitsOf = (turn: Turn, inputs: WorkInputs): ReadonlyArray<Unit> => {
       }
     } else if (entry._tag === "ToolResult") {
       if (!calls.has(entry.callId)) {
-        units.push({ _tag: "Work", item: orphanWork(entry) });
+        units.push({
+          _tag: "Work",
+          item: orphanWork(entry, inputs.childTitles),
+        });
       }
     } else if (entry._tag === "Divider") {
       units.push({ _tag: "Divider", entry });
@@ -600,7 +658,7 @@ const unitRows = (
       });
     } else {
       flush();
-      rows.push(noticeRow(unit.entry, turnKey));
+      rows.push(noticeRow(unit.entry, turnKey, context.children));
     }
   }
 
@@ -629,10 +687,125 @@ const stampOf = (entry: ParsedEntry): Option.Option<number> => {
     : Option.none();
 };
 
+const FAILURE_WORDS: Readonly<Partial<Record<RunFailureClass, string>>> = {
+  usage_limit: "usage limit",
+  provider_error: "provider error",
+  transport_error: "connection error",
+  brain_restart: "brain restarted",
+};
+
+const CHECK_WORDS: Readonly<Record<DoneWhenCheck["status"], string>> = {
+  met: "done-when met",
+  not_met: "done-when not met",
+  not_run: "done-when not run",
+};
+
+const OUTCOME_LOOK: Readonly<
+  Record<RunOutcome, { readonly word: string; readonly tone: Tone }>
+> = {
+  completed: { word: "finished", tone: "done" },
+  failed: { word: "failed", tone: "failed" },
+  stopped: { word: "stopped", tone: "neutral" },
+};
+
+const paragraphs = (parts: ReadonlyArray<Option.Option<string>>): string =>
+  parts
+    .flatMap(Option.toArray)
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join("\n\n");
+
+const subagentNoteOf = (
+  note: HarnessNote,
+  childTitles: ChildTitles
+): Option.Option<SubagentNoteLine> => {
+  if (note._tag === "BudgetNotice") {
+    return Option.none();
+  }
+
+  const title = Option.getOrElse(
+    Option.orElse(note.title, () => childTitles(note.childThreadId)),
+    () => "Subagent"
+  );
+
+  if (note._tag === "Question") {
+    return Option.some({
+      kind: "question",
+      childThreadId: note.childThreadId,
+      title,
+      word: "asks",
+      tone: "waiting",
+      facts: [],
+      body: paragraphs([
+        Option.some(note.question),
+        note.options.length === 0
+          ? Option.none()
+          : Option.some(`Choices: ${note.options.join(" · ")}`),
+      ]),
+    });
+  }
+
+  const look = OUTCOME_LOOK[note.outcome];
+  const failure = Option.flatMap(note.errorClass, (errorClass) =>
+    Option.fromUndefinedOr(FAILURE_WORDS[errorClass])
+  );
+  const check = Option.map(note.check, (shown) => CHECK_WORDS[shown.status]);
+  const reported = Option.flatMap(note.summary, (summary) =>
+    Option.filter(summary.status, (status) => status !== "done")
+  );
+  const facts = [
+    ...Option.toArray(failure),
+    ...Option.toArray(check),
+    ...Option.toArray(reported),
+    ...(Option.exists(note.summary, (summary) => summary.truncated)
+      ? ["summary cut short"]
+      : []),
+    ...(note.wakesPaused ? ["wakes paused"] : []),
+  ];
+  const checkDetail = Option.flatMap(note.check, (shown) =>
+    shown.status === "met"
+      ? Option.none()
+      : Option.map(shown.detail, (detail) => `Done-when: ${detail}`)
+  );
+
+  return Option.some({
+    kind: "settlement",
+    childThreadId: note.childThreadId,
+    title,
+    word: look.word,
+    tone: look.tone,
+    facts,
+    body: paragraphs([
+      note.errorDetail,
+      Option.map(note.summary, (summary) => summary.text),
+      checkDetail,
+    ]),
+  });
+};
+
+const noteLineText = (line: SubagentNoteLine): string =>
+  [[line.title, line.word, ...line.facts].join(" · "), line.body].join("\n");
+
 const noticeRow = (
   entry: ParsedEntry,
-  turnKey: Option.Option<string>
+  turnKey: Option.Option<string>,
+  children: ReadonlyArray<SubagentChild>
 ): TimelineRow => {
+  if (entry._tag === "Note") {
+    const line = Option.flatMap(entry.note, (note) =>
+      subagentNoteOf(note, childTitlesOf(children))
+    );
+
+    if (Option.isSome(line)) {
+      return {
+        ...base(entry.key, noteLineText(line.value), turnKey),
+        _tag: "SubagentNote",
+        note: line.value,
+        timestampMs: entry.timestampMs,
+      };
+    }
+  }
+
   const text = entry._tag === "Assistant" ? "" : entry.text;
   const kind = NOTICE_KIND[entry._tag] ?? "other";
 
@@ -689,11 +862,18 @@ const wasStopped = (turn: Turn): boolean => {
   );
 };
 
-const openerRows = (turn: Turn): ReadonlyArray<TimelineRow> =>
+const openerRows = (
+  turn: Turn,
+  children: ReadonlyArray<SubagentChild>
+): ReadonlyArray<TimelineRow> =>
   Option.match(turn.opener, {
     onNone: () => [],
-    onSome: (opener): ReadonlyArray<TimelineRow> =>
-      opener._tag === "User"
+    onSome: (opener): ReadonlyArray<TimelineRow> => {
+      if (opener._tag === "Note") {
+        return [noticeRow(opener, NO_KEY, children)];
+      }
+
+      return opener._tag === "User"
         ? [
             {
               ...base(opener.key, opener.text),
@@ -716,7 +896,8 @@ const openerRows = (turn: Turn): ReadonlyArray<TimelineRow> =>
               text: opener.text,
               timestampMs: opener.timestampMs,
             },
-          ],
+          ];
+    },
   });
 
 const isPreview = (item: WorkItem): boolean =>
@@ -889,6 +1070,7 @@ const turnRows = (
     active,
     stopped: stoppedNow,
     live: context.live,
+    childTitles: childTitlesOf(context.children),
   });
   const items = units.flatMap((unit) =>
     unit._tag === "Work" ? [unit.item] : []
@@ -896,7 +1078,7 @@ const turnRows = (
   const shownItems = items.filter((item) => visible(item, context.visibility));
   const terminal = active ? Option.none() : terminalOf(units);
   const terminalKey = Option.map(terminal, (unit) => unit.key);
-  const head = openerRows(turn);
+  const head = openerRows(turn, context.children);
   const tail = Option.match(terminal, {
     onNone: (): ReadonlyArray<TimelineRow> => [],
     onSome: (unit) => [assistantRow(unit, true, NO_KEY)],

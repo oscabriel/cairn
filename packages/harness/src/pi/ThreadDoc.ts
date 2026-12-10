@@ -1,41 +1,32 @@
-import { ThreadId } from "@cairn/domain/Ids";
+import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import type { ConversationSpec } from "@cairn/domain/Ports";
 import {
   DEFAULT_PERMISSIONS,
   PermissionMode,
+  ThreadRole,
+  Title,
   ToolName,
 } from "@cairn/domain/Types";
 import type { Permissions } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc } from "@earendil-works/pi-durable";
 import type {
   ConversationId,
   DocumentReader,
   JsonObject,
 } from "@earendil-works/pi-durable";
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 
 export type ThreadDocState = JsonObject & {
   threadId: string | null;
   permissions: { mode: string; allow: Array<string> };
+  role: string | null;
+  origin: string | null;
+  projectTitle: string | null;
 };
 
-export const THREAD_DOC_KIND = "cairn.thread";
-
-export const ThreadDoc = defineDoc<ThreadDocState>({
-  kind: THREAD_DOC_KIND,
-  version: 1,
-  scope: "conversation",
-  history: "latest",
-  fork: "initial",
-  initial: () => ({
-    threadId: null,
-    permissions: {
-      mode: DEFAULT_PERMISSIONS.mode,
-      allow: [...DEFAULT_PERMISSIONS.allow],
-    },
-  }),
-  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 32,
-});
+export const THREAD_DOC_VERSION = 2;
 
 const StoredPermissions = Schema.Struct({
   mode: PermissionMode,
@@ -46,17 +37,34 @@ const decodePermissions = Schema.decodeUnknownOption(StoredPermissions);
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
-export const threadStateOf = (
-  threadId: ThreadId,
-  permissions: Permissions
-): ThreadDocState => ({
-  threadId,
-  permissions: { mode: permissions.mode, allow: [...permissions.allow] },
+const decodeRole = Schema.decodeUnknownOption(ThreadRole);
+
+const decodeOrigin = Schema.decodeUnknownOption(BrainId);
+
+const decodeTitle = Schema.decodeUnknownOption(Title);
+
+export type ThreadDocSpec = Pick<
+  ConversationSpec,
+  "threadId" | "permissions" | "role" | "origin" | "projectTitle"
+>;
+
+export const threadStateOf = (spec: ThreadDocSpec): ThreadDocState => ({
+  threadId: spec.threadId,
+  permissions: {
+    mode: spec.permissions.mode,
+    allow: [...spec.permissions.allow],
+  },
+  role: spec.role,
+  origin: Option.getOrNull(spec.origin),
+  projectTitle: Option.getOrNull(spec.projectTitle),
 });
 
 export interface ThreadBinding {
   readonly threadId: Option.Option<ThreadId>;
   readonly permissions: Permissions;
+  readonly role: Option.Option<ThreadRole>;
+  readonly origin: Option.Option<BrainId>;
+  readonly projectTitle: Option.Option<Title>;
 }
 
 export const FAIL_CLOSED_PERMISSIONS: Permissions = {
@@ -64,11 +72,62 @@ export const FAIL_CLOSED_PERMISSIONS: Permissions = {
   allow: [],
 };
 
+const storedString = (value: JsonValue | undefined): string | null =>
+  Predicate.isString(value) ? value : null;
+
+export const migrateThreadDoc = (
+  value: JsonObject,
+  fromVersion: number
+): ThreadDocState => ({
+  threadId: storedString(value.threadId),
+  permissions: Option.match(decodePermissions(value.permissions), {
+    onNone: () => ({ mode: FAIL_CLOSED_PERMISSIONS.mode, allow: [] }),
+    onSome: (permissions) => ({
+      mode: permissions.mode,
+      allow: [...permissions.allow],
+    }),
+  }),
+  role: fromVersion >= 2 ? storedString(value.role) : null,
+  origin: fromVersion >= 2 ? storedString(value.origin) : null,
+  projectTitle: fromVersion >= 2 ? storedString(value.projectTitle) : null,
+});
+
+export const THREAD_DOC_KIND = "cairn.thread";
+
+export const ThreadDoc = defineDoc<ThreadDocState>({
+  kind: THREAD_DOC_KIND,
+  version: THREAD_DOC_VERSION,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({
+    threadId: null,
+    permissions: {
+      mode: DEFAULT_PERMISSIONS.mode,
+      allow: [...DEFAULT_PERMISSIONS.allow],
+    },
+    role: null,
+    origin: null,
+    projectTitle: null,
+  }),
+  migrate: migrateThreadDoc,
+  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 32,
+});
+
 export const bindingOf = (
   state: Readonly<ThreadDocState> | undefined
 ): ThreadBinding => ({
   threadId: Option.flatMap(Option.fromUndefinedOr(state), (found) =>
     decodeThreadId(found.threadId)
+  ),
+  role: Option.flatMap(Option.fromUndefinedOr(state), (found) =>
+    decodeRole(found.role)
+  ),
+  origin: Option.flatMap(Option.fromUndefinedOr(state), (found) =>
+    decodeOrigin(found.origin)
+  ),
+  projectTitle: Option.flatMap(Option.fromUndefinedOr(state), (found) =>
+    decodeTitle(found.projectTitle)
   ),
   permissions:
     state === undefined

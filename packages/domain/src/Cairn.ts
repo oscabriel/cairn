@@ -27,6 +27,10 @@ import {
   ApplyModelChange,
   ApplyModelChangeLive,
 } from "./policies/ApplyModelChange.ts";
+import {
+  ApplyPermissionsChange,
+  ApplyPermissionsChangeLive,
+} from "./policies/ApplyPermissionsChange.ts";
 import { BriefExpiry, BriefExpiryLive } from "./policies/BriefExpiry.ts";
 import {
   DeleteDiscardedAttachment,
@@ -150,6 +154,7 @@ export class Cairn extends Domain.Model("Cairn", {
     SettleSubagentOnRunSettled,
     DeliverApprovalSignal,
     ApplyModelChange,
+    ApplyPermissionsChange,
     TrackLastUsedModel,
     ExecuteStop,
     ExecuteWorkflowStop,
@@ -172,6 +177,7 @@ export const CairnHandlers = Layer.mergeAll(
   SettleSubagentOnRunSettledLive,
   DeliverApprovalSignalLive,
   ApplyModelChangeLive,
+  ApplyPermissionsChangeLive,
   TrackLastUsedModelLive,
   ExecuteStopLive,
   ExecuteWorkflowStopLive,

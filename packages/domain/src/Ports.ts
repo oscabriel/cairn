@@ -90,6 +90,7 @@ export const HarnessOperation = Schema.Literals([
   "signal",
   "abort",
   "note",
+  "permissions",
 ]);
 
 export class HarnessFailed extends Schema.TaggedError<HarnessFailed>()(
@@ -123,6 +124,13 @@ export const ModelChoice = Schema.Struct({
 });
 
 export type ModelChoice = typeof ModelChoice.Type;
+
+export const PermissionsChoice = Schema.Struct({
+  threadId: ThreadId,
+  permissions: Permissions,
+});
+
+export type PermissionsChoice = typeof PermissionsChoice.Type;
 
 export const TurnKind = Schema.Literals(["initial", "follow_up"]);
 
@@ -267,6 +275,9 @@ export class PiHarnessPort extends Context.Service<
   {
     open(spec: ConversationSpec): Effect.Effect<void, HarnessFailed>;
     setModel(choice: ModelChoice): Effect.Effect<void, HarnessFailed>;
+    setPermissions(
+      choice: PermissionsChoice
+    ): Effect.Effect<void, HarnessFailed>;
     submitTurn(request: TurnRequest): Effect.Effect<void, HarnessFailed>;
     signalApproval(
       request: ApprovalSignalRequest

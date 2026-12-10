@@ -14,6 +14,7 @@ import type {
   DoneWhenCheck,
   ModelChoice,
   NoteDelivery,
+  PermissionsChoice,
   RequestId,
   RunOutcomeSummary,
   SettlementSummary,
@@ -34,6 +35,7 @@ import {
 } from "@cairn/domain/Types";
 import type {
   ModelSpec,
+  Permissions,
   PreparedAttachment,
   RunFailureClass,
   ThinkingLevel,
@@ -365,6 +367,20 @@ const writeThreadDoc = (
   thread.role = state.role;
   thread.origin = state.origin;
   thread.projectTitle = state.projectTitle;
+};
+
+const writePermissions = (
+  thread: ThreadDocState,
+  permissions: Permissions
+): void => {
+  const kept = thread.permissions.allow.filter(
+    (tool) => !permissions.allow.includes(tool)
+  );
+
+  thread.permissions = {
+    mode: permissions.mode,
+    allow: [...permissions.allow, ...kept],
+  };
 };
 
 const HIDDEN_TOOLS: Readonly<Record<ThreadRole, ReadonlyArray<string>>> = {
@@ -938,6 +954,9 @@ export class PiHarness extends Context.Service<
       runId: RunId
     ): Effect.Effect<RunOutcomeSummary, ThreadNotOpen | PiDurableError>;
     setModel(choice: ModelChoice): Effect.Effect<void, PiHarnessError>;
+    setPermissions(
+      choice: PermissionsChoice
+    ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
     submitTurn(
       request: TurnRequest
     ): Effect.Effect<
@@ -1195,6 +1214,21 @@ export class PiHarness extends Context.Service<
 
         yield* durable("set-model", async (context) => {
           await handle.configure(modelChange(chosen), context);
+        });
+      });
+
+      const setPermissions = Effect.fn("PiHarness.setPermissions")(function* (
+        choice: PermissionsChoice
+      ) {
+        const conversationId = yield* conversationOf(choice.threadId);
+
+        yield* durable("set-permissions", async (context) => {
+          await harness.commit(async (tx) => {
+            writePermissions(
+              await tx.doc(ThreadDoc, conversationId),
+              choice.permissions
+            );
+          }, context);
         });
       });
 
@@ -1712,6 +1746,7 @@ export class PiHarness extends Context.Service<
         primeModels: models.prime,
         createConversation,
         setModel,
+        setPermissions,
         conversationOf,
         rebindRole,
         readOutcome,
@@ -1781,6 +1816,10 @@ export class PiHarness extends Context.Service<
           pi
             .setModel(choice)
             .pipe(Effect.mapError(failedWith(choice.threadId, "model"))),
+        setPermissions: (choice) =>
+          pi
+            .setPermissions(choice)
+            .pipe(Effect.mapError(failedWith(choice.threadId, "permissions"))),
         submitTurn: (request) =>
           pi
             .submitTurn(request)

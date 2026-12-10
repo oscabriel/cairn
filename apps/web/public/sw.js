@@ -50,18 +50,34 @@ const showBadge = async (count) => {
   } catch {}
 };
 
-const threadShownAt = (url) => {
-  try {
-    const segments = new URL(url).pathname
-      .split("/")
-      .filter((segment) => segment !== "")
-      .map((segment) => decodeURIComponent(segment));
+const SHOWN_ANSWER_MILLIS = 1000;
 
-    return segments.length === 4 && segments[0] === "b" && segments[2] === "t"
-      ? segments[3]
-      : "";
+const threadShownBy = async (client) => {
+  const reply = Promise.withResolvers();
+  const channel = new MessageChannel();
+
+  const timer = setTimeout(() => {
+    reply.resolve("");
+  }, SHOWN_ANSWER_MILLIS);
+
+  channel.port1.addEventListener("message", (event) => {
+    reply.resolve(
+      event.data && typeof event.data.threadId === "string"
+        ? event.data.threadId
+        : ""
+    );
+  });
+  channel.port1.start();
+
+  try {
+    client.postMessage({ type: "shown" }, [channel.port2]);
+
+    return await reply.promise;
   } catch {
     return "";
+  } finally {
+    clearTimeout(timer);
+    channel.port1.close();
   }
 };
 
@@ -76,12 +92,16 @@ const isWatched = async (threadIds) => {
       includeUncontrolled: true,
     });
 
-    return windows.some(
-      (client) =>
-        client.focused === true &&
-        client.visibilityState === "visible" &&
-        threadIds.includes(threadShownAt(client.url))
+    const shown = await Promise.all(
+      windows
+        .filter(
+          (client) =>
+            client.focused === true && client.visibilityState === "visible"
+        )
+        .map(threadShownBy)
     );
+
+    return shown.some((threadId) => threadIds.includes(threadId));
   } catch {
     return false;
   }

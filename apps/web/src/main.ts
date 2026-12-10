@@ -11,6 +11,7 @@ import { ClientSettings } from "./domain/ClientSettings.ts";
 import { DraftStore } from "./domain/DraftStore.ts";
 import { Navigation } from "./domain/Navigation.ts";
 import { PushRegistrar } from "./domain/PushRegistrar.ts";
+import { parseRoute } from "./domain/Route.ts";
 import { BrainHttp } from "./queries/BrainHttp.ts";
 
 class MountPointMissing extends Schema.TaggedError<MountPointMissing>()(
@@ -48,6 +49,9 @@ const ServiceWorker = Layer.effectDiscard(
       Stream.runForEach((path) => navigation.push(path)),
       Effect.forkScoped
     );
+    yield* registrar
+      .answerShownThread(Effect.map(navigation.current, parseRoute))
+      .pipe(Effect.forkScoped);
   })
 );
 

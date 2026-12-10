@@ -1,6 +1,8 @@
+import { ThreadId } from "@cairn/domain/Ids";
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
 
 import { PushSubscription } from "../queries/BrainWire.ts";
+import type { Route } from "./Route.ts";
 
 export const PushProblem = Schema.Literals(["unsupported", "denied", "failed"]);
 
@@ -28,6 +30,33 @@ export const openPathOf = (data: unknown): Option.Option<string> =>
     (url) => url.startsWith("/") && !url.startsWith("//")
   );
 
+export const ShownQuestion = Schema.Struct({
+  type: Schema.Literal("shown"),
+});
+
+const decodeShownQuestion = Schema.decodeUnknownOption(ShownQuestion);
+
+export const ShownAnswer = Schema.Struct({
+  type: Schema.Literal("shown"),
+  threadId: Schema.OptionFromOptionalKey(ThreadId),
+});
+
+export type ShownAnswer = typeof ShownAnswer.Encoded;
+
+const encodeShownAnswer = Schema.encodeSync(ShownAnswer);
+
+export const shownAnswerOf = (
+  question: unknown,
+  route: Route
+): Option.Option<ShownAnswer> =>
+  Option.map(decodeShownQuestion(question), () =>
+    encodeShownAnswer({
+      type: "shown",
+      threadId:
+        route._tag === "Thread" ? Option.some(route.threadId) : Option.none(),
+    })
+  );
+
 const hasServiceWorker = (): boolean =>
   "navigator" in globalThis && "serviceWorker" in globalThis.navigator;
 
@@ -39,6 +68,7 @@ export class PushRegistrar extends Context.Service<
     ): Effect.Effect<PushSubscription, PushUnavailable>;
     readonly register: Effect.Effect<void, PushUnavailable>;
     readonly openRequests: Stream.Stream<string>;
+    answerShownThread(route: Effect.Effect<Route>): Effect.Effect<void>;
   }
 >()("cairn/web/domain/PushRegistrar") {
   static readonly layerBrowser = Layer.succeed(
@@ -67,6 +97,30 @@ export class PushRegistrar extends Context.Service<
             )
           : Stream.empty
       ),
+      answerShownThread: (route) =>
+        Stream.suspend(() =>
+          hasServiceWorker()
+            ? Stream.fromEventListener<MessageEvent>(
+                globalThis.navigator.serviceWorker,
+                "message"
+              )
+            : Stream.empty
+        ).pipe(
+          Stream.runForEach((event) =>
+            Effect.flatMap(route, (current) =>
+              Effect.sync(() => {
+                for (const answer of Option.toArray(
+                  shownAnswerOf(event.data, current)
+                )) {
+                  for (const port of event.ports) {
+                    port.postMessage(answer);
+                    port.close();
+                  }
+                }
+              })
+            )
+          )
+        ),
       subscribe: Effect.fn("PushRegistrar.subscribe")(function* (
         publicKey: string
       ) {

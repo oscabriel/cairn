@@ -32,6 +32,7 @@ export const DraftAttachmentStatus = Schema.Literals([
   "uploading",
   "ready",
   "failed",
+  "reattach",
 ]);
 
 export type DraftAttachmentStatus = typeof DraftAttachmentStatus.Type;
@@ -126,6 +127,25 @@ export const addedFiles = (
 
 export const leftOutNotice = (left: ReadonlyArray<string>): string =>
   `A message holds at most ${String(MAX_ATTACHMENTS_PER_MESSAGE)} attachments, so ${left.join(", ")} ${left.length === 1 ? "was" : "were"} left out.`;
+
+export const REATTACH_PROBLEM =
+  "The page reloaded before this file finished uploading. Remove it and attach it again.";
+
+export const reattachMarker = (
+  scope: string,
+  index: number,
+  name: string
+): DraftAttachment => ({
+  localId: localIdOf(scope, index),
+  name,
+  sizeBytes: 0,
+  image: false,
+  status: "reattach",
+  progress: 0,
+  ref: Option.none(),
+  problem: Option.some(REATTACH_PROBLEM),
+  retryable: false,
+});
 
 export const restoredAttachment = (
   scope: string,
@@ -226,6 +246,15 @@ export const withFailedRetrying = (
       : held
   );
 
+export const withRecoverableRetrying = (
+  attachments: ReadonlyArray<DraftAttachment>
+): ReadonlyArray<DraftAttachment> =>
+  attachments.map((held) =>
+    held.status === "failed" && held.retryable
+      ? { ...held, status: "uploading", progress: 0, problem: Option.none() }
+      : held
+  );
+
 const GONE_REASON: Readonly<Record<UnavailableAttachment["reason"], string>> = {
   missing:
     "The brain no longer holds this file. Remove it and attach it again.",
@@ -256,6 +285,20 @@ export const withUnavailable = (
 export const isBusy = (attachment: DraftAttachment): boolean =>
   attachment.status === "preparing" || attachment.status === "uploading";
 
+export const isHeldBack = (attachment: DraftAttachment): boolean =>
+  attachment.status === "reattach" ||
+  (attachment.status === "failed" && !attachment.retryable);
+
+export const isRecoverable = (attachment: DraftAttachment): boolean =>
+  attachment.status === "failed" && attachment.retryable;
+
+export const uploadingNames = (
+  attachments: ReadonlyArray<DraftAttachment>
+): ReadonlyArray<string> =>
+  attachments
+    .filter((held) => isBusy(held) || held.status === "reattach")
+    .map((held) => held.name);
+
 export const readyRefs = (
   attachments: ReadonlyArray<DraftAttachment>
 ): ReadonlyArray<AttachmentRef> =>
@@ -270,7 +313,9 @@ export const readyIds = (
 export const failedAttachments = (
   attachments: ReadonlyArray<DraftAttachment>
 ): ReadonlyArray<DraftAttachment> =>
-  attachments.filter((held) => held.status === "failed");
+  attachments.filter(
+    (held) => held.status === "failed" || held.status === "reattach"
+  );
 
 export const heldFailureText = (
   failed: ReadonlyArray<DraftAttachment>
@@ -300,6 +345,10 @@ const statusText = (attachment: DraftAttachment): string => {
 
   if (attachment.status === "uploading") {
     return `Uploading ${String(Math.round(attachment.progress * 100))}%`;
+  }
+
+  if (attachment.status === "reattach") {
+    return "Attach again";
   }
 
   return attachment.status === "failed" ? "Not uploaded" : "Ready";
@@ -431,7 +480,8 @@ const fileRow = <Msg>(
   attachment: DraftAttachment,
   handlers: TrayHandlers<Msg>
 ) => {
-  const failed = attachment.status === "failed";
+  const failed =
+    attachment.status === "failed" || attachment.status === "reattach";
   const kind = Option.match(attachment.ref, {
     onNone: () => "file",
     onSome: (ref) => ref.kind,
@@ -498,7 +548,9 @@ export const attachmentTray = <Msg>(
     .class("flex flex-wrap gap-2 px-1.5 pt-1.5 pb-1")
     .children(
       attachments.map((attachment) =>
-        attachment.image && attachment.status !== "failed"
+        attachment.image &&
+        attachment.status !== "failed" &&
+        attachment.status !== "reattach"
           ? imageTile(h, attachment, handlers)
           : fileRow(h, attachment, handlers)
       )

@@ -18,6 +18,11 @@ import { BrainHttp } from "../../queries/BrainHttp.ts";
 import type { BrainRequestFailed } from "../../queries/BrainHttp.ts";
 import { Refusal } from "../../queries/BrainWire.ts";
 import {
+  ConnectionSupervisor,
+  isLive,
+} from "../../queries/ConnectionSupervisor.ts";
+import type { Connections } from "../../queries/ConnectionSupervisor.ts";
+import {
   AttachmentRefused,
   fitAttachment,
   formatBytes,
@@ -148,6 +153,17 @@ interface Held {
   readonly preview: Option.Option<string>;
 }
 
+const liveIn = (connections: Connections, brainId: BrainId): boolean =>
+  Option.exists(Option.fromUndefinedOr(connections.get(brainId)), isLive);
+
+const cameBack = (
+  was: Option.Option<boolean>,
+  live: boolean
+): readonly [Option.Option<boolean>, ReadonlyArray<void>] => [
+  Option.some(live),
+  live && Option.contains(was, false) ? [undefined] : [],
+];
+
 export class AttachmentQueue extends Context.Service<
   AttachmentQueue,
   {
@@ -161,6 +177,7 @@ export class AttachmentQueue extends Context.Service<
     ): Stream.Stream<UploadStep, AttachmentRefused>;
     previewOf(localId: string): Effect.Effect<Option.Option<string>>;
     release(localIds: ReadonlyArray<string>): Effect.Effect<void>;
+    cameLive(brainId: BrainId): Stream.Stream<void>;
   }
 >()("cairn/web/features/thread/AttachmentQueue") {
   static readonly layerNoDeps = Layer.effect(
@@ -168,6 +185,7 @@ export class AttachmentQueue extends Context.Service<
     Effect.gen(function* () {
       const access = yield* BrainAccess;
       const http = yield* BrainHttp;
+      const supervisor = yield* ConnectionSupervisor;
       const held = new Map<string, Held>();
       const lanes = new Map<BrainId, Semaphore.Semaphore>();
 
@@ -343,7 +361,19 @@ export class AttachmentQueue extends Context.Service<
           }
         });
 
-      return AttachmentQueue.of({ stage, upload, previewOf, release });
+      const cameLive = (brainId: BrainId) =>
+        supervisor.changes.pipe(
+          Stream.map((connections) => liveIn(connections, brainId)),
+          Stream.mapAccum(() => Option.none<boolean>(), cameBack)
+        );
+
+      return AttachmentQueue.of({
+        stage,
+        upload,
+        previewOf,
+        release,
+        cameLive,
+      });
     })
   );
 }

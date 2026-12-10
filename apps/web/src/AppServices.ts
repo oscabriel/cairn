@@ -6,6 +6,7 @@ import {
   StageAttachment,
   UploadAttachment,
 } from "./features/thread/AttachmentQueue.ts";
+import { StashDraft, UnstashDraft } from "./features/thread/PromptStash.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import {
   BrowseFolders,
@@ -56,6 +57,8 @@ export const appCommands = Layer.mergeAll(
   CopyText.layer,
   ClearDraft.layer,
   CarryDraft.layer,
+  StashDraft.layer,
+  UnstashDraft.layer,
   ProbeBrain.layer,
   PairBrain.layer,
   SelectBrain.layer,

@@ -21,7 +21,7 @@ import {
 } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { Menu as KitMenu } from "effect/ui/kit";
 
 import {
@@ -29,11 +29,14 @@ import {
   SendShortcut,
 } from "../../domain/ClientSettings.ts";
 import {
-  Draft,
   DraftStore,
-  EMPTY_DRAFT,
-  parseStoredDraft,
-  storedDraftOf,
+  EMPTY_HELD,
+  HeldDraft,
+  heldKeyOf,
+  heldOfKey,
+  joinedDraft,
+  sameHeld,
+  StashEntry,
 } from "../../domain/DraftStore.ts";
 import {
   isSoftwareEnter,
@@ -98,6 +101,7 @@ import {
 } from "../models/ModelResolution.ts";
 import { threadKeys } from "../shell/ThreadKeys.ts";
 import {
+  AttachmentQueue,
   ReleaseAttachments,
   StageAttachment,
   StagedFile,
@@ -112,13 +116,18 @@ import {
   goneFailureText,
   heldFailureText,
   isBusy,
+  isHeldBack,
+  isRecoverable,
   leftOutNotice,
+  reattachMarker,
   readyIds,
   readyRefs,
   restoredAttachment,
+  uploadingNames,
   withFailedRetrying,
   withFailure,
   withProgress,
+  withRecoverableRetrying,
   withRetrying,
   withStaged,
   withUnavailable,
@@ -138,6 +147,22 @@ import {
 import type { ComposerMenu } from "./ComposerMenu.ts";
 import { composerTriggerOf, mayListCommands } from "./ComposerTrigger.ts";
 import type { ComposerTrigger } from "./ComposerTrigger.ts";
+import {
+  insertedText,
+  isPasteInlineChord,
+  lengthNoticeOf,
+  pastedFile,
+  pastesAsFile,
+} from "./LongPaste.ts";
+import {
+  isStashChord,
+  STASH_BUSY_TEXT,
+  STASH_EMPTY_TEXT,
+  STASH_GONE_TEXT,
+  StashDraft,
+  stashMenu,
+  UnstashDraft,
+} from "./PromptStash.ts";
 
 export const ComposerTarget = UiSchema.TaggedEnum({
   Thread: {
@@ -172,7 +197,20 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedChange: { reason: Schema.String },
   PressedSteer: {},
   RecalledHistory: { step: Schema.Finite },
-  LoadedDraft: { draft: Draft },
+  LoadedDraft: { held: HeldDraft },
+  ChangedDraftElsewhere: { held: HeldDraft },
+  ChangedFocus: { focused: Schema.Boolean },
+  CameBackLive: {},
+  PastedText: { text: Schema.String, file: Schema.instanceOf(File) },
+  ArmedInlinePaste: { start: Schema.Finite, end: Schema.Finite },
+  DisarmedInlinePaste: {},
+  PressedStash: {},
+  StashedDraft: { entry: StashEntry },
+  FailedStash: { reason: Schema.String },
+  ListedStash: { entries: Schema.Array(StashEntry) },
+  ChangedStashMenu: { open: Schema.Boolean, byKey: Schema.Boolean },
+  PickedStash: { id: Schema.String },
+  UnstashedDraft: { entry: Schema.Option(StashEntry) },
   AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   EnteredDrag: {},
   LeftDrag: {},
@@ -256,6 +294,15 @@ export const ComposerModel = Schema.Struct({
   pickerRequest: OpenRequest,
   modeMenuOpen: Schema.Boolean,
   modeMenuByKey: Schema.Boolean,
+  focused: Schema.Boolean,
+  loaded: HeldDraft,
+  inlinePaste: Schema.Option(
+    Schema.Struct({ start: Schema.Finite, end: Schema.Finite })
+  ),
+  stashed: Schema.Array(StashEntry),
+  stashMenuOpen: Schema.Boolean,
+  stashMenuByKey: Schema.Boolean,
+  stashNote: Schema.Option(Schema.String),
 });
 
 export type ComposerModel = typeof ComposerModel.Type;
@@ -604,9 +651,7 @@ const sendPlan = (
     };
   }
 
-  const kept = model.attachments.filter(
-    (held) => held.status === "failed" && !held.retryable
-  );
+  const kept = model.attachments.filter(isHeldBack);
 
   if (kept.length > 0) {
     return {
@@ -844,29 +889,73 @@ const discarded = (attachmentId: AttachmentId) =>
     })
   );
 
-const handleAddedFiles = ComposerDef.update("AddedFiles", ($, { files }) => {
-  if (files.length === 0 || $.model.inFlight) {
-    return $.evolve({ dragging: false });
+interface AddedPlan {
+  readonly model: ComposerModel;
+  readonly commands: ReadonlyArray<ReturnType<typeof stagedOf>>;
+}
+
+const addedPlan = (
+  props: ComposerProps,
+  model: ComposerModel,
+  files: ReadonlyArray<File>
+): AddedPlan => {
+  if (files.length === 0 || model.inFlight) {
+    return { model: { ...model, dragging: false }, commands: [] };
   }
 
   const added = addedFiles(
-    composerScope($.props.target),
-    $.model.attachments,
+    composerScope(props.target),
+    model.attachments,
     files,
-    $.model.nextAttachment
+    model.nextAttachment
   );
 
-  return $.evolve({
-    attachments: added.attachments,
-    nextAttachment: added.next,
-    dragging: false,
-    requestId: Option.none(),
-    error:
-      added.left.length > 0
-        ? Option.some(leftOutNotice(added.left))
-        : Option.none(),
-  }).run(...added.staged.map(({ file, localId }) => stagedOf(localId, file)));
+  return {
+    model: {
+      ...model,
+      attachments: added.attachments,
+      nextAttachment: added.next,
+      dragging: false,
+      requestId: Option.none(),
+      error:
+        added.left.length > 0
+          ? Option.some(leftOutNotice(added.left))
+          : Option.none(),
+    },
+    commands: added.staged.map(({ file, localId }) => stagedOf(localId, file)),
+  };
+};
+
+const handleAddedFiles = ComposerDef.update("AddedFiles", ($, { files }) => {
+  const plan = addedPlan($.props, $.model, files);
+
+  return $.set(plan.model).run(...plan.commands);
 });
+
+const handlePastedText = ComposerDef.update("PastedText", ($, { text, file }) =>
+  Option.match($.model.inlinePaste, {
+    onSome: (selection) => {
+      const inserted = insertedText($.model.draft, selection, text);
+
+      return $.evolve({
+        draft: inserted.text,
+        caret: inserted.caret,
+        inlinePaste: Option.none(),
+        historyIndex: -1,
+        requestId: $.model.inFlight ? $.model.requestId : Option.none(),
+      }).run(
+        HtmlCommand.select(MessageField, () => Component.noop, {
+          start: inserted.caret,
+        })
+      );
+    },
+    onNone: () => {
+      const plan = addedPlan($.props, $.model, [file]);
+
+      return $.set(plan.model).run(...plan.commands);
+    },
+  })
+);
 
 const handleStaged = ComposerDef.update(
   "StagedAttachment",
@@ -978,7 +1067,49 @@ const handleRemoveAttachment = ComposerDef.update(
   }
 );
 
-const handleLoadedDraft = ComposerDef.update("LoadedDraft", ($, { draft }) => {
+export const heldOf = (model: ComposerModel): HeldDraft => ({
+  draft: { text: model.draft, attachments: readyRefs(model.attachments) },
+  uploading: uploadingNames(model.attachments),
+});
+
+interface Restoring {
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+  readonly next: number;
+}
+
+const restoringOf = (
+  scope: string,
+  next: number,
+  held: HeldDraft
+): Restoring => {
+  const refs = held.draft.attachments.map((ref, index) =>
+    restoredAttachment(scope, next + index, ref)
+  );
+  const markers = held.uploading.map((name, index) =>
+    reattachMarker(scope, next + refs.length + index, name)
+  );
+
+  return {
+    attachments: [...refs, ...markers],
+    next: next + refs.length + markers.length,
+  };
+};
+
+const verifying = (brainId: BrainId, refs: ReadonlyArray<AttachmentRef>) =>
+  refs.length === 0
+    ? []
+    : [
+        VerifyDraftAttachments.make({
+          brainId,
+          attachments: refs.map((ref) => ref.id),
+        }).pipe(
+          Command.map((checks) =>
+            ComposerMessage.CheckedDraftAttachments({ checks })
+          )
+        ),
+      ];
+
+const handleLoadedDraft = ComposerDef.update("LoadedDraft", ($, { held }) => {
   if (
     $.model.restored ||
     $.model.draft !== "" ||
@@ -987,30 +1118,183 @@ const handleLoadedDraft = ComposerDef.update("LoadedDraft", ($, { draft }) => {
     return $.evolve({ restored: true });
   }
 
-  const scope = composerScope($.props.target);
-  const attachments = draft.attachments.map((ref, index) =>
-    restoredAttachment(scope, $.model.nextAttachment + index, ref)
+  const restoring = restoringOf(
+    composerScope($.props.target),
+    $.model.nextAttachment,
+    held
   );
-  const next = $.evolve({
-    draft: draft.text,
-    caret: draft.text.length,
-    restored: true,
-    attachments,
-    nextAttachment: $.model.nextAttachment + attachments.length,
-  });
 
-  return attachments.length === 0
-    ? next
-    : next.run(
-        VerifyDraftAttachments.make({
-          brainId: $.props.brainId,
-          attachments: draft.attachments.map((ref) => ref.id),
-        }).pipe(
-          Command.map((checks) =>
-            ComposerMessage.CheckedDraftAttachments({ checks })
-          )
-        )
-      );
+  return $.evolve({
+    draft: held.draft.text,
+    caret: held.draft.text.length,
+    restored: true,
+    attachments: restoring.attachments,
+    nextAttachment: restoring.next,
+    loaded: held,
+  }).run(...verifying($.props.brainId, held.draft.attachments));
+});
+
+export const takesDraftFromElsewhere = (
+  model: ComposerModel,
+  held: HeldDraft
+): boolean => {
+  const current = heldOf(model);
+
+  return (
+    model.restored &&
+    !model.inFlight &&
+    Option.isNone(model.error) &&
+    !model.attachments.some(isBusy) &&
+    !sameHeld(current, held) &&
+    (!model.focused || sameHeld(current, model.loaded))
+  );
+};
+
+const handleChangedElsewhere = ComposerDef.update(
+  "ChangedDraftElsewhere",
+  ($, { held }) => {
+    if (!takesDraftFromElsewhere($.model, held)) {
+      return $.model;
+    }
+
+    const restoring = restoringOf(
+      composerScope($.props.target),
+      $.model.nextAttachment,
+      held
+    );
+
+    return $.evolve({
+      draft: held.draft.text,
+      caret: held.draft.text.length,
+      attachments: restoring.attachments,
+      nextAttachment: restoring.next,
+      loaded: held,
+      historyIndex: -1,
+      requestId: Option.none(),
+      pendingSend: Option.none(),
+    }).run(
+      ...released($.model.attachments),
+      ...verifying($.props.brainId, held.draft.attachments)
+    );
+  }
+);
+
+const handleCameBackLive = ComposerDef.update("CameBackLive", ($) => {
+  const recovering = $.model.attachments.filter(isRecoverable);
+
+  if (recovering.length === 0) {
+    return $.model;
+  }
+
+  return $.evolve({
+    attachments: withRecoverableRetrying($.model.attachments),
+    error: Option.none(),
+  }).run(...recovering.map((held) => uploadOf($.props.brainId, held.localId)));
+});
+
+const handlePressedStash = ComposerDef.update("PressedStash", ($) => {
+  if ($.model.inFlight || !hasContent($.model)) {
+    return $.model;
+  }
+
+  if ($.model.attachments.some((held) => held.status !== "ready")) {
+    return $.evolve({ stashNote: Option.some(STASH_BUSY_TEXT) });
+  }
+
+  return $.evolve({ stashNote: Option.none() }).run(
+    StashDraft.make({
+      scope: composerScope($.props.target),
+      draft: {
+        text: $.model.draft,
+        attachments: readyRefs($.model.attachments),
+      },
+    }).pipe(
+      Command.match({
+        onSuccess: (entry) => ComposerMessage.StashedDraft({ entry }),
+        onFailure: (failed) =>
+          ComposerMessage.FailedStash({ reason: failed.message }),
+      })
+    )
+  );
+});
+
+const handleStashed = ComposerDef.update("StashedDraft", ($, { entry }) =>
+  $.model.draft !== entry.text || $.model.inFlight
+    ? $.model
+    : $.evolve({
+        draft: "",
+        caret: 0,
+        attachments: [],
+        historyIndex: -1,
+        requestId: Option.none(),
+        pendingSend: Option.none(),
+        error: Option.none(),
+        stashed: [
+          entry,
+          ...$.model.stashed.filter((held) => held.id !== entry.id),
+        ],
+      }).run(...released($.model.attachments))
+);
+
+const handleStashMenu = ComposerDef.update(
+  "ChangedStashMenu",
+  ($, { open, byKey }) =>
+    open && $.model.stashed.length === 0
+      ? $.evolve({
+          stashMenuOpen: false,
+          stashNote: byKey ? Option.some(STASH_EMPTY_TEXT) : Option.none(),
+        })
+      : $.evolve({
+          stashMenuOpen: open,
+          stashMenuByKey: open && byKey,
+          stashNote: Option.none(),
+        })
+);
+
+const handlePickedStash = ComposerDef.update("PickedStash", ($, { id }) =>
+  $.evolve({ stashMenuOpen: false }).run(
+    UnstashDraft.make({ id }).pipe(
+      Command.match({
+        onSuccess: (entry) => ComposerMessage.UnstashedDraft({ entry }),
+        onFailure: (failed) =>
+          ComposerMessage.FailedStash({ reason: failed.message }),
+      })
+    )
+  )
+);
+
+const handleUnstashed = ComposerDef.update("UnstashedDraft", ($, { entry }) => {
+  if (Option.isNone(entry)) {
+    return $.evolve({ stashNote: Option.some(STASH_GONE_TEXT) });
+  }
+
+  const current = {
+    text: $.model.draft,
+    attachments: readyRefs($.model.attachments),
+  };
+  const joined = joinedDraft(current, entry.value);
+  const known = new Set(current.attachments.map((ref) => ref.id));
+  const added = joined.attachments.filter((ref) => !known.has(ref.id));
+  const restoring = restoringOf(
+    composerScope($.props.target),
+    $.model.nextAttachment,
+    { draft: { text: "", attachments: added }, uploading: [] }
+  );
+  const text = $.model.draft.trim() === "" ? entry.value.text : joined.text;
+
+  return $.evolve({
+    draft: text,
+    caret: text.length,
+    attachments: [...$.model.attachments, ...restoring.attachments],
+    nextAttachment: restoring.next,
+    historyIndex: -1,
+    requestId: $.model.inFlight ? $.model.requestId : Option.none(),
+    stashNote: Option.none(),
+    stashed: $.model.stashed.filter((held) => held.id !== entry.value.id),
+  }).run(
+    HtmlCommand.focus(MessageField, () => Component.noop),
+    ...verifying($.props.brainId, added)
+  );
 });
 
 const handleChecked = ComposerDef.update(
@@ -1252,6 +1536,19 @@ export const sendKey =
     return key.shift ? undefined : sendMessage(context, mod);
   };
 
+export const stashKey = (
+  key: PressedKey & { readonly code: string; readonly alt: boolean },
+  hasDraft: boolean
+): ComposerMessage | undefined => {
+  if (key.composing || !isStashChord(key)) {
+    return undefined;
+  }
+
+  return hasDraft
+    ? ComposerMessage.PressedStash()
+    : ComposerMessage.ChangedStashMenu({ open: true, byKey: true });
+};
+
 export const recalledIndex = (
   count: number,
   index: number,
@@ -1314,16 +1611,74 @@ const draftLoad = (scope: string) =>
       Effect.gen(function* () {
         const drafts = yield* DraftStore;
 
-        return yield* drafts.load(held);
+        return yield* drafts.restore(held);
       })
     ).pipe(
       Stream.map((draft) =>
         ComposerMessage.LoadedDraft({
-          draft: Option.getOrElse(draft, () => EMPTY_DRAFT),
+          held: Option.getOrElse(draft, () => EMPTY_HELD),
         })
       )
     )
   );
+
+const draftChanges = (scope: string) =>
+  Subscription.make("draft-changes", scope, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const drafts = yield* DraftStore;
+
+        return drafts.changes(held);
+      })
+    ).pipe(
+      Stream.map((draft) =>
+        ComposerMessage.ChangedDraftElsewhere({ held: draft })
+      )
+    )
+  );
+
+const uploadRecovery = (brainId: BrainId) =>
+  Subscription.make("upload-recovery", brainId, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const queue = yield* AttachmentQueue;
+
+        return queue.cameLive(BrainId.make(held));
+      })
+    ).pipe(Stream.map(() => ComposerMessage.CameBackLive()))
+  );
+
+const promptStash = Subscription.make(
+  "prompt-stash",
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const drafts = yield* DraftStore;
+
+      return Stream.concat(
+        Stream.fromEffect(drafts.stashes),
+        drafts.stashChanges
+      );
+    })
+  ).pipe(Stream.map((entries) => ComposerMessage.ListedStash({ entries })))
+);
+
+const inlinePasteKeys = (model: ComposerModel) =>
+  HtmlSubscription.onDocument(
+    "keydown",
+    (key) =>
+      !key.composing && isPasteInlineChord(key)
+        ? ComposerMessage.ArmedInlinePaste({
+            start: key.selectionStart ?? model.caret,
+            end: key.selectionEnd ?? key.selectionStart ?? model.caret,
+          })
+        : undefined,
+    { capture: true }
+  );
+
+const inlinePasteRelease = HtmlSubscription.onDocument(
+  "keyup",
+  ComposerMessage.DisarmedInlinePaste()
+);
 
 const keyboardChanges = Subscription.make(
   "software-keyboard",
@@ -1348,23 +1703,14 @@ const pickerKeys = threadKeys<"composer", ComposerMessage>("composer", {
 const draftSave = (scope: string, model: ComposerModel) =>
   Subscription.make(
     "draft-save",
-    [
-      scope,
-      storedDraftOf({
-        text: model.draft,
-        attachments: readyRefs(model.attachments),
-      }),
-    ],
+    [scope, heldKeyOf(heldOf(model))],
     ([held, stored]) =>
       Stream.fromEffect(
         Effect.gen(function* () {
           const drafts = yield* DraftStore;
 
           yield* Effect.sleep(DRAFT_SAVE_DELAY);
-          yield* drafts.save(
-            held,
-            Option.getOrElse(parseStoredDraft(stored), () => EMPTY_DRAFT)
-          );
+          yield* drafts.keep(held, heldOfKey(stored));
         })
       ).pipe(Stream.drain)
   );
@@ -1764,6 +2110,13 @@ export const ComposerNoDeps = ComposerDef.make({
     pickerRequest: NO_OPEN_REQUEST,
     modeMenuOpen: false,
     modeMenuByKey: false,
+    focused: false,
+    loaded: EMPTY_HELD,
+    inlinePaste: Option.none(),
+    stashed: [],
+    stashMenuOpen: false,
+    stashMenuByKey: false,
+    stashNote: Option.none(),
   }),
   update: {
     UpdatedDraft: ($, { text, caret }) =>
@@ -1788,6 +2141,23 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedSteer: sendAs(true),
     RecalledHistory: handleRecall,
     LoadedDraft: handleLoadedDraft,
+    ChangedDraftElsewhere: handleChangedElsewhere,
+    ChangedFocus: ($, { focused }) => $.evolve({ focused }),
+    CameBackLive: handleCameBackLive,
+    PastedText: handlePastedText,
+    ArmedInlinePaste: ($, { start, end }) =>
+      $.evolve({ inlinePaste: Option.some({ start, end }) }),
+    DisarmedInlinePaste: ($) =>
+      Option.isSome($.model.inlinePaste)
+        ? $.evolve({ inlinePaste: Option.none() })
+        : $.model,
+    PressedStash: handlePressedStash,
+    StashedDraft: handleStashed,
+    FailedStash: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    ListedStash: ($, { entries }) => $.evolve({ stashed: entries }),
+    ChangedStashMenu: handleStashMenu,
+    PickedStash: handlePickedStash,
+    UnstashedDraft: handleUnstashed,
     AddedFiles: handleAddedFiles,
     EnteredDrag: ($) =>
       $.model.dragging ? $.model : $.evolve({ dragging: true }),
@@ -1831,6 +2201,12 @@ export const ComposerNoDeps = ComposerDef.make({
     return [
       draftLoad(scope),
       $.model.restored && draftSave(scope, $.model),
+      draftChanges(scope),
+      $.model.attachments.some(isRecoverable) &&
+        uploadRecovery($.props.brainId),
+      promptStash,
+      inlinePasteKeys($.model),
+      Option.isSome($.model.inlinePaste) && inlinePasteRelease,
       keyboardChanges,
       pickerKeys,
     ];
@@ -1869,6 +2245,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const onSendKey = sendKey(sendContext);
     const hasDraft = hasContent(model);
     const waiting = Option.isSome(model.pendingSend);
+    const lengthNotice = lengthNoticeOf(model.draft.trim().length);
 
     return h.form
       .attrs({ "data-slot": "composer", "aria-label": "Composer" })
@@ -1945,6 +2322,8 @@ export const ComposerNoDeps = ComposerDef.make({
               caret: selectionStart ?? value.length,
             })
           )
+          .on("focus", ComposerMessage.ChangedFocus({ focused: true }))
+          .on("blur", ComposerMessage.ChangedFocus({ focused: false }))
           .on(
             "keydown",
             (key) =>
@@ -1955,15 +2334,33 @@ export const ComposerNoDeps = ComposerDef.make({
                     model.draft,
                     model.historyIndex,
                     h.props.history.length
-                  )) ?? onSendKey(key),
+                  )) ??
+              stashKey(key, hasDraft) ??
+              onSendKey(key),
             { preventDefault: true }
           )
           .on(
             "paste",
-            ({ files }) =>
-              files.length > 0
-                ? ComposerMessage.AddedFiles({ files })
-                : undefined,
+            ({ files, text }) => {
+              if (files.length > 0) {
+                return ComposerMessage.AddedFiles({ files });
+              }
+
+              return pastesAsFile({
+                text,
+                draftLength: model.draft.length,
+                attachmentCount: model.attachments.length,
+                inFlight: model.inFlight,
+              })
+                ? ComposerMessage.PastedText({
+                    text,
+                    file: pastedFile(
+                      text,
+                      model.attachments.map((held) => held.name)
+                    ),
+                  })
+                : undefined;
+            },
             { preventDefault: true }
           ),
         h.div
@@ -1996,6 +2393,15 @@ export const ComposerNoDeps = ComposerDef.make({
                 open: model.modeMenuOpen,
                 byKey: model.modeMenuByKey,
               }),
+              stashMenu(h, {
+                scope,
+                entries: model.stashed,
+                open: model.stashMenuOpen,
+                byKey: model.stashMenuByKey,
+                onOpenChange: (open) =>
+                  ComposerMessage.ChangedStashMenu({ open, byKey: false }),
+                onPick: (id) => ComposerMessage.PickedStash({ id }),
+              }),
               h.span
                 .attr("data-slot", "workspace-label")
                 .class(
@@ -2024,6 +2430,20 @@ export const ComposerNoDeps = ComposerDef.make({
               followUp: h.props.followUp,
             })
           ),
+        Option.isSome(lengthNotice) &&
+          h.p
+            .attrs({ role: "status", "data-slot": "length-left" })
+            .class(
+              "px-2 pt-1",
+              lengthNotice.value.over ? "text-tone-failed" : "text-ink-3",
+              TYPE.small
+            )
+            .children(lengthNotice.value.text),
+        Option.isSome(model.stashNote) &&
+          h.p
+            .attrs({ role: "status", "data-slot": "stash-note" })
+            .class("px-2 pt-1 text-ink-2", TYPE.small)
+            .children(model.stashNote.value),
         needsModel &&
           choice.loaded &&
           Option.isNone(model.error) &&

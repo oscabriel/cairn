@@ -108,10 +108,20 @@ describe("FakeBrain routes", () => {
           fetchJson("POST", QUEUE_PATH, "attic-token")
         );
         const arrived = yield* held.arrived;
+        const otherMethod = yield* fetchJson("GET", QUEUE_PATH, "attic-token");
+        const otherPath = yield* fetchJson("POST", HISTORY_PATH, "attic-token");
 
         yield* Effect.repeat(Effect.yieldNow, { times: 50 });
 
         assert.strictEqual(arrived.path, QUEUE_PATH);
+        assert.deepStrictEqual(otherMethod, {
+          status: 404,
+          body: { code: "not_found" },
+        });
+        assert.deepStrictEqual(otherPath, {
+          status: 404,
+          body: { code: "not_found" },
+        });
         assert.isUndefined(reply.pollUnsafe());
 
         yield* held.release;

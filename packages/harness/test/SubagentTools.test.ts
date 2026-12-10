@@ -1167,7 +1167,10 @@ describe(SubagentTools, () => {
         const [request] = callsOf(yield* Ref.get(rig.fake.calls), "stop");
 
         assert.isFalse(stopped.isError);
-        assert.include(stopped.text, "Stopping subagent");
+        assert.strictEqual(
+          stopped.text,
+          `Stopping subagent "Read the parser" (${CHILD}). It settles as stopped, and its settlement note reaches this thread without waking it.`
+        );
         assert.deepStrictEqual(request?.reason, Option.some("superseded"));
         assert.isTrue(request?.commandId.startsWith("subagent-stop:"));
         assert.isTrue(

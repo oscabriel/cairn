@@ -1,6 +1,6 @@
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Logger, Option, Predicate, References, Schema } from "effect";
 
 import {
   RecordRunState,
@@ -119,6 +119,22 @@ const settlementsOf = (deliveries: ReadonlyArray<NoteDelivery>) =>
       : []
   );
 
+const withheldWakes = (logged: Array<unknown>) =>
+  Logger.layer(
+    [
+      Logger.make((options) => {
+        const annotations = options.fiber.getRef(
+          References.CurrentLogAnnotations
+        );
+
+        if (annotations.event === "subagent.wake_withheld") {
+          logged.push(annotations);
+        }
+      }),
+    ],
+    { mergeWithExisting: false }
+  );
+
 const storedEntries = (json: unknown): ReadonlyArray<[string, unknown]> =>
   Predicate.isObject(json) ? Object.entries(json) : [];
 
@@ -187,6 +203,7 @@ describe("a parent's subagent_stop", () => {
     () =>
       Effect.gen(function* () {
         const { story, ports } = cairnStory();
+        const logged: Array<unknown> = [];
 
         yield* story(
           asSystemActor,
@@ -196,7 +213,7 @@ describe("a parent's subagent_stop", () => {
           committed(child, stopOf(Option.some(T1)), new WakeHeld({})),
           Story.when(settled("stopped")),
           committed(child, runSettled(R1, "stopped", NO_SPEND))
-        ).pipe(withFrozenClock);
+        ).pipe(withFrozenClock, Effect.provide(withheldWakes(logged)));
 
         expect(
           settlementsOf(ports.callsOf("Note").map((call) => call.delivery))
@@ -205,6 +222,15 @@ describe("a parent's subagent_stop", () => {
             outcome: "stopped",
             parentStop: Option.some({ reason: Option.some(WRONG_TURN) }),
             wake: false,
+          },
+        ]);
+        expect(logged).toMatchObject([
+          {
+            event: "subagent.wake_withheld",
+            threadId: T1,
+            childThreadId: CHILD,
+            runId: R1,
+            reason: "parent_stop",
           },
         ]);
       })
@@ -258,6 +284,7 @@ describe("a parent's subagent_stop", () => {
     () =>
       Effect.gen(function* () {
         const { story, ports } = cairnStory();
+        const logged: Array<unknown> = [];
 
         yield* story(
           asSystemActor,
@@ -268,18 +295,19 @@ describe("a parent's subagent_stop", () => {
           Story.when(settled("stopped")),
           committed(child, runSettled(R1, "stopped", NO_SPEND)),
           committed(t1, autoWakeCounted(1))
-        ).pipe(withFrozenClock);
+        ).pipe(withFrozenClock, Effect.provide(withheldWakes(logged)));
 
         expect(
           settlementsOf(ports.callsOf("Note").map((call) => call.delivery))
         ).toStrictEqual([
           { outcome: "stopped", parentStop: Option.none(), wake: true },
         ]);
+        expect(logged).toStrictEqual([]);
       })
   );
 
   it.effect(
-    "leaves a child run for a peer brain's parent waking it when that peer stops it, since a peer's stop names no requester",
+    "sends the peer brain that stopped its child an unattributed settlement, since a peer's stop names no requester",
     () =>
       Effect.gen(function* () {
         const { story, ports } = cairnStory();

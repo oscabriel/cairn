@@ -327,6 +327,9 @@ const settlementOf = (fields: Record<string, unknown>) =>
     ...fields,
   });
 
+const stoppedWith = (parentStop: Record<string, unknown> | null) =>
+  noteText(settlementOf({ outcome: "stopped", parentStop }));
+
 const fullSettlement = settlementOf({
   outcome: "failed",
   errorClass: "provider_error",
@@ -1743,6 +1746,21 @@ describe(PiHarness, () => {
     assert.notInclude(text, "Wakes are paused");
     assert.include(bare, "Outcome: stopped");
     assert.include(bare, "It left no report and no final message.");
+  });
+
+  it("says this thread stopped the subagent and why, and that the note did not wake it", () => {
+    assert.deepStrictEqual(
+      [
+        stoppedWith({ reason: "It is rewriting the parser" }),
+        stoppedWith({ reason: null }),
+        stoppedWith(null),
+      ],
+      [
+        "Cairn note: a subagent settled.\nSubagent: thread thr_kid\nOutcome: stopped\nStopped by: this thread, with subagent_stop, so this note did not wake it\nReason: It is rewriting the parser\n\nIt left no report and no final message.",
+        "Cairn note: a subagent settled.\nSubagent: thread thr_kid\nOutcome: stopped\nStopped by: this thread, with subagent_stop, so this note did not wake it\n\nIt left no report and no final message.",
+        "Cairn note: a subagent settled.\nSubagent: thread thr_kid\nOutcome: stopped\n\nIt left no report and no final message.",
+      ]
+    );
   });
 
   it("writes a question note that names the approval to answer", () => {

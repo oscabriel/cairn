@@ -143,6 +143,19 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
         name: "decide-wake",
         success: Schema.Boolean,
         execute: Effect.gen(function* () {
+          if (Option.isSome(payload.parentStop)) {
+            return yield* Effect.logInfo("settlement wake withheld").pipe(
+              Effect.annotateLogs({
+                event: "subagent.wake_withheld",
+                threadId: payload.lineage.parentThreadId,
+                childThreadId: payload.childThreadId,
+                runId: payload.runId,
+                reason: "parent_stop",
+              }),
+              Effect.as(false)
+            );
+          }
+
           if (!childAllowsWake(payload) || Option.isSome(payload.origin)) {
             return childAllowsWake(payload);
           }

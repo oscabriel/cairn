@@ -1114,8 +1114,14 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             PageSignals(h, {
               key: `page-signals:${props.brainId}`,
               props: {
+                brainId: props.brainId,
                 route: props.route,
                 activeProject: Option.map(active, (row) => row.projectId),
+                openThread: shownThreadOf(
+                  props.route,
+                  active,
+                  model.heroLaunch
+                ),
                 sounds: props.clientSettings.sounds,
               },
             })

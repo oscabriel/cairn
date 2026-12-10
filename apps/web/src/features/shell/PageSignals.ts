@@ -1,4 +1,10 @@
-import { ApprovalId, BRAIN_KEY, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import {
+  ApprovalId,
+  BRAIN_KEY,
+  BrainId,
+  ProjectId,
+  ThreadId,
+} from "@cairn/domain/Ids";
 import type {
   ShellSidebar,
   SidebarThread,
@@ -201,20 +207,30 @@ export const chimesOf = (
   ];
 };
 
-export const chimeHeardHere = (
+const watches = (tab: TabPresence, chime: Chime): boolean =>
+  tab.visible &&
+  Option.exists(tab.threadId, (threadId) => chime.threadIds.includes(threadId));
+
+export const chimeKindHeardHere = (
   here: TabPresence,
   others: ReadonlyArray<TabPresence>,
-  threadIds: ReadonlyArray<ThreadId>
-): boolean => {
-  const watched = [here, ...others].some(
-    (tab) =>
-      tab.visible &&
-      Option.exists(tab.threadId, (threadId) => threadIds.includes(threadId))
-  );
+  chimes: ReadonlyArray<Chime>
+): Option.Option<ChimeKind> => {
+  const sameBrain = others.filter((tab) => tab.brainId === here.brainId);
   const heardElsewhere =
-    !here.visible && others.some((tab) => tab.visible && tab.chimes);
+    !here.visible && sameBrain.some((tab) => tab.visible && tab.chimes);
+  const unwatched = chimes.filter(
+    (chime) =>
+      !watches(here, chime) && !sameBrain.some((tab) => watches(tab, chime))
+  );
 
-  return !watched && !heardElsewhere;
+  if (heardElsewhere || unwatched.length === 0) {
+    return Option.none();
+  }
+
+  return Option.some(
+    unwatched.some((chime) => chime.kind === "asked") ? "asked" : "finished"
+  );
 };
 
 export const makeShowAttention = Effect.gen(function* () {
@@ -271,14 +287,13 @@ export class ArmChime extends Command.Service<ArmChime>()(
     Effect.gen(function* () {
       const browser = yield* BrowserSignals;
 
-      return ({ on }) => browser.armSound(on);
+      return ({ on }) => browser.armChime(on);
     })
   );
 }
 
 export const ChimeRequest = Schema.Struct({
-  kind: ChimeKind,
-  threadIds: Schema.Array(ThreadId),
+  chimes: Schema.Array(Chime),
   here: TabPresence,
 });
 
@@ -289,13 +304,13 @@ export const makePlayChime = Effect.gen(function* () {
   const lastChimeAt = yield* Ref.make(Option.none<number>());
 
   return Effect.fn("PlayChime.play")(function* ({
-    kind,
-    threadIds,
+    chimes,
     here,
   }: ChimeRequest) {
     const others = yield* browser.otherTabs;
+    const heard = chimeKindHeardHere(here, others, chimes);
 
-    if (!chimeHeardHere(here, others, threadIds)) {
+    if (Option.isNone(heard)) {
       return;
     }
 
@@ -307,7 +322,7 @@ export const makePlayChime = Effect.gen(function* () {
     );
 
     if (plays) {
-      yield* browser.playTone(kind);
+      yield* browser.playChime(heard.value);
     }
   });
 });
@@ -328,8 +343,10 @@ export const pageSignalCommands = Layer.mergeAll(
 );
 
 export const PageSignalsProps = Schema.Struct({
+  brainId: BrainId,
   route: Route,
   activeProject: Schema.Option(ProjectId),
+  openThread: Schema.Option(ThreadId),
   sounds: Sounds,
 });
 
@@ -376,9 +393,6 @@ const sidebarOf = (
 ): Option.Option<ShellSidebar> =>
   AsyncResult.isSuccess(result) ? result.value.state : Option.none();
 
-const shownThreadOf = (route: Route): Option.Option<ThreadId> =>
-  route._tag === "Thread" ? Option.some(route.threadId) : Option.none();
-
 export const notificationTagOf = (
   sidebar: Option.Option<ShellSidebar>,
   threadId: ThreadId
@@ -406,9 +420,10 @@ export const signalsOf = (
   props: PageSignalsProps,
   sidebar: Option.Option<ShellSidebar>
 ): readonly [PageSignalsModel, ReadonlyArray<SignalCommand>] => {
-  const shown = shownThreadOf(props.route);
+  const shown = props.openThread;
   const chimes = props.sounds === "on";
   const presence: TabPresence = {
+    brainId: props.brainId,
     visible: model.visible,
     threadId: shown,
     chimes,
@@ -439,15 +454,7 @@ export const signalsOf = (
       : [SharePresence.make({ presence })]),
     ...(model.armed === chimes ? [] : [ArmChime.make({ on: chimes })]),
     ...(chimes && heard.length > 0
-      ? [
-          PlayChime.make({
-            kind: heard.some((chime) => chime.kind === "asked")
-              ? "asked"
-              : "finished",
-            threadIds: heard.flatMap((chime) => chime.threadIds),
-            here: presence,
-          }),
-        ]
+      ? [PlayChime.make({ chimes: heard, here: presence })]
       : []),
   ];
 
@@ -511,7 +518,11 @@ export const PageSignalsNoDeps = PageSignalsDef.make({
     ),
     Subscription.make(
       "page-signals/page",
-      [formatRoute(props.route), props.sounds],
+      [
+        formatRoute(props.route),
+        Option.getOrElse(props.openThread, () => ""),
+        props.sounds,
+      ],
       () => Stream.make(PageSignalsMessage.ChangedPage())
     ),
   ],

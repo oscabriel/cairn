@@ -1621,7 +1621,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
           choiceGroup(
             h,
             "Sounds",
-            "A short tone when a thread finishes or asks for you while no tab on this device shows it",
+            "A short chime when a thread finishes or asks for you while no tab on this device shows it",
             SOUNDS,
             client.sounds,
             (sounds) => ({ sounds })

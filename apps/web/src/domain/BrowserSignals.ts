@@ -1,4 +1,4 @@
-import { ThreadId } from "@cairn/domain/Ids";
+import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import {
   Context,
   Effect,
@@ -19,6 +19,7 @@ export const ChimeKind = Schema.Literals(["finished", "asked"]);
 export type ChimeKind = typeof ChimeKind.Type;
 
 export const TabPresence = Schema.Struct({
+  brainId: BrainId,
   visible: Schema.Boolean,
   threadId: Schema.Option(ThreadId),
   chimes: Schema.Boolean,
@@ -29,6 +30,7 @@ export type TabPresence = typeof TabPresence.Type;
 const PresenceNote = Schema.Struct({
   type: Schema.Literal("presence"),
   tab: Schema.String,
+  brainId: BrainId,
   visible: Schema.Boolean,
   threadId: Schema.OptionFromNullOr(ThreadId),
   chimes: Schema.Boolean,
@@ -63,14 +65,14 @@ export class BrowserSignalFailed extends Schema.TaggedError<BrowserSignalFailed>
     operation: Schema.Literals([
       "showBadge",
       "closeNotifications",
-      "armSound",
-      "playTone",
+      "armChime",
+      "playChime",
     ]),
     cause: Schema.Defect(),
   }
 ) {}
 
-const TONE_NOTES: Record<ChimeKind, ReadonlyArray<number>> = {
+const CHIME_NOTES: Record<ChimeKind, ReadonlyArray<number>> = {
   finished: [783.99, 523.25],
   asked: [523.25, 783.99],
 };
@@ -83,10 +85,10 @@ const PEAK_GAIN = 0.12;
 
 const QUIET_GAIN = 0.0001;
 
-const toneOn = (context: AudioContext, kind: ChimeKind): void => {
+const chimeOn = (context: AudioContext, kind: ChimeKind): void => {
   const start = context.currentTime;
 
-  for (const [index, frequency] of TONE_NOTES[kind].entries()) {
+  for (const [index, frequency] of CHIME_NOTES[kind].entries()) {
     const at = start + index * NOTE_SPACING_SECONDS;
     const oscillator = context.createOscillator();
     const gain = context.createGain();
@@ -101,6 +103,8 @@ const toneOn = (context: AudioContext, kind: ChimeKind): void => {
     oscillator.stop(at + NOTE_SECONDS + 0.02);
   }
 };
+
+const GESTURE_EVENTS = ["pointerdown", "pointerup", "touchend", "keydown"];
 
 const hasAudio = (): boolean => "AudioContext" in globalThis;
 
@@ -123,23 +127,35 @@ export class BrowserSignals extends Context.Service<
     closeNotifications(tag: ThreadId): Effect.Effect<void>;
     sharePresence(presence: TabPresence): Effect.Effect<void>;
     readonly otherTabs: Effect.Effect<ReadonlyArray<TabPresence>>;
-    armSound(on: boolean): Effect.Effect<void>;
-    playTone(kind: ChimeKind): Effect.Effect<void>;
+    armChime(on: boolean): Effect.Effect<void>;
+    playChime(kind: ChimeKind): Effect.Effect<void>;
   }
 >()("cairn/web/domain/BrowserSignals") {
   static readonly layerBrowser = Layer.effect(
     BrowserSignals,
     Effect.gen(function* () {
       const tab = String(yield* Random.nextInt);
-      const own = yield* Ref.make<TabPresence>({
-        visible: true,
-        threadId: Option.none(),
-        chimes: false,
-      });
+      const own = yield* Ref.make(Option.none<TabPresence>());
       const others = yield* Ref.make<ReadonlyMap<string, TabPresence>>(
         new Map()
       );
       const audio = yield* Ref.make(Option.none<AudioContext>());
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const context of Option.toArray(Ref.getUnsafe(audio))) {
+            void context.close();
+          }
+        })
+      );
+
+      const resumeSuspended = () => {
+        for (const context of Option.toArray(Ref.getUnsafe(audio))) {
+          if (context.state === "suspended") {
+            void context.resume();
+          }
+        }
+      };
 
       const channel = yield* Effect.acquireRelease(
         Effect.sync(() =>
@@ -163,14 +179,18 @@ export class BrowserSignals extends Context.Service<
           }
         });
 
-      const postOwn = Effect.flatMap(Ref.get(own), (presence) =>
-        post({ type: "presence", tab, ...presence })
+      const postOwn = Effect.flatMap(Ref.get(own), (shared) =>
+        Option.match(shared, {
+          onNone: () => Effect.void,
+          onSome: (presence) => post({ type: "presence", tab, ...presence }),
+        })
       );
 
       const heard = (note: TabNote): Effect.Effect<void> => {
         if (note.type === "presence") {
           return Ref.update(others, (known) =>
             new Map(known).set(note.tab, {
+              brainId: note.brainId,
               visible: note.visible,
               threadId: note.threadId,
               chimes: note.chimes,
@@ -213,18 +233,10 @@ export class BrowserSignals extends Context.Service<
           Effect.forkScoped
         );
 
-        const resumeOnGesture = () => {
-          for (const context of Option.toArray(Ref.getUnsafe(audio))) {
-            if (context.state === "suspended") {
-              void context.resume();
-            }
-          }
-        };
-
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            for (const type of ["pointerdown", "keydown"]) {
-              globalThis.document.addEventListener(type, resumeOnGesture, {
+            for (const type of GESTURE_EVENTS) {
+              globalThis.document.addEventListener(type, resumeSuspended, {
                 capture: true,
                 passive: true,
               });
@@ -232,8 +244,8 @@ export class BrowserSignals extends Context.Service<
           }),
           () =>
             Effect.sync(() => {
-              for (const type of ["pointerdown", "keydown"]) {
-                globalThis.document.removeEventListener(type, resumeOnGesture, {
+              for (const type of GESTURE_EVENTS) {
+                globalThis.document.removeEventListener(type, resumeSuspended, {
                   capture: true,
                 });
               }
@@ -312,7 +324,7 @@ export class BrowserSignals extends Context.Service<
 
       const sharePresence = Effect.fn("BrowserSignals.sharePresence")(
         function* (presence: TabPresence) {
-          yield* Ref.set(own, presence);
+          yield* Ref.set(own, Option.some(presence));
           yield* postOwn;
         }
       );
@@ -321,7 +333,7 @@ export class BrowserSignals extends Context.Service<
         ...known.values(),
       ]);
 
-      const armSound = Effect.fn("BrowserSignals.armSound")(
+      const armChime = Effect.fn("BrowserSignals.armChime")(
         function* (on: boolean) {
           const current = yield* Ref.get(audio);
 
@@ -334,7 +346,7 @@ export class BrowserSignals extends Context.Service<
                   await context.close();
                 },
                 catch: (cause) =>
-                  new BrowserSignalFailed({ operation: "armSound", cause }),
+                  new BrowserSignalFailed({ operation: "armChime", cause }),
               });
             }
 
@@ -348,22 +360,16 @@ export class BrowserSignals extends Context.Service<
           const context = yield* Effect.try({
             try: () => new AudioContext(),
             catch: (cause) =>
-              new BrowserSignalFailed({ operation: "armSound", cause }),
+              new BrowserSignalFailed({ operation: "armChime", cause }),
           });
 
           yield* Ref.set(audio, Option.some(context));
-          yield* Effect.tryPromise({
-            try: async () => {
-              await context.resume();
-            },
-            catch: (cause) =>
-              new BrowserSignalFailed({ operation: "armSound", cause }),
-          });
+          yield* Effect.sync(resumeSuspended);
         },
         Effect.catchTag("BrowserSignalFailed", logFailure)
       );
 
-      const playTone = Effect.fn("BrowserSignals.playTone")(
+      const playChime = Effect.fn("BrowserSignals.playChime")(
         function* (kind: ChimeKind) {
           const context = yield* Ref.get(audio);
 
@@ -373,10 +379,10 @@ export class BrowserSignals extends Context.Service<
 
           yield* Effect.try({
             try: () => {
-              toneOn(context.value, kind);
+              chimeOn(context.value, kind);
             },
             catch: (cause) =>
-              new BrowserSignalFailed({ operation: "playTone", cause }),
+              new BrowserSignalFailed({ operation: "playChime", cause }),
           });
         },
         Effect.catchTag("BrowserSignalFailed", logFailure)
@@ -388,8 +394,8 @@ export class BrowserSignals extends Context.Service<
         closeNotifications,
         sharePresence,
         otherTabs,
-        armSound,
-        playTone,
+        armChime,
+        playChime,
       });
     })
   );

@@ -18,11 +18,10 @@ import {
 import type {
   RecordedRunStatus,
   ScheduledRunFailure,
-  ScheduledTaskId,
 } from "../aggregates/ScheduledTask.ts";
 import { Thread } from "../aggregates/Thread.ts";
 import type { ThreadRecord } from "../aggregates/Thread.ts";
-import type { ThreadId } from "../Ids.ts";
+import type { ScheduledTaskId, ThreadId } from "../Ids.ts";
 import { PiHarnessPort, RequestId } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import { policyRetry } from "./PolicyRetry.ts";

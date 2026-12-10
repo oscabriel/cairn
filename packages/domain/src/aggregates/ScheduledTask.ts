@@ -3,18 +3,12 @@ import { Cron, DateTime, Duration, Effect, Option, Schema } from "effect";
 
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandBrainWide } from "../CommandAccess.ts";
-import { ProjectId } from "../Ids.ts";
+import { ProjectId, ScheduledTaskId } from "../Ids.ts";
 import {
   BRIEF_TEXT_MAX_LENGTH,
   Title,
   TrimmedNonEmptyString,
 } from "../Types.ts";
-
-export const ScheduledTaskId = Schema.String.check(
-  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u)
-).pipe(Schema.brand("ScheduledTaskId"));
-
-export type ScheduledTaskId = typeof ScheduledTaskId.Type;
 
 export const SCHEDULED_PROMPT_MAX_LENGTH = BRIEF_TEXT_MAX_LENGTH - 1024;
 

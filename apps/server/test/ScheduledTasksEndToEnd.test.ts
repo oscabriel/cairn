@@ -1,8 +1,12 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
-import { ScheduledTaskId } from "@cairn/domain/aggregates/ScheduledTask";
-import { BRAIN_KEY, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import {
+  BRAIN_KEY,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@cairn/domain/Ids";
 import {
   scheduledPromptText,
   scheduledRequestIdOf,

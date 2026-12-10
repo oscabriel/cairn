@@ -105,7 +105,7 @@ const NAMES_A_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//iu;
 
 const IPV4_HOST = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
 
-const isLoopbackHost = (hostname: string): boolean =>
+export const isLoopbackHost = (hostname: string): boolean =>
   hostname === "localhost" ||
   hostname.endsWith(".localhost") ||
   hostname === "127.0.0.1" ||

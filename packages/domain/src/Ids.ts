@@ -52,6 +52,10 @@ export const AttachmentId = OpaqueId.pipe(Schema.brand("AttachmentId"));
 
 export type AttachmentId = typeof AttachmentId.Type;
 
+export const ScheduledTaskId = OpaqueId.pipe(Schema.brand("ScheduledTaskId"));
+
+export type ScheduledTaskId = typeof ScheduledTaskId.Type;
+
 export const BRAIN_KEY = "brain" as const;
 
 export const BrainSingletonKey = Schema.Literal(BRAIN_KEY);

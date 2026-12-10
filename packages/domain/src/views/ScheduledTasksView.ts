@@ -4,11 +4,10 @@ import { Effect, Schema } from "effect";
 import {
   ActiveScheduledTask,
   ScheduledTask,
-  ScheduledTaskId,
 } from "../aggregates/ScheduledTask.ts";
 import type { ScheduledTaskState } from "../aggregates/ScheduledTask.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
-import { BRAIN_KEY, BrainSingletonKey } from "../Ids.ts";
+import { BRAIN_KEY, BrainSingletonKey, ScheduledTaskId } from "../Ids.ts";
 import { readBrainWide } from "./ReadAccess.ts";
 
 export const ScheduledTaskLine = Schema.Struct({

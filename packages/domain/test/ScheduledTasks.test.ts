@@ -22,7 +22,6 @@ import {
   ScheduledTaskDisabled,
   ScheduledTaskDue,
   ScheduledTaskEnabled,
-  ScheduledTaskId,
   ScheduledTaskUpdated,
   SetScheduledTaskEnabled,
   slotAfterFiring,
@@ -39,7 +38,7 @@ import {
 } from "../src/aggregates/Thread.ts";
 import { CurrentActor, Forbidden } from "../src/Auth.ts";
 import { Cairn, CairnHandlers } from "../src/Cairn.ts";
-import { BRAIN_KEY } from "../src/Ids.ts";
+import { BRAIN_KEY, ScheduledTaskId } from "../src/Ids.ts";
 import { HarnessFailed, PiHarnessPort } from "../src/Ports.ts";
 import { ScheduledTasksView } from "../src/views/ScheduledTasksView.ts";
 import {

@@ -17,7 +17,7 @@ import {
 } from "effect";
 import type { Redacted } from "effect";
 
-import { BrainCatalog } from "../domain/BrainCatalog.ts";
+import { BrainCatalog, isLoopbackHost } from "../domain/BrainCatalog.ts";
 import type { BrainEntry } from "../domain/BrainCatalog.ts";
 import type {
   BrainRequestFailed,
@@ -160,12 +160,6 @@ const targetOf = (
   entry: BrainEntry,
   token: Option.Option<Redacted.Redacted>
 ): BrainTarget => ({ baseUrl: entry.url, token });
-
-const isLoopbackHost = (hostname: string): boolean =>
-  hostname === "localhost" ||
-  hostname.endsWith(".localhost") ||
-  hostname === "127.0.0.1" ||
-  hostname === "[::1]";
 
 const isLoopback = (target: BrainTarget): boolean =>
   isLoopbackHost(new URL(target.baseUrl).hostname);

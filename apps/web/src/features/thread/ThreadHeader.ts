@@ -1,8 +1,8 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
-import type { ThreadId } from "@cairn/domain/Ids";
-import { Option } from "effect";
-import { Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { Option, Schema } from "effect";
+import { Command, Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import { Dismissal } from "effect/ui/kit";
 
 import { StatusBadge } from "../../kit/Badge.ts";
@@ -18,7 +18,8 @@ import {
 import { Icon, ProviderMark } from "../../kit/Icons.ts";
 import { ActionMenu } from "../../kit/Menu.ts";
 import type { MenuAction } from "../../kit/Menu.ts";
-import { moneyOf, titleOr, tokensOf } from "../Describe.ts";
+import { CairnUi } from "../../queries/CairnUi.ts";
+import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
 import type { ToolVisibility } from "./TranscriptModel.ts";
@@ -33,6 +34,7 @@ export const HeaderAction = {
   showAll: "showAll",
   hideSuccessful: "hideSuccessful",
   hideAll: "hideAll",
+  archive: "archive",
 } as const;
 
 export interface HeaderInput<Msg> {
@@ -45,6 +47,9 @@ export interface HeaderInput<Msg> {
   readonly renaming: Option.Option<string>;
   readonly canRename: boolean;
   readonly renameBusy: boolean;
+  readonly threadId: ThreadId;
+  readonly confirmingArchive: boolean;
+  readonly onArchiveClosed: Msg;
   readonly menuOpen: boolean;
   readonly visibility: ToolVisibility;
   readonly onOpenThread: (threadId: ThreadId) => Msg;
@@ -67,9 +72,20 @@ const VISIBILITY_LABEL: Readonly<Record<ToolVisibility, string>> = {
   hideAll: "Hide all tool calls",
 };
 
+export const canArchiveThread = (
+  thread: Option.Option<ThreadRecord>
+): boolean =>
+  Option.exists(
+    thread,
+    (shown) =>
+      !shown.archived &&
+      Option.exists(shown.lineage, (lineage) => lineage.relation === "subagent")
+  );
+
 export const headerActions = (
   visibility: ToolVisibility,
-  canRename: boolean
+  canRename: boolean,
+  canArchive: boolean
 ): ReadonlyArray<MenuAction> => [
   ...(canRename
     ? [
@@ -105,7 +121,120 @@ export const headerActions = (
       isDisabled: value === visibility,
     })
   ),
+  ...(canArchive
+    ? [
+        {
+          value: HeaderAction.archive,
+          label: "Archive thread",
+          icon: Option.some<"Lock">("Lock"),
+          isDestructive: true,
+          isDisabled: false,
+        },
+      ]
+    : []),
 ];
+
+export const ArchiveConfirmMessage = UiSchema.TaggedEnum({
+  ClickedCancel: {},
+  ClickedArchive: {},
+  SucceededArchive: {},
+  FailedArchive: { reason: Schema.String },
+});
+
+export type ArchiveConfirmMessage = typeof ArchiveConfirmMessage.Type;
+
+export const ArchiveConfirmEvents = UiSchema.TaggedEnum({ Closed: {} });
+
+export const ArchiveConfirmProps = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+  working: Schema.Boolean,
+});
+
+export const ArchiveConfirmModel = Schema.Struct({
+  error: Schema.Option(Schema.String),
+});
+
+const ArchiveConfirmDef = Html.component({
+  name: "ArchiveConfirm",
+  props: ArchiveConfirmProps,
+  model: ArchiveConfirmModel,
+  message: ArchiveConfirmMessage,
+  events: ArchiveConfirmEvents,
+});
+
+export const archiveConfirmText = (working: boolean): string =>
+  working
+    ? "Archive this subagent? It is working, and archiving stops it. It becomes read only and leaves the sidebar."
+    : "Archive this subagent? It becomes read only and leaves the sidebar.";
+
+export const ArchiveConfirmNoDeps = ArchiveConfirmDef.make({
+  init: () => ({ error: Option.none() }),
+  update: {
+    ClickedCancel: ($) => $.emit(ArchiveConfirmEvents.Closed()),
+    ClickedArchive: ($) =>
+      $.evolve({ error: Option.none() }).run(
+        CairnUi.ArchiveProjectThread.make({
+          input: { projectId: $.props.projectId, threadId: $.props.threadId },
+        }).pipe(
+          Command.match({
+            onSuccess: () => ArchiveConfirmMessage.SucceededArchive(),
+            onFailure: (failure) =>
+              ArchiveConfirmMessage.FailedArchive({
+                reason: commandFailureText(failure),
+              }),
+          })
+        )
+      ),
+    SucceededArchive: ($) => $.emit(ArchiveConfirmEvents.Closed()),
+    FailedArchive: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+  },
+  view: (h, model) =>
+    h.div
+      .attrs({
+        "data-slot": "archive-confirm",
+        role: "group",
+        "aria-label": "Archive this thread?",
+      })
+      .class(
+        "flex shrink-0 flex-wrap items-center gap-(--space-2) border-b border-stroke-1 bg-surface-sunken px-(--space-4) py-(--space-2)"
+      )
+      .children(
+        h.p
+          .class("min-w-0 flex-1 basis-60 text-ink-2", TYPE.small)
+          .children(archiveConfirmText(h.props.working)),
+        h.span
+          .class("ms-auto inline-flex items-center gap-(--space-1)")
+          .children(
+            Button(
+              h,
+              {
+                ...buttonDefaults<ArchiveConfirmMessage>(),
+                variant: "ghost",
+                size: "small",
+                onPress: Option.some(ArchiveConfirmMessage.ClickedCancel()),
+              },
+              ["Cancel"]
+            ),
+            Button(
+              h,
+              {
+                ...buttonDefaults<ArchiveConfirmMessage>(),
+                variant: "danger",
+                size: "small",
+                isBusy: h.isRunning(CairnUi.ArchiveProjectThread),
+                onPress: Option.some(ArchiveConfirmMessage.ClickedArchive()),
+              },
+              ["Archive"]
+            )
+          ),
+        Option.isSome(model.error) &&
+          h.p
+            .attr("role", "alert")
+            .class("basis-full text-tone-failed", TYPE.small)
+            .children(model.error.value)
+      ),
+});
 
 const spendLabel = (thread: ThreadRecord): Option.Option<string> => {
   const { spent } = thread;
@@ -272,7 +401,7 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
     Option.map(shown.lineage, (lineage) => lineage.parentThreadId)
   );
 
-  return h.header
+  const header = h.header
     .attr("data-slot", "thread-header")
     .class(
       "flex h-12 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 px-(--space-4)"
@@ -344,11 +473,35 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
             key: "thread-menu",
             label: "Thread options",
             open: input.menuOpen,
-            actions: headerActions(input.visibility, input.canRename),
+            actions: headerActions(
+              input.visibility,
+              input.canRename,
+              canArchiveThread(input.thread)
+            ),
             trigger: { variant: "ghost", size: "small", icon: "Ellipsis" },
             onOpenChange: input.onMenuOpen,
             onPick: input.onMenuPick,
           })
         )
     );
+  const archiving = Option.filter(
+    input.thread,
+    () => input.confirmingArchive && canArchiveThread(input.thread)
+  );
+
+  return [
+    header,
+    Option.isSome(archiving) &&
+      ArchiveConfirmNoDeps(h, {
+        key: `archive-${input.threadId}`,
+        props: {
+          projectId: archiving.value.projectId,
+          threadId: input.threadId,
+          working:
+            archiving.value.run.activity === "working" ||
+            archiving.value.run.activity === "preparing",
+        },
+        onEmit: { Closed: () => input.onArchiveClosed },
+      }),
+  ];
 };

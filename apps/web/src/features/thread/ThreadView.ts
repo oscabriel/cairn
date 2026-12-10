@@ -88,8 +88,13 @@ import {
   lightboxView,
   steppedIndex,
 } from "./ImageLightbox.ts";
+import { MakeProjectThreadNoDeps } from "./MakeProjectThread.ts";
 import { findBar } from "./ThreadFindBar.ts";
-import { HeaderAction, threadHeader } from "./ThreadHeader.ts";
+import {
+  canArchiveThread,
+  HeaderAction,
+  threadHeader,
+} from "./ThreadHeader.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 import { timelineMinimap } from "./TimelineMinimap.ts";
 import { LoadTranscriptImage } from "./TranscriptImage.ts";
@@ -166,6 +171,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ClosedFind: {},
   ChangedMenu: { open: Schema.Boolean },
   PickedMenu: { value: Schema.String },
+  ClosedArchive: {},
   StartedRename: {},
   ChangedRename: { title: Schema.String },
   SubmittedRename: {},
@@ -237,6 +243,7 @@ export const ThreadViewModel = Schema.Struct({
   findFocus: Schema.Finite,
   outbox: Schema.Array(OutboxEntry),
   menuOpen: Schema.Boolean,
+  confirmingArchive: Schema.Boolean,
   renaming: Schema.Option(Schema.String),
   autoLoadedAt: Schema.Finite,
   file: Schema.Option(FileTarget),
@@ -741,6 +748,13 @@ const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
     return { ...closed, findOpen: true, findFocus: closed.findFocus + 1 };
   }
 
+  if (value === HeaderAction.archive) {
+    return {
+      ...closed,
+      confirmingArchive: canArchiveThread(threadOf($.queries.detail)),
+    };
+  }
+
   if (value === HeaderAction.copyId) {
     return $.evolve({ menuOpen: false }).run(
       CopyText.make({ text: $.props.threadId }).pipe(
@@ -774,6 +788,10 @@ const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
 
   if ($.model.confirmingRefresh) {
     return $.evolve({ confirmingRefresh: false });
+  }
+
+  if ($.model.confirmingArchive) {
+    return $.evolve({ confirmingArchive: false });
   }
 
   return Option.isSome($.model.file)
@@ -930,7 +948,10 @@ const isBusy = (model: ThreadViewModel): boolean =>
   Option.isSome(model.renaming);
 
 const escapes = (model: ThreadViewModel): boolean =>
-  isBusy(model) || model.confirmingRefresh || Option.isSome(model.file);
+  isBusy(model) ||
+  model.confirmingRefresh ||
+  model.confirmingArchive ||
+  Option.isSome(model.file);
 
 export const keyMessage =
   (context: KeyContext) =>
@@ -1343,12 +1364,26 @@ const footerOf = (
         ? h.div
             .attrs({ "data-slot": "read-only-bar", role: "status" })
             .class(
-              "flex items-center gap-(--space-2) border-t border-stroke-1 bg-surface-sunken px-(--space-4) py-(--space-3) text-ink-2",
+              "flex flex-wrap items-center gap-(--space-2) border-t border-stroke-1 bg-surface-sunken px-(--space-4) py-(--space-3) text-ink-2",
               TYPE.ui
             )
             .children(
               Icon(h, "Lock", "small"),
-              "This earlier project thread is read only. A fresh thread replaced it."
+              h.span
+                .class("min-w-0 flex-1 basis-56")
+                .children(
+                  Option.isSome(shown.lineage)
+                    ? "This archived thread is read only."
+                    : "This earlier project thread is read only. A fresh thread replaced it."
+                ),
+              Option.isNone(shown.lineage) &&
+                MakeProjectThreadNoDeps(h, {
+                  key: props.threadId,
+                  props: {
+                    projectId: shown.projectId,
+                    threadId: props.threadId,
+                  },
+                })
             )
         : h.div
             .class(
@@ -1421,6 +1456,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     findFocus: 0,
     outbox: [],
     menuOpen: false,
+    confirmingArchive: false,
     renaming: Option.none(),
     autoLoadedAt: -1,
     file: Option.none(),
@@ -1531,6 +1567,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       $.evolve({ findOpen: false, findQuery: "", findIndex: 0 }),
     ChangedMenu: ($, { open }) => $.evolve({ menuOpen: open }),
     PickedMenu: handlePickedMenu,
+    ClosedArchive: ($) => $.evolve({ confirmingArchive: false }),
     StartedRename: ($) =>
       canRenameThread($.props, threadOf($.queries.detail))
         ? startedRename($.model, threadOf($.queries.detail))
@@ -1628,6 +1665,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       renaming: model.renaming,
       canRename: canRenameThread(props, thread),
       renameBusy: h.isRunning(CairnUi.RenameThread),
+      threadId: props.threadId,
+      confirmingArchive: model.confirmingArchive,
+      onArchiveClosed: ThreadViewMessage.ClosedArchive(),
       menuOpen: model.menuOpen,
       visibility: model.visibility,
       onOpenThread: (threadId) => ThreadViewMessage.OpenedThread({ threadId }),

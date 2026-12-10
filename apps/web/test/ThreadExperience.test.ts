@@ -205,6 +205,7 @@ const MODEL: ThreadViewModel = {
   findFocus: 0,
   outbox: [],
   menuOpen: false,
+  confirmingArchive: false,
   renaming: Option.none(),
   autoLoadedAt: -1,
   file: Option.none(),

@@ -1,7 +1,9 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type { WorkflowNode } from "@cairn/domain/aggregates/Workflow";
-import { NodeId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
+import { NodeId, ProjectId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
 import type { RelationToParent } from "@cairn/domain/Types";
+import { isLiveChild } from "@cairn/domain/views/ThreadDetailView";
+import type { ChildLine } from "@cairn/domain/views/ThreadDetailView";
 import type { WorkflowStep } from "@cairn/domain/views/WorkflowStepsView";
 import { Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -30,12 +32,24 @@ export const StopTarget = UiSchema.TaggedEnum({
 
 export type StopTarget = typeof StopTarget.Type;
 
+export const ArchiveTarget = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+});
+
+export type ArchiveTarget = typeof ArchiveTarget.Type;
+
 export const WorkPanelMessage = UiSchema.TaggedEnum({
   AskedStop: { target: StopTarget },
   CancelledStop: {},
   ConfirmedStop: {},
   SucceededStop: {},
   FailedStop: { reason: Schema.String },
+  AskedArchive: { target: ArchiveTarget },
+  CancelledArchive: {},
+  ConfirmedArchive: {},
+  SucceededArchive: {},
+  FailedArchive: { reason: Schema.String },
   ClickedThread: { threadId: ThreadId },
 });
 
@@ -49,6 +63,7 @@ export const WorkPanelProps = Schema.Struct({ threadId: ThreadId });
 
 export const WorkPanelModel = Schema.Struct({
   confirming: Schema.Option(StopTarget),
+  archiving: Schema.Option(ArchiveTarget),
   error: Schema.Option(Schema.String),
 });
 
@@ -106,6 +121,24 @@ const handleConfirmed = WorkPanelDef.update("ConfirmedStop", ($) => {
       ),
   });
 });
+
+const handleConfirmedArchive = WorkPanelDef.update("ConfirmedArchive", ($) =>
+  Option.match($.model.archiving, {
+    onNone: () => $.model,
+    onSome: (input) =>
+      $.evolve({ error: Option.none() }).run(
+        CairnUi.ArchiveProjectThread.make({ input }).pipe(
+          Command.match({
+            onSuccess: () => WorkPanelMessage.SucceededArchive(),
+            onFailure: (failure) =>
+              WorkPanelMessage.FailedArchive({
+                reason: commandFailureText(failure),
+              }),
+          })
+        )
+      ),
+  })
+);
 
 const sameTarget = (left: StopTarget, right: StopTarget): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
@@ -196,6 +229,109 @@ const stopControl = (
         },
         ["Stop now"]
       )
+    );
+};
+
+export const canArchiveChild = (child: ChildLine): boolean =>
+  !child.thread.archived &&
+  !isLiveChild(child) &&
+  Option.exists(
+    child.thread.lineage,
+    (lineage) => lineage.relation === "subagent"
+  );
+
+const ARCHIVED_STATUS: Status = {
+  tone: "neutral",
+  mark: "idle",
+  word: "Archived",
+};
+
+const archiveControl = (
+  h: Html.H<WorkPanelMessage>,
+  model: WorkPanelModel,
+  target: ArchiveTarget,
+  label: string,
+  busy: boolean
+) => {
+  const confirming = Option.exists(
+    model.archiving,
+    (shown) => shown.threadId === target.threadId
+  );
+
+  if (!confirming) {
+    return Button(
+      h,
+      {
+        ...buttonDefaults<WorkPanelMessage>(),
+        size: "small",
+        variant: "ghost",
+        isDisabled: busy,
+        label: Option.some(label),
+        onPress: Option.some(WorkPanelMessage.AskedArchive({ target })),
+      },
+      ["Archive"]
+    );
+  }
+
+  return h.span
+    .attr("role", "group")
+    .attr("aria-label", `${label}?`)
+    .class("inline-flex items-center gap-(--space-1)")
+    .children(
+      h.span.class("text-ink-2", TYPE.small).children("Archive?"),
+      Button(
+        h,
+        {
+          ...buttonDefaults<WorkPanelMessage>(),
+          size: "small",
+          variant: "ghost",
+          onPress: Option.some(WorkPanelMessage.CancelledArchive()),
+        },
+        ["Keep"]
+      ),
+      Button(
+        h,
+        {
+          ...buttonDefaults<WorkPanelMessage>(),
+          size: "small",
+          variant: "danger",
+          isBusy: busy,
+          onPress: Option.some(WorkPanelMessage.ConfirmedArchive()),
+        },
+        ["Archive now"]
+      )
+    );
+};
+
+const childRow = (
+  h: Html.H<WorkPanelMessage>,
+  model: WorkPanelModel,
+  child: ChildLine,
+  busy: boolean
+) => {
+  const title = titleOr(child.thread.title, child.threadId);
+
+  return h.li
+    .key(child.threadId)
+    .class("flex flex-wrap items-center gap-(--space-2)")
+    .children(
+      StatusBadge(
+        h,
+        child.thread.archived ? ARCHIVED_STATUS : runStatus(child.thread)
+      ),
+      threadLink(h, child.threadId, title),
+      canArchiveChild(child) &&
+        h.span
+          .class("ms-auto")
+          .children(
+            archiveControl(
+              h,
+              model,
+              { projectId: child.thread.projectId, threadId: child.threadId },
+              `Archive ${title}`,
+              busy
+            )
+          )
     );
 };
 
@@ -441,7 +577,11 @@ const usageSection = (h: Html.H<WorkPanelMessage>, thread: ThreadRecord) => {
 };
 
 export const WorkPanelNoDeps = WorkPanelDef.make({
-  init: () => ({ confirming: Option.none(), error: Option.none() }),
+  init: () => ({
+    confirming: Option.none(),
+    archiving: Option.none(),
+    error: Option.none(),
+  }),
   update: {
     AskedStop: ($, { target }) =>
       $.evolve({ confirming: Option.some(target), error: Option.none() }),
@@ -449,6 +589,12 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
     ConfirmedStop: handleConfirmed,
     SucceededStop: ($) => $.model,
     FailedStop: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    AskedArchive: ($, { target }) =>
+      $.evolve({ archiving: Option.some(target), error: Option.none() }),
+    CancelledArchive: ($) => $.evolve({ archiving: Option.none() }),
+    ConfirmedArchive: handleConfirmedArchive,
+    SucceededArchive: ($) => $.evolve({ archiving: Option.none() }),
+    FailedArchive: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ClickedThread: ($, { threadId }) =>
       $.emit(WorkPanelEvents.OpenedThread({ threadId })),
   },
@@ -456,7 +602,8 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
     const busy =
       h.isRunning(CairnUi.RequestStop) ||
       h.isRunning(CairnUi.StopWorkflow) ||
-      h.isRunning(CairnUi.StopNode);
+      h.isRunning(CairnUi.StopNode) ||
+      h.isRunning(CairnUi.ArchiveProjectThread);
 
     const lineage = AsyncResult.match(h.queries.detail, {
       onInitial: () => [h.p.class("text-ink-3").children("Loading")],
@@ -514,19 +661,7 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
                 .attr("aria-label", "Subagents")
                 .class("flex flex-col gap-(--space-1)")
                 .children(
-                  children.map((child) =>
-                    h.li
-                      .key(child.threadId)
-                      .class("flex items-center gap-(--space-2)")
-                      .children(
-                        StatusBadge(h, runStatus(child.thread)),
-                        threadLink(
-                          h,
-                          child.threadId,
-                          titleOr(child.thread.title, child.threadId)
-                        )
-                      )
-                  )
+                  children.map((child) => childRow(h, model, child, busy))
                 ),
         ];
       },

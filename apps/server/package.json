@@ -16,7 +16,8 @@
     "@cairn/harness": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "node-pty": "catalog:"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "catalog:",

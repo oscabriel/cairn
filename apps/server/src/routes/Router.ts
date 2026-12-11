@@ -38,6 +38,7 @@ import {
   makeHealthRoute,
   makeStaticRoutes,
 } from "./StaticRoutes.ts";
+import { makeTerminalRoutes } from "./TerminalRoutes.ts";
 import { makeTranscriptRoutes } from "./TranscriptRoutes.ts";
 
 export const CORS_ALLOWED_METHODS = "GET, POST, OPTIONS";
@@ -97,6 +98,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makePeerRoutes,
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,
+    yield* makeTerminalRoutes,
     yield* makeFileRoutes,
     ...(yield* makeAttachmentRoutes),
     yield* makeStaticRoutes,

@@ -20,6 +20,7 @@ type Library =
   | "anthropicOAuth"
   | "codingAgent"
   | "durable"
+  | "nodePty"
   | "piAi"
   | "twinkleplop";
 
@@ -110,6 +111,22 @@ const restrictions = {
       },
     ],
   },
+  nodePty: {
+    paths: [
+      {
+        name: "node-pty",
+        message:
+          "node-pty is imported only in apps/server/src/terminal/TerminalHost.ts (coding standard S42).",
+      },
+    ],
+    patterns: [
+      {
+        group: ["node-pty/**"],
+        message:
+          "node-pty is imported only in apps/server/src/terminal/TerminalHost.ts (coding standard S42).",
+      },
+    ],
+  },
 } satisfies Record<
   Library,
   {
@@ -134,6 +151,7 @@ const libraries: ReadonlyArray<Library> = [
   "agentSdk",
   "anthropicOAuth",
   "twinkleplop",
+  "nodePty",
 ];
 
 const server = (pattern: string) => `apps/server/src/${pattern}`;
@@ -420,6 +438,7 @@ const zones: ReadonlyArray<{
     allowed: ["piAi", "durable", "anthropicOAuth"],
   },
   { files: [server("**")], allowed: [] },
+  { files: [server("terminal/TerminalHost.ts")], allowed: ["nodePty"] },
   { files: ["apps/server/test/**"], allowed: ["piAi", "durable"] },
   { files: ["apps/web/src/**"], allowed: [] },
   {

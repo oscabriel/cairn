@@ -28,6 +28,7 @@ catalog:
   tailwindcss: 4.3.5
   vite: 8.4.1
   mammoth: 1.13.1
+  node-pty: 1.1.0
   unpdf: 2.2.3
   "@twinkleplop/bash": 0.1.10
   "@twinkleplop/c": 0.2.4
@@ -72,4 +73,5 @@ overrides:
   "@effect/platform-node-shared": 4.2.0
 
 onlyBuiltDependencies:
+  - node-pty
   - workerd

@@ -92,6 +92,7 @@ import {
 } from "./rim/WorkflowBridge.ts";
 import { DOMAIN_PATH } from "./routes/DomainRoutes.ts";
 import { makeRouter } from "./routes/Router.ts";
+import { TerminalSessions } from "./terminal/TerminalSessions.ts";
 import { FolderFiles } from "./workspace/FolderFiles.ts";
 import { PathSearch } from "./workspace/PathSearch.ts";
 import { ThreadFolders } from "./workspace/ThreadFolders.ts";
@@ -324,7 +325,11 @@ const httpLayer = Layer.unwrap(
   )
 ).pipe(
   Layer.provide(
-    Layer.mergeAll(FolderFiles.layer, PathSearch.layer, ThreadFolders.layer)
+    Layer.mergeAll(
+      FolderFiles.layer,
+      PathSearch.layer,
+      TerminalSessions.layer
+    ).pipe(Layer.provideMerge(ThreadFolders.layer))
   )
 );
 

@@ -601,7 +601,7 @@ const handleMintedRefresh = ThreadViewDef.update(
             model,
             workspace: current.workspace,
             modeCeiling: current.modeCeiling,
-            permissions: current.permissions,
+            permissions: { mode: current.permissions.mode, allow: [] },
             budget: {
               maxListMicros: current.budget.maxListMicros,
               maxTokens: current.budget.maxTokens,

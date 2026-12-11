@@ -7,6 +7,7 @@ import { ToolTask } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Ref, Schema } from "effect";
 
+import { hiddenToolsOf } from "../src/pi/PiHarness.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import {
   ApprovalRequester,
@@ -23,7 +24,6 @@ import {
   SECRET_CANCELLED_TEXT,
   SECRET_DECLINED_TEXT,
   SECRET_EXPIRED_TEXT,
-  SECRET_JUDGE_TEXT,
   SECRET_MISSING_TEXT,
   SECRET_PROVIDED_TEXT,
   secretDeliveryText,
@@ -46,6 +46,18 @@ import { testLimit } from "./TestKit.ts";
 const SECRET_LIMIT = testLimit(20_000);
 
 const LABEL = "GitHub token";
+
+const ROLES: ReadonlyArray<ThreadRole> = [
+  "project",
+  "scratch",
+  "subagent",
+  "workflow_node",
+  "judge",
+];
+
+const JUDGE_REFUSAL = `<harness>
+[error] Tool ${REQUEST_SECRET_TOOL} is not available
+</harness>`;
 
 const REASON = "To open the pull request.";
 
@@ -338,7 +350,7 @@ describe("request_secret", () => {
   );
 
   it.effect(
-    "refuses a judge's call and asks nothing",
+    "hides the tool from a judge, so its call is refused and asks nothing",
     () =>
       Effect.gen(function* () {
         const rig = yield* rigWith();
@@ -359,9 +371,15 @@ describe("request_secret", () => {
             asked: yield* Queue.size(rig.asked),
           },
           {
-            result: Option.some({ text: SECRET_JUDGE_TEXT, isError: true }),
+            result: Option.some({ text: JUDGE_REFUSAL, isError: true }),
             asked: 0,
           }
+        );
+        assert.deepStrictEqual(
+          ROLES.filter((role) =>
+            hiddenToolsOf(role).includes(REQUEST_SECRET_TOOL)
+          ),
+          ["judge"]
         );
       }).pipe(Effect.scoped),
     SECRET_LIMIT

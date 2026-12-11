@@ -1,5 +1,5 @@
 import { CriterionId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
-import { ScriptHash } from "@cairn/domain/Types";
+import { ScriptHash, ToolName } from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Component } from "effect/ui";
@@ -47,6 +47,7 @@ import {
   detailOf,
   goalOf,
   launchModelOf,
+  launchPermissionsOf,
   NO_BUDGET,
   NO_GOAL,
   NO_STEPS,
@@ -232,6 +233,46 @@ describe("the thread transcript", () => {
         assert.deepStrictEqual(
           launchModelOf(s.pending[0]?.command.args),
           Option.some(SONNET)
+        );
+
+        s.resolve(CairnUi.RefreshProjectThread, RECEIPT).emitted(
+          ThreadViewEvents.Replaced({
+            threadId: ThreadId.make("thread-fresh"),
+          })
+        );
+      })
+  );
+
+  it.effect(
+    "refreshes a project thread onto its mode without the tools allowed for the old thread",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+
+        s.loaded(
+          "detail",
+          detailOf(
+            threadRecord({
+              permissions: {
+                mode: "approval-required",
+                allow: [ToolName.make("bash")],
+              },
+            })
+          )
+        )
+          .loaded("goal", NO_GOAL)
+          .keepPending("sidebar")
+          .loaded("transcript", windowed)
+          .expectMount(TRANSCRIPT_LIST)
+          .click(button("Refresh thread"))
+          .loaded("settings", viewOf(brainSettings()))
+          .click(button("Refresh"))
+          .resolve(MintId, "thread-fresh")
+          .expectExact(CairnUi.RefreshProjectThread);
+
+        assert.deepStrictEqual(
+          launchPermissionsOf(s.pending[0]?.command.args),
+          { mode: "approval-required", allow: [] }
         );
 
         s.resolve(CairnUi.RefreshProjectThread, RECEIPT).emitted(

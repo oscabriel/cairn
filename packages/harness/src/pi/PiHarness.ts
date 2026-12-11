@@ -102,6 +102,7 @@ import { mayHoldCommand, SlashCommands } from "../context/SlashCommands.ts";
 import type { SlashCommand } from "../context/SlashCommands.ts";
 import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
+import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
 import type {
   LiveDelta,
   LiveToolSlot,
@@ -444,8 +445,12 @@ const HIDDEN_TOOLS: Readonly<Record<ThreadRole, ReadonlyArray<string>>> = {
   scratch: [...DELEGATED_TOOLS, ...SCHEDULE_TOOLS],
   subagent: DELEGATING_TOOLS,
   workflow_node: DELEGATING_TOOLS,
-  judge: SUBAGENT_TOOLS,
+  judge: [...SUBAGENT_TOOLS, REQUEST_SECRET_TOOL],
 };
+
+const ROLE_HIDDEN_TOOLS: ReadonlySet<string> = new Set(
+  Object.values(HIDDEN_TOOLS).flat()
+);
 
 export const hiddenToolsOf = (role: ThreadRole): ReadonlyArray<string> =>
   HIDDEN_TOOLS[role];
@@ -475,7 +480,7 @@ const scopeModelTools = (agent: AgentState, role: ThreadRole): boolean => {
   }
 
   const remove = [
-    ...(current?.remove ?? []).filter((name) => !SUBAGENT_TOOLS.includes(name)),
+    ...(current?.remove ?? []).filter((name) => !ROLE_HIDDEN_TOOLS.has(name)),
     ...hidden,
   ];
 

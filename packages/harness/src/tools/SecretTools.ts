@@ -1,7 +1,6 @@
 import { ApprovalId } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
 import { DisplayText, SecretLabel } from "@cairn/domain/Types";
-import type { ThreadRole } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type {
   Extension,
@@ -103,8 +102,6 @@ export const SECRET_MISSING_TEXT =
 
 export const SECRET_UNBOUND_TEXT = `${REQUEST_SECRET_TOOL} works only in a Cairn thread, and this conversation is not bound to one, so nothing was asked.`;
 
-export const SECRET_JUDGE_TEXT = `${REQUEST_SECRET_TOOL} is not available to a judge, so nothing was asked.`;
-
 export const secretUnavailableText = (retryable: boolean): string =>
   retryable
     ? "Cairn could not put the secret request to the user just now. Try once more; never ask for the secret in your reply."
@@ -114,8 +111,6 @@ export const secretDeliveryText = (retryable: boolean): string =>
   retryable
     ? "The user gave the secret, but Cairn could not write it to a file just now. Call request_secret again later."
     : "The user gave the secret, but Cairn could not write it to a file. Say what it blocks and go on without it.";
-
-const REFUSED_ROLES: ReadonlySet<ThreadRole> = new Set(["judge"]);
 
 const STOPPED_TEXT = "The tool call was stopped before it finished.";
 
@@ -274,10 +269,6 @@ export class SecretTools extends Context.Service<
 
           if (Option.isNone(binding.threadId)) {
             return errorResult(SECRET_UNBOUND_TEXT);
-          }
-
-          if (Option.exists(binding.role, (role) => REFUSED_ROLES.has(role))) {
-            return errorResult(SECRET_JUDGE_TEXT);
           }
 
           const decoded = decodeArgs(args);

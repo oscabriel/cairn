@@ -228,6 +228,13 @@ export const brainSettings = (
   peers: [],
 });
 
+export const launchPermissionsOf = (args: unknown): unknown =>
+  Predicate.hasProperty(args, "input") &&
+  Predicate.hasProperty(args.input, "launch") &&
+  Predicate.hasProperty(args.input.launch, "permissions")
+    ? args.input.launch.permissions
+    : undefined;
+
 export const launchModelOf = (args: unknown): unknown =>
   Predicate.hasProperty(args, "input") &&
   Predicate.hasProperty(args.input, "launch") &&

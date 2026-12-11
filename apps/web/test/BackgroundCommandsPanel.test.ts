@@ -1,9 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Option, Queue, Redacted, Stream } from "effect";
+import { Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Query } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, Scene } from "effect/ui/testing";
 
 import {
   BackgroundCommandsMessage,
@@ -11,6 +11,7 @@ import {
   commandStatus,
   elapsedText,
 } from "../src/features/thread/BackgroundCommandsPanel.ts";
+import { WorkPanelNoDeps } from "../src/features/thread/WorkPanel.ts";
 import { StopBackgroundCommand } from "../src/queries/BackgroundCommandCalls.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import { BrainHttp, BrainRequestFailed } from "../src/queries/BrainHttp.ts";
@@ -18,13 +19,17 @@ import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { TranscriptQuery } from "../src/queries/TranscriptQuery.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import type {
-  BackgroundCommandLine,
-  TranscriptEvent,
-} from "../src/queries/TranscriptWire.ts";
+import { TranscriptEvent } from "../src/queries/TranscriptWire.ts";
+import type { BackgroundCommandLine } from "../src/queries/TranscriptWire.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, jsonRoute, serverOf, urlOf } from "./FakeBrain.ts";
-import { BRAIN_A, THREAD } from "./Fixtures.ts";
+import {
+  BRAIN_A,
+  detailOf,
+  NO_STEPS,
+  THREAD,
+  threadRecord,
+} from "./Fixtures.ts";
 
 const STARTED_AT = 1_765_000_000_000;
 
@@ -41,9 +46,9 @@ const running = (
   command,
   status: "running",
   startedAt,
-  endedAt: null,
-  exitCode: null,
-  signal: null,
+  endedAt: Option.none(),
+  exitCode: Option.none(),
+  signal: Option.none(),
 });
 
 const exited = (
@@ -53,8 +58,8 @@ const exited = (
 ): BackgroundCommandLine => ({
   ...line,
   status: "exited",
-  exitCode,
-  endedAt: line.startedAt + afterMs,
+  exitCode: Option.some(exitCode),
+  endedAt: Option.some(line.startedAt + afterMs),
 });
 
 const backgroundEvent = (
@@ -63,6 +68,8 @@ const backgroundEvent = (
   _tag: "Live",
   delta: { _tag: "Background", commands },
 });
+
+const encodeEvent = Schema.encodeSync(TranscriptEvent);
 
 const fresh = emptyTranscript({ brainId: BRAIN_A, threadId: THREAD });
 
@@ -135,7 +142,7 @@ describe("the transcript socket's background commands", () => {
               _tag: "Snapshot",
               window: { entriesOffset: 0, activeEntries: 0, items: [] },
             });
-            dial.socket.message(backgroundEvent([sleep]));
+            dial.socket.message(encodeEvent(backgroundEvent([sleep])));
           });
 
           const first = yield* awaitState(
@@ -148,7 +155,9 @@ describe("the transcript socket's background commands", () => {
               _tag: "Live",
               delta: { _tag: "Shelved", reason: "an older brain" },
             });
-            dial.socket.message(backgroundEvent([exited(sleep, 0, 65_000)]));
+            dial.socket.message(
+              encodeEvent(backgroundEvent([exited(sleep, 0, 65_000)]))
+            );
           });
 
           const second = yield* awaitState(states, (state) =>
@@ -319,7 +328,7 @@ describe("the work panel's background commands", () => {
                 {
                   ...sleep,
                   status: "stopped",
-                  endedAt: STARTED_AT + 4000,
+                  endedAt: Option.some(STARTED_AT + 4000),
                 },
                 build,
               ])
@@ -381,6 +390,26 @@ describe("the work panel's background commands", () => {
       }
     );
   });
+});
+
+describe("the work panel", () => {
+  it.effect("places this thread's background commands in the panel", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
+
+      s.loaded("steps", NO_STEPS).loaded("detail", detailOf(threadRecord()));
+
+      assert.deepStrictEqual(
+        Scene.children(s.view, BackgroundCommandsPanelNoDeps).map(
+          (child) => child.props
+        ),
+        [{ brainId: BRAIN_A, threadId: THREAD }]
+      );
+    })
+  );
 });
 
 describe("the background command stop call", () => {

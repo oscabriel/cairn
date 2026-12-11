@@ -72,9 +72,9 @@ export const BackgroundCommandLine = Schema.Struct({
   command: Schema.String,
   status: BackgroundCommandStatus,
   startedAt: Schema.Finite,
-  endedAt: Schema.NullOr(Schema.Finite),
-  exitCode: Schema.NullOr(Schema.Int),
-  signal: Schema.NullOr(Schema.String),
+  endedAt: Schema.OptionFromNullOr(Schema.Finite),
+  exitCode: Schema.OptionFromNullOr(Schema.Int),
+  signal: Schema.OptionFromNullOr(Schema.String),
 });
 
 export type BackgroundCommandLine = typeof BackgroundCommandLine.Type;

@@ -87,7 +87,11 @@ export const runningFirst = (
     .toSorted((left, right) => right.startedAt - left.startedAt),
   ended: lines
     .filter((line) => !isRunningCommand(line))
-    .toSorted((left, right) => (right.endedAt ?? 0) - (left.endedAt ?? 0)),
+    .toSorted(
+      (left, right) =>
+        Option.getOrElse(right.endedAt, () => 0) -
+        Option.getOrElse(left.endedAt, () => 0)
+    ),
 });
 
 const LINE_STATUS: Readonly<
@@ -106,7 +110,7 @@ export const commandStatus = (line: BackgroundCommandLine): Status => {
     return LINE_STATUS[line.status];
   }
 
-  return line.exitCode === null || line.exitCode === 0
+  return Option.getOrElse(line.exitCode, () => 0) === 0
     ? { tone: "done", mark: "done", word: "Finished" }
     : { tone: "failed", mark: "failed", word: "Failed" };
 };
@@ -115,13 +119,13 @@ export const endingText = (
   line: BackgroundCommandLine
 ): Option.Option<string> => {
   if (line.status === "exited") {
-    return Option.map(Option.fromNullOr(line.exitCode), (code) =>
+    return Option.map(line.exitCode, (code) =>
       code === 0 ? "exit code 0" : `exit code ${String(code)}`
     );
   }
 
   return line.status === "killed"
-    ? Option.map(Option.fromNullOr(line.signal), (signal) => `by ${signal}`)
+    ? Option.map(line.signal, (signal) => `by ${signal}`)
     : Option.none();
 };
 
@@ -129,8 +133,8 @@ export const elapsedText = (
   line: BackgroundCommandLine,
   nowMs: number
 ): Option.Option<string> => {
-  if (line.endedAt !== null) {
-    return Option.some(formatElapsed(line.endedAt - line.startedAt));
+  if (Option.isSome(line.endedAt)) {
+    return Option.some(formatElapsed(line.endedAt.value - line.startedAt));
   }
 
   return nowMs >= line.startedAt

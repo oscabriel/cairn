@@ -122,10 +122,10 @@ export class TranscriptStream extends Context.Service<
         Stream.unwrap(
           Effect.gen(function* () {
             const live = yield* hub.subscribe(conversationId);
-            const tokens = yield* source.liveTokens(conversationId);
             const appended = yield* source.appended(conversationId);
             const cursor: Cursor = { offset: 0, lastEntryId: -1 };
             const first = yield* snapshotEvent(conversationId, cursor);
+            const tokens = yield* source.liveTokens(conversationId);
 
             const durableEvents = appended.pipe(
               Stream.mapEffect((entry) =>

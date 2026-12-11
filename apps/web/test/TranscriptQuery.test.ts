@@ -110,6 +110,7 @@ describe("folding transcript events", () => {
       toolOutput: { "call-1": "ab" },
       tools: [],
       compacting: false,
+      retry: Option.none(),
     });
     assert.isTrue(hasEarlier(state));
 
@@ -126,6 +127,7 @@ describe("folding transcript events", () => {
       toolOutput: { "call-1": "ab" },
       tools: [],
       compacting: false,
+      retry: Option.none(),
     });
 
     const toolDone = applyEvent(committed, {

@@ -46,6 +46,7 @@ import type { TraceSegment } from "./ToolPresentation.ts";
 import type {
   SubagentChild,
   TimelineRow,
+  WorkingPhase,
   WorkItem,
   WorkStatus,
 } from "./TranscriptModel.ts";
@@ -575,16 +576,21 @@ const assistantRow = <Msg, R>(
       row.isTerminal && assistantMeta(h, row, context)
     );
 
-const WORKING_LABEL: Readonly<
-  Record<
-    Extract<TimelineRow, { readonly _tag: "WorkingHeader" }>["phase"],
-    string
-  >
-> = {
+const WORKING_LABEL: Readonly<Record<WorkingPhase, string>> = {
   working: "Working",
   preparing: "Preparing",
   compacting: "Compacting context",
+  retrying: "Retrying",
 };
+
+const workingLabel = (
+  row: Extract<TimelineRow, { readonly _tag: "WorkingHeader" }>
+): string =>
+  Option.match(row.retry, {
+    onNone: () => WORKING_LABEL[row.phase],
+    onSome: ({ attempt, maxAttempts }) =>
+      `${WORKING_LABEL.retrying}, attempt ${String(attempt)} of ${String(maxAttempts)}`,
+  });
 
 const workingHeaderRow = <Msg>(
   h: Html.H<Msg>,
@@ -603,7 +609,7 @@ const workingHeaderRow = <Msg>(
       TYPE.small
     )
     .children(
-      h.span.class("shimmer", WEIGHT_MEDIUM).children(WORKING_LABEL[row.phase]),
+      h.span.class("shimmer", WEIGHT_MEDIUM).children(workingLabel(row)),
       Option.match(elapsed, {
         onNone: () => null,
         onSome: (ms) =>

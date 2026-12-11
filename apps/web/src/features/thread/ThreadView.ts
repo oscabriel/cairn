@@ -1620,6 +1620,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       thread,
       panel: props.panel,
       goalMet,
+      context: Option.flatMap(transcriptState, (state) => state.context),
       canRefresh,
       confirmingRefresh: model.confirmingRefresh,
       refreshing:

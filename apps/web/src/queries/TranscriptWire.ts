@@ -64,6 +64,17 @@ export const LiveDelta = Schema.Union([
   }),
   Schema.TaggedStruct("ToolSlots", { tools: Schema.Array(LiveToolSlot) }),
   Schema.TaggedStruct("Compaction", { active: Schema.Boolean }),
+  Schema.TaggedStruct("Retry", {
+    attempt: Schema.Int,
+    maxAttempts: Schema.Int,
+    delayMs: Schema.Int,
+  }),
+  Schema.TaggedStruct("RetryEnded", {}),
+  Schema.TaggedStruct("Context", {
+    usedTokens: Schema.Int,
+    windowTokens: Schema.NullOr(Schema.Int),
+    compactAt: Schema.NullOr(Schema.Int),
+  }),
 ]);
 
 export type LiveDelta = typeof LiveDelta.Type;

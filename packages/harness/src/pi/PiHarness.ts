@@ -52,6 +52,7 @@ import {
   createRegistry,
   defineDoc,
   DEFAULT_RESTART_LIMIT,
+  DEFAULT_RETRY_POLICY,
   Harness,
   LiveDoc,
 } from "@earendil-works/pi-durable";
@@ -110,6 +111,7 @@ import {
   USER_ENTRY_KIND,
 } from "../transcript/TranscriptProjection.ts";
 import { TranscriptSource } from "../transcript/TranscriptSource.ts";
+import { observeContext } from "./ContextUsage.ts";
 import { durable, durableRunner } from "./Durable.ts";
 import type { PiDurableError } from "./Durable.ts";
 import { HarnessExtensions, orderExtensions } from "./ExtensionOrder.ts";
@@ -540,13 +542,23 @@ export interface LiveCursor {
   seen: Array<string>;
   tools: string;
   compacting: boolean;
+  retry: string;
 }
 
 export const freshLiveCursor = (): LiveCursor => ({
   seen: [],
   tools: "",
   compacting: false,
+  retry: "",
 });
+
+export interface RetryBasis {
+  readonly maxAttempts: number;
+  readonly nowMs: number;
+}
+
+export const maxAttemptsOf = (settings: HarnessSettings): number =>
+  (settings.retry?.maxRetries ?? DEFAULT_RETRY_POLICY.maxRetries) + 1;
 
 type TextDelta = Extract<LiveDelta, { readonly text: string }>;
 
@@ -611,8 +623,12 @@ export interface LiveToolState {
 export interface LiveMessageState {
   readonly generation?:
     | {
+        readonly attempt?: number | undefined;
         readonly message?:
           | { readonly content: ReadonlyArray<unknown> }
+          | undefined;
+        readonly retry?:
+          | { readonly at: number; readonly error: string }
           | undefined;
       }
     | undefined;
@@ -714,10 +730,40 @@ const compactionDeltasOf = (
   return [{ _tag: "Compaction", active }];
 };
 
+const retryDeltasOf = (
+  cursor: LiveCursor,
+  state: LiveMessageState,
+  basis: RetryBasis
+): ReadonlyArray<LiveDelta> => {
+  const retry = state.generation?.retry;
+  const attempt = (state.generation?.attempt ?? 0) + 1;
+  const signature =
+    retry === undefined ? "" : `${String(attempt)}@${String(retry.at)}`;
+
+  if (signature === cursor.retry) {
+    return [];
+  }
+
+  cursor.retry = signature;
+
+  return retry === undefined
+    ? [{ _tag: "RetryEnded" }]
+    : [
+        {
+          _tag: "Retry",
+          attempt,
+          maxAttempts: Math.max(basis.maxAttempts, attempt),
+          delayMs: Math.max(0, Math.round(retry.at - basis.nowMs)),
+        },
+      ];
+};
+
 export const liveDeltasOf = (
   cursor: LiveCursor,
-  state: LiveMessageState
+  state: LiveMessageState,
+  basis: RetryBasis
 ): ReadonlyArray<LiveDelta> => [
+  ...retryDeltasOf(cursor, state, basis),
   ...textDeltasOf(cursor, state),
   ...slotDeltasOf(cursor, state),
   ...compactionDeltasOf(cursor, state),
@@ -1699,8 +1745,18 @@ export class PiHarness extends Context.Service<
       ) {
         const queue = yield* Queue.unbounded<LiveDelta, Cause.Done>();
         const cursor = freshLiveCursor();
+        const maxAttempts = maxAttemptsOf(settings);
+        const join: {
+          joined: boolean;
+          latest: Option.Option<Readonly<LiveState>>;
+        } = { joined: false, latest: Option.none() };
         const offer = (state: Readonly<LiveState>) => {
-          for (const delta of liveDeltasOf(cursor, state)) {
+          const basis = {
+            maxAttempts,
+            nowMs: runner.sync(Clock.currentTimeMillis),
+          };
+
+          for (const delta of liveDeltasOf(cursor, state, basis)) {
             Queue.offerUnsafe(queue, delta);
           }
         };
@@ -1714,8 +1770,14 @@ export class PiHarness extends Context.Service<
                 conversationId,
                 {
                   advance: (call) => {
-                    if (call.kind === "value") {
+                    if (call.kind !== "value") {
+                      return;
+                    }
+
+                    if (join.joined) {
                       offer(call.value);
+                    } else {
+                      join.latest = Option.some(call.value);
                     }
                   },
                   end: () => {
@@ -1735,17 +1797,21 @@ export class PiHarness extends Context.Service<
           return Stream.empty;
         }
 
-        cursor.seen = [];
-        cursor.tools = "";
-        cursor.compacting = false;
-        textDeltasOf(cursor, observation.value);
+        join.joined = true;
+        offer(Option.getOrElse(join.latest, () => observation.value));
 
-        for (const delta of [
-          ...slotDeltasOf(cursor, observation.value),
-          ...compactionDeltasOf(cursor, observation.value),
-        ]) {
-          Queue.offerUnsafe(queue, delta);
-        }
+        yield* observeContext(
+          {
+            harness,
+            models: () => models.current(),
+            settings,
+            activeEntries: activeEntries(conversationId),
+          },
+          conversationId,
+          (delta) => {
+            Queue.offerUnsafe(queue, delta);
+          }
+        );
 
         return Stream.fromQueue(queue);
       });

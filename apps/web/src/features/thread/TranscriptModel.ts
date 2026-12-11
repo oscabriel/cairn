@@ -7,7 +7,7 @@ import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { Option, Schema } from "effect";
 
 import type { Tone } from "../../kit/Tone.ts";
-import type { LiveText } from "../../queries/TranscriptState.ts";
+import type { LiveRetry, LiveText } from "../../queries/TranscriptState.ts";
 import type {
   LiveToolSlot,
   TranscriptItem,
@@ -129,7 +129,8 @@ export type TimelineRow =
     })
   | (RowBase & {
       readonly _tag: "WorkingHeader";
-      readonly phase: "working" | "preparing" | "compacting";
+      readonly phase: WorkingPhase;
+      readonly retry: Option.Option<LiveRetry>;
       readonly startedAtMs: Option.Option<number>;
     })
   | (RowBase & {
@@ -209,6 +210,8 @@ export type TimelineRow =
     });
 
 export type TimelineRowTag = TimelineRow["_tag"];
+
+export type WorkingPhase = "working" | "preparing" | "compacting" | "retrying";
 
 export type RunPhase =
   | "idle"
@@ -958,9 +961,11 @@ const terminalOf = (
   return Option.none();
 };
 
-const headerPhase = (
-  context: DeriveContext
-): "working" | "preparing" | "compacting" => {
+const headerPhase = (context: DeriveContext): WorkingPhase => {
+  if (Option.isSome(context.live.retry)) {
+    return "retrying";
+  }
+
   if (context.live.compacting) {
     return "compacting";
   }
@@ -1140,6 +1145,7 @@ const workingHeaderRow = (
           ...base("working", ""),
           _tag: "WorkingHeader",
           phase: headerPhase(context),
+          retry: context.live.retry,
           startedAtMs: Option.orElse(context.runStartedAtMs, () =>
             Option.flatMap(
               Option.flatMap(

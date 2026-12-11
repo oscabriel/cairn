@@ -90,7 +90,7 @@ import {
   runIdOfTask,
   WAKES_PAUSED_TEXT,
 } from "../src/pi/PiHarness.ts";
-import type { LiveCursor } from "../src/pi/PiHarness.ts";
+import type { LiveCursor, RetryBasis } from "../src/pi/PiHarness.ts";
 import { PiStorage } from "../src/pi/PiStorage.ts";
 import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
 import { ProviderAccounts } from "../src/providers/ProviderAccounts.ts";
@@ -120,6 +120,8 @@ import {
   toolTurn,
   unregisteredSubagentTools,
 } from "./PiTestKit.ts";
+
+const RESTING_RETRY: RetryBasis = { maxAttempts: 4, nowMs: 0 };
 
 const attached = (
   id: string,
@@ -1240,53 +1242,65 @@ describe(PiHarness, () => {
 
   it("reads the live tool round and a running compaction once each change", () => {
     const cursor = freshLiveCursor();
-    const streaming = liveDeltasOf(cursor, {
-      generation: {
-        message: {
-          content: [
-            {
-              type: "toolCall",
-              id: "call-1",
-              name: "bash",
-              arguments: { command: "ls" },
-            },
-          ],
+    const streaming = liveDeltasOf(
+      cursor,
+      {
+        generation: {
+          message: {
+            content: [
+              {
+                type: "toolCall",
+                id: "call-1",
+                name: "bash",
+                arguments: { command: "ls" },
+              },
+            ],
+          },
         },
       },
-    });
-    const running = liveDeltasOf(cursor, {
-      generation: {
-        message: {
-          content: [
-            {
-              type: "toolCall",
-              id: "call-1",
-              name: "bash",
-              arguments: { command: "ls" },
-            },
-          ],
+      RESTING_RETRY
+    );
+    const running = liveDeltasOf(
+      cursor,
+      {
+        generation: {
+          message: {
+            content: [
+              {
+                type: "toolCall",
+                id: "call-1",
+                name: "bash",
+                arguments: { command: "ls" },
+              },
+            ],
+          },
         },
+        tools: [{ callId: "call-1", name: "bash", status: "running" }],
+        compactions: [{}],
       },
-      tools: [{ callId: "call-1", name: "bash", status: "running" }],
-      compactions: [{}],
-    });
-    const unchanged = liveDeltasOf(cursor, {
-      generation: {
-        message: {
-          content: [
-            {
-              type: "toolCall",
-              id: "call-1",
-              name: "bash",
-              arguments: { command: "ls" },
-            },
-          ],
+      RESTING_RETRY
+    );
+    const unchanged = liveDeltasOf(
+      cursor,
+      {
+        generation: {
+          message: {
+            content: [
+              {
+                type: "toolCall",
+                id: "call-1",
+                name: "bash",
+                arguments: { command: "ls" },
+              },
+            ],
+          },
         },
+        tools: [{ callId: "call-1", name: "bash", status: "running" }],
+        compactions: [{}],
       },
-      tools: [{ callId: "call-1", name: "bash", status: "running" }],
-      compactions: [{}],
-    });
-    const settled = liveDeltasOf(cursor, {});
+      RESTING_RETRY
+    );
+    const settled = liveDeltasOf(cursor, {}, RESTING_RETRY);
 
     assert.deepStrictEqual(streaming, [
       {
@@ -1324,23 +1338,31 @@ describe(PiHarness, () => {
 
   it("reads live token deltas as suffixes of the streamed message", () => {
     const cursor: LiveCursor = freshLiveCursor();
-    const first = liveDeltasOf(cursor, {
-      generation: {
-        message: {
-          content: [{ type: "text", text: "Hel" }],
+    const first = liveDeltasOf(
+      cursor,
+      {
+        generation: {
+          message: {
+            content: [{ type: "text", text: "Hel" }],
+          },
         },
       },
-    });
-    const second = liveDeltasOf(cursor, {
-      generation: {
-        message: {
-          content: [
-            { type: "text", text: "Hello" },
-            { type: "thinking", thinking: "hm" },
-          ],
+      RESTING_RETRY
+    );
+    const second = liveDeltasOf(
+      cursor,
+      {
+        generation: {
+          message: {
+            content: [
+              { type: "text", text: "Hello" },
+              { type: "thinking", thinking: "hm" },
+            ],
+          },
         },
       },
-    });
+      RESTING_RETRY
+    );
 
     assert.deepStrictEqual(first, [{ _tag: "TextDelta", text: "Hel" }]);
     assert.deepStrictEqual(second, [

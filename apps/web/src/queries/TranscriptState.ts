@@ -16,15 +16,32 @@ export const TranscriptKey = Schema.Struct({
 
 export type TranscriptKey = typeof TranscriptKey.Type;
 
+export const LiveRetry = Schema.Struct({
+  attempt: Schema.Int,
+  maxAttempts: Schema.Int,
+  delayMs: Schema.Int,
+});
+
+export type LiveRetry = typeof LiveRetry.Type;
+
 export const LiveText = Schema.Struct({
   text: Schema.String,
   thinking: Schema.String,
   toolOutput: Schema.Record(Schema.String, Schema.String),
   tools: Schema.Array(LiveToolSlot),
   compacting: Schema.Boolean,
+  retry: Schema.Option(LiveRetry),
 });
 
 export type LiveText = typeof LiveText.Type;
+
+export const ContextUsage = Schema.Struct({
+  usedTokens: Schema.Int,
+  windowTokens: Schema.Option(Schema.Int),
+  compactAt: Schema.Option(Schema.Int),
+});
+
+export type ContextUsage = typeof ContextUsage.Type;
 
 export const TranscriptState = Schema.Struct({
   brainId: BrainId,
@@ -33,6 +50,7 @@ export const TranscriptState = Schema.Struct({
   activeEntries: NonNegativeInt,
   items: Schema.Array(TranscriptItem),
   live: LiveText,
+  context: Schema.Option(ContextUsage),
 });
 
 export type TranscriptState = typeof TranscriptState.Type;
@@ -43,6 +61,7 @@ export const NO_LIVE_TEXT: LiveText = {
   toolOutput: {},
   tools: [],
   compacting: false,
+  retry: Option.none(),
 };
 
 export const hasLiveContent = (live: LiveText): boolean =>
@@ -50,7 +69,8 @@ export const hasLiveContent = (live: LiveText): boolean =>
   live.thinking !== "" ||
   Object.keys(live.toolOutput).length > 0 ||
   live.tools.some((tool) => tool.status !== "done") ||
-  live.compacting;
+  live.compacting ||
+  Option.isSome(live.retry);
 
 export const emptyTranscript = (key: TranscriptKey): TranscriptState => ({
   brainId: key.brainId,
@@ -59,6 +79,7 @@ export const emptyTranscript = (key: TranscriptKey): TranscriptState => ({
   activeEntries: 0,
   items: [],
   live: NO_LIVE_TEXT,
+  context: Option.none(),
 });
 
 export const transcriptKeyOf = (key: TranscriptKey): string =>
@@ -117,6 +138,7 @@ export const applySnapshot = (
     activeEntries: window.activeEntries,
     items: mergeItems(earlier, window.items),
     live: NO_LIVE_TEXT,
+    context: Option.none(),
   };
 };
 
@@ -198,6 +220,25 @@ export const applyLive = (
     Compaction: ({ active }) => ({
       ...state,
       live: { ...state.live, compacting: active },
+    }),
+    Retry: ({ attempt, maxAttempts, delayMs }) => ({
+      ...state,
+      live: {
+        ...state.live,
+        retry: Option.some({ attempt, maxAttempts, delayMs }),
+      },
+    }),
+    RetryEnded: () => ({
+      ...state,
+      live: { ...state.live, retry: Option.none() },
+    }),
+    Context: ({ usedTokens, windowTokens, compactAt }) => ({
+      ...state,
+      context: Option.some({
+        usedTokens,
+        windowTokens: Option.fromNullOr(windowTokens),
+        compactAt: Option.fromNullOr(compactAt),
+      }),
     }),
   });
 

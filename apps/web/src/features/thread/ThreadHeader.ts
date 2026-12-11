@@ -19,8 +19,10 @@ import { Icon, ProviderMark } from "../../kit/Icons.ts";
 import { ActionMenu } from "../../kit/Menu.ts";
 import type { MenuAction } from "../../kit/Menu.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
+import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
+import { contextMeter } from "./ContextMeter.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
 import type { ToolVisibility } from "./TranscriptModel.ts";
 import { runStatus } from "./WorkPanel.ts";
@@ -41,6 +43,7 @@ export interface HeaderInput<Msg> {
   readonly thread: Option.Option<ThreadRecord>;
   readonly panel: ThreadPanelName;
   readonly goalMet: Option.Option<number>;
+  readonly context: Option.Option<ContextUsage>;
   readonly canRefresh: boolean;
   readonly confirmingRefresh: boolean;
   readonly refreshing: boolean;
@@ -429,6 +432,7 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
           Option.isSome(input.renaming) && "max-sm:hidden"
         )
         .children(
+          contextMeter(h, input.context),
           Option.match(input.thread, {
             onNone: () => null,
             onSome: (shown) => metaChips(h, shown, Option.isSome(parentId)),

@@ -350,6 +350,11 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       Effect.catchTag("ThreadNotOpen", () => Effect.succeed(false))
     );
 
+  const admittedContinue = (threadId: ThreadId, requestId: RequestId) =>
+    pi
+      .admittedContinue(threadId, requestId)
+      .pipe(Effect.catchTag("ThreadNotOpen", () => Effect.succeed(false)));
+
   const launchFailure = Effect.fn("TranscriptRoutes.launchFailure")(function* (
     threadId: ThreadId
   ) {
@@ -615,6 +620,13 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
         return yield* guardThread(actor.success, threadId, () =>
           Effect.gen(function* () {
+            if (
+              body.value.requestId !== undefined &&
+              (yield* admittedContinue(threadId, requestId))
+            ) {
+              return acceptedTurn(requestId);
+            }
+
             const state = yield* readThread(threadId);
             const held = yield* holdsQueue(threadId);
             const refusal = Option.orElse(launchRefusalOf(state), () =>

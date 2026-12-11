@@ -1,8 +1,11 @@
+import { once } from "node:events";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
+import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
@@ -67,6 +70,18 @@ const harnessIdle = (brain: Brain, threadId: ThreadId) =>
     ),
     (idle) => idle
   );
+
+const runIs =
+  (api: CairnClient, threadId: ThreadId) =>
+  (activity: ThreadRecord["run"]["activity"]) =>
+    eventually(
+      `${threadId}'s run to be ${activity}`,
+      api.ThreadDetailView.get(threadId),
+      (detail) =>
+        detail !== null &&
+        detail.thread._tag === "Thread" &&
+        detail.thread.run.activity === activity
+    );
 
 const userTextsOf = (brain: Brain, threadId: ThreadId) =>
   brain.pi.readEntries(threadId).pipe(
@@ -171,6 +186,109 @@ describe("a message sent again with its request id", () => {
           ],
           userTexts: ["Count the herons", "Now the egrets"],
           modelCalls: 2,
+        });
+      }).pipe(Effect.scoped),
+    E2E_LIMIT
+  );
+
+  it.live(
+    "continues once whether a Continue repeats while the continued run works or after it settles",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-continue-idempotence-");
+        const root = path.join(dir, "project");
+        const ids = {
+          projectId: ProjectId.make("p-e2e-recontinue"),
+          threadId: ThreadId.make("t-e2e-recontinue"),
+        };
+
+        mkdirSync(root);
+
+        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Continuing laptop");
+        const messagesUrl = `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`;
+        const auth = bearer(device.token);
+        const continueAgain = {
+          continue: true,
+          requestId: "req-continue-heron",
+        };
+
+        yield* withApi(brain, device.token, (api) => launch(api, ids, root));
+        yield* harnessIdle(brain, ids.threadId);
+
+        const hold = new EventTarget();
+        let continuedCalls = 0;
+
+        Option.map(brain.faux, (handle) => {
+          handle.setResponses([
+            fauxAssistantMessage("", {
+              stopReason: "error",
+              errorMessage:
+                "invalid_request_error: the model turned this request away",
+            }),
+            async () => {
+              continuedCalls += 1;
+
+              await once(hold, "release");
+
+              return textTurn("Herons strike fast.");
+            },
+            () => {
+              continuedCalls += 1;
+
+              return textTurn("Continued twice.");
+            },
+          ]);
+        });
+
+        yield* postJson(
+          messagesUrl,
+          { text: "How do herons fish?", requestId: "req-ask-heron" },
+          auth
+        );
+        yield* withApi(brain, device.token, (api) =>
+          runIs(api, ids.threadId)("failed")
+        );
+
+        const first = yield* postJson(messagesUrl, continueAgain, auth);
+
+        yield* eventually(
+          "the continued run to reach the model",
+          Effect.sync(() => continuedCalls),
+          (count) => count > 0
+        );
+
+        const whileWorking = yield* postJson(messagesUrl, continueAgain, auth);
+
+        hold.dispatchEvent(new Event("release"));
+        yield* harnessIdle(brain, ids.threadId);
+        yield* withApi(brain, device.token, (api) =>
+          runIs(api, ids.threadId)("idle")
+        );
+
+        const afterSettled = yield* postJson(messagesUrl, continueAgain, auth);
+        const fresh = yield* postJson(messagesUrl, { continue: true }, auth);
+
+        yield* harnessIdle(brain, ids.threadId);
+
+        const calls = continuedCalls;
+
+        yield* brain.stop;
+
+        expect({
+          replies: [first, whileWorking, afterSettled, fresh].map((reply) => [
+            reply.status,
+            fieldOf(reply.body, "requestId") ?? fieldOf(reply.body, "code"),
+          ]),
+          continuedCalls: calls,
+        }).toStrictEqual({
+          replies: [
+            [202, "req-continue-heron"],
+            [202, "req-continue-heron"],
+            [202, "req-continue-heron"],
+            [409, "nothing_to_continue"],
+          ],
+          continuedCalls: 1,
         });
       }).pipe(Effect.scoped),
     E2E_LIMIT

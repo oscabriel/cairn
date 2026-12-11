@@ -1,5 +1,6 @@
 import { ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
+import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, it } from "@effect/vitest";
 import {
   DateTime,
@@ -8,6 +9,7 @@ import {
   Fiber,
   Layer,
   Option,
+  Predicate,
   Queue,
   Redacted,
   Ref,
@@ -20,11 +22,14 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { BrainCatalog } from "../src/domain/BrainCatalog.ts";
+import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
+import { Route } from "../src/domain/Route.ts";
 import {
   callFailureText,
   REQUEST_TIMEOUT_TEXT,
   SEND_TIMEOUT_TEXT,
 } from "../src/features/Describe.ts";
+import { ShellFrameNoDeps } from "../src/features/shell/ShellFrame.ts";
 import {
   SLOW_REQUESTS_SUBSCRIPTION,
   SlowRequests,
@@ -55,6 +60,7 @@ import {
   serverOf,
   urlOf,
 } from "./FakeBrain.ts";
+import { BRAIN_A, viewOf } from "./Fixtures.ts";
 
 const THREAD = ThreadId.make("thread-heron");
 
@@ -441,5 +447,57 @@ describe("slow requests", () => {
           .expect(notice)
           .toBeAbsent();
       })
+  );
+});
+
+const placedProps = (
+  node: Locator.Node,
+  key: string
+): ReadonlyArray<unknown> => [
+  ...(node.tag === undefined &&
+  Predicate.hasProperty(node, "key") &&
+  node.key === key
+    ? [node.props]
+    : []),
+  ...(node.children ?? []).flatMap((child) => placedProps(child, key)),
+];
+
+describe("the shell", () => {
+  it.effect("places the slow request notice in the shell", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShellFrameNoDeps, {
+        brainId: BRAIN_A,
+        brains: [
+          {
+            brainId: BRAIN_A,
+            name: "Attic",
+            url: "https://attic.example",
+            state: "live",
+            problem: Option.none(),
+            generation: 1,
+          },
+        ],
+        route: Route.BrainHome({ brainId: BRAIN_A }),
+        panel: "none",
+        overlay: "none",
+        clientSettings: DEFAULT_SETTINGS,
+        brainUrl: "https://attic.example",
+      });
+
+      s.loaded(
+        "sidebar",
+        viewOf(
+          shellSidebarOf({
+            projects: [],
+            threads: [],
+            requests: [],
+            goals: [],
+            visits: [],
+          })
+        )
+      );
+
+      assert.deepStrictEqual(placedProps(s.root, "slow-requests"), [{}]);
+    })
   );
 });

@@ -1130,6 +1130,10 @@ export class PiHarness extends Context.Service<
       threadId: ThreadId,
       commandId: TaskId
     ): Effect.Effect<BackgroundStopOutcome, ThreadNotOpen | PiDurableError>;
+    admittedContinue(
+      threadId: ThreadId,
+      requestId: RequestId
+    ): Effect.Effect<boolean, ThreadNotOpen | PiDurableError>;
     listQueued(
       threadId: ThreadId
     ): Effect.Effect<ReadonlyArray<QueuedRow>, ThreadNotOpen | PiDurableError>;
@@ -1928,6 +1932,25 @@ export class PiHarness extends Context.Service<
         );
       });
 
+      const admittedContinue = Effect.fn("PiHarness.admittedContinue")(
+        function* (threadId: ThreadId, requestId: RequestId) {
+          const handle = yield* handleOf(threadId);
+
+          return yield* durable(
+            "submission-by-request",
+            async (context) =>
+              await handle.commit(async (tx) => {
+                const submission = await tx.submissionByRequest(
+                  handle.id,
+                  requestId
+                );
+
+                return submission?.type === "continue";
+              }, context)
+          );
+        }
+      );
+
       const listQueued = Effect.fn("PiHarness.listQueued")(function* (
         threadId: ThreadId
       ) {
@@ -2306,6 +2329,7 @@ export class PiHarness extends Context.Service<
         abortTask,
         abortConversation,
         stopBackgroundCommand: stopCommand,
+        admittedContinue,
         listQueued,
         queueOf,
         withdrawQueued,

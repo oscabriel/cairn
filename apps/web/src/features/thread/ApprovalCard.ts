@@ -230,19 +230,36 @@ const handleMinted = ApprovalCardDef.update(
   }
 );
 
-const handleOption = ApprovalCardDef.update("ClickedOption", ($, { text }) =>
-  $.evolve({ error: Option.none() }).run(
+export const reasonHint = (choices: ReadonlyArray<string>): string =>
+  `Write a reason here before choosing ${choices.join(" or ")}.`;
+
+const handleOption = ApprovalCardDef.update("ClickedOption", ($, { text }) => {
+  const { payload } = $.props.approval;
+  const written = $.model.answer.trim();
+  const needsReason =
+    payload._tag === "question" && payload.reasonFor.includes(text);
+
+  if (needsReason && written === "") {
+    return $.evolve({ error: Option.some(reasonHint([text])) });
+  }
+
+  return $.evolve({ error: Option.none() }).run(
     answered(
       CairnUi.AnswerApproval.make({
         input: {
           approvalId: $.props.approvalId,
-          answer: { _tag: "question", decision: "answer", text },
+          answer: {
+            _tag: "question",
+            decision: "answer",
+            text,
+            reason: needsReason ? Option.some(written) : Option.none(),
+          },
           ...NO_DECIDER,
         },
       })
     )
-  )
-);
+  );
+});
 
 const handleAnswer = ApprovalCardDef.update("ClickedAnswer", ($) =>
   $.model.answer.trim() === ""
@@ -256,6 +273,7 @@ const handleAnswer = ApprovalCardDef.update("ClickedAnswer", ($) =>
                 _tag: "question",
                 decision: "answer",
                 text: $.model.answer.trim(),
+                reason: Option.none(),
               },
               ...NO_DECIDER,
             },
@@ -272,7 +290,12 @@ const handleDeclineQuestion = ApprovalCardDef.update(
         CairnUi.AnswerApproval.make({
           input: {
             approvalId: $.props.approvalId,
-            answer: { _tag: "question", decision: "decline", text: "" },
+            answer: {
+              _tag: "question",
+              decision: "decline",
+              text: "",
+              reason: Option.none(),
+            },
             ...NO_DECIDER,
           },
         })
@@ -553,6 +576,10 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
           ...fieldDefaults("answer", "Your answer", model.answer, (text) =>
             ApprovalCardMessage.UpdatedAnswer({ text })
           ),
+          hint:
+            shown.reasonFor.length === 0
+              ? Option.none()
+              : Option.some(reasonHint(shown.reasonFor)),
         }),
       ],
       workflow_launch: (shown) => [
@@ -665,7 +692,11 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
             option,
             ApprovalCardMessage.ClickedOption({ text: option }),
             "secondary",
-            idle
+            {
+              busy,
+              disabled:
+                shown.reasonFor.includes(option) && model.answer.trim() === "",
+            }
           )
         ),
         choice(h, "Answer", ApprovalCardMessage.ClickedAnswer(), "primary", {

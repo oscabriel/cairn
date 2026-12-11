@@ -46,7 +46,7 @@ const answer = (decision: "answer" | "decline", text: string) =>
   ({
     _tag: "Answered",
     kind: "question",
-    answer: { _tag: "question", decision, text },
+    answer: { _tag: "question", decision, text, reason: Option.none() },
   }) satisfies ApprovalSignal;
 
 const submit = (

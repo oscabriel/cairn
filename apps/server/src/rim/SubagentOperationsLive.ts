@@ -1211,6 +1211,7 @@ export const SubagentOperationsLive = Layer.effect(
                       _tag: "question",
                       decision: "answer",
                       text: request.answer,
+                      reason: Option.none(),
                     },
                     decider: Option.some({
                       _tag: "ParentThread",
@@ -1297,6 +1298,7 @@ export const SubagentOperationsLive = Layer.effect(
                   _tag: "question",
                   question: request.question,
                   options: request.options,
+                  reasonFor: [],
                 },
               }),
               { commandId: questionCommandIdOf(request.approvalId) }

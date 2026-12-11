@@ -24,6 +24,12 @@ const picked = await ask(${request});
 await agent("Prepare the " + picked.text + " branch.", { label: "Prepare " + picked.text + " as " + picked.choice });
 return picked;`;
 
+const reasoned = (request: string) =>
+  dryRun(`export const meta = { name: "release" };
+const picked = await ask(${request});
+await agent("Ship " + picked.choice + ".", { label: picked.choice + " because " + picked.reason });
+return picked;`);
+
 describe("ask() in a workflow's dry run", () => {
   it.effect(
     "answers at once with the first choice and raises nothing",
@@ -83,13 +89,34 @@ describe("ask() in a workflow's dry run", () => {
   );
 
   it.effect(
-    "refuses a question that requires a reason, which the card cannot ask for yet",
+    "answers a choice that needs a reason with the placeholder reason, and none for a choice that does not",
+    () =>
+      Effect.gen(function* () {
+        const everyChoice = yield* reasoned(
+          `{ question: "Ship it?", choices: ["no", "yes"], reasonRequired: true }`
+        );
+        const namedChoice = yield* reasoned(
+          `{ question: "Ship it?", choices: ["no", "yes"], reasonRequired: ["yes"] }`
+        );
+
+        assert.deepStrictEqual(
+          [...everyChoice.sites, ...namedChoice.sites].map(
+            (site) => site.label
+          ),
+          [`no because ${ASK_DRY_RUN_TEXT}`, "no because null"]
+        );
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "refuses a reasonRequired that names a choice the question does not offer",
     () =>
       Effect.gen(function* () {
         const refused = yield* Effect.flip(
           dryRun(
             asking(
-              `{ question: "Which branch?", choices: ["main"], reasonRequired: true }`
+              `{ question: "Which branch?", choices: ["main"], reasonRequired: ["release"] }`
             )
           )
         );
@@ -99,7 +126,7 @@ describe("ask() in a workflow's dry run", () => {
             reason: refused.reason,
             line: refused.line,
             named: refused.message.includes(
-              "ask({ reasonRequired }): the question card cannot require a reason yet"
+              "ask({ reasonRequired }): reasonRequired is true or a list of the question's own choices"
             ),
           },
           { reason: "script_failed", line: Option.some(2), named: true }

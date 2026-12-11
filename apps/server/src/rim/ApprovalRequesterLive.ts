@@ -114,6 +114,7 @@ export const ApprovalRequesterLive = Layer.effect(
           _tag: "question",
           question: question.question,
           options: question.options,
+          reasonFor: [],
         },
       });
       yield* Effect.logInfo("user.question_raised").pipe(

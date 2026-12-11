@@ -60,6 +60,11 @@ export const deciderWord = (decider: Decider): string =>
   });
 
 const stampOf = (approval: RequestedApproval): AskStamp => ({
+  reason: Option.getOrNull(
+    Option.flatMap(approval.answer, (answer) =>
+      answer._tag === "question" ? answer.reason : Option.none()
+    )
+  ),
   decider: Option.getOrNull(Option.map(approval.decider, deciderWord)),
   at: Option.getOrNull(Option.map(approval.settledAt, DateTime.formatIso)),
 });
@@ -105,6 +110,7 @@ export const makeAskNode = Effect.gen(function* () {
                   _tag: "question",
                   question: workflowQuestionText(workflow.name, step.question),
                   options: step.choices,
+                  reasonFor: step.reasonFor,
                 },
               }),
               { commandId: approvalCommandId(step) }

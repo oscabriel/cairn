@@ -198,6 +198,7 @@ describe("ask_user end to end", () => {
               _tag: "question",
               decision: "answer",
               text: "Ship from main.",
+              reason: Option.none(),
             },
             decider: Option.none(),
           })

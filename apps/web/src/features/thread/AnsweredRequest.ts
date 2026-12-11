@@ -102,10 +102,13 @@ const answerWords = (answer: ApprovalAnswer): AnswerWords =>
       decision === "provided" ? accepted("Secret provided") : declined,
   });
 
-const noteOf = (answer: ApprovalAnswer): Option.Option<string> =>
-  answer._tag === "question" || answer._tag === "secret_request"
-    ? Option.none()
-    : answer.note;
+const noteOf = (answer: ApprovalAnswer): Option.Option<string> => {
+  if (answer._tag === "question") {
+    return answer.reason;
+  }
+
+  return answer._tag === "secret_request" ? Option.none() : answer.note;
+};
 
 export const deciderWords = (decider: Decider): string =>
   Match.valueTags(decider, {

@@ -2024,6 +2024,13 @@ const answeredBy = (
     decider,
   });
 
+const rightWith = (reason: Option.Option<string>): ApprovalAnswer => ({
+  _tag: "question",
+  decision: "answer",
+  text: "right",
+  reason,
+});
+
 const invalid = (reason: InvalidDecisionReason) =>
   new InvalidDecision({ approvalId: A1, reason });
 
@@ -2090,7 +2097,15 @@ describe(Approval, () => {
             budget: Option.none(),
           },
         ],
-        [question(), { _tag: "question", decision: "answer", text: "left" }],
+        [
+          question(),
+          {
+            _tag: "question",
+            decision: "answer",
+            text: "left",
+            reason: Option.none(),
+          },
+        ],
         [
           budgetRaise(NO_LIMIT_BUDGET, budgetOf(Option.some(10))),
           { _tag: "budget_raise", decision: "decline", note: noNote },
@@ -2236,7 +2251,14 @@ describe(Approval, () => {
       return story(
         asDevice,
         Story.given(approval, approvalRequestedBy(briefRequest)),
-        Story.when(answer({ _tag: "question", decision: "answer", text: "x" })),
+        Story.when(
+          answer({
+            _tag: "question",
+            decision: "answer",
+            text: "x",
+            reason: Option.none(),
+          })
+        ),
         Story.rejected(invalid("kind_mismatch")),
         Story.when(
           answer({
@@ -2278,6 +2300,30 @@ describe(Approval, () => {
     }
   );
 
+  it.effect(
+    "refuses a choice that needs a reason without one, and takes it with one",
+    () => {
+      const request = requestApproval(A1, T1, {
+        _tag: "question",
+        question: "Which bed?",
+        options: ["left", "right"],
+        reasonFor: ["right"],
+      });
+
+      return story(
+        asDevice,
+        Story.given(approval, approvalRequestedBy(request)),
+        Story.when(answer(rightWith(Option.none()))),
+        Story.rejected(invalid("missing_note")),
+        Story.when(answer(rightWith(Option.some("  ")))),
+        Story.rejected(invalid("missing_note")),
+        committed(approval),
+        Story.when(answer(rightWith(Option.some("more sun")))),
+        committed(approval, answeredBy(rightWith(Option.some("more sun"))))
+      ).pipe(withFrozenClock);
+    }
+  );
+
   it.effect("refuses a parent route without a parent", () =>
     story(
       Story.when(
@@ -2304,6 +2350,7 @@ describe(Approval, () => {
         _tag: "question",
         decision: "answer",
         text: "left",
+        reason: Option.none(),
       };
       const parent: Decider = { _tag: "ParentThread", threadId: T1 };
       const stranger: Decider = { _tag: "ParentThread", threadId: T2 };
@@ -2327,6 +2374,7 @@ describe(Approval, () => {
         _tag: "question",
         decision: "answer",
         text: "right",
+        reason: Option.none(),
       };
 
       return story(
@@ -2376,7 +2424,14 @@ describe(Approval, () => {
           new EscalateApproval({ approvalId: A1, reason: "run_ended" })
         ),
         Story.rejected(new ApprovalNotFound({ approvalId: A1 })),
-        Story.when(answer({ _tag: "question", decision: "decline", text: "" })),
+        Story.when(
+          answer({
+            _tag: "question",
+            decision: "decline",
+            text: "",
+            reason: Option.none(),
+          })
+        ),
         Story.rejected(new ApprovalNotFound({ approvalId: A1 })),
         Story.when(new CancelApproval({ approvalId: A1, reason: "boot" })),
         committed(approval),

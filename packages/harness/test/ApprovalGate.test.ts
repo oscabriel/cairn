@@ -45,7 +45,7 @@ const questionAnswer = (
 ): ApprovalSignal => ({
   _tag: "Answered",
   kind: "question",
-  answer: { _tag: "question", decision, text },
+  answer: { _tag: "question", decision, text, reason: Option.none() },
 });
 
 const signalFor = (signal: ApprovalSignal) =>
@@ -345,7 +345,12 @@ describe("ApprovalGate", () => {
         signal: {
           _tag: "Answered",
           kind: "question",
-          answer: { _tag: "question", decision: "answer", text: "yes" },
+          answer: {
+            _tag: "question",
+            decision: "answer",
+            text: "yes",
+            reason: Option.none(),
+          },
         },
       });
       const entries = yield* finish(pi, threadId);

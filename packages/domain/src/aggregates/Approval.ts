@@ -229,6 +229,16 @@ const missesNote = (answer: ApprovalAnswer): boolean =>
   answer.decision === "send_back" &&
   Option.isNone(answer.note);
 
+const missesReason = (
+  approval: RequestedApproval,
+  answer: ApprovalAnswer
+): boolean =>
+  approval.payload._tag === "question" &&
+  answer._tag === "question" &&
+  answer.decision === "answer" &&
+  approval.payload.reasonFor.includes(answer.text) &&
+  Option.isNone(Option.filter(answer.reason, (reason) => reason.trim() !== ""));
+
 const raisesBudgetWithoutGo = (answer: ApprovalAnswer): boolean =>
   (answer._tag === "subagent_brief" &&
     Option.isSome(answer.budget) &&
@@ -256,7 +266,7 @@ export const answerProblem = (
     return Option.some("kind_mismatch");
   }
 
-  if (missesNote(answer)) {
+  if (missesNote(answer) || missesReason(approval, answer)) {
     return Option.some("missing_note");
   }
 

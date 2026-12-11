@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 import {
   ApprovalId,
@@ -587,10 +587,15 @@ export type SubagentBriefPayload = typeof SubagentBriefPayload.Type;
 
 export const QUESTION_PAYLOAD_MAX_OPTIONS = 9;
 
+const QuestionOptions = Schema.Array(DisplayText).check(
+  Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS)
+);
+
 export const QuestionPayload = Schema.TaggedStruct("question", {
   question: DisplayText,
-  options: Schema.Array(DisplayText).check(
-    Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS)
+  options: QuestionOptions,
+  reasonFor: QuestionOptions.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([]))
   ),
 });
 
@@ -706,6 +711,9 @@ export const SubagentBriefAnswer = Schema.TaggedStruct("subagent_brief", {
 export const QuestionAnswer = Schema.TaggedStruct("question", {
   decision: QuestionDecision,
   text: DisplayText,
+  reason: Schema.OptionFromOptionalNullOr(DisplayText, {
+    onNoneEncoding: null,
+  }),
 });
 
 export const WorkflowLaunchAnswer = Schema.TaggedStruct("workflow_launch", {

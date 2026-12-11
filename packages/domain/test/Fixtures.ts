@@ -291,6 +291,7 @@ export const question = (text = "Which one?"): ApprovalPayload => ({
   _tag: "question",
   question: text,
   options: ["left", "right"],
+  reasonFor: [],
 });
 
 export const workflowLaunch = (

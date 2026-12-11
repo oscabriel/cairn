@@ -1297,7 +1297,12 @@ describe(SubagentTools, () => {
         {
           _tag: "Answered",
           kind: "question",
-          answer: { _tag: "question", decision: "answer", text: "Use main." },
+          answer: {
+            _tag: "question",
+            decision: "answer",
+            text: "Use main.",
+            reason: Option.none(),
+          },
         },
         "answered",
         "Answer: Use main.",
@@ -1307,7 +1312,12 @@ describe(SubagentTools, () => {
         {
           _tag: "Answered",
           kind: "question",
-          answer: { _tag: "question", decision: "decline", text: "Not now" },
+          answer: {
+            _tag: "question",
+            decision: "decline",
+            text: "Not now",
+            reason: Option.none(),
+          },
         },
         "declined",
         "Your question was declined: Not now.",

@@ -1431,6 +1431,7 @@ describe("delegation through a booted brain", () => {
               _tag: "question",
               decision: "answer",
               text: "Use README.",
+              reason: Option.none(),
             },
             decider: Option.none(),
           })

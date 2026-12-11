@@ -56,10 +56,13 @@ const NOT_LAUNCHED = "The workflow was not launched.";
 
 const PREPARE = "Prepare the branch ";
 
-const scriptOf = (timeoutMinutes: number | null) =>
+const scriptOf = (
+  timeoutMinutes: number | null,
+  reasonRequired: ReadonlyArray<string> = []
+) =>
   `export const meta = { name: "release" };
 phase("Ask");
-const picked = await ask({ question: ${JSON.stringify(QUESTION)}, choices: ${JSON.stringify(CHOICES)}, timeoutMinutes: ${String(timeoutMinutes)} });
+const picked = await ask({ question: ${JSON.stringify(QUESTION)}, choices: ${JSON.stringify(CHOICES)}, reasonRequired: ${JSON.stringify(reasonRequired)}, timeoutMinutes: ${String(timeoutMinutes)} });
 const prepared = await agent(${JSON.stringify(PREPARE)} + (picked === null ? "none" : picked.text) + ".", { label: "Prepare" });
 return { picked, prepared };`;
 
@@ -362,13 +365,14 @@ const answer = (
   token: string,
   approvalId: ApprovalId,
   text: string,
-  decision: typeof QuestionDecision.Type
+  decision: typeof QuestionDecision.Type,
+  reason: Option.Option<string> = Option.none()
 ) =>
   withApi(brain, token, (api) =>
     api.AnswerApproval(
       {
         approvalId,
-        answer: { _tag: "question", decision, text },
+        answer: { _tag: "question", decision, text, reason },
         decider: Option.none(),
       },
       { consistency: "strong" }
@@ -390,6 +394,7 @@ const PickedSchema = Schema.Struct({
     Schema.Struct({
       choice: Schema.NullOr(Schema.String),
       text: Schema.String,
+      reason: Schema.NullOr(Schema.String),
       decider: Schema.NullOr(Schema.String),
       at: Schema.NullOr(Schema.String),
     })
@@ -531,6 +536,7 @@ describe("a workflow's ask()", () => {
                 _tag: "question",
                 question: `Workflow Release asks: ${QUESTION}`,
                 options: CHOICES,
+                reasonFor: [],
               },
             },
           ],
@@ -563,6 +569,70 @@ describe("a workflow's ask()", () => {
           prepared: ["hotfix"],
         });
       }),
+    ASK_LIMIT
+  );
+
+  it.live(
+    "refuses a choice that needs a reason without one, and gives the script the reason given with it",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-workflow-ask-reason-");
+        const root = path.join(dir, "project");
+        const project = ids("reason");
+        const log: Array<Seen> = [];
+
+        mkdirSync(root);
+
+        const brain = yield* staged(path.join(dir, "brain"));
+        const device = yield* pairDevice(brain, "Reason laptop");
+
+        yield* openProject(brain, device.token, project, root);
+        yield* drive(brain, log, scriptOf(null, ["release"]));
+        yield* proposeAndLaunch(brain, device.token, project, "go");
+
+        const asked = yield* pendingQuestion(brain, project.threadId);
+        const question = Option.getOrThrow(Option.fromUndefinedOr(asked[0]));
+        const refused = yield* Effect.flip(
+          answer(brain, device.token, question.approvalId, "release", "answer")
+        );
+
+        yield* answer(
+          brain,
+          device.token,
+          question.approvalId,
+          "release",
+          "answer",
+          Option.some("main is frozen")
+        );
+
+        const results = yield* scriptResult(log);
+
+        yield* idleIn(brain, project.threadId);
+
+        expect({
+          reasonFor: asked.map((line) =>
+            line.approval.payload._tag === "question"
+              ? line.approval.payload.reasonFor
+              : []
+          ),
+          refused: Predicate.hasProperty(refused, "reason")
+            ? refused.reason
+            : null,
+          picked: Option.map(
+            Option.flatMap(Option.fromUndefinedOr(results[0]), pickedOf),
+            (found) =>
+              found === null
+                ? null
+                : { choice: found.choice, reason: found.reason }
+          ),
+          prepared: preparedBranches(log),
+        }).toStrictEqual({
+          reasonFor: [["release"]],
+          refused: "missing_note",
+          picked: Option.some({ choice: "release", reason: "main is frozen" }),
+          prepared: ["release"],
+        });
+      }).pipe(Effect.scoped),
     ASK_LIMIT
   );
 

@@ -7,7 +7,7 @@ import {
 } from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 
-export const PRELUDE_VERSION = 3;
+export const PRELUDE_VERSION = 4;
 
 export const PRELUDE_MARK = "const __cairnPreludeVersion = ";
 
@@ -185,9 +185,6 @@ function __cairnAsked(request) {
   var o = __cairnOptions("ask", request);
   var question = typeof o.question === "string" ? o.question.trim() : "";
   if (question === "") throw new TypeError("ask({ question }): question must be a non-empty string");
-  if (o.reasonRequired !== undefined && o.reasonRequired !== null && o.reasonRequired !== false) {
-    throw new TypeError("ask({ reasonRequired }): the question card cannot require a reason yet, so leave reasonRequired out");
-  }
   if (question.length > ${ASK_QUESTION_MAX_LENGTH}) {
     throw new RangeError("ask({ question }): a question takes at most ${ASK_QUESTION_MAX_LENGTH} characters and got " + question.length);
   }
@@ -203,23 +200,29 @@ function __cairnAsked(request) {
     }
     return text;
   });
+  var required = o.reasonRequired === undefined || o.reasonRequired === null || o.reasonRequired === false ? [] : o.reasonRequired === true ? choices : o.reasonRequired;
+  if (!Array.isArray(required) || !required.every(function (choice) { return choices.indexOf(choice) !== -1; })) {
+    throw new TypeError("ask({ reasonRequired }): reasonRequired is true or a list of the question's own choices");
+  }
   var timeout = o.timeoutMinutes === undefined || o.timeoutMinutes === null ? null : o.timeoutMinutes;
   if (timeout !== null && !(typeof timeout === "number" && timeout > 0 && timeout <= ${ASK_TIMEOUT_MAX_MINUTES})) {
     throw new RangeError("ask({ timeoutMinutes }): timeoutMinutes must be a number of minutes above 0 and at most ${ASK_TIMEOUT_MAX_MINUTES}");
   }
-  return { question: question, choices: choices, timeoutMinutes: timeout };
+  return { question: question, choices: choices, reasonFor: required.slice(), timeoutMinutes: timeout };
 }
 async function ask(request) {
   var asked = __cairnAsked(request);
   if (typeof ${DRY_RUN_FUNCTION} === "function") {
     var first = asked.choices.length > 0 ? asked.choices[0] : null;
-    return { choice: first, text: first === null ? ${JSON.stringify(ASK_DRY_RUN_TEXT)} : first, decider: "user", at: null };
+    var reason = first !== null && asked.reasonFor.indexOf(first) !== -1 ? ${JSON.stringify(ASK_DRY_RUN_TEXT)} : null;
+    return { choice: first, text: first === null ? ${JSON.stringify(ASK_DRY_RUN_TEXT)} : first, reason: reason, decider: "user", at: null };
   }
   try {
     var outcome = await tools.${NODE_ASK}({
       workflowId: WORKFLOW,
       question: asked.question,
       choices: asked.choices,
+      reasonFor: asked.reasonFor,
       timeoutMinutes: asked.timeoutMinutes
     });
     return outcome && outcome.status === "ok" ? outcome.value : null;

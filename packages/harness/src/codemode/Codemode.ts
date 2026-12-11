@@ -177,6 +177,10 @@ export const AskChoices = Schema.Array(
   TrimmedNonEmptyString.check(Schema.isMaxLength(ASK_CHOICE_MAX_LENGTH))
 ).check(Schema.isMaxLength(ASK_MAX_CHOICES));
 
+const AskReasonFor = AskChoices.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed([]))
+);
+
 export const AskTimeoutMinutes = Schema.Finite.check(
   Schema.isGreaterThan(0),
   Schema.isLessThanOrEqualTo(ASK_TIMEOUT_MAX_MINUTES)
@@ -186,6 +190,7 @@ const AskArgs = Schema.Struct({
   workflowId: Schema.String,
   question: AskQuestion,
   choices: AskChoices,
+  reasonFor: AskReasonFor,
   timeoutMinutes: Schema.NullOr(AskTimeoutMinutes),
 });
 
@@ -196,6 +201,7 @@ export const AskNodeStep = Schema.Union([
     approvalId: ApprovalId,
     question: AskQuestion,
     choices: AskChoices,
+    reasonFor: AskReasonFor,
     timeoutMinutes: Schema.OptionFromNullOr(AskTimeoutMinutes),
   }),
   Schema.TaggedStruct("Read", { approvalId: ApprovalId }),
@@ -205,6 +211,7 @@ export const AskNodeStep = Schema.Union([
 export type AskNodeStep = typeof AskNodeStep.Type;
 
 export const AskStamp = Schema.Struct({
+  reason: Schema.NullOr(Schema.String),
   decider: Schema.NullOr(Schema.String),
   at: Schema.NullOr(Schema.String),
 });
@@ -343,7 +350,7 @@ const decodeApproveArgs = toolArgumentsDecoder(NODE_APPROVE, ApproveArgs);
 
 const decodeAskArgs = toolArgumentsDecoder(NODE_ASK, AskArgs);
 
-const NO_STAMP: AskStamp = { decider: null, at: null };
+const NO_STAMP: AskStamp = { reason: null, decider: null, at: null };
 
 const answeredText = (
   answer: Option.Option<ApprovalAnswered>
@@ -400,6 +407,7 @@ const askNode = async (
       value: {
         choice: ask.choices.includes(text.value) ? text.value : null,
         text: text.value,
+        reason: stamp.reason,
         decider: stamp.decider,
         at: stamp.at,
       },
@@ -422,6 +430,7 @@ const askNode = async (
       approvalId,
       question: ask.question,
       choices: ask.choices,
+      reasonFor: ask.reasonFor,
       timeoutMinutes: Option.fromNullOr(ask.timeoutMinutes),
     });
 

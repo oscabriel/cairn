@@ -80,6 +80,7 @@ const answerLeft = {
   _tag: "question" as const,
   decision: "answer" as const,
   text: "left",
+  reason: Option.none(),
 };
 
 describe(QuestionTimeout, () => {

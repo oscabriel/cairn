@@ -350,21 +350,52 @@ const NO_GATES: ReadonlyMap<string, string> = new Map();
 const isPending = (line: ApprovalLine): boolean =>
   line.approval.status === "pending";
 
+const byRequestedAt = (left: ApprovalLine, right: ApprovalLine): number =>
+  DateTime.toEpochMillis(left.approval.requestedAt) -
+  DateTime.toEpochMillis(right.approval.requestedAt);
+
 const gatesOf = (
+  turn: Turn,
   approvals: ReadonlyArray<ApprovalLine>
-): ReadonlyMap<string, string> =>
-  new Map(
-    approvals.flatMap((line) =>
-      isPending(line) && line.approval.payload._tag === "tool_gate"
-        ? [
-            [
-              line.approval.payload.toolName,
-              line.approval.payload.summary,
-            ] as const,
-          ]
-        : []
-    )
+): ReadonlyMap<string, string> => {
+  const results = resultsOf(turn.entries);
+  const waiting = turn.entries.flatMap((entry) =>
+    entry._tag === "Assistant"
+      ? entry.parts.flatMap((part) =>
+          part._tag === "ToolCall" && !results.has(part.callId) ? [part] : []
+        )
+      : []
   );
+  const gates = approvals
+    .filter(isPending)
+    .toSorted(byRequestedAt)
+    .flatMap((line) =>
+      line.approval.payload._tag === "tool_gate" ? [line.approval.payload] : []
+    );
+
+  return new Map(
+    waiting.flatMap((call) => {
+      const calls = waiting.filter((other) => other.name === call.name);
+      const gated = gates.filter((gate) => gate.toolName === call.name);
+      const paired =
+        calls.length === gated.length
+          ? Option.fromUndefinedOr(gated[calls.indexOf(call)])
+          : Option.none();
+
+      return gated.length === 0
+        ? []
+        : [
+            [
+              call.callId,
+              Option.match(paired, {
+                onNone: () => call.name,
+                onSome: (gate) => gate.summary,
+              }),
+            ] as const,
+          ];
+    })
+  );
+};
 
 const childTitlesOf =
   (children: ReadonlyArray<SubagentChild>): ChildTitles =>
@@ -387,7 +418,7 @@ const toolWork = (
   const liveOutput = Option.fromUndefinedOr(
     inputs.live.toolOutput[part.callId]
   );
-  const gate = Option.fromUndefinedOr(inputs.gates.get(part.name));
+  const gate = Option.fromUndefinedOr(inputs.gates.get(part.callId));
   const status: WorkStatus = Option.match(result, {
     onSome: (shown) => (shown.isError ? "failed" : "done"),
     onNone: () => {
@@ -1130,7 +1161,7 @@ const turnRows = (
     stopped: stoppedNow,
     live: context.live,
     childTitles: childTitlesOf(context.children),
-    gates: isLast ? gatesOf(context.approvals) : NO_GATES,
+    gates: isLast ? gatesOf(turn, context.approvals) : NO_GATES,
   });
   const items = units.flatMap((unit) =>
     unit._tag === "Work" ? [unit.item] : []
@@ -1398,29 +1429,38 @@ const answeredRow = (line: ApprovalLine): TimelineRow => {
   };
 };
 
+const startedAtOf = (entry: ParsedEntry): Option.Option<number> =>
+  entry._tag === "Assistant" ? entry.timestampMs : stampOf(entry);
+
+const turnStartOf = (turn: Turn): Option.Option<number> =>
+  Option.match(turn.opener, {
+    onSome: (opener) => opener.timestampMs,
+    onNone: () => {
+      const stamps = turn.entries.flatMap((entry) =>
+        Option.toArray(startedAtOf(entry))
+      );
+
+      return stamps.length === 0
+        ? Option.none()
+        : Option.some(Math.min(...stamps));
+    },
+  });
+
 const answeredByTurn = (
   turns: ReadonlyArray<Turn>,
   approvals: ReadonlyArray<ApprovalLine>
 ): ReadonlyMap<number, ReadonlyArray<TimelineRow>> => {
   const placed = new Map<number, Array<TimelineRow>>();
-  const starts = turns.map((turn) =>
-    Option.flatMap(turn.opener, (opener) => opener.timestampMs)
-  );
-  const leadless = turns[0] !== undefined && Option.isNone(turns[0].opener);
+  const starts = turns.map(turnStartOf);
   const settled = approvals
     .filter((line) => !isPending(line))
-    .toSorted(
-      (left, right) =>
-        DateTime.toEpochMillis(left.approval.requestedAt) -
-        DateTime.toEpochMillis(right.approval.requestedAt)
-    );
+    .toSorted(byRequestedAt);
 
   for (const line of settled) {
     const requestedAt = DateTime.toEpochMillis(line.approval.requestedAt);
-    const found = starts.findLastIndex((start) =>
+    const at = starts.findLastIndex((start) =>
       Option.exists(start, (ms) => ms <= requestedAt)
     );
-    const at = found === -1 && leadless ? 0 : found;
 
     if (at !== -1) {
       const rows = placed.get(at) ?? [];

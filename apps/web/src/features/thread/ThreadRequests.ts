@@ -53,7 +53,7 @@ const childTitleOf = (state: ThreadDetail, threadId: ThreadId): string =>
       ),
       (child) => child.thread.title
     ),
-    "A subagent"
+    "a subagent"
   );
 
 export const descendantAsksOf = (
@@ -119,7 +119,7 @@ const askView = (h: Html.H<ThreadRequestsMessage>, ask: DescendantAsk) =>
               ...buttonDefaults<ThreadRequestsMessage>(),
               variant: "ghost",
               size: "small",
-              label: Option.some(`Open ${ask.childTitle}`),
+              label: Option.some(`Open thread ${ask.childTitle}`),
               onPress: Option.some(
                 ThreadRequestsMessage.ClickedAsk({
                   threadId: ask.line.approval.threadId,
@@ -140,17 +140,23 @@ export const ThreadRequestsNoDeps = ThreadRequestsDef.make({
   },
   view: (h) => {
     const asks = descendantAsksOf(detailOf(h.queries.detail), h.props.threadId);
+    const askers = new Set(asks.map((ask) => ask.line.approval.threadId)).size;
+    const asking =
+      askers === 1
+        ? "A subagent is asking you"
+        : `${String(askers)} subagents are asking you`;
 
     return h.div.class("contents").children(
+      h.p
+        .attrs({ role: "status", "data-slot": "descendant-requests-status" })
+        .class("sr-only")
+        .children(asks.length > 0 && asking),
       asks.length > 0 &&
         h.div
           .attrs({
             "data-slot": "descendant-requests",
             role: "region",
-            "aria-label":
-              asks.length === 1
-                ? "A subagent is asking you"
-                : `${String(asks.length)} subagents are asking you`,
+            "aria-label": asking,
           })
           .class("max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain")
           .children(

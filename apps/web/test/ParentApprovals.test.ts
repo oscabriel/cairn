@@ -30,6 +30,7 @@ import {
   ThreadRequestsEvents,
   ThreadRequestsNoDeps,
 } from "../src/features/thread/ThreadRequests.ts";
+import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import {
   deriveFromItems,
   deriveTimelineRows,
@@ -40,15 +41,22 @@ import type {
 } from "../src/features/thread/TranscriptModel.ts";
 import { CairnUi, mountBrainUi } from "../src/queries/CairnUi.ts";
 import { MintId } from "../src/queries/ClientCommands.ts";
-import { NO_LIVE_TEXT } from "../src/queries/TranscriptState.ts";
+import {
+  applyEvent,
+  emptyTranscript,
+  NO_LIVE_TEXT,
+} from "../src/queries/TranscriptState.ts";
 import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
+import { ObserveList } from "../src/timeline/list/Place.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, holdReply, serverOf, urlOf } from "./FakeBrain.ts";
 import {
   AT,
   approvalLine,
   approvalOf,
+  BRAIN_A,
   detailOf,
+  NO_GOAL,
   NOT_ANSWERED,
   RECEIPT,
   THREAD,
@@ -68,6 +76,8 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 const answerField = HtmlLocator.role("textbox", { name: "Your answer" });
 
 const asking = Locator.attr("data-slot", "descendant-requests");
+
+const askingStatus = Locator.attr("data-slot", "descendant-requests-status");
 
 const nodesUnder = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
   node,
@@ -161,12 +171,18 @@ describe("a subagent's request in its parent thread", () => {
         s.loaded("detail", parentDetail([]))
           .expect(Locator.attr("data-slot", "descendant-requests"))
           .toBeAbsent()
+          .expect(askingStatus)
+          .toHaveText("")
           .loaded(
             "detail",
             parentDetail([childAsk, ownAsk, answered, parentRouted])
           )
           .expect(asking)
           .toHaveAttribute("aria-label", "A subagent is asking you")
+          .expect(askingStatus)
+          .toHaveAttributes({ role: "status" })
+          .expect(askingStatus)
+          .toHaveText("A subagent is asking you")
           .expect(Locator.attr("data-slot", "descendant-request"))
           .toHaveAttribute("aria-label", "From Seedlings");
 
@@ -174,18 +190,31 @@ describe("a subagent's request in its parent thread", () => {
 
         const trays = toolGate("tool.t9", { threadId: GRANDCHILD });
 
-        s.click(button("Open Seedlings"))
+        s.click(button("Open thread Seedlings"))
           .emitted(ThreadRequestsEvents.OpenedThread({ threadId: CHILD }))
           .loaded("detail", parentDetail([childAsk, trays]))
           .expect(asking)
           .toHaveAttribute("aria-label", "2 subagents are asking you")
-          .expect(button("Open A subagent"))
+          .expect(askingStatus)
+          .toHaveText("2 subagents are asking you")
+          .expect(button("Open thread a subagent"))
+          .toExist()
+          .expect(Locator.attr("aria-label", "From a subagent"))
           .toExist();
 
         assert.deepStrictEqual(placedCards(s.root), [
           cardProps(childAsk),
           cardProps(trays),
         ]);
+
+        s.loaded(
+          "detail",
+          parentDetail([childAsk, toolGate("tool.t8", { threadId: CHILD })])
+        )
+          .expect(asking)
+          .toHaveAttribute("aria-label", "A subagent is asking you")
+          .expect(askingStatus)
+          .toHaveText("A subagent is asking you");
       })
   );
 
@@ -642,6 +671,43 @@ describe("an answered request in the transcript", () => {
       []
     );
   });
+
+  it("keeps a request asked before a window that starts mid-turn out of that window's first turn", () => {
+    const midTurn: ReadonlyArray<TranscriptItem> = [
+      assistantAt(
+        40,
+        [
+          {
+            type: "toolCall",
+            id: "call-ask",
+            name: "ask_user",
+            arguments: { question: "Which bed gets the tomatoes?" },
+          },
+        ],
+        STARTED + 1000,
+        "toolUse"
+      ),
+      toolResultAt(41, "call-ask", "ask_user", STARTED + 9000),
+      assistantAt(42, [{ type: "text", text: "South." }], STARTED + 10_000),
+      userAt(43, "And the beans?", STARTED + 60_000),
+      assistantAt(44, [{ type: "text", text: "North." }], STARTED + 61_000),
+    ];
+    const yesterday = [1, 2, 3].map((index) =>
+      question(`approval-yesterday-${String(index)}`, {
+        ...tomatoes.approval,
+        requestedAt: askedAt(STARTED - 86_400_000 + index),
+      })
+    );
+    const rows = deriveFromItems(midTurn, context([...yesterday, tomatoes]));
+
+    assert.deepStrictEqual(answeredRows(rows), [
+      {
+        subject: "Which bed gets the tomatoes?",
+        answer: "The south bed",
+        by: Option.some("you"),
+      },
+    ]);
+  });
 });
 
 const workItems = (rows: ReadonlyArray<TimelineRow>) =>
@@ -656,6 +722,40 @@ const workItems = (rows: ReadonlyArray<TimelineRow>) =>
         ]
       : []
   );
+
+const writeCall = (name: string) => ({
+  type: "toolCall" as const,
+  id: `call-${name}`,
+  name: "write_file",
+  arguments: { path: name, content: "tomatoes\n" },
+});
+
+const gateFor = (name: string, atMs: number) =>
+  approvalLine(
+    `tool.${name}`,
+    approvalOf(
+      {
+        _tag: "tool_gate",
+        toolName: "write_file",
+        summary: `write ${name}`,
+      },
+      { threadId: THREAD, requestedAt: askedAt(atMs) }
+    )
+  );
+
+const workSummaries = (rows: ReadonlyArray<TimelineRow>) =>
+  rows.flatMap((row) => {
+    if (row._tag === "WorkGroup") {
+      return row.items.map((shown) => shown.summary);
+    }
+
+    return row._tag === "WorkItem" ? [row.item.summary] : [];
+  });
+
+const parallel = (names: ReadonlyArray<string>) => [
+  userAt(1, "Write the bed notes", STARTED),
+  assistantAt(2, names.map(writeCall), STARTED + 1000, "toolUse"),
+];
 
 describe("a gated tool call waiting for its approval", () => {
   const writing: ReadonlyArray<TranscriptItem> = [
@@ -714,4 +814,139 @@ describe("a gated tool call waiting for its approval", () => {
     );
     assert.include(workItems(allowed)[0]?.summary ?? "", "Wrote beds.md");
   });
+
+  it("names each of two gated calls of one tool by its own gate", () => {
+    const rows = deriveFromItems(parallel(["a.md", "b.md"]), {
+      ...context([
+        gateFor("b.md", STARTED + 2100),
+        gateFor("a.md", STARTED + 2000),
+      ]),
+      phase: "working",
+    });
+
+    assert.deepStrictEqual(workSummaries(rows), [
+      "Waiting for approval: write a.md",
+      "Waiting for approval: write b.md",
+    ]);
+  });
+
+  it("names the tool alone when its gates and its waiting calls do not pair up", () => {
+    const rows = deriveFromItems(parallel(["a.md", "b.md", "c.md"]), {
+      ...context([
+        gateFor("a.md", STARTED + 2000),
+        gateFor("b.md", STARTED + 2100),
+      ]),
+      phase: "working",
+    });
+
+    assert.deepStrictEqual(workSummaries(rows), [
+      "Waiting for approval: write_file",
+      "Waiting for approval: write_file",
+      "Waiting for approval: write_file",
+    ]);
+  });
+});
+
+const threadProps = {
+  brainId: BRAIN_A,
+  threadId: THREAD,
+  sendShortcut: "enter",
+  followUp: "queue",
+  timestampFormat: "relative",
+  panel: "none",
+  keyboardScope: "page",
+  overlayActive: false,
+  isProjectThread: false,
+  projectRoot: Option.none(),
+} as const;
+
+const transcriptOf = (items: ReadonlyArray<TranscriptItem>) =>
+  applyEvent(emptyTranscript({ brainId: BRAIN_A, threadId: THREAD }), {
+    _tag: "Snapshot",
+    window: { entriesOffset: 0, activeEntries: items.length, items },
+  });
+
+const threadShowing = (
+  record: ReturnType<typeof threadRecord>,
+  approvals: ReadonlyArray<ApprovalLine>,
+  items: ReadonlyArray<TranscriptItem>
+) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+
+    return s
+      .loaded("detail", detailOf(record, { approvals }))
+      .loaded("goal", NO_GOAL)
+      .keepPending("sidebar")
+      .loaded("transcript", transcriptOf(items))
+      .expectMount(ObserveList({ id: `transcript-${THREAD}` }));
+  });
+
+describe("a thread's transcript showing its requests", () => {
+  it.effect("shows an answered question with its answer and who gave it", () =>
+    Effect.gen(function* () {
+      const answered = question("approval-tomatoes", {
+        threadId: THREAD,
+        status: "answered",
+        answer: Option.some({
+          _tag: "question",
+          decision: "answer",
+          text: "The south bed",
+        }),
+        decider: Option.some({ _tag: "User", deviceId: Option.none() }),
+        requestedAt: askedAt(STARTED + 2000),
+      });
+      const s = yield* threadShowing(threadRecord(), [answered], twoTurns);
+
+      s.expect(Locator.attr("data-slot", "answered-request-subject"))
+        .toHaveText("Question · Which bed gets the tomatoes?")
+        .expect(Locator.attr("data-slot", "answered-request-answer"))
+        .toHaveText("The south bed · by you");
+    })
+  );
+
+  it.effect("shows a gated write as waiting, in the waiting tone", () =>
+    Effect.gen(function* () {
+      const working = threadRecord({
+        run: {
+          activity: "working",
+          runId: Option.none(),
+          errorClass: Option.none(),
+          errorDetail: Option.none(),
+          startedAt: Option.none(),
+          endedAt: Option.none(),
+        },
+      });
+      const s = yield* threadShowing(
+        working,
+        [toolGate("tool.t6", { threadId: THREAD })],
+        [
+          userAt(1, "Write the bed notes", STARTED),
+          assistantAt(
+            2,
+            [
+              {
+                type: "toolCall",
+                id: "call-write",
+                name: "write_file",
+                arguments: { path: "beds.md", content: "south: tomatoes\n" },
+              },
+            ],
+            STARTED + 1000,
+            "toolUse"
+          ),
+        ]
+      );
+
+      s.expect(
+        Locator.inside(
+          Locator.attr("data-status", "waiting"),
+          Locator.and(
+            Locator.tag("button"),
+            Locator.className("text-tone-waiting")
+          )
+        )
+      ).toHaveText("Waiting for approval: write beds.md");
+    })
+  );
 });

@@ -534,7 +534,7 @@ const footerLink = <R = never>(
   hint: Option.Option<string>,
   active = false,
   unread = false,
-  aside: View.Input<ShellFrameMessage, R> = null
+  aside: View.Input<ShellFrameMessage, R> = false
 ) =>
   h.button
     .attrs({

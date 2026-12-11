@@ -257,6 +257,65 @@ describe(WorkflowRunsView, () => {
   );
 
   it.effect(
+    "counts a refused node as failed, and reads the current phase from the newest node when none is live, else the first declared phase",
+    () =>
+      story(
+        Story.given(w1, proposed(), approved, started),
+        Story.view(WorkflowRunsView, BRAIN_KEY, (view) => {
+          expect(progressOf(runOf(view))).toStrictEqual({
+            status: "running",
+            nodes: [0, 0, 0, 0],
+            phase: Option.some("Survey"),
+            waiting: 0,
+            kinds: [],
+            needsYou: false,
+          });
+        }),
+        Story.given(w1, reserved(N1, "Fix"), settled(N1, "refused", CHILD)),
+        Story.view(WorkflowRunsView, BRAIN_KEY, (view) => {
+          expect(progressOf(runOf(view))).toStrictEqual({
+            status: "running",
+            nodes: [1, 0, 1, 0],
+            phase: Option.some("Fix"),
+            waiting: 0,
+            kinds: [],
+            needsYou: false,
+          });
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "counts only a run's own launch card, so a run going ahead does not need the user for another run's card on its thread",
+    () =>
+      story(
+        Story.given(w1, proposed(), approved, started),
+        Story.given(w2, proposed(W2, T1, A2)),
+        Story.given(
+          Approval.ref(A2),
+          approvalRequestedBy(requestApproval(A2, T1, workflowLaunch(W2)))
+        ),
+        Story.view(WorkflowRunsView, BRAIN_KEY, (view) => {
+          expect([
+            view.runs.map((run) => [
+              run.workflowId,
+              run.pendingRequests,
+              run.requestKinds,
+              run.needsYou,
+            ]),
+            view.needsYouCount,
+          ]).toStrictEqual([
+            [
+              [W1, 0, [], false],
+              [W2, 1, ["workflow_launch"], true],
+            ],
+            1,
+          ]);
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect(
     "counts a request of any kind on a node's child or the launching thread, and a node's ask of its parent only once it reaches the user",
     () =>
       story(
@@ -386,7 +445,7 @@ const factsAt = (index: number): WorkflowRunFacts => ({
   workflowId: WorkflowId.make(`w-${String(index)}`),
   threadId: T1,
   name: Title.make(`Run ${String(index)}`),
-  description: "",
+  approvalId: ApprovalId.make(`a-${String(index)}`),
   status: "finished",
   declineReason: Option.none(),
   currentPhase: Option.none(),

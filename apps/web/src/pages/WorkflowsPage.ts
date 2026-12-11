@@ -5,6 +5,7 @@ import type {
 import { BRAIN_KEY, ThreadId } from "@cairn/domain/Ids";
 import type { ApprovalKind } from "@cairn/domain/Types";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
+import { WORKFLOW_RUNS_KEPT } from "@cairn/domain/views/WorkflowRunsView";
 import type {
   WorkflowRunLine,
   WorkflowRuns,
@@ -161,6 +162,8 @@ export const needsYouText = (run: WorkflowRunLine): Option.Option<string> => {
   }
 
   const asks = run.requestKinds.filter((kind) => kind !== "workflow_launch");
+  const launchWaits =
+    run.awaitingGo || run.requestKinds.includes("workflow_launch");
 
   if (run.awaitingGo && asks.length === 0) {
     return Option.some(
@@ -169,11 +172,13 @@ export const needsYouText = (run: WorkflowRunLine): Option.Option<string> => {
   }
 
   const words = [
-    ...(run.awaitingGo ? [REQUEST_WORD.workflow_launch] : []),
+    ...(launchWaits ? [REQUEST_WORD.workflow_launch] : []),
     ...asks.map((kind) => REQUEST_WORD[kind]),
   ];
 
-  return Option.some(`Waiting on you: ${listText(words)}.`);
+  return words.length === 0
+    ? Option.none()
+    : Option.some(`Waiting on you: ${listText(words)}.`);
 };
 
 const countText = (count: number, word: string): string =>
@@ -193,7 +198,7 @@ const nodeCountsText = (run: WorkflowRunLine): string =>
   [
     `${String(run.doneCount)} of ${countText(run.nodeCount, run.nodeCount === 1 ? "node" : "nodes")} done`,
     ...(run.failedCount > 0 ? [`${String(run.failedCount)} failed`] : []),
-    ...(run.liveCount > 0 ? [`${String(run.liveCount)} running`] : []),
+    ...(run.liveCount > 0 ? [`${String(run.liveCount)} live`] : []),
   ].join(", ");
 
 export const progressText = (run: WorkflowRunLine): Option.Option<string> =>
@@ -229,7 +234,7 @@ const zoneOf = (id: string): DateTime.TimeZone =>
 const whenText = (at: DateTime.Utc, zone: DateTime.TimeZone): string => {
   const parts = DateTime.toParts(DateTime.setZone(at, zone));
 
-  return `${MONTHS[parts.month - 1] ?? ""} ${String(parts.day)}, ${twoDigits(parts.hour)}:${twoDigits(parts.minute)}`;
+  return `${MONTHS[parts.month - 1] ?? ""} ${String(parts.day)}, ${String(parts.year)}, ${twoDigits(parts.hour)}:${twoDigits(parts.minute)}`;
 };
 
 export const timesText = (
@@ -455,7 +460,7 @@ export const WorkflowsPageNoDeps = WorkflowsPageDef.make({
         h.p
           .class("text-ink-2", TYPE.small)
           .children(
-            `Every workflow run this brain's threads launched, newest first, the newest 200 kept. Open one to see its thread and work panel. Times show in ${h.props.timeZone}.`
+            `Every workflow run this brain's threads launched, newest first, the newest ${String(WORKFLOW_RUNS_KEPT)} kept. Open one to see its thread and work panel. Times show in ${h.props.timeZone}.`
           ),
         AsyncResult.match(h.queries.runs, {
           onInitial: () =>
@@ -511,6 +516,19 @@ export const WorkflowsWaitingNoDeps = WorkflowsWaitingDef.make({
     return h.span
       .attrs({ "data-slot": "workflows-waiting" })
       .class("inline-flex empty:hidden")
-      .children(count > 0 && CountBadge(h, "waiting", count));
+      .children(
+        count > 0 &&
+          h.span
+            .attr("aria-hidden", "true")
+            .class("inline-flex")
+            .children(CountBadge(h, "waiting", count)),
+        count > 0 &&
+          h.span
+            .attr("data-slot", "workflows-waiting-words")
+            .class("sr-only")
+            .children(
+              `, ${String(count)} ${count === 1 ? "needs" : "need"} you`
+            )
+      );
   },
 });

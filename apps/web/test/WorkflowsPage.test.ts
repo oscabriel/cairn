@@ -1,6 +1,9 @@
-import { ThreadId, WorkflowId } from "@cairn/domain/Ids";
+import { ApprovalId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
-import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
+import type {
+  ProjectRow,
+  ShellSidebar,
+} from "@cairn/domain/views/ShellSidebarView";
 import type {
   WorkflowRunLine,
   WorkflowRuns,
@@ -12,12 +15,14 @@ import { Locator } from "effect/ui/testing";
 
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import { formatRoute, parseRoute, Route } from "../src/domain/Route.ts";
+import { titleOf } from "../src/features/shell/PageSignals.ts";
 import {
   ShellFrameEvents,
   ShellFrameNoDeps,
 } from "../src/features/shell/ShellFrame.ts";
 import { LOCAL_ZONE } from "../src/features/thread/TimeFormat.ts";
 import {
+  needsYouText,
   WorkflowsPageEvents,
   WorkflowsPageNoDeps,
   WorkflowsWaitingNoDeps,
@@ -42,7 +47,7 @@ const runLine = (fields: Partial<WorkflowRunLine>): WorkflowRunLine => ({
   workflowId: PROPOSED,
   threadId: THREAD,
   name: Title.make("Split the parser"),
-  description: "Split the parser into modules",
+  approvalId: ApprovalId.make("approval-proposed"),
   status: "proposed",
   declineReason: Option.none(),
   currentPhase: Option.none(),
@@ -126,7 +131,7 @@ const runsView = (
     needsYouCount: runs.filter((run) => run.needsYou).length,
   });
 
-const sidebar = viewOf<ShellSidebar>({
+const sidebarState: ShellSidebar = {
   projects: [
     {
       projectId: PROJECT,
@@ -160,7 +165,23 @@ const sidebar = viewOf<ShellSidebar>({
   visits: [],
   rows: [],
   needsYouCount: 0,
-});
+};
+
+const sidebar = viewOf(sidebarState);
+
+const gardenRow: ProjectRow = {
+  projectId: PROJECT,
+  title: Title.make("Garden"),
+  isScratch: false,
+  projectThread: Option.none(),
+  managed: [],
+  topLevel: [],
+  liveCount: 0,
+  restingCount: 0,
+  earlierCount: 0,
+  pendingRequests: 0,
+  needsYou: false,
+};
 
 const run = (workflowId: WorkflowId) => Locator.attr("data-run", workflowId);
 
@@ -206,11 +227,11 @@ describe("the workflows page", () => {
         s.expect(inRun(RUNNING, "status-badge"))
           .toHaveText("Running")
           .expect(inRun(RUNNING, "run-progress"))
-          .toHaveText("1 of 4 nodes done, 3 running · Review")
+          .toHaveText("1 of 4 nodes done, 3 live · Review")
           .expect(inRun(RUNNING, "run-thread"))
           .toHaveText("An archived thread")
           .expect(inRun(RUNNING, "run-times"))
-          .toHaveText("Started Dec 10, 09:01")
+          .toHaveText("Started Dec 10, 2026, 09:01")
           .expect(inRun(FINISHED, "status-badge"))
           .toHaveText("Finished")
           .expect(inRun(FINISHED, "run-progress"))
@@ -218,7 +239,7 @@ describe("the workflows page", () => {
           .expect(inRun(FINISHED, "run-thread"))
           .toHaveText("Project thread · Garden")
           .expect(inRun(FINISHED, "run-times"))
-          .toHaveText("Started Dec 9, 09:02, ended Dec 9, 09:30")
+          .toHaveText("Started Dec 9, 2026, 09:02, ended Dec 9, 2026, 09:30")
           .expect(inRun(FINISHED, "run-needs-you"))
           .toBeAbsent()
           .expect(inRun(FAILED, "status-badge"))
@@ -241,13 +262,37 @@ describe("the workflows page", () => {
           .expect(inRun(PROPOSED, "run-progress"))
           .toBeAbsent()
           .expect(inRun(PROPOSED, "run-times"))
-          .toHaveText("Proposed Dec 10, 10:00")
+          .toHaveText("Proposed Dec 10, 2026, 10:00")
           .expect(inRun(RUNNING, "run-needs-you"))
           .toHaveText("Waiting on you: a question.")
           .expect(Locator.attr("data-slot", "workflows-needs-you"))
           .toHaveText("2 need you");
       })
   );
+
+  it("names the launch card a run still waits on after Go, and never leaves the list of what waits empty", () => {
+    const going = runLine({
+      status: "approved",
+      awaitingGo: false,
+      requestKinds: ["workflow_launch"],
+    });
+
+    assert.deepStrictEqual(
+      [
+        needsYouText(going),
+        needsYouText({
+          ...going,
+          requestKinds: ["workflow_launch", "question"],
+        }),
+        needsYouText({ ...going, requestKinds: [], needsYou: false }),
+      ],
+      [
+        Option.some("Waiting on you: its launch card."),
+        Option.some("Waiting on you: its launch card and a question."),
+        Option.none(),
+      ]
+    );
+  });
 
   it.effect(
     "narrows the list by status and to the runs that need the user",
@@ -341,6 +386,8 @@ const placedProps = (
   ...(node.children ?? []).flatMap((child) => placedProps(child, key)),
 ];
 
+const FOOT_LINKS = ["Scratch", "Scheduled", "Workflows", "Usage", "Settings"];
+
 const footWorkflows = Locator.and(
   Locator.attr("data-slot", "footer-link"),
   HtmlLocator.role("button", { name: /^Workflows/u })
@@ -381,6 +428,8 @@ describe("the shell's foot", () => {
         s.loaded("runs", runsView())
           .expect(Locator.attr("data-slot", "count-badge"))
           .toHaveText("2")
+          .expect(Locator.attr("data-slot", "workflows-waiting-words"))
+          .toHaveText(", 2 need you")
           .loaded("runs", runsView([finishedRun, failedRun]))
           .expect(Locator.attr("data-slot", "count-badge"))
           .toBeAbsent();
@@ -413,5 +462,91 @@ describe("the shell's foot", () => {
           ShellFrameEvents.Navigate({ path: "/b/brain-attic/t/thread-notes" })
         );
       })
+  );
+
+  it.effect("lists Workflows between Scheduled and Usage in the foot", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ShellFrameNoDeps,
+        shellProps(Route.Thread({ brainId: BRAIN_A, threadId: THREAD }))
+      );
+
+      s.loaded("sidebar", sidebar);
+
+      assert.deepStrictEqual(
+        s
+          .all(Locator.attr("data-slot", "footer-link"))
+          .map((node) =>
+            FOOT_LINKS.find((label) => Locator.textOf(node).startsWith(label))
+          ),
+        FOOT_LINKS
+      );
+    })
+  );
+
+  it.effect(
+    "names the page in the phone header and the tab title, and marks no project current",
+    () =>
+      Effect.gen(function* () {
+        const bubble = Locator.and(
+          Locator.attr("data-slot", "project-bubble"),
+          Locator.attr("data-project", PROJECT)
+        );
+        const s = yield* HtmlScene.make(
+          ShellFrameNoDeps,
+          shellProps(Route.Thread({ brainId: BRAIN_A, threadId: THREAD }))
+        );
+
+        s.loaded("sidebar", viewOf({ ...sidebarState, rows: [gardenRow] }))
+          .expect(bubble)
+          .toHaveAttributes({ "aria-current": "true" })
+          .props(shellProps(Route.Workflows({ brainId: BRAIN_A })))
+          .expect(Locator.text("Attic / Workflows"))
+          .toExist()
+          .expect(bubble)
+          .toHaveAttribute("aria-current", false);
+
+        assert.deepStrictEqual(
+          [
+            titleOf(
+              Option.some(sidebarState),
+              Route.Workflows({ brainId: BRAIN_A }),
+              Option.none()
+            ),
+            titleOf(
+              Option.none(),
+              Route.Workflows({ brainId: BRAIN_A }),
+              Option.none()
+            ),
+          ],
+          ["Workflows · Cairn", "Workflows · Cairn"]
+        );
+      })
+  );
+
+  it.effect("closes the phone drawer when a run is opened", () =>
+    Effect.gen(function* () {
+      const drawer = Locator.attr("data-slot", "drawer");
+      const s = yield* HtmlScene.make(
+        ShellFrameNoDeps,
+        shellProps(Route.Workflows({ brainId: BRAIN_A }))
+      );
+
+      s.loaded("sidebar", sidebar)
+        .click(HtmlLocator.role("button", { name: "Open menu" }))
+        .expect(drawer)
+        .toHaveAttributes({ "data-open": "true" })
+        .childEmit(
+          WorkflowsPageNoDeps,
+          "workflows:brain-attic",
+          WorkflowsPageEvents.OpenedRun({ threadId: NOTES_THREAD })
+        )
+        .emitted(
+          ShellFrameEvents.ChangedPanel({ panel: "work" }),
+          ShellFrameEvents.Navigate({ path: "/b/brain-attic/t/thread-notes" })
+        )
+        .expect(drawer)
+        .toHaveAttributes({ "data-open": "false" });
+    })
   );
 });

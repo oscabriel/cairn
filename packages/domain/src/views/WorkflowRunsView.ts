@@ -18,7 +18,6 @@ import {
 } from "../Ids.ts";
 import {
   ApprovalKind,
-  DisplayText,
   isNodeStatusFinal,
   NonNegativeInt,
   Title,
@@ -34,7 +33,7 @@ export const WorkflowRunFacts = Schema.Struct({
   workflowId: WorkflowId,
   threadId: ThreadId,
   name: Title,
-  description: DisplayText,
+  approvalId: ApprovalId,
   status: WorkflowStatus,
   declineReason: Schema.OptionFromNullOr(WorkflowDeclineReason),
   currentPhase: Schema.OptionFromNullOr(Title),
@@ -107,7 +106,7 @@ export const runFactsOf = (
   workflowId,
   threadId: workflow.threadId,
   name: workflow.name,
-  description: workflow.description,
+  approvalId: workflow.approvalId,
   status: workflow.status,
   declineReason: workflow.declineReason,
   currentPhase: currentPhaseOf(workflow),
@@ -124,6 +123,13 @@ export const runFactsOf = (
   endedAt: workflow.endedAt,
 });
 
+const isOnRun = (run: WorkflowRunFacts, request: RunRequest): boolean =>
+  request.threadId === run.threadId ||
+  run.nodeThreadIds.includes(request.threadId);
+
+const isOtherLaunch = (run: WorkflowRunFacts, request: RunRequest): boolean =>
+  request.kind === "workflow_launch" && request.approvalId !== run.approvalId;
+
 const requestsOfRun = (
   run: WorkflowRunFacts,
   requests: ReadonlyArray<RunRequest>
@@ -131,9 +137,7 @@ const requestsOfRun = (
   isWorkflowEnded(run.status)
     ? []
     : requests.filter(
-        (request) =>
-          request.threadId === run.threadId ||
-          run.nodeThreadIds.includes(request.threadId)
+        (request) => isOnRun(run, request) && !isOtherLaunch(run, request)
       );
 
 const runLineOf = (
@@ -147,7 +151,7 @@ const runLineOf = (
     workflowId: run.workflowId,
     threadId: run.threadId,
     name: run.name,
-    description: run.description,
+    approvalId: run.approvalId,
     status: run.status,
     declineReason: run.declineReason,
     currentPhase: run.currentPhase,
@@ -254,7 +258,7 @@ export class WorkflowRunsView extends Domain.View(
   },
   {
     description:
-      "This brain's workflow runs across its threads, newest first and the newest 200 kept: each one's name, launching thread, status, current phase, done, failed and live node counts, start and end, and whether it needs the user (waiting on its launch card, or a request waiting on its launching thread or one of its nodes), with the count of runs that need the user.",
+      "This brain's workflow runs across its threads, newest first and the newest 200 kept: each one's name, launching thread, status, current phase, done, failed and live node counts, start and end, and whether it needs the user (waiting on its own launch card, or a request other than another run's launch card waiting on its launching thread or one of its nodes), with the count of runs that need the user.",
   }
 ) {}
 

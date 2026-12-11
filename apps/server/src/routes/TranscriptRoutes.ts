@@ -4,6 +4,7 @@ import {
   isUnclaimedExpired,
 } from "@cairn/domain/aggregates/Attachment";
 import type { AttachmentState } from "@cairn/domain/aggregates/Attachment";
+import { Project } from "@cairn/domain/aggregates/Project";
 import { canRetryLaunch, Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadState } from "@cairn/domain/aggregates/Thread";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
@@ -124,13 +125,13 @@ export const UnavailableAttachment = Schema.Struct({
 export type UnavailableAttachment = typeof UnavailableAttachment.Type;
 
 const claimableBy =
-  (threadId: ThreadId, now: DateTime.Utc) =>
+  (holders: ReadonlySet<ThreadId>, now: DateTime.Utc) =>
   (
     attachmentId: AttachmentId,
     state: AttachmentState
   ): Option.Option<UnavailableAttachment> => {
     if (state._tag === "Claimed") {
-      return state.threadId === threadId
+      return holders.has(state.threadId)
         ? Option.none()
         : Option.some({ attachmentId, reason: "claimed_elsewhere" });
     }
@@ -521,6 +522,43 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       );
     });
 
+  const holdersFor = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    claimers: ReadonlyArray<ThreadId>
+  ) {
+    const threads = yield* Thread;
+    const projects = yield* Project;
+    const sender = yield* threads.get(threadId);
+    const holders = new Set([threadId]);
+
+    if (sender._tag !== "Thread") {
+      return holders;
+    }
+
+    const project = yield* projects.get(sender.projectId);
+
+    if (
+      project._tag !== "Active" ||
+      !Option.contains(project.projectThreadId, threadId)
+    ) {
+      return holders;
+    }
+
+    for (const claimer of new Set(claimers)) {
+      const earlier = yield* threads.get(claimer);
+
+      if (
+        earlier._tag === "Thread" &&
+        earlier.projectId === sender.projectId &&
+        Option.isNone(earlier.lineage)
+      ) {
+        holders.add(claimer);
+      }
+    }
+
+    return holders;
+  });
+
   const claimAll = Effect.fnUntraced(function* (
     threadId: ThreadId,
     requestId: RequestId,
@@ -533,9 +571,17 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
     return yield* access.run(
       Effect.gen(function* () {
         const attachments = yield* Attachment;
-        const check = claimableBy(threadId, yield* DateTime.now);
         const states = yield* Effect.forEach(attachmentIds, (attachmentId) =>
           attachments.get(attachmentId)
+        );
+        const check = claimableBy(
+          yield* holdersFor(
+            threadId,
+            states.flatMap((state) =>
+              state._tag === "Claimed" ? [state.threadId] : []
+            )
+          ),
+          yield* DateTime.now
         );
         const unavailable = attachmentIds.flatMap((attachmentId, index) =>
           Option.toArray(
@@ -563,10 +609,12 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
         const claimed: Array<PreparedAttachment> = [];
 
-        for (const attachmentId of attachmentIds) {
-          yield* attachments.send(
-            new ClaimAttachment({ attachmentId, threadId, requestId })
-          );
+        for (const [index, attachmentId] of attachmentIds.entries()) {
+          if (states[index]?._tag !== "Claimed") {
+            yield* attachments.send(
+              new ClaimAttachment({ attachmentId, threadId, requestId })
+            );
+          }
 
           const state = yield* attachments.get(attachmentId);
 

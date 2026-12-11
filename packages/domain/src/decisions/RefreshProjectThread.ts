@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 import {
   activeProject,
@@ -13,6 +13,8 @@ import {
 import { Settings } from "../aggregates/Settings.ts";
 import {
   archiveEvents,
+  forkedLaunch,
+  ForkEntry,
   InvalidBudget,
   InvalidModeCeiling,
   launchWithModel,
@@ -26,9 +28,17 @@ import {
   topLevelLaunch,
   WakeHeld,
 } from "../aggregates/Thread.ts";
+import type { ThreadState } from "../aggregates/Thread.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandBrainWide } from "../CommandAccess.ts";
 import { BRAIN_KEY, ProjectId, ThreadId } from "../Ids.ts";
+import { OptionFromAbsentOrNull } from "../Types.ts";
+
+export class ForkSourceNotLaunched extends Domain.Rejection(
+  "ForkSourceNotLaunched",
+  { threadId: ThreadId },
+  { httpApiStatus: 409 }
+) {}
 
 export class RefreshProjectThread extends Domain.Command(
   "RefreshProjectThread",
@@ -39,6 +49,9 @@ export class RefreshProjectThread extends Domain.Command(
       replaces: ThreadId,
       threadId: ThreadId,
       launch: LaunchSpec,
+      forkFrom: OptionFromAbsentOrNull(ForkEntry).pipe(
+        Schema.withConstructorDefault(Effect.succeedNone)
+      ),
     },
     events: [
       StopRequested,
@@ -52,6 +65,7 @@ export class RefreshProjectThread extends Domain.Command(
       ProjectRemovedError,
       ProjectThreadConflict,
       ThreadExists,
+      ForkSourceNotLaunched,
       InvalidModeCeiling,
       InvalidBudget,
       ModelRequired,
@@ -60,9 +74,17 @@ export class RefreshProjectThread extends Domain.Command(
   },
   {
     description:
-      "Replace a project's project thread: archive the one it names, launch the new one (on the model it names, or else the last used model) and move the mark, in one commit. Refused unless replaces names the current project thread.",
+      "Replace a project's project thread: archive the one it names, launch the new one (on the model it names, or else the last used model) and move the mark, in one commit. With forkFrom, the new thread's conversation is a fork of the old one's that keeps its entries up to and including that entry. Refused unless replaces names the current project thread, and a fork unless that thread was launched.",
   }
 ) {}
+
+const forkSourceProblem = (
+  replaced: ThreadState,
+  threadId: ThreadId
+): Option.Option<ForkSourceNotLaunched> =>
+  replaced._tag === "Thread" && replaced.launched
+    ? Option.none()
+    : Option.some(new ForkSourceNotLaunched({ threadId }));
 
 interface RefreshProjectThreadReads {
   readonly project: Domain.Decision.Read<typeof Project>;
@@ -111,6 +133,14 @@ export class RefreshProjectThreadDecision extends Domain.Decision(
         return yield* new ThreadExists({ threadId: command.threadId });
       }
 
+      if (Option.isSome(command.forkFrom)) {
+        const problem = forkSourceProblem(oldThread.state, command.replaces);
+
+        if (Option.isSome(problem)) {
+          return yield* problem.value;
+        }
+      }
+
       const launch = launchWithModel(
         command.threadId,
         command.launch,
@@ -129,10 +159,15 @@ export class RefreshProjectThreadDecision extends Domain.Decision(
 
       const archived =
         oldThread.state._tag === "Thread" ? archiveEvents(oldThread.state) : [];
+      const launched = Option.match(command.forkFrom, {
+        onNone: () => requested,
+        onSome: ({ entryId }) =>
+          forkedLaunch(requested, { threadId: command.replaces, entryId }),
+      });
 
       return [
         ...archived.map((event) => oldThread.record(event)),
-        newThread.record(requested),
+        newThread.record(launched),
         project.record(
           new ProjectThreadBound({
             threadId: command.threadId,

@@ -8,6 +8,7 @@ import {
   FailedCheckpoint,
 } from "./aggregates/Checkpoint.ts";
 import { ParentStop } from "./aggregates/Thread.ts";
+import type { ForkPoint } from "./aggregates/Thread.ts";
 import type { AttachmentId } from "./Ids.ts";
 import {
   ApprovalId,
@@ -102,6 +103,7 @@ export const HarnessOperation = Schema.Literals([
   "abort",
   "note",
   "permissions",
+  "fork",
 ]);
 
 export class HarnessFailed extends Schema.TaggedError<HarnessFailed>()(
@@ -306,6 +308,10 @@ export class PiHarnessPort extends Context.Service<
   PiHarnessPort,
   {
     open(spec: ConversationSpec): Effect.Effect<void, HarnessFailed>;
+    fork(
+      from: ForkPoint,
+      spec: ConversationSpec
+    ): Effect.Effect<void, HarnessFailed>;
     setModel(choice: ModelChoice): Effect.Effect<void, HarnessFailed>;
     setPermissions(
       choice: PermissionsChoice

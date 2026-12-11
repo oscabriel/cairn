@@ -628,6 +628,7 @@ const handleMintedRefresh = ThreadViewDef.update(
               warnPercent: current.budget.warnPercent,
             },
           },
+          forkFrom: Option.none(),
         },
       }).pipe(
         Command.match({

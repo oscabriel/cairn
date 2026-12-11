@@ -1795,6 +1795,7 @@ describe("delegation through a booted brain", () => {
                   permissions: { mode: "full-access", allow: [] },
                   budget: NO_LIMIT_BUDGET,
                 },
+                forkFrom: Option.none(),
               },
               { consistency: "strong" }
             );

@@ -9,6 +9,7 @@ import {
 } from "../aggregates/Project.ts";
 import { Settings } from "../aggregates/Settings.ts";
 import {
+  ForkPoint,
   LaunchRequested,
   LaunchRetried,
   MarkLaunched,
@@ -25,6 +26,7 @@ import {
 } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import {
+  DisplayText,
   ModelSpec,
   OptionFromAbsentOrNull,
   Permissions,
@@ -66,6 +68,7 @@ export const LaunchThreadInput = {
   workspace: Workspace,
   permissions: Permissions,
   requestId: RequestId,
+  forkFrom: OptionFromAbsentOrNull(ForkPoint),
 };
 
 export type LaunchThreadPayload = Schema.Struct.Type<
@@ -80,7 +83,7 @@ export class LaunchThread extends Domain.Saga(
   { key: LaunchKey, input: LaunchThreadInput },
   {
     description:
-      "Launch a thread that is not a subagent, once for its launch and once more for each retry of a launch that failed: prepare its workspace, open its conversation (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run, with the end of a failed worktree setup's output or why its workspace could not be prepared as its detail.",
+      "Launch a thread that is not a subagent, once for its launch and once more for each retry of a launch that failed: prepare its workspace, open its conversation, or fork it from the entry of the thread its launch names (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run, with the end of a failed worktree setup's output, why its workspace could not be prepared, or that the fork could not be made as its detail; a retry forks again.",
   }
 ) {}
 
@@ -91,7 +94,20 @@ interface LaunchedThread {
   readonly model: Option.Option<ModelSpec>;
   readonly workspace: Workspace;
   readonly permissions: Permissions;
+  readonly forkFrom: Option.Option<ForkPoint>;
 }
+
+const FORK_FAILURE_TEXT = DisplayText.make(
+  "The brain could not copy the earlier thread's conversation up to the chosen message, so this thread has no conversation yet. Try again, or refresh this thread to start one without the earlier conversation."
+);
+
+const launchFailureOf = (error: HarnessFailed): LaunchFailure =>
+  error.operation === "fork"
+    ? {
+        ...harnessLaunchFailure(error),
+        errorDetail: Option.some(FORK_FAILURE_TEXT),
+      }
+    : harnessLaunchFailure(error);
 
 const launchInputOf = (
   threadId: ThreadId,
@@ -106,6 +122,7 @@ const launchInputOf = (
   workspace: thread.workspace,
   permissions: thread.permissions,
   requestId,
+  forkFrom: thread.forkFrom,
 });
 
 export const LaunchThreadLive = LaunchThread.toLayer(
@@ -154,30 +171,53 @@ export const LaunchThreadLive = LaunchThread.toLayer(
           return;
         }
 
-        yield* Activity.make({
-          name: "open-conversation",
-          error: HarnessFailed,
-          execute: Effect.gen(function* () {
-            const project = yield* projects.get(Project.ref(payload.projectId));
-            const standing = yield* settings.get(BRAIN_KEY);
+        const conversationSpec = Effect.gen(function* () {
+          const project = yield* projects.get(Project.ref(payload.projectId));
+          const standing = yield* settings.get(BRAIN_KEY);
 
-            yield* harness.open({
-              threadId,
-              projectId: payload.projectId,
-              lineage: payload.lineage,
-              role: threadRoleOf(payload.lineage, isScratchProject(project)),
-              origin: payload.origin,
-              projectTitle: projectTitleOf(project),
-              model: payload.model,
-              workspace,
-              permissions: Option.isNone(payload.lineage)
-                ? withAllowedTools(
-                    payload.permissions,
-                    standing.alwaysAllowedTools
-                  )
-                : payload.permissions,
-            });
-          }),
+          return {
+            threadId,
+            projectId: payload.projectId,
+            lineage: payload.lineage,
+            role: threadRoleOf(payload.lineage, isScratchProject(project)),
+            origin: payload.origin,
+            projectTitle: projectTitleOf(project),
+            model: payload.model,
+            workspace,
+            permissions: Option.isNone(payload.lineage)
+              ? withAllowedTools(
+                  payload.permissions,
+                  standing.alwaysAllowedTools
+                )
+              : payload.permissions,
+          };
+        });
+
+        yield* Option.match(payload.forkFrom, {
+          onNone: () =>
+            Activity.make({
+              name: "open-conversation",
+              error: HarnessFailed,
+              execute: Effect.flatMap(conversationSpec, (spec) =>
+                harness.open(spec)
+              ),
+            }),
+          onSome: (from) =>
+            Activity.make({
+              name: "fork-conversation",
+              error: HarnessFailed,
+              execute: Effect.gen(function* () {
+                yield* harness.fork(from, yield* conversationSpec);
+                yield* Effect.logInfo("thread forked").pipe(
+                  Effect.annotateLogs({
+                    event: "thread forked",
+                    threadId,
+                    forkedFrom: from.threadId,
+                    entryId: from.entryId,
+                  })
+                );
+              }),
+            }),
         });
         yield* Activity.make({
           name: "mark-launched",
@@ -223,7 +263,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
           WorkspaceFailed: (error) =>
             compensate(threadId, workspaceLaunchFailure(error)),
           HarnessFailed: (error) =>
-            compensate(threadId, harnessLaunchFailure(error)),
+            compensate(threadId, launchFailureOf(error)),
         })
       );
     });

@@ -14,6 +14,7 @@ import {
   isModeWithin,
   isValidBudget,
   ModelSpec,
+  NonNegativeInt,
   NOTHING_SPENT,
   OptionFromAbsentOrNull,
   PeerOrigin,
@@ -75,6 +76,25 @@ export const ParentStop = Schema.Struct({
 
 export type ParentStop = typeof ParentStop.Type;
 
+export const ConversationEntryId = NonNegativeInt.pipe(
+  Schema.brand("ConversationEntryId")
+);
+
+export type ConversationEntryId = typeof ConversationEntryId.Type;
+
+export const ForkEntry = Schema.Struct({
+  entryId: ConversationEntryId,
+});
+
+export type ForkEntry = typeof ForkEntry.Type;
+
+export const ForkPoint = Schema.Struct({
+  threadId: ThreadId,
+  entryId: ConversationEntryId,
+});
+
+export type ForkPoint = typeof ForkPoint.Type;
+
 export const ThreadRecord = Schema.TaggedStruct("Thread", {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
@@ -95,6 +115,7 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
   doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   autoWakes: OptionFromAbsentOrNull(AutoWakeWindow),
   stop: OptionFromAbsentOrNull(AttributedStop),
+  forkFrom: OptionFromAbsentOrNull(ForkPoint),
 });
 
 export type ThreadRecord = typeof ThreadRecord.Type;
@@ -148,6 +169,7 @@ export class LaunchRequested extends Domain.Event("LaunchRequested", {
   budget: Budget,
   initialPrompt: OptionFromAbsentOrNull(BriefText),
   doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
+  forkFrom: absentByDefault(ForkPoint),
 }) {}
 
 export class ThreadLaunched extends Domain.Event("ThreadLaunched", {
@@ -501,6 +523,25 @@ export const topLevelLaunch = (
         doneWhen: Option.none(),
       })
     : new InvalidBudget({ budget: launch.budget });
+
+export const forkedLaunch = (
+  requested: LaunchRequested,
+  forkFrom: ForkPoint
+): LaunchRequested =>
+  new LaunchRequested({
+    projectId: requested.projectId,
+    lineage: requested.lineage,
+    title: requested.title,
+    model: requested.model,
+    workspace: requested.workspace,
+    origin: requested.origin,
+    modeCeiling: requested.modeCeiling,
+    permissions: requested.permissions,
+    budget: requested.budget,
+    initialPrompt: requested.initialPrompt,
+    doneWhen: requested.doneWhen,
+    forkFrom: Option.some(forkFrom),
+  });
 
 export const launchStopped = (thread: ThreadRecord): boolean =>
   thread.archived ||
@@ -968,6 +1009,7 @@ export class Thread extends Domain.Aggregate(
               doneWhen: event.doneWhen,
               autoWakes: Option.none(),
               stop: Option.none(),
+              forkFrom: event.forkFrom,
             },
       ThreadLaunched: (thread, event) =>
         thread._tag === "Thread" && !thread.launched

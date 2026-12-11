@@ -78,6 +78,7 @@ export const threadRecord = (
   doneWhen: Option.none(),
   autoWakes: Option.none(),
   stop: Option.none(),
+  forkFrom: Option.none(),
   ...fields,
 });
 

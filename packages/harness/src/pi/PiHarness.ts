@@ -145,7 +145,7 @@ import type {
   PromoteOutcome,
   WithdrawOutcome,
 } from "./InboxQueue.ts";
-import { piConversationId, piTaskId } from "./PiIds.ts";
+import { piConversationId, piEntryId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
 import { observeQueueState } from "./QueueObservation.ts";
 import { ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
@@ -2311,6 +2311,13 @@ export class PiHarness extends Context.Service<
               Effect.asVoid,
               Effect.mapError(failedWith(spec.threadId, "open"))
             ),
+        fork: (from, spec) =>
+          Effect.fromOption(piEntryId(from.entryId)).pipe(
+            Effect.mapError(() => unopened(from.threadId)),
+            Effect.flatMap((at) => pi.fork(from.threadId, at, spec)),
+            Effect.asVoid,
+            Effect.mapError(failedWith(spec.threadId, "fork"))
+          ),
         setModel: (choice) =>
           pi
             .setModel(choice)

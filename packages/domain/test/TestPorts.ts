@@ -8,6 +8,7 @@ import {
   MAX_CHECKPOINT_FILES,
 } from "../src/aggregates/Checkpoint.ts";
 import type { ChangedFile } from "../src/aggregates/Checkpoint.ts";
+import type { ForkPoint } from "../src/aggregates/Thread.ts";
 import {
   Actor,
   AuthMiddleware,
@@ -61,6 +62,11 @@ export type PortCall =
   | { readonly _tag: "Prepare"; readonly request: PreparedWorkspace }
   | { readonly _tag: "Release"; readonly threadId: ThreadId }
   | { readonly _tag: "Open"; readonly spec: ConversationSpec }
+  | {
+      readonly _tag: "Fork";
+      readonly from: ForkPoint;
+      readonly spec: ConversationSpec;
+    }
   | { readonly _tag: "Submit"; readonly request: TurnRequest }
   | {
       readonly _tag: "Signal";
@@ -106,6 +112,7 @@ export type PortCallOf<Tag extends PortCallTag> = Extract<
 export interface PortScript {
   readonly failingWorkspaces: ReadonlyArray<ThreadId>;
   readonly failingOpens: ReadonlyArray<readonly [ThreadId, RunFailureClass]>;
+  readonly failingForks: ReadonlyArray<ThreadId>;
   readonly models: ReadonlyArray<readonly [ModelSpec, ModelAvailability]>;
   readonly placements: ReadonlyArray<readonly [ThreadId, BrainId]>;
   readonly signalOutcomes: ReadonlyArray<ApprovalSignalOutcome>;
@@ -120,6 +127,7 @@ export interface PortScript {
 export const calmPorts: PortScript = {
   failingWorkspaces: [],
   failingOpens: [],
+  failingForks: [],
   models: [],
   placements: [],
   signalOutcomes: [],
@@ -259,6 +267,21 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
                       })
                     ),
                 })
+              )
+            ),
+          fork: (from, spec) =>
+            record({ _tag: "Fork", from, spec }).pipe(
+              Effect.andThen(
+                script.failingForks.includes(spec.threadId)
+                  ? Effect.fail(
+                      new HarnessFailed({
+                        threadId: spec.threadId,
+                        operation: "fork",
+                        failureClass: "unknown",
+                        retryable: true,
+                      })
+                    )
+                  : Effect.void
               )
             ),
           setModel: (choice) => record({ _tag: "SetModel", choice }),

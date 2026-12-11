@@ -214,6 +214,7 @@ describe("data kept before subagent briefs and the wake guard", () => {
         workspace: worktree,
         permissions: { mode: "auto" as const, allow: [] },
         requestId: RequestId.make("Thread/t-1:1:launch"),
+        forkFrom: Option.none(),
       };
       const none = { initialPrompt: Option.none(), doneWhen: Option.none() };
 

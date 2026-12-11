@@ -143,7 +143,7 @@ export const runFailureText = (failure: RunFailureClass): string =>
 
 export const launchFailureText = (failure: RunFailureClass): string =>
   failure === "unknown"
-    ? "The brain could not prepare this thread's folder or open its conversation. Its log has the reason."
+    ? "The brain could not prepare this thread's folder or open its conversation."
     : runFailureText(failure);
 
 const RESET_MONTHS: ReadonlyArray<string> = [

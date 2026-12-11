@@ -36,9 +36,11 @@ import {
 } from "../Types.ts";
 import type { PeerOrigin } from "../Types.ts";
 import {
+  harnessLaunchFailure,
   launchStillWanted,
   recordLaunchFailure,
   recordLaunchStopped,
+  workspaceLaunchFailure,
 } from "./LaunchFailure.ts";
 import type { LaunchFailure } from "./LaunchFailure.ts";
 import { isSubagentLaunch } from "./StartSubagent.ts";
@@ -78,7 +80,7 @@ export class LaunchThread extends Domain.Saga(
   { key: LaunchKey, input: LaunchThreadInput },
   {
     description:
-      "Launch a thread that is not a subagent, once for its launch and once more for each retry of a launch that failed: prepare its workspace, open its conversation (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run, with the end of a failed worktree setup's output as its detail.",
+      "Launch a thread that is not a subagent, once for its launch and once more for each retry of a launch that failed: prepare its workspace, open its conversation (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run, with the end of a failed worktree setup's output or why its workspace could not be prepared as its detail.",
   }
 ) {}
 
@@ -219,15 +221,9 @@ export const LaunchThreadLive = LaunchThread.toLayer(
       yield* launch(threadId, payload).pipe(
         Effect.catchTags({
           WorkspaceFailed: (error) =>
-            compensate(threadId, {
-              errorClass: "unknown",
-              errorDetail: error.detail,
-            }),
+            compensate(threadId, workspaceLaunchFailure(error)),
           HarnessFailed: (error) =>
-            compensate(threadId, {
-              errorClass: error.failureClass,
-              errorDetail: Option.none(),
-            }),
+            compensate(threadId, harnessLaunchFailure(error)),
         })
       );
     });

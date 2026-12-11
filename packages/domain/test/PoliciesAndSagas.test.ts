@@ -80,7 +80,12 @@ import type { ApprovalSignalOutcome, RunOutcomeSummary } from "../src/Ports.ts";
 import { LaunchThread } from "../src/sagas/LaunchThread.ts";
 import { SettleSubagent } from "../src/sagas/SettleSubagent.ts";
 import { StartSubagent } from "../src/sagas/StartSubagent.ts";
-import { ModelSpec, NO_LIMIT_BUDGET } from "../src/Types.ts";
+import {
+  DisplayText,
+  ModelSpec,
+  NO_LIMIT_BUDGET,
+  NOTHING_SPENT,
+} from "../src/Types.ts";
 import type {
   ApprovalPayload,
   Decider,
@@ -377,7 +382,7 @@ describe(LaunchThread, () => {
   );
 
   it.effect(
-    "records an unknown failure when the workspace cannot be prepared",
+    "records an unknown failure, saying why, when the workspace cannot be prepared",
     () =>
       Effect.gen(function* () {
         const { story, ports } = cairnStory({ failingWorkspaces: [T1] });
@@ -389,7 +394,20 @@ describe(LaunchThread, () => {
           committed(
             t1,
             launchRequestedBy(launchT1),
-            launchFailed(T1, "unknown")
+            new RunSettled({
+              runId: RunId.make(T1),
+              at: CLOCK_START,
+              outcome: "failed",
+              errorClass: Option.some("unknown"),
+              errorDetail: Option.some(
+                DisplayText.make(
+                  "The brain could not read or write this thread's folder. Check that the project's folder is still there, then try again."
+                )
+              ),
+              receipt: NO_SPEND,
+              spentAfter: NOTHING_SPENT,
+              continuedBy: Option.none(),
+            })
           )
         ).pipe(withFrozenClock);
 

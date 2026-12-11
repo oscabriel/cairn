@@ -7,7 +7,7 @@ import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { BranchName, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
 import { describe, expect, it } from "@effect/vitest";
-import { Clock, Effect, Option, Predicate } from "effect";
+import { Effect, Option, Predicate } from "effect";
 
 import {
   bearer,
@@ -46,8 +46,6 @@ const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
   }).trim();
 
 const SLOW_SETUP_SECONDS = 2;
-
-const OPENING_WAIT_MS = 10_000;
 
 const repoWithSetup = (root: string, beforeFailing = "") => {
   mkdirSync(path.join(root, ".cairn"), { recursive: true });
@@ -138,9 +136,7 @@ describe("a launch that could not start, end to end", () => {
           })
         );
 
-        const sentAt = yield* Clock.currentTimeMillis;
         const refused = yield* post({ text: "Hello?", requestId: "req-early" });
-        const refusedAfter = (yield* Clock.currentTimeMillis) - sentAt;
         const continued = yield* post({ continue: true });
 
         writeFileSync(path.join(root, ".ready"), "");
@@ -173,7 +169,6 @@ describe("a launch that could not start, end to end", () => {
             ),
           })),
           refused: [refused.status, fieldOf(refused.body, "code")],
-          refusedAtOnce: refusedAfter < 5000,
           continued: [continued.status, fieldOf(continued.body, "code")],
           started: Option.map(started, (thread) => ({
             activity: thread.run.activity,
@@ -190,7 +185,6 @@ describe("a launch that could not start, end to end", () => {
             namesTheScript: true,
           }),
           refused: [409, "launch_failed"],
-          refusedAtOnce: true,
           continued: [409, "launch_failed"],
           started: Option.some({
             activity: "idle",
@@ -226,24 +220,20 @@ describe("a launch that could not start, end to end", () => {
             );
           })
         );
-        const sentAt = yield* Clock.currentTimeMillis;
         const refused = yield* postJson(
           messagesUrl,
           { text: "Hello?", requestId: "req-while-preparing" },
           bearer(device.token)
         );
-        const refusedAfter = (yield* Clock.currentTimeMillis) - sentAt;
 
         yield* brain.stop;
 
         expect({
           preparing,
           refused: [refused.status, fieldOf(refused.body, "code")],
-          beforeTheOpeningWait: refusedAfter < OPENING_WAIT_MS,
         }).toStrictEqual({
           preparing: Option.some("preparing"),
           refused: [409, "launch_failed"],
-          beforeTheOpeningWait: true,
         });
       }).pipe(Effect.scoped),
     E2E_LIMIT

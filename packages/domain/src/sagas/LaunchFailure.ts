@@ -8,13 +8,10 @@ import {
 } from "../aggregates/Thread.ts";
 import type { RunReport, Thread } from "../aggregates/Thread.ts";
 import type { ThreadId } from "../Ids.ts";
+import type { HarnessFailed, WorkspaceFailed } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
-import type {
-  DisplayText,
-  RunFailureClass,
-  RunOutcome,
-  SpendReceipt,
-} from "../Types.ts";
+import { DisplayText } from "../Types.ts";
+import type { RunFailureClass, RunOutcome, SpendReceipt } from "../Types.ts";
 
 export const NO_SPEND_RECEIPT: SpendReceipt = {
   model: Option.none(),
@@ -24,16 +21,57 @@ export const NO_SPEND_RECEIPT: SpendReceipt = {
   unpricedTokens: 0,
 };
 
+export type LaunchFailureReason =
+  | WorkspaceFailed["reason"]
+  | HarnessFailed["operation"]
+  | "model_unavailable"
+  | "peer_delegation_failed";
+
 export interface LaunchFailure {
+  readonly reason: LaunchFailureReason;
   readonly errorClass: RunFailureClass;
   readonly errorDetail: Option.Option<DisplayText>;
 }
+
+const WORKSPACE_FAILURE_TEXT: Readonly<
+  Record<WorkspaceFailed["reason"], DisplayText>
+> = {
+  path_exists: DisplayText.make(
+    "This thread's worktree folder is already taken by something that is not a git checkout. Move it away, then try again."
+  ),
+  not_a_repository: DisplayText.make(
+    "The project's folder is missing or is not a git repository, so the brain could not prepare this thread's folder."
+  ),
+  base_ref_missing: DisplayText.make(
+    "The branch this thread's worktree starts from is not in the project's repository."
+  ),
+  setup_failed: DisplayText.make("The project's worktree setup script failed."),
+  io: DisplayText.make(
+    "The brain could not read or write this thread's folder. Check that the project's folder is still there, then try again."
+  ),
+};
+
+export const workspaceLaunchFailure = (
+  error: WorkspaceFailed
+): LaunchFailure => ({
+  reason: error.reason,
+  errorClass: "unknown",
+  errorDetail: Option.orElse(error.detail, () =>
+    Option.some(WORKSPACE_FAILURE_TEXT[error.reason])
+  ),
+});
+
+export const harnessLaunchFailure = (error: HarnessFailed): LaunchFailure => ({
+  reason: error.operation,
+  errorClass: error.failureClass,
+  errorDetail: Option.none(),
+});
 
 export const launchSettledReport = (
   at: DateTime.Utc,
   outcome: RunOutcome,
   errorClass: Option.Option<RunFailureClass>,
-  errorDetail: Option.Option<DisplayText> = Option.none()
+  errorDetail: Option.Option<DisplayText>
 ): RunReport => ({
   _tag: "Settled",
   at,
@@ -82,15 +120,29 @@ const recordLaunchSettled = (threads: Thread["Service"]) =>
 export const recordLaunchFailure = (threads: Thread["Service"]) => {
   const record = recordLaunchSettled(threads);
 
-  return (threadId: ThreadId, failure: LaunchFailure) =>
-    record(threadId, (at) => launchFailedReport(at, failure));
+  return Effect.fn("LaunchFailure.recordFailure")(function* (
+    threadId: ThreadId,
+    failure: LaunchFailure
+  ) {
+    yield* Effect.logWarning("thread launch failed").pipe(
+      Effect.annotateLogs({
+        event: "thread launch failed",
+        threadId,
+        reason: failure.reason,
+        errorClass: failure.errorClass,
+      })
+    );
+    yield* record(threadId, (at) => launchFailedReport(at, failure));
+  });
 };
 
 export const recordLaunchStopped = (threads: Thread["Service"]) => {
   const record = recordLaunchSettled(threads);
 
   return (threadId: ThreadId) =>
-    record(threadId, (at) => launchSettledReport(at, "stopped", Option.none()));
+    record(threadId, (at) =>
+      launchSettledReport(at, "stopped", Option.none(), Option.none())
+    );
 };
 
 export const launchStillWanted = (

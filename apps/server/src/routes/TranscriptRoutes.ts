@@ -326,18 +326,19 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       })
     );
 
-  const launchFailure = (threadId: ThreadId) =>
-    Effect.sleep(OPENING_RETRY_SPACING).pipe(
-      Effect.andThen(readThread(threadId)),
-      Effect.map(launchRefusalOf),
-      Effect.repeat({ until: Option.isSome }),
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.never,
-          onSome: Effect.succeed,
-        })
-      )
-    );
+  const launchFailure = Effect.fn("TranscriptRoutes.launchFailure")(function* (
+    threadId: ThreadId
+  ) {
+    for (;;) {
+      yield* Effect.sleep(OPENING_RETRY_SPACING);
+
+      const refusal = launchRefusalOf(yield* readThread(threadId));
+
+      if (Option.isSome(refusal)) {
+        return refusal.value;
+      }
+    }
+  });
 
   const unlessLaunchFails = (
     threadId: ThreadId,

@@ -28,7 +28,7 @@ import type { ThreadId } from "../src/Ids.ts";
 import { WorkspaceFailed, WorkspacePort } from "../src/Ports.ts";
 import type { PreparedWorkspace } from "../src/Ports.ts";
 import { DisplayText, NOTHING_SPENT } from "../src/Types.ts";
-import type { Permissions, Workspace } from "../src/Types.ts";
+import type { Permissions, ThreadLineage, Workspace } from "../src/Types.ts";
 import { ThreadIndexView } from "../src/views/ThreadIndexView.ts";
 import {
   autoWakeCounted,
@@ -45,6 +45,8 @@ import {
   peerActor,
   PEER,
   requestLaunch,
+  runSettled,
+  runStarted,
   SONNET,
   subagentOf,
   systemActor,
@@ -77,6 +79,8 @@ const SETUP_TAIL = DisplayText.make(
   "The worktree setup script exited with code 1.\npnpm install: lockfile is out of date"
 );
 
+const LATER_RUN = RunId.make("run-later");
+
 const supervised: Permissions = { mode: "approval-required", allow: [] };
 
 const launchT1 = requestLaunch(T1, P1, launchSpec({ workspace: worktree }));
@@ -106,7 +110,20 @@ interface FlakyWorkspaces {
   readonly prepared: () => ReadonlyArray<PreparedWorkspace>;
 }
 
-const flakyWorkspaces = (failures: number): FlakyWorkspaces => {
+interface WorkspaceFailure {
+  readonly reason: WorkspaceFailed["reason"];
+  readonly detail: Option.Option<DisplayText>;
+}
+
+const SETUP_FAILURE: WorkspaceFailure = {
+  reason: "setup_failed",
+  detail: Option.some(SETUP_TAIL),
+};
+
+const flakyWorkspaces = (
+  failures: number,
+  failure: WorkspaceFailure
+): FlakyWorkspaces => {
   const prepared: Array<PreparedWorkspace> = [];
 
   return {
@@ -126,9 +143,9 @@ const flakyWorkspaces = (failures: number): FlakyWorkspaces => {
               if (before < failures) {
                 return yield* new WorkspaceFailed({
                   threadId: request.threadId,
-                  reason: "setup_failed",
+                  reason: failure.reason,
                   retryable: false,
-                  detail: Option.some(SETUP_TAIL),
+                  detail: failure.detail,
                 });
               }
 
@@ -142,9 +159,13 @@ const flakyWorkspaces = (failures: number): FlakyWorkspaces => {
   };
 };
 
-const flakyStory = (failures: number, script: Partial<PortScript> = {}) => {
+const flakyStory = (
+  failures: number,
+  script: Partial<PortScript> = {},
+  failure: WorkspaceFailure = SETUP_FAILURE
+) => {
   const ports = makeTestPorts({ ...calmPorts, ...script });
-  const workspaces = flakyWorkspaces(failures);
+  const workspaces = flakyWorkspaces(failures, failure);
 
   return {
     story: Story.make(Cairn, {
@@ -157,6 +178,23 @@ const flakyStory = (failures: number, script: Partial<PortScript> = {}) => {
     workspaces,
   };
 };
+
+const launchChild = (lineage: ThreadLineage) =>
+  requestLaunch(
+    CHILD,
+    P1,
+    launchSpec({
+      modeCeiling: "approval-required",
+      permissions: supervised,
+    }),
+    Option.some(lineage)
+  );
+
+const relationOf = (relation: ThreadLineage["relation"]): ThreadLineage => ({
+  parentThreadId: T1,
+  rootThreadId: T1,
+  relation,
+});
 
 const runOf = (state: ThreadState) =>
   state._tag === "Thread"
@@ -313,92 +351,92 @@ describe("Try again on a launch that could not start", () => {
   );
 
   it.effect(
-    "opens a retried workflow node with only what its launch names, whatever the standing allows",
+    "refuses to retry the launch of a thread with a parent, whose failure has already settled to its parent or workflow",
     () =>
       Effect.gen(function* () {
         const { story, ports } = flakyStory(0);
-        const node = requestLaunch(
-          CHILD,
-          P1,
-          launchSpec({
-            modeCeiling: "approval-required",
-            permissions: supervised,
-          }),
-          Option.some({
-            parentThreadId: T1,
-            rootThreadId: T1,
-            relation: "workflow_node",
-          })
-        );
-
         yield* story(
           Story.given(t1, ...launchedHistory(launchT1)),
           Story.given(
             child,
-            launchRequestedBy(node),
-            launchFailed(CHILD, "provider_error")
-          ),
-          Story.given(settings, new AlwaysAllowedToolAdded({ tool: "bash" })),
-          asDevice,
-          Story.when(new RetryLaunch({ threadId: CHILD })),
-          committed(
-            child,
-            new LaunchRetried({}),
-            new ThreadLaunched({ workspace: node.launch.workspace })
-          )
-        ).pipe(withFrozenClock);
-
-        expect(
-          ports.callsOf("Open").map((call) => call.spec.permissions)
-        ).toStrictEqual([supervised]);
-        expect(
-          ports.callsOf("Submit").map((call) => call.request.threadId)
-        ).toStrictEqual([CHILD]);
-      })
-  );
-
-  it.effect(
-    "refuses to retry a subagent's launch, whose failure settled to its parent, so it never opens with the standing allows",
-    () =>
-      Effect.gen(function* () {
-        const { story, ports } = flakyStory(0);
-        const subagent = requestLaunch(
-          CHILD,
-          P1,
-          launchSpec({
-            modeCeiling: "approval-required",
-            permissions: supervised,
-          }),
-          Option.some(subagentOf(T1))
-        );
-
-        yield* story(
-          Story.given(t1, ...launchedHistory(launchT1)),
-          Story.given(
-            child,
-            launchRequestedBy(subagent),
+            launchRequestedBy(launchChild(subagentOf(T1))),
             launchFailed(CHILD, "unknown")
           ),
           Story.given(settings, new AlwaysAllowedToolAdded({ tool: "bash" })),
           asDevice,
           Story.when(new RetryLaunch({ threadId: CHILD })),
           Story.rejected(
-            new CannotRetryLaunch({ threadId: CHILD, reason: "subagent" })
+            new CannotRetryLaunch({ threadId: CHILD, reason: "has_parent" })
+          )
+        ).pipe(withFrozenClock);
+        yield* story(
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(
+            child,
+            launchRequestedBy(launchChild(relationOf("workflow_node"))),
+            launchFailed(CHILD, "provider_error")
+          ),
+          asDevice,
+          Story.when(new RetryLaunch({ threadId: CHILD })),
+          Story.rejected(
+            new CannotRetryLaunch({ threadId: CHILD, reason: "has_parent" })
+          )
+        ).pipe(withFrozenClock);
+        yield* story(
+          Story.given(
+            child,
+            launchRequestedBy(
+              launchChild(relationOf("judge")),
+              Option.some(PEER)
+            ),
+            launchFailed(CHILD, "transport_error")
+          ),
+          asPeer,
+          Story.when(new RetryLaunch({ threadId: CHILD })),
+          Story.rejected(
+            new CannotRetryLaunch({ threadId: CHILD, reason: "has_parent" })
           )
         ).pipe(withFrozenClock);
 
-        expect(ports.callsOf("Open")).toStrictEqual([]);
+        expect({
+          opened: ports.callsOf("Open"),
+          submitted: ports.callsOf("Submit"),
+        }).toStrictEqual({ opened: [], submitted: [] });
       })
   );
 
   it.effect(
-    "refuses a retry on a launched thread, a launch still preparing, an archived thread and a peer's foreign thread",
+    "refuses a retry on a launched thread, idle or after a later run failed, a launch still preparing, an archived thread and a peer's foreign thread",
     () =>
       Effect.gen(function* () {
         const { story, ports } = flakyStory(0);
 
         yield* story(
           Story.given(t1, ...launchedHistory(launchT1)),
+          asDevice,
+          Story.when(retryT1),
+          Story.rejected(
+            new CannotRetryLaunch({ threadId: T1, reason: "launched" })
+          )
+        ).pipe(withFrozenClock);
+        yield* story(
+          Story.given(
+            t1,
+            ...launchedHistory(launchT1),
+            runStarted(LATER_RUN),
+            runSettled(
+              LATER_RUN,
+              "failed",
+              NO_SPEND,
+              NOTHING_SPENT,
+              Option.some("provider_error")
+            )
+          ),
+          Story.state(t1, (state) => {
+            expect(state._tag === "Thread" && state.run.activity).toBe(
+              "failed"
+            );
+          }),
           asDevice,
           Story.when(retryT1),
           Story.rejected(
@@ -434,35 +472,34 @@ describe("Try again on a launch that could not start", () => {
         expect(ports.callsOf("Open")).toStrictEqual([]);
       })
   );
+});
 
+describe("a workspace that could not be prepared", () => {
   it.effect(
-    "lets a peer brain retry the launch of a thread it originated",
+    "says why on the failed launch when the brain has no output to show",
     () =>
       Effect.gen(function* () {
-        const { story } = flakyStory(0);
-        const fromPeer = requestLaunch(
-          CHILD,
-          P1,
-          launchSpec(),
-          Option.some({
-            parentThreadId: T1,
-            rootThreadId: T1,
-            relation: "judge",
-          })
+        const { story } = flakyStory(
+          1,
+          {},
+          { reason: "not_a_repository", detail: Option.none() }
         );
 
         yield* story(
-          Story.given(
-            child,
-            launchRequestedBy(fromPeer, Option.some(PEER)),
-            launchFailed(CHILD, "transport_error")
-          ),
-          asPeer,
-          Story.when(new RetryLaunch({ threadId: CHILD })),
+          asSystem,
+          Story.when(launchT1),
+          committed(settings, sonnetRecorded),
           committed(
-            child,
-            new LaunchRetried({}),
-            new ThreadLaunched({ workspace: fromPeer.launch.workspace })
+            t1,
+            launchRequestedBy(launchT1),
+            failedWith(
+              T1,
+              Option.some(
+                DisplayText.make(
+                  "The project's folder is missing or is not a git repository, so the brain could not prepare this thread's folder."
+                )
+              )
+            )
           )
         ).pipe(withFrozenClock);
       })

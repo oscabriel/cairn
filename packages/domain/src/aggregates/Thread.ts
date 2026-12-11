@@ -276,7 +276,7 @@ export class SubagentAlreadySpawned extends Domain.Rejection(
 export const CannotRetryLaunchReason = Schema.Literals([
   "launched",
   "not_failed",
-  "subagent",
+  "has_parent",
 ]);
 
 export type CannotRetryLaunchReason = typeof CannotRetryLaunchReason.Type;
@@ -525,11 +525,8 @@ export const launchRetryProblem = (
     return Option.some("not_failed");
   }
 
-  return Option.exists(
-    thread.lineage,
-    (lineage) => lineage.relation === "subagent"
-  )
-    ? Option.some("subagent")
+  return Option.isSome(thread.lineage)
+    ? Option.some("has_parent")
     : Option.none();
 };
 

@@ -8,7 +8,7 @@ import type {
   ThreadRow,
 } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -38,6 +38,8 @@ const SETUP_OUTPUT =
   "The worktree setup script exited with code 1.\npnpm install: lockfile is out of date";
 
 const LATER_RUN = RunId.make("run-later");
+
+const LATER = DateTime.makeUnsafe("2026-12-01T10:05:00Z");
 
 const SHED = ProjectId.make("project-shed");
 
@@ -85,6 +87,15 @@ const openBanner = HtmlScene.make(RunBannerNoDeps, {
 
 const NOT_ANSWERED = { _tag: "Unknown" as const, commandId: "command-1" };
 
+const preparing: ThreadRecord["run"] = {
+  activity: "preparing",
+  runId: Option.none(),
+  errorClass: Option.none(),
+  errorDetail: Option.none(),
+  startedAt: Option.none(),
+  endedAt: Option.none(),
+};
+
 const shownSetupOutput = SETUP_OUTPUT.replace("\n", " ");
 
 describe("the run banner on a thread that could not start", () => {
@@ -99,6 +110,8 @@ describe("the run banner on a thread that could not start", () => {
           .toHaveText(`This thread could not start. ${shownSetupOutput}`)
           .expect(continueButton)
           .toBeAbsent()
+          .expect(dismissButton)
+          .toBeAbsent()
           .click(tryAgain)
           .expectExact(CairnUi.RetryLaunch);
 
@@ -109,21 +122,7 @@ describe("the run banner on a thread that could not start", () => {
         s.expect(tryAgain)
           .toHaveAttributes({ "aria-busy": "true" })
           .resolve(CairnUi.RetryLaunch, RECEIPT)
-          .loaded(
-            "detail",
-            detailOf(
-              couldNotStart({
-                run: {
-                  activity: "preparing",
-                  runId: Option.none(),
-                  errorClass: Option.none(),
-                  errorDetail: Option.none(),
-                  startedAt: Option.none(),
-                  endedAt: Option.none(),
-                },
-              })
-            )
-          )
+          .loaded("detail", detailOf(couldNotStart({ run: preparing })))
           .expect(banner)
           .toBeAbsent()
           .loaded("detail", detailOf(couldNotStart()))
@@ -145,7 +144,7 @@ describe("the run banner on a thread that could not start", () => {
         )
           .expect(alert)
           .toHaveText(
-            "This thread could not start. The brain could not prepare this thread's folder or open its conversation. Its log has the reason."
+            "This thread could not start. The brain could not prepare this thread's folder or open its conversation."
           )
           .click(tryAgain)
           .expectExact(CairnUi.RetryLaunch)
@@ -157,6 +156,63 @@ describe("the run banner on a thread that could not start", () => {
           .expect(refusal)
           .toBeAbsent()
           .resolve(CairnUi.RetryLaunch, RECEIPT);
+      })
+  );
+
+  it.effect(
+    "keeps a refused Try again's reason to the failure it was refused on, not the launch's next failure",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openBanner;
+
+        s.loaded("detail", detailOf(couldNotStart()))
+          .click(tryAgain)
+          .expectExact(CairnUi.RetryLaunch)
+          .fail(CairnUi.RetryLaunch, NOT_ANSWERED)
+          .expect(refusal)
+          .toHaveText("The brain did not answer. Try again.")
+          .loaded("detail", detailOf(couldNotStart({ run: preparing })))
+          .expect(banner)
+          .toBeAbsent()
+          .loaded(
+            "detail",
+            detailOf(
+              couldNotStart({
+                run: {
+                  ...launchFailedRun(Option.some(SETUP_OUTPUT)),
+                  endedAt: Option.some(LATER),
+                },
+              })
+            )
+          )
+          .expect(alert)
+          .toHaveText(`This thread could not start. ${shownSetupOutput}`)
+          .expect(refusal)
+          .toBeAbsent()
+          .expect(tryAgain)
+          .toExist();
+      })
+  );
+
+  it.effect(
+    "brings back a banner dismissed while the thread was archived, with Try again, once it is unarchived",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openBanner;
+
+        s.loaded("detail", detailOf(couldNotStart({ archived: true })))
+          .expect(tryAgain)
+          .toBeAbsent()
+          .click(dismissButton)
+          .expect(banner)
+          .toBeAbsent()
+          .loaded("detail", detailOf(couldNotStart()))
+          .expect(alert)
+          .toHaveText(`This thread could not start. ${shownSetupOutput}`)
+          .expect(tryAgain)
+          .toExist()
+          .expect(dismissButton)
+          .toBeAbsent();
       })
   );
 
@@ -208,7 +264,7 @@ describe("the run banner on a thread that could not start", () => {
   );
 
   it.effect(
-    "offers no Try again on a subagent or an archived thread that could not start",
+    "offers no Try again on a subagent, a workflow node or an archived thread that could not start",
     () =>
       Effect.gen(function* () {
         const s = yield* openBanner;
@@ -227,6 +283,20 @@ describe("the run banner on a thread that could not start", () => {
         )
           .expect(alert)
           .toHaveText(`This thread could not start. ${shownSetupOutput}`)
+          .expect(tryAgain)
+          .toBeAbsent()
+          .loaded(
+            "detail",
+            detailOf(
+              couldNotStart({
+                lineage: Option.some({
+                  parentThreadId: SHED_THREAD,
+                  rootThreadId: SHED_THREAD,
+                  relation: "workflow_node",
+                }),
+              })
+            )
+          )
           .expect(tryAgain)
           .toBeAbsent()
           .loaded("detail", detailOf(couldNotStart({ archived: true })))

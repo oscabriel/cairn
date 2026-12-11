@@ -367,7 +367,13 @@ const showThread = Effect.fn("ThreadCommands.showThread")(function* (
   const messages = yield* latestMessages(target, threadId, count);
   const lines = hasSwitch(parsed, "json")
     ? [yield* printableJson(ShownThread, { threadId, detail, messages })]
-    : shownLines(threadId, detail.thread, detail.approvals.length, messages);
+    : shownLines(
+        threadId,
+        detail.thread,
+        detail.approvals.filter((line) => line.approval.status === "pending")
+          .length,
+        messages
+      );
 
   return yield* Effect.forEach(lines, (line) => output.out(line), {
     discard: true,

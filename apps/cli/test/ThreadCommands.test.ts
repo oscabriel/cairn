@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
 import type { RunState } from "@cairn/domain/aggregates/Thread";
 import {
   InvalidWorkflowTransition,
@@ -129,6 +130,30 @@ const SIDEBAR = shellSidebarOf({
   visits: [],
 });
 
+const gateOf = (
+  id: string,
+  status: RequestedApproval["status"]
+): ThreadDetail["approvals"][number] => ({
+  approvalId: ApprovalId.make(id),
+  approval: {
+    _tag: "Requested",
+    threadId: PROJECT_THREAD,
+    parentThreadId: Option.none(),
+    rootThreadId: PROJECT_THREAD,
+    origin: Option.none(),
+    route: "user",
+    kind: "tool_gate",
+    payload: { _tag: "tool_gate", toolName: "bash", summary: "Dig the bed" },
+    status,
+    answer: Option.none(),
+    decider: Option.none(),
+    escalation: Option.none(),
+    cancelReason: Option.none(),
+    requestedAt: AT,
+    settledAt: status === "pending" ? Option.none() : Option.some(AT),
+  },
+});
+
 const DETAIL: ThreadDetail = {
   thread: {
     _tag: "Thread",
@@ -162,7 +187,11 @@ const DETAIL: ThreadDetail = {
     forkFrom: Option.none(),
     interaction: "default",
   },
-  approvals: [],
+  approvals: [
+    gateOf("approval-dug", "answered"),
+    gateOf("approval-raked", "cancelled"),
+    gateOf("approval-dig", "pending"),
+  ],
   children: [],
   descendantRequests: [],
 };
@@ -608,12 +637,13 @@ describe("cairn thread", () => {
         expect({
           code: shown.code,
           out: shown.out,
-          latest: latest.out.slice(2),
+          latest: latest.out.slice(3),
         }).toStrictEqual({
           code: EXIT_OK,
           out: [
             "Garden planner",
             "thread-garden  idle  anthropic/claude-sonnet",
+            "waiting for 1 answer(s)",
             "\n[user]\nPlan the spring beds",
             "\n[assistant]\nTomatoes go north.",
           ],

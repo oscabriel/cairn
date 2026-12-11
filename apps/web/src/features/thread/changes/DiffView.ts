@@ -41,50 +41,50 @@ interface Counting {
   newLine: number;
 }
 
-const lineOf = (counting: Counting, line: string): Option.Option<PatchLine> => {
+const lineOf = (counting: Counting, line: string): PatchLine => {
   const sign = line.charAt(0);
   const text = line.slice(1);
 
   if (sign === "+") {
     counting.newLine += 1;
 
-    return Option.some({
+    return {
       kind: "added",
       oldLine: Option.none(),
       newLine: Option.some(counting.newLine - 1),
       text,
-    });
+    };
   }
 
   if (sign === "-") {
     counting.oldLine += 1;
 
-    return Option.some({
+    return {
       kind: "removed",
       oldLine: Option.some(counting.oldLine - 1),
       newLine: Option.none(),
       text,
-    });
+    };
   }
 
   if (sign === "\\") {
-    return Option.some({
+    return {
       kind: "note",
       oldLine: Option.none(),
       newLine: Option.none(),
       text: line.slice(2),
-    });
+    };
   }
 
   counting.oldLine += 1;
   counting.newLine += 1;
 
-  return Option.some({
+  return {
     kind: "context",
     oldLine: Option.some(counting.oldLine - 1),
     newLine: Option.some(counting.newLine - 1),
     text,
-  });
+  };
 };
 
 export const parseFilePatch = (patch: string): ReadonlyArray<PatchHunk> => {
@@ -100,9 +100,7 @@ export const parseFilePatch = (patch: string): ReadonlyArray<PatchHunk> => {
       counting.newLine = Number(header.groups?.new);
       counting.hunks.push({ header: line, lines: [] });
     } else if (current !== undefined) {
-      Option.map(lineOf(counting, line), (parsed) => {
-        current.lines.push(parsed);
-      });
+      current.lines.push(lineOf(counting, line));
     }
   }
 

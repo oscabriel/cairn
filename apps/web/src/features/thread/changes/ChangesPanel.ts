@@ -1,8 +1,9 @@
 import { CheckpointTurn } from "@cairn/domain/aggregates/Checkpoint";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
 import { Effect, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import {
@@ -14,11 +15,11 @@ import {
   TYPE,
 } from "../../../kit/Classes.ts";
 import { Icon } from "../../../kit/Icons.ts";
+import { CairnUi } from "../../../queries/CairnUi.ts";
 import { ChangesQuery } from "../../../queries/ChangesQueries.ts";
-import { exactRange } from "../../../queries/ChangesWire.ts";
+import { ChangesRange, exactRange } from "../../../queries/ChangesWire.ts";
 import type {
   ChangedEntry,
-  ChangesRange,
   ChangesSummary,
   CheckpointMark,
   DiffRange,
@@ -29,8 +30,8 @@ import type { DiffStat, DiffTreeNode } from "./DiffTree.ts";
 import { changesFailureText, DiffView } from "./DiffView.ts";
 
 export const ChangesScope = UiSchema.TaggedEnum({
-  LastTurn: {},
-  Turn: { turn: CheckpointTurn },
+  LastRun: {},
+  Run: { turn: CheckpointTurn },
   Thread: {},
   Uncommitted: {},
 });
@@ -47,11 +48,11 @@ export type ChangesPanelProps = typeof ChangesPanelProps.Type;
 export const ChangesPanelModel = Schema.Struct({
   scope: ChangesScope,
   ignoreWhitespace: Schema.Boolean,
-  toggled: Schema.Array(Schema.String),
+  opened: Schema.Array(Schema.String),
+  closed: Schema.Array(Schema.String),
   revealed: Schema.Array(Schema.String),
   collapsedFolders: Schema.Array(Schema.String),
   treeHidden: Schema.Boolean,
-  generation: Schema.Int,
   focus: Schema.Option(Schema.String),
   focusCount: Schema.Int,
 });
@@ -62,6 +63,7 @@ export const ChangesPanelMessage = UiSchema.TaggedEnum({
   PickedScope: { value: Schema.String },
   ToggledWhitespace: {},
   ClickedRefresh: {},
+  SawCheckpoint: { turn: CheckpointTurn },
   ToggledFile: { path: Schema.String },
   ClickedTreeFile: { path: Schema.String },
   ToggledFolder: { path: Schema.String },
@@ -75,8 +77,8 @@ export const AUTO_OPEN_FILES = 3;
 
 export const scopeValue = (scope: ChangesScope): string =>
   ChangesScope.match(scope, {
-    LastTurn: () => "last",
-    Turn: ({ turn }) => `turn:${String(turn)}`,
+    LastRun: () => "last",
+    Run: ({ turn }) => `run:${String(turn)}`,
     Thread: () => "thread",
     Uncommitted: () => "uncommitted",
   });
@@ -87,7 +89,7 @@ const decodeTurn = Schema.decodeUnknownOption(
 
 export const scopeOfValue = (value: string): Option.Option<ChangesScope> => {
   if (value === "last") {
-    return Option.some(ChangesScope.LastTurn());
+    return Option.some(ChangesScope.LastRun());
   }
 
   if (value === "thread") {
@@ -98,9 +100,9 @@ export const scopeOfValue = (value: string): Option.Option<ChangesScope> => {
     return Option.some(ChangesScope.Uncommitted());
   }
 
-  return value.startsWith("turn:")
-    ? Option.map(decodeTurn(value.slice("turn:".length)), (turn) =>
-        ChangesScope.Turn({ turn })
+  return value.startsWith("run:")
+    ? Option.map(decodeTurn(value.slice("run:".length)), (turn) =>
+        ChangesScope.Run({ turn })
       )
     : Option.none();
 };
@@ -110,8 +112,8 @@ export const rangeOfScope = (
   ignoreWhitespace: boolean
 ): ChangesRange =>
   ChangesScope.match(scope, {
-    LastTurn: () => ({ from: Option.none(), to: "latest", ignoreWhitespace }),
-    Turn: ({ turn }) => ({
+    LastRun: () => ({ from: Option.none(), to: "latest", ignoreWhitespace }),
+    Run: ({ turn }) => ({
       from: Option.none(),
       to: String(turn),
       ignoreWhitespace,
@@ -128,6 +130,18 @@ export const rangeOfScope = (
     }),
   });
 
+const summaryArgs = (props: ChangesPanelProps, model: ChangesPanelModel) => ({
+  brainId: props.brainId,
+  threadId: props.threadId,
+  range: rangeOfScope(model.scope, model.ignoreWhitespace),
+});
+
+export const RefreshChanges = Command.make(
+  "RefreshChanges",
+  { args: { brainId: BrainId, threadId: ThreadId, range: ChangesRange } },
+  (args) => ChangesQuery.invalidate(args).pipe(Effect.as(Component.noop))
+);
+
 const ChangesPanelDef = Html.component({
   name: "ChangesPanel",
   props: ChangesPanelProps,
@@ -136,12 +150,17 @@ const ChangesPanelDef = Html.component({
   queries: {
     summary: {
       query: ChangesQuery,
-      args: ({ model, props }) => ({
-        brainId: props.brainId,
-        threadId: props.threadId,
-        range: rangeOfScope(model.scope, model.ignoreWhitespace),
-        generation: model.generation,
-      }),
+      args: ({ model, props }) => summaryArgs(props, model),
+    },
+    checkpoints: {
+      query: CairnUi.ChangedFilesView,
+      args: ({ props }) => ({ key: props.threadId }),
+      onChange: (result) =>
+        Option.getOrUndefined(
+          Option.map(latestCheckpointOf(result), (turn) =>
+            ChangesPanelMessage.SawCheckpoint({ turn })
+          )
+        ),
     },
   },
 });
@@ -166,6 +185,9 @@ const toggledIn = (paths: ReadonlyArray<string>, path: string) =>
     ? paths.filter((held) => held !== path)
     : [...paths, path];
 
+const without = (paths: ReadonlyArray<string>, path: string) =>
+  paths.filter((held) => held !== path);
+
 const filesInOrder = (
   nodes: ReadonlyArray<DiffTreeNode>
 ): ReadonlyArray<ChangedEntry> =>
@@ -187,7 +209,23 @@ const isOpen = (
   model: ChangesPanelModel,
   defaults: ReadonlySet<string>,
   path: string
-): boolean => defaults.has(path) !== model.toggled.includes(path);
+): boolean =>
+  model.opened.includes(path) ||
+  (defaults.has(path) && !model.closed.includes(path));
+
+const withFileOpen = (
+  model: ChangesPanelModel,
+  path: string,
+  open: boolean
+): ChangesPanelModel => ({
+  ...model,
+  opened: open
+    ? [...without(model.opened, path), path]
+    : without(model.opened, path),
+  closed: open
+    ? without(model.closed, path)
+    : [...without(model.closed, path), path],
+});
 
 const freshScope = (
   model: ChangesPanelModel,
@@ -195,7 +233,8 @@ const freshScope = (
 ): ChangesPanelModel => ({
   ...model,
   scope,
-  toggled: [],
+  opened: [],
+  closed: [],
   revealed: [],
   focus: Option.none(),
 });
@@ -204,6 +243,33 @@ const summaryOf = (
   result: AsyncResult.AsyncResult<ChangesSummary, unknown>
 ): Option.Option<ChangesSummary> =>
   AsyncResult.isSuccess(result) ? Option.some(result.value) : Option.none();
+
+const latestCheckpointOf = (
+  result: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<ChangedFiles> },
+    unknown
+  >
+): Option.Option<CheckpointTurn> =>
+  AsyncResult.isSuccess(result)
+    ? Option.flatMap(result.value.state, ({ turns }) =>
+        Option.fromUndefinedOr(turns.at(-1)?.turn)
+      )
+    : Option.none();
+
+const summaryBehind = (
+  summary: Option.Option<ChangesSummary>,
+  turn: CheckpointTurn
+): boolean =>
+  Option.exists(
+    summary,
+    ({ checkpoints }) => checkpoints.at(-1)?.turn !== turn
+  );
+
+const filesOf = (summary: Option.Option<ChangesSummary>) =>
+  Option.match(summary, {
+    onNone: () => [],
+    onSome: (shown) => filesInOrder(diffTreeOf(shown.files)),
+  });
 
 type H = Html.H<ChangesPanelMessage>;
 
@@ -221,17 +287,10 @@ const entryStat = (h: H, entry: ChangedEntry) =>
     ? h.span.class("shrink-0 text-ink-3", TYPE.micro).children("binary")
     : statView(h, statOf(entry));
 
-const turnLabel = (mark: CheckpointMark): string => {
-  if (!mark.captured) {
-    return `Turn ${String(mark.turn)}, not captured`;
-  }
-
-  if (mark.turn === 0) {
-    return "Launch";
-  }
-
-  return `Turn ${String(mark.turn)}, ${String(mark.files)} ${mark.files === 1 ? "file" : "files"}`;
-};
+const runLabel = (mark: CheckpointMark): string =>
+  mark.captured
+    ? `Run ${String(mark.turn)}, ${String(mark.files)} ${mark.files === 1 ? "file" : "files"}`
+    : `Run ${String(mark.turn)}, not captured`;
 
 const PICKER = classNames(
   "h-8 min-w-0 flex-1 rounded-(--radius-medium) bg-select-2 px-2 text-ink-1 hover:bg-select-3",
@@ -253,9 +312,9 @@ const scopePicker = (
       .selected(value === chosen)
       .disabled(disabled)
       .children(label);
-  const turns = marks.filter((mark) => mark.turn > 0).toReversed();
+  const runs = marks.filter((mark) => mark.turn > 0).toReversed();
   const picked =
-    model.scope._tag === "Turn"
+    model.scope._tag === "Run"
       ? Option.some(model.scope.turn)
       : Option.none<number>();
 
@@ -265,16 +324,16 @@ const scopePicker = (
     .value(chosen)
     .on("change", ({ value }) => ChangesPanelMessage.PickedScope({ value }))
     .children(
-      option("last", "Last turn"),
+      option("last", "Last run"),
       option("thread", "Whole thread"),
       option("uncommitted", "Uncommitted"),
-      (turns.length > 0 || Option.isSome(picked)) &&
-        h.optgroup.attr("label", "Turns").children(
+      (runs.length > 0 || Option.isSome(picked)) &&
+        h.optgroup.attr("label", "Runs").children(
           Option.isSome(picked) &&
-            !turns.some((mark) => mark.turn === picked.value) &&
-            option(chosen, `Turn ${String(picked.value)}`),
-          turns.map((mark) =>
-            option(`turn:${String(mark.turn)}`, turnLabel(mark), !mark.captured)
+            !runs.some((mark) => mark.turn === picked.value) &&
+            option(chosen, `Run ${String(picked.value)}`),
+          runs.map((mark) =>
+            option(`run:${String(mark.turn)}`, runLabel(mark), !mark.captured)
           )
         )
     );
@@ -314,7 +373,7 @@ const captionOf = (range: DiffRange): string => {
   if (range.to._tag === "WorkingTree") {
     return range.from === 0
       ? "Changes in the folder since the thread launched, not yet in a checkpoint."
-      : `Changes in the folder since turn ${String(range.from)} ended, not yet in a checkpoint.`;
+      : `Changes in the folder since run ${String(range.from)} ended, not yet in a checkpoint.`;
   }
 
   const to = range.to.turn;
@@ -322,16 +381,16 @@ const captionOf = (range: DiffRange): string => {
   if (range.from === to) {
     return to === 0
       ? "The checkpoint taken when the thread launched."
-      : `Turn ${String(to)} has nothing earlier to compare with.`;
+      : `Run ${String(to)} has nothing earlier to compare with.`;
   }
 
   if (range.from === 0 && to - range.from > 1) {
-    return `Changes in the folder from the launch to the end of turn ${String(to)}.`;
+    return `Changes in the folder from the launch to the end of run ${String(to)}.`;
   }
 
   return to - range.from === 1
-    ? `Changes in the folder during turn ${String(to)}.`
-    : `Changes in the folder from turn ${String(range.from)} to the end of turn ${String(to)}.`;
+    ? `Changes in the folder during run ${String(to)}.`
+    : `Changes in the folder from run ${String(range.from)} to the end of run ${String(to)}.`;
 };
 
 const notice = (h: H, text: string, role: "status" | "alert") =>
@@ -569,7 +628,7 @@ const summaryView = (
   if (Option.isNone(summary.range)) {
     return notice(
       h,
-      "No checkpoint yet. One is taken when the thread launches in a git folder and at the end of each turn.",
+      "No checkpoint yet. One is taken when the thread launches in a git folder and at the end of each run.",
       "status"
     );
   }
@@ -623,13 +682,13 @@ const summaryView = (
 
 export const ChangesPanelNoDeps = ChangesPanelDef.make({
   init: () => ({
-    scope: ChangesScope.LastTurn(),
+    scope: ChangesScope.LastRun(),
     ignoreWhitespace: false,
-    toggled: [],
+    opened: [],
+    closed: [],
     revealed: [],
     collapsedFolders: [],
     treeHidden: false,
-    generation: 0,
     focus: Option.none(),
     focusCount: 0,
   }),
@@ -641,23 +700,25 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
       }),
     ToggledWhitespace: ($) =>
       $.evolve({ ignoreWhitespace: !$.model.ignoreWhitespace }),
-    ClickedRefresh: ($) => $.evolve({ generation: $.model.generation + 1 }),
-    ToggledFile: ($, { path }) =>
-      $.evolve({ toggled: (paths) => toggledIn(paths, path) }),
-    ClickedTreeFile: ($, { path }) => {
-      const summary = summaryOf($.queries.summary);
-      const files = Option.match(summary, {
-        onNone: () => [],
-        onSome: (shown) => filesInOrder(diffTreeOf(shown.files)),
-      });
-      const open = isOpen($.model, openByDefault(files), path);
+    ClickedRefresh: ($) =>
+      $.run(RefreshChanges.make(summaryArgs($.props, $.model))),
+    SawCheckpoint: ($, { turn }) =>
+      summaryBehind(summaryOf($.queries.summary), turn)
+        ? $.run(RefreshChanges.make(summaryArgs($.props, $.model)))
+        : $.model,
+    ToggledFile: ($, { path }) => {
+      const defaults = openByDefault(filesOf(summaryOf($.queries.summary)));
 
-      return $.evolve({
-        toggled: (paths) => (open ? paths : toggledIn(paths, path)),
+      return $.set(
+        withFileOpen($.model, path, !isOpen($.model, defaults, path))
+      );
+    },
+    ClickedTreeFile: ($, { path }) =>
+      $.set({
+        ...withFileOpen($.model, path, true),
         focus: Option.some(path),
         focusCount: $.model.focusCount + 1,
-      });
-    },
+      }),
     ToggledFolder: ($, { path }) =>
       $.evolve({ collapsedFolders: (paths) => toggledIn(paths, path) }),
     ToggledTree: ($) => $.evolve({ treeHidden: !$.model.treeHidden }),

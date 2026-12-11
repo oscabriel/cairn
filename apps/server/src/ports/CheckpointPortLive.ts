@@ -383,32 +383,39 @@ const stageWorkingFolder = Effect.fnUntraced(function* (
   return "staged" as const;
 });
 
+const SCRATCH_CREATED_AT = new RegExp(`^${SCRATCH_INDEX_PREFIX}(\\d+)-`, "u");
+
+export const scratchIndexName = (createdAtMillis: number, suffix: string) =>
+  `${SCRATCH_INDEX_PREFIX}${String(createdAtMillis)}-${suffix}`;
+
+const scratchCreatedAt = (name: string): Option.Option<number> =>
+  Option.fromNullishOr(SCRATCH_CREATED_AT.exec(name)?.[1]).pipe(
+    Option.map(Number),
+    Option.filter(Number.isSafeInteger)
+  );
+
 const sweepStaleScratch = Effect.fnUntraced(
   function* (gitDir: string) {
     const fs = yield* FileSystem.FileSystem;
     const now = yield* Clock.currentTimeMillis;
     const names = yield* fs.readDirectory(gitDir);
+    const stale = names.filter((name) =>
+      Option.exists(
+        scratchCreatedAt(name),
+        (createdAt) => now - createdAt > Duration.toMillis(STALE_SCRATCH_AGE)
+      )
+    );
 
     yield* Effect.forEach(
-      names.filter((name) => name.startsWith(SCRATCH_INDEX_PREFIX)),
+      stale,
       (name) =>
-        Effect.gen(function* () {
-          const file = path.join(gitDir, name);
-          const { mtime } = yield* fs.stat(file);
-
-          if (
-            Option.exists(
-              mtime,
-              (at) => now - at.getTime() > Duration.toMillis(STALE_SCRATCH_AGE)
+        fs
+          .remove(path.join(gitDir, name), { force: true })
+          .pipe(
+            Effect.catchTag("PlatformError", (cause) =>
+              Effect.logDebug("a stale scratch index was not swept", cause)
             )
-          ) {
-            yield* fs.remove(file, { force: true });
-          }
-        }).pipe(
-          Effect.catchTag("PlatformError", (cause) =>
-            Effect.logDebug("a stale scratch index was not swept", cause)
-          )
-        ),
+          ),
       { discard: true }
     );
   },
@@ -445,7 +452,10 @@ const stageFolderTree = Effect.fnUntraced(function* (cwd: string) {
     0,
     Number.MAX_SAFE_INTEGER
   )).toString(36);
-  const scratch = path.join(gitDir, `${SCRATCH_INDEX_PREFIX}${suffix}`);
+  const scratch = path.join(
+    gitDir,
+    scratchIndexName(yield* Clock.currentTimeMillis, suffix)
+  );
   const env = { ...CHECKPOINT_IDENTITY, GIT_INDEX_FILE: scratch };
   const removeScratch = Effect.forEach(
     [scratch, `${scratch}.lock`],

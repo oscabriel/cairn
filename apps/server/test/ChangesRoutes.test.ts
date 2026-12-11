@@ -182,8 +182,32 @@ describe("the changes routes", () => {
 
         write(root, "plan.md", lines(5, "plan"));
         write(root, "fresh.txt", "new and untracked\n");
+        write(root, "seeds.bin", "seed\0packet\0");
+        write(root, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+        write(root, path.join("src", "beds.ts"), "bed  0\nbed 1\n");
 
         const uncommitted = summaryOf(yield* get("?from=latest&to=worktree"));
+        const ignoringWhitespace = summaryOf(
+          yield* get("?from=latest&to=worktree&whitespace=ignore")
+        );
+        const snapshot = Option.getOrThrow(
+          Option.flatMap(uncommitted.range, (range) =>
+            range.to._tag === "WorkingTree"
+              ? Option.some(range.to.tree)
+              : Option.none()
+          )
+        );
+        const seedsPatch = patchOf(
+          yield* get(`?from=2&to=tree:${snapshot}&path=seeds.bin`)
+        );
+        const lockPatch = patchOf(
+          yield* get(`?from=2&to=tree:${snapshot}&path=pnpm-lock.yaml`)
+        );
+        const bedsIgnoringWhitespace = patchOf(
+          yield* get(
+            `?from=2&to=tree:${snapshot}&path=src/beds.ts&whitespace=ignore`
+          )
+        );
         const bedsPatch = patchOf(yield* get("?from=1&to=2&path=src/beds.ts"));
         const absolutePatch = patchOf(
           yield* get(
@@ -200,9 +224,11 @@ describe("the changes routes", () => {
           threadRange: thread.range,
           uncommitted: uncommitted.files.map((file) => [
             file.path,
+            file.kind,
             file.added,
             file.removed,
           ]),
+          ignoringWhitespace: ignoringWhitespace.files.map((file) => file.path),
           uncommittedFrom: Option.map(uncommitted.range, (range) => [
             range.from,
             range.to._tag,
@@ -240,8 +266,17 @@ describe("the changes routes", () => {
             to: { _tag: "Checkpoint", turn: 2 },
           }),
           uncommitted: [
-            ["fresh.txt", Option.some(1), Option.some(0)],
-            ["plan.md", Option.some(3), Option.some(0)],
+            ["fresh.txt", "text", Option.some(1), Option.some(0)],
+            ["plan.md", "text", Option.some(3), Option.some(0)],
+            ["pnpm-lock.yaml", "generated", Option.some(1), Option.some(0)],
+            ["seeds.bin", "binary", Option.none(), Option.none()],
+            ["src/beds.ts", "text", Option.some(1), Option.some(1)],
+          ],
+          ignoringWhitespace: [
+            "fresh.txt",
+            "plan.md",
+            "pnpm-lock.yaml",
+            "seeds.bin",
           ],
           uncommittedFrom: Option.some([2, "WorkingTree"]),
           checkpoints: [
@@ -261,7 +296,23 @@ describe("the changes routes", () => {
           truncated: false,
           removed: ["-bed 2", "-bed 3"],
         });
-        expect(absolutePatch).toStrictEqual(bedsPatch);
+        expect({
+          absolute: absolutePatch,
+          seeds: [seedsPatch.kind, seedsPatch.patch],
+          lock: [
+            lockPatch.kind,
+            lockPatch.patch.includes("+lockfileVersion: '9.0'"),
+          ],
+          bedsIgnoringWhitespace: [
+            bedsIgnoringWhitespace.kind,
+            bedsIgnoringWhitespace.patch,
+          ],
+        }).toStrictEqual({
+          absolute: bedsPatch,
+          seeds: ["binary", ""],
+          lock: ["generated", true],
+          bedsIgnoringWhitespace: ["text", ""],
+        });
 
         write(root, "huge.txt", lines(40_000, "a long generated line"));
 
@@ -284,7 +335,14 @@ describe("the changes routes", () => {
           endsOnALine: huge.patch.endsWith("\n"),
           startsWithHeader: huge.patch.startsWith("diff --git a/huge.txt"),
         }).toStrictEqual({
-          listed: ["fresh.txt", "huge.txt", "plan.md"],
+          listed: [
+            "fresh.txt",
+            "huge.txt",
+            "plan.md",
+            "pnpm-lock.yaml",
+            "seeds.bin",
+            "src/beds.ts",
+          ],
           truncated: true,
           withinBudget: true,
           endsOnALine: true,

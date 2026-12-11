@@ -88,18 +88,19 @@ export const changesPath = (
 ): string => {
   const params = new URLSearchParams();
 
-  Option.map(range.from, (from) => {
-    params.set("from", from);
-  });
+  if (Option.isSome(range.from)) {
+    params.set("from", range.from.value);
+  }
+
   params.set("to", range.to);
 
   if (range.ignoreWhitespace) {
     params.set("whitespace", "ignore");
   }
 
-  Option.map(path, (file) => {
-    params.set("path", file);
-  });
+  if (Option.isSome(path)) {
+    params.set("path", path.value);
+  }
 
   return `/api/threads/${encodeURIComponent(threadId)}/changes?${params.toString()}`;
 };

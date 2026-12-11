@@ -14,7 +14,6 @@ export class ChangesQuery extends Query.Service<ChangesQuery>()(
       brainId: BrainId,
       threadId: ThreadId,
       range: ChangesRange,
-      generation: Schema.Int,
     },
     success: ChangesSummary,
     error: BrainCallFailed,

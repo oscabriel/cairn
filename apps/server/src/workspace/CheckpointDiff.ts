@@ -89,6 +89,7 @@ export const ChangesRefusal = Schema.Literals([
   "no_checkpoint",
   "workspace_ignored",
   "git_failed",
+  "unavailable",
 ]);
 
 export type ChangesRefusal = typeof ChangesRefusal.Type;
@@ -266,7 +267,7 @@ const commitOfTurn = Effect.fnUntraced(function* (
   if (Option.isNone(commit)) {
     return yield* refused(
       "no_checkpoint",
-      `Turn ${String(turn)} of this thread has no checkpoint in its folder. Pick another turn.`
+      `Run ${String(turn)} of this thread has no checkpoint in its folder. Pick another run.`
     );
   }
 

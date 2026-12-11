@@ -1,7 +1,6 @@
 import { Thread } from "@cairn/domain/aggregates/Thread";
 import { ThreadId } from "@cairn/domain/Ids";
 import { ChangedFilesView } from "@cairn/domain/views/ChangedFilesView";
-import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
 import { Effect, Option, Result, Schema } from "effect";
 import type { FileSystem } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
@@ -9,6 +8,7 @@ import type { ChildProcessSpawner } from "effect/process";
 import { AuthGate } from "../auth/AuthGate.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
 import {
+  ChangesRefused,
   changesSummary,
   ChangesSummary,
   FilePatch,
@@ -18,11 +18,9 @@ import {
 } from "../workspace/CheckpointDiff.ts";
 import type {
   ChangesRefusal,
-  ChangesRefused,
   ChangesRequest,
 } from "../workspace/CheckpointDiff.ts";
 import { ThreadFolders } from "../workspace/ThreadFolders.ts";
-import { noFolder } from "./FileRoutes.ts";
 import { actorOf } from "./Guard.ts";
 import { json, notFound, queryOf, refuse } from "./Http.ts";
 import type { Request, Response, Route, RouteEffect } from "./Http.ts";
@@ -39,6 +37,7 @@ export const CHANGES_REFUSAL_STATUS: Readonly<Record<ChangesRefusal, number>> =
     not_a_repository: 409,
     workspace_ignored: 409,
     git_failed: 503,
+    unavailable: 503,
   };
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
@@ -54,11 +53,18 @@ const changesRefusal = (failure: ChangesRefused): Response =>
     failure.message
   );
 
+const noFolder = (): Response =>
+  refuse(
+    409,
+    "no_folder",
+    "This thread has no folder yet. Wait for it to launch, then open Changes again."
+  );
+
 const badRange = (): Response =>
   refuse(
     400,
     "bad_request",
-    "Name the range with from=base, latest or a turn number, and to=latest, worktree or a turn number."
+    "Name the range with from=base, latest or a checkpoint number, and to=latest, worktree, tree:<id> or a checkpoint number."
   );
 
 const requestOf = (request: Request): Option.Option<ChangesRequest> =>
@@ -94,7 +100,17 @@ export const makeChangesRoutes = Effect.gen(function* () {
           return yield* views.get(Thread.ref(threadId));
         })
       )
-      .pipe(Effect.orElseSucceed(() => Option.none<ChangedFiles>()));
+      .pipe(
+        Effect.catchTag("ConsistencyTimeout", () =>
+          Effect.fail(
+            new ChangesRefused({
+              reason: "unavailable",
+              message:
+                "Reading this thread's checkpoints timed out. Nothing was changed; try again.",
+            })
+          )
+        )
+      );
 
   const answer = (
     root: string,

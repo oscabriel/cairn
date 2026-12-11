@@ -17,7 +17,7 @@ import type { CheckpointOutcome, CheckpointRequest } from "@cairn/domain/Ports";
 import type { Workspace } from "@cairn/domain/Types";
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Context, Duration, Effect, Layer, Option } from "effect";
+import { Clock, Context, Duration, Effect, Layer, Option } from "effect";
 
 import {
   CHECKPOINT_TIMEOUT,
@@ -25,6 +25,7 @@ import {
   CheckpointPortLive,
   CheckpointTimeout,
   SCRATCH_INDEX_PREFIX,
+  scratchIndexName,
 } from "../src/ports/CheckpointPortLive.ts";
 import { PeerPlacements } from "../src/ports/PeerDelegationPortLive.ts";
 import { tempDir, testLimit } from "./TestKit.ts";
@@ -454,23 +455,95 @@ describe("checkpoint capture on a git repository", () => {
   );
 
   it.live(
-    "sweeps scratch indexes a killed capture left behind and keeps a fresh one",
+    "sweeps scratch indexes a killed capture left behind by the time in their name, not their age on disk",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-checkpoint-sweep-");
         const root = projectRepo(dir);
         const port = yield* checkpointPort();
-        const stale = `${SCRATCH_INDEX_PREFIX}killed`;
-        const fresh = `${SCRATCH_INDEX_PREFIX}running`;
+        const now = yield* Clock.currentTimeMillis;
+        const stale = scratchIndexName(INDEX_SECOND * 1000, "killed");
+        const fresh = scratchIndexName(now, "running");
+        const unnamed = `${SCRATCH_INDEX_PREFIX}older-brain`;
 
-        writeFileSync(path.join(root, ".git", stale), "left behind");
-        writeFileSync(path.join(root, ".git", fresh), "in use");
-        utimesSync(path.join(root, ".git", stale), INDEX_SECOND, INDEX_SECOND);
+        for (const name of [stale, fresh, unnamed]) {
+          writeFileSync(path.join(root, ".git", name), "seeded");
+          utimesSync(path.join(root, ".git", name), INDEX_SECOND, INDEX_SECOND);
+        }
 
         capturedOf(yield* port.capture(requestFor(root, 0, Option.none())));
 
-        expect(scratchIndexes(root)).toStrictEqual([fresh]);
+        expect(scratchIndexes(root).toSorted()).toStrictEqual(
+          [fresh, unnamed].toSorted()
+        );
       }).pipe(Effect.scoped),
     CAPTURE_LIMIT
+  );
+
+  it.live(
+    "keeps every overlapping capture's tree when the checkout's index is hours old",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-checkpoint-overlap-");
+        const root = path.join(dir, "repo");
+
+        mkdirSync(root, { recursive: true });
+        git(root, "init", "--quiet", "--initial-branch", "main");
+        write(root, ".gitignore", "*.log\n");
+        for (let index = 0; index < 400; index += 1) {
+          write(root, `bed-${String(index)}.txt`, lines(20, `row${index}`));
+        }
+        write(root, "kept.log", "tracked though ignored\n");
+        git(root, "add", ".");
+        git(root, "add", "-f", "kept.log");
+        git(root, "commit", "--quiet", "-m", "start");
+        for (const name of readdirSync(root)) {
+          if (name !== ".git") {
+            utimesSync(
+              path.join(root, name),
+              INDEX_SECOND - 100,
+              INDEX_SECOND - 100
+            );
+          }
+        }
+        git(root, "status");
+        utimesSync(
+          path.join(root, ".git", "index"),
+          INDEX_SECOND,
+          INDEX_SECOND
+        );
+
+        const expected = git(root, "rev-parse", "HEAD^{tree}");
+        const port = yield* checkpointPort();
+        const rounds = Array.from({ length: 10 }, (_, round) => round);
+        const width = Array.from({ length: 12 }, (_, index) => index);
+        const trees = yield* Effect.forEach(rounds, (round) =>
+          Effect.forEach(
+            width,
+            (index) =>
+              Effect.sleep(Duration.millis(index * (2 + round))).pipe(
+                Effect.andThen(
+                  port.capture(
+                    requestFor(root, 0, Option.none(), {
+                      threadId: ThreadId.make(
+                        `t-overlap-${String(round)}-${String(index)}`
+                      ),
+                    })
+                  )
+                ),
+                Effect.map((outcome) =>
+                  git(root, "rev-parse", `${capturedOf(outcome).commit}^{tree}`)
+                )
+              ),
+            { concurrency: "unbounded" }
+          )
+        );
+
+        expect({
+          wrongTrees: trees.flat().filter((tree) => tree !== expected),
+          scratch: scratchIndexes(root),
+        }).toStrictEqual({ wrongTrees: [], scratch: [] });
+      }).pipe(Effect.scoped),
+    testLimit(120_000)
   );
 });

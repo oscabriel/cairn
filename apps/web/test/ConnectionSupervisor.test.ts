@@ -10,6 +10,7 @@ import {
   ConnectionSupervisor,
   ConnectionWake,
   HEALTH_INTERVAL,
+  PROBE_LIMIT,
   reconnectDelay,
 } from "../src/queries/ConnectionSupervisor.ts";
 import { TICKET_PARAM } from "../src/queries/TicketWebSocket.ts";
@@ -320,6 +321,39 @@ describe(ConnectionSupervisor, () => {
           assert.strictEqual(
             studioDial.url.searchParams.get(TICKET_PARAM),
             "studio-ticket-1"
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "takes a live brain that stops answering as reconnecting, and keeps its services",
+    () =>
+      supervised(({ attic }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          const held = yield* holdReply(attic, "GET", "/api/auth/whoami");
+
+          yield* advance(HEALTH_INTERVAL);
+          yield* held.arrived;
+
+          const asked = yield* connectionOf(attic.brainId);
+
+          yield* advance(PROBE_LIMIT);
+
+          const silent = yield* connectionOf(attic.brainId);
+
+          yield* held.release;
+
+          assert.deepStrictEqual(
+            {
+              asked: asked.state,
+              silent: [silent.state, Option.isSome(silent.services)],
+            },
+            { asked: "live", silent: ["reconnecting", true] }
           );
         })
       )

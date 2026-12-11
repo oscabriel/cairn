@@ -19,12 +19,8 @@ import type { Redacted } from "effect";
 
 import { BrainCatalog, isLoopbackHost } from "../domain/BrainCatalog.ts";
 import type { BrainEntry } from "../domain/BrainCatalog.ts";
-import type {
-  BrainRequestFailed,
-  BrainRequestReason,
-  BrainTarget,
-} from "./BrainHttp.ts";
-import { BrainHttp } from "./BrainHttp.ts";
+import type { BrainRequestReason, BrainTarget } from "./BrainHttp.ts";
+import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
 import type { AuthDescriptor } from "./BrainWire.ts";
 import { BrainApiTransport, mountBrainUi } from "./CairnUi.ts";
 import type { BrainServices } from "./CairnUi.ts";
@@ -64,6 +60,8 @@ export interface BrainConnection {
 }
 
 export const HEALTH_INTERVAL = Duration.seconds(20);
+
+export const PROBE_LIMIT = Duration.seconds(10);
 
 export const RECONNECT_BASE = Duration.seconds(1);
 
@@ -149,6 +147,24 @@ const PROBLEM_OF_REASON: Readonly<
 
 const problemOf = (failed: BrainRequestFailed): ConnectionProblem =>
   PROBLEM_OF_REASON[failed.reason];
+
+const answeredInTime = <A>(
+  operation: BrainRequestFailed["operation"],
+  asked: Effect.Effect<A, BrainRequestFailed>
+): Effect.Effect<A, BrainRequestFailed> =>
+  Effect.timeoutOrElse(asked, {
+    duration: PROBE_LIMIT,
+    orElse: () =>
+      Effect.fail(
+        new BrainRequestFailed({
+          operation,
+          reason: "unreachable",
+          status: Option.none(),
+          code: Option.none(),
+          detail: Option.some("The brain did not answer in time."),
+        })
+      ),
+  });
 
 const closeScope = (scope: Option.Option<Scope.Closeable>) =>
   Option.match(scope, {
@@ -367,7 +383,10 @@ export class ConnectionSupervisor extends Context.Service<
         }
 
         const probed = yield* Effect.all(
-          [http.fetchDescriptor(target), http.fetchHealth(target)],
+          [
+            answeredInTime("fetchDescriptor", http.fetchDescriptor(target)),
+            answeredInTime("fetchHealth", http.fetchHealth(target)),
+          ],
           { concurrency: 2 }
         ).pipe(Effect.result);
 
@@ -389,7 +408,10 @@ export class ConnectionSupervisor extends Context.Service<
           };
         }
 
-        const whoami = yield* http.whoami(target).pipe(Effect.result);
+        const whoami = yield* answeredInTime(
+          "whoami",
+          http.whoami(target)
+        ).pipe(Effect.result);
 
         if (whoami._tag === "Failure") {
           return {
@@ -689,9 +711,10 @@ export class ConnectionSupervisor extends Context.Service<
           const { brainId } = connection.entry;
 
           if (isLive(connection)) {
-            const whoami = yield* http
-              .whoami(connection.target)
-              .pipe(Effect.result);
+            const whoami = yield* answeredInTime(
+              "whoami",
+              http.whoami(connection.target)
+            ).pipe(Effect.result);
 
             if (whoami._tag === "Failure") {
               yield* handleFailure(brainId, whoami.failure);

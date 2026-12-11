@@ -130,6 +130,10 @@ import { ThreadIndexView } from "./views/ThreadIndexView.ts";
 import { UsagePageView, UsagePageViewLive } from "./views/UsagePageView.ts";
 import { WorkflowIndexView } from "./views/WorkflowIndexView.ts";
 import {
+  WorkflowRunsView,
+  WorkflowRunsViewLive,
+} from "./views/WorkflowRunsView.ts";
+import {
   WorkflowStepsView,
   WorkflowStepsViewLive,
 } from "./views/WorkflowStepsView.ts";
@@ -180,6 +184,7 @@ export class Cairn extends Domain.Model("Cairn", {
     SettingsView,
     ScheduledTasksView,
     ChangedFilesView,
+    WorkflowRunsView,
   ],
   queries: [EarlierThreadsQuery, EarlierThreadQuery],
   policies: [
@@ -237,6 +242,7 @@ export const CairnHandlers = Layer.mergeAll(
   SettingsViewLive,
   ScheduledTasksViewLive,
   ChangedFilesViewLive,
+  WorkflowRunsViewLive,
   EarlierThreadsQueryLive,
   EarlierThreadQueryLive
 );

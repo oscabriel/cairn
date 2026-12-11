@@ -9,6 +9,7 @@ import type {
 import { DateTime, Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
+import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Settings } from "../../domain/ClientSettings.ts";
@@ -33,6 +34,10 @@ import { SCRIM_CLASS, Sheet } from "../../kit/Sheet.ts";
 import { ScheduledPageNoDeps } from "../../pages/ScheduledPage.ts";
 import { SettingsPageNoDeps } from "../../pages/SettingsPage.ts";
 import { UsagePageNoDeps } from "../../pages/UsagePage.ts";
+import {
+  WorkflowsPageNoDeps,
+  WorkflowsWaitingNoDeps,
+} from "../../pages/WorkflowsPage.ts";
 import { brainLayer } from "../../queries/BrainScope.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId, SaveClientSettings } from "../../queries/ClientCommands.ts";
@@ -121,6 +126,7 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   ResizedThreadList: { width: Schema.Finite, hidden: Schema.Boolean },
   SavedThreadList: {},
   FailedThreadListSave: {},
+  OpenedWorkflowRun: { threadId: ThreadId },
 });
 
 export type ShellFrameMessage = typeof ShellFrameMessage.Type;
@@ -285,7 +291,8 @@ const visibleSidebarOf = (
 const pageNameOf = (route: Route): Option.Option<string> =>
   route._tag === "Settings" ||
   route._tag === "Usage" ||
-  route._tag === "Scheduled"
+  route._tag === "Scheduled" ||
+  route._tag === "Workflows"
     ? Option.some(route._tag)
     : Option.none();
 
@@ -519,14 +526,15 @@ export const railBubble = <Msg>(
       .children(brainInitials(row.title), bubbleMark(h, row))
   );
 
-const footerLink = (
+const footerLink = <R = never>(
   h: Html.H<ShellFrameMessage>,
   label: string,
   icon: IconName,
   message: ShellFrameMessage,
   hint: Option.Option<string>,
   active = false,
-  unread = false
+  unread = false,
+  aside: View.Input<ShellFrameMessage, R> = null
 ) =>
   h.button
     .attrs({
@@ -551,6 +559,7 @@ const footerLink = (
       Icon(h, icon, "small"),
       h.span.class("flex-1 text-start").children(label),
       unread && unreadMark(h),
+      aside,
       Option.isSome(hint) &&
         h.kbd
           .class("font-(family-name:--font-code) text-ink-3", TYPE.micro)
@@ -691,6 +700,10 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     SavedThreadList: ($) => $.evolve({ threadListError: Option.none() }),
     FailedThreadListSave: ($) =>
       $.evolve({ threadListError: Option.some(THREAD_LIST_NOT_SAVED) }),
+    OpenedWorkflowRun: ($, { threadId }) =>
+      $.evolve({ drawerOpen: false })
+        .emit(ShellFrameEvents.ChangedPanel({ panel: "work" }))
+        .emit(navigate(threadPath($.props.brainId, threadId))),
   },
   subscriptions: () => [
     threadKeys<"shell", ShellFrameMessage>("shell", {
@@ -771,7 +784,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                   ) &&
                     props.route._tag !== "Settings" &&
                     props.route._tag !== "Usage" &&
-                    props.route._tag !== "Scheduled",
+                    props.route._tag !== "Scheduled" &&
+                    props.route._tag !== "Workflows",
                   ShellFrameMessage.ClickedProject({ projectId: row.projectId })
                 )
               )
@@ -897,6 +911,20 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             ),
             footerLink(
               h,
+              "Workflows",
+              "ListTree",
+              ShellFrameMessage.Navigated({
+                path: formatRoute(Route.Workflows({ brainId: props.brainId })),
+              }),
+              Option.none(),
+              props.route._tag === "Workflows",
+              false,
+              WorkflowsWaitingNoDeps(h, {
+                key: `workflows-waiting:${props.brainId}`,
+              })
+            ),
+            footerLink(
+              h,
               "Usage",
               "Gauge",
               ShellFrameMessage.Navigated({
@@ -1016,6 +1044,15 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         ScheduledPageNoDeps(h, {
           key: `scheduled:${brainId}`,
           props: { timeZone: DateTime.zoneToString(LOCAL_ZONE) },
+        }),
+      Workflows: ({ brainId }) =>
+        WorkflowsPageNoDeps(h, {
+          key: `workflows:${brainId}`,
+          props: { timeZone: DateTime.zoneToString(LOCAL_ZONE) },
+          onEmit: {
+            OpenedRun: ({ threadId }) =>
+              ShellFrameMessage.OpenedWorkflowRun({ threadId }),
+          },
         }),
       Settings: ({ brainId }) =>
         SettingsPageNoDeps(h, {

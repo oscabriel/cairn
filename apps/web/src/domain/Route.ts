@@ -9,6 +9,7 @@ export const Route = UiSchema.TaggedEnum({
   Thread: { brainId: BrainId, threadId: ThreadId },
   Usage: { brainId: BrainId },
   Scheduled: { brainId: BrainId },
+  Workflows: { brainId: BrainId },
   Settings: { brainId: BrainId },
   NotFound: { path: Schema.String },
 });
@@ -59,6 +60,10 @@ const brainRoute = (
 
   if (section === "scheduled" && id === undefined) {
     return Route.Scheduled({ brainId });
+  }
+
+  if (section === "workflows" && id === undefined) {
+    return Route.Workflows({ brainId });
   }
 
   if (section === "settings" && id === undefined) {
@@ -115,6 +120,7 @@ export const formatRoute = (route: Route): string =>
       `${brainPath(brainId)}/t/${encodeURIComponent(threadId)}`,
     Usage: ({ brainId }) => `${brainPath(brainId)}/usage`,
     Scheduled: ({ brainId }) => `${brainPath(brainId)}/scheduled`,
+    Workflows: ({ brainId }) => `${brainPath(brainId)}/workflows`,
     Settings: ({ brainId }) => `${brainPath(brainId)}/settings`,
     NotFound: ({ path }) => path,
   });
@@ -127,6 +133,7 @@ export const brainOfRoute = (route: Route): Option.Option<BrainId> =>
     Thread: ({ brainId }) => Option.some(brainId),
     Usage: ({ brainId }) => Option.some(brainId),
     Scheduled: ({ brainId }) => Option.some(brainId),
+    Workflows: ({ brainId }) => Option.some(brainId),
     Settings: ({ brainId }) => Option.some(brainId),
     NotFound: () => Option.none(),
   });

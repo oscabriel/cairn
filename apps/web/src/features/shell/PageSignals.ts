@@ -104,6 +104,7 @@ const placeOf = (
     Settings: () => ["Settings"],
     Usage: () => ["Usage"],
     Scheduled: () => ["Scheduled"],
+    Workflows: () => ["Workflows"],
     Home: (): ReadonlyArray<string> => [],
     Onboarding: (): ReadonlyArray<string> => [],
     NotFound: (): ReadonlyArray<string> => [],
@@ -121,7 +122,8 @@ export const titleOf = (
     onNone: () =>
       route._tag === "Settings" ||
       route._tag === "Usage" ||
-      route._tag === "Scheduled"
+      route._tag === "Scheduled" ||
+      route._tag === "Workflows"
         ? [route._tag]
         : [],
     onSome: (shown) => placeOf(shown, route, activeProject),

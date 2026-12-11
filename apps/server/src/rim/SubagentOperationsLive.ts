@@ -229,6 +229,52 @@ const unavailable =
       )
     );
 
+export const worktreeBaseOf = Effect.fn("SubagentOperations.worktreeBase")(
+  function* (parentThreadId: ThreadId, root: Option.Option<string>) {
+    const refuse = (reason: SubagentWorktreeUnavailable["reason"]) =>
+      new SubagentWorktreeUnavailable({ parentThreadId, reason });
+
+    if (Option.isNone(root)) {
+      return yield* refuse("not_a_git_checkout");
+    }
+
+    const inRepo = yield* git(root.value, [
+      "rev-parse",
+      "--is-inside-work-tree",
+    ]);
+
+    if (!gitOk(inRepo)) {
+      return yield* refuse("not_a_git_checkout");
+    }
+
+    const commit = yield* git(root.value, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "HEAD^{commit}",
+    ]);
+    const headCommit = gitOk(commit)
+      ? decodeBranch(firstLine(commit.stdout))
+      : Option.none();
+
+    if (Option.isNone(headCommit)) {
+      return yield* refuse("no_base_branch");
+    }
+
+    const head = yield* git(root.value, [
+      "symbolic-ref",
+      "--quiet",
+      "--short",
+      "HEAD",
+    ]);
+    const branch = gitOk(head)
+      ? decodeBranch(firstLine(head.stdout))
+      : Option.none();
+
+    return Option.getOrElse(branch, () => headCommit.value);
+  }
+);
+
 export const SubagentOperationsLive = Layer.effect(
   SubagentOperations,
   Effect.gen(function* () {
@@ -293,42 +339,13 @@ export const SubagentOperationsLive = Layer.effect(
       return child.value;
     });
 
-    const worktreeBase = Effect.fn("SubagentOperations.worktreeBase")(
-      function* (parentThreadId: ThreadId, root: Option.Option<string>) {
-        const refuse = (reason: SubagentWorktreeUnavailable["reason"]) =>
-          new SubagentWorktreeUnavailable({ parentThreadId, reason });
-
-        if (Option.isNone(root)) {
-          return yield* refuse("not_a_git_checkout");
-        }
-
-        const inRepo = yield* git(root.value, [
-          "rev-parse",
-          "--is-inside-work-tree",
-        ]);
-
-        if (!gitOk(inRepo)) {
-          return yield* refuse("not_a_git_checkout");
-        }
-
-        const head = yield* git(root.value, [
-          "symbolic-ref",
-          "--quiet",
-          "--short",
-          "HEAD",
-        ]);
-        const branch = gitOk(head)
-          ? decodeBranch(firstLine(head.stdout))
-          : Option.none();
-
-        if (Option.isNone(branch)) {
-          return yield* refuse("no_base_branch");
-        }
-
-        return branch.value;
-      },
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
-    );
+    const worktreeBase = (
+      parentThreadId: ThreadId,
+      root: Option.Option<string>
+    ) =>
+      worktreeBaseOf(parentThreadId, root).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
+      );
 
     const workspaceFor = Effect.fn("SubagentOperations.workspaceFor")(
       function* (

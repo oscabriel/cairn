@@ -385,6 +385,13 @@ const tagOf = <A, E>(exit: Exit.Exit<A, E>): string | undefined => {
     : undefined;
 };
 
+const baseRefOf = (thread: Option.Option<ThreadRecord>) =>
+  Option.map(thread, (found) =>
+    found.workspace._tag === "GitWorktree"
+      ? found.workspace.baseRef
+      : found.workspace._tag
+  );
+
 const errorOf = <A, E>(exit: Exit.Exit<A, E>): unknown => {
   const failure = failureOf(exit);
 
@@ -590,7 +597,7 @@ describe("SubagentOperationsLive.spawn", () => {
   );
 
   it.live(
-    "branches a worktree from the checkout's branch, refuses a detached head, and keeps a scratch thread's child in scratch",
+    "branches a worktree from the checkout's branch or a detached head's commit, and keeps a scratch thread's child in scratch",
     () =>
       Effect.gen(function* () {
         const world = yield* boot();
@@ -601,6 +608,8 @@ describe("SubagentOperationsLive.spawn", () => {
         const scratchParent = ThreadId.make("t-ops-scratch");
 
         git(detached, "checkout", "--quiet", "--detach");
+        const detachedAt = git(detached, "rev-parse", "HEAD").trim();
+        const detachedChild = ThreadId.make("subagent-ops-detached");
         yield* addProject(world, PROJECT, repo);
         yield* addProject(world, detachedProject, detached);
         yield* launchTopLevel(world, PARENT);
@@ -619,14 +628,12 @@ describe("SubagentOperationsLive.spawn", () => {
         const worktree = yield* world.ops.spawn(
           spawnRequest({ workspace: "worktree" })
         );
-        const headless = yield* Effect.exit(
-          world.ops.spawn(
-            spawnRequest({
-              parentThreadId: detachedParent,
-              childThreadId: ThreadId.make("subagent-ops-detached"),
-              workspace: "worktree",
-            })
-          )
+        const headless = yield* world.ops.spawn(
+          spawnRequest({
+            parentThreadId: detachedParent,
+            childThreadId: detachedChild,
+            workspace: "worktree",
+          })
         );
         const scratchChild = ThreadId.make("subagent-ops-scratch");
         const scratch = yield* world.ops.spawn(
@@ -637,23 +644,19 @@ describe("SubagentOperationsLive.spawn", () => {
           })
         );
         const child = yield* threadOf(world, CHILD);
+        const headlessChild = yield* threadOf(world, detachedChild);
 
         expect({
           worktree: worktree.workspaceKind,
-          baseRef: Option.map(child, (thread) =>
-            thread.workspace._tag === "GitWorktree"
-              ? thread.workspace.baseRef
-              : thread.workspace._tag
-          ),
-          headless: errorOf(headless),
+          baseRef: baseRefOf(child),
+          headless: headless.workspaceKind,
+          headlessBaseRef: baseRefOf(headlessChild),
           scratch: scratch.workspaceKind,
         }).toMatchObject({
           worktree: "GitWorktree",
           baseRef: Option.some("main"),
-          headless: {
-            _tag: "SubagentWorktreeUnavailable",
-            reason: "no_base_branch",
-          },
+          headless: "GitWorktree",
+          headlessBaseRef: Option.some(detachedAt),
           scratch: "ScratchDir",
         });
       }).pipe(Effect.scoped),

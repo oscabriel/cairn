@@ -54,6 +54,7 @@ export const WorkspaceFailureReason = Schema.Literals([
   "path_exists",
   "not_a_repository",
   "base_ref_missing",
+  "setup_failed",
   "io",
 ]);
 
@@ -63,6 +64,9 @@ export class WorkspaceFailed extends Schema.TaggedError<WorkspaceFailed>()(
     threadId: ThreadId,
     reason: WorkspaceFailureReason,
     retryable: Schema.Boolean,
+    detail: OptionFromAbsentOrNull(DisplayText).pipe(
+      Schema.withConstructorDefault(Effect.succeedNone)
+    ),
   }
 ) {}
 

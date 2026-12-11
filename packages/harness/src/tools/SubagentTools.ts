@@ -852,7 +852,7 @@ const WORKTREE_TEXT: Readonly<
   not_a_git_checkout:
     'The project\'s folder is not a git checkout, so a subagent cannot have its own worktree. No subagent was started; use workspace "project" instead.',
   no_base_branch:
-    'A worktree branches from the project\'s current branch, and the checkout is not on one. No subagent was started; use workspace "project", or ask the user.',
+    'A worktree starts from the commit the project\'s checkout is on, and the checkout has no commit yet. No subagent was started; use workspace "project", or ask the user.',
 };
 
 const OPERATION_WORDS: Readonly<Record<SubagentOperation, string>> = {

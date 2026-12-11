@@ -12,6 +12,10 @@ import type { ChildProcessSpawner } from "effect/process";
 import { BrainConfig } from "../config/BrainConfig.ts";
 import { firstLine, git, gitOk } from "./Git.ts";
 import { ProjectRoots } from "./ProjectRoots.ts";
+import {
+  prepareWorktreeCheckout,
+  WorktreeSetupTimeout,
+} from "./WorktreePrep.ts";
 
 export const BRANCH_PREFIX = "cairn";
 
@@ -48,6 +52,7 @@ const makeWorkspaces = Effect.gen(function* () {
   const config = yield* BrainConfig;
   const roots = yield* ProjectRoots;
   const fs = yield* FileSystem.FileSystem;
+  const setupTimeout = yield* WorktreeSetupTimeout;
   const services = yield* Effect.context<
     ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
   >();
@@ -70,6 +75,25 @@ const makeWorkspaces = Effect.gen(function* () {
               (branch) => branch.length > 0 && branch !== "HEAD"
             )
           : Option.none<string>()
+      )
+    );
+
+  const prepareTree = (threadId: ThreadId, root: string, target: string) =>
+    prepareWorktreeCheckout({
+      threadId,
+      root,
+      target,
+      timeout: setupTimeout,
+    }).pipe(
+      Effect.provideContext(services),
+      Effect.mapError(
+        (failed) =>
+          new WorkspaceFailed({
+            threadId,
+            reason: "setup_failed",
+            retryable: failed.retryable,
+            detail: Option.some(failed.detail),
+          })
       )
     );
 
@@ -115,6 +139,8 @@ const makeWorkspaces = Effect.gen(function* () {
       if (Option.isNone(existing)) {
         return yield* failure(threadId, "path_exists", false)();
       }
+
+      yield* prepareTree(threadId, root, target);
 
       return {
         _tag: "GitWorktree",
@@ -173,6 +199,8 @@ const makeWorkspaces = Effect.gen(function* () {
 
       return yield* io();
     }
+
+    yield* prepareTree(threadId, root, target);
 
     return {
       _tag: "GitWorktree",

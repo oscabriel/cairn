@@ -111,7 +111,7 @@ const childFirst =
 
     const step = childSteps.shift() ?? textTurn("ok");
 
-    return typeof step === "function"
+    return Predicate.isFunction(step)
       ? await step(context, options, state, model)
       : step;
   };

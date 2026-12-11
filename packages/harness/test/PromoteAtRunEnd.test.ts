@@ -4,9 +4,13 @@ import type {
   FauxResponseStep,
   Message,
 } from "@earendil-works/pi-ai";
-import type { EntryRecord, SubmissionId } from "@earendil-works/pi-durable";
+import type {
+  EntryId,
+  EntryRecord,
+  SubmissionId,
+} from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option, Predicate } from "effect";
+import { Effect, Equivalence, Option, Predicate } from "effect";
 
 import { durable } from "../src/pi/Durable.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
@@ -115,15 +119,36 @@ const inputTexts = (entries: ReadonlyArray<EntryRecord>) =>
 const sawText = (model: ScriptedModel, at: number, text: string): boolean =>
   (model.requests[at] ?? []).some((message) => textOf(message) === text);
 
-const statusOf = (pi: PiHarness["Service"], id: SubmissionId) =>
+const recordOf = (pi: PiHarness["Service"], id: SubmissionId) =>
   durable("submission-status", async (context) => {
     const submission = await pi.harness.submission(id, context);
 
-    return Option.map(
-      Option.fromUndefinedOr(await submission?.status(context)),
-      (record) => record.status
-    );
+    return Option.fromUndefinedOr(await submission?.status(context));
   });
+
+const statusOf = (pi: PiHarness["Service"], id: SubmissionId) =>
+  Effect.map(
+    recordOf(pi, id),
+    Option.map((record) => record.status)
+  );
+
+const answerOf = (pi: PiHarness["Service"], id: SubmissionId) =>
+  Effect.map(
+    recordOf(pi, id),
+    Option.flatMap((record) => Option.fromUndefinedOr(record.answer))
+  );
+
+const sameAnswer = Option.makeEquivalence(Equivalence.strictEqual<EntryId>());
+
+const answeredTogether = (
+  pi: PiHarness["Service"],
+  first: SubmissionId,
+  second: SubmissionId
+) =>
+  Effect.map(
+    Effect.all([answerOf(pi, first), answerOf(pi, second)]),
+    ([one, other]) => Option.isSome(one) && sameAnswer(one, other)
+  );
 
 describe("a follow-up promoted to a steer at the end of a run", () => {
   it.effect(
@@ -170,6 +195,7 @@ describe("a follow-up promoted to a steer at the end of a run", () => {
               yield* statusOf(pi, waiting),
               yield* statusOf(pi, promotedId),
             ],
+            answeredTogether: yield* answeredTogether(pi, waiting, promotedId),
             left: yield* pi.listQueued(threadId),
           },
           {
@@ -179,6 +205,7 @@ describe("a follow-up promoted to a steer at the end of a run", () => {
             nextRunSawFollowUp: true,
             inputs: ["first", "waits its turn", "steer me in"],
             settled: [Option.some("done"), Option.some("done")],
+            answeredTogether: true,
             left: [],
           }
         );
@@ -187,7 +214,7 @@ describe("a follow-up promoted to a steer at the end of a run", () => {
   );
 
   it.effect(
-    "promoted just after the run's last response ended joins the run that answers the follow-up before it, and nothing queued is lost",
+    "promoted while the run that answers the follow-up before it is on its last response is placed when that run ends, read by the run after it, and nothing queued is lost",
     () =>
       Effect.gen(function* () {
         const kit = yield* startKit();
@@ -238,6 +265,7 @@ describe("a follow-up promoted to a steer at the end of a run", () => {
               yield* statusOf(pi, waiting),
               yield* statusOf(pi, promotedId),
             ],
+            answeredTogether: yield* answeredTogether(pi, waiting, promotedId),
             left: yield* pi.listQueued(threadId),
           },
           {
@@ -247,6 +275,7 @@ describe("a follow-up promoted to a steer at the end of a run", () => {
             steerRead: true,
             inputs: ["first", "waits its turn", "steer me in"],
             settled: [Option.some("done"), Option.some("done")],
+            answeredTogether: false,
             left: [],
           }
         );

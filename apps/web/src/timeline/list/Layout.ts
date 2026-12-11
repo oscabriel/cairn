@@ -178,7 +178,7 @@ const endSpaceOf = (
       const row = rowIndexOf(rows, start, key);
 
       if (row === -1) {
-        return 0;
+        return Math.max(0, viewport - JUMP_OFFSET_PX);
       }
 
       const below = heights

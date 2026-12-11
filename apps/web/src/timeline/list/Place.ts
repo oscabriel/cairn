@@ -157,13 +157,12 @@ const glyphRect = (node: Text, offset: number): Option.Option<DOMRect> => {
     : Option.some(rect);
 };
 
-const bind = (
+export const bindList = (
   scroller: HTMLElement,
   emit: (message: Message) => void
 ): (() => void) => {
   let following = scroller.dataset.following === "true";
   let anchored = !following && scroller.dataset.anchored === "true";
-  let pressed = false;
   let selected: ReadonlyArray<string> = [];
   let anchor = initialAnchor(scroller);
   let bookmark: Option.Option<Bookmark> = Option.none();
@@ -230,7 +229,9 @@ const bind = (
 
     Option.match(found, {
       onNone: () => {
-        anchor = readAnchor();
+        if (!anchored) {
+          anchor = readAnchor();
+        }
       },
       onSome: ({ held, row }) => {
         shiftBy(row.getBoundingClientRect().top - viewportTop() - held.offset);
@@ -408,13 +409,6 @@ const bind = (
 
     adjusted = Option.none();
 
-    if (!own && anchored && !pressed) {
-      restoreRow();
-      report(false);
-
-      return;
-    }
-
     if (!own) {
       anchored = false;
 
@@ -477,15 +471,9 @@ const bind = (
   };
 
   const onPointer = (event: PointerEvent) => {
-    pressed = true;
-
     if (event.target === scroller) {
       onInput(false);
     }
-  };
-
-  const onRelease = () => {
-    pressed = false;
   };
 
   const selectedKeys = (): ReadonlyArray<string> =>
@@ -742,8 +730,6 @@ const bind = (
   scroller.addEventListener("touchmove", onTouch, { passive: true });
   scroller.addEventListener("pointerdown", onPointer, { passive: true });
   scroller.addEventListener("keydown", onKey);
-  window.addEventListener("pointerup", onRelease);
-  window.addEventListener("pointercancel", onRelease);
   document.addEventListener("selectionchange", onSelection);
   document.fonts.addEventListener("loadingdone", onFonts);
   window.addEventListener("resize", onWindowResize);
@@ -772,8 +758,6 @@ const bind = (
     scroller.removeEventListener("touchmove", onTouch);
     scroller.removeEventListener("pointerdown", onPointer);
     scroller.removeEventListener("keydown", onKey);
-    window.removeEventListener("pointerup", onRelease);
-    window.removeEventListener("pointercancel", onRelease);
     document.removeEventListener("selectionchange", onSelection);
     document.fonts.removeEventListener("loadingdone", onFonts);
     window.removeEventListener("resize", onWindowResize);
@@ -789,7 +773,7 @@ export const ObserveList = Mount.makeStream(
     Stream.callback<Message>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() =>
-          bind(scroller, (message) => {
+          bindList(scroller, (message) => {
             Queue.offerUnsafe(queue, message);
           })
         ),

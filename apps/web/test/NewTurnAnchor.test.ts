@@ -356,6 +356,58 @@ describe("sending from a thread", () => {
       })
   );
 
+  it.effect(
+    "keeps the frame and its end space when the working state arrives before the thread's own row",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openedWith();
+        const endSpace = Locator.attr("data-list-end-space", "true");
+        const notFollowing = Locator.attr("data-following", "false");
+
+        s.childEmit(ComposerNoDeps, THREAD, waterSend("sending"))
+          .childEmit(ComposerNoDeps, THREAD, waterSend("accepted"))
+          .loaded("detail", detailOf(WORKING))
+          .expect(Locator.and(anchoredOn("outbox:req-1"), notFollowing))
+          .toExist()
+          .expect(endSpace)
+          .toExist()
+          .loaded(
+            "transcript",
+            transcriptOf([
+              ...ITEMS,
+              userItem(3, "Water the beds", { requestId: "req-1" }),
+            ])
+          )
+          .expect(Locator.and(anchoredOn("entry:3"), notFollowing))
+          .toExist()
+          .expect(endSpace)
+          .toExist();
+      })
+  );
+
+  it.effect("drops the frame once the send it framed fails", () =>
+    Effect.gen(function* () {
+      const s = yield* openedWith();
+
+      s.childEmit(ComposerNoDeps, THREAD, waterSend("sending"))
+        .expect(anchoredOn("outbox:req-1"))
+        .toExist()
+        .childEmit(
+          ComposerNoDeps,
+          THREAD,
+          ComposerEvents.Outbox({
+            requestId: "req-1",
+            text: "Water the beds",
+            attachments: [],
+            steer: false,
+            state: "failed",
+          })
+        )
+        .expect(Locator.attr("data-anchored"))
+        .toBeAbsent();
+    })
+  );
+
   it.effect("does not frame a send queued behind a working run", () =>
     Effect.gen(function* () {
       const s = yield* openedWith(WORKING);

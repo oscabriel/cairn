@@ -52,28 +52,45 @@ const replacementOf = (
   );
 };
 
+const framedOn = (
+  list: ListModel,
+  key: string,
+  next: Option.Option<string>
+): ListModel =>
+  UiStruct.evolve(list, {
+    reserve: () => next,
+    place: (place) =>
+      Predicate.isTagged(place, "Anchored") && place.key === key
+        ? Option.match(next, {
+            onNone: () => Place.End(),
+            onSome: (found) =>
+              Place.Anchored({ key: found, offset: place.offset }),
+          })
+        : place,
+  });
+
+const sendGone = (
+  key: string,
+  rows: ReadonlyArray<TimelineRow>,
+  outbox: ReadonlyArray<OutboxEntry>
+): boolean =>
+  !rows.some((row) => row.key === key) &&
+  !outbox.some((held) => outboxRowKey(held.requestId) === key);
+
 export const framedList = (
   list: ListModel,
   rows: ReadonlyArray<TimelineRow>,
   entries: ReadonlyArray<ParsedEntry>,
   outbox: ReadonlyArray<OutboxEntry>
 ): ListModel =>
-  Option.match(
-    Option.flatMap(list.reserve, (key) =>
-      Option.map(replacementOf(key, rows, entries, outbox), (next) => ({
-        key,
-        next,
-      }))
-    ),
-    {
-      onNone: () => list,
-      onSome: ({ key, next }) =>
-        UiStruct.evolve(list, {
-          reserve: () => Option.some(next),
-          place: (place) =>
-            Predicate.isTagged(place, "Anchored") && place.key === key
-              ? Place.Anchored({ key: next, offset: place.offset })
-              : place,
-        }),
-    }
-  );
+  Option.match(list.reserve, {
+    onNone: () => list,
+    onSome: (key) =>
+      Option.match(replacementOf(key, rows, entries, outbox), {
+        onSome: (next) => framedOn(list, key, Option.some(next)),
+        onNone: () =>
+          sendGone(key, rows, outbox)
+            ? framedOn(list, key, Option.none())
+            : list,
+      }),
+  });

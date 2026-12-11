@@ -6,7 +6,7 @@ import type {
   ProjectRow,
   ShellSidebar,
 } from "@cairn/domain/views/ShellSidebarView";
-import { Match, Option, Schema } from "effect";
+import { DateTime, Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -28,6 +28,7 @@ import {
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import { SCRIM_CLASS, Sheet } from "../../kit/Sheet.ts";
+import { ScheduledPageNoDeps } from "../../pages/ScheduledPage.ts";
 import { SettingsPageNoDeps } from "../../pages/SettingsPage.ts";
 import { UsagePageNoDeps } from "../../pages/UsagePage.ts";
 import { brainLayer } from "../../queries/BrainScope.ts";
@@ -56,6 +57,7 @@ import { shownThreadOf } from "../palette/PaletteItems.ts";
 import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
+import { LOCAL_ZONE } from "../thread/TimeFormat.ts";
 import { PageSignals } from "./PageSignals.ts";
 import { ProjectThreadsNoDeps } from "./ProjectThreads.ts";
 import {
@@ -654,7 +656,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                     (shown) => shown.projectId === row.projectId
                   ) &&
                     props.route._tag !== "Settings" &&
-                    props.route._tag !== "Usage"
+                    props.route._tag !== "Usage" &&
+                    props.route._tag !== "Scheduled"
                 )
               )
             ),
@@ -745,6 +748,16 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
               Option.some(scratchShortcutHint(userAgentOf())),
               props.overlay === "scratch"
+            ),
+            footerLink(
+              h,
+              "Scheduled",
+              "Clock",
+              ShellFrameMessage.Navigated({
+                path: formatRoute(Route.Scheduled({ brainId: props.brainId })),
+              }),
+              Option.none(),
+              props.route._tag === "Scheduled"
             ),
             footerLink(
               h,
@@ -842,6 +855,11 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     const main = Match.valueTags(props.route, {
       Thread: ({ threadId }) => threadView(threadId),
       Usage: ({ brainId }) => UsagePageNoDeps(h, { key: `usage:${brainId}` }),
+      Scheduled: ({ brainId }) =>
+        ScheduledPageNoDeps(h, {
+          key: `scheduled:${brainId}`,
+          props: { timeZone: DateTime.zoneToString(LOCAL_ZONE) },
+        }),
       Settings: ({ brainId }) =>
         SettingsPageNoDeps(h, {
           key: `settings:${brainId}`,

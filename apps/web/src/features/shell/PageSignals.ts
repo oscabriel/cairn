@@ -103,6 +103,7 @@ const placeOf = (
       ),
     Settings: () => ["Settings"],
     Usage: () => ["Usage"],
+    Scheduled: () => ["Scheduled"],
     Home: (): ReadonlyArray<string> => [],
     Onboarding: (): ReadonlyArray<string> => [],
     NotFound: (): ReadonlyArray<string> => [],
@@ -118,7 +119,11 @@ export const titleOf = (
 ): string => {
   const place = Option.match(sidebar, {
     onNone: () =>
-      route._tag === "Settings" || route._tag === "Usage" ? [route._tag] : [],
+      route._tag === "Settings" ||
+      route._tag === "Usage" ||
+      route._tag === "Scheduled"
+        ? [route._tag]
+        : [],
     onSome: (shown) => placeOf(shown, route, activeProject),
   });
   const count = Option.match(sidebar, {

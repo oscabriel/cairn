@@ -258,6 +258,11 @@ export class RecordScheduledRun extends Domain.Command("RecordScheduledRun", {
   events: [ScheduledRunRecorded],
 }) {}
 
+export class RetireScheduledTask extends Domain.Command("RetireScheduledTask", {
+  input: { taskId: ScheduledTaskId },
+  events: [ScheduledTaskDeleted],
+}) {}
+
 export const MISSED_SLOT_GRACE = Duration.minutes(10);
 
 const millisOf = DateTime.toEpochMillis;
@@ -416,6 +421,7 @@ export class ScheduledTask extends Domain.Aggregate(
       RunScheduledTaskNow,
       FireScheduledTask,
       RecordScheduledRun,
+      RetireScheduledTask,
     ],
     keyOf: (command) => command.taskId,
     decide: {
@@ -597,6 +603,8 @@ export class ScheduledTask extends Domain.Aggregate(
               }),
             ];
       },
+      RetireScheduledTask: (task) =>
+        task._tag === "Active" ? [new ScheduledTaskDeleted({})] : [],
     },
     evolve: {
       ScheduledTaskCreated: (_, event, envelope) => ({

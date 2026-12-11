@@ -5,6 +5,7 @@ import { DateTime, Duration, Effect, Layer, Option } from "effect";
 import {
   Project,
   ProjectAdded,
+  ProjectRemoved,
   ProjectThreadBound,
 } from "../src/aggregates/Project.ts";
 import {
@@ -743,26 +744,68 @@ describe(ScheduledTask, () => {
     })
   );
 
-  it.effect("records a failure when the project is gone", () =>
-    Effect.gen(function* () {
-      const { story, ports } = cairnStory();
-      const first = plus(MONDAY_MORNING, 1);
+  it.effect(
+    "deletes a task whose project never existed when it falls due",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const first = plus(MONDAY_MORNING, 1);
 
-      yield* story(
-        Story.clock(MONDAY_MORNING),
-        asDevice,
-        Story.when(create(everyMinutes(1))),
-        committed(task, created(everyMinutes(1), first)),
-        Story.advance("1 minute"),
-        committed(
-          task,
-          due(first, Option.some(plus(MONDAY_MORNING, 2))),
-          recorded(first, "failed", Option.some("project_missing"))
-        )
-      );
+        yield* story(
+          Story.clock(MONDAY_MORNING),
+          asDevice,
+          Story.when(create(everyMinutes(1))),
+          committed(task, created(everyMinutes(1), first)),
+          Story.advance("1 minute"),
+          committed(
+            task,
+            due(first, Option.some(plus(MONDAY_MORNING, 2))),
+            new ScheduledTaskDeleted({})
+          ),
+          Story.advance("5 minutes"),
+          committed(task)
+        );
 
-      expect(ports.callsOf("Submit")).toStrictEqual([]);
-    })
+        expect(ports.callsOf("Submit")).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
+    "deletes a task at its next occurrence once its project is removed, and fires it no more",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const first = plus(MONDAY_MORNING, 1);
+
+        yield* story(
+          Story.given(
+            Project.ref(P1),
+            new ProjectAdded({
+              title: "Cairn",
+              root: "/srv/cairn",
+              isScratch: false,
+            }),
+            new ProjectThreadBound({ threadId: T1, replaces: Option.none() }),
+            new ProjectRemoved({})
+          ),
+          idleProjectThread,
+          Story.clock(MONDAY_MORNING),
+          asDevice,
+          Story.when(create(dailyAt("08:01"))),
+          committed(task, created(dailyAt("08:01"), first)),
+          Story.advance("1 minute"),
+          committed(
+            task,
+            due(first, Option.some(plus(MONDAY_MORNING, 1 + 24 * 60))),
+            new ScheduledTaskDeleted({})
+          ),
+          Story.state(task, { _tag: "Deleted" }),
+          Story.advance("1 day"),
+          committed(task)
+        );
+
+        expect(ports.callsOf("Submit")).toStrictEqual([]);
+      })
   );
 
   it.effect("records a failure when the project thread is archived", () =>

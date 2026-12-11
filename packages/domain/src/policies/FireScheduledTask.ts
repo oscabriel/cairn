@@ -2,10 +2,12 @@ import * as Domain from "@alchemy.run/domain";
 import { DateTime, Effect, Option } from "effect";
 
 import { Project } from "../aggregates/Project.ts";
+import type { ActiveProject } from "../aggregates/Project.ts";
 import {
   FireScheduledTask,
   fireCommandIdOf,
   RecordScheduledRun,
+  RetireScheduledTask,
   ScheduledSlotMissed,
   ScheduledTask,
   ScheduledTaskCreated,
@@ -96,7 +98,7 @@ export class SendScheduledPrompt extends Domain.Policy(
   { from: ScheduledTask, on: [ScheduledTaskDue] },
   {
     description:
-      "Send a due scheduled task's prompt into its project's project thread as a brain input under a request id made from the task and its slot, so a redelivery sends it once, then record the occurrence as sent, failed (the project or its project thread is gone or archived, or the harness refused it) or skipped (a later slot follows and the last occurrence sent still waits behind the run that was working when it was sent).",
+      "Send a due scheduled task's prompt into its project's project thread as a brain input under a request id made from the task and its slot, so a redelivery sends it once, then record the occurrence as sent, failed (the project has no project thread, it is archived, or the harness refused it) or skipped (a later slot follows and the last occurrence sent still waits behind the run that was working when it was sent). A task whose project is gone is deleted instead, so it fires no more.",
   }
 ) {}
 
@@ -159,14 +161,9 @@ export const SendScheduledPromptLive = SendScheduledPrompt.toLayer(
 
     const outcomeOf = Effect.fn("SendScheduledPrompt.outcomeOf")(function* (
       taskId: ScheduledTaskId,
-      event: ScheduledTaskDue
+      event: ScheduledTaskDue,
+      project: ActiveProject
     ) {
-      const project = yield* projects.get(Project.ref(event.projectId));
-
-      if (project._tag !== "Active") {
-        return failed("project_missing", Option.none());
-      }
-
       if (Option.isNone(project.projectThreadId)) {
         return failed("no_project_thread", Option.none());
       }
@@ -210,7 +207,23 @@ export const SendScheduledPromptLive = SendScheduledPrompt.toLayer(
       source,
       event,
     }) {
-      const outcome = yield* outcomeOf(source.id, event);
+      const project = yield* projects.get(Project.ref(event.projectId));
+
+      if (project._tag !== "Active") {
+        yield* tasks.send(new RetireScheduledTask({ taskId: source.id }));
+        yield* Effect.logInfo("scheduled task retired").pipe(
+          Effect.annotateLogs({
+            event: "scheduled_task.retired",
+            scheduledTaskId: source.id,
+            projectId: event.projectId,
+            slot: DateTime.formatIso(event.slot),
+            reason: "project_missing",
+          })
+        );
+        return;
+      }
+
+      const outcome = yield* outcomeOf(source.id, event, project);
 
       yield* tasks.send(
         new RecordScheduledRun({

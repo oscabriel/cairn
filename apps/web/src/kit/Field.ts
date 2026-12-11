@@ -13,7 +13,13 @@ import {
 } from "./Classes.ts";
 import { StatusGlyph } from "./Icons.ts";
 
-export type FieldKind = "text" | "password" | "url";
+export type FieldKind =
+  | "text"
+  | "password"
+  | "url"
+  | "number"
+  | "time"
+  | "datetime-local";
 
 export interface FieldConfig<Msg> {
   readonly key: string;

@@ -373,6 +373,47 @@ describe("the queue panel's actions", () => {
   );
 });
 
+const hasClass = (token: string) =>
+  new RegExp(`(^|\\s)${RegExp.escape(token)}(\\s|$)`, "u");
+
+const rowTextLine = Locator.make("a queued row's text line", (root) =>
+  Locator.elements(root).filter(
+    (node) =>
+      node.children?.some(
+        (child) => child.attrs?.["data-slot"] === "queued-text"
+      ) === true
+  )
+);
+
+const sendNowWord = Locator.make("the Send now button's word", (root) =>
+  Locator.all(
+    root,
+    Locator.inside(button("Send now"), Locator.tag("span"))
+  ).filter((node) => Locator.textOf(node) === "Send now")
+);
+
+describe("the queue panel on a phone", () => {
+  it.effect(
+    "gives a row's text its own line so the actions wrap below it, and shows Send now as its icon",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          QueuePanelNoDeps,
+          panelProps([row(4, LONG)])
+        );
+
+        s.expect(queuedRow)
+          .toHaveAttribute("class", hasClass("flex-wrap"))
+          .expect(rowTextLine)
+          .toHaveAttribute("class", hasClass("max-sm:basis-full"))
+          .expect(sendNowWord)
+          .toHaveAttribute("class", hasClass("max-sm:hidden"))
+          .expect(Locator.attr("data-slot", "queued-label"))
+          .toHaveAttribute("class", hasClass("max-sm:ms-auto"));
+      })
+  );
+});
+
 describe("a held queue's heading", () => {
   it.effect("names a failed run, not a Stop, when the run failed", () =>
     Effect.gen(function* () {

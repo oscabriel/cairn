@@ -1,7 +1,13 @@
 import { couldNotStart } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type { WorkflowNode } from "@cairn/domain/aggregates/Workflow";
-import { NodeId, ProjectId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
+import {
+  BrainId,
+  NodeId,
+  ProjectId,
+  ThreadId,
+  WorkflowId,
+} from "@cairn/domain/Ids";
 import type { RelationToParent } from "@cairn/domain/Types";
 import { isLiveChild } from "@cairn/domain/views/ThreadDetailView";
 import type { ChildLine } from "@cairn/domain/views/ThreadDetailView";
@@ -25,6 +31,7 @@ import {
   titleOr,
   tokensOf,
 } from "../Describe.ts";
+import { BackgroundCommandsPanelNoDeps } from "./BackgroundCommandsPanel.ts";
 
 export const StopTarget = UiSchema.TaggedEnum({
   Thread: {},
@@ -61,7 +68,10 @@ export const WorkPanelEvents = UiSchema.TaggedEnum({
   OpenedThread: { threadId: ThreadId },
 });
 
-export const WorkPanelProps = Schema.Struct({ threadId: ThreadId });
+export const WorkPanelProps = Schema.Struct({
+  brainId: BrainId,
+  threadId: ThreadId,
+});
 
 export const WorkPanelModel = Schema.Struct({
   confirming: Schema.Option(StopTarget),
@@ -747,6 +757,10 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
       .class("flex flex-col gap-(--space-4)")
       .children(
         section(h, "This thread", lineage),
+        BackgroundCommandsPanelNoDeps(h, {
+          key: `background:${h.props.threadId}`,
+          props: { brainId: h.props.brainId, threadId: h.props.threadId },
+        }),
         Option.isSome(usage) &&
           section(h, "Context and usage", usageSection(h, usage.value)),
         section(h, "Workflows", workflows),

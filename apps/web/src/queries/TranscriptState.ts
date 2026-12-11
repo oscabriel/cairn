@@ -3,6 +3,7 @@ import { NonNegativeInt } from "@cairn/domain/Types";
 import { Match, Option, Schema } from "effect";
 
 import {
+  BackgroundCommandLine,
   EMPTY_QUEUE,
   LiveToolSlot,
   QueueState,
@@ -65,6 +66,7 @@ export const TranscriptState = Schema.Struct({
   context: Schema.Option(ContextUsage),
   queue: QueueState,
   departed: Schema.Array(DepartedRequest),
+  background: Schema.Array(BackgroundCommandLine),
 });
 
 export type TranscriptState = typeof TranscriptState.Type;
@@ -96,6 +98,7 @@ export const emptyTranscript = (key: TranscriptKey): TranscriptState => ({
   context: Option.none(),
   queue: EMPTY_QUEUE,
   departed: [],
+  background: [],
 });
 
 export const transcriptKeyOf = (key: TranscriptKey): string =>
@@ -328,6 +331,7 @@ export const applyLive = (
         compactAt: Option.fromNullOr(compactAt),
       }),
     }),
+    Background: ({ commands }) => ({ ...state, background: commands }),
   });
 
 export const applyEvent = (

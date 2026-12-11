@@ -109,6 +109,7 @@ export const BrainOperation = Schema.Literals([
   "fetchReview",
   "fetchReviewPatch",
   "fetchCommits",
+  "stopBackgroundCommand",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -170,6 +171,12 @@ const ClearQueueRequest = Schema.Struct({
 
 export const QueueCleared = Schema.Struct({ removed: Schema.Int });
 
+export const BackgroundCommandStopped = Schema.Struct({
+  outcome: Schema.Literal("stopped"),
+});
+
+export type BackgroundCommandStopped = typeof BackgroundCommandStopped.Type;
+
 export type QueueCleared = typeof QueueCleared.Type;
 
 export interface HistoryPage {
@@ -217,6 +224,11 @@ export const queuePath = (
       onSome: (id) => `queue/${String(id)}`,
     })
   );
+
+export const backgroundStopPath = (
+  threadId: ThreadId,
+  commandId: number
+): string => threadPath(threadId, `background/${String(commandId)}/stop`);
 
 export interface TranscriptImageRef {
   readonly entryId: number;
@@ -464,6 +476,11 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       threadId: ThreadId
     ): Effect.Effect<QueueCleared, BrainRequestFailed>;
+    stopBackgroundCommand(
+      target: BrainTarget,
+      threadId: ThreadId,
+      commandId: number
+    ): Effect.Effect<BackgroundCommandStopped, BrainRequestFailed>;
     fetchReview(
       target: BrainTarget,
       threadId: ThreadId,
@@ -910,6 +927,15 @@ export class BrainHttp extends Context.Service<
             { schema: ClearQueueRequest, value: { action: "remove_all" } },
             QueueCleared
           )
+        ),
+        stopBackgroundCommand: Effect.fn("BrainHttp.stopBackgroundCommand")(
+          (target, threadId, commandId) =>
+            postEmpty(
+              "stopBackgroundCommand",
+              target,
+              backgroundStopPath(threadId, commandId),
+              BackgroundCommandStopped
+            )
         ),
         fetchReview: Effect.fn("BrainHttp.fetchReview")(
           (target, threadId, range) =>

@@ -532,7 +532,7 @@ const tabBody = (
       h.div.class(LIST_BODY).children(
         WorkPanelNoDeps(h, {
           key: props.threadId,
-          props: { threadId: props.threadId },
+          props: { brainId: props.brainId, threadId: props.threadId },
           onEmit: {
             OpenedThread: ({ threadId }) =>
               SidePanelMessage.OpenedThread({ threadId }),

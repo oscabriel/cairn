@@ -534,7 +534,10 @@ describe("the work panel", () => {
 
   it.effect("asks before stopping a working thread", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
 
       s.loaded("steps", NO_STEPS)
         .loaded("detail", detailOf(working))
@@ -563,7 +566,10 @@ describe("the work panel", () => {
 
   it.effect("offers no stop once a stop was requested", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
 
       s.loaded("steps", NO_STEPS)
         .loaded("detail", detailOf({ ...working, stopRequested: true }))

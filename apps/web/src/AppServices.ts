@@ -17,6 +17,7 @@ import {
   RequestPanel,
 } from "./features/thread/PanelRequests.ts";
 import { StashDraft, UnstashDraft } from "./features/thread/PromptStash.ts";
+import { StopBackgroundCommand } from "./queries/BackgroundCommandCalls.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import {
   BrowseFolders,
@@ -96,6 +97,7 @@ export const appCommands = Layer.mergeAll(
   SubmitTurn.layer,
   ChangeQueuedMessage.layer,
   ClearQueue.layer,
+  StopBackgroundCommand.layer,
   LoadEarlierTranscript.layer,
   PrefetchThread.layer,
   ProviderMethodsQuery.layer,

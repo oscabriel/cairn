@@ -8,6 +8,7 @@ import { Locator } from "effect/ui/testing";
 import { WorkPanelNoDeps } from "../src/features/thread/WorkPanel.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import {
+  BRAIN_A,
   detailOf,
   NO_STEPS,
   RECEIPT,
@@ -49,7 +50,10 @@ describe("the work panel's Stop all", () => {
     "offers Stop all on a resting parent whose subagent works, and stops them both once confirmed",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+        const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+          brainId: BRAIN_A,
+          threadId: THREAD,
+        });
 
         s.loaded("steps", NO_STEPS)
           .loaded(
@@ -97,9 +101,11 @@ describe("the work panel's Stop all", () => {
     () =>
       Effect.gen(function* () {
         const resting = yield* HtmlScene.make(WorkPanelNoDeps, {
+          brainId: BRAIN_A,
           threadId: THREAD,
         });
         const stopping = yield* HtmlScene.make(WorkPanelNoDeps, {
+          brainId: BRAIN_A,
           threadId: THREAD,
         });
 
@@ -134,7 +140,10 @@ describe("the work panel's Stop all", () => {
     "names the stop Stop all on a working parent with a working subagent",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+        const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+          brainId: BRAIN_A,
+          threadId: THREAD,
+        });
 
         s.loaded("steps", NO_STEPS)
           .loaded(

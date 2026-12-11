@@ -305,7 +305,10 @@ describe("archiving a subagent from the work panel", () => {
 
   it.effect("archives a resting subagent after asking", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
 
       s.loaded("steps", NO_STEPS)
         .loaded(
@@ -349,7 +352,10 @@ describe("archiving a subagent from the work panel", () => {
 
   it.effect("offers no archive on a working subagent", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
 
       s.loaded("steps", NO_STEPS)
         .loaded(
@@ -372,7 +378,10 @@ describe("archiving a subagent from the work panel", () => {
 
   it.effect("offers no archive on a resting workflow node or judge", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
       const NODE = ThreadId.make("thread-node");
       const JUDGE = ThreadId.make("thread-judge");
 
@@ -411,7 +420,10 @@ describe("archiving a subagent from the work panel", () => {
 
   it.effect("keeps asking and says why when the archive fails", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(WorkPanelNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(WorkPanelNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
       const asking = HtmlLocator.role("group", { name: "Archive Seed list?" });
 
       s.loaded("steps", NO_STEPS)

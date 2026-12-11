@@ -55,6 +55,30 @@ export const LiveToolSlot = Schema.Struct({
 
 export type LiveToolSlot = typeof LiveToolSlot.Type;
 
+export const BackgroundCommandStatus = Schema.Literals([
+  "running",
+  "exited",
+  "killed",
+  "timed_out",
+  "stopped",
+  "cut_off",
+  "not_started",
+]);
+
+export type BackgroundCommandStatus = typeof BackgroundCommandStatus.Type;
+
+export const BackgroundCommandLine = Schema.Struct({
+  commandId: NonNegativeInt,
+  command: Schema.String,
+  status: BackgroundCommandStatus,
+  startedAt: Schema.Finite,
+  endedAt: Schema.NullOr(Schema.Finite),
+  exitCode: Schema.NullOr(Schema.Int),
+  signal: Schema.NullOr(Schema.String),
+});
+
+export type BackgroundCommandLine = typeof BackgroundCommandLine.Type;
+
 export const LiveDelta = Schema.Union([
   Schema.TaggedStruct("TextDelta", { text: Schema.String }),
   Schema.TaggedStruct("ThinkingDelta", { text: Schema.String }),
@@ -74,6 +98,9 @@ export const LiveDelta = Schema.Union([
     usedTokens: Schema.Int,
     windowTokens: Schema.NullOr(Schema.Int),
     compactAt: Schema.NullOr(Schema.Int),
+  }),
+  Schema.TaggedStruct("Background", {
+    commands: Schema.Array(BackgroundCommandLine),
   }),
 ]);
 

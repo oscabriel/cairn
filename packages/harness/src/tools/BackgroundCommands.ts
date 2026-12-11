@@ -7,6 +7,7 @@ import { withAbortSignal } from "@earendil-works/chord/context";
 import { defineDoc, defineTask } from "@earendil-works/pi-durable";
 import type {
   AnyTask,
+  CommitChange,
   ConversationId,
   Harness,
   HarnessInspection,
@@ -24,6 +25,7 @@ import {
   Duration,
   Effect,
   FileSystem,
+  Function,
   Option,
   Result,
   Schema,
@@ -35,6 +37,11 @@ import { durable, durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner } from "../pi/Durable.ts";
 import { admitNote } from "../pi/WakeBatching.ts";
 import type { NotePlacement } from "../pi/WakeBatching.ts";
+import { BackgroundCommandStatus } from "../transcript/TranscriptHub.ts";
+import type {
+  BackgroundCommandLine,
+  LiveDelta,
+} from "../transcript/TranscriptHub.ts";
 import { toJsonValue, toolArgumentsDecoder } from "./SchemaParams.ts";
 import { bashEnvironment, toolScopeOf } from "./ToolScope.ts";
 
@@ -215,8 +222,7 @@ const ENDING_WORDS: Readonly<Record<CommandEnding, string>> = {
   exited: "exited",
   killed: "was killed",
   timed_out: `ran for ${String(Duration.toHours(COMMAND_TIME_LIMIT))} hours, its limit, so Cairn stopped it`,
-  stopped:
-    "was stopped with the thread, so it did not finish; this note did not wake the thread",
+  stopped: "was stopped before it finished; this note did not wake the thread",
   cut_off:
     "was cut off when the brain restarted, so it did not finish; run it again if it is still needed",
   not_started: "could not start",
@@ -406,6 +412,173 @@ export const endBackgroundCommands = Effect.fn(
   );
 
   return commands;
+});
+
+export type BackgroundStopOutcome = "stopped" | "ended" | "not_found";
+
+export const stopBackgroundCommand = Effect.fn(
+  "BackgroundCommands.stopBackgroundCommand"
+)(function* (harness: Harness, conversationId: ConversationId, taskId: TaskId) {
+  const record = yield* durable(
+    "get-background-command",
+    async (context) => await harness.getTask(taskId, context)
+  );
+
+  if (
+    record === undefined ||
+    record.kind !== BACKGROUND_COMMAND_TASK ||
+    record.conversationId !== conversationId
+  ) {
+    return "not_found" satisfies BackgroundStopOutcome;
+  }
+
+  if (record.state.status === "terminal") {
+    return "ended" satisfies BackgroundStopOutcome;
+  }
+
+  const marked = yield* durable(
+    "stop-background-command",
+    async (context) => await harness.abortTask(taskId, context)
+  );
+
+  if (marked === "terminal") {
+    return "ended" satisfies BackgroundStopOutcome;
+  }
+
+  yield* durable("wait-background-command", async (context) => {
+    await harness.waitForTask(taskId, context);
+  });
+
+  return "stopped" satisfies BackgroundStopOutcome;
+});
+
+const BackgroundDocShape = Schema.Struct({
+  commands: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      command: Schema.String,
+      startedAt: Schema.Finite,
+      status: BackgroundCommandStatus,
+      exitCode: Schema.NullOr(Schema.Int),
+      signal: Schema.NullOr(Schema.String),
+      endedAt: Schema.NullOr(Schema.Finite),
+    })
+  ),
+});
+
+const decodeBackgroundDoc = Schema.decodeUnknownOption(BackgroundDocShape);
+
+export const backgroundLinesOf = (
+  value: unknown
+): ReadonlyArray<BackgroundCommandLine> =>
+  Option.match(decodeBackgroundDoc(value), {
+    onNone: () => [],
+    onSome: (state) =>
+      Object.entries(state.commands)
+        .flatMap(([key, record]): ReadonlyArray<BackgroundCommandLine> => {
+          const commandId = Number(key);
+
+          return Number.isSafeInteger(commandId)
+            ? [
+                {
+                  commandId,
+                  command: record.command,
+                  status: record.status,
+                  startedAt: record.startedAt,
+                  endedAt: record.endedAt,
+                  exitCode: record.exitCode,
+                  signal: record.signal,
+                },
+              ]
+            : [];
+        })
+        .toSorted((left, right) => left.commandId - right.commandId),
+  });
+
+interface BackgroundFeed {
+  lines: ReadonlyArray<BackgroundCommandLine>;
+  heard: boolean;
+  joined: boolean;
+  sent: string;
+}
+
+const backgroundChangeOf = (
+  change: CommitChange,
+  conversationId: ConversationId
+): Option.Option<ReadonlyArray<BackgroundCommandLine>> => {
+  if (
+    change.type !== "document" ||
+    change.record.kind !== BACKGROUND_DOC_KIND ||
+    change.conversationId !== conversationId
+  ) {
+    return Option.none();
+  }
+
+  return Option.some(
+    change.kind === "change" ? backgroundLinesOf(change.value) : []
+  );
+};
+
+export const observeBackground = Effect.fnUntraced(function* (
+  harness: Harness,
+  conversationId: ConversationId,
+  offer: (delta: LiveDelta) => void
+) {
+  const feed: BackgroundFeed = {
+    lines: [],
+    heard: false,
+    joined: false,
+    sent: "[]",
+  };
+
+  const emit = () => {
+    if (!feed.joined) {
+      return;
+    }
+
+    const signature = JSON.stringify(feed.lines);
+
+    if (signature !== feed.sent) {
+      feed.sent = signature;
+      offer({ _tag: "Background", commands: feed.lines });
+    }
+  };
+
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      harness.observeCommits({
+        advance: (publication) => {
+          for (const change of publication.changes) {
+            const lines = backgroundChangeOf(change, conversationId);
+
+            if (Option.isSome(lines)) {
+              feed.lines = lines.value;
+              feed.heard = true;
+              emit();
+            }
+          }
+        },
+        end: Function.constVoid,
+      })
+    ),
+    (observation) =>
+      Effect.sync(() => {
+        observation.detach();
+      })
+  );
+
+  const current = yield* durable(
+    "snapshot-background",
+    async (context) =>
+      await harness.snapshot(BackgroundDoc, conversationId, context)
+  );
+
+  if (!feed.heard) {
+    feed.lines = backgroundLinesOf(current ?? { commands: {} });
+  }
+
+  feed.joined = true;
+  emit();
 });
 
 export const processStartTicks = Effect.fnUntraced(function* (pid: number) {

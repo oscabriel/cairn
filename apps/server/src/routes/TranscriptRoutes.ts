@@ -44,6 +44,7 @@ import { Socket } from "effect/socket";
 import { AuthGate } from "../auth/AuthGate.ts";
 import { hexOf } from "../auth/Tokens.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
+import { makeBackgroundRoutes } from "./BackgroundRoutes.ts";
 import { actorOf, requestOriginAllowed } from "./Guard.ts";
 import {
   forbidden,
@@ -330,6 +331,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const heartbeatEvery = yield* HeartbeatInterval;
   const queueRoutes = yield* makeQueueRoutes;
+  const backgroundRoutes = yield* makeBackgroundRoutes;
 
   const guardThread = guardThreadWith(access);
 
@@ -828,8 +830,11 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   };
 
   const handle: Route = (request, path) => {
-    const imaged = Option.orElse(imageRoute(request, path), () =>
-      queueRoutes(request, path)
+    const imaged = Option.orElse(
+      Option.orElse(imageRoute(request, path), () =>
+        queueRoutes(request, path)
+      ),
+      () => backgroundRoutes(request, path)
     );
 
     if (Option.isSome(imaged)) {

@@ -106,7 +106,10 @@ import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
 import {
   commandEndedText,
   endBackgroundCommands,
+  observeBackground,
+  stopBackgroundCommand,
 } from "../tools/BackgroundCommands.ts";
+import type { BackgroundStopOutcome } from "../tools/BackgroundCommands.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
 import type { QueueState } from "../transcript/QueueState.ts";
@@ -1123,6 +1126,10 @@ export class PiHarness extends Context.Service<
       threadId: ThreadId,
       keepQueue: boolean
     ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
+    stopBackgroundCommand(
+      threadId: ThreadId,
+      commandId: TaskId
+    ): Effect.Effect<BackgroundStopOutcome, ThreadNotOpen | PiDurableError>;
     listQueued(
       threadId: ThreadId
     ): Effect.Effect<ReadonlyArray<QueuedRow>, ThreadNotOpen | PiDurableError>;
@@ -1842,6 +1849,29 @@ export class PiHarness extends Context.Service<
           async (context) => await harness.abortTask(taskId, context)
         );
 
+      const stopCommand = Effect.fn("PiHarness.stopBackgroundCommand")(
+        function* (threadId: ThreadId, commandId: TaskId) {
+          const conversationId = yield* conversationOf(threadId);
+          const outcome = yield* stopBackgroundCommand(
+            harness,
+            conversationId,
+            commandId
+          );
+
+          yield* Effect.logInfo("background command stop asked").pipe(
+            Effect.annotateLogs({
+              event: "background_command.stop_asked",
+              threadId,
+              conversationId,
+              taskId: commandId,
+              outcome,
+            })
+          );
+
+          return outcome;
+        }
+      );
+
       const abortConversation = Effect.fn("PiHarness.abortConversation")(
         function* (threadId: ThreadId, keepQueue: boolean) {
           const handle = yield* handleOf(threadId);
@@ -2221,8 +2251,15 @@ export class PiHarness extends Context.Service<
             })
         );
 
+        yield* observeBackground(harness, conversationId, (delta) => {
+          Queue.offerUnsafe(queue, delta);
+        });
+
         if (observation === undefined) {
-          return { caughtUp: [], deltas: Stream.empty } satisfies LiveJoin;
+          return {
+            caughtUp: [],
+            deltas: Stream.fromQueue(queue),
+          } satisfies LiveJoin;
         }
 
         yield* observeContext(
@@ -2237,7 +2274,6 @@ export class PiHarness extends Context.Service<
             Queue.offerUnsafe(queue, delta);
           }
         );
-
         join.joined = true;
 
         return {
@@ -2269,6 +2305,7 @@ export class PiHarness extends Context.Service<
         signalApproval: (request) => deliverApprovalSignal(harness, request),
         abortTask,
         abortConversation,
+        stopBackgroundCommand: stopCommand,
         listQueued,
         queueOf,
         withdrawQueued,

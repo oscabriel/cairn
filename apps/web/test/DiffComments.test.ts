@@ -171,6 +171,7 @@ const panelPlay = (hasComposer: boolean) =>
   HtmlPlay.make(ChangesPanelNoDeps, {
     brainId: BRAIN_A,
     threadId: THREAD,
+    focus: Option.none(),
     hasComposer,
   });
 

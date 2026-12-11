@@ -351,6 +351,7 @@ const panelProps = (focus: ChangesFocus) => ({
   brainId: BRAIN_A,
   threadId: THREAD,
   focus: Option.some(focus),
+  hasComposer: true,
 });
 
 const RUN_ONE: ChangesSummary = {
@@ -513,6 +514,7 @@ describe("the side panel", () => {
           initial: "none",
           keys: "page",
           escapeHeld: false,
+          hasComposer: true,
         });
         const requests = `panel-requests:"${THREAD}"`;
         const focus = {
@@ -536,7 +538,12 @@ describe("the side panel", () => {
         ).expectMount(PanelResize());
 
         assert.deepStrictEqual(panelOf(), [
-          { brainId: BRAIN_A, threadId: THREAD, focus: Option.some(focus) },
+          {
+            brainId: BRAIN_A,
+            threadId: THREAD,
+            focus: Option.some(focus),
+            hasComposer: true,
+          },
         ]);
 
         s.subscription(
@@ -549,7 +556,12 @@ describe("the side panel", () => {
         );
 
         assert.deepStrictEqual(panelOf(), [
-          { brainId: BRAIN_A, threadId: THREAD, focus: Option.none() },
+          {
+            brainId: BRAIN_A,
+            threadId: THREAD,
+            focus: Option.none(),
+            hasComposer: true,
+          },
         ]);
       })
   );

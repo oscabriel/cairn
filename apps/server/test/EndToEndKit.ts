@@ -20,6 +20,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import {
   Context,
+  Deferred,
   Duration,
   Effect,
   Exit,
@@ -277,14 +278,14 @@ export const openSocket = (
     const outcome = yield* Effect.acquireRelease(
       Effect.callback<SocketOutcome>((resume) => {
         const socket = new WebSocket(url, { headers });
-        const closed = Effect.callback<SocketClosed>((done) => {
-          if (socket.readyState === WebSocket.CLOSED) {
-            done(Effect.succeed({ code: 0, reason: "already closed" }));
-          }
+        const ended = Deferred.makeUnsafe<SocketClosed>();
+        const closed = Deferred.await(ended);
 
-          socket.addEventListener("close", (event) => {
-            done(Effect.succeed({ code: event.code, reason: event.reason }));
-          });
+        socket.addEventListener("close", (event) => {
+          Deferred.doneUnsafe(
+            ended,
+            Effect.succeed({ code: event.code, reason: event.reason })
+          );
         });
 
         socket.addEventListener("message", (event) => {

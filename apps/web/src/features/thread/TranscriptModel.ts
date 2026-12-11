@@ -214,6 +214,7 @@ export type TimelineRow =
       readonly line: ApprovalLine;
       readonly summary: AnsweredSummary;
     })
+  | (RowBase & { readonly _tag: "VisitLine" })
   | (RowBase & {
       readonly _tag: "Outbox";
       readonly text: string;
@@ -1504,6 +1505,62 @@ export const deriveTimelineRows = (
     ...workingHeaderRow(turns, context),
     ...outboxRows(entries, context),
   ]);
+};
+
+export const VISIT_LINE_KEY = "visit-line";
+
+const stampOfRow = (row: TimelineRow): Option.Option<number> =>
+  row._tag === "User" ||
+  row._tag === "BrainInput" ||
+  row._tag === "Assistant" ||
+  row._tag === "SubagentNote"
+    ? row.timestampMs
+    : Option.none();
+
+const visitLineCache = new WeakMap<
+  ReadonlyArray<TimelineRow>,
+  { readonly lastVisitMs: number; readonly rows: ReadonlyArray<TimelineRow> }
+>();
+
+const placeVisitLine = (
+  rows: ReadonlyArray<TimelineRow>,
+  lastVisitMs: number
+): ReadonlyArray<TimelineRow> => {
+  const at = rows.findIndex((row) =>
+    Option.exists(stampOfRow(row), (ms) => ms > lastVisitMs)
+  );
+  const seenBefore = rows
+    .slice(0, Math.max(at, 0))
+    .some((row) => Option.isSome(stampOfRow(row)));
+
+  return at <= 0 || !seenBefore
+    ? rows
+    : [
+        ...rows.slice(0, at),
+        { ...base(VISIT_LINE_KEY, ""), _tag: "VisitLine" },
+        ...rows.slice(at),
+      ];
+};
+
+export const withVisitLine = (
+  rows: ReadonlyArray<TimelineRow>,
+  lastVisitMs: Option.Option<number>
+): ReadonlyArray<TimelineRow> => {
+  if (Option.isNone(lastVisitMs)) {
+    return rows;
+  }
+
+  const held = visitLineCache.get(rows);
+
+  if (held !== undefined && held.lastVisitMs === lastVisitMs.value) {
+    return held.rows;
+  }
+
+  const placed = placeVisitLine(rows, lastVisitMs.value);
+
+  visitLineCache.set(rows, { lastVisitMs: lastVisitMs.value, rows: placed });
+
+  return placed;
 };
 
 export interface RowsMemo {

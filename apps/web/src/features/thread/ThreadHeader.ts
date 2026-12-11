@@ -37,6 +37,7 @@ export const HeaderAction = {
   hideSuccessful: "hideSuccessful",
   hideAll: "hideAll",
   archive: "archive",
+  markUnread: "mark-unread",
 } as const;
 
 export interface HeaderInput<Msg> {
@@ -86,10 +87,43 @@ export const canArchiveThread = (
       Option.exists(shown.lineage, (lineage) => lineage.relation === "subagent")
   );
 
+export const canMarkThreadUnread = (
+  thread: Option.Option<ThreadRecord>
+): boolean =>
+  Option.exists(
+    thread,
+    (shown) =>
+      !shown.archived &&
+      Option.isNone(shown.lineage) &&
+      Option.isSome(shown.run.endedAt) &&
+      (shown.run.activity === "idle" || shown.run.activity === "failed")
+  );
+
+export const markThreadUnread = <Msg>(
+  threadId: ThreadId,
+  onFailed: (reason: string) => Msg,
+  onDone: Msg
+) =>
+  CairnUi.MarkThreadUnread.make({ input: { threadId } }).pipe(
+    Command.match({
+      onSuccess: () => onDone,
+      onFailure: (failure) => onFailed(commandFailureText(failure)),
+    })
+  );
+
+const markUnreadAction: MenuAction = {
+  value: HeaderAction.markUnread,
+  label: "Mark unread",
+  icon: Option.some("CircleDot"),
+  isDestructive: false,
+  isDisabled: false,
+};
+
 export const headerActions = (
   visibility: ToolVisibility,
   canRename: boolean,
-  canArchive: boolean
+  canArchive: boolean,
+  canMarkUnread = false
 ): ReadonlyArray<MenuAction> => [
   ...(canRename
     ? [
@@ -102,6 +136,7 @@ export const headerActions = (
         },
       ]
     : []),
+  ...(canMarkUnread ? [markUnreadAction] : []),
   {
     value: HeaderAction.find,
     label: "Find in thread",
@@ -484,7 +519,8 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
             actions: headerActions(
               input.visibility,
               input.canRename,
-              canArchiveThread(input.thread)
+              canArchiveThread(input.thread),
+              canMarkThreadUnread(input.thread)
             ),
             trigger: { variant: "ghost", size: "small", icon: "Ellipsis" },
             onOpenChange: input.onMenuOpen,

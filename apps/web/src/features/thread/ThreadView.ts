@@ -88,6 +88,7 @@ import { findBar } from "./ThreadFindBar.ts";
 import {
   canArchiveThread,
   HeaderAction,
+  markThreadUnread,
   threadHeader,
 } from "./ThreadHeader.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
@@ -96,6 +97,7 @@ import {
   requestCardPlaceholder,
   ThreadRequestsNoDeps,
 } from "./ThreadRequests.ts";
+import { ThreadVisitsNoDeps } from "./ThreadVisits.ts";
 import { timelineMinimap } from "./TimelineMinimap.ts";
 import { LoadTranscriptImage } from "./TranscriptImage.ts";
 import {
@@ -107,6 +109,7 @@ import {
   unsentOutbox,
   userPromptsOf,
   userTurnsOf,
+  withVisitLine,
 } from "./TranscriptModel.ts";
 import type {
   DeriveContext,
@@ -148,6 +151,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ChangedSidePanel: { panel: ThreadPanel, maximised: Schema.Boolean },
   FailedSidePanel: { reason: Schema.String },
   OpenedThread: { threadId: ThreadId },
+  OpenedUnseen: { lastVisitMs: Schema.Finite },
+  FailedMarkUnread: { reason: Schema.String },
   Ticked: { nowMs: Schema.Finite },
   ToggledTurn: { key: Schema.String },
   ToggledGroup: { key: Schema.String },
@@ -248,6 +253,7 @@ export const ThreadViewModel = Schema.Struct({
   autoLoadedAt: Schema.Finite,
   panelShown: ThreadPanel,
   panelMaximised: Schema.Boolean,
+  lastVisitMs: Schema.Option(Schema.Finite),
 });
 
 export type ThreadViewModel = typeof ThreadViewModel.Type;
@@ -418,12 +424,17 @@ const childrenOf = (detail: ThreadDetail): ReadonlyArray<SubagentChild> =>
   detail.children.map((child) => {
     const state = describeThreadState({
       activity: child.thread.run.activity,
-      pendingRequests: detail.descendantRequests.filter(
-        (line) =>
-          line.approval.threadId === child.threadId &&
-          line.approval.status === "pending" &&
-          line.approval.route === "user"
-      ).length,
+      failure: child.thread.run.errorClass,
+      requestKinds: detail.descendantRequests
+        .filter(
+          (line) =>
+            line.approval.threadId === child.threadId &&
+            line.approval.status === "pending" &&
+            line.approval.route === "user"
+        )
+        .map((line) => line.approval.kind),
+      liveChildren: 0,
+      unseen: false,
     });
 
     return {
@@ -488,17 +499,20 @@ const derive = (
 
   return {
     entries: parsed.entries,
-    rows: memo.rows(
-      parsed.entries,
-      deriveContext(detail, transcript, model, expandAll),
-      [
-        transcript.live,
-        detail,
-        model.visibility,
-        model.expandedTurns,
-        model.expandedGroups,
-        model.outbox,
-      ]
+    rows: withVisitLine(
+      memo.rows(
+        parsed.entries,
+        deriveContext(detail, transcript, model, expandAll),
+        [
+          transcript.live,
+          detail,
+          model.visibility,
+          model.expandedTurns,
+          model.expandedGroups,
+          model.outbox,
+        ]
+      ),
+      model.lastVisitMs
     ),
   };
 };
@@ -741,6 +755,16 @@ const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
       ...closed,
       confirmingArchive: canArchiveThread(threadOf($.queries.detail)),
     };
+  }
+
+  if (value === HeaderAction.markUnread) {
+    return $.evolve({ menuOpen: false }).run(
+      markThreadUnread<ThreadViewMessage>(
+        $.props.threadId,
+        (reason) => ThreadViewMessage.FailedMarkUnread({ reason }),
+        ThreadViewMessage.Ignored()
+      )
+    );
   }
 
   if (value === HeaderAction.copyId) {
@@ -1346,6 +1370,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     autoLoadedAt: -1,
     panelShown: props.panel,
     panelMaximised: false,
+    lastVisitMs: Option.none(),
   }),
   update: {
     GotList: handleGotList,
@@ -1392,6 +1417,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       $.evolve({ error: Option.some(reason) }),
     OpenedThread: ($, { threadId }) =>
       $.emit(ThreadViewEvents.OpenedThread({ threadId })),
+    OpenedUnseen: ($, { lastVisitMs }) =>
+      $.evolve({ lastVisitMs: Option.some(lastVisitMs) }),
+    FailedMarkUnread: ($, { reason }) =>
+      $.evolve({ error: Option.some(reason) }),
     Ticked: ($, { nowMs }) =>
       $.evolve({
         nowMs,
@@ -1604,6 +1633,19 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           )
           .children(
             h.div.key("thread-header").class("contents").children(header),
+            h.div
+              .key("thread-visits")
+              .class("contents")
+              .children(
+                ThreadVisitsNoDeps(h, {
+                  key: props.threadId,
+                  props: { threadId: props.threadId },
+                  onEmit: {
+                    OpenedUnseen: ({ lastVisitMs }) =>
+                      ThreadViewMessage.OpenedUnseen({ lastVisitMs }),
+                  },
+                })
+              ),
             h.div
               .key("thread-parent-banner")
               .class("contents")

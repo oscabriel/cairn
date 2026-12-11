@@ -68,6 +68,9 @@ const threadRow = (
   },
   resting: false,
   pendingRequests: NonNegativeInt.make(0),
+  requestKinds: [],
+  liveChildren: 0,
+  unseen: false,
   goal: Option.none(),
   ...overrides,
 });
@@ -505,6 +508,7 @@ describe("the project thread tree", () => {
           {
             model: Option.some(SONNET),
             pendingRequests: NonNegativeInt.make(1),
+            requestKinds: ["tool_gate"],
           }
         );
         const failedChild = threadRow("thread-sqlite", "SQLite retry", {
@@ -561,7 +565,7 @@ describe("the project thread tree", () => {
           .toExist()
           .expect(Locator.text("Sonnet 4.6"))
           .toExist()
-          .expect(Locator.text("Needs input"))
+          .expect(Locator.text("Needs approval"))
           .toExist()
           .expect(Locator.text("Kimi K2 5"))
           .toExist()

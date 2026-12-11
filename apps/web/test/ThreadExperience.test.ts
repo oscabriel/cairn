@@ -213,6 +213,7 @@ const MODEL: ThreadViewModel = {
   autoLoadedAt: -1,
   panelShown: "none",
   panelMaximised: false,
+  lastVisitMs: Option.none(),
 };
 
 const fold = Locator.attr("data-slot", "turn-fold");
@@ -604,6 +605,7 @@ const LINK_SIDEBAR = viewOf<ShellSidebar>({
         endedAt: Option.none(),
       },
       requestedAt: DateTime.makeUnsafe(STARTED),
+      lastVisitedAt: Option.none(),
     },
   ],
   requests: [],

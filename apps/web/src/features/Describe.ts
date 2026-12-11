@@ -1,11 +1,14 @@
 import type {
+  ApprovalKind,
   Budget,
   BudgetRequest,
   PermissionMode,
+  RelationToParent,
   RunActivity,
   RunFailureClass,
   Spent,
 } from "@cairn/domain/Types";
+import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { DateTime, Match, Option } from "effect";
 
 import type { Tone } from "../kit/Tone.ts";
@@ -270,7 +273,10 @@ export const NO_SETTINGS_CHANGE = {
 
 export interface ThreadStateInput {
   readonly activity: RunActivity;
-  readonly pendingRequests: number;
+  readonly failure: Option.Option<RunFailureClass>;
+  readonly requestKinds: ReadonlyArray<ApprovalKind>;
+  readonly liveChildren: number;
+  readonly unseen: boolean;
 }
 
 export interface ThreadStateWord {
@@ -278,22 +284,62 @@ export interface ThreadStateWord {
   readonly tone: Tone;
 }
 
-export const describeThreadState = (
-  input: ThreadStateInput
-): ThreadStateWord => {
-  if (input.pendingRequests > 0) {
-    return { word: "Needs input", tone: "waiting" };
+const asksApproval = (kinds: ReadonlyArray<ApprovalKind>): boolean =>
+  kinds.some((kind) => kind !== "question");
+
+const requestWord = (
+  kinds: ReadonlyArray<ApprovalKind>
+): Option.Option<ThreadStateWord> => {
+  if (asksApproval(kinds)) {
+    return Option.some({ word: "Needs approval", tone: "waiting" });
   }
 
+  return kinds.length > 0
+    ? Option.some({ word: "Needs answer", tone: "waiting" })
+    : Option.none();
+};
+
+const restingWord = (input: ThreadStateInput): ThreadStateWord => {
   if (input.activity === "failed") {
-    return { word: "Failed", tone: "failed" };
+    return Option.contains(input.failure, "usage_limit")
+      ? { word: "Limited", tone: "failed" }
+      : { word: "Failed", tone: "failed" };
   }
 
-  if (input.activity === "preparing") {
-    return { word: "Preparing", tone: "working" };
+  if (input.liveChildren > 0) {
+    return { word: "Waiting on subagents", tone: "working" };
   }
 
-  return input.activity === "working"
-    ? { word: "Working", tone: "working" }
+  return input.unseen
+    ? { word: "Completed", tone: "done" }
     : { word: "Settled", tone: "neutral" };
 };
+
+export const describeThreadState = (input: ThreadStateInput): ThreadStateWord =>
+  Option.getOrElse(requestWord(input.requestKinds), () => {
+    if (input.activity === "preparing") {
+      return { word: "Preparing", tone: "working" };
+    }
+
+    return input.activity === "working"
+      ? { word: "Working", tone: "working" }
+      : restingWord(input);
+  });
+
+export const describeThreadRow = (row: ThreadRow): ThreadStateWord =>
+  describeThreadState({
+    activity: row.run.activity,
+    failure: row.run.errorClass,
+    requestKinds: row.requestKinds,
+    liveChildren: row.liveChildren,
+    unseen: row.unseen,
+  });
+
+const RELATION_WORD: Readonly<Record<RelationToParent, string>> = {
+  subagent: "Subagent",
+  workflow_node: "Workflow node",
+  judge: "Judge",
+};
+
+export const relationWord = (relation: RelationToParent): string =>
+  RELATION_WORD[relation];

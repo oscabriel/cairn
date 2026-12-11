@@ -13,6 +13,7 @@ import { ProviderAccount } from "./aggregates/ProviderAccount.ts";
 import { ScheduledTask } from "./aggregates/ScheduledTask.ts";
 import { Settings } from "./aggregates/Settings.ts";
 import { Thread } from "./aggregates/Thread.ts";
+import { ThreadVisit } from "./aggregates/ThreadVisit.ts";
 import { Workflow } from "./aggregates/Workflow.ts";
 import { AnswerBudgetRaiseDecision } from "./decisions/AnswerBudgetRaise.ts";
 import { AnswerGoalCriteriaDecision } from "./decisions/AnswerGoalCriteria.ts";
@@ -22,6 +23,8 @@ import { ApproveAndReserveSubagentDecision } from "./decisions/ApproveAndReserve
 import { ArchiveProjectThreadDecision } from "./decisions/ArchiveProjectThread.ts";
 import { LaunchProjectThreadDecision } from "./decisions/LaunchProjectThread.ts";
 import { LaunchScratchThreadDecision } from "./decisions/LaunchScratchThread.ts";
+import { MarkThreadUnreadDecision } from "./decisions/MarkThreadUnread.ts";
+import { MarkThreadVisitedDecision } from "./decisions/MarkThreadVisited.ts";
 import { RefreshProjectThreadDecision } from "./decisions/RefreshProjectThread.ts";
 import { SpawnSubagentDecision } from "./decisions/SpawnSubagent.ts";
 import { UnarchiveProjectThreadDecision } from "./decisions/UnarchiveProjectThread.ts";
@@ -146,6 +149,7 @@ export class Cairn extends Domain.Model("Cairn", {
     Attachment,
     ScheduledTask,
     Checkpoint,
+    ThreadVisit,
   ],
   decisions: [
     AnswerToolApprovalDecision,
@@ -159,6 +163,8 @@ export class Cairn extends Domain.Model("Cairn", {
     ArchiveProjectThreadDecision,
     UnarchiveProjectThreadDecision,
     LaunchScratchThreadDecision,
+    MarkThreadVisitedDecision,
+    MarkThreadUnreadDecision,
   ],
   views: [
     ThreadIndexView,

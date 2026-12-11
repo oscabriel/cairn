@@ -65,6 +65,7 @@ const sidebarOf = (model: Option.Option<ModelSpec>): ShellSidebar =>
         model,
         run: idle,
         requestedAt: AT,
+        lastVisitedAt: Option.none(),
       },
       {
         threadId: CHILD,
@@ -78,6 +79,7 @@ const sidebarOf = (model: Option.Option<ModelSpec>): ShellSidebar =>
         model: Option.none(),
         run: idle,
         requestedAt: AT,
+        lastVisitedAt: Option.none(),
       },
     ],
     requests: [],

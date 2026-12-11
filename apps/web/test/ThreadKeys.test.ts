@@ -99,6 +99,9 @@ const threadRow = (
   run: idle,
   resting,
   pendingRequests: 0,
+  requestKinds: [],
+  liveChildren: 0,
+  unseen: false,
   goal: Option.none(),
 });
 

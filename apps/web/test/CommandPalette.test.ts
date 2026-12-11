@@ -79,6 +79,9 @@ const threadRow = (
   run: run(activity),
   resting: activity === "idle",
   pendingRequests: 0,
+  requestKinds: [],
+  liveChildren: 0,
+  unseen: false,
   goal: Option.none(),
 });
 

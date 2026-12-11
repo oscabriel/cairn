@@ -59,7 +59,7 @@ import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
 import { LOCAL_ZONE } from "../thread/TimeFormat.ts";
 import { PageSignals } from "./PageSignals.ts";
-import { ProjectThreadsNoDeps } from "./ProjectThreads.ts";
+import { ProjectThreadsNoDeps, unreadMark } from "./ProjectThreads.ts";
 import {
   isApplePlatform,
   keyTextOf,
@@ -386,6 +386,33 @@ const handleJumpedToRow = ShellFrameDef.update("JumpedToRow", ($, { index }) =>
   )
 );
 
+const bubbleMark = (h: Html.H<ShellFrameMessage>, row: ProjectRow) => {
+  if (row.pendingRequests > 0) {
+    return h.span
+      .class(
+        "absolute -top-1 -right-1 rounded-(--radius-round) ring-2 ring-surface-frame"
+      )
+      .children(CountBadge(h, "waiting", row.pendingRequests));
+  }
+
+  if (row.needsYou) {
+    return h.span
+      .class(
+        "absolute -top-0.5 -right-0.5 inline-flex rounded-(--radius-round) ring-2 ring-surface-frame"
+      )
+      .children(unreadMark(h));
+  }
+
+  return (
+    row.liveCount > 0 &&
+    h.span
+      .attr("aria-hidden", "true")
+      .class(
+        "absolute -right-0.5 -bottom-0.5 size-2 rounded-(--radius-round) bg-tone-working ring-2 ring-surface-frame"
+      )
+  );
+};
+
 const railBubble = (
   h: Html.H<ShellFrameMessage>,
   row: ProjectRow,
@@ -418,21 +445,7 @@ const railBubble = (
         "click",
         ShellFrameMessage.ClickedProject({ projectId: row.projectId })
       )
-      .children(
-        brainInitials(row.title),
-        row.pendingRequests > 0
-          ? h.span
-              .class(
-                "absolute -top-1 -right-1 rounded-(--radius-round) ring-2 ring-surface-frame"
-              )
-              .children(CountBadge(h, "waiting", row.pendingRequests))
-          : row.liveCount > 0 &&
-              h.span
-                .attr("aria-hidden", "true")
-                .class(
-                  "absolute -right-0.5 -bottom-0.5 size-2 rounded-(--radius-round) bg-tone-working ring-2 ring-surface-frame"
-                )
-      )
+      .children(brainInitials(row.title), bubbleMark(h, row))
   );
 
 const footerLink = (
@@ -441,7 +454,8 @@ const footerLink = (
   icon: IconName,
   message: ShellFrameMessage,
   hint: Option.Option<string>,
-  active = false
+  active = false,
+  unread = false
 ) =>
   h.button
     .attrs({
@@ -465,6 +479,7 @@ const footerLink = (
     .children(
       Icon(h, icon, "small"),
       h.span.class("flex-1 text-start").children(label),
+      unread && unreadMark(h),
       Option.isSome(hint) &&
         h.kbd
           .class("font-(family-name:--font-code) text-ink-3", TYPE.micro)
@@ -747,7 +762,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               "SquareTerminal",
               ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
               Option.some(scratchShortcutHint(userAgentOf())),
-              props.overlay === "scratch"
+              props.overlay === "scratch",
+              Option.exists(scratchRow, (row) => row.needsYou)
             ),
             footerLink(
               h,

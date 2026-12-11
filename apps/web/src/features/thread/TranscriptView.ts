@@ -1160,6 +1160,22 @@ const dividerRow = <Msg>(
       h.span.class("h-px flex-1 bg-stroke-1")
     );
 
+export const VISIT_LINE_TEXT = "New since your last visit";
+
+const visitLineRow = <Msg>(h: Html.H<Msg>) =>
+  h.div
+    .attrs({ "data-slot": "visit-line", role: "separator" })
+    .class(
+      "flex items-center gap-(--space-3) py-(--space-2) text-accent-text",
+      ROW_GAP,
+      TYPE.micro
+    )
+    .children(
+      h.span.class("h-px flex-1 bg-accent-fill"),
+      h.span.class("shrink-0").children(VISIT_LINE_TEXT),
+      h.span.class("h-px flex-1 bg-accent-fill")
+    );
+
 const noticeRow = <Msg>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "Notice" }>
@@ -1382,6 +1398,10 @@ const restRowBody = <Msg, R>(
     return noticeRow(h, row);
   }
 
+  if (row._tag === "VisitLine") {
+    return visitLineRow(h);
+  }
+
   if (row._tag === "SubagentNote") {
     return subagentNoteRow(h, row, context);
   }
@@ -1438,6 +1458,7 @@ const ESTIMATE_BY_TAG: Readonly<Partial<Record<TimelineRow["_tag"], number>>> =
     WorkItem: 36,
     ViewedImages: 120,
     Divider: 44,
+    VisitLine: 36,
     Approval: 260,
     AnsweredRequest: 64,
   };

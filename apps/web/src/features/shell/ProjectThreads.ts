@@ -1,6 +1,5 @@
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
-import type { RelationToParent } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { ProjectRow } from "@cairn/domain/views/ShellSidebarView";
 import { Option, Schema } from "effect";
@@ -26,7 +25,8 @@ import { TONE_TEXT } from "../../kit/Tone.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import {
   commandFailureText,
-  describeThreadState,
+  describeThreadRow,
+  relationWord,
   titleOr,
 } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
@@ -162,21 +162,24 @@ export const orderedManaged = (
   };
 };
 
-const stateOf = (row: ThreadRow) =>
-  describeThreadState({
-    activity: row.run.activity,
-    pendingRequests: row.pendingRequests,
-  });
+const stateOf = describeThreadRow;
 
 const toneOf = (row: ThreadRow): Tone => stateOf(row).tone;
 
 const stateWordOf = (row: ThreadRow): string => stateOf(row).word;
 
-const RELATION_WORD: Readonly<Record<RelationToParent, string>> = {
-  subagent: "Subagent",
-  workflow_node: "Workflow",
-  judge: "Judge",
-};
+export const UNREAD_LABEL = "Unread";
+
+export const unreadMark = <Msg>(h: Html.H<Msg>) =>
+  h.span
+    .attrs({
+      "data-slot": "unread-mark",
+      role: "img",
+      "aria-label": UNREAD_LABEL,
+    })
+    .class(
+      "inline-block size-2 shrink-0 rounded-(--radius-round) bg-accent-fill"
+    );
 
 const stateGlyph = (
   h: Html.H<ProjectThreadsMessage>,
@@ -203,13 +206,13 @@ const stateGlyph = (
       .children(StatusGlyph(h, "busy", "small"));
   }
 
-  if (tone === "failed") {
+  if (tone === "failed" || tone === "done") {
     return h.span
       .class(
         "inline-flex size-4 shrink-0 items-center justify-center",
-        TONE_TEXT.failed
+        TONE_TEXT[tone]
       )
-      .children(StatusGlyph(h, "failed", "small"));
+      .children(StatusGlyph(h, tone, "small"));
   }
 
   return h.span
@@ -226,12 +229,25 @@ const projectThreadCard = (
 ) => {
   const tone = toneOf(thread);
   const parsedModel = Option.map(thread.model, parseModelSpec);
+  const word = stateWordOf(thread);
+  const counts =
+    awakeCount > 0 || restingCount > 0
+      ? Option.some(
+          `${String(awakeCount)} active · ${String(restingCount)} settled`
+        )
+      : Option.none();
+  const summary =
+    tone === "neutral"
+      ? Option.getOrElse(counts, () => word)
+      : [word, ...Option.toArray(counts)].join(" · ");
 
   return h.button
     .attrs({
       type: "button",
       "data-slot": "thread-row",
       "data-thread": thread.threadId,
+      "data-state": word.toLowerCase(),
+      "data-unseen": thread.unseen ? "true" : undefined,
       "aria-current": active ? "page" : undefined,
     })
     .class(
@@ -257,6 +273,7 @@ const projectThreadCard = (
           h.span
             .class("min-w-0 flex-1 truncate text-ink-1", TYPE.ui, WEIGHT_STRONG)
             .children(titleOr(thread.title, "Project thread")),
+          thread.unseen && unreadMark(h),
           Option.isSome(thread.goal) &&
             h.span
               .class(
@@ -275,13 +292,7 @@ const projectThreadCard = (
           TYPE.micro
         )
         .children(
-          h.span
-            .class("truncate")
-            .children(
-              awakeCount > 0 || restingCount > 0
-                ? `${String(awakeCount)} active · ${String(restingCount)} settled`
-                : stateWordOf(thread)
-            ),
+          h.span.class("truncate").children(summary),
           Option.isSome(parsedModel) &&
             h.span
               .class("inline-flex shrink-0 items-center gap-1")
@@ -299,8 +310,8 @@ const stateToneClass = (tone: Tone): string => {
     return TONE_TEXT.failed;
   }
 
-  if (tone === "working") {
-    return TONE_TEXT.working;
+  if (tone === "working" || tone === "done") {
+    return TONE_TEXT[tone];
   }
 
   return "text-ink-3";
@@ -318,10 +329,13 @@ const managedThreadButton = (
     onSome: (parsed) => parsed.shortName,
     onNone: () =>
       Option.match(row.relation, {
-        onSome: (relation) => RELATION_WORD[relation],
+        onSome: relationWord,
         onNone: () => "Thread",
       }),
   });
+  const titleWeight = row.unseen
+    ? classNames("text-ink-1", WEIGHT_STRONG)
+    : classNames("text-ink-1", WEIGHT_MEDIUM);
 
   return h.button
     .attrs({
@@ -329,6 +343,7 @@ const managedThreadButton = (
       "data-slot": "thread-row",
       "data-thread": row.threadId,
       "data-state": stateWordOf(row).toLowerCase(),
+      "data-unseen": row.unseen ? "true" : undefined,
       "aria-current": active ? "page" : undefined,
     })
     .class(
@@ -353,9 +368,10 @@ const managedThreadButton = (
             .class(
               "min-w-0 flex-1 truncate",
               TYPE.small,
-              settled ? "text-ink-2" : classNames("text-ink-1", WEIGHT_MEDIUM)
+              settled && !row.unseen ? "text-ink-2" : titleWeight
             )
             .children(titleOr(row.title, "Untitled thread")),
+          row.unseen && unreadMark(h),
           row.pendingRequests > 0 &&
             CountBadge(h, "waiting", row.pendingRequests)
         ),

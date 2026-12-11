@@ -1,6 +1,5 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { ProjectId } from "@cairn/domain/Ids";
-import type { RelationToParent } from "@cairn/domain/Types";
 import type { EarlierThread } from "@cairn/domain/views/EarlierThreadsQuery";
 import type {
   ProjectRow,
@@ -14,7 +13,7 @@ import type { Theme } from "../../domain/ClientSettings.ts";
 import type { Route } from "../../domain/Route.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import type { BrainLine } from "../brains/BrainSwitcher.ts";
-import { describeThreadState, titleOr } from "../Describe.ts";
+import { describeThreadRow, relationWord, titleOr } from "../Describe.ts";
 import { orderedManaged } from "../shell/ProjectThreads.ts";
 import { keyTextOf } from "../shell/ThreadKeys.ts";
 import {
@@ -96,23 +95,13 @@ const GROUP_LABEL: Readonly<Record<PaletteGroup, string>> = {
   actions: "Actions",
 };
 
-const RELATION_WORD: Readonly<Record<RelationToParent, string>> = {
-  subagent: "Subagent",
-  workflow_node: "Workflow node",
-  judge: "Judge",
-};
-
 const kindOf = (row: ThreadRow): string =>
   Option.match(row.relation, {
     onNone: () => "Thread",
-    onSome: (relation) => RELATION_WORD[relation],
+    onSome: relationWord,
   });
 
-const stateWordOf = (row: ThreadRow): string =>
-  describeThreadState({
-    activity: row.run.activity,
-    pendingRequests: row.pendingRequests,
-  }).word;
+const stateWordOf = (row: ThreadRow): string => describeThreadRow(row).word;
 
 const threadItem = (
   threadId: ThreadId,

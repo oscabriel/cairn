@@ -2285,7 +2285,7 @@ describe(PushNotifier, () => {
         ).toStrictEqual([
           [
             "ThreadIndexView/t-1:4:push",
-            0,
+            1,
             {
               _tag: "RunSettled",
               threadId: T1,

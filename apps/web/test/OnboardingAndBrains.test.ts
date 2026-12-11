@@ -1211,6 +1211,9 @@ const scratchRow = (model: Option.Option<ModelSpec>): ProjectRow => ({
       },
       resting: false,
       pendingRequests: NonNegativeInt.make(0),
+      requestKinds: [],
+      liveChildren: 0,
+      unseen: false,
       goal: Option.none(),
     }))
   ),

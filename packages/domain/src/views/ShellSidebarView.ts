@@ -3,6 +3,7 @@ import { DateTime, Effect, Option, Order, Schema } from "effect";
 
 import { Project } from "../aggregates/Project.ts";
 import { RunState } from "../aggregates/Thread.ts";
+import { hasUnseenResult, ThreadVisit } from "../aggregates/ThreadVisit.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import {
   ApprovalId,
@@ -46,6 +47,7 @@ export const SidebarThread = Schema.Struct({
   model: Schema.OptionFromOptionalKey(ModelSpec),
   run: RunState,
   requestedAt: Schema.DateTimeUtc,
+  lastVisitedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
 });
 
 export type SidebarThread = typeof SidebarThread.Type;
@@ -74,6 +76,9 @@ export const ThreadRow = Schema.Struct({
   run: RunState,
   resting: Schema.Boolean,
   pendingRequests: NonNegativeInt,
+  requestKinds: Schema.Array(ApprovalKind),
+  liveChildren: NonNegativeInt,
+  unseen: Schema.Boolean,
   goal: Schema.OptionFromNullOr(GoalTally),
 });
 
@@ -120,10 +125,26 @@ const newestFirst = Order.mapInput(
   (thread: SidebarThread) => thread.requestedAt
 );
 
-const threadRow = (facts: SidebarFacts, thread: SidebarThread): ThreadRow => {
-  const pendingRequests = facts.requests.filter(
-    (request) => request.threadId === thread.threadId
+const requestKindsOf = (
+  requests: ReadonlyArray<SidebarRequest>
+): ReadonlyArray<ApprovalKind> => [
+  ...new Set(requests.map((request) => request.kind)),
+];
+
+const liveChildrenOf = (facts: SidebarFacts, threadId: ThreadId): number =>
+  facts.threads.filter(
+    (thread) =>
+      Option.exists(
+        thread.lineage,
+        (lineage) => lineage.parentThreadId === threadId
+      ) && isLiveActivity(thread.run.activity)
   ).length;
+
+const threadRow = (facts: SidebarFacts, thread: SidebarThread): ThreadRow => {
+  const requests = facts.requests.filter(
+    (request) => request.threadId === thread.threadId
+  );
+  const pendingRequests = requests.length;
 
   return {
     threadId: thread.threadId,
@@ -133,6 +154,9 @@ const threadRow = (facts: SidebarFacts, thread: SidebarThread): ThreadRow => {
     run: thread.run,
     resting: pendingRequests === 0 && !isLiveActivity(thread.run.activity),
     pendingRequests,
+    requestKinds: requestKindsOf(requests),
+    liveChildren: liveChildrenOf(facts, thread.threadId),
+    unseen: hasUnseenResult(thread, thread.lastVisitedAt),
     goal: Option.map(
       Option.fromUndefinedOr(
         facts.goals.find((goal) => goal.threadId === thread.threadId)
@@ -183,22 +207,27 @@ const projectRow = (
     onNone: () => 0,
     onSome: (rootThreadId) => treeRequests(facts, rootThreadId),
   });
+  const projectThreadRow = Option.map(projectThread, (thread) =>
+    threadRow(facts, thread)
+  );
 
   return {
     projectId: project.projectId,
     title: project.title,
     isScratch: project.isScratch,
-    projectThread: Option.map(projectThread, (thread) =>
-      threadRow(facts, thread)
-    ),
+    projectThread: projectThreadRow,
     managed,
     topLevel,
     liveCount: managed.filter((row) => !row.resting).length,
     restingCount: managed.filter((row) => row.resting).length,
     earlierCount: project.earlierThreadIds.length,
     pendingRequests,
-    needsYou:
-      !project.isScratch && Option.isSome(projectThread) && pendingRequests > 0,
+    needsYou: project.isScratch
+      ? topLevel[0]?.unseen === true
+      : Option.exists(
+          projectThreadRow,
+          (row) => pendingRequests > 0 || row.unseen
+        ),
   };
 };
 
@@ -211,6 +240,20 @@ export const shellSidebarOf = (facts: SidebarFacts): ShellSidebar => {
     needsYouCount: rows.filter((row) => row.needsYou).length,
   };
 };
+
+const withVisit = (
+  sidebar: ShellSidebar,
+  threadId: ThreadId,
+  lastVisitedAt: DateTime.Utc
+): ShellSidebar =>
+  shellSidebarOf({
+    ...sidebar,
+    threads: sidebar.threads.map((thread) =>
+      thread.threadId === threadId
+        ? { ...thread, lastVisitedAt: Option.some(lastVisitedAt) }
+        : thread
+    ),
+  });
 
 const withProject = (
   sidebar: ShellSidebar,
@@ -227,7 +270,13 @@ const withProject = (
 export class ShellSidebarView extends Domain.View(
   "ShellSidebarView",
   {
-    from: [Project, ThreadIndexView, ApprovalIndexView, GoalPanelView],
+    from: [
+      Project,
+      ThreadIndexView,
+      ApprovalIndexView,
+      GoalPanelView,
+      ThreadVisit,
+    ],
     key: BrainSingletonKey,
     middleware: [AuthMiddleware],
     rejects: [Forbidden],
@@ -243,7 +292,9 @@ export class ShellSidebarView extends Domain.View(
       ThreadIndexView: () => BRAIN_KEY,
       ApprovalIndexView: () => BRAIN_KEY,
       GoalPanelView: () => BRAIN_KEY,
+      ThreadVisit: () => BRAIN_KEY,
     },
+    version: 1,
     evolve: {
       ProjectAdded: (sidebar, event, { source }) =>
         shellSidebarOf({
@@ -301,6 +352,12 @@ export class ShellSidebarView extends Domain.View(
         const others = sidebar.threads.filter(
           (thread) => thread.threadId !== source.id
         );
+        const lastVisitedAt = Option.flatMap(
+          Option.fromUndefinedOr(
+            sidebar.threads.find((thread) => thread.threadId === source.id)
+          ),
+          (thread) => thread.lastVisitedAt
+        );
 
         return shellSidebarOf({
           ...sidebar,
@@ -326,6 +383,7 @@ export class ShellSidebarView extends Domain.View(
                   model: state.model,
                   run: state.run,
                   requestedAt: state.requestedAt,
+                  lastVisitedAt,
                 }
               ),
         });
@@ -356,6 +414,10 @@ export class ShellSidebarView extends Domain.View(
             : others,
         });
       },
+      ThreadVisited: (sidebar, event, { source }) =>
+        withVisit(sidebar, source.id, event.at),
+      ThreadMarkedUnread: (sidebar, event, { source }) =>
+        withVisit(sidebar, source.id, event.visitedAt),
       GoalPanelView: (sidebar, _event, { source, state }) =>
         state === null || state.goal._tag !== "Bound"
           ? sidebar
@@ -371,7 +433,7 @@ export class ShellSidebarView extends Domain.View(
   },
   {
     description:
-      "This brain's shell sidebar: each project with its project thread, the threads it manages (live and resting), its earlier project threads count, the requests waiting in its tree and its goal tally, and the Needs you count across the brain.",
+      "This brain's shell sidebar: each project with its project thread, the threads it manages (live and resting), its earlier project threads count, the requests waiting in its tree, each thread's unseen result and its goal tally, and the Needs you count across the brain.",
   }
 ) {}
 

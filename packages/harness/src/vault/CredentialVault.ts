@@ -12,7 +12,6 @@ import type { KeyPrefix } from "@cairn/domain/Types";
 import { NodeServices } from "@effect/platform-node";
 import {
   Context,
-  DateTime,
   Effect,
   FileSystem,
   Layer,
@@ -324,6 +323,9 @@ const makeService = Effect.fnUntraced(function* (
       write((contents) => ({ ...contents, vapidKeys: Option.some(keys) })),
     requestedSecret: (approvalId) =>
       read((contents) => Record.get(contents.requestedSecrets, approvalId)),
+    requestedSecretIds: read((contents) =>
+      Record.keys(contents.requestedSecrets)
+    ),
     putRequestedSecret: (approvalId, secret) =>
       write((contents) => ({
         ...contents,
@@ -338,28 +340,6 @@ const makeService = Effect.fnUntraced(function* (
         ...contents,
         requestedSecrets: Record.remove(contents.requestedSecrets, approvalId),
       })),
-    dropRequestedSecretsGivenBefore: (cutoff) =>
-      SynchronizedRef.modifyEffect(ref, (current) => {
-        const stale = Record.keys(
-          Record.filter(current.requestedSecrets, (secret) =>
-            DateTime.isLessThan(secret.givenAt, cutoff)
-          )
-        );
-
-        if (stale.length === 0) {
-          return Effect.succeed([stale, current] as const);
-        }
-
-        const next: VaultContents = {
-          ...current,
-          requestedSecrets: Record.filter(
-            current.requestedSecrets,
-            (secret) => !DateTime.isLessThan(secret.givenAt, cutoff)
-          ),
-        };
-
-        return Effect.as(store.save(next), [stale, next] as const);
-      }),
   };
 });
 
@@ -637,6 +617,7 @@ export class CredentialVault extends Context.Service<
     requestedSecret(
       approvalId: ApprovalId
     ): Effect.Effect<Option.Option<RequestedSecret>>;
+    readonly requestedSecretIds: Effect.Effect<ReadonlyArray<ApprovalId>>;
     putRequestedSecret(
       approvalId: ApprovalId,
       secret: RequestedSecret
@@ -644,9 +625,6 @@ export class CredentialVault extends Context.Service<
     removeRequestedSecret(
       approvalId: ApprovalId
     ): Effect.Effect<void, VaultError>;
-    dropRequestedSecretsGivenBefore(
-      cutoff: DateTime.Utc
-    ): Effect.Effect<ReadonlyArray<ApprovalId>, VaultError>;
   }
 >()("cairn/harness/vault/CredentialVault") {
   static readonly layerFileNoDeps = (options: VaultFileOptions) =>

@@ -45,7 +45,12 @@ const decodeThreadId = Schema.decodeOption(ThreadId);
 
 const decodeApprovalId = Schema.decodeOption(ApprovalId);
 
-type Pending = Result.Result<void, Response>;
+interface Refusal {
+  readonly why: string;
+  readonly response: Response;
+}
+
+type Pending = Result.Result<void, Refusal>;
 
 const deciderOf = (actor: Actor): Decider => ({
   _tag: "User",
@@ -53,25 +58,45 @@ const deciderOf = (actor: Actor): Decider => ({
     actor._tag === "Device" ? Option.some(actor.deviceId) : Option.none(),
 });
 
-const alreadyAnswered = (): Response =>
-  refuse(
+const refusal = (status: number, why: string, message: string): Refusal => ({
+  why,
+  response: refuse(status, why, message),
+});
+
+const alreadyAnswered = (): Refusal =>
+  refusal(
     409,
     "already_answered",
     "This secret request is no longer waiting; nothing was stored."
   );
 
-const unknownRequest = (): Response =>
-  refuse(
+const unknownRequest = (): Refusal =>
+  refusal(
     404,
     "not_found",
     "This thread has no secret request with that id; nothing was stored."
   );
 
-const unreadableBody = (): Response =>
-  refuse(
+const unreadableBody = (): Refusal =>
+  refusal(
     400,
     "invalid_secret",
     `Send the secret as {"value": "..."}, at most ${String(SECRET_VALUE_MAX_LENGTH)} characters.`
+  );
+
+const refused = (
+  threadId: ThreadId,
+  approvalId: ApprovalId,
+  found: Refusal
+): Effect.Effect<Response> =>
+  Effect.logInfo("secret refused").pipe(
+    Effect.annotateLogs({
+      event: "secret.refused",
+      approvalId,
+      threadId,
+      why: found.why,
+    }),
+    Effect.as(found.response)
   );
 
 export const makeSecretRoutes = Effect.gen(function* () {
@@ -124,13 +149,19 @@ export const makeSecretRoutes = Effect.gen(function* () {
     threadId: ThreadId,
     approvalId: ApprovalId,
     value: Redacted.Redacted
-  ): RouteEffect =>
-    lock.withPermits(1)(
+  ): RouteEffect => {
+    const withdrawn = (found: Refusal) =>
+      Effect.andThen(
+        vault.removeRequestedSecret(approvalId),
+        refused(threadId, approvalId, found)
+      );
+
+    return lock.withPermits(1)(
       Effect.gen(function* () {
         const pending = yield* pendingFor(threadId, approvalId);
 
         if (Result.isFailure(pending)) {
-          return pending.failure;
+          return yield* refused(threadId, approvalId, pending.failure);
         }
 
         yield* vault.putRequestedSecret(approvalId, {
@@ -151,29 +182,19 @@ export const makeSecretRoutes = Effect.gen(function* () {
           ),
           Effect.as(json({ provided: true })),
           Effect.catchTags({
-            AlreadySettled: () =>
-              Effect.as(
-                vault.removeRequestedSecret(approvalId),
-                alreadyAnswered()
-              ),
-            ApprovalNotFound: () =>
-              Effect.as(
-                vault.removeRequestedSecret(approvalId),
-                unknownRequest()
-              ),
+            AlreadySettled: () => withdrawn(alreadyAnswered()),
+            ApprovalNotFound: () => withdrawn(unknownRequest()),
             InvalidDecision: (rejection) =>
-              Effect.as(
-                vault.removeRequestedSecret(approvalId),
-                refuse(
+              withdrawn(
+                refusal(
                   409,
                   rejection.reason,
                   "The brain refused this answer; nothing was stored."
                 )
               ),
             Forbidden: () =>
-              Effect.as(
-                vault.removeRequestedSecret(approvalId),
-                refuse(403, "forbidden", "This thread was not sent here.")
+              withdrawn(
+                refusal(403, "forbidden", "This thread was not sent here.")
               ),
           })
         );
@@ -198,6 +219,7 @@ export const makeSecretRoutes = Effect.gen(function* () {
         })
       )
     );
+  };
 
   const post = (
     request: Request,
@@ -216,7 +238,7 @@ export const makeSecretRoutes = Effect.gen(function* () {
           const body = yield* readBody(request, SecretBody);
 
           if (Option.isNone(body)) {
-            return unreadableBody();
+            return yield* refused(threadId, approvalId, unreadableBody());
           }
 
           return yield* provide(

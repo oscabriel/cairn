@@ -581,6 +581,7 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
           ),
           kind: "password",
           isDisabled: busy,
+          keepsOutOfPasswordManagers: true,
           hint: Option.some(SECRET_HINT),
         }),
       ],

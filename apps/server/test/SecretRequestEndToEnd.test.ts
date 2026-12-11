@@ -8,15 +8,7 @@ import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
 import { REQUEST_SECRET_TOOL } from "@cairn/harness/tools/SecretTools";
 import type { FauxResponseStep, Message } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  Cause,
-  Duration,
-  Effect,
-  Logger,
-  Option,
-  References,
-  Schema,
-} from "effect";
+import { Duration, Effect, Logger, Option, References, Schema } from "effect";
 
 import { SecretSweepInterval } from "../src/rim/SecretFilesLive.ts";
 import {
@@ -208,6 +200,26 @@ const storedApproval = (brain: Brain, approvalId: ApprovalId) =>
     })
   );
 
+const LogLine = Schema.fromJsonString(
+  Schema.Struct({
+    annotations: Schema.Record(Schema.String, Schema.Unknown),
+  })
+);
+
+const decodeLogLine = Schema.decodeUnknownOption(LogLine);
+
+const linesOf = (
+  logs: ReadonlyArray<string>,
+  event: string
+): ReadonlyArray<ReadonlyArray<unknown>> =>
+  logs.flatMap((line) =>
+    Option.toArray(decodeLogLine(line)).flatMap(({ annotations }) =>
+      annotations.event === event
+        ? [[annotations.why, annotations.approvalId, annotations.threadId]]
+        : []
+    )
+  );
+
 const secretPost = (
   brain: Brain,
   approvalId: ApprovalId,
@@ -238,10 +250,8 @@ describe("request_secret end to end", () => {
           Effect.provideService(
             Logger.CurrentLoggers,
             new Set([
-              Logger.make((options) => {
-                logs.push(
-                  `${String(options.message)} ${Cause.pretty(options.cause)}`
-                );
+              Logger.map(Logger.formatJson, (line) => {
+                logs.push(line);
               }),
             ])
           ),
@@ -368,6 +378,8 @@ describe("request_secret end to end", () => {
             "secret delivered to a file",
             "secret file removed",
           ].map((said) => logs.some((text) => text.includes(said))),
+          refusalLines: linesOf(logs, "secret.refused"),
+          removalLines: linesOf(logs, "secret.file_removed"),
           modelRequestsHoldingIt: JSON.stringify(requests).includes(SECRET),
           historyHoldsIt: JSON.stringify(history.body).includes(SECRET),
           detailHoldsIt: JSON.stringify(detail).includes(SECRET),
@@ -409,6 +421,11 @@ describe("request_secret end to end", () => {
           storesHoldingIt: [],
           logsHoldingIt: 0,
           lifecycleLines: [true, true, true],
+          refusalLines: [
+            ["invalid_secret", approvalId, ids.threadId],
+            ["already_answered", approvalId, ids.threadId],
+          ],
+          removalLines: [["run_ended", approvalId, ids.threadId]],
           modelRequestsHoldingIt: false,
           historyHoldsIt: false,
           detailHoldsIt: false,

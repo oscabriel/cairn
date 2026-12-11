@@ -153,28 +153,30 @@ describe("a requested secret in the credential vault", () => {
       }).pipe(Effect.scoped, Effect.provide(crypto))
   );
 
-  it.effect("drops only the secrets given before the cutoff", () =>
-    Effect.gen(function* () {
-      const dataDir = yield* tempDir;
-      const vault = yield* openVault({
-        dataDir,
-        masterKey: Redacted.make(MASTER_KEY),
-      });
+  it.effect(
+    "lists the requests it holds a secret for, and drops one on removal",
+    () =>
+      Effect.gen(function* () {
+        const dataDir = yield* tempDir;
+        const vault = yield* openVault({
+          dataDir,
+          masterKey: Redacted.make(MASTER_KEY),
+        });
 
-      yield* vault.putRequestedSecret(FIRST, secretOf("old value", 1000));
-      yield* vault.putRequestedSecret(SECOND, secretOf("new value", 5000));
+        yield* vault.putRequestedSecret(FIRST, secretOf("first value", 1000));
+        yield* vault.putRequestedSecret(SECOND, secretOf("second value", 5000));
 
-      const dropped = yield* vault.dropRequestedSecretsGivenBefore(
-        givenAt(5000)
-      );
+        const both = (yield* vault.requestedSecretIds).toSorted();
 
-      assert.deepStrictEqual(dropped, [FIRST]);
-      assert.strictEqual(valueOf(yield* vault.requestedSecret(FIRST)), "none");
-      assert.strictEqual(
-        valueOf(yield* vault.requestedSecret(SECOND)),
-        "new value"
-      );
-    }).pipe(Effect.scoped, Effect.provide(crypto))
+        yield* vault.removeRequestedSecret(FIRST);
+
+        assert.deepStrictEqual(both, [FIRST, SECOND]);
+        assert.deepStrictEqual(yield* vault.requestedSecretIds, [SECOND]);
+        assert.strictEqual(
+          valueOf(yield* vault.requestedSecret(FIRST)),
+          "none"
+        );
+      }).pipe(Effect.scoped, Effect.provide(crypto))
   );
 
   it.effect(

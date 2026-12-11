@@ -47,6 +47,19 @@ export const secretsFolderOf = (dataDir: string): string =>
 
 export type SecretFileVerdict = "kept" | "run_ended" | "expired" | "orphaned";
 
+export type HeldSecretVerdict =
+  | "kept"
+  | "run_ended"
+  | "expired"
+  | "settled"
+  | "orphaned";
+
+interface FileVerdict {
+  readonly verdict: SecretFileVerdict;
+  readonly approvalId: Option.Option<ApprovalId>;
+  readonly threadId: Option.Option<ThreadId>;
+}
+
 export const runEndedSince = (
   run: RunState,
   writtenAt: DateTime.Utc
@@ -73,6 +86,29 @@ const providedSecret = (
     approval.answer,
     (answer) =>
       answer._tag === "secret_request" && answer.decision === "provided"
+  );
+
+const droppedLine = (
+  approvalId: ApprovalId,
+  threadId: ThreadId,
+  why: HeldSecretVerdict
+) =>
+  Effect.logInfo("unused secret dropped from the vault").pipe(
+    Effect.annotateLogs({
+      event: "secret.dropped",
+      approvalId,
+      threadId,
+      why,
+    })
+  );
+
+const guarded = <E>(part: string, effect: Effect.Effect<void, E>) =>
+  effect.pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("the secret sweep failed", cause).pipe(
+        Effect.annotateLogs({ part })
+      )
+    )
   );
 
 export const SecretFilesLive = Layer.effect(
@@ -129,12 +165,28 @@ export const SecretFilesLive = Layer.effect(
       yield* fs.rename(partial, file);
     });
 
-    const failed = (approvalId: ApprovalId) => () =>
-      new SecretDeliveryFailed({
-        approvalId,
-        message: `SecretFiles could not write the secret for approval ${approvalId} under ${folder}. Check that the brain may write there; the value stays in the vault for a retry.`,
-        retryable: true,
-      });
+    const dropAfterFailedDelivery = Effect.fnUntraced(function* (
+      approvalId: ApprovalId,
+      file: string
+    ) {
+      yield* vault.removeRequestedSecret(approvalId).pipe(
+        Effect.catchTags({
+          VaultError: (cause) =>
+            Effect.logWarning(
+              "secret vault drop after a failed delivery failed",
+              cause
+            ).pipe(Effect.annotateLogs({ approvalId })),
+        })
+      );
+      yield* fs.remove(`${file}.partial`, { force: true }).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            Effect.logWarning("secret partial file removal failed", cause).pipe(
+              Effect.annotateLogs({ approvalId })
+            ),
+        })
+      );
+    });
 
     const deliver = Effect.fn("SecretFiles.deliver")(function* (
       approvalId: ApprovalId,
@@ -163,7 +215,15 @@ export const SecretFilesLive = Layer.effect(
           }
 
           yield* writeOwnerOnly(file, stored.value.value);
-          yield* vault.removeRequestedSecret(approvalId);
+          yield* vault.removeRequestedSecret(approvalId).pipe(
+            Effect.catchTags({
+              VaultError: (cause) =>
+                Effect.logWarning(
+                  "secret vault drop after delivery failed",
+                  cause
+                ).pipe(Effect.annotateLogs({ approvalId, threadId })),
+            })
+          );
           yield* Effect.logInfo("secret delivered to a file").pipe(
             Effect.annotateLogs({
               event: "secret.delivered",
@@ -176,18 +236,16 @@ export const SecretFilesLive = Layer.effect(
         }).pipe(
           Effect.catchTags({
             PlatformError: (cause) =>
-              Effect.fail(failed(approvalId)()).pipe(
-                Effect.tapError(() =>
-                  Effect.logWarning("secret file write failed", cause).pipe(
-                    Effect.annotateLogs({ approvalId })
-                  )
-                )
-              ),
-            VaultError: (cause) =>
-              Effect.fail(failed(approvalId)()).pipe(
-                Effect.tapError(() =>
-                  Effect.logWarning("secret vault read failed", cause).pipe(
-                    Effect.annotateLogs({ approvalId })
+              Effect.logWarning("secret file write failed", cause).pipe(
+                Effect.annotateLogs({ approvalId, threadId }),
+                Effect.andThen(dropAfterFailedDelivery(approvalId, file)),
+                Effect.andThen(
+                  Effect.fail(
+                    new SecretDeliveryFailed({
+                      approvalId,
+                      message: `SecretFiles could not write the secret for approval ${approvalId} under ${folder}, so the brain dropped the value. Check that the brain may write there, then ask for the secret again.`,
+                      retryable: true,
+                    })
                   )
                 )
               ),
@@ -205,9 +263,14 @@ export const SecretFilesLive = Layer.effect(
         DateTime.make
       );
       const approvalId = decodeApprovalId(name);
+      const unbound = (verdict: SecretFileVerdict): FileVerdict => ({
+        verdict,
+        approvalId,
+        threadId: Option.none(),
+      });
 
       if (Option.isNone(writtenAt) || Option.isNone(approvalId)) {
-        return "orphaned" satisfies SecretFileVerdict;
+        return unbound("orphaned");
       }
 
       if (
@@ -216,21 +279,57 @@ export const SecretFilesLive = Layer.effect(
           DateTime.subtractDuration(now, SECRET_MAX_AGE)
         )
       ) {
-        return "expired" satisfies SecretFileVerdict;
+        return unbound("expired");
       }
 
       const approval = yield* approvalOf(approvalId.value);
 
       if (Option.isNone(approval)) {
-        return "orphaned" satisfies SecretFileVerdict;
+        return unbound("orphaned");
       }
 
-      const run = yield* runOf(approval.value.threadId);
+      const { threadId } = approval.value;
+      const run = yield* runOf(threadId);
+
+      return {
+        verdict: Option.match(run, {
+          onNone: (): SecretFileVerdict => "orphaned",
+          onSome: (found): SecretFileVerdict =>
+            runEndedSince(found, writtenAt.value) ? "run_ended" : "kept",
+        }),
+        approvalId,
+        threadId: Option.some(threadId),
+      } satisfies FileVerdict;
+    });
+
+    const heldVerdictOf = Effect.fnUntraced(function* (
+      approvalId: ApprovalId,
+      threadId: ThreadId
+    ) {
+      const approval = yield* approvalOf(approvalId);
+
+      if (
+        Option.isNone(approval) ||
+        approval.value.kind !== "secret_request" ||
+        approval.value.threadId !== threadId
+      ) {
+        return "orphaned" satisfies HeldSecretVerdict;
+      }
+
+      if (approval.value.status === "pending") {
+        return "kept" satisfies HeldSecretVerdict;
+      }
+
+      if (!providedSecret(approval.value, threadId)) {
+        return "settled" satisfies HeldSecretVerdict;
+      }
+
+      const run = yield* runOf(threadId);
 
       return Option.match(run, {
-        onNone: (): SecretFileVerdict => "orphaned",
-        onSome: (found): SecretFileVerdict =>
-          runEndedSince(found, writtenAt.value) ? "run_ended" : "kept",
+        onNone: (): HeldSecretVerdict => "orphaned",
+        onSome: (found): HeldSecretVerdict =>
+          found.activity === "working" ? "kept" : "run_ended",
       });
     });
 
@@ -246,9 +345,9 @@ export const SecretFilesLive = Layer.effect(
         names,
         (name) =>
           Effect.gen(function* () {
-            const verdict = yield* verdictOf(name, now);
+            const found = yield* verdictOf(name, now);
 
-            if (verdict === "kept") {
+            if (found.verdict === "kept") {
               return;
             }
 
@@ -256,8 +355,15 @@ export const SecretFilesLive = Layer.effect(
             yield* Effect.logInfo("secret file removed").pipe(
               Effect.annotateLogs({
                 event: "secret.file_removed",
-                file: name,
-                why: verdict,
+                why: found.verdict,
+                ...Option.match(found.approvalId, {
+                  onNone: () => ({ file: name }),
+                  onSome: (approvalId) => ({ approvalId }),
+                }),
+                ...Option.match(found.threadId, {
+                  onNone: () => ({}),
+                  onSome: (threadId) => ({ threadId }),
+                }),
               })
             );
           }),
@@ -267,31 +373,43 @@ export const SecretFilesLive = Layer.effect(
 
     const sweepVault = Effect.gen(function* () {
       const now = yield* DateTime.now;
-      const dropped = yield* vault.dropRequestedSecretsGivenBefore(
-        DateTime.subtractDuration(now, SECRET_MAX_AGE)
+      const held = yield* Effect.forEach(
+        yield* vault.requestedSecretIds,
+        (approvalId) =>
+          Effect.map(vault.requestedSecret(approvalId), (stored) =>
+            Option.map(stored, (secret) => ({ approvalId, secret }))
+          )
       );
 
       yield* Effect.forEach(
-        dropped,
-        (approvalId) =>
-          Effect.logInfo("unused secret dropped from the vault").pipe(
-            Effect.annotateLogs({ event: "secret.expired", approvalId })
-          ),
+        held.flatMap(Option.toArray),
+        ({ approvalId, secret }) =>
+          Effect.gen(function* () {
+            const verdict = DateTime.isLessThan(
+              secret.givenAt,
+              DateTime.subtractDuration(now, SECRET_MAX_AGE)
+            )
+              ? ("expired" satisfies HeldSecretVerdict)
+              : yield* heldVerdictOf(approvalId, secret.threadId);
+
+            if (verdict === "kept") {
+              return;
+            }
+
+            yield* vault.removeRequestedSecret(approvalId);
+            yield* droppedLine(approvalId, secret.threadId, verdict);
+          }),
         { discard: true }
       );
     });
 
     const sweep = lock.withPermits(1)(
-      Effect.all([sweepFiles, sweepVault], { discard: true })
+      Effect.all([guarded("files", sweepFiles), guarded("vault", sweepVault)], {
+        discard: true,
+      })
     );
 
-    yield* sweep.pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("the secret sweep failed", cause)
-      ),
-      Effect.repeat(Schedule.spaced(every)),
-      Effect.forkScoped
-    );
+    yield* sweep.pipe(Effect.repeat(Schedule.spaced(every)), Effect.forkScoped);
 
     return SecretFiles.of({ deliver });
   })

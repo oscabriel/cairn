@@ -30,6 +30,7 @@ export interface FieldConfig<Msg> {
   readonly hint: Option.Option<string>;
   readonly error: Option.Option<string>;
   readonly isDisabled: boolean;
+  readonly keepsOutOfPasswordManagers: boolean;
   readonly trailing: Option.Option<View.Input<Msg>>;
   readonly onInput: (value: string) => Msg;
 }
@@ -48,6 +49,7 @@ export const fieldDefaults = <Msg>(
   hint: Option.none(),
   error: Option.none(),
   isDisabled: false,
+  keepsOutOfPasswordManagers: false,
   trailing: Option.none(),
   onInput,
 });
@@ -57,6 +59,9 @@ const SHELL = classNames(
   FOCUS_WITHIN_RING,
   FEEDBACK_MOTION
 );
+
+const optedOut = (kept: boolean): string | undefined =>
+  kept ? "true" : undefined;
 
 const CONTROL = classNames(
   "h-8 min-w-0 flex-1 bg-transparent text-ink-1 outline-none placeholder:text-ink-3 disabled:cursor-not-allowed",
@@ -92,6 +97,22 @@ export const TextField = <Msg>(h: Html.H<Msg>, config: FieldConfig<Msg>) =>
                     .attr(
                       "placeholder",
                       Option.getOrUndefined(config.placeholder)
+                    )
+                    .attr(
+                      "autocomplete",
+                      config.keepsOutOfPasswordManagers ? "off" : undefined
+                    )
+                    .attr(
+                      "data-1p-ignore",
+                      optedOut(config.keepsOutOfPasswordManagers)
+                    )
+                    .attr(
+                      "data-lpignore",
+                      optedOut(config.keepsOutOfPasswordManagers)
+                    )
+                    .attr(
+                      "data-bwignore",
+                      optedOut(config.keepsOutOfPasswordManagers)
                     )
                 ),
                 props: { value: config.value },

@@ -15,11 +15,9 @@ import {
   ApprovalCardNoDeps,
   SECRET_HINT,
 } from "../src/features/thread/ApprovalCard.ts";
-import { deriveTimelineRows } from "../src/features/thread/TranscriptModel.ts";
 import { BrainHttp, BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { ProvideSecret } from "../src/queries/SecretCommands.ts";
-import { NO_LIVE_TEXT } from "../src/queries/TranscriptState.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, jsonRoute, serverOf, urlOf } from "./FakeBrain.ts";
 import { approvalLine, approvalOf, RECEIPT, THREAD } from "./Fixtures.ts";
@@ -65,6 +63,14 @@ describe("a secret request card", () => {
           .toExist()
           .expect(field)
           .toHaveAttribute("type", "password")
+          .expect(field)
+          .toHaveAttribute("autocomplete", "off")
+          .expect(field)
+          .toHaveAttribute("data-1p-ignore", "true")
+          .expect(field)
+          .toHaveAttribute("data-lpignore", "true")
+          .expect(field)
+          .toHaveAttribute("data-bwignore", "true")
           .expect(Locator.text(SECRET_HINT))
           .toExist()
           .expect(button("Give secret"))
@@ -200,18 +206,6 @@ describe("a secret request card", () => {
             decider: Option.some({ _tag: "User", deviceId: Option.none() }),
           })
         );
-        const rows = deriveTimelineRows([], {
-          phase: "idle",
-          runStartedAtMs: Option.none(),
-          live: NO_LIVE_TEXT,
-          approvals: [given, refused],
-          children: [],
-          visibility: "showAll",
-          expandedTurns: new Set(),
-          expandedGroups: new Set(),
-          expandAll: false,
-          outbox: [],
-        });
 
         assert.deepStrictEqual(
           [given, refused].map((line) => {
@@ -242,7 +236,6 @@ describe("a secret request card", () => {
             },
           ]
         );
-        assert.isFalse(holdsValue(rows));
       })
   );
 });

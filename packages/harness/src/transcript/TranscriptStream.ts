@@ -46,17 +46,19 @@ export const missedSince = (
   from: ResumePoint,
   policy: WindowPolicy = WINDOW_POLICY
 ): Option.Option<ReadonlyArray<TranscriptItem>> => {
-  if (entries[from.afterOffset]?.id !== from.afterEntryId) {
+  if (
+    entries[from.afterOffset]?.id !== from.afterEntryId ||
+    entries.some(
+      (entry) => entry.head !== undefined && entry.id > from.afterEntryId
+    )
+  ) {
     return Option.none();
   }
 
   const start = from.afterOffset + 1;
   const missed = entries.slice(start);
 
-  if (
-    missed.length > policy.maxEntries ||
-    missed.some((entry) => entry.head !== undefined)
-  ) {
+  if (missed.length > policy.maxEntries) {
     return Option.none();
   }
 

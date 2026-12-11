@@ -271,16 +271,19 @@ describe("resuming a transcript socket", () => {
       );
 
       const entries = yield* pi.readEntries(threadId);
-      const [start] = entries;
-      const marked = Option.match(Option.fromUndefinedOr(entries.at(-1)), {
+      const [start, kept] = entries;
+      const compacted = Option.match(Option.fromUndefinedOr(entries.at(-1)), {
         onNone: () => entries,
         onSome: (latest) => [
-          ...entries.slice(0, -1),
-          { ...latest, head: start?.id ?? latest.id },
+          { ...latest, id: latest.id + 1, head: kept?.id ?? latest.id },
+          ...entries.slice(1),
         ],
       });
 
-      assert.isTrue(Option.isNone(missedSince(marked, point)));
+      assert.isAbove(point.afterOffset, 0);
+      assert.strictEqual(compacted[point.afterOffset]?.id, point.afterEntryId);
+      assert.notStrictEqual(compacted[0]?.id, start?.id);
+      assert.isTrue(Option.isNone(missedSince(compacted, point)));
       assert.deepStrictEqual(
         [
           Option.map(

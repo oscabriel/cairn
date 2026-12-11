@@ -3,19 +3,26 @@ import path from "node:path";
 
 import { Thread } from "@cairn/domain/aggregates/Thread";
 import type { WorkflowRecord } from "@cairn/domain/aggregates/Workflow";
-import { ProjectId, ThreadId } from "@cairn/domain/Ids";
-import type { WorkflowId } from "@cairn/domain/Ids";
+import { ApprovalId, ProjectId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
 import { WORKFLOW_PLAN_TOOL } from "@cairn/domain/SubagentTools";
-import { NO_LIMIT_BUDGET, NOTHING_SPENT, Title } from "@cairn/domain/Types";
+import {
+  DisplayText,
+  NO_LIMIT_BUDGET,
+  NOTHING_SPENT,
+  ScriptHash,
+  Title,
+} from "@cairn/domain/Types";
 import type { ApprovalPayload, Workspace } from "@cairn/domain/Types";
 import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
 import { WorkflowStepsView } from "@cairn/domain/views/WorkflowStepsView";
+import type { WorkflowProposal } from "@cairn/harness/codemode/WorkflowPlanTool";
 import { ROLE_SECTION } from "@cairn/harness/context/RolePrompt";
 import type { FauxResponseStep, Message } from "@earendil-works/pi-ai";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 
+import { nodeCapOf } from "../src/rim/WorkflowProposerLive.ts";
 import {
   bearer,
   bootBrain,
@@ -246,6 +253,28 @@ const nodeBriefs = (log: ReadonlyArray<Seen>): ReadonlyArray<string> =>
         .filter((text) => text.includes("bed"))
     );
 
+const proposal = (
+  nodeCount: number,
+  unbounded: boolean,
+  maxNodes: Option.Option<number> = Option.none()
+): WorkflowProposal => ({
+  threadId: ThreadId.make("thr_cap"),
+  workflowId: WorkflowId.make("wf-cap"),
+  approvalId: ApprovalId.make("approval-cap"),
+  name: Title.make("Cap"),
+  description: DisplayText.make("Cap the nodes."),
+  scriptHash: ScriptHash.make("sha256-cap"),
+  args: Option.none(),
+  models: [],
+  maxNodes,
+  maxListMicros: Option.none(),
+  maxTokens: Option.none(),
+  callSites: [],
+  nodeCount,
+  unbounded,
+  estimate: { tokensLow: 0, tokensHigh: 0 },
+});
+
 describe("a workflow recipe", () => {
   it.live(
     "is dry-run onto its launch card with its args and call sites, starting no node, and runs with its args on Go",
@@ -336,7 +365,7 @@ describe("a workflow recipe", () => {
             sites: [[2, "Tidy", FAUX_MODEL, true, 1]],
             estimate: { tokensLow: 100_000, tokensHigh: 1_000_000 },
             nodeCap: 10,
-            args: { bed: "north" },
+            args: Option.some({ bed: "north" }),
           }),
           beforeGo: 0,
           finished: [["Tidy", "done"]],
@@ -345,4 +374,13 @@ describe("a workflow recipe", () => {
       }).pipe(Effect.scoped),
     RECIPE_LIMIT
   );
+
+  it("caps the nodes at the dry run's count, at least 10, and at 10 when the count depends on the data", () => {
+    expect([
+      nodeCapOf(proposal(3, false)),
+      nodeCapOf(proposal(24, false)),
+      nodeCapOf(proposal(1000, true)),
+      nodeCapOf(proposal(1000, true, Option.some(40))),
+    ]).toStrictEqual([10, 24, 10, 40]);
+  });
 });

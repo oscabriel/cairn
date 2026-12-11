@@ -180,7 +180,7 @@ _Avoid_: pipeline, DAG, job
 
 _Avoid_: launch brief, plan approval
 
-**Envelope**: What a workflow's launch approval grants its nodes: the script's hash, the models its nodes run on (and whether each may write), the permission modes, a node cap (the call's `max_nodes`, else the dry run's node count and at least 10) and a budget. It grants per model, to a node from any call site, not per call site. A node inside it gets its own brief, accepted with the envelope as decider in the commit that dispatches it; a node outside it (another model, a writer where the plan showed a reader, a wider mode, past the cap) raises its own brief card and waits for the user.
+**Envelope**: What a workflow's launch approval grants its nodes: the script's hash, the models its nodes run on (and whether each may write), the permission modes, a node cap (the call's `max_nodes`, else the dry run's node count and at least 10, or 10 when the count depends on the data) and a budget. It grants per model, to a node from any call site, not per call site. A node inside it gets its own brief, accepted with the envelope as decider in the commit that dispatches it; a node outside it (another model, a writer where the plan showed a reader, a wider mode, past the cap) raises its own brief card and waits for the user.
 
 _Avoid_: grant (in prose), allowance
 
@@ -202,9 +202,9 @@ _Avoid_: grant (in prose), allowance
 
 **Prelude**: The fixed JavaScript added to an approved workflow script that gives it `agent`, `parallel`, `pipeline`, `phase`, `log`, `budget`, `args`, `verify` and `approve` over the node tools. Its text is pinned by `PRELUDE_VERSION`.
 
-**Dry run**: Running a workflow script in its own sandbox with stub nodes, to build its launch card: the call sites, the node count and the estimate. Every `agent()` answers at once with a placeholder text, so it starts no thread, spends nothing and leaves no node; a script that throws is refused with its line, and the count stops at 1000 nodes, past which it depends on the data.
+**Dry run**: Running a workflow script in its own sandbox with stub nodes, to build its launch card: the call sites, the node count and the estimate. Every `agent()` answers at once with a placeholder text, so it starts no thread, spends nothing and leaves no node; a script that throws is refused with its line, a `pipeline()` stage or `parallel()` thunk too (a real run takes such a throw as a null answer), and the count stops at 1000 nodes, past which it depends on the data.
 
-**Call site**: One row of a launch card's table: a script `line:column` (where its `agent(` call starts) with its model, label (the first and last labels, as in Advisor 1 to Advisor 3, when its runs were labelled apart), phase, schema name, whether it may write, and how many times it may run at most.
+**Call site**: One row of a launch card's table: a script `line:column` (where its `agent(` call starts; a call through another name, such as `const ask = agent`, is placed where the sandbox reports it) with its model, label (the first and last labels, as in Advisor 1 to Advisor 3, when its runs were labelled apart), phase, schema name, whether it may write (or, for a model the envelope leaves out, that Go does not cover it and it asks on its own card), and how many times it may run at most.
 
 **Model spec**: What a `subagent_spawn` call, a brief, a workflow node, a recipe argument or a goal's model judge names to pick the model a child runs on: `provider/modelId`, with `:level` for a thinking level (`opencode-go/gpt-6-luna:high`). Naming none runs the child on its parent's model and level, else on the last used model. A named model is checked when the child is created (in the catalog, a usable credential, its provider neither failing nor past a spent plan window) and refused with the reason, never replaced. The `models` tool lists what a child can run on now, and a thread passes the exact spec it lists when the user names a model. A role name (`@worker`) is no model spec: the records that held one were migrated when roles were retired, and a new one is refused as not `provider/modelId`.
 

@@ -48,7 +48,11 @@ import {
   NO_ROLE_TEXT,
   UNBOUND_TEXT,
 } from "../tools/SubagentTools.ts";
-import { isRewrittenWorkflow, workflowSourceOf } from "./Prelude.ts";
+import {
+  isRewrittenWorkflow,
+  scriptHash,
+  workflowSourceOf,
+} from "./Prelude.ts";
 import type { WorkflowSource } from "./Prelude.ts";
 import { RecipeName, resolveRecipe } from "./Recipes.ts";
 import type { Recipe, RecipeNotFound } from "./Recipes.ts";
@@ -77,7 +81,7 @@ export const WorkflowProposal = Schema.Struct({
   name: Title,
   description: DisplayText,
   scriptHash: ScriptHash,
-  args: Schema.Json,
+  args: Schema.Option(Schema.Json),
   models: Schema.Array(EnvelopeModel),
   maxNodes: Schema.Option(NonNegativeInt),
   maxListMicros: Schema.Option(NonNegativeInt),
@@ -178,7 +182,7 @@ export const WorkflowPlanArgs = Schema.Struct({
       .check(Schema.isMinLength(1), Schema.isMaxLength(PLAN_MAX_MODELS))
       .annotate({
         description:
-          "Optional. The models the nodes may run on; a node runs on the first unless its agent() call names another listed one. Omit it to run every node on this thread's model.",
+          "Optional. The models the nodes may run on; a node runs on the first unless its agent() call names another listed one. Go does not cover a node on a model left out of this list, such as a recipe's advisor or judge model: it asks the user on its own card. Omit it to run every node on this thread's model.",
       })
   ),
   max_nodes: Schema.optionalKey(
@@ -186,7 +190,7 @@ export const WorkflowPlanArgs = Schema.Struct({
       Schema.isBetween({ minimum: 1, maximum: PLAN_MAX_NODES })
     ).annotate({
       description:
-        "Optional. The most nodes the script may start, shown on the launch card; default 10.",
+        "Optional. The most nodes the script may start, shown on the launch card; default: the dry run's node count, at least 10, or 10 when the count depends on the data.",
     })
   ),
   max_usd: Schema.optionalKey(
@@ -222,7 +226,7 @@ export const PLAN_DESCRIPTION = [
   "Propose a workflow script, or a saved recipe by name, and wait for the user's answer before running it.",
   "A workflow fans work out to workflow nodes from code: the script starts with `export const meta = { name: ... };` and then calls agent(prompt, { label, phase, model }), verify(result, { claim }), parallel([...thunks]), pipeline(items, ...stages), phase(title), log(text), approve({ summary }) and reads budget and args.",
   "agent() resolves with the node's answer, or null when the node was refused, stopped or failed, so handle null.",
-  "Cairn first dry-runs the script with every agent() answering at once with a placeholder text, so a script must not fail on a placeholder answer; a script that throws in the dry run is refused with its line.",
+  "Cairn first dry-runs the script with every agent() answering at once with a placeholder text, so a script must not fail on a placeholder answer; a script that throws in the dry run, in a pipeline() stage and a parallel() thunk too, is refused with its line.",
   "The user sees a launch card with the dry run's call sites, node count and estimate, the node cap and the budget. On Go, call codemode at once, in this same run, with exactly the same script (for a recipe, the script the answer gives): any change needs a new proposal, and the approval lapses when this run ends.",
   "Run on 1 first runs it with pipeline() taking only its first item. Send back comes with notes: propose a revised script. Decline ends it.",
 ].join(" ");
@@ -264,6 +268,9 @@ export const RUN_ON_ONE_RECIPE_TEXT = (
   recipe: Recipe
 ) =>
   `Go on one item: workflow ${workflowId} (${name}) is approved to run with pipeline() taking only its first item. Now call codemode with exactly this script, unchanged, in this run. To run on all items afterwards, propose it again.${recipeScriptText(recipe)}`;
+
+export const RECIPE_CHANGED_TEXT = (name: string, recipe: Recipe) =>
+  `The user approved workflow ${name}, but recipe ${recipe.name} changed after it was proposed, so its script no longer matches the approved one. Do not run anything; propose it again.`;
 
 export const RECIPE_GONE_TEXT = (name: string, missing: RecipeNotFound) =>
   `The user approved workflow ${name}, but its recipe can no longer be read: ${missing.message} Do not run anything; propose it again.`;
@@ -413,7 +420,7 @@ export const proposalOf = (
   args: WorkflowPlanArgs,
   threadId: ThreadId,
   taskId: TaskId,
-  scriptHash: ScriptHash,
+  hash: ScriptHash,
   plan: DryRunPlan
 ): WorkflowProposal => ({
   threadId,
@@ -421,8 +428,8 @@ export const proposalOf = (
   approvalId: approvalIdOf(taskId),
   name: args.name,
   description: args.description,
-  scriptHash,
-  args: args.args ?? null,
+  scriptHash: hash,
+  args: Option.fromNullishOr(args.args),
   models: args.models ?? [],
   maxNodes: Option.fromUndefinedOr(args.max_nodes),
   maxListMicros: budgetMicros(Option.fromUndefinedOr(args.max_usd)),
@@ -480,14 +487,20 @@ const recipeOf = async (
   support: WorkflowPlanSupport,
   runner: DurableRunner,
   api: ToolExecutionApi,
+  threadId: ThreadId,
   name: RecipeName,
   context: ChordContext
 ): Promise<Result.Result<Recipe, RecipeNotFound>> => {
   const agent = await api.agent(context);
 
   return await runner.run(
-    Effect.result(
-      resolveRecipe(support.files, Option.fromUndefinedOr(agent.cwd), name)
+    resolveRecipe(support.files, Option.fromUndefinedOr(agent.cwd), name).pipe(
+      Effect.tapErrorTag("RecipeNotFound", (missing) =>
+        Effect.logInfo("workflow.recipe_refused").pipe(
+          Effect.annotateLogs({ threadId, recipe: missing.recipe })
+        )
+      ),
+      Effect.result
     ),
     context
   );
@@ -602,35 +615,50 @@ export const workflowPlanTool = (
     }
 
     const load = async (name: RecipeName) =>
-      await recipeOf(support, runner, api, name, context);
+      await recipeOf(support, runner, api, caller.success, name, context);
     const workflowId = workflowIdOf(api.taskId);
     const approvalId = approvalIdOf(api.taskId);
     const answer = await readLaunchAnswer(api, approvalId, context);
 
+    const requested = Option.fromUndefinedOr(
+      await api.memo<string>(PLAN_REQUESTED_MEMO, context)
+    );
+
     if (Option.isSome(answer)) {
       const recipe = await answeredRecipe(choice.value, answer.value, load);
 
-      return Result.match(recipe, {
-        onFailure: (missing) =>
-          errorResult(RECIPE_GONE_TEXT(plan.name, missing)),
-        onSuccess: (saved) =>
-          said(launchAnswerText(workflowId, plan.name, answer.value, saved), {
-            workflowId,
-            approvalId,
-            outcome: outcomeWord(answer.value),
-          }),
-      });
+      if (Result.isFailure(recipe)) {
+        return errorResult(RECIPE_GONE_TEXT(plan.name, recipe.failure));
+      }
+
+      const changed = Option.filter(recipe.success, (saved) =>
+        Option.exists(requested, (hash) => hash !== scriptHash(saved.source))
+      );
+
+      return Option.isSome(changed)
+        ? errorResult(RECIPE_CHANGED_TEXT(plan.name, changed.value))
+        : said(
+            launchAnswerText(
+              workflowId,
+              plan.name,
+              answer.value,
+              recipe.success
+            ),
+            {
+              workflowId,
+              approvalId,
+              outcome: outcomeWord(answer.value),
+            }
+          );
     }
 
-    const source = await workflowSourceFor(choice.value, load);
+    if (Option.isNone(requested)) {
+      const source = await workflowSourceFor(choice.value, load);
 
-    if (Result.isFailure(source)) {
-      return errorResult(source.failure);
-    }
+      if (Result.isFailure(source)) {
+        return errorResult(source.failure);
+      }
 
-    const requested = await api.memo<string>(PLAN_REQUESTED_MEMO, context);
-
-    if (requested === undefined) {
       const tried = await dryRun(
         support,
         runner,
@@ -661,7 +689,7 @@ export const workflowPlanTool = (
         return errorResult(refusal.value);
       }
 
-      await api.memo(PLAN_REQUESTED_MEMO, workflowId, context);
+      await api.memo(PLAN_REQUESTED_MEMO, source.success.hash, context);
     }
 
     return parkOnLaunch(approvalId);

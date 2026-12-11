@@ -60,24 +60,50 @@ const countText = (maxCount: Option.Option<number>): string =>
     onSome: (count) => (count === 1 ? "once" : `up to ${String(count)} times`),
   });
 
-export const callSiteText = (site: CallSite): string =>
+const coverText = (
+  site: CallSite,
+  models: ReadonlyArray<EnvelopeModel>
+): string => {
+  if (
+    Option.exists(site.model, (spec) =>
+      models.every((granted) => granted.spec !== spec)
+    )
+  ) {
+    return "not covered by Go; asks on its own card";
+  }
+
+  return site.write ? "may write" : "reads only";
+};
+
+export const callSiteText = (
+  site: CallSite,
+  models: ReadonlyArray<EnvelopeModel>
+): string =>
   [
     `line ${String(site.line)}:${String(site.column)}`,
     Option.getOrElse(site.model, () => "the first listed model"),
     ...Option.toArray(site.phase),
-    site.write ? "may write" : "reads only",
+    coverText(site, models),
     countText(site.maxCount),
   ].join(" · ");
 
-export const argsText = (args: Schema.Json): Option.Option<string> =>
-  args === null ||
-  (Predicate.isObject(args) &&
-    !Array.isArray(args) &&
-    Object.keys(args).length === 0)
-    ? Option.none()
-    : Option.some(JSON.stringify(args, null, 2));
+export const argsText = (
+  args: Option.Option<Schema.Json>
+): Option.Option<string> =>
+  Option.map(
+    Option.filter(
+      args,
+      (given) =>
+        !(
+          Predicate.isObject(given) &&
+          !Array.isArray(given) &&
+          Object.keys(given).length === 0
+        )
+    ),
+    (given) => JSON.stringify(given, null, 2)
+  );
 
-const callSites = <Msg>(h: Html.H<Msg>, sites: ReadonlyArray<CallSite>) =>
+const callSites = <Msg>(h: Html.H<Msg>, plan: LaunchPlan) =>
   h.div.class("flex min-w-0 flex-col gap-(--space-1-5)", TYPE.small).children(
     h.p.attr("aria-hidden", "true").class("text-ink-3").children("Call sites"),
     h.ul
@@ -86,7 +112,7 @@ const callSites = <Msg>(h: Html.H<Msg>, sites: ReadonlyArray<CallSite>) =>
         "flex flex-col gap-(--space-1-5) border-s border-stroke-1 ps-(--space-3)"
       )
       .children(
-        sites.map((site) =>
+        plan.callSites.map((site) =>
           h.li
             .key(
               `${String(site.line)}:${String(site.column)}:${Option.getOrElse(site.model, () => "")}`
@@ -98,7 +124,7 @@ const callSites = <Msg>(h: Html.H<Msg>, sites: ReadonlyArray<CallSite>) =>
                 .children(site.label),
               h.span
                 .class("break-words text-ink-3", MEASURED)
-                .children(callSiteText(site))
+                .children(callSiteText(site, plan.models))
             )
         )
       )
@@ -143,7 +169,7 @@ export const LaunchPlanLines = <Msg>(h: Html.H<Msg>, shown: LaunchShown) =>
         ["Go covers", coversText(plan)],
         ["Script", shown.scriptHash],
       ]),
-      callSites(h, plan.callSites),
+      callSites(h, plan),
       ...Option.toArray(
         Option.map(argsText(plan.args), (text) => argsFold(h, text))
       ),

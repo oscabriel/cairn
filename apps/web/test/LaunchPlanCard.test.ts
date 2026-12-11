@@ -36,12 +36,20 @@ const PLAN: LaunchPlan = {
       write: true,
       maxCount: Option.none(),
     }),
+    site({
+      line: 7,
+      column: 3,
+      model: Option.some(ModelSpec.make("faux/faux-9")),
+      label: "Judge",
+      phase: Option.none(),
+      maxCount: Option.some(1),
+    }),
   ],
   unbounded: false,
   estimate: { tokensLow: 600_000, tokensHigh: 6_000_000 },
   nodeCap: 10,
   models: [{ spec: FAUX, write: true }],
-  args: { beds: ["north", "south", "east"] },
+  args: Option.some({ beds: ["north", "south", "east"] }),
 };
 
 const launchWith = (plan: Option.Option<LaunchPlan>) => {
@@ -66,7 +74,7 @@ const launchWith = (plan: Option.Option<LaunchPlan>) => {
 
 describe("the launch card", () => {
   it.effect(
-    "shows the dry run's workflow name, node count, estimate, what Go covers, call sites and folded args",
+    "shows the dry run's workflow name, node count, estimate, what Go covers, call sites (one outside Go) and folded args",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(
@@ -87,7 +95,7 @@ describe("the launch card", () => {
           .expect(Locator.text("Up to 10 nodes on faux/faux-1 (may write)"))
           .toExist()
           .expect(HtmlLocator.role("listitem"))
-          .toHaveCount(2)
+          .toHaveCount(3)
           .expect(
             Locator.text(
               "line 4:12 · faux/faux-1 · Look · reads only · up to 3 times"
@@ -97,6 +105,12 @@ describe("the launch card", () => {
           .expect(
             Locator.text(
               "line 5:15 · faux/faux-1 · may write · as often as the data asks"
+            )
+          )
+          .toExist()
+          .expect(
+            Locator.text(
+              "line 7:3 · faux/faux-9 · not covered by Go; asks on its own card · once"
             )
           )
           .toExist()

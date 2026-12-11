@@ -609,7 +609,7 @@ export const LaunchPlan = Schema.Struct({
   estimate: WorkflowEstimate,
   nodeCap: PositiveInt,
   models: Schema.Array(EnvelopeModel),
-  args: Schema.Json,
+  args: Schema.OptionFromNullOr(Schema.Json),
 });
 
 export type LaunchPlan = typeof LaunchPlan.Type;

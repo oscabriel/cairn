@@ -11,6 +11,8 @@ import type { CodemodeResult, CodemodeTool } from "@earendil-works/pi-codemode";
 import { Effect, Option, Schema } from "effect";
 
 import {
+  DRY_RUN_FUNCTION,
+  DRY_RUN_SOURCE,
   NODE_AGENT,
   NODE_APPROVE,
   NODE_BUDGET,
@@ -125,6 +127,8 @@ const decodePlan = Schema.decodeUnknownEffect(DryRunPlan);
 
 const SITE = /^(?<line>\d+):(?<column>\d+)$/u;
 
+const MARKED_SITE = /^#(?<index>\d+)$/u;
+
 const FRAME = /codemode\.js:(?<line>\d+):(?<column>\d+)/gu;
 
 interface SiteGroup {
@@ -151,19 +155,7 @@ const labelOf = (call: AgentStubCall): string => {
   return clipped(text.trim());
 };
 
-const parsedSite = (site: string | null): Option.Option<SourcePosition> =>
-  Option.flatMap(Option.fromNullishOr(site), (text) =>
-    Option.map(Option.fromNullishOr(SITE.exec(text)?.groups), (groups) => ({
-      line: Number(groups.line),
-      column: Number(groups.column),
-    }))
-  );
-
 const lineCount = (source: string): number => source.split("\n").length;
-
-const AGENT_CALL = `${NODE_AGENT}(`;
-
-const CALL_LOOKBACK_LINES = 10;
 
 const offsetOf = (lines: ReadonlyArray<string>, at: SourcePosition): number =>
   lines
@@ -179,22 +171,334 @@ const positionAt = (source: string, offset: number): SourcePosition => {
   };
 };
 
-export const agentCallAt = (
-  source: string,
-  at: SourcePosition
-): SourcePosition => {
-  const found = source.lastIndexOf(
-    AGENT_CALL,
-    offsetOf(source.split("\n"), at)
-  );
+type TokenKind = "name" | "punct" | "literal";
 
-  if (found === -1) {
-    return at;
+interface Token {
+  readonly kind: TokenKind;
+  readonly text: string;
+  readonly start: number;
+}
+
+const NAME = /[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*/uy;
+
+const NUMBER = /\d[\w.]*/uy;
+
+const SPACE = /\s/u;
+
+const REGEX_AFTER_WORDS: ReadonlySet<string> = new Set([
+  "return",
+  "typeof",
+  "instanceof",
+  "in",
+  "of",
+  "new",
+  "delete",
+  "void",
+  "throw",
+  "case",
+  "do",
+  "else",
+  "yield",
+  "await",
+]);
+
+const quotedEnd = (source: string, from: number): number => {
+  const quote = source.charAt(from);
+  let at = from + 1;
+
+  while (at < source.length) {
+    const char = source.charAt(at);
+
+    if (char === "\\") {
+      at += 2;
+    } else if (char === quote || char === "\n") {
+      return at + 1;
+    } else {
+      at += 1;
+    }
   }
 
-  const call = positionAt(source, found);
+  return source.length;
+};
 
-  return call.line >= at.line - CALL_LOOKBACK_LINES ? call : at;
+const regexEnd = (source: string, from: number): Option.Option<number> => {
+  let at = from + 1;
+  let inClass = false;
+
+  while (at < source.length) {
+    const char = source.charAt(at);
+
+    if (char === "\n") {
+      return Option.none();
+    }
+
+    if (char === "\\") {
+      at += 2;
+    } else if (char === "[") {
+      inClass = true;
+      at += 1;
+    } else if (char === "]") {
+      inClass = false;
+      at += 1;
+    } else if (char === "/" && !inClass) {
+      NAME.lastIndex = at + 1;
+      return Option.some(at + 1 + (NAME.exec(source)?.[0].length ?? 0));
+    } else {
+      at += 1;
+    }
+  }
+
+  return Option.none();
+};
+
+const scriptTokens = (source: string): ReadonlyArray<Token> => {
+  const tokens: Array<Token> = [];
+  const braces: Array<"block" | "template"> = [];
+  let at = 0;
+
+  const push = (kind: TokenKind, start: number, end: number) => {
+    tokens.push({ kind, text: source.slice(start, end), start });
+    at = end;
+  };
+
+  const regexAllowed = (): boolean => {
+    const last = tokens.at(-1);
+
+    if (last === undefined) {
+      return true;
+    }
+
+    switch (last.kind) {
+      case "literal": {
+        return false;
+      }
+      case "name": {
+        return REGEX_AFTER_WORDS.has(last.text);
+      }
+      case "punct": {
+        return last.text !== ")" && last.text !== "]";
+      }
+      default: {
+        return last.kind satisfies never;
+      }
+    }
+  };
+
+  const templateText = (start: number) => {
+    let end = start;
+
+    while (end < source.length) {
+      const char = source.charAt(end);
+
+      if (char === "\\") {
+        end += 2;
+      } else if (char === "`") {
+        push("literal", start, end + 1);
+        return;
+      } else if (char === "$" && source.charAt(end + 1) === "{") {
+        push("literal", start, end);
+        braces.push("template");
+        push("punct", end, end + 2);
+        return;
+      } else {
+        end += 1;
+      }
+    }
+
+    push("literal", start, source.length);
+  };
+
+  while (at < source.length) {
+    const char = source.charAt(at);
+    const next = source.charAt(at + 1);
+
+    if (SPACE.test(char)) {
+      at += 1;
+    } else if (char === "/" && next === "/") {
+      const end = source.indexOf("\n", at);
+      at = end === -1 ? source.length : end;
+    } else if (char === "/" && next === "*") {
+      const end = source.indexOf("*/", at + 2);
+      at = end === -1 ? source.length : end + 2;
+    } else if (char === '"' || char === "'") {
+      push("literal", at, quotedEnd(source, at));
+    } else if (char === "`") {
+      templateText(at);
+    } else {
+      const regex =
+        char === "/" && regexAllowed() ? regexEnd(source, at) : Option.none();
+      NAME.lastIndex = at;
+      const name = NAME.exec(source);
+      NUMBER.lastIndex = at;
+      const number = NUMBER.exec(source);
+
+      if (Option.isSome(regex)) {
+        push("literal", at, regex.value);
+      } else if (name !== null) {
+        push("name", at, at + name[0].length);
+      } else if (number !== null) {
+        push("literal", at, at + number[0].length);
+      } else if (char === "}" && braces.pop() === "template") {
+        templateText(at);
+      } else {
+        if (char === "{") {
+          braces.push("block");
+        }
+
+        push("punct", at, at + 1);
+      }
+    }
+  }
+
+  return tokens;
+};
+
+const isPunct = (token: Token | undefined, text: string): boolean =>
+  token !== undefined && token.kind === "punct" && token.text === text;
+
+const closingParen = (
+  tokens: ReadonlyArray<Token>,
+  opening: number
+): number => {
+  let depth = 0;
+
+  for (let index = opening; index < tokens.length; index += 1) {
+    const token = tokens[index];
+
+    if (isPunct(token, "(")) {
+      depth += 1;
+    } else if (isPunct(token, ")")) {
+      depth -= 1;
+
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+
+  return tokens.length;
+};
+
+const isMemberName = (tokens: ReadonlyArray<Token>, index: number): boolean =>
+  isPunct(tokens[index - 1], ".") && !isPunct(tokens[index - 2], ".");
+
+const agentCallsOf = (source: string): ReadonlyArray<number> => {
+  const tokens = scriptTokens(source);
+
+  return tokens.flatMap((token, index) => {
+    const before = tokens[index - 1];
+
+    if (
+      token.kind !== "name" ||
+      token.text !== NODE_AGENT ||
+      !isPunct(tokens[index + 1], "(") ||
+      isMemberName(tokens, index) ||
+      (before?.kind === "name" && before.text === "function") ||
+      isPunct(tokens[closingParen(tokens, index + 1) + 1], "{")
+    ) {
+      return [];
+    }
+
+    return [token.start];
+  });
+};
+
+interface Insertion {
+  readonly at: number;
+  readonly length: number;
+}
+
+interface MarkedScript {
+  readonly script: WorkflowSource;
+  readonly calls: ReadonlyArray<SourcePosition>;
+  readonly insertions: ReadonlyArray<Insertion>;
+}
+
+const markedScript = (script: WorkflowSource): MarkedScript => {
+  const calls = agentCallsOf(script.source);
+  const insertions: Array<Insertion> = [];
+  const parts: Array<string> = [];
+  let copied = 0;
+
+  for (const [index, at] of calls.entries()) {
+    const opening = `${DRY_RUN_FUNCTION}("#${String(index)}", `;
+    const end = at + NODE_AGENT.length;
+
+    parts.push(script.source.slice(copied, at), opening, NODE_AGENT, ")");
+    insertions.push({ at, length: opening.length }, { at: end, length: 1 });
+    copied = end;
+  }
+  parts.push(script.source.slice(copied));
+
+  return {
+    script: { ...script, source: parts.join("") },
+    calls: calls.map((at) => positionAt(script.source, at)),
+    insertions,
+  };
+};
+
+const unmarkedOffset = (
+  insertions: ReadonlyArray<Insertion>,
+  offset: number
+): number => {
+  let shift = 0;
+
+  for (const insertion of insertions) {
+    const at = insertion.at + shift;
+
+    if (offset < at) {
+      break;
+    }
+
+    if (offset < at + insertion.length) {
+      return insertion.at;
+    }
+
+    shift += insertion.length;
+  }
+
+  return offset - shift;
+};
+
+const reportedPosition = (
+  source: WorkflowSource,
+  marked: MarkedScript,
+  reported: SourcePosition
+): SourcePosition => {
+  const inMarked = sourcePositionOf(
+    marked.script,
+    reported,
+    SANDBOX_WRAPPER_COLUMNS
+  );
+  const offset = offsetOf(marked.script.source.split("\n"), {
+    line: inMarked.line,
+    column: Math.max(1, inMarked.column),
+  });
+  const original = unmarkedOffset(marked.insertions, offset);
+
+  return positionAt(
+    source.source,
+    Math.min(source.source.length, Math.max(0, original))
+  );
+};
+
+const siteOfCall = (
+  source: WorkflowSource,
+  marked: MarkedScript,
+  site: string
+): Option.Option<SourcePosition> => {
+  const index = MARKED_SITE.exec(site)?.groups?.index;
+
+  if (index !== undefined) {
+    return Option.fromUndefinedOr(marked.calls[Number(index)]);
+  }
+
+  return Option.map(Option.fromUndefinedOr(SITE.exec(site)?.groups), (groups) =>
+    reportedPosition(source, marked, {
+      line: Number(groups.line),
+      column: Number(groups.column),
+    })
+  );
 };
 
 const failedLine = (
@@ -218,7 +522,7 @@ const failedLine = (
   return Option.none();
 };
 
-const makeRecorder = (input: DryRunInput) => {
+const makeRecorder = (input: DryRunInput, marked: MarkedScript) => {
   const groups = new Map<string, SiteGroup>();
   const stop = new AbortController();
   let nodes = 0;
@@ -242,7 +546,9 @@ const makeRecorder = (input: DryRunInput) => {
   };
 
   const record = (call: AgentStubCall): boolean => {
-    const at = parsedSite(call.site);
+    const at = Option.flatMap(Option.fromNullishOr(call.site), (site) =>
+      siteOfCall(input.script, marked, site)
+    );
 
     if (Option.isNone(at)) {
       unplaced = true;
@@ -250,10 +556,7 @@ const makeRecorder = (input: DryRunInput) => {
       return false;
     }
 
-    const position = agentCallAt(
-      input.script.source,
-      sourcePositionOf(input.script, at.value, SANDBOX_WRAPPER_COLUMNS)
-    );
+    const position = at.value;
     const model = Option.flatMap(
       Option.fromNullishOr(call.model),
       decodeModelSpec
@@ -474,14 +777,15 @@ const siteOf = (group: SiteGroup, capReached: boolean) => ({
 export const dryRunWorkflow = Effect.fn("WorkflowDryRun.run")(function* (
   input: DryRunInput
 ) {
-  const recorder = makeRecorder(input);
-  const code = rewriteScript(input.script, {
+  const marked = markedScript(input.script);
+  const recorder = makeRecorder(input, marked);
+  const code = `${rewriteScript(marked.script, {
     workflowId: DRY_RUN_WORKFLOW_ID,
     scriptHash: input.script.hash,
     args: input.args,
     budgetTokens: Option.getOrNull(input.budgetTokens),
     sample: null,
-  });
+  })}${DRY_RUN_SOURCE}`;
 
   const result = yield* Effect.acquireUseRelease(
     Effect.sync(

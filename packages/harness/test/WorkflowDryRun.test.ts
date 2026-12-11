@@ -289,6 +289,204 @@ await agent("Sum up.", { label: "Sum" });`;
   );
 });
 
+const columnOf = (text: string, line: number, needle: string): number =>
+  (text.split("\n")[line - 1] ?? "").indexOf(needle) + 1;
+
+const TEMPLATE_AFTER_CALL = `export const meta = { name: "templates" };
+phase("Survey");
+const survey = await agent("Survey the beds.", { label: "Survey" });
+phase("Verdict");
+const verdict = await agent(\`Judge the survey.
+Say what to plant first.\`, { label: "Verdict" });
+return [survey, verdict];`;
+
+const TEMPLATE_ALONE = `export const meta = { name: "template" };
+const verdict = await agent(\`Judge the beds.
+Say what to plant first.\`);
+return verdict;`;
+
+const TEMPLATE_ON_META = `export const meta = { name: "meta" }; const verdict = await agent(\`Judge the beds.
+Say what to plant first.\`);
+return verdict;`;
+
+const NESTED = `export const meta = { name: "nested" };
+const sum = await agent("Sum up: " + await agent("Find the beds", { label: "Find" }), { label: "Sum" });
+return sum;`;
+
+const LONG_CALL = `export const meta = { name: "long" };
+const long = await agent(
+  [
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+  ].join(" "),
+  { label: "Long" }
+);
+return long;`;
+
+const DECOYS = `export const meta = { name: "decoys" };
+/* agent("in a comment") */ log("agent( in a string"); const looked = await agent(\`Look at \${await agent("the north bed", { label: "North" })}\`, { label: "Look" });
+return looked;`;
+
+const STAGE_THROWS = `export const meta = { name: "stages" };
+const used = await pipeline(["a", "b"],
+  (bed) => agent("List the " + bed + " bed as JSON."),
+  (answer) => JSON.parse(answer),
+  (parsed) => agent("Use " + parsed.length + " plants.")
+);
+return used;`;
+
+const THUNK_THROWS = `export const meta = { name: "thunks" };
+const both = await parallel([
+  async () => JSON.parse(await agent("List the beds as JSON.")),
+]);
+return both;`;
+
+describe("a workflow's dry run places every call site", () => {
+  it.effect(
+    "keeps a template prompt after another call as its own site, with its own phase",
+    () =>
+      Effect.gen(function* () {
+        const plan = yield* dryRun(TEMPLATE_AFTER_CALL);
+
+        assert.deepStrictEqual(plan.sites, [
+          siteAt(3, columnOf(TEMPLATE_AFTER_CALL, 3, "agent("), {
+            label: "Survey",
+            phase: Option.some(Title.make("Survey")),
+          }),
+          siteAt(5, columnOf(TEMPLATE_AFTER_CALL, 5, "agent("), {
+            label: "Verdict",
+            phase: Option.some(Title.make("Verdict")),
+          }),
+        ]);
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "places a template prompt at its agent(, alone or on the meta line",
+    () =>
+      Effect.gen(function* () {
+        const alone = yield* dryRun(TEMPLATE_ALONE);
+        const onMeta = yield* dryRun(TEMPLATE_ON_META);
+
+        assert.deepStrictEqual(
+          [alone.sites, onMeta.sites],
+          [
+            [
+              siteAt(2, columnOf(TEMPLATE_ALONE, 2, "agent("), {
+                label: "Judge the beds.",
+              }),
+            ],
+            [
+              siteAt(1, columnOf(TEMPLATE_ON_META, 1, "agent("), {
+                label: "Judge the beds.",
+              }),
+            ],
+          ]
+        );
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "gives a nested call and its outer call a site each",
+    () =>
+      Effect.gen(function* () {
+        const plan = yield* dryRun(NESTED);
+
+        assert.deepStrictEqual(plan.sites, [
+          siteAt(2, columnOf(NESTED, 2, 'agent("Find'), { label: "Find" }),
+          siteAt(2, columnOf(NESTED, 2, "agent("), { label: "Sum" }),
+        ]);
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "places a call whose arguments run past ten lines at its agent(",
+    () =>
+      Effect.gen(function* () {
+        const plan = yield* dryRun(LONG_CALL);
+
+        assert.deepStrictEqual(plan.sites, [
+          siteAt(2, columnOf(LONG_CALL, 2, "agent("), { label: "Long" }),
+        ]);
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "passes over agent( in comments and strings, and finds a call inside a template",
+    () =>
+      Effect.gen(function* () {
+        const plan = yield* dryRun(DECOYS);
+
+        assert.deepStrictEqual(plan.sites, [
+          siteAt(2, columnOf(DECOYS, 2, 'agent("the north'), {
+            label: "North",
+          }),
+          siteAt(2, columnOf(DECOYS, 2, "agent(`"), { label: "Look" }),
+        ]);
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "places a call through another name on its line, inside the script",
+    () =>
+      Effect.gen(function* () {
+        const text = `export const meta = { name: "alias" }; const ask = agent; const first = await ask(\`Judge the beds.
+Say what to plant first.\`);
+const second = await ask("Check the verdict.");
+return [first, second];`;
+        const plan = yield* dryRun(text);
+
+        assert.deepStrictEqual(
+          plan.sites.map((site) => [
+            site.line,
+            site.column >= 1 &&
+              site.column <= (text.split("\n")[site.line - 1] ?? "").length,
+            site.label,
+          ]),
+          [
+            [1, true, "Judge the beds."],
+            [3, true, "Check the verdict."],
+          ]
+        );
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "refuses a pipeline() stage or a parallel() thunk that throws on the placeholder, at its line",
+    () =>
+      Effect.gen(function* () {
+        const stage = yield* Effect.flip(dryRun(STAGE_THROWS));
+        const thunk = yield* Effect.flip(dryRun(THUNK_THROWS));
+
+        assert.deepStrictEqual(
+          [stage.reason, stage.line, thunk.reason, thunk.line],
+          [
+            "script_failed",
+            Option.some(lineOf(STAGE_THROWS, "JSON.parse")),
+            "script_failed",
+            Option.some(lineOf(THUNK_THROWS, "JSON.parse")),
+          ]
+        );
+      }),
+    DRY_RUN_LIMIT
+  );
+});
+
 const PROJECT_RECIPE = `export const meta = { name: "tidy", description: "Tidy each bed." };
 const answer = await agent("Tidy the " + args.bed + " bed.", { label: "Tidy" });
 return answer;`;
@@ -472,7 +670,7 @@ describe("workflow_plan with a dry run", () => {
             binds,
           },
           {
-            args: { bed: "north" },
+            args: Option.some({ bed: "north" }),
             hash: sourceOf(PROJECT_RECIPE).hash,
             sites: [
               siteAt(2, agentColumnOn(PROJECT_RECIPE, 2), { label: "Tidy" }),
@@ -484,6 +682,54 @@ describe("workflow_plan with a dry run", () => {
         );
         assert.isTrue(answer.startsWith(`Go: workflow ${proposal.workflowId}`));
         assert.isTrue(answer.endsWith(PROJECT_RECIPE));
+      }).pipe(Effect.scoped),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "refuses to give a recipe on Go when its file changed after it was proposed",
+    () =>
+      Effect.gen(function* () {
+        const proposals = yield* recordingProposer;
+        const kit = yield* startKit({ proposer: proposals.layer });
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_dry_recipe_changed");
+
+        projectWith(kit.dir, { "tidy.js": PROJECT_RECIPE });
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses([
+          toolTurn([
+            [
+              WORKFLOW_PLAN_TOOL,
+              {
+                name: "Tidy",
+                description: "Tidy the north bed.",
+                recipe: "tidy",
+                args: { bed: "north" },
+              },
+            ],
+          ]),
+          textTurn("Answered."),
+        ]);
+        yield* submit(pi, threadId, "Tidy the north bed.");
+
+        const proposal = yield* Queue.take(proposals.seen);
+
+        projectWith(kit.dir, {
+          "tidy.js": PROJECT_RECIPE.replace("Tidy the ", "Weed the "),
+        });
+        yield* pi.signalApproval({
+          threadId,
+          approvalId: proposal.approvalId,
+          key: request("sig_dry_recipe_changed"),
+          signal: goOn("go"),
+        });
+        yield* pi.waitForIdle(threadId);
+
+        const answer = lastResult(yield* pi.readEntries(threadId));
+
+        assert.include(answer, "recipe tidy changed after it was proposed");
+        assert.notInclude(answer, "Weed the ");
       }).pipe(Effect.scoped),
     DRY_RUN_LIMIT
   );

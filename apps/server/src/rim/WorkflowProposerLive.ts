@@ -85,7 +85,12 @@ export const nodeCapOf = (proposal: WorkflowProposal): number =>
   Option.getOrElse(
     Option.filter(proposal.maxNodes, (cap) => cap > 0),
     () =>
-      Math.min(PLAN_MAX_NODES, Math.max(DEFAULT_MAX_NODES, proposal.nodeCount))
+      proposal.unbounded
+        ? DEFAULT_MAX_NODES
+        : Math.min(
+            PLAN_MAX_NODES,
+            Math.max(DEFAULT_MAX_NODES, proposal.nodeCount)
+          )
   );
 
 const refused = (
@@ -233,7 +238,7 @@ export const WorkflowProposerLive = Layer.effect(
                   approvalId: proposal.approvalId,
                   name: proposal.name,
                   description: proposal.description,
-                  args: Option.fromNullishOr(proposal.args),
+                  args: proposal.args,
                   envelope: {
                     scriptHash: proposal.scriptHash,
                     models,

@@ -73,13 +73,20 @@ export type PreludeBake = typeof PreludeBake.Type;
 
 export const SOURCE_END_FUNCTION = "__cairnSourceEnd";
 
+export const DRY_RUN_FUNCTION = "__cairnDryRun";
+
 export const PRELUDE_SOURCE = `${PRELUDE_MARK}${PRELUDE_VERSION};
 function __cairnSite() {
+  if (typeof ${DRY_RUN_FUNCTION} === "function" && ${DRY_RUN_FUNCTION}.site !== undefined) return ${DRY_RUN_FUNCTION}.site;
   var frames = String(new Error().stack || "").split("\\n");
   for (var i = 0; i < frames.length; i++) {
     var found = /codemode\\.js:(\\d+):(\\d+)\\)?$/.exec(frames[i]);
     if (found && Number(found[1]) <= ${SOURCE_END_FUNCTION}()) return found[1] + ":" + found[2];
   }
+  return null;
+}
+function __cairnStageFailed(error) {
+  if (typeof ${DRY_RUN_FUNCTION} === "function") throw error;
   return null;
 }
 function __cairnText(value) {
@@ -164,7 +171,7 @@ async function parallel(thunks) {
     try {
       return await thunk();
     } catch (error) {
-      return null;
+      return __cairnStageFailed(error);
     }
   }));
 }
@@ -178,7 +185,7 @@ async function pipeline(items) {
       try {
         value = await stages[s](value, item, index);
       } catch (error) {
-        return null;
+        return __cairnStageFailed(error);
       }
     }
     return value;
@@ -231,6 +238,18 @@ export const rewriteScript = (
 
   return `${before}${PRELUDE_OPENING}${body}\n});\n${PRELUDE_SOURCE}${sourceEnd(script.source)}${BAKE_OPENING}${baked}${BAKE_CLOSING}`;
 };
+
+export const DRY_RUN_SOURCE = `function ${DRY_RUN_FUNCTION}(site, call) {
+  return function () {
+    ${DRY_RUN_FUNCTION}.site = site;
+    try {
+      return call.apply(this, arguments);
+    } finally {
+      ${DRY_RUN_FUNCTION}.site = undefined;
+    }
+  };
+}
+`;
 
 export interface SourcePosition {
   readonly line: number;

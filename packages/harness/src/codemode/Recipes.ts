@@ -71,7 +71,7 @@ export const BUILT_IN_RECIPES: ReadonlyArray<Recipe> = [
 const builtInLook = `the built-in recipes (${BUILT_IN_RECIPES.map((recipe) => recipe.name).join(", ")})`;
 
 const leftOut = (file: string, why: string) =>
-  Effect.logWarning("project recipe left out").pipe(
+  Effect.logDebug("project recipe left out").pipe(
     Effect.annotateLogs({ event: "recipe_left_out", file, why }),
     Effect.as(Option.none<string>())
   );

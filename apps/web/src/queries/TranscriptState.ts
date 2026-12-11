@@ -2,7 +2,12 @@ import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { NonNegativeInt } from "@cairn/domain/Types";
 import { Match, Option, Schema } from "effect";
 
-import { LiveToolSlot, TranscriptItem } from "./TranscriptWire.ts";
+import {
+  EMPTY_QUEUE,
+  LiveToolSlot,
+  QueueState,
+  TranscriptItem,
+} from "./TranscriptWire.ts";
 import type {
   LiveDelta,
   TranscriptEvent,
@@ -51,6 +56,7 @@ export const TranscriptState = Schema.Struct({
   items: Schema.Array(TranscriptItem),
   live: LiveText,
   context: Schema.Option(ContextUsage),
+  queue: QueueState,
 });
 
 export type TranscriptState = typeof TranscriptState.Type;
@@ -80,6 +86,7 @@ export const emptyTranscript = (key: TranscriptKey): TranscriptState => ({
   items: [],
   live: NO_LIVE_TEXT,
   context: Option.none(),
+  queue: EMPTY_QUEUE,
 });
 
 export const transcriptKeyOf = (key: TranscriptKey): string =>
@@ -139,6 +146,7 @@ export const applySnapshot = (
     items: mergeItems(earlier, window.items),
     live: NO_LIVE_TEXT,
     context: Option.none(),
+    queue: EMPTY_QUEUE,
   };
 };
 
@@ -250,6 +258,7 @@ export const applyEvent = (
     Snapshot: ({ window }) => applySnapshot(state, window),
     Appended: ({ item }) => applyAppended(state, item),
     Live: ({ delta }) => applyLive(state, delta),
+    Queue: ({ held, items }) => ({ ...state, queue: { items, held } }),
   });
 
 export const applyEarlier = (

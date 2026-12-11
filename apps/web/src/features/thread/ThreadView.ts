@@ -79,6 +79,11 @@ import {
 } from "./ImageLightbox.ts";
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
+import {
+  queuePanelRows,
+  queuePanelView,
+  transcriptOutbox,
+} from "./QueuePanel.ts";
 import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
 import { RunBannerNoDeps } from "./RunBanner.ts";
 import { SidePanelNoDeps } from "./SidePanel.ts";
@@ -453,6 +458,17 @@ interface Derived {
   readonly rows: ReadonlyArray<TimelineRow>;
 }
 
+const phaseOf = (detail: Option.Option<ThreadDetail>): RunPhase =>
+  Option.match(
+    Option.flatMap(detail, ({ thread: state }) =>
+      state._tag === "Thread" ? Option.some(state) : Option.none()
+    ),
+    {
+      onNone: () => "other",
+      onSome: (shown) => PHASE[shown.run.activity],
+    }
+  );
+
 const deriveContext = (
   detail: Option.Option<ThreadDetail>,
   transcript: TranscriptState,
@@ -462,12 +478,10 @@ const deriveContext = (
   const thread = Option.flatMap(detail, ({ thread: state }) =>
     state._tag === "Thread" ? Option.some(state) : Option.none()
   );
+  const phase = phaseOf(detail);
 
   return {
-    phase: Option.match(thread, {
-      onNone: () => "other" as const,
-      onSome: (shown) => PHASE[shown.run.activity],
-    }),
+    phase,
     runStartedAtMs: Option.flatMap(thread, (shown) =>
       Option.map(shown.run.startedAt, DateTime.toEpochMillis)
     ),
@@ -484,7 +498,7 @@ const deriveContext = (
     expandedTurns: new Set(model.expandedTurns),
     expandedGroups: new Set(model.expandedGroups),
     expandAll,
-    outbox: model.outbox,
+    outbox: transcriptOutbox(model.outbox, transcript.queue, phase),
   };
 };
 
@@ -510,6 +524,7 @@ const derive = (
           model.expandedTurns,
           model.expandedGroups,
           model.outbox,
+          transcript.queue,
         ]
       ),
       model.lastVisitMs
@@ -827,6 +842,10 @@ const handleGotOutbox = ThreadViewDef.update(
     }
 
     const held = $.model.outbox.find((entry) => entry.requestId === requestId);
+
+    if (held === undefined && state === "accepted") {
+      return $.model;
+    }
 
     return $.evolve({
       outbox: [
@@ -1336,6 +1355,36 @@ const footerOf = (
             ),
   });
 
+const queuePanelOf = (
+  h: Html.H<ThreadViewMessage>,
+  model: ThreadViewModel,
+  transcript: Option.Option<TranscriptState>,
+  detail: Option.Option<ThreadDetail>
+) =>
+  Option.match(
+    Option.filter(
+      transcript,
+      () =>
+        !Option.exists(
+          detail,
+          ({ thread }) => thread._tag === "Thread" && thread.archived
+        )
+    ),
+    {
+      onNone: () => null,
+      onSome: (state) =>
+        queuePanelView(h, {
+          held: state.queue.held,
+          rows: queuePanelRows(
+            state.queue,
+            model.outbox,
+            parsedOf(state.items),
+            phaseOf(detail)
+          ),
+        }),
+    }
+  );
+
 export const toolOutputRevision = (
   output: Readonly<Record<string, string>>
 ): string => {
@@ -1682,6 +1731,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                     .class("px-(--space-4) text-tone-failed", TYPE.small)
                     .children(model.error.value)
               ),
+            h.div
+              .key("thread-queue")
+              .class("contents")
+              .children(queuePanelOf(h, model, transcriptState, detail)),
             h.div
               .key("thread-footer")
               .class("contents")

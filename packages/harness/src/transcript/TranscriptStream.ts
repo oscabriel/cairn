@@ -1,7 +1,8 @@
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Option, Schema, Sink, Stream } from "effect";
 
 import type { PiDurableError } from "../pi/Durable.ts";
+import { EMPTY_QUEUE, QueueState } from "./QueueState.ts";
 import { LiveDelta, TranscriptHub } from "./TranscriptHub.ts";
 import {
   historyOf,
@@ -18,6 +19,7 @@ export const TranscriptEvent = Schema.Union([
   Schema.TaggedStruct("Snapshot", { window: TranscriptWindow }),
   Schema.TaggedStruct("Appended", { item: TranscriptItem }),
   Schema.TaggedStruct("Live", { delta: LiveDelta }),
+  Schema.TaggedStruct("Queue", QueueState.fields),
   Schema.TaggedStruct("Heartbeat", {}),
 ]);
 
@@ -38,10 +40,20 @@ const liveEvent = (delta: LiveDelta): TranscriptEvent => ({
   delta,
 });
 
+const queueEvent = (queue: QueueState): TranscriptEvent => ({
+  _tag: "Queue",
+  items: queue.items,
+  held: queue.held,
+});
+
 interface Cursor {
   offset: number;
   lastEntryId: number;
+  queue: QueueState;
 }
+
+const queueAfterSnapshot = (cursor: Cursor): ReadonlyArray<TranscriptEvent> =>
+  cursor.queue.items.length === 0 ? [] : [queueEvent(cursor.queue)];
 
 export class TranscriptStream extends Context.Service<
   TranscriptStream,
@@ -82,7 +94,7 @@ export class TranscriptStream extends Context.Service<
         return historyOf(entries, request.beforeOffset, request.limit);
       });
 
-      const snapshotEvent = Effect.fnUntraced(function* (
+      const snapshotEvents = Effect.fnUntraced(function* (
         conversationId: ConversationId,
         cursor: Cursor
       ) {
@@ -91,23 +103,23 @@ export class TranscriptStream extends Context.Service<
         cursor.offset = entries.length;
         cursor.lastEntryId = entries.at(-1)?.id ?? cursor.lastEntryId;
 
-        return Option.some<TranscriptEvent>({
-          _tag: "Snapshot",
-          window: windowOf(entries, policy),
-        });
+        return [
+          { _tag: "Snapshot", window: windowOf(entries, policy) },
+          ...queueAfterSnapshot(cursor),
+        ] satisfies ReadonlyArray<TranscriptEvent>;
       });
 
-      const durableEvent = (
+      const durableEvents = (
         conversationId: ConversationId,
         cursor: Cursor,
         entry: EntryRecord
-      ): Effect.Effect<Option.Option<TranscriptEvent>, PiDurableError> => {
+      ): Effect.Effect<ReadonlyArray<TranscriptEvent>, PiDurableError> => {
         if (entry.id <= cursor.lastEntryId) {
-          return Effect.succeedNone;
+          return Effect.succeed([]);
         }
 
         if (entry.head !== undefined) {
-          return snapshotEvent(conversationId, cursor);
+          return snapshotEvents(conversationId, cursor);
         }
 
         const { offset } = cursor;
@@ -116,10 +128,12 @@ export class TranscriptStream extends Context.Service<
         cursor.lastEntryId = entry.id;
 
         return Effect.succeed(
-          Option.map(projectEntry(entry, offset), (item): TranscriptEvent => ({
-            _tag: "Appended",
-            item,
-          }))
+          Option.toArray(
+            Option.map(
+              projectEntry(entry, offset),
+              (item): TranscriptEvent => ({ _tag: "Appended", item })
+            )
+          )
         );
       };
 
@@ -128,29 +142,45 @@ export class TranscriptStream extends Context.Service<
           Effect.gen(function* () {
             const live = yield* hub.subscribe(conversationId);
             const appended = yield* source.appended(conversationId);
-            const cursor: Cursor = { offset: 0, lastEntryId: -1 };
-            const first = yield* snapshotEvent(conversationId, cursor);
+            const [queued, queueChanges] = yield* Stream.peel(
+              yield* source.queue(conversationId),
+              Sink.head()
+            );
+            const cursor: Cursor = {
+              offset: 0,
+              lastEntryId: -1,
+              queue: Option.getOrElse(queued, () => EMPTY_QUEUE),
+            };
+            const first = yield* snapshotEvents(conversationId, cursor);
             const tokens = yield* source.liveTokens(conversationId);
 
-            const durableEvents = appended.pipe(
+            const entryEvents = appended.pipe(
               Stream.mapEffect((entry) =>
-                durableEvent(conversationId, cursor, entry)
+                durableEvents(conversationId, cursor, entry)
               ),
-              Stream.flatMap((event) =>
-                Stream.fromIterable(Option.toArray(event))
-              )
+              Stream.flatMap((events) => Stream.fromIterable(events))
             );
 
             const liveEvents = Stream.merge(live, tokens.deltas).pipe(
               Stream.map(liveEvent)
             );
 
+            const queueEvents = queueChanges.pipe(
+              Stream.map((queue) => {
+                cursor.queue = queue;
+
+                return queueEvent(queue);
+              })
+            );
+
             return Stream.concat(
               Stream.fromIterable([
-                ...Option.toArray(first),
+                ...first,
                 ...tokens.caughtUp.map(liveEvent),
               ]),
-              Stream.merge(durableEvents, liveEvents)
+              Stream.mergeAll([entryEvents, liveEvents, queueEvents], {
+                concurrency: "unbounded",
+              })
             );
           })
         );

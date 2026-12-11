@@ -1378,10 +1378,14 @@ export const unsentOutbox = (
     const shown = entries.find(
       (entry) =>
         entry._tag === "User" &&
-        entry.entryId > held.afterEntryId &&
         !claimed.has(entry.entryId) &&
-        entry.text.trim() === held.text.trim() &&
-        sameAttachments(entry.attachments, held.attachments)
+        Option.match(entry.requestId, {
+          onSome: (requestId) => requestId === held.requestId,
+          onNone: () =>
+            entry.entryId > held.afterEntryId &&
+            entry.text.trim() === held.text.trim() &&
+            sameAttachments(entry.attachments, held.attachments),
+        })
     );
 
     if (shown === undefined) {

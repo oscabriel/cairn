@@ -141,6 +141,7 @@ import type {
 } from "./InboxQueue.ts";
 import { piConversationId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
+import { observeQueueState } from "./QueueObservation.ts";
 import { ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
 import type { ThreadDocState } from "./ThreadDoc.ts";
 import {
@@ -2313,7 +2314,8 @@ export class PiHarness extends Context.Service<
           );
         }),
         liveTokens: (conversationId) => pi.liveTokens(conversationId),
-        queue: (conversationId) => pi.observeQueue(conversationId),
+        queue: (conversationId) =>
+          observeQueueState(pi.harness, conversationId),
       })
     )
   );

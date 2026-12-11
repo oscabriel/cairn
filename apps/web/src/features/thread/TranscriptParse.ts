@@ -132,6 +132,7 @@ export type ParsedEntry =
       readonly _tag: "User";
       readonly key: string;
       readonly entryId: number;
+      readonly requestId: Option.Option<string>;
       readonly text: string;
       readonly images: ReadonlyArray<ImageRef>;
       readonly attachments: ReadonlyArray<AttachmentRef>;
@@ -272,6 +273,8 @@ const TextData = Schema.Struct({ text: Schema.String });
 
 const TypedData = Schema.Struct({ typed: Schema.String });
 
+const RequestData = Schema.Struct({ requestId: Schema.String });
+
 const AttachedData = Schema.Struct({
   attachments: Schema.Array(Schema.Unknown),
 });
@@ -300,6 +303,8 @@ const decodeNested = Schema.decodeUnknownOption(NestedCalls);
 const decodeTextData = Schema.decodeUnknownOption(TextData);
 
 const decodeTypedData = Schema.decodeUnknownOption(TypedData);
+
+const decodeRequestData = Schema.decodeUnknownOption(RequestData);
 
 const decodeHarnessNote = Schema.decodeUnknownOption(HarnessNote);
 
@@ -463,6 +468,10 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
       _tag: "User",
       key,
       entryId: item.entryId,
+      requestId: Option.map(
+        decodeRequestData(item.data),
+        (data) => data.requestId
+      ),
       text: Option.match(typed, {
         onNone: () => text,
         onSome: (shown) => shown.typed,

@@ -1,4 +1,4 @@
-import { NonNegativeInt } from "@cairn/domain/Types";
+import { AttachmentRef, NonNegativeInt } from "@cairn/domain/Types";
 import { Schema } from "effect";
 
 export const TranscriptRole = Schema.Literals([
@@ -79,10 +79,39 @@ export const LiveDelta = Schema.Union([
 
 export type LiveDelta = typeof LiveDelta.Type;
 
+export const QueuedFrom = Schema.Literals(["user", "brain", "note"]);
+
+export type QueuedFrom = typeof QueuedFrom.Type;
+
+export const QueuedMode = Schema.Literals(["steer", "followUp"]);
+
+export type QueuedMode = typeof QueuedMode.Type;
+
+export const QueuedRow = Schema.Struct({
+  submissionId: NonNegativeInt,
+  requestId: Schema.OptionFromNullOr(Schema.String),
+  mode: QueuedMode,
+  from: QueuedFrom,
+  text: Schema.String,
+  attachments: Schema.Array(AttachmentRef),
+});
+
+export type QueuedRow = typeof QueuedRow.Type;
+
+export const QueueState = Schema.Struct({
+  items: Schema.Array(QueuedRow),
+  held: Schema.Boolean,
+});
+
+export type QueueState = typeof QueueState.Type;
+
+export const EMPTY_QUEUE: QueueState = { items: [], held: false };
+
 export const TranscriptEvent = Schema.Union([
   Schema.TaggedStruct("Snapshot", { window: TranscriptWindow }),
   Schema.TaggedStruct("Appended", { item: TranscriptItem }),
   Schema.TaggedStruct("Live", { delta: LiveDelta }),
+  Schema.TaggedStruct("Queue", QueueState.fields),
 ]);
 
 export type TranscriptEvent = typeof TranscriptEvent.Type;

@@ -3,8 +3,8 @@ import { Context } from "effect";
 import type { Effect, Scope, Stream } from "effect";
 
 import type { PiDurableError } from "../pi/Durable.ts";
+import type { QueueState } from "./QueueState.ts";
 import type { LiveDelta } from "./TranscriptHub.ts";
-import type { QueuedRow } from "./TranscriptQueue.ts";
 
 export interface LiveJoin {
   readonly caughtUp: ReadonlyArray<LiveDelta>;
@@ -25,10 +25,6 @@ export class TranscriptSource extends Context.Service<
     ): Effect.Effect<LiveJoin, PiDurableError, Scope.Scope>;
     queue(
       conversationId: ConversationId
-    ): Effect.Effect<
-      Stream.Stream<ReadonlyArray<QueuedRow>>,
-      PiDurableError,
-      Scope.Scope
-    >;
+    ): Effect.Effect<Stream.Stream<QueueState>, PiDurableError, Scope.Scope>;
   }
 >()("cairn/harness/transcript/TranscriptSource") {}

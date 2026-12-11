@@ -1,3 +1,4 @@
+import { NonNegativeInt } from "@cairn/domain/Types";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
 import { Context, Effect, Layer, Option, Schema, Sink, Stream } from "effect";
 
@@ -6,6 +7,7 @@ import { EMPTY_QUEUE, QueueState } from "./QueueState.ts";
 import { LiveDelta, TranscriptHub } from "./TranscriptHub.ts";
 import {
   historyOf,
+  itemBytes,
   projectEntry,
   TranscriptItem,
   TranscriptWindow,
@@ -17,6 +19,10 @@ import { TranscriptSource } from "./TranscriptSource.ts";
 
 export const TranscriptEvent = Schema.Union([
   Schema.TaggedStruct("Snapshot", { window: TranscriptWindow }),
+  Schema.TaggedStruct("Batch", {
+    activeEntries: NonNegativeInt,
+    items: Schema.Array(TranscriptItem),
+  }),
   Schema.TaggedStruct("Appended", { item: TranscriptItem }),
   Schema.TaggedStruct("Live", { delta: LiveDelta }),
   Schema.TaggedStruct("Queue", QueueState.fields),
@@ -29,6 +35,38 @@ export interface HistoryRequest {
   readonly beforeOffset: number;
   readonly limit: number;
 }
+
+export interface ResumePoint {
+  readonly afterEntryId: number;
+  readonly afterOffset: number;
+}
+
+export const missedSince = (
+  entries: ReadonlyArray<EntryRecord>,
+  from: ResumePoint,
+  policy: WindowPolicy = WINDOW_POLICY
+): Option.Option<ReadonlyArray<TranscriptItem>> => {
+  if (entries[from.afterOffset]?.id !== from.afterEntryId) {
+    return Option.none();
+  }
+
+  const start = from.afterOffset + 1;
+  const missed = entries.slice(start);
+
+  if (
+    missed.length > policy.maxEntries ||
+    missed.some((entry) => entry.head !== undefined)
+  ) {
+    return Option.none();
+  }
+
+  const items = missed.flatMap((entry, index) =>
+    Option.toArray(projectEntry(entry, start + index))
+  );
+  const bytes = items.reduce((total, item) => total + itemBytes(item), 0);
+
+  return bytes > policy.maxBytes ? Option.none() : Option.some(items);
+};
 
 export class TranscriptPolicy extends Context.Reference<WindowPolicy>(
   "cairn/harness/transcript/TranscriptStream/TranscriptPolicy",
@@ -68,6 +106,10 @@ export class TranscriptStream extends Context.Service<
     stream(
       conversationId: ConversationId
     ): Stream.Stream<TranscriptEvent, PiDurableError>;
+    resume(
+      conversationId: ConversationId,
+      from: Option.Option<ResumePoint>
+    ): Stream.Stream<TranscriptEvent, PiDurableError>;
   }
 >()("cairn/harness/transcript/TranscriptStream") {
   static readonly layerNoDeps = Layer.effect(
@@ -94,20 +136,39 @@ export class TranscriptStream extends Context.Service<
         return historyOf(entries, request.beforeOffset, request.limit);
       });
 
-      const snapshotEvents = Effect.fnUntraced(function* (
+      const openingEvents = Effect.fnUntraced(function* (
         conversationId: ConversationId,
-        cursor: Cursor
+        cursor: Cursor,
+        from: Option.Option<ResumePoint>
       ) {
         const entries = yield* source.activeEntries(conversationId);
+        const missed = Option.flatMap(from, (point) =>
+          missedSince(entries, point, policy)
+        );
 
         cursor.offset = entries.length;
         cursor.lastEntryId = entries.at(-1)?.id ?? cursor.lastEntryId;
 
+        const opening = Option.match(missed, {
+          onNone: (): TranscriptEvent => ({
+            _tag: "Snapshot",
+            window: windowOf(entries, policy),
+          }),
+          onSome: (items): TranscriptEvent => ({
+            _tag: "Batch",
+            activeEntries: entries.length,
+            items,
+          }),
+        });
+
         return [
-          { _tag: "Snapshot", window: windowOf(entries, policy) },
+          opening,
           ...queueAfterSnapshot(cursor),
         ] satisfies ReadonlyArray<TranscriptEvent>;
       });
+
+      const snapshotEvents = (conversationId: ConversationId, cursor: Cursor) =>
+        openingEvents(conversationId, cursor, Option.none());
 
       const durableEvents = (
         conversationId: ConversationId,
@@ -137,7 +198,10 @@ export class TranscriptStream extends Context.Service<
         );
       };
 
-      const stream = (conversationId: ConversationId) =>
+      const resume = (
+        conversationId: ConversationId,
+        from: Option.Option<ResumePoint>
+      ) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const live = yield* hub.subscribe(conversationId);
@@ -151,7 +215,7 @@ export class TranscriptStream extends Context.Service<
               lastEntryId: -1,
               queue: Option.getOrElse(queued, () => EMPTY_QUEUE),
             };
-            const first = yield* snapshotEvents(conversationId, cursor);
+            const first = yield* openingEvents(conversationId, cursor, from);
             const tokens = yield* source.liveTokens(conversationId);
 
             const entryEvents = appended.pipe(
@@ -185,7 +249,10 @@ export class TranscriptStream extends Context.Service<
           })
         );
 
-      return TranscriptStream.of({ window, history, stream });
+      const stream = (conversationId: ConversationId) =>
+        resume(conversationId, Option.none());
+
+      return TranscriptStream.of({ window, history, stream, resume });
     })
   );
 }

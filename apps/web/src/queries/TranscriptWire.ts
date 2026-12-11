@@ -109,6 +109,10 @@ export const EMPTY_QUEUE: QueueState = { items: [], held: false };
 
 export const TranscriptEvent = Schema.Union([
   Schema.TaggedStruct("Snapshot", { window: TranscriptWindow }),
+  Schema.TaggedStruct("Batch", {
+    activeEntries: NonNegativeInt,
+    items: Schema.Array(TranscriptItem),
+  }),
   Schema.TaggedStruct("Appended", { item: TranscriptItem }),
   Schema.TaggedStruct("Live", { delta: LiveDelta }),
   Schema.TaggedStruct("Queue", QueueState.fields),

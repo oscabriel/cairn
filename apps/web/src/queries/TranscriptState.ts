@@ -199,6 +199,37 @@ export const applySnapshot = (
   };
 };
 
+export const applyBatch = (
+  state: TranscriptState,
+  activeEntries: number,
+  missed: ReadonlyArray<TranscriptItem>
+): TranscriptState => {
+  const items = mergeItems(state.items, missed);
+
+  return {
+    ...state,
+    activeEntries,
+    items,
+    live: NO_LIVE_TEXT,
+    context: Option.none(),
+    queue: EMPTY_QUEUE,
+    departed: departedAfter(state, EMPTY_QUEUE, items),
+  };
+};
+
+export interface ResumePoint {
+  readonly afterEntryId: number;
+  readonly afterOffset: number;
+}
+
+export const resumePointOf = (
+  state: TranscriptState
+): Option.Option<ResumePoint> =>
+  Option.map(Option.fromUndefinedOr(state.items.at(-1)), (item) => ({
+    afterEntryId: item.entryId,
+    afterOffset: item.offset,
+  }));
+
 const ToolResultCall = Schema.Array(
   Schema.Struct({ toolCallId: Schema.String })
 );
@@ -305,6 +336,8 @@ export const applyEvent = (
 ): TranscriptState =>
   Match.valueTags(event, {
     Snapshot: ({ window }) => applySnapshot(state, window),
+    Batch: ({ activeEntries, items }) =>
+      applyBatch(state, activeEntries, items),
     Appended: ({ item }) => applyAppended(state, item),
     Live: ({ delta }) => applyLive(state, delta),
     Queue: ({ held, items }) => ({

@@ -25,6 +25,7 @@ import {
   TranscriptEvent,
   TranscriptStream,
 } from "@cairn/harness/transcript/TranscriptStream";
+import type { ResumePoint } from "@cairn/harness/transcript/TranscriptStream";
 import {
   Context,
   DateTime,
@@ -187,6 +188,18 @@ const nonNegativeInt = (text: string): Option.Option<number> => {
     ? Option.some(value)
     : Option.none();
 };
+
+export const resumePointOf = (request: Request): Option.Option<ResumePoint> =>
+  Option.all({
+    afterEntryId: Option.flatMap(
+      queryOf(request, "afterEntryId"),
+      nonNegativeInt
+    ),
+    afterOffset: Option.flatMap(
+      queryOf(request, "afterOffset"),
+      nonNegativeInt
+    ),
+  });
 
 export const decodePathSegment = (raw: string): Option.Option<string> =>
   Option.liftThrowable(() => decodeURIComponent(raw))();
@@ -454,7 +467,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
                 Stream.as(HEARTBEAT)
               );
               const pump = Stream.merge(
-                transcripts.stream(conversationId),
+                transcripts.resume(conversationId, resumePointOf(request)),
                 beats,
                 { haltStrategy: "left" }
               ).pipe(

@@ -33,9 +33,10 @@ import {
   emptyTranscript,
   hasEarlier,
   hasLiveContent,
+  resumePointOf,
   TranscriptState,
 } from "./TranscriptState.ts";
-import type { TranscriptKey } from "./TranscriptState.ts";
+import type { ResumePoint, TranscriptKey } from "./TranscriptState.ts";
 import { HISTORY_PAGE_LIMIT, TranscriptFrame } from "./TranscriptWire.ts";
 
 export const REDIAL_BASE = Duration.seconds(1);
@@ -101,6 +102,21 @@ export const transcriptUrlOf = (
   socketUrlOf(
     `${target.baseUrl}/api/threads/${encodeURIComponent(key.threadId)}/transcript`
   );
+
+export const resumeUrlOf = (
+  target: BrainTarget,
+  key: TranscriptKey,
+  from: Option.Option<ResumePoint>
+): string => {
+  const url = new URL(transcriptUrlOf(target, key));
+
+  if (Option.isSome(from)) {
+    url.searchParams.set("afterEntryId", String(from.value.afterEntryId));
+    url.searchParams.set("afterOffset", String(from.value.afterOffset));
+  }
+
+  return url.toString();
+};
 
 interface Heard {
   readonly frames: number;
@@ -300,7 +316,9 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
               const next = applyEvent(state, event);
 
               return Effect.as(
-                event._tag === "Snapshot" ? Ref.set(synced, true) : Effect.void,
+                event._tag === "Snapshot" || event._tag === "Batch"
+                  ? Ref.set(synced, true)
+                  : Effect.void,
                 [next, [next]] as const
               );
             },
@@ -321,6 +339,9 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
               )
             );
             const cached = yield* cache.window(key);
+            const resumeFrom = yield* Ref.make(
+              Option.flatMap(cached, resumePointOf)
+            );
             const signals = yield* Queue.unbounded<TranscriptSignal>();
 
             yield* paging.listen(key, signals);
@@ -331,7 +352,9 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
               )
             ).pipe(Effect.provideContext(outer));
             const socket = yield* Socket.makeWebSocket(
-              transcriptUrlOf(target, key)
+              Effect.map(Ref.get(resumeFrom), (from) =>
+                resumeUrlOf(target, key, from)
+              )
             ).pipe(Effect.provideContext(sockets));
 
             const probes = yield* Queue.sliding<true>(1);
@@ -390,6 +413,9 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
                 Stream.mapAccumEffect(
                   () => Option.getOrElse(cached, () => emptyTranscript(key)),
                   step(target, synced)
+                ),
+                Stream.tap((state) =>
+                  Ref.set(resumeFrom, resumePointOf(state))
                 ),
                 Stream.tap(note)
               )

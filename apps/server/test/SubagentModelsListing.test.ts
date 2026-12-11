@@ -29,9 +29,17 @@ import { SubagentOperations } from "@cairn/harness/tools/SubagentTools";
 import type { SpawnSubagentRequest } from "@cairn/harness/tools/SubagentTools";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
-import { Context, DateTime, Duration, Effect, Layer, Option } from "effect";
+import {
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+} from "effect";
 
-import { brainServer } from "../src/BrainServer.ts";
+import { BrainServer, brainServer } from "../src/BrainServer.ts";
 import { DomainAccess } from "../src/model/DomainAccess.ts";
 import { SubagentOperationsLive } from "../src/rim/SubagentOperationsLive.ts";
 import { eventually, FAUX_MODEL } from "./EndToEndKit.ts";
@@ -70,6 +78,7 @@ const boot = Effect.fnUntraced(function* () {
     dir,
     access: Context.get(context, DomainAccess),
     pi: Context.get(context, PiHarness),
+    vault: Context.get(context, BrainServer).vault,
     ops,
   };
 });
@@ -212,7 +221,7 @@ describe("SubagentOperationsLive.listModels", () => {
           unavailable: listing.unavailable,
         }).toStrictEqual({
           specs: [STUB],
-          levels: [["off", "low", "medium", "high"]],
+          levels: [["off", "minimal", "low", "medium", "high", "xhigh", "max"]],
           unavailable: [
             {
               provider: "ollama",
@@ -227,15 +236,15 @@ describe("SubagentOperationsLive.listModels", () => {
               resetsAt: Option.some(resetsAt),
             },
             {
-              provider: "openrouter",
-              label: "Router",
-              reason: "not_connected",
-              resetsAt: Option.none(),
-            },
-            {
               provider: "anthropic",
               label: "Keyless",
               reason: "no_credential",
+              resetsAt: Option.none(),
+            },
+            {
+              provider: "openrouter",
+              label: "Router",
+              reason: "not_connected",
               resetsAt: Option.none(),
             },
           ],
@@ -330,11 +339,23 @@ describe("SubagentOperationsLive.spawn", () => {
         const world = yield* boot();
 
         yield* connect(world, DESK);
-        yield* providerCount(world, 1);
+        yield* connect(world, {
+          accountId: "acct-go",
+          provider: "opencode-go",
+          label: "Go plan",
+          health: "ok",
+          models: ["opencode-go/kimi-k3"],
+        });
+        yield* world.vault.setProvider(AccountId.make("acct-go"), {
+          _tag: "ApiKey",
+          key: Redacted.make("sk-go-0123456789abcdef"),
+        });
+        yield* providerCount(world, 2);
         yield* launchParent(world);
 
-        const unsupported = yield* refusalOf(world, `${STUB}:max`);
-        const supported = yield* refusalOf(world, `${STUB}:high`);
+        const unsupported = yield* refusalOf(world, "opencode-go/kimi-k3:high");
+        const own = yield* refusalOf(world, "opencode-go/kimi-k3:max");
+        const mapped = yield* refusalOf(world, `${STUB}:max`);
         const unresolved = yield* refusalOf(world, `${FAUX_MODEL}:xhigh`);
 
         expect({
@@ -347,16 +368,18 @@ describe("SubagentOperationsLive.spawn", () => {
                   levels: unsupported.levels,
                 }
               : {},
-          supported: supported._tag,
+          own: own._tag,
+          mapped: mapped._tag,
           unresolved: unresolved._tag,
         }).toStrictEqual({
           unsupported: "SubagentLevelUnsupported",
           refused: {
-            model: `${STUB}:max`,
-            level: "max",
-            levels: ["off", "low", "medium", "high"],
+            model: "opencode-go/kimi-k3:high",
+            level: "high",
+            levels: ["max"],
           },
-          supported: "SubagentWorktreeUnavailable",
+          own: "SubagentWorktreeUnavailable",
+          mapped: "SubagentWorktreeUnavailable",
           unresolved: "SubagentWorktreeUnavailable",
         });
       }).pipe(Effect.scoped),

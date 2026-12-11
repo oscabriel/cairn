@@ -74,6 +74,7 @@ import type {
 } from "@cairn/harness/pi/PiHarness";
 import { piSubmissionId } from "@cairn/harness/pi/PiIds";
 import { ProviderRegistry } from "@cairn/harness/providers/ProviderRegistry";
+import { thinkingLevelsOf } from "@cairn/harness/providers/ThinkingLevels";
 import { isSentByParent } from "@cairn/harness/tools/SubagentQueue";
 import type {
   QueuedMessage,
@@ -111,7 +112,6 @@ import type {
   SubagentOperation,
   SubagentOutput,
   SubagentSummary,
-  UnavailableProvider,
 } from "@cairn/harness/tools/SubagentTools";
 import type { QueuedRow } from "@cairn/harness/transcript/TranscriptQueue";
 import {
@@ -128,19 +128,12 @@ import { ChildProcessSpawner } from "effect/process";
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { firstLine, git, gitOk } from "../ports/Git.ts";
 import { HarnessAccess } from "./HarnessAccess.ts";
-import { providerStandingOf } from "./ProviderStanding.ts";
+import { providerStandingOf, unblockedLinesOf } from "./ProviderStanding.ts";
 import type { ConnectedLine } from "./ProviderStanding.ts";
 
 export const RUN_CATCH_UP = Duration.seconds(5);
 
 const RUN_CATCH_UP_POLL = Schedule.spaced(Duration.millis(50));
-
-export const MODEL_THINKING_LEVELS: ReadonlyArray<ThinkingLevel> = [
-  "off",
-  "low",
-  "medium",
-  "high",
-];
 
 const decodeBranch = Schema.decodeUnknownOption(BranchName);
 
@@ -522,11 +515,7 @@ export const SubagentOperationsLive = Layer.effect(
 
     const knownLevelsOf = (spec: ModelSpec) =>
       registry.resolve(spec).pipe(
-        Effect.map((resolved) =>
-          Option.some<ReadonlyArray<ThinkingLevel>>(
-            resolved.model.reasoning ? MODEL_THINKING_LEVELS : []
-          )
-        ),
+        Effect.map((resolved) => Option.some(thinkingLevelsOf(resolved.model))),
         Effect.orElseSucceed(() => Option.none<ReadonlyArray<ThinkingLevel>>())
       );
 
@@ -1461,22 +1450,21 @@ export const SubagentOperationsLive = Layer.effect(
         );
         const settings = yield* brainSettings;
         const caller = recordOf(yield* threadState(callerThreadId));
-        const standing = providerStandingOf(
-          Option.match(view, {
-            onNone: (): ReadonlyArray<ProviderLine> => [],
-            onSome: (found) => found.providers,
-          }),
-          yield* DateTime.now
-        );
-        const uncredentialed = yield* Effect.filter(
-          standing.open,
+        const lines = Option.match(view, {
+          onNone: (): ReadonlyArray<ProviderLine> => [],
+          onSome: (found) => found.providers,
+        });
+        const now = yield* DateTime.now;
+        const keyless = yield* Effect.filter(
+          unblockedLinesOf(lines, now),
           lacksCredential
         );
-        const local = localModelsOf(
-          standing.open
-            .filter((entry) => !uncredentialed.includes(entry))
-            .map((entry) => entry.line)
+        const standing = providerStandingOf(
+          lines,
+          now,
+          keyless.map((entry) => entry.line.accountId)
         );
+        const local = localModelsOf(standing.open.map((entry) => entry.line));
         const favorites = settings.favoriteModels;
         const localChoices = yield* Effect.forEach(local, (model) =>
           Effect.map(levelsOf(model.spec), (thinkingLevels): ModelChoice => ({
@@ -1499,15 +1487,7 @@ export const SubagentOperationsLive = Layer.effect(
           models: [...localChoices, ...peerChoices.flatMap(Option.toArray)],
           currentModel: Option.flatMap(caller, (thread) => thread.model),
           lastUsedModel: settings.lastUsedModel,
-          unavailable: [
-            ...standing.unavailable,
-            ...uncredentialed.map(({ account }): UnavailableProvider => ({
-              provider: account.provider,
-              label: account.label,
-              reason: "no_credential",
-              resetsAt: Option.none(),
-            })),
-          ],
+          unavailable: standing.unavailable,
         } satisfies ModelListing;
       }
     );

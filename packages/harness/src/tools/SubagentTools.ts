@@ -712,7 +712,7 @@ export const ReportArgs = Schema.Struct({
 export type ReportArgs = typeof ReportArgs.Type;
 
 export const MODELS_DESCRIPTION =
-  "List the models a subagent can run on now, as exact specs to pass as model to subagent_spawn, with favorites marked and this thread's own model named: at most eight a provider besides favorites, this thread's model and the last used one, so pass filter to find any other. It also names the connected providers that cannot run a subagent now, and why. Call it when the user names a model or a family of models, and pass the spec it lists exactly. If nothing matches, tell the user; never substitute another model.";
+  "List the models a subagent can run on now, as exact specs to pass as model to subagent_spawn, with favorites marked and this thread's own model named: at most eight a provider besides favorites, this thread's model and the last used one, so pass filter to find any other. It also names the providers that cannot run a subagent now, and why. Call it when the user names a model or a family of models, and pass the spec it lists exactly. If nothing matches, tell the user; never substitute another model.";
 
 export const SPAWN_DESCRIPTION =
   "Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status.";

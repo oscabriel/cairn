@@ -189,7 +189,7 @@ describe("the models listing's unavailable providers", () => {
       ],
     });
     const notAvailable = [
-      "Not available now; a subagent cannot run on these providers until the user fixes them:",
+      "Not available now; a subagent cannot run on these providers, for the reason given:",
       "- Work key (anthropic): its last check failed.",
       "- Go plan (opencode-go): its plan's usage window is spent until 2026-12-10 14:30 UTC.",
       "- Router (openrouter): it has no usable credential.",

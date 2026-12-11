@@ -103,7 +103,7 @@ export const unavailableProviderLines = (
   providers.length === 0
     ? []
     : [
-        "Not available now; a subagent cannot run on these providers until the user fixes them:",
+        "Not available now; a subagent cannot run on these providers, for the reason given:",
         ...providers.map(
           (provider) =>
             `- ${provider.label} (${provider.provider}): ${PROVIDER_UNAVAILABLE_WORDS[provider.reason]}${resetText(provider)}.`

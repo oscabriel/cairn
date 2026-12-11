@@ -1,7 +1,12 @@
 import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount";
+import type { AccountId } from "@cairn/domain/Ids";
+import type { ProviderKind } from "@cairn/domain/Types";
 import type { ProviderLine } from "@cairn/domain/views/SettingsView";
-import type { UnavailableProvider } from "@cairn/harness/tools/SubagentTools";
-import { DateTime, Option } from "effect";
+import type {
+  ProviderUnavailableReason,
+  UnavailableProvider,
+} from "@cairn/harness/tools/SubagentTools";
+import { Array as Arr, DateTime, Option } from "effect";
 
 export interface ConnectedLine {
   readonly line: ProviderLine;
@@ -11,6 +16,11 @@ export interface ConnectedLine {
 export interface ProviderStanding {
   readonly open: ReadonlyArray<ConnectedLine>;
   readonly unavailable: ReadonlyArray<UnavailableProvider>;
+}
+
+interface Blocked {
+  readonly reason: ProviderUnavailableReason;
+  readonly resetsAt: Option.Option<DateTime.Utc>;
 }
 
 const spentWindowsOf = (account: ConnectedProvider, now: DateTime.Utc) =>
@@ -26,92 +36,102 @@ const spentWindowsOf = (account: ConnectedProvider, now: DateTime.Utc) =>
 const reopensAt = (
   account: ConnectedProvider,
   now: DateTime.Utc
-): Option.Option<DateTime.Utc> => {
-  const resets = spentWindowsOf(account, now).map((window) => window.resetsAt);
-  let latest = Option.none<DateTime.Utc>();
+): Option.Option<DateTime.Utc> =>
+  Option.flatMap(
+    Option.all(spentWindowsOf(account, now).map((window) => window.resetsAt)),
+    (resets) =>
+      Arr.isReadonlyArrayNonEmpty(resets)
+        ? Option.some(Arr.max(resets, DateTime.Order))
+        : Option.none()
+  );
 
-  for (const reset of resets) {
-    if (Option.isNone(reset)) {
-      return Option.none();
-    }
-
-    latest = Option.some(
-      Option.match(latest, {
-        onNone: () => reset.value,
-        onSome: (known) => DateTime.max(known, reset.value),
-      })
-    );
-  }
-
-  return latest;
-};
-
-export const blockedOf = (
+const blockedOf = (
   account: ConnectedProvider,
   now: DateTime.Utc
-): Option.Option<UnavailableProvider> => {
-  const unavailable = (
-    reason: UnavailableProvider["reason"],
-    resetsAt: Option.Option<DateTime.Utc>
-  ): Option.Option<UnavailableProvider> =>
-    Option.some({
-      provider: account.provider,
-      label: account.label,
-      reason,
-      resetsAt,
-    });
-
+): Option.Option<Blocked> => {
   if (account.health === "failing") {
-    return unavailable("failing", Option.none());
+    return Option.some({ reason: "failing", resetsAt: Option.none() });
   }
 
-  return account.health === "limited" || spentWindowsOf(account, now).length > 0
-    ? unavailable("limited", reopensAt(account, now))
+  return spentWindowsOf(account, now).length > 0
+    ? Option.some({ reason: "limited", resetsAt: reopensAt(account, now) })
     : Option.none();
 };
 
-export const providerStandingOf = (
-  lines: ReadonlyArray<ProviderLine>,
-  now: DateTime.Utc
-): ProviderStanding => {
-  const connected = lines.flatMap((line): ReadonlyArray<ConnectedLine> =>
+const connectedLinesOf = (
+  lines: ReadonlyArray<ProviderLine>
+): ReadonlyArray<ConnectedLine> =>
+  lines.flatMap((line): ReadonlyArray<ConnectedLine> =>
     line.account._tag === "Connected" ? [{ line, account: line.account }] : []
   );
-  const blocked = connected.map((entry) => ({
-    entry,
-    blocked: blockedOf(entry.account, now),
-  }));
-  const connectedKinds = new Set(
-    connected.map((entry) => entry.account.provider)
+
+export const unblockedLinesOf = (
+  lines: ReadonlyArray<ProviderLine>,
+  now: DateTime.Utc
+): ReadonlyArray<ConnectedLine> =>
+  connectedLinesOf(lines).filter((entry) =>
+    Option.isNone(blockedOf(entry.account, now))
   );
-  const disconnected = [
-    ...new Map(
-      lines.flatMap(
-        ({ account }): ReadonlyArray<readonly [string, UnavailableProvider]> =>
-          account._tag === "Disconnected" &&
-          !connectedKinds.has(account.provider)
-            ? [
-                [
-                  account.provider,
-                  {
-                    provider: account.provider,
-                    label: account.label,
-                    reason: "not_connected",
-                    resetsAt: Option.none(),
-                  },
-                ],
-              ]
-            : []
-      )
-    ).values(),
-  ];
+
+const unavailableOf = (
+  provider: ProviderKind,
+  label: UnavailableProvider["label"],
+  blocked: Blocked
+): UnavailableProvider => ({ provider, label, ...blocked });
+
+export const providerStandingOf = (
+  lines: ReadonlyArray<ProviderLine>,
+  now: DateTime.Utc,
+  keyless: ReadonlyArray<AccountId>
+): ProviderStanding => {
+  const connected = connectedLinesOf(lines).map((entry) => ({
+    entry,
+    blocked: Option.orElse(blockedOf(entry.account, now), () =>
+      keyless.includes(entry.line.accountId)
+        ? Option.some<Blocked>({
+            reason: "no_credential",
+            resetsAt: Option.none(),
+          })
+        : Option.none()
+    ),
+  }));
+  const open = connected.flatMap(({ entry, blocked }) =>
+    Option.isNone(blocked) ? [entry] : []
+  );
+  const servedKinds = new Set(open.map((entry) => entry.account.provider));
+  const connectedKinds = new Set(
+    connected.map(({ entry }) => entry.account.provider)
+  );
+  const disconnected = Arr.dedupeWith(
+    lines.flatMap(({ account }): ReadonlyArray<UnavailableProvider> =>
+      account._tag === "Disconnected" && !connectedKinds.has(account.provider)
+        ? [
+            unavailableOf(account.provider, account.label, {
+              reason: "not_connected",
+              resetsAt: Option.none(),
+            }),
+          ]
+        : []
+    ),
+    (one, other) => one.provider === other.provider
+  );
 
   return {
-    open: blocked.flatMap(({ entry, blocked: found }) =>
-      Option.isNone(found) ? [entry] : []
-    ),
+    open,
     unavailable: [
-      ...blocked.flatMap(({ blocked: found }) => Option.toArray(found)),
+      ...connected.flatMap(({ entry, blocked }) =>
+        servedKinds.has(entry.account.provider)
+          ? []
+          : Option.toArray(
+              Option.map(blocked, (found) =>
+                unavailableOf(
+                  entry.account.provider,
+                  entry.account.label,
+                  found
+                )
+              )
+            )
+      ),
       ...disconnected,
     ],
   };

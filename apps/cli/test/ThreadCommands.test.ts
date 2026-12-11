@@ -102,6 +102,8 @@ const SIDEBAR = shellSidebarOf({
       model: Option.some(SONNET),
       run: idleRun,
       requestedAt: AT,
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
     },
     {
       threadId: SIDE_THREAD,
@@ -111,6 +113,8 @@ const SIDEBAR = shellSidebarOf({
       model: Option.none(),
       run: { ...idleRun, activity: "working" },
       requestedAt: AT,
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
     },
   ],
   requests: [
@@ -156,6 +160,7 @@ const DETAIL: ThreadDetail = {
     autoWakes: Option.none(),
     stop: Option.none(),
     forkFrom: Option.none(),
+    interaction: "default",
   },
   approvals: [],
   children: [],

@@ -67,16 +67,14 @@ export const CheckpointCapture = Schema.Union([
 
 export type CheckpointCapture = typeof CheckpointCapture.Type;
 
-export const RecordedTurn = Schema.Struct({
-  turn: CheckpointTurn,
-  runId: Schema.OptionFromNullOr(RunId),
-});
-
-export type RecordedTurn = typeof RecordedTurn.Type;
+export const RECORDED_RUNS_KEPT = 64;
 
 export const CheckpointState = Schema.Struct({
-  latest: Schema.OptionFromNullOr(RecordedTurn),
+  latestTurn: Schema.OptionFromNullOr(CheckpointTurn),
   lastCommit: Schema.OptionFromNullOr(CommitId),
+  recordedRuns: Schema.Array(RunId).check(
+    Schema.isMaxLength(RECORDED_RUNS_KEPT)
+  ),
 });
 
 export type CheckpointState = typeof CheckpointState.Type;
@@ -122,42 +120,44 @@ export const checkpointCommandIdOf = (
 
 export const LAUNCH_TURN: CheckpointTurn = 0;
 
+const isRunRecorded = (
+  state: CheckpointState,
+  runId: Option.Option<RunId>
+): boolean => Option.exists(runId, (run) => state.recordedRuns.includes(run));
+
 export const nextCheckpointTurn = (
   state: CheckpointState,
   endedRun: Option.Option<RunId>
-): Option.Option<CheckpointTurn> =>
-  Option.match(state.latest, {
+): Option.Option<CheckpointTurn> => {
+  if (isRunRecorded(state, endedRun)) {
+    return Option.none();
+  }
+
+  return Option.match(state.latestTurn, {
     onNone: () =>
       Option.some(Option.isNone(endedRun) ? LAUNCH_TURN : LAUNCH_TURN + 1),
-    onSome: (latest) => {
-      if (Option.isNone(endedRun)) {
-        return Option.none();
-      }
-
-      return Option.contains(latest.runId, endedRun.value)
-        ? Option.none()
-        : Option.some(latest.turn + 1);
-    },
+    onSome: (latest) =>
+      Option.isNone(endedRun) ? Option.none() : Option.some(latest + 1),
   });
+};
 
 const isRecorded = (
   state: CheckpointState,
   command: RecordCheckpoint
 ): boolean =>
-  Option.exists(
-    state.latest,
-    (latest) =>
-      latest.turn >= command.turn ||
-      (Option.isSome(command.runId) &&
-        Option.contains(latest.runId, command.runId.value))
-  );
+  isRunRecorded(state, command.runId) ||
+  Option.exists(state.latestTurn, (latest) => latest >= command.turn);
 
 export class Checkpoint extends Domain.Aggregate(
   "Checkpoint",
   {
     id: ThreadId,
     state: CheckpointState,
-    initial: { latest: Option.none(), lastCommit: Option.none() },
+    initial: {
+      latestTurn: Option.none(),
+      lastCommit: Option.none(),
+      recordedRuns: [],
+    },
     commands: [RecordCheckpoint],
     keyOf: (command) => command.threadId,
     decide: {
@@ -174,16 +174,20 @@ export class Checkpoint extends Domain.Aggregate(
     },
     evolve: {
       CheckpointRecorded: (state, event) => ({
-        latest: Option.some({ turn: event.turn, runId: event.runId }),
+        latestTurn: Option.some(event.turn),
         lastCommit:
           event.capture._tag === "Captured"
             ? Option.some(event.capture.commit)
             : state.lastCommit,
+        recordedRuns: [
+          ...state.recordedRuns,
+          ...Option.toArray(event.runId),
+        ].slice(-RECORDED_RUNS_KEPT),
       }),
     },
   },
   {
     description:
-      "A thread's checkpoints: the git commit the brain captured of its working folder before its first run (turn 0) and at the end of each run, under refs/cairn/checkpoints/<thread>/turn/<n>, or why a capture failed. Each turn and each run is recorded once; it keeps the latest turn and the last commit captured, which the next turn's diff starts from.",
+      "A thread's checkpoints: the git commit the brain captured of its working folder before its first run (turn 0) and at the end of each run, under refs/cairn/checkpoints/<thread>/turn/<n>, or why a capture failed. Each turn is recorded once, and a run among the last 64 it recorded is never recorded again; it keeps the latest turn and the last commit captured, which the next turn's diff starts from.",
   }
 ) {}

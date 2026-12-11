@@ -4,6 +4,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -20,12 +21,12 @@ import { Context, Duration, Effect, Layer, Option } from "effect";
 
 import {
   CHECKPOINT_TIMEOUT,
+  CheckpointEnvironment,
   CheckpointPortLive,
   CheckpointTimeout,
   SCRATCH_INDEX_PREFIX,
 } from "../src/ports/CheckpointPortLive.ts";
 import { PeerPlacements } from "../src/ports/PeerDelegationPortLive.ts";
-import { ProjectRoots } from "../src/ports/ProjectRoots.ts";
 import { tempDir, testLimit } from "./TestKit.ts";
 
 const CAPTURE_LIMIT = testLimit(30_000);
@@ -36,11 +37,13 @@ const THREAD = ThreadId.make("t-checkpoint");
 
 const PEER_THREAD = ThreadId.make("subagent-on-peer");
 
-const checkout: Workspace = {
+const INDEX_SECOND = 1_700_000_000;
+
+const checkoutAt = (root: string): Workspace => ({
   _tag: "ProjectCheckout",
   branch: Option.none(),
-  path: Option.none(),
-};
+  path: Option.some(root),
+});
 
 const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", [...args], {
@@ -105,28 +108,20 @@ const peerPlacements = Layer.succeed(
 );
 
 const checkpointPort = Effect.fnUntraced(function* (
-  root: string,
-  timeout: Duration.Duration = CHECKPOINT_TIMEOUT
+  timeout: Duration.Duration = CHECKPOINT_TIMEOUT,
+  environment: Option.Option<Readonly<Record<string, string>>> = Option.none()
 ) {
-  const roots = Layer.succeed(
-    ProjectRoots,
-    ProjectRoots.of({
-      rootOf: (projectId) =>
-        projectId === PROJECT ? Option.some(root) : Option.none(),
-      lookup: (projectId) =>
-        Effect.succeed(
-          projectId === PROJECT ? Option.some(root) : Option.none()
-        ),
-    })
-  );
   const context = yield* Effect.orDie(
     Layer.build(
       CheckpointPortLive.pipe(
         Layer.provide(
           Layer.mergeAll(
-            roots,
             peerPlacements,
             Layer.succeed(CheckpointTimeout, timeout),
+            Option.match(environment, {
+              onNone: () => Layer.empty,
+              onSome: (env) => Layer.succeed(CheckpointEnvironment, env),
+            }),
             NodeServices.layer
           )
         )
@@ -138,18 +133,27 @@ const checkpointPort = Effect.fnUntraced(function* (
 });
 
 const requestFor = (
+  root: string,
   turn: number,
   previous: Option.Option<CommitId>,
   overrides: Partial<CheckpointRequest> = {}
 ): CheckpointRequest => ({
   threadId: THREAD,
   projectId: PROJECT,
-  workspace: checkout,
+  workspace: checkoutAt(root),
   turn,
   runId: turn === 0 ? Option.none() : Option.some(RunId.make(`r-${turn}`)),
   previous,
   ...overrides,
 });
+
+const scratchIndexes = (root: string) =>
+  readdirSync(path.join(root, ".git")).filter((name) =>
+    name.startsWith(SCRATCH_INDEX_PREFIX)
+  );
+
+const treeOf = (root: string, commit: CommitId) =>
+  git(root, "ls-tree", "-r", "--name-only", commit).split("\n");
 
 const capturedOf = (outcome: CheckpointOutcome) =>
   Option.getOrThrow(
@@ -163,11 +167,11 @@ describe("checkpoint capture on a git repository", () => {
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-checkpoint-");
         const root = projectRepo(dir);
-        const port = yield* checkpointPort(root);
+        const port = yield* checkpointPort();
         const before = userView(root);
 
         const launch = capturedOf(
-          yield* port.capture(requestFor(0, Option.none()))
+          yield* port.capture(requestFor(root, 0, Option.none()))
         );
 
         expect(userView(root)).toStrictEqual(before);
@@ -177,12 +181,8 @@ describe("checkpoint capture on a git repository", () => {
           parent: git(root, "rev-parse", `${launch.commit}^`),
           since: launch.since,
           files: launch.files,
-          tree: git(root, "ls-tree", "-r", "--name-only", launch.commit).split(
-            "\n"
-          ),
-          scratch: readdirSync(path.join(root, ".git")).filter((name) =>
-            name.startsWith(SCRATCH_INDEX_PREFIX)
-          ),
+          tree: treeOf(root, launch.commit),
+          scratch: scratchIndexes(root),
         }).toStrictEqual({
           ref: "refs/cairn/checkpoints/t-checkpoint/turn/0",
           resolved: launch.commit,
@@ -208,9 +208,9 @@ describe("checkpoint capture on a git repository", () => {
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-checkpoint-turns-");
         const root = projectRepo(dir);
-        const port = yield* checkpointPort(root);
+        const port = yield* checkpointPort();
         const launch = capturedOf(
-          yield* port.capture(requestFor(0, Option.none()))
+          yield* port.capture(requestFor(root, 0, Option.none()))
         );
 
         write(root, "edited.txt", `line 0\nchanged\nline 2\nadded\n`);
@@ -220,7 +220,7 @@ describe("checkpoint capture on a git repository", () => {
 
         const before = userView(root);
         const turn = capturedOf(
-          yield* port.capture(requestFor(1, Option.some(launch.commit)))
+          yield* port.capture(requestFor(root, 1, Option.some(launch.commit)))
         );
 
         expect(userView(root)).toStrictEqual(before);
@@ -258,35 +258,153 @@ describe("checkpoint capture on a git repository", () => {
   );
 
   it.live(
-    "leaves a folder outside git, a missing folder and a thread on a peer uncaptured",
+    "captures a same-size edit made in the second of the last index write",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-checkpoint-racy-");
+        const root = projectRepo(dir);
+        const file = path.join(root, "racy.txt");
+
+        git(root, "config", "core.trustctime", "false");
+        write(root, "racy.txt", "staged text\n");
+        utimesSync(file, INDEX_SECOND, INDEX_SECOND);
+        git(root, "add", "racy.txt");
+        write(root, "racy.txt", "worked text\n");
+        utimesSync(file, INDEX_SECOND, INDEX_SECOND);
+        utimesSync(
+          path.join(root, ".git", "index"),
+          INDEX_SECOND,
+          INDEX_SECOND
+        );
+
+        const port = yield* checkpointPort();
+        const launch = capturedOf(
+          yield* port.capture(requestFor(root, 0, Option.none()))
+        );
+
+        expect({
+          userDiff: git(root, "diff", "--name-only"),
+          captured: git(root, "show", `${launch.commit}:racy.txt`),
+        }).toStrictEqual({ userDiff: "racy.txt", captured: "worked text" });
+      }).pipe(Effect.scoped),
+    CAPTURE_LIMIT
+  );
+
+  it.live(
+    "leaves out a file the user's global git config ignores",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-checkpoint-home-");
+        const root = projectRepo(dir);
+        const home = path.join(dir, "home");
+
+        mkdirSync(path.join(home, ".config", "git"), { recursive: true });
+        write(home, path.join(".config", "git", "ignore"), "*.secret\n");
+        write(root, "token.secret", "kept out of git\n");
+
+        const port = yield* checkpointPort(
+          CHECKPOINT_TIMEOUT,
+          Option.some({ HOME: home })
+        );
+        const launch = capturedOf(
+          yield* port.capture(requestFor(root, 0, Option.none()))
+        );
+
+        expect(treeOf(root, launch.commit)).toStrictEqual([
+          ".gitignore",
+          "deleted.txt",
+          "edited.txt",
+          "staged.txt",
+          "untracked.txt",
+        ]);
+      }).pipe(Effect.scoped),
+    CAPTURE_LIMIT
+  );
+
+  it.live(
+    "captures a folder holding a repository with no commit yet, leaving that repository out",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-checkpoint-unborn-");
+        const root = projectRepo(dir);
+        const inner = path.join(root, "inner");
+
+        mkdirSync(inner);
+        git(inner, "init", "--quiet");
+        write(inner, "draft.txt", "not committed anywhere\n");
+
+        const port = yield* checkpointPort();
+        const launch = capturedOf(
+          yield* port.capture(requestFor(root, 0, Option.none()))
+        );
+
+        expect({
+          tree: treeOf(root, launch.commit),
+          scratch: scratchIndexes(root),
+        }).toStrictEqual({
+          tree: [
+            ".gitignore",
+            "deleted.txt",
+            "edited.txt",
+            "staged.txt",
+            "untracked.txt",
+          ],
+          scratch: [],
+        });
+      }).pipe(Effect.scoped),
+    CAPTURE_LIMIT
+  );
+
+  it.live(
+    "leaves a folder outside git, a folder its repository ignores, a workspace with no folder and a thread on a peer uncaptured",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-checkpoint-plain-");
         const plain = path.join(dir, "plain");
+        const root = projectRepo(dir);
+        const ignored = path.join(root, "vendor");
 
         mkdirSync(plain);
         write(plain, "notes.txt", "no repository here\n");
+        write(root, ".gitignore", "*.log\nvendor/\n");
+        mkdirSync(ignored);
+        write(ignored, "lib.txt", "ignored by the repository\n");
 
-        const port = yield* checkpointPort(plain);
+        const port = yield* checkpointPort();
         const worktreeNotReady: Workspace = {
           _tag: "GitWorktree",
           baseRef: "main",
           branch: Option.none(),
           path: Option.none(),
         };
+        const checkoutOnPeer: Workspace = {
+          _tag: "ProjectCheckout",
+          branch: Option.none(),
+          path: Option.none(),
+        };
 
         expect([
-          yield* port.capture(requestFor(0, Option.none())),
+          yield* port.capture(requestFor(plain, 0, Option.none())),
+          yield* port.capture(requestFor(ignored, 0, Option.none())),
           yield* port.capture(
-            requestFor(0, Option.none(), { workspace: worktreeNotReady })
+            requestFor(root, 0, Option.none(), { workspace: worktreeNotReady })
           ),
           yield* port.capture(
-            requestFor(0, Option.none(), { threadId: PEER_THREAD })
+            requestFor(root, 0, Option.none(), { workspace: checkoutOnPeer })
           ),
+          yield* port.capture(
+            requestFor(root, 0, Option.none(), { threadId: PEER_THREAD })
+          ),
+          scratchIndexes(root),
+          git(root, "for-each-ref", "refs/cairn"),
         ]).toStrictEqual([
           { _tag: "Unavailable", reason: "not_a_repository" },
+          { _tag: "Unavailable", reason: "workspace_ignored" },
+          { _tag: "Unavailable", reason: "no_folder" },
           { _tag: "Unavailable", reason: "no_folder" },
           { _tag: "Unavailable", reason: "on_peer" },
+          [],
+          "",
         ]);
       }).pipe(Effect.scoped),
     CAPTURE_LIMIT
@@ -298,18 +416,16 @@ describe("checkpoint capture on a git repository", () => {
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-checkpoint-broken-");
         const root = projectRepo(dir);
-        const port = yield* checkpointPort(root);
+        const port = yield* checkpointPort();
 
         write(root, path.join(".git", "refs", "cairn"), "not a folder\n");
 
-        const outcome = yield* port.capture(requestFor(0, Option.none()));
+        const outcome = yield* port.capture(requestFor(root, 0, Option.none()));
 
         expect({
           tag: outcome._tag,
           reason: outcome._tag === "Failed" ? outcome.reason : "none",
-          scratch: readdirSync(path.join(root, ".git")).filter((name) =>
-            name.startsWith(SCRATCH_INDEX_PREFIX)
-          ),
+          scratch: scratchIndexes(root),
         }).toStrictEqual({
           tag: "Failed",
           reason: "git_failed",
@@ -320,22 +436,19 @@ describe("checkpoint capture on a git repository", () => {
   );
 
   it.live(
-    "records a capture that runs past its time limit as timed out, and leaves no scratch index behind",
+    "records a capture that runs past its time limit as timed out",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-checkpoint-slow-");
         const root = projectRepo(dir);
-        const port = yield* checkpointPort(root, Duration.millis(1));
+        const port = yield* checkpointPort(Duration.millis(1));
 
-        const outcome = yield* port.capture(requestFor(0, Option.none()));
+        const outcome = yield* port.capture(requestFor(root, 0, Option.none()));
 
         expect({
           tag: outcome._tag,
           reason: outcome._tag === "Failed" ? outcome.reason : "none",
-          scratch: readdirSync(path.join(root, ".git")).filter((name) =>
-            name.startsWith(SCRATCH_INDEX_PREFIX)
-          ),
-        }).toStrictEqual({ tag: "Failed", reason: "timed_out", scratch: [] });
+        }).toStrictEqual({ tag: "Failed", reason: "timed_out" });
       }).pipe(Effect.scoped),
     CAPTURE_LIMIT
   );

@@ -326,6 +326,52 @@ describe("checkpoint capture", () => {
   );
 
   it.effect(
+    "records an older run's checkpoint once when its settlement comes after a newer run's",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory(repository);
+        const runOneCapture = captured(1, COMMIT_1, Option.some(COMMIT_0), [
+          EDITED,
+        ]);
+
+        yield* story(
+          Story.given(
+            t1,
+            ...t1Launched,
+            runStarted(R1),
+            settled(R1),
+            runStarted(R2),
+            settled(R2)
+          ),
+          Story.given(
+            t1Checkpoints,
+            launchCheckpoint,
+            recorded(1, Option.some(R1), runOneCapture),
+            recorded(
+              2,
+              Option.some(R2),
+              captured(2, fakeCommit(2), Option.some(COMMIT_1))
+            )
+          ),
+          Story.when(settle(R1)),
+          committed(t1, settled(R1)),
+          committed(t1Checkpoints),
+          Story.when(
+            new RecordCheckpoint({
+              threadId: T1,
+              turn: 3,
+              runId: Option.some(R1),
+              capture: runOneCapture,
+            })
+          ),
+          committed(t1Checkpoints)
+        ).pipe(withFrozenClock);
+
+        expect(ports.callsOf("Checkpoint")).toStrictEqual([]);
+      })
+  );
+
+  it.effect(
     "records a failed capture and diffs the next turn from the last captured commit",
     () =>
       Effect.gen(function* () {

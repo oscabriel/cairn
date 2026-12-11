@@ -467,6 +467,7 @@ export type CheckpointRequest = typeof CheckpointRequest.Type;
 export const CheckpointUnavailableReason = Schema.Literals([
   "no_folder",
   "not_a_repository",
+  "workspace_ignored",
   "on_peer",
 ]);
 

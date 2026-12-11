@@ -108,6 +108,7 @@ import {
 } from "../tools/BackgroundCommands.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
+import type { QueueState } from "../transcript/QueueState.ts";
 import type {
   LiveDelta,
   LiveToolSlot,
@@ -1124,15 +1125,8 @@ export class PiHarness extends Context.Service<
     queueOf(
       threadId: ThreadId
     ): Effect.Effect<
-      Stream.Stream<ReadonlyArray<QueuedRow>>,
+      Stream.Stream<QueueState>,
       ThreadNotOpen | PiDurableError,
-      Scope.Scope
-    >;
-    observeQueue(
-      conversationId: ConversationId
-    ): Effect.Effect<
-      Stream.Stream<ReadonlyArray<QueuedRow>>,
-      PiDurableError,
       Scope.Scope
     >;
     withdrawQueued(
@@ -1879,51 +1873,11 @@ export class PiHarness extends Context.Service<
         }
       );
 
-      const observeQueue = Effect.fnUntraced(function* (
-        conversationId: ConversationId
-      ) {
-        const queue = yield* Queue.unbounded<
-          ReadonlyArray<QueuedRow>,
-          Cause.Done
-        >();
-        const observation = yield* Effect.acquireRelease(
-          durable(
-            "observe-inbox",
-            async (context: ChordContext) =>
-              await harness.observeDoc(
-                InboxDoc,
-                conversationId,
-                {
-                  advance: (call) => {
-                    if (call.kind === "value") {
-                      Queue.offerUnsafe(queue, queuedRowsOf(call.value.items));
-                    }
-                  },
-                  end: () => {
-                    Queue.endUnsafe(queue);
-                  },
-                },
-                context
-              )
-          ),
-          (found) =>
-            Effect.sync(() => {
-              found?.detach();
-            })
-        );
-
-        if (observation === undefined) {
-          return Stream.succeed(queuedRowsOf([]));
-        }
-
-        return Stream.concat(
-          Stream.succeed(queuedRowsOf(observation.value.items)),
-          Stream.fromQueue(queue)
-        );
-      });
-
       const queueOf = Effect.fnUntraced(function* (threadId: ThreadId) {
-        return yield* observeQueue(yield* conversationOf(threadId));
+        return yield* observeQueueState(
+          harness,
+          yield* conversationOf(threadId)
+        );
       });
 
       const listQueued = Effect.fn("PiHarness.listQueued")(function* (
@@ -2298,7 +2252,6 @@ export class PiHarness extends Context.Service<
         abortConversation,
         listQueued,
         queueOf,
-        observeQueue,
         withdrawQueued,
         promoteQueued,
         editQueued,

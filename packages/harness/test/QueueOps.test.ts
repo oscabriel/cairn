@@ -192,7 +192,9 @@ describe("queued inputs", () => {
           },
         ]);
         assert.deepStrictEqual(
-          Option.map(streamed, (rows) => rowsOf(rows).map((row) => row.text)),
+          Option.map(streamed, (state) =>
+            rowsOf(state.items).map((row) => row.text)
+          ),
           Option.some(["follow-up a", "the brain says", "follow-up b"])
         );
         assert.deepStrictEqual(

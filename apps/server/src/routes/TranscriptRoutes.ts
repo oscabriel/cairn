@@ -61,6 +61,7 @@ import type {
   RouteEffect,
   RouteResult,
 } from "./Http.ts";
+import { makeQueueRoutes } from "./QueueRoutes.ts";
 import { guardThreadWith } from "./ThreadAccess.ts";
 
 export const HISTORY_DEFAULT_LIMIT = 50;
@@ -254,7 +255,8 @@ export const launchRefusalOf = (state: ThreadState): Option.Option<Response> =>
     : Option.none();
 
 export const continueRefusalOf = (
-  state: ThreadState
+  state: ThreadState,
+  holdsQueue: boolean
 ): Option.Option<Response> => {
   if (state._tag !== "Thread") {
     return Option.some(notFound());
@@ -280,13 +282,13 @@ export const continueRefusalOf = (
     );
   }
 
-  return state.run.activity === "failed"
+  return state.run.activity === "failed" || holdsQueue
     ? Option.none()
     : Option.some(
         refuse(
           409,
           "nothing_to_continue",
-          "This thread's last run did not fail, so there is nothing to continue. Send a message instead."
+          "This thread's last run did not fail and it holds no queue, so there is nothing to continue. Send a message instead."
         )
       );
 };
@@ -314,6 +316,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const transcripts = yield* TranscriptStream;
   const random = yield* SecureRandom.SecureRandom;
   const heartbeatEvery = yield* HeartbeatInterval;
+  const queueRoutes = yield* makeQueueRoutes;
 
   const guardThread = guardThreadWith(access);
 
@@ -324,6 +327,12 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
         return yield* threads.get(threadId);
       })
+    );
+
+  const holdsQueue = (threadId: ThreadId) =>
+    pi.listQueued(threadId).pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.catchTag("ThreadNotOpen", () => Effect.succeed(false))
     );
 
   const launchFailure = Effect.fn("TranscriptRoutes.launchFailure")(function* (
@@ -592,8 +601,9 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         return yield* guardThread(actor.success, threadId, () =>
           Effect.gen(function* () {
             const state = yield* readThread(threadId);
+            const held = yield* holdsQueue(threadId);
             const refusal = Option.orElse(launchRefusalOf(state), () =>
-              continueRefusalOf(state)
+              continueRefusalOf(state, held)
             );
 
             if (Option.isSome(refusal)) {
@@ -805,7 +815,9 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   };
 
   const handle: Route = (request, path) => {
-    const imaged = imageRoute(request, path);
+    const imaged = Option.orElse(imageRoute(request, path), () =>
+      queueRoutes(request, path)
+    );
 
     if (Option.isSome(imaged)) {
       return imaged;

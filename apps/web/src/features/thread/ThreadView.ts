@@ -85,11 +85,13 @@ import {
   steppedIndex,
 } from "./ImageLightbox.ts";
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
+import { anchorSend, framedList } from "./NewTurnAnchor.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import {
   keptOutbox,
   QueuePanelNoDeps,
   queuePanelRows,
+  queuesSends,
   transcriptOutbox,
 } from "./QueuePanel.ts";
 import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
@@ -861,7 +863,11 @@ const handleGotOutbox = ThreadViewDef.update(
       return $.model;
     }
 
+    const framed =
+      held === undefined && !queuesSends(phaseOf(detailOf($.queries.detail)));
+
     return $.evolve({
+      list: (list) => (framed ? anchorSend(list, requestId) : list),
       outbox: [
         ...others,
         {
@@ -1257,7 +1263,8 @@ const transcriptBody = (
   sidebar: Option.Option<ShellSidebar>,
   quotable: boolean
 ) => {
-  const { rows } = derive(detail, value, model, false);
+  const { entries, rows } = derive(detail, value, model, false);
+  const list = framedList(model.list, rows, entries, model.outbox);
   const matches = model.findOpen
     ? matchesFor(detail, Option.some(value), model, model.findQuery)
     : [];
@@ -1306,7 +1313,7 @@ const transcriptBody = (
       ? h.p
           .class("flex-1 px-(--space-4) py-(--space-6) text-ink-3")
           .children("Nothing here yet.")
-      : measuredList(h, model.list, {
+      : measuredList(h, list, {
           items: rows,
           itemToKey: (row) => row.key,
           itemToRevision: (row) => rowRevision(row, context),

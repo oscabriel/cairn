@@ -1,4 +1,4 @@
-import { Predicate, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 
 export const BrokenControl = Schema.Literals([
@@ -16,6 +16,7 @@ export type BrokenControl = typeof BrokenControl.Type;
 export const Place = UiSchema.TaggedEnum({
   End: {},
   Row: { key: Schema.String, offset: Schema.Finite },
+  Anchored: { key: Schema.String, offset: Schema.Finite },
 });
 
 export type Place = typeof Place.Type;
@@ -43,6 +44,8 @@ export const Model = Schema.Struct({
   extending: Schema.Boolean,
   broken: BrokenControl,
   jumpSeq: Schema.Finite,
+  reserve: Schema.Option(Schema.String),
+  selected: Schema.Array(Schema.String),
 });
 
 export type Model = typeof Model.Type;
@@ -60,6 +63,8 @@ export const init = (id: string): Model => ({
   extending: false,
   broken: "none",
   jumpSeq: 0,
+  reserve: Option.none(),
+  selected: [],
 });
 
 export const isMeasuredAt = (
@@ -69,4 +74,8 @@ export const isMeasuredAt = (
 ): boolean => model.revisions[key] === revision;
 
 export const isFollowingEnd = (model: Model): boolean =>
-  Predicate.isTagged(model.place, "End");
+  Predicate.isTagged(model.place, "End") ||
+  Predicate.isTagged(model.place, "Anchored");
+
+export const isAnchored = (model: Model): boolean =>
+  Predicate.isTagged(model.place, "Anchored");

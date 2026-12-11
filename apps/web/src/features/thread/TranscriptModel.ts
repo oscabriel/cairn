@@ -1368,6 +1368,19 @@ const sameAttachments = (
   shown.length === held.length &&
   held.every((attachment) => shown.some((ref) => ref.id === attachment.id));
 
+export const outboxRowKey = (requestId: string): string =>
+  `outbox:${requestId}`;
+
+export const claimsOutbox = (entry: ParsedEntry, held: OutboxEntry): boolean =>
+  entry._tag === "User" &&
+  Option.match(entry.requestId, {
+    onSome: (requestId) => requestId === held.requestId,
+    onNone: () =>
+      entry.entryId > held.afterEntryId &&
+      entry.text.trim() === held.text.trim() &&
+      sameAttachments(entry.attachments, held.attachments),
+  });
+
 export const unsentOutbox = (
   outbox: ReadonlyArray<OutboxEntry>,
   entries: ReadonlyArray<ParsedEntry>
@@ -1376,16 +1389,7 @@ export const unsentOutbox = (
 
   return outbox.filter((held) => {
     const shown = entries.find(
-      (entry) =>
-        entry._tag === "User" &&
-        !claimed.has(entry.entryId) &&
-        Option.match(entry.requestId, {
-          onSome: (requestId) => requestId === held.requestId,
-          onNone: () =>
-            entry.entryId > held.afterEntryId &&
-            entry.text.trim() === held.text.trim() &&
-            sameAttachments(entry.attachments, held.attachments),
-        })
+      (entry) => !claimed.has(entry.entryId) && claimsOutbox(entry, held)
     );
 
     if (shown === undefined) {
@@ -1415,7 +1419,7 @@ const outboxRows = (
   context: DeriveContext
 ): ReadonlyArray<TimelineRow> =>
   unsentOutbox(context.outbox, entries).map((entry): TimelineRow => ({
-    ...base(`outbox:${entry.requestId}`, entry.text),
+    ...base(outboxRowKey(entry.requestId), entry.text),
     _tag: "Outbox",
     text: entry.text,
     attachments: entry.attachments,

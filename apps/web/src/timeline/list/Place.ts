@@ -17,6 +17,8 @@ export const PROBE = "list-probe";
 
 export const GAP = "list-gap";
 
+export const END_SPACE = "list-end-space";
+
 const END_THRESHOLD_PX = 1;
 
 const SETTLE_MS = 150;
@@ -160,6 +162,9 @@ const bind = (
   emit: (message: Message) => void
 ): (() => void) => {
   let following = scroller.dataset.following === "true";
+  let anchored = !following && scroller.dataset.anchored === "true";
+  let pressed = false;
+  let selected: ReadonlyArray<string> = [];
   let anchor = initialAnchor(scroller);
   let bookmark: Option.Option<Bookmark> = Option.none();
   let width = scroller.clientWidth;
@@ -335,6 +340,12 @@ const bind = (
       return;
     }
 
+    if (anchored && broken() !== "anchor") {
+      restoreRow();
+
+      return;
+    }
+
     if (reflowed) {
       const control = broken();
 
@@ -361,7 +372,10 @@ const bind = (
       ? Place.End()
       : Option.match(anchor, {
           onNone: () => Place.Row({ key: "", offset: 0 }),
-          onSome: ({ key, offset }) => Place.Row({ key, offset }),
+          onSome: ({ key, offset }) =>
+            anchored
+              ? Place.Anchored({ key, offset })
+              : Place.Row({ key, offset }),
         });
 
   const report = (byUser: boolean) => {
@@ -394,7 +408,16 @@ const bind = (
 
     adjusted = Option.none();
 
+    if (!own && anchored && !pressed) {
+      restoreRow();
+      report(false);
+
+      return;
+    }
+
     if (!own) {
+      anchored = false;
+
       if (following && scroller.clientHeight < height) {
         pinToEnd();
         report(false);
@@ -418,6 +441,10 @@ const bind = (
     if (up && following && (canScrollUp() || broken() === "wheel")) {
       following = false;
       anchor = readAnchor();
+    }
+
+    if (up) {
+      anchored = false;
     }
 
     holdGesture();
@@ -450,8 +477,46 @@ const bind = (
   };
 
   const onPointer = (event: PointerEvent) => {
+    pressed = true;
+
     if (event.target === scroller) {
       onInput(false);
+    }
+  };
+
+  const onRelease = () => {
+    pressed = false;
+  };
+
+  const selectedKeys = (): ReadonlyArray<string> =>
+    Option.match(
+      Option.filter(
+        Option.fromNullishOr(document.getSelection()),
+        (selection) => !selection.isCollapsed && selection.rangeCount > 0
+      ),
+      {
+        onNone: () => [],
+        onSome: (selection) => {
+          const range = selection.getRangeAt(0);
+
+          return range.intersectsNode(scroller)
+            ? [...drawnRows()]
+                .filter((row) => range.intersectsNode(row))
+                .map(keyOf)
+            : [];
+        },
+      }
+    );
+
+  const onSelection = () => {
+    const keys = selectedKeys();
+
+    if (
+      keys.length !== selected.length ||
+      keys.some((key, index) => key !== selected[index])
+    ) {
+      selected = keys;
+      emit(Message.Selected({ keys }));
     }
   };
 
@@ -547,35 +612,69 @@ const bind = (
     }
   };
 
+  const jumpTo = (key: string) => {
+    following = false;
+    anchored = scroller.dataset.anchored === "true";
+    anchor = Option.some({ key, offset: JUMP_OFFSET_PX });
+  };
+
+  const rekey = (): boolean => {
+    const { placeKey } = scroller.dataset;
+
+    if (
+      !anchored ||
+      placeKey === undefined ||
+      Option.exists(anchor, (held) => held.key === placeKey)
+    ) {
+      return false;
+    }
+
+    anchor = Option.some({ key: placeKey, offset: JUMP_OFFSET_PX });
+
+    return true;
+  };
+
+  const handOver = (): boolean => {
+    if (scroller.dataset.following !== "true" || following) {
+      return false;
+    }
+
+    following = true;
+    anchored = false;
+    anchor = Option.none();
+
+    return true;
+  };
+
+  const followPlace = (
+    changed: ReadonlySet<string>
+  ): { readonly placed: boolean; readonly reports: boolean } => {
+    const { jumpKey } = scroller.dataset;
+    const jumped = changed.has("data-jump-seq") && jumpKey !== undefined;
+
+    if (jumped) {
+      jumpTo(jumpKey);
+    }
+
+    const moves = !jumped && changed.has("data-place-key") && rekey();
+    const handedOver = changed.has("data-following") && handOver();
+
+    return {
+      placed: jumped || moves || handedOver,
+      reports: moves || handedOver,
+    };
+  };
+
   const mutations = new MutationObserver((records) => {
     let rowsChanged = false;
     let probeChanged = false;
     let moved = false;
+    const changed = new Set<string>();
 
     for (const record of records) {
       if (record.type === "attributes") {
         if (record.target === scroller) {
-          if (
-            record.attributeName === "data-jump-seq" &&
-            scroller.dataset.jumpKey !== undefined
-          ) {
-            following = false;
-            anchor = Option.some({
-              key: scroller.dataset.jumpKey,
-              offset: JUMP_OFFSET_PX,
-            });
-            moved = true;
-          }
-
-          if (
-            record.attributeName === "data-following" &&
-            scroller.dataset.following === "true" &&
-            !following
-          ) {
-            following = true;
-            anchor = Option.none();
-            moved = true;
-          }
+          changed.add(record.attributeName ?? "");
 
           continue;
         }
@@ -600,6 +699,8 @@ const bind = (
       }
     }
 
+    const { placed, reports } = followPlace(changed);
+
     if (rowsChanged) {
       observeRows();
     }
@@ -608,8 +709,12 @@ const bind = (
       measureOffScreen();
     }
 
-    if (moved) {
+    if (moved || placed) {
       keep(false);
+    }
+
+    if (reports) {
+      report(false);
     }
   });
 
@@ -637,6 +742,9 @@ const bind = (
   scroller.addEventListener("touchmove", onTouch, { passive: true });
   scroller.addEventListener("pointerdown", onPointer, { passive: true });
   scroller.addEventListener("keydown", onKey);
+  window.addEventListener("pointerup", onRelease);
+  window.addEventListener("pointercancel", onRelease);
+  document.addEventListener("selectionchange", onSelection);
   document.fonts.addEventListener("loadingdone", onFonts);
   window.addEventListener("resize", onWindowResize);
   observeRows();
@@ -664,6 +772,9 @@ const bind = (
     scroller.removeEventListener("touchmove", onTouch);
     scroller.removeEventListener("pointerdown", onPointer);
     scroller.removeEventListener("keydown", onKey);
+    window.removeEventListener("pointerup", onRelease);
+    window.removeEventListener("pointercancel", onRelease);
+    document.removeEventListener("selectionchange", onSelection);
     document.fonts.removeEventListener("loadingdone", onFonts);
     window.removeEventListener("resize", onWindowResize);
     clearTimeout(settle);

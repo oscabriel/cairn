@@ -1,4 +1,4 @@
-import { Record } from "effect";
+import { Array as Arr, Option, Record } from "effect";
 import { UiStruct } from "effect/ui";
 
 import { aheadPx, nearTop } from "./Layout.ts";
@@ -8,7 +8,34 @@ import type { Heights, Model, Revisions } from "./Model.ts";
 import { JUMP_OFFSET_PX, Place } from "./Model.ts";
 
 export const scrollToEnd = (model: Model): Model =>
-  UiStruct.evolve(model, { place: () => Place.End() });
+  UiStruct.evolve(model, {
+    place: () => Place.End(),
+    reserve: () => Option.none(),
+  });
+
+export const anchorRow = (model: Model, key: string): Model =>
+  UiStruct.evolve(model, {
+    place: () => Place.Anchored({ key, offset: JUMP_OFFSET_PX }),
+    jumpSeq: (seq) => seq + 1,
+    reserve: () => Option.some(key),
+  });
+
+const reserveAfter = (
+  reserve: Option.Option<string>,
+  place: Place
+): Option.Option<string> =>
+  Place.match(place, {
+    End: () => Option.none(),
+    Row: () => reserve,
+    Anchored: ({ key }) => Option.some(key),
+  });
+
+const sameKeys = Arr.makeEquivalence<string>((a, b) => a === b);
+
+const selectedAs = (model: Model, keys: ReadonlyArray<string>): Model =>
+  sameKeys(model.selected, keys)
+    ? model
+    : UiStruct.evolve(model, { selected: () => keys });
 
 export const scrollToRow = (model: Model, key: string): Model =>
   UiStruct.evolve(model, {
@@ -108,6 +135,7 @@ export const update = (model: Model, message: Message): Model =>
         scrollTop: () => scrollTop,
         viewportHeight: () => viewportHeight,
         place: () => place,
+        reserve: (reserve) => reserveAfter(reserve, place),
         scrolling: (scrolling) => scrolling || byUser,
         extending: (extending) =>
           !byUser && extending && scrollTop < aheadPx(model),
@@ -120,6 +148,7 @@ export const update = (model: Model, message: Message): Model =>
     MeasuredRows: ({ offScreen, rows, width }) =>
       measured(model, width, rows, offScreen),
     InvalidatedHeights: () => invalidate(model),
+    Selected: ({ keys }) => selectedAs(model, keys),
   });
 
 export const keepRows = (model: Model, keys: ReadonlySet<string>): Model => {

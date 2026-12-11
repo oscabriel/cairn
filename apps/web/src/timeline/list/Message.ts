@@ -26,6 +26,7 @@ export const Message = UiSchema.TaggedEnum({
     offScreen: Schema.Boolean,
   },
   InvalidatedHeights: {},
+  Selected: { keys: Schema.Array(Schema.String) },
 });
 
 export type Message = typeof Message.Type;

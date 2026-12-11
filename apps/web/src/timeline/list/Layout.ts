@@ -1,6 +1,7 @@
 import { Option, Predicate } from "effect";
 
 import type { Model } from "./Model.ts";
+import { JUMP_OFFSET_PX } from "./Model.ts";
 
 export const MIN_BUFFER_PX = 800;
 
@@ -19,6 +20,8 @@ export interface Layout {
   readonly slots: ReadonlyArray<Slot>;
   readonly probe: ReadonlyArray<number>;
   readonly totalHeight: number;
+  readonly endSpace: number;
+  readonly following: boolean;
 }
 
 export interface Rows {
@@ -62,7 +65,42 @@ const tailStart = (rows: Rows, viewport: number): number => {
   return index;
 };
 
-const rangeStart = (model: Model, rows: Rows, viewport: number): number => {
+const placedKey = (model: Model): Option.Option<string> => {
+  const { place } = model;
+
+  if (Predicate.isTagged(place, "Anchored")) {
+    return Option.some(place.key);
+  }
+
+  return Predicate.isTagged(place, "Row") && model.jumpSeq !== 0
+    ? Option.some(place.key)
+    : Option.none();
+};
+
+interface Span {
+  readonly first: number;
+  readonly last: number;
+}
+
+const selectedSpan = (model: Model, rows: Rows): Option.Option<Span> => {
+  const indices = model.selected
+    .map((key) => rows.keys.indexOf(key))
+    .filter((index) => index !== -1);
+
+  return indices.length === 0
+    ? Option.none()
+    : Option.some({
+        first: Math.min(...indices),
+        last: Math.max(...indices),
+      });
+};
+
+const rangeStart = (
+  model: Model,
+  rows: Rows,
+  viewport: number,
+  selected: Option.Option<Span>
+): number => {
   if (model.broken === "estimate") {
     return 0;
   }
@@ -72,12 +110,16 @@ const rangeStart = (model: Model, rows: Rows, viewport: number): number => {
   );
 
   const start = measured === -1 ? tailStart(rows, viewport) : measured;
-  const { place } = model;
-  const placed = Predicate.isTagged(place, "Row")
-    ? rows.keys.indexOf(place.key)
-    : -1;
+  const placed = Option.match(placedKey(model), {
+    onNone: () => -1,
+    onSome: (key) => rows.keys.indexOf(key),
+  });
+  const held = Option.match(selected, {
+    onNone: () => start,
+    onSome: (span) => Math.min(start, span.first),
+  });
 
-  return placed === -1 || model.jumpSeq === 0 ? start : Math.min(start, placed);
+  return placed === -1 ? held : Math.min(held, placed);
 };
 
 interface Windowed {
@@ -91,6 +133,7 @@ interface Windowed {
   readonly windowBottom: number;
   readonly buffer: number;
   readonly totalHeight: number;
+  readonly endSpace: number;
 }
 
 const rowIndexOf = (rows: Rows, start: number, key: string): number =>
@@ -105,7 +148,7 @@ const topOf = (
 ): number => {
   const { place } = model;
 
-  if (!Predicate.isTagged(place, "Row")) {
+  if (place._tag === "End") {
     return Math.max(0, endTop);
   }
 
@@ -122,10 +165,35 @@ const topOf = (
   return Math.max(0, above - place.offset);
 };
 
+const endSpaceOf = (
+  model: Model,
+  rows: Rows,
+  start: number,
+  heights: ReadonlyArray<number>,
+  viewport: number
+): number =>
+  Option.match(model.reserve, {
+    onNone: () => 0,
+    onSome: (key) => {
+      const row = rowIndexOf(rows, start, key);
+
+      if (row === -1) {
+        return 0;
+      }
+
+      const below = heights
+        .slice(row - start)
+        .reduce((sum, height) => sum + height, 0);
+
+      return Math.max(0, viewport - JUMP_OFFSET_PX - below);
+    },
+  });
+
 const windowOf = (model: Model, rows: Rows): Windowed => {
   const viewport = viewportOf(model);
   const buffer = bufferOf(viewport);
-  const start = rangeStart(model, rows, viewport);
+  const selected = selectedSpan(model, rows);
+  const start = rangeStart(model, rows, viewport, selected);
   const known: Array<boolean> = [];
   const heights: Array<number> = [];
 
@@ -137,6 +205,7 @@ const windowOf = (model: Model, rows: Rows): Windowed => {
   }
 
   const totalHeight = heights.reduce((sum, height) => sum + height, 0);
+  const endSpace = endSpaceOf(model, rows, start, heights, viewport);
 
   const top = topOf(model, rows, start, heights, totalHeight - viewport);
 
@@ -148,12 +217,19 @@ const windowOf = (model: Model, rows: Rows): Windowed => {
   let offsetTop = 0;
   let unmeasuredDrawn = 0;
 
+  const isSelected = (index: number): boolean =>
+    Option.exists(
+      selected,
+      (span) => index >= span.first && index <= span.last
+    );
+
   for (const [offset, height] of heights.entries()) {
     const near = offsetTop + height > windowTop && offsetTop < windowBottom;
     const unmeasured = known[offset] !== true && model.broken !== "estimate";
 
     const draws =
-      near && (!unmeasured || unmeasuredDrawn < MAX_UNMEASURED_DRAWN);
+      isSelected(start + offset) ||
+      (near && (!unmeasured || unmeasuredDrawn < MAX_UNMEASURED_DRAWN));
 
     drawn.push(draws);
     unmeasuredDrawn += draws && unmeasured ? 1 : 0;
@@ -177,6 +253,7 @@ const windowOf = (model: Model, rows: Rows): Windowed => {
     windowBottom,
     buffer,
     totalHeight,
+    endSpace,
   };
 };
 
@@ -282,7 +359,7 @@ const probeOf = (
 
   const extend =
     range.top < aheadPx(model) &&
-    (Predicate.isTagged(model.place, "End") || model.extending);
+    (!Predicate.isTagged(model.place, "Row") || model.extending);
 
   const refresh = refreshOf(model, rows, range);
   const room = extend ? PROBE_ROWS - refresh.length : 0;
@@ -303,5 +380,9 @@ export const layoutOf = (model: Model, rows: Rows): Layout => {
     slots: slotsOf(model, rows, range),
     probe: probeOf(model, rows, range),
     totalHeight: range.totalHeight,
+    endSpace: range.endSpace,
+    following:
+      Predicate.isTagged(model.place, "End") ||
+      (Predicate.isTagged(model.place, "Anchored") && range.endSpace === 0),
   };
 };

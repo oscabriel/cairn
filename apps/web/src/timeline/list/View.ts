@@ -8,6 +8,7 @@ import type { Message } from "./Message.ts";
 import type { Model } from "./Model.ts";
 import { isMeasuredAt } from "./Model.ts";
 import {
+  END_SPACE,
   GAP,
   ObserveList,
   PROBE,
@@ -125,14 +126,26 @@ export const measuredList = <Item extends object, Msg, R = never>(
       .style(PROBE_STYLE)
       .children(...layout.probe.map(offScreen));
 
+  const endSpace =
+    layout.endSpace > 0 &&
+    h.div
+      .key(`${model.id}-end-space`)
+      .attr("aria-hidden", "true")
+      .attr(`data-${END_SPACE}`, "true")
+      .style({ height: `${String(layout.endSpace)}px` });
+
   const { place } = model;
-  const placeRow = Predicate.isTagged(place, "Row") ? place : undefined;
+  const placeRow = place._tag === "End" ? undefined : place;
 
   return h.div
     .key(model.id)
     .id(model.id)
     .attr("role", "list")
-    .attr("data-following", Predicate.isTagged(place, "End") ? "true" : "false")
+    .attr("data-following", layout.following ? "true" : "false")
+    .attr(
+      "data-anchored",
+      Predicate.isTagged(place, "Anchored") ? "true" : undefined
+    )
     .attr("data-place-key", placeRow?.key)
     .attr(
       "data-place-offset",
@@ -148,5 +161,5 @@ export const measuredList = <Item extends object, Msg, R = never>(
     .style(SCROLLER_STYLE)
     .class(inputs.className)
     .attrs(inputs.attributes)
-    .children(...slots, probe);
+    .children(...slots, endSpace, probe);
 };

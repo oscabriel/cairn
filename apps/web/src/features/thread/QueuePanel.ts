@@ -2,7 +2,7 @@ import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { AttachmentRef } from "@cairn/domain/Types";
 import { Effect, Option, Schema, Stream } from "effect";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { Dismissal } from "effect/ui/kit";
 
@@ -27,6 +27,7 @@ import type {
 } from "../../queries/BrainCommands.ts";
 import type { QueueItemChange } from "../../queries/BrainHttp.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
+import type { TranscriptState } from "../../queries/TranscriptState.ts";
 import { QueuedFrom } from "../../queries/TranscriptWire.ts";
 import type { QueuedRow, QueueState } from "../../queries/TranscriptWire.ts";
 import { callFailureText } from "../Describe.ts";
@@ -104,6 +105,7 @@ export const QueuePanelMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
   SubmittedEdit: {},
   CancelledEdit: {},
+  EditLeftQueue: {},
   ClickedResume: {},
   MintedResume: { requestId: Schema.String },
   ClickedRemoveAll: {},
@@ -148,14 +150,31 @@ const placedRequestIds = (
 export const queuesSends = (phase: RunPhase): boolean =>
   phase === "working" || phase === "preparing";
 
-export const transcriptOutbox = (
+export const keptOutbox = (
   outbox: ReadonlyArray<OutboxEntry>,
-  queue: QueueState,
+  transcript: TranscriptState,
   phase: RunPhase
 ): ReadonlyArray<OutboxEntry> => {
-  const listed = listedRequestIds(queue);
+  const lastEntryId = transcript.items.at(-1)?.entryId ?? -1;
+  const withdrawn = new Set(
+    transcript.departed
+      .filter(
+        (departed) => departed.afterEntryId < lastEntryId || !queuesSends(phase)
+      )
+      .map((departed) => departed.requestId)
+  );
 
-  return outbox.filter(
+  return outbox.filter((entry) => !withdrawn.has(entry.requestId));
+};
+
+export const transcriptOutbox = (
+  outbox: ReadonlyArray<OutboxEntry>,
+  transcript: TranscriptState,
+  phase: RunPhase
+): ReadonlyArray<OutboxEntry> => {
+  const listed = listedRequestIds(transcript.queue);
+
+  return keptOutbox(outbox, transcript, phase).filter(
     (entry) => !listed.has(entry.requestId) && !queuesSends(phase)
   );
 };
@@ -191,21 +210,21 @@ const pendingRow = (entry: OutboxEntry, phase: RunPhase): QueuePanelRow => ({
 });
 
 export const queuePanelRows = (
-  queue: QueueState,
+  transcript: TranscriptState,
   outbox: ReadonlyArray<OutboxEntry>,
   entries: ReadonlyArray<ParsedEntry>,
   phase: RunPhase
 ): ReadonlyArray<QueuePanelRow> => {
   const placed = placedRequestIds(entries);
-  const listed = listedRequestIds(queue);
+  const listed = listedRequestIds(transcript.queue);
 
   return [
-    ...queue.items
+    ...transcript.queue.items
       .filter(
         (row) => !Option.exists(row.requestId, (known) => placed.has(known))
       )
       .map(brainRow),
-    ...unsentOutbox(outbox, entries)
+    ...unsentOutbox(keptOutbox(outbox, transcript, phase), entries)
       .filter((entry) => !listed.has(entry.requestId) && queuesSends(phase))
       .map((entry) => pendingRow(entry, phase)),
   ];
@@ -828,6 +847,8 @@ export const QueuePanelNoDeps = QueuePanelDef.make({
     SubmittedEdit: handleSubmittedEdit,
     CancelledEdit: ($) =>
       $.evolve({ editing: Option.none(), refusal: Option.none() }),
+    EditLeftQueue: ($) =>
+      $.evolve({ editing: Option.none(), refusal: Option.some(GONE_TEXT) }),
     ClickedResume: ($) => {
       const plan = resumePlan($.model);
 
@@ -857,6 +878,15 @@ export const QueuePanelNoDeps = QueuePanelDef.make({
     HtmlSubscription.onDocument("keydown", queueKeyMessage($.props, $.model), {
       preventDefault: true,
     }),
+    ...Option.toArray(
+      Option.filter($.model.editing, ({ key }) =>
+        Option.isNone(listedOf($.props.rows, key))
+      )
+    ).map(({ key }) =>
+      Subscription.make("edit-left-queue", key, () =>
+        Stream.make(QueuePanelMessage.EditLeftQueue())
+      )
+    ),
   ],
   view: (h, model) => {
     const { held, phase, rows } = h.props;

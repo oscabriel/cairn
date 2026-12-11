@@ -48,6 +48,13 @@ export const ContextUsage = Schema.Struct({
 
 export type ContextUsage = typeof ContextUsage.Type;
 
+export const DepartedRequest = Schema.Struct({
+  requestId: Schema.String,
+  afterEntryId: Schema.Finite,
+});
+
+export type DepartedRequest = typeof DepartedRequest.Type;
+
 export const TranscriptState = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
@@ -57,6 +64,7 @@ export const TranscriptState = Schema.Struct({
   live: LiveText,
   context: Schema.Option(ContextUsage),
   queue: QueueState,
+  departed: Schema.Array(DepartedRequest),
 });
 
 export type TranscriptState = typeof TranscriptState.Type;
@@ -87,6 +95,7 @@ export const emptyTranscript = (key: TranscriptKey): TranscriptState => ({
   live: NO_LIVE_TEXT,
   context: Option.none(),
   queue: EMPTY_QUEUE,
+  departed: [],
 });
 
 export const transcriptKeyOf = (key: TranscriptKey): string =>
@@ -138,6 +147,31 @@ const reachesWindow = (
   return held.some((item) => shown.get(item.offset) === item.entryId);
 };
 
+const DEPARTED_KEPT = 32;
+
+const queuedRequestIds = (queue: QueueState): ReadonlyArray<string> =>
+  queue.items.flatMap((row) => Option.toArray(row.requestId));
+
+const departedAfter = (
+  state: TranscriptState,
+  next: QueueState,
+  items: ReadonlyArray<TranscriptItem>
+): ReadonlyArray<DepartedRequest> => {
+  const listed = new Set(queuedRequestIds(next));
+  const afterEntryId = items.at(-1)?.entryId ?? -1;
+  const left = queuedRequestIds(state.queue).filter(
+    (requestId) => !listed.has(requestId)
+  );
+
+  return [
+    ...state.departed.filter(
+      (departed) =>
+        !listed.has(departed.requestId) && !left.includes(departed.requestId)
+    ),
+    ...left.map((requestId) => ({ requestId, afterEntryId })),
+  ].slice(-DEPARTED_KEPT);
+};
+
 export const applySnapshot = (
   state: TranscriptState,
   window: TranscriptWindow
@@ -151,14 +185,17 @@ export const applySnapshot = (
     ? state.items.filter((item) => item.offset < window.entriesOffset)
     : [];
 
+  const items = mergeItems(earlier, window.items);
+
   return {
     ...state,
     entriesOffset: keepsEarlier ? state.entriesOffset : window.entriesOffset,
     activeEntries: window.activeEntries,
-    items: mergeItems(earlier, window.items),
+    items,
     live: NO_LIVE_TEXT,
     context: Option.none(),
     queue: EMPTY_QUEUE,
+    departed: departedAfter(state, EMPTY_QUEUE, items),
   };
 };
 
@@ -270,7 +307,11 @@ export const applyEvent = (
     Snapshot: ({ window }) => applySnapshot(state, window),
     Appended: ({ item }) => applyAppended(state, item),
     Live: ({ delta }) => applyLive(state, delta),
-    Queue: ({ held, items }) => ({ ...state, queue: { items, held } }),
+    Queue: ({ held, items }) => ({
+      ...state,
+      queue: { items, held },
+      departed: departedAfter(state, { items, held }, state.items),
+    }),
   });
 
 export const applyEarlier = (

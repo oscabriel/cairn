@@ -343,6 +343,86 @@ describe("queued rows", () => {
       })
   );
 
+  it.effect(
+    "forgets a queued message another device removed, once a later entry shows the run did not place it",
+    () =>
+      Effect.gen(function* () {
+        const opening = transcriptOf(OPENING);
+        const listed = queued(opening, [fromUser(4, "msg-water", WATER)]);
+        const removed = queued(listed, []);
+        const answered = applyEvent(removed, {
+          _tag: "Appended",
+          item: answerItem(3, "Watered the north bed."),
+        });
+        const s = yield* openedOn(withActivity("working"), opening);
+
+        s.childEmit(ComposerNoDeps, THREAD, send("msg-water", WATER, "sending"))
+          .loaded("transcript", listed)
+          .childEmit(
+            ComposerNoDeps,
+            THREAD,
+            send("msg-water", WATER, "accepted")
+          )
+          .loaded("transcript", removed);
+
+        const bridged = rowsOf(s);
+
+        s.loaded("transcript", answered);
+
+        const working = rowsOf(s);
+
+        s.loaded("detail", detailOf(withActivity("idle")));
+
+        assert.deepStrictEqual(
+          {
+            bridged,
+            working,
+            idle: rowsOf(s),
+            drawn: s.all(drawn(WATER)).length,
+          },
+          {
+            bridged: [["user", WATER, "Queued"]],
+            working: [],
+            idle: [],
+            drawn: 0,
+          }
+        );
+      })
+  );
+
+  it.effect(
+    "forgets a held message another device removed, without drawing it as sent",
+    () =>
+      Effect.gen(function* () {
+        const held = queued(
+          transcriptOf(OPENING),
+          [fromUser(4, "msg-water", WATER), fromUser(5, "msg-mulch", MULCH)],
+          true
+        );
+        const s = yield* openedOn(
+          withActivity("working"),
+          transcriptOf(OPENING)
+        );
+
+        s.childEmit(ComposerNoDeps, THREAD, send("msg-water", WATER, "sending"))
+          .childEmit(
+            ComposerNoDeps,
+            THREAD,
+            send("msg-water", WATER, "accepted")
+          )
+          .loaded("detail", detailOf(withActivity("stopped")))
+          .loaded("transcript", held)
+          .loaded("transcript", queued(held, [], false))
+          .expect(outboxRow)
+          .toBeAbsent();
+
+        assert.deepStrictEqual(
+          { rows: rowsOf(s), drawn: s.all(drawn(WATER)).length },
+          { rows: [], drawn: 0 }
+        );
+      })
+  );
+
   it.effect("marks a queue a Stop kept as held after Stop", () =>
     Effect.gen(function* () {
       const s = yield* openedOn(

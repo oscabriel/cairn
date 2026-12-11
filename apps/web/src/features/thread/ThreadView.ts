@@ -81,6 +81,7 @@ import {
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import {
+  keptOutbox,
   QueuePanelNoDeps,
   queuePanelRows,
   transcriptOutbox,
@@ -501,7 +502,7 @@ const deriveContext = (
     expandedTurns: new Set(model.expandedTurns),
     expandedGroups: new Set(model.expandedGroups),
     expandAll,
-    outbox: transcriptOutbox(model.outbox, transcript.queue, phase),
+    outbox: transcriptOutbox(model.outbox, transcript, phase),
   };
 };
 
@@ -528,6 +529,7 @@ const derive = (
           model.expandedGroups,
           model.outbox,
           transcript.queue,
+          transcript.departed,
         ]
       ),
       model.lastVisitMs
@@ -870,13 +872,17 @@ const handleGotOutbox = ThreadViewDef.update(
 
 const prunedOutbox = (
   outbox: ReadonlyArray<OutboxEntry>,
-  transcript: Option.Option<TranscriptState>
+  transcript: Option.Option<TranscriptState>,
+  phase: RunPhase
 ): ReadonlyArray<OutboxEntry> => {
   if (outbox.length === 0 || Option.isNone(transcript)) {
     return outbox;
   }
 
-  const unsent = unsentOutbox(outbox, parsedOf(transcript.value.items));
+  const unsent = unsentOutbox(
+    keptOutbox(outbox, transcript.value, phase),
+    parsedOf(transcript.value.items)
+  );
 
   return unsent.length === outbox.length ? outbox : unsent;
 };
@@ -1385,7 +1391,7 @@ const queuePanelOf = (
             held: state.queue.held,
             phase: phaseOf(detail),
             rows: queuePanelRows(
-              state.queue,
+              state,
               model.outbox,
               parsedOf(state.items),
               phaseOf(detail)
@@ -1490,7 +1496,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         nowMs,
         outbox: prunedOutbox(
           $.model.outbox,
-          transcriptOf($.queries.transcript)
+          transcriptOf($.queries.transcript),
+          phaseOf(detailOf($.queries.detail))
         ),
       }),
     ToggledTurn: ($, { key }) =>

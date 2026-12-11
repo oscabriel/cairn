@@ -91,6 +91,7 @@ const keysFor = (
     readonly working?: boolean;
     readonly keyboardOpen?: boolean;
     readonly draft?: string;
+    readonly empty?: boolean;
   } = {}
 ) =>
   sendKey({
@@ -99,6 +100,7 @@ const keysFor = (
     working: fields.working ?? false,
     keyboardOpen: fields.keyboardOpen ?? false,
     draft: fields.draft ?? "Water the beds",
+    empty: fields.empty ?? false,
   });
 
 const targetOf = (
@@ -198,6 +200,23 @@ describe("the send key", () => {
         "PressedSteer",
         "PressedSend",
       ]
+    );
+  });
+
+  it("leaves Ctrl or Cmd+Shift+Enter to the queue from an empty composer, and takes it to steer a draft when sending needs Ctrl or Cmd", () => {
+    const modShiftEnter = { ...modEnter, shift: true };
+    const draftOf = (shortcut: SendShortcut, draft: string, empty: boolean) =>
+      keysFor({ shortcut, working: true, draft, empty })(modShiftEnter)?._tag;
+
+    assert.deepStrictEqual(
+      [
+        draftOf("mod-enter", "", true),
+        draftOf("mod-enter", "Water the beds", false),
+        draftOf("mod-enter", "", false),
+        draftOf("enter", "", true),
+        draftOf("enter", "Water the beds", false),
+      ],
+      [undefined, "PressedSteer", "PressedSteer", undefined, undefined]
     );
   });
 });

@@ -9,6 +9,7 @@ import {
   FocusDraft,
   moveTargetsOf,
   QueuePanelEvents,
+  QueuePanelMessage,
   QueuePanelNoDeps,
 } from "../src/features/thread/QueuePanel.ts";
 import type {
@@ -245,6 +246,54 @@ describe("the queue panel's actions", () => {
       })
   );
 
+  it.effect(
+    "saves an inline edit on Enter, keeps Shift+Enter for a new line, and cancels it on Escape",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          QueuePanelNoDeps,
+          panelProps([row(4, WATER), row(5, MULCH)])
+        );
+
+        s.click(inRow(MULCH, "Edit"))
+          .expectMount(FocusDraft({ key: "request:msg-5" }))
+          .expectMount(Dismissal.TrackDismissal({ reasons: ["escape-key"] }))
+          .type(draft, "Mulch the paths with bark")
+          .keydown(draft, "Enter", { shift: true })
+          .expectIgnored()
+          .expect(draft)
+          .toExist()
+          .keydown(draft, "Enter")
+          .expectExact(ChangeQueuedMessage);
+
+        const saved = changeOf(s);
+
+        s.resolve(ChangeQueuedMessage, { outcome: "edited" })
+          .expect(draft)
+          .toBeAbsent()
+          .click(inRow(WATER, "Edit"))
+          .expectMount(FocusDraft({ key: "request:msg-4" }))
+          .expectMount(Dismissal.TrackDismissal({ reasons: ["escape-key"] }))
+          .type(draft, "Water the beds at dusk")
+          .mounted(Dismissal.TrackDismissal({ reasons: ["escape-key"] }), {
+            reason: "escape-key",
+            pointerType: "",
+          })
+          .expectNone()
+          .expect(draft)
+          .toBeAbsent()
+          .expect(rowOf(WATER))
+          .toExist();
+
+        assert.deepStrictEqual(saved, {
+          brainId: BRAIN_A,
+          threadId: THREAD,
+          submissionId: 5,
+          change: { action: "edit", text: "Mulch the paths with bark" },
+        });
+      })
+  );
+
   it.effect("shows a refusal's own words under the queue", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(
@@ -313,6 +362,48 @@ describe("the queue panel's actions", () => {
         .fireDocument("keydown", SEND_OLDEST)
         .expectIgnored();
     })
+  );
+
+  it.effect(
+    "closes an edit whose row the run placed, says it left the queue, and frees Mod+Shift+Enter",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          QueuePanelNoDeps,
+          panelProps([row(4, WATER), row(5, MULCH)])
+        );
+
+        s.click(inRow(WATER, "Edit"))
+          .expectMount(FocusDraft({ key: "request:msg-4" }))
+          .expectMount(Dismissal.TrackDismissal({ reasons: ["escape-key"] }))
+          .type(draft, "Water the beds at dusk")
+          .props(panelProps([row(5, MULCH)]));
+
+        const left = s.subscriptions.filter((key) =>
+          key.startsWith("edit-left-queue")
+        );
+
+        assert.strictEqual(left.length, 1);
+
+        s.subscription(left[0] ?? "", QueuePanelMessage.EditLeftQueue())
+          .expect(draft)
+          .toBeAbsent()
+          .expect(queueError)
+          .toHaveText(
+            "This message has already left the queue, so nothing changed."
+          )
+          .fireDocument("keydown", SEND_OLDEST)
+          .expectExact(ChangeQueuedMessage);
+
+        assert.deepStrictEqual(changeOf(s), {
+          brainId: BRAIN_A,
+          threadId: THREAD,
+          submissionId: 5,
+          change: { action: "steer" },
+        });
+
+        s.resolve(ChangeQueuedMessage, { outcome: "steered" });
+      })
   );
 
   it.effect(

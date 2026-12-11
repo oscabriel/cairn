@@ -114,7 +114,8 @@ const keysFor = (shortcut: "enter" | "mod-enter", working: boolean) =>
     followUp: "queue",
     working,
     keyboardOpen: false,
-    draft: "",
+    draft: "Water the beds",
+    empty: false,
   });
 
 const caughtUp = new BrainRequestFailed({

@@ -1610,6 +1610,7 @@ export interface SendKeyContext {
   readonly working: boolean;
   readonly keyboardOpen: boolean;
   readonly draft: string;
+  readonly empty: boolean;
 }
 
 export const requiresMod = (shortcut: SendShortcut, draft: string): boolean =>
@@ -1643,7 +1644,9 @@ export const sendKey =
     }
 
     if (requiresMod(context.shortcut, context.draft)) {
-      return mod ? sendMessage(context, key.shift) : undefined;
+      return mod && !(key.shift && context.empty)
+        ? sendMessage(context, key.shift)
+        : undefined;
     }
 
     return key.shift ? undefined : sendMessage(context, mod);
@@ -2470,6 +2473,7 @@ export const ComposerNoDeps = ComposerDef.make({
       working,
       keyboardOpen: model.keyboardOpen,
       draft: model.draft,
+      empty: !hasContent(model),
     };
     const onSendKey = sendKey(sendContext);
     const hasDraft = hasContent(model);

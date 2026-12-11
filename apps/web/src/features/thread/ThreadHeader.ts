@@ -400,6 +400,9 @@ const metaChips = <Msg>(
   ];
 };
 
+const narrowHidden = <Msg>(h: Html.H<Msg>, word: string) =>
+  h.span.class("@max-md/header:sr-only").children(word);
+
 export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
   const parentId = Option.flatMap(input.thread, (shown) =>
     Option.map(shown.lineage, (lineage) => lineage.parentThreadId)
@@ -421,7 +424,7 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
             size: "small",
             onPress: Option.some(input.onOpenThread(parentId.value)),
           },
-          [Icon(h, "CornerUpLeft", "small"), "Parent"]
+          [Icon(h, "CornerUpLeft", "small"), narrowHidden(h, "Parent")]
         ),
       titleView(h, input),
       Option.isNone(input.renaming) &&
@@ -471,7 +474,7 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
               isPressed: Option.some(input.panel === "work"),
               onPress: Option.some(input.onPanel("work")),
             },
-            [Icon(h, "PanelRight", "small"), "Work"]
+            [Icon(h, "PanelRight", "small"), narrowHidden(h, "Work")]
           ),
           input.canRefresh && refreshControl(h, input),
           ActionMenu(h, {

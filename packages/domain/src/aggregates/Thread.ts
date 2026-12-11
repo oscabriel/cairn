@@ -9,6 +9,7 @@ import {
   Budget,
   BriefText,
   BudgetRequest,
+  DisplayText,
   DoneWhenCommand,
   isModeWithin,
   isValidBudget,
@@ -35,6 +36,7 @@ export const RunState = Schema.Struct({
   activity: RunActivity,
   runId: Schema.OptionFromNullOr(RunId),
   errorClass: Schema.OptionFromNullOr(RunFailureClass),
+  errorDetail: OptionFromAbsentOrNull(DisplayText),
   startedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
   endedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
 });
@@ -115,12 +117,18 @@ export const LaunchSpec = Schema.Struct({
 
 export type LaunchSpec = typeof LaunchSpec.Type;
 
+const absentByDefault = <S extends Schema.Constraint>(schema: S) =>
+  OptionFromAbsentOrNull(schema).pipe(
+    Schema.withConstructorDefault(Effect.succeedNone)
+  );
+
 export const RunReport = Schema.Union([
   Schema.TaggedStruct("Started", { at: Schema.DateTimeUtc }),
   Schema.TaggedStruct("Settled", {
     at: Schema.DateTimeUtc,
     outcome: RunOutcome,
     errorClass: Schema.OptionFromNullOr(RunFailureClass),
+    errorDetail: absentByDefault(DisplayText),
     receipt: SpendReceipt,
     continuedBy: OptionFromAbsentOrNull(RunId),
   }),
@@ -172,6 +180,7 @@ export class RunSettled extends Domain.Event("RunSettled", {
   at: Schema.DateTimeUtc,
   outcome: RunOutcome,
   errorClass: Schema.OptionFromNullOr(RunFailureClass),
+  errorDetail: absentByDefault(DisplayText),
   receipt: SpendReceipt,
   spentAfter: Spent,
   continuedBy: OptionFromAbsentOrNull(RunId),
@@ -180,11 +189,6 @@ export class RunSettled extends Domain.Event("RunSettled", {
 export const endsTurn = (settled: {
   readonly continuedBy: Option.Option<RunId>;
 }): boolean => Option.isNone(settled.continuedBy);
-
-const absentByDefault = <S extends Schema.Constraint>(schema: S) =>
-  OptionFromAbsentOrNull(schema).pipe(
-    Schema.withConstructorDefault(Effect.succeedNone)
-  );
 
 export class StopRequested extends Domain.Event("StopRequested", {
   subagents: SubagentStopPolicy,
@@ -578,6 +582,7 @@ const startedRun = (
     activity: "working",
     runId: Option.some(runId),
     errorClass: Option.none(),
+    errorDetail: Option.none(),
     startedAt: Option.some(at),
     endedAt: Option.none(),
   },
@@ -601,6 +606,7 @@ const settledRun = (thread: ThreadRecord, event: RunSettled): ThreadRecord => {
         activity: settledActivity(event.outcome),
         runId: Option.some(event.runId),
         errorClass: event.errorClass,
+        errorDetail: event.errorDetail,
         endedAt: Option.some(event.at),
       },
     }),
@@ -628,6 +634,7 @@ const runEvents = (
           at: report.at,
           outcome: report.outcome,
           errorClass: report.errorClass,
+          errorDetail: report.errorDetail,
           receipt: report.receipt,
           spentAfter: addSpend(thread.spent, report.receipt),
           continuedBy: report.continuedBy,
@@ -868,6 +875,7 @@ export class Thread extends Domain.Aggregate(
                 activity: "preparing" as const,
                 runId: Option.none(),
                 errorClass: Option.none(),
+                errorDetail: Option.none(),
                 startedAt: Option.none(),
                 endedAt: Option.none(),
               },

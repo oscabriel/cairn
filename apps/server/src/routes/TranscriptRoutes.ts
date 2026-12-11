@@ -11,7 +11,10 @@ import { MESSAGE_TEXT_MAX_LENGTH } from "@cairn/domain/Types";
 import type { PreparedAttachment } from "@cairn/domain/Types";
 import { SlashCommandList } from "@cairn/harness/context/SlashCommands";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
-import type { PiHarnessError } from "@cairn/harness/pi/PiHarness";
+import type {
+  PiHarnessError,
+  SubmittedTurn,
+} from "@cairn/harness/pi/PiHarness";
 import {
   imageAt,
   TranscriptWindow,
@@ -94,6 +97,7 @@ export const MessageRequest = Schema.Struct({
   ),
   requestId: Schema.optionalKey(RequestId),
   mode: Schema.optionalKey(TurnMode),
+  continue: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export type MessageRequest = typeof MessageRequest.Type;
@@ -191,9 +195,8 @@ const claimedOk = (attachments: ReadonlyArray<PreparedAttachment>): Claimed =>
 
 const claimedRefused = (response: Response): Claimed => Result.fail(response);
 
-const submitted = (
-  submit: Effect.Effect<void, PiHarnessError>,
-  requestId: RequestId
+const answeredSubmit = (
+  submit: Effect.Effect<Response, PiHarnessError>
 ): RouteEffect =>
   submit.pipe(
     Effect.retry({
@@ -206,7 +209,6 @@ const submitted = (
       schedule: Schedule.spaced(OPENING_RETRY_SPACING),
       times: OPENING_RETRY_TIMES,
     }),
-    Effect.map(() => json({ accepted: true, requestId }, 202)),
     Effect.catchTags({
       ThreadNotOpen: () =>
         Effect.succeed(
@@ -225,6 +227,30 @@ const submitted = (
       Effect.logWarning("could not submit a message", cause).pipe(
         Effect.as(refuse(500, "submit_failed"))
       )
+    )
+  );
+
+const acceptedTurn = (requestId: RequestId): Response =>
+  json({ accepted: true, requestId }, 202);
+
+const submitted = (
+  submit: Effect.Effect<void, PiHarnessError>,
+  requestId: RequestId
+): RouteEffect => answeredSubmit(Effect.as(submit, acceptedTurn(requestId)));
+
+const continued = (
+  submit: Effect.Effect<SubmittedTurn, PiHarnessError>,
+  requestId: RequestId
+): RouteEffect =>
+  answeredSubmit(
+    Effect.map(submit, ({ submissionId }) =>
+      Option.isSome(submissionId)
+        ? acceptedTurn(requestId)
+        : refuse(
+            409,
+            "thread_busy",
+            "This thread is working, so there is nothing to continue. Wait for its run to end, then continue."
+          )
     )
   );
 
@@ -465,6 +491,38 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         return messageTooLong(body.value.text.length);
       }
 
+      if (Option.isSome(body) && body.value.continue === true) {
+        if (
+          body.value.text.length > 0 ||
+          attachmentIds.length > 0 ||
+          body.value.mode === "steer"
+        ) {
+          return refuse(
+            400,
+            "bad_request",
+            "Send { continue: true } with empty text, no attachments and no steer mode, with an optional requestId."
+          );
+        }
+
+        const requestId =
+          body.value.requestId ??
+          RequestId.make(`msg-${hexOf(yield* random.randomBytes(12))}`);
+
+        return yield* guardThread(actor.success, threadId, () =>
+          continued(
+            pi.submitTurn({
+              threadId,
+              requestId,
+              kind: "follow_up",
+              inputKind: "user",
+              text: Option.none(),
+              attachments: [],
+            }),
+            requestId
+          )
+        );
+      }
+
       if (
         Option.isNone(body) ||
         (body.value.text.length === 0 && attachmentIds.length === 0)
@@ -472,7 +530,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         return refuse(
           400,
           "bad_request",
-          "Send { text } or { attachments }, with an optional requestId and mode."
+          "Send { text } or { attachments }, with an optional requestId and mode, or { continue: true } to continue the thread's last turn."
         );
       }
 

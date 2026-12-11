@@ -289,6 +289,7 @@ export const TurnRequest = Schema.Struct({
   ),
   requestId: Schema.optionalKey(RequestId),
   mode: Schema.optionalKey(TurnMode),
+  continue: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export type TurnRequest = typeof TurnRequest.Type;

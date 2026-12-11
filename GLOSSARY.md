@@ -76,6 +76,8 @@ _Avoid_: session, chat
 
 **Run**: One stretch of a thread's agent loop, from the input that starts it until the answer is final and nothing is queued for it; steers and follow-ups placed along the way join it. pi-durable shows it as `pi.live.run`; RunStarted and RunTerminal bracket it.
 
+**Run banner**: The failed banner at the foot of a thread whose last run failed: its failure class's sentence (for a usage limit, "Usage limit reached. Retry after" the time the thread's provider's exhausted plan window resets, when the usage page knows it), then the provider's own words as the brain recorded them. Continue resumes the failed turn without new text, as a message `{ continue: true }` that the brain refuses with `thread_busy` while the thread works; Dismiss hides the banner until a later run fails.
+
 **Launch**: Creating a thread: its sidebar row appears at once (preparing), then the brain prepares its workspace, opens its conversation and sends its first message, each step recorded so a restart resumes it.
 
 **Notice**: A display-only `cairn.notice` entry the brain writes into a thread's transcript about something that happened outside a run, such as why a launch failed after its conversation existed. It carries no model message, so the model never sees it.
@@ -282,7 +284,7 @@ _Avoid_: plugin
 
 **Turn content stage**: One step that turns a user turn into model content and its `cairn.user` entry, in a fixed order.
 
-**Commit feed**: The brain fiber (`CommitFeed`, `apps/server/src/rim/CommitFeedRim.ts`) that reads every pi-durable commit and records what the domain must know of it (a run started or settled, the run that took the thread over in the commit that ended it, its failure class, its spend receipt) as commands in the domain store, each under a command id derived from the commit, so a replayed commit lands once.
+**Commit feed**: The brain fiber (`CommitFeed`, `apps/server/src/rim/CommitFeedRim.ts`) that reads every pi-durable commit and records what the domain must know of it (a run started or settled, the run that took the thread over in the commit that ended it, its failure class and the provider's words, cut to 500 characters with key-shaped strings redacted, its spend receipt) as commands in the domain store, each under a command id derived from the commit, so a replayed commit lands once.
 
 **Boot reconcile**: The commit feed's pass at boot that compares every thread the domain shows as running with what pi-durable holds and settles the ones whose run ended while the brain was down, and records a run that a later live run took over as handed on rather than ended, so a crash cannot leave a row wrong. _Avoid_: replay.
 

@@ -61,6 +61,7 @@ const FAILED_RUN: ThreadRecord["run"] = {
   activity: "failed",
   runId: Option.none(),
   errorClass: Option.some("provider_error"),
+  errorDetail: Option.none(),
   startedAt: Option.none(),
   endedAt: Option.none(),
 };
@@ -126,7 +127,7 @@ describe("the thread view's regions", () => {
         const currentView = current.get(threadView);
 
         assert.deepStrictEqual(placedProps(currentView, RunBannerNoDeps), [
-          own,
+          { brainId: BRAIN_A, ...own },
         ]);
         assert.deepStrictEqual(placedProps(currentView, ThreadRequestsNoDeps), [
           own,
@@ -142,7 +143,7 @@ describe("the thread view's regions", () => {
         ]);
         assert.deepStrictEqual(placedProps(archivedView, ComposerNoDeps), []);
         assert.deepStrictEqual(placedProps(archivedView, RunBannerNoDeps), [
-          own,
+          { brainId: BRAIN_A, ...own },
         ]);
       })
   );
@@ -163,7 +164,10 @@ describe("the thread view's regions", () => {
 describe("the run banner", () => {
   it.effect("shows a failed banner only while the last run has failed", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(RunBannerNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(RunBannerNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
 
       s.expect(banner)
         .toBeAbsent()

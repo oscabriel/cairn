@@ -1702,7 +1702,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .children(
                 RunBannerNoDeps(h, {
                   key: props.threadId,
-                  props: { threadId: props.threadId },
+                  props: { brainId: props.brainId, threadId: props.threadId },
                 })
               ),
             h.div

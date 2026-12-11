@@ -1205,6 +1205,7 @@ const scratchRow = (model: Option.Option<ModelSpec>): ProjectRow => ({
         activity: "idle" as const,
         runId: Option.none(),
         errorClass: Option.none(),
+        errorDetail: Option.none(),
         startedAt: Option.none(),
         endedAt: Option.none(),
       },

@@ -61,6 +61,7 @@ const run = (activity: "idle" | "working") =>
     activity,
     runId: Option.none(),
     errorClass: Option.none(),
+    errorDetail: Option.none(),
     startedAt: Option.none(),
     endedAt: Option.none(),
   }) as const;

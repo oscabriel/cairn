@@ -39,6 +39,7 @@ const idle = {
   activity: "idle",
   runId: Option.none(),
   errorClass: Option.none(),
+  errorDetail: Option.none(),
   startedAt: Option.none(),
   endedAt: Option.none(),
 } as const;

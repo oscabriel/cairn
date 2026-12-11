@@ -197,6 +197,7 @@ const settledReport = (
   at: runStarted(R1).at,
   outcome,
   errorClass,
+  errorDetail: Option.none(),
   receipt: NO_SPEND,
   continuedBy,
 });

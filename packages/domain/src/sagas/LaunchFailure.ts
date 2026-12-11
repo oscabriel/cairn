@@ -27,6 +27,7 @@ export const launchSettledReport = (
   at,
   outcome,
   errorClass,
+  errorDetail: Option.none(),
   receipt: NO_SPEND_RECEIPT,
   continuedBy: Option.none(),
 });

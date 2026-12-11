@@ -81,6 +81,7 @@ const settledReport = (outcome: RunOutcome): RunReport => ({
   at: runStarted(R1).at,
   outcome,
   errorClass: Option.none(),
+  errorDetail: Option.none(),
   receipt: NO_SPEND,
   continuedBy: Option.none(),
 });
@@ -355,6 +356,7 @@ describe("data kept before a stop named who asked for it", () => {
         activity: "stopped",
         runId: Option.some(R1),
         errorClass: Option.none(),
+        errorDetail: Option.none(),
         startedAt: Option.none(),
         endedAt: Option.none(),
       },

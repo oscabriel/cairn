@@ -579,11 +579,14 @@ export const SubmitFailed = Schema.Union([
 
 export type SubmitFailed = typeof SubmitFailed.Type;
 
+const THREAD_BUSY_CODE = "thread_busy";
+
 export const isCatchingUp = (failure: SubmitFailed): boolean =>
   failure._tag === "BrainRequestFailed" &&
   Option.exists(failure.status, (status) =>
     SUBMIT_CATCH_UP_STATUSES.includes(status)
-  );
+  ) &&
+  !Option.contains(failure.code, THREAD_BUSY_CODE);
 
 export class SubmitTurn extends Command.Service<SubmitTurn>()(
   "cairn/web/SubmitTurn",
@@ -595,6 +598,7 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
       attachments: Schema.optionalKey(Schema.Array(AttachmentId)),
       requestId: RequestId,
       mode: Schema.optionalKey(TurnMode),
+      continue: Schema.optionalKey(Schema.Literal(true)),
     },
     success: AcceptedTurn,
     error: SubmitFailed,
@@ -605,13 +609,16 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
       const access = yield* BrainAccess;
       const http = yield* BrainHttp;
 
-      return ({ brainId, threadId, text, attachments, requestId, mode }) =>
-        withTarget(access, brainId, (target) =>
-          http.submitTurn(target, threadId, {
-            text,
-            requestId,
-            ...(attachments === undefined ? {} : { attachments }),
-            ...(mode === undefined ? {} : { mode }),
+      return (args) =>
+        withTarget(access, args.brainId, (target) =>
+          http.submitTurn(target, args.threadId, {
+            text: args.text,
+            requestId: args.requestId,
+            ...(args.attachments === undefined
+              ? {}
+              : { attachments: args.attachments }),
+            ...(args.mode === undefined ? {} : { mode: args.mode }),
+            ...(args.continue === undefined ? {} : { continue: args.continue }),
           })
         ).pipe(
           Effect.retry({

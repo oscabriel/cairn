@@ -4,6 +4,7 @@ import type { RunId, ThreadId } from "@cairn/domain/Ids";
 import { BRAIN_KEY } from "@cairn/domain/Ids";
 import { ModelSpec } from "@cairn/domain/Types";
 import type {
+  DisplayText,
   RunFailureClass,
   RunOutcome,
   SpendReceipt,
@@ -247,12 +248,34 @@ export const failureClassOf = (message: string): RunFailureClass => {
   return lower.length > 0 ? "provider_error" : "unknown";
 };
 
-export const settlementOf = (
-  task: GenerationTask
-): Option.Option<{
+const FAILURE_DETAIL_MAX_LENGTH = 500;
+
+const SECRET_SHAPES =
+  /\b(?:Bearer\s+[\w.~+/=-]+|(?:sk|pk|rk|ghp|gho|github_pat|xox[abpr])[-_][\w-]{8,})/gu;
+
+const failureDetailOf = (message: string): Option.Option<DisplayText> => {
+  const redacted = message.replaceAll(SECRET_SHAPES, "[redacted]").trim();
+
+  if (redacted.length === 0) {
+    return Option.none();
+  }
+
+  return Option.some(
+    redacted.length > FAILURE_DETAIL_MAX_LENGTH
+      ? `${redacted.slice(0, FAILURE_DETAIL_MAX_LENGTH - 1).trimEnd()}…`
+      : redacted
+  );
+};
+
+export interface Settlement {
   readonly outcome: RunOutcome;
   readonly errorClass: Option.Option<RunFailureClass>;
-}> => {
+  readonly errorDetail: Option.Option<DisplayText>;
+}
+
+export const settlementOf = (
+  task: GenerationTask
+): Option.Option<Settlement> => {
   if (task.status !== "terminal") {
     return Option.none();
   }
@@ -263,23 +286,30 @@ export const settlementOf = (
   );
 
   if (outcome === "completed") {
-    return Option.some({ outcome: "completed", errorClass: Option.none() });
+    return Option.some({
+      outcome: "completed",
+      errorClass: Option.none(),
+      errorDetail: Option.none(),
+    });
   }
 
   if (outcome === "aborted") {
-    return Option.some({ outcome: "stopped", errorClass: Option.none() });
+    return Option.some({
+      outcome: "stopped",
+      errorClass: Option.none(),
+      errorDetail: Option.none(),
+    });
   }
+
+  const message = Option.getOrElse(
+    Option.flatMap(task.outcome, (found) => found.message),
+    () => ""
+  );
 
   return Option.some({
     outcome: "failed",
-    errorClass: Option.some(
-      failureClassOf(
-        Option.getOrElse(
-          Option.flatMap(task.outcome, (found) => found.message),
-          () => ""
-        )
-      )
-    ),
+    errorClass: Option.some(failureClassOf(message)),
+    errorDetail: failureDetailOf(message),
   });
 };
 
@@ -481,6 +511,7 @@ export class CommitFeed extends Context.Service<
                 at: now,
                 outcome: settlement.value.outcome,
                 errorClass: settlement.value.errorClass,
+                errorDetail: settlement.value.errorDetail,
                 receipt: yield* receiptFor(threadId.value, task.id),
                 continuedBy: successor,
               },
@@ -554,6 +585,7 @@ export class CommitFeed extends Context.Service<
             at: now,
             outcome: "failed",
             errorClass: Option.some("brain_restart"),
+            errorDetail: Option.none(),
             receipt: UNPRICED_RECEIPT,
             continuedBy: Option.none(),
           };
@@ -591,6 +623,10 @@ export class CommitFeed extends Context.Service<
                   settlement,
                   (found) => found.errorClass
                 ),
+                errorDetail: Option.flatMap(
+                  settlement,
+                  (found) => found.errorDetail
+                ),
                 receipt: yield* Option.match(taskIdOfRun(runId), {
                   onNone: () => Effect.succeed(UNPRICED_RECEIPT),
                   onSome: (taskId) => receiptFor(threadId, Number(taskId)),
@@ -615,6 +651,7 @@ export class CommitFeed extends Context.Service<
               at: now,
               outcome: settlement.value.outcome,
               errorClass: settlement.value.errorClass,
+              errorDetail: settlement.value.errorDetail,
               receipt: yield* receiptFor(threadId, generation.value.id),
               continuedBy: Option.none(),
             },

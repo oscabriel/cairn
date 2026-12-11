@@ -54,6 +54,7 @@ const WORKING_RUN: ThreadRecord["run"] = {
   activity: "working",
   runId: Option.none(),
   errorClass: Option.none(),
+  errorDetail: Option.none(),
   startedAt: Option.none(),
   endedAt: Option.none(),
 };

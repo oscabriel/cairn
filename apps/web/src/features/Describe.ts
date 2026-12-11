@@ -137,6 +137,38 @@ const RUN_FAILURE_TEXT: Readonly<Record<RunFailureClass, string>> = {
 export const runFailureText = (failure: RunFailureClass): string =>
   RUN_FAILURE_TEXT[failure];
 
+const RESET_MONTHS: ReadonlyArray<string> = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+const twoDigits = (value: number): string => String(value).padStart(2, "0");
+
+const localClockText = (at: DateTime.Utc, zone: DateTime.TimeZone): string => {
+  const parts = DateTime.toParts(DateTime.setZone(at, zone));
+
+  return `${twoDigits(parts.hour)}:${twoDigits(parts.minute)} on ${RESET_MONTHS[parts.month - 1] ?? ""} ${String(parts.day)}`;
+};
+
+export const usageLimitResetText = (
+  resetsAt: DateTime.Utc,
+  zone: DateTime.TimeZone
+): string =>
+  `Usage limit reached. Retry after ${localClockText(resetsAt, zone)}.`;
+
+export const providerWordsText = (words: string): string =>
+  `The provider said: ${sentence(words)}`;
+
 const MICROS_PER_DOLLAR = 1_000_000;
 
 export const moneyOf = (micros: number): string =>

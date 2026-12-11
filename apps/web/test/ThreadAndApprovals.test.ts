@@ -235,7 +235,10 @@ describe("the thread transcript", () => {
 
   it.effect("says why a thread's last run failed", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(RunBannerNoDeps, { threadId: THREAD });
+      const s = yield* HtmlScene.make(RunBannerNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
 
       s.loaded(
         "detail",
@@ -245,13 +248,14 @@ describe("the thread transcript", () => {
               activity: "failed",
               runId: Option.none(),
               errorClass: Option.some("provider_error"),
+              errorDetail: Option.none(),
               startedAt: Option.none(),
               endedAt: Option.none(),
             },
           })
         )
       )
-        .expect(Locator.attr("data-slot", "banner"))
+        .expect(HtmlLocator.role("alert"))
         .toHaveText(
           "This thread's last run failed. The model provider refused the request. Check that the thread's model is still offered and that its provider is healthy."
         );
@@ -456,6 +460,7 @@ describe("the work panel", () => {
       activity: "working",
       runId: Option.none(),
       errorClass: Option.none(),
+      errorDetail: Option.none(),
       startedAt: Option.none(),
       endedAt: Option.none(),
     },

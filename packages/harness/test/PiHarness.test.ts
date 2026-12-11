@@ -29,6 +29,7 @@ import {
   ReportDetails,
   SCHEDULE_TOOLS,
   SUBAGENT_TOOLS,
+  WORKFLOW_TOOLS,
 } from "@cairn/domain/SubagentTools";
 import {
   AttachmentRef,
@@ -1621,7 +1622,9 @@ describe(PiHarness, () => {
         });
         assert.deepStrictEqual(
           yield* offeredTools(pi, child),
-          yield* offeredTools(pi, parent)
+          (yield* offeredTools(pi, parent)).filter(
+            (name) => !WORKFLOW_TOOLS.includes(name)
+          )
         );
         assert.deepStrictEqual(visibleKinds(entries), [
           "cairn.user",

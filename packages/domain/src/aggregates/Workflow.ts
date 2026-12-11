@@ -163,6 +163,10 @@ export class WorkflowStarted extends Domain.Event("WorkflowStarted", {
   runId: RunId,
 }) {}
 
+export class LaunchCarried extends Domain.Event("LaunchCarried", {
+  runId: RunId,
+}) {}
+
 export class PhaseAdded extends Domain.Event("PhaseAdded", {
   title: Title,
 }) {}
@@ -304,6 +308,12 @@ export class BeginWorkflow extends Domain.Command("BeginWorkflow", {
     RunAlreadyEnded,
     EnvelopeExceeded,
   ],
+}) {}
+
+export class CarryLaunch extends Domain.Command("CarryLaunch", {
+  input: { workflowId: WorkflowId, from: RunId, to: RunId },
+  events: [LaunchCarried],
+  rejects: [WorkflowNotFound],
 }) {}
 
 export class AddPhase extends Domain.Command("AddPhase", {
@@ -542,6 +552,7 @@ export class Workflow extends Domain.Aggregate(
       ApproveWorkflow,
       DeclineWorkflow,
       BeginWorkflow,
+      CarryLaunch,
       AddPhase,
       ReserveNode,
       SettleNode,
@@ -641,6 +652,20 @@ export class Workflow extends Domain.Aggregate(
               workflowId: command.workflowId,
               reason: "script_hash",
             });
+      },
+      CarryLaunch: (workflow, command) => {
+        const present = presentWorkflow(workflow, command.workflowId);
+
+        if (present._tag !== "Workflow") {
+          return present;
+        }
+
+        return (present.status === "proposed" ||
+          present.status === "approved") &&
+          present.launchRunId === command.from &&
+          command.to !== command.from
+          ? [new LaunchCarried({ runId: command.to })]
+          : [];
       },
       AddPhase: (workflow, command) => {
         const present = presentWorkflow(workflow, command.workflowId);
@@ -855,6 +880,10 @@ export class Workflow extends Domain.Aggregate(
               status: "running" as const,
               startedAt: Option.some(envelope.at),
             }
+          : workflow,
+      LaunchCarried: (workflow, event) =>
+        workflow._tag === "Workflow"
+          ? { ...workflow, launchRunId: event.runId }
           : workflow,
       PhaseAdded: (workflow, event) =>
         workflow._tag === "Workflow" && !workflow.phases.includes(event.title)

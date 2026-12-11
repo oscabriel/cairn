@@ -91,6 +91,7 @@ import {
   WorkflowGatePortLive,
   WorkflowNodesLive,
 } from "./rim/WorkflowBridge.ts";
+import { WorkflowProposerLive } from "./rim/WorkflowProposerLive.ts";
 import { DOMAIN_PATH } from "./routes/DomainRoutes.ts";
 import { makeRouter } from "./routes/Router.ts";
 import { TerminalSessions } from "./terminal/TerminalSessions.ts";
@@ -267,9 +268,16 @@ const harnessLayer = (options: BrainServerOptions) => {
       )
     )
   );
+  const proposer = WorkflowProposerLive.pipe(
+    Layer.provide(
+      PeerModelCatalogLive.pipe(
+        Layer.provide(Layer.mergeAll(LocalModels.layer, PeerLink.layer))
+      )
+    )
+  );
   const tools = Layer.mergeAll(
     CodingTools.layerNoDeps.pipe(Layer.provide(readOnlyRoots)),
-    Codemode.layerNoDeps,
+    Codemode.layerNoDeps.pipe(Layer.provide(proposer)),
     HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender)),
     subagents,
     ScheduleTools.layerNoDeps.pipe(Layer.provide(ScheduleOperationsLive))

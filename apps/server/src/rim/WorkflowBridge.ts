@@ -2,16 +2,20 @@ import { Thread } from "@cairn/domain/aggregates/Thread";
 import {
   AddPhase,
   BeginWorkflow,
+  FinishWorkflow,
   Workflow,
 } from "@cairn/domain/aggregates/Workflow";
-import type { WorkflowRecord } from "@cairn/domain/aggregates/Workflow";
+import type {
+  WorkflowEnd,
+  WorkflowRecord,
+} from "@cairn/domain/aggregates/Workflow";
 import type { ThreadId, WorkflowId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
 import {
+  isUnstarted,
   launchRunKey,
   LaunchRunWorkflowsView,
 } from "@cairn/domain/views/LaunchRunWorkflowsView";
-import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import { WorkflowIndexView } from "@cairn/domain/views/WorkflowIndexView";
 import {
   WorkflowGatePort,
@@ -22,7 +26,15 @@ import type {
   NodeCall,
   NodeOutcome,
 } from "@cairn/harness/codemode/Codemode";
-import { Effect, Layer, Option, Predicate, Schema } from "effect";
+import {
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Schedule,
+  Schema,
+} from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { makeAgentNode, verifyOutcome } from "./WorkflowAgentNode.ts";
@@ -35,6 +47,10 @@ export const SUPPORTED_NODES: ReadonlyArray<string> = [
   "log",
   "budget",
 ];
+
+export const GATE_CATCH_UP = Duration.seconds(3);
+
+const GATE_CATCH_UP_POLL = Schedule.spaced(Duration.millis(50));
 
 const decodeTitle = Schema.decodeUnknownOption(Title);
 
@@ -87,19 +103,20 @@ export const WorkflowGatePortLive = Layer.effect(
   Effect.gen(function* () {
     const access = yield* DomainAccess;
 
-    const approvedLaunch = (threadId: ThreadId) =>
+    const launchOnce = (threadId: ThreadId) =>
       access
         .run(
           Effect.gen(function* () {
-            const threads = yield* ThreadIndexView;
+            const threads = yield* Thread;
+            const workflows = yield* Workflow;
             const launches = yield* LaunchRunWorkflowsView;
-            const thread = yield* threads.get(Thread.ref(threadId));
+            const thread = yield* threads.get(threadId);
 
-            if (Option.isNone(thread) || thread.value._tag !== "Thread") {
+            if (thread._tag !== "Thread") {
               return Option.none<ApprovedLaunch>();
             }
 
-            const { runId } = thread.value.run;
+            const { runId } = thread.run;
 
             if (Option.isNone(runId)) {
               return Option.none<ApprovedLaunch>();
@@ -108,23 +125,24 @@ export const WorkflowGatePortLive = Layer.effect(
             const run = yield* launches.get(
               launchRunKey(threadId, runId.value)
             );
-            const approved = Option.flatMap(run, (view) =>
-              Option.fromUndefinedOr(
-                view.workflows.find(
-                  (workflow) => workflow.status === "approved"
-                )
-              )
-            );
+            const unstarted = Option.match(run, {
+              onNone: () => [],
+              onSome: (view) => view.workflows.filter(isUnstarted),
+            });
 
-            if (Option.isNone(approved)) {
-              return Option.none<ApprovedLaunch>();
+            for (const listed of unstarted) {
+              const state = yield* workflows.get(listed.workflowId);
+
+              if (
+                state._tag === "Workflow" &&
+                state.status === "approved" &&
+                state.launchRunId === runId.value
+              ) {
+                return Option.some(approvedLaunchOf(state, listed.workflowId));
+              }
             }
 
-            const workflow = yield* workflowOf(approved.value.workflowId);
-
-            return Option.map(workflow, (record) =>
-              approvedLaunchOf(record, approved.value.workflowId)
-            );
+            return Option.none<ApprovedLaunch>();
           })
         )
         .pipe(
@@ -135,6 +153,13 @@ export const WorkflowGatePortLive = Layer.effect(
             ).pipe(Effect.as(Option.none<ApprovedLaunch>()))
           )
         );
+
+    const approvedLaunch = (threadId: ThreadId) =>
+      launchOnce(threadId).pipe(
+        Effect.repeat({ until: Option.isSome, schedule: GATE_CATCH_UP_POLL }),
+        Effect.timeoutOption(GATE_CATCH_UP),
+        Effect.map(Option.flatten)
+      );
 
     const bind = (
       workflowId: WorkflowId,
@@ -169,7 +194,37 @@ export const WorkflowGatePortLive = Layer.effect(
           )
         );
 
-    return WorkflowGatePort.of({ approvedLaunch, bind });
+    const finish = (workflowId: WorkflowId, end: WorkflowEnd) =>
+      access
+        .run(
+          Effect.gen(function* () {
+            const workflows = yield* Workflow;
+
+            yield* workflows.send(
+              new FinishWorkflow({
+                workflowId,
+                status: end,
+                partialReason:
+                  end === "failed"
+                    ? Option.some("script_error")
+                    : Option.none(),
+              }),
+              { commandId: `finish:${workflowId}` }
+            );
+            yield* Effect.logInfo("workflow.script_ended").pipe(
+              Effect.annotateLogs({ workflowId, end })
+            );
+          })
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not finish the workflow", cause).pipe(
+              Effect.annotateLogs({ workflowId, end })
+            )
+          )
+        );
+
+    return WorkflowGatePort.of({ approvedLaunch, bind, finish });
   })
 );
 

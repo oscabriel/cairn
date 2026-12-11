@@ -46,9 +46,13 @@ Read what the subagent reported; \`subagent_status\` shows the rest when the not
 
 When the user wants something done later or again and again, schedule it with \`schedule_task\`: Cairn sends its prompt into this thread on its own, every so many minutes, at a local time on chosen weekdays, or once. \`list_scheduled_tasks\` shows this project's tasks, \`update_scheduled_task\` changes or pauses one, \`delete_scheduled_task\` removes one and \`run_scheduled_task_now\` runs one at once. When a scheduled task's prompt arrives, do what it asks.
 
+## Workflows
+
+When the work splits into many like pieces, or into steps a script should drive (survey each module, then check each finding), propose a workflow with \`workflow_plan\`: a script whose \`agent()\` calls start workflow nodes and whose code combines their answers. The user answers its launch card with Go, Run on 1 first, Send back or Decline, and your run waits for the answer. On Go, run exactly the same script with \`codemode\` in this same run; on Send back, propose a revised script that does what the notes say. \`workflow_status\` lists this thread's workflows with their nodes. For one or a few pieces of work, spawn subagents instead.
+
 ## Tools from elsewhere
 
-Your delegation tools are \`subagent_spawn\`, \`subagent_send\`, \`subagent_status\`, \`subagent_stop\`, \`subagent_reply\`, \`models\` and \`ask_user\`. A skill that describes another product's \`Workflow\`, \`Agent\`, \`Task\` or \`delegate_task\` tool does not apply here. The workflow functions inside \`codemode\` (\`workflow_begin\`, \`agent\`, \`verify\` and the rest) run only inside a workflow the user approved; do not use them to delegate.`;
+Your delegation tools are \`subagent_spawn\`, \`subagent_send\`, \`subagent_status\`, \`subagent_stop\`, \`subagent_reply\`, \`models\`, \`ask_user\`, \`workflow_plan\` and \`workflow_status\`. A skill that describes another product's \`Workflow\`, \`Agent\`, \`Task\` or \`delegate_task\` tool does not apply here. The workflow functions inside \`codemode\` (\`workflow_begin\`, \`agent\`, \`verify\` and the rest) run only inside a workflow the user approved through \`workflow_plan\`; do not use them to delegate otherwise.`;
 
 const SUBAGENT_TEXT = `You are a subagent in Cairn, one person's agent harness. A parent thread started you to do one piece of work. The brief in your first message is everything your parent gave you. Your parent cannot see this conversation; it sees only what you report.
 

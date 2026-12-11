@@ -54,6 +54,10 @@ import type {
   NodeCall,
   NodeOutcome,
 } from "../src/codemode/Codemode.ts";
+import {
+  WorkflowProposer,
+  WorkflowsUnavailable,
+} from "../src/codemode/WorkflowPlanTool.ts";
 import { SlashCommands } from "../src/context/SlashCommands.ts";
 import { HtmlBrowser } from "../src/html/HeadlessChrome.ts";
 import { HtmlRender, HtmlRenderRegistrar } from "../src/html/HtmlRender.ts";
@@ -255,6 +259,7 @@ export const workflowFixture = Effect.gen(function* () {
             ),
           bind: (workflowId) =>
             Ref.update(binds, (all) => [...all, workflowId]),
+          finish: () => Effect.void,
         })
       ),
       Layer.succeed(
@@ -285,6 +290,7 @@ export interface KitOptions {
   readonly htmlRegistrar?: Layer.Layer<HtmlRenderRegistrar>;
   readonly subagents?: Layer.Layer<SubagentOperations>;
   readonly subagentTools?: Layer.Layer<SubagentTools>;
+  readonly proposer?: Layer.Layer<WorkflowProposer>;
 }
 
 const noSubagents = (operation: SubagentsUnavailable["operation"]) =>
@@ -307,6 +313,23 @@ export const unavailableSubagents = Layer.succeed(
     reply: () => noSubagents("reply"),
     askParent: () => noSubagents("ask_parent"),
     listModels: () => noSubagents("list_models"),
+  })
+);
+
+const noWorkflows = (operation: WorkflowsUnavailable["operation"]) =>
+  Effect.fail(
+    new WorkflowsUnavailable({
+      operation,
+      retryable: false,
+      cause: "this kit proposes no workflows",
+    })
+  );
+
+export const unavailableProposer = Layer.succeed(
+  WorkflowProposer,
+  WorkflowProposer.of({
+    propose: () => noWorkflows("propose"),
+    status: () => noWorkflows("status"),
   })
 );
 
@@ -372,7 +395,9 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
   );
   const tools = Layer.mergeAll(
     CodingTools.layerNoDeps,
-    Codemode.layerWithSandbox(sandbox),
+    Codemode.layerWithSandbox(sandbox).pipe(
+      Layer.provide(options.proposer ?? unavailableProposer)
+    ),
     HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender)),
     options.subagentTools ??
       SubagentTools.layerNoDeps.pipe(

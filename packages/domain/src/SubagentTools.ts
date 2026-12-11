@@ -49,6 +49,15 @@ export const SCHEDULE_TOOLS: ReadonlyArray<string> = [
   RUN_SCHEDULED_TASK_NOW_TOOL,
 ];
 
+export const WORKFLOW_PLAN_TOOL = "workflow_plan";
+
+export const WORKFLOW_STATUS_TOOL = "workflow_status";
+
+export const WORKFLOW_TOOLS: ReadonlyArray<string> = [
+  WORKFLOW_PLAN_TOOL,
+  WORKFLOW_STATUS_TOOL,
+];
+
 export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_SPAWN_TOOL,
   SUBAGENT_SEND_TOOL,
@@ -58,6 +67,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   MODELS_TOOL,
   ASK_USER_TOOL,
   ...SCHEDULE_TOOLS,
+  ...WORKFLOW_TOOLS,
 ];
 
 export const DELEGATED_TOOLS: ReadonlyArray<string> = [

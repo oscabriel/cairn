@@ -32,6 +32,7 @@ import {
   SUBAGENT_STATUS_TOOL,
   SUBAGENT_STOP_TOOL,
   SUBAGENT_TOOLS,
+  WORKFLOW_TOOLS,
 } from "@cairn/domain/SubagentTools";
 import type {
   SubagentSpawnDetails,
@@ -577,7 +578,10 @@ describe(SubagentTools, () => {
 
         assert.sameMembers(
           tools.map((tool) => tool.name),
-          SUBAGENT_TOOLS.filter((name) => !SCHEDULE_TOOLS.includes(name))
+          SUBAGENT_TOOLS.filter(
+            (name) =>
+              !SCHEDULE_TOOLS.includes(name) && !WORKFLOW_TOOLS.includes(name)
+          )
         );
         assert.isTrue(tools.every((tool) => tool.replay === "safe"));
         assert.isTrue(

@@ -1253,12 +1253,11 @@ describe(DeliverApprovalSignal, () => {
   );
 
   it.effect(
-    "never signals a brief, workflow launch, budget raise or goal criteria, which park no harness task",
+    "never signals a brief, budget raise or goal criteria, which park no harness task",
     () =>
       Effect.gen(function* () {
         const payloads: ReadonlyArray<ApprovalPayload> = [
           brief(),
-          workflowLaunch(),
           budgetRaise(NO_LIMIT_BUDGET, NO_LIMIT_BUDGET),
           goalCriteria(),
         ];
@@ -1320,7 +1319,33 @@ describe(DeliverApprovalSignal, () => {
         expect({
           cancelled,
           answered: answered.ports.callsOf("Signal").length,
-        }).toStrictEqual({ cancelled: [0, 0, 0, 0], answered: 0 });
+        }).toStrictEqual({ cancelled: [0, 0, 0], answered: 0 });
+      })
+  );
+
+  it.effect(
+    "signals a settled workflow launch to the workflow_plan call that waits on it",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          Story.given(
+            a1,
+            approvalRequestedBy(requestApproval(A1, T1, workflowLaunch()))
+          ),
+          Story.when(
+            new CancelApproval({ approvalId: A1, reason: "superseded" })
+          ),
+          committed(
+            a1,
+            new ApprovalCancelled({ threadId: T1, reason: "superseded" })
+          )
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports.callsOf("Signal").map((call) => call.request.signal)
+        ).toStrictEqual([{ _tag: "Cancelled", reason: "superseded" }]);
       })
   );
 });
@@ -2038,7 +2063,7 @@ describe(LaunchRunWatcher, () => {
 
         expect(
           ports.callsOf("Signal").map((call) => call.request.signal)
-        ).toStrictEqual([]);
+        ).toStrictEqual([{ _tag: "Cancelled", reason: "run_stopped" }]);
       })
   );
 

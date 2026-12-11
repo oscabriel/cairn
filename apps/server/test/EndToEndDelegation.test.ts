@@ -102,6 +102,8 @@ const DELEGATING_NAMES = [
   "subagent_status",
   "subagent_stop",
   "update_scheduled_task",
+  "workflow_plan",
+  "workflow_status",
 ];
 
 const SCRATCH_NAMES = [
@@ -112,6 +114,8 @@ const SCRATCH_NAMES = [
   "subagent_spawn",
   "subagent_status",
   "subagent_stop",
+  "workflow_plan",
+  "workflow_status",
 ];
 
 const DELEGATED_NAMES = ["ask_parent", "report"];

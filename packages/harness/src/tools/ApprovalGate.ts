@@ -3,7 +3,7 @@ import type {
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
 } from "@cairn/domain/Ports";
-import { DisplayText, ToolName } from "@cairn/domain/Types";
+import { DisplayText, LaunchDecision, ToolName } from "@cairn/domain/Types";
 import type { ToolGateDecision } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -73,6 +73,7 @@ export type AnsweredDecision = typeof AnsweredDecision.Type;
 export const ApprovalAnswered = Schema.Struct({
   decision: AnsweredDecision,
   note: Schema.NullOr(Schema.String),
+  launch: Schema.optionalKey(LaunchDecision),
 });
 
 export type ApprovalAnswered = typeof ApprovalAnswered.Type;
@@ -402,8 +403,19 @@ export const signalValueOf = (
         note: signal.answer.text === "" ? null : signal.answer.text,
       });
     }
+    case "workflow_launch": {
+      const { decision } = signal.answer;
+
+      return Option.some({
+        decision:
+          decision === "go" || decision === "run_on_one"
+            ? "accept_once"
+            : "decline",
+        note: Option.getOrNull(signal.answer.note),
+        launch: decision,
+      });
+    }
     case "subagent_brief":
-    case "workflow_launch":
     case "budget_raise":
     case "goal_criteria": {
       return Option.none();

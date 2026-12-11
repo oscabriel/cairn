@@ -32,6 +32,11 @@ export class WorkflowIndexView extends Domain.View(
           ...envelope,
           id: source.id,
         }),
+      LaunchCarried: (workflow, event, { envelope, source }) =>
+        evolveWorkflow.LaunchCarried(workflow, event, {
+          ...envelope,
+          id: source.id,
+        }),
       PhaseAdded: (workflow, event, { envelope, source }) =>
         evolveWorkflow.PhaseAdded(workflow, event, {
           ...envelope,

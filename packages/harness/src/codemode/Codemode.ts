@@ -1,3 +1,4 @@
+import type { WorkflowEnd } from "@cairn/domain/aggregates/Workflow";
 import { ThreadId, WorkflowId } from "@cairn/domain/Ids";
 import { ScriptHash } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
@@ -59,6 +60,11 @@ import {
   WORKFLOW_BEGIN,
   workflowSourceOf,
 } from "./Prelude.ts";
+import {
+  WorkflowProposer,
+  workflowPlanTool,
+  workflowStatusTool,
+} from "./WorkflowPlanTool.ts";
 
 export const CODEMODE_EXTENSION = "cairn.codemode";
 
@@ -101,6 +107,7 @@ export class WorkflowGatePort extends Context.Service<
       conversationId: number,
       taskId: number
     ): Effect.Effect<void>;
+    finish(workflowId: WorkflowId, end: WorkflowEnd): Effect.Effect<void>;
   }
 >()("cairn/harness/codemode/Codemode/WorkflowGatePort") {}
 
@@ -416,6 +423,31 @@ const gateWorkflow = async (
   });
 };
 
+const finishWorkflow = async (
+  call: ToolHookCall,
+  result: ToolExecutionResult,
+  api: HookApi,
+  context: ChordContext,
+  gate: WorkflowGatePort["Service"],
+  runner: DurableRunner
+): Promise<void> => {
+  if (call.name !== CODEMODE_TOOL_NAME) {
+    return;
+  }
+
+  const bake = decodeBake(await api.memo(GATE_MEMO, context));
+
+  if (Option.isSome(bake)) {
+    await runner.run(
+      gate.finish(
+        WorkflowId.make(bake.value.workflowId),
+        result.isError === true ? "failed" : "finished"
+      ),
+      context
+    );
+  }
+};
+
 type InspectedTask = HarnessInspection["tasks"][number]["record"];
 
 export const workflowOfTask = (record: InspectedTask): Option.Option<string> =>
@@ -582,6 +614,7 @@ export class Codemode extends Context.Service<
         const gate = yield* WorkflowGatePort;
         const nodes = yield* WorkflowNodes;
         const requester = yield* ApprovalRequester;
+        const proposer = yield* WorkflowProposer;
         const runner = yield* durableRunner;
 
         return Codemode.of({
@@ -596,11 +629,23 @@ export class Codemode extends Context.Service<
               ...NODE_TOOLS.map((name) =>
                 nodeTool(name, nodes, requester, runner)
               ),
+              workflowPlanTool(proposer, runner),
+              workflowStatusTool(proposer, runner),
             ],
             hooks: [
               hook(ToolTask, {
                 beforeTool: async (call, api, context) =>
                   await gateWorkflow(call, api, context, gate, runner),
+                afterTool: async (call, result, api, context) => {
+                  await finishWorkflow(
+                    call,
+                    result,
+                    api,
+                    context,
+                    gate,
+                    runner
+                  );
+                },
               }),
             ],
           }),

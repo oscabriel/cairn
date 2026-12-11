@@ -35,13 +35,14 @@ export class DeliverApprovalSignal extends Domain.Policy(
   },
   {
     description:
-      "Signal the waiting conversation once a tool gate or question settles. A delivered, duplicate or closed signal is done; an invalid or unknown one fails so the inbox delivers it again. Briefs, workflow launches, budget raises and goal criteria park no harness task, so they settle through their decisions and sagas and are never signalled.",
+      "Signal the waiting conversation once a tool gate, question or workflow launch settles. A delivered, duplicate or closed signal is done; an invalid or unknown one fails so the inbox delivers it again. Briefs, budget raises and goal criteria park no harness task, so they settle through their decisions and sagas and are never signalled.",
   }
 ) {}
 
 export const SIGNALLED_KINDS: ReadonlyArray<ApprovalKind> = [
   "tool_gate",
   "question",
+  "workflow_launch",
 ];
 
 export const parksHarnessTask = (kind: ApprovalKind): boolean =>

@@ -10,7 +10,7 @@ The brain runs on the Beelink as a user unit and serves the web app at `code.gne
 
 - `apps/server`: the brain. It serves the API, the transcript streams and the built web app.
 - `apps/web`: the web app, built on `effect/ui`.
-- `apps/cli`: the `cairn` CLI, which starts a brain, pairs devices, connects providers and links Executor.
+- `apps/cli`: the `cairn` CLI, which starts a brain, pairs devices, connects providers, links Executor, lists, shows and messages threads, and lists, shows and stops workflow runs.
 - `packages/domain`: the aggregates, views, sagas and policies, with `packages/domain-sqlite` storing them.
 - `packages/harness`: pi-durable, the providers, the tools, the credential vault and the Executor client.
 - `packages/bridge`: the provider built on the Agent SDK.

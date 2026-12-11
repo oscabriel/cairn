@@ -28,6 +28,7 @@
           "@effect/platform-node",
           "@effect/sql-sqlite-node",
           "effect/FileSystem",
+          "effect/Stdio",
           "effect/ai",
           "effect/cluster",
           "effect/crypto",

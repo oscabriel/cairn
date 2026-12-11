@@ -8,6 +8,8 @@ import { runAuth } from "./AuthCommands.ts";
 import { runInit, runServerInstall, runUp } from "./BrainCommands.ts";
 import { CliOutput } from "./CliOutput.ts";
 import { runHosts, runPair } from "./HostCommands.ts";
+import { runThread } from "./ThreadCommands.ts";
+import { runWorkflow } from "./WorkflowCommands.ts";
 
 export const EXIT_OK = 0;
 
@@ -30,8 +32,11 @@ export const USAGE: ReadonlyArray<string> = [
   "           [--refresh-token-env <ENV>] [--expires-at <epoch millis>] [--connection <id>]]",
   "  server install [--target <systemd|launchd>] [--data-dir <dir>] [--out <path>]",
   "                 [--node <path>] [--entrypoint <path>] [--env-file <path>] [--log-dir <dir>]",
+  "  thread [list | show <id> [--messages <n>] | send <id> <message | ->] [--json]",
+  "  workflow [list | show <id> | stop <id>] [--json]",
   "",
-  "pair, hosts and auth also take --config-dir <dir>; auth takes --url or --host to pick a brain.",
+  "pair, hosts, auth, thread and workflow also take --config-dir <dir>;",
+  "auth, thread and workflow take --url or --host to pick a brain.",
 ];
 
 const printUsage = Effect.gen(function* () {
@@ -72,6 +77,12 @@ const dispatch = Effect.fn("Cli.dispatch")(function* (
     }
     case "auth": {
       return yield* runAuth(rest);
+    }
+    case "thread": {
+      return yield* runThread(rest);
+    }
+    case "workflow": {
+      return yield* runWorkflow(rest);
     }
     case "server": {
       const [action = "", ...options] = rest;
@@ -114,6 +125,7 @@ export const run = (argv: ReadonlyArray<string>) =>
       BrainRequestFailed: report(EXIT_FAILED),
       ServiceFileUnwritable: report(EXIT_FAILED),
       BrainStartFailed: report(EXIT_FAILED),
+      MessageUnreadable: report(EXIT_FAILED),
     })
   );
 

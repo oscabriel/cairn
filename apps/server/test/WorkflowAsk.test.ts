@@ -12,7 +12,7 @@ import {
   WORKFLOW_STATUS_TOOL,
 } from "@cairn/domain/SubagentTools";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
-import type { LaunchDecision } from "@cairn/domain/Types";
+import type { LaunchDecision, QuestionDecision } from "@cairn/domain/Types";
 import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
 import { WorkflowStepsView } from "@cairn/domain/views/WorkflowStepsView";
 import type { WorkflowStep } from "@cairn/domain/views/WorkflowStepsView";
@@ -361,13 +361,14 @@ const answer = (
   brain: Brain,
   token: string,
   approvalId: ApprovalId,
-  text: string
+  text: string,
+  decision: typeof QuestionDecision.Type
 ) =>
   withApi(brain, token, (api) =>
     api.AnswerApproval(
       {
         approvalId,
-        answer: { _tag: "question", decision: "answer", text },
+        answer: { _tag: "question", decision, text },
         decider: Option.none(),
       },
       { consistency: "strong" }
@@ -418,6 +419,45 @@ const preparedBranches = (log: ReadonlyArray<Seen>): ReadonlyArray<string> =>
       )
     );
 
+const answeredWith = (
+  name: string,
+  decision: typeof QuestionDecision.Type,
+  text: string
+) =>
+  Effect.gen(function* () {
+    const dir = yield* tempDir(`cairn-e2e-workflow-ask-${name}-`);
+    const root = path.join(dir, "project");
+    const project = ids(name);
+    const log: Array<Seen> = [];
+
+    mkdirSync(root);
+
+    const brain = yield* staged(path.join(dir, "brain"));
+    const device = yield* pairDevice(brain, "Answer laptop");
+
+    yield* openProject(brain, device.token, project, root);
+    yield* drive(brain, log, scriptOf(null));
+    yield* proposeAndLaunch(brain, device.token, project, "go");
+
+    const asked = yield* pendingQuestion(brain, project.threadId);
+    const question = Option.getOrThrow(Option.fromUndefinedOr(asked[0]));
+
+    yield* answer(brain, device.token, question.approvalId, text, decision);
+
+    const results = yield* scriptResult(log);
+
+    yield* idleIn(brain, project.threadId);
+
+    return {
+      picked: Option.map(
+        Option.flatMap(Option.fromUndefinedOr(results[0]), pickedOf),
+        (found) =>
+          found === null ? null : { choice: found.choice, text: found.text }
+      ),
+      prepared: preparedBranches(log),
+    };
+  }).pipe(Effect.scoped);
+
 describe("a workflow's ask()", () => {
   it.live(
     "raises one question on the launching thread, and the answer resumes the script with the choice, who answered and when",
@@ -442,7 +482,13 @@ describe("a workflow's ask()", () => {
         const question = Option.getOrThrow(Option.fromUndefinedOr(asked[0]));
         const answeredAt = yield* DateTime.now;
 
-        yield* answer(brain, device.token, question.approvalId, "release");
+        yield* answer(
+          brain,
+          device.token,
+          question.approvalId,
+          "release",
+          "answer"
+        );
 
         const results = yield* scriptResult(log);
         const stored = yield* storedApproval(brain, question.approvalId);
@@ -503,6 +549,34 @@ describe("a workflow's ask()", () => {
           }),
         });
       }).pipe(Effect.scoped),
+    ASK_LIMIT
+  );
+
+  it.live(
+    "gives a null choice and the text when the user answers in their own words",
+    () =>
+      Effect.gen(function* () {
+        const seen = yield* answeredWith("own", "answer", "hotfix");
+
+        expect(seen).toStrictEqual({
+          picked: Option.some({ choice: null, text: "hotfix" }),
+          prepared: ["hotfix"],
+        });
+      }),
+    ASK_LIMIT
+  );
+
+  it.live(
+    "returns null when the user declines the question",
+    () =>
+      Effect.gen(function* () {
+        const seen = yield* answeredWith("decline", "decline", "Not now");
+
+        expect(seen).toStrictEqual({
+          picked: Option.some(null),
+          prepared: ["none"],
+        });
+      }),
     ASK_LIMIT
   );
 
@@ -574,7 +648,13 @@ describe("a workflow's ask()", () => {
 
         const afterRestart = yield* pendingQuestion(second, project.threadId);
 
-        yield* answer(second, device.token, question.approvalId, "main");
+        yield* answer(
+          second,
+          device.token,
+          question.approvalId,
+          "main",
+          "answer"
+        );
 
         const results = yield* scriptResult(log);
         const finished = yield* workflowWhen(
@@ -643,7 +723,7 @@ describe("a workflow's ask()", () => {
           (found) => Option.exists(found, (state) => state.status !== "pending")
         );
         const late = yield* Effect.flip(
-          answer(brain, device.token, question.approvalId, "main")
+          answer(brain, device.token, question.approvalId, "main", "answer")
         );
 
         yield* idleIn(brain, project.threadId);

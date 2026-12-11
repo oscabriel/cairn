@@ -64,9 +64,6 @@ const stampOf = (approval: RequestedApproval): AskStamp => ({
   at: Option.getOrNull(Option.map(approval.settledAt, DateTime.formatIso)),
 });
 
-const timeoutOf = (minutes: number): Duration.Duration =>
-  Duration.millis(Math.round(minutes * 60_000));
-
 export const makeAskNode = Effect.gen(function* () {
   const access = yield* DomainAccess;
 
@@ -125,7 +122,7 @@ export const makeAskNode = Effect.gen(function* () {
                 approvals.schedule(
                   new ExpireApproval({ approvalId: step.approvalId }),
                   {
-                    after: timeoutOf(minutes),
+                    after: Duration.minutes(minutes),
                     commandId: askTimeoutCommandId(step.approvalId),
                   }
                 )
@@ -195,20 +192,29 @@ export const makeAskNode = Effect.gen(function* () {
 
   const withdraw = Effect.fn("WorkflowAskNode.withdraw")(
     function* (call: NodeCall, approvalId: ApprovalId) {
-      yield* access.run(
+      const pending = yield* access.run(
         Effect.gen(function* () {
           const approvals = yield* Approval;
+          const state = yield* approvals.get(approvalId);
+
+          if (state._tag !== "Requested" || state.status !== "pending") {
+            return false;
+          }
 
           yield* approvals.send(
             new CancelApproval({ approvalId, reason: "run_stopped" }),
             { commandId: `withdraw:${approvalId}` }
           );
+
+          return true;
         })
       );
 
-      yield* Effect.logInfo("workflow.question_withdrawn").pipe(
-        Effect.annotateLogs({ workflowId: call.workflowId, approvalId })
-      );
+      yield* (
+        pending
+          ? Effect.logInfo("workflow.question_withdrawn")
+          : Effect.logDebug("workflow question already settled")
+      ).pipe(Effect.annotateLogs({ workflowId: call.workflowId, approvalId }));
 
       return ok(null);
     },

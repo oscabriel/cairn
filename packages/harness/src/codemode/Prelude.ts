@@ -185,6 +185,9 @@ function __cairnAsked(request) {
   var o = __cairnOptions("ask", request);
   var question = typeof o.question === "string" ? o.question.trim() : "";
   if (question === "") throw new TypeError("ask({ question }): question must be a non-empty string");
+  if (o.reasonRequired !== undefined && o.reasonRequired !== null && o.reasonRequired !== false) {
+    throw new TypeError("ask({ reasonRequired }): the question card cannot require a reason yet, so leave reasonRequired out");
+  }
   if (question.length > ${ASK_QUESTION_MAX_LENGTH}) {
     throw new RangeError("ask({ question }): a question takes at most ${ASK_QUESTION_MAX_LENGTH} characters and got " + question.length);
   }

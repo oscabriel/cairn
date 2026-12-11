@@ -100,7 +100,7 @@ export const REWRITTEN_TEXT =
 export const UNGATED_NODE_TEXT = (name: string) =>
   `${name} runs only inside an approved workflow script.`;
 
-export const ASK_REQUESTED_MEMO = "cairn.workflow.ask.requested";
+export const WORKFLOW_ASK_REQUESTED_MEMO = "cairn.workflow.ask.requested";
 
 export const ApprovedLaunch = Schema.Struct({
   workflowId: WorkflowId,
@@ -411,7 +411,10 @@ const askNode = async (
     return outcomeResult(refused(UNGATED_NODE_TEXT(NODE_ASK)));
   }
 
-  const requested = await api.memo<string>(ASK_REQUESTED_MEMO, context);
+  const requested = await api.memo<string>(
+    WORKFLOW_ASK_REQUESTED_MEMO,
+    context
+  );
 
   if (requested === undefined) {
     const raised = await step({
@@ -426,7 +429,7 @@ const askNode = async (
       return outcomeResult(raised);
     }
 
-    await api.memo(ASK_REQUESTED_MEMO, NODE_ASK, context);
+    await api.memo(WORKFLOW_ASK_REQUESTED_MEMO, NODE_ASK, context);
   }
 
   return {
@@ -443,7 +446,10 @@ const withdrawAsk = async (
   runner: DurableRunner
 ): Promise<void> => {
   const decoded = decodeWorkflowArgs(args);
-  const requested = await api.memo<string>(ASK_REQUESTED_MEMO, context);
+  const requested = await api.memo<string>(
+    WORKFLOW_ASK_REQUESTED_MEMO,
+    context
+  );
 
   if (Result.isFailure(decoded) || requested === undefined) {
     return;

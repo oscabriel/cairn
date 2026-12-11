@@ -83,6 +83,50 @@ describe("ask() in a workflow's dry run", () => {
   );
 
   it.effect(
+    "refuses a question that requires a reason, which the card cannot ask for yet",
+    () =>
+      Effect.gen(function* () {
+        const refused = yield* Effect.flip(
+          dryRun(
+            asking(
+              `{ question: "Which branch?", choices: ["main"], reasonRequired: true }`
+            )
+          )
+        );
+
+        assert.deepStrictEqual(
+          {
+            reason: refused.reason,
+            line: refused.line,
+            named: refused.message.includes(
+              "ask({ reasonRequired }): the question card cannot require a reason yet"
+            ),
+          },
+          { reason: "script_failed", line: Option.some(2), named: true }
+        );
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
+    "takes reasonRequired: false as a plain question",
+    () =>
+      Effect.gen(function* () {
+        const plan = yield* dryRun(
+          asking(
+            `{ question: "Which branch?", choices: ["main"], reasonRequired: false }`
+          )
+        );
+
+        assert.deepStrictEqual(
+          plan.sites.map((site) => site.label),
+          ["Prepare main as main"]
+        );
+      }),
+    DRY_RUN_LIMIT
+  );
+
+  it.effect(
     "refuses a timeout that is not a positive number of minutes",
     () =>
       Effect.gen(function* () {

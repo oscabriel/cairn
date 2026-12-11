@@ -1435,7 +1435,7 @@ const handleReceivedInsert = ComposerDef.update(
   "ReceivedInsert",
   ($, { insert }) => {
     const current = {
-      text: $.model.draft,
+      text: Option.getOrElse($.model.writing, () => $.model.draft),
       attachments: readyRefs($.model.attachments),
     };
     const received = receivedDraft(current, insert);
@@ -1462,7 +1462,7 @@ const handleReceivedInsert = ComposerDef.update(
 
     return $.set(plan.model).run(
       HtmlCommand.focus(MessageField, () => Component.noop),
-      writeField($.model.draft, received.text, {
+      writeField(current.text, received.text, {
         start: received.text.length,
         end: received.text.length,
       }),

@@ -198,6 +198,48 @@ describe("the composer inbox", () => {
   );
 
   it.effect(
+    "builds a second insert on the first while the first is still being written",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* composerScene(false);
+        const first = "Is it enough?\n\n> Three beds.\n\n";
+        const both = `${first}> Water them weekly.\n\n`;
+
+        s.subscription(
+          Subscription.keyOf("draft-load", THREAD),
+          ComposerMessage.LoadedDraft({ held: EMPTY_HELD })
+        )
+          .type(message, "Is it enough?")
+          .subscription(INBOX, received(quoteInsert("> Three beds.")))
+          .expectExact(HtmlCommand.Focus, WriteField)
+          .keepPending(WriteField)
+          .resolve(HtmlCommand.Focus, { found: true })
+          .subscription(INBOX, received(quoteInsert("> Water them weekly.")))
+          .expectExact(WriteField, HtmlCommand.Focus, WriteField)
+          .check((current) => {
+            assert.deepInclude(current.pending[0]?.command.args, {
+              before: "Is it enough?",
+              after: first,
+            });
+            assert.deepInclude(current.pending[2]?.command.args, {
+              before: first,
+              after: both,
+              selection: { start: both.length, end: both.length },
+            });
+          })
+          .resolve(HtmlCommand.Focus, { found: true })
+          .keepPending(WriteField)
+          .type(message, first)
+          .resolve(WriteField, true)
+          .keepPending(WriteField)
+          .type(message, both)
+          .resolve(WriteField, true)
+          .expect(message)
+          .toHaveValue(both);
+      })
+  );
+
+  it.effect(
     "takes an insert while a run is working, and the reply queues with the quote",
     () =>
       Effect.gen(function* () {

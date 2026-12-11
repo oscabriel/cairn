@@ -8,7 +8,7 @@ import {
   ComposerNoDeps,
   ComposerTarget,
 } from "../src/features/thread/Composer.ts";
-import { WriteField } from "../src/features/thread/FieldWrite.ts";
+import { WriteField, writeInto } from "../src/features/thread/FieldWrite.ts";
 import {
   appliedEdit,
   continueBlock,
@@ -429,4 +429,107 @@ describe("the composer's own edits", () => {
         .toHaveCount(0);
     })
   );
+
+  it.effect(
+    "keeps a recall's place in the history when the field's input arrives before the write's result",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* composerScene(["Plan the raised beds"]);
+
+        s.type(message, "half a tho")
+          .fire(message, "keydown", press("ArrowUp", 0))
+          .expectExact(WriteField)
+          .keepPending(WriteField)
+          .type(message, "Plan the raised beds")
+          .resolve(WriteField, true)
+          .fire(message, "keydown", press("ArrowDown", 20))
+          .expectExact(WriteField)
+          .check((current) => {
+            assert.deepInclude(current.pending[0]?.command.args, {
+              before: "Plan the raised beds",
+              after: "half a tho",
+            });
+          })
+          .resolve(WriteField, true)
+          .type(message, "half a tho");
+      })
+  );
+});
+
+const fieldHolding = (text: string) => {
+  const field = document.createElement("textarea");
+  const inputs: Array<string> = [];
+
+  field.value = text;
+  field.addEventListener("input", () => {
+    inputs.push(field.value);
+  });
+  document.body.append(field);
+
+  return { field, inputs };
+};
+
+const landed = (field: HTMLTextAreaElement) => ({
+  value: field.value,
+  selection: [field.selectionStart, field.selectionEnd],
+});
+
+describe("writing into the message field", () => {
+  it("writes the new text, tells the composer with an input event, and places the selection", () => {
+    const { field, inputs } = fieldHolding("1. beds");
+
+    writeInto(field, "1. beds", "1. beds\n2. ", { start: 11, end: 11 });
+
+    assert.deepStrictEqual(
+      { ...landed(field), inputs },
+      {
+        value: "1. beds\n2. ",
+        selection: [11, 11],
+        inputs: ["1. beds\n2. "],
+      }
+    );
+    field.remove();
+  });
+
+  it("refuses a field that no longer holds the text the edit was made on", () => {
+    const { field, inputs } = fieldHolding("Something else entirely");
+    const wrote = writeInto(field, "1. beds", "1. beds\n2. ", {
+      start: 11,
+      end: 11,
+    });
+
+    assert.deepStrictEqual(
+      { wrote, value: field.value, inputs },
+      { wrote: false, value: "Something else entirely", inputs: [] }
+    );
+    field.remove();
+  });
+
+  it("keeps what was typed between an edit key and its write, after the edit", () => {
+    const continued = fieldHolding("1. bedsx");
+    const ended = fieldHolding("peas\n- x");
+
+    writeInto(continued.field, "1. beds", "1. beds\n2. ", {
+      start: 11,
+      end: 11,
+    });
+    writeInto(ended.field, "peas\n- ", "peas\n", { start: 5, end: 5 });
+
+    assert.deepStrictEqual(
+      {
+        continued: { ...landed(continued.field), inputs: continued.inputs },
+        ended: landed(ended.field),
+      },
+      {
+        continued: {
+          value: "1. beds\n2. x",
+          selection: [12, 12],
+          inputs: ["1. beds\n2. x"],
+        },
+        ended: { value: "peas\nx", selection: [6, 6] },
+      }
+    );
+    continued.field.remove();
+    ended.field.remove();
+  });
 });

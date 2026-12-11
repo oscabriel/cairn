@@ -20,7 +20,7 @@ import {
 } from "../../kit/Classes.ts";
 import { TONE_TEXT } from "../../kit/Tone.ts";
 import type { ConnectionState } from "../../queries/ConnectionSupervisor.ts";
-import { describeThreadState, titleOr } from "../Describe.ts";
+import { describeThreadRow, titleOr } from "../Describe.ts";
 import { cachedMarkOf } from "./CachedShells.ts";
 import { orderedManaged } from "./ProjectThreads.ts";
 import { activeProjectOf, railBubble } from "./ShellFrame.ts";
@@ -54,10 +54,7 @@ const cachedThreadRow = <Msg, R>(
   row: ThreadRow,
   fallback: string
 ) => {
-  const state = describeThreadState({
-    activity: row.run.activity,
-    pendingRequests: row.pendingRequests,
-  });
+  const state = describeThreadRow(row);
   const open = Option.contains(openThreadOf(content.route), row.threadId);
 
   return h.li.key(row.threadId).children(

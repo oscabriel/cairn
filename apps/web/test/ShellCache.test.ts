@@ -120,6 +120,7 @@ const sidebarWith = (
     ],
     requests: [],
     goals: [],
+    visits: [],
   });
 
 const CACHED_SIDEBAR = sidebarWith(

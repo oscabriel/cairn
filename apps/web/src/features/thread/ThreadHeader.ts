@@ -437,7 +437,7 @@ const metaChips = <Msg>(
 };
 
 const narrowHidden = <Msg>(h: Html.H<Msg>, word: string) =>
-  h.span.class("@max-md/header:sr-only").children(word);
+  h.span.class("@max-2xl/header:sr-only").children(word);
 
 export const ChangesToggleMessage = UiSchema.TaggedEnum({ Clicked: {} });
 

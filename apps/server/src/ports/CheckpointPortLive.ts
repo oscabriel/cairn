@@ -13,6 +13,7 @@ import type { CheckpointOutcome, CheckpointRequest } from "@cairn/domain/Ports";
 import { DisplayText } from "@cairn/domain/Types";
 import { sanitizedEnvironment } from "@cairn/harness/tools/CodingTools";
 import {
+  Clock,
   Context,
   Duration,
   Effect,
@@ -21,17 +22,18 @@ import {
   Option,
   Random,
   Schema,
-  Stream,
 } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type { ChildProcessSpawner } from "effect/process";
 
-import { failureLine, firstLine } from "./Git.ts";
-import type { GitResult } from "./Git.ts";
+import { failureLine, firstLine, GIT_ENV, runGit as runGitIn } from "./Git.ts";
+import type { GitEnvironment } from "./Git.ts";
 import { PeerPlacements } from "./PeerDelegationPortLive.ts";
 
 export const CHECKPOINT_TIMEOUT = Duration.minutes(2);
 
 export const SCRATCH_INDEX_PREFIX = "cairn-checkpoint-index-";
+
+export const STALE_SCRATCH_AGE = Duration.hours(1);
 
 export class CheckpointTimeout extends Context.Reference<Duration.Duration>(
   "cairn/server/ports/CheckpointTimeout",
@@ -71,7 +73,7 @@ export class CheckpointEnvironment extends Context.Reference<
   defaultValue: () => userGitEnvironment(process.env),
 }) {}
 
-class CheckpointGitFailed extends Schema.TaggedError<CheckpointGitFailed>()(
+export class CheckpointGitFailed extends Schema.TaggedError<CheckpointGitFailed>()(
   "CheckpointGitFailed",
   {
     operation: Schema.String,
@@ -79,12 +81,6 @@ class CheckpointGitFailed extends Schema.TaggedError<CheckpointGitFailed>()(
     detail: Schema.String,
   }
 ) {}
-
-const GIT_ENV = {
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_OPTIONAL_LOCKS: "0",
-  LC_ALL: "C",
-};
 
 const CHECKPOINT_IDENTITY = {
   GIT_AUTHOR_NAME: "Cairn",
@@ -108,40 +104,38 @@ const decodeCommit = Schema.decodeOption(CommitId);
 
 const decodeChangedFile = Schema.decodeOption(ChangedFile);
 
+export const checkpointGitEnvironment = Effect.fnUntraced(function* (
+  env: Readonly<Record<string, string>>
+) {
+  const user = yield* CheckpointEnvironment;
+
+  return {
+    env: { ...user, ...GIT_ENV, LC_ALL: "C", ...env },
+    extendEnv: false,
+  } satisfies GitEnvironment;
+});
+
+const operationOf = (args: ReadonlyArray<string>): string =>
+  args.find((arg) => !arg.startsWith("-")) ?? "git";
+
 const runGit = Effect.fnUntraced(
   function* (
     cwd: string,
     args: ReadonlyArray<string>,
     env: Readonly<Record<string, string>>
   ) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const user = yield* CheckpointEnvironment;
-    const handle = yield* spawner.spawn(
-      ChildProcess.make("git", [...INDEX_CONFIG, ...args], {
-        cwd,
-        env: { ...user, ...GIT_ENV, ...env },
-        extendEnv: false,
-        stdin: "ignore",
-      })
+    return yield* runGitIn(
+      cwd,
+      [...INDEX_CONFIG, ...args],
+      yield* checkpointGitEnvironment(env)
     );
-    const [stdout, stderr] = yield* Effect.all(
-      [
-        handle.stdout.pipe(Stream.decodeText(), Stream.mkString),
-        handle.stderr.pipe(Stream.decodeText(), Stream.mkString),
-      ],
-      { concurrency: 2 }
-    );
-    const exitCode = yield* handle.exitCode;
-
-    return { exitCode: Number(exitCode), stdout, stderr } satisfies GitResult;
   },
-  Effect.scoped,
   (effect, cwd, args) =>
     effect.pipe(
       Effect.catchTag("PlatformError", (cause) =>
         Effect.fail(
           new CheckpointGitFailed({
-            operation: args.find((arg) => !arg.startsWith("-")) ?? "git",
+            operation: operationOf(args),
             cwd,
             detail: cause.message,
           })
@@ -187,12 +181,12 @@ const commitFrom = Effect.fnUntraced(function* (
   return commit.value;
 });
 
-const splitNul = (output: string): ReadonlyArray<string> =>
+export const splitNul = (output: string): ReadonlyArray<string> =>
   output.split("\0").filter((record) => record !== "");
 
 const BINARY_COUNT = "-";
 
-const parseNumstat = (
+export const parseNumstat = (
   output: string
 ): {
   readonly files: ReadonlyArray<ChangedFile>;
@@ -389,17 +383,46 @@ const stageWorkingFolder = Effect.fnUntraced(function* (
   return "staged" as const;
 });
 
-const captureFolder = Effect.fn("CheckpointPort.captureFolder")(function* (
-  cwd: string,
-  request: CheckpointRequest
-) {
-  if (!(yield* isRepository(cwd))) {
-    return {
-      _tag: "Unavailable",
-      reason: "not_a_repository",
-    } satisfies CheckpointOutcome;
-  }
+const sweepStaleScratch = Effect.fnUntraced(
+  function* (gitDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const now = yield* Clock.currentTimeMillis;
+    const names = yield* fs.readDirectory(gitDir);
 
+    yield* Effect.forEach(
+      names.filter((name) => name.startsWith(SCRATCH_INDEX_PREFIX)),
+      (name) =>
+        Effect.gen(function* () {
+          const file = path.join(gitDir, name);
+          const { mtime } = yield* fs.stat(file);
+
+          if (
+            Option.exists(
+              mtime,
+              (at) => now - at.getTime() > Duration.toMillis(STALE_SCRATCH_AGE)
+            )
+          ) {
+            yield* fs.remove(file, { force: true });
+          }
+        }).pipe(
+          Effect.catchTag("PlatformError", (cause) =>
+            Effect.logDebug("a stale scratch index was not swept", cause)
+          )
+        ),
+      { discard: true }
+    );
+  },
+  Effect.catchTag("PlatformError", (cause) =>
+    Effect.logDebug("the git folder was not swept for scratch indexes", cause)
+  )
+);
+
+interface StagedFolder {
+  readonly head: Option.Option<CommitId>;
+  readonly tree: CommitId;
+}
+
+const stageFolderTree = Effect.fnUntraced(function* (cwd: string) {
   const fs = yield* FileSystem.FileSystem;
   const [gitDir = "", realIndex = ""] = (yield* gitOutput(cwd, "rev-parse", [
     "--path-format=absolute",
@@ -416,13 +439,14 @@ const captureFolder = Effect.fn("CheckpointPort.captureFolder")(function* (
     });
   }
 
+  yield* sweepStaleScratch(gitDir);
+
   const suffix = (yield* Random.nextIntBetween(
     0,
     Number.MAX_SAFE_INTEGER
   )).toString(36);
   const scratch = path.join(gitDir, `${SCRATCH_INDEX_PREFIX}${suffix}`);
   const env = { ...CHECKPOINT_IDENTITY, GIT_INDEX_FILE: scratch };
-  const ref = checkpointRefOf(request.threadId, request.turn);
   const removeScratch = Effect.forEach(
     [scratch, `${scratch}.lock`],
     (file) => fs.remove(file, { force: true }).pipe(Effect.ignore),
@@ -435,10 +459,7 @@ const captureFolder = Effect.fn("CheckpointPort.captureFolder")(function* (
     yield* seedScratchIndex(cwd, realIndex, scratch, head);
 
     if ((yield* stageWorkingFolder(cwd, env)) === "ignored") {
-      return {
-        _tag: "Unavailable",
-        reason: "workspace_ignored",
-      } satisfies CheckpointOutcome;
+      return Option.none<StagedFolder>();
     }
 
     const tree = yield* commitFrom(
@@ -446,53 +467,91 @@ const captureFolder = Effect.fn("CheckpointPort.captureFolder")(function* (
       "write-tree",
       yield* gitOutput(cwd, "write-tree", [], env)
     );
-    const since = yield* stillPresent(cwd, request.previous);
-    const parent = Option.orElse(since, () => head);
-    const commit = yield* commitFrom(
+
+    return Option.some<StagedFolder>({ head, tree });
+  }).pipe(Effect.ensuring(removeScratch));
+});
+
+export const snapshotFolder = Effect.fn("CheckpointPort.snapshotFolder")(
+  function* (cwd: string) {
+    if (!(yield* isRepository(cwd))) {
+      return Option.none<CommitId>();
+    }
+
+    return Option.map(yield* stageFolderTree(cwd), (staged) => staged.tree);
+  }
+);
+
+const captureFolder = Effect.fn("CheckpointPort.captureFolder")(function* (
+  cwd: string,
+  request: CheckpointRequest
+) {
+  if (!(yield* isRepository(cwd))) {
+    return {
+      _tag: "Unavailable",
+      reason: "not_a_repository",
+    } satisfies CheckpointOutcome;
+  }
+
+  const staged = yield* stageFolderTree(cwd);
+
+  if (Option.isNone(staged)) {
+    return {
+      _tag: "Unavailable",
+      reason: "workspace_ignored",
+    } satisfies CheckpointOutcome;
+  }
+
+  const { head, tree } = staged.value;
+  const env = CHECKPOINT_IDENTITY;
+  const ref = checkpointRefOf(request.threadId, request.turn);
+
+  const since = yield* stillPresent(cwd, request.previous);
+  const parent = Option.orElse(since, () => head);
+  const commit = yield* commitFrom(
+    cwd,
+    "commit-tree",
+    yield* gitOutput(
       cwd,
       "commit-tree",
-      yield* gitOutput(
-        cwd,
-        "commit-tree",
-        [
-          "--no-gpg-sign",
-          tree,
-          ...Option.match(parent, {
-            onNone: () => [],
-            onSome: (oid) => ["-p", oid],
-          }),
-          "-m",
-          messageOf(request, ref),
-        ],
-        env
+      [
+        "--no-gpg-sign",
+        tree,
+        ...Option.match(parent, {
+          onNone: () => [],
+          onSome: (oid) => ["-p", oid],
+        }),
+        "-m",
+        messageOf(request, ref),
+      ],
+      env
+    )
+  );
+
+  yield* gitOutput(cwd, "update-ref", [ref, commit]);
+
+  const changed = Option.isSome(since)
+    ? parseNumstat(
+        yield* gitOutput(cwd, "diff", [
+          "--numstat",
+          "-z",
+          "--no-renames",
+          "--no-ext-diff",
+          "--no-textconv",
+          since.value,
+          commit,
+        ])
       )
-    );
+    : { files: [], omittedFiles: 0 };
 
-    yield* gitOutput(cwd, "update-ref", [ref, commit]);
-
-    const changed = Option.isSome(since)
-      ? parseNumstat(
-          yield* gitOutput(cwd, "diff", [
-            "--numstat",
-            "-z",
-            "--no-renames",
-            "--no-ext-diff",
-            "--no-textconv",
-            since.value,
-            commit,
-          ])
-        )
-      : { files: [], omittedFiles: 0 };
-
-    return {
-      _tag: "Captured",
-      ref,
-      commit,
-      since,
-      files: changed.files,
-      omittedFiles: changed.omittedFiles,
-    } satisfies CheckpointOutcome;
-  }).pipe(Effect.ensuring(removeScratch));
+  return {
+    _tag: "Captured",
+    ref,
+    commit,
+    since,
+    files: changed.files,
+    omittedFiles: changed.omittedFiles,
+  } satisfies CheckpointOutcome;
 });
 
 const failedCapture = (

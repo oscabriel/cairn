@@ -1,0 +1,179 @@
+import { Thread } from "@cairn/domain/aggregates/Thread";
+import { ThreadId } from "@cairn/domain/Ids";
+import { ChangedFilesView } from "@cairn/domain/views/ChangedFilesView";
+import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
+import { Effect, Option, Result, Schema } from "effect";
+import type { FileSystem } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
+
+import { AuthGate } from "../auth/AuthGate.ts";
+import { DomainAccess } from "../model/DomainAccess.ts";
+import {
+  changesSummary,
+  ChangesSummary,
+  FilePatch,
+  filePatch,
+  parseDiffFrom,
+  parseDiffTo,
+} from "../workspace/CheckpointDiff.ts";
+import type {
+  ChangesRefusal,
+  ChangesRefused,
+  ChangesRequest,
+} from "../workspace/CheckpointDiff.ts";
+import { ThreadFolders } from "../workspace/ThreadFolders.ts";
+import { noFolder } from "./FileRoutes.ts";
+import { actorOf } from "./Guard.ts";
+import { json, notFound, queryOf, refuse } from "./Http.ts";
+import type { Request, Response, Route, RouteEffect } from "./Http.ts";
+import { guardThreadWith } from "./ThreadAccess.ts";
+import { decodePathSegment } from "./TranscriptRoutes.ts";
+
+export const CHANGES_ROUTE = /^\/api\/threads\/(?<threadId>[^/]+)\/changes$/u;
+
+export const CHANGES_REFUSAL_STATUS: Readonly<Record<ChangesRefusal, number>> =
+  {
+    bad_request: 400,
+    outside_folder: 403,
+    no_checkpoint: 404,
+    not_a_repository: 409,
+    workspace_ignored: 409,
+    git_failed: 503,
+  };
+
+const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+
+const encodeSummary = Schema.encodeSync(ChangesSummary);
+
+const encodePatch = Schema.encodeSync(FilePatch);
+
+const changesRefusal = (failure: ChangesRefused): Response =>
+  refuse(
+    CHANGES_REFUSAL_STATUS[failure.reason],
+    failure.reason,
+    failure.message
+  );
+
+const badRange = (): Response =>
+  refuse(
+    400,
+    "bad_request",
+    "Name the range with from=base, latest or a turn number, and to=latest, worktree or a turn number."
+  );
+
+const requestOf = (request: Request): Option.Option<ChangesRequest> =>
+  Option.all({
+    from: parseDiffFrom(queryOf(request, "from")),
+    to: parseDiffTo(queryOf(request, "to")),
+  }).pipe(
+    Option.map(({ from, to }) => ({
+      from,
+      to,
+      ignoreWhitespace: Option.contains(
+        queryOf(request, "whitespace"),
+        "ignore"
+      ),
+    }))
+  );
+
+export const makeChangesRoutes = Effect.gen(function* () {
+  const gate = yield* AuthGate;
+  const access = yield* DomainAccess;
+  const folders = yield* ThreadFolders;
+  const services = yield* Effect.context<
+    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+  >();
+  const guardThread = guardThreadWith(access);
+
+  const viewOf = (threadId: ThreadId) =>
+    access
+      .run(
+        Effect.gen(function* () {
+          const views = yield* ChangedFilesView;
+
+          return yield* views.get(Thread.ref(threadId));
+        })
+      )
+      .pipe(Effect.orElseSucceed(() => Option.none<ChangedFiles>()));
+
+  const answer = (
+    root: string,
+    threadId: ThreadId,
+    changes: ChangesRequest,
+    path: Option.Option<string>
+  ): RouteEffect =>
+    Effect.gen(function* () {
+      const view = yield* viewOf(threadId);
+
+      return Option.isSome(path)
+        ? json(
+            encodePatch(
+              yield* filePatch(root, threadId, view, changes, path.value)
+            )
+          )
+        : json(
+            encodeSummary(yield* changesSummary(root, threadId, view, changes))
+          );
+    }).pipe(
+      Effect.catchTag("ChangesRefused", (failure) =>
+        Effect.succeed(changesRefusal(failure))
+      ),
+      Effect.provideContext(services)
+    );
+
+  const changes = (request: Request, threadId: ThreadId): RouteEffect =>
+    Effect.gen(function* () {
+      const actor = yield* actorOf(gate, request, "any");
+
+      if (Result.isFailure(actor)) {
+        return actor.failure;
+      }
+
+      return yield* guardThread(actor.success, threadId, () =>
+        Effect.gen(function* () {
+          const folder = yield* folders.folderOf(threadId);
+
+          if (Option.isNone(folder)) {
+            return noFolder();
+          }
+
+          const parsed = requestOf(request);
+
+          return Option.isNone(parsed)
+            ? badRange()
+            : yield* answer(
+                folder.value,
+                threadId,
+                parsed.value,
+                queryOf(request, "path")
+              );
+        })
+      );
+    });
+
+  const handle: Route = (request, path) => {
+    if (request.method !== "GET") {
+      return Option.none();
+    }
+
+    const raw = CHANGES_ROUTE.exec(path)?.groups?.threadId;
+
+    if (raw === undefined) {
+      return Option.none();
+    }
+
+    const threadId = Option.fromNullishOr(raw).pipe(
+      Option.flatMap(decodePathSegment),
+      Option.flatMap(decodeThreadId)
+    );
+
+    return Option.some(
+      Option.match(threadId, {
+        onNone: () => Effect.succeed(notFound()),
+        onSome: (id) => changes(request, id),
+      })
+    );
+  };
+
+  return handle;
+});

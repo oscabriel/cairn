@@ -452,4 +452,25 @@ describe("checkpoint capture on a git repository", () => {
       }).pipe(Effect.scoped),
     CAPTURE_LIMIT
   );
+
+  it.live(
+    "sweeps scratch indexes a killed capture left behind and keeps a fresh one",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-checkpoint-sweep-");
+        const root = projectRepo(dir);
+        const port = yield* checkpointPort();
+        const stale = `${SCRATCH_INDEX_PREFIX}killed`;
+        const fresh = `${SCRATCH_INDEX_PREFIX}running`;
+
+        writeFileSync(path.join(root, ".git", stale), "left behind");
+        writeFileSync(path.join(root, ".git", fresh), "in use");
+        utimesSync(path.join(root, ".git", stale), INDEX_SECOND, INDEX_SECOND);
+
+        capturedOf(yield* port.capture(requestFor(root, 0, Option.none())));
+
+        expect(scratchIndexes(root)).toStrictEqual([fresh]);
+      }).pipe(Effect.scoped),
+    CAPTURE_LIMIT
+  );
 });

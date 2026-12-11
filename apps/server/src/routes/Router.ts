@@ -8,6 +8,7 @@ import { BrainConfig } from "../config/BrainConfig.ts";
 import { localHostName } from "../ops/MdnsAdvertiser.ts";
 import { isUploadPath, makeAttachmentRoutes } from "./AttachmentRoutes.ts";
 import { makeAuthRoutes } from "./AuthRoutes.ts";
+import { makeChangesRoutes } from "./ChangesRoutes.ts";
 import { makeCommandRoutes } from "./CommandRoutes.ts";
 import { makeDomainRoutes } from "./DomainRoutes.ts";
 import { makeExecutorRoutes } from "./ExecutorRoutes.ts";
@@ -102,6 +103,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makeTerminalRoutes,
     yield* makeSecretRoutes,
     yield* makeFileRoutes,
+    yield* makeChangesRoutes,
     ...(yield* makeAttachmentRoutes),
     yield* makeStaticRoutes,
   ]);

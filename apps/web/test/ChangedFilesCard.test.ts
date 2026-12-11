@@ -16,6 +16,7 @@ import { Locator } from "effect/ui/testing";
 import {
   ChangedFilesCardMessage,
   ChangedFilesCardNoDeps,
+  changedFilesHeight,
   MintChangesRequest,
 } from "../src/features/thread/changes/ChangedFilesCard.ts";
 import { ChangesRoom } from "../src/features/thread/changes/ChangesLayout.ts";
@@ -313,6 +314,27 @@ describe("the changed-files card", () => {
         )
           .expectExact(RequestPanel)
           .resolve(RequestPanel, Component.noop);
+      })
+  );
+
+  it.effect(
+    "frames its height off-screen from the rows its tree draws, folders included",
+    () =>
+      Effect.gen(function* () {
+        const capture = captured(2, BEDS);
+        const s = yield* HtmlScene.make(ChangedFilesCardNoDeps, {
+          threadId: THREAD,
+          turn: 2,
+          capture,
+        });
+        const treeRows = 3;
+
+        s.expect(
+          Locator.tag("li").pipe(
+            Locator.inside(Locator.attr("data-slot", "changed-files-tree"))
+          )
+        ).toHaveCount(treeRows);
+        assert.strictEqual(changedFilesHeight(capture), 56 + treeRows * 28);
       })
   );
 

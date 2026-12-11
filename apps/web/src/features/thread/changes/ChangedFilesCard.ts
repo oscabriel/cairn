@@ -318,8 +318,11 @@ export const ChangedFilesCardNoDeps = Html.component({
 });
 
 export const changedFilesHeight = (capture: CapturedCheckpoint): number => {
-  const listed = capture.files.length;
-  const rows = listed > CARD_FILES_SHOWN ? 1 : listed;
+  const entries = capture.files.map(entryOf);
+  const rows =
+    entries.length > CARD_FILES_SHOWN
+      ? 1
+      : diffTreeRows(diffTreeOf(entries), new Set()).length;
 
   return 56 + rows * 28 + (capture.omittedFiles > 0 ? 28 : 0);
 };

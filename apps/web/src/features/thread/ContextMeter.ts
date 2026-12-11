@@ -98,7 +98,9 @@ export const contextMeter = <Msg>(
         )
         .children(
           h.span
-            .class("block h-1.5 w-8 overflow-hidden rounded-full bg-select-2")
+            .class(
+              "hidden h-1.5 w-8 overflow-hidden rounded-full bg-select-2 sm:block"
+            )
             .children(
               h.span
                 .class("block h-full rounded-full", TONE_FILL[reading.tone])

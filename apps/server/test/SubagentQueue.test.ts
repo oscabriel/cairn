@@ -32,11 +32,19 @@ import {
 } from "@earendil-works/pi-ai";
 import type {
   AssistantMessage,
-  FauxProviderHandle,
   FauxResponseStep,
+  Message,
 } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
-import { Context, DateTime, Effect, Exit, Layer, Option } from "effect";
+import {
+  Context,
+  DateTime,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+} from "effect";
 
 import { brainServer } from "../src/BrainServer.ts";
 import { DomainAccess } from "../src/model/DomainAccess.ts";
@@ -58,6 +66,10 @@ const OTHER = ThreadId.make("t-queue-other");
 
 const CHILD = ThreadId.make("subagent-queue-child");
 
+const BRIEF = "Read README and say what it holds.";
+
+const ROUTED_ANSWERS = 80;
+
 const projectCheckout: Workspace = {
   _tag: "ProjectCheckout",
   branch: Option.none(),
@@ -67,19 +79,47 @@ const projectCheckout: Workspace = {
 interface World {
   readonly access: DomainAccess["Service"];
   readonly pi: PiHarness["Service"];
-  readonly faux: FauxProviderHandle;
+  readonly childSteps: Array<FauxResponseStep>;
   readonly ops: SubagentOperations["Service"];
 }
 
 const textTurn = (text: string): AssistantMessage =>
   fauxAssistantMessage([fauxText(text)]);
 
-const plenty = (
-  first: ReadonlyArray<FauxResponseStep> = []
-): ReadonlyArray<FauxResponseStep> => [
-  ...first,
-  ...Array.from({ length: 40 }, () => textTurn("ok")),
-];
+const textOf = (message: Message): string => {
+  if (message.role !== "user") {
+    return "";
+  }
+
+  if (Predicate.isString(message.content)) {
+    return message.content;
+  }
+
+  return message.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("\n");
+};
+
+const childFirst =
+  (childSteps: Array<FauxResponseStep>): FauxResponseStep =>
+  async (context, options, state, model) => {
+    const brief = context.messages.find((message) => message.role === "user");
+
+    if (brief === undefined || textOf(brief) !== BRIEF) {
+      return textTurn("ok");
+    }
+
+    const step = childSteps.shift() ?? textTurn("ok");
+
+    return typeof step === "function"
+      ? await step(context, options, state, model)
+      : step;
+  };
+
+const childAnswers = (world: World, steps: ReadonlyArray<FauxResponseStep>) =>
+  Effect.sync(() => {
+    world.childSteps.splice(0, world.childSteps.length, ...steps);
+  });
 
 type HarnessWrap = (pi: PiHarness["Service"]) => PiHarness["Service"];
 
@@ -87,8 +127,12 @@ const boot = Effect.fnUntraced(function* (wrap: HarnessWrap = (pi) => pi) {
   const dir = yield* tempDir("cairn-subagent-queue-");
   const faux = fauxProvider({});
   const models = createModels();
+  const childSteps: Array<FauxResponseStep> = [];
 
   models.setProvider(faux.provider);
+  faux.setResponses(
+    Array.from({ length: ROUTED_ANSWERS }, () => childFirst(childSteps))
+  );
 
   const context = yield* Layer.build(
     brainServer({
@@ -144,7 +188,7 @@ const boot = Effect.fnUntraced(function* (wrap: HarnessWrap = (pi) => pi) {
   return {
     access,
     pi: Context.get(context, PiHarness),
-    faux,
+    childSteps,
     ops,
   } satisfies World;
 });
@@ -302,14 +346,14 @@ const workingChildWorld = Effect.fnUntraced(function* (
 
   yield* launchTopLevel(world, PARENT);
   yield* launchTopLevel(world, OTHER);
-  world.faux.setResponses([...plenty([textTurn("First look done.")])]);
+  yield* childAnswers(world, [textTurn("First look done.")]);
   yield* markWorking(world, PARENT);
   yield* world.ops.spawn({
     parentThreadId: PARENT,
     childThreadId: CHILD,
     commandId: RequestId.make(`subagent-spawn:${CHILD}`),
     title: Title.make("Read the parser"),
-    task: BriefText.make("Read README and say what it holds."),
+    task: BriefText.make(BRIEF),
     model: Option.none(),
     workspace: "project",
     mode: Option.none(),
@@ -322,7 +366,7 @@ const workingChildWorld = Effect.fnUntraced(function* (
     (activity) => Option.contains(activity, "idle")
   );
   yield* world.pi.waitForIdle(CHILD);
-  world.faux.setResponses([...plenty([held.response])]);
+  yield* childAnswers(world, [held.response]);
   yield* sendAsParent(world, "start", "Now read it again.");
   yield* held.started;
   yield* eventually(
@@ -399,7 +443,7 @@ describe("SubagentOperationsLive.queue", () => {
         });
         const next = gate();
 
-        world.faux.setResponses([...plenty([next.response])]);
+        yield* childAnswers(world, [next.response]);
         yield* held.release;
         yield* next.started;
 

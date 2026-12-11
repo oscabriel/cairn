@@ -62,6 +62,10 @@ import {
 } from "./policies/LaunchRunWatcher.ts";
 import { PushNotifier, PushNotifierLive } from "./policies/PushNotifier.ts";
 import {
+  QuestionTimeout,
+  QuestionTimeoutLive,
+} from "./policies/QuestionTimeout.ts";
+import {
   TrackLastUsedModel,
   TrackLastUsedModelLive,
 } from "./policies/TrackLastUsedModel.ts";
@@ -175,6 +179,7 @@ export class Cairn extends Domain.Model("Cairn", {
     WorkflowBudgetGuard,
     LaunchRunWatcher,
     BriefExpiry,
+    QuestionTimeout,
     PushNotifier,
     DeleteDiscardedAttachment,
     ArmScheduledTask,
@@ -200,6 +205,7 @@ export const CairnHandlers = Layer.mergeAll(
   WorkflowBudgetGuardLive,
   LaunchRunWatcherLive,
   BriefExpiryLive,
+  QuestionTimeoutLive,
   PushNotifierLive,
   DeleteDiscardedAttachmentLive,
   ArmScheduledTaskLive,

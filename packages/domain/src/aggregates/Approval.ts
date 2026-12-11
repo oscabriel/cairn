@@ -191,6 +191,17 @@ export class ExpireApproval extends Domain.Command("ExpireApproval", {
   events: [ApprovalExpired],
 }) {}
 
+export class TimeOutQuestion extends Domain.Command("TimeOutQuestion", {
+  input: { approvalId: ApprovalId },
+  events: [ApprovalEscalated],
+}) {}
+
+const questionHeldByParent = (approval: RequestedApproval): boolean =>
+  approval.status === "pending" &&
+  approval.kind === "question" &&
+  approval.route === "parent" &&
+  Option.isNone(approval.escalation);
+
 export const pendingApproval = (
   state: ApprovalState,
   approvalId: ApprovalId
@@ -305,6 +316,7 @@ export class Approval extends Domain.Aggregate(
       AnswerApproval,
       CancelApproval,
       ExpireApproval,
+      TimeOutQuestion,
     ],
     keyOf: (command) => command.approvalId,
     decide: {
@@ -387,6 +399,15 @@ export class Approval extends Domain.Aggregate(
       ExpireApproval: (approval) =>
         approval._tag === "Requested" && approval.status === "pending"
           ? [new ApprovalExpired({ threadId: approval.threadId })]
+          : [],
+      TimeOutQuestion: (approval) =>
+        approval._tag === "Requested" && questionHeldByParent(approval)
+          ? [
+              new ApprovalEscalated({
+                threadId: approval.threadId,
+                reason: "timed_out",
+              }),
+            ]
           : [],
     },
     evolve: {

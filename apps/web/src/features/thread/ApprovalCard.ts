@@ -109,8 +109,11 @@ const TITLE: Readonly<Record<RequestedApproval["kind"], string>> = {
   goal_criteria: "Agree on the goal?",
 };
 
+const heldByParent = (approval: RequestedApproval): boolean =>
+  approval.kind === "question" && approval.route === "parent";
+
 export const approvalTitle = (approval: RequestedApproval): string =>
-  TITLE[approval.kind];
+  heldByParent(approval) ? "Asked its parent" : TITLE[approval.kind];
 
 const ApprovalCardDef = Html.component({
   name: "ApprovalCard",
@@ -639,15 +642,21 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
       })
       .children(
         Card(h, {
-          tone: "waiting",
+          tone: heldByParent(approval) ? "neutral" : "waiting",
           rule: true,
           title: approvalTitle(approval),
           aside: [
-            Chip(h, "waiting", {
-              glyph: Option.none(),
-              label: "Needs you",
-              count: Option.none(),
-            }),
+            heldByParent(approval)
+              ? Chip(h, "neutral", {
+                  glyph: Option.none(),
+                  label: "With its parent",
+                  count: Option.none(),
+                })
+              : Chip(h, "waiting", {
+                  glyph: Option.none(),
+                  label: "Needs you",
+                  count: Option.none(),
+                }),
           ],
           body: [
             ...body,

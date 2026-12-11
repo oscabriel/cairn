@@ -1,3 +1,11 @@
+import { Option } from "effect";
+
+import { loadedGrammar } from "./GrammarLoader.ts";
+import type {
+  GrammarName,
+  GrammarSpans,
+  GrammarTokenizer,
+} from "./GrammarLoader.ts";
 import { recentCache } from "./RecentCache.ts";
 
 export type TokenKind =
@@ -18,7 +26,10 @@ export type TokenKind =
   | "inserted"
   | "deleted"
   | "meta"
-  | "heading";
+  | "heading"
+  | "regex"
+  | "strong"
+  | "emphasis";
 
 export interface HighlightToken {
   readonly kind: TokenKind;
@@ -590,3 +601,234 @@ export const highlight = (
 
 export const lineText = (line: HighlightLine): string =>
   line.map((token) => token.text).join("");
+
+const GRAMMAR_ALIASES: ReadonlyMap<string, GrammarName> = new Map([
+  ["ts", "typescript"],
+  ["typescript", "typescript"],
+  ["mts", "typescript"],
+  ["cts", "typescript"],
+  ["tsx", "tsx"],
+  ["jsx", "tsx"],
+  ["js", "javascript"],
+  ["javascript", "javascript"],
+  ["mjs", "javascript"],
+  ["cjs", "javascript"],
+  ["json", "json"],
+  ["jsonc", "jsonc"],
+  ["json5", "jsonc"],
+  ["css", "css"],
+  ["html", "html"],
+  ["htm", "html"],
+  ["xhtml", "html"],
+  ["sh", "bash"],
+  ["bash", "bash"],
+  ["zsh", "bash"],
+  ["shell", "bash"],
+  ["shellscript", "bash"],
+  ["console", "shellsession"],
+  ["shellsession", "shellsession"],
+  ["terminal", "shellsession"],
+  ["py", "python"],
+  ["python", "python"],
+  ["rs", "rust"],
+  ["rust", "rust"],
+  ["go", "go"],
+  ["golang", "go"],
+  ["c", "c"],
+  ["h", "c"],
+  ["cpp", "cpp"],
+  ["c++", "cpp"],
+  ["cc", "cpp"],
+  ["cxx", "cpp"],
+  ["hpp", "cpp"],
+  ["hh", "cpp"],
+  ["sql", "sql"],
+  ["yaml", "yaml"],
+  ["yml", "yaml"],
+  ["toml", "toml"],
+  ["md", "markdown"],
+  ["markdown", "markdown"],
+  ["dockerfile", "dockerfile"],
+  ["docker", "dockerfile"],
+  ["containerfile", "dockerfile"],
+  ["graphql", "graphql"],
+  ["gql", "graphql"],
+  ["powershell", "powershell"],
+  ["pwsh", "powershell"],
+  ["ps1", "powershell"],
+  ["ini", "ini"],
+  ["cfg", "ini"],
+  ["gitconfig", "ini"],
+  ["editorconfig", "ini"],
+  ["systemd", "ini"],
+  ["dotenv", "dotenv"],
+  ["env", "dotenv"],
+  ["http", "http"],
+  ["rest", "http"],
+  ["svelte", "svelte"],
+]);
+
+export const grammarOf = (fence: string): Option.Option<GrammarName> =>
+  Option.fromUndefinedOr(GRAMMAR_ALIASES.get(fence.trim().toLowerCase()));
+
+const GRAMMAR_TOKEN_KINDS: ReadonlyMap<string, TokenKind> = new Map([
+  ["keyword", "keyword"],
+  ["svelte_block", "keyword"],
+  ["svelte_directive", "keyword"],
+  ["string", "string"],
+  ["template", "string"],
+  ["plain_scalar", "string"],
+  ["code", "string"],
+  ["code_open", "string"],
+  ["code_close", "string"],
+  ["code_block", "string"],
+  ["raw_code_block", "string"],
+  ["regex", "regex"],
+  ["number", "number"],
+  ["unit", "number"],
+  ["datetime", "number"],
+  ["bit", "number"],
+  ["comment", "comment"],
+  ["function", "function"],
+  ["builtin", "function"],
+  ["type", "type"],
+  ["class_name", "type"],
+  ["namespace", "type"],
+  ["constant", "constant"],
+  ["boolean", "constant"],
+  ["null", "constant"],
+  ["variant", "constant"],
+  ["string_escape", "constant"],
+  ["escape", "constant"],
+  ["entity", "constant"],
+  ["format", "constant"],
+  ["link_text", "constant"],
+  ["link_text_open", "constant"],
+  ["link_text_close", "constant"],
+  ["url", "constant"],
+  ["url_link", "constant"],
+  ["url_title", "constant"],
+  ["autolink", "constant"],
+  ["autolink_open", "constant"],
+  ["autolink_close", "constant"],
+  ["property", "property"],
+  ["variable", "variable"],
+  ["css_variable", "variable"],
+  ["lifetime", "variable"],
+  ["operator", "operator"],
+  ["block_scalar_header", "operator"],
+  ["punctuation", "punctuation"],
+  ["expression", "punctuation"],
+  ["array_table_header", "punctuation"],
+  ["code_fence", "punctuation"],
+  ["list_marker", "punctuation"],
+  ["blockquote_marker", "punctuation"],
+  ["task_marker", "punctuation"],
+  ["front_matter_marker", "punctuation"],
+  ["hr", "punctuation"],
+  ["hard_break", "punctuation"],
+  ["tag_name", "tag"],
+  ["selector", "tag"],
+  ["selector_class", "tag"],
+  ["selector_id", "tag"],
+  ["attr_name", "attribute"],
+  ["selector_pseudo", "attribute"],
+  ["inserted", "inserted"],
+  ["inserted_marker", "inserted"],
+  ["deleted", "deleted"],
+  ["deleted_marker", "deleted"],
+  ["attribute", "meta"],
+  ["attr_sigil", "meta"],
+  ["decorator", "meta"],
+  ["directive", "meta"],
+  ["doctype", "meta"],
+  ["tag", "meta"],
+  ["doc_marker", "meta"],
+  ["code_language", "meta"],
+  ["prompt", "meta"],
+  ["prompt_prefix", "meta"],
+  ["changed", "meta"],
+  ["changed_marker", "meta"],
+  ["hash", "meta"],
+  ["label", "meta"],
+  ["heading", "heading"],
+  ["heading_marker", "heading"],
+  ["bold", "strong"],
+  ["bold_open", "strong"],
+  ["bold_close", "strong"],
+  ["italic", "emphasis"],
+  ["italic_open", "emphasis"],
+  ["italic_close", "emphasis"],
+]);
+
+const grammarTokens = (
+  text: string,
+  { types, spans }: GrammarSpans
+): ReadonlyArray<HighlightToken> => {
+  const kinds = types.map((type) => GRAMMAR_TOKEN_KINDS.get(type) ?? "plain");
+  const tokens: Array<HighlightToken> = [];
+  let at = 0;
+
+  const push = (kind: TokenKind, value: string) => {
+    const last = tokens.at(-1);
+
+    if (value === "") {
+      return;
+    }
+
+    if (last?.kind === kind) {
+      tokens[tokens.length - 1] = { kind, text: last.text + value };
+    } else {
+      tokens.push({ kind, text: value });
+    }
+  };
+
+  for (let index = 0; index + 2 < spans.length; index += 3) {
+    const start = spans[index + 1] ?? at;
+    const end = Math.min(spans[index + 2] ?? at, text.length);
+
+    if (start >= at && end > start) {
+      push("plain", text.slice(at, start));
+      push(kinds[spans[index] ?? 0] ?? "plain", text.slice(start, end));
+      at = end;
+    }
+  }
+
+  push("plain", text.slice(at));
+
+  return tokens;
+};
+
+const grammarLines = (
+  text: string,
+  read: GrammarTokenizer,
+  fallback: Language
+): ReadonlyArray<HighlightLine> => {
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+
+  if (body.length > HIGHLIGHT_LIMIT_CHARS) {
+    return plainLines(body);
+  }
+
+  return Option.match(read(body), {
+    onNone: () => highlightNow(text, fallback),
+    onSome: (spans) => splitLines(grammarTokens(body, spans)),
+  });
+};
+
+export const highlightFence = (
+  text: string,
+  fence: string,
+  settled: boolean
+): ReadonlyArray<HighlightLine> => {
+  const shown = settled ? grammarOf(fence) : Option.none();
+  const read = Option.flatMap(shown, loadedGrammar);
+
+  if (Option.isNone(shown) || Option.isNone(read)) {
+    return highlight(text, languageOf(fence));
+  }
+
+  return highlightCache.get(`grammar:${shown.value}\u0000${text}`, () =>
+    grammarLines(text, read.value, languageOf(fence))
+  );
+};

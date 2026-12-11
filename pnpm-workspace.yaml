@@ -29,6 +29,31 @@ catalog:
   vite: 8.4.1
   mammoth: 1.13.1
   unpdf: 2.2.3
+  "@twinkleplop/bash": 0.1.10
+  "@twinkleplop/c": 0.2.4
+  "@twinkleplop/cpp": 0.2.4
+  "@twinkleplop/css": 0.1.10
+  "@twinkleplop/dockerfile": 0.2.4
+  "@twinkleplop/dotenv": 0.1.10
+  "@twinkleplop/go": 0.1.10
+  "@twinkleplop/graphql": 0.2.4
+  "@twinkleplop/html": 0.1.10
+  "@twinkleplop/http": 0.1.10
+  "@twinkleplop/ini": 0.1.10
+  "@twinkleplop/javascript": 0.1.10
+  "@twinkleplop/json": 0.1.10
+  "@twinkleplop/jsonc": 0.1.7
+  "@twinkleplop/markdown": 0.2.4
+  "@twinkleplop/powershell": 0.2.4
+  "@twinkleplop/python": 0.1.10
+  "@twinkleplop/rust": 0.1.10
+  "@twinkleplop/shellsession": 0.1.10
+  "@twinkleplop/sql": 0.1.10
+  "@twinkleplop/svelte": 0.1.10
+  "@twinkleplop/toml": 0.1.10
+  "@twinkleplop/tsx": 0.1.10
+  "@twinkleplop/typescript": 0.1.10
+  "@twinkleplop/yaml": 0.1.10
   alchemy: 2.0.0-beta.88
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/docker": 2.0.0-beta.88

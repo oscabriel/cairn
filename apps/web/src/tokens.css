@@ -144,6 +144,7 @@
   --syn-attribute: #0550ae;
   --syn-meta: #6e7781;
   --syn-heading: #0550ae;
+  --syn-regex: #116329;
   --diff-added: #1a7f37;
   --diff-added-wash: rgb(26 127 55 / 0.1);
   --diff-removed: #cf222e;
@@ -230,6 +231,7 @@
   --syn-attribute: #79c0ff;
   --syn-meta: #8b949e;
   --syn-heading: #79c0ff;
+  --syn-regex: #7ee787;
   --diff-added: #3fb950;
   --diff-added-wash: rgb(63 185 80 / 0.14);
   --diff-removed: #f85149;

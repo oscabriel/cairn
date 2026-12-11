@@ -25,6 +25,7 @@ import type {
   FileTarget,
   ResolvedLink,
 } from "./FileLinks.ts";
+import { HighlightedCode } from "./HighlightedCode.ts";
 import { markdownBlocks, markdownBlockViews } from "./MarkdownBlocks.ts";
 import {
   endsInOpenFence,
@@ -35,7 +36,6 @@ import {
 } from "./MathParse.ts";
 import { mathView } from "./MathView.ts";
 import { recentCache } from "./RecentCache.ts";
-import { highlight, languageOf } from "./SyntaxHighlight.ts";
 import type { HighlightLine } from "./SyntaxHighlight.ts";
 import {
   isThreadLinkPath,
@@ -406,7 +406,8 @@ export const codeBlockView = <Msg, R>(
   h: Html.H<Msg>,
   block: Markdown.CodeBlock,
   key: string,
-  actions: MarkdownActions<Msg, R>
+  actions: MarkdownActions<Msg, R>,
+  streaming: boolean
 ) => {
   const language = Option.getOrElse(block.language, () => "text");
   const label = Option.getOrElse(metaLabel(block.meta), () => language);
@@ -450,9 +451,11 @@ export const codeBlockView = <Msg, R>(
             )
         ),
       h.pre.children(
-        h.code.children(
-          highlightedLines(h, highlight(block.value, languageOf(language)))
-        )
+        HighlightedCode(h, {
+          key: `${key}:${language}`,
+          props: { text: block.value, fence: language, streaming },
+          view: ({ lines }) => h.code.children(highlightedLines(h, lines)),
+        })
       )
     );
 };
@@ -897,7 +900,7 @@ export const chatMarkdown = <Msg, R = never>(
 ) => {
   const documents = parseChatBlocks(text);
   const { files, folderImage, threads } = actions;
-  const openMathFence =
+  const openFence =
     streaming && endsInOpenFence(text)
       ? codeBlockCount(documents.flatMap((document) => document.blocks)) - 1
       : -1;
@@ -916,13 +919,14 @@ export const chatMarkdown = <Msg, R = never>(
 
         return Option.contains(block.language, "math") &&
           tex !== "" &&
-          index !== openMathFence
+          index !== openFence
           ? mathView(inner, { source: block.value, tex, display: true }, true)
           : codeBlockView(
               inner,
               block,
               `${actions.scope}:code:${String(index)}`,
-              actions
+              actions,
+              index === openFence
             );
       },
       Text: (inner, node) => textView(inner, node.value),

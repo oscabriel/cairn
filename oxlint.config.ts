@@ -20,7 +20,8 @@ type Library =
   | "anthropicOAuth"
   | "codingAgent"
   | "durable"
-  | "piAi";
+  | "piAi"
+  | "twinkleplop";
 
 const restrictions = {
   durable: {
@@ -99,6 +100,16 @@ const restrictions = {
     ],
     patterns: [],
   },
+  twinkleplop: {
+    paths: [],
+    patterns: [
+      {
+        group: ["@twinkleplop/*", "@twinkleplop/**"],
+        message:
+          "twinkleplop's grammars are imported only in apps/web/src/features/thread/GrammarLoader.ts, which loads each one on demand (coding standard S42).",
+      },
+    ],
+  },
 } satisfies Record<
   Library,
   {
@@ -122,6 +133,7 @@ const libraries: ReadonlyArray<Library> = [
   "codingAgent",
   "agentSdk",
   "anthropicOAuth",
+  "twinkleplop",
 ];
 
 const server = (pattern: string) => `apps/server/src/${pattern}`;
@@ -410,6 +422,10 @@ const zones: ReadonlyArray<{
   { files: [server("**")], allowed: [] },
   { files: ["apps/server/test/**"], allowed: ["piAi", "durable"] },
   { files: ["apps/web/src/**"], allowed: [] },
+  {
+    files: ["apps/web/src/features/thread/GrammarLoader.ts"],
+    allowed: ["twinkleplop"],
+  },
   { files: ["apps/cli/src/**"], allowed: [] },
   { files: ["packages/protocol/src/**"], allowed: [] },
   { files: ["packages/client-logic/src/**"], allowed: [] },

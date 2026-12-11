@@ -902,6 +902,18 @@ html[data-chat-width="wide"] {
     font-weight: var(--weight-strong);
   }
 
+  .syn-regex {
+    color: var(--syn-regex);
+  }
+
+  .syn-strong {
+    font-weight: var(--weight-strong);
+  }
+
+  .syn-emphasis {
+    font-style: italic;
+  }
+
   .syn-inserted {
     color: var(--diff-added);
   }

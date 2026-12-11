@@ -42,6 +42,7 @@ import {
   FollowUpBehaviour,
   SendShortcut,
   TimestampFormat,
+  ToolVisibility,
 } from "../../domain/ClientSettings.ts";
 import {
   PutInComposer,
@@ -89,6 +90,7 @@ import {
   checkpointsOf,
 } from "./changes/ChangedFilesCard.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
+import { openingFocus, pasteAtEnd, strayPastes } from "./ComposerFocus.ts";
 import {
   canRewindThread,
   carriedPromptOf,
@@ -129,10 +131,19 @@ import {
   canArchiveThread,
   HeaderAction,
   markThreadUnread,
+  pickedVisibility,
   regenerateThreadTitle,
+  saveToolVisibility,
   threadHeader,
 } from "./ThreadHeader.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
+import {
+  recallThread,
+  RememberedThread,
+  rememberedOf,
+  rememberThread,
+  restoredFrom,
+} from "./ThreadMemory.ts";
 import {
   requestCard,
   requestCardPlaceholder,
@@ -146,7 +157,6 @@ import {
   makeRowsMemo,
   OutboxEntry,
   parseTranscriptItems,
-  ToolVisibility,
   unsentOutbox,
   userPromptsOf,
   userTurnsOf,
@@ -178,6 +188,12 @@ const ImageAt = Schema.Struct({ entryId: Schema.Finite, index: Schema.Finite });
 
 export const ThreadViewMessage = UiSchema.TaggedEnum({
   GotList: { message: ListMessage },
+  Restored: { remembered: Schema.Option(RememberedThread) },
+  PastedOutside: {
+    text: Schema.String,
+    file: Schema.Option(Schema.instanceOf(File)),
+  },
+  FailedVisibility: { reason: Schema.String },
   ClickedLoadEarlier: {},
   AskedRefresh: {},
   CancelledRefresh: {},
@@ -266,6 +282,7 @@ export const ThreadViewProps = Schema.Struct({
   sendShortcut: SendShortcut,
   followUp: FollowUpBehaviour,
   timestampFormat: TimestampFormat,
+  toolVisibility: ToolVisibility,
   panel: ThreadPanel,
   keyboardScope: KeyboardScope,
   overlayActive: Schema.Boolean,
@@ -283,7 +300,7 @@ export const ThreadViewModel = Schema.Struct({
   rewinding: Schema.Option(Rewind),
   error: Schema.Option(Schema.String),
   nowMs: Schema.Finite,
-  visibility: ToolVisibility,
+  recalled: Schema.Boolean,
   expandedTurns: Keys,
   expandedGroups: Keys,
   expandedItems: Keys,
@@ -309,6 +326,9 @@ export const ThreadViewModel = Schema.Struct({
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
 export const COPIED_FOR = Duration.millis(1500);
+
+export const THREAD_PLACEHOLDER =
+  "Write to this thread. @ files, $ skills, / commands";
 
 export const AUTO_LOAD_TOP_PX = 240;
 
@@ -374,6 +394,17 @@ export const ClearCopiedLater = Command.make(
     Effect.sleep(COPIED_FOR).pipe(
       Effect.as(ThreadViewMessage.ClearedCopy({ key }))
     )
+);
+
+export const PasteIntoComposer = Command.make(
+  "PasteIntoComposer",
+  { args: { text: Schema.String, threadId: Schema.String } },
+  ({ text, threadId }) =>
+    Effect.sync(() => {
+      pasteAtEnd(composerSelector(threadId), text);
+
+      return ThreadViewMessage.Ignored();
+    })
 );
 
 const FocusComposer = Command.make(
@@ -526,10 +557,16 @@ const phaseOf = (detail: Option.Option<ThreadDetail>): RunPhase =>
     }
   );
 
+export const shownVisibility = (
+  saved: ToolVisibility,
+  findOpen: boolean
+): ToolVisibility => (findOpen && saved === "zen" ? "hideAll" : saved);
+
 const deriveContext = (
   detail: Option.Option<ThreadDetail>,
   transcript: TranscriptState,
   model: ThreadViewModel,
+  visibility: ToolVisibility,
   expandAll: boolean
 ): DeriveContext => {
   const thread = Option.flatMap(detail, ({ thread: state }) =>
@@ -551,7 +588,7 @@ const deriveContext = (
       onNone: (): ReadonlyArray<SubagentChild> => [],
       onSome: childrenOf,
     }),
-    visibility: model.visibility,
+    visibility,
     expandedTurns: new Set(model.expandedTurns),
     expandedGroups: new Set(model.expandedGroups),
     expandAll,
@@ -563,6 +600,7 @@ const derive = (
   detail: Option.Option<ThreadDetail>,
   transcript: TranscriptState,
   model: ThreadViewModel,
+  visibility: ToolVisibility,
   expandAll: boolean
 ): Derived => {
   const parsed = parsedRecordOf(transcript.items);
@@ -573,11 +611,11 @@ const derive = (
     rows: withVisitLine(
       memo.rows(
         parsed.entries,
-        deriveContext(detail, transcript, model, expandAll),
+        deriveContext(detail, transcript, model, visibility, expandAll),
         [
           transcript.live,
           detail,
-          model.visibility,
+          visibility,
           model.expandedTurns,
           model.expandedGroups,
           model.outbox,
@@ -594,12 +632,16 @@ const matchesFor = (
   detail: Option.Option<ThreadDetail>,
   transcript: Option.Option<TranscriptState>,
   model: ThreadViewModel,
+  saved: ToolVisibility,
   query: string
 ): ReadonlyArray<FindMatch> =>
   Option.match(transcript, {
     onNone: () => [],
     onSome: (state) =>
-      findMatches(derive(detail, state, model, true).rows, query),
+      findMatches(
+        derive(detail, state, model, shownVisibility(saved, true), true).rows,
+        query
+      ),
   });
 
 const toggled = (
@@ -794,6 +836,7 @@ const handleChangedFind = ThreadViewDef.update(
       detailOf($.queries.detail),
       transcriptOf($.queries.transcript),
       $.model,
+      $.props.toolVisibility,
       query
     );
 
@@ -806,6 +849,7 @@ const handleSteppedFind = ThreadViewDef.update("SteppedFind", ($, { step }) => {
     detailOf($.queries.detail),
     transcriptOf($.queries.transcript),
     $.model,
+    $.props.toolVisibility,
     $.model.findQuery
   );
 
@@ -864,9 +908,6 @@ const handleSubmittedRename = ThreadViewDef.update("SubmittedRename", ($) =>
   })
 );
 
-const isVisibility = (value: string): value is ToolVisibility =>
-  value === "showAll" || value === "hideSuccessful" || value === "hideAll";
-
 const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
   const closed = { ...$.model, menuOpen: false };
 
@@ -922,7 +963,17 @@ const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
     );
   }
 
-  return isVisibility(value) ? { ...closed, visibility: value } : closed;
+  return Option.match(pickedVisibility(value), {
+    onNone: () => closed,
+    onSome: (visibility) =>
+      $.set(closed).run(
+        saveToolVisibility<ThreadViewMessage>(
+          visibility,
+          (reason) => ThreadViewMessage.FailedVisibility({ reason }),
+          ThreadViewMessage.Ignored()
+        )
+      ),
+  });
 });
 
 const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
@@ -1384,11 +1435,23 @@ const transcriptBody = (
   checkpoints: ReadonlyArray<CheckpointLine>,
   rewind: Option.Option<RewindActions<ThreadViewMessage>>
 ) => {
-  const derived = derive(detail, value, model, false);
+  const derived = derive(
+    detail,
+    value,
+    model,
+    shownVisibility(props.toolVisibility, model.findOpen),
+    false
+  );
   const rows = withChangedFiles(derived.rows, checkpoints);
   const list = framedList(model.list, rows, derived.entries, model.outbox);
   const matches = model.findOpen
-    ? matchesFor(detail, Option.some(value), model, model.findQuery)
+    ? matchesFor(
+        detail,
+        Option.some(value),
+        model,
+        props.toolVisibility,
+        model.findQuery
+      )
     : [];
   const activeMatch = Option.map(
     Option.fromUndefinedOr(matches[model.findIndex]),
@@ -1498,7 +1561,7 @@ const footerOf = (
                   sendShortcut: props.sendShortcut,
                   followUp: props.followUp,
                   workspaceLabel: workspaceLabel(shown),
-                  placeholder: "Write to this thread",
+                  placeholder: THREAD_PLACEHOLDER,
                   history,
                 },
                 onEmit: {
@@ -1575,7 +1638,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     rewinding: Option.none(),
     error: Option.none(),
     nowMs: 0,
-    visibility: "showAll",
+    recalled: false,
     expandedTurns: [],
     expandedGroups: [],
     expandedItems: [],
@@ -1599,6 +1662,31 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
   }),
   update: {
     GotList: handleGotList,
+    Restored: ($, { remembered }) =>
+      Option.match(remembered, {
+        onNone: () => $.evolve({ recalled: true }),
+        onSome: (held) =>
+          $.set({ ...restoredFrom($.model, held), recalled: true }),
+      }),
+    PastedOutside: ($, { file, text }) =>
+      Option.match(file, {
+        onNone: () =>
+          $.run(PasteIntoComposer.make({ text, threadId: $.props.threadId })),
+        onSome: (held) =>
+          $.run(
+            PutInComposer.make({
+              scope: threadComposerScope($.props.threadId),
+              insert: {
+                text: "",
+                attachments: [],
+                files: [held],
+                placement: "append",
+              },
+            })
+          ),
+      }),
+    FailedVisibility: ($, { reason }) =>
+      $.evolve({ error: Option.some(reason) }),
     ClickedLoadEarlier: ($) =>
       $.run(
         LoadEarlierTranscript.make({
@@ -1790,9 +1878,37 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     Ignored: ($) => $.model,
   },
   subscriptions: ($) => {
-    const working = isWorking(threadOf($.queries.detail));
+    const thread = threadOf($.queries.detail);
+    const working = isWorking(thread);
+    const { brainId, threadId } = $.props;
+    const inFront =
+      $.props.keyboardScope === "overlay" || !$.props.overlayActive;
 
     return [
+      $.model.recalled
+        ? !$.model.list.scrolling &&
+          rememberThread(brainId, threadId, rememberedOf($.model))
+        : recallThread(brainId, threadId, (remembered) =>
+            ThreadViewMessage.Restored({ remembered })
+          ),
+      inFront &&
+        Subscription.make("composer-opening-focus", threadId, () =>
+          openingFocus(composerSelector(threadId))
+        ),
+      inFront &&
+        hasComposer(thread) &&
+        !isBusy($.model) &&
+        Subscription.make("composer-stray-paste", threadId, () =>
+          strayPastes(
+            composerSelector(threadId),
+            (target) =>
+              focusBlocksTyping(
+                target instanceof Element ? target : null,
+                threadId
+              ),
+            ({ file, text }) => ThreadViewMessage.PastedOutside({ text, file })
+          )
+        ),
       clockTicks(working ? TICK_WORKING : TICK_IDLE),
       HtmlSubscription.onDocument(
         "keydown",
@@ -1850,7 +1966,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       confirmingArchive: model.confirmingArchive,
       onArchiveClosed: ThreadViewMessage.ClosedArchive(),
       menuOpen: model.menuOpen,
-      visibility: model.visibility,
+      visibility: props.toolVisibility,
       onOpenThread: (threadId) => ThreadViewMessage.OpenedThread({ threadId }),
       onPanel: (panel) => ThreadViewMessage.ClickedPanel({ panel }),
       onAskRefresh: ThreadViewMessage.AskedRefresh(),

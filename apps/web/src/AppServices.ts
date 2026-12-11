@@ -17,6 +17,7 @@ import {
   RequestPanel,
 } from "./features/thread/PanelRequests.ts";
 import { StashDraft, UnstashDraft } from "./features/thread/PromptStash.ts";
+import { ThreadMemory } from "./features/thread/ThreadMemory.ts";
 import { StopBackgroundCommand } from "./queries/BackgroundCommandCalls.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import {
@@ -128,7 +129,8 @@ export const appCommands = Layer.mergeAll(
 
 export const appServices = Layer.mergeAll(
   appCommands,
-  ProjectFavicons.layer
+  ProjectFavicons.layer,
+  ThreadMemory.layer
 ).pipe(
   Layer.provideMerge(BrainAccess.layer),
   Layer.provideMerge(ConnectionSupervisor.layerNoDeps)

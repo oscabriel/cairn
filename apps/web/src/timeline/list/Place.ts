@@ -603,7 +603,13 @@ export const bindList = (
   const jumpTo = (key: string) => {
     following = false;
     anchored = scroller.dataset.anchored === "true";
-    anchor = Option.some({ key, offset: JUMP_OFFSET_PX });
+    anchor = Option.some({
+      key,
+      offset: Option.getOrElse(
+        decodeOffset(scroller.dataset.placeOffset),
+        () => JUMP_OFFSET_PX
+      ),
+    });
   };
 
   const rekey = (): boolean => {

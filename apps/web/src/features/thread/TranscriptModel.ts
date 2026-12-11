@@ -11,6 +11,7 @@ import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { DateTime, Option, Schema } from "effect";
 
+import type { ToolVisibility } from "../../domain/ClientSettings.ts";
 import type { Tone } from "../../kit/Tone.ts";
 import type { LiveRetry, LiveText } from "../../queries/TranscriptState.ts";
 import type {
@@ -43,13 +44,7 @@ import type {
 
 export { parseTranscriptItems } from "./TranscriptParse.ts";
 
-export const ToolVisibility = Schema.Literals([
-  "showAll",
-  "hideSuccessful",
-  "hideAll",
-]);
-
-export type ToolVisibility = typeof ToolVisibility.Type;
+export { ToolVisibility } from "../../domain/ClientSettings.ts";
 
 export type WorkStatus =
   | "pending"
@@ -613,7 +608,7 @@ const visible = (item: WorkItem, visibility: ToolVisibility): boolean => {
     return true;
   }
 
-  if (visibility === "hideAll") {
+  if (visibility === "hideAll" || visibility === "zen") {
     return false;
   }
 
@@ -717,6 +712,23 @@ const assistantRow = (
   truncated: unit.entry.truncated,
 });
 
+const dividerRow = (
+  unit: Extract<Unit, { readonly _tag: "Divider" }>,
+  turnKey: Option.Option<string>
+): TimelineRow => ({
+  ...base(unit.entry.key, unit.entry.text, turnKey),
+  _tag: "Divider",
+  kind: unit.entry.kind,
+  text: unit.entry.text,
+});
+
+const answerOnlyRows = (
+  units: ReadonlyArray<Unit>
+): ReadonlyArray<TimelineRow> =>
+  units.flatMap((unit) =>
+    unit._tag === "Divider" ? [dividerRow(unit, NO_KEY)] : []
+  );
+
 const unitRows = (
   units: ReadonlyArray<Unit>,
   terminalKey: Option.Option<string>,
@@ -743,12 +755,7 @@ const unitRows = (
       }
     } else if (unit._tag === "Divider") {
       flush();
-      rows.push({
-        ...base(unit.entry.key, unit.entry.text, turnKey),
-        _tag: "Divider",
-        kind: unit.entry.kind,
-        text: unit.entry.text,
-      });
+      rows.push(dividerRow(unit, turnKey));
     } else {
       flush();
       rows.push(noticeRow(unit.entry, turnKey, context.children));
@@ -1187,6 +1194,15 @@ const turnRows = (
   });
   const spawned = subagentRows(turn.key, children, context);
 
+  if (context.visibility === "zen") {
+    return [
+      ...head,
+      ...answerOnlyRows(units),
+      ...answered,
+      ...(active ? [] : tail),
+    ];
+  }
+
   if (active) {
     return [
       ...head,
@@ -1331,9 +1347,8 @@ const liveRows = (
   const rows: Array<TimelineRow> = [];
 
   if (
-    live.thinking !== "" ||
-    tools.length > 0 ||
-    Object.keys(output).length > 0
+    context.visibility !== "zen" &&
+    (live.thinking !== "" || tools.length > 0 || Object.keys(output).length > 0)
   ) {
     rows.push({
       ...base(
@@ -1512,7 +1527,9 @@ export const deriveTimelineRows = (
     )
   );
   const orphans =
-    turns.length === 0 ? subagentRows("none", context.children, context) : [];
+    turns.length === 0 && context.visibility !== "zen"
+      ? subagentRows("none", context.children, context)
+      : [];
   const lastTurnEntries = lastTurn?.entries ?? [];
 
   return groupUsers([

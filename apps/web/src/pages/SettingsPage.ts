@@ -30,6 +30,7 @@ import type {
   Sounds,
   Theme,
   TimestampFormat,
+  ToolVisibility,
 } from "../domain/ClientSettings.ts";
 import {
   MAX_FONT_SCALE,
@@ -1005,6 +1006,13 @@ const DIFF_LAYOUTS: ReadonlyArray<readonly [DiffLayout, string]> = [
   ["split", "Split"],
 ];
 
+const TOOL_CALLS: ReadonlyArray<readonly [ToolVisibility, string]> = [
+  ["showAll", "Show all"],
+  ["hideSuccessful", "Hide successful"],
+  ["hideAll", "Hide all"],
+  ["zen", "Answers only"],
+];
+
 const SOUNDS: ReadonlyArray<readonly [Sounds, string]> = [
   ["off", "Off"],
   ["on", "On"],
@@ -1630,6 +1638,14 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
             WIDTHS,
             client.chatWidth,
             (chatWidth) => ({ chatWidth })
+          ),
+          choiceGroup(
+            h,
+            "Tool calls",
+            "What threads show of the commands, edits and searches agents run. Hide successful keeps failures; Answers only shows your messages and each turn's final answer. Requests always show.",
+            TOOL_CALLS,
+            client.toolVisibility,
+            (toolVisibility) => ({ toolVisibility })
           ),
           choiceGroup(
             h,

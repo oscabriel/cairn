@@ -38,6 +38,15 @@ export const DiffLayout = Schema.Literals(["unified", "split"]);
 
 export type DiffLayout = typeof DiffLayout.Type;
 
+export const ToolVisibility = Schema.Literals([
+  "showAll",
+  "hideSuccessful",
+  "hideAll",
+  "zen",
+]);
+
+export type ToolVisibility = typeof ToolVisibility.Type;
+
 export const MIN_FONT_SCALE = 0.85;
 
 export const MAX_FONT_SCALE = 1.3;
@@ -98,6 +107,7 @@ export const Settings = Schema.Struct({
   chatWidth: ChatWidth,
   sounds: Sounds,
   diffLayout: DiffLayout,
+  toolVisibility: ToolVisibility,
   composerCollapsed: Schema.Boolean,
   fontScale: FontScale,
   panelWidth: PanelWidth,
@@ -116,6 +126,7 @@ export const DEFAULT_SETTINGS: Settings = {
   chatWidth: "comfortable",
   sounds: "off",
   diffLayout: "unified",
+  toolVisibility: "showAll",
   composerCollapsed: false,
   fontScale: 1,
   panelWidth: DEFAULT_PANEL_WIDTH,
@@ -132,6 +143,7 @@ export const StoredSettings = Schema.Struct({
   chatWidth: Schema.optionalKey(ChatWidth),
   sounds: Schema.optionalKey(Sounds),
   diffLayout: Schema.optionalKey(DiffLayout),
+  toolVisibility: Schema.optionalKey(ToolVisibility),
   composerCollapsed: Schema.optionalKey(Schema.Boolean),
   fontScale: Schema.optionalKey(FontScale),
   panelWidth: Schema.optionalKey(PanelWidth),

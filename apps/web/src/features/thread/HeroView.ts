@@ -27,6 +27,9 @@ export const HeroViewProps = Schema.Struct({
   sendShortcut: SendShortcut,
 });
 
+export const HERO_PLACEHOLDER =
+  "Describe the work. @ files, $ skills, / commands";
+
 export const heroHeading = (projectTitle: string): string =>
   `What should we build in ${projectTitle}?`;
 
@@ -83,7 +86,7 @@ export const HeroViewNoDeps = Html.component({
             sendShortcut: h.props.sendShortcut,
             followUp: "queue",
             workspaceLabel: "Project checkout",
-            placeholder: "Describe the work",
+            placeholder: HERO_PLACEHOLDER,
             history: [],
           },
           onEmit: {

@@ -5,6 +5,7 @@ import { Command, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Dismissal } from "effect/ui/kit";
 
+import { ToolVisibility } from "../../domain/ClientSettings.ts";
 import { StatusBadge } from "../../kit/Badge.ts";
 import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
 import { ToggleChip } from "../../kit/Chip.ts";
@@ -19,13 +20,13 @@ import { Icon, ProviderMark } from "../../kit/Icons.ts";
 import { ActionMenu } from "../../kit/Menu.ts";
 import type { MenuAction } from "../../kit/Menu.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
+import { SaveClientSettings } from "../../queries/ClientCommands.ts";
 import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { contextMeter } from "./ContextMeter.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
-import type { ToolVisibility } from "./TranscriptModel.ts";
 import { runStatus } from "./WorkPanel.ts";
 
 export type ThreadPanelName = "none" | "work" | "goal";
@@ -38,6 +39,7 @@ export const HeaderAction = {
   showAll: "showAll",
   hideSuccessful: "hideSuccessful",
   hideAll: "hideAll",
+  zen: "zen",
   archive: "archive",
   markUnread: "mark-unread",
 } as const;
@@ -78,7 +80,32 @@ const VISIBILITY_LABEL: Readonly<Record<ToolVisibility, string>> = {
   showAll: "Show all tool calls",
   hideSuccessful: "Hide successful tool calls",
   hideAll: "Hide all tool calls",
+  zen: "Show answers only",
 };
+
+export const TOOL_VISIBILITIES: ReadonlyArray<ToolVisibility> =
+  ToolVisibility.literals;
+
+const decodeVisibility = Schema.decodeUnknownOption(ToolVisibility);
+
+export const pickedVisibility = (
+  value: string
+): Option.Option<ToolVisibility> => decodeVisibility(value);
+
+export const saveToolVisibility = <Msg>(
+  toolVisibility: ToolVisibility,
+  onFailed: (reason: string) => Msg,
+  onDone: Msg
+) =>
+  SaveClientSettings.make({ patch: { toolVisibility } }).pipe(
+    Command.match({
+      onSuccess: () => onDone,
+      onFailure: () =>
+        onFailed(
+          "This browser could not save the tool call setting. The thread keeps showing what it showed."
+        ),
+    })
+  );
 
 export const canArchiveThread = (
   thread: Option.Option<ThreadRecord>
@@ -173,15 +200,13 @@ export const headerActions = (
     isDestructive: false,
     isDisabled: false,
   },
-  ...(["showAll", "hideSuccessful", "hideAll"] as const).map(
-    (value): MenuAction => ({
-      value,
-      label: VISIBILITY_LABEL[value],
-      icon: Option.some(value === visibility ? "Check" : "Eye"),
-      isDestructive: false,
-      isDisabled: value === visibility,
-    })
-  ),
+  ...TOOL_VISIBILITIES.map((value): MenuAction => ({
+    value,
+    label: VISIBILITY_LABEL[value],
+    icon: Option.some(value === visibility ? "Check" : "Eye"),
+    isDestructive: false,
+    isDisabled: value === visibility,
+  })),
   ...(canArchive
     ? [
         {

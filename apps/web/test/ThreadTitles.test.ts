@@ -78,6 +78,7 @@ const openThread = (isProjectThread: boolean, thread: ThreadRecord) =>
       sendShortcut: "enter",
       followUp: "queue",
       timestampFormat: "relative",
+      toolVisibility: "showAll",
       panel: "none",
       keyboardScope: "page",
       overlayActive: false,

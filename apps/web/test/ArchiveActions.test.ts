@@ -66,6 +66,7 @@ const threadProps = {
   sendShortcut: "enter",
   followUp: "queue",
   timestampFormat: "relative",
+  toolVisibility: "showAll",
   panel: "none",
   keyboardScope: "page",
   overlayActive: false,

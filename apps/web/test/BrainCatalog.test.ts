@@ -463,6 +463,7 @@ describe(ClientSettings, () => {
       sendShortcut: "mod-enter",
       followUp: "queue",
       timestampFormat: "clock",
+      toolVisibility: "showAll",
       chatWidth: "wide",
       sounds: "on",
       diffLayout: "split",

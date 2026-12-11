@@ -405,9 +405,10 @@ describe("Reply on a response", () => {
       Effect.gen(function* () {
         const s = yield* threadScene(false);
 
-        assert.deepStrictEqual(toolbarProps(s.get(Locator.attr("data-slot", "thread-view"))), [
-          { threadId: THREAD, quotable: true },
-        ]);
+        assert.deepStrictEqual(
+          toolbarProps(s.get(Locator.attr("data-slot", "thread-view"))),
+          [{ threadId: THREAD, quotable: true }]
+        );
 
         s.click(replyButton)
           .expectExact(
@@ -432,9 +433,10 @@ describe("Reply on a response", () => {
           .toExist()
           .expect(replyButton)
           .toBeAbsent();
-        assert.deepStrictEqual(toolbarProps(s.get(Locator.attr("data-slot", "thread-view"))), [
-          { threadId: THREAD, quotable: false },
-        ]);
+        assert.deepStrictEqual(
+          toolbarProps(s.get(Locator.attr("data-slot", "thread-view"))),
+          [{ threadId: THREAD, quotable: false }]
+        );
       })
   );
 });

@@ -1,5 +1,6 @@
+import { RunId } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
-import type { TurnInputKind } from "@cairn/domain/Ports";
+import type { HarnessNote, TurnInputKind } from "@cairn/domain/Ports";
 import type {
   AssistantMessage,
   FauxResponseStep,
@@ -9,8 +10,9 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Stream } from "effect";
 
+import { WITHDRAWN_WAKE_TEXT } from "../src/pi/InboxQueue.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
-import { queuedSubmissionId } from "../src/transcript/TranscriptQueue.ts";
+import { piSubmissionId } from "../src/pi/PiIds.ts";
 import type { QueuedRow } from "../src/transcript/TranscriptQueue.ts";
 import {
   request,
@@ -108,6 +110,26 @@ const inputTexts = (entries: ReadonlyArray<EntryRecord>) =>
       : []
   );
 
+const noteTexts = (entries: ReadonlyArray<EntryRecord>) =>
+  entries.flatMap((entry) =>
+    entry.kind === "cairn.note" ? [contextText(entry.model ?? [])] : []
+  );
+
+const settlement = (childThreadId: ThreadId): HarnessNote => ({
+  _tag: "Settlement",
+  childThreadId,
+  runId: RunId.make("run_1"),
+  outcome: "completed",
+  errorClass: Option.none(),
+  check: Option.none(),
+  title: Option.none(),
+  workspace: Option.none(),
+  summary: Option.none(),
+  errorDetail: Option.none(),
+  wakesPaused: false,
+  parentStop: Option.none(),
+});
+
 const rowsOf = (rows: ReadonlyArray<QueuedRow>) =>
   rows.map((row) => ({
     from: row.from,
@@ -139,7 +161,7 @@ describe("queued inputs", () => {
         );
         const brainRow = Option.flatMap(
           Option.fromUndefinedOr(listed.find((row) => row.from === "brain")),
-          (row) => queuedSubmissionId(row.submissionId)
+          (row) => piSubmissionId(row.submissionId)
         );
         const withdrawn = yield* pi.withdrawQueued(
           threadId,
@@ -264,6 +286,108 @@ describe("queued inputs", () => {
             again: "settled",
             reachedModel: false,
             inputs: ["first", "kept"],
+          }
+        );
+      }).pipe(Effect.scoped),
+    QUEUE_LIMIT
+  );
+
+  it.effect(
+    "withdraw only queued inputs, and land a withdrawn wake's note without waking the thread",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_queue_withdraw_wake");
+        const model = heldModel(textTurn("First answer."));
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses(model.steps);
+        yield* send(pi, threadId, "req_ww_first", "first");
+
+        const wake = yield* pi.deliverNote({
+          threadId,
+          requestId: request("settle:kid_a:run_1"),
+          note: settlement(thread("thr_kid_a")),
+          wake: true,
+        });
+        const rider = yield* pi.deliverNote({
+          threadId,
+          requestId: request("settle:kid_b:run_1"),
+          note: settlement(thread("thr_kid_b")),
+          wake: true,
+        });
+        const riderWithdrawn = yield* pi.withdrawQueued(threadId, rider);
+        const wakeWithdrawn = yield* pi.withdrawQueued(threadId, wake);
+        const queued = yield* pi.listQueued(threadId);
+
+        model.release();
+        yield* pi.waitForIdle(threadId);
+
+        assert.deepStrictEqual(
+          {
+            riderWithdrawn,
+            wakeWithdrawn,
+            queued,
+            requests: model.requests.length,
+            notes: noteTexts(yield* pi.readEntries(threadId)).map((text) => ({
+              kidA: text.includes("thr_kid_a"),
+              kidB: text.includes("thr_kid_b"),
+              saysWithdrawn: text.includes(WITHDRAWN_WAKE_TEXT),
+            })),
+          },
+          {
+            riderWithdrawn: "not_found",
+            wakeWithdrawn: "aborted",
+            queued: [],
+            requests: 1,
+            notes: [
+              { kidA: false, kidB: true, saysWithdrawn: false },
+              { kidA: true, kidB: false, saysWithdrawn: true },
+            ],
+          }
+        );
+      }).pipe(Effect.scoped),
+    QUEUE_LIMIT
+  );
+
+  it.effect(
+    "refuse to edit the brain's input or empty a message, and report a move that changes nothing or names no queued target",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_queue_refusals");
+        const model = heldModel(textTurn("First answer."));
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses(model.steps);
+
+        const first = yield* send(pi, threadId, "req_rf_first", "first");
+        const a = yield* send(pi, threadId, "req_rf_a", "a");
+        const brain = yield* send(pi, threadId, "req_rf_x", "brain", "brain");
+        const b = yield* send(pi, threadId, "req_rf_b", "b");
+        const outcomes = {
+          editBrain: yield* pi.editQueued(threadId, brain, "changed"),
+          editEmpty: yield* pi.editQueued(threadId, a, ""),
+          moveInPlace: yield* pi.moveQueued(threadId, a, Option.some(brain)),
+          movePastPlaced: yield* pi.moveQueued(threadId, b, Option.some(first)),
+        };
+        const rows = yield* pi.listQueued(threadId);
+
+        model.release();
+        yield* pi.waitForIdle(threadId);
+
+        assert.deepStrictEqual(
+          { outcomes, order: rows.map((row) => row.text) },
+          {
+            outcomes: {
+              editBrain: "not_user",
+              editEmpty: "empty",
+              moveInPlace: "unchanged",
+              movePastPlaced: "target_not_queued",
+            },
+            order: ["a", "brain", "b"],
           }
         );
       }).pipe(Effect.scoped),

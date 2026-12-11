@@ -50,6 +50,7 @@ import {
   peerActor,
   R1,
   requestLaunch,
+  runSettled,
   runStarted,
   T1,
 } from "./Fixtures.ts";
@@ -149,6 +150,13 @@ const workingProjectThread = Story.given(
   Thread.ref(T1),
   ...launchedHistory(requestLaunch(T1)),
   runStarted(R1)
+);
+
+const stoppedProjectThread = Story.given(
+  Thread.ref(T1),
+  ...launchedHistory(requestLaunch(T1)),
+  runStarted(R1),
+  runSettled(R1, "stopped")
 );
 
 const archivedProjectThread = Story.given(
@@ -289,13 +297,13 @@ describe(ScheduledTask, () => {
         {
           threadId: T1,
           requestId: `scheduled:st-1:${String(DateTime.toEpochMillis(first))}`,
-          inputKind: "brain",
+          inputKind: "scheduled",
           text: Option.some("Scheduled task Inbox: Check the inbox"),
         },
         {
           threadId: T1,
           requestId: `scheduled:st-1:${String(DateTime.toEpochMillis(second))}`,
-          inputKind: "brain",
+          inputKind: "scheduled",
           text: Option.some("Scheduled task Inbox: Check the inbox"),
         },
       ]);
@@ -598,6 +606,37 @@ describe(ScheduledTask, () => {
         );
 
         expect(ports.callsOf("Submit")).toHaveLength(2);
+      })
+  );
+
+  it.effect(
+    "skips an occurrence while the last one sent after a stop is still held",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const first = plus(MONDAY_MORNING, 1);
+        const second = plus(MONDAY_MORNING, 2);
+        const third = plus(MONDAY_MORNING, 3);
+
+        yield* story(
+          projectWithThread,
+          stoppedProjectThread,
+          Story.clock(MONDAY_MORNING),
+          asDevice,
+          Story.when(create(everyMinutes(1))),
+          committed(task, created(everyMinutes(1), first)),
+          Story.advance("1 minute"),
+          committed(task, due(first, Option.some(second)), recorded(first)),
+          Story.advance("1 minute"),
+          committed(
+            task,
+            due(second, Option.some(third), Option.some(first)),
+            recorded(second, "skipped")
+          ),
+          Story.state(task, { runCount: 1 })
+        );
+
+        expect(ports.callsOf("Submit")).toHaveLength(1);
       })
   );
 

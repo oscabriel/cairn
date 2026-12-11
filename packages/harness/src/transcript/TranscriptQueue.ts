@@ -1,6 +1,6 @@
 import { AttachmentRef, NonNegativeInt } from "@cairn/domain/Types";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { InboxItem, SubmissionId } from "@earendil-works/pi-durable";
+import type { InboxItem } from "@earendil-works/pi-durable";
 import { Option, Predicate, Schema } from "effect";
 
 import { NOTE_ENTRY_KIND, USER_ENTRY_KIND } from "./TranscriptProjection.ts";
@@ -25,12 +25,6 @@ export const QueuedRow = Schema.Struct({
 export type QueuedRow = typeof QueuedRow.Type;
 
 export type QueuedInput = Exclude<InboxItem, { readonly mode: "write" }>;
-
-const isSubmissionId = (value: number): value is SubmissionId =>
-  Number.isSafeInteger(value) && value >= 0;
-
-export const queuedSubmissionId = (id: number): Option.Option<SubmissionId> =>
-  isSubmissionId(id) ? Option.some(id) : Option.none();
 
 const UserEntryData = Schema.Struct({
   requestId: Schema.OptionFromOptionalKey(Schema.String),

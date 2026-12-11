@@ -175,7 +175,7 @@ describe("scheduled tasks end to end", () => {
           threadId: ids.threadId,
           requestId: scheduledRequestIdOf(TASK, dueAt),
           kind: "follow_up",
-          inputKind: "brain",
+          inputKind: "scheduled",
           text: Option.some(scheduledPromptText("Overnight", PROMPT)),
           attachments: [],
         });

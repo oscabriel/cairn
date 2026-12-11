@@ -25,7 +25,12 @@ import type { QueuedInput } from "../transcript/TranscriptQueue.ts";
 export const STOPPED_BEFORE_WAKE_TEXT =
   "This thread was stopped before the note reached it, so the note did not wake it.";
 
+export const WITHDRAWN_WAKE_TEXT =
+  "The wake this note came with was withdrawn from the queue, so the note did not wake this thread.";
+
 export type QueueItemGone = "already_placed" | "settled" | "not_found";
+
+export type WithdrawOutcome = "aborted" | QueueItemGone;
 
 export type PromoteOutcome = "promoted" | "idle" | QueueItemGone;
 
@@ -115,7 +120,7 @@ const goneOutcome = async (
 ): Promise<QueueItemGone> => {
   const record = await tx.submission(id);
 
-  if (record?.conversationId !== conversationId) {
+  if (record?.conversationId !== conversationId || record.type !== "input") {
     return "not_found";
   }
 
@@ -242,8 +247,46 @@ export const replaceQueuedWake = async (
   return "replaced";
 };
 
-const stoppedNoteText = (text: string): string =>
-  `${text}\n\n${STOPPED_BEFORE_WAKE_TEXT}`;
+const wakeNoteOf = (
+  item: QueuedInput,
+  sentence: string,
+  now: number
+): Option.Option<NoteEntry> =>
+  item.entry?.kind === NOTE_ENTRY_KIND && Predicate.isString(item.content)
+    ? Option.some({
+        data: item.entry.data ?? null,
+        text: `${item.content}\n\n${sentence}`,
+        now,
+      })
+    : Option.none();
+
+export const withdrawQueuedInput = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  id: SubmissionId,
+  now: number
+): Promise<WithdrawOutcome> => {
+  const inbox = await tx.doc(InboxDoc, conversationId);
+  const found = queuedInputOf(inbox.items, id);
+
+  if (Option.isNone(found)) {
+    return await goneOutcome(tx, conversationId, id);
+  }
+
+  const landed = wakeNoteOf(found.value, WITHDRAWN_WAKE_TEXT, now);
+
+  tx.settleSubmission(id, WITHDRAWN);
+  removeItem(inbox.items, id);
+
+  if (Option.isSome(landed)) {
+    await placeNoteWrite(tx, conversationId, {
+      ...landed.value,
+      requestId: `withdrawn:${String(id)}`,
+    });
+  }
+
+  return "aborted";
+};
 
 type StopStep =
   | {
@@ -276,25 +319,18 @@ const stopStepOf = (
     );
   }
 
-  if (
-    placesNotes &&
-    item.entry?.kind === NOTE_ENTRY_KIND &&
-    Predicate.isString(item.content)
-  ) {
-    return {
-      _tag: "LandWake",
-      id: item.id,
-      note: {
-        data: item.entry.data ?? null,
-        text: stoppedNoteText(item.content),
-        now,
-      },
-    };
-  }
-
-  return keepQueue
-    ? { _tag: "Keep", id: item.id }
-    : { _tag: "Withdraw", id: item.id };
+  return Option.match(
+    placesNotes
+      ? wakeNoteOf(item, STOPPED_BEFORE_WAKE_TEXT, now)
+      : Option.none(),
+    {
+      onNone: (): StopStep =>
+        keepQueue
+          ? { _tag: "Keep", id: item.id }
+          : { _tag: "Withdraw", id: item.id },
+      onSome: (note): StopStep => ({ _tag: "LandWake", id: item.id, note }),
+    }
+  );
 };
 
 const applyStopStep = async (
@@ -350,8 +386,9 @@ export const settleStoppedQueue = async (
   keepQueue: boolean,
   now: number
 ): Promise<StoppedQueue> => {
+  const live = await tx.doc(LiveDoc, conversationId);
   const inbox = await tx.doc(InboxDoc, conversationId);
-  const placesNotes = !hasQueuedReset(inbox.items);
+  const placesNotes = live.run === undefined && !hasQueuedReset(inbox.items);
   const steps = inbox.items.map((item) =>
     stopStepOf(item, placesNotes, keepQueue, now)
   );

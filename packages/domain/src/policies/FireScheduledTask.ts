@@ -22,7 +22,7 @@ import type {
   ScheduledRunFailure,
 } from "../aggregates/ScheduledTask.ts";
 import { Thread } from "../aggregates/Thread.ts";
-import type { ThreadRecord } from "../aggregates/Thread.ts";
+import type { RunState, ThreadRecord } from "../aggregates/Thread.ts";
 import type { ScheduledTaskId, ThreadId } from "../Ids.ts";
 import { PiHarnessPort, RequestId } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
@@ -98,7 +98,7 @@ export class SendScheduledPrompt extends Domain.Policy(
   { from: ScheduledTask, on: [ScheduledTaskDue] },
   {
     description:
-      "Send a due scheduled task's prompt into its project's project thread as a brain input under a request id made from the task and its slot, so a redelivery sends it once, then record the occurrence as sent, failed (the project has no project thread, it is archived, or the harness refused it) or skipped (a later slot follows and the last occurrence sent still waits behind the run that was working when it was sent). A task whose project is gone is deleted instead, so it fires no more.",
+      "Send a due scheduled task's prompt into its project's project thread as a scheduled input, which a stop keeps and which queues behind a held queue instead of releasing it, under a request id made from the task and its slot, so a redelivery sends it once, then record the occurrence as sent, failed (the project has no project thread, it is archived, or the harness refused it) or skipped (a later slot follows and the last occurrence sent still waits, behind the run that was working when it was sent or in the held queue of a run that stopped or failed before it was sent). A task whose project is gone is deleted instead, so it fires no more.",
   }
 ) {}
 
@@ -137,19 +137,23 @@ export const scheduledRequestIdOf = (
 export const scheduledPromptText = (title: string, prompt: string): string =>
   `Scheduled task ${title}: ${prompt}`;
 
+const atOrAfter = (later: DateTime.Utc, earlier: DateTime.Utc): boolean =>
+  DateTime.toEpochMillis(later) >= DateTime.toEpochMillis(earlier);
+
+const heldSinceRunSettled = (run: RunState, sentAt: DateTime.Utc): boolean =>
+  (run.activity === "stopped" || run.activity === "failed") &&
+  Option.exists(run.endedAt, (endedAt) => atOrAfter(sentAt, endedAt));
+
 export const lastSentStillWaiting = (
   lastSentAt: Option.Option<DateTime.Utc>,
   thread: ThreadRecord
 ): boolean =>
-  thread.run.activity === "working" &&
-  Option.exists(
-    lastSentAt,
-    (sentAt) =>
-      !Option.exists(
-        thread.run.startedAt,
-        (startedAt) =>
-          DateTime.toEpochMillis(startedAt) >= DateTime.toEpochMillis(sentAt)
-      )
+  Option.exists(lastSentAt, (sentAt) =>
+    thread.run.activity === "working"
+      ? !Option.exists(thread.run.startedAt, (startedAt) =>
+          atOrAfter(startedAt, sentAt)
+        )
+      : heldSinceRunSettled(thread.run, sentAt)
   );
 
 export const SendScheduledPromptLive = SendScheduledPrompt.toLayer(
@@ -187,7 +191,7 @@ export const SendScheduledPromptLive = SendScheduledPrompt.toLayer(
           threadId,
           requestId: scheduledRequestIdOf(taskId, event.slot),
           kind: "follow_up",
-          inputKind: "brain",
+          inputKind: "scheduled",
           text: Option.some(scheduledPromptText(event.title, event.prompt)),
           attachments: [],
         })

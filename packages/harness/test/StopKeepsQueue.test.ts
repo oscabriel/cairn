@@ -10,7 +10,11 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 
-import { STOPPED_BEFORE_WAKE_TEXT } from "../src/pi/InboxQueue.ts";
+import { durable } from "../src/pi/Durable.ts";
+import {
+  settleStoppedQueue,
+  STOPPED_BEFORE_WAKE_TEXT,
+} from "../src/pi/InboxQueue.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import {
   request,
@@ -293,6 +297,110 @@ describe("a stopped thread's queue", () => {
   );
 
   it.effect(
+    "refuses to promote into a held queue, and is released by the brain's own input, which runs after it",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_stop_brain_release");
+        const model = heldModel(textTurn("First answer."));
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses(model.steps);
+        yield* send(pi, threadId, "req_sb_first", "first");
+
+        const a = yield* send(pi, threadId, "req_sb_a", "follow-up a");
+
+        yield* send(pi, threadId, "req_sb_b", "follow-up b");
+        yield* stop(pi, model, threadId, true);
+        yield* pi.waitForIdle(threadId);
+
+        const promoted = yield* pi.promoteQueued(threadId, a);
+        const brain = yield* send(
+          pi,
+          threadId,
+          "req_sb_x",
+          "the parent says",
+          "brain"
+        );
+
+        yield* pi.awaitSubmission(brain);
+        yield* pi.waitForIdle(threadId);
+
+        assert.deepStrictEqual(
+          {
+            promoted,
+            inputs: inputTexts(yield* pi.readEntries(threadId)),
+            left: yield* pi.listQueued(threadId),
+          },
+          {
+            promoted: "idle",
+            inputs: ["first", "follow-up a", "follow-up b", "the parent says"],
+            left: [],
+          }
+        );
+      }).pipe(Effect.scoped),
+    STOP_LIMIT
+  );
+
+  it.effect(
+    "leaves a stop's notes queued for the boundary of a run that is live again when the queue is settled",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_stop_live_again");
+        const model = heldModel(textTurn("First answer."));
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses(model.steps);
+        yield* send(pi, threadId, "req_sl_first", "first");
+        yield* pi.deliverNote({
+          threadId,
+          requestId: request("settle:kid_c:run_1"),
+          note: settlement(thread("thr_kid_c"), "run_1"),
+          wake: true,
+        });
+        yield* pi.deliverNote({
+          threadId,
+          requestId: request("settle:kid_d:run_1"),
+          note: settlement(thread("thr_kid_d"), "run_1"),
+          wake: true,
+        });
+        yield* settle(
+          Effect.sync(() => model.requests.length),
+          (requests) => requests > 0
+        );
+
+        const conversationId = yield* pi.conversationOf(threadId);
+        const settled = yield* durable(
+          "settle-stopped-queue",
+          async (context) =>
+            await pi.harness.commit(
+              async (tx) =>
+                await settleStoppedQueue(tx, conversationId, true, 0),
+              context
+            )
+        );
+        const notesWhileLive = noteTexts(yield* pi.readEntries(threadId));
+        const queued = (yield* pi.listQueued(threadId)).map((row) => row.from);
+
+        model.release();
+        yield* pi.waitForIdle(threadId);
+
+        assert.deepStrictEqual(
+          { settled, notesWhileLive, queued },
+          {
+            settled: { kept: 1, withdrawn: 0, notes: 0 },
+            notesWhileLive: [],
+            queued: ["note"],
+          }
+        );
+      }).pipe(Effect.scoped),
+    STOP_LIMIT
+  );
+
+  it.effect(
     "drops every queued input when the stop does not keep the queue",
     () =>
       Effect.gen(function* () {
@@ -310,15 +418,10 @@ describe("a stopped thread's queue", () => {
 
         yield* stop(pi, model, threadId, false);
 
+        assert.deepStrictEqual(yield* pi.listQueued(threadId), []);
         assert.deepStrictEqual(
-          {
-            left: yield* pi.listQueued(threadId),
-            statuses: [yield* statusOf(pi, a), yield* statusOf(pi, b)],
-          },
-          {
-            left: [],
-            statuses: [Option.some("unanswered"), Option.some("unanswered")],
-          }
+          [yield* statusOf(pi, a), yield* statusOf(pi, b)],
+          [Option.some("unanswered"), Option.some("unanswered")]
         );
       }).pipe(Effect.scoped),
     STOP_LIMIT
@@ -352,6 +455,8 @@ describe("a stopped thread's queue", () => {
         });
         yield* stop(pi, model, threadId, true);
         yield* pi.waitForIdle(threadId);
+
+        assert.deepStrictEqual(yield* pi.listQueued(threadId), []);
 
         const notes = noteTexts(yield* pi.readEntries(threadId));
 

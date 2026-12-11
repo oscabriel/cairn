@@ -130,8 +130,14 @@ import {
   queueBehindHold,
   replaceQueuedWake,
   settleStoppedQueue,
+  withdrawQueuedInput,
 } from "./InboxQueue.ts";
-import type { EditOutcome, MoveOutcome, PromoteOutcome } from "./InboxQueue.ts";
+import type {
+  EditOutcome,
+  MoveOutcome,
+  PromoteOutcome,
+  WithdrawOutcome,
+} from "./InboxQueue.ts";
 import { piConversationId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
 import { ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
@@ -213,12 +219,6 @@ const userDataOf = (stamp: UserStamp) => ({
   requestId: stamp.requestId,
   ...(stamp.steered ? { steered: true } : {}),
 });
-
-export type WithdrawOutcome =
-  | "aborted"
-  | "already_placed"
-  | "settled"
-  | "not_found";
 
 const encodeAttachmentRef = Schema.encodeSync(AttachmentRef);
 
@@ -1915,11 +1915,16 @@ export class PiHarness extends Context.Service<
         threadId: ThreadId,
         submissionId: SubmissionId
       ) {
-        const conversationId = yield* conversationOf(threadId);
+        const handle = yield* handleOf(threadId);
+        const now = yield* Clock.currentTimeMillis;
         const outcome = yield* durable(
           "withdraw-queued",
           async (context) =>
-            await harness.abortSubmission(submissionId, context, conversationId)
+            await handle.commit(
+              async (tx) =>
+                await withdrawQueuedInput(tx, handle.id, submissionId, now),
+              context
+            )
         );
 
         yield* queueLine(

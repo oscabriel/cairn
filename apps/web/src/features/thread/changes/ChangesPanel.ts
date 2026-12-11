@@ -3,9 +3,10 @@ import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
 import { Effect, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { DiffLayout } from "../../../domain/ClientSettings.ts";
 import {
   classNames,
   FOCUS_RING,
@@ -15,6 +16,7 @@ import {
   TYPE,
 } from "../../../kit/Classes.ts";
 import { Icon } from "../../../kit/Icons.ts";
+import type { BrainCallFailed } from "../../../queries/BrainCommands.ts";
 import { CairnUi } from "../../../queries/CairnUi.ts";
 import { ChangesQuery } from "../../../queries/ChangesQueries.ts";
 import { ChangesRange, exactRange } from "../../../queries/ChangesWire.ts";
@@ -24,16 +26,38 @@ import type {
   CheckpointMark,
   DiffRange,
 } from "../../../queries/ChangesWire.ts";
+import { CommitsQuery, ReviewQuery } from "../../../queries/ReviewQueries.ts";
+import {
+  CommitSha,
+  pinnedRange,
+  ReviewRange,
+} from "../../../queries/ReviewWire.ts";
+import type {
+  CommitList,
+  ReviewShown,
+  ReviewSummary,
+  ReviewUnavailable,
+} from "../../../queries/ReviewWire.ts";
+import { timeText } from "../../Describe.ts";
 import { toolbarButton } from "../ChatMarkdown.ts";
+import {
+  ChangesRoom,
+  DiffLayoutSetting,
+  shownLayout,
+} from "./ChangesLayout.ts";
 import { diffTreeOf, diffTreeRows, statOf, totalStatOf } from "./DiffTree.ts";
 import type { DiffStat, DiffTreeNode } from "./DiffTree.ts";
 import { changesFailureText, DiffView } from "./DiffView.ts";
+import type { PatchSource } from "./DiffView.ts";
 
 export const ChangesScope = UiSchema.TaggedEnum({
   LastRun: {},
   Run: { turn: CheckpointTurn },
   Thread: {},
   Uncommitted: {},
+  Branch: {},
+  Commits: {},
+  Commit: { sha: CommitSha },
 });
 
 export type ChangesScope = typeof ChangesScope.Type;
@@ -55,6 +79,9 @@ export const ChangesPanelModel = Schema.Struct({
   treeHidden: Schema.Boolean,
   focus: Schema.Option(Schema.String),
   focusCount: Schema.Int,
+  layout: DiffLayout,
+  roomy: Schema.Boolean,
+  seenRun: Schema.Option(CheckpointTurn),
 });
 
 export type ChangesPanelModel = typeof ChangesPanelModel.Type;
@@ -69,6 +96,8 @@ export const ChangesPanelMessage = UiSchema.TaggedEnum({
   ToggledFolder: { path: Schema.String },
   ToggledTree: {},
   RevealedGenerated: { path: Schema.String },
+  ChangedLayout: { layout: DiffLayout },
+  MeasuredRoom: { roomy: Schema.Boolean },
 });
 
 export type ChangesPanelMessage = typeof ChangesPanelMessage.Type;
@@ -81,11 +110,18 @@ export const scopeValue = (scope: ChangesScope): string =>
     Run: ({ turn }) => `run:${String(turn)}`,
     Thread: () => "thread",
     Uncommitted: () => "uncommitted",
+    Branch: () => "branch",
+    Commits: () => "commits",
+    Commit: ({ sha }) => `commit:${sha}`,
   });
 
 const decodeTurn = Schema.decodeUnknownOption(
   Schema.FiniteFromString.pipe(Schema.decodeTo(CheckpointTurn))
 );
+
+const decodeSha = Schema.decodeOption(CommitSha);
+
+const COMMIT_PREFIX = "commit:";
 
 export const scopeOfValue = (value: string): Option.Option<ChangesScope> => {
   if (value === "last") {
@@ -100,6 +136,20 @@ export const scopeOfValue = (value: string): Option.Option<ChangesScope> => {
     return Option.some(ChangesScope.Uncommitted());
   }
 
+  if (value === "branch") {
+    return Option.some(ChangesScope.Branch());
+  }
+
+  if (value === "commits") {
+    return Option.some(ChangesScope.Commits());
+  }
+
+  if (value.startsWith(COMMIT_PREFIX)) {
+    return Option.map(decodeSha(value.slice(COMMIT_PREFIX.length)), (sha) =>
+      ChangesScope.Commit({ sha })
+    );
+  }
+
   return value.startsWith("run:")
     ? Option.map(decodeTurn(value.slice("run:".length)), (turn) =>
         ChangesScope.Run({ turn })
@@ -110,36 +160,111 @@ export const scopeOfValue = (value: string): Option.Option<ChangesScope> => {
 export const rangeOfScope = (
   scope: ChangesScope,
   ignoreWhitespace: boolean
-): ChangesRange =>
+): Option.Option<ChangesRange> =>
   ChangesScope.match(scope, {
-    LastRun: () => ({ from: Option.none(), to: "latest", ignoreWhitespace }),
-    Run: ({ turn }) => ({
-      from: Option.none(),
-      to: String(turn),
-      ignoreWhitespace,
-    }),
-    Thread: () => ({
-      from: Option.some("base"),
-      to: "latest",
-      ignoreWhitespace,
-    }),
-    Uncommitted: () => ({
-      from: Option.some("latest"),
-      to: "worktree",
-      ignoreWhitespace,
-    }),
+    LastRun: () =>
+      Option.some({ from: Option.none(), to: "latest", ignoreWhitespace }),
+    Run: ({ turn }) =>
+      Option.some({
+        from: Option.none(),
+        to: String(turn),
+        ignoreWhitespace,
+      }),
+    Thread: () =>
+      Option.some({
+        from: Option.some("base"),
+        to: "latest",
+        ignoreWhitespace,
+      }),
+    Uncommitted: () =>
+      Option.some({
+        from: Option.some("latest"),
+        to: "worktree",
+        ignoreWhitespace,
+      }),
+    Branch: () => Option.none(),
+    Commits: () => Option.none(),
+    Commit: () => Option.none(),
   });
 
-const summaryArgs = (props: ChangesPanelProps, model: ChangesPanelModel) => ({
-  brainId: props.brainId,
-  threadId: props.threadId,
-  range: rangeOfScope(model.scope, model.ignoreWhitespace),
-});
+export const reviewRangeOfScope = (
+  scope: ChangesScope,
+  ignoreWhitespace: boolean
+): Option.Option<ReviewRange> => {
+  if (scope._tag === "Branch") {
+    return Option.some({
+      target: { _tag: "Branch", pins: Option.none() },
+      ignoreWhitespace,
+    });
+  }
+
+  return scope._tag === "Commit"
+    ? Option.some({
+        target: { _tag: "Commit", sha: scope.sha },
+        ignoreWhitespace,
+      })
+    : Option.none();
+};
+
+const summaryArgs = (props: ChangesPanelProps, model: ChangesPanelModel) =>
+  Option.map(rangeOfScope(model.scope, model.ignoreWhitespace), (range) => ({
+    brainId: props.brainId,
+    threadId: props.threadId,
+    range,
+  }));
+
+const reviewArgs = (props: ChangesPanelProps, model: ChangesPanelModel) =>
+  Option.map(
+    reviewRangeOfScope(model.scope, model.ignoreWhitespace),
+    (range) => ({ brainId: props.brainId, threadId: props.threadId, range })
+  );
+
+const commitsArgs = (props: ChangesPanelProps, model: ChangesPanelModel) =>
+  model.scope._tag === "Commits"
+    ? Option.some({ brainId: props.brainId, threadId: props.threadId })
+    : Option.none();
 
 export const RefreshChanges = Command.make(
   "RefreshChanges",
   { args: { brainId: BrainId, threadId: ThreadId, range: ChangesRange } },
   (args) => ChangesQuery.invalidate(args).pipe(Effect.as(Component.noop))
+);
+
+export const RefreshReview = Command.make(
+  "RefreshReview",
+  { args: { brainId: BrainId, threadId: ThreadId, range: ReviewRange } },
+  (args) => ReviewQuery.invalidate(args).pipe(Effect.as(Component.noop))
+);
+
+export const RefreshCommits = Command.make(
+  "RefreshCommits",
+  { args: { brainId: BrainId, threadId: ThreadId } },
+  (args) => CommitsQuery.invalidate(args).pipe(Effect.as(Component.noop))
+);
+
+const refreshOf = (props: ChangesPanelProps, model: ChangesPanelModel) => [
+  ...Option.toArray(
+    Option.map(summaryArgs(props, model), (args) => RefreshChanges.make(args))
+  ),
+  ...Option.toArray(
+    Option.map(reviewArgs(props, model), (args) => RefreshReview.make(args))
+  ),
+  ...Option.toArray(
+    Option.map(commitsArgs(props, model), (args) => RefreshCommits.make(args))
+  ),
+];
+
+const diffLayoutChanges = Subscription.make(
+  "diff-layout",
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const setting = yield* DiffLayoutSetting;
+
+      return setting.pipe(
+        Stream.map((layout) => ChangesPanelMessage.ChangedLayout({ layout }))
+      );
+    })
+  )
 );
 
 const ChangesPanelDef = Html.component({
@@ -150,7 +275,18 @@ const ChangesPanelDef = Html.component({
   queries: {
     summary: {
       query: ChangesQuery,
-      args: ({ model, props }) => summaryArgs(props, model),
+      args: ({ model, props }) =>
+        Option.getOrUndefined(summaryArgs(props, model)),
+    },
+    review: {
+      query: ReviewQuery,
+      args: ({ model, props }) =>
+        Option.getOrUndefined(reviewArgs(props, model)),
+    },
+    commits: {
+      query: CommitsQuery,
+      args: ({ model, props }) =>
+        Option.getOrUndefined(commitsArgs(props, model)),
     },
     checkpoints: {
       query: CairnUi.ChangedFilesView,
@@ -256,6 +392,33 @@ const latestCheckpointOf = (
       )
     : Option.none();
 
+const reviewOf = (
+  result: AsyncResult.AsyncResult<ReviewSummary, unknown>
+): Option.Option<ReviewSummary> =>
+  AsyncResult.isSuccess(result) ? Option.some(result.value) : Option.none();
+
+const marksOfView = (
+  result: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<ChangedFiles> },
+    unknown
+  >
+): ReadonlyArray<CheckpointMark> =>
+  AsyncResult.isSuccess(result)
+    ? Option.match(result.value.state, {
+        onNone: () => [],
+        onSome: ({ turns }) =>
+          turns.map((line) => ({
+            turn: line.turn,
+            at: line.at,
+            captured: line.capture._tag === "Captured",
+            files:
+              line.capture._tag === "Captured"
+                ? line.capture.files.length + line.capture.omittedFiles
+                : 0,
+          })),
+      })
+    : [];
+
 const summaryBehind = (
   summary: Option.Option<ChangesSummary>,
   turn: CheckpointTurn
@@ -265,11 +428,23 @@ const summaryBehind = (
     ({ checkpoints }) => checkpoints.at(-1)?.turn !== turn
   );
 
-const filesOf = (summary: Option.Option<ChangesSummary>) =>
+const listedOf = (
+  summary: Option.Option<ChangesSummary>,
+  review: Option.Option<ReviewSummary>
+): ReadonlyArray<ChangedEntry> =>
   Option.match(summary, {
-    onNone: () => [],
-    onSome: (shown) => filesInOrder(diffTreeOf(shown.files)),
+    onSome: (shown) => shown.files,
+    onNone: () =>
+      Option.match(review, {
+        onNone: () => [],
+        onSome: (shown) => (shown._tag === "Shown" ? shown.files : []),
+      }),
   });
+
+const filesOf = (
+  summary: Option.Option<ChangesSummary>,
+  review: Option.Option<ReviewSummary>
+) => filesInOrder(diffTreeOf(listedOf(summary, review)));
 
 type H = Html.H<ChangesPanelMessage>;
 
@@ -291,6 +466,10 @@ const runLabel = (mark: CheckpointMark): string =>
   mark.captured
     ? `Run ${String(mark.turn)}, ${String(mark.files)} ${mark.files === 1 ? "file" : "files"}`
     : `Run ${String(mark.turn)}, not captured`;
+
+const SHORT_SHA = 7;
+
+export const shortSha = (sha: string): string => sha.slice(0, SHORT_SHA);
 
 const PICKER = classNames(
   "h-8 min-w-0 flex-1 rounded-(--radius-medium) bg-select-2 px-2 text-ink-1 hover:bg-select-3",
@@ -327,6 +506,10 @@ const scopePicker = (
       option("last", "Last run"),
       option("thread", "Whole thread"),
       option("uncommitted", "Uncommitted"),
+      option("branch", "Branch"),
+      option("commits", "Commits"),
+      model.scope._tag === "Commit" &&
+        option(chosen, `Commit ${shortSha(model.scope.sha)}`),
       (runs.length > 0 || Option.isSome(picked)) &&
         h.optgroup.attr("label", "Runs").children(
           Option.isSome(picked) &&
@@ -514,11 +697,38 @@ const splitPath = (path: string) => {
     : { dir: path.slice(0, slash + 1), name: path.slice(slash + 1) };
 };
 
+interface Listing {
+  readonly source: PatchSource;
+  readonly key: string;
+}
+
+const checkpointListing = (
+  range: DiffRange,
+  ignoreWhitespace: boolean
+): Listing => ({
+  source: {
+    _tag: "Checkpoints",
+    range: exactRange(range, ignoreWhitespace),
+  },
+  key: `${JSON.stringify(range)}:${String(ignoreWhitespace)}`,
+});
+
+const reviewListing = (
+  shown: ReviewShown,
+  ignoreWhitespace: boolean
+): Listing => ({
+  source: {
+    _tag: "Review",
+    range: pinnedRange(shown.source, ignoreWhitespace),
+  },
+  key: `${JSON.stringify(shown.source)}:${String(ignoreWhitespace)}`,
+});
+
 const fileBody = (
   h: H,
   props: ChangesPanelProps,
   model: ChangesPanelModel,
-  range: DiffRange,
+  listing: Listing,
   entry: ChangedEntry
 ) => {
   if (entry.kind === "binary") {
@@ -556,12 +766,13 @@ const fileBody = (
   }
 
   return DiffView(h, {
-    key: `${entry.path}:${JSON.stringify(range)}:${String(model.ignoreWhitespace)}`,
+    key: `${entry.path}:${listing.key}`,
     props: {
       brainId: props.brainId,
       threadId: props.threadId,
-      range: exactRange(range, model.ignoreWhitespace),
+      source: listing.source,
       path: entry.path,
+      layout: shownLayout(model.layout, model.roomy),
     },
   });
 };
@@ -570,7 +781,7 @@ const fileSection = (
   h: H,
   props: ChangesPanelProps,
   model: ChangesPanelModel,
-  range: DiffRange,
+  listing: Listing,
   entry: ChangedEntry,
   open: boolean
 ) => {
@@ -615,8 +826,74 @@ const fileSection = (
               .children("generated"),
           entryStat(h, entry)
         ),
-      open && fileBody(h, props, model, range, entry)
+      open && fileBody(h, props, model, listing, entry)
     );
+};
+
+const caption = (h: H, text: string) =>
+  h.p
+    .attr("data-slot", "changes-caption")
+    .class(
+      "px-(--space-3) pt-(--space-3) pb-(--space-2) text-ink-3",
+      TYPE.small
+    )
+    .children(text);
+
+const layoutNote = (h: H, model: ChangesPanelModel) =>
+  model.layout === "split" &&
+  !model.roomy &&
+  h.p
+    .attr("data-slot", "changes-layout-note")
+    .class("px-(--space-3) pb-(--space-2) text-ink-3", TYPE.micro)
+    .children("Split diffs need a wider panel, so these are unified.");
+
+const filesView = (
+  h: H,
+  props: ChangesPanelProps,
+  model: ChangesPanelModel,
+  listing: Listing,
+  listed: ReadonlyArray<ChangedEntry>,
+  omittedFiles: number,
+  empty: string
+) => {
+  const nodes = diffTreeOf(listed);
+  const files = filesInOrder(nodes);
+  const defaults = openByDefault(files);
+
+  return [
+    ...(files.length === 0
+      ? [notice(h, empty, "status")]
+      : [
+          layoutNote(h, model),
+          treeView(h, model, nodes, files),
+          h.div
+            .attr("data-slot", "changes-files")
+            .onMount(
+              RevealChangedFile({
+                path: Option.getOrElse(model.focus, () => ""),
+                count: model.focusCount,
+              })
+            )
+            .children(
+              files.map((entry) =>
+                fileSection(
+                  h,
+                  props,
+                  model,
+                  listing,
+                  entry,
+                  isOpen(model, defaults, entry.path)
+                )
+              )
+            ),
+        ]),
+    omittedFiles > 0 &&
+      notice(
+        h,
+        `${String(omittedFiles)} more ${omittedFiles === 1 ? "file" : "files"} changed and are not listed.`,
+        "status"
+      ),
+  ];
 };
 
 const summaryView = (
@@ -634,51 +911,210 @@ const summaryView = (
   }
 
   const range = summary.range.value;
-  const nodes = diffTreeOf(summary.files);
-  const files = filesInOrder(nodes);
-  const defaults = openByDefault(files);
+
+  return h.div
+    .class("flex flex-col")
+    .children(
+      caption(h, captionOf(range)),
+      filesView(
+        h,
+        props,
+        model,
+        checkpointListing(range, model.ignoreWhitespace),
+        summary.files,
+        summary.omittedFiles,
+        "No file changed in this range."
+      )
+    );
+};
+
+export const unavailableText = (unavailable: ReviewUnavailable): string => {
+  const branch = Option.getOrElse(unavailable.branch, () => "This branch");
+  const base = Option.getOrElse(unavailable.base, () => "its base");
+  const words: Readonly<Record<ReviewUnavailable["reason"], () => string>> = {
+    no_commit: () =>
+      "This folder's repository has no commit yet, so there is no branch or commit to show. Uncommitted shows what the folder holds.",
+    detached: () =>
+      "HEAD is detached, so there is no branch to compare with a base. Pick a commit under Commits instead.",
+    no_base: () =>
+      Option.match(unavailable.base, {
+        onNone: () =>
+          `${branch} has no base branch to compare with: neither origin's default branch, main, master nor trunk is in this repository.`,
+        onSome: (missing) =>
+          `${branch} has no base to compare with: its base branch ${missing} is not in this repository.`,
+      }),
+    on_base: () =>
+      `This folder is on ${branch}, the base branch itself, so there is no branch to compare. Commits lists its history.`,
+    unrelated: () =>
+      `${branch} shares no commit with ${base}, so the two cannot be compared.`,
+  };
+
+  return words[unavailable.reason]();
+};
+
+const reviewCaption = ({ source }: ReviewShown): string => {
+  if (source._tag === "Branch") {
+    return `Commits on ${source.branch} since it left ${source.base}, from ${shortSha(source.from)} to ${shortSha(source.to)}.`;
+  }
+
+  const named = `Commit ${shortSha(source.sha)}`;
+
+  return Option.isNone(source.parent)
+    ? `${named}, the first in this repository: ${source.subject}`
+    : `${named}: ${source.subject}`;
+};
+
+const backToCommits = (h: H) =>
+  h.button
+    .attrs({ type: "button", "data-slot": "changes-back-to-commits" })
+    .class(
+      classNames(
+        "mx-(--space-3) mt-(--space-3) flex cursor-pointer items-center gap-1 self-start rounded-(--radius-small) px-1 py-0.5 text-ink-2 hover:text-ink-1",
+        TYPE.small,
+        FOCUS_RING
+      )
+    )
+    .on("click", ChangesPanelMessage.PickedScope({ value: "commits" }))
+    .children(Icon(h, "ChevronLeft", "small"), "All commits");
+
+const reviewView = (
+  h: H,
+  props: ChangesPanelProps,
+  model: ChangesPanelModel,
+  summary: ReviewSummary
+) => {
+  if (summary._tag === "Unavailable") {
+    return notice(h, unavailableText(summary), "status");
+  }
+
+  return h.div
+    .class("flex flex-col")
+    .children(
+      summary.source._tag === "Commit" && backToCommits(h),
+      caption(h, reviewCaption(summary)),
+      filesView(
+        h,
+        props,
+        model,
+        reviewListing(summary, model.ignoreWhitespace),
+        summary.files,
+        summary.omittedFiles,
+        summary.source._tag === "Branch"
+          ? "The branch changed no file in this folder."
+          : "This commit changed no file in this folder."
+      )
+    );
+};
+
+const commitsView = (h: H, list: CommitList) => {
+  if (list._tag === "Unavailable") {
+    return notice(h, unavailableText(list), "status");
+  }
+
+  if (list.commits.length === 0) {
+    return notice(h, "No commit has touched this folder yet.", "status");
+  }
 
   return h.div.class("flex flex-col").children(
-    h.p
-      .attr("data-slot", "changes-caption")
-      .class(
-        "px-(--space-3) pt-(--space-3) pb-(--space-2) text-ink-3",
-        TYPE.small
-      )
-      .children(captionOf(range)),
-    files.length === 0
-      ? notice(h, "No file changed in this range.", "status")
-      : [
-          treeView(h, model, nodes, files),
-          h.div
-            .attr("data-slot", "changes-files")
-            .onMount(
-              RevealChangedFile({
-                path: Option.getOrElse(model.focus, () => ""),
-                count: model.focusCount,
+    caption(
+      h,
+      list.truncated
+        ? `The newest ${String(list.commits.length)} commits that touch this folder. Older ones are not listed.`
+        : "The commits that touch this folder, newest first."
+    ),
+    h.ul.attr("data-slot", "changes-commits").children(
+      list.commits.map((commit) =>
+        h.li.key(commit.sha).children(
+          h.button
+            .attrs({
+              type: "button",
+              title: commit.sha,
+              "aria-label": `Show commit ${shortSha(commit.sha)}: ${commit.subject}`,
+              "data-slot": "changes-commit",
+            })
+            .class(
+              classNames(
+                "flex w-full cursor-pointer flex-col gap-0.5 border-b border-stroke-1 px-(--space-3) py-(--space-2) text-start hover:bg-select-1",
+                FOCUS_RING_INSET
+              )
+            )
+            .on(
+              "click",
+              ChangesPanelMessage.PickedScope({
+                value: `${COMMIT_PREFIX}${commit.sha}`,
               })
             )
             .children(
-              files.map((entry) =>
-                fileSection(
-                  h,
-                  props,
-                  model,
-                  range,
-                  entry,
-                  isOpen(model, defaults, entry.path)
+              h.span
+                .class("line-clamp-2 text-ink-1", TYPE.small)
+                .children(
+                  commit.subject === "" ? "(no subject)" : commit.subject
+                ),
+              h.span
+                .class("flex gap-(--space-2) text-ink-3", TYPE.micro)
+                .children(
+                  h.span
+                    .class("font-(family-name:--font-code)")
+                    .children(shortSha(commit.sha)),
+                  h.span.class(MEASURED).children(timeText(commit.at))
                 )
-              )
-            ),
-        ],
-    summary.omittedFiles > 0 &&
-      notice(
-        h,
-        `${String(summary.omittedFiles)} more ${summary.omittedFiles === 1 ? "file" : "files"} changed and are not listed.`,
-        "status"
+            )
+        )
       )
+    )
   );
 };
+
+const loading = (h: H) => notice(h, "Loading the changes", "status");
+
+const failed = (h: H) => notice(h, "The changes could not be loaded.", "alert");
+
+interface BodyResults {
+  readonly summary: AsyncResult.AsyncResult<ChangesSummary, BrainCallFailed>;
+  readonly review: AsyncResult.AsyncResult<ReviewSummary, BrainCallFailed>;
+  readonly commits: AsyncResult.AsyncResult<CommitList, BrainCallFailed>;
+}
+
+const bodyView = (
+  h: H,
+  props: ChangesPanelProps,
+  model: ChangesPanelModel,
+  { commits, review, summary }: BodyResults
+) => {
+  if (model.scope._tag === "Commits") {
+    return AsyncResult.matchWithError(commits, {
+      onInitial: () => loading(h),
+      onError: (failure) => notice(h, changesFailureText(failure), "alert"),
+      onDefect: () => failed(h),
+      onSuccess: ({ value }) => commitsView(h, value),
+    });
+  }
+
+  if (model.scope._tag === "Branch" || model.scope._tag === "Commit") {
+    return AsyncResult.matchWithError(review, {
+      onInitial: () => loading(h),
+      onError: (failure) => notice(h, changesFailureText(failure), "alert"),
+      onDefect: () => failed(h),
+      onSuccess: ({ value }) => reviewView(h, props, model, value),
+    });
+  }
+
+  return AsyncResult.matchWithError(summary, {
+    onInitial: () => loading(h),
+    onError: (failure) => notice(h, changesFailureText(failure), "alert"),
+    onDefect: () => failed(h),
+    onSuccess: ({ value }) => summaryView(h, props, model, value),
+  });
+};
+
+const followRun = (
+  model: ChangesPanelModel,
+  summary: Option.Option<ChangesSummary>,
+  turn: CheckpointTurn
+): boolean =>
+  rangeOfScope(model.scope, model.ignoreWhitespace).pipe(Option.isSome)
+    ? summaryBehind(summary, turn)
+    : Option.exists(model.seenRun, (seen) => seen !== turn);
 
 export const ChangesPanelNoDeps = ChangesPanelDef.make({
   init: () => ({
@@ -691,6 +1127,9 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
     treeHidden: false,
     focus: Option.none(),
     focusCount: 0,
+    layout: "unified",
+    roomy: false,
+    seenRun: Option.none(),
   }),
   update: {
     PickedScope: ($, { value }) =>
@@ -700,14 +1139,18 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
       }),
     ToggledWhitespace: ($) =>
       $.evolve({ ignoreWhitespace: !$.model.ignoreWhitespace }),
-    ClickedRefresh: ($) =>
-      $.run(RefreshChanges.make(summaryArgs($.props, $.model))),
-    SawCheckpoint: ($, { turn }) =>
-      summaryBehind(summaryOf($.queries.summary), turn)
-        ? $.run(RefreshChanges.make(summaryArgs($.props, $.model)))
-        : $.model,
+    ClickedRefresh: ($) => $.run(...refreshOf($.props, $.model)),
+    SawCheckpoint: ($, { turn }) => {
+      const next = { ...$.model, seenRun: Option.some(turn) };
+
+      return followRun($.model, summaryOf($.queries.summary), turn)
+        ? $.set(next).run(...refreshOf($.props, $.model))
+        : $.set(next);
+    },
     ToggledFile: ($, { path }) => {
-      const defaults = openByDefault(filesOf(summaryOf($.queries.summary)));
+      const defaults = openByDefault(
+        filesOf(summaryOf($.queries.summary), reviewOf($.queries.review))
+      );
 
       return $.set(
         withFileOpen($.model, path, !isOpen($.model, defaults, path))
@@ -724,12 +1167,14 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
     ToggledTree: ($) => $.evolve({ treeHidden: !$.model.treeHidden }),
     RevealedGenerated: ($, { path }) =>
       $.evolve({ revealed: (paths) => [...paths, path] }),
+    ChangedLayout: ($, { layout }) => $.evolve({ layout: () => layout }),
+    MeasuredRoom: ($, { roomy }) => $.evolve({ roomy: () => roomy }),
   },
+  subscriptions: () => [diffLayoutChanges],
   view: (h, model) => {
     const { props } = h;
-    const { summary } = h.queries;
-    const marks = Option.match(summaryOf(summary), {
-      onNone: () => [],
+    const marks = Option.match(summaryOf(h.queries.summary), {
+      onNone: () => marksOfView(h.queries.checkpoints),
       onSome: (shown) => shown.checkpoints,
     });
 
@@ -741,16 +1186,12 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
         h.div
           .attr("data-slot", "changes-body")
           .class("min-h-0 flex-1 overflow-y-auto")
-          .children(
-            AsyncResult.matchWithError(summary, {
-              onInitial: () => notice(h, "Loading the changes", "status"),
-              onError: (failure) =>
-                notice(h, changesFailureText(failure), "alert"),
-              onDefect: () =>
-                notice(h, "The changes could not be loaded.", "alert"),
-              onSuccess: ({ value }) => summaryView(h, props, model, value),
-            })
+          .onMount(
+            ChangesRoom().pipe(
+              Mount.map((roomy) => ChangesPanelMessage.MeasuredRoom({ roomy }))
+            )
           )
+          .children(bodyView(h, props, model, h.queries))
       );
   },
 });

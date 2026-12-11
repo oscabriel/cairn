@@ -52,6 +52,13 @@ import {
 import type { CommandScope } from "./BrainWire.ts";
 import { ChangesSummary, changesPath, FilePatch } from "./ChangesWire.ts";
 import type { ChangesRange } from "./ChangesWire.ts";
+import {
+  CommitList,
+  commitsPath,
+  ReviewSummary,
+  reviewPath,
+} from "./ReviewWire.ts";
+import type { ReviewRange } from "./ReviewWire.ts";
 import { HISTORY_PAGE_LIMIT, TranscriptWindow } from "./TranscriptWire.ts";
 
 export interface BrainTarget {
@@ -93,6 +100,9 @@ export const BrainOperation = Schema.Literals([
   "fetchFilePatch",
   "changeQueued",
   "clearQueue",
+  "fetchReview",
+  "fetchReviewPatch",
+  "fetchCommits",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -441,6 +451,21 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       threadId: ThreadId
     ): Effect.Effect<QueueCleared, BrainRequestFailed>;
+    fetchReview(
+      target: BrainTarget,
+      threadId: ThreadId,
+      range: ReviewRange
+    ): Effect.Effect<ReviewSummary, BrainRequestFailed>;
+    fetchReviewPatch(
+      target: BrainTarget,
+      threadId: ThreadId,
+      range: ReviewRange,
+      path: string
+    ): Effect.Effect<FilePatch, BrainRequestFailed>;
+    fetchCommits(
+      target: BrainTarget,
+      threadId: ThreadId
+    ): Effect.Effect<CommitList, BrainRequestFailed>;
   }
 >()("cairn/web/queries/BrainHttp") {
   static readonly layerNoDeps = Layer.effect(
@@ -868,6 +893,27 @@ export class BrainHttp extends Context.Service<
             { schema: ClearQueueRequest, value: { action: "remove_all" } },
             QueueCleared
           )
+        ),
+        fetchReview: Effect.fn("BrainHttp.fetchReview")(
+          (target, threadId, range) =>
+            get(
+              "fetchReview",
+              target,
+              reviewPath(threadId, range, Option.none()),
+              ReviewSummary
+            )
+        ),
+        fetchReviewPatch: Effect.fn("BrainHttp.fetchReviewPatch")(
+          (target, threadId, range, path) =>
+            get(
+              "fetchReviewPatch",
+              target,
+              reviewPath(threadId, range, Option.some(path)),
+              FilePatch
+            )
+        ),
+        fetchCommits: Effect.fn("BrainHttp.fetchCommits")((target, threadId) =>
+          get("fetchCommits", target, commitsPath(threadId), CommitList)
         ),
         fetchTranscriptHistory: Effect.fn("BrainHttp.fetchTranscriptHistory")(
           (target, threadId, page) =>

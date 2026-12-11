@@ -20,10 +20,7 @@ import {
   ProviderConnectEvents,
   ProviderConnectFormNoDeps,
 } from "../src/features/providers/ProviderConnectForm.ts";
-import {
-  SettingsPageEvents,
-  SettingsPageNoDeps,
-} from "../src/pages/SettingsPage.ts";
+import { SettingsPageNoDeps } from "../src/pages/SettingsPage.ts";
 import { UsagePageNoDeps } from "../src/pages/UsagePage.ts";
 import {
   ConnectProvider,
@@ -828,9 +825,7 @@ describe("settings: this browser", () => {
         patch: { theme: "light" },
       });
 
-      s.resolve(SaveClientSettings, light).emitted(
-        SettingsPageEvents.ChangedClientSettings({ settings: light })
-      );
+      s.resolve(SaveClientSettings, light);
     })
   );
 });

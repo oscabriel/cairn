@@ -222,7 +222,7 @@ const gitRefused = (operation: string, detail: string) =>
     `git ${operation} failed in the thread's folder: ${detail}. Nothing was changed; try again.`
   );
 
-const DIFF_FLAGS: ReadonlyArray<string> = [
+export const DIFF_FLAGS: ReadonlyArray<string> = [
   "--no-color",
   "--no-renames",
   "--no-ext-diff",
@@ -230,7 +230,7 @@ const DIFF_FLAGS: ReadonlyArray<string> = [
   "--relative",
 ];
 
-const gitIn = Effect.fnUntraced(
+export const gitIn = Effect.fnUntraced(
   function* (cwd: string, args: ReadonlyArray<string>) {
     return yield* runGit(cwd, args, yield* checkpointGitEnvironment({}));
   },
@@ -450,7 +450,7 @@ const diffArgs = (
   resolved.to,
 ];
 
-const requireRepository = (cwd: string) =>
+export const requireRepository = (cwd: string) =>
   Effect.filterOrFail(
     isRepository(cwd),
     (found) => found,
@@ -521,7 +521,7 @@ export const changesSummary = Effect.fn("CheckpointDiff.changesSummary")(
   })
 );
 
-const trimToLine = (patch: string): string => {
+export const trimToLine = (patch: string): string => {
   const end = patch.lastIndexOf("\n");
 
   return end === -1 ? "" : patch.slice(0, end + 1);

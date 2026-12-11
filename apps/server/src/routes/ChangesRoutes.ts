@@ -20,6 +20,16 @@ import type {
   ChangesRefusal,
   ChangesRequest,
 } from "../workspace/CheckpointDiff.ts";
+import {
+  branchSummary,
+  commitList,
+  CommitList,
+  commitSummary,
+  parseReviewScope,
+  reviewPatch,
+  ReviewSummary,
+} from "../workspace/ReviewScopes.ts";
+import type { ReviewScope } from "../workspace/ReviewScopes.ts";
 import { ThreadFolders } from "../workspace/ThreadFolders.ts";
 import { actorOf } from "./Guard.ts";
 import { json, notFound, queryOf, refuse } from "./Http.ts";
@@ -46,6 +56,10 @@ const encodeSummary = Schema.encodeSync(ChangesSummary);
 
 const encodePatch = Schema.encodeSync(FilePatch);
 
+const encodeReview = Schema.encodeSync(ReviewSummary);
+
+const encodeCommits = Schema.encodeSync(CommitList);
+
 const changesRefusal = (failure: ChangesRefused): Response =>
   refuse(
     CHANGES_REFUSAL_STATUS[failure.reason],
@@ -65,6 +79,13 @@ const badRange = (): Response =>
     400,
     "bad_request",
     "Name the range with from=base, latest or a checkpoint number, and to=latest, worktree, tree:<id> or a checkpoint number."
+  );
+
+const badScope = (): Response =>
+  refuse(
+    400,
+    "bad_request",
+    "Name the scope with scope=branch, scope=commits or scope=commit&sha=<commit>."
   );
 
 const requestOf = (request: Request): Option.Option<ChangesRequest> =>
@@ -112,6 +133,62 @@ export const makeChangesRoutes = Effect.gen(function* () {
         )
       );
 
+  const baseOf = (threadId: ThreadId) =>
+    access
+      .run(
+        Effect.gen(function* () {
+          const threads = yield* Thread;
+          const state = yield* threads.get(threadId);
+
+          return state._tag === "Thread" &&
+            state.workspace._tag === "GitWorktree"
+            ? Option.some<string>(state.workspace.baseRef)
+            : Option.none<string>();
+        })
+      )
+      .pipe(Effect.orElseSucceed(() => Option.none<string>()));
+
+  const review = (
+    root: string,
+    threadId: ThreadId,
+    scope: ReviewScope,
+    request: Request
+  ): RouteEffect =>
+    Effect.gen(function* () {
+      const ignoreWhitespace = Option.contains(
+        queryOf(request, "whitespace"),
+        "ignore"
+      );
+      const path = queryOf(request, "path");
+
+      if (scope._tag === "Commits") {
+        return json(encodeCommits(yield* commitList(root)));
+      }
+
+      const base = yield* baseOf(threadId);
+
+      if (Option.isSome(path)) {
+        return json(
+          encodePatch(
+            yield* reviewPatch(root, scope, base, ignoreWhitespace, path.value)
+          )
+        );
+      }
+
+      return json(
+        encodeReview(
+          scope._tag === "Branch"
+            ? yield* branchSummary(root, base, ignoreWhitespace)
+            : yield* commitSummary(root, scope.sha, ignoreWhitespace)
+        )
+      );
+    }).pipe(
+      Effect.catchTag("ChangesRefused", (failure) =>
+        Effect.succeed(changesRefusal(failure))
+      ),
+      Effect.provideContext(services)
+    );
+
   const answer = (
     root: string,
     threadId: ThreadId,
@@ -151,6 +228,23 @@ export const makeChangesRoutes = Effect.gen(function* () {
 
           if (Option.isNone(folder)) {
             return noFolder();
+          }
+
+          const scope = queryOf(request, "scope");
+
+          if (Option.isSome(scope)) {
+            const parsedScope = parseReviewScope(scope.value, (name) =>
+              queryOf(request, name)
+            );
+
+            return Option.isNone(parsedScope)
+              ? badScope()
+              : yield* review(
+                  folder.value,
+                  threadId,
+                  parsedScope.value,
+                  request
+                );
           }
 
           const parsed = requestOf(request);

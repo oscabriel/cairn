@@ -29,10 +29,7 @@ import {
   ComposerTarget,
   sendKey,
 } from "../src/features/thread/Composer.ts";
-import {
-  SettingsPageEvents,
-  SettingsPageNoDeps,
-} from "../src/pages/SettingsPage.ts";
+import { SettingsPageNoDeps } from "../src/pages/SettingsPage.ts";
 import { SubmitTurn } from "../src/queries/BrainCommands.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import {
@@ -506,9 +503,7 @@ describe("send settings", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         patch: { followUp: "steer" },
       });
-      s.resolve(SaveClientSettings, steering).emitted(
-        SettingsPageEvents.ChangedClientSettings({ settings: steering })
-      );
+      s.resolve(SaveClientSettings, steering);
     })
   );
 

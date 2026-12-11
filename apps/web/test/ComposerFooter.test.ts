@@ -22,10 +22,7 @@ import {
   watchCollapseSetting,
 } from "../src/features/thread/ComposerFooter.ts";
 import { StashDraft } from "../src/features/thread/PromptStash.ts";
-import {
-  SettingsPageEvents,
-  SettingsPageNoDeps,
-} from "../src/pages/SettingsPage.ts";
+import { SettingsPageNoDeps } from "../src/pages/SettingsPage.ts";
 import { VerifyDraftAttachments } from "../src/queries/BrainCommands.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
@@ -673,9 +670,7 @@ describe("the composer collapse setting", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         patch: { composerCollapsed: true },
       });
-      s.resolve(SaveClientSettings, collapsed).emitted(
-        SettingsPageEvents.ChangedClientSettings({ settings: collapsed })
-      );
+      s.resolve(SaveClientSettings, collapsed);
     })
   );
 });

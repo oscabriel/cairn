@@ -34,6 +34,10 @@ export const Sounds = Schema.Literals(["off", "on"]);
 
 export type Sounds = typeof Sounds.Type;
 
+export const DiffLayout = Schema.Literals(["unified", "split"]);
+
+export type DiffLayout = typeof DiffLayout.Type;
+
 export const MIN_FONT_SCALE = 0.85;
 
 export const MAX_FONT_SCALE = 1.3;
@@ -93,6 +97,7 @@ export const Settings = Schema.Struct({
   timestampFormat: TimestampFormat,
   chatWidth: ChatWidth,
   sounds: Sounds,
+  diffLayout: DiffLayout,
   composerCollapsed: Schema.Boolean,
   fontScale: FontScale,
   panelWidth: PanelWidth,
@@ -110,6 +115,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timestampFormat: "relative",
   chatWidth: "comfortable",
   sounds: "off",
+  diffLayout: "unified",
   composerCollapsed: false,
   fontScale: 1,
   panelWidth: DEFAULT_PANEL_WIDTH,
@@ -125,6 +131,7 @@ export const StoredSettings = Schema.Struct({
   timestampFormat: Schema.optionalKey(TimestampFormat),
   chatWidth: Schema.optionalKey(ChatWidth),
   sounds: Schema.optionalKey(Sounds),
+  diffLayout: Schema.optionalKey(DiffLayout),
   composerCollapsed: Schema.optionalKey(Schema.Boolean),
   fontScale: Schema.optionalKey(FontScale),
   panelWidth: Schema.optionalKey(PanelWidth),
@@ -164,6 +171,7 @@ export const applyClientSettings = (
   root.dataset.chatWidth = settings.chatWidth;
   root.dataset.sendShortcut = settings.sendShortcut;
   root.dataset.timestampFormat = settings.timestampFormat;
+  root.dataset.diffLayout = settings.diffLayout;
   root.dataset.composerCollapsed = settings.composerCollapsed
     ? "true"
     : "false";

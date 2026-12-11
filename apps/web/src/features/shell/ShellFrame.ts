@@ -1063,10 +1063,6 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             brainName,
             clientSettings: props.clientSettings,
           },
-          onEmit: {
-            ChangedClientSettings: ({ settings }) =>
-              ShellFrameMessage.ChangedClientSettings({ settings }),
-          },
         }),
       BrainHome: () =>
         Option.match(sidebar, {

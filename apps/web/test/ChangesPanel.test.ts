@@ -33,6 +33,11 @@ import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { ChangesQuery, FilePatchQuery } from "../src/queries/ChangesQueries.ts";
 import type { ChangedEntry } from "../src/queries/ChangesWire.ts";
+import {
+  CommitsQuery,
+  ReviewPatchQuery,
+  ReviewQuery,
+} from "../src/queries/ReviewQueries.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
 import { AT, BRAIN_A, THREAD } from "./Fixtures.ts";
@@ -206,6 +211,9 @@ const brainLayer = Effect.fn("ChangesPanel.brainLayer")(function* (
   return Layer.mergeAll(
     ChangesQuery.layer,
     FilePatchQuery.layer,
+    ReviewQuery.layer,
+    CommitsQuery.layer,
+    ReviewPatchQuery.layer,
     CairnUi.ChangedFilesView.toLayer(() => Stream.fromQueue(checkpoints))
   ).pipe(
     Layer.provideMerge(Query.layer()),
@@ -293,7 +301,9 @@ describe("the changed-files tree", () => {
   it("asks the brain for the range each choice names", () => {
     const ranges = ["last", "run:2", "thread", "uncommitted", "run:x"].map(
       (value) =>
-        Option.map(scopeOfValue(value), (scope) => rangeOfScope(scope, false))
+        Option.flatMap(scopeOfValue(value), (scope) =>
+          rangeOfScope(scope, false)
+        )
     );
 
     assert.deepStrictEqual(ranges, [

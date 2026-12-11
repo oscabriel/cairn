@@ -18,12 +18,13 @@ import type {
 } from "@cairn/domain/views/SettingsView";
 import { Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { formatPairingUri } from "../domain/BrainCatalog.ts";
 import type {
   ChatWidth,
+  DiffLayout,
   FollowUpBehaviour,
   SendShortcut,
   Sounds,
@@ -136,16 +137,11 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({
   ClickedUnlinkPeer: { brainId: BrainId },
   ClickedSaveBrain: {},
   ClickedClient: { patch: StoredSettings },
-  SavedClient: { settings: Settings },
   Done: { notice: Schema.String },
   Failed: { reason: Schema.String },
 });
 
 export type SettingsPageMessage = typeof SettingsPageMessage.Type;
-
-export const SettingsPageEvents = UiSchema.TaggedEnum({
-  ChangedClientSettings: { settings: Settings },
-});
 
 export const SettingsPageProps = Schema.Struct({
   brainId: BrainId,
@@ -173,7 +169,6 @@ const SettingsPageDef = Html.component({
   props: SettingsPageProps,
   model: SettingsPageModel,
   message: SettingsPageMessage,
-  events: SettingsPageEvents,
   queries: {
     settings: {
       query: CairnUi.SettingsView,
@@ -514,7 +509,7 @@ const handleClient = SettingsPageDef.update("ClickedClient", ($, { patch }) =>
   $.run(
     SaveClientSettings.make({ patch }).pipe(
       Command.match({
-        onSuccess: (settings) => SettingsPageMessage.SavedClient({ settings }),
+        onSuccess: () => Component.noop,
         onFailure: () =>
           SettingsPageMessage.Failed({
             reason: "This browser could not save its settings.",
@@ -1005,6 +1000,11 @@ const WIDTHS: ReadonlyArray<readonly [ChatWidth, string]> = [
   ["wide", "Wide"],
 ];
 
+const DIFF_LAYOUTS: ReadonlyArray<readonly [DiffLayout, string]> = [
+  ["unified", "Unified"],
+  ["split", "Split"],
+];
+
 const SOUNDS: ReadonlyArray<readonly [Sounds, string]> = [
   ["off", "Off"],
   ["on", "On"],
@@ -1196,8 +1196,6 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       ),
     ClickedSaveBrain: handleSaveBrain,
     ClickedClient: handleClient,
-    SavedClient: ($, { settings }) =>
-      $.emit(SettingsPageEvents.ChangedClientSettings({ settings })),
     Done: ($, { notice }) =>
       $.evolve({ notice: Option.some(notice), error: Option.none() }),
     Failed: ($, { reason }) =>
@@ -1632,6 +1630,14 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
             WIDTHS,
             client.chatWidth,
             (chatWidth) => ({ chatWidth })
+          ),
+          choiceGroup(
+            h,
+            "Diff layout",
+            "How the Changes panel shows a file's diff; Split needs a wide panel",
+            DIFF_LAYOUTS,
+            client.diffLayout,
+            (diffLayout) => ({ diffLayout })
           ),
           choiceGroup(
             h,

@@ -465,6 +465,7 @@ describe(ClientSettings, () => {
       timestampFormat: "clock",
       chatWidth: "wide",
       sounds: "on",
+      diffLayout: "split",
       composerCollapsed: true,
       fontScale: 1.2,
       panelWidth: 560,
@@ -479,6 +480,7 @@ describe(ClientSettings, () => {
     assert.strictEqual(root.dataset.timestampFormat, "clock");
     assert.strictEqual(root.dataset.chatWidth, "wide");
     assert.strictEqual(root.dataset.composerCollapsed, "true");
+    assert.strictEqual(root.dataset.diffLayout, "split");
     assert.strictEqual(root.style.getPropertyValue("--font-scale"), "1.2");
     assert.strictEqual(root.style.fontSize, "120%");
 
@@ -487,6 +489,7 @@ describe(ClientSettings, () => {
     assert.isTrue(root.classList.contains("dark"));
     assert.strictEqual(root.dataset.theme, "dark");
     assert.strictEqual(root.dataset.composerCollapsed, "false");
+    assert.strictEqual(root.dataset.diffLayout, "unified");
     assert.strictEqual(root.style.fontSize, "100%");
   });
 });

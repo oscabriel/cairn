@@ -54,6 +54,11 @@ import {
 } from "./queries/ClientCommands.ts";
 import { ConnectionSupervisor } from "./queries/ConnectionSupervisor.ts";
 import { FilePreviewQuery, PathSearchQuery } from "./queries/FileQueries.ts";
+import {
+  CommitsQuery,
+  ReviewPatchQuery,
+  ReviewQuery,
+} from "./queries/ReviewQueries.ts";
 import { TranscriptQuery } from "./queries/TranscriptQuery.ts";
 
 export const appCommands = Layer.mergeAll(
@@ -95,6 +100,9 @@ export const appCommands = Layer.mergeAll(
   PathSearchQuery.layer,
   ChangesQuery.layer,
   FilePatchQuery.layer,
+  ReviewQuery.layer,
+  CommitsQuery.layer,
+  ReviewPatchQuery.layer,
   VerifyDraftAttachments.layer,
   DownloadAttachment.layer,
   StageAttachment.layer,

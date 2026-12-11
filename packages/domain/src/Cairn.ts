@@ -4,6 +4,7 @@ import { Layer } from "effect";
 import { Approval } from "./aggregates/Approval.ts";
 import { Attachment } from "./aggregates/Attachment.ts";
 import { Capacity } from "./aggregates/Capacity.ts";
+import { Checkpoint } from "./aggregates/Checkpoint.ts";
 import { Device } from "./aggregates/Device.ts";
 import { Goal } from "./aggregates/Goal.ts";
 import { PeerBrain } from "./aggregates/PeerBrain.ts";
@@ -33,6 +34,10 @@ import {
   ApplyPermissionsChangeLive,
 } from "./policies/ApplyPermissionsChange.ts";
 import { BriefExpiry, BriefExpiryLive } from "./policies/BriefExpiry.ts";
+import {
+  CaptureCheckpoint,
+  CaptureCheckpointLive,
+} from "./policies/CaptureCheckpoint.ts";
 import {
   DeleteDiscardedAttachment,
   DeleteDiscardedAttachmentLive,
@@ -93,6 +98,10 @@ import {
 } from "./sagas/StartSubagent.ts";
 import { ApprovalIndexView } from "./views/ApprovalIndexView.ts";
 import {
+  ChangedFilesView,
+  ChangedFilesViewLive,
+} from "./views/ChangedFilesView.ts";
+import {
   EarlierThreadQuery,
   EarlierThreadQueryLive,
   EarlierThreadsQuery,
@@ -136,6 +145,7 @@ export class Cairn extends Domain.Model("Cairn", {
     PeerBrain,
     Attachment,
     ScheduledTask,
+    Checkpoint,
   ],
   decisions: [
     AnswerToolApprovalDecision,
@@ -163,6 +173,7 @@ export class Cairn extends Domain.Model("Cairn", {
     UsagePageView,
     SettingsView,
     ScheduledTasksView,
+    ChangedFilesView,
   ],
   queries: [EarlierThreadsQuery, EarlierThreadQuery],
   policies: [
@@ -184,6 +195,7 @@ export class Cairn extends Domain.Model("Cairn", {
     DeleteDiscardedAttachment,
     ArmScheduledTask,
     SendScheduledPrompt,
+    CaptureCheckpoint,
   ],
   sagas: [LaunchThread, StartSubagent, SettleSubagent],
 }) {}
@@ -210,6 +222,7 @@ export const CairnHandlers = Layer.mergeAll(
   DeleteDiscardedAttachmentLive,
   ArmScheduledTaskLive,
   SendScheduledPromptLive,
+  CaptureCheckpointLive,
   ThreadDetailViewLive,
   GoalPanelViewLive,
   WorkflowStepsViewLive,
@@ -217,6 +230,7 @@ export const CairnHandlers = Layer.mergeAll(
   UsagePageViewLive,
   SettingsViewLive,
   ScheduledTasksViewLive,
+  ChangedFilesViewLive,
   EarlierThreadsQueryLive,
   EarlierThreadQueryLive
 );

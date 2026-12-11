@@ -57,6 +57,7 @@ export class CairnApi extends Domain.Api(
       "UsagePageView",
       "SettingsView",
       "ScheduledTasksView",
+      "ChangedFilesView",
     ],
     streams: [],
     queries: ["EarlierThreadsQuery", "EarlierThreadQuery"],

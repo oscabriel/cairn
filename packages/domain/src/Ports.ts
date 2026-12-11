@@ -1,6 +1,12 @@
 import { Context, Effect, Option, Schema } from "effect";
 
 import { CancelReason } from "./aggregates/Approval.ts";
+import {
+  CapturedCheckpoint,
+  CheckpointTurn,
+  CommitId,
+  FailedCheckpoint,
+} from "./aggregates/Checkpoint.ts";
 import { ParentStop } from "./aggregates/Thread.ts";
 import type { AttachmentId } from "./Ids.ts";
 import {
@@ -446,6 +452,41 @@ export const ModelAvailability = Schema.Union([
 ]);
 
 export type ModelAvailability = typeof ModelAvailability.Type;
+
+export const CheckpointRequest = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  workspace: Workspace,
+  turn: CheckpointTurn,
+  runId: Schema.OptionFromNullOr(RunId),
+  previous: Schema.OptionFromNullOr(CommitId),
+});
+
+export type CheckpointRequest = typeof CheckpointRequest.Type;
+
+export const CheckpointUnavailableReason = Schema.Literals([
+  "no_folder",
+  "not_a_repository",
+  "on_peer",
+]);
+
+export type CheckpointUnavailableReason =
+  typeof CheckpointUnavailableReason.Type;
+
+export const CheckpointOutcome = Schema.Union([
+  CapturedCheckpoint,
+  FailedCheckpoint,
+  Schema.TaggedStruct("Unavailable", { reason: CheckpointUnavailableReason }),
+]);
+
+export type CheckpointOutcome = typeof CheckpointOutcome.Type;
+
+export class CheckpointPort extends Context.Service<
+  CheckpointPort,
+  {
+    capture(request: CheckpointRequest): Effect.Effect<CheckpointOutcome>;
+  }
+>()("cairn/domain/Ports/CheckpointPort") {}
 
 export class ModelCatalogPort extends Context.Service<
   ModelCatalogPort,

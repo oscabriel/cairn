@@ -64,6 +64,7 @@ import {
   BridgeShutdown,
   BridgeStopPortLive,
 } from "./ports/BridgeStopPortLive.ts";
+import { CheckpointPortLive } from "./ports/CheckpointPortLive.ts";
 import { DoneWhenPortLive } from "./ports/DoneWhenPortLive.ts";
 import { DoneWhenRegistry } from "./ports/DoneWhenRegistry.ts";
 import {
@@ -299,6 +300,7 @@ const harnessLayer = (options: BrainServerOptions) => {
 const portsLayer = Layer.mergeAll(
   AttachmentCleanupPortLive,
   DoneWhenPortLive.pipe(Layer.provide(DoneWhenRegistry.commands)),
+  CheckpointPortLive,
   PeerDelegationPortLive,
   BridgeStopPortLive,
   PushPortLive,

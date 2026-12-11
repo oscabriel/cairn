@@ -3,6 +3,12 @@ import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
 import { Headers } from "effect/http";
 
 import {
+  checkpointRefOf,
+  CommitId,
+  MAX_CHECKPOINT_FILES,
+} from "../src/aggregates/Checkpoint.ts";
+import type { ChangedFile } from "../src/aggregates/Checkpoint.ts";
+import {
   Actor,
   AuthMiddleware,
   CurrentActor,
@@ -13,6 +19,7 @@ import type { AttachmentId, BrainId, RunId, ThreadId } from "../src/Ids.ts";
 import {
   AttachmentCleanupPort,
   BridgeStopPort,
+  CheckpointPort,
   DoneWhenPort,
   HarnessFailed,
   ModelCatalogPort,
@@ -28,6 +35,8 @@ import type {
   AbortScope,
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
+  CheckpointOutcome,
+  CheckpointRequest,
   ConversationSpec,
   DoneWhenCheck,
   DoneWhenRequest,
@@ -84,7 +93,8 @@ export type PortCall =
   | { readonly _tag: "BridgeStop"; readonly threadId: ThreadId }
   | { readonly _tag: "Push"; readonly delivery: PushDelivery }
   | { readonly _tag: "ModelCheck"; readonly spec: ModelSpec }
-  | { readonly _tag: "RemoveAttachment"; readonly attachmentId: AttachmentId };
+  | { readonly _tag: "RemoveAttachment"; readonly attachmentId: AttachmentId }
+  | { readonly _tag: "Checkpoint"; readonly request: CheckpointRequest };
 
 export type PortCallTag = PortCall["_tag"];
 
@@ -102,6 +112,9 @@ export interface PortScript {
   readonly doneWhen: Option.Option<DoneWhenCheck>;
   readonly failingPeerLaunches: ReadonlyArray<ThreadId>;
   readonly outcomes: ReadonlyArray<readonly [ThreadId, RunOutcomeSummary]>;
+  readonly repositories: ReadonlyArray<ThreadId>;
+  readonly failingCheckpoints: ReadonlyArray<ThreadId>;
+  readonly checkpointFiles: ReadonlyArray<ChangedFile>;
 }
 
 export const calmPorts: PortScript = {
@@ -113,6 +126,9 @@ export const calmPorts: PortScript = {
   doneWhen: Option.none(),
   failingPeerLaunches: [],
   outcomes: [],
+  repositories: [],
+  failingCheckpoints: [],
+  checkpointFiles: [],
 };
 
 export interface TestPorts {
@@ -125,6 +141,7 @@ export interface TestPorts {
     | PushPort
     | ModelCatalogPort
     | AttachmentCleanupPort
+    | CheckpointPort
   >;
   readonly calls: () => ReadonlyArray<PortCall>;
   readonly callsOf: <Tag extends PortCallTag>(
@@ -145,6 +162,42 @@ const lookup = <K, V>(
   key: K
 ): Option.Option<V> =>
   Option.fromUndefinedOr(entries.find(([found]) => found === key)?.[1]);
+
+export const fakeCommitOf = (threadId: ThreadId, turn: number): CommitId =>
+  CommitId.make(
+    `${turn.toString(16).padStart(8, "0")}${threadId.length.toString(16).padStart(8, "0")}`.padEnd(
+      40,
+      "c"
+    )
+  );
+
+const fakeCheckpointOf = (
+  script: PortScript,
+  request: CheckpointRequest
+): CheckpointOutcome => {
+  if (request.workspace._tag === "ScratchDir") {
+    return { _tag: "Unavailable", reason: "no_folder" };
+  }
+
+  if (script.failingCheckpoints.includes(request.threadId)) {
+    return { _tag: "Failed", reason: "git_failed", detail: Option.none() };
+  }
+
+  if (!script.repositories.includes(request.threadId)) {
+    return { _tag: "Unavailable", reason: "not_a_repository" };
+  }
+
+  const files = Option.isSome(request.previous) ? script.checkpointFiles : [];
+
+  return {
+    _tag: "Captured",
+    ref: checkpointRefOf(request.threadId, request.turn),
+    commit: fakeCommitOf(request.threadId, request.turn),
+    since: request.previous,
+    files: files.slice(0, MAX_CHECKPOINT_FILES),
+    omittedFiles: Math.max(0, files.length - MAX_CHECKPOINT_FILES),
+  };
+};
 
 export const makeTestPorts = (script: PortScript): TestPorts => {
   const log: Array<PortCall> = [];
@@ -300,6 +353,15 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
         AttachmentCleanupPort.of({
           remove: (attachmentId) =>
             record({ _tag: "RemoveAttachment", attachmentId }),
+        })
+      ),
+      Context.add(
+        CheckpointPort,
+        CheckpointPort.of({
+          capture: (request) =>
+            record({ _tag: "Checkpoint", request }).pipe(
+              Effect.as(fakeCheckpointOf(script, request))
+            ),
         })
       )
     );

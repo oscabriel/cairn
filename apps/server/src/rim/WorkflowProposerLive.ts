@@ -32,12 +32,14 @@ interface LiveRun {
   readonly runId: RunId;
 }
 
-const liveRunOf = (thread: ThreadRecord | undefined): Option.Option<LiveRun> =>
-  thread !== undefined &&
-  thread.run.activity === "working" &&
-  Option.isSome(thread.run.runId)
-    ? Option.some({ thread, runId: thread.run.runId.value })
-    : Option.none();
+const liveRunOf = (
+  thread: Option.Option<ThreadRecord>
+): Option.Option<LiveRun> =>
+  Option.flatMap(
+    Option.filter(thread, (found) => found.run.activity === "working"),
+    (found) =>
+      Option.map(found.run.runId, (runId) => ({ thread: found, runId }))
+  );
 
 export const budgetOf = (
   proposal: WorkflowProposal,
@@ -84,7 +86,9 @@ export const WorkflowProposerLive = Layer.effect(
           const threads = yield* Thread;
           const state = yield* threads.get(threadId);
 
-          return state._tag === "Thread" ? state : undefined;
+          return state._tag === "Thread"
+            ? Option.some(state)
+            : Option.none<ThreadRecord>();
         })
       );
 
@@ -260,6 +264,15 @@ export const WorkflowProposerLive = Layer.effect(
 
     const propose = (proposal: WorkflowProposal) =>
       proposeChecked(proposal).pipe(
+        Effect.tapErrorTag("WorkflowProposalRefused", (refusal) =>
+          Effect.logInfo("workflow.proposal_refused").pipe(
+            Effect.annotateLogs({
+              threadId: proposal.threadId,
+              workflowId: proposal.workflowId,
+              reason: refusal.reason,
+            })
+          )
+        ),
         Effect.catchTags({
           CommandIdReused: unavailable("propose", false),
           InvalidRoute: unavailable("propose", false),

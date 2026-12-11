@@ -27,7 +27,15 @@ import {
   CODEMODE_TOOL_NAME,
   createCodemodeTool,
 } from "@earendil-works/pi-durable/codemode";
-import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Result,
+  Schema,
+} from "effect";
 
 import { durable, durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner, PiDurableError } from "../pi/Durable.ts";
@@ -423,6 +431,27 @@ const gateWorkflow = async (
   });
 };
 
+const CUT_OFF_CODES: ReadonlySet<string> = new Set([
+  "aborted",
+  "interrupted",
+  "abandoned",
+  "restart_limit",
+  "tool_unavailable",
+]);
+
+export const scriptEndOf = (result: ToolExecutionResult): WorkflowEnd => {
+  if (result.isError !== true) {
+    return "finished";
+  }
+
+  return (result.diagnostics ?? []).some(
+    (diagnostic) =>
+      Predicate.isString(diagnostic.code) && CUT_OFF_CODES.has(diagnostic.code)
+  )
+    ? "stopped"
+    : "failed";
+};
+
 const finishWorkflow = async (
   call: ToolHookCall,
   result: ToolExecutionResult,
@@ -439,10 +468,7 @@ const finishWorkflow = async (
 
   if (Option.isSome(bake)) {
     await runner.run(
-      gate.finish(
-        WorkflowId.make(bake.value.workflowId),
-        result.isError === true ? "failed" : "finished"
-      ),
+      gate.finish(WorkflowId.make(bake.value.workflowId), scriptEndOf(result)),
       context
     );
   }

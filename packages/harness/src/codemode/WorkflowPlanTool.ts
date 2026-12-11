@@ -77,11 +77,9 @@ export const WorkflowProposal = Schema.Struct({
 export type WorkflowProposal = typeof WorkflowProposal.Type;
 
 export const ProposalRefusedReason = Schema.Literals([
-  "unknown_thread",
   "no_live_run",
   "no_model",
   "model_unavailable",
-  "budget_invalid",
 ]);
 
 export type ProposalRefusedReason = typeof ProposalRefusedReason.Type;
@@ -349,10 +347,8 @@ const answered = async (
   );
 };
 
-const budgetMicros = (usd: number | undefined): Option.Option<number> =>
-  Option.map(Option.fromUndefinedOr(usd), (dollars) =>
-    Math.round(dollars * 1_000_000)
-  );
+const budgetMicros = (usd: Option.Option<number>): Option.Option<number> =>
+  Option.map(usd, (dollars) => Math.round(dollars * 1_000_000));
 
 export const proposalOf = (
   args: WorkflowPlanArgs,
@@ -368,7 +364,7 @@ export const proposalOf = (
   scriptHash,
   models: args.models ?? [],
   maxNodes: Option.fromUndefinedOr(args.max_nodes),
-  maxListMicros: budgetMicros(args.max_usd),
+  maxListMicros: budgetMicros(Option.fromUndefinedOr(args.max_usd)),
   maxTokens: Option.fromUndefinedOr(args.max_tokens),
 });
 

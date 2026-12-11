@@ -7,9 +7,12 @@ import {
 } from "@cairn/domain/aggregates/Workflow";
 import type {
   WorkflowEnd,
+  WorkflowPartialReason,
   WorkflowRecord,
+  WorkflowState,
 } from "@cairn/domain/aggregates/Workflow";
 import type { ThreadId, WorkflowId } from "@cairn/domain/Ids";
+import { stopThreadsAsSystem } from "@cairn/domain/policies/StopThreads";
 import { Title } from "@cairn/domain/Types";
 import {
   isUnstarted,
@@ -86,6 +89,39 @@ const workflowOf = (workflowId: WorkflowId) =>
       (state): state is WorkflowRecord => state._tag === "Workflow"
     );
   });
+
+const partialReasonOf = (
+  end: WorkflowEnd
+): Option.Option<WorkflowPartialReason> => {
+  switch (end) {
+    case "finished": {
+      return Option.none();
+    }
+    case "failed": {
+      return Option.some("script_error");
+    }
+    case "stopped": {
+      return Option.some("stopped");
+    }
+    default: {
+      return end satisfies never;
+    }
+  }
+};
+
+const unsettledNodeChildren = (
+  workflow: WorkflowState
+): ReadonlyArray<ThreadId> =>
+  workflow._tag === "Workflow"
+    ? workflow.nodes
+        .filter(
+          (node) =>
+            node.status !== "done" &&
+            node.status !== "failed" &&
+            node.status !== "refused"
+        )
+        .flatMap((node) => Option.toArray(node.childThreadId))
+    : [];
 
 export const approvedLaunchOf = (
   workflow: WorkflowRecord,
@@ -194,35 +230,59 @@ export const WorkflowGatePortLive = Layer.effect(
           )
         );
 
-    const finish = (workflowId: WorkflowId, end: WorkflowEnd) =>
-      access
-        .run(
+    const finish = Effect.fn("WorkflowGatePort.finish")(
+      function* (workflowId: WorkflowId, end: WorkflowEnd) {
+        const stopped = yield* access.run(
           Effect.gen(function* () {
             const workflows = yield* Workflow;
+            const threads = yield* Thread;
 
             yield* workflows.send(
               new FinishWorkflow({
                 workflowId,
                 status: end,
-                partialReason:
-                  end === "failed"
-                    ? Option.some("script_error")
-                    : Option.none(),
+                partialReason: partialReasonOf(end),
               }),
               { commandId: `finish:${workflowId}` }
             );
-            yield* Effect.logInfo("workflow.script_ended").pipe(
-              Effect.annotateLogs({ workflowId, end })
+
+            if (end !== "stopped") {
+              return [];
+            }
+
+            const workflow = yield* workflows.get(workflowId);
+            const live = yield* Effect.filter(
+              unsettledNodeChildren(workflow),
+              (childId) =>
+                Effect.map(
+                  threads.get(childId),
+                  (child) => child._tag === "Thread" && !child.stopRequested
+                )
             );
+
+            yield* stopThreadsAsSystem(threads, "WorkflowGatePort")(live);
+
+            return live;
           })
-        )
-        .pipe(
+        );
+
+        yield* Effect.logInfo("workflow.script_ended").pipe(
+          Effect.annotateLogs({
+            workflowId,
+            end,
+            stoppedNodes: stopped.length,
+          })
+        );
+      },
+      (effect, workflowId, end) =>
+        effect.pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("could not finish the workflow", cause).pipe(
               Effect.annotateLogs({ workflowId, end })
             )
           )
-        );
+        )
+    );
 
     return WorkflowGatePort.of({ approvedLaunch, bind, finish });
   })

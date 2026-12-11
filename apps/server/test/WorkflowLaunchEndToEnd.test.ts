@@ -7,7 +7,10 @@ import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type { WorkflowRecord } from "@cairn/domain/aggregates/Workflow";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import type { ApprovalId, WorkflowId } from "@cairn/domain/Ids";
-import { WORKFLOW_PLAN_TOOL } from "@cairn/domain/SubagentTools";
+import {
+  WORKFLOW_PLAN_TOOL,
+  WORKFLOW_STATUS_TOOL,
+} from "@cairn/domain/SubagentTools";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { Workspace } from "@cairn/domain/Types";
 import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
@@ -153,8 +156,12 @@ const drive = (brain: Brain, log: Array<Seen>, script: Script) =>
   });
 
 const projectTurn = (seen: Seen): AssistantMessage => {
-  if (Option.isSome(lastResultOf(seen, CODEMODE_TOOL))) {
+  if (Option.isSome(lastResultOf(seen, WORKFLOW_STATUS_TOOL))) {
     return textTurn(RAN);
+  }
+
+  if (Option.isSome(lastResultOf(seen, CODEMODE_TOOL))) {
+    return toolTurn([[WORKFLOW_STATUS_TOOL, {}]]);
   }
 
   return Option.match(lastResultOf(seen, WORKFLOW_PLAN_TOOL), {
@@ -354,6 +361,14 @@ const repliesOf = (brain: Brain, threadId: ThreadId) =>
       )
     )
   );
+
+const statusTexts = (log: ReadonlyArray<Seen>): ReadonlyArray<string> => [
+  ...new Set(
+    log.flatMap((seen) =>
+      Option.toArray(lastResultOf(seen, WORKFLOW_STATUS_TOOL))
+    )
+  ),
+];
 
 const nodeRequests = (log: ReadonlyArray<Seen>, part: string): number =>
   log.filter((seen) => seen.role === "node" && briefOf(seen).includes(part))
@@ -559,6 +574,11 @@ describe("workflow launch", () => {
 
         yield* idleIn(second, project.threadId);
 
+        const nodeLines = finished.workflow.nodes.map(
+          (node) =>
+            `  - ${node.nodeId} ${node.label}: ${node.status} (thread ${Option.getOrThrow(node.childThreadId)})`
+        );
+
         expect({
           nodes: finished.workflow.nodes.map((node) => [
             node.label,
@@ -568,6 +588,7 @@ describe("workflow launch", () => {
           ran: (yield* repliesOf(second, project.threadId)).filter(
             (reply) => reply === RAN
           ).length,
+          status: statusTexts(log),
         }).toStrictEqual({
           nodes: [
             ["One", "done"],
@@ -575,6 +596,106 @@ describe("workflow launch", () => {
           ],
           requests: [1, 1],
           ran: 1,
+          status: [
+            [
+              `${workflowId} Survey: finished, 2 nodes (0 live), ${String(finished.workflow.spent.tokens)} tokens spent. Phases: Look (done).`,
+              ...nodeLines,
+            ].join("\n"),
+          ],
+        });
+      }).pipe(Effect.scoped),
+    LAUNCH_LIMIT
+  );
+
+  it.live(
+    "records the workflow stopped and stops the live node's child when the user stops the thread during a node",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-launch-thread-stop-");
+        const root = path.join(dir, "project");
+        const project = ids("thread-stop");
+        const log: Array<Seen> = [];
+
+        mkdirSync(root);
+
+        const brain = yield* staged({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Thread stop laptop");
+
+        yield* openProject(brain, device.token, project, root);
+        yield* drive(brain, log, scriptWith(untilAborted));
+        yield* ask(brain, device.token, project.threadId, "Survey it.");
+
+        const proposed = yield* workflowWhen(
+          brain,
+          project.threadId,
+          "the workflow to be proposed",
+          (workflow) => workflow.status === "proposed"
+        );
+        const workflowId = Option.getOrThrow(
+          Option.fromUndefinedOr(proposed.workflowId)
+        );
+
+        yield* answerLaunch(
+          brain,
+          device.token,
+          proposed.workflow.approvalId,
+          workflowId
+        );
+
+        const live = yield* workflowWhen(
+          brain,
+          project.threadId,
+          "the second node to run on its own child",
+          (workflow) =>
+            nodeIs("One", "done")(workflow) &&
+            nodeIs("Two", "running")(workflow)
+        );
+        const secondChild = Option.getOrThrow(
+          childOfNode(live.workflow, "Two")
+        );
+
+        yield* eventually(
+          "the second node's child to ask its model",
+          Effect.sync(() => nodeRequests(log, PART_TWO)),
+          (count) => count > 0
+        );
+        yield* withApi(brain, device.token, (api) =>
+          api.RequestStop(
+            { threadId: project.threadId, subagents: "keep" },
+            { consistency: "strong" }
+          )
+        );
+
+        const ended = yield* workflowWhen(
+          brain,
+          project.threadId,
+          "the workflow to end",
+          (workflow) =>
+            workflow.status === "finished" ||
+            workflow.status === "failed" ||
+            workflow.status === "stopped"
+        );
+        const child = yield* eventually(
+          "the live node's child to be stopped",
+          recordOf(brain, secondChild),
+          (record) => Option.exists(record, (thread) => thread.stopRequested)
+        );
+
+        yield* idleIn(brain, project.threadId);
+
+        expect({
+          status: ended.workflow.status,
+          nodes: ended.workflow.nodes.map((node) => [node.label, node.status]),
+          childStopped: Option.map(child, (thread) => thread.stopRequested),
+          statusCalls: statusTexts(log).length,
+        }).toStrictEqual({
+          status: "stopped",
+          nodes: [
+            ["One", "done"],
+            ["Two", "stopped"],
+          ],
+          childStopped: Option.some(true),
+          statusCalls: 0,
         });
       }).pipe(Effect.scoped),
     LAUNCH_LIMIT

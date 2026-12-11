@@ -1,19 +1,36 @@
-import type { ThreadId } from "@cairn/domain/Ids";
-import { WorkflowId } from "@cairn/domain/Ids";
+import type {
+  WorkflowNode,
+  WorkflowStatus,
+} from "@cairn/domain/aggregates/Workflow";
+import {
+  ApprovalId,
+  NodeId,
+  RunId,
+  ThreadId,
+  WorkflowId,
+} from "@cairn/domain/Ids";
 import type { ApprovalSignal, ConversationSpec } from "@cairn/domain/Ports";
 import {
   WORKFLOW_PLAN_TOOL,
   WORKFLOW_STATUS_TOOL,
 } from "@cairn/domain/SubagentTools";
-import { ModelSpec } from "@cairn/domain/Types";
+import {
+  DisplayText,
+  ModelSpec,
+  NO_LIMIT_BUDGET,
+  Title,
+} from "@cairn/domain/Types";
 import type { LaunchDecision, ThreadRole } from "@cairn/domain/Types";
+import { workflowStep } from "@cairn/domain/views/WorkflowStepsView";
+import type { WorkflowStep } from "@cairn/domain/views/WorkflowStepsView";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { AssistantMessage, FauxResponseStep } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { ToolTask } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Option, Queue } from "effect";
+import { DateTime, Effect, Layer, Option, Queue } from "effect";
 
+import { scriptEndOf } from "../src/codemode/Codemode.ts";
 import { scriptHash } from "../src/codemode/Prelude.ts";
 import {
   DECLINED_TEXT,
@@ -402,4 +419,239 @@ describe("workflow_plan", () => {
       PLAN_LIMIT
     );
   }
+});
+
+const STATUS_THREAD = ThreadId.make("thr_status");
+
+const nodeOf = (
+  id: string,
+  label: string,
+  status: WorkflowNode["status"],
+  child: Option.Option<string>
+): WorkflowNode => ({
+  nodeId: NodeId.make(id),
+  phase: Option.some(Title.make("Look")),
+  label: DisplayText.make(label),
+  model: ModelSpec.make("faux/faux-1"),
+  write: false,
+  mode: "full-access",
+  briefId: Option.none(),
+  status,
+  childThreadId: Option.map(child, (childId) => ThreadId.make(childId)),
+  spent: { tokens: 100, listMicros: 0, unpricedTokens: 0 },
+});
+
+const stepOf = (
+  workflowId: string,
+  name: string,
+  status: WorkflowStatus,
+  nodes: ReadonlyArray<WorkflowNode>
+): WorkflowStep =>
+  workflowStep(WorkflowId.make(workflowId), {
+    _tag: "Workflow",
+    threadId: STATUS_THREAD,
+    origin: Option.none(),
+    launchRunId: RunId.make("run-1"),
+    approvalId: ApprovalId.make(`approval-${workflowId}`),
+    name: Title.make(name),
+    description: DisplayText.make(`${name} the repository.`),
+    envelope: {
+      scriptHash: scriptHash(SCRIPT),
+      models: [{ spec: ModelSpec.make("faux/faux-1"), write: false }],
+      modes: ["full-access"],
+      maxNodes: 3,
+      budget: NO_LIMIT_BUDGET,
+    },
+    callSites: [],
+    status,
+    runOnOne: false,
+    budget: NO_LIMIT_BUDGET,
+    phases: [Title.make("Look")],
+    nodes,
+    spent: {
+      tokens: nodes.length * 100,
+      listMicros: 0,
+      unpricedTokens: 0,
+    },
+    softLineCrossed: false,
+    hardLineCrossed: false,
+    decider: Option.none(),
+    declineReason: Option.none(),
+    proposedAt: DateTime.makeUnsafe(0),
+    startedAt: Option.none(),
+    endedAt: Option.none(),
+  });
+
+const STEPS: ReadonlyArray<WorkflowStep> = [
+  stepOf("wf-t1", "Survey", "running", [
+    nodeOf("wf-t1.n1", "North bed", "done", Option.some("wf-t1.c1")),
+    nodeOf("wf-t1.n2", "South bed", "running", Option.some("wf-t1.c2")),
+  ]),
+  stepOf("wf-t9", "Tidy", "proposed", []),
+];
+
+const SURVEY_TEXT = [
+  "wf-t1 Survey: running, 2 nodes (1 live), 200 tokens spent. Phases: Look (running).",
+  "  - wf-t1.n1 North bed: done (thread wf-t1.c1)",
+  "  - wf-t1.n2 South bed: running (thread wf-t1.c2)",
+].join("\n");
+
+const TIDY_TEXT =
+  "wf-t9 Tidy: proposed, 0 nodes (0 live), 0 tokens spent. Phases: Look (pending).";
+
+const statusResults = Effect.fnUntraced(function* (
+  role: ThreadRole,
+  steps: ReadonlyArray<WorkflowStep>,
+  reply: AssistantMessage
+) {
+  const asked: Array<ThreadId> = [];
+  const kit = yield* startKit({
+    proposer: Layer.succeed(
+      WorkflowProposer,
+      WorkflowProposer.of({
+        propose: () => Effect.void,
+        status: (threadId) =>
+          Effect.sync(() => {
+            asked.push(threadId);
+
+            return steps;
+          }),
+      })
+    ),
+  });
+  const { pi } = yield* kit.current;
+
+  yield* pi.createConversation(roleSpec(STATUS_THREAD, kit.dir, role));
+  kit.faux.setResponses([reply, textTurn("Read.")]);
+  yield* submit(pi, STATUS_THREAD, "req_status", "How are the workflows?");
+  yield* pi.waitForIdle(STATUS_THREAD);
+
+  return {
+    asked,
+    results: resultsOf(yield* pi.readEntries(STATUS_THREAD)),
+  };
+});
+
+describe("workflow_status", () => {
+  it.effect(
+    "lists every workflow of the caller's thread with its phases and nodes",
+    () =>
+      Effect.gen(function* () {
+        const seen = yield* statusResults(
+          "project",
+          STEPS,
+          toolTurn([[WORKFLOW_STATUS_TOOL, {}]])
+        );
+
+        assert.deepStrictEqual(seen, {
+          asked: [STATUS_THREAD],
+          results: [
+            {
+              name: WORKFLOW_STATUS_TOOL,
+              text: `${SURVEY_TEXT}\n\n${TIDY_TEXT}`,
+              isError: false,
+            },
+          ],
+        });
+      }).pipe(Effect.scoped),
+    PLAN_LIMIT
+  );
+
+  it.effect(
+    "shows one workflow by its id, refuses an id the thread lacks, and says when there are none",
+    () =>
+      Effect.gen(function* () {
+        const one = yield* statusResults(
+          "scratch",
+          STEPS,
+          toolTurn([[WORKFLOW_STATUS_TOOL, { workflow_id: " wf-t9 " }]])
+        );
+        const unknown = yield* statusResults(
+          "project",
+          STEPS,
+          toolTurn([[WORKFLOW_STATUS_TOOL, { workflow_id: "wf-t2" }]])
+        );
+        const none = yield* statusResults(
+          "project",
+          [],
+          toolTurn([[WORKFLOW_STATUS_TOOL, {}]])
+        );
+
+        assert.deepStrictEqual(
+          [one.results, unknown.results, none.results],
+          [
+            [{ name: WORKFLOW_STATUS_TOOL, text: TIDY_TEXT, isError: false }],
+            [
+              {
+                name: WORKFLOW_STATUS_TOOL,
+                text: "This thread has no workflow wf-t2. Call workflow_status without an id to list them.",
+                isError: true,
+              },
+            ],
+            [
+              {
+                name: WORKFLOW_STATUS_TOOL,
+                text: "This thread has no workflows.",
+                isError: false,
+              },
+            ],
+          ]
+        );
+      }).pipe(Effect.scoped),
+    PLAN_LIMIT
+  );
+
+  it.effect(
+    "refuses a subagent's call from code mode without reading the workflows",
+    () =>
+      Effect.gen(function* () {
+        const seen = yield* statusResults(
+          "subagent",
+          STEPS,
+          toolTurn([
+            [
+              CODEMODE_TOOL,
+              { code: `return await tools.${WORKFLOW_STATUS_TOOL}({});` },
+            ],
+          ])
+        );
+
+        assert.deepStrictEqual(seen.asked, []);
+        assert.strictEqual(seen.results[0]?.name, CODEMODE_TOOL);
+        assert.include(
+          seen.results[0]?.text,
+          DELEGATING_REFUSED_TEXT(WORKFLOW_STATUS_TOOL, "subagent")
+        );
+      }).pipe(Effect.scoped),
+    PLAN_LIMIT
+  );
+});
+
+const cutOff = (code: string) =>
+  scriptEndOf({
+    output: [],
+    isError: true,
+    diagnostics: [
+      { severity: "warn", code: "truncated", message: "Output truncated" },
+      { severity: "error", code, message: `Tool codemode ${code}` },
+    ],
+  });
+
+describe("the end of a gated workflow script", () => {
+  it("finishes a script that returned, fails one that threw, and stops one the harness cut off", () => {
+    assert.deepStrictEqual(
+      [
+        scriptEndOf({ output: [{ type: "text", text: "{}" }] }),
+        scriptEndOf({
+          output: [{ type: "text", text: "Error: boom" }],
+          isError: true,
+        }),
+        cutOff("aborted"),
+        cutOff("interrupted"),
+        cutOff("abandoned"),
+        cutOff("restart_limit"),
+      ],
+      ["finished", "failed", "stopped", "stopped", "stopped", "stopped"]
+    );
+  });
 });

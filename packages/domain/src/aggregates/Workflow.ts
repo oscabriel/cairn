@@ -57,6 +57,8 @@ export const WorkflowPartialReason = Schema.Literals([
   "replay_diverged",
 ]);
 
+export type WorkflowPartialReason = typeof WorkflowPartialReason.Type;
+
 export const NodeReport = Schema.Literals([
   "running",
   "held",

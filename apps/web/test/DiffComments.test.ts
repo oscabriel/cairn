@@ -17,6 +17,10 @@ import {
   rangeLabel,
 } from "../src/features/thread/changes/DiffComments.ts";
 import { parseFilePatch } from "../src/features/thread/changes/DiffView.ts";
+import {
+  ChangeReviewComments,
+  ReviewComments,
+} from "../src/features/thread/changes/ReviewComments.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
@@ -116,6 +120,7 @@ const brainLayer = Effect.fn("DiffComments.brainLayer")(function* (
 
   return Layer.mergeAll(
     PutInComposer.layer,
+    ChangeReviewComments.layer,
     ChangesQuery.layer,
     FilePatchQuery.layer,
     ReviewQuery.layer,
@@ -124,6 +129,7 @@ const brainLayer = Effect.fn("DiffComments.brainLayer")(function* (
     CairnUi.ChangedFilesView.toLayer(() => Stream.fromQueue(checkpoints)),
     Layer.succeed(DiffLayoutSetting, Stream.make(layout))
   ).pipe(
+    Layer.provideMerge(ReviewComments.layer),
     Layer.provideMerge(ComposerInbox.layer),
     Layer.provideMerge(Query.layer()),
     Layer.provideMerge(
@@ -225,6 +231,19 @@ const withPanel = <A, E, R>(
     ).pipe(Effect.provide(layer));
   });
 
+const reopened = <A, E, R>(body: (play: PanelPlay) => Effect.Effect<A, E, R>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const play = yield* panelPlay(true);
+
+      yield* play
+        .expect(inFile("shed/tools.txt", Locator.text("wire")))
+        .toExist();
+
+      return yield* body(play);
+    })
+  );
+
 const insertOf = (text: string): ComposerInsert => ({
   text,
   attachments: [],
@@ -295,6 +314,49 @@ describe("comments on diff lines", () => {
             .toBeAbsent();
         })
       )
+  );
+
+  it.effect(
+    "keeps comments not yet sent while the panel is closed and opened again, as a tab switch does",
+    () =>
+      Effect.gen(function* () {
+        const layer = yield* brainLayer("unified");
+        yield* Effect.gen(function* () {
+          yield* reopened((play) =>
+            Effect.gen(function* () {
+              yield* comment(
+                play,
+                "beds/south.ts",
+                "line +3",
+                Option.some("line +5"),
+                "lines +3 to +5",
+                "Keep the hoe by the shed door."
+              );
+              yield* play.expect(tray).toHaveText(/1 comment/u);
+            })
+          );
+          yield* reopened((play) =>
+            Effect.gen(function* () {
+              yield* play.expect(tray).toHaveText(/1 comment/u);
+              yield* play
+                .expect(
+                  inFile(
+                    "beds/south.ts",
+                    Locator.attr("data-slot", "diff-comment")
+                  )
+                )
+                .toHaveText(/Keep the hoe by the shed door\./u);
+              yield* play.click(button("Send comments"));
+            })
+          );
+
+          assert.deepStrictEqual(yield* sentInsert(), [
+            insertOf(`**Review comments**\n\n${SOUTH_SECTION}`),
+          ]);
+
+          yield* reopened((play) => play.expect(tray).toBeAbsent());
+        }).pipe(Effect.provide(layer));
+      })
   );
 
   it.effect(
@@ -485,7 +547,7 @@ describe("comments on diff lines", () => {
   );
 
   it.effect(
-    "comments on a line of the split layout, and keeps the tray and the field usable at phone width",
+    "comments on a line of the split layout, with line numbers a finger can hit, and keeps the tray and the field usable at phone width",
     () =>
       withPanel("split", true, (play) =>
         Effect.gen(function* () {
@@ -494,6 +556,12 @@ describe("comments on diff lines", () => {
             .expect(Locator.attr("data-slot", "diff-split-row"))
             .toExist();
 
+          yield* play
+            .expect(lineButton("shed/tools.txt", "line -2"))
+            .toHaveAttribute(
+              "class",
+              hasClass("pointer-coarse:min-h-(--hit-target)")
+            );
           yield* play.click(lineButton("shed/tools.txt", "line -2"));
           yield* play.fire(
             lineButton("shed/tools.txt", "line +2"),

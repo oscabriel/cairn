@@ -11,6 +11,7 @@ import {
   FOCUS_RING,
   FOCUS_RING_INSET,
   FONT_UI,
+  HIT_HEIGHT,
   TOUCH_INPUT_TEXT,
   TYPE,
 } from "../../../kit/Classes.ts";
@@ -462,7 +463,8 @@ const lineNumber = (
     })
     .class(
       shape,
-      "cursor-pointer hover:text-ink-1 aria-pressed:text-ink-1",
+      "cursor-pointer hover:text-ink-1 aria-pressed:text-ink-1 pointer-coarse:flex pointer-coarse:items-start pointer-coarse:justify-end",
+      HIT_HEIGHT,
       FOCUS_RING_INSET
     )
     .on("click", ({ shift }) =>

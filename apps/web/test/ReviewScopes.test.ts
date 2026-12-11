@@ -7,7 +7,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import type { DiffLayout } from "../src/domain/ClientSettings.ts";
-import { ComposerInbox, PutInComposer } from "../src/domain/ComposerInbox.ts";
+import { ComposerInbox } from "../src/domain/ComposerInbox.ts";
 import {
   ChangesRoom,
   DiffLayoutSetting,
@@ -22,6 +22,10 @@ import {
 } from "../src/features/thread/changes/ChangesPanel.ts";
 import { pairedLines } from "../src/features/thread/changes/DiffView.ts";
 import type { PatchLineKind } from "../src/features/thread/changes/DiffView.ts";
+import {
+  ChangeReviewComments,
+  ReviewComments,
+} from "../src/features/thread/changes/ReviewComments.ts";
 import { SettingsPageNoDeps } from "../src/pages/SettingsPage.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
@@ -186,7 +190,10 @@ const brainLayer = Effect.fn("ReviewScopes.brainLayer")(function* (
   attic.routes.push(reviewRoute(attic.token, review));
 
   return Layer.mergeAll(
-    PutInComposer.layer.pipe(Layer.provide(ComposerInbox.layer)),
+    ChangeReviewComments.layer.pipe(
+      Layer.provideMerge(ReviewComments.layer),
+      Layer.provide(ComposerInbox.layer)
+    ),
     ChangesQuery.layer,
     FilePatchQuery.layer,
     ReviewQuery.layer,

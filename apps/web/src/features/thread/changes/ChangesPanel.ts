@@ -7,10 +7,6 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { DiffLayout } from "../../../domain/ClientSettings.ts";
-import {
-  PutInComposer,
-  threadComposerScope,
-} from "../../../domain/ComposerInbox.ts";
 import { buttonClass } from "../../../kit/Button.ts";
 import {
   classNames,
@@ -51,18 +47,16 @@ import {
   DiffLayoutSetting,
   shownLayout,
 } from "./ChangesLayout.ts";
-import {
-  CommentDraft,
-  commentId,
-  DiffComment,
-  reviewInsert,
-  withComment,
-  withoutComment,
-} from "./DiffComments.ts";
+import { CommentDraft, commentId, DiffComment } from "./DiffComments.ts";
 import { diffTreeOf, diffTreeRows, statOf, totalStatOf } from "./DiffTree.ts";
 import type { DiffStat, DiffTreeNode } from "./DiffTree.ts";
 import { changesFailureText, DiffView } from "./DiffView.ts";
 import type { PatchSource } from "./DiffView.ts";
+import {
+  ChangeReviewComments,
+  ReviewChange,
+  ReviewComments,
+} from "./ReviewComments.ts";
 
 export const ChangesScope = UiSchema.TaggedEnum({
   LastRun: {},
@@ -123,6 +117,7 @@ export const ChangesPanelMessage = UiSchema.TaggedEnum({
   },
   RemovedComment: { id: Schema.String },
   ClickedSendComments: {},
+  GotComments: { comments: Schema.Array(DiffComment) },
 });
 
 export type ChangesPanelMessage = typeof ChangesPanelMessage.Type;
@@ -291,6 +286,19 @@ const diffLayoutChanges = Subscription.make(
     })
   )
 );
+
+const reviewComments = (threadId: ThreadId) =>
+  Subscription.make("review-comments", threadId, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const review = yield* ReviewComments;
+
+        return review.comments(ThreadId.make(held));
+      })
+    ).pipe(
+      Stream.map((comments) => ChangesPanelMessage.GotComments({ comments }))
+    )
+  );
 
 const focusRequests = (focus: Option.Option<ChangesFocus>) =>
   Option.match(focus, {
@@ -1309,29 +1317,40 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
     ChangedLayout: ($, { layout }) => $.evolve({ layout: () => layout }),
     MeasuredRoom: ($, { roomy }) => $.evolve({ roomy: () => roomy }),
     Commented: ($, { draft, listing, path }) =>
-      $.evolve({
-        comments: (held) =>
-          withComment(held, {
-            id: commentId(listing, path, draft),
-            path,
-            listing,
-            ...draft,
+      $.run(
+        ChangeReviewComments.make({
+          threadId: $.props.threadId,
+          change: ReviewChange.Added({
+            comment: {
+              id: commentId(listing, path, draft),
+              path,
+              listing,
+              ...draft,
+            },
           }),
-      }),
+        })
+      ),
     RemovedComment: ($, { id }) =>
-      $.evolve({ comments: (held) => withoutComment(held, id) }),
+      $.run(
+        ChangeReviewComments.make({
+          threadId: $.props.threadId,
+          change: ReviewChange.Removed({ id }),
+        })
+      ),
     ClickedSendComments: ($) =>
       $.props.hasComposer && $.model.comments.length > 0
-        ? $.evolve({ comments: () => [] }).run(
-            PutInComposer.make({
-              scope: threadComposerScope($.props.threadId),
-              insert: reviewInsert($.model.comments),
+        ? $.run(
+            ChangeReviewComments.make({
+              threadId: $.props.threadId,
+              change: ReviewChange.Sent(),
             })
           )
         : $.model,
+    GotComments: ($, { comments }) => $.evolve({ comments: () => comments }),
   },
   subscriptions: ({ props }) => [
     diffLayoutChanges,
+    reviewComments(props.threadId),
     ...focusRequests(props.focus),
   ],
   view: (h, model) => {

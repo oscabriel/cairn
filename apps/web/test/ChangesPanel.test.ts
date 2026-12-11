@@ -5,7 +5,7 @@ import { Component, Query } from "effect/ui";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
-import { ComposerInbox, PutInComposer } from "../src/domain/ComposerInbox.ts";
+import { ComposerInbox } from "../src/domain/ComposerInbox.ts";
 import {
   ChangesPanelNoDeps,
   rangeOfScope,
@@ -17,6 +17,10 @@ import {
   totalStatOf,
 } from "../src/features/thread/changes/DiffTree.ts";
 import { parseFilePatch } from "../src/features/thread/changes/DiffView.ts";
+import {
+  ChangeReviewComments,
+  ReviewComments,
+} from "../src/features/thread/changes/ReviewComments.ts";
 import {
   PanelRequest,
   PanelTab,
@@ -210,7 +214,10 @@ const brainLayer = Effect.fn("ChangesPanel.brainLayer")(function* (
   attic.routes.push(changesRoute(attic.token, changes));
 
   return Layer.mergeAll(
-    PutInComposer.layer.pipe(Layer.provide(ComposerInbox.layer)),
+    ChangeReviewComments.layer.pipe(
+      Layer.provideMerge(ReviewComments.layer),
+      Layer.provide(ComposerInbox.layer)
+    ),
     ChangesQuery.layer,
     FilePatchQuery.layer,
     ReviewQuery.layer,

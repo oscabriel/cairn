@@ -9,6 +9,10 @@ import {
   UploadAttachment,
 } from "./features/thread/AttachmentQueue.ts";
 import {
+  ChangeReviewComments,
+  ReviewComments,
+} from "./features/thread/changes/ReviewComments.ts";
+import {
   PanelRequests,
   RequestPanel,
 } from "./features/thread/PanelRequests.ts";
@@ -109,11 +113,13 @@ export const appCommands = Layer.mergeAll(
   UploadAttachment.layer,
   ReleaseAttachments.layer,
   RequestPanel.layer,
-  PutInComposer.layer
+  PutInComposer.layer,
+  ChangeReviewComments.layer
 ).pipe(
   Layer.provideMerge(TranscriptQuery.layer),
   Layer.provideMerge(AttachmentQueue.layerNoDeps),
   Layer.provideMerge(PanelRequests.layer),
+  Layer.provideMerge(ReviewComments.layer),
   Layer.provideMerge(ComposerInbox.layer)
 );
 

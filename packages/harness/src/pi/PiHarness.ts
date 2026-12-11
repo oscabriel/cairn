@@ -1569,6 +1569,13 @@ export class PiHarness extends Context.Service<
           yield* Effect.logInfo("settlement wake joined").pipe(
             Effect.annotateLogs({
               event: "note.wake_joined",
+              threadId: delivery.threadId,
+              ...(delivery.note._tag === "Settlement"
+                ? {
+                    childThreadId: delivery.note.childThreadId,
+                    runId: delivery.note.runId,
+                  }
+                : {}),
               conversationId: handle.id,
               submissionId: admitted.id,
               placement: admitted.placement,

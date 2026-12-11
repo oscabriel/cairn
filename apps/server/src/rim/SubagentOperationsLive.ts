@@ -660,9 +660,13 @@ export const SubagentOperationsLive = Layer.effect(
     });
 
     const acknowledgeRead = Effect.fn("SubagentOperations.acknowledgeRead")(
-      function* (request: InspectSubagentRequest, child: ThreadRecord) {
+      function* (
+        request: InspectSubagentRequest,
+        child: ThreadRecord,
+        output: Option.Option<SubagentOutput>
+      ) {
         if (
-          !request.includeOutput ||
+          Option.isNone(output) ||
           !SETTLED_ACTIVITIES.has(child.run.activity) ||
           Option.isNone(child.run.runId)
         ) {
@@ -709,7 +713,7 @@ export const SubagentOperationsLive = Layer.effect(
           ? yield* outputOf(child, request.childThreadId)
           : Option.none();
 
-        yield* acknowledgeRead(request, child);
+        yield* acknowledgeRead(request, child, output);
 
         return {
           subagent: summaryOf(request.childThreadId, child, requests),

@@ -139,7 +139,7 @@ const answersOf = (entries: ReadonlyArray<EntryRecord>) =>
 
 describe("settlement wakes", () => {
   it.effect(
-    "join the run an earlier settlement started, so three siblings take one run",
+    "join the run an earlier settlement started while it takes a tool round, so three siblings take one run",
     () =>
       Effect.gen(function* () {
         const kit = yield* startKit();

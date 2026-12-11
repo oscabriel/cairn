@@ -49,6 +49,8 @@ const READ = "Read its report.";
 
 const REPORT = "The parser is fine.";
 
+const NO_REPORT = "It has no report or final message yet.";
+
 type Role = "project" | "subagent" | "other";
 
 interface Seen {
@@ -272,6 +274,99 @@ const bootWithProject = Effect.fnUntraced(function* (
   return { brain, token: device.token };
 });
 
+const readEarly = Effect.fnUntraced(function* (name: string, report: string) {
+  const threadId = ThreadId.make(`t-e2e-${name}`);
+  const { brain, token } = yield* bootWithProject(
+    `cairn-e2e-${name}-`,
+    ProjectId.make(`p-e2e-${name}`),
+    threadId
+  );
+  const log: Array<Seen> = [];
+  const childGo = Promise.withResolvers<undefined>();
+  const parentGo = Promise.withResolvers<undefined>();
+
+  yield* drive(brain, log, async (seen) => {
+    if (seen.role === "subagent") {
+      await childGo.promise;
+
+      return textTurn(report);
+    }
+
+    if (seen.role !== "project") {
+      return textTurn("Nothing was scripted for this request.");
+    }
+
+    if (answersTool(seen, SUBAGENT_STATUS_TOOL)) {
+      return textTurn(READ);
+    }
+
+    if (answersTool(seen, SUBAGENT_SPAWN_TOOL)) {
+      childGo.resolve(undefined);
+      await parentGo.promise;
+
+      return toolTurn([
+        [
+          SUBAGENT_STATUS_TOOL,
+          { thread_id: spawnedChildren(seen).at(-1) ?? "none" },
+        ],
+      ]);
+    }
+
+    if (lastUserText(seen).startsWith(SETTLED_NOTE)) {
+      return textTurn(WOKEN);
+    }
+
+    return toolTurn([
+      [
+        SUBAGENT_SPAWN_TOOL,
+        { title: "Read the parser", task: "Read the parser." },
+      ],
+    ]);
+  });
+
+  yield* ask(brain, token, threadId, "Start one subagent.");
+  yield* eventually(
+    "the settlement to wait behind the parent's turn",
+    queuedCount(brain, threadId),
+    (count) => count === 1
+  );
+
+  parentGo.resolve(undefined);
+
+  yield* eventually(
+    "the parent to finish its turn",
+    brain.pi.readEntries(threadId),
+    (entries) => repliesOf(entries).includes(READ)
+  );
+  yield* idle(brain, threadId);
+
+  const entries = yield* brain.pi.readEntries(threadId);
+  const statusResult = log
+    .filter((seen) => answersTool(seen, SUBAGENT_STATUS_TOOL))
+    .flatMap((seen) =>
+      seen.messages.flatMap((message) =>
+        message.role === "toolResult" &&
+        message.toolName === SUBAGENT_STATUS_TOOL
+          ? [textOf(message)]
+          : []
+      )
+    )
+    .at(0);
+  const notes = settlementNotesOf(entries);
+
+  return {
+    statusText: [REPORT, NO_REPORT].find((text) =>
+      (statusResult ?? "").includes(text)
+    ),
+    notes: notes.length,
+    noteSaysRead: notes.every((note) =>
+      note.text.includes("read this result with subagent_status")
+    ),
+    replies: repliesOf(entries),
+    queued: yield* queuedCount(brain, threadId),
+  };
+});
+
 describe("sibling settlements", () => {
   it.live(
     "three children that finish together while their parent works lead to one parent run that reads all three",
@@ -373,98 +468,30 @@ describe("sibling settlements", () => {
     "a parent that reads a settled child's report before its note arrives is not woken for it",
     () =>
       Effect.gen(function* () {
-        const threadId = ThreadId.make("t-e2e-read-early");
-        const { brain, token } = yield* bootWithProject(
-          "cairn-e2e-read-early-",
-          ProjectId.make("p-e2e-read-early"),
-          threadId
-        );
-        const log: Array<Seen> = [];
-        const childGo = Promise.withResolvers<undefined>();
-        const parentGo = Promise.withResolvers<undefined>();
+        const outcome = yield* readEarly("read-early", REPORT);
 
-        yield* drive(brain, log, async (seen) => {
-          if (seen.role === "subagent") {
-            await childGo.promise;
-
-            return textTurn(REPORT);
-          }
-
-          if (seen.role !== "project") {
-            return textTurn("Nothing was scripted for this request.");
-          }
-
-          if (answersTool(seen, SUBAGENT_STATUS_TOOL)) {
-            return textTurn(READ);
-          }
-
-          if (answersTool(seen, SUBAGENT_SPAWN_TOOL)) {
-            childGo.resolve(undefined);
-            await parentGo.promise;
-
-            return toolTurn([
-              [
-                SUBAGENT_STATUS_TOOL,
-                { thread_id: spawnedChildren(seen).at(-1) ?? "none" },
-              ],
-            ]);
-          }
-
-          if (lastUserText(seen).startsWith(SETTLED_NOTE)) {
-            return textTurn(WOKEN);
-          }
-
-          return toolTurn([
-            [
-              SUBAGENT_SPAWN_TOOL,
-              { title: "Read the parser", task: "Read the parser." },
-            ],
-          ]);
-        });
-
-        yield* ask(brain, token, threadId, "Start one subagent.");
-        yield* eventually(
-          "the settlement to wait behind the parent's turn",
-          queuedCount(brain, threadId),
-          (count) => count === 1
-        );
-
-        parentGo.resolve(undefined);
-
-        yield* eventually(
-          "the parent to finish its turn",
-          brain.pi.readEntries(threadId),
-          (entries) => repliesOf(entries).includes(READ)
-        );
-        yield* idle(brain, threadId);
-
-        const entries = yield* brain.pi.readEntries(threadId);
-        const statusResult = log
-          .filter((seen) => answersTool(seen, SUBAGENT_STATUS_TOOL))
-          .flatMap((seen) =>
-            seen.messages.flatMap((message) =>
-              message.role === "toolResult" &&
-              message.toolName === SUBAGENT_STATUS_TOOL
-                ? [textOf(message)]
-                : []
-            )
-          )
-          .at(0);
-        const notes = settlementNotesOf(entries);
-
-        expect({
-          statusRead: statusResult?.includes(REPORT),
-          notes: notes.length,
-          noteSaysRead: notes.every((note) =>
-            note.text.includes("read this result with subagent_status")
-          ),
-          replies: repliesOf(entries),
-          queued: yield* queuedCount(brain, threadId),
-        }).toStrictEqual({
-          statusRead: true,
+        expect(outcome).toStrictEqual({
+          statusText: REPORT,
           notes: 1,
           noteSaysRead: true,
           replies: [READ],
+          queued: 0,
+        });
+      }).pipe(Effect.scoped),
+    SIBLING_LIMIT
+  );
+
+  it.live(
+    "a parent that finds no report in a settled child's status is still woken by its note",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* readEarly("no-report", "");
+
+        expect(outcome).toStrictEqual({
+          statusText: NO_REPORT,
+          notes: 1,
+          noteSaysRead: false,
+          replies: [READ, WOKEN],
           queued: 0,
         });
       }).pipe(Effect.scoped),

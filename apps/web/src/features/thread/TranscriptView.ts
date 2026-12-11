@@ -75,6 +75,7 @@ export interface RowContext<Msg> {
   readonly onToggleWrap: (key: string) => Msg;
   readonly onCopy: (key: string, text: string) => Msg;
   readonly onReply: Option.Option<(text: string) => Msg>;
+  readonly rewind: Option.Option<RewindActions<Msg>>;
   readonly onOpenImages: (
     images: ReadonlyArray<ImageRef>,
     index: number
@@ -87,6 +88,12 @@ export interface RowContext<Msg> {
   readonly onOpenAttachment: (attachmentId: AttachmentId) => Msg;
   readonly onOpenHtmlRender: (render: HtmlRenderRef) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
+}
+
+export interface RewindActions<Msg> {
+  readonly busy: boolean;
+  readonly onEditFrom: (entryId: number) => Msg;
+  readonly onForkAfter: (entryId: number) => Msg;
 }
 
 export interface RowSlots<Msg, R> {
@@ -346,6 +353,29 @@ const foldToggle = <Msg>(
       expanded ? "Show less" : "Show more"
     );
 
+const rewindButton = <Msg>(
+  h: Html.H<Msg>,
+  busy: boolean,
+  label: string,
+  glyph: "Pencil" | "GitBranch",
+  message: Msg
+) =>
+  h.button
+    .attrs({
+      type: "button",
+      "aria-label": label,
+      title: label,
+      disabled: busy ? "" : undefined,
+      "data-slot": "rewind",
+    })
+    .class(
+      QUIET_BUTTON,
+      "disabled:cursor-default disabled:opacity-50",
+      TYPE.micro
+    )
+    .on("click", message)
+    .children(Icon(h, glyph, "small"));
+
 const userRow = <Msg, R>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "User" }>,
@@ -395,7 +425,18 @@ const userRow = <Msg, R>(
           tall && foldToggle(h, context, row.key, expanded),
           timestampView(h, context, row.timestampMs),
           row.text !== "" &&
-            copyButton(h, context, `copy:${row.key}`, row.text, "Copy message")
+            copyButton(h, context, `copy:${row.key}`, row.text, "Copy message"),
+          Option.match(context.rewind, {
+            onNone: () => null,
+            onSome: (rewind) =>
+              rewindButton(
+                h,
+                rewind.busy,
+                "Edit from here",
+                "Pencil",
+                rewind.onEditFrom(row.entryId)
+              ),
+          })
         )
     );
 };
@@ -532,7 +573,18 @@ const assistantMeta = <Msg>(
               .on("click", onReply(row.text))
               .children(Icon(h, "CornerUpLeft", "small")),
         }),
-      copyButton(h, context, `copy:${row.key}`, row.text, "Copy response")
+      copyButton(h, context, `copy:${row.key}`, row.text, "Copy response"),
+      Option.match(context.rewind, {
+        onNone: () => null,
+        onSome: (rewind) =>
+          rewindButton(
+            h,
+            rewind.busy,
+            "Fork from this response",
+            "GitBranch",
+            rewind.onForkAfter(row.entryId)
+          ),
+      })
     );
 
 const STOP_BADGE: Readonly<Record<string, string>> = {
@@ -1567,7 +1619,19 @@ const folderRevision = <Msg>(context: RowContext<Msg>): string =>
 export const rowRevision = <Msg>(
   row: TimelineRow,
   context: RowContext<Msg>
-): string => `${folderRevision(context)}|${contentRevision(row, context)}`;
+): string =>
+  `${folderRevision(context)}|${rewindRevision(row, context)}|${contentRevision(row, context)}`;
+
+const rewindRevision = <Msg>(
+  row: TimelineRow,
+  context: RowContext<Msg>
+): string =>
+  row._tag === "User" || (row._tag === "Assistant" && row.isTerminal)
+    ? Option.match(context.rewind, {
+        onNone: () => "-",
+        onSome: (rewind) => (rewind.busy ? "b" : "r"),
+      })
+    : "";
 
 const contentRevision = <Msg>(
   row: TimelineRow,

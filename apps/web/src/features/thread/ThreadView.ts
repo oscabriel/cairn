@@ -3,7 +3,10 @@ import type {
   CheckpointTurn,
 } from "@cairn/domain/aggregates/Checkpoint";
 import { couldNotStart } from "@cairn/domain/aggregates/Thread";
-import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
+import type {
+  ThreadRecord,
+  ConversationEntryId,
+} from "@cairn/domain/aggregates/Thread";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFrameHeight,
@@ -12,6 +15,7 @@ import {
 import { AttachmentId, BRAIN_KEY, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { AttachmentRef, ModelSpec, Title } from "@cairn/domain/Types";
 import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
+import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import type {
   ApprovalLine,
@@ -25,6 +29,7 @@ import {
   Function,
   Match,
   Option,
+  Result,
   Schedule,
   Schema,
   Stream,
@@ -44,6 +49,7 @@ import {
   replyQuote,
   threadComposerScope,
 } from "../../domain/ComposerInbox.ts";
+import { Draft } from "../../domain/DraftStore.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
@@ -52,7 +58,7 @@ import {
   LoadEarlierTranscript,
 } from "../../queries/BrainCommands.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { CopyText, MintId } from "../../queries/ClientCommands.ts";
+import { CarryDraft, CopyText, MintId } from "../../queries/ClientCommands.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import { hasEarlier } from "../../queries/TranscriptState.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
@@ -83,6 +89,14 @@ import {
   checkpointsOf,
 } from "./changes/ChangedFilesCard.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
+import {
+  canRewindThread,
+  carriedPromptOf,
+  forkEntryOf,
+  Rewind,
+  REWIND_WHILE_WORKING,
+  rewindSheet,
+} from "./EditFromHere.ts";
 import { FileTarget } from "./FileLinks.ts";
 import { htmlRenderDialogView, HtmlRenderView } from "./HtmlRenderDialog.ts";
 import { htmlRenderFrame } from "./HtmlRenderFrame.ts";
@@ -153,7 +167,7 @@ import {
   rowSlots,
   timelineRowView,
 } from "./TranscriptView.ts";
-import type { RowContext } from "./TranscriptView.ts";
+import type { RewindActions, RowContext } from "./TranscriptView.ts";
 
 export const ThreadPanel = Schema.Literals(["none", "work", "goal"]);
 
@@ -170,8 +184,13 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   MintedRefresh: {
     threadId: Schema.String,
     fallback: Schema.Option(ModelSpec),
+    rewind: Schema.Option(Rewind),
   },
-  Refreshed: { threadId: ThreadId },
+  Refreshed: { threadId: ThreadId, carry: Schema.Option(Draft) },
+  CarriedPrompt: { threadId: ThreadId },
+  AskedRewind: { rewind: Rewind },
+  CancelledRewind: {},
+  ConfirmedRewind: {},
   FailedRefresh: { reason: Schema.String },
   ClickedPanel: { panel: ThreadPanel },
   OpenedFile: { target: FileTarget },
@@ -260,6 +279,7 @@ const Keys = Schema.Array(Schema.String);
 export const ThreadViewModel = Schema.Struct({
   list: ListModel,
   confirmingRefresh: Schema.Boolean,
+  rewinding: Schema.Option(Rewind),
   error: Schema.Option(Schema.String),
   nowMs: Schema.Finite,
   visibility: ToolVisibility,
@@ -339,7 +359,9 @@ const ThreadViewDef = Html.component({
     settings: {
       query: CairnUi.SettingsView,
       args: ({ model }) =>
-        model.confirmingRefresh ? { key: BRAIN_KEY } : undefined,
+        model.confirmingRefresh || Option.isSome(model.rewinding)
+          ? { key: BRAIN_KEY }
+          : undefined,
     },
   },
 });
@@ -611,23 +633,71 @@ const revealed = (
         list: scrollToRow(model.list, match.rowKey),
       };
 
-const handleConfirmedRefresh = ThreadViewDef.update("ConfirmedRefresh", ($) => {
-  const fallback = AsyncResult.isSuccess($.queries.settings)
-    ? Option.flatMap($.queries.settings.value.state, resolveFallbackModel)
+const mintRefresh = (
+  settings: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<BrainSettings> },
+    unknown
+  >,
+  rewind: Option.Option<Rewind>
+) => {
+  const fallback = AsyncResult.isSuccess(settings)
+    ? Option.flatMap(settings.value.state, resolveFallbackModel)
     : Option.none();
 
-  return $.evolve({ confirmingRefresh: false, error: Option.none() }).run(
-    MintId.make({ prefix: "thread" }).pipe(
-      Command.map((threadId) =>
-        ThreadViewMessage.MintedRefresh({ threadId, fallback })
-      )
+  return MintId.make({ prefix: "thread" }).pipe(
+    Command.map((threadId) =>
+      ThreadViewMessage.MintedRefresh({ threadId, fallback, rewind })
     )
   );
-});
+};
+
+const handleConfirmedRefresh = ThreadViewDef.update("ConfirmedRefresh", ($) =>
+  $.evolve({ confirmingRefresh: false, error: Option.none() }).run(
+    mintRefresh($.queries.settings, Option.none())
+  )
+);
+
+const handleConfirmedRewind = ThreadViewDef.update("ConfirmedRewind", ($) =>
+  Option.match($.model.rewinding, {
+    onNone: () => $.model,
+    onSome: (rewind) =>
+      isWorking(threadOf($.queries.detail))
+        ? $.evolve({
+            rewinding: Option.none(),
+            error: Option.some(REWIND_WHILE_WORKING),
+          })
+        : $.evolve({ rewinding: Option.none(), error: Option.none() }).run(
+            mintRefresh($.queries.settings, Option.some(rewind))
+          ),
+  })
+);
+
+interface RewindPlan {
+  readonly forkFrom: Option.Option<{ readonly entryId: ConversationEntryId }>;
+  readonly carry: Option.Option<Draft>;
+}
+
+const rewindPlanOf = (
+  rewind: Option.Option<Rewind>,
+  transcript: Option.Option<TranscriptState>
+): Result.Result<RewindPlan, string> =>
+  Option.match(rewind, {
+    onNone: () =>
+      Result.succeed({ forkFrom: Option.none(), carry: Option.none() }),
+    onSome: (chosen) =>
+      Option.match(transcript, {
+        onNone: () => Result.fail("The transcript is not loaded yet."),
+        onSome: (state) =>
+          Result.map(forkEntryOf(chosen, state), (entryId) => ({
+            forkFrom: Option.map(entryId, (at) => ({ entryId: at })),
+            carry: carriedPromptOf(chosen, parsedOf(state.items)),
+          })),
+      }),
+  });
 
 const handleMintedRefresh = ThreadViewDef.update(
   "MintedRefresh",
-  ($, { threadId, fallback }) => {
+  ($, { threadId, fallback, rewind }) => {
     const thread = threadOf($.queries.detail);
 
     if (Option.isNone(thread)) {
@@ -636,6 +706,13 @@ const handleMintedRefresh = ThreadViewDef.update(
       });
     }
 
+    const plan = rewindPlanOf(rewind, transcriptOf($.queries.transcript));
+
+    if (Result.isFailure(plan)) {
+      return $.evolve({ error: Option.some(plan.failure) });
+    }
+
+    const { carry, forkFrom } = plan.success;
     const current = thread.value;
     const fresh = ThreadId.make(threadId);
     const model = Option.orElse(current.model, () => fallback);
@@ -658,11 +735,12 @@ const handleMintedRefresh = ThreadViewDef.update(
               warnPercent: current.budget.warnPercent,
             },
           },
-          forkFrom: Option.none(),
+          forkFrom,
         },
       }).pipe(
         Command.match({
-          onSuccess: () => ThreadViewMessage.Refreshed({ threadId: fresh }),
+          onSuccess: () =>
+            ThreadViewMessage.Refreshed({ threadId: fresh, carry }),
           onFailure: (failure) =>
             ThreadViewMessage.FailedRefresh({
               reason: commandFailureText(failure),
@@ -1114,7 +1192,8 @@ const rowContext = (
   activeMatch: Option.Option<string>,
   folder: Option.Option<string>,
   sidebar: Option.Option<ShellSidebar>,
-  quotable: boolean
+  quotable: boolean,
+  rewind: Option.Option<RewindActions<ThreadViewMessage>>
 ): RowContext<ThreadViewMessage> => ({
   brainId: props.brainId,
   threadId: props.threadId,
@@ -1134,6 +1213,7 @@ const rowContext = (
   onReply: quotable
     ? Option.some((text) => ThreadViewMessage.ClickedReply({ text }))
     : Option.none(),
+  rewind,
   onOpenImages: (images, index) =>
     ThreadViewMessage.OpenedImages({
       images: images.map(({ entryId, index: at }) => ({ entryId, index: at })),
@@ -1286,7 +1366,8 @@ const transcriptBody = (
   folder: Option.Option<string>,
   sidebar: Option.Option<ShellSidebar>,
   quotable: boolean,
-  checkpoints: ReadonlyArray<CheckpointLine>
+  checkpoints: ReadonlyArray<CheckpointLine>,
+  rewind: Option.Option<RewindActions<ThreadViewMessage>>
 ) => {
   const derived = derive(detail, value, model, false);
   const rows = withChangedFiles(derived.rows, checkpoints);
@@ -1304,7 +1385,8 @@ const transcriptBody = (
     activeMatch,
     folder,
     sidebar,
-    quotable
+    quotable,
+    rewind
   );
   const live = onScreenSlots(h, props);
   const quiet = offScreenSlots(h);
@@ -1475,6 +1557,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
   init: ({ props }) => ({
     list: listInit(`transcript-${props.threadId}`),
     confirmingRefresh: false,
+    rewinding: Option.none(),
     error: Option.none(),
     nowMs: 0,
     visibility: "showAll",
@@ -1512,8 +1595,28 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     CancelledRefresh: ($) => $.evolve({ confirmingRefresh: false }),
     ConfirmedRefresh: handleConfirmedRefresh,
     MintedRefresh: handleMintedRefresh,
-    Refreshed: ($, { threadId }) =>
+    Refreshed: ($, { carry, threadId }) =>
+      Option.match(carry, {
+        onNone: () => $.emit(ThreadViewEvents.Replaced({ threadId })),
+        onSome: (draft) =>
+          $.run(
+            CarryDraft.make({
+              from: threadComposerScope($.props.threadId),
+              to: threadComposerScope(threadId),
+              draft,
+            }).pipe(
+              Command.map(() => ThreadViewMessage.CarriedPrompt({ threadId }))
+            )
+          ),
+      }),
+    CarriedPrompt: ($, { threadId }) =>
       $.emit(ThreadViewEvents.Replaced({ threadId })),
+    AskedRewind: ($, { rewind }) =>
+      canRewindThread($.props.isProjectThread, threadOf($.queries.detail))
+        ? $.evolve({ rewinding: Option.some(rewind) })
+        : $.model,
+    CancelledRewind: ($) => $.evolve({ rewinding: Option.none() }),
+    ConfirmedRewind: handleConfirmedRewind,
     FailedRefresh: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ClickedPanel: ($, { panel }) =>
       panel === "none"
@@ -1766,7 +1869,23 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           folder,
           sidebar,
           hasComposer(thread),
-          checkpointsOf(h.queries.checkpoints)
+          checkpointsOf(h.queries.checkpoints),
+          canRewindThread(props.isProjectThread, thread)
+            ? Option.some({
+                busy:
+                  isWorking(thread) ||
+                  h.isRunning(MintId) ||
+                  h.isRunning(CairnUi.RefreshProjectThread),
+                onEditFrom: (entryId: number) =>
+                  ThreadViewMessage.AskedRewind({
+                    rewind: { kind: "editFrom", entryId },
+                  }),
+                onForkAfter: (entryId: number) =>
+                  ThreadViewMessage.AskedRewind({
+                    rewind: { kind: "forkAfter", entryId },
+                  }),
+              })
+            : Option.none()
         ),
     });
 
@@ -1878,6 +1997,19 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                 Failed: ({ reason }) =>
                   ThreadViewMessage.FailedSidePanel({ reason }),
               },
+            })
+          ),
+        h.div
+          .key("thread-rewind")
+          .class("contents")
+          .children(
+            rewindSheet(h, {
+              rewind: model.rewinding,
+              busy:
+                h.isRunning(MintId) ||
+                h.isRunning(CairnUi.RefreshProjectThread),
+              onCancel: ThreadViewMessage.CancelledRewind(),
+              onConfirm: ThreadViewMessage.ConfirmedRewind(),
             })
           ),
         h.div

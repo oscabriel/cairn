@@ -191,6 +191,7 @@ const press = (overrides: Partial<KeyPayload>): KeyPayload => ({
 const MODEL: ThreadViewModel = {
   list: listInit(LIST_ID),
   confirmingRefresh: false,
+  rewinding: Option.none(),
   error: Option.none(),
   nowMs: 0,
   visibility: "showAll",

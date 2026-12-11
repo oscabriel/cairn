@@ -2,10 +2,11 @@ import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import type { AttachmentRef } from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Fiber, Option, Stream } from "effect";
+import { Effect, Fiber, Option, Predicate, Stream } from "effect";
 import { Component, Subscription } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 
 import {
   ComposerInbox,
@@ -358,32 +359,57 @@ const threadProps = {
   projectRoot: Option.none(),
 } as const;
 
+const threadScene = (archived: boolean) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+
+    return s
+      .loaded("detail", detailOf(threadRecord({ archived })))
+      .loaded("goal", NO_GOAL)
+      .keepPending("sidebar")
+      .loaded(
+        "transcript",
+        applyEvent(emptyTranscript({ brainId: BRAIN_A, threadId: THREAD }), {
+          _tag: "Snapshot",
+          window: {
+            entriesOffset: 0,
+            activeEntries: ITEMS.length,
+            items: ITEMS,
+          },
+        })
+      )
+      .expectMount(ObserveList({ id: "transcript-thread-garden" }));
+  });
+
+const replyButton = HtmlLocator.role("button", {
+  name: "Reply to this response",
+});
+
+const nodesUnder = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
+  node,
+  ...(node.children ?? []).flatMap(nodesUnder),
+];
+
+const toolbarProps = (root: Locator.Node): ReadonlyArray<unknown> =>
+  nodesUnder(root).flatMap((node) =>
+    Predicate.hasProperty(node, "component") &&
+    node.component === SelectionToolbarNoDeps
+      ? [node.props]
+      : []
+  );
+
 describe("Reply on a response", () => {
   it.effect(
     "puts a blockquote of the response into this thread's composer",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+        const s = yield* threadScene(false);
 
-        s.loaded("detail", detailOf(threadRecord()))
-          .loaded("goal", NO_GOAL)
-          .keepPending("sidebar")
-          .loaded(
-            "transcript",
-            applyEvent(
-              emptyTranscript({ brainId: BRAIN_A, threadId: THREAD }),
-              {
-                _tag: "Snapshot",
-                window: {
-                  entriesOffset: 0,
-                  activeEntries: ITEMS.length,
-                  items: ITEMS,
-                },
-              }
-            )
-          )
-          .expectMount(ObserveList({ id: "transcript-thread-garden" }))
-          .click(HtmlLocator.role("button", { name: "Reply to this response" }))
+        assert.deepStrictEqual(toolbarProps(s.get(Locator.attr("data-slot", "thread-view"))), [
+          { threadId: THREAD, quotable: true },
+        ]);
+
+        s.click(replyButton)
           .expectExact(
             PutInComposer.make({
               scope: THREAD,
@@ -393,6 +419,22 @@ describe("Reply on a response", () => {
             })
           )
           .resolve(PutInComposer, Component.noop);
+      })
+  );
+
+  it.effect(
+    "is not offered on a read-only thread, whose selections can be copied but not quoted",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* threadScene(true);
+
+        s.expect(HtmlLocator.role("button", { name: "Copy response" }))
+          .toExist()
+          .expect(replyButton)
+          .toBeAbsent();
+        assert.deepStrictEqual(toolbarProps(s.get(Locator.attr("data-slot", "thread-view"))), [
+          { threadId: THREAD, quotable: false },
+        ]);
       })
   );
 });
@@ -422,6 +464,7 @@ describe("the selection toolbar", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(SelectionToolbarNoDeps, {
         threadId: THREAD,
+        quotable: true,
       });
 
       s.expect(toolbar)
@@ -455,6 +498,7 @@ describe("the selection toolbar", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(SelectionToolbarNoDeps, {
           threadId: THREAD,
+          quotable: true,
         });
         const shown = SelectionToolbarMessage.Selected({
           spot: spotOf("south fence"),
@@ -498,10 +542,31 @@ describe("the selection toolbar", () => {
       })
   );
 
+  it.effect("offers only Copy on a thread without a composer", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SelectionToolbarNoDeps, {
+        threadId: THREAD,
+        quotable: false,
+      });
+
+      s.subscription(
+        SELECTIONS,
+        SelectionToolbarMessage.Selected({ spot: spotOf("south fence") })
+      )
+        .expect(toolbar)
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Copy selection" }))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Quote in composer" }))
+        .toBeAbsent();
+    })
+  );
+
   it.effect("waits for a press to end before it shows", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(SelectionToolbarNoDeps, {
         threadId: THREAD,
+        quotable: true,
       });
 
       s.subscription(SELECTIONS, SelectionToolbarMessage.Pressed())

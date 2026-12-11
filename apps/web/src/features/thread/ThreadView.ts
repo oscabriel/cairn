@@ -1087,7 +1087,8 @@ const rowContext = (
   model: ThreadViewModel,
   activeMatch: Option.Option<string>,
   folder: Option.Option<string>,
-  sidebar: Option.Option<ShellSidebar>
+  sidebar: Option.Option<ShellSidebar>,
+  quotable: boolean
 ): RowContext<ThreadViewMessage> => ({
   brainId: props.brainId,
   threadId: props.threadId,
@@ -1104,7 +1105,9 @@ const rowContext = (
   onToggleMessage: (key) => ThreadViewMessage.ToggledMessage({ key }),
   onToggleWrap: (key) => ThreadViewMessage.ToggledWrap({ key }),
   onCopy: (key, text) => ThreadViewMessage.ClickedCopy({ key, text }),
-  onReply: (text) => ThreadViewMessage.ClickedReply({ text }),
+  onReply: quotable
+    ? Option.some((text) => ThreadViewMessage.ClickedReply({ text }))
+    : Option.none(),
   onOpenImages: (images, index) =>
     ThreadViewMessage.OpenedImages({
       images: images.map(({ entryId, index: at }) => ({ entryId, index: at })),
@@ -1251,7 +1254,8 @@ const transcriptBody = (
   value: TranscriptState,
   detail: Option.Option<ThreadDetail>,
   folder: Option.Option<string>,
-  sidebar: Option.Option<ShellSidebar>
+  sidebar: Option.Option<ShellSidebar>,
+  quotable: boolean
 ) => {
   const { rows } = derive(detail, value, model, false);
   const matches = model.findOpen
@@ -1261,7 +1265,14 @@ const transcriptBody = (
     Option.fromUndefinedOr(matches[model.findIndex]),
     (match) => match.rowKey
   );
-  const context = rowContext(props, model, activeMatch, folder, sidebar);
+  const context = rowContext(
+    props,
+    model,
+    activeMatch,
+    folder,
+    sidebar,
+    quotable
+  );
   const live = onScreenSlots(h, props);
   const quiet = offScreenSlots(h);
 
@@ -1317,6 +1328,9 @@ const transcriptBody = (
     rows.length > 0 && !isFollowingEnd(model.list) && scrollPill(h)
   );
 };
+
+const hasComposer = (thread: Option.Option<ThreadRecord>): boolean =>
+  Option.exists(thread, (shown) => !shown.archived);
 
 const footerOf = (
   h: Html.H<ThreadViewMessage>,
@@ -1710,7 +1724,16 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           .class("flex-1 px-(--space-4) py-(--space-6) text-tone-failed")
           .children("The transcript could not be opened."),
       onSuccess: ({ value }) =>
-        transcriptBody(h, props, model, value, detail, folder, sidebar),
+        transcriptBody(
+          h,
+          props,
+          model,
+          value,
+          detail,
+          folder,
+          sidebar,
+          hasComposer(thread)
+        ),
     });
 
     return h.div
@@ -1789,7 +1812,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .children(
                 SelectionToolbarNoDeps(h, {
                   key: props.threadId,
-                  props: { threadId: props.threadId },
+                  props: {
+                    threadId: props.threadId,
+                    quotable: hasComposer(thread),
+                  },
                 })
               )
           ),

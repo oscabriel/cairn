@@ -318,7 +318,10 @@ export const toolbarPlace = (spot: SelectionSpot): ToolbarPlace => {
   };
 };
 
-export const SelectionToolbarProps = Schema.Struct({ threadId: ThreadId });
+export const SelectionToolbarProps = Schema.Struct({
+  threadId: ThreadId,
+  quotable: Schema.Boolean,
+});
 
 export const SelectionToolbarModel = Schema.Struct({
   shown: Schema.Option(SelectionSpot),
@@ -483,12 +486,13 @@ export const SelectionToolbarNoDeps = SelectionToolbarDef.make({
               preventDefault: true,
             })
             .children(
-              actionButton(
-                h,
-                "Quote in composer",
-                SelectionToolbarMessage.ClickedQuote(),
-                [Icon(h, "CornerUpLeft", "small"), "Quote"]
-              ),
+              h.props.quotable &&
+                actionButton(
+                  h,
+                  "Quote in composer",
+                  SelectionToolbarMessage.ClickedQuote(),
+                  [Icon(h, "CornerUpLeft", "small"), "Quote"]
+                ),
               actionButton(
                 h,
                 model.copied ? "Copied" : "Copy selection",

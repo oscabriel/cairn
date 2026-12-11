@@ -94,7 +94,7 @@ _Avoid_: session, chat
 
 **Way back**: The "Subagent of <parent>" link at the top of a child's transcript, back to the parent thread.
 
-**Parent banner**: The line above a thread's composer while one of its subagents asks the user, in the rows' own words ("Subagent · Approval", "2 subagents · Waiting for Go"); it names each asking child and its Open opens the first. It hides while the thread asks the user itself.
+**Parent banner**: The cards above a thread's transcript while its subagents ask the user: each child's request in full, under "From <child's title>" with an Open thread button, answered from the parent with the same choices the child's own thread shows. The answer goes to the child's approval in the child's thread, and a failed answer says so and leaves the choices to press again. The cards scroll inside a region at most half the screen tall. A child's tool approvals come here, never to the parent's model.
 
 **Work panel**: The panel a thread in a tree opens from its chat header: its parent chain, its children with their states (live ones with Stop, the word beside the composer's Stop glyph, whose first press asks "Stop?" in place since nothing undoes a stop, a question that lets go after five seconds or at any other press in the panel; resting ones under "Previous", folded, six then twelve more at a time; a resting subagent, failed and stopped ones included, offers Archive, which asks "Archive?" with Keep and Archive now, and an archived child stays listed with the word Archived), a subagent's own steps, and the thread's workflows from the steps panel's data, with Stop on the whole workflow while it may run nodes and on each live node of a running one. A column beside the chat column from 1,024 px, which leaves the chat in use; below, a modal sheet (a dialog).
 
@@ -114,7 +114,7 @@ _Avoid_: session, chat
 
 **File preview panel**: The panel a file link opens beside the chat (a column from 1,024 px; below, a sheet), in place of the work or goal panel: the path as breadcrumbs, copy actions (path, full path, `path:line`, contents), a wrap toggle, and the file. Source shows highlighted with line numbers and scrolls to the asked line; Markdown and CSV or TSV show rendered or as source, a Markdown file's own links opening in the panel; an image opens in the lightbox; a PDF or an HTML page loads from a signed asset URL, the page in a sandbox that runs scripts but never as Cairn's origin; a folder lists its entries to walk. It shows the first 1 MiB of a text file and says when a path is binary, missing or outside the thread's folder. Escape or Close closes it.
 
-**Asked its parent**: A subagent row's state while the child's question is with its parent's model, so the user is not asked yet and nothing above it lights. The child's own thread shows the question as a card headed Asked its parent, where the user may answer it at any time instead of waiting for the parent.
+**Asked its parent**: A subagent row's state while the child's question is with its parent's model, so the user is not asked yet and nothing above it lights. The child's own transcript shows the question as a card headed Asked its parent, where the user may answer it at any time instead of waiting for the parent. It is the same card when the question escalates, so what the user typed into it stays.
 
 **Subagent anchor**: The background task a parent owns for each child. It owns the child's conversation, so the parent's run is never held open by its children.
 
@@ -396,7 +396,7 @@ _Avoid_: revise (in prose; it is the decision's wire name), reject
 
 **Decider**: Who settled an approval record: the user, a parent thread answering its child's question, the permission mode, a workflow's envelope, a judge, expiry, or the system (a stop or boot). Every record past pending names one.
 
-**Escalate**: To pass a child's question up from its parent to the user, because the parent chose to, the parent was stopped or failed, the run that saw the question ended, the parent thread was archived or deleted, or 15 minutes passed after the child asked it with no answer (`QuestionTimeout`). The parent's `cairn.escalations` records each one and why. The user answers it in the child's thread, which the parent thread's banner opens, and the first answer, the user's or the parent's, settles the one record.
+**Escalate**: To pass a child's question up from its parent to the user, because the parent chose to, the parent was stopped or failed, the run that saw the question ended, the parent thread was archived or deleted, or 15 minutes passed after the child asked it with no answer (`QuestionTimeout`). The parent's `cairn.escalations` records each one and why. The user answers it in the child's thread or in the parent thread's banner, and the first answer, the user's or the parent's, settles the one record.
 
 _Avoid_: forward, bubble up
 

@@ -7,9 +7,10 @@ import { Function, Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
+import { TYPE, WEIGHT_MEDIUM } from "../../kit/Classes.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
+import { titleOr } from "../Describe.ts";
 import { ApprovalCardNoDeps, approvalTitle } from "./ApprovalCard.ts";
 import { detailOf } from "./ThreadDetailResult.ts";
 
@@ -39,33 +40,40 @@ const ThreadRequestsDef = Html.component({
   },
 });
 
+export interface DescendantAsk {
+  readonly line: ApprovalLine;
+  readonly childTitle: string;
+}
+
+const childTitleOf = (state: ThreadDetail, threadId: ThreadId): string =>
+  titleOr(
+    Option.flatMap(
+      Option.fromUndefinedOr(
+        state.children.find((child) => child.threadId === threadId)
+      ),
+      (child) => child.thread.title
+    ),
+    "A subagent"
+  );
+
 export const descendantAsksOf = (
   detail: Option.Option<ThreadDetail>,
   threadId: ThreadId
-): ReadonlyArray<ApprovalLine> =>
+): ReadonlyArray<DescendantAsk> =>
   Option.match(detail, {
-    onNone: (): ReadonlyArray<ApprovalLine> => [],
+    onNone: (): ReadonlyArray<DescendantAsk> => [],
     onSome: (state) =>
-      state.descendantRequests.filter(
-        (line) =>
-          line.approval.status === "pending" &&
-          line.approval.route === "user" &&
-          line.approval.threadId !== threadId
-      ),
-  });
-
-export const parentHeldQuestionsOf = (
-  detail: Option.Option<ThreadDetail>
-): ReadonlyArray<ApprovalLine> =>
-  Option.match(detail, {
-    onNone: (): ReadonlyArray<ApprovalLine> => [],
-    onSome: (state) =>
-      state.approvals.filter(
-        (line) =>
-          line.approval.status === "pending" &&
-          line.approval.kind === "question" &&
-          line.approval.route === "parent"
-      ),
+      state.descendantRequests
+        .filter(
+          (line) =>
+            line.approval.status === "pending" &&
+            line.approval.route === "user" &&
+            line.approval.threadId !== threadId
+        )
+        .map((line) => ({
+          line,
+          childTitle: childTitleOf(state, line.approval.threadId),
+        })),
   });
 
 export const requestCard = <Msg>(h: Html.H<Msg>, line: ApprovalLine) =>
@@ -87,6 +95,43 @@ export const requestCardPlaceholder = <Msg>(
     .class("rounded-(--radius-medium) border border-stroke-1 p-(--space-4)")
     .children(approvalTitle(line.approval));
 
+const askView = (h: Html.H<ThreadRequestsMessage>, ask: DescendantAsk) =>
+  h.section
+    .key(ask.line.approvalId)
+    .attrs({
+      "data-slot": "descendant-request",
+      "aria-label": `From ${ask.childTitle}`,
+    })
+    .class("flex flex-col gap-(--space-1)")
+    .children(
+      h.div
+        .class("flex min-w-0 items-center justify-between gap-(--space-2)")
+        .children(
+          h.p
+            .class("min-w-0 truncate text-ink-2", TYPE.small)
+            .children(
+              "From ",
+              h.span.class(WEIGHT_MEDIUM).children(ask.childTitle)
+            ),
+          Button(
+            h,
+            {
+              ...buttonDefaults<ThreadRequestsMessage>(),
+              variant: "ghost",
+              size: "small",
+              label: Option.some(`Open ${ask.childTitle}`),
+              onPress: Option.some(
+                ThreadRequestsMessage.ClickedAsk({
+                  threadId: ask.line.approval.threadId,
+                })
+              ),
+            },
+            ["Open thread"]
+          )
+        ),
+      requestCard(h, ask.line)
+    );
+
 export const ThreadRequestsNoDeps = ThreadRequestsDef.make({
   init: () => ({}),
   update: {
@@ -94,52 +139,27 @@ export const ThreadRequestsNoDeps = ThreadRequestsDef.make({
       $.emit(ThreadRequestsEvents.OpenedThread({ threadId })),
   },
   view: (h) => {
-    const detail = detailOf(h.queries.detail);
-    const asks = descendantAsksOf(detail, h.props.threadId);
-    const held = parentHeldQuestionsOf(detail);
+    const asks = descendantAsksOf(detailOf(h.queries.detail), h.props.threadId);
 
     return h.div.class("contents").children(
-      held.length > 0 &&
-        h.div
-          .class("max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain")
-          .children(
-            held.map((line) =>
-              h.div
-                .key(line.approvalId)
-                .class(
-                  "mx-auto w-full max-w-(--chat-content-max-width) px-(--space-5) pt-(--space-2) pb-(--space-2)"
-                )
-                .children(requestCard(h, line))
-            )
-          ),
       asks.length > 0 &&
-        h.div.class("px-(--space-4) pt-(--space-2)").children(
-          Banner(h, {
-            tone: "waiting",
-            mark: Option.some("needs"),
-            title:
+        h.div
+          .attrs({
+            "data-slot": "descendant-requests",
+            role: "region",
+            "aria-label":
               asks.length === 1
                 ? "A subagent is asking you"
                 : `${String(asks.length)} subagents are asking you`,
-            detail: Option.none(),
-            actions: asks.map((line) =>
-              Button(
-                h,
-                {
-                  ...buttonDefaults<ThreadRequestsMessage>(),
-                  variant: "secondary",
-                  size: "small",
-                  onPress: Option.some(
-                    ThreadRequestsMessage.ClickedAsk({
-                      threadId: line.approval.threadId,
-                    })
-                  ),
-                },
-                [approvalTitle(line.approval)]
-              )
-            ),
           })
-        )
+          .class("max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain")
+          .children(
+            h.div
+              .class(
+                "mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-(--space-3) px-(--space-5) pt-(--space-2) pb-(--space-2)"
+              )
+              .children(asks.map((ask) => askView(h, ask)))
+          )
     );
   },
 });

@@ -4,7 +4,7 @@ import type { DoneWhenCheck, HarnessNote } from "@cairn/domain/Ports";
 import type { RunFailureClass, RunOutcome } from "@cairn/domain/Types";
 import { AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
-import { Option, Schema } from "effect";
+import { DateTime, Option, Schema } from "effect";
 
 import type { Tone } from "../../kit/Tone.ts";
 import type { LiveRetry, LiveText } from "../../queries/TranscriptState.ts";
@@ -12,6 +12,8 @@ import type {
   LiveToolSlot,
   TranscriptItem,
 } from "../../queries/TranscriptWire.ts";
+import { answeredSearchText, answeredSummaryOf } from "./AnsweredRequest.ts";
+import type { AnsweredSummary } from "./AnsweredRequest.ts";
 import {
   editDiffStat,
   foldLabel,
@@ -44,7 +46,13 @@ export const ToolVisibility = Schema.Literals([
 
 export type ToolVisibility = typeof ToolVisibility.Type;
 
-export type WorkStatus = "pending" | "running" | "done" | "failed" | "stopped";
+export type WorkStatus =
+  | "pending"
+  | "running"
+  | "waiting"
+  | "done"
+  | "failed"
+  | "stopped";
 
 export interface ToolCallInfo {
   readonly callId: string;
@@ -202,6 +210,11 @@ export type TimelineRow =
     })
   | (RowBase & { readonly _tag: "Approval"; readonly line: ApprovalLine })
   | (RowBase & {
+      readonly _tag: "AnsweredRequest";
+      readonly line: ApprovalLine;
+      readonly summary: AnsweredSummary;
+    })
+  | (RowBase & {
       readonly _tag: "Outbox";
       readonly text: string;
       readonly attachments: ReadonlyArray<AttachmentRef>;
@@ -329,7 +342,29 @@ interface WorkInputs {
   readonly stopped: boolean;
   readonly live: LiveText;
   readonly childTitles: ChildTitles;
+  readonly gates: ReadonlyMap<string, string>;
 }
+
+const NO_GATES: ReadonlyMap<string, string> = new Map();
+
+const isPending = (line: ApprovalLine): boolean =>
+  line.approval.status === "pending";
+
+const gatesOf = (
+  approvals: ReadonlyArray<ApprovalLine>
+): ReadonlyMap<string, string> =>
+  new Map(
+    approvals.flatMap((line) =>
+      isPending(line) && line.approval.payload._tag === "tool_gate"
+        ? [
+            [
+              line.approval.payload.toolName,
+              line.approval.payload.summary,
+            ] as const,
+          ]
+        : []
+    )
+  );
 
 const childTitlesOf =
   (children: ReadonlyArray<SubagentChild>): ChildTitles =>
@@ -352,9 +387,14 @@ const toolWork = (
   const liveOutput = Option.fromUndefinedOr(
     inputs.live.toolOutput[part.callId]
   );
+  const gate = Option.fromUndefinedOr(inputs.gates.get(part.name));
   const status: WorkStatus = Option.match(result, {
     onSome: (shown) => (shown.isError ? "failed" : "done"),
     onNone: () => {
+      if (Option.isSome(gate)) {
+        return "waiting";
+      }
+
       if (inputs.active) {
         return liveSlot?.status === "pending" ? "pending" : "running";
       }
@@ -387,15 +427,19 @@ const toolWork = (
       truncated: shown.truncated,
     })),
     status,
-    summary: toolSummary(
-      part.name,
-      part.args,
-      settled,
-      status === "running",
-      inputs.childTitles
-    ),
+    summary:
+      status === "waiting"
+        ? `Waiting for approval: ${Option.getOrElse(gate, () => part.name)}`
+        : toolSummary(
+            part.name,
+            part.args,
+            settled,
+            status === "running",
+            inputs.childTitles
+          ),
     durationMs: Option.flatMap(result, (shown) => shown.durationMs),
-    diffStat: editDiffStat(part.name, part.args),
+    diffStat:
+      status === "waiting" ? Option.none() : editDiffStat(part.name, part.args),
     liveOutput,
   };
 };
@@ -549,7 +593,11 @@ const searchOfItem = (item: WorkItem): string =>
   ].join("\n");
 
 const latestOf = (item: WorkItem): number =>
-  item.status === "running" || item.status === "pending" ? 1 : 0;
+  item.status === "running" ||
+  item.status === "pending" ||
+  item.status === "waiting"
+    ? 1
+    : 0;
 
 const workRows = (
   items: ReadonlyArray<WorkItem>,
@@ -1063,12 +1111,18 @@ const placeAfterStep = (
     : [...rows.slice(0, anchor + 1), ...placed, ...rows.slice(anchor + 1)];
 };
 
+interface TurnPlacements {
+  readonly children: ReadonlyArray<SubagentChild>;
+  readonly answered: ReadonlyArray<TimelineRow>;
+}
+
 const turnRows = (
   turn: Turn,
   isLast: boolean,
-  children: ReadonlyArray<SubagentChild>,
+  placements: TurnPlacements,
   context: DeriveContext
 ): ReadonlyArray<TimelineRow> => {
+  const { children, answered } = placements;
   const active = isLast && isWorking(context.phase);
   const stoppedNow = isLast && context.phase === "stopped";
   const units = unitsOf(turn, {
@@ -1076,6 +1130,7 @@ const turnRows = (
     stopped: stoppedNow,
     live: context.live,
     childTitles: childTitlesOf(context.children),
+    gates: isLast ? gatesOf(context.approvals) : NO_GATES,
   });
   const items = units.flatMap((unit) =>
     unit._tag === "Work" ? [unit.item] : []
@@ -1095,6 +1150,7 @@ const turnRows = (
       ...head,
       ...placeAfterStep(unitRows(units, NO_KEY, NO_KEY, context), spawned),
       ...htmlRenderRows(items),
+      ...answered,
     ];
   }
 
@@ -1106,6 +1162,7 @@ const turnRows = (
       ...placeAfterStep(unitRows(units, terminalKey, NO_KEY, context), spawned),
       ...imagesRow(turn.key, items),
       ...htmlRenderRows(items),
+      ...answered,
       ...tail,
     ];
   }
@@ -1131,6 +1188,7 @@ const turnRows = (
     ...(open ? placeAfterStep(inner, spawned) : spawned),
     ...imagesRow(turn.key, items),
     ...htmlRenderRows(items),
+    ...answered,
     ...tail,
   ];
 };
@@ -1258,19 +1316,18 @@ const liveRows = (
   return rows;
 };
 
+const shownPending = (line: ApprovalLine): boolean =>
+  isPending(line) &&
+  (line.approval.route === "user" || line.approval.kind === "question");
+
 const approvalRows = (
   approvals: ReadonlyArray<ApprovalLine>
 ): ReadonlyArray<TimelineRow> =>
-  approvals
-    .filter(
-      (line) =>
-        line.approval.status === "pending" && line.approval.route === "user"
-    )
-    .map((line): TimelineRow => ({
-      ...base(`approval:${line.approvalId}`, ""),
-      _tag: "Approval",
-      line,
-    }));
+  approvals.filter(shownPending).map((line): TimelineRow => ({
+    ...base(`approval:${line.approvalId}`, ""),
+    _tag: "Approval",
+    line,
+  }));
 
 const sameAttachments = (
   shown: ReadonlyArray<AttachmentRef>,
@@ -1330,6 +1387,52 @@ const outboxRows = (
     sent: entry.state === "accepted",
   }));
 
+const answeredRow = (line: ApprovalLine): TimelineRow => {
+  const summary = answeredSummaryOf(line.approval);
+
+  return {
+    ...base(`answered:${line.approvalId}`, answeredSearchText(summary)),
+    _tag: "AnsweredRequest",
+    line,
+    summary,
+  };
+};
+
+const answeredByTurn = (
+  turns: ReadonlyArray<Turn>,
+  approvals: ReadonlyArray<ApprovalLine>
+): ReadonlyMap<number, ReadonlyArray<TimelineRow>> => {
+  const placed = new Map<number, Array<TimelineRow>>();
+  const starts = turns.map((turn) =>
+    Option.flatMap(turn.opener, (opener) => opener.timestampMs)
+  );
+  const leadless = turns[0] !== undefined && Option.isNone(turns[0].opener);
+  const settled = approvals
+    .filter((line) => !isPending(line))
+    .toSorted(
+      (left, right) =>
+        DateTime.toEpochMillis(left.approval.requestedAt) -
+        DateTime.toEpochMillis(right.approval.requestedAt)
+    );
+
+  for (const line of settled) {
+    const requestedAt = DateTime.toEpochMillis(line.approval.requestedAt);
+    const found = starts.findLastIndex((start) =>
+      Option.exists(start, (ms) => ms <= requestedAt)
+    );
+    const at = found === -1 && leadless ? 0 : found;
+
+    if (at !== -1) {
+      const rows = placed.get(at) ?? [];
+
+      rows.push(answeredRow(line));
+      placed.set(at, rows);
+    }
+  }
+
+  return placed;
+};
+
 export const deriveTimelineRows = (
   entries: ReadonlyArray<ParsedEntry>,
   context: DeriveContext
@@ -1337,8 +1440,17 @@ export const deriveTimelineRows = (
   const turns = turnsOf(entries);
   const lastTurn = turns.at(-1);
   const placed = childrenByTurn(turns, context.children);
+  const answered = answeredByTurn(turns, context.approvals);
   const rows = turns.flatMap((turn, index) =>
-    turnRows(turn, index === turns.length - 1, placed.get(index) ?? [], context)
+    turnRows(
+      turn,
+      index === turns.length - 1,
+      {
+        children: placed.get(index) ?? [],
+        answered: answered.get(index) ?? [],
+      },
+      context
+    )
   );
   const orphans =
     turns.length === 0 ? subagentRows("none", context.children, context) : [];

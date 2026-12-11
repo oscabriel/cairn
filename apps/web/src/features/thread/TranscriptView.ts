@@ -22,6 +22,7 @@ import { Icon, StatusGlyph } from "../../kit/Icons.ts";
 import type { StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
+import type { AnsweredOutcome } from "./AnsweredRequest.ts";
 import { chatMarkdown } from "./ChatMarkdown.ts";
 import type {
   FileLinkActions,
@@ -695,6 +696,7 @@ const turnFoldRow = <Msg>(
 const STATUS_MARK: Readonly<Record<WorkStatus, StatusMark>> = {
   pending: "todo",
   running: "busy",
+  waiting: "needs",
   done: "done",
   failed: "failed",
   stopped: "idle",
@@ -765,7 +767,9 @@ const workLine = <Msg>(
   const expandable = hasDetail(item);
   const ariaExpanded = expanded ? "true" : "false";
   const icon =
-    item.status === "running" || item.status === "failed"
+    item.status === "running" ||
+    item.status === "waiting" ||
+    item.status === "failed"
       ? StatusGlyph(h, STATUS_MARK[item.status], "small")
       : Icon(h, TOOL_ICON[item.kind], "small");
 
@@ -791,6 +795,7 @@ const workLine = <Msg>(
             FOCUS_RING
           ),
           item.status === "failed" && "text-tone-failed",
+          item.status === "waiting" && "text-tone-waiting",
           TYPE.small
         )
         .on("click", context.onToggleItem(item.key))
@@ -1250,6 +1255,62 @@ const approvalRow = <Msg, R>(
   slots: RowSlots<Msg, R>
 ) => h.div.class(ROW_GAP).children(slots.approval(row.line));
 
+const ANSWERED_MARK: Readonly<Record<AnsweredOutcome, StatusMark>> = {
+  accepted: "done",
+  declined: "failed",
+  lapsed: "idle",
+};
+
+const answeredRequestRow = <Msg>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "AnsweredRequest" }>
+) => {
+  const { summary } = row;
+
+  return h.div
+    .attrs({
+      "data-slot": "answered-request",
+      "data-kind": row.line.approval.kind,
+      "data-outcome": summary.outcome,
+      role: "group",
+      "aria-label": `${summary.kind}: ${summary.answer}`,
+    })
+    .class(ROW_GAP, TYPE.small)
+    .children(
+      h.div
+        .class(
+          "flex min-w-0 items-start gap-(--space-2) rounded-(--radius-small) border border-stroke-1 px-3 py-1.5"
+        )
+        .children(
+          StatusGlyph(h, ANSWERED_MARK[summary.outcome], "small"),
+          h.div.class("flex min-w-0 flex-1 flex-col gap-0.5").children(
+            h.p
+              .attr("data-slot", "answered-request-subject")
+              .class("min-w-0 break-words text-ink-3")
+              .children(
+                h.span.class(WEIGHT_MEDIUM).children(`${summary.kind} · `),
+                summary.subject
+              ),
+            h.p
+              .attr("data-slot", "answered-request-answer")
+              .class("min-w-0 whitespace-pre-wrap break-words text-ink-1")
+              .children(
+                summary.answer,
+                Option.isSome(summary.by) &&
+                  h.span
+                    .class("text-ink-3")
+                    .children(` · by ${summary.by.value}`)
+              ),
+            Option.isSome(summary.note) &&
+              h.p
+                .attr("data-slot", "answered-request-note")
+                .class("min-w-0 whitespace-pre-wrap break-words text-ink-3")
+                .children(summary.note.value)
+          )
+        )
+    );
+};
+
 const rowBody = <Msg, R>(
   h: Html.H<Msg>,
   row: TimelineRow,
@@ -1329,6 +1390,10 @@ const restRowBody = <Msg, R>(
     return outboxRow(h, row, context, slots);
   }
 
+  if (row._tag === "AnsweredRequest") {
+    return answeredRequestRow(h, row);
+  }
+
   return row._tag === "Approval" ? approvalRow(h, row, slots) : null;
 };
 
@@ -1374,6 +1439,7 @@ const ESTIMATE_BY_TAG: Readonly<Partial<Record<TimelineRow["_tag"], number>>> =
     ViewedImages: 120,
     Divider: 44,
     Approval: 260,
+    AnsweredRequest: 64,
   };
 
 export const estimatedRowHeight = (row: TimelineRow): number => {
@@ -1491,7 +1557,11 @@ const liveRevision = (row: TimelineRow): string => {
   }
 
   if (row._tag === "Approval") {
-    return row.line.approval.status;
+    return `${row.line.approval.status}:${row.line.approval.route}`;
+  }
+
+  if (row._tag === "AnsweredRequest") {
+    return `r:${row.line.approval.status}:${String(row.summary.answer.length)}`;
   }
 
   if (row._tag === "Outbox") {

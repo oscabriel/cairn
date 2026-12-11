@@ -42,8 +42,6 @@ const PARENT = ThreadId.make("thread-parent");
 
 const CHILD = ThreadId.make("thread-child");
 
-const SIBLING = ThreadId.make("thread-sibling");
-
 const threadProps = {
   brainId: BRAIN_A,
   threadId: THREAD,
@@ -189,53 +187,6 @@ describe("the run banner", () => {
 });
 
 describe("the thread's requests", () => {
-  it.effect(
-    "banners the subagents asking the user and opens the one picked",
-    () =>
-      Effect.gen(function* () {
-        const childAsk = toolGate("approval-child", { threadId: CHILD });
-        const ownAsk = toolGate("approval-own", { threadId: THREAD });
-        const answered = toolGate("approval-answered", {
-          threadId: CHILD,
-          status: "answered",
-        });
-        const parentRouted = toolGate("approval-parent", {
-          threadId: SIBLING,
-          route: "parent",
-        });
-        const s = yield* HtmlScene.make(ThreadRequestsNoDeps, {
-          threadId: THREAD,
-        });
-
-        s.loaded("detail", detailOf(threadRecord()))
-          .expect(banner)
-          .toBeAbsent()
-          .loaded(
-            "detail",
-            detailOf(threadRecord(), {
-              descendantRequests: [childAsk, ownAsk, answered, parentRouted],
-            })
-          )
-          .expect(HtmlLocator.role("status"))
-          .toHaveText("A subagent is asking you")
-          .expect(HtmlLocator.role("button"))
-          .toHaveCount(1)
-          .click(button("Allow a tool?"))
-          .emitted(ThreadRequestsEvents.OpenedThread({ threadId: CHILD }))
-          .loaded(
-            "detail",
-            detailOf(threadRecord(), {
-              descendantRequests: [
-                childAsk,
-                toolGate("approval-sibling", { threadId: SIBLING }),
-              ],
-            })
-          )
-          .expect(HtmlLocator.role("status"))
-          .toHaveText("2 subagents are asking you");
-      })
-  );
-
   const gate = toolGate("approval-gate", {
     threadId: CHILD,
     parentThreadId: Option.some(PARENT),

@@ -10,7 +10,9 @@ import {
   ApprovalCardNoDeps,
 } from "../src/features/thread/ApprovalCard.ts";
 import { ThreadRequestsNoDeps } from "../src/features/thread/ThreadRequests.ts";
+import { deriveTimelineRows } from "../src/features/thread/TranscriptModel.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
+import { NO_LIVE_TEXT } from "../src/queries/TranscriptState.ts";
 import {
   approvalLine,
   approvalOf,
@@ -53,11 +55,6 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 
 const answerField = HtmlLocator.role("textbox", { name: "Your answer" });
 
-const halfScreenScroller = Locator.and(
-  Locator.className("max-h-[50dvh]"),
-  Locator.className("overflow-y-auto")
-);
-
 const nodesUnder = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
   node,
   ...(node.children ?? []).flatMap(nodesUnder),
@@ -77,12 +74,26 @@ const cardProps = (line: typeof heldByParent) => ({
   approval: line.approval,
 });
 
+const pendingRows = (approvals: ReadonlyArray<typeof heldByParent>) =>
+  deriveTimelineRows([], {
+    phase: "idle",
+    runStartedAtMs: Option.none(),
+    live: NO_LIVE_TEXT,
+    approvals,
+    children: [],
+    visibility: "showAll",
+    expandedTurns: new Set(),
+    expandedGroups: new Set(),
+    expandAll: false,
+    outbox: [],
+  }).flatMap((row) => (row._tag === "Approval" ? [cardProps(row.line)] : []));
+
 describe("a question a subagent's parent holds", () => {
   it.effect(
-    "shows in the subagent's own thread until it is answered or escalated",
+    "shows in the subagent's own transcript, not above it, until it is answered",
     () =>
       Effect.gen(function* () {
-        const escalated = questionOf("approval-escalated", {
+        const escalated = questionOf("approval-held", {
           route: "user",
           escalation: Option.some("timed_out"),
         });
@@ -104,49 +115,26 @@ describe("a question a subagent's parent holds", () => {
         s.loaded(
           "detail",
           detailOf(asChild, {
-            approvals: [escalated, heldByParent, answered, gateForParent],
-          })
-        );
-
-        assert.deepStrictEqual(placedCards(s.root), [cardProps(heldByParent)]);
-
-        s.loaded(
-          "detail",
-          detailOf(asChild, {
-            approvals: [
-              questionOf("approval-held", {
-                route: "parent",
-                status: "answered",
-              }),
-            ],
+            approvals: [heldByParent, answered, gateForParent],
           })
         );
 
         assert.deepStrictEqual(placedCards(s.root), []);
-      })
-  );
-
-  it.effect(
-    "scrolls inside a region at most half the screen tall, so a long question leaves the composer in reach",
-    () =>
-      Effect.gen(function* () {
-        const long = questionOf("approval-long", {
-          route: "parent",
-          payload: {
-            _tag: "question",
-            question: "Which bed? ".repeat(372),
-            options: ["North", "South"],
-          },
-        });
-        const s = yield* HtmlScene.make(ThreadRequestsNoDeps, {
-          threadId: THREAD,
-        });
-
-        s.loaded("detail", detailOf(asChild, { approvals: [long] }));
-
         assert.deepStrictEqual(
-          Locator.all(s.root, halfScreenScroller).flatMap(placedCards),
-          [cardProps(long)]
+          pendingRows([heldByParent, answered, gateForParent]),
+          [cardProps(heldByParent)]
+        );
+        assert.deepStrictEqual(pendingRows([escalated, answered]), [
+          cardProps(escalated),
+        ]);
+        assert.deepStrictEqual(
+          pendingRows([
+            questionOf("approval-held", {
+              route: "parent",
+              status: "answered",
+            }),
+          ]),
+          []
         );
       })
   );

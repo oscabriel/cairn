@@ -708,6 +708,7 @@ const SIDEBAR = viewOf(
     threads: [],
     requests: [],
     goals: [],
+    visits: [],
   })
 );
 

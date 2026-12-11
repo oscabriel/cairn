@@ -605,11 +605,11 @@ const LINK_SIDEBAR = viewOf<ShellSidebar>({
         endedAt: Option.none(),
       },
       requestedAt: DateTime.makeUnsafe(STARTED),
-      lastVisitedAt: Option.none(),
     },
   ],
   requests: [],
   goals: [],
+  visits: [],
   rows: [],
   needsYouCount: 0,
 });

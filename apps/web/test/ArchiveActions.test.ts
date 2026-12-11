@@ -463,6 +463,7 @@ const sidebarWith = (rows: ReadonlyArray<ProjectRow>) =>
     threads: [],
     requests: [],
     goals: [],
+    visits: [],
     rows,
     needsYouCount: 0,
   });

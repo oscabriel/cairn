@@ -733,6 +733,7 @@ const sidebarOf = (rows: ReadonlyArray<ProjectRow>, needsYouCount: number) =>
     threads: [],
     requests: [],
     goals: [],
+    visits: [],
     rows,
     needsYouCount,
   });

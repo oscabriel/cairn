@@ -5,7 +5,6 @@ import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
 import type {
   ProjectRow,
   ShellSidebar,
-  SidebarThread,
   ThreadRow,
 } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, it } from "@effect/vitest";
@@ -29,6 +28,7 @@ import {
   ThreadVisitsEvents,
   ThreadVisitsNoDeps,
 } from "../src/features/thread/ThreadVisits.ts";
+import type { ShownThread } from "../src/features/thread/ThreadVisits.ts";
 import {
   deriveFromItems,
   withVisitLine,
@@ -50,6 +50,7 @@ import {
   BRAIN_A,
   detailOf,
   NO_GOAL,
+  NOT_ANSWERED,
   PROJECT,
   RECEIPT,
   THREAD,
@@ -91,7 +92,7 @@ const runOf = (
   endedAt,
 });
 
-const shownThread = (fields: Partial<SidebarThread> = {}): SidebarThread => ({
+const shownThread = (fields: Partial<ShownThread> = {}): ShownThread => ({
   threadId: THREAD,
   projectId: PROJECT,
   lineage: Option.none(),
@@ -103,7 +104,7 @@ const shownThread = (fields: Partial<SidebarThread> = {}): SidebarThread => ({
   ...fields,
 });
 
-const sidebarWith = (threads: ReadonlyArray<SidebarThread>): ShellSidebar =>
+const sidebarWith = (shown: ReadonlyArray<ShownThread>): ShellSidebar =>
   shellSidebarOf({
     projects: [
       {
@@ -115,9 +116,17 @@ const sidebarWith = (threads: ReadonlyArray<SidebarThread>): ShellSidebar =>
         earlierThreadIds: [],
       },
     ],
-    threads,
+    threads: shown.map(({ lastVisitedAt: _visit, ...thread }) => thread),
     requests: [],
     goals: [],
+    visits: shown.flatMap((thread) =>
+      Option.toArray(
+        Option.map(thread.lastVisitedAt, (lastVisitedAt) => ({
+          threadId: thread.threadId,
+          lastVisitedAt,
+        }))
+      )
+    ),
   });
 
 const openVisits = () =>
@@ -208,6 +217,78 @@ describe("visiting an unseen thread", () => {
             ])
           )
         )
+        .expectExact(CairnUi.MarkThreadVisited)
+        .resolve(CairnUi.MarkThreadVisited, RECEIPT);
+    })
+  );
+
+  it.effect(
+    "keeps a Mark unread on a thread that was already seen when it opened",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openVisits();
+
+        s.loaded(
+          "sidebar",
+          viewOf(
+            sidebarWith([
+              shownThread({ lastVisitedAt: Option.some(minutesAfter(6)) }),
+            ])
+          )
+        )
+          .visibility(true)
+          .expectNone()
+          .loaded(
+            "sidebar",
+            viewOf(
+              sidebarWith([
+                shownThread({
+                  lastVisitedAt: Option.some(
+                    DateTime.subtract(minutesAfter(5), { milliseconds: 1 })
+                  ),
+                }),
+              ])
+            )
+          )
+          .expectNone()
+          .loaded(
+            "sidebar",
+            viewOf(
+              sidebarWith([
+                shownThread({
+                  run: runOf(
+                    "idle",
+                    Option.some(NEXT_RUN),
+                    Option.some(minutesAfter(9))
+                  ),
+                  lastVisitedAt: Option.some(minutesAfter(6)),
+                }),
+              ])
+            )
+          )
+          .emitted(
+            ThreadVisitsEvents.OpenedUnseen({
+              lastVisitMs: DateTime.toEpochMillis(minutesAfter(6)),
+            })
+          )
+          .expectExact(CairnUi.MarkThreadVisited)
+          .resolve(CairnUi.MarkThreadVisited, RECEIPT);
+      })
+  );
+
+  it.effect("sends the visit again after one fails", () =>
+    Effect.gen(function* () {
+      const s = yield* openVisits();
+
+      s.loaded("sidebar", viewOf(sidebarWith([shownThread()])))
+        .visibility(true)
+        .emitted(openedAfterSecondMinute)
+        .expectExact(CairnUi.MarkThreadVisited)
+        .fail(CairnUi.MarkThreadVisited, NOT_ANSWERED)
+        .loaded("sidebar", {
+          ...viewOf(sidebarWith([shownThread()])),
+          cursor: 2,
+        })
         .expectExact(CairnUi.MarkThreadVisited)
         .resolve(CairnUi.MarkThreadVisited, RECEIPT);
     })

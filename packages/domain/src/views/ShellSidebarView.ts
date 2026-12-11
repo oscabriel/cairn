@@ -47,10 +47,16 @@ export const SidebarThread = Schema.Struct({
   model: Schema.OptionFromOptionalKey(ModelSpec),
   run: RunState,
   requestedAt: Schema.DateTimeUtc,
-  lastVisitedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
 });
 
 export type SidebarThread = typeof SidebarThread.Type;
+
+export const SidebarVisit = Schema.Struct({
+  threadId: ThreadId,
+  lastVisitedAt: Schema.DateTimeUtc,
+});
+
+export type SidebarVisit = typeof SidebarVisit.Type;
 
 export const SidebarRequest = Schema.Struct({
   approvalId: ApprovalId,
@@ -105,6 +111,7 @@ export const SidebarFacts = Schema.Struct({
   threads: Schema.Array(SidebarThread),
   requests: Schema.Array(SidebarRequest),
   goals: Schema.Array(SidebarGoal),
+  visits: Schema.Array(SidebarVisit),
 });
 
 export type SidebarFacts = typeof SidebarFacts.Type;
@@ -124,6 +131,17 @@ const newestFirst = Order.mapInput(
   Order.flip(DateTime.Order),
   (thread: SidebarThread) => thread.requestedAt
 );
+
+export const lastVisitOf = (
+  facts: SidebarFacts,
+  threadId: ThreadId
+): Option.Option<DateTime.Utc> =>
+  Option.map(
+    Option.fromUndefinedOr(
+      facts.visits.find((visit) => visit.threadId === threadId)
+    ),
+    (visit) => visit.lastVisitedAt
+  );
 
 const requestKindsOf = (
   requests: ReadonlyArray<SidebarRequest>
@@ -156,7 +174,7 @@ const threadRow = (facts: SidebarFacts, thread: SidebarThread): ThreadRow => {
     pendingRequests,
     requestKinds: requestKindsOf(requests),
     liveChildren: liveChildrenOf(facts, thread.threadId),
-    unseen: hasUnseenResult(thread, thread.lastVisitedAt),
+    unseen: hasUnseenResult(thread, lastVisitOf(facts, thread.threadId)),
     goal: Option.map(
       Option.fromUndefinedOr(
         facts.goals.find((goal) => goal.threadId === thread.threadId)
@@ -248,10 +266,10 @@ const withVisit = (
 ): ShellSidebar =>
   shellSidebarOf({
     ...sidebar,
-    threads: sidebar.threads.map((thread) =>
-      thread.threadId === threadId
-        ? { ...thread, lastVisitedAt: Option.some(lastVisitedAt) }
-        : thread
+    visits: replaceOrAppend(
+      sidebar.visits,
+      (visit) => visit.threadId === threadId,
+      { threadId, lastVisitedAt }
     ),
   });
 
@@ -286,6 +304,7 @@ export class ShellSidebarView extends Domain.View(
       threads: [],
       requests: [],
       goals: [],
+      visits: [],
     }),
     keyOf: {
       Project: () => BRAIN_KEY,
@@ -294,7 +313,7 @@ export class ShellSidebarView extends Domain.View(
       GoalPanelView: () => BRAIN_KEY,
       ThreadVisit: () => BRAIN_KEY,
     },
-    version: 1,
+    version: 2,
     evolve: {
       ProjectAdded: (sidebar, event, { source }) =>
         shellSidebarOf({
@@ -352,13 +371,6 @@ export class ShellSidebarView extends Domain.View(
         const others = sidebar.threads.filter(
           (thread) => thread.threadId !== source.id
         );
-        const lastVisitedAt = Option.flatMap(
-          Option.fromUndefinedOr(
-            sidebar.threads.find((thread) => thread.threadId === source.id)
-          ),
-          (thread) => thread.lastVisitedAt
-        );
-
         return shellSidebarOf({
           ...sidebar,
           projects:
@@ -383,7 +395,6 @@ export class ShellSidebarView extends Domain.View(
                   model: state.model,
                   run: state.run,
                   requestedAt: state.requestedAt,
-                  lastVisitedAt,
                 }
               ),
         });

@@ -85,7 +85,6 @@ const topLevel = (
   model: Option.none(),
   run: runOf(activity),
   requestedAt: AT,
-  lastVisitedAt: Option.none(),
 });
 
 const sidebarOf = (
@@ -134,7 +133,6 @@ const sidebarOf = (
         model: Option.none(),
         run: runOf(fields.child ?? "idle"),
         requestedAt: AT,
-        lastVisitedAt: Option.none(),
       },
       topLevel(HERB, PROJECT, Option.none(), "idle"),
       topLevel(ECHO, PROJECT, Option.some("Garden"), "idle"),
@@ -143,6 +141,7 @@ const sidebarOf = (
     ],
     requests: fields.requests ?? [],
     goals: [],
+    visits: [],
   });
 
 const ASKING = sidebarOf({ requests: [requestOf("approval-water", CHILD)] });

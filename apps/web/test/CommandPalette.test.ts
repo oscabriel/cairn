@@ -109,6 +109,7 @@ const SIDEBAR: ShellSidebar = {
   threads: [],
   requests: [],
   goals: [],
+  visits: [],
   rows: [
     projectRow(GARDEN, "Garden", threadRow(THREAD, "Garden", false), [
       threadRow(EAST, "East bed", true),

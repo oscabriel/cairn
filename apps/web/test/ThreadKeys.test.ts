@@ -129,6 +129,7 @@ const SIDEBAR: ShellSidebar = {
   threads: [],
   requests: [],
   goals: [],
+  visits: [],
   rows: [gardenRow],
   needsYouCount: 0,
 };

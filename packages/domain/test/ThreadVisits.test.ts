@@ -13,6 +13,7 @@ import {
   RunStarted,
   Thread,
   ThreadArchived,
+  ThreadUnarchived,
 } from "../src/aggregates/Thread.ts";
 import {
   ThreadMarkedUnread,
@@ -340,6 +341,37 @@ describe("unseen results", () => {
             rowOf(sidebar, SCRATCH)?.needsYou,
             sidebar.needsYouCount,
           ]).toStrictEqual([false, 0]);
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "records no visit while a thread is archived, and keeps a visit across archive and unarchive",
+    () =>
+      story(
+        asDevice,
+        ...finishedProjectThread,
+        Story.given(Thread.ref(T1), new ThreadArchived({})),
+        Story.clock(minutesIn(7)),
+        Story.when(new MarkThreadVisited({ threadId: T1 })),
+        committed(ThreadVisit.ref(T1)),
+        Story.given(Thread.ref(T1), new ThreadUnarchived({})),
+        expectUnseen({
+          unseen: Option.some(true),
+          needsYou: true,
+          needsYouCount: 1,
+        }),
+        Story.when(new MarkThreadVisited({ threadId: T1 })),
+        committed(
+          ThreadVisit.ref(T1),
+          new ThreadVisited({ runId: R1, at: minutesIn(7) })
+        ),
+        Story.given(Thread.ref(T1), new ThreadArchived({})),
+        Story.given(Thread.ref(T1), new ThreadUnarchived({})),
+        expectUnseen({
+          unseen: Option.some(false),
+          needsYou: false,
+          needsYouCount: 0,
         })
       ).pipe(withFrozenClock)
   );

@@ -1,10 +1,16 @@
-import { hasUnseenResult } from "@cairn/domain/aggregates/ThreadVisit";
+import {
+  hasSettledResult,
+  hasUnseenResult,
+} from "@cairn/domain/aggregates/ThreadVisit";
 import { BRAIN_KEY, RunId, ThreadId } from "@cairn/domain/Ids";
 import type {
   ShellSidebar,
   SidebarThread,
 } from "@cairn/domain/views/ShellSidebarView";
-import { isLiveActivity } from "@cairn/domain/views/ShellSidebarView";
+import {
+  isLiveActivity,
+  lastVisitOf,
+} from "@cairn/domain/views/ShellSidebarView";
 import { DateTime, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
@@ -16,7 +22,7 @@ export const ThreadVisitsMessage = UiSchema.TaggedEnum({
   SawSidebar: {},
   ChangedVisibility: { visible: Schema.Boolean },
   Visited: {},
-  FailedVisit: {},
+  FailedVisit: { runId: RunId },
 });
 
 export type ThreadVisitsMessage = typeof ThreadVisitsMessage.Type;
@@ -61,17 +67,24 @@ const sidebarOf = (
 ): Option.Option<ShellSidebar> =>
   AsyncResult.isSuccess(result) ? result.value.state : Option.none();
 
+export interface ShownThread extends SidebarThread {
+  readonly lastVisitedAt: Option.Option<DateTime.Utc>;
+}
+
 export const shownThreadOf = (
   sidebar: Option.Option<ShellSidebar>,
   threadId: ThreadId
-): Option.Option<SidebarThread> =>
+): Option.Option<ShownThread> =>
   Option.flatMap(sidebar, (shown) =>
-    Option.fromUndefinedOr(
-      shown.threads.find((thread) => thread.threadId === threadId)
+    Option.map(
+      Option.fromUndefinedOr(
+        shown.threads.find((thread) => thread.threadId === threadId)
+      ),
+      (thread) => ({ ...thread, lastVisitedAt: lastVisitOf(shown, threadId) })
     )
   );
 
-export const unseenRunOf = (thread: SidebarThread): Option.Option<RunId> =>
+export const unseenRunOf = (thread: ShownThread): Option.Option<RunId> =>
   hasUnseenResult(thread, thread.lastVisitedAt)
     ? thread.run.runId
     : Option.none();
@@ -81,12 +94,13 @@ export type VisitStep =
   | {
       readonly _tag: "Visit";
       readonly model: ThreadVisitsModel;
+      readonly runId: RunId;
       readonly line: Option.Option<number>;
     };
 
 export const visitStep = (
   model: ThreadVisitsModel,
-  thread: Option.Option<SidebarThread>
+  thread: Option.Option<ShownThread>
 ): VisitStep => {
   if (!model.visible || Option.isNone(thread)) {
     return { _tag: "Wait", model };
@@ -103,7 +117,12 @@ export const visitStep = (
   );
 
   if (Option.isNone(due)) {
-    return { _tag: "Wait", model: watched };
+    return {
+      _tag: "Wait",
+      model: hasSettledResult(shown.run)
+        ? { ...watched, markedRun: shown.run.runId }
+        : watched,
+    };
   }
 
   const line =
@@ -114,15 +133,16 @@ export const visitStep = (
   return {
     _tag: "Visit",
     model: { ...watched, markedRun: due, lineShown: true },
+    runId: due.value,
     line,
   };
 };
 
-const markVisited = (threadId: ThreadId) =>
+const markVisited = (threadId: ThreadId, runId: RunId) =>
   CairnUi.MarkThreadVisited.make({ input: { threadId } }).pipe(
     Command.match({
       onSuccess: () => ThreadVisitsMessage.Visited(),
-      onFailure: () => ThreadVisitsMessage.FailedVisit(),
+      onFailure: () => ThreadVisitsMessage.FailedVisit({ runId }),
     })
   );
 
@@ -142,7 +162,7 @@ const planOf = (
             ThreadVisitsEvents.OpenedUnseen({ lastVisitMs })
           )
         ),
-        commands: [markVisited(threadId)],
+        commands: [markVisited(threadId, step.runId)],
       };
 };
 
@@ -177,7 +197,10 @@ export const ThreadVisitsNoDeps = ThreadVisitsDef.make({
         .run(...plan.commands);
     },
     Visited: ($) => $.model,
-    FailedVisit: ($) => $.model,
+    FailedVisit: ($, { runId }) =>
+      Option.contains($.model.markedRun, runId)
+        ? { ...$.model, markedRun: Option.none() }
+        : $.model,
   },
   subscriptions: () => [
     HtmlSubscription.onVisibility((visible) =>

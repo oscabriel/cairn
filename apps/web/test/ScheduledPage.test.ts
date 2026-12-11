@@ -124,6 +124,7 @@ const sidebar = viewOf<ShellSidebar>({
   threads: [],
   requests: [],
   goals: [],
+  visits: [],
   rows: [],
   needsYouCount: 0,
 });

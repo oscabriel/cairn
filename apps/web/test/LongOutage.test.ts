@@ -67,6 +67,7 @@ const sidebarTitled = (title: string): ShellSidebar =>
     threads: [],
     requests: [],
     goals: [],
+    visits: [],
   });
 
 const SidebarState = Schema.toCodecJson(

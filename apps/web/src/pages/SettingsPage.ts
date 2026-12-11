@@ -988,9 +988,11 @@ const FOLLOW_UPS: ReadonlyArray<readonly [FollowUpBehaviour, string]> = [
   ["steer", "Steer"],
 ];
 
-const COMPOSER_FOLDS: ReadonlyArray<readonly ["open" | "folded", string]> = [
+const COMPOSER_COLLAPSE: ReadonlyArray<
+  readonly ["open" | "collapsed", string]
+> = [
   ["open", "Open"],
-  ["folded", "One line when idle"],
+  ["collapsed", "One line when idle"],
 ];
 
 const TIMESTAMPS: ReadonlyArray<readonly [TimestampFormat, string]> = [
@@ -1610,10 +1612,10 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
           choiceGroup(
             h,
             "Composer",
-            "Fold the composer to one line while you are not typing in it",
-            COMPOSER_FOLDS,
-            client.composerCollapsed ? "folded" : "open",
-            (fold) => ({ composerCollapsed: fold === "folded" })
+            "Collapse a thread's composer to one line while you are not writing in it",
+            COMPOSER_COLLAPSE,
+            client.composerCollapsed ? "collapsed" : "open",
+            (collapse) => ({ composerCollapsed: collapse === "collapsed" })
           ),
           choiceGroup(
             h,

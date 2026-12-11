@@ -38,8 +38,6 @@ export const FOLLOW_UPS_WIDTH = 170;
 
 export const STASH_WIDTH = 50;
 
-export const WORKSPACE_WIDTH = 100;
-
 export interface FooterFacts {
   readonly width: Option.Option<number>;
   readonly showsFollowUps: boolean;
@@ -58,17 +56,11 @@ export const footerLayoutOf = (facts: FooterFacts): FooterLayout => {
     PICKERS_ROW_WIDTH +
     (facts.showsFollowUps ? FOLLOW_UPS_WIDTH : 0) +
     (facts.showsStash ? STASH_WIDTH : 0);
-  const pickersFold = narrowerThan(facts.width, pickersNeed);
-  const workspaceFolds = narrowerThan(
-    facts.width,
-    pickersNeed + WORKSPACE_WIDTH
-  );
 
   return {
-    folded: [
-      ...(pickersFold ? (["model", "mode"] as const) : []),
-      ...(workspaceFolds ? (["workspace"] as const) : []),
-    ],
+    folded: narrowerThan(facts.width, pickersNeed)
+      ? ["model", "mode", "workspace"]
+      : [],
   };
 };
 
@@ -214,7 +206,7 @@ export const workspaceLabel = <Msg>(
   h.span
     .attr("data-slot", "workspace-label")
     .class(
-      "inline-flex min-w-0 items-center gap-1 px-1.5 font-(family-name:--font-code) text-ink-3",
+      "inline-flex min-w-0 flex-1 items-center gap-1 overflow-hidden px-1.5 font-(family-name:--font-code) text-ink-3",
       TYPE.micro
     )
     .children(
@@ -448,6 +440,69 @@ export const ComposerWidths = Context.Reference<
   (scope: string) => Stream.Stream<number>
 >("cairn/web/features/thread/ComposerWidths", {
   defaultValue: () => observeComposerWidth,
+});
+
+export const LeaveCause = Schema.Literals(["press", "focus"]);
+
+export type LeaveCause = typeof LeaveCause.Type;
+
+const MODEL_PICKER_OPEN = '[data-slot="model-picker-popover"]';
+
+const leftBy = (event: Event, scope: string): boolean => {
+  const form = document.querySelector(composerSelector(scope));
+
+  return (
+    form !== null &&
+    !event.composedPath().includes(form) &&
+    form.querySelector(MODEL_PICKER_OPEN) === null
+  );
+};
+
+export const observeComposerLeaves = (
+  scope: string
+): Stream.Stream<LeaveCause> =>
+  Stream.callback<LeaveCause>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const controller = new AbortController();
+        const listen = (
+          name: "pointerdown" | "click" | "focusin",
+          cause: LeaveCause,
+          counts: (event: Event) => boolean
+        ) => {
+          document.addEventListener(
+            name,
+            (event) => {
+              if (counts(event) && leftBy(event, scope)) {
+                Queue.offerUnsafe(queue, cause);
+              }
+            },
+            { capture: true, signal: controller.signal }
+          );
+        };
+
+        listen(
+          "pointerdown",
+          "press",
+          (event) =>
+            !(event instanceof PointerEvent) || event.pointerType !== "touch"
+        );
+        listen("click", "press", Function.constTrue);
+        listen("focusin", "focus", Function.constTrue);
+
+        return controller;
+      }),
+      (controller) =>
+        Effect.sync(() => {
+          controller.abort();
+        })
+    )
+  );
+
+export const ComposerLeaves = Context.Reference<
+  (scope: string) => Stream.Stream<LeaveCause>
+>("cairn/web/features/thread/ComposerLeaves", {
+  defaultValue: () => observeComposerLeaves,
 });
 
 export const COMPOSER_COLLAPSED_ATTRIBUTE = "data-composer-collapsed";

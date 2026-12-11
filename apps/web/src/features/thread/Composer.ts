@@ -137,6 +137,7 @@ import type { ComposerLook, FooterLayout } from "./ComposerFooter.ts";
 import {
   collapsedPreview,
   ComposerCollapseSetting,
+  ComposerLeaves,
   composerLookOf,
   ComposerWidths,
   footerControlsClass,
@@ -1805,6 +1806,17 @@ const composerWidth = (scope: string) =>
     ).pipe(Stream.map((width) => ComposerMessage.MeasuredWidth({ width })))
   );
 
+const composerLeaves = (scope: string) =>
+  Subscription.make("composer-leaves", scope, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const leaves = yield* ComposerLeaves;
+
+        return leaves(held);
+      })
+    ).pipe(Stream.map(() => ComposerMessage.LeftComposer()))
+  );
+
 const collapseSetting = Subscription.make(
   "composer-collapse",
   Stream.unwrap(
@@ -2200,12 +2212,23 @@ const modeMenu = (h: Html.H<ComposerMessage>, input: ModeMenuInput) => {
   });
 };
 
-const collapsedOf = (model: ComposerModel, menuOpen: boolean): boolean =>
+const restsWhenIdle = (model: ComposerModel, target: ComposerTarget) =>
+  model.collapseSetting && target._tag === "Thread";
+
+const collapsedOf = (
+  model: ComposerModel,
+  target: ComposerTarget,
+  menuOpen: boolean
+): boolean =>
   isCollapsed({
-    setting: model.collapseSetting,
+    setting: restsWhenIdle(model, target),
     expanded: model.expanded,
     holding:
-      menuOpen || model.modeMenuOpen || model.stashMenuOpen || model.dragging,
+      model.focused ||
+      menuOpen ||
+      model.modeMenuOpen ||
+      model.stashMenuOpen ||
+      model.dragging,
   });
 
 const draftStatus = (
@@ -2224,9 +2247,6 @@ const draftStatus = (
       attachments: model.attachments.length,
     }),
 ];
-
-const leftComposer = ({ within }: { readonly within: boolean }) =>
-  within ? undefined : ComposerMessage.LeftComposer();
 
 interface ModeControlInput extends ModeMenuInput {
   readonly layout: FooterLayout;
@@ -2364,6 +2384,7 @@ export const ComposerNoDeps = ComposerDef.make({
     ChangedKeyboard: ($, { open }) => $.evolve({ keyboardOpen: open }),
     PressedPickerKey: ($, { part }) =>
       $.evolve({
+        expanded: true,
         pickerRequest: { count: $.model.pickerRequest.count + 1, part },
       }),
     ChangedModeMenu: ($, { open, byKey }) =>
@@ -2376,6 +2397,7 @@ export const ComposerNoDeps = ComposerDef.make({
     PickedMoreModel: ($) =>
       $.evolve({
         modeMenuOpen: false,
+        expanded: true,
         pickerRequest: {
           count: $.model.pickerRequest.count + 1,
           part: "models",
@@ -2398,6 +2420,9 @@ export const ComposerNoDeps = ComposerDef.make({
       pickerKeys,
       composerWidth(scope),
       collapseSetting,
+      restsWhenIdle($.model, $.props.target) &&
+        $.model.expanded &&
+        composerLeaves(scope),
     ];
   },
   view: (h, model) => {
@@ -2440,7 +2465,7 @@ export const ComposerNoDeps = ComposerDef.make({
       showsFollowUps: working && hasDraft,
       showsStash: model.stashed.length > 0,
     });
-    const collapsed = collapsedOf(model, menuOpen);
+    const collapsed = collapsedOf(model, target, menuOpen);
     const look = composerLookOf(collapsed);
 
     return h.form
@@ -2469,7 +2494,6 @@ export const ComposerNoDeps = ComposerDef.make({
       )
       .on("dragenter", ComposerMessage.EnteredDrag())
       .on("dragleave", ComposerMessage.LeftDrag())
-      .on("focusout", leftComposer)
       .children(
         model.dragging &&
           h.div

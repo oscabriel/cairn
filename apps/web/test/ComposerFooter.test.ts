@@ -1,11 +1,14 @@
-import type { PermissionMode } from "@cairn/domain/Types";
+import { AttachmentId } from "@cairn/domain/Ids";
+import type { AttachmentRef, PermissionMode } from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Option, Predicate, Stream } from "effect";
+import { Subscription } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
+import { EMPTY_HELD } from "../src/domain/DraftStore.ts";
 import {
   ComposerMessage,
   ComposerNoDeps,
@@ -15,17 +18,20 @@ import {
   COMPOSER_COLLAPSED_ATTRIBUTE,
   draftPreviewOf,
   footerLayoutOf,
+  observeComposerLeaves,
   watchCollapseSetting,
 } from "../src/features/thread/ComposerFooter.ts";
 import {
   SettingsPageEvents,
   SettingsPageNoDeps,
 } from "../src/pages/SettingsPage.ts";
+import { VerifyDraftAttachments } from "../src/queries/BrainCommands.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
 import {
   BRAIN_A,
   brainSettings,
+  PROJECT,
   RECEIPT,
   SONNET,
   THREAD,
@@ -33,6 +39,19 @@ import {
 } from "./Fixtures.ts";
 
 const WIDTH_KEY = `composer-width:"${THREAD}"`;
+
+const LEAVES = Subscription.keyOf("composer-leaves", THREAD);
+
+const COLLAPSE = "composer-collapse";
+
+const NOTES: AttachmentRef = {
+  id: AttachmentId.make("att-notes"),
+  name: "notes.txt",
+  mimeType: "text/plain",
+  sizeBytes: 42,
+  kind: "text",
+  sha256: "a".repeat(64),
+};
 
 const composer = Locator.attr("data-slot", "composer");
 
@@ -82,6 +101,9 @@ const childProps = (node: unknown, key: string): Option.Option<unknown> => {
     : Option.none();
 };
 
+const press = (pointerType: string) =>
+  new PointerEvent("pointerdown", { bubbles: true, pointerType });
+
 const openRequestOf = (node: unknown, key: string) =>
   Option.flatMap(childProps(node, key), (props) =>
     Predicate.hasProperty(props, "openRequest")
@@ -110,11 +132,15 @@ const composerProps = (target: ComposerTarget) =>
     history: [],
   }) as const;
 
-const sceneAt = (width: number, mode: PermissionMode = "approval-required") =>
+const sceneAt = (
+  width: number,
+  mode: PermissionMode = "approval-required",
+  working = false
+) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(
       ComposerNoDeps,
-      composerProps(targetOf(mode))
+      composerProps(targetOf(mode, working))
     );
     s.loaded("settings", viewOf(brainSettings()));
     s.subscription(WIDTH_KEY, ComposerMessage.MeasuredWidth({ width }));
@@ -163,7 +189,7 @@ describe("the composer footer's layout", () => {
   it("folds the pickers sooner while the stash button shows", () => {
     assert.deepStrictEqual(
       [foldedAt(400, false, false), foldedAt(400, false, true)],
-      [["workspace"], ["model", "mode", "workspace"]]
+      [[], ["model", "mode", "workspace"]]
     );
   });
 
@@ -260,6 +286,46 @@ describe("the composer footer at phone width", () => {
     })
   );
 
+  it.effect("folds into More while Queue, Steer and Stop share the row", () =>
+    Effect.gen(function* () {
+      const s = yield* sceneAt(500, "approval-required", true);
+
+      s.expect(more)
+        .toBeAbsent()
+        .type(message, "Water the beds")
+        .expect(more)
+        .toExist()
+        .expect(footer)
+        .toHaveAttributes({ "data-folded": "model mode workspace" });
+    })
+  );
+
+  it.effect("folds into More while the stash button shows", () =>
+    Effect.gen(function* () {
+      const s = yield* sceneAt(400);
+
+      s.expect(more)
+        .toBeAbsent()
+        .subscription(
+          Subscription.keyOf("prompt-stash"),
+          ComposerMessage.ListedStash({
+            entries: [
+              {
+                id: "stash-1",
+                scope: THREAD,
+                brainId: BRAIN_A,
+                text: "Plan the beds",
+                attachments: [],
+                stashedAt: 1000,
+              },
+            ],
+          })
+        )
+        .expect(more)
+        .toExist();
+    })
+  );
+
   it.effect(
     "opens More from the permission key while the pickers are folded",
     () =>
@@ -339,33 +405,144 @@ describe("the collapsed composer", () => {
   );
 
   it.effect(
-    "folds again when focus leaves the composer, not when it moves inside",
+    "rests again after a press or focus outside it, not when focus goes nowhere",
     () =>
       Effect.gen(function* () {
         const s = yield* sceneAt(768);
 
         s.subscription(
-          "composer-collapse",
+          COLLAPSE,
           ComposerMessage.ChangedCollapseSetting({ collapsed: true })
         )
           .expect(preview)
           .toHaveText("Write to this thread")
           .focus(message)
-          .fire(composer, "focusout", { within: true, disabled: false })
-          .expectIgnored()
+          .blur(message)
           .expect(composer)
           .toHaveAttributes({ "data-collapsed": "false" })
-          .fire(composer, "focusout", { within: false, disabled: false })
+          .subscription(LEAVES, ComposerMessage.LeftComposer())
           .expect(composer)
           .toHaveAttributes({ "data-collapsed": "true" });
       })
+  );
+
+  it.effect("stays open while the box holds focus", () =>
+    Effect.gen(function* () {
+      const s = yield* sceneAt(768);
+
+      s.subscription(
+        COLLAPSE,
+        ComposerMessage.ChangedCollapseSetting({ collapsed: true })
+      )
+        .focus(message)
+        .subscription(LEAVES, ComposerMessage.LeftComposer())
+        .expect(composer)
+        .toHaveAttributes({ "data-collapsed": "false" })
+        .blur(message)
+        .expect(composer)
+        .toHaveAttributes({ "data-collapsed": "true" });
+    })
+  );
+
+  it.effect("opens for the model picker's key and holds the picker", () =>
+    Effect.gen(function* () {
+      const s = yield* sceneAt(768);
+
+      s.subscription(
+        COLLAPSE,
+        ComposerMessage.ChangedCollapseSetting({ collapsed: true })
+      )
+        .fireDocument("keydown", {
+          key: "M",
+          code: "KeyM",
+          ctrl: true,
+          shift: true,
+        })
+        .expectDefaultPrevented()
+        .expect(composer)
+        .toHaveAttributes({ "data-collapsed": "false" });
+
+      assert.deepStrictEqual(
+        openRequestOf(s.view, `model:${THREAD}`),
+        Option.some({ count: 1, part: "models" })
+      );
+    })
+  );
+
+  it.effect("stays open while the permission menu is open", () =>
+    Effect.gen(function* () {
+      const s = yield* sceneAt(768);
+
+      s.subscription(
+        COLLAPSE,
+        ComposerMessage.ChangedCollapseSetting({ collapsed: true })
+      )
+        .fireDocument("keydown", {
+          key: "A",
+          code: "KeyA",
+          ctrl: true,
+          shift: true,
+        })
+        .expect(composer)
+        .toHaveAttributes({ "data-collapsed": "false" })
+        .expect(Locator.attr("data-slot", "permission-menu"))
+        .toHaveAttributes({ "data-open": "" });
+    })
+  );
+
+  it.effect("counts the draft's files in the resting line", () =>
+    Effect.gen(function* () {
+      const s = yield* sceneAt(768);
+
+      s.subscription(
+        Subscription.keyOf("draft-load", THREAD),
+        ComposerMessage.LoadedDraft({
+          held: {
+            ...EMPTY_HELD,
+            draft: { text: "Read the notes", attachments: [NOTES] },
+          },
+        })
+      )
+        .expectExact(VerifyDraftAttachments)
+        .resolve(VerifyDraftAttachments, [
+          { attachmentId: NOTES.id, kept: true },
+        ])
+        .subscription(
+          COLLAPSE,
+          ComposerMessage.ChangedCollapseSetting({ collapsed: true })
+        )
+        .expect(Locator.attr("data-slot", "composer-preview-files"))
+        .toHaveText("1 file")
+        .expect(Locator.attr("data-slot", "composer-preview-line"))
+        .toHaveText("Read the notes");
+    })
+  );
+
+  it.effect("keeps a new thread's composer open", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ComposerNoDeps, {
+        ...composerProps(targetOf("approval-required")),
+        target: ComposerTarget.Hero({ projectId: PROJECT }),
+      });
+      s.loaded("settings", viewOf(brainSettings()));
+
+      s.subscription(
+        COLLAPSE,
+        ComposerMessage.ChangedCollapseSetting({ collapsed: true })
+      )
+        .expect(composer)
+        .toHaveAttributes({ "data-collapsed": "false" })
+        .expect(preview)
+        .toBeAbsent();
+    })
   );
 
   it.effect("stays open while the setting is off", () =>
     Effect.gen(function* () {
       const s = yield* sceneAt(768);
 
-      s.fire(composer, "focusout", { within: false, disabled: false })
+      s.focus(message)
+        .blur(message)
         .expect(composer)
         .toHaveAttributes({ "data-collapsed": "false" })
         .expect(preview)
@@ -392,6 +569,44 @@ describe("the collapsed composer", () => {
   );
 });
 
+describe("leaving the composer", () => {
+  it.effect(
+    "hears a press or focus outside it, not inside it, not a touch that may scroll, and not while its model picker is open",
+    () =>
+      Effect.gen(function* () {
+        const form = document.createElement("form");
+        const inside = document.createElement("button");
+        const outside = document.createElement("button");
+        const picker = document.createElement("div");
+        form.dataset.composerScope = "leaves";
+        picker.dataset.slot = "model-picker-popover";
+        form.append(inside);
+        document.body.append(form, outside);
+
+        const seen = yield* Stream.runCollect(
+          observeComposerLeaves("leaves").pipe(Stream.take(3))
+        ).pipe(Effect.forkChild);
+
+        yield* Effect.yieldNow;
+        inside.dispatchEvent(press("mouse"));
+        outside.dispatchEvent(press("mouse"));
+        outside.dispatchEvent(press("touch"));
+        inside.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        form.append(picker);
+        outside.dispatchEvent(press("pen"));
+        picker.remove();
+        outside.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        outside.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+        const leaves = yield* Fiber.join(seen);
+        form.remove();
+        outside.remove();
+
+        assert.deepStrictEqual(leaves, ["press", "focus", "press"]);
+      })
+  );
+});
+
 describe("the composer collapse setting", () => {
   it.effect("is offered in This browser and saved when picked", () =>
     Effect.gen(function* () {
@@ -401,7 +616,7 @@ describe("the composer collapse setting", () => {
         brainName: "Attic",
         clientSettings: DEFAULT_SETTINGS,
       });
-      const folded = { ...DEFAULT_SETTINGS, composerCollapsed: true };
+      const collapsed = { ...DEFAULT_SETTINGS, composerCollapsed: true };
       s.keepPending("settings").keepPending("executor");
 
       s.expect(HtmlLocator.role("group", { name: "Composer" }))
@@ -412,8 +627,8 @@ describe("the composer collapse setting", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         patch: { composerCollapsed: true },
       });
-      s.resolve(SaveClientSettings, folded).emitted(
-        SettingsPageEvents.ChangedClientSettings({ settings: folded })
+      s.resolve(SaveClientSettings, collapsed).emitted(
+        SettingsPageEvents.ChangedClientSettings({ settings: collapsed })
       );
     })
   );

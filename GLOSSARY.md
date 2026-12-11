@@ -444,6 +444,10 @@ _Avoid_: prompt, modal, panel
 
 _Avoid_: approval policy, trust level
 
+**Plan mode**: A thread's interaction mode, after t3code's, beside its permission mode: default, or plan. The composer's Plan toggle switches a launched thread between them, and the conversation's `cairn.thread` document carries the mode to the approval gate, which reads it at each call. In plan mode the thread reads and thinks but changes nothing: an edit, a command, an Executor call, a call from a code-mode script, a subagent spawn or send, a workflow plan or a scheduled task change is refused without asking, and the refusal tells the model to finish its turn with a plan. Reads still run. Switching back lets the next call act; a call already waiting for an approval still waits. A thread a peer brain runs keeps the mode it launched with, and running subagents keep acting on their own modes. A thread in plan mode starts no subagent, where t3code starts one in plan mode.
+
+_Avoid_: read-only mode, ask mode
+
 **Effect mark**: The memo a gated tool commits right before its effect, so a rerun after a crash that finds it reports the call may have run and never repeats it.
 
 **Plan window**: One rate-limit window of a subscription plan (five hours, seven days), with how much of it is used and when it resets. Unknown is shown as unknown, never as zero. A provider whose windows could not be read says `unreadable`; one that has none to read (OpenCode Go, an API key login) says `unsupported`, so an empty list never means two things.

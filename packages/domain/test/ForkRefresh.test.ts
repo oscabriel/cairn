@@ -356,6 +356,7 @@ describe("data kept before a refresh could fork", () => {
       autoWakes: Option.none(),
       stop: Option.none(),
       forkFrom: Option.some(FROM_T1),
+      interaction: "default",
     };
 
     expect([

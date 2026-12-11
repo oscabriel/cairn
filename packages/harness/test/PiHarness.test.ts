@@ -1507,6 +1507,7 @@ describe(PiHarness, () => {
           role: "subagent",
           origin: "brain_peer",
           projectTitle: "Garden",
+          interaction: "default",
         });
       }).pipe(Effect.scoped)
   );

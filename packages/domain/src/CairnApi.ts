@@ -22,6 +22,7 @@ export class CairnApi extends Domain.Api(
       "MarkThreadUnread",
       "SetModel",
       "SetPermissions",
+      "SetInteractionMode",
       "SetBudget",
       "RequestStop",
       "AnswerApproval",

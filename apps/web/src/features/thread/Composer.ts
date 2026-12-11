@@ -176,6 +176,7 @@ import {
   pastedFile,
   pastesAsFile,
 } from "./LongPaste.ts";
+import { PlanToggleNoDeps } from "./PlanToggle.ts";
 import {
   isFromOtherBrain,
   isStashChord,
@@ -2352,6 +2353,24 @@ const modeControl = (h: Html.H<ComposerMessage>, input: ModeControlInput) =>
       })
     : modeMenu(h, input);
 
+const planToggle = (
+  h: Html.H<ComposerMessage>,
+  target: ComposerTarget,
+  scope: string,
+  layout: FooterLayout
+) =>
+  target._tag === "Thread" &&
+  PlanToggleNoDeps(h, {
+    key: `plan:${scope}`,
+    props: {
+      threadId: target.threadId,
+      compact: isFolded(layout, "mode"),
+    },
+    onEmit: {
+      FailedChange: ({ reason }) => ComposerMessage.FailedChange({ reason }),
+    },
+  });
+
 export const ComposerNoDeps = ComposerDef.make({
   init: () => ({
     draft: "",
@@ -2707,6 +2726,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 workspaceLabel: h.props.workspaceLabel,
                 canStash: canStash(model),
               }),
+              planToggle(h, target, scope, layout),
               stashMenu(h, {
                 scope,
                 brainId: h.props.brainId,

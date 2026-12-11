@@ -7,7 +7,7 @@ import {
   CommitId,
   FailedCheckpoint,
 } from "./aggregates/Checkpoint.ts";
-import { ParentStop } from "./aggregates/Thread.ts";
+import { InteractionMode, ParentStop } from "./aggregates/Thread.ts";
 import type { ForkPoint } from "./aggregates/Thread.ts";
 import type { AttachmentId } from "./Ids.ts";
 import {
@@ -104,6 +104,7 @@ export const HarnessOperation = Schema.Literals([
   "note",
   "permissions",
   "fork",
+  "interaction",
 ]);
 
 export class HarnessFailed extends Schema.TaggedError<HarnessFailed>()(
@@ -144,6 +145,13 @@ export const PermissionsChoice = Schema.Struct({
 });
 
 export type PermissionsChoice = typeof PermissionsChoice.Type;
+
+export const InteractionChoice = Schema.Struct({
+  threadId: ThreadId,
+  interaction: InteractionMode,
+});
+
+export type InteractionChoice = typeof InteractionChoice.Type;
 
 export const TurnKind = Schema.Literals(["initial", "follow_up"]);
 
@@ -315,6 +323,9 @@ export class PiHarnessPort extends Context.Service<
     setModel(choice: ModelChoice): Effect.Effect<void, HarnessFailed>;
     setPermissions(
       choice: PermissionsChoice
+    ): Effect.Effect<void, HarnessFailed>;
+    setInteractionMode(
+      choice: InteractionChoice
     ): Effect.Effect<void, HarnessFailed>;
     submitTurn(request: TurnRequest): Effect.Effect<void, HarnessFailed>;
     signalApproval(

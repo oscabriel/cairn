@@ -29,6 +29,10 @@ import { RefreshProjectThreadDecision } from "./decisions/RefreshProjectThread.t
 import { SpawnSubagentDecision } from "./decisions/SpawnSubagent.ts";
 import { UnarchiveProjectThreadDecision } from "./decisions/UnarchiveProjectThread.ts";
 import {
+  ApplyInteractionMode,
+  ApplyInteractionModeLive,
+} from "./policies/ApplyInteractionMode.ts";
+import {
   ApplyModelChange,
   ApplyModelChangeLive,
 } from "./policies/ApplyModelChange.ts";
@@ -194,6 +198,7 @@ export class Cairn extends Domain.Model("Cairn", {
     DeliverApprovalSignal,
     ApplyModelChange,
     ApplyPermissionsChange,
+    ApplyInteractionMode,
     TrackLastUsedModel,
     ExecuteStop,
     ExecuteWorkflowStop,
@@ -221,6 +226,7 @@ export const CairnHandlers = Layer.mergeAll(
   DeliverApprovalSignalLive,
   ApplyModelChangeLive,
   ApplyPermissionsChangeLive,
+  ApplyInteractionModeLive,
   TrackLastUsedModelLive,
   ExecuteStopLive,
   ExecuteWorkflowStopLive,

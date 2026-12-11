@@ -1,3 +1,7 @@
+import {
+  DEFAULT_INTERACTION_MODE,
+  InteractionMode,
+} from "@cairn/domain/aggregates/Thread";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { ConversationSpec } from "@cairn/domain/Ports";
 import {
@@ -24,9 +28,10 @@ export type ThreadDocState = JsonObject & {
   role: string | null;
   origin: string | null;
   projectTitle: string | null;
+  interaction: string;
 };
 
-export const THREAD_DOC_VERSION = 2;
+export const THREAD_DOC_VERSION = 3;
 
 const StoredPermissions = Schema.Struct({
   mode: PermissionMode,
@@ -43,6 +48,8 @@ const decodeOrigin = Schema.decodeUnknownOption(BrainId);
 
 const decodeTitle = Schema.decodeUnknownOption(Title);
 
+const decodeInteraction = Schema.decodeUnknownOption(InteractionMode);
+
 export type ThreadDocSpec = Pick<
   ConversationSpec,
   "threadId" | "permissions" | "role" | "origin" | "projectTitle"
@@ -57,6 +64,7 @@ export const threadStateOf = (spec: ThreadDocSpec): ThreadDocState => ({
   role: spec.role,
   origin: Option.getOrNull(spec.origin),
   projectTitle: Option.getOrNull(spec.projectTitle),
+  interaction: DEFAULT_INTERACTION_MODE,
 });
 
 export interface ThreadBinding {
@@ -65,12 +73,15 @@ export interface ThreadBinding {
   readonly role: Option.Option<ThreadRole>;
   readonly origin: Option.Option<BrainId>;
   readonly projectTitle: Option.Option<Title>;
+  readonly interaction: InteractionMode;
 }
 
 export const FAIL_CLOSED_PERMISSIONS: Permissions = {
   mode: "approval-required",
   allow: [],
 };
+
+export const FAIL_CLOSED_INTERACTION: InteractionMode = "plan";
 
 const storedString = (value: JsonValue | undefined): string | null =>
   Predicate.isString(value) ? value : null;
@@ -90,6 +101,13 @@ export const migrateThreadDoc = (
   role: fromVersion >= 2 ? storedString(value.role) : null,
   origin: fromVersion >= 2 ? storedString(value.origin) : null,
   projectTitle: fromVersion >= 2 ? storedString(value.projectTitle) : null,
+  interaction:
+    fromVersion >= 3
+      ? Option.getOrElse(
+          decodeInteraction(value.interaction),
+          () => FAIL_CLOSED_INTERACTION
+        )
+      : DEFAULT_INTERACTION_MODE,
 });
 
 export const THREAD_DOC_KIND = "cairn.thread";
@@ -109,6 +127,7 @@ export const ThreadDoc = defineDoc<ThreadDocState>({
     role: null,
     origin: null,
     projectTitle: null,
+    interaction: DEFAULT_INTERACTION_MODE,
   }),
   migrate: migrateThreadDoc,
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 32,
@@ -135,6 +154,13 @@ export const bindingOf = (
       : Option.getOrElse(
           decodePermissions(state.permissions),
           () => FAIL_CLOSED_PERMISSIONS
+        ),
+  interaction:
+    state === undefined
+      ? DEFAULT_INTERACTION_MODE
+      : Option.getOrElse(
+          decodeInteraction(state.interaction),
+          () => FAIL_CLOSED_INTERACTION
         ),
 });
 

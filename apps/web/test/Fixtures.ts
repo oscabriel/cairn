@@ -79,6 +79,7 @@ export const threadRecord = (
   autoWakes: Option.none(),
   stop: Option.none(),
   forkFrom: Option.none(),
+  interaction: "default",
   ...fields,
 });
 

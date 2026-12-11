@@ -95,6 +95,12 @@ export const ForkPoint = Schema.Struct({
 
 export type ForkPoint = typeof ForkPoint.Type;
 
+export const InteractionMode = Schema.Literals(["default", "plan"]);
+
+export type InteractionMode = typeof InteractionMode.Type;
+
+export const DEFAULT_INTERACTION_MODE: InteractionMode = "default";
+
 export const ThreadRecord = Schema.TaggedStruct("Thread", {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
@@ -116,6 +122,9 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
   autoWakes: OptionFromAbsentOrNull(AutoWakeWindow),
   stop: OptionFromAbsentOrNull(AttributedStop),
   forkFrom: OptionFromAbsentOrNull(ForkPoint),
+  interaction: InteractionMode.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_INTERACTION_MODE))
+  ),
 });
 
 export type ThreadRecord = typeof ThreadRecord.Type;
@@ -189,6 +198,11 @@ export class ModelChanged extends Domain.Event("ModelChanged", {
 export class PermissionsChanged extends Domain.Event("PermissionsChanged", {
   permissions: Permissions,
 }) {}
+
+export class InteractionModeChanged extends Domain.Event(
+  "InteractionModeChanged",
+  { interaction: InteractionMode }
+) {}
 
 export class BudgetUpdated extends Domain.Event("BudgetUpdated", {
   budget: Budget,
@@ -309,6 +323,12 @@ export class CannotRetryLaunch extends Domain.Rejection(
   { httpApiStatus: 409 }
 ) {}
 
+export class ThreadNotLaunched extends Domain.Rejection(
+  "ThreadNotLaunched",
+  { threadId: ThreadId },
+  { httpApiStatus: 409 }
+) {}
+
 export class AutoWakeLimitReached extends Domain.Rejection(
   "AutoWakeLimitReached",
   { threadId: ThreadId, window: AutoWakeWindow },
@@ -367,6 +387,13 @@ export class SetPermissions extends Domain.Command("SetPermissions", {
   input: { threadId: ThreadId, permissions: Permissions },
   events: [PermissionsChanged],
   rejects: [ThreadNotFound, ThreadArchivedError, InvalidModeCeiling, Forbidden],
+}) {}
+
+export class SetInteractionMode extends Domain.Command("SetInteractionMode", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId, interaction: InteractionMode },
+  events: [InteractionModeChanged],
+  rejects: [ThreadNotFound, ThreadArchivedError, ThreadNotLaunched, Forbidden],
 }) {}
 
 export class SetBudget extends Domain.Command("SetBudget", {
@@ -756,6 +783,7 @@ export class Thread extends Domain.Aggregate(
       RenameThread,
       SetModel,
       SetPermissions,
+      SetInteractionMode,
       SetBudget,
       RecordRunState,
       RequestStop,
@@ -887,6 +915,29 @@ export class Thread extends Domain.Aggregate(
             : [new PermissionsChanged({ permissions: command.permissions })];
         }
       ),
+      SetInteractionMode: Effect.fn("Thread.SetInteractionMode")(
+        function* (thread, command) {
+          const live = liveThread(thread, command.threadId);
+
+          if (live._tag !== "Thread") {
+            return yield* live;
+          }
+
+          yield* commandThreadFrom(live.origin);
+
+          if (!live.launched) {
+            return yield* new ThreadNotLaunched({ threadId: command.threadId });
+          }
+
+          return live.interaction === command.interaction
+            ? []
+            : [
+                new InteractionModeChanged({
+                  interaction: command.interaction,
+                }),
+              ];
+        }
+      ),
       SetBudget: Effect.fn("Thread.SetBudget")(function* (thread, command) {
         const live = liveThread(thread, command.threadId);
 
@@ -995,6 +1046,7 @@ export class Thread extends Domain.Aggregate(
               autoWakes: Option.none(),
               stop: Option.none(),
               forkFrom: event.forkFrom,
+              interaction: DEFAULT_INTERACTION_MODE,
             },
       ThreadLaunched: (thread, event) =>
         thread._tag === "Thread" && !thread.launched
@@ -1021,6 +1073,10 @@ export class Thread extends Domain.Aggregate(
       PermissionsChanged: (thread, event) =>
         thread._tag === "Thread"
           ? { ...thread, permissions: event.permissions }
+          : thread,
+      InteractionModeChanged: (thread, event) =>
+        thread._tag === "Thread"
+          ? { ...thread, interaction: event.interaction }
           : thread,
       BudgetUpdated: (thread, event) =>
         thread._tag === "Thread" ? { ...thread, budget: event.budget } : thread,

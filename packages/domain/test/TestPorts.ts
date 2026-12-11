@@ -46,6 +46,7 @@ import type {
   NoteDelivery,
   PeerLaunch,
   PermissionsChoice,
+  InteractionChoice,
   PeerSettlement,
   PreparedWorkspace,
   PushDelivery,
@@ -86,6 +87,7 @@ export type PortCall =
     }
   | { readonly _tag: "SetModel"; readonly choice: ModelChoice }
   | { readonly _tag: "SetPermissions"; readonly choice: PermissionsChoice }
+  | { readonly _tag: "SetInteraction"; readonly choice: InteractionChoice }
   | { readonly _tag: "DoneWhen"; readonly request: DoneWhenRequest }
   | { readonly _tag: "Placement"; readonly threadId: ThreadId }
   | { readonly _tag: "PeerLaunch"; readonly request: PeerLaunch }
@@ -287,6 +289,8 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
           setModel: (choice) => record({ _tag: "SetModel", choice }),
           setPermissions: (choice) =>
             record({ _tag: "SetPermissions", choice }),
+          setInteractionMode: (choice) =>
+            record({ _tag: "SetInteraction", choice }),
           submitTurn: (request) => record({ _tag: "Submit", request }),
           signalApproval: (request) =>
             Effect.gen(function* () {

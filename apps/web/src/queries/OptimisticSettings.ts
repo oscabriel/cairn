@@ -115,6 +115,14 @@ export const OptimisticSettings = {
       detailPatch(queries, input.threadId, repermitted(input.permissions)),
     ],
   },
+  SetInteractionMode: {
+    optimistic: ({ input }, queries) => [
+      detailPatch(queries, input.threadId, (thread) => ({
+        ...thread,
+        interaction: input.interaction,
+      })),
+    ],
+  },
 } satisfies NonNullable<
   DomainEffectUI.MakeOptions<typeof CairnApi>["commands"]
 >;

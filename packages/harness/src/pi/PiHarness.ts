@@ -13,6 +13,7 @@ import type {
   ApprovalSignalRequest,
   ConversationSpec,
   DoneWhenCheck,
+  InteractionChoice,
   ModelChoice,
   NoteDelivery,
   PermissionsChoice,
@@ -1073,6 +1074,9 @@ export class PiHarness extends Context.Service<
     setPermissions(
       choice: PermissionsChoice
     ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
+    setInteractionMode(
+      choice: InteractionChoice
+    ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
     submitTurn(
       request: TurnRequest
     ): Effect.Effect<
@@ -1381,6 +1385,20 @@ export class PiHarness extends Context.Service<
           }, context);
         });
       });
+
+      const setInteractionMode = Effect.fn("PiHarness.setInteractionMode")(
+        function* (choice: InteractionChoice) {
+          const conversationId = yield* conversationOf(choice.threadId);
+
+          yield* durable("set-interaction", async (context) => {
+            await harness.commit(async (tx) => {
+              const thread = await tx.doc(ThreadDoc, conversationId);
+
+              thread.interaction = choice.interaction;
+            }, context);
+          });
+        }
+      );
 
       const rebind = (conversationId: ConversationId, spec: ConversationSpec) =>
         durable("rebind", async (context) => {
@@ -2237,6 +2255,7 @@ export class PiHarness extends Context.Service<
         createConversation,
         setModel,
         setPermissions,
+        setInteractionMode,
         conversationOf,
         rebindRole,
         readOutcome,
@@ -2326,6 +2345,10 @@ export class PiHarness extends Context.Service<
           pi
             .setPermissions(choice)
             .pipe(Effect.mapError(failedWith(choice.threadId, "permissions"))),
+        setInteractionMode: (choice) =>
+          pi
+            .setInteractionMode(choice)
+            .pipe(Effect.mapError(failedWith(choice.threadId, "interaction"))),
         submitTurn: (request) =>
           pi
             .submitTurn(request)

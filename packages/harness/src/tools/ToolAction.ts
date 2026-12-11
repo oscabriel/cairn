@@ -1,5 +1,15 @@
+import type { InteractionMode } from "@cairn/domain/aggregates/Thread";
+import {
+  DELETE_SCHEDULED_TASK_TOOL,
+  RUN_SCHEDULED_TASK_NOW_TOOL,
+  SCHEDULE_TASK_TOOL,
+  SUBAGENT_SEND_TOOL,
+  SUBAGENT_SPAWN_TOOL,
+  UPDATE_SCHEDULED_TASK_TOOL,
+  WORKFLOW_PLAN_TOOL,
+} from "@cairn/domain/SubagentTools";
 import type { PermissionMode, Permissions } from "@cairn/domain/Types";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 export const ToolAction = Schema.Literals(["read", "edit", "execute"]);
 
@@ -27,3 +37,24 @@ export const callNeedsApproval = (
 ): boolean =>
   !modeAutoRuns(permissions.mode, action) &&
   !permissions.allow.includes(toolName);
+
+export const PLAN_REFUSED_TOOLS: ReadonlyArray<string> = [
+  SUBAGENT_SPAWN_TOOL,
+  SUBAGENT_SEND_TOOL,
+  WORKFLOW_PLAN_TOOL,
+  SCHEDULE_TASK_TOOL,
+  UPDATE_SCHEDULED_TASK_TOOL,
+  DELETE_SCHEDULED_TASK_TOOL,
+  RUN_SCHEDULED_TASK_NOW_TOOL,
+];
+
+export const planModeRefuses = (
+  interaction: InteractionMode,
+  toolName: string,
+  action: Option.Option<ToolAction>
+): boolean =>
+  interaction === "plan" &&
+  Option.match(action, {
+    onNone: () => PLAN_REFUSED_TOOLS.includes(toolName),
+    onSome: (found) => found !== "read",
+  });

@@ -39,7 +39,12 @@ import { piTaskId } from "../pi/PiIds.ts";
 import { readThreadBinding, ThreadDoc } from "../pi/ThreadDoc.ts";
 import { CodingTools, errorResult } from "./CodingTools.ts";
 import { jsonSchemaOf } from "./SchemaParams.ts";
-import { callNeedsApproval, ToolAction } from "./ToolAction.ts";
+import {
+  callNeedsApproval,
+  PLAN_REFUSED_TOOLS,
+  planModeRefuses,
+  ToolAction,
+} from "./ToolAction.ts";
 import type { GatedToolSpec } from "./ToolAction.ts";
 
 export const APPROVAL_GATE_EXTENSION = "cairn.approval-gate";
@@ -198,6 +203,9 @@ export const CANCELLED_TEXT = (summary: string) =>
 export const UNBOUND_TEXT = (toolName: string) =>
   `${toolName} needs an approval, but this conversation has no thread to ask, so it did not run.`;
 
+export const PLAN_MODE_TEXT = (summary: string) =>
+  `This thread is in plan mode, so ${summary} did not run. In plan mode you read and think but change nothing: no file edits, no commands, no subagents, workflows or scheduled tasks. Finish your turn by setting out your plan for the user. They switch plan mode off when they want it carried out.`;
+
 export const CUT_OFF_TEXT = (toolName: string) =>
   `${toolName} was cut off after it started and is not run again: it may have taken effect. Check the current state with a read before running anything again.`;
 
@@ -229,6 +237,34 @@ const cut = (text: string, max: number): string =>
 const summaryText = (spec: GatedToolSpec, args: unknown): string =>
   cut(spec.summarize(args), 4000);
 
+const gateDecisionOf = (planned: boolean, asks: boolean): string => {
+  if (planned) {
+    return "plan";
+  }
+
+  return asks ? "ask" : "allowed";
+};
+
+const gatePlanOnly = async (
+  call: ToolHookCall,
+  api: HookApi,
+  context: ChordContext
+): Promise<GateResult> => {
+  const binding = await readThreadBinding(api, api.conversationId, context);
+  const refused = planModeRefuses(
+    binding.interaction,
+    call.name,
+    Option.none()
+  );
+  const gate = await api.memo(
+    GATE_DECISION_MEMO,
+    refused ? "plan" : "allowed",
+    context
+  );
+
+  return gate === "plan" ? { block: PLAN_MODE_TEXT(call.name) } : undefined;
+};
+
 const gateCall = async (
   call: ToolHookCall,
   api: HookApi,
@@ -240,7 +276,9 @@ const gateCall = async (
   const spec = resolve(call.name);
 
   if (Option.isNone(spec)) {
-    return undefined;
+    return PLAN_REFUSED_TOOLS.includes(call.name)
+      ? await gatePlanOnly(call, api, context)
+      : undefined;
   }
 
   const summary = summaryText(spec.value, call.arguments);
@@ -268,6 +306,11 @@ const gateCall = async (
   }
 
   const binding = await readThreadBinding(api, api.conversationId, context);
+  const planned = planModeRefuses(
+    binding.interaction,
+    call.name,
+    Option.some(spec.value.action)
+  );
   const asks = callNeedsApproval(
     binding.permissions,
     call.name,
@@ -275,12 +318,16 @@ const gateCall = async (
   );
   const gate = await api.memo(
     GATE_DECISION_MEMO,
-    asks ? "ask" : "allowed",
+    gateDecisionOf(planned, asks),
     context
   );
 
   if (gate === "allowed") {
     return undefined;
+  }
+
+  if (gate === "plan") {
+    return { block: PLAN_MODE_TEXT(summary) };
   }
 
   if (Option.isNone(binding.threadId)) {

@@ -275,8 +275,8 @@ describe("resuming a transcript socket", () => {
       const compacted = Option.match(Option.fromUndefinedOr(entries.at(-1)), {
         onNone: () => entries,
         onSome: (latest) => [
-          { ...latest, id: latest.id + 1, head: kept?.id ?? latest.id },
-          ...entries.slice(1),
+          { ...latest, head: kept?.id ?? latest.id },
+          ...entries.slice(1, -1),
         ],
       });
 

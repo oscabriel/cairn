@@ -59,11 +59,8 @@ import {
   toolArgumentsDecoder,
   toolParameters,
 } from "./SchemaParams.ts";
-import {
-  DELEGATING_ROLES,
-  NO_ROLE_TEXT,
-  UNBOUND_TEXT,
-} from "./SubagentTools.ts";
+import type { JsonSchemaObject } from "./SchemaParams.ts";
+import { NO_ROLE_TEXT, UNBOUND_TEXT } from "./SubagentTools.ts";
 
 export const SCHEDULE_TOOLS_EXTENSION = "cairn.schedule-tools";
 
@@ -290,6 +287,8 @@ export type ScheduleTaskArgs = typeof ScheduleTaskArgs.Type;
 
 export const ListScheduledTasksArgs = Schema.Struct({});
 
+const NO_PARAMETERS: JsonSchemaObject = { type: "object", properties: {} };
+
 export const UpdateScheduledTaskArgs = Schema.Struct({
   task_id: trimmed(ScheduledTaskId, TASK_ID_TEXT),
   title: Schema.optionalKey(
@@ -336,7 +335,7 @@ export const UPDATE_SCHEDULED_TASK_DESCRIPTION =
   "Change one of this project's scheduled tasks: its title, prompt or schedule, or pause and resume it with enabled. Give only what changes. An edit that keeps the schedule keeps the next run where it was.";
 
 export const DELETE_SCHEDULED_TASK_DESCRIPTION =
-  "Delete one of this project's scheduled tasks. It stops at once. To pause it instead, call update_scheduled_task with enabled false.";
+  "Delete one of this project's scheduled tasks for good: no run of it comes after this. To keep the task but hold its runs, call update_scheduled_task with enabled false.";
 
 export const RUN_SCHEDULED_TASK_NOW_DESCRIPTION =
   "Run one of this project's scheduled tasks once now, without moving its next run: its prompt goes into this project's project thread as a brain input. When this is that thread, the prompt arrives after your turn ends.";
@@ -378,10 +377,15 @@ const ROLE_NAMES: Readonly<Record<ThreadRole, string>> = {
   judge: "a judge",
 };
 
-export const SCHEDULE_REFUSED_TEXT = (tool: string, role: ThreadRole) =>
-  role === "judge"
-    ? `${tool} is not available to a judge, so it did nothing.`
-    : `${tool} is for top-level threads, and this thread is ${ROLE_NAMES[role]}, which cannot schedule tasks, so it did nothing. Mention the later work in your report instead.`;
+export const SCHEDULE_REFUSED_TEXT = (tool: string, role: ThreadRole) => {
+  if (role === "judge") {
+    return `${tool} is not available to a judge, so it did nothing.`;
+  }
+
+  return role === "scratch"
+    ? `${tool} is for project threads. A scheduled task sends its prompt into a project's project thread, and a scratch thread has none, so it did nothing. Tell the user to schedule it from a project.`
+    : `${tool} is for project threads, and this thread is ${ROLE_NAMES[role]}, which cannot schedule tasks, so it did nothing. Mention the later work in your report instead.`;
+};
 
 interface Caller {
   readonly threadId: ThreadId;
@@ -399,7 +403,7 @@ const callerOf = (
     return Result.fail(NO_ROLE_TEXT(tool));
   }
 
-  return DELEGATING_ROLES.includes(binding.role.value)
+  return binding.role.value === "project"
     ? Result.succeed({ threadId: binding.threadId.value })
     : Result.fail(SCHEDULE_REFUSED_TEXT(tool, binding.role.value));
 };
@@ -583,6 +587,7 @@ interface ToolSpec<A> {
   readonly name: string;
   readonly description: string;
   readonly parameters: Schema.Codec<A, unknown>;
+  readonly offered: JsonSchemaObject;
   run(
     args: A,
     caller: Caller,
@@ -597,7 +602,7 @@ const registrationOf = <A>(spec: ToolSpec<A>): ToolRegistration => {
   return {
     name: spec.name,
     description: spec.description,
-    parameters: toolParameters(spec.parameters),
+    parameters: spec.offered,
     replay: "safe",
     execute: async (args: unknown, api, context) => {
       const binding = await readThreadBinding(api, api.conversationId, context);
@@ -638,6 +643,7 @@ export class ScheduleTools extends Context.Service<
         name: SCHEDULE_TASK_TOOL,
         description: SCHEDULE_TASK_DESCRIPTION,
         parameters: ScheduleTaskArgs,
+        offered: toolParameters(ScheduleTaskArgs),
         run: async (args, caller, api, context) => {
           const key = await keyOf(api, runner, context);
 
@@ -677,6 +683,7 @@ export class ScheduleTools extends Context.Service<
         name: LIST_SCHEDULED_TASKS_TOOL,
         description: LIST_SCHEDULED_TASKS_DESCRIPTION,
         parameters: ListScheduledTasksArgs,
+        offered: NO_PARAMETERS,
         run: async (_args, caller, _api, context) =>
           await run(
             runner,
@@ -697,6 +704,7 @@ export class ScheduleTools extends Context.Service<
         name: UPDATE_SCHEDULED_TASK_TOOL,
         description: UPDATE_SCHEDULED_TASK_DESCRIPTION,
         parameters: UpdateScheduledTaskArgs,
+        offered: toolParameters(UpdateScheduledTaskArgs),
         run: async (args, caller, api, context) => {
           if (!hasChange(args)) {
             return errorResult(NO_CHANGE_TEXT);
@@ -743,6 +751,7 @@ export class ScheduleTools extends Context.Service<
         name: DELETE_SCHEDULED_TASK_TOOL,
         description: DELETE_SCHEDULED_TASK_DESCRIPTION,
         parameters: TaskIdArgs,
+        offered: toolParameters(TaskIdArgs),
         run: async (args, caller, api, context) => {
           const key = await keyOf(api, runner, context);
 
@@ -776,6 +785,7 @@ export class ScheduleTools extends Context.Service<
         name: RUN_SCHEDULED_TASK_NOW_TOOL,
         description: RUN_SCHEDULED_TASK_NOW_DESCRIPTION,
         parameters: TaskIdArgs,
+        offered: toolParameters(TaskIdArgs),
         run: async (args, caller, api, context) => {
           const key = await keyOf(api, runner, context);
 

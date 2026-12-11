@@ -26,6 +26,7 @@ import {
   DELEGATING_TOOLS,
   REPORT_TOOL,
   reportOfDetails,
+  SCHEDULE_TOOLS,
   SUBAGENT_TOOLS,
 } from "@cairn/domain/SubagentTools";
 import type { ReportDetails } from "@cairn/domain/SubagentTools";
@@ -398,7 +399,7 @@ const writePermissions = (
 
 const HIDDEN_TOOLS: Readonly<Record<ThreadRole, ReadonlyArray<string>>> = {
   project: DELEGATED_TOOLS,
-  scratch: DELEGATED_TOOLS,
+  scratch: [...DELEGATED_TOOLS, ...SCHEDULE_TOOLS],
   subagent: DELEGATING_TOOLS,
   workflow_node: DELEGATING_TOOLS,
   judge: SUBAGENT_TOOLS,

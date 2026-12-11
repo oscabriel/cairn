@@ -104,6 +104,16 @@ const DELEGATING_NAMES = [
   "update_scheduled_task",
 ];
 
+const SCRATCH_NAMES = [
+  "ask_user",
+  "models",
+  "subagent_reply",
+  "subagent_send",
+  "subagent_spawn",
+  "subagent_status",
+  "subagent_stop",
+];
+
 const DELEGATED_NAMES = ["ask_parent", "report"];
 
 const projectCheckout: Workspace = {
@@ -933,8 +943,8 @@ describe("delegation through a booted brain", () => {
           }),
           scratch: Option.some({
             names: Option.some(["You are a scratch thread in Cairn"]),
-            subagentTools: DELEGATING_NAMES,
-            bridge: { ...served, subagentTools: DELEGATING_NAMES },
+            subagentTools: SCRATCH_NAMES,
+            bridge: { ...served, subagentTools: SCRATCH_NAMES },
           }),
           roles: ["project", "scratch", "subagent"],
         });

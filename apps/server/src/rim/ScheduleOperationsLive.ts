@@ -46,6 +46,47 @@ const unavailable =
       )
     );
 
+interface TaskLineIds {
+  readonly scheduledTaskId: ScheduledTaskId;
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+}
+
+const lifecycle = (
+  message: string,
+  event: string,
+  ids: TaskLineIds,
+  decision: string
+) =>
+  Effect.logInfo(message).pipe(
+    Effect.annotateLogs({ event, ...ids, decision })
+  );
+
+const refused = (
+  operation: ScheduleOperation,
+  ids: TaskLineIds,
+  decision: "other_project" | "no_project_thread"
+) =>
+  lifecycle(
+    "scheduled task operation refused to a thread",
+    "scheduled_task.refused",
+    ids,
+    decision
+  ).pipe(Effect.annotateLogs({ operation }));
+
+const updateDecision = (edits: boolean, enabled: Option.Option<boolean>) => {
+  const switched = Option.map(enabled, (on) => (on ? "resumed" : "paused"));
+
+  if (!edits) {
+    return Option.getOrElse(switched, () => "unchanged");
+  }
+
+  return Option.match(switched, {
+    onNone: () => "edited",
+    onSome: (word) => `edited_and_${word}`,
+  });
+};
+
 const guarded =
   (operation: ScheduleOperation) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -96,12 +137,23 @@ export const ScheduleOperationsLive = Layer.effect(
     });
 
     const ownedTask = Effect.fn("ScheduleOperations.ownedTask")(function* (
-      target: Pick<ScheduledTaskTarget, "callerThreadId" | "taskId">
+      target: Pick<ScheduledTaskTarget, "callerThreadId" | "taskId">,
+      operation: ScheduleOperation
     ) {
       const projectId = yield* callerProject(target.callerThreadId);
       const line = yield* lineOf(target.taskId);
 
       if (line.task.projectId !== projectId) {
+        yield* refused(
+          operation,
+          {
+            scheduledTaskId: target.taskId,
+            threadId: target.callerThreadId,
+            projectId,
+          },
+          "other_project"
+        );
+
         return yield* new NotThisProjectsTask({
           taskId: target.taskId,
           callerThreadId: target.callerThreadId,
@@ -112,7 +164,7 @@ export const ScheduleOperationsLive = Layer.effect(
     });
 
     const projectThreadOf = Effect.fn("ScheduleOperations.projectThreadOf")(
-      function* (projectId: ProjectId) {
+      function* (request: CreateScheduledTaskRequest, projectId: ProjectId) {
         const project = yield* access.run(
           Effect.gen(function* () {
             const projects = yield* Project;
@@ -125,6 +177,16 @@ export const ScheduleOperationsLive = Layer.effect(
           project._tag !== "Active" ||
           Option.isNone(project.projectThreadId)
         ) {
+          yield* refused(
+            "create",
+            {
+              scheduledTaskId: request.taskId,
+              threadId: request.callerThreadId,
+              projectId,
+            },
+            "no_project_thread"
+          );
+
           return yield* new NoProjectThreadToSchedule({
             projectId,
             scratch: isScratchProject(project),
@@ -139,7 +201,7 @@ export const ScheduleOperationsLive = Layer.effect(
       function* (request: CreateScheduledTaskRequest) {
         const projectId = yield* callerProject(request.callerThreadId);
 
-        yield* projectThreadOf(projectId);
+        yield* projectThreadOf(request, projectId);
 
         yield* access.run(
           Effect.gen(function* () {
@@ -160,26 +222,25 @@ export const ScheduleOperationsLive = Layer.effect(
           })
         );
 
-        yield* Effect.logInfo("scheduled task created by a thread").pipe(
-          Effect.annotateLogs({
-            event: "scheduled_task.created",
+        yield* lifecycle(
+          "scheduled task created by a thread",
+          "scheduled_task.created",
+          {
             scheduledTaskId: request.taskId,
             threadId: request.callerThreadId,
             projectId,
-          })
+          },
+          "created"
         );
 
         return yield* lineOf(request.taskId);
       },
-      (effect) =>
-        effect.pipe(
-          Effect.catchTags({
-            Forbidden: unavailable("create", false),
-            CommandIdReused: unavailable("create", false),
-            ScheduledTaskNotFound: unavailable("create", true),
-            ScheduledTaskDeletedError: unavailable("create", false),
-          })
-        ),
+      Effect.catchTags({
+        Forbidden: unavailable("create", false),
+        CommandIdReused: unavailable("create", false),
+        ScheduledTaskNotFound: unavailable("create", true),
+        ScheduledTaskDeletedError: unavailable("create", false),
+      }),
       guarded("create")
     );
 
@@ -200,18 +261,15 @@ export const ScheduleOperationsLive = Layer.effect(
             found.tasks.filter((line) => line.task.projectId === projectId),
         });
       },
-      (effect) =>
-        effect.pipe(
-          Effect.catchTags({
-            ConsistencyTimeout: unavailable("list", true),
-          })
-        ),
+      Effect.catchTags({
+        ConsistencyTimeout: unavailable("list", true),
+      }),
       guarded("list")
     );
 
     const update = Effect.fn("ScheduleOperations.update")(
       function* (request: UpdateScheduledTaskRequest) {
-        const current = yield* ownedTask(request);
+        const current = yield* ownedTask(request, "update");
         const edits =
           Option.isSome(request.title) ||
           Option.isSome(request.prompt) ||
@@ -258,15 +316,23 @@ export const ScheduleOperationsLive = Layer.effect(
           })
         );
 
+        yield* lifecycle(
+          "scheduled task changed by a thread",
+          "scheduled_task.updated",
+          {
+            scheduledTaskId: request.taskId,
+            threadId: request.callerThreadId,
+            projectId: current.task.projectId,
+          },
+          updateDecision(edits, request.enabled)
+        );
+
         return yield* lineOf(request.taskId);
       },
-      (effect) =>
-        effect.pipe(
-          Effect.catchTags({
-            Forbidden: unavailable("update", false),
-            CommandIdReused: unavailable("update", false),
-          })
-        ),
+      Effect.catchTags({
+        Forbidden: unavailable("update", false),
+        CommandIdReused: unavailable("update", false),
+      }),
       guarded("update")
     );
 
@@ -280,6 +346,16 @@ export const ScheduleOperationsLive = Layer.effect(
         }
 
         if (state.projectId !== projectId) {
+          yield* refused(
+            "delete",
+            {
+              scheduledTaskId: target.taskId,
+              threadId: target.callerThreadId,
+              projectId,
+            },
+            "other_project"
+          );
+
           return yield* new NotThisProjectsTask({
             taskId: target.taskId,
             callerThreadId: target.callerThreadId,
@@ -306,25 +382,33 @@ export const ScheduleOperationsLive = Layer.effect(
           })
         );
 
+        yield* lifecycle(
+          "scheduled task deleted by a thread",
+          "scheduled_task.deleted",
+          {
+            scheduledTaskId: target.taskId,
+            threadId: target.callerThreadId,
+            projectId,
+          },
+          "deleted"
+        );
+
         return {
           taskId: target.taskId,
           title: state.title,
           alreadyDeleted: false,
         } satisfies ScheduledTaskRemoval;
       },
-      (effect) =>
-        effect.pipe(
-          Effect.catchTags({
-            Forbidden: unavailable("delete", false),
-            CommandIdReused: unavailable("delete", false),
-          })
-        ),
+      Effect.catchTags({
+        Forbidden: unavailable("delete", false),
+        CommandIdReused: unavailable("delete", false),
+      }),
       guarded("delete")
     );
 
     const runNow = Effect.fn("ScheduleOperations.runNow")(
       function* (target: ScheduledTaskTarget) {
-        yield* ownedTask(target);
+        const owned = yield* ownedTask(target, "run_now");
 
         yield* access.run(
           Effect.gen(function* () {
@@ -338,15 +422,23 @@ export const ScheduleOperationsLive = Layer.effect(
           })
         );
 
+        yield* lifecycle(
+          "scheduled task run now by a thread",
+          "scheduled_task.run_now",
+          {
+            scheduledTaskId: target.taskId,
+            threadId: target.callerThreadId,
+            projectId: owned.task.projectId,
+          },
+          "requested"
+        );
+
         return yield* lineOf(target.taskId);
       },
-      (effect) =>
-        effect.pipe(
-          Effect.catchTags({
-            Forbidden: unavailable("run_now", false),
-            CommandIdReused: unavailable("run_now", false),
-          })
-        ),
+      Effect.catchTags({
+        Forbidden: unavailable("run_now", false),
+        CommandIdReused: unavailable("run_now", false),
+      }),
       guarded("run_now")
     );
 

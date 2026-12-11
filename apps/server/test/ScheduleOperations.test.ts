@@ -44,7 +44,16 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "@effect/vitest";
-import { Context, Effect, Layer, Option, Predicate } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Logger,
+  Option,
+  Predicate,
+  References,
+  Result,
+} from "effect";
 
 import { brainServer } from "../src/BrainServer.ts";
 import { SCRATCH_PROJECT_ID } from "../src/model/BootSeed.ts";
@@ -289,6 +298,33 @@ const scheduledInputs = (world: World, threadId: ThreadId) =>
       )
     );
 
+const THREAD_LINE_EVENTS: ReadonlySet<string> = new Set([
+  "scheduled_task.created",
+  "scheduled_task.updated",
+  "scheduled_task.deleted",
+  "scheduled_task.run_now",
+  "scheduled_task.refused",
+]);
+
+const threadLines = (logged: Array<string>) =>
+  Logger.layer(
+    [
+      Logger.make((options) => {
+        const annotations = options.fiber.getRef(
+          References.CurrentLogAnnotations
+        );
+        const { event, decision, operation } = annotations;
+
+        if (Predicate.isString(event) && THREAD_LINE_EVENTS.has(event)) {
+          logged.push(
+            [event, decision, operation].filter(Predicate.isString).join(" ")
+          );
+        }
+      }),
+    ],
+    { mergeWithExisting: false }
+  );
+
 let turns = 0;
 
 const userTurn = Effect.fnUntraced(function* (
@@ -404,8 +440,10 @@ describe("scheduled task operations for a thread's own project", () => {
 
   it.live(
     "lists only the caller's project's tasks and keeps another project's tasks out of reach",
-    () =>
-      Effect.gen(function* () {
+    () => {
+      const logged: Array<string> = [];
+
+      return Effect.gen(function* () {
         const world = yield* twoProjects();
         const garden = yield* world.ops.create(
           createRequest(GARDEN_THREAD, "garden-task")
@@ -448,6 +486,7 @@ describe("scheduled task operations for a thread's own project", () => {
           shedList: shedList.map((line) => line.taskId),
           refusals,
           shedTitle: shedAfter._tag === "Active" ? shedAfter.title : "gone",
+          logged,
         }).toStrictEqual({
           gardenProject: GARDEN,
           gardenList: [garden.taskId],
@@ -458,6 +497,57 @@ describe("scheduled task operations for a thread's own project", () => {
             "NotThisProjectsTask",
           ],
           shedTitle: "shed-task",
+          logged: [
+            "scheduled_task.created created",
+            "scheduled_task.created created",
+            "scheduled_task.refused other_project run_now",
+            "scheduled_task.refused other_project delete",
+            "scheduled_task.refused other_project update",
+          ],
+        });
+      }).pipe(Effect.provide(threadLines(logged)), Effect.scoped);
+    },
+    OPS_LIMIT
+  );
+
+  it.live(
+    "applies a create or an update replayed under its command id only once",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* twoProjects();
+        const request = createRequest(GARDEN_THREAD, "garden-task");
+        const created = yield* world.ops.create(request);
+        const createdAgain = yield* Effect.result(world.ops.create(request));
+        const update = (
+          commandId: string,
+          title: string,
+          enabled: boolean
+        ) => ({
+          callerThreadId: GARDEN_THREAD,
+          taskId: created.taskId,
+          commandId: RequestId.make(commandId),
+          title: Option.some(Title.make(title)),
+          prompt: Option.none(),
+          schedule: Option.none(),
+          enabled: Option.some(enabled),
+        });
+        const first = update("schedule-update:first", "Water once", false);
+
+        yield* world.ops.update(first);
+        yield* world.ops.update(
+          update("schedule-update:second", "Water twice", true)
+        );
+
+        const replayed = yield* world.ops.update(first);
+
+        expect({
+          createdAgain: Result.isSuccess(createdAgain),
+          title: replayed.task.title,
+          enabled: replayed.task.enabled,
+        }).toStrictEqual({
+          createdAgain: true,
+          title: "Water twice",
+          enabled: true,
         });
       }).pipe(Effect.scoped),
     OPS_LIMIT
@@ -465,8 +555,10 @@ describe("scheduled task operations for a thread's own project", () => {
 
   it.live(
     "edits, pauses and deletes its own task, sends a repeated run now once, and refuses a scratch thread",
-    () =>
-      Effect.gen(function* () {
+    () => {
+      const logged: Array<string> = [];
+
+      return Effect.gen(function* () {
         const world = yield* twoProjects();
 
         yield* addScratchThread(world);
@@ -527,6 +619,7 @@ describe("scheduled task operations for a thread's own project", () => {
               ? { _tag: scratch._tag, scratch: scratch.scratch }
               : { _tag: scratch._tag, scratch: false },
           unknown: unknown._tag,
+          logged,
         }).toStrictEqual({
           title: "Water twice",
           schedule: { _tag: "Interval", minutes: 720 },
@@ -538,8 +631,17 @@ describe("scheduled task operations for a thread's own project", () => {
           afterDelete: "ScheduledTaskDeletedError",
           scratch: { _tag: "NoProjectThreadToSchedule", scratch: true },
           unknown: "ThreadNotFound",
+          logged: [
+            "scheduled_task.created created",
+            "scheduled_task.updated edited_and_paused",
+            "scheduled_task.run_now requested",
+            "scheduled_task.run_now requested",
+            "scheduled_task.deleted deleted",
+            "scheduled_task.refused no_project_thread create",
+          ],
         });
-      }).pipe(Effect.scoped),
+      }).pipe(Effect.provide(threadLines(logged)), Effect.scoped);
+    },
     OPS_LIMIT
   );
 });

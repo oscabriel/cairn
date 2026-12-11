@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import {
   InvalidSchedule,
   ScheduledTaskDeletedError,
@@ -41,9 +43,18 @@ import type {
   Conversation,
   Extension,
   JsonObject,
+  Storage,
 } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
+import {
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Ref,
+} from "effect";
 
 import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
 import {
@@ -57,7 +68,6 @@ import {
   ScheduleOperations,
   SchedulesUnavailable,
   ScheduleTools,
-  WEEKDAY_NUMBERING_TEXT,
 } from "../src/tools/ScheduleTools.ts";
 import type {
   CreateScheduledTaskRequest,
@@ -65,6 +75,8 @@ import type {
   UpdateScheduledTaskRequest,
 } from "../src/tools/ScheduleTools.ts";
 import { UNBOUND_TEXT } from "../src/tools/SubagentTools.ts";
+import { crashable } from "./PiTestKit.ts";
+import { testLimit } from "./TestKit.ts";
 
 const PROJECT_THREAD = ThreadId.make("thread-project");
 
@@ -101,6 +113,35 @@ const totalOf = (calls: Calls): number =>
     (count, list: ReadonlyArray<unknown>) => count + list.length,
     0
   );
+
+const targetsOf = (
+  requests: ReadonlyArray<ScheduledTaskTarget>
+): ReadonlyArray<ScheduledTaskTarget> =>
+  requests.map(({ callerThreadId, taskId, commandId }) => ({
+    callerThreadId,
+    taskId,
+    commandId,
+  }));
+
+const settle = <A>(
+  probe: Effect.Effect<A>,
+  done: (value: A) => boolean
+): Effect.Effect<A> =>
+  Effect.gen(function* () {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      const value = yield* probe;
+
+      if (done(value)) {
+        return value;
+      }
+
+      yield* Effect.promise(async () => {
+        await delay(10);
+      });
+    }
+
+    return yield* probe;
+  });
 
 const activeTask = (
   overrides: Partial<ActiveScheduledTask> = {}
@@ -151,7 +192,18 @@ interface Rig {
   readonly harness: Harness;
 }
 
-const openHarness = (extension: Extension, faux: FauxProviderHandle) =>
+const closeHarness = (harness: Harness) =>
+  Effect.ignore(
+    Effect.tryPromise(async () => {
+      await harness.close(BACKGROUND_CONTEXT);
+    })
+  );
+
+const openHarness = (
+  extension: Extension,
+  faux: FauxProviderHandle,
+  storage: Storage
+) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       const models = createModels();
@@ -161,7 +213,7 @@ const openHarness = (extension: Extension, faux: FauxProviderHandle) =>
       registry.install(extension);
 
       const harness = await Harness.open(
-        new MemoryStorage(),
+        storage,
         { models, registry },
         BACKGROUND_CONTEXT
       );
@@ -170,16 +222,12 @@ const openHarness = (extension: Extension, faux: FauxProviderHandle) =>
 
       return harness;
     }),
-    (harness) =>
-      Effect.ignore(
-        Effect.tryPromise(async () => {
-          await harness.close(BACKGROUND_CONTEXT);
-        })
-      )
+    closeHarness
   );
 
 const rigWith = Effect.fnUntraced(function* (
-  overrides: Partial<Operations> = {}
+  overrides: Partial<Operations> = {},
+  storage: Storage = new MemoryStorage()
 ) {
   const calls = yield* Ref.make<Calls>(NO_CALLS);
   const impl: Operations = { ...defaults, ...overrides };
@@ -219,7 +267,7 @@ const rigWith = Effect.fnUntraced(function* (
   );
   const { extension } = Context.get(services, ScheduleTools);
   const faux = fauxProvider();
-  const harness = yield* openHarness(extension, faux);
+  const harness = yield* openHarness(extension, faux, storage);
 
   return { calls, extension, faux, harness } satisfies Rig;
 });
@@ -342,6 +390,21 @@ const onlySchedule = (
   return request?.schedule ?? { _tag: "Interval", minutes: 1 };
 };
 
+const EVERY_TOOL_CALL: ReadonlyArray<readonly [string, JsonObject]> = [
+  [
+    SCHEDULE_TASK_TOOL,
+    {
+      title: "Later",
+      prompt: "Check again.",
+      schedule: { kind: "interval", minutes: 10 },
+    },
+  ],
+  [LIST_SCHEDULED_TASKS_TOOL, {}],
+  [UPDATE_SCHEDULED_TASK_TOOL, { task_id: TASK, enabled: false }],
+  [DELETE_SCHEDULED_TASK_TOOL, { task_id: TASK }],
+  [RUN_SCHEDULED_TASK_NOW_TOOL, { task_id: TASK }],
+];
+
 describe(ScheduleTools, () => {
   it.effect("registers the five schedule tools, every one replay-safe", () =>
     Effect.gen(function* () {
@@ -358,10 +421,147 @@ describe(ScheduleTools, () => {
           .filter((tool) =>
             [SCHEDULE_TASK_TOOL, LIST_SCHEDULED_TASKS_TOOL].includes(tool.name)
           )
-          .every((tool) => tool.description.includes(WEEKDAY_NUMBERING_TEXT))
+          .every((tool) =>
+            tool.description.includes(
+              "0 for Sunday, 1 for Monday, through 6 for Saturday"
+            )
+          )
       );
     }).pipe(Effect.scoped)
   );
+
+  it.effect(
+    "gives every schedule tool an object schema with properties, and list_scheduled_tasks an empty one",
+    () =>
+      Effect.gen(function* () {
+        const rig = yield* rigWith();
+        const tools = rig.extension.tools ?? [];
+
+        for (const tool of tools) {
+          assert.isTrue(
+            Predicate.hasProperty(tool.parameters, "properties") &&
+              Predicate.isObject(tool.parameters.properties),
+            tool.name
+          );
+          assert.isFalse(Predicate.hasProperty(tool.parameters, "not"));
+        }
+
+        assert.deepStrictEqual(
+          tools.find((tool) => tool.name === LIST_SCHEDULED_TASKS_TOOL)
+            ?.parameters,
+          { type: "object", properties: {} }
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  describe("replay after a crash", () => {
+    const cases: ReadonlyArray<
+      readonly [string, JsonObject, Exclude<keyof Calls, "list">, string]
+    > = [
+      [
+        SCHEDULE_TASK_TOOL,
+        {
+          title: "Morning digest",
+          prompt: "Summarise what changed overnight.",
+          schedule: { kind: "interval", minutes: 30 },
+        },
+        "create",
+        "schedule-create:",
+      ],
+      [
+        UPDATE_SCHEDULED_TASK_TOOL,
+        { task_id: TASK, enabled: false },
+        "update",
+        "schedule-update:",
+      ],
+      [
+        DELETE_SCHEDULED_TASK_TOOL,
+        { task_id: TASK },
+        "remove",
+        "schedule-delete:",
+      ],
+      [
+        RUN_SCHEDULED_TASK_NOW_TOOL,
+        { task_id: TASK },
+        "runNow",
+        "schedule-run_now:",
+      ],
+    ];
+
+    for (const [name, args, operation, prefix] of cases) {
+      it.effect(
+        `${name} sends the same task id and command id when it replays`,
+        () =>
+          Effect.gen(function* () {
+            const memory = new MemoryStorage();
+            const first = crashable(memory);
+            const attempts = { count: 0 };
+            const crashOnFirst = <A, E>(effect: Effect.Effect<A, E>) =>
+              Effect.tap(effect, () =>
+                Effect.sync(() => {
+                  attempts.count += 1;
+
+                  if (attempts.count === 1) {
+                    first.crash();
+                  }
+                })
+              );
+            const rig = yield* rigWith(
+              {
+                create: (request) => crashOnFirst(defaults.create(request)),
+                update: (request) => crashOnFirst(defaults.update(request)),
+                remove: (target) => crashOnFirst(defaults.remove(target)),
+                runNow: (target) => crashOnFirst(defaults.runNow(target)),
+              },
+              first.storage
+            );
+            const conversation = yield* openThread(rig, projectThread);
+
+            rig.faux.setResponses([toolTurn(name, args), textTurn("done")]);
+            yield* Effect.promise(async () => {
+              await conversation.submit(
+                { type: "input", content: "go" },
+                BACKGROUND_CONTEXT
+              );
+            });
+            yield* settle(Ref.get(rig.calls), (calls) => totalOf(calls) > 0);
+            yield* closeHarness(rig.harness);
+
+            const after = yield* openHarness(
+              rig.extension,
+              rig.faux,
+              crashable(memory).storage
+            );
+            const reopened = yield* Effect.promise(
+              async () =>
+                await after.conversation(conversation.id, BACKGROUND_CONTEXT)
+            );
+
+            assert.isDefined(reopened);
+
+            if (reopened === undefined) {
+              return;
+            }
+
+            yield* Effect.promise(async () => {
+              await reopened.waitForIdle(BACKGROUND_CONTEXT);
+            });
+
+            const calls = yield* Ref.get(rig.calls);
+            const targets = targetsOf(calls[operation]);
+            const results = yield* resultsOf(reopened);
+
+            assert.strictEqual(totalOf(calls), 2);
+            assert.strictEqual(targets.length, 2);
+            assert.isTrue(targets[0]?.commandId.startsWith(prefix));
+            assert.deepStrictEqual(targets[0], targets[1]);
+            assert.strictEqual(results.length, 1);
+            assert.isFalse(results[0]?.isError);
+          }).pipe(Effect.scoped),
+        testLimit(20_000)
+      );
+    }
+  });
 
   describe("schedule_task", () => {
     it.effect(
@@ -498,31 +698,28 @@ describe(ScheduleTools, () => {
         }).pipe(Effect.scoped)
     );
 
-    it.effect("tells a scratch thread why nothing was scheduled", () =>
-      Effect.gen(function* () {
-        const rig = yield* rigWith({
-          create: () =>
-            Effect.fail(
-              new NoProjectThreadToSchedule({
-                projectId: PROJECT,
-                scratch: true,
-              })
-            ),
-        });
-        const seen = yield* callTool(
-          rig,
-          { threadId: PROJECT_THREAD, role: "scratch" },
-          SCHEDULE_TASK_TOOL,
-          {
+    it.effect(
+      "says why nothing was scheduled when the project has no project thread",
+      () =>
+        Effect.gen(function* () {
+          const rig = yield* rigWith({
+            create: () =>
+              Effect.fail(
+                new NoProjectThreadToSchedule({
+                  projectId: PROJECT,
+                  scratch: false,
+                })
+              ),
+          });
+          const seen = yield* callTool(rig, projectThread, SCHEDULE_TASK_TOOL, {
             title: "Later",
             prompt: "Check again.",
             schedule: { kind: "interval", minutes: 10 },
-          }
-        );
+          });
 
-        assert.isTrue(seen.isError);
-        assert.include(seen.text, "the scratch project has none");
-      }).pipe(Effect.scoped)
+          assert.isTrue(seen.isError);
+          assert.include(seen.text, "the project has none now");
+        }).pipe(Effect.scoped)
     );
 
     it.effect("says a one-off time already passed", () =>
@@ -553,22 +750,8 @@ describe(ScheduleTools, () => {
       it.effect(`refuses a ${role} caller for every schedule tool`, () =>
         Effect.gen(function* () {
           const rig = yield* rigWith();
-          const calls: ReadonlyArray<readonly [string, JsonObject]> = [
-            [
-              SCHEDULE_TASK_TOOL,
-              {
-                title: "Later",
-                prompt: "Check again.",
-                schedule: { kind: "interval", minutes: 10 },
-              },
-            ],
-            [LIST_SCHEDULED_TASKS_TOOL, {}],
-            [UPDATE_SCHEDULED_TASK_TOOL, { task_id: TASK, enabled: false }],
-            [DELETE_SCHEDULED_TASK_TOOL, { task_id: TASK }],
-            [RUN_SCHEDULED_TASK_NOW_TOOL, { task_id: TASK }],
-          ];
 
-          for (const [name, args] of calls) {
+          for (const [name, args] of EVERY_TOOL_CALL) {
             const seen = yield* callTool(
               rig,
               { threadId: CHILD, role },
@@ -584,6 +767,32 @@ describe(ScheduleTools, () => {
         }).pipe(Effect.scoped)
       );
     }
+
+    it.effect(
+      "refuses a scratch caller for every schedule tool, since its runs would have no project thread",
+      () =>
+        Effect.gen(function* () {
+          const rig = yield* rigWith();
+
+          for (const [name, args] of EVERY_TOOL_CALL) {
+            const seen = yield* callTool(
+              rig,
+              { threadId: PROJECT_THREAD, role: "scratch" },
+              name,
+              args
+            );
+
+            assert.isTrue(seen.isError);
+            assert.strictEqual(
+              seen.text,
+              `${name} is for project threads. A scheduled task sends its prompt into a project's project thread, and a scratch thread has none, so it did nothing. Tell the user to schedule it from a project.`
+            );
+          }
+
+          assert.strictEqual(totalOf(yield* Ref.get(rig.calls)), 0);
+        }).pipe(Effect.scoped),
+      testLimit(20_000)
+    );
 
     it.effect("refuses a conversation bound to no thread", () =>
       Effect.gen(function* () {
@@ -638,7 +847,10 @@ describe(ScheduleTools, () => {
             PROJECT_THREAD,
           ]);
           assert.include(seen.text, "This project has 2 scheduled tasks.");
-          assert.include(seen.text, WEEKDAY_NUMBERING_TEXT);
+          assert.include(
+            seen.text,
+            "Weekdays are numbered 0 for Sunday, 1 for Monday, through 6 for Saturday."
+          );
           assert.include(
             seen.text,
             '- "Morning digest" (scheduled-known): every 30 minutes; on; next run 2026-12-11T08:00:00.000Z; last run failed at 2026-12-10T08:00:00.000Z (harness_failed); sent 2 times.'

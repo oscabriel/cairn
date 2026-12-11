@@ -27,6 +27,7 @@ import {
   DELEGATED_TOOLS,
   DELEGATING_TOOLS,
   ReportDetails,
+  SCHEDULE_TOOLS,
   SUBAGENT_TOOLS,
 } from "@cairn/domain/SubagentTools";
 import {
@@ -293,6 +294,10 @@ const subagentToolsOffered = (offered: ReadonlyArray<string>) =>
   offered.filter((name) => SUBAGENT_TOOLS.includes(name)).toSorted();
 
 const sorted = (names: ReadonlyArray<string>) => [...names].toSorted();
+
+const SCRATCH_TOOLS = DELEGATING_TOOLS.filter(
+  (name) => !SCHEDULE_TOOLS.includes(name)
+);
 
 const lastRunOf = (entries: ReadonlyArray<EntryRecord>): RunId => {
   const last = entries.findLast(
@@ -1411,7 +1416,7 @@ describe(PiHarness, () => {
         subagentToolsOffered(offered.get(role) ?? []);
 
       assert.deepStrictEqual(subagentsOf("project"), sorted(DELEGATING_TOOLS));
-      assert.deepStrictEqual(subagentsOf("scratch"), sorted(DELEGATING_TOOLS));
+      assert.deepStrictEqual(subagentsOf("scratch"), sorted(SCRATCH_TOOLS));
       assert.deepStrictEqual(subagentsOf("subagent"), sorted(DELEGATED_TOOLS));
       assert.deepStrictEqual(
         subagentsOf("workflow_node"),
@@ -1448,7 +1453,7 @@ describe(PiHarness, () => {
 
       assert.deepStrictEqual(reopened, sorted(DELEGATED_TOOLS));
       assert.strictEqual(changed, "changed");
-      assert.deepStrictEqual(rebound, sorted(DELEGATING_TOOLS));
+      assert.deepStrictEqual(rebound, sorted(SCRATCH_TOOLS));
     }).pipe(Effect.scoped)
   );
 

@@ -25,6 +25,7 @@ import {
   ShellCacheOwner,
 } from "./features/shell/CachedShells.ts";
 import { CachedShellView } from "./features/shell/CachedShellView.ts";
+import { AttentionCleared } from "./features/shell/PageSignals.ts";
 import { ShellFrame, ShellOverlay } from "./features/shell/ShellFrame.ts";
 import { threadKeys } from "./features/shell/ThreadKeys.ts";
 import { ThreadPanel } from "./features/thread/ThreadView.ts";
@@ -325,11 +326,6 @@ const notPaired = (h: Html.H<AppMessage>) => [
   ),
 ];
 
-const isRefused = (model: AppModel, brainId: BrainId): boolean =>
-  model.brains.some(
-    (line) => line.brainId === brainId && line.state === "unauthenticated"
-  );
-
 export const shellsToForget = (model: AppModel): ReadonlyArray<BrainId> => [
   ...new Set([
     ...model.forgetting,
@@ -404,9 +400,11 @@ const offlineScreen = (
   brainId: BrainId,
   brain: Option.Option<BrainLine>
 ) => {
-  const cached = isRefused(model, brainId)
-    ? Option.none()
-    : cachedSidebarOf(shells, brainId);
+  const drawsCache = Option.match(brain, {
+    onNone: () => !model.connectionsKnown,
+    onSome: (line) => line.state !== "unauthenticated",
+  });
+  const cached = drawsCache ? cachedSidebarOf(shells, brainId) : Option.none();
 
   if (Option.isSome(cached)) {
     return CachedShellView(h, {
@@ -483,17 +481,21 @@ const appView = (
   const onboarding =
     model.route._tag === "Onboarding" ||
     (model.route._tag === "Home" && model.brains.length === 0);
+  const attentionCleared = AttentionCleared(h, { key: "attention-cleared" });
 
   const page = onboarding
-    ? OnboardingWizardNoDeps(h, {
-        props: { brains: model.brains, pageAddress: model.pageAddress },
-        onEmit: {
-          Finished: ({ brainId: finished, projectId }) =>
-            AppMessage.FinishedOnboarding({ brainId: finished, projectId }),
-        },
-      })
+    ? [
+        OnboardingWizardNoDeps(h, {
+          props: { brains: model.brains, pageAddress: model.pageAddress },
+          onEmit: {
+            Finished: ({ brainId: finished, projectId }) =>
+              AppMessage.FinishedOnboarding({ brainId: finished, projectId }),
+          },
+        }),
+        attentionCleared,
+      ]
     : Option.match(brainId, {
-        onNone: () =>
+        onNone: () => [
           h.main
             .class(
               "m-auto flex flex-col items-center gap-(--space-2) p-(--space-6)"
@@ -509,13 +511,18 @@ const appView = (
                 ["Go home"]
               )
             ),
+          attentionCleared,
+        ],
         onSome: (active) => {
           const brain = Option.fromNullishOr(
             model.brains.find((line) => line.brainId === active)
           );
 
           if (Option.isNone(brain) || brain.value.generation === 0) {
-            return offlineScreen(h, model, shells, active, brain);
+            return [
+              offlineScreen(h, model, shells, active, brain),
+              attentionCleared,
+            ];
           }
 
           return ShellFrame(h, {

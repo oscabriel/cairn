@@ -22,6 +22,7 @@ import { HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { App, AppMessage } from "../src/App.ts";
+import { BrainCatalog, brainUrlOf } from "../src/domain/BrainCatalog.ts";
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import { formatRoute, Route } from "../src/domain/Route.ts";
 import {
@@ -31,6 +32,10 @@ import {
 } from "../src/domain/ShellCache.ts";
 import type { CachedShell } from "../src/domain/ShellCache.ts";
 import {
+  BrainSwitcherEvents,
+  BrainSwitcherNoDeps,
+} from "../src/features/brains/BrainSwitcher.ts";
+import {
   CachedShells,
   CachedShellsMessage,
   ForgetShells,
@@ -39,13 +44,14 @@ import {
   LoadCachedShells,
   makeKeepShell,
   ShellCacheKeeperNoDeps,
+  ShellCacheLoader,
   ShellCacheLoaderEvents,
   ShellCacheLoaderMessage,
   ShellCacheLoaderNoDeps,
   ShellCacheOwner,
 } from "../src/features/shell/CachedShells.ts";
 import { ShellFrameNoDeps } from "../src/features/shell/ShellFrame.ts";
-import { ConnectBrains } from "../src/queries/BrainCommands.ts";
+import { ConnectBrains, ForgetBrain } from "../src/queries/BrainCommands.ts";
 import { LoadClient, NavigateTo } from "../src/queries/ClientCommands.ts";
 import { BRAIN_A, BRAIN_B, viewOf } from "./Fixtures.ts";
 
@@ -142,14 +148,86 @@ const projectBubble = (name: string) =>
 const threadRow = (threadId: ThreadId) =>
   Locator.and(slot("thread-row"), Locator.attr("data-thread", threadId));
 
-const storeAndCache = ShellCache.layerNoDeps.pipe(
-  Layer.provideMerge(KeyValueStore.layerMemory)
-);
+const placedChildren = (
+  node: Locator.Node
+): ReadonlyArray<{ readonly key: string; readonly props: unknown }> => [
+  ...(node.tag === undefined &&
+  Predicate.hasProperty(node, "key") &&
+  Predicate.isString(node.key)
+    ? [{ key: node.key, props: node.props }]
+    : []),
+  ...(node.children ?? []).flatMap(placedChildren),
+];
+
+const placedChildKeys = (node: Locator.Node): ReadonlyArray<string> =>
+  placedChildren(node).map((child) => child.key);
+
+const forgetOf = (node: Locator.Node): unknown => {
+  const props = placedChildren(node).find(
+    (child) => child.key === "shell-cache-loader"
+  )?.props;
+
+  return Predicate.hasProperty(props, "forget") ? props.forget : undefined;
+};
+
+const pairHere = (brainIds: ReadonlyArray<BrainId>) =>
+  Effect.gen(function* () {
+    const catalog = yield* BrainCatalog;
+
+    yield* Effect.forEach(
+      brainIds,
+      (brainId) =>
+        catalog.addOrUpdate({
+          brainId,
+          name: brainId,
+          url: Option.getOrThrow(brainUrlOf(`https://${brainId}.example`)),
+          deviceId: Option.none(),
+          authMode: "device",
+          sameOrigin: false,
+        }),
+      { discard: true }
+    );
+  });
+
+const cacheOver = <E>(store: Layer.Layer<KeyValueStore.KeyValueStore, E>) =>
+  ShellCache.layerNoDeps.pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        store,
+        BrainCatalog.layerNoDeps.pipe(
+          Layer.provide(Layer.fresh(KeyValueStore.layerMemory))
+        )
+      )
+    )
+  );
+
+const storeAndCache = cacheOver(KeyValueStore.layerMemory);
+
+const storeThatCannotRead = Layer.effect(
+  KeyValueStore.KeyValueStore,
+  Effect.gen(function* () {
+    const memory = yield* KeyValueStore.KeyValueStore;
+
+    return KeyValueStore.KeyValueStore.of({
+      ...memory,
+      get: (key) =>
+        Effect.fail(
+          new KeyValueStore.KeyValueStoreError({
+            message: "the database is busy",
+            method: "get",
+            key,
+          })
+        ),
+    });
+  })
+).pipe(Layer.provideMerge(KeyValueStore.layerMemory));
 
 describe("the shell cache on this device", () => {
   it.effect("lists a brain's shell on the next start as it was kept", () =>
     Effect.gen(function* () {
       const cache = yield* ShellCache;
+
+      yield* pairHere([BRAIN_A]);
 
       yield* TestClock.adjust(Duration.minutes(5));
       yield* cache.keep(BRAIN_A, CACHED_SIDEBAR);
@@ -171,6 +249,7 @@ describe("the shell cache on this device", () => {
       const cache = yield* ShellCache;
       const store = yield* KeyValueStore.KeyValueStore;
 
+      yield* pairHere([BRAIN_A, BRAIN_B]);
       yield* cache.keep(BRAIN_A, CACHED_SIDEBAR);
       yield* TestClock.adjust(Duration.hours(11));
       yield* cache.keep(BRAIN_B, CACHED_SIDEBAR);
@@ -194,6 +273,7 @@ describe("the shell cache on this device", () => {
     Effect.gen(function* () {
       const cache = yield* ShellCache;
 
+      yield* pairHere([BRAIN_A, BRAIN_B]);
       yield* cache.keep(BRAIN_A, CACHED_SIDEBAR);
       yield* cache.keep(BRAIN_B, CACHED_SIDEBAR);
       yield* cache.forget([BRAIN_A]);
@@ -210,6 +290,7 @@ describe("the shell cache on this device", () => {
       const cache = yield* ShellCache;
       const store = yield* KeyValueStore.KeyValueStore;
 
+      yield* pairHere([BRAIN_A]);
       yield* store.set(shellKeyOf(BRAIN_A), '{"brainId":"brain-attic"}');
 
       assert.deepStrictEqual(yield* cache.shells, []);
@@ -217,10 +298,42 @@ describe("the shell cache on this device", () => {
     }).pipe(Effect.provide(storeAndCache))
   );
 
+  it.effect("drops the shell of a brain no longer paired here", () =>
+    Effect.gen(function* () {
+      const cache = yield* ShellCache;
+      const store = yield* KeyValueStore.KeyValueStore;
+
+      yield* pairHere([BRAIN_B]);
+      yield* cache.keep(BRAIN_A, CACHED_SIDEBAR);
+      yield* cache.keep(BRAIN_B, CACHED_SIDEBAR);
+
+      assert.deepStrictEqual(
+        (yield* cache.shells).map((shell) => shell.brainId),
+        [BRAIN_B]
+      );
+      assert.deepStrictEqual(yield* store.keys, [shellKeyOf(BRAIN_B)]);
+    }).pipe(Effect.provide(storeAndCache))
+  );
+
+  it.effect("keeps a stored shell it could not read this time", () =>
+    Effect.gen(function* () {
+      const cache = yield* ShellCache;
+      const store = yield* KeyValueStore.KeyValueStore;
+
+      yield* pairHere([BRAIN_A]);
+      yield* cache.keep(BRAIN_A, CACHED_SIDEBAR);
+
+      assert.deepStrictEqual(yield* cache.shells, []);
+      assert.deepStrictEqual(yield* store.keys, [shellKeyOf(BRAIN_A)]);
+    }).pipe(Effect.provide(cacheOver(storeThatCannotRead)))
+  );
+
   it.effect("writes a sidebar at once and holds the next for a second", () =>
     Effect.gen(function* () {
       const keep = yield* makeKeepShell;
       const cache = yield* ShellCache;
+
+      yield* pairHere([BRAIN_A]);
       const running = yield* Effect.forkChild(
         keep({ brainId: BRAIN_A, sidebar: CACHED_SIDEBAR })
       );
@@ -242,14 +355,17 @@ describe("the shell cache on this device", () => {
   );
 });
 
-const shellProps = (route: Route) => ({
+const shellProps = (
+  route: Route,
+  state: "live" | "reconnecting" | "unauthenticated" = "live"
+) => ({
   brainId: BRAIN_A,
   brains: [
     {
       brainId: BRAIN_A,
       name: "Attic",
       url: "https://attic.example",
-      state: "live" as const,
+      state,
       problem: Option.none(),
       generation: 1,
     },
@@ -324,6 +440,28 @@ describe("a reload with a cached shell", () => {
       })
   );
 
+  it.effect("keeps no cache for a brain that refuses this device", () =>
+    Effect.gen(function* () {
+      const keeper = `shell-cache:${BRAIN_A}`;
+      const s = yield* HtmlScene.make(
+        ShellFrameNoDeps,
+        shellProps(HOME, "unauthenticated")
+      );
+
+      s.loaded("sidebar", viewOf(LIVE_SIDEBAR));
+
+      assert.notInclude(placedChildKeys(s.root), keeper);
+
+      s.props(shellProps(HOME, "live"));
+
+      assert.include(placedChildKeys(s.root), keeper);
+
+      s.props(shellProps(HOME, "reconnecting"));
+
+      assert.include(placedChildKeys(s.root), keeper);
+    })
+  );
+
   it.effect("names the page in the phone header", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(
@@ -358,20 +496,6 @@ const statusOf = (
   problem,
   mount: 0,
 });
-
-const forgetOf = (node: Locator.Node): unknown => {
-  const placed = (at: Locator.Node): ReadonlyArray<unknown> => [
-    ...(at.tag === undefined &&
-    Predicate.hasProperty(at, "key") &&
-    at.key === "shell-cache-loader"
-      ? [at.props]
-      : []),
-    ...(at.children ?? []).flatMap(placed),
-  ];
-  const [props] = placed(node);
-
-  return Predicate.hasProperty(props, "forget") ? props.forget : undefined;
-};
 
 describe("the offline screen with a cached shell", () => {
   it.effect(
@@ -448,6 +572,75 @@ describe("the offline screen with a cached shell", () => {
         .toExist();
 
       assert.deepStrictEqual(forgetOf(s.root), [BRAIN_A]);
+    })
+  );
+});
+
+describe("a cached shell of a brain not paired here", () => {
+  it.effect("draws no rows once the brains are known", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {});
+
+      s.resolve(LoadClient, {
+        path: formatRoute(HOME),
+        activeBrainId: Option.some(BRAIN_A),
+        pairedBrains: 1,
+        pageAddress: Option.none(),
+        settings: DEFAULT_SETTINGS,
+      })
+        .givenChild(ShellCacheOwner, "shell-cache", {
+          shells: [cachedOf(BRAIN_A, CACHED_SIDEBAR)],
+        })
+        .expect(projectBubble("Garden"))
+        .toExist()
+        .resolve(ConnectBrains, Component.noop)
+        .expect(Locator.text("This brain is not paired here"))
+        .toExist()
+        .expect(projectBubble("Garden"))
+        .toBeAbsent()
+        .expect(threadRow(SEEDLINGS))
+        .toBeAbsent();
+    })
+  );
+
+  it.effect("asks the loader to forget a removed brain until it has", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(App, {});
+
+      s.resolve(LoadClient, {
+        path: formatRoute(HOME),
+        activeBrainId: Option.some(BRAIN_A),
+        pairedBrains: 1,
+        pageAddress: Option.none(),
+        settings: DEFAULT_SETTINGS,
+      })
+        .resolve(ConnectBrains, Component.noop)
+        .subscription(
+          "connections",
+          AppMessage.ChangedConnections({
+            brains: [statusOf("offline", Option.some("unreachable"))],
+          })
+        );
+
+      assert.deepStrictEqual(forgetOf(s.root), []);
+
+      s.childEmit(
+        BrainSwitcherNoDeps,
+        BrainSwitcherEvents.Remove({ brainId: BRAIN_A })
+      )
+        .expectHas(ForgetBrain.make({ brainId: BRAIN_A }))
+        .resolve(ForgetBrain, Component.noop)
+        .resolve(NavigateTo, Component.noop);
+
+      assert.deepStrictEqual(forgetOf(s.root), [BRAIN_A]);
+
+      s.childEmit(
+        ShellCacheLoader,
+        "shell-cache-loader",
+        ShellCacheLoaderEvents.Forgot({ brainIds: [BRAIN_A] })
+      );
+
+      assert.deepStrictEqual(forgetOf(s.root), []);
     })
   );
 });

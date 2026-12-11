@@ -11,6 +11,7 @@ import {
 } from "effect";
 import { KeyValueStore } from "effect/persistence";
 
+import { BrainCatalog } from "./BrainCatalog.ts";
 import { DeviceCacheStorage } from "./ClientStorage.ts";
 
 export const SHELL_CACHE_MAX_AGE = Duration.hours(12);
@@ -46,6 +47,7 @@ export class ShellCache extends Context.Service<
         yield* KeyValueStore.KeyValueStore,
         CachedShell
       );
+      const catalog = yield* BrainCatalog;
 
       const drop = (key: string) =>
         store
@@ -58,22 +60,44 @@ export class ShellCache extends Context.Service<
             )
           );
 
-      const freshAt = Effect.fnUntraced(function* (key: string, now: number) {
-        const read = yield* store.get(key).pipe(Effect.result);
-        const found =
-          read._tag === "Success"
-            ? Option.filter(read.success, (shell) => isFreshShell(shell, now))
-            : Option.none<CachedShell>();
+      const shellAt = Effect.fnUntraced(
+        function* (key: string, usable: (shell: CachedShell) => boolean) {
+          const found = yield* store.get(key).pipe(
+            Effect.map(Option.filter(usable)),
+            Effect.catchTag("SchemaError", (failed) =>
+              Effect.as(
+                Effect.logDebug(
+                  `ShellCache: ${key} did not decode (${failed.message})`
+                ),
+                Option.none<CachedShell>()
+              )
+            )
+          );
 
-        if (Option.isNone(found)) {
-          yield* drop(key);
-        }
+          if (Option.isNone(found)) {
+            yield* drop(key);
+          }
 
-        return found;
-      });
+          return found;
+        },
+        (effect, key) =>
+          effect.pipe(
+            Effect.catchTag("KeyValueStoreError", (failed) =>
+              Effect.as(
+                Effect.logDebug(
+                  `ShellCache: ${key} was not read (${failed.message})`
+                ),
+                Option.none<CachedShell>()
+              )
+            )
+          )
+      );
 
       const shells = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
+        const paired = new Set(
+          (yield* catalog.list).map((entry) => entry.brainId)
+        );
         const keys = yield* store.keys.pipe(
           Effect.catchTag("KeyValueStoreError", (failed) =>
             Effect.as(
@@ -86,7 +110,11 @@ export class ShellCache extends Context.Service<
         );
         const found = yield* Effect.forEach(
           keys.filter((key) => key.startsWith(SHELL_KEY_PREFIX)),
-          (key) => freshAt(key, now),
+          (key) =>
+            shellAt(
+              key,
+              (shell) => paired.has(shell.brainId) && isFreshShell(shell, now)
+            ),
           { concurrency: "unbounded" }
         );
 
@@ -140,6 +168,8 @@ export class ShellCache extends Context.Service<
   );
 
   static readonly layerTest = ShellCache.layerNoDeps.pipe(
-    Layer.provide(KeyValueStore.layerMemory)
+    Layer.provide(
+      Layer.merge(KeyValueStore.layerMemory, BrainCatalog.layerTest)
+    )
   );
 }

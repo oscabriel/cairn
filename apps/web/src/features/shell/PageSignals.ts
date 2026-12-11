@@ -539,16 +539,20 @@ export const PageSignalsNoDeps = PageSignalsDef.make({
   view: (h) => h.span.attrs({ "data-slot": "page-signals", hidden: "" }),
 });
 
-export const attentionClearedOnLeave = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const show = yield* makeShowAttention;
-
-    yield* Effect.addFinalizer(() => show({ count: 0 }));
-  })
-);
-
 export const PageSignals = Component.provide(PageSignalsNoDeps, [
-  Layer.merge(pageSignalCommands, attentionClearedOnLeave).pipe(
-    Layer.provide(BrowserSignals.layerBrowser)
-  ),
+  pageSignalCommands.pipe(Layer.provide(BrowserSignals.layerBrowser)),
+]);
+
+export const AttentionClearedNoDeps = Html.component({
+  name: "AttentionCleared",
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+}).make({
+  init: ($) => $.set({}).run(ShowAttention.make({ count: 0 })),
+  update: {},
+  view: (h) => h.span.attrs({ "data-slot": "attention-cleared", hidden: "" }),
+});
+
+export const AttentionCleared = Component.provide(AttentionClearedNoDeps, [
+  ShowAttention.layer.pipe(Layer.provide(BrowserSignals.layerBrowser)),
 ]);

@@ -318,8 +318,8 @@ describe("review scope values", () => {
 
     assert.deepStrictEqual(cases.map(unavailableText), [
       "This folder's repository has no commit yet, so there is no branch or commit to show. Uncommitted shows what the folder holds.",
-      "HEAD is detached, so there is no branch to compare with a base. Pick a commit under Commits instead.",
-      "This folder is on main, the base branch itself, so there is no branch to compare. Commits lists its history.",
+      "HEAD is detached, so there is no branch to compare with a base, and no branch commits to list.",
+      "This folder is on main, the base branch itself, so there is no branch to compare and no branch commits to list.",
       "feature has no base to compare with: its base branch gone is not in this repository.",
     ]);
   });

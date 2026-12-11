@@ -485,13 +485,13 @@ const commitOfRecord = (record: string): Option.Option<ReviewCommit> => {
 };
 
 export const commitList = Effect.fn("ReviewScopes.commitList")(
-  function* (cwd: string) {
+  function* (cwd: string, wantedBase: Option.Option<string>) {
     yield* requireRepository(cwd);
 
-    const head = yield* commitAt(cwd, "HEAD");
+    const resolved = yield* resolveBranch(cwd, wantedBase);
 
-    if (Option.isNone(head)) {
-      return unavailable("no_commit") satisfies CommitList;
+    if (resolved._tag === "Unavailable") {
+      return resolved satisfies CommitList;
     }
 
     const result = yield* runGitCapped(
@@ -503,7 +503,7 @@ export const commitList = Effect.fn("ReviewScopes.commitList")(
         "--no-show-signature",
         "--format=%H%x1f%ct%x1f%s",
         `--max-count=${String(REVIEW_COMMIT_LIMIT + 1)}`,
-        head.value,
+        `${resolved.from}..${resolved.to}`,
         "--",
         ".",
       ],

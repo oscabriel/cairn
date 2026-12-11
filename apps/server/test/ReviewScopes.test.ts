@@ -97,7 +97,7 @@ const manyCommits = (root: string, count: number) => {
     const message = `Row ${String(index)}`;
 
     return [
-      "commit refs/heads/main",
+      "commit refs/heads/feature",
       `committer Test <test@example.invalid> ${String(1_700_000_000 + index)} +0000`,
       `data ${String(Buffer.byteLength(message))}`,
       message,
@@ -111,6 +111,8 @@ const manyCommits = (root: string, count: number) => {
     cwd: root,
     input: `${stream}\n`,
   });
+  git(root, "branch", "main", `feature~${String(count - 1)}`);
+  git(root, "switch", "--quiet", "feature");
 };
 
 const shown = (summary: Summary) =>
@@ -206,7 +208,7 @@ describe("the branch scope", () => {
         const noCommit = yield* run(
           branchSummary(unborn, Option.none(), false)
         );
-        const noCommitList = yield* run(commitList(unborn));
+        const noCommitList = yield* run(commitList(unborn, Option.none()));
         const noBase = yield* run(branchSummary(lone, Option.none(), false));
         const missingBase = yield* run(
           branchSummary(repo.root, Option.some("gone"), false)
@@ -216,12 +218,13 @@ describe("the branch scope", () => {
         const onBase = yield* run(
           branchSummary(repo.root, Option.none(), false)
         );
+        const onBaseList = yield* run(commitList(repo.root, Option.none()));
 
         git(repo.root, "switch", "--quiet", "--detach", repo.beds);
         const detached = yield* run(
           branchSummary(repo.root, Option.none(), false)
         );
-        const detachedList = yield* run(commitList(repo.root));
+        const detachedList = yield* run(commitList(repo.root, Option.none()));
 
         expect({
           noCommit,
@@ -230,10 +233,8 @@ describe("the branch scope", () => {
           missingBase,
           onBase,
           detached,
-          detachedList:
-            detachedList._tag === "Listed"
-              ? detachedList.commits.map((listed) => listed.subject)
-              : [],
+          onBaseList: subjects(onBaseList),
+          detachedList: subjects(detachedList),
         }).toStrictEqual({
           noCommit: {
             _tag: "Unavailable",
@@ -271,7 +272,8 @@ describe("the branch scope", () => {
             branch: Option.none(),
             base: Option.none(),
           },
-          detachedList: ["Add a third bed", "Plant the beds"],
+          onBaseList: ["on_base"],
+          detachedList: ["detached"],
         });
       }).pipe(Effect.scoped),
     SCOPE_LIMIT
@@ -280,17 +282,19 @@ describe("the branch scope", () => {
 
 describe("the commit list", () => {
   it.live(
-    "lists the newest hundred commits that touch the folder, newest first, and says when there are more",
+    "lists the branch's newest hundred commits since its base that touch the folder, newest first, and says when there are more",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-review-commits-");
         const root = emptyRepo(dir);
 
-        manyCommits(root, REVIEW_COMMIT_LIMIT + 5);
+        manyCommits(root, REVIEW_COMMIT_LIMIT + 6);
 
-        const listed = yield* run(commitList(root));
+        const listed = yield* run(commitList(root, Option.none()));
         const feature = featureRepo(path.join(dir, "feature"));
-        const inSrc = yield* run(commitList(path.join(feature.root, "src")));
+        const inSrc = yield* run(
+          commitList(path.join(feature.root, "src"), Option.none())
+        );
         expect({
           count: listed._tag === "Listed" ? listed.commits.length : 0,
           truncated: listed._tag === "Listed" && listed.truncated,
@@ -305,10 +309,10 @@ describe("the commit list", () => {
         }).toStrictEqual({
           count: REVIEW_COMMIT_LIMIT,
           truncated: true,
-          newest: ["Row 104", "Row 103"],
-          oldestShown: "Row 5",
-          newestAt: (1_700_000_000 + 104) * 1000,
-          inSrc: ["Add a third bed", "Plant the beds"],
+          newest: ["Row 105", "Row 104"],
+          oldestShown: "Row 6",
+          newestAt: (1_700_000_000 + 105) * 1000,
+          inSrc: ["Add a third bed"],
           inSrcTruncated: false,
         });
       }).pipe(Effect.scoped),
@@ -543,11 +547,7 @@ describe("the changes route's review scopes", () => {
           badSha: badSha.status,
         }).toStrictEqual({
           branch: Option.some(["notes.txt", "src/beds.ts"]),
-          commits: Option.some([
-            "Note the third bed",
-            "Add a third bed",
-            "Plant the beds",
-          ]),
+          commits: Option.some(["Note the third bed", "Add a third bed"]),
           one: Option.some(["src/beds.ts"]),
           patch: Option.some(true),
           outside: [403, "outside_folder"],

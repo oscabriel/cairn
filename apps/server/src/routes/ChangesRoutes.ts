@@ -161,11 +161,11 @@ export const makeChangesRoutes = Effect.gen(function* () {
       );
       const path = queryOf(request, "path");
 
-      if (scope._tag === "Commits") {
-        return json(encodeCommits(yield* commitList(root)));
-      }
-
       const base = yield* baseOf(threadId);
+
+      if (scope._tag === "Commits") {
+        return json(encodeCommits(yield* commitList(root, base)));
+      }
 
       if (Option.isSome(path)) {
         return json(

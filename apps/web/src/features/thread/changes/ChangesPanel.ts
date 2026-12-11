@@ -935,7 +935,7 @@ export const unavailableText = (unavailable: ReviewUnavailable): string => {
     no_commit: () =>
       "This folder's repository has no commit yet, so there is no branch or commit to show. Uncommitted shows what the folder holds.",
     detached: () =>
-      "HEAD is detached, so there is no branch to compare with a base. Pick a commit under Commits instead.",
+      "HEAD is detached, so there is no branch to compare with a base, and no branch commits to list.",
     no_base: () =>
       Option.match(unavailable.base, {
         onNone: () =>
@@ -944,7 +944,7 @@ export const unavailableText = (unavailable: ReviewUnavailable): string => {
           `${branch} has no base to compare with: its base branch ${missing} is not in this repository.`,
       }),
     on_base: () =>
-      `This folder is on ${branch}, the base branch itself, so there is no branch to compare. Commits lists its history.`,
+      `This folder is on ${branch}, the base branch itself, so there is no branch to compare and no branch commits to list.`,
     unrelated: () =>
       `${branch} shares no commit with ${base}, so the two cannot be compared.`,
   };
@@ -1012,15 +1012,19 @@ const commitsView = (h: H, list: CommitList) => {
   }
 
   if (list.commits.length === 0) {
-    return notice(h, "No commit has touched this folder yet.", "status");
+    return notice(
+      h,
+      "No commit on this branch since it left its base touches this folder.",
+      "status"
+    );
   }
 
   return h.div.class("flex flex-col").children(
     caption(
       h,
       list.truncated
-        ? `The newest ${String(list.commits.length)} commits that touch this folder. Older ones are not listed.`
-        : "The commits that touch this folder, newest first."
+        ? `The newest ${String(list.commits.length)} commits on this branch since it left its base that touch this folder. Older ones are not listed.`
+        : "The commits on this branch since it left its base that touch this folder, newest first."
     ),
     h.ul.attr("data-slot", "changes-commits").children(
       list.commits.map((commit) =>

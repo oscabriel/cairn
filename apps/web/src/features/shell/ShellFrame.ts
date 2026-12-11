@@ -88,6 +88,7 @@ import {
   sidebarWidthClass,
   ThreadListEdge,
 } from "./SidebarEdge.ts";
+import { SlowRequests } from "./SlowRequests.ts";
 import {
   isApplePlatform,
   keyTextOf,
@@ -1307,6 +1308,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                   .class("contents")
                   .children(
                     connectionMark(h, brain),
+                    SlowRequests(h, { key: "slow-requests" }),
                     Option.isSome(model.threadListError) &&
                       h.p
                         .attr("role", "alert")

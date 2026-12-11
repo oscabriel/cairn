@@ -11,10 +11,16 @@ import type {
   Spent,
 } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
-import { DateTime, Match, Option } from "effect";
+import { DateTime, Duration, Match, Option } from "effect";
 
 import type { Tone } from "../kit/Tone.ts";
 import type { LinkProblem } from "../queries/BrainCommands.ts";
+import {
+  REQUEST_DEADLINE,
+  SLOW_REQUEST_AFTER,
+  SUBMIT_DEADLINE,
+} from "../queries/BrainHttp.ts";
+import type { BrainOperation, SlowRequest } from "../queries/BrainHttp.ts";
 import type {
   ConnectionProblem,
   ConnectionState,
@@ -49,6 +55,7 @@ export const commandFailureText = (failure: CommandFailure): string =>
 
 export interface CallFailure {
   readonly _tag: string;
+  readonly operation?: string;
   readonly reason: string;
   readonly code?: Option.Option<string>;
   readonly detail?: Option.Option<string>;
@@ -60,7 +67,20 @@ export const ALLOWED_ORIGINS_HINT =
 const sentence = (text: string): string =>
   /[.!?]$/u.test(text) ? text : `${text}.`;
 
+const secondsOf = (duration: Duration.Duration): string =>
+  String(Math.round(Duration.toSeconds(duration)));
+
+export const SEND_TIMEOUT_TEXT = `The brain did not confirm this message within ${secondsOf(SUBMIT_DEADLINE)} seconds. It may still arrive, so look at the thread before sending it again.`;
+
+export const REQUEST_TIMEOUT_TEXT = `The brain did not answer within ${secondsOf(REQUEST_DEADLINE)} seconds. Try again; if it keeps happening, the brain may be overloaded.`;
+
 export const callFailureText = (failure: CallFailure): string => {
+  if (failure.reason === "timeout") {
+    return failure.operation === "submitTurn"
+      ? SEND_TIMEOUT_TEXT
+      : REQUEST_TIMEOUT_TEXT;
+  }
+
   const code = Option.getOrElse(failure.code ?? Option.none(), () => "");
 
   if (code === "no_model_configured") {
@@ -96,6 +116,7 @@ const LINK_PROBLEM_TEXT: Readonly<Record<LinkProblem, string>> = {
   refused: "The brain refused. The code may be used or expired.",
   malformed: "The answer did not look like a Cairn brain.",
   invalid_input: "That code is too long to be a pairing code.",
+  timeout: "The brain at that address did not answer in time. Try again.",
   brain_mismatch: "A different brain answered than the link names.",
   catalog: "This device could not save the brain. Free some storage.",
 };
@@ -128,6 +149,56 @@ const PROBLEM_TEXT: Readonly<Record<ConnectionProblem, string>> = {
 
 export const connectionProblemText = (problem: ConnectionProblem): string =>
   PROBLEM_TEXT[problem];
+
+const OPERATION_WORD: Readonly<Record<BrainOperation, string>> = {
+  fetchDescriptor: "Reading the brain's details",
+  fetchHealth: "Checking the brain's health",
+  pairDevice: "Pairing this device",
+  issuePairingCode: "Making a pairing code",
+  issueWsTicket: "Opening a live connection",
+  whoami: "Checking this device's sign-in",
+  listProviderMethods: "Listing providers",
+  connectProvider: "Connecting a provider",
+  refreshProvider: "Refreshing a provider",
+  linkExecutor: "Linking Executor",
+  executorStatus: "Reading Executor's status",
+  listFolders: "Listing folders",
+  listCommands: "Listing commands",
+  cloneRepo: "Cloning a repository",
+  createRepo: "Creating a repository",
+  linkPeer: "Linking a brain",
+  fetchVapidKey: "Reading the push key",
+  subscribePush: "Turning on notifications",
+  unsubscribePush: "Turning off notifications",
+  submitTurn: "Sending a message",
+  fetchTranscriptHistory: "Loading earlier messages",
+  fetchTranscriptImage: "Loading an image",
+  fetchProjectFavicon: "Loading a project icon",
+  createUploadUrl: "Preparing an upload",
+  attachmentStatus: "Checking an attachment",
+  mintAssetUrl: "Preparing a download",
+  readFile: "Reading a file",
+  listDirectory: "Listing a folder",
+  searchPaths: "Searching files",
+  provideSecret: "Handing over a secret",
+  fetchChanges: "Loading changes",
+  fetchFilePatch: "Loading a diff",
+  changeQueued: "Changing a queued message",
+  clearQueue: "Clearing the queue",
+  fetchReview: "Loading a review",
+  fetchReviewPatch: "Loading a review diff",
+  fetchCommits: "Listing commits",
+};
+
+export const operationWord = (operation: BrainOperation): string =>
+  OPERATION_WORD[operation];
+
+export const SLOW_REQUESTS_TITLE = "Some requests are slow";
+
+export const slowRequestsText = (
+  requests: ReadonlyArray<SlowRequest>
+): string =>
+  `${requests.length === 1 ? "1 request" : `${String(requests.length)} requests`} waiting longer than ${secondsOf(SLOW_REQUEST_AFTER)} seconds.`;
 
 const RUN_FAILURE_TEXT: Readonly<Record<RunFailureClass, string>> = {
   usage_limit: "The provider's usage limit is spent. Try again when it resets.",
@@ -168,6 +239,15 @@ const localClockText = (at: DateTime.Utc, zone: DateTime.TimeZone): string => {
   const parts = DateTime.toParts(DateTime.setZone(at, zone));
 
   return `${twoDigits(parts.hour)}:${twoDigits(parts.minute)} on ${RESET_MONTHS[parts.month - 1] ?? ""} ${String(parts.day)}`;
+};
+
+export const slowRequestLine = (
+  request: SlowRequest,
+  zone: DateTime.TimeZone
+): string => {
+  const parts = DateTime.toParts(DateTime.setZone(request.startedAt, zone));
+
+  return `${operationWord(request.operation)}, started ${twoDigits(parts.hour)}:${twoDigits(parts.minute)}:${twoDigits(parts.second)}`;
 };
 
 export const usageLimitResetText = (

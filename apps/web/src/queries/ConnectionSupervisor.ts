@@ -143,6 +143,7 @@ const PROBLEM_OF_REASON: Readonly<
   refused: "refused",
   malformed: "malformed",
   invalid_input: "malformed",
+  timeout: "unreachable",
 };
 
 const problemOf = (failed: BrainRequestFailed): ConnectionProblem =>

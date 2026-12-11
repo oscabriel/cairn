@@ -4,8 +4,18 @@ import type {
   ProjectId,
   ThreadId,
 } from "@cairn/domain/Ids";
-import { Context, Effect, Layer, Option, Schema } from "effect";
-import type { Redacted } from "effect";
+import {
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  SubscriptionRef,
+} from "effect";
+import type { Redacted, Stream } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
@@ -121,6 +131,7 @@ export const BrainRequestReason = Schema.Literals([
   "refused",
   "malformed",
   "invalid_input",
+  "timeout",
 ]);
 
 export type BrainRequestReason = typeof BrainRequestReason.Type;
@@ -135,6 +146,43 @@ export class BrainRequestFailed extends Schema.TaggedError<BrainRequestFailed>()
     detail: Schema.Option(Schema.String),
   }
 ) {}
+
+export const SUBMIT_DEADLINE = Duration.seconds(60);
+
+export const REQUEST_DEADLINE = Duration.seconds(30);
+
+export const SLOW_REQUEST_AFTER = Duration.seconds(15);
+
+export const SLOW_LONG_REQUEST_AFTER = Duration.minutes(2);
+
+const LONG_OPERATIONS: ReadonlySet<BrainOperation> = new Set([
+  "cloneRepo",
+  "createRepo",
+  "refreshProvider",
+]);
+
+export const deadlineOf = (
+  operation: BrainOperation
+): Option.Option<Duration.Duration> => {
+  if (operation === "submitTurn") {
+    return Option.some(SUBMIT_DEADLINE);
+  }
+
+  return LONG_OPERATIONS.has(operation)
+    ? Option.none()
+    : Option.some(REQUEST_DEADLINE);
+};
+
+export const slowAfterOf = (operation: BrainOperation): Duration.Duration =>
+  LONG_OPERATIONS.has(operation) ? SLOW_LONG_REQUEST_AFTER : SLOW_REQUEST_AFTER;
+
+export const SlowRequest = Schema.Struct({
+  id: Schema.Int,
+  operation: BrainOperation,
+  startedAt: Schema.DateTimeUtc,
+});
+
+export type SlowRequest = typeof SlowRequest.Type;
 
 export class AttachmentsUnavailable extends Schema.TaggedError<AttachmentsUnavailable>()(
   "AttachmentsUnavailable",
@@ -496,12 +544,59 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       threadId: ThreadId
     ): Effect.Effect<CommitList, BrainRequestFailed>;
+    readonly slowRequests: Stream.Stream<ReadonlyArray<SlowRequest>>;
   }
 >()("cairn/web/queries/BrainHttp") {
   static readonly layerNoDeps = Layer.effect(
     BrainHttp,
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
+      const slow = yield* SubscriptionRef.make<ReadonlyArray<SlowRequest>>([]);
+      const requestIds = yield* Ref.make(0);
+
+      const watched = <A, E>(
+        operation: BrainOperation,
+        effect: Effect.Effect<A, E>
+      ) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const id = yield* Ref.getAndUpdate(requestIds, (next) => next + 1);
+            const startedAt = yield* DateTime.now;
+
+            yield* Effect.addFinalizer(() =>
+              SubscriptionRef.update(slow, (current) =>
+                current.filter((request) => request.id !== id)
+              )
+            );
+            yield* Effect.sleep(slowAfterOf(operation)).pipe(
+              Effect.andThen(
+                SubscriptionRef.update(slow, (current) => [
+                  ...current,
+                  { id, operation, startedAt },
+                ])
+              ),
+              Effect.forkScoped
+            );
+
+            return yield* effect;
+          })
+        );
+
+      const bounded = <A, E>(
+        effect: Effect.Effect<A, E>,
+        operation: BrainOperation
+      ): Effect.Effect<A, E | BrainRequestFailed> =>
+        watched(
+          operation,
+          Option.match(deadlineOf(operation), {
+            onNone: (): Effect.Effect<A, E | BrainRequestFailed> => effect,
+            onSome: (deadline) =>
+              Effect.timeoutOrElse(effect, {
+                duration: deadline,
+                orElse: () => Effect.fail(failure(operation, "timeout")),
+              }),
+          })
+        );
 
       const execute = (
         operation: BrainOperation,
@@ -547,7 +642,7 @@ export class BrainHttp extends Context.Service<
             () => "application/octet-stream"
           ),
         } satisfies ImageBytes;
-      });
+      }, bounded);
 
       const refused = Effect.fnUntraced(function* (
         operation: BrainOperation,
@@ -595,7 +690,7 @@ export class BrainHttp extends Context.Service<
         const response = yield* execute(operation, request);
 
         return yield* answered(operation, response, success);
-      });
+      }, bounded);
 
       const get = <S extends Schema.Top & { readonly DecodingServices: never }>(
         operation: BrainOperation,
@@ -822,7 +917,8 @@ export class BrainHttp extends Context.Service<
                 Option.fromUndefinedOr(shown.message)
               )
             );
-          }
+          },
+          (effect) => bounded(effect, "submitTurn")
         ),
         createUploadUrl: Effect.fn("BrainHttp.createUploadUrl")(
           (target, request) =>
@@ -966,6 +1062,7 @@ export class BrainHttp extends Context.Service<
               TranscriptWindow
             )
         ),
+        slowRequests: SubscriptionRef.changes(slow),
       });
     })
   );

@@ -10,6 +10,7 @@ import {
   Result,
   Schedule,
   Schema,
+  Stream,
 } from "effect";
 import { Command, Query } from "effect/ui";
 
@@ -55,7 +56,9 @@ import {
 import {
   ConnectionState,
   ConnectionSupervisor,
+  isLive,
 } from "./ConnectionSupervisor.ts";
+import type { BrainConnection } from "./ConnectionSupervisor.ts";
 import { TranscriptPaging } from "./TranscriptPaging.ts";
 
 export const LinkProblem = Schema.Literals([
@@ -71,6 +74,7 @@ export const LinkProblem = Schema.Literals([
   "refused",
   "malformed",
   "invalid_input",
+  "timeout",
   "brain_mismatch",
   "catalog",
 ]);
@@ -596,6 +600,34 @@ export const isCatchingUp = (failure: SubmitFailed): boolean =>
   ) &&
   !Option.exists(failure.code, (code) => FINAL_TURN_REFUSAL_CODES.has(code));
 
+export const SUBMIT_RESENDS = 2;
+
+export const isLostInTransit = (
+  failure: SubmitFailed
+): failure is BrainRequestFailed =>
+  failure._tag === "BrainRequestFailed" && failure.reason === "unreachable";
+
+const stoppedTrying = (connection: BrainConnection): boolean =>
+  connection.state === "unauthenticated" ||
+  Option.contains(connection.problem, "brain_mismatch");
+
+const liveAgain = (
+  supervisor: ConnectionSupervisor["Service"],
+  brainId: BrainId
+): Effect.Effect<boolean> =>
+  supervisor.changes.pipe(
+    Stream.map((current) => Option.fromUndefinedOr(current.get(brainId))),
+    Stream.dropWhile((connection) => Option.exists(connection, isLive)),
+    Stream.filter((connection) =>
+      Option.match(connection, {
+        onNone: () => true,
+        onSome: (found) => isLive(found) || stoppedTrying(found),
+      })
+    ),
+    Stream.runHead,
+    Effect.map((seen) => Option.exists(Option.flatten(seen), isLive))
+  );
+
 export class SubmitTurn extends Command.Service<SubmitTurn>()(
   "cairn/web/SubmitTurn",
   {
@@ -616,24 +648,53 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
     Effect.gen(function* () {
       const access = yield* BrainAccess;
       const http = yield* BrainHttp;
+      const supervisor = yield* ConnectionSupervisor;
+
+      const resentAfterLoss = Effect.fnUntraced(function* (
+        brainId: BrainId,
+        attempt: Effect.Effect<AcceptedTurn, SubmitFailed>
+      ): Effect.fn.Return<AcceptedTurn, SubmitFailed> {
+        for (let resends = 0; ; resends += 1) {
+          const sent = yield* Effect.result(attempt);
+
+          if (Result.isSuccess(sent)) {
+            return sent.success;
+          }
+
+          if (!isLostInTransit(sent.failure) || resends >= SUBMIT_RESENDS) {
+            return yield* sent.failure;
+          }
+
+          yield* access.report(brainId, sent.failure);
+
+          if (!(yield* liveAgain(supervisor, brainId))) {
+            return yield* sent.failure;
+          }
+        }
+      });
 
       return (args) =>
-        withTarget(access, args.brainId, (target) =>
-          http.submitTurn(target, args.threadId, {
-            text: args.text,
-            requestId: args.requestId,
-            ...(args.attachments === undefined
-              ? {}
-              : { attachments: args.attachments }),
-            ...(args.mode === undefined ? {} : { mode: args.mode }),
-            ...(args.continue === undefined ? {} : { continue: args.continue }),
-          })
-        ).pipe(
-          Effect.retry({
-            while: isCatchingUp,
-            schedule: Schedule.exponential(SUBMIT_RETRY_BASE),
-            times: SUBMIT_RETRY_TIMES,
-          })
+        resentAfterLoss(
+          args.brainId,
+          withTarget(access, args.brainId, (target) =>
+            http.submitTurn(target, args.threadId, {
+              text: args.text,
+              requestId: args.requestId,
+              ...(args.attachments === undefined
+                ? {}
+                : { attachments: args.attachments }),
+              ...(args.mode === undefined ? {} : { mode: args.mode }),
+              ...(args.continue === undefined
+                ? {}
+                : { continue: args.continue }),
+            })
+          ).pipe(
+            Effect.retry({
+              while: isCatchingUp,
+              schedule: Schedule.exponential(SUBMIT_RETRY_BASE),
+              times: SUBMIT_RETRY_TIMES,
+            })
+          )
         );
     })
   );

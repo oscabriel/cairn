@@ -29,6 +29,13 @@ import {
   SendShortcut,
 } from "../../domain/ClientSettings.ts";
 import {
+  ComposerInbox,
+  ComposerInsert,
+  heroComposerScope,
+  receivedDraft,
+  threadComposerScope,
+} from "../../domain/ComposerInbox.ts";
+import {
   DraftStore,
   EMPTY_HELD,
   HeldDraft,
@@ -254,6 +261,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   LeftComposer: {},
   PickedMoreModel: {},
   PickedMoreStash: {},
+  ReceivedInsert: { insert: ComposerInsert },
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -508,8 +516,8 @@ const submitted = (
 
 export const composerScope = (target: ComposerTarget): string =>
   Match.valueTags(target, {
-    Thread: ({ threadId }) => threadId,
-    Hero: ({ projectId }) => `hero-${projectId}`,
+    Thread: ({ threadId }) => threadComposerScope(threadId),
+    Hero: ({ projectId }) => heroComposerScope(projectId),
   });
 
 const mintThread = () =>
@@ -1410,6 +1418,47 @@ const handleUnstashed = ComposerDef.update("UnstashedDraft", ($, { entry }) => {
   );
 });
 
+const handleReceivedInsert = ComposerDef.update(
+  "ReceivedInsert",
+  ($, { insert }) => {
+    const current = {
+      text: $.model.draft,
+      attachments: readyRefs($.model.attachments),
+    };
+    const received = receivedDraft(current, insert);
+    const known = new Set(current.attachments.map((ref) => ref.id));
+    const added = received.attachments.filter((ref) => !known.has(ref.id));
+    const restoring = restoringOf(
+      composerScope($.props.target),
+      $.model.nextAttachment,
+      { draft: { text: "", attachments: added }, uploading: [] }
+    );
+    const plan = addedPlan(
+      $.props,
+      {
+        ...$.model,
+        draft: received.text,
+        caret: received.text.length,
+        attachments: [...$.model.attachments, ...restoring.attachments],
+        nextAttachment: restoring.next,
+        historyIndex: -1,
+        requestId: Option.none(),
+        stashNote: Option.none(),
+      },
+      insert.files
+    );
+
+    return $.set(plan.model).run(
+      HtmlCommand.focus(MessageField, () => Component.noop),
+      HtmlCommand.select(MessageField, () => Component.noop, {
+        start: received.text.length,
+      }),
+      ...verifying($.props.brainId, added),
+      ...plan.commands
+    );
+  }
+);
+
 const handleChecked = ComposerDef.update(
   "CheckedDraftAttachments",
   ($, { checks }) => {
@@ -1736,6 +1785,17 @@ const draftLoad = (scope: string) =>
         })
       )
     )
+  );
+
+const composerInbox = (scope: string) =>
+  Subscription.make("composer-inbox", scope, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const inbox = yield* ComposerInbox;
+
+        return inbox.inserts(held);
+      })
+    ).pipe(Stream.map((insert) => ComposerMessage.ReceivedInsert({ insert })))
   );
 
 const draftChanges = (scope: string) =>
@@ -2370,6 +2430,7 @@ export const ComposerNoDeps = ComposerDef.make({
     ChangedStashMenu: handleStashMenu,
     PickedStash: handlePickedStash,
     UnstashedDraft: handleUnstashed,
+    ReceivedInsert: handleReceivedInsert,
     AddedFiles: handleAddedFiles,
     EnteredDrag: ($) =>
       $.model.dragging ? $.model : $.evolve({ dragging: true }),
@@ -2429,6 +2490,7 @@ export const ComposerNoDeps = ComposerDef.make({
       draftLoad(scope),
       $.model.restored && draftSave(scope, $.model),
       draftChanges(scope),
+      $.model.restored && !$.model.inFlight && composerInbox(scope),
       $.model.attachments.some(isRecoverable) &&
         uploadRecovery($.props.brainId),
       promptStash,

@@ -1,5 +1,6 @@
 import { Layer } from "effect";
 
+import { ComposerInbox, PutInComposer } from "./domain/ComposerInbox.ts";
 import { PrefetchThread } from "./features/shell/ThreadPrefetch.ts";
 import {
   AttachmentQueue,
@@ -99,11 +100,13 @@ export const appCommands = Layer.mergeAll(
   StageAttachment.layer,
   UploadAttachment.layer,
   ReleaseAttachments.layer,
-  RequestPanel.layer
+  RequestPanel.layer,
+  PutInComposer.layer
 ).pipe(
   Layer.provideMerge(TranscriptQuery.layer),
   Layer.provideMerge(AttachmentQueue.layerNoDeps),
-  Layer.provideMerge(PanelRequests.layer)
+  Layer.provideMerge(PanelRequests.layer),
+  Layer.provideMerge(ComposerInbox.layer)
 );
 
 export const appServices = appCommands.pipe(

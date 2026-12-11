@@ -33,6 +33,12 @@ import {
   SendShortcut,
   TimestampFormat,
 } from "../../domain/ClientSettings.ts";
+import {
+  PutInComposer,
+  quoteInsert,
+  replyQuote,
+  threadComposerScope,
+} from "../../domain/ComposerInbox.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
@@ -88,6 +94,7 @@ import {
 } from "./QueuePanel.ts";
 import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
 import { RunBannerNoDeps } from "./RunBanner.ts";
+import { SelectionToolbarNoDeps } from "./SelectionToolbar.ts";
 import { SidePanelNoDeps } from "./SidePanel.ts";
 import type { PanelKeys } from "./SidePanel.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
@@ -167,6 +174,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ToggledMessage: { key: Schema.String },
   ToggledWrap: { key: Schema.String },
   ClickedCopy: { key: Schema.String, text: Schema.String },
+  ClickedReply: { text: Schema.String },
   Copied: { key: Schema.String },
   ClearedCopy: { key: Schema.String },
   OpenedImages: { images: Schema.Array(ImageAt), index: Schema.Finite },
@@ -1096,6 +1104,7 @@ const rowContext = (
   onToggleMessage: (key) => ThreadViewMessage.ToggledMessage({ key }),
   onToggleWrap: (key) => ThreadViewMessage.ToggledWrap({ key }),
   onCopy: (key, text) => ThreadViewMessage.ClickedCopy({ key, text }),
+  onReply: (text) => ThreadViewMessage.ClickedReply({ text }),
   onOpenImages: (images, index) =>
     ThreadViewMessage.OpenedImages({
       images: images.map(({ entryId, index: at }) => ({ entryId, index: at })),
@@ -1512,6 +1521,13 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     ToggledWrap: ($, { key }) =>
       $.evolve({ wrapped: (keys) => toggled(keys, key) }),
     ClickedCopy: handleCopy,
+    ClickedReply: ($, { text }) =>
+      $.run(
+        PutInComposer.make({
+          scope: threadComposerScope($.props.threadId),
+          insert: quoteInsert(replyQuote(text)),
+        })
+      ),
     Copied: ($, { key }) =>
       $.evolve({ copied: Option.some(key) }).run(
         ClearCopiedLater.make({ key })
@@ -1766,7 +1782,16 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
             h.div
               .key("thread-footer")
               .class("contents")
-              .children(footerOf(h, props, thread, history))
+              .children(footerOf(h, props, thread, history)),
+            h.div
+              .key("thread-selection")
+              .class("contents")
+              .children(
+                SelectionToolbarNoDeps(h, {
+                  key: props.threadId,
+                  props: { threadId: props.threadId },
+                })
+              )
           ),
         h.div
           .key("thread-panel")

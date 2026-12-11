@@ -69,6 +69,7 @@ export interface RowContext<Msg> {
   readonly onToggleMessage: (key: string) => Msg;
   readonly onToggleWrap: (key: string) => Msg;
   readonly onCopy: (key: string, text: string) => Msg;
+  readonly onReply: (text: string) => Msg;
   readonly onOpenImages: (
     images: ReadonlyArray<ImageRef>,
     index: number
@@ -502,6 +503,16 @@ const assistantMeta = <Msg>(
         onSome: (usage) =>
           h.span.class("tabular-nums").children(usageLabel(usage)),
       }),
+      row.text.trim() !== "" &&
+        h.button
+          .attrs({
+            type: "button",
+            "aria-label": "Reply to this response",
+            title: "Reply to this response",
+          })
+          .class(QUIET_BUTTON, TYPE.micro)
+          .on("click", context.onReply(row.text))
+          .children(Icon(h, "CornerUpLeft", "small")),
       copyButton(h, context, `copy:${row.key}`, row.text, "Copy response")
     );
 

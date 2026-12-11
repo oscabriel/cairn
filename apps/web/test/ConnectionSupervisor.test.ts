@@ -259,7 +259,7 @@ describe(ConnectionSupervisor, () => {
   );
 
   it.effect(
-    "reconnects a brain on fresh services and dials it with a new ticket",
+    "reconnects a brain on the services it holds and dials it with a new ticket",
     () =>
       supervised(({ attic, studio, dials }) =>
         Effect.gen(function* () {
@@ -417,7 +417,7 @@ describe(ConnectionSupervisor, () => {
   );
 
   it.effect(
-    "takes a long outage offline, then reconnects on fresh services when the browser wakes",
+    "holds a long outage as reconnecting on the same services, then goes live on them when the browser wakes",
     () =>
       supervised(({ attic, wakes }) =>
         Effect.gen(function* () {
@@ -445,11 +445,11 @@ describe(ConnectionSupervisor, () => {
           assert.deepStrictEqual(
             {
               down: [down.state, Option.isSome(down.services)],
-              back: [back.state, back.mount > before.mount],
+              back: [back.state, back.mount === before.mount],
               running: Option.isSome(back.services),
             },
             {
-              down: ["offline", false],
+              down: ["reconnecting", true],
               back: ["live", true],
               running: true,
             }

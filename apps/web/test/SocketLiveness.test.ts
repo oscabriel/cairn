@@ -378,7 +378,7 @@ describe("the device's own network", () => {
               dropped: ["offline", Option.some("no_network"), true],
               parked: ["offline", Option.some("no_network"), true],
               askedAtLoss: 1,
-              released: ["offline", Option.some("no_network"), false],
+              released: ["offline", Option.some("no_network"), true],
               askedSince: 0,
             }
           );
@@ -428,7 +428,7 @@ describe("the device's own network", () => {
   );
 
   it.effect(
-    "mounts fresh services after a long loss of the device's network, however often the device wakes",
+    "keeps the brain's services through a long loss of the device's network, however often the device wakes",
     () =>
       offlineDevice((device) =>
         Effect.gen(function* () {
@@ -461,12 +461,12 @@ describe("the device's own network", () => {
             {
               parked,
               back: yield* lineOf(device.attic.brainId),
-              freshMount: (yield* mountOf(device.attic.brainId)) > before,
+              sameMount: (yield* mountOf(device.attic.brainId)) === before,
             },
             {
-              parked: ["offline", Option.some("no_network"), false],
+              parked: ["offline", Option.some("no_network"), true],
               back: ["live", Option.none(), true],
-              freshMount: true,
+              sameMount: true,
             }
           );
         })
@@ -495,7 +495,7 @@ describe("the device's own network", () => {
             },
             {
               answered: ["live", Option.none(), true],
-              unanswered: ["offline", Option.some("no_network"), false],
+              unanswered: ["offline", Option.some("no_network"), true],
             }
           );
         })

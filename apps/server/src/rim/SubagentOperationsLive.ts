@@ -229,7 +229,7 @@ const unavailable =
       )
     );
 
-export const worktreeBaseOf = Effect.fn("SubagentOperations.worktreeBase")(
+export const worktreeBaseOf = Effect.fn("SubagentOperations.worktreeBaseOf")(
   function* (parentThreadId: ThreadId, root: Option.Option<string>) {
     const refuse = (reason: SubagentWorktreeUnavailable["reason"]) =>
       new SubagentWorktreeUnavailable({ parentThreadId, reason });

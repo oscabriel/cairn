@@ -7,6 +7,7 @@ import {
   Context,
   Duration,
   Effect,
+  Fiber,
   FileSystem,
   Option,
   Ref,
@@ -16,7 +17,6 @@ import {
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { tailOf } from "./DoneWhenPortLive.ts";
-import { gitAsUser, gitOk } from "./Git.ts";
 
 export const WORKTREE_SETUP_SCRIPT = path.join(".cairn", "worktree-setup");
 
@@ -69,62 +69,117 @@ const prepLine = (
     })
   );
 
-const updateSubmodules = Effect.fn("WorktreePrep.updateSubmodules")(function* (
+const GIT_ENV = { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
+
+const FORCE_KILL_AFTER = Duration.seconds(3);
+
+const OUTPUT_GRACE = Duration.seconds(1);
+
+interface PrepStep {
+  readonly stage: typeof WorktreePrepStage.Type;
+  readonly name: string;
+  readonly command: ChildProcess.Command;
+  readonly retryable: boolean;
+}
+
+const runStep = Effect.fn("WorktreePrep.runStep")(function* (
+  step: PrepStep,
+  timeout: Duration.Duration
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const failed = (headline: string, output: string) =>
+    new WorktreePrepFailed({
+      stage: step.stage,
+      detail: withTail(headline, output),
+      retryable: step.retryable,
+    });
+  const output = yield* Ref.make("");
+  const handle = yield* spawner
+    .spawn(step.command)
+    .pipe(
+      Effect.mapError((cause) =>
+        failed(`${step.name} could not start: ${cause.message}`, "")
+      )
+    );
+  const drained = yield* handle.all.pipe(
+    Stream.decodeText(),
+    Stream.runForEach((chunk) =>
+      Ref.update(output, (kept) => `${kept}${chunk}`.slice(-KEPT_OUTPUT_CHARS))
+    ),
+    Effect.forkScoped
+  );
+  const status = yield* handle.exitStatus.pipe(
+    Effect.timeoutOption(timeout),
+    Effect.mapError((cause) =>
+      failed(`${step.name} ended with no readable status: ${cause.message}`, "")
+    )
+  );
+
+  if (Option.isNone(status)) {
+    return yield* failed(
+      `${step.name} ran past ${Duration.format(timeout)} and was stopped.`,
+      yield* Ref.get(output)
+    );
+  }
+
+  yield* Fiber.await(drained).pipe(Effect.timeoutOption(OUTPUT_GRACE));
+  const text = yield* Ref.get(output);
+
+  if (status.value._tag === "Signaled") {
+    return yield* failed(
+      `${step.name} was killed by ${status.value.signal}.`,
+      text
+    );
+  }
+
+  if (status.value.code !== 0) {
+    return yield* failed(
+      `${step.name} exited with code ${String(status.value.code)}.`,
+      text
+    );
+  }
+
+  return Number(status.value.code);
+}, Effect.scoped);
+
+const initSubmodules = Effect.fn("WorktreePrep.initSubmodules")(function* (
   request: WorktreePrepRequest
 ) {
-  const updated = yield* gitAsUser(request.target, [
-    "submodule",
-    "update",
-    "--init",
-    "--recursive",
-  ]).pipe(
-    Effect.timeoutOption(request.timeout),
+  const fs = yield* FileSystem.FileSystem;
+  const gitmodules = path.join(request.target, ".gitmodules");
+  const declared = yield* fs.exists(gitmodules).pipe(
     Effect.mapError(
       (cause) =>
         new WorktreePrepFailed({
           stage: "submodules",
           detail: DisplayText.make(
-            `git submodule update could not start: ${cause.message}`
+            `${gitmodules} could not be read: ${cause.message}`
           ),
           retryable: true,
         })
     )
   );
 
-  if (Option.isNone(updated)) {
-    return yield* new WorktreePrepFailed({
-      stage: "submodules",
-      detail: DisplayText.make(
-        `git submodule update ran past ${Duration.format(request.timeout)} and was stopped.`
-      ),
-      retryable: true,
-    });
-  }
-
-  if (!gitOk(updated.value)) {
-    return yield* new WorktreePrepFailed({
-      stage: "submodules",
-      detail: withTail(
-        `git submodule update exited with code ${String(updated.value.exitCode)}.`,
-        updated.value.stderr
-      ),
-      retryable: true,
-    });
-  }
-
-  return updated.value;
-});
-
-const initSubmodules = Effect.fn("WorktreePrep.initSubmodules")(function* (
-  request: WorktreePrepRequest
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const declared = yield* fs
-    .exists(path.join(request.target, ".gitmodules"))
-    .pipe(Effect.orElseSucceed(() => false));
-
   if (declared) {
-    yield* updateSubmodules(request);
+    yield* runStep(
+      {
+        stage: "submodules",
+        name: "git submodule update",
+        command: ChildProcess.make(
+          "git",
+          ["submodule", "update", "--init", "--recursive"],
+          {
+            cwd: request.target,
+            env: GIT_ENV,
+            extendEnv: true,
+            stdin: "ignore",
+            forceKillAfter: FORCE_KILL_AFTER,
+          }
+        ),
+        retryable: true,
+      },
+      request.timeout
+    );
     yield* prepLine("worktree.submodules_ready", request);
   }
 });
@@ -139,7 +194,20 @@ const runnableScript = Effect.fn("WorktreePrep.runnableScript")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const script = path.join(request.root, WORKTREE_SETUP_SCRIPT);
-  const info = yield* fs.stat(script).pipe(Effect.option);
+  const info = yield* fs.stat(script).pipe(
+    Effect.asSome,
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
+    Effect.mapError(
+      (cause) =>
+        new WorktreePrepFailed({
+          stage: "setup",
+          detail: DisplayText.make(
+            `The worktree setup script ${script} could not be read: ${cause.message}`
+          ),
+          retryable: false,
+        })
+    )
+  );
 
   if (Option.isNone(info) || info.value.type !== "File") {
     return Option.none<string>();
@@ -156,12 +224,12 @@ const runnableScript = Effect.fn("WorktreePrep.runnableScript")(function* (
   return Option.some(script);
 });
 
-const runScript = Effect.fn("WorktreePrep.runScript")(
-  function* (request: WorktreePrepRequest, script: string) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const output = yield* Ref.make("");
-    const handle = yield* spawner.spawn(
-      ChildProcess.make(script, [], {
+const runScript = (request: WorktreePrepRequest, script: string) =>
+  runStep(
+    {
+      stage: "setup",
+      name: "The worktree setup script",
+      command: ChildProcess.make(script, [], {
         cwd: request.target,
         env: {
           ...sanitizedEnvironment(process.env),
@@ -170,59 +238,12 @@ const runScript = Effect.fn("WorktreePrep.runScript")(
         },
         extendEnv: false,
         stdin: "ignore",
-      })
-    );
-    const finished = yield* Effect.gen(function* () {
-      yield* handle.all.pipe(
-        Stream.decodeText(),
-        Stream.runForEach((chunk) =>
-          Ref.update(output, (kept) =>
-            `${kept}${chunk}`.slice(-KEPT_OUTPUT_CHARS)
-          )
-        )
-      );
-
-      return Number(yield* handle.exitCode);
-    }).pipe(Effect.timeoutOption(request.timeout));
-    const text = yield* Ref.get(output);
-
-    if (Option.isNone(finished)) {
-      return yield* new WorktreePrepFailed({
-        stage: "setup",
-        detail: withTail(
-          `The worktree setup script ran past ${Duration.format(request.timeout)} and was stopped.`,
-          text
-        ),
-        retryable: false,
-      });
-    }
-
-    if (finished.value !== 0) {
-      return yield* new WorktreePrepFailed({
-        stage: "setup",
-        detail: withTail(
-          `The worktree setup script exited with code ${String(finished.value)}.`,
-          text
-        ),
-        retryable: false,
-      });
-    }
-
-    return finished.value;
-  },
-  Effect.scoped,
-  Effect.catchTag("PlatformError", (cause) =>
-    Effect.fail(
-      new WorktreePrepFailed({
-        stage: "setup",
-        detail: DisplayText.make(
-          `The worktree setup script could not start: ${cause.message}`
-        ),
-        retryable: false,
-      })
-    )
-  )
-);
+        forceKillAfter: FORCE_KILL_AFTER,
+      }),
+      retryable: false,
+    },
+    request.timeout
+  );
 
 const runSetup = Effect.fn("WorktreePrep.runSetup")(function* (
   request: WorktreePrepRequest
@@ -236,7 +257,9 @@ const runSetup = Effect.fn("WorktreePrep.runSetup")(function* (
   }
 });
 
-export const prepareWorktreeCheckout = Effect.fn("WorktreePrep.prepare")(
+export const prepareWorktreeCheckout = Effect.fn(
+  "WorktreePrep.prepareWorktreeCheckout"
+)(
   function* (request: WorktreePrepRequest) {
     yield* initSubmodules(request);
     yield* runSetup(request);

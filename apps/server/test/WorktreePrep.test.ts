@@ -15,7 +15,7 @@ import { BranchName } from "@cairn/domain/Types";
 import type { Workspace } from "@cairn/domain/Types";
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
-import { Context, Duration, Effect, Exit, Layer, Option } from "effect";
+import { Clock, Context, Duration, Effect, Exit, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 
 import { BrainConfig } from "../src/config/BrainConfig.ts";
@@ -116,6 +116,13 @@ const workspacePort = Effect.fnUntraced(function* (
   return Context.get(context, WorkspacePort);
 });
 
+const prepareWith = (port: WorkspacePort["Service"], baseRef: string) =>
+  port.prepare({
+    threadId: CHILD,
+    projectId: PROJECT,
+    workspace: worktreeOf(baseRef),
+  });
+
 const prepareWorktree = Effect.fnUntraced(function* (
   dir: string,
   root: string,
@@ -124,15 +131,16 @@ const prepareWorktree = Effect.fnUntraced(function* (
 ) {
   const port = yield* workspacePort(dir, root, setupTimeout);
 
-  return yield* port.prepare({
-    threadId: CHILD,
-    projectId: PROJECT,
-    workspace: worktreeOf(baseRef),
-  });
+  return yield* prepareWith(port, baseRef);
 });
 
 const pathOf = (workspace: Workspace): string =>
   Option.getOrThrow(workspace.path);
+
+const branchOf = (workspace: Workspace): string =>
+  Option.getOrThrow(
+    workspace._tag === "ScratchDir" ? Option.none() : workspace.branch
+  );
 
 const allowFileSubmodules = Effect.acquireRelease(
   Effect.sync(() => {
@@ -163,6 +171,38 @@ const allowFileSubmodules = Effect.acquireRelease(
       }
     })
 );
+
+const repoWithSubmodule = (dir: string): string => {
+  const library = gitRepo(dir, "library");
+  const root = gitRepo(dir, "repo");
+
+  commitFile(library, "LIBRARY", "from the submodule\n");
+  git(
+    root,
+    "-c",
+    "protocol.file.allow=always",
+    "submodule",
+    "add",
+    "--quiet",
+    library,
+    "vendor/library"
+  );
+  git(root, "commit", "--quiet", "-m", "add the library");
+
+  return root;
+};
+
+const branchesOf = (root: string): ReadonlyArray<string> =>
+  git(root, "branch", "--format=%(refname:short)").split("\n");
+
+const elapsedMillis = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const started = yield* Clock.currentTimeMillis;
+    const exit = yield* Effect.exit(effect);
+    const ended = yield* Clock.currentTimeMillis;
+
+    return { exit, millis: ended - started };
+  });
 
 describe("worktree base", () => {
   it.live(
@@ -239,22 +279,7 @@ describe("worktree preparation", () => {
         yield* allowFileSubmodules;
 
         const dir = yield* tempDir("cairn-prep-submodule-");
-        const library = gitRepo(dir, "library");
-        const root = gitRepo(dir, "repo");
-
-        commitFile(library, "LIBRARY", "from the submodule\n");
-        git(
-          root,
-          "-c",
-          "protocol.file.allow=always",
-          "submodule",
-          "add",
-          "--quiet",
-          library,
-          "vendor/library"
-        );
-        git(root, "commit", "--quiet", "-m", "add the library");
-
+        const root = repoWithSubmodule(dir);
         const workspace = yield* prepareWorktree(dir, root, "main");
 
         expect(
@@ -333,11 +358,18 @@ describe("worktree preparation", () => {
         const dir = yield* tempDir("cairn-prep-setup-slow-");
         const root = gitRepo(dir, "repo");
 
-        writeScript(root, "echo started the slow part\nsleep 30");
+        const late = path.join(dir, "late.txt");
+
+        writeScript(
+          root,
+          `echo started the slow part\nsleep 2\ntouch '${late}'`
+        );
 
         const failed = yield* Effect.flip(
           prepareWorktree(dir, root, "main", Duration.seconds(1))
         );
+
+        yield* Effect.sleep(Duration.seconds(2));
 
         expect({
           reason: failed.reason,
@@ -345,9 +377,11 @@ describe("worktree preparation", () => {
             detail.includes("ran past"),
             detail.includes("started the slow part"),
           ]),
+          late: existsSync(late),
         }).toStrictEqual({
           reason: "setup_failed",
           detail: Option.some([true, true]),
+          late: false,
         });
       }).pipe(Effect.scoped),
     PREP_LIMIT
@@ -378,6 +412,159 @@ describe("worktree preparation", () => {
                 : "skipped",
           }),
         }).toStrictEqual({ plain: "", skipped: "skipped" });
+      }).pipe(Effect.scoped),
+    PREP_LIMIT
+  );
+
+  it.live(
+    "kills a setup script that ignores the stop signal a few seconds after its time",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-prep-setup-stubborn-");
+        const root = gitRepo(dir, "repo");
+
+        writeScript(root, "trap '' TERM\necho holding on\nsleep 20");
+
+        const { exit, millis } = yield* elapsedMillis(
+          prepareWorktree(dir, root, "main", Duration.seconds(1))
+        );
+
+        expect({
+          failed: Exit.isFailure(exit),
+          withinBound: millis < 12_000,
+        }).toStrictEqual({ failed: true, withinBound: true });
+      }).pipe(Effect.scoped),
+    PREP_LIMIT
+  );
+
+  it.live(
+    "finishes a setup script that exits 0 while a background process keeps its output open",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-prep-setup-background-");
+        const root = gitRepo(dir, "repo");
+
+        writeScript(root, "sleep 30 &\necho started a watcher\nexit 0");
+
+        const outcome = yield* Effect.exit(
+          prepareWorktree(dir, root, "main", Duration.seconds(5))
+        );
+
+        expect({ finished: Exit.isSuccess(outcome) }).toStrictEqual({
+          finished: true,
+        });
+      }).pipe(Effect.scoped),
+    PREP_LIMIT
+  );
+
+  it.live(
+    "names the signal that killed a setup script and keeps its output",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-prep-setup-killed-");
+        const root = gitRepo(dir, "repo");
+
+        writeScript(root, "echo ran out of memory soon\nkill -9 $$");
+
+        const failed = yield* Effect.flip(prepareWorktree(dir, root, "main"));
+
+        expect({
+          reason: failed.reason,
+          detail: Option.map(failed.detail, (detail) => [
+            detail.includes("was killed by SIGKILL"),
+            detail.includes("ran out of memory soon"),
+          ]),
+        }).toStrictEqual({
+          reason: "setup_failed",
+          detail: Option.some([true, true]),
+        });
+      }).pipe(Effect.scoped),
+    PREP_LIMIT
+  );
+
+  it.live(
+    "fails the launch when the setup script's folder cannot be read",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-prep-setup-unreadable-");
+        const root = gitRepo(dir, "repo");
+        const folder = path.join(root, ".cairn");
+
+        writeScript(root, "touch setup-ran.txt");
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            chmodSync(folder, 0o000);
+          }),
+          () =>
+            Effect.sync(() => {
+              chmodSync(folder, 0o755);
+            })
+        );
+
+        const failed = yield* Effect.flip(prepareWorktree(dir, root, "main"));
+
+        expect({
+          reason: failed.reason,
+          readable: Option.exists(failed.detail, (detail) =>
+            detail.includes("could not be read")
+          ),
+        }).toStrictEqual({ reason: "setup_failed", readable: true });
+      }).pipe(Effect.scoped),
+    PREP_LIMIT
+  );
+});
+
+describe("worktree release", () => {
+  it.live(
+    "releases a merged worktree whose submodules were initialised",
+    () =>
+      Effect.gen(function* () {
+        yield* allowFileSubmodules;
+
+        const dir = yield* tempDir("cairn-release-submodule-");
+        const root = repoWithSubmodule(dir);
+        const port = yield* workspacePort(dir, root);
+        const workspace = yield* prepareWith(port, "main");
+        const branch = branchOf(workspace);
+
+        yield* port.release(CHILD);
+
+        expect({
+          folder: existsSync(pathOf(workspace)),
+          branch: branchesOf(root).includes(branch),
+        }).toStrictEqual({ folder: false, branch: false });
+      }).pipe(Effect.scoped),
+    PREP_LIMIT
+  );
+
+  it.live(
+    "keeps a merged worktree whose submodule holds a commit on no remote",
+    () =>
+      Effect.gen(function* () {
+        yield* allowFileSubmodules;
+
+        const dir = yield* tempDir("cairn-release-submodule-commit-");
+        const root = repoWithSubmodule(dir);
+        const port = yield* workspacePort(dir, root);
+        const workspace = yield* prepareWith(port, "main");
+        const target = pathOf(workspace);
+        const branch = branchOf(workspace);
+
+        commitFile(
+          path.join(target, "vendor", "library"),
+          "CHANGED",
+          "only in this worktree\n"
+        );
+        git(target, "add", "vendor/library");
+        git(target, "commit", "--quiet", "-m", "move the library");
+        git(root, "merge", "--quiet", "--ff-only", branch);
+
+        yield* port.release(CHILD);
+
+        expect({
+          folder: existsSync(target),
+          branch: branchesOf(root).includes(branch),
+        }).toStrictEqual({ folder: true, branch: true });
       }).pipe(Effect.scoped),
     PREP_LIMIT
   );

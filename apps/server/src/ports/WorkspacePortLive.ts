@@ -289,14 +289,41 @@ const makeWorkspaces = Effect.gen(function* () {
       return;
     }
 
+    const submoduleCommits = yield* run(target, [
+      "submodule",
+      "foreach",
+      "--quiet",
+      "--recursive",
+      "git rev-list --max-count=1 HEAD --branches --not --remotes",
+    ]);
+
+    if (!gitOk(submoduleCommits) || submoduleCommits.stdout.trim().length > 0) {
+      yield* Effect.logInfo(
+        "kept a worktree with submodule commits on no remote"
+      ).pipe(Effect.annotateLogs({ threadId, path: target }));
+
+      return;
+    }
+
     const common = yield* run(target, [
       "rev-parse",
       "--path-format=absolute",
       "--git-common-dir",
     ]);
     const repo = path.dirname(firstLine(common.stdout));
+    const removed = yield* run(repo, ["worktree", "remove", "--force", target]);
 
-    yield* run(repo, ["worktree", "remove", target]);
+    if (!gitOk(removed)) {
+      yield* Effect.logWarning("could not remove a merged worktree").pipe(
+        Effect.annotateLogs({
+          threadId,
+          path: target,
+          stderr: firstLine(removed.stderr),
+        })
+      );
+
+      return;
+    }
 
     if (Option.isSome(branch)) {
       yield* run(repo, ["branch", "-d", branch.value]);

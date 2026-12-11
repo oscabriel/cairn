@@ -145,7 +145,7 @@ export type PermissionsChoice = typeof PermissionsChoice.Type;
 
 export const TurnKind = Schema.Literals(["initial", "follow_up"]);
 
-export const TurnInputKind = Schema.Literals(["user", "brain"]);
+export const TurnInputKind = Schema.Literals(["user", "brain", "scheduled"]);
 
 export type TurnInputKind = typeof TurnInputKind.Type;
 
@@ -198,7 +198,7 @@ export const isSettledSignal = (outcome: ApprovalSignalOutcome): boolean =>
   outcome === "delivered" || outcome === "duplicate" || outcome === "closed";
 
 export const AbortScope = Schema.Union([
-  Schema.TaggedStruct("Conversation", {}),
+  Schema.TaggedStruct("Conversation", { keepQueue: Schema.Boolean }),
   Schema.TaggedStruct("WorkflowScript", { workflowId: WorkflowId }),
 ]);
 

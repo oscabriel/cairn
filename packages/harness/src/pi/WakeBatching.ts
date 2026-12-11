@@ -14,6 +14,7 @@ import type {
 import { Array as Arr, Option, Schema } from "effect";
 
 import { NOTE_ENTRY_KIND } from "../transcript/TranscriptProjection.ts";
+import { holdsQueue, placeNoteWrite, queueBehindHold } from "./InboxQueue.ts";
 
 export type SettlementNote = Extract<
   HarnessNote,
@@ -25,7 +26,8 @@ export type NotePlacement =
   | "passive"
   | "follows"
   | "steers"
-  | "rides";
+  | "rides"
+  | "held";
 
 export interface AdmittedNote {
   readonly id: SubmissionId;
@@ -121,11 +123,13 @@ const unansweredWakeRun = async (tx: Tx, live: LiveState): Promise<boolean> => {
   return inputs.every(Boolean);
 };
 
+type AdmittedPlacement = Exclude<NotePlacement, "already_admitted" | "held">;
+
 const placementOf = async (
   tx: Tx,
   conversationId: ConversationId,
   admission: NoteAdmission
-): Promise<Exclude<NotePlacement, "already_admitted">> => {
+): Promise<AdmittedPlacement> => {
   if (!admission.wake) {
     return "passive";
   }
@@ -162,7 +166,7 @@ export const passiveNoteDraft = (
 
 const draftOf = (
   admission: NoteAdmission,
-  placement: Exclude<NotePlacement, "already_admitted">
+  placement: AdmittedPlacement
 ): SubmissionDraft =>
   placement === "passive" || placement === "rides"
     ? passiveNoteDraft(
@@ -176,8 +180,34 @@ const draftOf = (
         requestId: admission.requestId,
         content: admission.text,
         whenBusy: placement === "steers" ? "steer" : "followUp",
+        onAbort: "keep",
         entry: { kind: NOTE_ENTRY_KIND, data: admission.data },
       };
+
+const admitBehindHold = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  admission: NoteAdmission
+): Promise<AdmittedNote> => {
+  if (admission.wake) {
+    const id = await queueBehindHold(tx, conversationId, {
+      requestId: admission.requestId,
+      content: admission.text,
+      entry: Option.some({ kind: NOTE_ENTRY_KIND, data: admission.data }),
+    });
+
+    return { id, placement: "held" };
+  }
+
+  const id = await placeNoteWrite(tx, conversationId, {
+    requestId: admission.requestId,
+    data: admission.data,
+    text: admission.text,
+    now: admission.now,
+  });
+
+  return { id, placement: "passive" };
+};
 
 export const admitNote = async (
   conversation: Conversation,
@@ -191,6 +221,10 @@ export const admitNote = async (
 
   if (known !== undefined) {
     return { id: known.id, placement: "already_admitted" };
+  }
+
+  if (await holdsQueue(tx, conversation.id)) {
+    return await admitBehindHold(tx, conversation.id, admission);
   }
 
   const placement = await placementOf(tx, conversation.id, admission);

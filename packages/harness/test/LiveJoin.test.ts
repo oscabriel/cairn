@@ -172,6 +172,7 @@ describe("joining a live reply", () => {
 
                 return { caughtUp: [caughtUp], deltas: Stream.never };
               }),
+            queue: () => Effect.succeed(Stream.empty),
           })
         );
         const raced = yield* Layer.build(

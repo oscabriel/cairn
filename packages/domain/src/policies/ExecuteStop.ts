@@ -3,6 +3,7 @@ import { Effect, Option, Order } from "effect";
 
 import { Approval, CancelApproval } from "../aggregates/Approval.ts";
 import { StopRequested, Thread } from "../aggregates/Thread.ts";
+import type { ThreadState } from "../aggregates/Thread.ts";
 import type { ThreadId } from "../Ids.ts";
 import { BridgeStopPort, PeerDelegationPort, PiHarnessPort } from "../Ports.ts";
 import type { SubagentStopPolicy } from "../Types.ts";
@@ -16,7 +17,7 @@ export class ExecuteStop extends Domain.Policy(
   { from: Thread, on: [StopRequested] },
   {
     description:
-      "Carry out a stop: abort the conversation and fire the bridge stop, or ask the peer brain that runs the thread; cancel its pending approvals; and stop its live children when the stop asks for that.",
+      "Carry out a stop: abort the conversation, keeping its queued inputs held unless the thread is archived (an archive or a refresh drops them), and fire the bridge stop, or ask the peer brain that runs the thread; cancel its pending approvals; and stop its live children when the stop asks for that.",
   }
 ) {}
 
@@ -44,6 +45,9 @@ export const liveChildrenToStop = (
       })
     : [];
 
+export const keepsQueue = (thread: ThreadState): boolean =>
+  thread._tag === "Thread" && !thread.archived;
+
 export const ExecuteStopLive = ExecuteStop.toLayer(
   Effect.gen(function* () {
     const harness = yield* PiHarnessPort;
@@ -65,7 +69,12 @@ export const ExecuteStopLive = ExecuteStop.toLayer(
         return;
       }
 
-      yield* harness.abort(threadId, { _tag: "Conversation" });
+      const thread = yield* threads.get(Thread.ref(threadId));
+
+      yield* harness.abort(threadId, {
+        _tag: "Conversation",
+        keepQueue: keepsQueue(thread),
+      });
       yield* bridge.fire(threadId);
     });
 

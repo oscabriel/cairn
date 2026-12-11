@@ -377,7 +377,10 @@ describe(PiHarness, () => {
         "cairn.user",
         "pi.assistant",
       ]);
-      assert.deepStrictEqual(entries[0]?.data, { from: "user" });
+      assert.deepStrictEqual(entries[0]?.data, {
+        from: "user",
+        requestId: "req_1",
+      });
       assert.strictEqual(kit.faux.state.callCount, 2);
     }).pipe(Effect.scoped)
   );
@@ -662,7 +665,7 @@ describe(PiHarness, () => {
             idleSubmissions: 0,
             steered: true,
             turns: [
-              ["cairn.user", { from: "user" }],
+              ["cairn.user", { from: "user", requestId: "req_steer_go" }],
               ["pi.user", undefined],
             ],
             seen: [JSON.stringify("Use the other file.")],
@@ -861,9 +864,17 @@ describe(PiHarness, () => {
           .filter((entry) => entry.kind === "cairn.user")
           .map((entry) => entry.data),
         [
-          { from: "user", typed: "/skill:prune-roses the old ones" },
-          { from: "user" },
-          { from: "user", typed: "use $prune-roses then keep $PATH" },
+          {
+            from: "user",
+            requestId: "req_1",
+            typed: "/skill:prune-roses the old ones",
+          },
+          { from: "user", requestId: "req_2" },
+          {
+            from: "user",
+            requestId: "req_3",
+            typed: "use $prune-roses then keep $PATH",
+          },
         ]
       );
 
@@ -1053,6 +1064,7 @@ describe(PiHarness, () => {
 
       assert.deepStrictEqual(user?.data, {
         from: "user",
+        requestId: "req_attach",
         typed: "what are these?",
         attachments: [encodeRef(image), encodeRef(notes)],
       });
@@ -1121,7 +1133,7 @@ describe(PiHarness, () => {
         })
       );
 
-      yield* port.abort(threadId, { _tag: "Conversation" });
+      yield* port.abort(threadId, { _tag: "Conversation", keepQueue: true });
 
       assert.isDefined(note);
       assert.include(JSON.stringify(note?.model), "Cairn note");
@@ -1703,7 +1715,11 @@ describe(PiHarness, () => {
             ["pi.user", undefined],
             [
               "cairn.user",
-              { from: "user", typed: "/skill:prune-roses the old ones" },
+              {
+                from: "user",
+                requestId: "req_person",
+                typed: "/skill:prune-roses the old ones",
+              },
             ],
           ]
         );

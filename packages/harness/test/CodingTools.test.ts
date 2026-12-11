@@ -522,7 +522,7 @@ describe("CodingTools", () => {
 
       assert.isTrue(isAlive(pid));
 
-      yield* pi.abortConversation(threadId);
+      yield* pi.abortConversation(threadId, true);
       yield* pi.waitForIdle(threadId);
 
       assert.isFalse(

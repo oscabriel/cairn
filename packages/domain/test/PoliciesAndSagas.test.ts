@@ -1476,8 +1476,8 @@ describe(ExecuteStop, () => {
           signals: ports.callsOf("Signal").map((call) => call.request.signal),
         }).toStrictEqual({
           aborted: [
-            [T1, { _tag: "Conversation" }],
-            [CHILD, { _tag: "Conversation" }],
+            [T1, { _tag: "Conversation", keepQueue: true }],
+            [CHILD, { _tag: "Conversation", keepQueue: true }],
           ],
           bridged: [T1, CHILD],
           signals: [{ _tag: "Cancelled", reason: "run_stopped" }],
@@ -1624,7 +1624,7 @@ describe(ExecuteWorkflowStop, () => {
           ports.callsOf("Abort").map((call) => [call.threadId, call.scope])
         ).toStrictEqual([
           [T1, { _tag: "WorkflowScript", workflowId: W1 }],
-          [CHILD, { _tag: "Conversation" }],
+          [CHILD, { _tag: "Conversation", keepQueue: true }],
         ]);
       })
   );
@@ -1680,7 +1680,7 @@ describe(ExecuteWorkflowStop, () => {
 
       expect(
         ports.callsOf("Abort").map((call) => [call.threadId, call.scope])
-      ).toStrictEqual([[CHILD, { _tag: "Conversation" }]]);
+      ).toStrictEqual([[CHILD, { _tag: "Conversation", keepQueue: true }]]);
     })
   );
 
@@ -1962,7 +1962,7 @@ describe(WorkflowBudgetGuard, () => {
         }).toStrictEqual({
           aborted: [
             [T1, { _tag: "WorkflowScript", workflowId: W1 }],
-            [CHILD, { _tag: "Conversation" }],
+            [CHILD, { _tag: "Conversation", keepQueue: true }],
           ],
           notes: ["BudgetNotice"],
           pushes: [

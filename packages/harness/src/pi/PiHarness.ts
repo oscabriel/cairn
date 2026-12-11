@@ -108,6 +108,8 @@ import type {
   LiveToolStatus,
 } from "../transcript/TranscriptHub.ts";
 import { USER_ENTRY_KIND } from "../transcript/TranscriptProjection.ts";
+import { queuedRowsOf } from "../transcript/TranscriptQueue.ts";
+import type { QueuedRow } from "../transcript/TranscriptQueue.ts";
 import { TranscriptSource } from "../transcript/TranscriptSource.ts";
 import type { LiveJoin } from "../transcript/TranscriptSource.ts";
 import { observeContext } from "./ContextUsage.ts";
@@ -120,13 +122,22 @@ import {
   modelRefOfSpec,
   thinkingLevelOfSpec,
 } from "./HarnessModels.ts";
+import {
+  editQueuedInput,
+  holdsQueue,
+  moveQueuedInput,
+  promoteQueuedInput,
+  queueBehindHold,
+  replaceQueuedWake,
+  settleStoppedQueue,
+} from "./InboxQueue.ts";
+import type { EditOutcome, MoveOutcome, PromoteOutcome } from "./InboxQueue.ts";
 import { piConversationId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
 import { ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
 import type { ThreadDocState } from "./ThreadDoc.ts";
 import {
   admitNote,
-  passiveNoteDraft,
   queuedWakeFor,
   READ_BEFORE_WAKE_TEXT,
 } from "./WakeBatching.ts";
@@ -191,6 +202,23 @@ export interface BrainSteerRequest {
 }
 
 const USER_DATA = { from: "user" } as const;
+
+interface UserStamp {
+  readonly requestId: RequestId;
+  readonly steered: boolean;
+}
+
+const userDataOf = (stamp: UserStamp) => ({
+  ...USER_DATA,
+  requestId: stamp.requestId,
+  ...(stamp.steered ? { steered: true } : {}),
+});
+
+export type WithdrawOutcome =
+  | "aborted"
+  | "already_placed"
+  | "settled"
+  | "not_found";
 
 const encodeAttachmentRef = Schema.encodeSync(AttachmentRef);
 
@@ -347,6 +375,17 @@ export const noteText = (note: HarnessNote): string => {
 
   return `Cairn note: ${JSON.stringify(encodeNote(note))}`;
 };
+
+const queueLine = (
+  message: string,
+  event: string,
+  threadId: ThreadId,
+  submissionId: SubmissionId,
+  outcome: string
+) =>
+  Effect.logInfo(message).pipe(
+    Effect.annotateLogs({ event, threadId, submissionId, outcome })
+  );
 
 const modelless = (threadId: ThreadId) =>
   new NoModelConfigured({
@@ -1061,8 +1100,44 @@ export class PiHarness extends Context.Service<
       taskId: TaskId
     ): Effect.Effect<"marked" | "terminal", PiDurableError>;
     abortConversation(
-      threadId: ThreadId
+      threadId: ThreadId,
+      keepQueue: boolean
     ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
+    listQueued(
+      threadId: ThreadId
+    ): Effect.Effect<ReadonlyArray<QueuedRow>, ThreadNotOpen | PiDurableError>;
+    queueOf(
+      threadId: ThreadId
+    ): Effect.Effect<
+      Stream.Stream<ReadonlyArray<QueuedRow>>,
+      ThreadNotOpen | PiDurableError,
+      Scope.Scope
+    >;
+    observeQueue(
+      conversationId: ConversationId
+    ): Effect.Effect<
+      Stream.Stream<ReadonlyArray<QueuedRow>>,
+      PiDurableError,
+      Scope.Scope
+    >;
+    withdrawQueued(
+      threadId: ThreadId,
+      submissionId: SubmissionId
+    ): Effect.Effect<WithdrawOutcome, ThreadNotOpen | PiDurableError>;
+    promoteQueued(
+      threadId: ThreadId,
+      submissionId: SubmissionId
+    ): Effect.Effect<PromoteOutcome, ThreadNotOpen | PiDurableError>;
+    editQueued(
+      threadId: ThreadId,
+      submissionId: SubmissionId,
+      text: string
+    ): Effect.Effect<EditOutcome, ThreadNotOpen | PiDurableError>;
+    moveQueued(
+      threadId: ThreadId,
+      submissionId: SubmissionId,
+      before: Option.Option<SubmissionId>
+    ): Effect.Effect<MoveOutcome, ThreadNotOpen | PiDurableError>;
     abortWorkflow(
       workflowId: WorkflowId
     ): Effect.Effect<ReadonlyArray<TaskId>, PiDurableError>;
@@ -1400,15 +1475,17 @@ export class PiHarness extends Context.Service<
       const userInput = Effect.fnUntraced(function* (
         handle: Conversation,
         text: string,
-        attachments: ReadonlyArray<PreparedAttachment>
+        attachments: ReadonlyArray<PreparedAttachment>,
+        stamp: UserStamp
       ) {
         const content =
           text.length === 0 ? text : yield* expanded(handle, text);
+        const data = userDataOf(stamp);
 
         if (attachments.length === 0) {
           return {
             content,
-            data: content === text ? USER_DATA : { ...USER_DATA, typed: text },
+            data: content === text ? data : { ...data, typed: text },
           };
         }
 
@@ -1423,7 +1500,7 @@ export class PiHarness extends Context.Service<
         return {
           content: blocks,
           data: {
-            ...USER_DATA,
+            ...data,
             typed: text,
             attachments: attachments.map((attachment) =>
               encodeAttachmentRef(attachment.ref)
@@ -1449,12 +1526,81 @@ export class PiHarness extends Context.Service<
         return blocks;
       });
 
+      const submitScheduled = Effect.fnUntraced(function* (
+        handle: Conversation,
+        requestId: RequestId,
+        content: UserInput
+      ) {
+        const admitted = yield* durable(
+          "submit-scheduled",
+          async (context) =>
+            await handle.commit(async (tx) => {
+              const known = await tx.submissionByRequest(handle.id, requestId);
+
+              if (known !== undefined) {
+                return { id: known.id, held: false };
+              }
+
+              if (await holdsQueue(tx, handle.id)) {
+                const id = await queueBehindHold(tx, handle.id, {
+                  requestId,
+                  content,
+                  entry: Option.none(),
+                });
+
+                return { id, held: true };
+              }
+
+              const id = await handle.admit(tx, {
+                type: "input",
+                requestId,
+                content,
+                whenBusy: "followUp",
+                onAbort: "keep",
+              });
+
+              return { id, held: false };
+            }, context)
+        );
+
+        if (admitted.held) {
+          yield* Effect.logInfo(
+            "scheduled prompt queued behind a held queue"
+          ).pipe(
+            Effect.annotateLogs({
+              event: "queue.input_held",
+              conversationId: handle.id,
+              submissionId: admitted.id,
+              from: "scheduled",
+            })
+          );
+        }
+
+        return admitted.id;
+      });
+
       const submitTurn = Effect.fn("PiHarness.submitTurn")(function* (
         request: TurnRequest
       ) {
         const handle = yield* runnableHandleOf(request.threadId);
         const hasInput =
           Option.isSome(request.text) || request.attachments.length > 0;
+
+        if (hasInput && request.inputKind === "scheduled") {
+          const submissionId = yield* submitScheduled(
+            handle,
+            request.requestId,
+            yield* brainInput(
+              Option.getOrElse(request.text, () => ""),
+              request.attachments
+            )
+          );
+
+          return {
+            conversationId: handle.id,
+            submissionId: Option.some(submissionId),
+          };
+        }
 
         if (hasInput && request.inputKind === "brain") {
           const submissionId = yield* submitTo(handle, {
@@ -1477,7 +1623,8 @@ export class PiHarness extends Context.Service<
           const input = yield* userInput(
             handle,
             Option.getOrElse(request.text, () => ""),
-            request.attachments
+            request.attachments,
+            { requestId: request.requestId, steered: false }
           );
 
           const submissionId = yield* submitTo(handle, {
@@ -1485,6 +1632,7 @@ export class PiHarness extends Context.Service<
             requestId: request.requestId,
             content: input.content,
             whenBusy: "followUp",
+            onAbort: "keep",
             entry: { kind: USER_ENTRY_KIND, data: input.data },
           });
 
@@ -1514,7 +1662,8 @@ export class PiHarness extends Context.Service<
         const input = yield* userInput(
           handle,
           request.text,
-          request.attachments
+          request.attachments,
+          { requestId: request.requestId, steered: true }
         );
 
         return yield* submitTo(handle, {
@@ -1522,6 +1671,7 @@ export class PiHarness extends Context.Service<
           requestId: request.requestId,
           content: input.content,
           whenBusy: "steer",
+          onAbort: "keep",
           entry: { kind: USER_ENTRY_KIND, data: input.data },
         });
       });
@@ -1565,6 +1715,18 @@ export class PiHarness extends Context.Service<
             )
         );
 
+        if (admitted.placement === "held") {
+          yield* Effect.logInfo("note queued behind a held queue").pipe(
+            Effect.annotateLogs({
+              event: "queue.input_held",
+              threadId: delivery.threadId,
+              conversationId: handle.id,
+              submissionId: admitted.id,
+              from: "note",
+            })
+          );
+        }
+
         if (admitted.placement === "steers" || admitted.placement === "rides") {
           yield* Effect.logInfo("settlement wake joined").pipe(
             Effect.annotateLogs({
@@ -1601,29 +1763,26 @@ export class PiHarness extends Context.Service<
           return false;
         }
 
-        const withdrawn = yield* durable("withdraw-wake", async (context) => {
-          const submission = await harness.submission(queued.value.id, context);
+        const now = yield* Clock.currentTimeMillis;
+        const withdrawn = yield* durable(
+          "withdraw-wake",
+          async (context) =>
+            await handle.commit(
+              async (tx) =>
+                await replaceQueuedWake(tx, handle.id, queued.value.id, {
+                  requestId: `read:${queued.value.id}`,
+                  data: encodeNote(queued.value.settlement),
+                  text: `${noteText(queued.value.settlement)}\n\n${READ_BEFORE_WAKE_TEXT}`,
+                  now,
+                }),
+              context
+            )
+        );
 
-          return submission === undefined
-            ? "settled"
-            : await submission.abort(context);
-        });
-
-        if (withdrawn !== "aborted") {
+        if (withdrawn !== "replaced") {
           return false;
         }
 
-        const now = yield* Clock.currentTimeMillis;
-
-        yield* submitTo(
-          handle,
-          passiveNoteDraft(
-            `read:${queued.value.id}`,
-            encodeNote(queued.value.settlement),
-            `${noteText(queued.value.settlement)}\n\n${READ_BEFORE_WAKE_TEXT}`,
-            now
-          )
-        );
         yield* Effect.logInfo("settlement wake withdrawn").pipe(
           Effect.annotateLogs({
             event: "note.wake_withdrawn",
@@ -1657,14 +1816,207 @@ export class PiHarness extends Context.Service<
         );
 
       const abortConversation = Effect.fn("PiHarness.abortConversation")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, keepQueue: boolean) {
           const handle = yield* handleOf(threadId);
 
           yield* durable("abort-conversation", async (context) => {
             await handle.abort(context);
           });
+
+          const now = yield* Clock.currentTimeMillis;
+          const stopped = yield* durable(
+            "settle-stopped-queue",
+            async (context) =>
+              await handle.commit(
+                async (tx) =>
+                  await settleStoppedQueue(tx, handle.id, keepQueue, now),
+                context
+              )
+          );
+
+          if (stopped.kept + stopped.withdrawn + stopped.notes > 0) {
+            yield* Effect.logInfo(
+              keepQueue ? "stopped queue held" : "stopped queue dropped"
+            ).pipe(
+              Effect.annotateLogs({
+                event: keepQueue ? "queue.held" : "queue.dropped",
+                threadId,
+                conversationId: handle.id,
+                kept: stopped.kept,
+                withdrawn: stopped.withdrawn,
+                notes: stopped.notes,
+              })
+            );
+          }
         }
       );
+
+      const observeQueue = Effect.fnUntraced(function* (
+        conversationId: ConversationId
+      ) {
+        const queue = yield* Queue.unbounded<
+          ReadonlyArray<QueuedRow>,
+          Cause.Done
+        >();
+        const observation = yield* Effect.acquireRelease(
+          durable(
+            "observe-inbox",
+            async (context: ChordContext) =>
+              await harness.observeDoc(
+                InboxDoc,
+                conversationId,
+                {
+                  advance: (call) => {
+                    if (call.kind === "value") {
+                      Queue.offerUnsafe(queue, queuedRowsOf(call.value.items));
+                    }
+                  },
+                  end: () => {
+                    Queue.endUnsafe(queue);
+                  },
+                },
+                context
+              )
+          ),
+          (found) =>
+            Effect.sync(() => {
+              found?.detach();
+            })
+        );
+
+        if (observation === undefined) {
+          return Stream.succeed(queuedRowsOf([]));
+        }
+
+        return Stream.concat(
+          Stream.succeed(queuedRowsOf(observation.value.items)),
+          Stream.fromQueue(queue)
+        );
+      });
+
+      const queueOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+        return yield* observeQueue(yield* conversationOf(threadId));
+      });
+
+      const listQueued = Effect.fn("PiHarness.listQueued")(function* (
+        threadId: ThreadId
+      ) {
+        const conversationId = yield* conversationOf(threadId);
+        const inbox = yield* durable(
+          "inbox",
+          async (context) =>
+            await harness.snapshot(InboxDoc, conversationId, context)
+        );
+
+        return queuedRowsOf(inbox?.items ?? []);
+      });
+
+      const withdrawQueued = Effect.fn("PiHarness.withdrawQueued")(function* (
+        threadId: ThreadId,
+        submissionId: SubmissionId
+      ) {
+        const conversationId = yield* conversationOf(threadId);
+        const outcome = yield* durable(
+          "withdraw-queued",
+          async (context) =>
+            await harness.abortSubmission(submissionId, context, conversationId)
+        );
+
+        yield* queueLine(
+          "queued input withdrawn",
+          "queue.withdrawn",
+          threadId,
+          submissionId,
+          outcome
+        );
+
+        return outcome;
+      });
+
+      const promoteQueued = Effect.fn("PiHarness.promoteQueued")(function* (
+        threadId: ThreadId,
+        submissionId: SubmissionId
+      ) {
+        const handle = yield* handleOf(threadId);
+        const outcome = yield* durable(
+          "promote-queued",
+          async (context) =>
+            await handle.commit(
+              async (tx) =>
+                await promoteQueuedInput(tx, handle.id, submissionId),
+              context
+            )
+        );
+
+        yield* queueLine(
+          "queued input promoted to a steer",
+          "queue.promoted",
+          threadId,
+          submissionId,
+          outcome
+        );
+
+        return outcome;
+      });
+
+      const editQueued = Effect.fn("PiHarness.editQueued")(function* (
+        threadId: ThreadId,
+        submissionId: SubmissionId,
+        text: string
+      ) {
+        const handle = yield* handleOf(threadId);
+        const content =
+          text.length === 0 ? text : yield* expanded(handle, text);
+        const outcome = yield* durable(
+          "edit-queued",
+          async (context) =>
+            await handle.commit(
+              async (tx) =>
+                await editQueuedInput(tx, handle.id, submissionId, {
+                  content,
+                  typed: text,
+                }),
+              context
+            )
+        );
+
+        yield* queueLine(
+          "queued input edited",
+          "queue.edited",
+          threadId,
+          submissionId,
+          outcome
+        );
+
+        return outcome;
+      });
+
+      const moveQueued = Effect.fn("PiHarness.moveQueued")(function* (
+        threadId: ThreadId,
+        submissionId: SubmissionId,
+        before: Option.Option<SubmissionId>
+      ) {
+        const handle = yield* handleOf(threadId);
+        const outcome = yield* durable(
+          "move-queued",
+          async (context) =>
+            await handle.commit(
+              async (tx) =>
+                await moveQueuedInput(tx, handle.id, submissionId, before),
+              context
+            )
+        );
+
+        yield* queueLine(
+          "queued input moved",
+          "queue.moved",
+          threadId,
+          submissionId,
+          outcome
+        );
+
+        return outcome;
+      });
 
       const inspect = durable(
         "inspect",
@@ -1911,6 +2263,13 @@ export class PiHarness extends Context.Service<
         signalApproval: (request) => deliverApprovalSignal(harness, request),
         abortTask,
         abortConversation,
+        listQueued,
+        queueOf,
+        observeQueue,
+        withdrawQueued,
+        promoteQueued,
+        editQueued,
+        moveQueued,
         abortWorkflow,
         compact,
         fork,
@@ -1944,6 +2303,7 @@ export class PiHarness extends Context.Service<
           );
         }),
         liveTokens: (conversationId) => pi.liveTokens(conversationId),
+        queue: (conversationId) => pi.observeQueue(conversationId),
       })
     )
   );
@@ -1953,7 +2313,7 @@ export class PiHarness extends Context.Service<
     PiHarness.useSync((pi) => {
       const abortScope = (threadId: ThreadId, scope: AbortScope) =>
         scope._tag === "Conversation"
-          ? pi.abortConversation(threadId)
+          ? pi.abortConversation(threadId, scope.keepQueue)
           : Effect.asVoid(pi.abortWorkflow(scope.workflowId));
 
       return PiHarnessPort.of({

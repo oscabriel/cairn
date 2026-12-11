@@ -802,7 +802,7 @@ const subagentNoteOf = (
   note: HarnessNote,
   childTitles: ChildTitles
 ): Option.Option<SubagentNoteLine> => {
-  if (note._tag === "BudgetNotice") {
+  if (note._tag === "BudgetNotice" || note._tag === "CommandEnded") {
     return Option.none();
   }
 

@@ -3,7 +3,7 @@ import { HarnessNote } from "@cairn/domain/Ports";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import type {
-  Conversation,
+  ConversationHandle,
   ConversationId,
   InboxItem,
   LiveState,
@@ -56,6 +56,9 @@ const decodeNote = Schema.decodeUnknownOption(HarnessNote);
 const isSettlement = (note: HarnessNote): note is SettlementNote =>
   note._tag === "Settlement";
 
+const joinsWakes = (note: HarnessNote): boolean =>
+  note._tag === "Settlement" || note._tag === "CommandEnded";
+
 const settlementOf = (
   kind: string,
   data: unknown
@@ -63,6 +66,22 @@ const settlementOf = (
   kind === NOTE_ENTRY_KIND
     ? Option.filter(decodeNote(data), isSettlement)
     : Option.none();
+
+const joiningNoteOf = (
+  kind: string,
+  data: unknown
+): Option.Option<HarnessNote> =>
+  kind === NOTE_ENTRY_KIND
+    ? Option.filter(decodeNote(data), joinsWakes)
+    : Option.none();
+
+const holdsJoiningWake = (items: ReadonlyArray<InboxItem>): boolean =>
+  items.some(
+    (item) =>
+      item.mode !== "write" &&
+      item.entry !== undefined &&
+      Option.isSome(joiningNoteOf(item.entry.kind, item.entry.data))
+  );
 
 export const queuedSettlementWakes = (
   items: ReadonlyArray<InboxItem>
@@ -87,10 +106,7 @@ export const queuedWakeFor = (
       queued.settlement.runId === runId
   );
 
-const isSettlementInput = async (
-  tx: Tx,
-  id: SubmissionId
-): Promise<boolean> => {
+const isJoiningInput = async (tx: Tx, id: SubmissionId): Promise<boolean> => {
   const record = await tx.submission(id);
 
   if (record?.type !== "input" || record.status !== "placed") {
@@ -100,7 +116,7 @@ const isSettlementInput = async (
   const entry = await tx.entry(record.entry);
 
   return (
-    entry !== undefined && Option.isSome(settlementOf(entry.kind, entry.data))
+    entry !== undefined && Option.isSome(joiningNoteOf(entry.kind, entry.data))
   );
 };
 
@@ -117,7 +133,7 @@ const unansweredWakeRun = async (tx: Tx, live: LiveState): Promise<boolean> => {
   }
 
   const inputs = await Promise.all(
-    run.inputs.map(async (id) => await isSettlementInput(tx, id))
+    run.inputs.map(async (id) => await isJoiningInput(tx, id))
   );
 
   return inputs.every(Boolean);
@@ -134,13 +150,13 @@ const placementOf = async (
     return "passive";
   }
 
-  if (!isSettlement(admission.note)) {
+  if (!joinsWakes(admission.note)) {
     return "follows";
   }
 
   const inbox = await tx.doc(InboxDoc, conversationId);
 
-  if (queuedSettlementWakes(inbox.items).length > 0) {
+  if (holdsJoiningWake(inbox.items)) {
     return "rides";
   }
 
@@ -210,7 +226,7 @@ const admitBehindHold = async (
 };
 
 export const admitNote = async (
-  conversation: Conversation,
+  conversation: Pick<ConversationHandle, "id" | "admit">,
   tx: Tx,
   admission: NoteAdmission
 ): Promise<AdmittedNote> => {

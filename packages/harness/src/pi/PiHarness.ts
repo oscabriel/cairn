@@ -101,6 +101,10 @@ import type { CodemodeGuardReport } from "../codemode/Codemode.ts";
 import { mayHoldCommand, SlashCommands } from "../context/SlashCommands.ts";
 import type { SlashCommand } from "../context/SlashCommands.ts";
 import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
+import {
+  commandEndedText,
+  endBackgroundCommands,
+} from "../tools/BackgroundCommands.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
 import type {
@@ -373,6 +377,10 @@ export const noteText = (note: HarnessNote): string => {
 
   if (note._tag === "Question") {
     return questionText(note);
+  }
+
+  if (note._tag === "CommandEnded") {
+    return commandEndedText(note);
   }
 
   return `Cairn note: ${JSON.stringify(encodeNote(note))}`;
@@ -1839,6 +1847,19 @@ export class PiHarness extends Context.Service<
                 context
               )
           );
+
+          const commands = yield* endBackgroundCommands(harness, handle.id);
+
+          if (commands.length > 0) {
+            yield* Effect.logInfo("background commands stopped").pipe(
+              Effect.annotateLogs({
+                event: "background_command.stopped",
+                threadId,
+                conversationId: handle.id,
+                commands: commands.length,
+              })
+            );
+          }
 
           if (stopped.kept + stopped.withdrawn + stopped.notes > 0) {
             yield* Effect.logInfo(

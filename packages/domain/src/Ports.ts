@@ -242,6 +242,17 @@ const FalseWhenAbsent = Schema.Boolean.pipe(
   Schema.withDecodingDefaultKey(Effect.succeed(false))
 );
 
+export const CommandEnding = Schema.Literals([
+  "exited",
+  "killed",
+  "timed_out",
+  "stopped",
+  "cut_off",
+  "not_started",
+]);
+
+export type CommandEnding = typeof CommandEnding.Type;
+
 export const HarnessNote = Schema.Union([
   Schema.TaggedStruct("Settlement", {
     childThreadId: ThreadId,
@@ -268,6 +279,15 @@ export const HarnessNote = Schema.Union([
     line: BudgetLine,
     budget: Budget,
     spent: Spent,
+  }),
+  Schema.TaggedStruct("CommandEnded", {
+    commandId: Schema.Int,
+    command: DisplayText,
+    ending: CommandEnding,
+    exitCode: Schema.OptionFromNullOr(Schema.Int),
+    signal: Schema.OptionFromNullOr(DisplayText),
+    tail: DisplayText,
+    truncated: Schema.Boolean,
   }),
 ]);
 

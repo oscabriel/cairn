@@ -31,6 +31,11 @@ import { readThreadBinding } from "../pi/ThreadDoc.ts";
 import { ANTHROPIC_AUTH_ENV } from "../providers/AnthropicGuard.ts";
 import { PROVIDER_DESCRIPTORS } from "../providers/ProviderAuthMethod.ts";
 import { TranscriptHub } from "../transcript/TranscriptHub.ts";
+import {
+  backgroundCommands,
+  COMMAND_TIME_LIMIT,
+  MAX_LIVE_COMMANDS,
+} from "./BackgroundCommands.ts";
 import { withTrailerHook } from "./CommitTrailer.ts";
 import { toolArgumentsDecoder, toolParameters } from "./SchemaParams.ts";
 import type { GatedToolSpec, ToolAction } from "./ToolAction.ts";
@@ -300,6 +305,14 @@ export const sanitizedEnvironment = (
 
 const childEnvironment = Effect.sync(() => sanitizedEnvironment(process.env));
 
+const bashEnvironment = (threadId: Option.Option<ThreadId>) =>
+  Effect.map(childEnvironment, (base) =>
+    Option.match(threadId, {
+      onNone: () => base,
+      onSome: (bound) => withTrailerHook(base, bound),
+    })
+  );
+
 const ok = (text: string): ToolOutcome => ({ text, isError: false });
 
 const PathArgument = Schema.String.check(Schema.isMinLength(1)).annotate({
@@ -354,6 +367,11 @@ const BashArgs = Schema.Struct({
       Schema.isBetween({ minimum: 1, maximum: BASH_MAX_TIMEOUT_SECONDS })
     ).annotate({
       description: `Timeout in seconds; default ${BASH_DEFAULT_TIMEOUT_SECONDS}, at most ${BASH_MAX_TIMEOUT_SECONDS}.`,
+    })
+  ),
+  background: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: `Run it in the background for up to ${String(Duration.toHours(COMMAND_TIME_LIMIT))} hours, for long builds and test runs: bash returns at once with the command's id, and when it ends its exit code and the end of its output arrive as a note that wakes this thread. timeoutSeconds does not apply. At most ${String(MAX_LIVE_COMMANDS)} run at once per thread, and stopping the thread ends them. A file request_secret gave is removed soon after the turn ends, so the command must read it at its start.`,
     })
   ),
 });
@@ -431,6 +449,7 @@ export class CodingTools extends Context.Service<
       const hub = yield* TranscriptHub;
       const runner = yield* durableRunner;
       const readOnlyRoots = yield* ReadOnlyRoots;
+      const background = yield* backgroundCommands(bashEnvironment);
 
       const realParent = (
         candidate: string
@@ -692,17 +711,16 @@ export class CodingTools extends Context.Service<
 
       const bash: EffectTool<typeof BashArgs.Type, never> = {
         name: BASH,
-        description: `Run a bash command in the working directory. Output is cut to its tail. Without timeoutSeconds a command stops after ${BASH_DEFAULT_TIMEOUT_SECONDS} seconds.`,
+        description: `Run a bash command in the working directory. Output is cut to its tail. Without timeoutSeconds a command stops after ${BASH_DEFAULT_TIMEOUT_SECONDS} seconds. With background, it returns at once and the command's end arrives later as a note.`,
         parameters: BashArgs,
         action: "execute",
         replay: "unsafe",
-        summarize: (args) => `bash: ${args.command}`,
+        summarize: (args) =>
+          args.background === true
+            ? `bash (background): ${args.command}`
+            : `bash: ${args.command}`,
         run: Effect.fnUntraced(function* (args, scope) {
-          const base = yield* childEnvironment;
-          const env = Option.match(scope.threadId, {
-            onNone: () => base,
-            onSome: (threadId) => withTrailerHook(base, threadId),
-          });
+          const env = yield* bashEnvironment(scope.threadId);
           const seconds = args.timeoutSeconds ?? BASH_DEFAULT_TIMEOUT_SECONDS;
 
           const ran = yield* collect(
@@ -814,7 +832,7 @@ export class CodingTools extends Context.Service<
         registrationOf(readFile, runner),
         registrationOf(writeFile, runner),
         registrationOf(editFile, runner),
-        registrationOf(bash, runner),
+        background.withBackground(registrationOf(bash, runner)),
         registrationOf(glob, runner),
         registrationOf(grep, runner),
       ];
@@ -823,6 +841,7 @@ export class CodingTools extends Context.Service<
         extension: defineExtension({
           name: CODING_TOOLS_EXTENSION,
           tools: registrations,
+          tasks: [background.task],
         }),
         gated: new Map([
           gatedSpecOf(writeFile),

@@ -27,6 +27,9 @@ const usage = (
 ): Option.Option<ContextUsage> =>
   Option.some({ usedTokens, windowTokens, compactAt });
 
+const percentAt = (usedTokens: number) =>
+  Option.map(contextReadingOf(usage(usedTokens)), ({ percent }) => percent);
+
 const props = {
   brainId: BRAIN_A,
   threadId: THREAD,
@@ -105,6 +108,14 @@ describe("the context meter", () => {
         "Context window: 82,000 of 200,000 tokens used after the last response."
       )
     );
+  });
+
+  it("reads a whole percentage exactly, rounding only a fraction down", () => {
+    expect(percentAt(58_000)).toStrictEqual(Option.some(29));
+    expect(percentAt(114_000)).toStrictEqual(Option.some(57));
+    expect(percentAt(116_000)).toStrictEqual(Option.some(58));
+    expect(percentAt(57_999)).toStrictEqual(Option.some(28));
+    expect(percentAt(179_999)).toStrictEqual(Option.some(89));
   });
 
   it("warns at 80% and again at 90%", () => {

@@ -111,6 +111,7 @@ import {
   USER_ENTRY_KIND,
 } from "../transcript/TranscriptProjection.ts";
 import { TranscriptSource } from "../transcript/TranscriptSource.ts";
+import type { LiveJoin } from "../transcript/TranscriptSource.ts";
 import { observeContext } from "./ContextUsage.ts";
 import { durable, durableRunner } from "./Durable.ts";
 import type { PiDurableError } from "./Durable.ts";
@@ -1091,7 +1092,7 @@ export class PiHarness extends Context.Service<
     >;
     liveTokens(
       conversationId: ConversationId
-    ): Effect.Effect<Stream.Stream<LiveDelta>, PiDurableError, Scope.Scope>;
+    ): Effect.Effect<LiveJoin, PiDurableError, Scope.Scope>;
   }
 >()("cairn/harness/pi/PiHarness") {
   static readonly layerNoDeps = Layer.effect(
@@ -1750,16 +1751,11 @@ export class PiHarness extends Context.Service<
           joined: boolean;
           latest: Option.Option<Readonly<LiveState>>;
         } = { joined: false, latest: Option.none() };
-        const offer = (state: Readonly<LiveState>) => {
-          const basis = {
+        const deltasOf = (state: Readonly<LiveState>) =>
+          liveDeltasOf(cursor, state, {
             maxAttempts,
             nowMs: runner.sync(Clock.currentTimeMillis),
-          };
-
-          for (const delta of liveDeltasOf(cursor, state, basis)) {
-            Queue.offerUnsafe(queue, delta);
-          }
-        };
+          });
 
         const observation = yield* Effect.acquireRelease(
           durable(
@@ -1775,7 +1771,9 @@ export class PiHarness extends Context.Service<
                     }
 
                     if (join.joined) {
-                      offer(call.value);
+                      for (const delta of deltasOf(call.value)) {
+                        Queue.offerUnsafe(queue, delta);
+                      }
                     } else {
                       join.latest = Option.some(call.value);
                     }
@@ -1794,11 +1792,8 @@ export class PiHarness extends Context.Service<
         );
 
         if (observation === undefined) {
-          return Stream.empty;
+          return { caughtUp: [], deltas: Stream.empty } satisfies LiveJoin;
         }
-
-        join.joined = true;
-        offer(Option.getOrElse(join.latest, () => observation.value));
 
         yield* observeContext(
           {
@@ -1813,7 +1808,14 @@ export class PiHarness extends Context.Service<
           }
         );
 
-        return Stream.fromQueue(queue);
+        join.joined = true;
+
+        return {
+          caughtUp: deltasOf(
+            Option.getOrElse(join.latest, () => observation.value)
+          ),
+          deltas: Stream.fromQueue(queue),
+        } satisfies LiveJoin;
       });
 
       return PiHarness.of({

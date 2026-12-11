@@ -44,7 +44,7 @@ export const contextReadingOf = (
     Option.map(known.windowTokens, (windowTokens): ContextReading => {
       const percent = Math.min(
         100,
-        Math.floor((known.usedTokens / windowTokens) * 100)
+        Math.floor((known.usedTokens * 100) / windowTokens)
       );
       const compacts = Option.match(known.compactAt, {
         onNone: () => "",

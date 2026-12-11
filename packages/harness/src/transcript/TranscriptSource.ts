@@ -5,6 +5,11 @@ import type { Effect, Scope, Stream } from "effect";
 import type { PiDurableError } from "../pi/Durable.ts";
 import type { LiveDelta } from "./TranscriptHub.ts";
 
+export interface LiveJoin {
+  readonly caughtUp: ReadonlyArray<LiveDelta>;
+  readonly deltas: Stream.Stream<LiveDelta>;
+}
+
 export class TranscriptSource extends Context.Service<
   TranscriptSource,
   {
@@ -16,6 +21,6 @@ export class TranscriptSource extends Context.Service<
     ): Effect.Effect<Stream.Stream<EntryRecord>, never, Scope.Scope>;
     liveTokens(
       conversationId: ConversationId
-    ): Effect.Effect<Stream.Stream<LiveDelta>, PiDurableError, Scope.Scope>;
+    ): Effect.Effect<LiveJoin, PiDurableError, Scope.Scope>;
   }
 >()("cairn/harness/transcript/TranscriptSource") {}

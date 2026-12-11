@@ -33,6 +33,11 @@ export class TranscriptPolicy extends Context.Reference<WindowPolicy>(
   { defaultValue: () => WINDOW_POLICY }
 ) {}
 
+const liveEvent = (delta: LiveDelta): TranscriptEvent => ({
+  _tag: "Live",
+  delta,
+});
+
 interface Cursor {
   offset: number;
   lastEntryId: number;
@@ -136,12 +141,15 @@ export class TranscriptStream extends Context.Service<
               )
             );
 
-            const liveEvents = Stream.merge(live, tokens).pipe(
-              Stream.map((delta): TranscriptEvent => ({ _tag: "Live", delta }))
+            const liveEvents = Stream.merge(live, tokens.deltas).pipe(
+              Stream.map(liveEvent)
             );
 
             return Stream.concat(
-              Stream.fromIterable(Option.toArray(first)),
+              Stream.fromIterable([
+                ...Option.toArray(first),
+                ...tokens.caughtUp.map(liveEvent),
+              ]),
               Stream.merge(durableEvents, liveEvents)
             );
           })

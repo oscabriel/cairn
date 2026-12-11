@@ -1,15 +1,15 @@
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option, Queue, Stream } from "effect";
+import { Context, Effect, Layer, Option, Queue, Stream } from "effect";
 
 import { freshLiveCursor, liveDeltasOf } from "../src/pi/PiHarness.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
+import { TranscriptHub } from "../src/transcript/TranscriptHub.ts";
 import type { LiveDelta } from "../src/transcript/TranscriptHub.ts";
-import type {
-  TranscriptEvent,
-  TranscriptStream,
-} from "../src/transcript/TranscriptStream.ts";
+import { TranscriptSource } from "../src/transcript/TranscriptSource.ts";
+import { TranscriptStream } from "../src/transcript/TranscriptStream.ts";
+import type { TranscriptEvent } from "../src/transcript/TranscriptStream.ts";
 import {
   request,
   runTurn,
@@ -125,6 +125,72 @@ describe("joining a live reply", () => {
         );
         assert.isAbove(caughtUp.length, OPENING.length + 40);
         assert.isTrue(LONG_REPLY.startsWith(beforeAnswer));
+      }).pipe(Effect.scoped),
+    testLimit(30_000)
+  );
+
+  it.effect(
+    "sends the caught-up text before an answer that commits while the client joins",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = "thr_join_commit_race";
+        const conversationId = yield* pi.createConversation(
+          specOf(thread(threadId), kit.dir)
+        );
+
+        kit.faux.setResponses([textTurn("committed while joining")]);
+
+        const entries = yield* runTurn(
+          pi,
+          thread(threadId),
+          "req_join_commit_race",
+          "hello"
+        );
+        const answerAt = entries.findLastIndex(
+          (entry) => entry.kind === "pi.assistant"
+        );
+        const answer = entries[answerAt];
+
+        assert.isDefined(answer);
+
+        const before = entries.slice(0, answerAt);
+        const commits = yield* Queue.unbounded<EntryRecord>();
+        const caughtUp: LiveDelta = {
+          _tag: "TextDelta",
+          text: "committed while joining",
+        };
+        const source = Layer.succeed(
+          TranscriptSource,
+          TranscriptSource.of({
+            activeEntries: () => Effect.succeed(before),
+            appended: () => Effect.succeed(Stream.fromQueue(commits)),
+            liveTokens: () =>
+              Effect.gen(function* () {
+                yield* Queue.offer(commits, answer);
+
+                return { caughtUp: [caughtUp], deltas: Stream.never };
+              }),
+          })
+        );
+        const raced = yield* Layer.build(
+          TranscriptStream.layerNoDeps.pipe(
+            Layer.provide(Layer.mergeAll(TranscriptHub.layer, source))
+          )
+        );
+        const events = yield* listen(
+          Context.get(raced, TranscriptStream),
+          conversationId
+        );
+        const order = yield* takeUntil(events, [], (seen) => seen.length === 3);
+
+        assert.deepStrictEqual(
+          order.map((event) =>
+            event._tag === "Live" ? `Live:${event.delta._tag}` : event._tag
+          ),
+          ["Snapshot", "Live:TextDelta", "Appended"]
+        );
       }).pipe(Effect.scoped),
     testLimit(30_000)
   );

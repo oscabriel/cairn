@@ -429,6 +429,7 @@ export interface ThreadLaunch {
   readonly budget: Budget;
   readonly initialPrompt: Option.Option<BriefText>;
   readonly doneWhen: Option.Option<DoneWhenCommand>;
+  readonly forkFrom: Option.Option<ForkPoint>;
 }
 
 export const nextAutoWakeWindow = (
@@ -506,7 +507,8 @@ export const launchWithModel = (
 
 export const topLevelLaunch = (
   projectId: ProjectId,
-  launch: LaunchSpec
+  launch: LaunchSpec,
+  forkFrom: Option.Option<ForkPoint>
 ): LaunchRequested | InvalidModeCeiling | InvalidBudget =>
   isValidBudget(launch.budget)
     ? launchRequested({
@@ -521,14 +523,9 @@ export const topLevelLaunch = (
         budget: launch.budget,
         initialPrompt: Option.none(),
         doneWhen: Option.none(),
+        forkFrom,
       })
     : new InvalidBudget({ budget: launch.budget });
-
-export const forkedLaunch = (
-  requested: LaunchRequested,
-  forkFrom: ForkPoint
-): LaunchRequested =>
-  new LaunchRequested({ ...requested, forkFrom: Option.some(forkFrom) });
 
 export const launchStopped = (thread: ThreadRecord): boolean =>
   thread.archived ||
@@ -799,6 +796,7 @@ export class Thread extends Domain.Aggregate(
             budget: launch.budget,
             initialPrompt: command.initialPrompt,
             doneWhen: command.doneWhen,
+            forkFrom: Option.none(),
           });
 
           return requested._tag === "LaunchRequested"

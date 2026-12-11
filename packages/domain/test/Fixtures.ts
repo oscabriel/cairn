@@ -12,7 +12,7 @@ import {
   RunStarted,
   ThreadLaunched,
 } from "../src/aggregates/Thread.ts";
-import type { LaunchSpec } from "../src/aggregates/Thread.ts";
+import type { ForkPoint, LaunchSpec } from "../src/aggregates/Thread.ts";
 import {
   ProposeWorkflow,
   WorkflowProposed,
@@ -167,7 +167,8 @@ export const requestLaunch = (
 
 export const launchRequestedBy = (
   command: RequestLaunch,
-  origin: Option.Option<BrainId> = Option.none()
+  origin: Option.Option<BrainId> = Option.none(),
+  forkFrom: Option.Option<ForkPoint> = Option.none()
 ): LaunchRequested =>
   new LaunchRequested({
     projectId: command.projectId,
@@ -181,6 +182,7 @@ export const launchRequestedBy = (
     budget: command.launch.budget,
     initialPrompt: command.initialPrompt,
     doneWhen: command.doneWhen,
+    forkFrom,
   });
 
 export const launchedHistory = (

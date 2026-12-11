@@ -13,7 +13,6 @@ import {
 import { Settings } from "../aggregates/Settings.ts";
 import {
   archiveEvents,
-  forkedLaunch,
   ForkEntry,
   InvalidBudget,
   InvalidModeCeiling,
@@ -151,7 +150,14 @@ export class RefreshProjectThreadDecision extends Domain.Decision(
         return yield* launch;
       }
 
-      const requested = topLevelLaunch(command.projectId, launch);
+      const requested = topLevelLaunch(
+        command.projectId,
+        launch,
+        Option.map(command.forkFrom, ({ entryId }) => ({
+          threadId: command.replaces,
+          entryId,
+        }))
+      );
 
       if (requested._tag !== "LaunchRequested") {
         return yield* requested;
@@ -159,15 +165,10 @@ export class RefreshProjectThreadDecision extends Domain.Decision(
 
       const archived =
         oldThread.state._tag === "Thread" ? archiveEvents(oldThread.state) : [];
-      const launched = Option.match(command.forkFrom, {
-        onNone: () => requested,
-        onSome: ({ entryId }) =>
-          forkedLaunch(requested, { threadId: command.replaces, entryId }),
-      });
 
       return [
         ...archived.map((event) => oldThread.record(event)),
-        newThread.record(launched),
+        newThread.record(requested),
         project.record(
           new ProjectThreadBound({
             threadId: command.threadId,

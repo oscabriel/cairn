@@ -188,6 +188,7 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
         budget: Option.getOrElse(command.budget, () => brief.budget),
         initialPrompt: briefTextOf(brief.task),
         doneWhen: Option.none(),
+        forkFrom: Option.none(),
       });
 
       if (requested._tag !== "LaunchRequested") {

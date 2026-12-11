@@ -98,7 +98,11 @@ export class LaunchProjectThreadDecision extends Domain.Decision(
         return yield* launch;
       }
 
-      const requested = topLevelLaunch(command.projectId, launch);
+      const requested = topLevelLaunch(
+        command.projectId,
+        launch,
+        Option.none()
+      );
 
       if (requested._tag !== "LaunchRequested") {
         return yield* requested;

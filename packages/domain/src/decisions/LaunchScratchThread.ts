@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 
 import {
   activeProject,
@@ -95,7 +95,11 @@ export class LaunchScratchThreadDecision extends Domain.Decision(
         return yield* launch;
       }
 
-      const requested = topLevelLaunch(command.projectId, launch);
+      const requested = topLevelLaunch(
+        command.projectId,
+        launch,
+        Option.none()
+      );
 
       return requested._tag === "LaunchRequested"
         ? [thread.record(requested)]

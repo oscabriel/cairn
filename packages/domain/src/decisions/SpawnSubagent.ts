@@ -181,6 +181,7 @@ export class SpawnSubagentDecision extends Domain.Decision(SpawnSubagent, {
       budget,
       initialPrompt: Option.some(command.task),
       doneWhen: command.doneWhen,
+      forkFrom: Option.none(),
     });
 
     if (requested._tag !== "LaunchRequested") {

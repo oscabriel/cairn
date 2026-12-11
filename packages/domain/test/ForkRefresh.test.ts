@@ -11,7 +11,6 @@ import {
 import { LastUsedModelRecorded, Settings } from "../src/aggregates/Settings.ts";
 import {
   ConversationEntryId,
-  forkedLaunch,
   LaunchRequested,
   LaunchRetried,
   RetryLaunch,
@@ -80,9 +79,10 @@ const forkingRefresh = (replaces: ThreadId = T1) =>
     forkFrom: Option.some({ entryId: ENTRY }),
   });
 
-const t2ForkedLaunch = forkedLaunch(
-  launchRequestedBy(requestLaunch(T2)),
-  FROM_T1
+const t2ForkedLaunch = launchRequestedBy(
+  requestLaunch(T2),
+  Option.none(),
+  Option.some(FROM_T1)
 );
 
 const archivedT1 = [

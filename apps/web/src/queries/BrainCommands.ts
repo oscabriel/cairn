@@ -579,14 +579,18 @@ export const SubmitFailed = Schema.Union([
 
 export type SubmitFailed = typeof SubmitFailed.Type;
 
-const THREAD_BUSY_CODE = "thread_busy";
+const FINAL_TURN_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  "thread_busy",
+  "thread_archived",
+  "nothing_to_continue",
+]);
 
 export const isCatchingUp = (failure: SubmitFailed): boolean =>
   failure._tag === "BrainRequestFailed" &&
   Option.exists(failure.status, (status) =>
     SUBMIT_CATCH_UP_STATUSES.includes(status)
   ) &&
-  !Option.contains(failure.code, THREAD_BUSY_CODE);
+  !Option.exists(failure.code, (code) => FINAL_TURN_REFUSAL_CODES.has(code));
 
 export class SubmitTurn extends Command.Service<SubmitTurn>()(
   "cairn/web/SubmitTurn",

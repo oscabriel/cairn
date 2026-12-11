@@ -28,9 +28,9 @@ const FailedRunKey = Schema.Option(RunId);
 
 export const RunBannerMessage = UiSchema.TaggedEnum({
   ClickedContinue: { runId: FailedRunKey },
-  MintedContinue: { requestId: Schema.String },
+  MintedContinue: { runId: FailedRunKey, requestId: Schema.String },
   ContinueAccepted: {},
-  ContinueFailed: { reason: Schema.String },
+  ContinueFailed: { runId: FailedRunKey, reason: Schema.String },
   ClickedDismiss: { runId: FailedRunKey },
 });
 
@@ -44,7 +44,9 @@ export const RunBannerProps = Schema.Struct({
 export const RunBannerModel = Schema.Struct({
   dismissed: Schema.Option(FailedRunKey),
   continuing: Schema.Option(FailedRunKey),
-  error: Schema.Option(Schema.String),
+  refusal: Schema.Option(
+    Schema.Struct({ runId: FailedRunKey, reason: Schema.String })
+  ),
 });
 
 export type RunBannerModel = typeof RunBannerModel.Type;
@@ -54,6 +56,7 @@ interface FailedRun {
   readonly failure: RunFailureClass;
   readonly providerWords: Option.Option<string>;
   readonly model: ThreadRecord["model"];
+  readonly archived: boolean;
 }
 
 const failedRunOf = (thread: ThreadRecord): Option.Option<FailedRun> =>
@@ -63,6 +66,7 @@ const failedRunOf = (thread: ThreadRecord): Option.Option<FailedRun> =>
         failure,
         providerWords: thread.run.errorDetail,
         model: thread.model,
+        archived: thread.archived,
       }))
     : Option.none();
 
@@ -123,11 +127,11 @@ const handleClickedContinue = RunBannerDef.update(
       ? $.model
       : $.evolve({
           continuing: Option.some(runId),
-          error: Option.none(),
+          refusal: Option.none(),
         }).run(
           MintId.make({ prefix: "msg" }).pipe(
             Command.map((requestId) =>
-              RunBannerMessage.MintedContinue({ requestId })
+              RunBannerMessage.MintedContinue({ runId, requestId })
             )
           )
         )
@@ -135,7 +139,7 @@ const handleClickedContinue = RunBannerDef.update(
 
 const handleMintedContinue = RunBannerDef.update(
   "MintedContinue",
-  ($, { requestId }) =>
+  ($, { runId, requestId }) =>
     $.run(
       SubmitTurn.make({
         brainId: $.props.brainId,
@@ -148,6 +152,7 @@ const handleMintedContinue = RunBannerDef.update(
           onSuccess: () => RunBannerMessage.ContinueAccepted(),
           onFailure: (failure) =>
             RunBannerMessage.ContinueFailed({
+              runId,
               reason:
                 failure._tag === "AttachmentsUnavailable"
                   ? "The brain refused the attachments."
@@ -160,14 +165,17 @@ const handleMintedContinue = RunBannerDef.update(
 
 const handleContinueFailed = RunBannerDef.update(
   "ContinueFailed",
-  ($, { reason }) =>
-    $.evolve({ continuing: Option.none(), error: Option.some(reason) })
+  ($, { runId, reason }) =>
+    $.evolve({
+      continuing: Option.none(),
+      refusal: Option.some({ runId, reason }),
+    })
 );
 
 const handleClickedDismiss = RunBannerDef.update(
   "ClickedDismiss",
   ($, { runId }) =>
-    $.evolve({ dismissed: Option.some(runId), error: Option.none() })
+    $.evolve({ dismissed: Option.some(runId), refusal: Option.none() })
 );
 
 const usageResetFrom = (
@@ -193,7 +201,7 @@ export const RunBannerNoDeps = RunBannerDef.make({
   init: () => ({
     dismissed: Option.none(),
     continuing: Option.none(),
-    error: Option.none(),
+    refusal: Option.none(),
   }),
   update: {
     ClickedContinue: handleClickedContinue,
@@ -221,6 +229,22 @@ export const RunBannerNoDeps = RunBannerDef.make({
       failureSentence(failed, reset),
       ...Option.toArray(Option.map(failed.providerWords, providerWordsText)),
     ].join(" ");
+    const refusal = Option.filter(model.refusal, (refused) =>
+      Equal.equals(refused.runId, failed.runId)
+    );
+    const dismiss = IconButton(
+      h,
+      {
+        ...buttonDefaults<RunBannerMessage>(),
+        size: "small",
+        variant: "ghost",
+        onPress: Option.some(
+          RunBannerMessage.ClickedDismiss({ runId: failed.runId })
+        ),
+      },
+      "Dismiss",
+      Icon(h, "X", "small")
+    );
 
     return h.div.class("contents").children(
       h.div
@@ -231,39 +255,31 @@ export const RunBannerNoDeps = RunBannerDef.make({
             mark: Option.none(),
             title: "This thread's last run failed.",
             detail: Option.some(detail),
-            actions: [
-              Button(
-                h,
-                {
-                  ...buttonDefaults<RunBannerMessage>(),
-                  size: "small",
-                  isBusy: sameRun(model.continuing, failed.runId),
-                  onPress: Option.some(
-                    RunBannerMessage.ClickedContinue({ runId: failed.runId })
+            actions: failed.archived
+              ? [dismiss]
+              : [
+                  Button(
+                    h,
+                    {
+                      ...buttonDefaults<RunBannerMessage>(),
+                      size: "small",
+                      isBusy: sameRun(model.continuing, failed.runId),
+                      onPress: Option.some(
+                        RunBannerMessage.ClickedContinue({
+                          runId: failed.runId,
+                        })
+                      ),
+                    },
+                    ["Continue"]
                   ),
-                },
-                ["Continue"]
-              ),
-              IconButton(
-                h,
-                {
-                  ...buttonDefaults<RunBannerMessage>(),
-                  size: "small",
-                  variant: "ghost",
-                  onPress: Option.some(
-                    RunBannerMessage.ClickedDismiss({ runId: failed.runId })
-                  ),
-                },
-                "Dismiss",
-                Icon(h, "X", "small")
-              ),
-            ],
+                  dismiss,
+                ],
           }),
-          Option.isSome(model.error) &&
+          Option.isSome(refusal) &&
             h.p
               .attrs({ role: "alert", "data-slot": "run-banner-error" })
               .class("text-tone-failed", TYPE.small)
-              .children(model.error.value)
+              .children(refusal.value.reason)
         )
     );
   },

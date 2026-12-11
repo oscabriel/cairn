@@ -76,7 +76,7 @@ _Avoid_: session, chat
 
 **Run**: One stretch of a thread's agent loop, from the input that starts it until the answer is final and nothing is queued for it; steers and follow-ups placed along the way join it. pi-durable shows it as `pi.live.run`; RunStarted and RunTerminal bracket it.
 
-**Run banner**: The failed banner at the foot of a thread whose last run failed: its failure class's sentence (for a usage limit, "Usage limit reached. Retry after" the time the thread's provider's exhausted plan window resets, when the usage page knows it), then the provider's own words as the brain recorded them. Continue resumes the failed turn without new text, as a message `{ continue: true }` that the brain refuses with `thread_busy` while the thread works; Dismiss hides the banner until a later run fails.
+**Run banner**: The failed banner at the foot of a thread whose last run failed: its failure class's sentence (for a usage limit, "Usage limit reached. Retry after" the time the thread's provider's exhausted plan window resets, when the usage page knows it), then the provider's own words as the brain recorded them. Continue resumes the failed turn without new text, as a message `{ continue: true }`; the brain refuses it with `thread_busy` while the thread works, `nothing_to_continue` when its last run did not fail, and `thread_archived` on an archived thread, where the banner offers no Continue. A refused Continue's reason shows under the banner only while that run is the failed one. Dismiss hides the banner until a later run fails.
 
 **Launch**: Creating a thread: its sidebar row appears at once (preparing), then the brain prepares its workspace, opens its conversation and sends its first message, each step recorded so a restart resumes it.
 

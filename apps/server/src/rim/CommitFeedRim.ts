@@ -250,11 +250,22 @@ export const failureClassOf = (message: string): RunFailureClass => {
 
 const FAILURE_DETAIL_MAX_LENGTH = 500;
 
-const SECRET_SHAPES =
-  /\b(?:Bearer\s+[\w.~+/=-]+|(?:sk|pk|rk|ghp|gho|github_pat|xox[abpr])[-_][\w-]{8,})/gu;
+const SECRET_SHAPES: ReadonlyArray<RegExp> = [
+  /\bbearer\s+[\w.~+/=-]+/giu,
+  /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abpr])[-_][\w-]{8,}/gu,
+  /\bAIza[\w-]{20,}/gu,
+  /\b(?:x-api-key|api[-_]?key|access[-_]?token)["']?\s*[:=]\s*["']?[^\s"',;)]+/giu,
+  /(?<=:\/\/)[^\s/:@]+:[^\s/@]+(?=@)/gu,
+];
 
 const failureDetailOf = (message: string): Option.Option<DisplayText> => {
-  const redacted = message.replaceAll(SECRET_SHAPES, "[redacted]").trim();
+  let scrubbed = message;
+
+  for (const shape of SECRET_SHAPES) {
+    scrubbed = scrubbed.replaceAll(shape, "[redacted]");
+  }
+
+  const redacted = scrubbed.trim();
 
   if (redacted.length === 0) {
     return Option.none();

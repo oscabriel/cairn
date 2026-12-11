@@ -136,7 +136,7 @@ const assistantTexts = (brain: Brain) =>
 
 describe("a failed run end to end", () => {
   it.live(
-    "keeps the provider's redacted words on the failed run and continues the turn on { continue: true }",
+    "keeps the provider's redacted words on the failed run, continues only a failed turn on { continue: true }, and refuses an archived thread",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-e2e-failed-run-");
@@ -179,7 +179,6 @@ describe("a failed run end to end", () => {
         ]);
 
         const continuedReply = yield* post({
-          text: "",
           continue: true,
           requestId: "req-continue-1",
         });
@@ -199,7 +198,32 @@ describe("a failed run end to end", () => {
           eventually("the continued run to settle", runOf(api), runIs("idle"))
         );
         const withText = yield* post({ text: "Again", continue: true });
+        const afterAnswer = yield* post({ continue: true });
         const replies = yield* assistantTexts(brain);
+
+        yield* respondWith(brain, [
+          fauxAssistantMessage("", {
+            stopReason: "error",
+            errorMessage: PROVIDER_WORDS,
+          }),
+        ]);
+        yield* post({ text: ASKED, requestId: "req-ask-2" });
+        yield* withApi(brain, device.token, (api) =>
+          Effect.gen(function* () {
+            yield* eventually(
+              "the second run to fail",
+              runOf(api),
+              runIs("failed")
+            );
+            yield* api.ArchiveProjectThread(
+              { projectId: ids.projectId, threadId: ids.threadId },
+              { consistency: "strong" }
+            );
+          })
+        );
+        yield* harnessIdle(brain);
+
+        const whileArchived = yield* post({ continue: true });
 
         yield* brain.stop;
 
@@ -220,7 +244,12 @@ describe("a failed run end to end", () => {
             errorDetail: run.errorDetail,
           })),
           withText: [withText.status, fieldOf(withText.body, "code")],
+          afterAnswer: [afterAnswer.status, fieldOf(afterAnswer.body, "code")],
           answeredOnce: replies.filter((text) => text === ANSWER).length,
+          whileArchived: [
+            whileArchived.status,
+            fieldOf(whileArchived.body, "code"),
+          ],
         }).toStrictEqual({
           asked: 202,
           failed: Option.some({
@@ -235,7 +264,9 @@ describe("a failed run end to end", () => {
             errorDetail: Option.none(),
           }),
           withText: [400, "bad_request"],
+          afterAnswer: [409, "nothing_to_continue"],
           answeredOnce: 1,
+          whileArchived: [409, "thread_archived"],
         });
       }).pipe(Effect.scoped),
     E2E_LIMIT

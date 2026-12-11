@@ -119,6 +119,15 @@ const localResetWords = (at: DateTime.Utc): string => {
   return `${clock} on ${MONTHS[local.month - 1] ?? "?"} ${String(local.day)}`;
 };
 
+const refusedWith = (code: string) =>
+  new BrainRequestFailed({
+    operation: "submitTurn",
+    reason: "refused",
+    status: Option.some(409),
+    code: Option.some(code),
+    detail: Option.none(),
+  });
+
 const openBanner = HtmlScene.make(RunBannerNoDeps, {
   brainId: BRAIN_A,
   threadId: THREAD,
@@ -262,24 +271,90 @@ describe("the failed run banner", () => {
         });
       })
   );
+
+  it.effect(
+    "offers no Continue on an archived thread but keeps its words and Dismiss",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openBanner;
+
+        s.loaded(
+          "detail",
+          detailOf({
+            ...failedThread(
+              FIRST_RUN,
+              "provider_error",
+              Option.some(PROVIDER_WORDS)
+            ),
+            archived: true,
+          })
+        )
+          .expect(alert)
+          .toHaveText(
+            `This thread's last run failed. The model provider refused the request. Check that the thread's model is still offered and that its provider is healthy. The provider said: ${PROVIDER_WORDS}.`
+          )
+          .expect(continueButton)
+          .toBeAbsent()
+          .click(dismissButton)
+          .expect(banner)
+          .toBeAbsent();
+      })
+  );
+
+  it.effect(
+    "drops a refused Continue's reason once a later run is the failed one",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openBanner;
+
+        s.loaded(
+          "detail",
+          detailOf(failedThread(FIRST_RUN, "provider_error", Option.none()))
+        )
+          .click(continueButton)
+          .expectExact(MintId)
+          .resolve(MintId, "msg-continue")
+          .expectExact(SubmitTurn)
+          .fail(SubmitTurn, refusedWith("thread_busy"))
+          .expect(continueRefusal)
+          .toExist()
+          .loaded(
+            "detail",
+            detailOf(
+              threadRecord({
+                run: {
+                  activity: "working",
+                  runId: Option.some(NEXT_RUN),
+                  errorClass: Option.none(),
+                  errorDetail: Option.none(),
+                  startedAt: Option.none(),
+                  endedAt: Option.none(),
+                },
+              })
+            )
+          )
+          .loaded(
+            "detail",
+            detailOf(failedThread(NEXT_RUN, "transport_error", Option.none()))
+          )
+          .expect(banner)
+          .toExist()
+          .expect(continueRefusal)
+          .toBeAbsent();
+      })
+  );
 });
 
-const refusedWith = (code: string) =>
-  new BrainRequestFailed({
-    operation: "submitTurn",
-    reason: "refused",
-    status: Option.some(409),
-    code: Option.some(code),
-    detail: Option.none(),
-  });
-
-describe("a busy thread's refusal to continue", () => {
+describe("a refusal to continue", () => {
   it("is not retried as a brain catching up, while an unopened thread is", () => {
     assert.deepStrictEqual(
-      [refusedWith("thread_busy"), refusedWith("thread_not_open")].map(
-        isCatchingUp
-      ),
-      [false, true]
+      [
+        refusedWith("thread_busy"),
+        refusedWith("thread_archived"),
+        refusedWith("nothing_to_continue"),
+        refusedWith("thread_not_open"),
+      ].map(isCatchingUp),
+      [false, false, false, true]
     );
   });
 });

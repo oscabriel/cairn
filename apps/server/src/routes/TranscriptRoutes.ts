@@ -4,6 +4,8 @@ import {
   isUnclaimedExpired,
 } from "@cairn/domain/aggregates/Attachment";
 import type { AttachmentState } from "@cairn/domain/aggregates/Attachment";
+import { Thread } from "@cairn/domain/aggregates/Thread";
+import type { ThreadState } from "@cairn/domain/aggregates/Thread";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
@@ -89,7 +91,7 @@ export const TurnMode = Schema.Literals(["follow_up", "steer"]);
 export type TurnMode = typeof TurnMode.Type;
 
 export const MessageRequest = Schema.Struct({
-  text: Schema.String,
+  text: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
   attachments: Schema.optionalKey(
     Schema.Array(AttachmentId).check(
       Schema.isMaxLength(MAX_ATTACHMENTS_PER_MESSAGE)
@@ -237,6 +239,44 @@ const submitted = (
   submit: Effect.Effect<void, PiHarnessError>,
   requestId: RequestId
 ): RouteEffect => answeredSubmit(Effect.as(submit, acceptedTurn(requestId)));
+
+export const continueRefusalOf = (
+  state: ThreadState
+): Option.Option<Response> => {
+  if (state._tag !== "Thread") {
+    return Option.some(notFound());
+  }
+
+  if (state.archived) {
+    return Option.some(
+      refuse(
+        409,
+        "thread_archived",
+        "This thread is archived, so it is read only and cannot continue. Unarchive it, then continue."
+      )
+    );
+  }
+
+  if (state.run.activity === "working" || state.run.activity === "preparing") {
+    return Option.some(
+      refuse(
+        409,
+        "thread_busy",
+        "This thread is working, so there is nothing to continue. Wait for its run to end, then continue."
+      )
+    );
+  }
+
+  return state.run.activity === "failed"
+    ? Option.none()
+    : Option.some(
+        refuse(
+          409,
+          "nothing_to_continue",
+          "This thread's last run did not fail, so there is nothing to continue. Send a message instead."
+        )
+      );
+};
 
 const continued = (
   submit: Effect.Effect<SubmittedTurn, PiHarnessError>,
@@ -509,16 +549,39 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
           RequestId.make(`msg-${hexOf(yield* random.randomBytes(12))}`);
 
         return yield* guardThread(actor.success, threadId, () =>
-          continued(
-            pi.submitTurn({
-              threadId,
-              requestId,
-              kind: "follow_up",
-              inputKind: "user",
-              text: Option.none(),
-              attachments: [],
-            }),
-            requestId
+          Effect.gen(function* () {
+            const refusal = continueRefusalOf(
+              yield* access.run(
+                Effect.gen(function* () {
+                  const threads = yield* Thread;
+
+                  return yield* threads.get(threadId);
+                })
+              )
+            );
+
+            if (Option.isSome(refusal)) {
+              return refusal.value;
+            }
+
+            return yield* continued(
+              pi.submitTurn({
+                threadId,
+                requestId,
+                kind: "follow_up",
+                inputKind: "user",
+                text: Option.none(),
+                attachments: [],
+              }),
+              requestId
+            );
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "could not read a thread to continue",
+                cause
+              ).pipe(Effect.as(refuse(500, "submit_failed")))
+            )
           )
         );
       }

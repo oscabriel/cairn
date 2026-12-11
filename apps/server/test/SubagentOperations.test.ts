@@ -1334,6 +1334,14 @@ describe("SubagentOperationsLive.listModels", () => {
           ],
           currentModel: Option.some(FAUX_MODEL),
           lastUsedModel: lastUsed,
+          unavailable: [
+            {
+              provider: "anthropic",
+              label: "Down",
+              reason: "failing",
+              resetsAt: Option.none(),
+            },
+          ],
         });
       }).pipe(Effect.scoped),
     OPS_LIMIT

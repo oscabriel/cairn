@@ -57,12 +57,15 @@ import type {
   Workspace,
 } from "@cairn/domain/Types";
 import { SettingsView } from "@cairn/domain/views/SettingsView";
-import type { BrainSettings } from "@cairn/domain/views/SettingsView";
+import type { ProviderLine } from "@cairn/domain/views/SettingsView";
 import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { durable } from "@cairn/harness/pi/Durable";
 import type { PiDurableError } from "@cairn/harness/pi/Durable";
-import { modelRefOfSpec } from "@cairn/harness/pi/HarnessModels";
+import {
+  modelRefOfSpec,
+  thinkingLevelOfSpec,
+} from "@cairn/harness/pi/HarnessModels";
 import { PiHarness, ThreadIndexDoc } from "@cairn/harness/pi/PiHarness";
 import type {
   NoModelConfigured,
@@ -88,6 +91,7 @@ import {
   QuestionSettled,
   QuestionWithUser,
   SubagentArchived,
+  SubagentLevelUnsupported,
   SubagentModelUnavailable,
   SubagentNotFound,
   SubagentOperations,
@@ -107,14 +111,25 @@ import type {
   SubagentOperation,
   SubagentOutput,
   SubagentSummary,
+  UnavailableProvider,
 } from "@cairn/harness/tools/SubagentTools";
 import type { QueuedRow } from "@cairn/harness/transcript/TranscriptQueue";
-import { Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
+import {
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Schedule,
+  Schema,
+} from "effect";
 import { ChildProcessSpawner } from "effect/process";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { firstLine, git, gitOk } from "../ports/Git.ts";
 import { HarnessAccess } from "./HarnessAccess.ts";
+import { providerStandingOf } from "./ProviderStanding.ts";
+import type { ConnectedLine } from "./ProviderStanding.ts";
 
 export const RUN_CATCH_UP = Duration.seconds(5);
 
@@ -198,11 +213,11 @@ interface LocalModel {
 }
 
 export const localModelsOf = (
-  settings: BrainSettings
+  providers: ReadonlyArray<ProviderLine>
 ): ReadonlyArray<LocalModel> => {
   const seen = new Map<ModelSpec, LocalModel>();
 
-  for (const { account } of settings.providers) {
+  for (const { account } of providers) {
     if (account._tag !== "Connected" || account.health === "failing") {
       continue;
     }
@@ -505,6 +520,39 @@ export const SubagentOperationsLive = Layer.effect(
       }
     );
 
+    const knownLevelsOf = (spec: ModelSpec) =>
+      registry.resolve(spec).pipe(
+        Effect.map((resolved) =>
+          Option.some<ReadonlyArray<ThinkingLevel>>(
+            resolved.model.reasoning ? MODEL_THINKING_LEVELS : []
+          )
+        ),
+        Effect.orElseSucceed(() => Option.none<ReadonlyArray<ThinkingLevel>>())
+      );
+
+    const levelChecked = Effect.fn("SubagentOperations.levelChecked")(
+      function* (model: ModelSpec) {
+        const level = thinkingLevelOfSpec(model);
+        const levels = Option.isSome(level)
+          ? yield* knownLevelsOf(model)
+          : Option.none<ReadonlyArray<ThinkingLevel>>();
+
+        if (
+          Option.isSome(level) &&
+          Option.isSome(levels) &&
+          !levels.value.includes(level.value)
+        ) {
+          return yield* new SubagentLevelUnsupported({
+            model,
+            level: level.value,
+            levels: levels.value,
+          });
+        }
+
+        return model;
+      }
+    );
+
     const spawnChecked = Effect.fn("SubagentOperations.spawnChecked")(
       function* (request: SpawnSubagentRequest) {
         const parent = recordOf(yield* threadState(request.parentThreadId));
@@ -540,6 +588,10 @@ export const SubagentOperationsLive = Layer.effect(
               model: request.model.value,
               reason: availability.reason,
             });
+          }
+
+          if (availability._tag === "Runnable") {
+            yield* levelChecked(request.model.value);
           }
         }
 
@@ -1358,11 +1410,9 @@ export const SubagentOperationsLive = Layer.effect(
       );
 
     const levelsOf = (spec: ModelSpec) =>
-      registry.resolve(spec).pipe(
-        Effect.map((resolved) =>
-          resolved.model.reasoning ? MODEL_THINKING_LEVELS : []
-        ),
-        Effect.orElseSucceed((): ReadonlyArray<ThinkingLevel> => [])
+      Effect.map(
+        knownLevelsOf(spec),
+        Option.getOrElse(() => [])
       );
 
     const peerChoice = (spec: ModelSpec, favorites: ReadonlyArray<ModelSpec>) =>
@@ -1380,6 +1430,26 @@ export const SubagentOperationsLive = Layer.effect(
         )
       );
 
+    const lacksCredential = ({ account }: ConnectedLine) =>
+      Option.match(
+        Option.fromUndefinedOr(
+          [...account.availableModels, ...account.enabledModels][0]
+        ),
+        {
+          onNone: () => Effect.succeed(false),
+          onSome: (spec) =>
+            registry.resolve(spec).pipe(
+              Effect.as(false),
+              Effect.catchTag("ModelRefused", (refused) =>
+                Effect.succeed(
+                  refused.reason === "no_credential" ||
+                    refused.reason === "refused_credential"
+                )
+              )
+            ),
+        }
+      );
+
     const listModelsChecked = Effect.fn("SubagentOperations.listModelsChecked")(
       function* (callerThreadId: ThreadId) {
         const view = yield* access.run(
@@ -1391,10 +1461,22 @@ export const SubagentOperationsLive = Layer.effect(
         );
         const settings = yield* brainSettings;
         const caller = recordOf(yield* threadState(callerThreadId));
-        const local = Option.match(view, {
-          onNone: (): ReadonlyArray<LocalModel> => [],
-          onSome: localModelsOf,
-        });
+        const standing = providerStandingOf(
+          Option.match(view, {
+            onNone: (): ReadonlyArray<ProviderLine> => [],
+            onSome: (found) => found.providers,
+          }),
+          yield* DateTime.now
+        );
+        const uncredentialed = yield* Effect.filter(
+          standing.open,
+          lacksCredential
+        );
+        const local = localModelsOf(
+          standing.open
+            .filter((entry) => !uncredentialed.includes(entry))
+            .map((entry) => entry.line)
+        );
         const favorites = settings.favoriteModels;
         const localChoices = yield* Effect.forEach(local, (model) =>
           Effect.map(levelsOf(model.spec), (thinkingLevels): ModelChoice => ({
@@ -1417,6 +1499,15 @@ export const SubagentOperationsLive = Layer.effect(
           models: [...localChoices, ...peerChoices.flatMap(Option.toArray)],
           currentModel: Option.flatMap(caller, (thread) => thread.model),
           lastUsedModel: settings.lastUsedModel,
+          unavailable: [
+            ...standing.unavailable,
+            ...uncredentialed.map(({ account }): UnavailableProvider => ({
+              provider: account.provider,
+              label: account.label,
+              reason: "no_credential",
+              resetsAt: Option.none(),
+            })),
+          ],
         } satisfies ModelListing;
       }
     );

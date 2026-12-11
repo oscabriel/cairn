@@ -61,6 +61,7 @@ import {
   ModelSpec,
   NonNegativeInt,
   PermissionMode,
+  ProviderKind,
   QUESTION_PAYLOAD_MAX_OPTIONS,
   ReportStatus,
   RunActivity,
@@ -104,6 +105,13 @@ import {
 import type { UserQuestionRequest } from "./ApprovalGate.ts";
 import { attempt } from "./Attempt.ts";
 import { errorResult } from "./CodingTools.ts";
+import {
+  CITE_LINK_TEXT,
+  citeText,
+  levelRefusedText,
+  modelsText,
+  threadLinkOf,
+} from "./ModelsListing.ts";
 import {
   toJsonValue,
   toolArgumentsDecoder,
@@ -289,10 +297,29 @@ export const ModelChoice = Schema.Struct({
 
 export type ModelChoice = typeof ModelChoice.Type;
 
+export const ProviderUnavailableReason = Schema.Literals([
+  "not_connected",
+  "failing",
+  "limited",
+  "no_credential",
+]);
+
+export type ProviderUnavailableReason = typeof ProviderUnavailableReason.Type;
+
+export const UnavailableProvider = Schema.Struct({
+  provider: ProviderKind,
+  label: Title,
+  reason: ProviderUnavailableReason,
+  resetsAt: Schema.Option(Schema.DateTimeUtc),
+});
+
+export type UnavailableProvider = typeof UnavailableProvider.Type;
+
 export const ModelListing = Schema.Struct({
   models: Schema.Array(ModelChoice),
   currentModel: Schema.Option(ModelSpec),
   lastUsedModel: Schema.Option(ModelSpec),
+  unavailable: Schema.Array(UnavailableProvider),
 });
 
 export type ModelListing = typeof ModelListing.Type;
@@ -300,6 +327,15 @@ export type ModelListing = typeof ModelListing.Type;
 export class SubagentModelUnavailable extends Schema.TaggedError<SubagentModelUnavailable>()(
   "SubagentModelUnavailable",
   { model: ModelSpec, reason: ModelUnavailableReason }
+) {}
+
+export class SubagentLevelUnsupported extends Schema.TaggedError<SubagentLevelUnsupported>()(
+  "SubagentLevelUnsupported",
+  {
+    model: ModelSpec,
+    level: ThinkingLevel,
+    levels: Schema.Array(ThinkingLevel),
+  }
 ) {}
 
 export const WorktreeUnavailableReason = Schema.Literals([
@@ -397,6 +433,7 @@ export type SpawnSubagentError =
   | ModelRequired
   | CapacityFull
   | SubagentModelUnavailable
+  | SubagentLevelUnsupported
   | SubagentWorktreeUnavailable
   | SubagentsUnavailable;
 
@@ -491,7 +528,7 @@ export const ModelsArgs = Schema.Struct({
   filter: Schema.optionalKey(
     trimmed(
       ModelsFilter,
-      "Optional. A word to narrow the list, matched against each spec, label and provider, ignoring case."
+      "Optional. Words to narrow the list; each must appear in a model's spec, label, provider or linked brain, ignoring case and accents."
     )
   ),
 });
@@ -675,7 +712,7 @@ export const ReportArgs = Schema.Struct({
 export type ReportArgs = typeof ReportArgs.Type;
 
 export const MODELS_DESCRIPTION =
-  "List the models a subagent can run on now, as exact specs to pass as model to subagent_spawn, with favorites marked and this thread's own model named. Call it when the user names a model or a family of models, and pass the spec it lists exactly. If nothing matches, tell the user; never substitute another model.";
+  "List the models a subagent can run on now, as exact specs to pass as model to subagent_spawn, with favorites marked and this thread's own model named: at most eight a provider besides favorites, this thread's model and the last used one, so pass filter to find any other. It also names the connected providers that cannot run a subagent now, and why. Call it when the user names a model or a family of models, and pass the spec it lists exactly. If nothing matches, tell the user; never substitute another model.";
 
 export const SPAWN_DESCRIPTION =
   "Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status.";
@@ -902,6 +939,7 @@ export const spawnText = (details: SubagentSpawnDetails): string =>
       : `Started subagent ${nameOf(details.childThreadId, Option.some(details.title))}`,
     ` on ${details.model}, in ${WORKSPACE_WORDS[details.workspaceKind]}, in mode ${details.mode}.`,
     " It reports back with a settlement note when it finishes. Tell the user what you started, then end your turn; do not poll with subagent_status.",
+    ` ${citeText(details.childThreadId, Option.some(details.title))}`,
   ].join("");
 
 const SEND_WORDS: Readonly<Record<SubagentSendDetails["delivery"], string>> = {
@@ -911,12 +949,14 @@ const SEND_WORDS: Readonly<Record<SubagentSendDetails["delivery"], string>> = {
 };
 
 export const sendText = (details: SubagentSendDetails): string =>
-  `Sent to subagent ${nameOf(details.childThreadId, details.title)}; ${SEND_WORDS[details.delivery]}. Its next result arrives as a settlement note.`;
+  `Sent to subagent ${nameOf(details.childThreadId, details.title)}; ${SEND_WORDS[details.delivery]}. Its next result arrives as a settlement note. ${citeText(details.childThreadId, details.title)}`;
 
 export const stopText = (details: SubagentStopDetails): string =>
-  details.alreadyStopped
-    ? `Subagent ${nameOf(details.childThreadId, details.title)} was not running, so there was nothing to stop.`
-    : `Stopping subagent ${nameOf(details.childThreadId, details.title)}. It settles as stopped, and its settlement note reaches this thread without waking it.`;
+  `${
+    details.alreadyStopped
+      ? `Subagent ${nameOf(details.childThreadId, details.title)} was not running, so there was nothing to stop.`
+      : `Stopping subagent ${nameOf(details.childThreadId, details.title)}. It settles as stopped, and its settlement note reaches this thread without waking it.`
+  } ${citeText(details.childThreadId, details.title)}`;
 
 export const replyText = (details: SubagentReplyDetails): string =>
   `Answered question ${details.approvalId} from subagent ${details.childThreadId}; it goes on with your answer.`;
@@ -945,6 +985,7 @@ const questionLines = (summary: SubagentSummary): ReadonlyArray<string> =>
 
 const summaryLines = (summary: SubagentSummary): ReadonlyArray<string> => [
   `- ${nameOf(summary.threadId, summary.title)}: ${activityOf(summary)}; model ${Option.getOrElse(summary.model, () => "not chosen yet")}; ${workspaceText(summary.workspace)}.`,
+  `  Link: ${threadLinkOf(summary.threadId, summary.title)}`,
   ...questionLines(summary),
   ...(summary.approvalsWithUser > 0
     ? [
@@ -963,6 +1004,7 @@ export const listText = (subagents: ReadonlyArray<SubagentSummary>): string => {
   return [
     `${String(subagents.length)} subagent(s), ${String(active)} working:`,
     ...subagents.flatMap(summaryLines),
+    CITE_LINK_TEXT,
   ].join("\n");
 };
 
@@ -995,72 +1037,6 @@ export const inspectionText = (
         })
       : []),
   ].join("\n");
-
-const matchesFilter = (choice: ModelChoice, word: string): boolean =>
-  [
-    choice.spec,
-    ...Option.toArray(choice.label),
-    ...Option.toArray(choice.peer),
-  ].some((text) => text.toLowerCase().includes(word.toLowerCase()));
-
-const choiceLine = (choice: ModelChoice): string =>
-  [
-    `- ${choice.spec}`,
-    ...Option.toArray(Option.map(choice.label, (label) => `(${label})`)),
-    ...(choice.favorite ? ["· favorite"] : []),
-    ...(choice.thinkingLevels.length > 0
-      ? [`· levels: ${choice.thinkingLevels.join(", ")}`]
-      : []),
-    ...Option.toArray(
-      Option.map(choice.peer, (peer) => `· runs on linked brain ${peer}`)
-    ),
-  ].join(" ");
-
-const providerOf = (spec: ModelSpec): string => spec.split("/")[0] ?? spec;
-
-export const modelsText = (
-  listing: ModelListing,
-  filter: Option.Option<string>
-): { readonly text: string; readonly count: number } => {
-  const chosen = Option.match(filter, {
-    onNone: () => listing.models,
-    onSome: (word) =>
-      listing.models.filter((choice) => matchesFilter(choice, word)),
-  });
-  const own = Option.match(listing.currentModel, {
-    onNone: () => "This thread has no model of its own recorded.",
-    onSome: (model) => `This thread runs on ${model}.`,
-  });
-
-  if (chosen.length === 0) {
-    const providers = [
-      ...new Set(listing.models.map((choice) => providerOf(choice.spec))),
-    ];
-
-    return {
-      count: 0,
-      text: [
-        Option.match(filter, {
-          onNone: () => "No model is available to run a subagent on now.",
-          onSome: (word) => `No available model matches ${json(word)}.`,
-        }),
-        ...(providers.length > 0 && Option.isSome(filter)
-          ? [`Providers with models: ${providers.join(", ")}.`]
-          : []),
-        own,
-      ].join(" "),
-    };
-  }
-
-  return {
-    count: chosen.length,
-    text: [
-      own,
-      "Models a subagent can run on; pass the spec exactly as model, adding :level for a listed thinking level:",
-      ...chosen.map(choiceLine),
-    ].join("\n"),
-  };
-};
 
 const CANCEL_WORDS: Readonly<Record<string, string>> = {
   run_stopped: "your run was stopped",
@@ -1412,6 +1388,10 @@ export class SubagentTools extends Context.Service<
                     ),
                   CapacityFull: (error) =>
                     refuse(capacityText(error, "no subagent was started")),
+                  SubagentLevelUnsupported: (error) =>
+                    refuse(
+                      levelRefusedText(error.model, error.level, error.levels)
+                    ),
                   SubagentModelUnavailable: (error) =>
                     refuse(
                       `Model ${error.model} cannot run a subagent now: ${MODEL_UNAVAILABLE_WORDS[error.reason]}. No subagent was started. Call models for the specs available, and tell the user if the one they asked for is not there; never substitute another.`

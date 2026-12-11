@@ -234,6 +234,7 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
       ],
       currentModel: Option.some(PARENT_MODEL),
       lastUsedModel: Option.none(),
+      unavailable: [],
     }),
   queue: () =>
     Effect.fail(
@@ -1186,7 +1187,7 @@ describe(SubagentTools, () => {
         assert.isFalse(stopped.isError);
         assert.strictEqual(
           stopped.text,
-          `Stopping subagent "Read the parser" (${CHILD}). It settles as stopped, and its settlement note reaches this thread without waking it.`
+          `Stopping subagent "Read the parser" (${CHILD}). It settles as stopped, and its settlement note reaches this thread without waking it. When you name it in your reply, write [Read the parser](cairn-thread://v1/${CHILD}), which the user sees as a link to its thread.`
         );
         assert.deepStrictEqual(request?.reason, Option.some("superseded"));
         assert.isTrue(request?.commandId.startsWith("subagent-stop:"));

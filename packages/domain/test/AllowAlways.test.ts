@@ -192,7 +192,7 @@ describe("Always allow", () => {
   );
 
   it.effect(
-    "opens a subagent with the tool allowed and its mode as launched",
+    "opens a subagent with only what its launch names, whatever the standing allows",
     () =>
       Effect.gen(function* () {
         const { story, ports } = cairnStory();
@@ -226,9 +226,45 @@ describe("Always allow", () => {
 
         expect(
           ports.callsOf("Open").map((call) => call.spec.permissions)
-        ).toStrictEqual([
-          { mode: "approval-required", allow: ["read_file", "bash"] },
-        ]);
+        ).toStrictEqual([{ mode: "approval-required", allow: ["read_file"] }]);
+      })
+  );
+
+  it.effect(
+    "opens a workflow node with only what its launch names, whatever the standing allows",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+        const launchT1 = supervisedLaunch(T1);
+        const node = requestLaunch(
+          CHILD,
+          P1,
+          launchSpec({
+            modeCeiling: "approval-required",
+            permissions: supervised,
+          }),
+          Option.some({
+            parentThreadId: T1,
+            rootThreadId: T1,
+            relation: "workflow_node",
+          })
+        );
+
+        yield* story(
+          asSystem,
+          Story.given(t1, ...launchedHistory(launchT1)),
+          Story.given(settings, bashAlways),
+          Story.when(node),
+          committed(
+            child,
+            launchRequestedBy(node),
+            new ThreadLaunched({ workspace: node.launch.workspace })
+          )
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports.callsOf("Open").map((call) => call.spec.permissions)
+        ).toStrictEqual([{ mode: "approval-required", allow: [] }]);
       })
   );
 

@@ -54,7 +54,7 @@ export class LaunchThread extends Domain.Saga(
   { key: ThreadId, input: LaunchThreadInput },
   {
     description:
-      "Launch a thread that is not a subagent: prepare its workspace, open its conversation, mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run.",
+      "Launch a thread that is not a subagent: prepare its workspace, open its conversation (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run.",
   }
 ) {}
 
@@ -123,10 +123,12 @@ export const LaunchThreadLive = LaunchThread.toLayer(
               projectTitle: projectTitleOf(project),
               model: payload.model,
               workspace,
-              permissions: withAllowedTools(
-                payload.permissions,
-                standing.alwaysAllowedTools
-              ),
+              permissions: Option.isNone(payload.lineage)
+                ? withAllowedTools(
+                    payload.permissions,
+                    standing.alwaysAllowedTools
+                  )
+                : payload.permissions,
             });
           }),
         });

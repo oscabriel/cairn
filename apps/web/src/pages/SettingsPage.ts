@@ -1349,7 +1349,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         sectionHeader(
           h,
           "Allowed tools",
-          "Tools every thread launched from now on runs without asking. Removing one does not take it back from threads already open."
+          "Tools every thread you start from now on runs without asking. Subagents still ask. Removing one does not take it back from threads already open."
         ),
         Option.match(settings, {
           onNone: () => null,

@@ -52,7 +52,7 @@ export class AnswerToolApproval extends Domain.Command(
   },
   {
     description:
-      "Answer a gated tool call once, for the rest of the thread, always, or decline it; allowing it for the thread adds the tool to the thread's permissions in the same commit, and allowing it always also adds it to this brain's standing allows, which every thread launched from now on opens with. Only this brain's user may allow a tool always. A workflow's approve step asks every time, so it is only allowed once or declined. The decider is the actor who answers.",
+      "Answer a gated tool call once, for the rest of the thread, always, or decline it; allowing it for the thread adds the tool to the thread's permissions in the same commit, and allowing it always also adds it to this brain's standing allows, which every thread the user starts from now on opens with (a subagent, workflow node or judge does not). Only this brain's user may allow a tool always. A workflow's approve step asks every time, so it is only allowed once or declined. The decider is the actor who answers.",
   }
 ) {}
 

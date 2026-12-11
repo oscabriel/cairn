@@ -523,6 +523,6 @@ export class Settings extends Domain.Aggregate(
   },
   {
     description:
-      "This brain's identity and shared server settings: the title and judge models, the last used model, favorite models, default budget, bridge cap, Executor link, allowed origins and the tools always allowed in every thread launched from now on.",
+      "This brain's identity and shared server settings: the title and judge models, the last used model, favorite models, default budget, bridge cap, Executor link, allowed origins and the tools always allowed in every thread the user starts from now on.",
   }
 ) {}

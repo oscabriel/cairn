@@ -133,6 +133,12 @@ export const CachedShellView = <Msg, R>(
   content: CachedShellContent<Msg, R>
 ) => {
   const active = activeProjectOf(content.sidebar, content.route, Option.none());
+  const listHidden =
+    content.sidebarHidden &&
+    Option.match(content.state, {
+      onNone: () => true,
+      onSome: (state) => state === "connecting",
+    });
   const folders = content.sidebar.rows.filter((row) => !row.isScratch);
 
   return h.div
@@ -172,13 +178,13 @@ export const CachedShellView = <Msg, R>(
           h.aside
             .attrs({
               "data-slot": "sidebar",
-              "data-hidden": content.sidebarHidden ? "true" : "false",
+              "data-hidden": listHidden ? "true" : "false",
               "aria-label": "Project threads",
             })
             .class(
               "order-2 flex w-full shrink-0 flex-col gap-(--space-2) p-2 md:order-1 md:overflow-y-auto md:border-r md:border-stroke-1 md:bg-surface-sidebar",
               SIDEBAR_ROOM_CLASS,
-              sidebarWidthClass(content.sidebarHidden)
+              sidebarWidthClass(listHidden)
             )
             .children(
               h.p

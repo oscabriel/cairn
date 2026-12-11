@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Option, Schema, Stream } from "effect";
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, Scene } from "effect/ui/testing";
 
 import { App, AppMessage, clientSettingsChanges } from "../src/App.ts";
 import {
@@ -143,20 +143,6 @@ const listAside = slot("sidebar");
 const separator = HtmlLocator.role("separator", {
   name: "Resize the thread list",
 });
-
-const patchOf = (s: { readonly pending: ReadonlyArray<unknown> }): unknown => {
-  const [first] = s.pending;
-
-  return Schema.is(
-    Schema.Struct({
-      command: Schema.Struct({
-        args: Schema.Struct({ patch: Schema.Unknown }),
-      }),
-    })
-  )(first)
-    ? first.command.args.patch
-    : undefined;
-};
 
 interface Stage {
   readonly frame: HTMLElement;
@@ -311,18 +297,24 @@ describe("saving the thread list's width and visibility", () => {
           );
 
         edge(333.4, false).expectExact(SaveClientSettings);
-        assert.deepStrictEqual(patchOf(s), { sidebarWidth: 333 });
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          patch: { sidebarWidth: 333 },
+        });
         s.resolve(SaveClientSettings, {
           ...DEFAULT_SETTINGS,
           sidebarWidth: 333,
         });
 
         edge(9000, false).expectExact(SaveClientSettings);
-        assert.deepStrictEqual(patchOf(s), { sidebarWidth: MAX_SIDEBAR_WIDTH });
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          patch: { sidebarWidth: MAX_SIDEBAR_WIDTH },
+        });
         s.resolve(SaveClientSettings, DEFAULT_SETTINGS);
 
         edge(208, true).expectExact(SaveClientSettings);
-        assert.deepStrictEqual(patchOf(s), { sidebarHidden: true });
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          patch: { sidebarHidden: true },
+        });
         s.resolve(SaveClientSettings, {
           ...DEFAULT_SETTINGS,
           sidebarHidden: true,
@@ -340,7 +332,9 @@ describe("saving the thread list's width and visibility", () => {
           .fireDocument("keydown", modB)
           .expectDefaultPrevented()
           .expectExact(SaveClientSettings);
-        assert.deepStrictEqual(patchOf(s), { sidebarHidden: true });
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          patch: { sidebarHidden: true },
+        });
         s.resolve(SaveClientSettings, {
           ...DEFAULT_SETTINGS,
           sidebarHidden: true,
@@ -348,7 +342,9 @@ describe("saving the thread list's width and visibility", () => {
           .props(shellProps({ sidebarHidden: true }))
           .fireDocument("keydown", { ...modB, meta: true, ctrl: false })
           .expectExact(SaveClientSettings);
-        assert.deepStrictEqual(patchOf(s), { sidebarHidden: false });
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          patch: { sidebarHidden: false },
+        });
         s.resolve(SaveClientSettings, DEFAULT_SETTINGS)
           .fireDocument("keydown", press("b", "KeyB", true))
           .expectIgnored();
@@ -386,15 +382,16 @@ describe("saving the thread list's width and visibility", () => {
           .expect(frame)
           .toHaveAttribute("class", hasClass("md:hidden"))
           .expect(frame)
-          .toHaveAttribute("class", lacksClass("hidden"))
-          .expect(separator)
-          .toBeAbsent()
-          .click(HtmlLocator.role("button", { name: "Open menu" }))
+          .toHaveAttribute("class", lacksClass("hidden"));
+        assert.lengthOf(Scene.children(s.view, ThreadListEdge), 0);
+        s.click(HtmlLocator.role("button", { name: "Open menu" }))
           .expect(Locator.inside(slot("drawer"), listAside))
           .toExist()
           .click(HtmlLocator.role("button", { name: "Show the thread list" }))
           .expectExact(SaveClientSettings);
-        assert.deepStrictEqual(patchOf(s), { sidebarHidden: false });
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          patch: { sidebarHidden: false },
+        });
         s.resolve(SaveClientSettings, DEFAULT_SETTINGS)
           .props(shellProps())
           .expect(frame)
@@ -403,6 +400,7 @@ describe("saving the thread list's width and visibility", () => {
           .toHaveAttribute("class", lacksClass("md:hidden"))
           .expect(HtmlLocator.role("button", { name: "Hide the thread list" }))
           .toExist();
+        assert.lengthOf(Scene.children(s.view, ThreadListEdge), 1);
       })
   );
 
@@ -466,13 +464,27 @@ describe("the app's copy of the client settings", () => {
   });
 });
 
+const reached = (state: "connecting" | "offline") =>
+  AppMessage.ChangedConnections({
+    brains: [
+      {
+        brainId: BRAIN_A,
+        name: "Attic",
+        url: "https://attic.example",
+        state,
+        problem:
+          state === "offline" ? Option.some("unreachable") : Option.none(),
+        mount: 0,
+      },
+    ],
+  });
+
 describe("the cached thread list", () => {
   it.effect(
-    "draws at the saved width and visibility, and follows a change the app hears",
+    "draws at the saved width and visibility while the brain is reached, follows a change the app hears, and shows a hidden list once the brain is known offline",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(App, {});
-
         s.resolve(LoadClient, {
           path: formatRoute(HOME),
           activeBrainId: Option.some(BRAIN_A),
@@ -492,21 +504,7 @@ describe("the cached thread list", () => {
           .expect(listAside)
           .toHaveAttribute("class", hasClass(WIDTH_RULE))
           .resolve(ConnectBrains, Component.noop)
-          .subscription(
-            "connections",
-            AppMessage.ChangedConnections({
-              brains: [
-                {
-                  brainId: BRAIN_A,
-                  name: "Attic",
-                  url: "https://attic.example",
-                  state: "offline",
-                  problem: Option.some("unreachable"),
-                  mount: 0,
-                },
-              ],
-            })
-          )
+          .subscription("connections", reached("connecting"))
           .expect(listAside)
           .toHaveAttribute("data-hidden", "true")
           .subscription(
@@ -516,7 +514,24 @@ describe("the cached thread list", () => {
           .expect(listAside)
           .toHaveAttribute("data-hidden", "false")
           .expect(listAside)
-          .toHaveAttribute("class", lacksClass("md:hidden"));
+          .toHaveAttribute("class", lacksClass("md:hidden"))
+          .subscription(
+            "client-settings",
+            AppMessage.ChangedClientSettings({
+              settings: { ...DEFAULT_SETTINGS, sidebarHidden: true },
+            })
+          )
+          .expect(listAside)
+          .toHaveAttribute("data-hidden", "true")
+          .subscription("connections", reached("offline"))
+          .expect(Locator.text("Attic · Read only"))
+          .toExist()
+          .expect(listAside)
+          .toHaveAttribute("data-hidden", "false")
+          .expect(listAside)
+          .toHaveAttribute("class", lacksClass("md:hidden"))
+          .expect(listAside)
+          .toHaveAttribute("class", hasClass(WIDTH_RULE));
       })
   );
 

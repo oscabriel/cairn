@@ -56,6 +56,7 @@ const runOf = (activity: RunActivity) => ({
   activity,
   runId: Option.none(),
   errorClass: Option.none(),
+  errorDetail: Option.none(),
   startedAt: Option.none(),
   endedAt: Option.none(),
 });

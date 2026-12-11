@@ -99,6 +99,7 @@ const WORKING = threadRecord({
     activity: "working",
     runId: Option.none(),
     errorClass: Option.none(),
+    errorDetail: Option.none(),
     startedAt: Option.none(),
     endedAt: Option.none(),
   },

@@ -528,20 +528,7 @@ export const forkedLaunch = (
   requested: LaunchRequested,
   forkFrom: ForkPoint
 ): LaunchRequested =>
-  new LaunchRequested({
-    projectId: requested.projectId,
-    lineage: requested.lineage,
-    title: requested.title,
-    model: requested.model,
-    workspace: requested.workspace,
-    origin: requested.origin,
-    modeCeiling: requested.modeCeiling,
-    permissions: requested.permissions,
-    budget: requested.budget,
-    initialPrompt: requested.initialPrompt,
-    doneWhen: requested.doneWhen,
-    forkFrom: Option.some(forkFrom),
-  });
+  new LaunchRequested({ ...requested, forkFrom: Option.some(forkFrom) });
 
 export const launchStopped = (thread: ThreadRecord): boolean =>
   thread.archived ||

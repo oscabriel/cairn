@@ -657,7 +657,7 @@ export const SEND_DESCRIPTION =
   "Send a follow-up message to one of this thread's subagents, which keeps its whole conversation: a correction, more detail or a next step. Its next result arrives as a settlement note, like its first; end your turn after sending.";
 
 export const STATUS_DESCRIPTION =
-  "Show this thread's subagents. Without thread_id, list each with its state, model, workspace and waiting questions. With thread_id, show that subagent and its latest report or final message, for when a settlement note was cut short. Do not call it in a loop to wait: settlements arrive on their own.";
+  "Show this thread's subagents. Without thread_id, list each with its state, model, workspace and waiting questions. With thread_id, show that subagent and its latest report or final message, for when a settlement note was cut short, or to read a settled result whose note still waits behind this turn: that note then arrives without waking this thread. Do not call it in a loop to wait: settlements arrive on their own.";
 
 export const STOP_DESCRIPTION =
   "Stop one of this thread's subagents when its work is no longer needed or has gone wrong. Its current work ends and it settles as stopped; its thread stays, so subagent_status still shows it.";

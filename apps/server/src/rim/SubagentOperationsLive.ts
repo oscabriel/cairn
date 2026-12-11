@@ -50,6 +50,7 @@ import type {
   BudgetRequest,
   DisplayText,
   ModelSpec,
+  RunActivity,
   ThinkingLevel,
   Workspace,
 } from "@cairn/domain/Types";
@@ -112,6 +113,12 @@ export const MODEL_THINKING_LEVELS: ReadonlyArray<ThinkingLevel> = [
 const decodeBranch = Schema.decodeUnknownOption(BranchName);
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+
+const SETTLED_ACTIVITIES: ReadonlySet<RunActivity> = new Set([
+  "idle",
+  "failed",
+  "stopped",
+]);
 
 const recordOf = (state: ThreadState): Option.Option<ThreadRecord> =>
   state._tag === "Thread" ? Option.some(state) : Option.none();
@@ -652,6 +659,41 @@ export const SubagentOperationsLive = Layer.effect(
       );
     });
 
+    const acknowledgeRead = Effect.fn("SubagentOperations.acknowledgeRead")(
+      function* (request: InspectSubagentRequest, child: ThreadRecord) {
+        if (
+          !request.includeOutput ||
+          !SETTLED_ACTIVITIES.has(child.run.activity) ||
+          Option.isNone(child.run.runId)
+        ) {
+          return;
+        }
+
+        const pi = yield* harnessAccess.harness;
+        const runId = child.run.runId.value;
+
+        yield* pi
+          .withdrawSettlementWake(
+            request.callerThreadId,
+            request.childThreadId,
+            runId
+          )
+          .pipe(
+            Effect.catchTags({
+              ThreadNotOpen: (cause) =>
+                Effect.logWarning("could not withdraw a read wake", cause),
+              PiDurableError: (cause) =>
+                Effect.logWarning("could not withdraw a read wake", cause),
+            }),
+            Effect.annotateLogs({
+              threadId: request.callerThreadId,
+              childThreadId: request.childThreadId,
+              runId,
+            })
+          );
+      }
+    );
+
     const inspectChecked = Effect.fn("SubagentOperations.inspectChecked")(
       function* (request: InspectSubagentRequest) {
         const child = yield* ownedChild(
@@ -666,6 +708,8 @@ export const SubagentOperationsLive = Layer.effect(
         const output = request.includeOutput
           ? yield* outputOf(child, request.childThreadId)
           : Option.none();
+
+        yield* acknowledgeRead(request, child);
 
         return {
           subagent: summaryOf(request.childThreadId, child, requests),

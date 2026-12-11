@@ -45,7 +45,6 @@ import type {
   Workspace,
 } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import {
   AgentDoc,
   ConversationBusy,
@@ -55,6 +54,7 @@ import {
   DEFAULT_RESTART_LIMIT,
   DEFAULT_RETRY_POLICY,
   Harness,
+  InboxDoc,
   LiveDoc,
 } from "@earendil-works/pi-durable";
 import type {
@@ -107,10 +107,7 @@ import type {
   LiveToolSlot,
   LiveToolStatus,
 } from "../transcript/TranscriptHub.ts";
-import {
-  NOTE_ENTRY_KIND,
-  USER_ENTRY_KIND,
-} from "../transcript/TranscriptProjection.ts";
+import { USER_ENTRY_KIND } from "../transcript/TranscriptProjection.ts";
 import { TranscriptSource } from "../transcript/TranscriptSource.ts";
 import type { LiveJoin } from "../transcript/TranscriptSource.ts";
 import { observeContext } from "./ContextUsage.ts";
@@ -127,6 +124,12 @@ import { piConversationId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
 import { ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
 import type { ThreadDocState } from "./ThreadDoc.ts";
+import {
+  admitNote,
+  passiveNoteDraft,
+  queuedWakeFor,
+  READ_BEFORE_WAKE_TEXT,
+} from "./WakeBatching.ts";
 
 export type ThreadIndexState = JsonObject & {
   items: Record<string, number>;
@@ -1036,6 +1039,11 @@ export class PiHarness extends Context.Service<
     deliverNote(
       delivery: NoteDelivery
     ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
+    withdrawSettlementWake(
+      threadId: ThreadId,
+      childThreadId: ThreadId,
+      runId: RunId
+    ): Effect.Effect<boolean, ThreadNotOpen | PiDurableError>;
     awaitSubmission(
       id: SubmissionId
     ): Effect.Effect<Option.Option<SettledSubmissionRecord>, PiDurableError>;
@@ -1539,30 +1547,87 @@ export class PiHarness extends Context.Service<
         delivery: NoteDelivery
       ) {
         const handle = yield* handleOf(delivery.threadId);
-        const text = noteText(delivery.note);
-        const data: JsonValue = encodeNote(delivery.note);
+        const now = yield* Clock.currentTimeMillis;
+        const admitted = yield* durable(
+          "deliver-note",
+          async (context) =>
+            await handle.commit(
+              async (tx) =>
+                await admitNote(handle, tx, {
+                  requestId: delivery.requestId,
+                  note: delivery.note,
+                  text: noteText(delivery.note),
+                  data: encodeNote(delivery.note),
+                  wake: delivery.wake,
+                  now,
+                }),
+              context
+            )
+        );
 
-        if (delivery.wake) {
-          return yield* submitTo(handle, {
-            type: "input",
-            requestId: delivery.requestId,
-            content: text,
-            whenBusy: "followUp",
-            entry: { kind: NOTE_ENTRY_KIND, data },
-          });
+        if (admitted.placement === "steers" || admitted.placement === "rides") {
+          yield* Effect.logInfo("settlement wake joined").pipe(
+            Effect.annotateLogs({
+              event: "note.wake_joined",
+              conversationId: handle.id,
+              submissionId: admitted.id,
+              placement: admitted.placement,
+            })
+          );
         }
 
-        const timestamp = yield* Clock.currentTimeMillis;
+        return admitted.id;
+      });
 
-        return yield* submitTo(handle, {
-          type: "write",
-          requestId: delivery.requestId,
-          entry: {
-            kind: NOTE_ENTRY_KIND,
-            data,
-            model: [{ role: "user", content: text, timestamp }],
-          },
+      const withdrawSettlementWake = Effect.fn(
+        "PiHarness.withdrawSettlementWake"
+      )(function* (threadId: ThreadId, childThreadId: ThreadId, runId: RunId) {
+        const handle = yield* handleOf(threadId);
+        const inbox = yield* durable(
+          "inbox",
+          async (context) =>
+            await harness.snapshot(InboxDoc, handle.id, context)
+        );
+        const queued = queuedWakeFor(inbox?.items ?? [], childThreadId, runId);
+
+        if (Option.isNone(queued)) {
+          return false;
+        }
+
+        const withdrawn = yield* durable("withdraw-wake", async (context) => {
+          const submission = await harness.submission(queued.value.id, context);
+
+          return submission === undefined
+            ? "settled"
+            : await submission.abort(context);
         });
+
+        if (withdrawn !== "aborted") {
+          return false;
+        }
+
+        const now = yield* Clock.currentTimeMillis;
+
+        yield* submitTo(
+          handle,
+          passiveNoteDraft(
+            `read:${queued.value.id}`,
+            encodeNote(queued.value.settlement),
+            `${noteText(queued.value.settlement)}\n\n${READ_BEFORE_WAKE_TEXT}`,
+            now
+          )
+        );
+        yield* Effect.logInfo("settlement wake withdrawn").pipe(
+          Effect.annotateLogs({
+            event: "note.wake_withdrawn",
+            conversationId: handle.id,
+            childThreadId,
+            runId,
+            reason: "result_read",
+          })
+        );
+
+        return true;
       });
 
       const awaitSubmission = (id: SubmissionId) =>
@@ -1834,6 +1899,7 @@ export class PiHarness extends Context.Service<
         steer,
         steerAsBrain,
         deliverNote,
+        withdrawSettlementWake,
         awaitSubmission,
         signalApproval: (request) => deliverApprovalSignal(harness, request),
         abortTask,

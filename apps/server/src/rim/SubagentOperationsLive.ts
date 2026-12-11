@@ -10,6 +10,7 @@ import {
   ReleaseSlot,
   ReserveSlot,
 } from "@cairn/domain/aggregates/Capacity";
+import type { CapacityFull } from "@cairn/domain/aggregates/Capacity";
 import {
   isScratchProject,
   Project,
@@ -60,9 +61,14 @@ import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { durable } from "@cairn/harness/pi/Durable";
+import type { PiDurableError } from "@cairn/harness/pi/Durable";
 import { modelRefOfSpec } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness, ThreadIndexDoc } from "@cairn/harness/pi/PiHarness";
-import type { RoleRebound } from "@cairn/harness/pi/PiHarness";
+import type {
+  NoModelConfigured,
+  RoleRebound,
+  ThreadNotOpen,
+} from "@cairn/harness/pi/PiHarness";
 import { piSubmissionId } from "@cairn/harness/pi/PiIds";
 import { ProviderRegistry } from "@cairn/harness/providers/ProviderRegistry";
 import { isSentByParent } from "@cairn/harness/tools/SubagentQueue";
@@ -254,6 +260,8 @@ type QueueChange = Extract<
   SubagentQueueCommand,
   { readonly _tag: "Withdraw" | "Promote" | "Edit" }
 >;
+
+type QueueEdit = Extract<SubagentQueueCommand, { readonly _tag: "Edit" }>;
 
 interface QueueChanged {
   readonly outcome: SubagentQueueOutcome;
@@ -903,10 +911,49 @@ export const SubagentOperationsLive = Layer.effect(
       }
     );
 
+    const requeued = Effect.fn("SubagentOperations.requeued")(function* (
+      childThreadId: ThreadId,
+      command: QueueEdit,
+      steer: boolean
+    ) {
+      const pi = yield* harnessAccess.harness;
+
+      if (steer) {
+        const steered = yield* pi.steerAsBrain({
+          threadId: childThreadId,
+          requestId: command.requestId,
+          text: command.text,
+        });
+
+        if (Option.isSome(steered)) {
+          return steered;
+        }
+      }
+
+      const reserved = steer ? yield* reserveSlot(childThreadId) : false;
+      const submitted = yield* pi
+        .submitTurn({
+          threadId: childThreadId,
+          requestId: command.requestId,
+          kind: "follow_up",
+          inputKind: "brain",
+          text: Option.some(command.text),
+          attachments: [],
+        })
+        .pipe(
+          Effect.tapError(() =>
+            reserved ? releaseSlot(childThreadId) : Effect.void
+          )
+        );
+
+      return submitted.submissionId;
+    });
+
     const editQueued = Effect.fn("SubagentOperations.editQueued")(function* (
       child: ThreadRecord,
       childThreadId: ThreadId,
-      command: Extract<SubagentQueueCommand, { readonly _tag: "Edit" }>
+      target: QueuedMessage,
+      command: QueueEdit
     ) {
       if (child.archived) {
         return yield* new SubagentArchived({ threadId: childThreadId });
@@ -919,7 +966,8 @@ export const SubagentOperationsLive = Layer.effect(
       }
 
       const pi = yield* harnessAccess.harness;
-      const reserved = yield* reserveSlot(childThreadId);
+      const steer = target.mode === "steer";
+      const reserved = steer ? false : yield* reserveSlot(childThreadId);
       const release = reserved ? releaseSlot(childThreadId) : Effect.void;
       const withdrawn = yield* pi
         .withdrawQueued(childThreadId, id.value)
@@ -931,31 +979,45 @@ export const SubagentOperationsLive = Layer.effect(
         return unnumbered(withdrawn);
       }
 
-      const submitted = yield* pi
-        .submitTurn({
-          threadId: childThreadId,
-          requestId: command.requestId,
-          kind: "follow_up",
-          inputKind: "brain",
-          text: Option.some(command.text),
-          attachments: [],
-        })
-        .pipe(Effect.tapError(() => release));
+      const unsent = (
+        error: ThreadNotOpen | NoModelConfigured | PiDurableError | CapacityFull
+      ) =>
+        Effect.as(
+          Effect.logWarning(
+            "subagent queue edit withdrew a message and could not queue its new text",
+            error
+          ).pipe(
+            Effect.annotateLogs({
+              event: "subagent.queue_edit_unsent",
+              childThreadId,
+              submissionId: command.item,
+              requestId: command.requestId,
+            })
+          ),
+          unnumbered("edit_unsent")
+        );
 
-      return {
-        outcome: "edited",
-        newItem: submitted.submissionId,
-      } satisfies QueueChanged;
+      return yield* requeued(childThreadId, command, steer).pipe(
+        Effect.map((newItem): QueueChanged => ({ outcome: "edited", newItem })),
+        Effect.tapError(() => release),
+        Effect.catchTags({
+          ThreadNotOpen: unsent,
+          NoModelConfigured: unsent,
+          PiDurableError: unsent,
+          CapacityFull: unsent,
+        })
+      );
     });
 
     const changeQueued = Effect.fn("SubagentOperations.changeQueued")(
       function* (
         child: ThreadRecord,
         childThreadId: ThreadId,
+        target: QueuedMessage,
         command: QueueChange
       ) {
         if (command._tag === "Edit") {
-          return yield* editQueued(child, childThreadId, command);
+          return yield* editQueued(child, childThreadId, target, command);
         }
 
         const pi = yield* harnessAccess.harness;
@@ -1015,7 +1077,7 @@ export const SubagentOperationsLive = Layer.effect(
 
         const changed =
           target.value.owner === "parent"
-            ? yield* changeQueued(child, childThreadId, command)
+            ? yield* changeQueued(child, childThreadId, target.value, command)
             : unnumbered("not_yours");
 
         yield* Effect.logInfo("subagent queue answered").pipe(
@@ -1043,7 +1105,6 @@ export const SubagentOperationsLive = Layer.effect(
       queueChecked(request).pipe(
         Effect.catchTags({
           ThreadNotOpen: unavailable("queue", true),
-          NoModelConfigured: unavailable("queue", false),
           PiDurableError: unavailable("queue", true),
         }),
         Effect.catchDefect(unavailable("queue", false))

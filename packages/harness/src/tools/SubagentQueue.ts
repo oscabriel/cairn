@@ -112,7 +112,7 @@ export const QueueArgs = Schema.Struct({
 export type QueueArgs = typeof QueueArgs.Type;
 
 export const QUEUE_DESCRIPTION =
-  'Manage the messages queued for one of this thread\'s subagents: the follow-ups that wait behind its current answer. "list" shows them in the order it reads them, numbered, with whose each one is; "read" shows one in full. "withdraw" takes back a message this thread sent; "edit" replaces its text and queues it again at the end, under a new number; "promote" turns it into a steer the subagent reads at its next step. Only messages this thread sent can be changed: the user\'s own queued messages, Cairn\'s notes and scheduled prompts are listed and never changed. A message the subagent has already read cannot change; send a correction with subagent_send. A stop withdraws the messages this thread queued and holds the rest; a subagent_send to a stopped subagent starts it again, with the held messages read first.';
+  'Manage the messages queued for one of this thread\'s subagents: the follow-ups that wait behind its current answer. "list" shows them in the order it reads them, numbered, with whose each one is; "read" shows one in full. "withdraw" takes back a message this thread sent; "edit" replaces its text under a new number, a follow-up going again to the end of the queue and a steer staying a steer; "promote" turns it into a steer the subagent reads at its next step. Only messages this thread sent can be changed: the user\'s own queued messages, Cairn\'s notes and scheduled prompts are listed and never changed. A message the subagent has already read cannot change; send a correction with subagent_send. A stop withdraws the messages this thread queued and holds the rest; a subagent_send to a stopped subagent starts it again, with the held messages read first.';
 
 const ITEM_TEXT = "the message's number, as subagent_queue's list gave it";
 
@@ -274,8 +274,23 @@ const idleText = (
   name: string
 ): string =>
   command._tag === "Edit"
-    ? `Subagent ${name} is not working: its queue is held since it stopped, and editing item ${item} would start it again, so nothing was done. Withdraw the message, and send a new one with subagent_send only if it should run now; that starts it with the held messages first.`
-    : `Subagent ${name} is not working: its queue is held since it stopped, so there is no run to steer and nothing was done. Withdraw item ${item}, or leave it for when the subagent runs again.`;
+    ? `Subagent ${name} is not working: its queue is held until it runs again, and editing item ${item} would start it again, so nothing was done. Withdraw the message, and send a new one with subagent_send only if it should run now; that starts it with the held messages first.`
+    : `Subagent ${name} is not working: its queue is held until it runs again, so there is no run to steer and nothing was done. Withdraw item ${item}, or leave it for when the subagent runs again.`;
+
+const editedPlaceOf = (result: SubagentQueueResult): string => {
+  const edited = Option.orElse(
+    Option.flatMap(result.newItem, (newItem) =>
+      Option.fromUndefinedOr(
+        result.queue.find((message) => message.item === newItem)
+      )
+    ),
+    () => result.target
+  );
+
+  return Option.exists(edited, (message) => message.mode === "steer")
+    ? "still a steer it reads at its next step"
+    : "at the end of its queue";
+};
 
 const withQueue = (text: string, result: SubagentQueueResult): string =>
   `${text}\n\n${queueListText(result)}`;
@@ -315,7 +330,13 @@ export const queueText = (
     }
     case "edited": {
       return withQueue(
-        `Replaced item ${item}: your new text is queued for subagent ${name} as item ${Option.match(result.newItem, { onNone: () => "(not numbered yet)", onSome: String })}, at the end of its queue.`,
+        `Replaced item ${item}: your new text is queued for subagent ${name} as item ${Option.match(result.newItem, { onNone: () => "(not numbered yet)", onSome: String })}, ${editedPlaceOf(result)}.`,
+        result
+      );
+    }
+    case "edit_unsent": {
+      return withQueue(
+        `Withdrew item ${item} from subagent ${name}'s queue, but Cairn could not queue your new text, so the subagent will read neither. Send the new text with subagent_send.`,
         result
       );
     }

@@ -304,8 +304,8 @@ describe("subagent_queue answers", () => {
         `Subagent ${name.slice("subagent ".length)} has no queued message numbered 9, so nothing was done. A note riding on a settlement wake or a queued reset is not a message and cannot be changed. Call subagent_queue with action "list" for the current numbers.`,
         `Item 4 has already reached ${name}'s conversation, so it can no longer change and nothing was done. Send a correction with subagent_send if it needs one.`,
         `Item 4 is no longer queued for ${name}: it was withdrawn, moved or answered already, so nothing was done. Call subagent_queue with action "list" for the current queue.`,
-        `Subagent ${name.slice("subagent ".length)} is not working: its queue is held since it stopped, so there is no run to steer and nothing was done. Withdraw item 4, or leave it for when the subagent runs again.`,
-        `Subagent ${name.slice("subagent ".length)} is not working: its queue is held since it stopped, and editing item 4 would start it again, so nothing was done. Withdraw the message, and send a new one with subagent_send only if it should run now; that starts it with the held messages first.`,
+        `Subagent ${name.slice("subagent ".length)} is not working: its queue is held until it runs again, so there is no run to steer and nothing was done. Withdraw item 4, or leave it for when the subagent runs again.`,
+        `Subagent ${name.slice("subagent ".length)} is not working: its queue is held until it runs again, and editing item 4 would start it again, so nothing was done. Withdraw the message, and send a new one with subagent_send only if it should run now; that starts it with the held messages first.`,
       ]
     );
   });
@@ -364,6 +364,56 @@ describe("subagent_queue answers", () => {
       newItem: Option.some(11),
       queued: 4,
     });
+  });
+
+  it("says an edited steer is still a steer", () => {
+    const edited = queueAnswerOf(
+      resultOf({
+        outcome: "edited",
+        queue: [message(11, "parent", "Check the lexer instead.", "steer")],
+        target: Option.some(message(4, "parent", "Check the parser.", "steer")),
+        newItem: Option.some(11),
+      }),
+      {
+        _tag: "Edit",
+        item: 4,
+        text: "Check the lexer instead.",
+        requestId: EDIT_ID,
+      }
+    );
+
+    assert.isTrue(
+      edited.text.startsWith(
+        `Replaced item 4: your new text is queued for subagent "Read the parser" (${CHILD}) as item 11, still a steer it reads at its next step.`
+      )
+    );
+    assert.isFalse(edited.failed);
+  });
+
+  it("says a half-done edit withdrew the old message and did not queue the new text", () => {
+    const unsent = queueAnswerOf(
+      resultOf({
+        outcome: "edit_unsent",
+        queue: [QUEUE[1], QUEUE[3]].flatMap((one) =>
+          one === undefined ? [] : [one]
+        ),
+        target: Option.some(message(4, "parent", "Check the parser too.")),
+      }),
+      {
+        _tag: "Edit",
+        item: 4,
+        text: "Check the lexer instead.",
+        requestId: EDIT_ID,
+      }
+    );
+
+    assert.isTrue(
+      unsent.text.startsWith(
+        `Withdrew item 4 from subagent "Read the parser" (${CHILD})'s queue, but Cairn could not queue your new text, so the subagent will read neither. Send the new text with subagent_send.\n\n2 message(s) queued`
+      )
+    );
+    assert.isTrue(unsent.failed);
+    assert.strictEqual(unsent.details.outcome, "edit_unsent");
   });
 });
 
@@ -432,7 +482,7 @@ const queueOnly = (requests: Ref.Ref<ReadonlyArray<QueueSubagentRequest>>) =>
 
 const callQueue = Effect.fnUntraced(function* (
   role: ThreadRole,
-  args: JsonObject
+  ...calls: ReadonlyArray<JsonObject>
 ) {
   const requests = yield* Ref.make<ReadonlyArray<QueueSubagentRequest>>([]);
   const services = yield* Layer.build(
@@ -465,7 +515,9 @@ const callQueue = Effect.fnUntraced(function* (
 
   faux.setResponses([
     fauxAssistantMessage(
-      [fauxToolCall(SUBAGENT_QUEUE_TOOL, args, { id: "call_0" })],
+      calls.map((args, index) =>
+        fauxToolCall(SUBAGENT_QUEUE_TOOL, args, { id: `call_${String(index)}` })
+      ),
       { stopReason: "toolUse" }
     ),
     fauxAssistantMessage([fauxText("done")]),
@@ -498,6 +550,13 @@ const callQueue = Effect.fnUntraced(function* (
   });
 
   return { seen, requests: yield* Ref.get(requests) };
+});
+
+const editCall = (text: string): JsonObject => ({
+  thread_id: CHILD,
+  action: "edit",
+  item: 4,
+  text,
 });
 
 describe("subagent_queue tool", () => {
@@ -545,6 +604,33 @@ describe("subagent_queue tool", () => {
         assert.strictEqual(seen.length, 1);
         assert.isFalse(seen[0]?.isError);
         assert.include(seen[0]?.text, "as item 11, at the end of its queue.");
+      }).pipe(Effect.scoped),
+    TOOL_LIMIT
+  );
+
+  it.effect(
+    "gives every edit its own fresh request id",
+    () =>
+      Effect.gen(function* () {
+        const { requests } = yield* callQueue(
+          "project",
+          editCall("Check the lexer instead."),
+          editCall("Check the tests instead.")
+        );
+        const ids = requests.flatMap((request) =>
+          request.command._tag === "Edit" ? [request.command.requestId] : []
+        );
+
+        assert.strictEqual(ids.length, 2);
+        assert.notStrictEqual(ids[0], ids[1]);
+        assert.isTrue(
+          ids.every(
+            (id) =>
+              isSentByParent(id) &&
+              id.length > sendRequestIdOf("").length &&
+              id !== EDIT_ID
+          )
+        );
       }).pipe(Effect.scoped),
     TOOL_LIMIT
   );

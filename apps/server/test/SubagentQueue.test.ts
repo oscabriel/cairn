@@ -13,8 +13,10 @@ import { asSystem } from "@cairn/domain/AsSystem";
 import { ProjectId, RunId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import type { TurnInputKind } from "@cairn/domain/Ports";
+import type { SubagentSendMode } from "@cairn/domain/SubagentTools";
 import { BriefText, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { Workspace } from "@cairn/domain/Types";
+import { PiDurableError } from "@cairn/harness/pi/Durable";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import type {
@@ -38,6 +40,7 @@ import { Context, DateTime, Effect, Exit, Layer, Option } from "effect";
 
 import { brainServer } from "../src/BrainServer.ts";
 import { DomainAccess } from "../src/model/DomainAccess.ts";
+import { HarnessAccess } from "../src/rim/HarnessAccess.ts";
 import {
   queuedOwnerOf,
   SubagentOperationsLive,
@@ -78,7 +81,9 @@ const plenty = (
   ...Array.from({ length: 40 }, () => textTurn("ok")),
 ];
 
-const boot = Effect.fnUntraced(function* () {
+type HarnessWrap = (pi: PiHarness["Service"]) => PiHarness["Service"];
+
+const boot = Effect.fnUntraced(function* (wrap: HarnessWrap = (pi) => pi) {
   const dir = yield* tempDir("cairn-subagent-queue-");
   const faux = fauxProvider({});
   const models = createModels();
@@ -95,8 +100,22 @@ const boot = Effect.fnUntraced(function* () {
       agentDir: Option.none(),
     })
   );
+  const harnessAccess = Context.get(context, HarnessAccess);
   const ops = yield* Layer.build(
-    SubagentOperationsLive.pipe(Layer.provide(Layer.succeedContext(context)))
+    SubagentOperationsLive.pipe(
+      Layer.provide(
+        Layer.succeedContext(
+          Context.add(
+            context,
+            HarnessAccess,
+            HarnessAccess.of({
+              harness: Effect.map(harnessAccess.harness, wrap),
+              fill: (harness) => harnessAccess.fill(harness),
+            })
+          )
+        )
+      )
+    )
   ).pipe(Effect.map(Context.get(SubagentOperations)));
   const access = Context.get(context, DomainAccess);
   const root = path.join(dir, "project");
@@ -223,13 +242,18 @@ const gate = () => {
   };
 };
 
-const sendAsParent = (world: World, key: string, message: string) =>
+const sendAsParent = (
+  world: World,
+  key: string,
+  message: string,
+  mode: SubagentSendMode = "follow_up"
+) =>
   world.ops.send({
     callerThreadId: PARENT,
     childThreadId: CHILD,
     requestId: RequestId.make(`subagent-send:${key}`),
     message: BriefText.make(message),
-    mode: "follow_up",
+    mode,
   });
 
 const submitTo = (
@@ -270,8 +294,10 @@ const childText = (world: World) =>
     .readEntries(CHILD)
     .pipe(Effect.map((entries) => JSON.stringify(entries)));
 
-const workingChildWorld = Effect.fnUntraced(function* () {
-  const world = yield* boot();
+const workingChildWorld = Effect.fnUntraced(function* (
+  wrap: HarnessWrap = (pi) => pi
+) {
+  const world = yield* boot(wrap);
   const held = gate();
 
   yield* launchTopLevel(world, PARENT);
@@ -567,6 +593,114 @@ describe("SubagentOperationsLive.queue", () => {
           after: ["listed", false, ["user/followUp: Also update the README."]],
           parentsGone: "settled",
           usersHeld: "not_yours",
+        });
+      }).pipe(Effect.scoped),
+    QUEUE_LIMIT
+  );
+
+  it.live(
+    "edits a queued steer into a steer with the new text, and the child reads only the new text",
+    () =>
+      Effect.gen(function* () {
+        const { world, held } = yield* workingChildWorld();
+
+        yield* sendAsParent(
+          world,
+          "steer",
+          "Stop and check the parser.",
+          "steer"
+        );
+        yield* sendAsParent(world, "after", "Then check the tests.");
+
+        const listed = yield* queueAs(world, { _tag: "List" });
+        const edited = yield* queueAs(world, {
+          _tag: "Edit",
+          item: itemOf(listed.queue, "Stop and check the parser."),
+          text: BriefText.make("Stop and check the lexer."),
+          requestId: RequestId.make("subagent-send:edit-steer"),
+        });
+
+        yield* held.release;
+        yield* eventually(
+          "the child to read the edited steer and the follow-up",
+          childText(world),
+          (text) =>
+            ["Stop and check the lexer.", "Then check the tests."].every(
+              (message) => text.includes(message)
+            )
+        );
+        yield* world.pi.waitForIdle(CHILD);
+
+        const text = yield* childText(world);
+
+        expect({
+          listed: shown(listed.queue),
+          edited: [edited.outcome, shown(edited.queue)],
+          oldSeen: text.includes("Stop and check the parser."),
+        }).toStrictEqual({
+          listed: [
+            "parent/steer: Stop and check the parser.",
+            "parent/followUp: Then check the tests.",
+          ],
+          edited: [
+            "edited",
+            [
+              "parent/followUp: Then check the tests.",
+              "parent/steer: Stop and check the lexer.",
+            ],
+          ],
+          oldSeen: false,
+        });
+      }).pipe(Effect.scoped),
+    QUEUE_LIMIT
+  );
+
+  it.live(
+    "answers edit_unsent when the new text cannot be queued after the old message was withdrawn",
+    () =>
+      Effect.gen(function* () {
+        const unsendable = RequestId.make("subagent-send:edit-unsendable");
+        const { world, held } = yield* workingChildWorld((pi) => ({
+          ...pi,
+          submitTurn: (request) =>
+            request.requestId === unsendable
+              ? Effect.fail(
+                  new PiDurableError({
+                    operation: "submit",
+                    message: "the harness refused this test's submission",
+                    cause: "test",
+                  })
+                )
+              : pi.submitTurn(request),
+        }));
+
+        yield* sendAsParent(world, "a", "Check the parser too.");
+        yield* submitTo(
+          world,
+          CHILD,
+          "web-user-1",
+          "Also update the README.",
+          "user"
+        );
+
+        const listed = yield* queueAs(world, { _tag: "List" });
+        const edited = yield* queueAs(world, {
+          _tag: "Edit",
+          item: itemOf(listed.queue, "Check the parser too."),
+          text: BriefText.make("Check the lexer instead."),
+          requestId: unsendable,
+        });
+
+        yield* held.release;
+
+        expect({
+          outcome: edited.outcome,
+          queue: shown(edited.queue),
+          newItem: edited.newItem,
+        }).toStrictEqual({
+          outcome: "edit_unsent",
+          queue: ["user/followUp: Also update the README."],
+          newItem: Option.none(),
         });
       }).pipe(Effect.scoped),
     QUEUE_LIMIT

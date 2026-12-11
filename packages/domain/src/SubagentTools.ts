@@ -119,6 +119,7 @@ export const SubagentQueueOutcome = Schema.Literals([
   "edited",
   "withdrawn",
   "promoted",
+  "edit_unsent",
   "not_yours",
   "not_found",
   "already_placed",

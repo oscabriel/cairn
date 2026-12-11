@@ -1,0 +1,767 @@
+import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { Effect, Option, Queue, Schema, Stream } from "effect";
+import { Command, Mount, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
+
+import {
+  MAX_PANEL_WIDTH,
+  MIN_PANEL_WIDTH,
+  PANEL_WIDTH_PROPERTY,
+} from "../../domain/ClientSettings.ts";
+import { buttonDefaults, IconButton } from "../../kit/Button.ts";
+import { classNames, FOCUS_RING_INSET, TYPE } from "../../kit/Classes.ts";
+import { Icon } from "../../kit/Icons.ts";
+import type { IconName } from "../../kit/Icons.ts";
+import { SCRIM_CLASS } from "../../kit/Sheet.ts";
+import { SaveClientSettings } from "../../queries/ClientCommands.ts";
+import { pressedKey } from "../shell/ThreadKeys.ts";
+import type { ThreadKeyPayload } from "../shell/ThreadKeys.ts";
+import { basenameOf, FileTarget } from "./FileLinks.ts";
+import { FilePreviewPanelNoDeps } from "./FilePreviewPanel.ts";
+import { GoalPanelNoDeps } from "./GoalPanel.ts";
+import { PanelRequest, PanelRequests, PanelTab } from "./PanelRequests.ts";
+import { WorkPanelNoDeps } from "./WorkPanel.ts";
+
+export const ShownPanel = Schema.Literals(["none", "work", "goal"]);
+
+export type ShownPanel = typeof ShownPanel.Type;
+
+export const PanelKeys = Schema.Literals(["page", "overlay", "off"]);
+
+export type PanelKeys = typeof PanelKeys.Type;
+
+export const SidePanelProps = Schema.Struct({
+  brainId: BrainId,
+  threadId: ThreadId,
+  root: Schema.Option(Schema.String),
+  initial: ShownPanel,
+  keys: PanelKeys,
+  escapeHeld: Schema.Boolean,
+});
+
+export type SidePanelProps = typeof SidePanelProps.Type;
+
+export const SidePanelModel = Schema.Struct({
+  tabs: Schema.Array(PanelTab),
+  active: Schema.Option(Schema.String),
+  closed: Schema.Array(PanelTab),
+  maximised: Schema.Boolean,
+});
+
+export type SidePanelModel = typeof SidePanelModel.Type;
+
+export const SidePanelMessage = UiSchema.TaggedEnum({
+  GotRequest: { request: PanelRequest },
+  ClickedTab: { key: Schema.String },
+  ClickedCloseTab: { key: Schema.String },
+  ClickedClosePanel: {},
+  ClickedMaximise: {},
+  PressedCloseTab: {},
+  PressedReopenTab: {},
+  PressedEscape: {},
+  ResizedPanel: { width: Schema.Finite },
+  FollowedFile: { key: Schema.String, target: FileTarget },
+  OpenedThread: { threadId: ThreadId },
+  OpenedImage: { url: Schema.String, alt: Schema.String },
+  Ignored: {},
+});
+
+export type SidePanelMessage = typeof SidePanelMessage.Type;
+
+export const SidePanelEvents = UiSchema.TaggedEnum({
+  Changed: { panel: ShownPanel, maximised: Schema.Boolean },
+  OpenedThread: { threadId: ThreadId },
+  OpenedImage: { url: Schema.String, alt: Schema.String },
+});
+
+export const CLOSED_TABS_KEPT = 20;
+
+export const RESIZE_STEP = 32;
+
+export const MIN_TRANSCRIPT_WIDTH = 480;
+
+export const tabKeyOf = (tab: PanelTab): string =>
+  PanelTab.match(tab, {
+    Work: () => "work",
+    Goal: () => "goal",
+    File: ({ target }) => `file:${target.path}`,
+  });
+
+const sameTab =
+  (key: string) =>
+  (tab: PanelTab): boolean =>
+    tabKeyOf(tab) === key;
+
+const activeTabOf = (model: SidePanelModel): Option.Option<PanelTab> =>
+  Option.flatMap(model.active, (key) =>
+    Option.fromUndefinedOr(model.tabs.find(sameTab(key)))
+  );
+
+export const shownPanelOf = (model: SidePanelModel): ShownPanel =>
+  Option.match(activeTabOf(model), {
+    onNone: () => "none",
+    onSome: (tab) =>
+      PanelTab.match(tab, {
+        Work: (): ShownPanel => "work",
+        Goal: (): ShownPanel => "goal",
+        File: (): ShownPanel => "none",
+      }),
+  });
+
+const remembered = (
+  closed: ReadonlyArray<PanelTab>,
+  leaving: ReadonlyArray<PanelTab>
+): ReadonlyArray<PanelTab> =>
+  [
+    ...leaving,
+    ...closed.filter(
+      (held) => !leaving.some((tab) => tabKeyOf(tab) === tabKeyOf(held))
+    ),
+  ].slice(0, CLOSED_TABS_KEPT);
+
+export const openedTab = (
+  model: SidePanelModel,
+  tab: PanelTab
+): SidePanelModel => {
+  const key = tabKeyOf(tab);
+  const held = model.tabs.some(sameTab(key));
+
+  return {
+    ...model,
+    tabs: held
+      ? model.tabs.map((shown) => (sameTab(key)(shown) ? tab : shown))
+      : [...model.tabs, tab],
+    active: Option.some(key),
+    closed: model.closed.filter((shown) => !sameTab(key)(shown)),
+  };
+};
+
+export const closedTab = (
+  model: SidePanelModel,
+  key: string
+): SidePanelModel => {
+  const at = model.tabs.findIndex(sameTab(key));
+  const leaving = model.tabs[at];
+
+  if (leaving === undefined) {
+    return model;
+  }
+
+  const tabs = model.tabs.filter((_, index) => index !== at);
+  const neighbour = Option.fromUndefinedOr(tabs[at] ?? tabs[at - 1]);
+
+  return {
+    tabs,
+    active: Option.contains(model.active, key)
+      ? Option.map(neighbour, tabKeyOf)
+      : model.active,
+    closed: remembered(model.closed, [leaving]),
+    maximised: model.maximised && tabs.length > 0,
+  };
+};
+
+const closedPanel = (model: SidePanelModel): SidePanelModel => {
+  const active = activeTabOf(model);
+  const others = model.tabs
+    .filter((tab) => !Option.exists(active, (shown) => shown === tab))
+    .toReversed();
+
+  return {
+    tabs: [],
+    active: Option.none(),
+    closed: remembered(model.closed, [...Option.toArray(active), ...others]),
+    maximised: false,
+  };
+};
+
+export const reopenedTab = (model: SidePanelModel): SidePanelModel =>
+  Option.match(
+    Option.fromUndefinedOr(
+      model.closed.find((tab) => !model.tabs.some(sameTab(tabKeyOf(tab))))
+    ),
+    { onNone: () => model, onSome: (tab) => openedTab(model, tab) }
+  );
+
+const toggledTab = (model: SidePanelModel, tab: PanelTab): SidePanelModel =>
+  Option.contains(model.active, tabKeyOf(tab))
+    ? closedTab(model, tabKeyOf(tab))
+    : openedTab(model, tab);
+
+const followedFile = (
+  model: SidePanelModel,
+  key: string,
+  target: FileTarget
+): SidePanelModel => {
+  const next = PanelTab.File({ target });
+  const nextKey = tabKeyOf(next);
+
+  if (nextKey !== key && model.tabs.some(sameTab(nextKey))) {
+    return openedTab(
+      { ...model, tabs: model.tabs.filter((tab) => !sameTab(key)(tab)) },
+      next
+    );
+  }
+
+  return {
+    ...model,
+    tabs: model.tabs.map((tab) => (sameTab(key)(tab) ? next : tab)),
+    active: Option.some(nextKey),
+  };
+};
+
+const tabsOf = (initial: ShownPanel): ReadonlyArray<PanelTab> => {
+  if (initial === "work") {
+    return [PanelTab.Work()];
+  }
+
+  return initial === "goal" ? [PanelTab.Goal()] : [];
+};
+
+const PANEL_SELECTOR = '[data-slot="thread-panel"]';
+
+const CONTAINER_SELECTOR = '[data-slot="thread-view"]';
+
+export const clampedWidth = (width: number, room: number): number =>
+  Math.round(
+    Math.min(
+      MAX_PANEL_WIDTH,
+      Math.max(MIN_PANEL_WIDTH, Math.min(width, room - MIN_TRANSCRIPT_WIDTH))
+    )
+  );
+
+const roomOf = (panel: HTMLElement): number =>
+  panel.closest(CONTAINER_SELECTOR)?.clientWidth ?? globalThis.innerWidth;
+
+interface Drag {
+  readonly startX: number;
+  readonly startWidth: number;
+  width: number;
+  moved: boolean;
+}
+
+const panelOf = (node: HTMLElement): HTMLElement | null =>
+  node.closest<HTMLElement>(PANEL_SELECTOR);
+
+const showWidth = (panel: HTMLElement, width: number): void => {
+  panel.style.setProperty(PANEL_WIDTH_PROPERTY, `${String(width)}px`);
+};
+
+const KEY_STEPS: Readonly<Record<string, number>> = {
+  ArrowLeft: RESIZE_STEP,
+  ArrowRight: -RESIZE_STEP,
+};
+
+export const PanelResize = Mount.makeStream(
+  "PanelResize",
+  {},
+  (node: HTMLElement) =>
+    Stream.callback<number>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const controller = new AbortController();
+          const held: { drag: Option.Option<Drag> } = { drag: Option.none() };
+          const finish = () => {
+            if (Option.isSome(held.drag) && held.drag.value.moved) {
+              Queue.offerUnsafe(queue, held.drag.value.width);
+            }
+
+            held.drag = Option.none();
+          };
+          const listen = <K extends keyof HTMLElementEventMap>(
+            name: K,
+            handle: (event: HTMLElementEventMap[K]) => void
+          ) => {
+            node.addEventListener(name, handle, { signal: controller.signal });
+          };
+
+          listen("pointerdown", (event) => {
+            const panel = panelOf(node);
+
+            if (event.button !== 0 || panel === null) {
+              return;
+            }
+
+            event.preventDefault();
+            node.setPointerCapture(event.pointerId);
+            held.drag = Option.some({
+              startX: event.clientX,
+              startWidth: panel.getBoundingClientRect().width,
+              width: panel.getBoundingClientRect().width,
+              moved: false,
+            });
+          });
+          listen("pointermove", (event) => {
+            const panel = panelOf(node);
+
+            if (Option.isNone(held.drag) || panel === null) {
+              return;
+            }
+
+            const drag = held.drag.value;
+
+            drag.width = clampedWidth(
+              drag.startWidth + drag.startX - event.clientX,
+              roomOf(panel)
+            );
+            drag.moved = true;
+            showWidth(panel, drag.width);
+          });
+          listen("pointerup", finish);
+          listen("pointercancel", finish);
+          listen("lostpointercapture", finish);
+          listen("keydown", (event) => {
+            const panel = panelOf(node);
+            const step = KEY_STEPS[event.key];
+
+            if (step === undefined || panel === null) {
+              return;
+            }
+
+            event.preventDefault();
+
+            const width = clampedWidth(
+              panel.getBoundingClientRect().width + step,
+              roomOf(panel)
+            );
+
+            showWidth(panel, width);
+            Queue.offerUnsafe(queue, width);
+          });
+
+          return controller;
+        }),
+        (controller) =>
+          Effect.sync(() => {
+            controller.abort();
+          })
+      )
+    )
+);
+
+const panelRequests = (threadId: ThreadId) =>
+  Subscription.make("panel-requests", threadId, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const requests = yield* PanelRequests;
+
+        return requests.requests(ThreadId.make(held));
+      })
+    ).pipe(Stream.map((request) => SidePanelMessage.GotRequest({ request })))
+  );
+
+const activeIsFile = (model: SidePanelModel): boolean =>
+  Option.exists(activeTabOf(model), PanelTab.is("File"));
+
+export const panelKeyMessage =
+  (props: SidePanelProps, model: SidePanelModel) =>
+  (payload: ThreadKeyPayload): SidePanelMessage | undefined => {
+    if (props.keys === "off" || payload.composing || payload.defaultPrevented) {
+      return undefined;
+    }
+
+    const scoped =
+      props.keys === "overlay" ? { ...payload, modal: false } : payload;
+
+    if (payload.key === "Escape") {
+      return !props.escapeHeld && !scoped.modal && activeIsFile(model)
+        ? SidePanelMessage.PressedEscape()
+        : undefined;
+    }
+
+    return Option.getOrUndefined(
+      Option.flatMap(pressedKey("panel", scoped), (press) => {
+        if (press.id === "close-panel-tab") {
+          return Option.isSome(model.active)
+            ? Option.some(SidePanelMessage.PressedCloseTab())
+            : Option.none();
+        }
+
+        return model.closed.length > 0
+          ? Option.some(SidePanelMessage.PressedReopenTab())
+          : Option.none();
+      })
+    );
+  };
+
+const labelOf = (tab: PanelTab, root: Option.Option<string>): string =>
+  PanelTab.match(tab, {
+    Work: () => "Work",
+    Goal: () => "Goal",
+    File: ({ target }) =>
+      basenameOf(
+        target.path,
+        Option.getOrElse(root, () => "")
+      ),
+  });
+
+const iconOf = (tab: PanelTab): IconName =>
+  PanelTab.match(tab, {
+    Work: (): IconName => "PanelRight",
+    Goal: (): IconName => "Target",
+    File: ({ target }): IconName =>
+      target.path === "" ? "FolderOpen" : "File",
+  });
+
+const panelNameOf = (tab: PanelTab): string =>
+  PanelTab.match(tab, {
+    Work: () => "work",
+    Goal: () => "goal",
+    File: () => "file",
+  });
+
+const titleOf = (tab: PanelTab): string =>
+  PanelTab.match(tab, {
+    Work: () => "Work",
+    Goal: () => "Goal",
+    File: ({ target }) => (target.path === "" ? "." : target.path),
+  });
+
+const SidePanelDef = Html.component({
+  name: "SidePanel",
+  props: SidePanelProps,
+  model: SidePanelModel,
+  message: SidePanelMessage,
+  events: SidePanelEvents,
+});
+
+const changesFrom = (
+  before: SidePanelModel,
+  after: SidePanelModel
+): ReadonlyArray<typeof SidePanelEvents.Type> =>
+  shownPanelOf(before) === shownPanelOf(after) &&
+  before.maximised === after.maximised
+    ? []
+    : [
+        SidePanelEvents.Changed({
+          panel: shownPanelOf(after),
+          maximised: after.maximised,
+        }),
+      ];
+
+const requested = (
+  model: SidePanelModel,
+  request: PanelRequest
+): SidePanelModel =>
+  PanelRequest.match(request, {
+    Open: ({ tab }) => openedTab(model, tab),
+    Toggle: ({ tab }) => toggledTab(model, tab),
+  });
+
+const closedActive = (model: SidePanelModel): SidePanelModel =>
+  Option.match(model.active, {
+    onNone: () => model,
+    onSome: (key) => closedTab(model, key),
+  });
+
+const tabButton = (
+  h: Html.H<SidePanelMessage>,
+  props: SidePanelProps,
+  model: SidePanelModel,
+  tab: PanelTab
+) => {
+  const key = tabKeyOf(tab);
+  const active = Option.contains(model.active, key);
+  const label = labelOf(tab, props.root);
+
+  return h.div
+    .key(key)
+    .class(
+      classNames(
+        "flex min-w-0 max-w-48 shrink-0 items-center rounded-(--radius-small)",
+        active
+          ? "bg-select-3 text-ink-1"
+          : "text-ink-3 hover:bg-select-2 hover:text-ink-1"
+      )
+    )
+    .children(
+      h.button
+        .attrs({
+          type: "button",
+          role: "tab",
+          "aria-selected": active ? "true" : "false",
+          title: titleOf(tab),
+          "data-tab": key,
+        })
+        .class(
+          classNames(
+            "flex min-w-0 cursor-pointer items-center gap-1.5 py-1 ps-2 pe-1",
+            FOCUS_RING_INSET
+          ),
+          TYPE.small
+        )
+        .on("click", SidePanelMessage.ClickedTab({ key }))
+        .children(
+          Icon(h, iconOf(tab), "small"),
+          h.span.class("truncate").children(label)
+        ),
+      h.button
+        .attrs({
+          type: "button",
+          "aria-label": `Close ${label}`,
+          title: `Close ${label}`,
+        })
+        .class(
+          classNames(
+            "me-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-small) text-ink-3 hover:bg-select-2 hover:text-ink-1",
+            FOCUS_RING_INSET
+          )
+        )
+        .on("click", SidePanelMessage.ClickedCloseTab({ key }))
+        .children(Icon(h, "X", "small"))
+    );
+};
+
+const tabStrip = (
+  h: Html.H<SidePanelMessage>,
+  props: SidePanelProps,
+  model: SidePanelModel
+) =>
+  h.div
+    .class(
+      "flex h-12 shrink-0 items-center gap-(--space-1) border-b border-stroke-1 ps-(--space-2) pe-(--space-1)"
+    )
+    .children(
+      h.div
+        .attrs({ role: "tablist", "aria-label": "Side panel tabs" })
+        .class("flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto")
+        .children(model.tabs.map((tab) => tabButton(h, props, model, tab))),
+      h.span.class("max-lg:hidden").children(
+        IconButton(
+          h,
+          {
+            ...buttonDefaults<SidePanelMessage>(),
+            variant: "ghost",
+            size: "small",
+            isPressed: Option.some(model.maximised),
+            onPress: Option.some(SidePanelMessage.ClickedMaximise()),
+          },
+          model.maximised ? "Restore side panel" : "Maximise side panel",
+          Icon(h, model.maximised ? "Minimize2" : "Maximize2", "small")
+        )
+      ),
+      IconButton(
+        h,
+        {
+          ...buttonDefaults<SidePanelMessage>(),
+          variant: "ghost",
+          size: "small",
+          onPress: Option.some(SidePanelMessage.ClickedClosePanel()),
+        },
+        "Close side panel",
+        Icon(h, "X", "small")
+      )
+    );
+
+const LIST_BODY =
+  "flex min-h-0 flex-1 flex-col gap-(--space-3) overflow-y-auto p-(--space-4)";
+
+const tabBody = (
+  h: Html.H<SidePanelMessage>,
+  props: SidePanelProps,
+  tab: PanelTab
+) =>
+  PanelTab.match(tab, {
+    Work: () =>
+      h.div.class(LIST_BODY).children(
+        WorkPanelNoDeps(h, {
+          key: props.threadId,
+          props: { threadId: props.threadId },
+          onEmit: {
+            OpenedThread: ({ threadId }) =>
+              SidePanelMessage.OpenedThread({ threadId }),
+          },
+        })
+      ),
+    Goal: () =>
+      h.div.class(LIST_BODY).children(
+        GoalPanelNoDeps(h, {
+          key: props.threadId,
+          props: { threadId: props.threadId },
+        })
+      ),
+    File: ({ target }) =>
+      Option.match(props.root, {
+        onNone: () =>
+          h.p
+            .attr("role", "status")
+            .class("p-(--space-4) text-ink-3", TYPE.ui)
+            .children("This thread has no folder to open files from."),
+        onSome: (root) =>
+          FilePreviewPanelNoDeps(h, {
+            key: `${props.threadId}:${target.path}`,
+            props: {
+              brainId: props.brainId,
+              threadId: props.threadId,
+              root,
+              target,
+            },
+            onEmit: {
+              Opened: ({ target: next }) =>
+                SidePanelMessage.FollowedFile({
+                  key: tabKeyOf(tab),
+                  target: next,
+                }),
+              Closed: () =>
+                SidePanelMessage.ClickedCloseTab({ key: tabKeyOf(tab) }),
+              OpenedImage: ({ alt, url }) =>
+                SidePanelMessage.OpenedImage({ url, alt }),
+            },
+          }),
+      }),
+  });
+
+const resizeHandle = (h: Html.H<SidePanelMessage>) =>
+  h.div
+    .attrs({
+      role: "separator",
+      "aria-orientation": "vertical",
+      "aria-label": "Resize the side panel",
+      tabindex: "0",
+      "data-slot": "side-panel-resize",
+    })
+    .class(
+      classNames(
+        "absolute inset-y-0 -left-1 z-(--layer-raised) hidden w-2 cursor-col-resize touch-none hover:bg-select-2 active:bg-select-3 lg:block",
+        FOCUS_RING_INSET
+      )
+    )
+    .onMount(
+      PanelResize().pipe(
+        Mount.map((width) => SidePanelMessage.ResizedPanel({ width }))
+      )
+    );
+
+const panelView = (
+  h: Html.H<SidePanelMessage>,
+  props: SidePanelProps,
+  model: SidePanelModel,
+  tab: PanelTab
+) => [
+  h.div
+    .key("panel-scrim")
+    .class(SCRIM_CLASS, "lg:hidden")
+    .attr("aria-hidden", "true")
+    .on("click", SidePanelMessage.ClickedClosePanel()),
+  h.aside
+    .key("panel")
+    .attrs({
+      "data-slot": "thread-panel",
+      "data-panel": panelNameOf(tab),
+      "data-maximised": model.maximised ? "true" : "false",
+      "aria-label": "Side panel",
+    })
+    .class(
+      "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex h-[85%] flex-col overflow-hidden rounded-t-(--radius-large) bg-surface-overlay shadow-(--elevation-3)",
+      "lg:relative lg:z-auto lg:h-auto lg:shrink-0 lg:overflow-visible lg:rounded-none lg:border-l lg:border-stroke-1 lg:bg-surface-panel lg:shadow-none",
+      model.maximised
+        ? "lg:min-w-0 lg:flex-1"
+        : "lg:w-[var(--side-panel-width,30rem)] lg:max-w-[calc(100%_-_30rem)] lg:min-w-[18rem]"
+    )
+    .children(
+      !model.maximised && resizeHandle(h),
+      tabStrip(h, props, model),
+      h.div
+        .attrs({ role: "tabpanel", "aria-label": labelOf(tab, props.root) })
+        .class("flex min-h-0 flex-1 flex-col overflow-hidden")
+        .children(tabBody(h, props, tab))
+    ),
+];
+
+export const SidePanelNoDeps = SidePanelDef.make({
+  init: ({ props }) => {
+    const tabs = tabsOf(props.initial);
+
+    return {
+      tabs,
+      active: Option.map(Option.fromUndefinedOr(tabs[0]), tabKeyOf),
+      closed: [],
+      maximised: false,
+    };
+  },
+  update: {
+    GotRequest: ($, { request }) => {
+      const next = requested($.model, request);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    ClickedTab: ($, { key }) => {
+      const next = { ...$.model, active: Option.some(key) };
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    ClickedCloseTab: ($, { key }) => {
+      const next = closedTab($.model, key);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    ClickedClosePanel: ($) => {
+      const next = closedPanel($.model);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    ClickedMaximise: ($) => {
+      const next = {
+        ...$.model,
+        maximised: !$.model.maximised && $.model.tabs.length > 0,
+      };
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    PressedCloseTab: ($) => {
+      const next = closedActive($.model);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    PressedReopenTab: ($) => {
+      const next = reopenedTab($.model);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    PressedEscape: ($) => {
+      const next = closedActive($.model);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    ResizedPanel: ($, { width }) =>
+      $.run(
+        SaveClientSettings.make({
+          patch: {
+            panelWidth: Math.round(
+              Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, width))
+            ),
+          },
+        }).pipe(
+          Command.match({
+            onSuccess: () => SidePanelMessage.Ignored(),
+            onFailure: () => SidePanelMessage.Ignored(),
+          })
+        )
+      ),
+    FollowedFile: ($, { key, target }) => {
+      const next = followedFile($.model, key, target);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    OpenedThread: ($, { threadId }) =>
+      $.emit(SidePanelEvents.OpenedThread({ threadId })),
+    OpenedImage: ($, { alt, url }) =>
+      $.emit(SidePanelEvents.OpenedImage({ url, alt })),
+    Ignored: ($) => $.model,
+  },
+  subscriptions: ($) => [
+    panelRequests($.props.threadId),
+    HtmlSubscription.onDocument("keydown", panelKeyMessage($.props, $.model), {
+      preventDefault: true,
+    }),
+  ],
+  view: (h, model) =>
+    h.div
+      .attr("data-slot", "side-panel")
+      .class("contents")
+      .children(
+        Option.match(activeTabOf(model), {
+          onNone: () => null,
+          onSome: (tab) => panelView(h, h.props, model, tab),
+        })
+      ),
+});

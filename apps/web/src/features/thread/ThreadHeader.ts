@@ -41,6 +41,7 @@ export const HeaderAction = {
 
 export interface HeaderInput<Msg> {
   readonly thread: Option.Option<ThreadRecord>;
+  readonly untitled: string;
   readonly panel: ThreadPanelName;
   readonly goalMet: Option.Option<number>;
   readonly context: Option.Option<ContextUsage>;
@@ -320,7 +321,7 @@ const titleView = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) =>
         .children(
           Option.match(input.thread, {
             onNone: () => "Loading thread",
-            onSome: (shown) => titleOr(shown.title, "Untitled thread"),
+            onSome: (shown) => titleOr(shown.title, input.untitled),
           })
         ),
   });
@@ -381,7 +382,7 @@ const metaChips = <Msg>(
       Option.isSome(parsed) &&
       h.span
         .class(
-          "hidden items-center gap-1.5 px-1.5 text-ink-3 sm:inline-flex",
+          "hidden items-center gap-1.5 px-1.5 text-ink-3 @3xl/header:inline-flex",
           TYPE.small
         )
         .children(
@@ -392,7 +393,7 @@ const metaChips = <Msg>(
       h.span
         .attrs({ "data-slot": "spend-chip", title: "Spent in this thread" })
         .class(
-          "hidden items-center rounded-full bg-select-1 px-2 py-0.5 text-ink-2 tabular-nums sm:inline-flex",
+          "hidden items-center rounded-full bg-select-1 px-2 py-0.5 text-ink-2 tabular-nums @3xl/header:inline-flex",
           TYPE.micro
         )
         .children(spend.value),
@@ -407,7 +408,7 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
   const header = h.header
     .attr("data-slot", "thread-header")
     .class(
-      "flex h-12 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 px-(--space-4)"
+      "@container/header flex h-12 shrink-0 items-center gap-(--space-2) border-b border-stroke-1 px-(--space-4)"
     )
     .children(
       Option.isSome(parentId) &&

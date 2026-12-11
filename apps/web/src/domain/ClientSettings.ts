@@ -42,6 +42,18 @@ export const FontScale = Schema.Finite.check(
   Schema.isBetween({ minimum: MIN_FONT_SCALE, maximum: MAX_FONT_SCALE })
 );
 
+export const MIN_PANEL_WIDTH = 288;
+
+export const MAX_PANEL_WIDTH = 4096;
+
+export const DEFAULT_PANEL_WIDTH = 480;
+
+export const PanelWidth = Schema.Finite.check(
+  Schema.isBetween({ minimum: MIN_PANEL_WIDTH, maximum: MAX_PANEL_WIDTH })
+);
+
+export const PANEL_WIDTH_PROPERTY = "--side-panel-width";
+
 export const MAX_REMEMBERED_THINKING = 64;
 
 export const ThinkingByModel = Schema.Record(Schema.String, ThinkingLevel);
@@ -69,6 +81,7 @@ export const Settings = Schema.Struct({
   sounds: Sounds,
   composerCollapsed: Schema.Boolean,
   fontScale: FontScale,
+  panelWidth: PanelWidth,
   thinkingByModel: ThinkingByModel,
 });
 
@@ -83,6 +96,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sounds: "off",
   composerCollapsed: false,
   fontScale: 1,
+  panelWidth: DEFAULT_PANEL_WIDTH,
   thinkingByModel: {},
 };
 
@@ -95,6 +109,7 @@ export const StoredSettings = Schema.Struct({
   sounds: Schema.optionalKey(Sounds),
   composerCollapsed: Schema.optionalKey(Schema.Boolean),
   fontScale: Schema.optionalKey(FontScale),
+  panelWidth: Schema.optionalKey(PanelWidth),
   thinkingByModel: Schema.optionalKey(ThinkingByModel),
 });
 
@@ -134,6 +149,10 @@ export const applyClientSettings = (
     : "false";
   root.style.setProperty("--font-scale", String(settings.fontScale));
   root.style.fontSize = `${String(settings.fontScale * 100)}%`;
+  root.style.setProperty(
+    PANEL_WIDTH_PROPERTY,
+    `${String(settings.panelWidth)}px`
+  );
 };
 
 export class ClientSettings extends Context.Service<

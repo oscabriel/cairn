@@ -3,6 +3,7 @@ import { Title } from "@cairn/domain/Types";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import { describe, expect, it } from "@effect/vitest";
 import { DateTime, Effect, Option } from "effect";
+import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Dismissal } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
@@ -12,9 +13,10 @@ import {
   ComposerNoDeps,
 } from "../src/features/thread/Composer.ts";
 import {
-  FilePreviewEvents,
-  FilePreviewPanelNoDeps,
-} from "../src/features/thread/FilePreviewPanel.ts";
+  PanelRequest,
+  PanelTab,
+  RequestPanel,
+} from "../src/features/thread/PanelRequests.ts";
 import {
   FocusInput,
   HighlightFind,
@@ -209,7 +211,8 @@ const MODEL: ThreadViewModel = {
   confirmingArchive: false,
   renaming: Option.none(),
   autoLoadedAt: -1,
-  file: Option.none(),
+  panelShown: "none",
+  panelMaximised: false,
 };
 
 const fold = Locator.attr("data-slot", "turn-fold");
@@ -269,8 +272,6 @@ const fileTranscript = applyEvent(
     },
   }
 );
-
-const filePanel = Locator.attr("data-panel", "file");
 
 const openedOnFiles = Effect.gen(function* () {
   const s = yield* HtmlScene.make(ThreadViewNoDeps, {
@@ -519,49 +520,28 @@ describe("thread keys", () => {
     ).toBeFalsy();
   });
 
-  it.effect(
-    "opens a file from a reply in the panel and closes it on Escape",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* openedOnFiles;
-
-        s.expect(filePanel)
-          .toBeAbsent()
-          .click(HtmlLocator.role("button", { name: "Open beds/south.ts:12" }))
-          .expect(filePanel)
-          .toExist()
-          .fireDocument("keydown", { key: "Escape" })
-          .expect(filePanel)
-          .toBeAbsent();
-      })
-  );
-
-  it.effect("follows the panel to another path and closes when it asks", () =>
+  it.effect("asks the side panel to open a file a reply names", () =>
     Effect.gen(function* () {
       const s = yield* openedOnFiles;
-      const key = `${THREAD}:beds/south.ts`;
 
-      s.click(HtmlLocator.role("button", { name: "Open beds/south.ts:12" }))
-        .childEmit(
-          FilePreviewPanelNoDeps,
-          key,
-          FilePreviewEvents.Opened({
+      s.click(
+        HtmlLocator.role("button", { name: "Open beds/south.ts:12" })
+      ).expectExact(RequestPanel);
+
+      expect(s.pending[0]?.command.args).toStrictEqual({
+        threadId: THREAD,
+        request: PanelRequest.Open({
+          tab: PanelTab.File({
             target: {
-              path: "beds",
-              line: Option.none(),
+              path: "beds/south.ts",
+              line: Option.some(12),
               column: Option.none(),
             },
-          })
-        )
-        .expect(Locator.attr("data-panel", "file"))
-        .toExist()
-        .childEmit(
-          FilePreviewPanelNoDeps,
-          `${THREAD}:beds`,
-          FilePreviewEvents.Closed()
-        )
-        .expect(filePanel)
-        .toBeAbsent();
+          }),
+        }),
+      });
+
+      s.resolve(RequestPanel, Component.noop);
     })
   );
 });

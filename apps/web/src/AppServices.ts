@@ -6,6 +6,10 @@ import {
   StageAttachment,
   UploadAttachment,
 } from "./features/thread/AttachmentQueue.ts";
+import {
+  PanelRequests,
+  RequestPanel,
+} from "./features/thread/PanelRequests.ts";
 import { StashDraft, UnstashDraft } from "./features/thread/PromptStash.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import {
@@ -85,10 +89,12 @@ export const appCommands = Layer.mergeAll(
   DownloadAttachment.layer,
   StageAttachment.layer,
   UploadAttachment.layer,
-  ReleaseAttachments.layer
+  ReleaseAttachments.layer,
+  RequestPanel.layer
 ).pipe(
   Layer.provideMerge(TranscriptQuery.layer),
-  Layer.provideMerge(AttachmentQueue.layerNoDeps)
+  Layer.provideMerge(AttachmentQueue.layerNoDeps),
+  Layer.provideMerge(PanelRequests.layer)
 );
 
 export const appServices = appCommands.pipe(

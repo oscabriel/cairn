@@ -497,13 +497,15 @@ describe("the Keyboard section", () => {
         .toHaveText(/Choose the permission mode.*Ctrl\+Shift\+A/u)
         .expect(section)
         .toHaveText(/Search threads and actions.*Ctrl\+K/u)
+        .expect(section)
+        .toHaveText(/Reopen the side panel's last closed tab.*Ctrl\+Shift\+T/u)
         .expect(
           Locator.inside(
             Locator.attr("data-slot", "key-list"),
             Locator.tag("dt")
           )
         )
-        .toHaveCount(8);
+        .toHaveCount(10);
     })
   );
 });

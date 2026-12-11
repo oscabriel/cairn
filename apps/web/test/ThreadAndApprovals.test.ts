@@ -11,8 +11,17 @@ import {
   ApprovalCardNoDeps,
 } from "../src/features/thread/ApprovalCard.ts";
 import { GoalPanelNoDeps } from "../src/features/thread/GoalPanel.ts";
+import {
+  PanelRequest,
+  PanelTab,
+  RequestPanel,
+} from "../src/features/thread/PanelRequests.ts";
 import { ReadOnlyBarNoDeps } from "../src/features/thread/ReadOnlyBar.ts";
 import { RunBannerNoDeps } from "../src/features/thread/RunBanner.ts";
+import {
+  SidePanelEvents,
+  SidePanelNoDeps,
+} from "../src/features/thread/SidePanel.ts";
 import {
   ThreadViewEvents,
   ThreadViewNoDeps,
@@ -272,7 +281,22 @@ describe("the thread transcript", () => {
         .loaded("transcript", windowed)
         .expectMount(TRANSCRIPT_LIST)
         .click(button("Work"))
-        .emitted(ThreadViewEvents.ToggledPanel({ panel: "work" }));
+        .expectExact(RequestPanel);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        threadId: THREAD,
+        request: PanelRequest.Toggle({ tab: PanelTab.Work() }),
+      });
+
+      s.resolve(RequestPanel, Component.noop)
+        .childEmit(
+          SidePanelNoDeps,
+          THREAD,
+          SidePanelEvents.Changed({ panel: "work", maximised: false })
+        )
+        .emitted(ThreadViewEvents.ToggledPanel({ panel: "work" }))
+        .expect(button("Work"))
+        .toHaveAttribute("aria-pressed", "true");
     })
   );
 });

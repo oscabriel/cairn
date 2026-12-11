@@ -32,15 +32,9 @@ import {
   SendShortcut,
   TimestampFormat,
 } from "../../domain/ClientSettings.ts";
-import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
-import {
-  classNames,
-  FOCUS_RING,
-  TYPE,
-  WEIGHT_STRONG,
-} from "../../kit/Classes.ts";
+import { Button, buttonDefaults } from "../../kit/Button.ts";
+import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
-import { SCRIM_CLASS } from "../../kit/Sheet.ts";
 import {
   DownloadAttachment,
   LoadEarlierTranscript,
@@ -73,8 +67,6 @@ import { resolveFallbackModel } from "../models/ModelResolution.ts";
 import { LoadAttachmentImage } from "./AttachmentImage.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
 import { FileTarget } from "./FileLinks.ts";
-import { FilePreviewPanelNoDeps } from "./FilePreviewPanel.ts";
-import { GoalPanelNoDeps } from "./GoalPanel.ts";
 import { htmlRenderDialogView, HtmlRenderView } from "./HtmlRenderDialog.ts";
 import { htmlRenderFrame } from "./HtmlRenderFrame.ts";
 import type { FrameImage } from "./HtmlRenderFrame.ts";
@@ -86,8 +78,11 @@ import {
   steppedIndex,
 } from "./ImageLightbox.ts";
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
+import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
 import { RunBannerNoDeps } from "./RunBanner.ts";
+import { SidePanelNoDeps } from "./SidePanel.ts";
+import type { PanelKeys } from "./SidePanel.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
 import { findBar } from "./ThreadFindBar.ts";
 import {
@@ -129,7 +124,6 @@ import {
   timelineRowView,
 } from "./TranscriptView.ts";
 import type { RowContext } from "./TranscriptView.ts";
-import { WorkPanelNoDeps } from "./WorkPanel.ts";
 
 export const ThreadPanel = Schema.Literals(["none", "work", "goal"]);
 
@@ -151,7 +145,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   FailedRefresh: { reason: Schema.String },
   ClickedPanel: { panel: ThreadPanel },
   OpenedFile: { target: FileTarget },
-  ClosedFile: {},
+  ChangedSidePanel: { panel: ThreadPanel, maximised: Schema.Boolean },
   OpenedThread: { threadId: ThreadId },
   Ticked: { nowMs: Schema.Finite },
   ToggledTurn: { key: Schema.String },
@@ -251,7 +245,8 @@ export const ThreadViewModel = Schema.Struct({
   confirmingArchive: Schema.Boolean,
   renaming: Schema.Option(Schema.String),
   autoLoadedAt: Schema.Finite,
-  file: Schema.Option(FileTarget),
+  panelShown: ThreadPanel,
+  panelMaximised: Schema.Boolean,
 });
 
 export type ThreadViewModel = typeof ThreadViewModel.Type;
@@ -708,7 +703,7 @@ const handleSubmittedRename = ThreadViewDef.update("SubmittedRename", ($) =>
         error: Option.some("A title needs 1 to 200 characters."),
       }),
     onSome: (title) =>
-      $.evolve({ error: Option.none() }).run(
+      $.evolve({ error: Option.none(), renaming: Option.none() }).run(
         CairnUi.RenameThread.make({
           input: { threadId: $.props.threadId, title },
         }).pipe(
@@ -786,9 +781,7 @@ const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
     return $.evolve({ confirmingArchive: false });
   }
 
-  return Option.isSome($.model.file)
-    ? $.evolve({ file: Option.none() })
-    : $.model;
+  return $.model;
 });
 
 const lastEntryIdOf = (transcript: Option.Option<TranscriptState>): number =>
@@ -940,10 +933,7 @@ const isBusy = (model: ThreadViewModel): boolean =>
   Option.isSome(model.renaming);
 
 const escapes = (model: ThreadViewModel): boolean =>
-  isBusy(model) ||
-  model.confirmingRefresh ||
-  model.confirmingArchive ||
-  Option.isSome(model.file);
+  isBusy(model) || model.confirmingRefresh || model.confirmingArchive;
 
 export const keyMessage =
   (context: KeyContext) =>
@@ -999,114 +989,36 @@ export const threadFolderOf = (
     )
   );
 
-const filePanel = (
-  h: Html.H<ThreadViewMessage>,
-  props: ThreadViewProps,
-  root: string,
-  target: FileTarget
-) => [
-  h.div
-    .key("file-scrim")
-    .class(SCRIM_CLASS, "lg:hidden")
-    .attr("aria-hidden", "true")
-    .on("click", ThreadViewMessage.ClosedFile()),
-  h.aside
-    .key("file-panel")
-    .attrs({
-      "data-slot": "thread-panel",
-      "data-panel": "file",
-      "aria-label": "File preview",
-    })
-    .class(
-      "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex h-[85%] flex-col overflow-hidden rounded-t-(--radius-large) bg-surface-overlay shadow-(--elevation-3)",
-      "lg:static lg:z-auto lg:h-auto lg:w-[min(42rem,48%)] lg:shrink-0 lg:rounded-none lg:border-l lg:border-stroke-1 lg:bg-surface-panel lg:shadow-none"
-    )
-    .children(
-      FilePreviewPanelNoDeps(h, {
-        key: `${props.threadId}:${target.path}`,
-        props: {
-          brainId: props.brainId,
-          threadId: props.threadId,
-          root,
-          target,
-        },
-        onEmit: {
-          Opened: ({ target: next }) =>
-            ThreadViewMessage.OpenedFile({ target: next }),
-          Closed: () => ThreadViewMessage.ClosedFile(),
-          OpenedImage: ({ alt, url }) =>
-            ThreadViewMessage.OpenedUrlImage({ url, alt }),
-        },
-      })
-    ),
-];
-
-const panelBody = (
-  h: Html.H<ThreadViewMessage>,
-  props: ThreadViewProps,
-  model: ThreadViewModel,
-  folder: Option.Option<string>
-) => {
-  if (Option.isSome(model.file) && Option.isSome(folder)) {
-    return filePanel(h, props, folder.value, model.file.value);
+const panelKeysOf = (props: ThreadViewProps): PanelKeys => {
+  if (props.keyboardScope === "overlay") {
+    return "overlay";
   }
 
-  if (props.panel === "none") {
-    return null;
-  }
+  return props.overlayActive ? "off" : "page";
+};
 
-  const title = props.panel === "work" ? "Work" : "Goal";
-
-  return [
-    h.div
-      .key("panel-scrim")
-      .class(SCRIM_CLASS, "lg:hidden")
-      .attr("aria-hidden", "true")
-      .on("click", ThreadViewMessage.ClickedPanel({ panel: "none" })),
-    h.aside
-      .key("panel")
-      .attrs({
-        "data-slot": "thread-panel",
-        "data-panel": props.panel,
-        "aria-label": title,
-      })
-      .class(
-        "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex max-h-[85%] flex-col gap-(--space-3) overflow-y-auto rounded-t-(--radius-large) bg-surface-overlay p-(--space-4) shadow-(--elevation-3)",
-        "lg:static lg:z-auto lg:max-h-none lg:w-[20rem] lg:shrink-0 lg:rounded-none lg:border-l lg:border-stroke-1 lg:bg-surface-panel lg:shadow-none"
-      )
-      .children(
-        h.div.class("flex items-center justify-between").children(
-          h.h2.class("text-ink-1", WEIGHT_STRONG).children(title),
-          IconButton(
-            h,
-            {
-              ...buttonDefaults<ThreadViewMessage>(),
-              variant: "ghost",
-              size: "small",
-              onPress: Option.some(
-                ThreadViewMessage.ClickedPanel({ panel: "none" })
+const untitledOf = (
+  props: ThreadViewProps,
+  thread: Option.Option<ThreadRecord>,
+  sidebar: Option.Option<ShellSidebar>
+): string =>
+  props.isProjectThread
+    ? Option.getOrElse(
+        Option.flatMap(thread, (shown) =>
+          Option.flatMap(sidebar, (held) =>
+            Option.map(
+              Option.fromUndefinedOr(
+                held.projects.find(
+                  (project) => project.projectId === shown.projectId
+                )
               ),
-            },
-            `Close ${title.toLowerCase()} panel`,
-            Icon(h, "X")
+              (project) => project.title
+            )
           )
         ),
-        props.panel === "work"
-          ? WorkPanelNoDeps(h, {
-              key: props.threadId,
-              props: { threadId: props.threadId },
-              onEmit: {
-                OpenedThread: ({ threadId }) =>
-                  ThreadViewMessage.OpenedThread({ threadId }),
-              },
-            })
-          : GoalPanelNoDeps(h, {
-              key: props.threadId,
-              props: { threadId: props.threadId },
-            })
-      ),
-  ];
-};
+        () => "Project thread"
+      )
+    : "Untitled thread";
 
 const rowContext = (
   props: ThreadViewProps,
@@ -1431,7 +1343,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     confirmingArchive: false,
     renaming: Option.none(),
     autoLoadedAt: -1,
-    file: Option.none(),
+    panelShown: props.panel,
+    panelMaximised: false,
   }),
   update: {
     GotList: handleGotList,
@@ -1450,18 +1363,30 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       $.emit(ThreadViewEvents.Replaced({ threadId })),
     FailedRefresh: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ClickedPanel: ($, { panel }) =>
-      $.evolve({ file: Option.none() }).emit(
-        ThreadViewEvents.ToggledPanel({
-          panel: panel === $.props.panel ? "none" : panel,
+      panel === "none"
+        ? $.model
+        : $.run(
+            RequestPanel.make({
+              threadId: $.props.threadId,
+              request: PanelRequest.Toggle({
+                tab: panel === "work" ? PanelTab.Work() : PanelTab.Goal(),
+              }),
+            })
+          ),
+    OpenedFile: ($, { target }) =>
+      $.run(
+        RequestPanel.make({
+          threadId: $.props.threadId,
+          request: PanelRequest.Open({ tab: PanelTab.File({ target }) }),
         })
       ),
-    OpenedFile: ($, { target }) =>
-      $.props.panel === "none"
-        ? $.evolve({ file: Option.some(target) })
-        : $.evolve({ file: Option.some(target) }).emit(
-            ThreadViewEvents.ToggledPanel({ panel: "none" })
-          ),
-    ClosedFile: ($) => $.evolve({ file: Option.none() }),
+    ChangedSidePanel: ($, { maximised, panel }) => {
+      const next = $.evolve({ panelShown: panel, panelMaximised: maximised });
+
+      return panel === $.model.panelShown
+        ? next
+        : next.emit(ThreadViewEvents.ToggledPanel({ panel }));
+    },
     OpenedThread: ($, { threadId }) =>
       $.emit(ThreadViewEvents.OpenedThread({ threadId })),
     Ticked: ($, { nowMs }) =>
@@ -1547,7 +1472,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     ChangedRename: ($, { title }) => $.evolve({ renaming: Option.some(title) }),
     SubmittedRename: handleSubmittedRename,
     CancelledRename: ($) => $.evolve({ renaming: Option.none() }),
-    Renamed: ($) => $.evolve({ renaming: Option.none() }),
+    Renamed: ($) => $.model,
     FailedRename: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ClickedScrollToEnd: ($) => $.evolve({ list: scrollToEnd($.model.list) }),
     JumpedTo: ($, { key }) =>
@@ -1616,9 +1541,11 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       onSome: (state) => userPromptsOf(parsedOf(state.items)),
     });
 
+    const sidebar = sidebarOf(h.queries.sidebar);
     const header = threadHeader(h, {
       thread,
-      panel: props.panel,
+      untitled: untitledOf(props, thread, sidebar),
+      panel: model.panelShown,
       goalMet,
       context: Option.flatMap(transcriptState, (state) => state.context),
       canRefresh,
@@ -1658,15 +1585,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           .class("flex-1 px-(--space-4) py-(--space-6) text-tone-failed")
           .children("The transcript could not be opened."),
       onSuccess: ({ value }) =>
-        transcriptBody(
-          h,
-          props,
-          model,
-          value,
-          detail,
-          folder,
-          sidebarOf(h.queries.sidebar)
-        ),
+        transcriptBody(h, props, model, value, detail, folder, sidebar),
     });
 
     return h.div
@@ -1676,7 +1595,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         h.section
           .key("thread-main")
           .attr("aria-label", "Thread")
-          .class("flex min-h-0 min-w-0 flex-1 flex-col")
+          .class(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            model.panelMaximised && "lg:hidden"
+          )
           .children(
             h.div.key("thread-header").class("contents").children(header),
             h.div
@@ -1723,7 +1645,27 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         h.div
           .key("thread-panel")
           .class("contents")
-          .children(panelBody(h, props, model, folder)),
+          .children(
+            SidePanelNoDeps(h, {
+              key: props.threadId,
+              props: {
+                brainId: props.brainId,
+                threadId: props.threadId,
+                root: folder,
+                initial: props.panel,
+                keys: panelKeysOf(props),
+                escapeHeld: escapes(model),
+              },
+              onEmit: {
+                Changed: ({ maximised, panel }) =>
+                  ThreadViewMessage.ChangedSidePanel({ panel, maximised }),
+                OpenedThread: ({ threadId }) =>
+                  ThreadViewMessage.OpenedThread({ threadId }),
+                OpenedImage: ({ alt, url }) =>
+                  ThreadViewMessage.OpenedUrlImage({ url, alt }),
+              },
+            })
+          ),
         h.div
           .key("thread-html-render")
           .class("contents")

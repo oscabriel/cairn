@@ -467,6 +467,7 @@ describe(ClientSettings, () => {
       sounds: "on",
       composerCollapsed: true,
       fontScale: 1.2,
+      panelWidth: 560,
       thinkingByModel: {},
     });
 

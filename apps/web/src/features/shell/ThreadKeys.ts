@@ -8,7 +8,7 @@ import type { Html } from "effect/ui/html";
 import { TYPE } from "../../kit/Classes.ts";
 import { orderedManaged } from "./ProjectThreads.ts";
 
-export type KeyScope = "app" | "shell" | "composer";
+export type KeyScope = "app" | "shell" | "composer" | "panel";
 
 export interface KeyChord {
   readonly mod: boolean;
@@ -95,6 +95,20 @@ export const THREAD_KEYS = [
     chords: [letter("A", true)],
     label: "Choose the permission mode",
     scope: "composer",
+    whileModal: false,
+  },
+  {
+    id: "close-panel-tab",
+    chords: [letter("W", false)],
+    label: "Close the side panel's tab",
+    scope: "panel",
+    whileModal: false,
+  },
+  {
+    id: "reopen-panel-tab",
+    chords: [letter("T", true)],
+    label: "Reopen the side panel's last closed tab",
+    scope: "panel",
     whileModal: false,
   },
 ] as const satisfies ReadonlyArray<ThreadKey>;

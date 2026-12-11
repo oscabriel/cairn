@@ -1,3 +1,4 @@
+import { canRetryLaunch, couldNotStart } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { BRAIN_KEY, BrainId, RunId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
@@ -17,6 +18,8 @@ import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
 import {
   callFailureText,
+  commandFailureText,
+  launchFailureText,
   providerWordsText,
   runFailureText,
   usageLimitResetText,
@@ -32,6 +35,9 @@ export const RunBannerMessage = UiSchema.TaggedEnum({
   ContinueAccepted: {},
   ContinueFailed: { runId: FailedRunKey, reason: Schema.String },
   ClickedDismiss: { runId: FailedRunKey },
+  ClickedTryAgain: { runId: FailedRunKey },
+  TryAgainAccepted: {},
+  TryAgainFailed: { runId: FailedRunKey, reason: Schema.String },
 });
 
 export type RunBannerMessage = typeof RunBannerMessage.Type;
@@ -44,6 +50,7 @@ export const RunBannerProps = Schema.Struct({
 export const RunBannerModel = Schema.Struct({
   dismissed: Schema.Option(FailedRunKey),
   continuing: Schema.Option(FailedRunKey),
+  retrying: Schema.Option(FailedRunKey),
   refusal: Schema.Option(
     Schema.Struct({ runId: FailedRunKey, reason: Schema.String })
   ),
@@ -57,18 +64,24 @@ interface FailedRun {
   readonly providerWords: Option.Option<string>;
   readonly model: ThreadRecord["model"];
   readonly archived: boolean;
+  readonly couldNotStart: boolean;
+  readonly canTryAgain: boolean;
 }
 
-const failedRunOf = (thread: ThreadRecord): Option.Option<FailedRun> =>
-  thread.run.activity === "failed"
-    ? Option.map(thread.run.errorClass, (failure) => ({
-        runId: thread.run.runId,
-        failure,
-        providerWords: thread.run.errorDetail,
-        model: thread.model,
-        archived: thread.archived,
-      }))
-    : Option.none();
+const failedRunOf =
+  (threadId: ThreadId) =>
+  (thread: ThreadRecord): Option.Option<FailedRun> =>
+    thread.run.activity === "failed"
+      ? Option.map(thread.run.errorClass, (failure) => ({
+          runId: thread.run.runId,
+          failure,
+          providerWords: thread.run.errorDetail,
+          model: thread.model,
+          archived: thread.archived,
+          couldNotStart: couldNotStart(threadId, thread.run),
+          canTryAgain: canRetryLaunch(thread),
+        }))
+      : Option.none();
 
 const providerOfModel = (model: ThreadRecord["model"]): Option.Option<string> =>
   Option.flatMap(model, (spec) =>
@@ -90,10 +103,8 @@ const usageResetOf = (
 };
 
 const usageLimited = (thread: ThreadRecord): boolean =>
-  Option.exists(
-    failedRunOf(thread),
-    (failed) => failed.failure === "usage_limit"
-  );
+  thread.run.activity === "failed" &&
+  Option.contains(thread.run.errorClass, "usage_limit");
 
 const RunBannerDef = Html.component({
   name: "RunBanner",
@@ -172,6 +183,39 @@ const handleContinueFailed = RunBannerDef.update(
     })
 );
 
+const handleClickedTryAgain = RunBannerDef.update(
+  "ClickedTryAgain",
+  ($, { runId }) =>
+    sameRun($.model.retrying, runId)
+      ? $.model
+      : $.evolve({
+          retrying: Option.some(runId),
+          refusal: Option.none(),
+        }).run(
+          CairnUi.RetryLaunch.make({
+            input: { threadId: $.props.threadId },
+          }).pipe(
+            Command.match({
+              onSuccess: () => RunBannerMessage.TryAgainAccepted(),
+              onFailure: (failure) =>
+                RunBannerMessage.TryAgainFailed({
+                  runId,
+                  reason: commandFailureText(failure),
+                }),
+            })
+          )
+        )
+);
+
+const handleTryAgainFailed = RunBannerDef.update(
+  "TryAgainFailed",
+  ($, { runId, reason }) =>
+    $.evolve({
+      retrying: Option.none(),
+      refusal: Option.some({ runId, reason }),
+    })
+);
+
 const handleClickedDismiss = RunBannerDef.update(
   "ClickedDismiss",
   ($, { runId }) =>
@@ -197,10 +241,69 @@ const failureSentence = (
     ? usageLimitResetText(reset.value, LOCAL_ZONE)
     : runFailureText(failed.failure);
 
+const runDetailOf = (
+  failed: FailedRun,
+  reset: Option.Option<DateTime.Utc>
+): string =>
+  [
+    failureSentence(failed, reset),
+    ...Option.toArray(Option.map(failed.providerWords, providerWordsText)),
+  ].join(" ");
+
+const launchDetailOf = (failed: FailedRun): string =>
+  Option.getOrElse(failed.providerWords, () =>
+    launchFailureText(failed.failure)
+  );
+
+const tryAgainButton = (
+  h: Html.H<RunBannerMessage>,
+  model: RunBannerModel,
+  failed: FailedRun
+) =>
+  Button(
+    h,
+    {
+      ...buttonDefaults<RunBannerMessage>(),
+      size: "small",
+      isBusy: sameRun(model.retrying, failed.runId),
+      onPress: Option.some(
+        RunBannerMessage.ClickedTryAgain({ runId: failed.runId })
+      ),
+    },
+    ["Try again"]
+  );
+
+const continueButton = (
+  h: Html.H<RunBannerMessage>,
+  model: RunBannerModel,
+  failed: FailedRun
+) =>
+  Button(
+    h,
+    {
+      ...buttonDefaults<RunBannerMessage>(),
+      size: "small",
+      isBusy: sameRun(model.continuing, failed.runId),
+      onPress: Option.some(
+        RunBannerMessage.ClickedContinue({
+          runId: failed.runId,
+        })
+      ),
+    },
+    ["Continue"]
+  );
+
+const offersTryAgain = (failed: FailedRun): boolean =>
+  failed.couldNotStart && failed.canTryAgain;
+
+const offersContinue = (failed: FailedRun): boolean =>
+  !failed.couldNotStart && !failed.archived;
+
 export const RunBannerNoDeps = RunBannerDef.make({
   init: () => ({
     dismissed: Option.none(),
     continuing: Option.none(),
+    retrying: Option.none(),
     refusal: Option.none(),
   }),
   update: {
@@ -209,10 +312,13 @@ export const RunBannerNoDeps = RunBannerDef.make({
     ContinueAccepted: ($) => $.model,
     ContinueFailed: handleContinueFailed,
     ClickedDismiss: handleClickedDismiss,
+    ClickedTryAgain: handleClickedTryAgain,
+    TryAgainAccepted: ($) => $.evolve({ retrying: Option.none() }),
+    TryAgainFailed: handleTryAgainFailed,
   },
   view: (h, model) => {
     const shown = Option.filter(
-      Option.flatMap(threadOf(h.queries.detail), failedRunOf),
+      Option.flatMap(threadOf(h.queries.detail), failedRunOf(h.props.threadId)),
       (failed) => !sameRun(model.dismissed, failed.runId)
     );
 
@@ -225,10 +331,9 @@ export const RunBannerNoDeps = RunBannerDef.make({
       failed.failure === "usage_limit"
         ? usageResetFrom(h.queries.usage, failed.model)
         : Option.none();
-    const detail = [
-      failureSentence(failed, reset),
-      ...Option.toArray(Option.map(failed.providerWords, providerWordsText)),
-    ].join(" ");
+    const detail = failed.couldNotStart
+      ? launchDetailOf(failed)
+      : runDetailOf(failed, reset);
     const refusal = Option.filter(model.refusal, (refused) =>
       Equal.equals(refused.runId, failed.runId)
     );
@@ -253,27 +358,19 @@ export const RunBannerNoDeps = RunBannerDef.make({
           Banner(h, {
             tone: "failed",
             mark: Option.none(),
-            title: "This thread's last run failed.",
+            title: failed.couldNotStart
+              ? "This thread could not start."
+              : "This thread's last run failed.",
             detail: Option.some(detail),
-            actions: failed.archived
-              ? [dismiss]
-              : [
-                  Button(
-                    h,
-                    {
-                      ...buttonDefaults<RunBannerMessage>(),
-                      size: "small",
-                      isBusy: sameRun(model.continuing, failed.runId),
-                      onPress: Option.some(
-                        RunBannerMessage.ClickedContinue({
-                          runId: failed.runId,
-                        })
-                      ),
-                    },
-                    ["Continue"]
-                  ),
-                  dismiss,
-                ],
+            actions: [
+              ...(offersTryAgain(failed)
+                ? [tryAgainButton(h, model, failed)]
+                : []),
+              ...(offersContinue(failed)
+                ? [continueButton(h, model, failed)]
+                : []),
+              dismiss,
+            ],
           }),
           Option.isSome(refusal) &&
             h.p

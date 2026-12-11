@@ -210,6 +210,7 @@ describe("Prove.report on the aggregates", () => {
         const kept = {
           RequestLaunch: "NotTranslated",
           MarkLaunched: "Proved",
+          RetryLaunch: "Proved",
           RenameThread: "Proved",
           SetModel: "Proved",
           SetPermissions: "Proved",

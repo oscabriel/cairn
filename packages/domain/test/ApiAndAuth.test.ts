@@ -356,7 +356,7 @@ describe("DomainEffectUI.make(CairnApi)", () => {
       served: served.filter((name) => !(name in ui)),
       commands: CairnApi.commands.length,
       layer: Layer.isLayer(ui.layer),
-    }).toStrictEqual({ served: [], commands: 43, layer: true });
+    }).toStrictEqual({ served: [], commands: 44, layer: true });
   });
 
   it("types each entry from the Api", () => {

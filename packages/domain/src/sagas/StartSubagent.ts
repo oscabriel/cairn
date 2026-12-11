@@ -41,6 +41,7 @@ import {
   recordLaunchFailure,
   recordLaunchStopped,
 } from "./LaunchFailure.ts";
+import type { LaunchFailure } from "./LaunchFailure.ts";
 
 export const subagentLineage = (
   lineage: Option.Option<ThreadLineage>
@@ -74,7 +75,7 @@ export class StartSubagent extends Domain.Saga(
   { key: ThreadId, input: StartSubagentInput },
   {
     description:
-      "Start a subagent, approved or spawned: check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model with its brief, marking it launched before its brief is sent as its first input; a launch with no brief text continues its empty conversation. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, whose settlement tells the parent.",
+      "Start a subagent, approved or spawned: check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model with its brief, marking it launched before its brief is sent as its first input; a launch with no brief text continues its empty conversation. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, with the end of a failed worktree setup's output as its detail, and the run's settlement tells the parent.",
   }
 ) {}
 
@@ -127,14 +128,17 @@ export const StartSubagentLive = StartSubagent.toLayer(
         yield* workspaces.release(threadId);
       });
 
-    const compensate = (threadId: ThreadId, errorClass: RunFailureClass) =>
+    const compensate = (threadId: ThreadId, failure: LaunchFailure) =>
       Activity.make({
         name: "compensate-launch",
         execute: Effect.gen(function* () {
           yield* freeSlotAndWorkspace(threadId);
-          yield* recordFailure(threadId, errorClass);
+          yield* recordFailure(threadId, failure);
         }),
       });
+
+    const compensateWith = (threadId: ThreadId, errorClass: RunFailureClass) =>
+      compensate(threadId, { errorClass, errorDetail: Option.none() });
 
     const abandon = (threadId: ThreadId) =>
       Activity.make({
@@ -248,7 +252,10 @@ export const StartSubagentLive = StartSubagent.toLayer(
       const availability = yield* checkModel(payload.model);
 
       if (availability._tag === "Unavailable") {
-        return yield* compensate(threadId, failureClassOf(availability.reason));
+        return yield* compensateWith(
+          threadId,
+          failureClassOf(availability.reason)
+        );
       }
 
       const target = peerTarget(availability, payload.origin);
@@ -263,9 +270,15 @@ export const StartSubagentLive = StartSubagent.toLayer(
 
       return yield* launch.pipe(
         Effect.catchTags({
-          WorkspaceFailed: () => compensate(threadId, "unknown"),
-          HarnessFailed: (error) => compensate(threadId, error.failureClass),
-          PeerDelegationFailed: () => compensate(threadId, "transport_error"),
+          WorkspaceFailed: (error) =>
+            compensate(threadId, {
+              errorClass: "unknown",
+              errorDetail: error.detail,
+            }),
+          HarnessFailed: (error) =>
+            compensateWith(threadId, error.failureClass),
+          PeerDelegationFailed: () =>
+            compensateWith(threadId, "transport_error"),
         })
       );
     });

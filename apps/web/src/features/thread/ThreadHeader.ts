@@ -499,7 +499,7 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
       titleView(h, input),
       Option.isNone(input.renaming) &&
         Option.isSome(input.thread) &&
-        StatusBadge(h, runStatus(input.thread.value)),
+        StatusBadge(h, runStatus(input.threadId, input.thread.value)),
       h.div
         .class(
           "ms-auto flex shrink-0 items-center gap-1.5",

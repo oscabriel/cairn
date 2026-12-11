@@ -1,12 +1,20 @@
 import { DateTime, Effect, Option, Schema } from "effect";
 import { Activity } from "effect/workflow";
 
-import { launchStopped, RecordRunState } from "../aggregates/Thread.ts";
+import {
+  launchRunId,
+  launchStopped,
+  RecordRunState,
+} from "../aggregates/Thread.ts";
 import type { RunReport, Thread } from "../aggregates/Thread.ts";
-import { RunId } from "../Ids.ts";
 import type { ThreadId } from "../Ids.ts";
 import { skipBecause } from "../Skip.ts";
-import type { RunFailureClass, RunOutcome, SpendReceipt } from "../Types.ts";
+import type {
+  DisplayText,
+  RunFailureClass,
+  RunOutcome,
+  SpendReceipt,
+} from "../Types.ts";
 
 export const NO_SPEND_RECEIPT: SpendReceipt = {
   model: Option.none(),
@@ -16,32 +24,41 @@ export const NO_SPEND_RECEIPT: SpendReceipt = {
   unpricedTokens: 0,
 };
 
-export const launchRunId = (threadId: ThreadId): RunId => RunId.make(threadId);
+export interface LaunchFailure {
+  readonly errorClass: RunFailureClass;
+  readonly errorDetail: Option.Option<DisplayText>;
+}
 
 export const launchSettledReport = (
   at: DateTime.Utc,
   outcome: RunOutcome,
-  errorClass: Option.Option<RunFailureClass>
+  errorClass: Option.Option<RunFailureClass>,
+  errorDetail: Option.Option<DisplayText> = Option.none()
 ): RunReport => ({
   _tag: "Settled",
   at,
   outcome,
   errorClass,
-  errorDetail: Option.none(),
+  errorDetail,
   receipt: NO_SPEND_RECEIPT,
   continuedBy: Option.none(),
 });
 
 export const launchFailedReport = (
   at: DateTime.Utc,
-  errorClass: RunFailureClass
-): RunReport => launchSettledReport(at, "failed", Option.some(errorClass));
+  failure: LaunchFailure
+): RunReport =>
+  launchSettledReport(
+    at,
+    "failed",
+    Option.some(failure.errorClass),
+    failure.errorDetail
+  );
 
 const recordLaunchSettled = (threads: Thread["Service"]) =>
   Effect.fn("LaunchFailure.recordSettled")(function* (
     threadId: ThreadId,
-    outcome: RunOutcome,
-    errorClass: Option.Option<RunFailureClass>
+    report: (at: DateTime.Utc) => RunReport
   ) {
     const at = yield* DateTime.now;
 
@@ -50,7 +67,7 @@ const recordLaunchSettled = (threads: Thread["Service"]) =>
         new RecordRunState({
           threadId,
           runId: launchRunId(threadId),
-          report: launchSettledReport(at, outcome, errorClass),
+          report: report(at),
         })
       )
       .pipe(
@@ -65,14 +82,15 @@ const recordLaunchSettled = (threads: Thread["Service"]) =>
 export const recordLaunchFailure = (threads: Thread["Service"]) => {
   const record = recordLaunchSettled(threads);
 
-  return (threadId: ThreadId, errorClass: RunFailureClass) =>
-    record(threadId, "failed", Option.some(errorClass));
+  return (threadId: ThreadId, failure: LaunchFailure) =>
+    record(threadId, (at) => launchFailedReport(at, failure));
 };
 
 export const recordLaunchStopped = (threads: Thread["Service"]) => {
   const record = recordLaunchSettled(threads);
 
-  return (threadId: ThreadId) => record(threadId, "stopped", Option.none());
+  return (threadId: ThreadId) =>
+    record(threadId, (at) => launchSettledReport(at, "stopped", Option.none()));
 };
 
 export const launchStillWanted = (

@@ -1,3 +1,4 @@
+import { couldNotStart } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type { WorkflowNode } from "@cairn/domain/aggregates/Workflow";
 import { NodeId, ProjectId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
@@ -18,6 +19,7 @@ import { TYPE, WEIGHT_MEDIUM, WEIGHT_STRONG } from "../../kit/Classes.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import {
   commandFailureText,
+  describeThreadState,
   moneyOf,
   spentText,
   titleOr,
@@ -174,8 +176,20 @@ const RUN_STATUS: Readonly<Record<ThreadRecord["run"]["activity"], Status>> = {
   stopped: { tone: "neutral", mark: "idle", word: "Stopped" },
 };
 
-export const runStatus = (thread: ThreadRecord): Status =>
-  RUN_STATUS[thread.run.activity];
+export const runStatus = (threadId: ThreadId, thread: ThreadRecord): Status =>
+  couldNotStart(threadId, thread.run)
+    ? {
+        ...RUN_STATUS.failed,
+        word: describeThreadState({
+          activity: thread.run.activity,
+          failure: thread.run.errorClass,
+          couldNotStart: true,
+          requestKinds: [],
+          liveChildren: 0,
+          unseen: false,
+        }).word,
+      }
+    : RUN_STATUS[thread.run.activity];
 
 const stopControl = (
   h: Html.H<WorkPanelMessage>,
@@ -350,7 +364,9 @@ const childRow = (
     .children(
       StatusBadge(
         h,
-        child.thread.archived ? ARCHIVED_STATUS : runStatus(child.thread)
+        child.thread.archived
+          ? ARCHIVED_STATUS
+          : runStatus(child.threadId, child.thread)
       ),
       threadLink(h, child.threadId, title),
       canArchiveChild(child) &&
@@ -662,7 +678,7 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
           h.div
             .class("flex flex-wrap items-center gap-(--space-2)")
             .children(
-              StatusBadge(h, runStatus(thread)),
+              StatusBadge(h, runStatus(h.props.threadId, thread)),
               h.span
                 .class("text-ink-3 tabular-nums", TYPE.small)
                 .children(spentText(thread.spent)),

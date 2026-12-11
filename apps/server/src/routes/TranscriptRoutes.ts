@@ -4,7 +4,7 @@ import {
   isUnclaimedExpired,
 } from "@cairn/domain/aggregates/Attachment";
 import type { AttachmentState } from "@cairn/domain/aggregates/Attachment";
-import { Thread } from "@cairn/domain/aggregates/Thread";
+import { canRetryLaunch, Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadState } from "@cairn/domain/aggregates/Thread";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
@@ -240,6 +240,19 @@ const submitted = (
   requestId: RequestId
 ): RouteEffect => answeredSubmit(Effect.as(submit, acceptedTurn(requestId)));
 
+export const launchRefusalOf = (state: ThreadState): Option.Option<Response> =>
+  state._tag === "Thread" && !state.launched && state.run.activity === "failed"
+    ? Option.some(
+        refuse(
+          409,
+          "launch_failed",
+          canRetryLaunch(state)
+            ? "This thread could not start, so nothing was sent. Try its launch again, then send."
+            : "This thread could not start, so nothing was sent. Launch a new thread instead."
+        )
+      )
+    : Option.none();
+
 export const continueRefusalOf = (
   state: ThreadState
 ): Option.Option<Response> => {
@@ -303,6 +316,33 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const heartbeatEvery = yield* HeartbeatInterval;
 
   const guardThread = guardThreadWith(access);
+
+  const readThread = (threadId: ThreadId) =>
+    access.run(
+      Effect.gen(function* () {
+        const threads = yield* Thread;
+
+        return yield* threads.get(threadId);
+      })
+    );
+
+  const launchFailure = (threadId: ThreadId) =>
+    Effect.sleep(OPENING_RETRY_SPACING).pipe(
+      Effect.andThen(readThread(threadId)),
+      Effect.map(launchRefusalOf),
+      Effect.repeat({ until: Option.isSome }),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: Effect.succeed,
+        })
+      )
+    );
+
+  const unlessLaunchFails = (
+    threadId: ThreadId,
+    answer: RouteEffect
+  ): RouteEffect => Effect.race(answer, launchFailure(threadId));
 
   const history = (request: Request, threadId: ThreadId): RouteEffect =>
     Effect.gen(function* () {
@@ -550,30 +590,28 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
         return yield* guardThread(actor.success, threadId, () =>
           Effect.gen(function* () {
-            const refusal = continueRefusalOf(
-              yield* access.run(
-                Effect.gen(function* () {
-                  const threads = yield* Thread;
-
-                  return yield* threads.get(threadId);
-                })
-              )
+            const state = yield* readThread(threadId);
+            const refusal = Option.orElse(launchRefusalOf(state), () =>
+              continueRefusalOf(state)
             );
 
             if (Option.isSome(refusal)) {
               return refusal.value;
             }
 
-            return yield* continued(
-              pi.submitTurn({
-                threadId,
-                requestId,
-                kind: "follow_up",
-                inputKind: "user",
-                text: Option.none(),
-                attachments: [],
-              }),
-              requestId
+            return yield* unlessLaunchFails(
+              threadId,
+              continued(
+                pi.submitTurn({
+                  threadId,
+                  requestId,
+                  kind: "follow_up",
+                  inputKind: "user",
+                  text: Option.none(),
+                  attachments: [],
+                }),
+                requestId
+              )
             );
           }).pipe(
             Effect.catchCause((cause) =>
@@ -629,12 +667,22 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
             );
 
       return yield* guardThread(actor.success, threadId, () =>
-        claimAll(threadId, requestId, attachmentIds).pipe(
-          Effect.flatMap((claimed) =>
-            Result.isFailure(claimed)
-              ? Effect.succeed(claimed.failure)
-              : submitted(submit(claimed.success), requestId)
-          ),
+        Effect.gen(function* () {
+          const refusal = launchRefusalOf(yield* readThread(threadId));
+
+          if (Option.isSome(refusal)) {
+            return refusal.value;
+          }
+
+          const claimed = yield* claimAll(threadId, requestId, attachmentIds);
+
+          return Result.isFailure(claimed)
+            ? claimed.failure
+            : yield* unlessLaunchFails(
+                threadId,
+                submitted(submit(claimed.success), requestId)
+              );
+        }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("could not claim attachments", cause).pipe(
               Effect.as(refuse(500, "submit_failed"))

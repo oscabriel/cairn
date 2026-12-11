@@ -583,6 +583,7 @@ const FINAL_TURN_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "thread_busy",
   "thread_archived",
   "nothing_to_continue",
+  "launch_failed",
 ]);
 
 export const isCatchingUp = (failure: SubmitFailed): boolean =>

@@ -378,6 +378,7 @@ describe("data kept before a stop named who asked for it", () => {
       workspace: worktree,
       outcome: "stopped" as const,
       errorClass: Option.none(),
+      errorDetail: Option.none(),
       title: Option.none(),
       doneWhen: Option.none(),
       requestId: RequestId.make("settle:child-1:r-1"),

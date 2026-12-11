@@ -1,3 +1,4 @@
+import { couldNotStart } from "@cairn/domain/aggregates/Thread";
 import type {
   ApprovalKind,
   Budget,
@@ -140,6 +141,11 @@ const RUN_FAILURE_TEXT: Readonly<Record<RunFailureClass, string>> = {
 export const runFailureText = (failure: RunFailureClass): string =>
   RUN_FAILURE_TEXT[failure];
 
+export const launchFailureText = (failure: RunFailureClass): string =>
+  failure === "unknown"
+    ? "The brain could not prepare this thread's folder or open its conversation. Its log has the reason."
+    : runFailureText(failure);
+
 const RESET_MONTHS: ReadonlyArray<string> = [
   "Jan",
   "Feb",
@@ -274,6 +280,7 @@ export const NO_SETTINGS_CHANGE = {
 export interface ThreadStateInput {
   readonly activity: RunActivity;
   readonly failure: Option.Option<RunFailureClass>;
+  readonly couldNotStart: boolean;
   readonly requestKinds: ReadonlyArray<ApprovalKind>;
   readonly liveChildren: number;
   readonly unseen: boolean;
@@ -300,6 +307,10 @@ const requestWord = (
 };
 
 const restingWord = (input: ThreadStateInput): ThreadStateWord => {
+  if (input.activity === "failed" && input.couldNotStart) {
+    return { word: "Could not start", tone: "failed" };
+  }
+
   if (input.activity === "failed") {
     return Option.contains(input.failure, "usage_limit")
       ? { word: "Limited", tone: "failed" }
@@ -330,6 +341,7 @@ export const describeThreadRow = (row: ThreadRow): ThreadStateWord =>
   describeThreadState({
     activity: row.run.activity,
     failure: row.run.errorClass,
+    couldNotStart: couldNotStart(row.threadId, row.run),
     requestKinds: row.requestKinds,
     liveChildren: row.liveChildren,
     unseen: row.unseen,

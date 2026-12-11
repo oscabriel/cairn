@@ -1,3 +1,4 @@
+import { couldNotStart } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import {
   HTML_RENDER_COLUMN_WIDTH,
@@ -430,6 +431,7 @@ const childrenOf = (detail: ThreadDetail): ReadonlyArray<SubagentChild> =>
     const state = describeThreadState({
       activity: child.thread.run.activity,
       failure: child.thread.run.errorClass,
+      couldNotStart: couldNotStart(child.threadId, child.thread.run),
       requestKinds: detail.descendantRequests
         .filter(
           (line) =>

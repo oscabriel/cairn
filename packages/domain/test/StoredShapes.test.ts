@@ -197,12 +197,16 @@ describe("data kept before subagent briefs and the wake guard", () => {
         workspace: worktree,
         outcome: "completed" as const,
         errorClass: Option.none(),
+        errorDetail: Option.some(
+          "The worktree setup script exited with code 1."
+        ),
         title: Option.some("Investigate"),
         doneWhen: Option.some("pnpm test"),
         requestId: RequestId.make("settle:child-1:r-1"),
         parentStop: Option.none(),
       };
       const launch = {
+        threadId: Option.some(T1),
         projectId: P1,
         lineage: Option.none(),
         origin: Option.none(),
@@ -219,16 +223,23 @@ describe("data kept before subagent briefs and the wake guard", () => {
           "doneWhen",
         ]),
         yield* readsAsKeptBefore(Schema.Struct(SettleSubagentInput), settle, [
+          "errorDetail",
           "title",
           "doneWhen",
         ]),
         yield* readsAsKeptBefore(Schema.Struct(LaunchThreadInput), launch, [
+          "threadId",
           "origin",
         ]),
       ]).toStrictEqual([
         { ...start, ...none },
-        { ...settle, title: Option.none(), doneWhen: Option.none() },
-        launch,
+        {
+          ...settle,
+          errorDetail: Option.none(),
+          title: Option.none(),
+          doneWhen: Option.none(),
+        },
+        { ...launch, threadId: Option.none() },
       ]);
     })
   );

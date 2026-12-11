@@ -71,6 +71,7 @@ const minutesAfter = (minutes: number) => DateTime.add(AT, { minutes });
 const quiet: ThreadStateInput = {
   activity: "idle",
   failure: Option.none(),
+  couldNotStart: false,
   requestKinds: [],
   liveChildren: 0,
   unseen: false,

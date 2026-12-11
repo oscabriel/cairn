@@ -22,6 +22,11 @@ export class ThreadIndexView extends Domain.View(
           ...envelope,
           id: source.id,
         }),
+      LaunchRetried: (thread, event, { envelope, source }) =>
+        evolveThread.LaunchRetried(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
       ThreadRenamed: (thread, event, { envelope, source }) =>
         evolveThread.ThreadRenamed(thread, event, {
           ...envelope,

@@ -154,6 +154,8 @@ export class ThreadLaunched extends Domain.Event("ThreadLaunched", {
   workspace: Workspace,
 }) {}
 
+export class LaunchRetried extends Domain.Event("LaunchRetried", {}) {}
+
 export class ThreadRenamed extends Domain.Event("ThreadRenamed", {
   title: Title,
 }) {}
@@ -271,6 +273,20 @@ export class SubagentAlreadySpawned extends Domain.Rejection(
   { httpApiStatus: 409 }
 ) {}
 
+export const CannotRetryLaunchReason = Schema.Literals([
+  "launched",
+  "not_failed",
+  "subagent",
+]);
+
+export type CannotRetryLaunchReason = typeof CannotRetryLaunchReason.Type;
+
+export class CannotRetryLaunch extends Domain.Rejection(
+  "CannotRetryLaunch",
+  { threadId: ThreadId, reason: CannotRetryLaunchReason },
+  { httpApiStatus: 409 }
+) {}
+
 export class AutoWakeLimitReached extends Domain.Rejection(
   "AutoWakeLimitReached",
   { threadId: ThreadId, window: AutoWakeWindow },
@@ -301,6 +317,13 @@ export class MarkLaunched extends Domain.Command("MarkLaunched", {
   input: { threadId: ThreadId, workspace: Workspace },
   events: [ThreadLaunched],
   rejects: [ThreadNotFound, ThreadArchivedError],
+}) {}
+
+export class RetryLaunch extends Domain.Command("RetryLaunch", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId },
+  events: [LaunchRetried],
+  rejects: [ThreadNotFound, ThreadArchivedError, CannotRetryLaunch, Forbidden],
 }) {}
 
 export class RenameThread extends Domain.Command("RenameThread", {
@@ -485,6 +508,48 @@ export const launchStopped = (thread: ThreadRecord): boolean =>
   thread.run.activity === "stopped" ||
   thread.run.activity === "failed";
 
+export const launchRunId = (threadId: ThreadId): RunId => RunId.make(threadId);
+
+export const couldNotStart = (threadId: ThreadId, run: RunState): boolean =>
+  run.activity === "failed" &&
+  Option.contains(run.runId, launchRunId(threadId));
+
+export const launchRetryProblem = (
+  thread: ThreadRecord
+): Option.Option<CannotRetryLaunchReason> => {
+  if (thread.launched) {
+    return Option.some("launched");
+  }
+
+  if (thread.run.activity !== "failed") {
+    return Option.some("not_failed");
+  }
+
+  return Option.exists(
+    thread.lineage,
+    (lineage) => lineage.relation === "subagent"
+  )
+    ? Option.some("subagent")
+    : Option.none();
+};
+
+export const canRetryLaunch = (thread: ThreadRecord): boolean =>
+  !thread.archived && Option.isNone(launchRetryProblem(thread));
+
+const retriedLaunch = (thread: ThreadRecord): ThreadRecord => ({
+  ...thread,
+  stopRequested: false,
+  stop: Option.none(),
+  run: {
+    activity: "preparing",
+    runId: Option.none(),
+    errorClass: Option.none(),
+    errorDetail: Option.none(),
+    startedAt: Option.none(),
+    endedAt: Option.none(),
+  },
+});
+
 export const preparedWorkspace = (
   requested: Workspace,
   prepared: Workspace
@@ -665,6 +730,7 @@ export class Thread extends Domain.Aggregate(
     commands: [
       RequestLaunch,
       MarkLaunched,
+      RetryLaunch,
       RenameThread,
       SetModel,
       SetPermissions,
@@ -730,6 +796,24 @@ export class Thread extends Domain.Aggregate(
               }),
             ];
       },
+      RetryLaunch: Effect.fn("Thread.RetryLaunch")(function* (thread, command) {
+        const live = liveThread(thread, command.threadId);
+
+        if (live._tag !== "Thread") {
+          return yield* live;
+        }
+
+        yield* commandThreadFrom(live.origin);
+
+        const problem = launchRetryProblem(live);
+
+        return Option.isSome(problem)
+          ? yield* new CannotRetryLaunch({
+              threadId: command.threadId,
+              reason: problem.value,
+            })
+          : [new LaunchRetried({})];
+      }),
       RenameThread: Effect.fn("Thread.RenameThread")(
         function* (thread, command) {
           const live = liveThread(thread, command.threadId);
@@ -899,6 +983,10 @@ export class Thread extends Domain.Aggregate(
                   ? { ...thread.run, activity: "idle" as const }
                   : thread.run,
             }
+          : thread,
+      LaunchRetried: (thread) =>
+        thread._tag === "Thread" && !thread.launched
+          ? retriedLaunch(thread)
           : thread,
       ThreadRenamed: (thread, event) =>
         thread._tag === "Thread"

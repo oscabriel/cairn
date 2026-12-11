@@ -27,6 +27,7 @@ import {
 import type { NoteDelivery } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import {
+  DisplayText,
   DoneWhenCommand,
   OptionFromAbsentOrNull,
   PeerOrigin,
@@ -59,6 +60,7 @@ export const SettleSubagentInput = {
   workspace: Workspace,
   outcome: RunOutcome,
   errorClass: Schema.OptionFromNullOr(RunFailureClass),
+  errorDetail: OptionFromAbsentOrNull(DisplayText),
   title: OptionFromAbsentOrNull(Title),
   doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   requestId: RequestId,
@@ -74,7 +76,7 @@ export class SettleSubagent extends Domain.Saga(
   { key: SettlementKey, input: SettleSubagentInput },
   {
     description:
-      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported, and hand the parent its settlement as a note, with a wake unless the parent's wakes are held or its run stopped or failed, the parent stopped the child itself, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
+      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported, and hand the parent its settlement as a note, with the run's recorded detail when the conversation reported none (a launch that failed before its conversation opened), with a wake unless the parent's wakes are held or its run stopped or failed, the parent stopped the child itself, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
   }
 ) {}
 
@@ -258,7 +260,10 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
           title: payload.title,
           workspace: Option.some(payload.workspace),
           summary: outcome.summary,
-          errorDetail: outcome.errorDetail,
+          errorDetail: Option.orElse(
+            outcome.errorDetail,
+            () => payload.errorDetail
+          ),
           wakesPaused: wanted && !counted,
           parentStop: payload.parentStop,
         },
@@ -305,6 +310,7 @@ export const SettleSubagentOnRunSettledLive =
             workspace: state.workspace,
             outcome: event.outcome,
             errorClass: event.errorClass,
+            errorDetail: event.errorDetail,
             title: state.title,
             doneWhen: state.doneWhen,
             requestId: RequestId.make(`settle:${source.id}:${event.runId}`),

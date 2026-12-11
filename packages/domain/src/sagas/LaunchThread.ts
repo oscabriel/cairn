@@ -8,7 +8,12 @@ import {
   projectTitleOf,
 } from "../aggregates/Project.ts";
 import { Settings } from "../aggregates/Settings.ts";
-import { LaunchRequested, MarkLaunched, Thread } from "../aggregates/Thread.ts";
+import {
+  LaunchRequested,
+  LaunchRetried,
+  MarkLaunched,
+  Thread,
+} from "../aggregates/Thread.ts";
 import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "../Ids.ts";
 import {
   HarnessFailed,
@@ -25,17 +30,33 @@ import {
   Permissions,
   ThreadLineage,
   threadRoleOf,
+  TrimmedNonEmptyString,
   withAllowedTools,
   Workspace,
 } from "../Types.ts";
+import type { PeerOrigin } from "../Types.ts";
 import {
   launchStillWanted,
   recordLaunchFailure,
   recordLaunchStopped,
 } from "./LaunchFailure.ts";
+import type { LaunchFailure } from "./LaunchFailure.ts";
 import { isSubagentLaunch } from "./StartSubagent.ts";
 
+export const LaunchKey = TrimmedNonEmptyString.pipe(Schema.brand("LaunchKey"));
+
+export type LaunchKey = typeof LaunchKey.Type;
+
+export const firstLaunchKeyOf = (threadId: ThreadId): LaunchKey =>
+  LaunchKey.make(threadId);
+
+export const retriedLaunchKeyOf = (
+  threadId: ThreadId,
+  retry: { readonly seq: number }
+): LaunchKey => LaunchKey.make(`${threadId}:retry:${String(retry.seq)}`);
+
 export const LaunchThreadInput = {
+  threadId: OptionFromAbsentOrNull(ThreadId),
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
   origin: OptionFromAbsentOrNull(BrainId),
@@ -47,16 +68,43 @@ export const LaunchThreadInput = {
 
 export type LaunchThreadPayload = Schema.Struct.Type<
   typeof LaunchThreadInput
-> & { readonly key: ThreadId };
+> & { readonly key: LaunchKey };
+
+export const launchedThreadOf = (payload: LaunchThreadPayload): ThreadId =>
+  Option.getOrElse(payload.threadId, () => ThreadId.make(payload.key));
 
 export class LaunchThread extends Domain.Saga(
   "LaunchThread",
-  { key: ThreadId, input: LaunchThreadInput },
+  { key: LaunchKey, input: LaunchThreadInput },
   {
     description:
-      "Launch a thread that is not a subagent: prepare its workspace, open its conversation (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run.",
+      "Launch a thread that is not a subagent, once for its launch and once more for each retry of a launch that failed: prepare its workspace, open its conversation (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run, with the end of a failed worktree setup's output as its detail.",
   }
 ) {}
+
+interface LaunchedThread {
+  readonly projectId: ProjectId;
+  readonly lineage: Option.Option<ThreadLineage>;
+  readonly origin: PeerOrigin;
+  readonly model: Option.Option<ModelSpec>;
+  readonly workspace: Workspace;
+  readonly permissions: Permissions;
+}
+
+const launchInputOf = (
+  threadId: ThreadId,
+  thread: LaunchedThread,
+  requestId: RequestId
+) => ({
+  threadId: Option.some(threadId),
+  projectId: thread.projectId,
+  lineage: thread.lineage,
+  origin: thread.origin,
+  model: thread.model,
+  workspace: thread.workspace,
+  permissions: thread.permissions,
+  requestId,
+});
 
 export const LaunchThreadLive = LaunchThread.toLayer(
   Effect.gen(function* () {
@@ -68,15 +116,12 @@ export const LaunchThreadLive = LaunchThread.toLayer(
     const recordFailure = recordLaunchFailure(threads);
     const recordStopped = recordLaunchStopped(threads);
 
-    const compensate = (
-      threadId: ThreadId,
-      errorClass: HarnessFailed["failureClass"]
-    ) =>
+    const compensate = (threadId: ThreadId, failure: LaunchFailure) =>
       Activity.make({
         name: "compensate-launch",
         execute: Effect.gen(function* () {
           yield* workspaces.release(threadId);
-          yield* recordFailure(threadId, errorClass);
+          yield* recordFailure(threadId, failure);
         }),
       });
 
@@ -89,21 +134,21 @@ export const LaunchThreadLive = LaunchThread.toLayer(
         }),
       });
 
-    const launch = (payload: LaunchThreadPayload) =>
+    const launch = (threadId: ThreadId, payload: LaunchThreadPayload) =>
       Effect.gen(function* () {
         const workspace = yield* Activity.make({
           name: "prepare-workspace",
           success: Workspace,
           error: WorkspaceFailed,
           execute: workspaces.prepare({
-            threadId: payload.key,
+            threadId,
             projectId: payload.projectId,
             workspace: payload.workspace,
           }),
         });
 
-        if (!(yield* launchStillWanted(threads, payload.key, "open"))) {
-          yield* abandon(payload.key);
+        if (!(yield* launchStillWanted(threads, threadId, "open"))) {
+          yield* abandon(threadId);
           return;
         }
 
@@ -115,7 +160,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
             const standing = yield* settings.get(BRAIN_KEY);
 
             yield* harness.open({
-              threadId: payload.key,
+              threadId,
               projectId: payload.projectId,
               lineage: payload.lineage,
               role: threadRoleOf(payload.lineage, isScratchProject(project)),
@@ -134,23 +179,21 @@ export const LaunchThreadLive = LaunchThread.toLayer(
         });
         yield* Activity.make({
           name: "mark-launched",
-          execute: threads
-            .send(new MarkLaunched({ threadId: payload.key, workspace }))
-            .pipe(
-              Effect.asVoid,
-              Effect.catchTags({
-                ThreadNotFound: skipBecause("thread launch not marked"),
-                ThreadArchivedError: skipBecause("thread launch not marked"),
-              })
-            ),
+          execute: threads.send(new MarkLaunched({ threadId, workspace })).pipe(
+            Effect.asVoid,
+            Effect.catchTags({
+              ThreadNotFound: skipBecause("thread launch not marked"),
+              ThreadArchivedError: skipBecause("thread launch not marked"),
+            })
+          ),
         });
 
         if (Option.isNone(payload.lineage)) {
           return;
         }
 
-        if (!(yield* launchStillWanted(threads, payload.key, "submit"))) {
-          yield* abandon(payload.key);
+        if (!(yield* launchStillWanted(threads, threadId, "submit"))) {
+          yield* abandon(threadId);
           return;
         }
 
@@ -158,7 +201,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
           name: "submit-first-turn",
           error: HarnessFailed,
           execute: harness.submitTurn({
-            threadId: payload.key,
+            threadId,
             requestId: payload.requestId,
             kind: "initial",
             inputKind: "brain",
@@ -171,10 +214,20 @@ export const LaunchThreadLive = LaunchThread.toLayer(
     return Effect.fn("LaunchThread.run")(function* (
       payload: LaunchThreadPayload
     ) {
-      yield* launch(payload).pipe(
+      const threadId = launchedThreadOf(payload);
+
+      yield* launch(threadId, payload).pipe(
         Effect.catchTags({
-          WorkspaceFailed: () => compensate(payload.key, "unknown"),
-          HarnessFailed: (error) => compensate(payload.key, error.failureClass),
+          WorkspaceFailed: (error) =>
+            compensate(threadId, {
+              errorClass: "unknown",
+              errorDetail: error.detail,
+            }),
+          HarnessFailed: (error) =>
+            compensate(threadId, {
+              errorClass: error.failureClass,
+              errorDetail: Option.none(),
+            }),
         })
       );
     });
@@ -183,32 +236,43 @@ export const LaunchThreadLive = LaunchThread.toLayer(
 
 export class LaunchThreadOnLaunch extends Domain.Policy(
   "LaunchThreadOnLaunch",
-  { from: Thread, on: [LaunchRequested] },
+  { from: Thread, on: [LaunchRequested, LaunchRetried] },
   {
     description:
-      "Start the LaunchThread saga for every launch that is not a subagent's; StartSubagentOnLaunch takes the subagents.",
+      "Start the LaunchThread saga for every launch that is not a subagent's, and again under a new key for each retry, from the thread's record as it stands, so a retry opens on the model, workspace and permissions the thread has now; StartSubagentOnLaunch takes the subagents.",
   }
 ) {}
 
 export const LaunchThreadOnLaunchLive = LaunchThreadOnLaunch.toLayer(
   Effect.gen(function* () {
     const launches = yield* LaunchThread;
+    const threads = yield* Thread;
 
     return Effect.fn("LaunchThreadOnLaunch.handle")(function* ({
       source,
       event,
       envelope,
     }) {
-      if (!isSubagentLaunch(event.lineage)) {
-        yield* launches.start(source, {
-          projectId: event.projectId,
-          lineage: event.lineage,
-          origin: event.origin,
-          model: event.model,
-          workspace: event.workspace,
-          permissions: event.permissions,
-          requestId: requestIdOf(envelope, "first-turn"),
-        });
+      const requestId = requestIdOf(envelope, "first-turn");
+
+      if (event._tag === "LaunchRequested") {
+        if (!isSubagentLaunch(event.lineage)) {
+          yield* launches.start(
+            firstLaunchKeyOf(source.id),
+            launchInputOf(source.id, event, requestId)
+          );
+        }
+
+        return;
+      }
+
+      const thread = yield* threads.get(source).pipe(Effect.orDie);
+
+      if (thread._tag === "Thread" && !isSubagentLaunch(thread.lineage)) {
+        yield* launches.start(
+          retriedLaunchKeyOf(source.id, envelope),
+          launchInputOf(source.id, thread, requestId)
+        );
       }
     });
   })

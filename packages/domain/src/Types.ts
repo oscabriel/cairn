@@ -560,6 +560,7 @@ export const ApprovalKind = Schema.Literals([
   "workflow_launch",
   "budget_raise",
   "goal_criteria",
+  "secret_request",
 ]);
 
 export type ApprovalKind = typeof ApprovalKind.Type;
@@ -611,6 +612,17 @@ export const GoalCriteriaPayload = Schema.TaggedStruct("goal_criteria", {
   criteria: Schema.NonEmptyArray(CriterionSpec).check(Schema.isMaxLength(32)),
 });
 
+export const SECRET_VALUE_MAX_LENGTH = 16_384;
+
+export const SecretLabel = TrimmedNonEmptyString.check(Schema.isMaxLength(120));
+
+export const SecretRequestPayload = Schema.TaggedStruct("secret_request", {
+  label: SecretLabel,
+  reason: DisplayText,
+});
+
+export type SecretRequestPayload = typeof SecretRequestPayload.Type;
+
 export const ApprovalPayload = Schema.Union([
   ToolGatePayload,
   SubagentBriefPayload,
@@ -618,6 +630,7 @@ export const ApprovalPayload = Schema.Union([
   WorkflowLaunchPayload,
   BudgetRaisePayload,
   GoalCriteriaPayload,
+  SecretRequestPayload,
 ]);
 
 export type ApprovalPayload = typeof ApprovalPayload.Type;
@@ -692,6 +705,14 @@ export const GoalCriteriaAnswer = Schema.TaggedStruct("goal_criteria", {
   note: Note,
 });
 
+export const SecretDecision = Schema.Literals(["provided", "declined"]);
+
+export type SecretDecision = typeof SecretDecision.Type;
+
+export const SecretRequestAnswer = Schema.TaggedStruct("secret_request", {
+  decision: SecretDecision,
+});
+
 export const ApprovalAnswer = Schema.Union([
   ToolGateAnswer,
   SubagentBriefAnswer,
@@ -699,6 +720,7 @@ export const ApprovalAnswer = Schema.Union([
   WorkflowLaunchAnswer,
   BudgetRaiseAnswer,
   GoalCriteriaAnswer,
+  SecretRequestAnswer,
 ]);
 
 export type ApprovalAnswer = typeof ApprovalAnswer.Type;

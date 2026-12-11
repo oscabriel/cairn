@@ -6,6 +6,7 @@ import { Query } from "effect/ui";
 
 import type { BrainTarget } from "./BrainHttp.ts";
 import { OptimisticSettings } from "./OptimisticSettings.ts";
+import { ProvideSecret } from "./SecretCommands.ts";
 import { TicketWebSocket } from "./TicketWebSocket.ts";
 import type { TicketRefused } from "./TicketWebSocket.ts";
 
@@ -55,7 +56,7 @@ export const mountBrainUi = (
   target: BrainTarget,
   onRefused: TicketRefused = () => Effect.void
 ) =>
-  CairnUi.layer.pipe(
+  Layer.merge(CairnUi.layer, ProvideSecret.layerFor(target)).pipe(
     Layer.provide(
       Layer.succeed(DomainEffectUI.CommandHeaders, {
         get: () => Effect.succeed(authorizationOf(target)),

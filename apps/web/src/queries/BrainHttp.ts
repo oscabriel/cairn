@@ -1,4 +1,4 @@
-import type { AttachmentId, ThreadId } from "@cairn/domain/Ids";
+import type { ApprovalId, AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { Redacted } from "effect";
 import {
@@ -86,6 +86,7 @@ export const BrainOperation = Schema.Literals([
   "readFile",
   "listDirectory",
   "searchPaths",
+  "provideSecret",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -117,6 +118,14 @@ export class AttachmentsUnavailable extends Schema.TaggedError<AttachmentsUnavai
   { attachments: Schema.Array(UnavailableAttachment) }
 ) {}
 
+export const ProvideSecretRequest = Schema.Struct({
+  value: Schema.RedactedFromValue(Schema.String),
+});
+
+export const SecretProvided = Schema.Struct({ provided: Schema.Literal(true) });
+
+export type SecretProvided = typeof SecretProvided.Type;
+
 export interface HistoryPage {
   readonly beforeOffset: Option.Option<number>;
   readonly limit: Option.Option<number>;
@@ -147,6 +156,9 @@ const urlOf = (target: BrainTarget, path: string): string =>
 
 const threadPath = (threadId: ThreadId, action: string): string =>
   `/api/threads/${encodeURIComponent(threadId)}/${action}`;
+
+export const secretPath = (threadId: ThreadId, approvalId: ApprovalId) =>
+  threadPath(threadId, `secrets/${encodeURIComponent(approvalId)}`);
 
 export interface TranscriptImageRef {
   readonly entryId: number;
@@ -360,6 +372,12 @@ export class BrainHttp extends Context.Service<
       threadId: ThreadId,
       image: TranscriptImageRef
     ): Effect.Effect<TranscriptImage, BrainRequestFailed>;
+    provideSecret(
+      target: BrainTarget,
+      threadId: ThreadId,
+      approvalId: ApprovalId,
+      value: Redacted.Redacted
+    ): Effect.Effect<SecretProvided, BrainRequestFailed>;
   }
 >()("cairn/web/queries/BrainHttp") {
   static readonly layerNoDeps = Layer.effect(
@@ -739,6 +757,16 @@ export class BrainHttp extends Context.Service<
               target,
               pathSearchPath(scope, query, limit),
               PathSearchResult
+            )
+        ),
+        provideSecret: Effect.fn("BrainHttp.provideSecret")(
+          (target, threadId, approvalId, value) =>
+            post(
+              "provideSecret",
+              target,
+              secretPath(threadId, approvalId),
+              { schema: ProvideSecretRequest, value: { value } },
+              SecretProvided
             )
         ),
         fetchTranscriptHistory: Effect.fn("BrainHttp.fetchTranscriptHistory")(

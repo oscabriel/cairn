@@ -3,7 +3,12 @@ import type {
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
 } from "@cairn/domain/Ports";
-import { DisplayText, LaunchDecision, ToolName } from "@cairn/domain/Types";
+import {
+  DisplayText,
+  LaunchDecision,
+  SecretLabel,
+  ToolName,
+} from "@cairn/domain/Types";
 import type { ToolGateDecision } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -123,6 +128,15 @@ export const UserQuestionRequest = Schema.Struct({
 
 export type UserQuestionRequest = typeof UserQuestionRequest.Type;
 
+export const UserSecretRequest = Schema.Struct({
+  approvalId: ApprovalId,
+  threadId: ThreadId,
+  label: SecretLabel,
+  reason: DisplayText,
+});
+
+export type UserSecretRequest = typeof UserSecretRequest.Type;
+
 export class ApprovalRequestFailed extends Schema.TaggedError<ApprovalRequestFailed>()(
   "ApprovalRequestFailed",
   {
@@ -140,6 +154,9 @@ export class ApprovalRequester extends Context.Service<
     ): Effect.Effect<void, ApprovalRequestFailed>;
     askUser(
       request: UserQuestionRequest
+    ): Effect.Effect<void, ApprovalRequestFailed>;
+    askSecret(
+      request: UserSecretRequest
     ): Effect.Effect<void, ApprovalRequestFailed>;
   }
 >()("cairn/harness/tools/ApprovalGate/ApprovalRequester") {}
@@ -413,6 +430,12 @@ export const signalValueOf = (
             : "decline",
         note: Option.getOrNull(signal.answer.note),
         launch: decision,
+      });
+    }
+    case "secret_request": {
+      return Option.some({
+        decision: signal.answer.decision === "provided" ? "answer" : "decline",
+        note: null,
       });
     }
     case "subagent_brief":

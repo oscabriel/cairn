@@ -1,7 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import { Effect, Option, Schema } from "effect";
 
-import { AuthMiddleware, Forbidden } from "../Auth.ts";
+import { AuthMiddleware, CurrentActor, Forbidden } from "../Auth.ts";
 import { commandThreadFrom, deciderFor } from "../CommandAccess.ts";
 import { ApprovalId, ThreadId } from "../Ids.ts";
 import {
@@ -128,6 +128,8 @@ export const InvalidDecisionReason = Schema.Literals([
   "needs_decision",
   "stale_budget",
   "once_only",
+  "user_only",
+  "secret_through_brain",
 ]);
 
 export type InvalidDecisionReason = typeof InvalidDecisionReason.Type;
@@ -196,6 +198,14 @@ export class TimeOutQuestion extends Domain.Command("TimeOutQuestion", {
   events: [ApprovalEscalated],
 }) {}
 
+const refusedRoute = (command: RequestApproval): boolean =>
+  command.route === "parent" &&
+  (Option.isNone(command.parentThreadId) ||
+    command.payload._tag === "secret_request");
+
+export const providesSecret = (answer: ApprovalAnswer): boolean =>
+  answer._tag === "secret_request" && answer.decision === "provided";
+
 const questionHeldByParent = (approval: RequestedApproval): boolean =>
   approval.status === "pending" &&
   approval.kind === "question" &&
@@ -254,6 +264,10 @@ export const answerProblem = (
     return Option.some("budget_without_go");
   }
 
+  if (approval.kind === "secret_request" && decider._tag !== "User") {
+    return Option.some("user_only");
+  }
+
   return deciderOffRoute(approval, decider)
     ? Option.some("route_mismatch")
     : Option.none();
@@ -308,6 +322,10 @@ export class Approval extends Domain.Aggregate(
         approval._tag === "Absent" ||
         approval.status !== "answered" ||
         (Option.isSome(approval.answer) && Option.isSome(approval.decider)),
+      SecretRequestStaysWithUser: (approval) =>
+        approval._tag === "Absent" ||
+        approval.kind !== "secret_request" ||
+        approval.route === "user",
     },
     commands: [
       RequestApproval,
@@ -324,8 +342,7 @@ export class Approval extends Domain.Aggregate(
           return new ApprovalExists({ approvalId: command.approvalId });
         }
 
-        return command.route === "parent" &&
-          Option.isNone(command.parentThreadId)
+        return refusedRoute(command)
           ? new InvalidRoute({ approvalId: command.approvalId })
           : [
               new ApprovalRequested({
@@ -366,6 +383,14 @@ export class Approval extends Domain.Aggregate(
           yield* commandThreadFrom(pending.origin);
 
           const decider = yield* deciderFor(command.decider);
+          const actor = yield* CurrentActor;
+
+          if (providesSecret(command.answer) && actor._tag !== "System") {
+            return yield* new InvalidDecision({
+              approvalId: command.approvalId,
+              reason: "secret_through_brain",
+            });
+          }
 
           if (answerNeedsDecision(command.answer)) {
             return yield* new InvalidDecision({
@@ -469,6 +494,6 @@ export class Approval extends Domain.Aggregate(
   },
   {
     description:
-      "One durable decision waiting on the user or a parent thread: a tool gate, brief, question, workflow launch, budget raise or criteria proposal.",
+      "One durable decision waiting on the user or a parent thread: a tool gate, brief, question, workflow launch, budget raise, criteria proposal or secret request.",
   }
 ) {}

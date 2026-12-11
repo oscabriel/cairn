@@ -10,6 +10,7 @@ import {
 import type {
   ToolApprovalRequest,
   UserQuestionRequest,
+  UserSecretRequest,
 } from "@cairn/harness/tools/ApprovalGate";
 import { Effect, Layer, Option } from "effect";
 
@@ -124,6 +125,27 @@ export const ApprovalRequesterLive = Layer.effect(
       );
     });
 
-    return ApprovalRequester.of({ request, askUser });
+    const askSecret = Effect.fn("ApprovalRequester.askSecret")(function* (
+      secret: UserSecretRequest
+    ) {
+      yield* askTheUser({
+        approvalId: secret.approvalId,
+        threadId: secret.threadId,
+        payload: {
+          _tag: "secret_request",
+          label: secret.label,
+          reason: secret.reason,
+        },
+      });
+      yield* Effect.logInfo("user.secret_requested").pipe(
+        Effect.annotateLogs({
+          event: "secret.requested",
+          threadId: secret.threadId,
+          approvalId: secret.approvalId,
+        })
+      );
+    });
+
+    return ApprovalRequester.of({ request, askUser, askSecret });
   })
 );

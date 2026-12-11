@@ -29,6 +29,7 @@ const KIND_WORD: Readonly<Record<ApprovalKind, string>> = {
   workflow_launch: "Workflow launch",
   budget_raise: "Budget raise",
   goal_criteria: "Goal",
+  secret_request: "Secret",
 };
 
 const CANCEL_WORD: Readonly<Record<CancelReason, string>> = {
@@ -49,6 +50,7 @@ const subjectOf = (approval: RequestedApproval): string =>
         : `A workflow of ${String(shown.nodeCount)} nodes`,
     budget_raise: (shown) => `To ${budgetText(shown.to)}`,
     goal_criteria: (shown) => shown.objective,
+    secret_request: (shown) => shown.label,
   });
 
 interface AnswerWords {
@@ -96,10 +98,14 @@ const answerWords = (answer: ApprovalAnswer): AnswerWords =>
       decision === "accept" ? accepted("Raised") : declined,
     goal_criteria: ({ decision }) =>
       decision === "accept" ? accepted("Accepted") : declined,
+    secret_request: ({ decision }) =>
+      decision === "provided" ? accepted("Secret provided") : declined,
   });
 
 const noteOf = (answer: ApprovalAnswer): Option.Option<string> =>
-  answer._tag === "question" ? Option.none() : answer.note;
+  answer._tag === "question" || answer._tag === "secret_request"
+    ? Option.none()
+    : answer.note;
 
 export const deciderWords = (decider: Decider): string =>
   Match.valueTags(decider, {

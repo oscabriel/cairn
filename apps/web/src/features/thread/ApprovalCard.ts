@@ -8,7 +8,7 @@ import {
   toolGateOffers,
 } from "@cairn/domain/Types";
 import type { Budget, DisplayText } from "@cairn/domain/Types";
-import { Match, Option, Schema } from "effect";
+import { Match, Option, Redacted, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -19,9 +19,11 @@ import { Chip } from "../../kit/Chip.ts";
 import { fieldDefaults, TextField } from "../../kit/Field.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
+import { ProvideSecret } from "../../queries/SecretCommands.ts";
 import type { CommandFailure } from "../Describe.ts";
 import {
   budgetText,
+  callFailureText,
   commandFailureText,
   dollarsOfMicros,
   microsOfDollars,
@@ -43,6 +45,9 @@ export const ApprovalCardMessage = UiSchema.TaggedEnum({
   ClickedLaunch: { decision: LaunchDecision },
   ClickedBudgetRaise: { decision: AcceptDecision },
   ClickedGoalCriteria: { decision: AcceptDecision },
+  UpdatedSecret: { value: Schema.Redacted(Schema.String) },
+  ClickedProvideSecret: {},
+  ClickedDeclineSecret: {},
   SucceededAnswer: {},
   FailedAnswer: { reason: Schema.String },
 });
@@ -65,6 +70,7 @@ export const ApprovalCardModel = Schema.Struct({
   note: Schema.String,
   answer: Schema.String,
   budget: Schema.String,
+  secret: Schema.Redacted(Schema.String),
   error: Schema.Option(Schema.String),
 });
 
@@ -107,7 +113,13 @@ const TITLE: Readonly<Record<RequestedApproval["kind"], string>> = {
   workflow_launch: "Launch a workflow?",
   budget_raise: "Raise the budget?",
   goal_criteria: "Agree on the goal?",
+  secret_request: "A secret for the agent",
 };
+
+const NO_SECRET = Redacted.make("");
+
+export const SECRET_HINT =
+  "It goes to a file only the agent's commands read, and never into the chat.";
 
 const heldByParent = (approval: RequestedApproval): boolean =>
   approval.kind === "question" && approval.route === "parent";
@@ -344,6 +356,49 @@ const handleGoalCriteria = ApprovalCardDef.update(
     )
 );
 
+const handleProvideSecret = ApprovalCardDef.update(
+  "ClickedProvideSecret",
+  ($) => {
+    const value = Redacted.value($.model.secret).trim();
+
+    if (value === "") {
+      return $.evolve({ error: Option.some("Enter the secret first.") });
+    }
+
+    return $.evolve({ secret: NO_SECRET, error: Option.none() }).run(
+      ProvideSecret.make({
+        threadId: $.props.threadId,
+        approvalId: $.props.approvalId,
+        value: Redacted.make(value),
+      }).pipe(
+        Command.match({
+          onSuccess: () => ApprovalCardMessage.SucceededAnswer(),
+          onFailure: (failure) =>
+            ApprovalCardMessage.FailedAnswer({
+              reason: callFailureText(failure),
+            }),
+        })
+      )
+    );
+  }
+);
+
+const handleDeclineSecret = ApprovalCardDef.update(
+  "ClickedDeclineSecret",
+  ($) =>
+    $.evolve({ secret: NO_SECRET, error: Option.none() }).run(
+      answered(
+        CairnUi.AnswerApproval.make({
+          input: {
+            approvalId: $.props.approvalId,
+            answer: { _tag: "secret_request", decision: "declined" },
+            ...NO_DECIDER,
+          },
+        })
+      )
+    )
+);
+
 const choice = (
   h: Html.H<ApprovalCardMessage>,
   label: string,
@@ -409,6 +464,7 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
     note: "",
     answer: "",
     budget: "",
+    secret: NO_SECRET,
     error: Option.none(),
   }),
   update: {
@@ -424,8 +480,11 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
     ClickedLaunch: handleLaunch,
     ClickedBudgetRaise: handleBudgetRaise,
     ClickedGoalCriteria: handleGoalCriteria,
+    UpdatedSecret: ($, { value }) => $.evolve({ secret: value }),
+    ClickedProvideSecret: handleProvideSecret,
+    ClickedDeclineSecret: handleDeclineSecret,
     SucceededAnswer: ($) =>
-      $.evolve({ note: "", answer: "", budget: "" }).emit(
+      $.evolve({ note: "", answer: "", budget: "", secret: NO_SECRET }).emit(
         ApprovalCardEvents.Answered({ approvalId: $.props.approvalId })
       ),
     FailedAnswer: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
@@ -440,6 +499,7 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
       h.isRunning(CairnUi.AnswerWorkflowLaunch) ||
       h.isRunning(CairnUi.AnswerBudgetRaise) ||
       h.isRunning(CairnUi.AnswerGoalCriteria) ||
+      h.isRunning(ProvideSecret) ||
       h.isRunning(MintId);
     const idle = { busy, disabled: false };
 
@@ -506,6 +566,23 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
             )
           ),
         noteField(h, model, "Note (optional)"),
+      ],
+      secret_request: (shown) => [
+        h.p.children(shown.reason),
+        TextField(h, {
+          ...fieldDefaults(
+            "secret",
+            shown.label,
+            Redacted.value(model.secret),
+            (value) =>
+              ApprovalCardMessage.UpdatedSecret({
+                value: Redacted.make(value),
+              })
+          ),
+          kind: "password",
+          isDisabled: busy,
+          hint: Option.some(SECRET_HINT),
+        }),
       ],
     });
 
@@ -629,6 +706,22 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
           ApprovalCardMessage.ClickedGoalCriteria({ decision: "accept" }),
           "primary",
           idle
+        ),
+      ],
+      secret_request: () => [
+        choice(
+          h,
+          "Decline",
+          ApprovalCardMessage.ClickedDeclineSecret(),
+          "danger",
+          idle
+        ),
+        choice(
+          h,
+          "Give secret",
+          ApprovalCardMessage.ClickedProvideSecret(),
+          "primary",
+          { busy, disabled: Redacted.value(model.secret).trim() === "" }
         ),
       ],
     });

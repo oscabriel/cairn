@@ -81,6 +81,10 @@ import {
   ScheduleTools,
 } from "../src/tools/ScheduleTools.ts";
 import {
+  SECRET_TOOLS_EXTENSION,
+  SecretTools,
+} from "../src/tools/SecretTools.ts";
+import {
   SUBAGENT_TOOLS_EXTENSION,
   SubagentOperations,
   SubagentsUnavailable,
@@ -214,6 +218,7 @@ export const recorder = Effect.map(
       ApprovalRequester.of({
         request: (approval) => Effect.asVoid(Queue.offer(requests, approval)),
         askUser: (question) => Effect.asVoid(Queue.offer(questions, question)),
+        askSecret: () => Effect.void,
       })
     ),
   })
@@ -291,6 +296,7 @@ export interface KitOptions {
   readonly subagents?: Layer.Layer<SubagentOperations>;
   readonly subagentTools?: Layer.Layer<SubagentTools>;
   readonly proposer?: Layer.Layer<WorkflowProposer>;
+  readonly secretTools?: Layer.Layer<SecretTools>;
 }
 
 const noSubagents = (operation: SubagentsUnavailable["operation"]) =>
@@ -344,6 +350,13 @@ export const unregisteredScheduleTools = Layer.succeed(
   ScheduleTools,
   ScheduleTools.of({
     extension: defineExtension({ name: SCHEDULE_TOOLS_EXTENSION, tools: [] }),
+  })
+);
+
+export const unregisteredSecretTools = Layer.succeed(
+  SecretTools,
+  SecretTools.of({
+    extension: defineExtension({ name: SECRET_TOOLS_EXTENSION, tools: [] }),
   })
 );
 
@@ -403,7 +416,8 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
       SubagentTools.layerNoDeps.pipe(
         Layer.provide(options.subagents ?? unavailableSubagents)
       ),
-    unregisteredScheduleTools
+    unregisteredScheduleTools,
+    options.secretTools ?? unregisteredSecretTools
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(

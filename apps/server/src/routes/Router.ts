@@ -32,6 +32,7 @@ import type { Request, Response, RouteEffect } from "./Http.ts";
 import { makePeerRoutes } from "./PeerRoutes.ts";
 import { makeProviderRoutes } from "./ProviderRoutes.ts";
 import { makePushRoutes } from "./PushRoutes.ts";
+import { makeSecretRoutes } from "./SecretRoutes.ts";
 import {
   HEALTH_PATH,
   isReserved,
@@ -99,6 +100,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,
     yield* makeTerminalRoutes,
+    yield* makeSecretRoutes,
     yield* makeFileRoutes,
     ...(yield* makeAttachmentRoutes),
     yield* makeStaticRoutes,

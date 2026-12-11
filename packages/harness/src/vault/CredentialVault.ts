@@ -1,11 +1,18 @@
 import path from "node:path";
 
-import { AccountId, BrainId, DeviceId } from "@cairn/domain/Ids";
+import {
+  AccountId,
+  ApprovalId,
+  BrainId,
+  DeviceId,
+  ThreadId,
+} from "@cairn/domain/Ids";
 import { KEY_PREFIX_MAX_LENGTH } from "@cairn/domain/Types";
 import type { KeyPrefix } from "@cairn/domain/Types";
 import { NodeServices } from "@effect/platform-node";
 import {
   Context,
+  DateTime,
   Effect,
   FileSystem,
   Layer,
@@ -74,12 +81,23 @@ export const VapidKeys = Schema.Struct({
 
 export type VapidKeys = typeof VapidKeys.Type;
 
+export const RequestedSecret = Schema.Struct({
+  threadId: ThreadId,
+  value: SecretString,
+  givenAt: Schema.DateTimeUtcFromMillis,
+});
+
+export type RequestedSecret = typeof RequestedSecret.Type;
+
 export const VaultContents = Schema.Struct({
   providers: Schema.Record(AccountId, ProviderSecret),
   devices: Schema.Record(DeviceId, DeviceSecret),
   peers: Schema.Record(BrainId, PeerSecret),
   executorGrant: Schema.OptionFromNullOr(ExecutorGrantSecret),
   vapidKeys: Schema.OptionFromNullOr(VapidKeys),
+  requestedSecrets: Schema.Record(ApprovalId, RequestedSecret).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({}))
+  ),
 });
 
 export type VaultContents = typeof VaultContents.Type;
@@ -90,6 +108,7 @@ export const EMPTY_VAULT: VaultContents = {
   peers: {},
   executorGrant: Option.none(),
   vapidKeys: Option.none(),
+  requestedSecrets: {},
 };
 
 export const VAULT_FORMAT = "cairn-vault";
@@ -303,6 +322,44 @@ const makeService = Effect.fnUntraced(function* (
     vapidKeys: read((contents) => contents.vapidKeys),
     setVapidKeys: (keys) =>
       write((contents) => ({ ...contents, vapidKeys: Option.some(keys) })),
+    requestedSecret: (approvalId) =>
+      read((contents) => Record.get(contents.requestedSecrets, approvalId)),
+    putRequestedSecret: (approvalId, secret) =>
+      write((contents) => ({
+        ...contents,
+        requestedSecrets: Record.set(
+          contents.requestedSecrets,
+          approvalId,
+          secret
+        ),
+      })),
+    removeRequestedSecret: (approvalId) =>
+      write((contents) => ({
+        ...contents,
+        requestedSecrets: Record.remove(contents.requestedSecrets, approvalId),
+      })),
+    dropRequestedSecretsGivenBefore: (cutoff) =>
+      SynchronizedRef.modifyEffect(ref, (current) => {
+        const stale = Record.keys(
+          Record.filter(current.requestedSecrets, (secret) =>
+            DateTime.isLessThan(secret.givenAt, cutoff)
+          )
+        );
+
+        if (stale.length === 0) {
+          return Effect.succeed([stale, current] as const);
+        }
+
+        const next: VaultContents = {
+          ...current,
+          requestedSecrets: Record.filter(
+            current.requestedSecrets,
+            (secret) => !DateTime.isLessThan(secret.givenAt, cutoff)
+          ),
+        };
+
+        return Effect.as(store.save(next), [stale, next] as const);
+      }),
   };
 });
 
@@ -577,6 +634,19 @@ export class CredentialVault extends Context.Service<
     readonly clearExecutorGrant: Effect.Effect<void, VaultError>;
     readonly vapidKeys: Effect.Effect<Option.Option<VapidKeys>>;
     setVapidKeys(keys: VapidKeys): Effect.Effect<void, VaultError>;
+    requestedSecret(
+      approvalId: ApprovalId
+    ): Effect.Effect<Option.Option<RequestedSecret>>;
+    putRequestedSecret(
+      approvalId: ApprovalId,
+      secret: RequestedSecret
+    ): Effect.Effect<void, VaultError>;
+    removeRequestedSecret(
+      approvalId: ApprovalId
+    ): Effect.Effect<void, VaultError>;
+    dropRequestedSecretsGivenBefore(
+      cutoff: DateTime.Utc
+    ): Effect.Effect<ReadonlyArray<ApprovalId>, VaultError>;
   }
 >()("cairn/harness/vault/CredentialVault") {
   static readonly layerFileNoDeps = (options: VaultFileOptions) =>

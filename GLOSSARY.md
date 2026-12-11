@@ -32,7 +32,7 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Rolling copy**: A store's daily backup: `domain.sqlite`, `workflows.sqlite` and `brain.sqlite` each keep their newest three copies under `<dataDir>/backups` (`<store>-daily-<time>.sqlite`), made while the brain runs when the newest on disk is a day old (`apps/server/src/ops/RollingBackup.ts`). The second copy folder (`CAIRN_BACKUP_COPY_DIR`, on another disk) gets each one too. _Avoid_: mirror (that is an escalated question's record), snapshot.
 
-**Data directory**: A brain's folder (`CAIRN_DATA_DIR`; `~/.local/share/cairn` by default, `/data` in the container image), owner-only: `brain.json`, the three stores, the credential vault, `backups/`, `worktrees/`, `scratch/`, `attachments/` and `asset-signing.key`. `cairn init` creates it.
+**Data directory**: A brain's folder (`CAIRN_DATA_DIR`; `~/.local/share/cairn` by default, `/data` in the container image), owner-only: `brain.json`, the three stores, the credential vault, `secrets/` (a secret request's files, mode 600), `backups/`, `worktrees/`, `scratch/`, `attachments/` and `asset-signing.key`. `cairn init` creates it.
 
 **Brain file**: `brain.json` in the data directory: the brain id and the settings `cairn init` stored (name, listen host and port, auth mode, public URL, owner and proxy settings). A `CAIRN_*` variable overrides its setting for one run, and `CAIRN_WEB_ROOT` always comes from the environment.
 
@@ -42,7 +42,7 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Brain store**: `brain.sqlite`: pi-durable's own storage of conversations, transcripts, tasks and documents (`packages/harness/src/pi/PiStorage.ts`).
 
-**Credential vault**: `CredentialVault` (`packages/harness/src/vault/CredentialVault.ts`): the brain's secrets (provider keys, the Executor grant, peer brains' tokens and the push keys), encrypted with AES-256-GCM in `vault.enc` under the key in `vault.key`, both mode 600 in the data directory. Secrets never leave it for a client.
+**Credential vault**: `CredentialVault` (`packages/harness/src/vault/CredentialVault.ts`): the brain's secrets (provider keys, the Executor grant, peer brains' tokens, the push keys, and a secret request's value until its tool takes it), encrypted with AES-256-GCM in `vault.enc` under the key in `vault.key`, both mode 600 in the data directory. Secrets never leave it for a client.
 
 **Packaging**: `packaging/`: how anyone runs a brain of their own: a Dockerfile, a Compose file with Executor beside the brain, an environment template, and systemd and launchd templates of the shape `cairn server install` writes. It names no host, user or domain.
 
@@ -382,7 +382,7 @@ _Avoid_: plugin
 
 ## Asking the user
 
-**Approval**: A durable record in the brain that holds one decision (a gated tool call, a question from `ask_user` or a child's `ask_parent`, or a brief) until it is answered, from any device, or it expires. It records who decided and why. Executor's own approval prompts are answered by Cairn, never shown as a second question.
+**Approval**: A durable record in the brain that holds one decision (a gated tool call, a question from `ask_user` or a child's `ask_parent`, a secret request, or a brief) until it is answered, from any device, or it expires. It records who decided and why. Executor's own approval prompts are answered by Cairn, never shown as a second question.
 
 _Avoid_: permission request, prompt (for the record)
 
@@ -397,6 +397,10 @@ _Avoid_: approve (for a brief), run
 **Send back**: The user's answer to a subagent's brief that asks its parent for a new one, or to a workflow's launch that asks its model to propose the script again: it needs notes on what to change, starts nothing, and the proposer reads the notes. A node's own brief takes Go or Decline only.
 
 _Avoid_: revise (in prose; it is the decision's wire name), reject
+
+**Secret request**: An approval a thread's model raises with `request_secret` (a label and a reason) to ask the user for a value it must not see in the chat, such as a token. Every thread role but a judge may raise one. It always goes to the user, a subagent's too, never to a parent, and only the user may answer it. The card takes the value in a password field and keeps nothing of it once sent. The value goes to the brain's secret route (`POST /api/threads/:id/secrets/:approvalId`), which holds it in the credential vault under the request until the tool wakes. The tool then writes it to `secrets/<approvalId>` in the data directory, mode 600, and removes it from the vault; the model reads only that file's path. The file is removed once the thread's run ends, or after 24 hours. No transcript line, record, event, log line or push holds the value: the answered line says only "Secret provided" or "Declined". A request answers once, and the user may decline it.
+
+_Avoid_: credential prompt, password request
 
 **Decider**: Who settled an approval record: the user, a parent thread answering its child's question, the permission mode, a workflow's envelope, a judge, expiry, or the system (a stop or boot). Every record past pending names one.
 

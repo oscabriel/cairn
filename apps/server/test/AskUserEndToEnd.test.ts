@@ -227,7 +227,12 @@ describe("ask_user end to end", () => {
             threadId: ids.threadId,
             parentThreadId: Option.none(),
             route: "user",
-            payload: { _tag: "question", question: QUESTION, options: OPTIONS },
+            payload: {
+              _tag: "question",
+              question: QUESTION,
+              options: OPTIONS,
+              reasonFor: [],
+            },
           }),
           waitedWithoutAModelRequest: 1,
           answered: [

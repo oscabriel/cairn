@@ -1,11 +1,11 @@
-import { BRAIN_KEY, ProjectId } from "@cairn/domain/Ids";
-import type { BrainId } from "@cairn/domain/Ids";
+import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import {
   ShellSidebar,
   shellSidebarOf,
 } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  Array as Arr,
   Context,
   Duration,
   Effect,
@@ -21,12 +21,13 @@ import type { Scope } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
-import { UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import type { BrainCatalog } from "../src/domain/BrainCatalog.ts";
+import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import { brainLayer } from "../src/queries/BrainScope.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import {
@@ -36,6 +37,8 @@ import {
   reconnectDelay,
 } from "../src/queries/ConnectionSupervisor.ts";
 import { HeldWebSocket } from "../src/queries/HeldWebSocket.ts";
+import { REDIAL_CAP, TranscriptQuery } from "../src/queries/TranscriptQuery.ts";
+import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
 import { FakeSocket, fakeBrainsLayer, pairAll, serverOf } from "./FakeBrain.ts";
 
@@ -156,6 +159,102 @@ const Probe = Html.component({
 
 const shownSidebar = Locator.attr("data-shown", "sidebar");
 
+const THREAD = ThreadId.make("thread-beds");
+
+const TRANSCRIPT_SOCKET = `/api/threads/${THREAD}/transcript`;
+
+const transcriptItem = (offset: number, text: string): TranscriptItem => ({
+  offset,
+  entryId: offset,
+  kind: "cairn.user",
+  role: "user",
+  from: "user",
+  content: [{ role: "user", content: text, timestamp: 1_765_000_000_000 }],
+  data: null,
+  truncated: false,
+});
+
+const TranscriptProbe = Html.component({
+  name: "OutageTranscriptProbe",
+  props: Schema.Struct({ brainId: BrainId }),
+  model: Schema.Struct({}),
+  message: ProbeMessage,
+  queries: {
+    transcript: {
+      query: TranscriptQuery,
+      args: ({ props }) => ({ brainId: props.brainId, threadId: THREAD }),
+    },
+  },
+}).make({
+  init: () => ({}),
+  update: { Noted: ($) => $.model },
+  view: (h) =>
+    h.p.attr("data-shown", "transcript").children(
+      AsyncResult.match(h.queries.transcript, {
+        onInitial: () => "Loading the transcript",
+        onFailure: () => "This thread could not be read.",
+        onSuccess: ({ value }) => `${String(value.items.length)} entries`,
+      })
+    ),
+});
+
+const shownTranscript = Locator.attr("data-shown", "transcript");
+
+const ATTIC = BrainId.make("brain-attic");
+
+const ShellMessage = UiSchema.TaggedEnum({ Opened: {}, FailedScope: {} });
+
+const OpeningShell = Html.component({
+  name: "OutageShell",
+  props: Schema.Struct({}),
+  model: Schema.Struct({ open: Schema.Boolean }),
+  message: ShellMessage,
+}).make({
+  init: () => ({ open: false }),
+  update: {
+    Opened: () => ({ open: true }),
+    FailedScope: ($) => $.model,
+  },
+  view: (h, model) =>
+    h.div.children(
+      h.button.on("click", ShellMessage.Opened()).children("Open"),
+      ...(model.open
+        ? [
+            Probe(h, { key: "sidebar", props: {} }),
+            TranscriptProbe(h, {
+              key: "transcript",
+              props: { brainId: ATTIC },
+            }),
+          ]
+        : [])
+    ),
+});
+
+const BrainShell = Component.provide(
+  OpeningShell,
+  { key: () => ATTIC, layer: brainLayer },
+  { onFailure: () => ShellMessage.FailedScope() }
+);
+
+const openButton = HtmlLocator.role("button", { name: "Open" });
+
+const transcriptSnapshot = (dial: Dial, texts: ReadonlyArray<string>) =>
+  Effect.sync(() => {
+    dial.socket.message({
+      _tag: "Snapshot",
+      window: {
+        entriesOffset: 0,
+        activeEntries: texts.length,
+        items: texts.map((text, offset) => transcriptItem(offset, text)),
+      },
+    });
+  });
+
+const nextDialTo = (dials: Queue.Queue<Dial>, path: string) =>
+  Effect.map(Queue.clear(dials), (taken) =>
+    Arr.findLast(taken, (dial) => dial.url.pathname === path)
+  );
+
 interface Brain {
   readonly attic: FakeServer;
   readonly dials: Queue.Queue<Dial>;
@@ -188,7 +287,11 @@ const withBrain = <A, E>(
   ) => Effect.Effect<
     A,
     E,
-    ConnectionSupervisor | BrainCatalog | TestHost.TestHost | Scope.Scope
+    | ConnectionSupervisor
+    | BrainCatalog
+    | TranscriptQuery
+    | TestHost.TestHost
+    | Scope.Scope
   >
 ) =>
   Effect.gen(function* () {
@@ -209,7 +312,9 @@ const withBrain = <A, E>(
       )
     );
 
-    const layer = ConnectionSupervisor.layerNoDeps.pipe(
+    const layer = TranscriptQuery.layer.pipe(
+      Layer.provideMerge(BrainAccess.layer),
+      Layer.provideMerge(ConnectionSupervisor.layerNoDeps),
       Layer.provideMerge(fakeBrainsLayer([attic], seen, dials, true)),
       Layer.provide(Layer.succeed(ConnectionWake, Stream.fromQueue(wakes))),
       Layer.provideMerge(TestHost.layer())
@@ -358,6 +463,216 @@ describe("a long outage", () => {
             ]),
             followed: true,
           });
+        })
+      )
+  );
+
+  it.effect(
+    "reads a view again once the brain answers after its live read gave up",
+    () =>
+      withBrain(({ attic, dials, wakes }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          const play = yield* HtmlPlay.make(BrainShell, {});
+
+          yield* play.click(openButton);
+          yield* TestHost.settle;
+
+          let drops = 0;
+          let gaveUp = false;
+
+          while (!gaveUp && drops < 20) {
+            const dial = yield* nextDialTo(dials, DOMAIN_SOCKET);
+
+            yield* Option.match(dial, {
+              onNone: () => Effect.void,
+              onSome: (found) =>
+                Effect.sync(() => {
+                  found.socket.drop();
+                }),
+            });
+            yield* advance(Duration.seconds(5));
+            yield* TestHost.settle;
+            drops += 1;
+            gaveUp = Exit.isSuccess(
+              yield* play
+                .expect(shownSidebar)
+                .toHaveText("The projects could not be read.")
+                .pipe(Effect.exit)
+            );
+          }
+
+          attic.reachable = false;
+          yield* advance(HEALTH_INTERVAL);
+          attic.reachable = true;
+          yield* Queue.offer(wakes, true);
+          yield* settle;
+          yield* TestHost.settle;
+
+          const back = yield* play
+            .expect(shownSidebar)
+            .toHaveText("Garden")
+            .pipe(Effect.exit);
+
+          assert.deepStrictEqual(
+            { gaveUp, back: Exit.isSuccess(back) },
+            { gaveUp: true, back: true }
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "reads a view first opened while the brain is away once the brain answers",
+    () =>
+      withBrain(({ attic, wakes }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          const play = yield* HtmlPlay.make(BrainShell, {});
+
+          attic.reachable = false;
+          yield* throughOutage;
+          yield* play.click(openButton);
+
+          const away = yield* play
+            .expect(shownSidebar)
+            .toHaveText("The projects could not be read.")
+            .pipe(Effect.exit);
+
+          attic.reachable = true;
+          yield* Queue.offer(wakes, true);
+          yield* settle;
+
+          const back = yield* play
+            .expect(shownSidebar)
+            .toHaveText("Garden")
+            .pipe(Effect.exit);
+
+          assert.deepStrictEqual(
+            { away: Exit.isSuccess(away), back: Exit.isSuccess(back) },
+            { away: true, back: true }
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "reads a thread first opened while the brain is away once the brain answers",
+    () =>
+      withBrain(({ attic, dials, wakes }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          const play = yield* HtmlPlay.make(BrainShell, {});
+
+          attic.reachable = false;
+          yield* throughOutage;
+          yield* play.click(openButton);
+
+          const away = yield* play
+            .expect(shownTranscript)
+            .toHaveText("This thread could not be read.")
+            .pipe(Effect.exit);
+
+          attic.reachable = true;
+          yield* Queue.offer(wakes, true);
+          yield* settle;
+          yield* TestHost.settle;
+
+          const dial = yield* nextDialTo(dials, TRANSCRIPT_SOCKET);
+
+          yield* Option.match(dial, {
+            onNone: () => Effect.void,
+            onSome: (found) => transcriptSnapshot(found, ["Water the beds"]),
+          });
+
+          const back = yield* play
+            .expect(shownTranscript)
+            .toHaveText("1 entries")
+            .pipe(Effect.exit);
+
+          assert.deepStrictEqual(
+            {
+              away: Exit.isSuccess(away),
+              dialed: Option.isSome(dial),
+              back: Exit.isSuccess(back),
+            },
+            { away: true, dialed: true, back: true }
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "keeps a thread's transcript on screen through a minute without the brain and follows it once it answers",
+    () =>
+      withBrain(({ attic, dials, wakes }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          const play = yield* HtmlPlay.make(BrainShell, {});
+
+          yield* play.click(openButton);
+
+          const first = yield* Effect.flatMap(
+            nextDialTo(dials, TRANSCRIPT_SOCKET),
+            Option.match({
+              onNone: () => Effect.die("the transcript never dialed"),
+              onSome: Effect.succeed,
+            })
+          );
+
+          yield* transcriptSnapshot(first, ["Plan the raised beds"]);
+          yield* play.expect(shownTranscript).toHaveText("1 entries");
+
+          attic.reachable = false;
+          first.socket.drop();
+          yield* throughOutage;
+
+          const held = yield* play
+            .expect(shownTranscript)
+            .toHaveText("1 entries")
+            .pipe(Effect.exit);
+
+          attic.reachable = true;
+          yield* Queue.offer(wakes, true);
+          yield* advance(REDIAL_CAP);
+          yield* TestHost.settle;
+
+          const resumed = yield* nextDialTo(dials, TRANSCRIPT_SOCKET);
+
+          yield* Option.match(resumed, {
+            onNone: () => Effect.void,
+            onSome: (dial) =>
+              transcriptSnapshot(dial, [
+                "Plan the raised beds",
+                "Water the beds",
+              ]),
+          });
+
+          const followed = yield* play
+            .expect(shownTranscript)
+            .toHaveText("2 entries")
+            .pipe(Effect.exit);
+
+          assert.deepStrictEqual(
+            {
+              held: Exit.isSuccess(held),
+              resumed: Option.isSome(resumed),
+              followed: Exit.isSuccess(followed),
+            },
+            { held: true, resumed: true, followed: true }
+          );
         })
       )
   );

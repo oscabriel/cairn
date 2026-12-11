@@ -318,6 +318,12 @@ export class ConnectionSupervisor extends Context.Service<
           }
         );
 
+      const generationOf = (brainId: BrainId) =>
+        Effect.map(
+          Ref.get(mounted),
+          (current) => current.get(brainId)?.generation ?? 0
+        );
+
       const unmount = (brainId: BrainId) =>
         Effect.flatMap(claim(brainId), ({ previous }) => closeScope(previous));
 
@@ -411,6 +417,7 @@ export class ConnectionSupervisor extends Context.Service<
         heedNetwork: boolean
       ): Effect.fn.Return<BrainConnection> {
         const { brainId } = entry;
+        const generation = yield* generationOf(brainId);
         const base: BrainConnection = {
           ...known,
           entry,
@@ -421,6 +428,7 @@ export class ConnectionSupervisor extends Context.Service<
         yield* publish(base);
 
         const answer = yield* probe(brainId, known.target, heedNetwork);
+        const stillMounted = (yield* generationOf(brainId)) === generation;
 
         if (answer._tag === "Answered") {
           const live: BrainConnection = {
@@ -429,17 +437,14 @@ export class ConnectionSupervisor extends Context.Service<
             descriptor: Option.some(answer.descriptor),
           };
 
-          yield* publish(live);
+          if (stillMounted) {
+            yield* publish(live);
+          }
 
           return live;
         }
 
         const kept = keepsServices(answer.problem);
-
-        if (!kept) {
-          yield* unmount(brainId);
-        }
-
         const failed: BrainConnection = {
           ...base,
           state: stateOfProblem(answer.problem),
@@ -447,6 +452,14 @@ export class ConnectionSupervisor extends Context.Service<
           descriptor: Option.orElse(answer.descriptor, () => known.descriptor),
           services: kept ? known.services : Option.none(),
         };
+
+        if (!stillMounted) {
+          return failed;
+        }
+
+        if (!kept) {
+          yield* unmount(brainId);
+        }
 
         yield* publish(failed);
 

@@ -1,6 +1,6 @@
 import type { BrainId } from "@cairn/domain/Ids";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Option, Queue, Stream } from "effect";
+import { Effect, Fiber, Layer, Option, Queue, Stream } from "effect";
 import type { Duration } from "effect";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
@@ -14,7 +14,7 @@ import {
 } from "../src/queries/ConnectionSupervisor.ts";
 import { TICKET_PARAM } from "../src/queries/TicketWebSocket.ts";
 import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
-import { fakeBrainsLayer, pairAll, serverOf } from "./FakeBrain.ts";
+import { fakeBrainsLayer, holdReply, pairAll, serverOf } from "./FakeBrain.ts";
 
 const DOMAIN_SOCKET = "/api/domain";
 
@@ -267,12 +267,19 @@ describe(ConnectionSupervisor, () => {
 
           yield* supervisor.connectAll;
 
+          const held = yield* connectionOf(attic.brainId);
           const before = yield* dialThrough(attic.brainId, attic, dials);
           const reconnected = yield* supervisor.reconnect(attic.brainId);
 
           assert.deepStrictEqual(
-            Option.map(reconnected, (connection) => connection.state),
-            Option.some("live")
+            Option.map(reconnected, (connection) => [
+              connection.state,
+              connection.mount === held.mount,
+              Option.isSome(connection.services) &&
+                Option.isSome(held.services) &&
+                connection.services.value === held.services.value,
+            ]),
+            Option.some(["live", true, true])
           );
 
           const after = yield* dialThrough(attic.brainId, attic, dials);
@@ -313,6 +320,116 @@ describe(ConnectionSupervisor, () => {
           assert.strictEqual(
             studioDial.url.searchParams.get(TICKET_PARAM),
             "studio-ticket-1"
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "leaves a brain removed while a Reconnect is asking it removed",
+    () =>
+      supervised(({ attic }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          const held = yield* holdReply(attic, "GET", "/api/auth/whoami");
+          const asking = yield* Effect.forkChild(
+            supervisor.reconnect(attic.brainId)
+          );
+
+          yield* held.arrived;
+          yield* supervisor.disconnect(attic.brainId);
+          yield* held.release;
+          yield* Fiber.join(asking);
+
+          assert.isTrue(Option.isNone(yield* supervisor.get(attic.brainId)));
+        })
+      )
+  );
+
+  it.effect(
+    "drops a brain's services when a Reconnect finds the device refused",
+    () =>
+      supervised(({ attic }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          attic.token = "attic-token-revoked";
+          yield* supervisor.reconnect(attic.brainId);
+
+          const refused = yield* connectionOf(attic.brainId);
+
+          assert.deepStrictEqual(
+            [refused.state, refused.problem, Option.isSome(refused.services)],
+            ["unauthenticated", Option.some("unauthenticated"), false]
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "drops a brain's services when a Reconnect is answered by another brain",
+    () =>
+      supervised(({ attic, studio }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          attic.servedBrainId = studio.brainId;
+          yield* supervisor.reconnect(attic.brainId);
+
+          const mismatched = yield* connectionOf(attic.brainId);
+
+          assert.deepStrictEqual(
+            [
+              mismatched.state,
+              mismatched.problem,
+              Option.isSome(mismatched.services),
+            ],
+            ["offline", Option.some("brain_mismatch"), false]
+          );
+        })
+      )
+  );
+
+  it.effect(
+    "drops a reconnecting brain's services when another brain answers at its address",
+    () =>
+      supervised(({ attic, studio }) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ConnectionSupervisor;
+
+          yield* supervisor.connectAll;
+
+          attic.reachable = false;
+          yield* advance(HEALTH_INTERVAL);
+
+          const dropped = yield* connectionOf(attic.brainId);
+
+          attic.servedBrainId = studio.brainId;
+          attic.reachable = true;
+          yield* advance(reconnectDelay(0));
+
+          const mismatched = yield* connectionOf(attic.brainId);
+
+          assert.deepStrictEqual(
+            {
+              dropped: [dropped.state, Option.isSome(dropped.services)],
+              mismatched: [
+                mismatched.state,
+                mismatched.problem,
+                Option.isSome(mismatched.services),
+              ],
+            },
+            {
+              dropped: ["reconnecting", true],
+              mismatched: ["offline", Option.some("brain_mismatch"), false],
+            }
           );
         })
       )

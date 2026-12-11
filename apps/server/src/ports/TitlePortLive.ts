@@ -98,6 +98,15 @@ export const conversationDigest = (lines: ReadonlyArray<TitleLine>): string =>
     .join("\n\n")
     .slice(0, TITLE_DIGEST_MAX);
 
+export const titleSourceOf = (
+  basis: TitleRequest["basis"],
+  first: TitleLine,
+  lines: ReadonlyArray<TitleLine>
+): string =>
+  basis === "first_message"
+    ? first.text.slice(0, TITLE_DIGEST_MAX)
+    : conversationDigest(lines);
+
 const titleOfMade = (
   made: GeneratedTitle,
   first: string
@@ -146,10 +155,7 @@ export const TitlePortLive = Layer.effect(
         return Option.none<Title>();
       }
 
-      const message =
-        request.basis === "first_message"
-          ? first.text
-          : conversationDigest(lines);
+      const message = titleSourceOf(request.basis, first, lines);
       const made = yield* runner
         .generateTitle({ firstMessage: message, modelSpec: request.model })
         .pipe(

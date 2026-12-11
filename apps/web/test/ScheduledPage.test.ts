@@ -7,15 +7,21 @@ import { ProjectId, ScheduledTaskId, ThreadId } from "@cairn/domain/Ids";
 import type { ScheduledTasks } from "@cairn/domain/views/ScheduledTasksView";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, Predicate } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
+import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import { formatRoute, parseRoute, Route } from "../src/domain/Route.ts";
+import {
+  ShellFrameEvents,
+  ShellFrameNoDeps,
+} from "../src/features/shell/ShellFrame.ts";
+import { LOCAL_ZONE } from "../src/features/thread/TimeFormat.ts";
 import { ScheduledPageNoDeps } from "../src/pages/ScheduledPage.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { MintId } from "../src/queries/ClientCommands.ts";
-import { AT, BRAIN_A, PROJECT, RECEIPT, viewOf } from "./Fixtures.ts";
+import { AT, BRAIN_A, PROJECT, RECEIPT, THREAD, viewOf } from "./Fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 const textbox = (name: string) => HtmlLocator.role("textbox", { name });
@@ -135,6 +141,82 @@ describe("the scheduled route", () => {
     assert.deepStrictEqual(parseRoute("/b/brain-attic/scheduled"), route);
     assert.deepStrictEqual(parseRoute("#/b/brain-attic/scheduled"), route);
   });
+});
+
+const shellProps = (route: Route) =>
+  ({
+    brainId: BRAIN_A,
+    brains: [
+      {
+        brainId: BRAIN_A,
+        name: "Attic",
+        url: "https://attic.example",
+        state: "live",
+        problem: Option.none(),
+        generation: 1,
+      },
+    ],
+    route,
+    panel: "none",
+    overlay: "none",
+    clientSettings: DEFAULT_SETTINGS,
+    brainUrl: "https://attic.example",
+  }) as const;
+
+const placedProps = (
+  node: Locator.Node,
+  key: string
+): ReadonlyArray<unknown> => [
+  ...(node.tag === undefined &&
+  Predicate.hasProperty(node, "key") &&
+  node.key === key
+    ? [node.props]
+    : []),
+  ...(node.children ?? []).flatMap((child) => placedProps(child, key)),
+];
+
+const footScheduled = Locator.and(
+  Locator.attr("data-slot", "footer-link"),
+  button("Scheduled")
+);
+
+describe("the shell's foot", () => {
+  it.effect("opens the scheduled page from its Scheduled link", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ShellFrameNoDeps,
+        shellProps(Route.Thread({ brainId: BRAIN_A, threadId: THREAD }))
+      );
+
+      s.loaded("sidebar", sidebar)
+        .expect(footScheduled)
+        .toHaveAttribute("aria-current", false)
+        .click(footScheduled)
+        .emitted(
+          ShellFrameEvents.Navigate({ path: "/b/brain-attic/scheduled" })
+        );
+    })
+  );
+
+  it.effect(
+    "shows the scheduled page in the browser's time zone on its route, with its link current",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(
+          ShellFrameNoDeps,
+          shellProps(Route.Scheduled({ brainId: BRAIN_A }))
+        );
+
+        s.loaded("sidebar", sidebar)
+          .expect(footScheduled)
+          .toHaveAttributes({ "aria-current": "page" });
+
+        assert.deepStrictEqual(placedProps(s.root, "scheduled:brain-attic"), [
+          { timeZone: DateTime.zoneToString(LOCAL_ZONE) },
+        ]);
+        assert.deepStrictEqual(placedProps(s.root, "usage:brain-attic"), []);
+      })
+  );
 });
 
 describe("the scheduled page", () => {
@@ -280,6 +362,32 @@ describe("the scheduled page", () => {
   );
 
   it.effect(
+    "makes one task however often the form is submitted while it saves",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openPage(tasksView([]));
+
+        s.click(button("New task"))
+          .type(textbox("Title"), "Standup notes")
+          .type(textbox("Prompt"), "Collect yesterday's commits.")
+          .submit(textbox("Title"))
+          .expectExact(MintId)
+          .keepPending(MintId)
+          .submit(textbox("Title"))
+          .expectExact(MintId)
+          .resolve(MintId, "task-one")
+          .expectExact(CairnUi.CreateScheduledTask)
+          .keepPending(CairnUi.CreateScheduledTask)
+          .submit(textbox("Title"))
+          .expectExact(CairnUi.CreateScheduledTask)
+          .resolve(CairnUi.CreateScheduledTask, RECEIPT)
+          .expectNone()
+          .expect(HtmlLocator.role("status"))
+          .toHaveText("Task scheduled.");
+      })
+  );
+
+  it.effect(
     "refuses a daily task with no day picked, before asking the brain",
     () =>
       Effect.gen(function* () {
@@ -368,6 +476,33 @@ describe("the scheduled page", () => {
     })
   );
 
+  it.effect(
+    "reads a daily task switched to once in the browser's time zone",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openPage();
+
+        s.click(button("Edit Inbox"))
+          .click(button("Once"))
+          .expect(Locator.text("In Europe/Madrid."))
+          .toExist()
+          .type(HtmlLocator.label("Date and time"), "2026-12-24T09:15")
+          .click(button("Save task"))
+          .expectExact(CairnUi.UpdateScheduledTask);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: {
+            taskId: INBOX,
+            title: "Inbox",
+            prompt: "Sort the inbox and say what needs me.",
+            schedule: { _tag: "Once", at: utc("2026-12-24T08:15:00Z") },
+          },
+        });
+
+        s.resolve(CairnUi.UpdateScheduledTask, RECEIPT);
+      })
+  );
+
   it.effect("edits a one-off task's title and keeps its exact time", () =>
     Effect.gen(function* () {
       const s = yield* openPage();
@@ -390,6 +525,68 @@ describe("the scheduled page", () => {
 
       s.resolve(CairnUi.UpdateScheduledTask, RECEIPT);
     })
+  );
+
+  it.effect(
+    "keeps a one-off task's exact time when its kind is picked again",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openPage();
+
+        s.click(button("Edit Launch notes"))
+          .click(button("Once"))
+          .type(textbox("Title"), "Launch notes, final")
+          .click(button("Save task"))
+          .expectExact(CairnUi.UpdateScheduledTask);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: {
+            taskId: LAUNCH,
+            title: "Launch notes, final",
+            prompt: "Draft the launch notes.",
+            schedule: { _tag: "Once", at: launchAt },
+          },
+        });
+
+        s.resolve(CairnUi.UpdateScheduledTask, RECEIPT);
+      })
+  );
+
+  it.effect(
+    "schedules in the first project when the form opened before the projects were read",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ScheduledPageNoDeps, {
+          timeZone: MADRID,
+        });
+
+        s.loaded("tasks", tasksView([]))
+          .keepPending("sidebar")
+          .click(button("New task"))
+          .loaded("sidebar", sidebar)
+          .type(textbox("Title"), "Weekly review")
+          .type(textbox("Prompt"), "Review the week.")
+          .click(button("Schedule task"))
+          .resolve(MintId, "task-review")
+          .expectExact(CairnUi.CreateScheduledTask);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          input: {
+            taskId: ScheduledTaskId.make("task-review"),
+            projectId: PROJECT,
+            title: "Weekly review",
+            prompt: "Review the week.",
+            schedule: {
+              _tag: "Daily",
+              time: "09:00",
+              weekdays: [0, 1, 2, 3, 4, 5, 6],
+              timeZone: DateTime.zoneMakeNamedUnsafe(MADRID),
+            },
+          },
+        });
+
+        s.resolve(CairnUi.CreateScheduledTask, RECEIPT);
+      })
   );
 
   it.effect(
@@ -429,7 +626,26 @@ describe("the scheduled page", () => {
 
       s.resolve(CairnUi.RunScheduledTaskNow, RECEIPT)
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Sent to its project thread.");
+        .toHaveText("Run requested.");
+    })
+  );
+
+  it.effect("keeps the open form when a task's action finishes", () =>
+    Effect.gen(function* () {
+      const s = yield* openPage();
+
+      s.click(button("Run Inbox now"))
+        .expectExact(CairnUi.RunScheduledTaskNow)
+        .keepPending(CairnUi.RunScheduledTaskNow)
+        .click(button("Edit Inbox"))
+        .type(textbox("Prompt"), "Sort the inbox by sender.")
+        .resolve(CairnUi.RunScheduledTaskNow, RECEIPT)
+        .expect(HtmlLocator.role("dialog", { name: "Edit scheduled task" }))
+        .toExist()
+        .expect(textbox("Prompt"))
+        .toHaveValue("Sort the inbox by sender.")
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Run requested.");
     })
   );
 

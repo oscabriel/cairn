@@ -351,6 +351,7 @@ describe("parseRoute and formatRoute", () => {
     Route.Thread({ brainId: ATTIC, threadId: thread }),
     Route.Thread({ brainId: STUDIO, threadId: ThreadId.make("a:b.c_d-e") }),
     Route.Usage({ brainId: STUDIO }),
+    Route.Scheduled({ brainId: STUDIO }),
     Route.Settings({ brainId: STUDIO }),
   ];
 

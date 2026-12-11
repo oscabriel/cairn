@@ -54,14 +54,14 @@ export type ScheduleKind = typeof ScheduleKind.Type;
 export const TaskForm = Schema.Struct({
   taskId: Schema.Option(ScheduledTaskId),
   title: Schema.String,
-  projectId: Schema.String,
+  projectId: Schema.Option(ProjectId),
   prompt: Schema.String,
   kind: ScheduleKind,
   minutes: Schema.String,
   time: Schema.String,
   weekdays: Schema.Array(Schema.Int),
   onceAt: Schema.String,
-  timeZone: Schema.String,
+  dailyZone: Schema.String,
   scheduleTouched: Schema.Boolean,
 });
 
@@ -92,6 +92,7 @@ export const ScheduledPageMessage = UiSchema.TaggedEnum({
   CancelledDelete: {},
   ConfirmedDelete: {},
   Saved: { notice: Schema.String },
+  Acted: { notice: Schema.String },
   Failed: { reason: Schema.String },
 });
 
@@ -100,6 +101,7 @@ export type ScheduledPageMessage = typeof ScheduledPageMessage.Type;
 export const ScheduledPageModel = Schema.Struct({
   form: Schema.Option(TaskForm),
   formError: Schema.Option(Schema.String),
+  saving: Schema.Boolean,
   deleting: Schema.Option(ScheduledTaskId),
   notice: Schema.Option(Schema.String),
   error: Schema.Option(Schema.String),
@@ -355,12 +357,11 @@ const linesOf = <E>(
 
 const formOfTask = (line: ScheduledTaskLine, pageZone: string): TaskForm => {
   const { schedule } = line.task;
-  const timeZone = schedule._tag === "Daily" ? schedule.timeZone.id : pageZone;
 
   return {
     taskId: Option.some(line.taskId),
     title: line.task.title,
-    projectId: line.task.projectId,
+    projectId: Option.some(line.task.projectId),
     prompt: line.task.prompt,
     kind: schedule._tag,
     minutes: schedule._tag === "Interval" ? String(schedule.minutes) : "60",
@@ -368,29 +369,34 @@ const formOfTask = (line: ScheduledTaskLine, pageZone: string): TaskForm => {
     weekdays: schedule._tag === "Daily" ? schedule.weekdays : EVERY_DAY,
     onceAt:
       schedule._tag === "Once"
-        ? localInputOf(schedule.at, zoneOf(timeZone))
+        ? localInputOf(schedule.at, zoneOf(pageZone))
         : "",
-    timeZone,
+    dailyZone: schedule._tag === "Daily" ? schedule.timeZone.id : pageZone,
     scheduleTouched: false,
   };
 };
 
-const newForm = (
-  projects: ReadonlyArray<SidebarProject>,
-  timeZone: string
-): TaskForm => ({
+const newForm = (pageZone: string): TaskForm => ({
   taskId: Option.none(),
   title: "",
-  projectId: projects[0]?.projectId ?? "",
+  projectId: Option.none(),
   prompt: "",
   kind: "Daily",
   minutes: "60",
   time: "09:00",
   weekdays: EVERY_DAY,
   onceAt: "",
-  timeZone,
+  dailyZone: pageZone,
   scheduleTouched: false,
 });
+
+const projectOf = (
+  form: TaskForm,
+  projects: ReadonlyArray<SidebarProject>
+): Option.Option<ProjectId> =>
+  Option.orElse(form.projectId, () =>
+    Option.fromNullishOr(projects[0]?.projectId)
+  );
 
 const isTitle = Schema.is(Title);
 
@@ -401,7 +407,8 @@ const isTimeOfDay = Schema.is(TimeOfDay);
 const WHOLE_NUMBER = /^\d+$/u;
 
 const scheduleOfForm = (
-  form: TaskForm
+  form: TaskForm,
+  pageZone: string
 ): Result.Result<TaskSchedule, string> => {
   if (form.kind === "Interval") {
     const minutes = Number(form.minutes.trim());
@@ -415,12 +422,11 @@ const scheduleOfForm = (
         );
   }
 
-  const zone = DateTime.zoneMakeNamed(form.timeZone);
+  const zoneName = form.kind === "Daily" ? form.dailyZone : pageZone;
+  const zone = DateTime.zoneMakeNamed(zoneName);
 
   if (Option.isNone(zone)) {
-    return Result.fail(
-      `The time zone ${form.timeZone} is not one Cairn knows.`
-    );
+    return Result.fail(`The time zone ${zoneName} is not one Cairn knows.`);
   }
 
   if (form.kind === "Daily") {
@@ -454,7 +460,8 @@ interface TaskDraft {
 
 const draftOf = (
   form: TaskForm,
-  current: Option.Option<ActiveScheduledTask>
+  current: Option.Option<ActiveScheduledTask>,
+  pageZone: string
 ): Result.Result<TaskDraft, string> => {
   const title = form.title.trim();
   const prompt = form.prompt.trim();
@@ -473,7 +480,7 @@ const draftOf = (
 
   return Result.map(
     Option.match(kept, {
-      onNone: () => scheduleOfForm(form),
+      onNone: () => scheduleOfForm(form, pageZone),
       onSome: (schedule) => Result.succeed(schedule),
     }),
     (schedule) => ({ title, prompt, schedule })
@@ -485,8 +492,8 @@ const failureText = (failure: CommandFailure): string =>
     ? "That time has already passed. Pick a later one."
     : commandFailureText(failure);
 
-const saved = (notice: string) => ({
-  onSuccess: () => ScheduledPageMessage.Saved({ notice }),
+const acted = (notice: string) => ({
+  onSuccess: () => ScheduledPageMessage.Acted({ notice }),
   onFailure: (failure: CommandFailure) =>
     ScheduledPageMessage.Failed({ reason: failureText(failure) }),
 });
@@ -497,6 +504,8 @@ const savedForm = (notice: string) => ({
     ScheduledPageMessage.SaveFailed({ reason: failureText(failure) }),
 });
 
+const NO_PROJECT = "Add a project first, then schedule a task in it.";
+
 const withForm = (
   model: ScheduledPageModel,
   change: (form: TaskForm) => Partial<TaskForm>
@@ -506,7 +515,7 @@ const withForm = (
 });
 
 const handleSave = ScheduledPageDef.update("ClickedSave", ($) => {
-  if (Option.isNone($.model.form)) {
+  if (Option.isNone($.model.form) || $.model.saving) {
     return $.model;
   }
 
@@ -516,29 +525,25 @@ const handleSave = ScheduledPageDef.update("ClickedSave", ($) => {
       linesOf($.queries.tasks).find((line) => line.taskId === taskId)?.task
     )
   );
-  const draft = draftOf(form, current);
+  const draft = draftOf(form, current, $.props.timeZone);
 
   if (Result.isFailure(draft)) {
     return $.evolve({ formError: Option.some(draft.failure) });
   }
 
   if (Option.isSome(form.taskId)) {
-    return $.evolve({ formError: Option.none() }).run(
+    return $.evolve({ formError: Option.none(), saving: true }).run(
       CairnUi.UpdateScheduledTask.make({
         input: { taskId: form.taskId.value, ...draft.success },
       }).pipe(Command.match(savedForm("Task saved.")))
     );
   }
 
-  if (form.projectId === "") {
-    return $.evolve({
-      formError: Option.some(
-        "Add a project first, then schedule a task in it."
-      ),
-    });
+  if (Option.isNone(projectOf(form, projectsOf($.queries.sidebar)))) {
+    return $.evolve({ formError: Option.some(NO_PROJECT) });
   }
 
-  return $.evolve({ formError: Option.none() }).run(
+  return $.evolve({ formError: Option.none(), saving: true }).run(
     MintId.make({ prefix: "task" }).pipe(
       Command.map((taskId) => ScheduledPageMessage.MintedTask({ taskId }))
     )
@@ -546,22 +551,27 @@ const handleSave = ScheduledPageDef.update("ClickedSave", ($) => {
 });
 
 const handleMinted = ScheduledPageDef.update("MintedTask", ($, { taskId }) => {
-  if (Option.isNone($.model.form)) {
-    return $.model;
+  if (Option.isNone($.model.form) || Option.isSome($.model.form.value.taskId)) {
+    return $.evolve({ saving: false });
   }
 
   const form = $.model.form.value;
-  const draft = draftOf(form, Option.none());
+  const draft = draftOf(form, Option.none(), $.props.timeZone);
+  const projectId = projectOf(form, projectsOf($.queries.sidebar));
 
   if (Result.isFailure(draft)) {
-    return $.evolve({ formError: Option.some(draft.failure) });
+    return $.evolve({ formError: Option.some(draft.failure), saving: false });
+  }
+
+  if (Option.isNone(projectId)) {
+    return $.evolve({ formError: Option.some(NO_PROJECT), saving: false });
   }
 
   return $.run(
     CairnUi.CreateScheduledTask.make({
       input: {
         taskId: ScheduledTaskId.make(taskId),
-        projectId: ProjectId.make(form.projectId),
+        projectId: projectId.value,
         ...draft.success,
       },
     }).pipe(Command.match(savedForm("Task scheduled.")))
@@ -574,7 +584,7 @@ const handleConfirmedDelete = ScheduledPageDef.update("ConfirmedDelete", ($) =>
     onSome: (taskId) =>
       $.evolve({ deleting: Option.none() }).run(
         CairnUi.DeleteScheduledTask.make({ input: { taskId } }).pipe(
-          Command.match(saved("Task deleted."))
+          Command.match(acted("Task deleted."))
         )
       ),
   })
@@ -608,14 +618,16 @@ const projectPicker = (
   h: H,
   form: TaskForm,
   projects: ReadonlyArray<SidebarProject>
-) =>
-  h.label.class("flex flex-col gap-(--space-1)").children(
+) => {
+  const chosen: string = Option.getOrElse(projectOf(form, projects), () => "");
+
+  return h.label.class("flex flex-col gap-(--space-1)").children(
     sectionLabel(h, "Project"),
     h.select
       .attrs({ "aria-label": "Project", name: "project" })
       .class(PICKER)
       .disabled(Option.isSome(form.taskId))
-      .value(form.projectId)
+      .value(chosen)
       .on("change", ({ value }) =>
         ScheduledPageMessage.PickedProject({ value })
       )
@@ -626,13 +638,14 @@ const projectPicker = (
           h.option
             .key(project.projectId)
             .attr("value", project.projectId)
-            .selected(project.projectId === form.projectId)
+            .selected(project.projectId === chosen)
             .children(project.title)
         )
       )
   );
+};
 
-const scheduleFields = (h: H, form: TaskForm) => {
+const scheduleFields = (h: H, form: TaskForm, pageZone: string) => {
   if (form.kind === "Interval") {
     return TextField(h, {
       ...fieldDefaults("task-minutes", "Minutes apart", form.minutes, (text) =>
@@ -648,7 +661,7 @@ const scheduleFields = (h: H, form: TaskForm) => {
         ScheduledPageMessage.UpdatedOnceAt({ text })
       ),
       kind: "datetime-local",
-      hint: Option.some(`In ${form.timeZone}.`),
+      hint: Option.some(`In ${pageZone}.`),
     });
   }
 
@@ -658,7 +671,7 @@ const scheduleFields = (h: H, form: TaskForm) => {
         ScheduledPageMessage.UpdatedTime({ text })
       ),
       kind: "time",
-      hint: Option.some(`In ${form.timeZone}.`),
+      hint: Option.some(`In ${form.dailyZone}.`),
     }),
     h.div
       .attrs({ role: "group", "aria-label": "Days" })
@@ -691,7 +704,8 @@ const taskFormView = (
   h: H,
   form: TaskForm,
   formError: Option.Option<string>,
-  projects: ReadonlyArray<SidebarProject>
+  projects: ReadonlyArray<SidebarProject>,
+  pageZone: string
 ) =>
   h.form
     .attr("aria-label", "Scheduled task")
@@ -741,7 +755,7 @@ const taskFormView = (
             )
           )
         ),
-      scheduleFields(h, form),
+      scheduleFields(h, form, pageZone),
       Option.isSome(formError) &&
         h.p
           .attr("role", "alert")
@@ -878,6 +892,7 @@ export const ScheduledPageNoDeps = ScheduledPageDef.make({
   init: () => ({
     form: Option.none(),
     formError: Option.none(),
+    saving: false,
     deleting: Option.none(),
     notice: Option.none(),
     error: Option.none(),
@@ -885,9 +900,7 @@ export const ScheduledPageNoDeps = ScheduledPageDef.make({
   update: {
     ClickedNew: ($) =>
       $.evolve({
-        form: Option.some(
-          newForm(projectsOf($.queries.sidebar), $.props.timeZone)
-        ),
+        form: Option.some(newForm($.props.timeZone)),
         formError: Option.none(),
         notice: Option.none(),
       }),
@@ -911,11 +924,21 @@ export const ScheduledPageNoDeps = ScheduledPageDef.make({
     UpdatedTitle: ($, { text }) =>
       $.evolve(withForm($.model, () => ({ title: text }))),
     PickedProject: ($, { value }) =>
-      $.evolve(withForm($.model, () => ({ projectId: value }))),
+      $.evolve(
+        withForm($.model, () => ({
+          projectId:
+            value === "" ? Option.none() : Option.some(ProjectId.make(value)),
+        }))
+      ),
     UpdatedPrompt: ($, { text }) =>
       $.evolve(withForm($.model, () => ({ prompt: text }))),
     PickedKind: ($, { kind }) =>
-      $.evolve(withForm($.model, () => ({ kind, scheduleTouched: true }))),
+      $.evolve(
+        withForm($.model, (form) => ({
+          kind,
+          scheduleTouched: form.scheduleTouched || form.kind !== kind,
+        }))
+      ),
     UpdatedMinutes: ($, { text }) =>
       $.evolve(
         withForm($.model, () => ({ minutes: text, scheduleTouched: true }))
@@ -939,19 +962,20 @@ export const ScheduledPageNoDeps = ScheduledPageDef.make({
       ),
     ClickedSave: handleSave,
     MintedTask: handleMinted,
-    SaveFailed: ($, { reason }) => $.evolve({ formError: Option.some(reason) }),
+    SaveFailed: ($, { reason }) =>
+      $.evolve({ formError: Option.some(reason), saving: false }),
     ToggledEnabled: ($, { taskId, enabled }) =>
       $.evolve({ notice: Option.none(), error: Option.none() }).run(
         CairnUi.SetScheduledTaskEnabled.make({
           input: { taskId, enabled },
         }).pipe(
-          Command.match(saved(enabled ? "Task turned on." : "Task paused."))
+          Command.match(acted(enabled ? "Task turned on." : "Task paused."))
         )
       ),
     ClickedRunNow: ($, { taskId }) =>
       $.evolve({ notice: Option.none(), error: Option.none() }).run(
         CairnUi.RunScheduledTaskNow.make({ input: { taskId } }).pipe(
-          Command.match(saved("Sent to its project thread."))
+          Command.match(acted("Run requested."))
         )
       ),
     ClickedDelete: ($, { taskId }) =>
@@ -962,19 +986,18 @@ export const ScheduledPageNoDeps = ScheduledPageDef.make({
       $.evolve({
         form: Option.none(),
         formError: Option.none(),
+        saving: false,
         notice: Option.some(notice),
         error: Option.none(),
       }),
+    Acted: ($, { notice }) =>
+      $.evolve({ notice: Option.some(notice), error: Option.none() }),
     Failed: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
   },
   view: (h, model) => {
     const zone = zoneOf(h.props.timeZone);
     const projects = projectsOf(h.queries.sidebar);
     const lines = linesOf(h.queries.tasks);
-    const saving =
-      h.isRunning(MintId) ||
-      h.isRunning(CairnUi.CreateScheduledTask) ||
-      h.isRunning(CairnUi.UpdateScheduledTask);
     const acting =
       h.isRunning(CairnUi.SetScheduledTaskEnabled) ||
       h.isRunning(CairnUi.RunScheduledTaskNow) ||
@@ -1057,7 +1080,13 @@ export const ScheduledPageNoDeps = ScheduledPageDef.make({
           body: Option.match(model.form, {
             onNone: () => [],
             onSome: (form) => [
-              taskFormView(h, form, model.formError, projects),
+              taskFormView(
+                h,
+                form,
+                model.formError,
+                projects,
+                h.props.timeZone
+              ),
             ],
           }),
           actions: [
@@ -1075,7 +1104,7 @@ export const ScheduledPageNoDeps = ScheduledPageDef.make({
               {
                 ...buttonDefaults<ScheduledPageMessage>(),
                 variant: "primary",
-                isBusy: saving,
+                isBusy: model.saving,
                 onPress: Option.some(ScheduledPageMessage.ClickedSave()),
               },
               [editing ? "Save task" : "Schedule task"]

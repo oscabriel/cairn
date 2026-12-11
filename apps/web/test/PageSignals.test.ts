@@ -260,6 +260,11 @@ describe("the tab title", () => {
           Option.some(SHED)
         ),
         titleOf(Option.some(sidebarOf()), SETTINGS, Option.none()),
+        titleOf(
+          Option.some(sidebarOf()),
+          Route.Scheduled({ brainId: BRAIN_A }),
+          Option.none()
+        ),
         titleOf(Option.none(), threadRoute(THREAD), Option.none()),
       ],
       [
@@ -270,6 +275,7 @@ describe("the tab title", () => {
         "Garden · Cairn",
         "Shed · Cairn",
         "Settings · Cairn",
+        "Scheduled · Cairn",
         "Cairn",
       ]
     );

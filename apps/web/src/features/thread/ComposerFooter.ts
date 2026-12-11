@@ -222,6 +222,10 @@ export const footerControlsClass = (look: ComposerLook, layout: FooterLayout) =>
 
 export const MORE_MODEL_ITEM = "more:model";
 
+export const MORE_STASH_ITEM = "more:stash";
+
+export const STASH_ITEM_LABEL = "Stash this prompt";
+
 const MORE_GROUP_LABEL_CLASS = classNames(
   "px-(--space-2) pt-(--space-2) pb-(--space-1) text-ink-3",
   TYPE.micro,
@@ -244,9 +248,19 @@ export interface MoreMenuInput<Msg> {
   readonly open: boolean;
   readonly byKey: boolean;
   readonly onOpenChange: (open: boolean) => Msg;
+  readonly canStash: boolean;
   readonly onPickModel: Msg;
   readonly onPickMode: (mode: string) => Msg;
+  readonly onStash: Msg;
 }
+
+const pickedOf = <Msg>(input: MoreMenuInput<Msg>, value: string): Msg => {
+  if (value === MORE_MODEL_ITEM) {
+    return input.onPickModel;
+  }
+
+  return value === MORE_STASH_ITEM ? input.onStash : input.onPickMode(value);
+};
 
 export const modelWordsOf = (
   model: Option.Option<string>,
@@ -284,6 +298,11 @@ const moreItemsOf = <Msg>(input: MoreMenuInput<Msg>) => [
         disabled: !choice.pickable,
       }))
     : []),
+  {
+    value: MORE_STASH_ITEM,
+    label: STASH_ITEM_LABEL,
+    disabled: !input.canStash,
+  },
 ];
 
 export const moreMenu = <Msg>(h: Html.H<Msg>, input: MoreMenuInput<Msg>) =>
@@ -300,8 +319,7 @@ export const moreMenu = <Msg>(h: Html.H<Msg>, input: MoreMenuInput<Msg>) =>
     onEmit: {
       RequestedOpen: () => input.onOpenChange(true),
       RequestedClose: () => input.onOpenChange(false),
-      Picked: ({ value }) =>
-        value === MORE_MODEL_ITEM ? input.onPickModel : input.onPickMode(value),
+      Picked: ({ value }) => pickedOf(input, value),
       Highlighted: Function.constUndefined,
       RequestedQuery: Function.constUndefined,
       Settled: Function.constUndefined,
@@ -314,7 +332,7 @@ export const moreMenu = <Msg>(h: Html.H<Msg>, input: MoreMenuInput<Msg>) =>
               type: "button",
               "data-slot": "composer-more",
               "aria-label": "More composer controls",
-              title: "Model, permission mode and checkout",
+              title: "Model, permission mode, checkout and stash",
             }),
           })
           .class(
@@ -384,6 +402,19 @@ export const moreMenu = <Msg>(h: Html.H<Msg>, input: MoreMenuInput<Msg>) =>
                           .children(modeItemContent(h, choice.mode, input.mode))
                       )
                     ),
+                menu
+                  .item({ element: h.div, value: MORE_STASH_ITEM })
+                  .attr("data-slot", "more-stash")
+                  .class(
+                    menuItemClass(false),
+                    "mt-(--space-1) border-t border-stroke-1"
+                  )
+                  .children(
+                    Icon(h, "MessageSquareDashed", "small"),
+                    h.span
+                      .class("min-w-0 flex-1 truncate")
+                      .children(STASH_ITEM_LABEL)
+                  ),
                 isFolded(input.layout, "workspace") &&
                   h.div
                     .attr("data-slot", "more-workspace")

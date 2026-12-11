@@ -253,6 +253,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ChangedCollapseSetting: { collapsed: Schema.Boolean },
   LeftComposer: {},
   PickedMoreModel: {},
+  PickedMoreStash: {},
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -653,6 +654,9 @@ interface SendPlan {
 
 const hasContent = (model: ComposerModel): boolean =>
   model.draft.trim() !== "" || model.attachments.length > 0;
+
+const canStash = (model: ComposerModel): boolean =>
+  !model.inFlight && hasContent(model);
 
 const sendPlan = (
   props: ComposerProps,
@@ -1276,36 +1280,43 @@ const handleCameBackLive = ComposerDef.update("CameBackLive", ($) => {
   }).run(...recovering.map((held) => uploadOf($.props.brainId, held.localId)));
 });
 
-const handlePressedStash = ComposerDef.update("PressedStash", ($) => {
-  if ($.model.inFlight || !hasContent($.model)) {
-    return $.model;
-  }
+const stashHandler = (message: "PressedStash" | "PickedMoreStash") =>
+  ComposerDef.update(message, ($) => {
+    if (!canStash($.model)) {
+      return $.evolve({ modeMenuOpen: false });
+    }
 
-  if ($.model.attachments.some(isBusy)) {
-    return $.evolve({ stashNote: Option.some(STASH_BUSY_TEXT) });
-  }
+    if ($.model.attachments.some(isBusy)) {
+      return $.evolve({
+        modeMenuOpen: false,
+        stashNote: Option.some(STASH_BUSY_TEXT),
+      });
+    }
 
-  if ($.model.attachments.some((held) => held.status !== "ready")) {
-    return $.evolve({ stashNote: Option.some(STASH_UNSENT_TEXT) });
-  }
+    if ($.model.attachments.some((held) => held.status !== "ready")) {
+      return $.evolve({
+        modeMenuOpen: false,
+        stashNote: Option.some(STASH_UNSENT_TEXT),
+      });
+    }
 
-  return $.evolve({ stashNote: Option.none() }).run(
-    StashDraft.make({
-      scope: composerScope($.props.target),
-      brainId: $.props.brainId,
-      draft: {
-        text: $.model.draft,
-        attachments: readyRefs($.model.attachments),
-      },
-    }).pipe(
-      Command.match({
-        onSuccess: (entry) => ComposerMessage.StashedDraft({ entry }),
-        onFailure: (failed) =>
-          ComposerMessage.FailedStash({ reason: failed.message }),
-      })
-    )
-  );
-});
+    return $.evolve({ modeMenuOpen: false, stashNote: Option.none() }).run(
+      StashDraft.make({
+        scope: composerScope($.props.target),
+        brainId: $.props.brainId,
+        draft: {
+          text: $.model.draft,
+          attachments: readyRefs($.model.attachments),
+        },
+      }).pipe(
+        Command.match({
+          onSuccess: (entry) => ComposerMessage.StashedDraft({ entry }),
+          onFailure: (failed) =>
+            ComposerMessage.FailedStash({ reason: failed.message }),
+        })
+      )
+    );
+  });
 
 const handleStashed = ComposerDef.update("StashedDraft", ($, { entry }) =>
   $.model.draft !== entry.text || $.model.inFlight
@@ -2252,6 +2263,7 @@ interface ModeControlInput extends ModeMenuInput {
   readonly layout: FooterLayout;
   readonly choice: ModelChoice;
   readonly workspaceLabel: string;
+  readonly canStash: boolean;
 }
 
 const modeControl = (h: Html.H<ComposerMessage>, input: ModeControlInput) =>
@@ -2270,8 +2282,10 @@ const modeControl = (h: Html.H<ComposerMessage>, input: ModeControlInput) =>
         byKey: input.byKey,
         onOpenChange: (open) =>
           ComposerMessage.ChangedModeMenu({ open, byKey: false }),
+        canStash: input.canStash,
         onPickModel: ComposerMessage.PickedMoreModel(),
         onPickMode: (value) => ComposerMessage.PickedMode({ value }),
+        onStash: ComposerMessage.PickedMoreStash(),
       })
     : modeMenu(h, input);
 
@@ -2345,7 +2359,8 @@ export const ComposerNoDeps = ComposerDef.make({
       Option.isSome($.model.inlinePaste)
         ? $.evolve({ inlinePaste: Option.none() })
         : $.model,
-    PressedStash: handlePressedStash,
+    PressedStash: stashHandler("PressedStash"),
+    PickedMoreStash: stashHandler("PickedMoreStash"),
     StashedDraft: handleStashed,
     FailedStash: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ListedStash: ($, { entries }) => $.evolve({ stashed: entries }),
@@ -2624,6 +2639,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 layout,
                 choice,
                 workspaceLabel: h.props.workspaceLabel,
+                canStash: canStash(model),
               }),
               stashMenu(h, {
                 scope,

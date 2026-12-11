@@ -21,6 +21,7 @@ import {
   observeComposerLeaves,
   watchCollapseSetting,
 } from "../src/features/thread/ComposerFooter.ts";
+import { StashDraft } from "../src/features/thread/PromptStash.ts";
 import {
   SettingsPageEvents,
   SettingsPageNoDeps,
@@ -284,6 +285,51 @@ describe("the composer footer at phone width", () => {
       });
       s.resolve(CairnUi.SetPermissions, RECEIPT);
     })
+  );
+
+  it.effect(
+    "stashes the draft from More, and offers nothing to stash without one",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* sceneAt(320);
+
+        s.childEmit(KitMenu, MORE_MENU, openedMore)
+          .expect(Locator.attr("data-slot", "more-stash"))
+          .toHaveText("Stash this prompt")
+          .childEmit(
+            KitMenu,
+            MORE_MENU,
+            MenuEvents.Picked({ value: "more:stash" })
+          )
+          .expect(moreMenu)
+          .toHaveAttributes({ "data-closed": "" });
+
+        assert.deepStrictEqual(
+          s.pending.map((held) => held.command.name),
+          []
+        );
+
+        s.type(message, "Water the beds")
+          .childEmit(KitMenu, MORE_MENU, openedMore)
+          .childEmit(
+            KitMenu,
+            MORE_MENU,
+            MenuEvents.Picked({ value: "more:stash" })
+          )
+          .expectExact(StashDraft)
+          .expect(moreMenu)
+          .toHaveAttributes({ "data-closed": "" })
+          .resolve(StashDraft, {
+            id: "stash-1",
+            scope: THREAD,
+            brainId: BRAIN_A,
+            text: "Water the beds",
+            attachments: [],
+            stashedAt: 1000,
+          })
+          .expect(message)
+          .toHaveValue("");
+      })
   );
 
   it.effect("folds into More while Queue, Steer and Stop share the row", () =>

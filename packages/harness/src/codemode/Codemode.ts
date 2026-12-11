@@ -48,6 +48,7 @@ import {
   ApprovalRequester,
   approvalIdOf,
   GATE_REQUESTED_MEMO,
+  PLAN_MODE_TEXT,
 } from "../tools/ApprovalGate.ts";
 import {
   jsonSchemaOf,
@@ -83,6 +84,8 @@ import {
 export const CODEMODE_EXTENSION = "cairn.codemode";
 
 export const GATE_MEMO = "cairn.workflow-gate";
+
+export const PLAN_GATE_MEMO = "cairn.workflow-gate.plan";
 
 export const SANDBOX_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 
@@ -600,6 +603,15 @@ const gateWorkflow = async (
   }
 
   const binding = await readThreadBinding(api, api.conversationId, context);
+  const planned = await api.memo(
+    PLAN_GATE_MEMO,
+    binding.interaction === "plan",
+    context
+  );
+
+  if (planned) {
+    return { block: PLAN_MODE_TEXT("this workflow") };
+  }
 
   if (Option.isNone(binding.threadId)) {
     return { block: UNAPPROVED_TEXT };

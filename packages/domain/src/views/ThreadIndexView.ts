@@ -42,6 +42,11 @@ export class ThreadIndexView extends Domain.View(
           ...envelope,
           id: source.id,
         }),
+      InteractionModeChanged: (thread, event, { envelope, source }) =>
+        evolveThread.InteractionModeChanged(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
       BudgetUpdated: (thread, event, { envelope, source }) =>
         evolveThread.BudgetUpdated(thread, event, {
           ...envelope,

@@ -372,6 +372,7 @@ export const PeerOperation = Schema.Literals([
   "placement",
   "launch",
   "stop",
+  "interaction",
   "settle",
 ]);
 
@@ -421,6 +422,10 @@ export class PeerDelegationPort extends Context.Service<
       brainId: BrainId,
       threadId: ThreadId,
       subagents: SubagentStopPolicy
+    ): Effect.Effect<void, PeerDelegationFailed>;
+    setInteractionMode(
+      brainId: BrainId,
+      choice: InteractionChoice
     ): Effect.Effect<void, PeerDelegationFailed>;
     settle(
       settlement: PeerSettlement

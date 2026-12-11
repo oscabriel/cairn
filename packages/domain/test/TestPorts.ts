@@ -97,6 +97,11 @@ export type PortCall =
       readonly threadId: ThreadId;
       readonly subagents: SubagentStopPolicy;
     }
+  | {
+      readonly _tag: "PeerInteraction";
+      readonly brainId: BrainId;
+      readonly choice: InteractionChoice;
+    }
   | { readonly _tag: "PeerSettle"; readonly settlement: PeerSettlement }
   | { readonly _tag: "BridgeStop"; readonly threadId: ThreadId }
   | { readonly _tag: "Push"; readonly delivery: PushDelivery }
@@ -346,6 +351,8 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             ),
           stop: (brainId, threadId, subagents) =>
             record({ _tag: "PeerStop", brainId, threadId, subagents }),
+          setInteractionMode: (brainId, choice) =>
+            record({ _tag: "PeerInteraction", brainId, choice }),
           settle: (settlement) => record({ _tag: "PeerSettle", settlement }),
         })
       ),

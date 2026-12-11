@@ -11,6 +11,8 @@ import {
 import type { PermissionMode, Permissions } from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 
+import { NODE_AGENT, NODE_VERIFY } from "../codemode/Prelude.ts";
+
 export const ToolAction = Schema.Literals(["read", "edit", "execute"]);
 
 export type ToolAction = typeof ToolAction.Type;
@@ -42,6 +44,8 @@ export const PLAN_REFUSED_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_SPAWN_TOOL,
   SUBAGENT_SEND_TOOL,
   WORKFLOW_PLAN_TOOL,
+  NODE_AGENT,
+  NODE_VERIFY,
   SCHEDULE_TASK_TOOL,
   UPDATE_SCHEDULED_TASK_TOOL,
   DELETE_SCHEDULED_TASK_TOOL,

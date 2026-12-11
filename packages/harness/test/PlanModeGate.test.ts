@@ -2,14 +2,16 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { ThreadId } from "@cairn/domain/Ids";
+import { WorkflowId } from "@cairn/domain/Ids";
 import {
   SUBAGENT_SPAWN_TOOL,
   WORKFLOW_PLAN_TOOL,
 } from "@cairn/domain/SubagentTools";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option, Queue } from "effect";
+import { Effect, Option, Queue, Ref } from "effect";
 
+import { scriptHash } from "../src/codemode/Prelude.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import {
   bindingOf,
@@ -26,6 +28,7 @@ import { planModeRefuses } from "../src/tools/ToolAction.ts";
 import type { Kit } from "./PiTestKit.ts";
 import {
   permissionsOf,
+  request,
   runTurn,
   specOf,
   startKit,
@@ -38,6 +41,38 @@ import {
 const CODEMODE_TOOL = "codemode";
 
 const PLAN_MARK = "This thread is in plan mode";
+
+const WORKFLOW = `export const meta = { name: "builder" };
+const answer = await agent("make the change", { label: "builder" });
+return { answer };`;
+
+const APPROVING_WORKFLOW = `export const meta = { name: "held" };
+const ok = await approve({ summary: "go on?" });
+const answer = await agent("make the change", { label: "after" });
+return { ok, answer };`;
+
+const approveLaunch = (kit: Kit, threadId: ThreadId, source: string) =>
+  Ref.set(
+    kit.workflow.launches,
+    new Map([
+      [
+        threadId,
+        {
+          workflowId: WorkflowId.make("wf_planned"),
+          scriptHash: scriptHash(source),
+          args: null,
+          budgetTokens: Option.none(),
+          sample: Option.none(),
+        },
+      ],
+    ])
+  );
+
+const agentCalls = (kit: Kit) =>
+  Effect.map(
+    Ref.get(kit.workflow.nodeCalls),
+    (calls) => calls.filter((call) => call.name === "agent").length
+  );
 
 const openIn = Effect.fnUntraced(function* (
   kit: Kit,
@@ -193,6 +228,76 @@ describe("plan mode at the approval gate", () => {
       assert.include(codemodeTexts(entries), "plan mode");
       assert.isFalse(existsSync(marker));
     }).pipe(Effect.scoped)
+  );
+
+  it.effect("blocks an approved workflow script in plan mode", () =>
+    Effect.gen(function* () {
+      const kit = yield* startKit();
+      const { pi } = yield* kit.current;
+      const threadId = yield* openIn(kit, pi, "thr_workflow", "full-access");
+
+      yield* approveLaunch(kit, threadId, WORKFLOW);
+      yield* planning(kit, threadId, "plan");
+      kit.faux.setResponses([
+        toolTurn([[CODEMODE_TOOL, { code: WORKFLOW }]]),
+        textTurn("planned"),
+      ]);
+
+      const entries = yield* runTurn(pi, threadId, "req_workflow", "run it");
+
+      assert.include(codemodeTexts(entries), PLAN_MARK);
+      assert.deepStrictEqual(yield* Ref.get(kit.workflow.binds), []);
+      assert.deepStrictEqual(yield* Ref.get(kit.workflow.nodeCalls), []);
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "blocks the agent node of a running workflow once plan mode is on",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = yield* openIn(kit, pi, "thr_held", "full-access");
+
+        yield* approveLaunch(kit, threadId, APPROVING_WORKFLOW);
+        kit.faux.setResponses([
+          toolTurn([[CODEMODE_TOOL, { code: APPROVING_WORKFLOW }]]),
+          textTurn("planned"),
+        ]);
+        yield* pi.submitTurn({
+          threadId,
+          requestId: request("req_held"),
+          kind: "follow_up",
+          inputKind: "user",
+          text: Option.some("run it"),
+          attachments: [],
+        });
+
+        const asked = yield* Queue.take(kit.approvals.requests);
+
+        yield* planning(kit, threadId, "plan");
+        yield* pi.signalApproval({
+          threadId,
+          approvalId: asked.approvalId,
+          key: request("sig_held"),
+          signal: {
+            _tag: "Answered",
+            kind: "tool_gate",
+            answer: {
+              _tag: "tool_gate",
+              decision: "accept_once",
+              note: Option.none(),
+            },
+          },
+        });
+        yield* pi.waitForIdle(threadId);
+
+        assert.include(
+          codemodeTexts(yield* pi.readEntries(threadId)),
+          '"answer":null'
+        );
+        assert.strictEqual(yield* agentCalls(kit), 0);
+      }).pipe(Effect.scoped)
   );
 
   it("reads a thread doc kept before plan mode as the default mode, and an unreadable mode as plan", () => {

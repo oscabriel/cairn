@@ -6,7 +6,11 @@ import {
   PeerDelegationPort,
   PeerSettlement,
 } from "@cairn/domain/Ports";
-import type { PeerLaunch, DoneWhenCheck } from "@cairn/domain/Ports";
+import type {
+  DoneWhenCheck,
+  InteractionChoice,
+  PeerLaunch,
+} from "@cairn/domain/Ports";
 import type { SubagentStopPolicy } from "@cairn/domain/Types";
 import {
   Context,
@@ -246,6 +250,34 @@ export const PeerDelegationPortLive = Layer.effect(
       );
     });
 
+    const setInteractionMode = Effect.fn(
+      "PeerDelegationPort.setInteractionMode"
+    )(function* (brainId: BrainId, choice: InteractionChoice) {
+      const target = yield* link
+        .target(brainId)
+        .pipe(
+          Effect.mapError(fromLink(brainId, choice.threadId, "interaction"))
+        );
+
+      yield* withPeerApi(target, (api) =>
+        Effect.asVoid(api.SetInteractionMode(choice))
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("peer interaction mode change failed", cause).pipe(
+            Effect.andThen(
+              Effect.fail(
+                failedOn(
+                  Option.some(brainId),
+                  choice.threadId,
+                  "interaction"
+                )(true)
+              )
+            )
+          )
+        )
+      );
+    });
+
     const settle = Effect.fn("PeerDelegationPort.settle")(function* (
       settlement: PeerSettlement
     ) {
@@ -283,6 +315,7 @@ export const PeerDelegationPortLive = Layer.effect(
       placementOf,
       launch,
       stop,
+      setInteractionMode,
       settle,
     });
   })

@@ -10,7 +10,7 @@ export class ApplyInteractionMode extends Domain.Policy(
   { from: Thread, on: [InteractionModeChanged] },
   {
     description:
-      "Carry a thread's changed interaction mode to its conversation, where the approval gate reads it at call time: in plan mode the next edit, command or delegation is refused with a request to finish with a plan, and back in the default mode the thread acts again. A thread a peer brain runs keeps the mode that brain gave it.",
+      "Carry a thread's changed interaction mode to its conversation, where the approval gate reads it at call time: in plan mode the next edit, command or delegation is refused with a request to finish with a plan, and back in the default mode the thread acts again. A thread a peer brain runs gets the mode from that brain, which carries it to the conversation the same way.",
   }
 ) {}
 
@@ -21,28 +21,22 @@ export const ApplyInteractionModeLive = ApplyInteractionMode.toLayer(
     const threads = yield* Thread;
 
     return Effect.fn("ApplyInteractionMode.handle")(function* ({ source }) {
-      const thread = yield* threads.get(source).pipe(Effect.orDie);
+      const thread = yield* threads.get(source);
 
       if (thread._tag !== "Thread") {
         return;
       }
 
-      const placement = yield* peers.placementOf(source.id).pipe(Effect.orDie);
+      const choice = { threadId: source.id, interaction: thread.interaction };
+      const placement = yield* peers.placementOf(source.id);
 
       if (Option.isSome(placement)) {
-        yield* Effect.logDebug("a peer brain runs this thread").pipe(
-          Effect.annotateLogs({ threadId: source.id })
-        );
+        yield* peers.setInteractionMode(placement.value, choice);
         return;
       }
 
-      yield* harness
-        .setInteractionMode({
-          threadId: source.id,
-          interaction: thread.interaction,
-        })
-        .pipe(Effect.orDie);
-    });
+      yield* harness.setInteractionMode(choice);
+    }, Effect.orDie);
   }),
   { retry: policyRetry }
 );

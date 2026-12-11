@@ -92,7 +92,7 @@ describe(ApplyInteractionMode, () => {
     })
   );
 
-  it.effect("leaves a thread a peer brain runs to that brain", () =>
+  it.effect("sends the mode of a thread a peer brain runs to that brain", () =>
     Effect.gen(function* () {
       const { story, ports } = cairnStory({ placements: [[T1, PEER]] });
 
@@ -105,7 +105,19 @@ describe(ApplyInteractionMode, () => {
         committed(t1, new InteractionModeChanged({ interaction: "plan" }))
       ).pipe(withFrozenClock);
 
-      expect(ports.callsOf("SetInteraction")).toStrictEqual([]);
+      expect([
+        ports.callsOf("SetInteraction"),
+        ports.callsOf("PeerInteraction"),
+      ]).toStrictEqual([
+        [],
+        [
+          {
+            _tag: "PeerInteraction",
+            brainId: PEER,
+            choice: { threadId: T1, interaction: "plan" },
+          },
+        ],
+      ]);
     })
   );
 

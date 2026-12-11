@@ -94,6 +94,7 @@ export const BrainOperation = Schema.Literals([
   "submitTurn",
   "fetchTranscriptHistory",
   "fetchTranscriptImage",
+  "fetchProjectFavicon",
   "createUploadUrl",
   "attachmentStatus",
   "mintAssetUrl",
@@ -222,7 +223,7 @@ export interface TranscriptImageRef {
   readonly index: number;
 }
 
-export interface TranscriptImage {
+export interface ImageBytes {
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly mimeType: string;
 }
@@ -340,10 +341,10 @@ export class BrainHttp extends Context.Service<
     issueWsTicket(
       target: BrainTarget
     ): Effect.Effect<IssuedTicket, BrainRequestFailed>;
-    faviconUrlOf(
+    fetchProjectFavicon(
       target: BrainTarget,
       projectId: ProjectId
-    ): Effect.Effect<string, BrainRequestFailed>;
+    ): Effect.Effect<ImageBytes, BrainRequestFailed>;
     whoami(target: BrainTarget): Effect.Effect<WhoAmI, BrainRequestFailed>;
     listProviderMethods(
       target: BrainTarget
@@ -435,7 +436,7 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       threadId: ThreadId,
       image: TranscriptImageRef
-    ): Effect.Effect<TranscriptImage, BrainRequestFailed>;
+    ): Effect.Effect<ImageBytes, BrainRequestFailed>;
     provideSecret(
       target: BrainTarget,
       threadId: ThreadId,
@@ -492,6 +493,44 @@ export class BrainHttp extends Context.Service<
         client
           .execute(request)
           .pipe(Effect.mapError(() => failure(operation, "unreachable")));
+
+      const fetchImage = Effect.fnUntraced(function* (
+        operation: BrainOperation,
+        target: BrainTarget,
+        path: string
+      ) {
+        const request = Option.match(target.token, {
+          onNone: () => HttpClientRequest.get(urlOf(target, path)),
+          onSome: (token) =>
+            HttpClientRequest.bearerToken(
+              HttpClientRequest.get(urlOf(target, path)),
+              token
+            ),
+        });
+        const response = yield* execute(operation, request);
+
+        if (response.status < 200 || response.status >= 300) {
+          return yield* failure(
+            operation,
+            reasonOfStatus(response.status),
+            Option.some(response.status)
+          );
+        }
+
+        const buffer = yield* response.arrayBuffer.pipe(
+          Effect.mapError(() =>
+            failure(operation, "malformed", Option.some(response.status))
+          )
+        );
+
+        return {
+          bytes: new Uint8Array(buffer),
+          mimeType: Option.getOrElse(
+            Option.fromUndefinedOr(response.headers["content-type"]),
+            () => "application/octet-stream"
+          ),
+        } satisfies ImageBytes;
+      });
 
       const refused = Effect.fnUntraced(function* (
         operation: BrainOperation,
@@ -621,17 +660,13 @@ export class BrainHttp extends Context.Service<
             IssuedTicket
           )
         ),
-        faviconUrlOf: Effect.fn("BrainHttp.faviconUrlOf")(
-          function* (target, projectId) {
-            const issued = yield* postEmpty(
-              "issueWsTicket",
+        fetchProjectFavicon: Effect.fn("BrainHttp.fetchProjectFavicon")(
+          (target, projectId) =>
+            fetchImage(
+              "fetchProjectFavicon",
               target,
-              "/api/auth/ws-ticket",
-              IssuedTicket
-            );
-
-            return `${urlOf(target, projectFaviconPath(projectId))}?ticket=${encodeURIComponent(issued.ticket)}`;
-          }
+              projectFaviconPath(projectId)
+            )
         ),
         whoami: Effect.fn("BrainHttp.whoami")((target) =>
           get("whoami", target, "/api/auth/whoami", WhoAmI)
@@ -801,54 +836,12 @@ export class BrainHttp extends Context.Service<
           )
         ),
         fetchTranscriptImage: Effect.fn("BrainHttp.fetchTranscriptImage")(
-          function* (target, threadId, image) {
-            const request = Option.match(target.token, {
-              onNone: () =>
-                HttpClientRequest.get(
-                  urlOf(target, transcriptImagePath(threadId, image))
-                ),
-              onSome: (token) =>
-                HttpClientRequest.bearerToken(
-                  HttpClientRequest.get(
-                    urlOf(target, transcriptImagePath(threadId, image))
-                  ),
-                  token
-                ),
-            });
-            const response = yield* client
-              .execute(request)
-              .pipe(
-                Effect.mapError(() =>
-                  failure("fetchTranscriptImage", "unreachable")
-                )
-              );
-
-            if (response.status < 200 || response.status >= 300) {
-              return yield* failure(
-                "fetchTranscriptImage",
-                reasonOfStatus(response.status),
-                Option.some(response.status)
-              );
-            }
-
-            const buffer = yield* response.arrayBuffer.pipe(
-              Effect.mapError(() =>
-                failure(
-                  "fetchTranscriptImage",
-                  "malformed",
-                  Option.some(response.status)
-                )
-              )
-            );
-
-            return {
-              bytes: new Uint8Array(buffer),
-              mimeType: Option.getOrElse(
-                Option.fromUndefinedOr(response.headers["content-type"]),
-                () => "application/octet-stream"
-              ),
-            };
-          }
+          (target, threadId, image) =>
+            fetchImage(
+              "fetchTranscriptImage",
+              target,
+              transcriptImagePath(threadId, image)
+            )
         ),
         readFile: Effect.fn("BrainHttp.readFile")((target, threadId, path) =>
           get("readFile", target, filePath(threadId, "read", path), FileRead)

@@ -58,6 +58,7 @@ import {
 } from "./queries/ClientCommands.ts";
 import { ConnectionSupervisor } from "./queries/ConnectionSupervisor.ts";
 import { FilePreviewQuery, PathSearchQuery } from "./queries/FileQueries.ts";
+import { ProjectFavicons } from "./queries/ProjectFavicons.ts";
 import {
   CommitsQuery,
   ReviewPatchQuery,
@@ -123,7 +124,10 @@ export const appCommands = Layer.mergeAll(
   Layer.provideMerge(ComposerInbox.layer)
 );
 
-export const appServices = appCommands.pipe(
+export const appServices = Layer.mergeAll(
+  appCommands,
+  ProjectFavicons.layer
+).pipe(
   Layer.provideMerge(BrainAccess.layer),
   Layer.provideMerge(ConnectionSupervisor.layerNoDeps)
 );

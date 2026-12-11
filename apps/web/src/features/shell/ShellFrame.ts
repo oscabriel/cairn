@@ -75,6 +75,8 @@ import { PageSignals } from "./PageSignals.ts";
 import { ProjectThreadsNoDeps, unreadMark } from "./ProjectThreads.ts";
 import {
   INITIAL_UNDER_FAVICON_CLASS,
+  FAVICON_HOVER_RING,
+  FAVICON_SELECTED_RING,
   RailFaviconNoDeps,
 } from "./RailFavicon.ts";
 import type { RailFaviconPlace } from "./RailFavicon.ts";
@@ -526,8 +528,14 @@ export const railBubble = <Msg>(
           FEEDBACK_MOTION,
           PRESS_FEEDBACK,
           active
-            ? "bg-accent-fill text-accent-ink shadow-sm"
-            : "bg-select-1 text-ink-2 hover:bg-select-2 hover:text-ink-1"
+            ? classNames(
+                "bg-accent-fill text-accent-ink shadow-sm",
+                FAVICON_SELECTED_RING
+              )
+            : classNames(
+                "bg-select-1 text-ink-2 hover:bg-select-2 hover:text-ink-1",
+                FAVICON_HOVER_RING
+              )
         )
       )
       .on("click", onPress)

@@ -5,7 +5,15 @@ import type {
   ThreadRow,
 } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Option, Predicate, Queue, Redacted } from "effect";
+import {
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Queue,
+  Redacted,
+} from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
 import { Tooltip, TooltipEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
@@ -19,21 +27,67 @@ import {
   ROW_CLOCK_INTERVAL_MS,
 } from "../src/features/shell/ProjectThreads.ts";
 import {
+  FAVICON_HOVER_RING,
+  FAVICON_SELECTED_RING,
   LoadProjectFavicon,
   RailFaviconNoDeps,
+  showProjectFavicon,
+  watchFaviconLoad,
 } from "../src/features/shell/RailFavicon.ts";
 import {
   ShellFrameNoDeps,
   WIDE_VIEWPORT,
 } from "../src/features/shell/ShellFrame.ts";
 import { compactAgeText } from "../src/features/shell/ThreadHoverCard.ts";
-import { BrainHttp } from "../src/queries/BrainHttp.ts";
+import { BrainAccess, BrainUnavailable } from "../src/queries/BrainAccess.ts";
 import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
+import { ProjectFavicons } from "../src/queries/ProjectFavicons.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
 import { AT, BRAIN_A, SONNET, viewOf } from "./Fixtures.ts";
 
 const PROJECT = ProjectId.make("project-garden");
+
+const SHED = ProjectId.make("project-shed");
+
+const POND = ProjectId.make("project-pond");
+
+const GARDEN_FAVICON = "/api/projects/project-garden/favicon";
+
+const SHED_FAVICON = "/api/projects/project-shed/favicon";
+
+const POND_FAVICON = "/api/projects/project-pond/favicon";
+
+const placed = () => {
+  const button = document.createElement("button");
+  const img = document.createElement("img");
+
+  button.append(img);
+
+  return img;
+};
+
+const loadOf = (node: HTMLImageElement) => [
+  node.dataset.imageLoad,
+  node.parentElement?.dataset.imageLoad,
+];
+
+const escaped = (name: string) =>
+  name.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+
+const lookaheadsOf = (classes: string, present: boolean) =>
+  classes
+    .split(" ")
+    .map(
+      (name) => `(?${present ? "=" : "!"}.*(?:^|\\s)${escaped(name)}(?:\\s|$))`
+    )
+    .join("");
+
+const classesIn = (classes: string) =>
+  new RegExp(`^${lookaheadsOf(classes, true)}`, "u");
+
+const classesNotIn = (classes: string) =>
+  new RegExp(`^${lookaheadsOf(classes, false)}`, "u");
 
 const GARDEN = ThreadId.make("thread-garden");
 
@@ -365,28 +419,140 @@ describe("a rail bubble's favicon", () => {
   );
 
   it.effect(
-    "asks the brain for a one-use ticket and puts it on the favicon's address",
+    "rings the selected bubble and a hovered one outside a loaded favicon",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ShellFrameNoDeps, {
+          ...shellProps,
+          route: Route.Thread({ brainId: BRAIN_A, threadId: GARDEN }),
+        });
+
+        s.loaded("sidebar", viewOf(SIDEBAR))
+          .expect(bubble)
+          .toHaveAttribute("aria-current", "true")
+          .expect(bubble)
+          .toHaveAttribute("class", classesIn(FAVICON_SELECTED_RING))
+          .expect(bubble)
+          .toHaveAttribute("class", classesNotIn(FAVICON_HOVER_RING));
+      })
+  );
+
+  it.effect(
+    "fetches a favicon once with the device's token, keeps a miss, and asks again after an outage",
     () =>
       Effect.gen(function* () {
         const attic = serverOf("attic.example.test", "Attic", "attic-token");
         const seen: Array<SeenRequest> = [];
         const dials = yield* Queue.unbounded<Dial>();
-        const url = yield* Effect.gen(function* () {
-          const http = yield* BrainHttp;
-
-          return yield* http.faviconUrlOf(
-            {
-              baseUrl: urlOf("http://attic.example.test"),
-              token: Option.some(Redacted.make("attic-token")),
-            },
-            PROJECT
-          );
-        }).pipe(Effect.provide(fakeBrainsLayer([attic], seen, dials, false)));
-
-        assert.strictEqual(
-          url,
-          "http://attic.example.test/api/projects/project-garden/favicon?ticket=attic-ticket-1"
+        const target = {
+          baseUrl: urlOf("http://attic.example.test"),
+          token: Option.some(Redacted.make("attic-token")),
+        };
+        const access = Layer.succeed(
+          BrainAccess,
+          BrainAccess.of({
+            targetOf: (brainId) =>
+              brainId === BRAIN_A
+                ? Effect.succeed(target)
+                : Effect.fail(
+                    new BrainUnavailable({ brainId, reason: "unknown_brain" })
+                  ),
+            report: () => Effect.void,
+          })
         );
+
+        attic.routes.push((request) =>
+          request.path === GARDEN_FAVICON &&
+          Option.contains(request.authorization, "Bearer attic-token")
+            ? Option.some(
+                new Response(new Uint8Array([137, 80, 78, 71]), {
+                  headers: { "content-type": "image/png" },
+                })
+              )
+            : Option.none()
+        );
+
+        const favicons = (path: string) =>
+          seen.filter((request) => request.path === path).length;
+
+        const shown = yield* Effect.gen(function* () {
+          const first = placed();
+          const again = placed();
+          const missing = placed();
+          const missingAgain = placed();
+          const away = placed();
+          const back = placed();
+
+          yield* watchFaviconLoad(first);
+
+          const firstLoad = yield* showProjectFavicon(first, {
+            brainId: BRAIN_A,
+            projectId: PROJECT,
+          });
+          const loading = loadOf(first);
+
+          first.dispatchEvent(new Event("load"));
+
+          const againLoad = yield* showProjectFavicon(again, {
+            brainId: BRAIN_A,
+            projectId: PROJECT,
+          });
+          const missingLoad = yield* showProjectFavicon(missing, {
+            brainId: BRAIN_A,
+            projectId: SHED,
+          });
+
+          yield* showProjectFavicon(missingAgain, {
+            brainId: BRAIN_A,
+            projectId: SHED,
+          });
+          attic.reachable = false;
+
+          const awayLoad = yield* showProjectFavicon(away, {
+            brainId: BRAIN_A,
+            projectId: POND,
+          });
+
+          attic.reachable = true;
+
+          const backLoad = yield* showProjectFavicon(back, {
+            brainId: BRAIN_A,
+            projectId: POND,
+          });
+
+          return {
+            loads: [firstLoad, againLoad, missingLoad, awayLoad, backLoad],
+            loading,
+            loaded: loadOf(first),
+            sameAddress:
+              first.src.startsWith("blob:") && first.src === again.src,
+            missing: [loadOf(missing), missing.hasAttribute("src")],
+            away: [loadOf(away), away.hasAttribute("src")],
+            requests: [
+              favicons(GARDEN_FAVICON),
+              favicons(SHED_FAVICON),
+              favicons(POND_FAVICON),
+            ],
+          };
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            ProjectFavicons.layer.pipe(
+              Layer.provide(access),
+              Layer.provide(fakeBrainsLayer([attic], seen, dials, false))
+            )
+          )
+        );
+
+        assert.deepStrictEqual(shown, {
+          loads: ["requested", "requested", "failed", "failed", "failed"],
+          loading: ["loading", "loading"],
+          loaded: ["loaded", "loaded"],
+          sameAddress: true,
+          missing: [["failed", "failed"], false],
+          away: [["failed", "failed"], false],
+          requests: [1, 1, 2],
+        });
       })
   );
 });

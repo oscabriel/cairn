@@ -92,21 +92,23 @@ export const contextMeter = <Msg>(
           "aria-valuetext": reading.label,
         })
         .class(
-          "inline-flex shrink-0 items-center gap-1.5 px-1 tabular-nums",
+          "inline-flex shrink-0 items-center gap-1.5 px-1 tabular-nums @max-sm/header:hidden",
           TYPE.micro,
           TONE_TEXT[reading.tone]
         )
         .children(
           h.span
             .class(
-              "hidden h-1.5 w-8 overflow-hidden rounded-full bg-select-2 sm:block"
+              "hidden h-1.5 w-8 overflow-hidden rounded-full bg-select-2 @2xl/header:block"
             )
             .children(
               h.span
                 .class("block h-full rounded-full", TONE_FILL[reading.tone])
                 .style({ width: `${String(reading.percent)}%` })
             ),
-          h.span.class("sm:hidden").children(`${String(reading.percent)}%`),
-          h.span.class("max-sm:hidden").children(reading.label)
+          h.span
+            .class("@2xl/header:hidden")
+            .children(`${String(reading.percent)}%`),
+          h.span.class("@max-2xl/header:hidden").children(reading.label)
         ),
   });

@@ -350,7 +350,7 @@ const titleView = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) =>
         : h.h1
       )
         .class(
-          "min-w-0 truncate tracking-[-0.01em] text-ink-1",
+          "min-w-16 truncate tracking-[-0.01em] text-ink-1",
           TYPE.title,
           WEIGHT_STRONG
         )
@@ -499,7 +499,13 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
       titleView(h, input),
       Option.isNone(input.renaming) &&
         Option.isSome(input.thread) &&
-        StatusBadge(h, runStatus(input.threadId, input.thread.value)),
+        h.span
+          .class(
+            "contents @max-2xl/header:[&_[data-slot=status-badge]>span:last-child]:sr-only"
+          )
+          .children(
+            StatusBadge(h, runStatus(input.threadId, input.thread.value))
+          ),
       h.div
         .class(
           "ms-auto flex shrink-0 items-center gap-1.5",
@@ -511,30 +517,38 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
             onNone: () => null,
             onSome: (shown) => metaChips(h, shown, Option.isSome(parentId)),
           }),
-          IconButton(
-            h,
-            {
-              ...buttonDefaults<Msg>(),
-              variant: "ghost",
-              size: "small",
-              onPress: Option.some(input.onFind),
-            },
-            "Find in thread",
-            Icon(h, "Search", "small")
-          ),
-          Option.isSome(input.goalMet) &&
-            ToggleChip(
+          h.span.class("contents @max-md/header:hidden").children(
+            IconButton(
               h,
               {
-                isPressed: input.panel === "goal",
-                onPress: Option.some(input.onPanel("goal")),
+                ...buttonDefaults<Msg>(),
+                variant: "ghost",
+                size: "small",
+                onPress: Option.some(input.onFind),
               },
-              {
-                glyph: Option.some(Icon(h, "Target", "small")),
-                label: "Goal",
-                count: input.goalMet,
-              }
-            ),
+              "Find in thread",
+              Icon(h, "Search", "small")
+            )
+          ),
+          Option.isSome(input.goalMet) &&
+            h.span
+              .class(
+                "contents @max-2xl/header:[&_[data-slot=chip]>span.truncate]:sr-only"
+              )
+              .children(
+                ToggleChip(
+                  h,
+                  {
+                    isPressed: input.panel === "goal",
+                    onPress: Option.some(input.onPanel("goal")),
+                  },
+                  {
+                    glyph: Option.some(Icon(h, "Target", "small")),
+                    label: "Goal",
+                    count: input.goalMet,
+                  }
+                )
+              ),
           showsChanges(input.thread) &&
             ChangesToggle(h, {
               key: `changes-${input.threadId}`,

@@ -1,6 +1,7 @@
 import { ThreadId } from "@cairn/domain/Ids";
 import { HarnessNote } from "@cairn/domain/Ports";
 import type { CommandEnding } from "@cairn/domain/Ports";
+import type { ThreadRole } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import { withAbortSignal } from "@earendil-works/chord/context";
 import { defineDoc, defineTask } from "@earendil-works/pi-durable";
@@ -32,10 +33,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { durable, durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner } from "../pi/Durable.ts";
-import { readThreadBinding } from "../pi/ThreadDoc.ts";
 import { admitNote } from "../pi/WakeBatching.ts";
 import type { NotePlacement } from "../pi/WakeBatching.ts";
 import { toJsonValue, toolArgumentsDecoder } from "./SchemaParams.ts";
+import { bashEnvironment, toolScopeOf } from "./ToolScope.ts";
 
 export const BACKGROUND_COMMAND_TASK = "cairn.background-command";
 
@@ -61,7 +62,7 @@ export type BackgroundCommandRecord = JsonObject & {
   command: string;
   startedAt: number;
   pid: number | null;
-  status: string;
+  status: "running" | CommandEnding;
   exitCode: number | null;
   signal: string | null;
   endedAt: number | null;
@@ -126,10 +127,6 @@ interface LiveCommand {
   finished: Option.Option<CommandFinish>;
 }
 
-export type EnvironmentOf = (
-  threadId: Option.Option<ThreadId>
-) => Effect.Effect<Readonly<Record<string, string>>>;
-
 export interface BackgroundCommands {
   readonly task: AnyTask;
   withBackground(bash: ToolRegistration): ToolRegistration;
@@ -151,6 +148,14 @@ const fullText = (live: number): string =>
 
 const withoutCwdText =
   "bash has no working directory for this thread, so it cannot start a background command.";
+
+const BACKGROUND_ROLES: ReadonlySet<ThreadRole> = new Set([
+  "project",
+  "scratch",
+]);
+
+const outsideRoleText =
+  "bash refused to start a background command: only a project or scratch thread can run one. Run it in the foreground with timeoutSeconds, or hand it back to the thread that started you.";
 
 export const cutCommandLine = (command: string): string =>
   command.length <= COMMAND_LINE_LIMIT
@@ -472,351 +477,358 @@ const commandLine = (
     })
   );
 
-export const backgroundCommands = (
-  environmentOf: EnvironmentOf
-): Effect.Effect<
+export const backgroundCommands: Effect.Effect<
   BackgroundCommands,
   never,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
-> =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const fs = yield* FileSystem.FileSystem;
-    const runner: DurableRunner = yield* durableRunner;
-    const live = new Map<TaskId, LiveCommand>();
+> = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fs = yield* FileSystem.FileSystem;
+  const runner: DurableRunner = yield* durableRunner;
+  const live = new Map<TaskId, LiveCommand>();
 
-    const withFs = <A, E>(
-      effect: Effect.Effect<A, E, FileSystem.FileSystem>
-    ): Effect.Effect<A, E> =>
-      Effect.provideService(effect, FileSystem.FileSystem, fs);
+  const withFs = <A, E>(
+    effect: Effect.Effect<A, E, FileSystem.FileSystem>
+  ): Effect.Effect<A, E> =>
+    Effect.provideService(effect, FileSystem.FileSystem, fs);
 
-    const recordPid = Effect.fnUntraced(function* (
-      runtime: TaskRuntime<CommandInput, CommandCheckpoint, null, object>,
-      pid: number,
-      context: ChordContext
-    ) {
-      const startTicks = Option.getOrNull(
-        yield* withFs(processStartTicks(pid))
-      );
+  const recordPid = Effect.fnUntraced(function* (
+    runtime: TaskRuntime<CommandInput, CommandCheckpoint, null, object>,
+    pid: number,
+    context: ChordContext
+  ) {
+    const startTicks = Option.getOrNull(yield* withFs(processStartTicks(pid)));
 
-      yield* Effect.tryPromise({
-        try: async () => {
-          await runtime.commit(async (tx) => {
-            const state = await tx.doc(BackgroundDoc, runtime.conversationId);
-            const record = state.commands[String(runtime.taskId)];
+    yield* Effect.tryPromise({
+      try: async () => {
+        await runtime.commit(async (tx) => {
+          const state = await tx.doc(BackgroundDoc, runtime.conversationId);
+          const record = state.commands[String(runtime.taskId)];
 
-            if (record !== undefined) {
-              record.pid = pid;
-            }
-
-            return {
-              status: "running",
-              checkpoint: { phase: "running", pid, startTicks },
-            };
-          }, context);
-        },
-        catch: (cause) =>
-          new BackgroundCommandFailed({
-            operation: "record_pid",
-            pid,
-            message: `BackgroundCommands could not record pid ${String(pid)} of background command ${String(runtime.taskId)}, so it stopped the command.`,
-            cause,
-          }),
-      });
-      yield* commandLine(
-        "background command started",
-        "background_command.started",
-        runtime.taskId,
-        runtime.conversationId,
-        { pid }
-      );
-    });
-
-    const runCommand = Effect.fnUntraced(function* (
-      input: CommandInput,
-      tail: TailBuffer,
-      onStarted: (pid: number) => Effect.Effect<void, BackgroundCommandFailed>
-    ) {
-      const env = yield* environmentOf(decodeThreadId(input.threadId));
-      const spawned = yield* spawner
-        .spawn(
-          ChildProcess.make("bash", ["-c", input.command], {
-            cwd: input.cwd,
-            env,
-            extendEnv: false,
-            detached: true,
-            stdin: "ignore",
-            forceKillAfter: FORCE_KILL_AFTER,
-          })
-        )
-        .pipe(Effect.result);
-
-      if (Result.isFailure(spawned)) {
-        return finishWith("not_started", {
-          text: spawned.failure.message.slice(0, NOTE_TAIL_CHARS),
-          truncated: false,
-        });
-      }
-
-      const handle = spawned.success;
-
-      yield* onStarted(handle.pid);
-
-      const status = yield* handle.all.pipe(
-        Stream.runForEach((chunk) =>
-          Effect.sync(() => {
-            tail.push(chunk);
-          })
-        ),
-        Effect.ignore,
-        Effect.andThen(handle.exitStatus),
-        Effect.option,
-        Effect.timeoutOption(COMMAND_TIME_LIMIT)
-      );
-
-      if (Option.isNone(status)) {
-        return finishWith("timed_out", tail.read());
-      }
-
-      return Option.match(status.value, {
-        onNone: () => finishWith("exited", tail.read()),
-        onSome: (found): CommandFinish =>
-          found._tag === "Exited"
-            ? {
-                ...finishWith("exited", tail.read()),
-                exitCode: Option.some(Number(found.code)),
-              }
-            : {
-                ...finishWith("killed", tail.read()),
-                signal: Option.some(found.signal),
-              },
-      });
-    }, Effect.scoped);
-
-    const settle = async (
-      task: RunningTask<CommandInput, CommandCheckpoint, null>,
-      runtime: TaskRuntime<CommandInput, CommandCheckpoint, null, object>,
-      finish: CommandFinish,
-      wake: boolean,
-      context: ChordContext
-    ): Promise<void> => {
-      const note = noteOf(task.id, task.input, finish);
-      const handle = await runtime.conversation(
-        runtime.conversationId,
-        context
-      );
-      const now = runtime.now();
-      const placement: { value: NotePlacement | "no_conversation" } = {
-        value: "no_conversation",
-      };
-
-      await runtime.commit(async (tx) => {
-        if (handle !== undefined) {
-          const admitted = await admitNote(handle, tx, {
-            requestId: `command-ended:${String(task.id)}`,
-            note,
-            text: commandEndedText(note),
-            data: encodeNote(note),
-            wake,
-            now,
-          });
-
-          placement.value = admitted.placement;
-        }
-
-        recordEnd(
-          await tx.doc(BackgroundDoc, runtime.conversationId),
-          task.id,
-          finish,
-          now
-        );
-
-        return {
-          status: "terminal",
-          outcome:
-            finish.ending === "stopped"
-              ? { status: "aborted" }
-              : { status: "completed", result: null },
-        };
-      }, context);
-
-      live.delete(task.id);
-
-      await runner.run(
-        commandLine(
-          "background command ended",
-          "background_command.ended",
-          task.id,
-          runtime.conversationId,
-          {
-            ending: finish.ending,
-            exitCode: Option.getOrNull(finish.exitCode),
-            placement: placement.value,
+          if (record !== undefined) {
+            record.pid = pid;
           }
-        ),
-        context
-      );
+
+          return {
+            status: "running",
+            checkpoint: { phase: "running", pid, startTicks },
+          };
+        }, context);
+      },
+      catch: (cause) =>
+        new BackgroundCommandFailed({
+          operation: "record_pid",
+          pid,
+          message: `BackgroundCommands could not record pid ${String(pid)} of background command ${String(runtime.taskId)}, so it stopped the command.`,
+          cause,
+        }),
+    });
+    yield* commandLine(
+      "background command started",
+      "background_command.started",
+      runtime.taskId,
+      runtime.conversationId,
+      { pid }
+    );
+  });
+
+  const runCommand = Effect.fnUntraced(function* (
+    input: CommandInput,
+    tail: TailBuffer,
+    onStarted: (pid: number) => Effect.Effect<void, BackgroundCommandFailed>
+  ) {
+    const env = yield* bashEnvironment(decodeThreadId(input.threadId));
+    const spawned = yield* spawner
+      .spawn(
+        ChildProcess.make("bash", ["-c", input.command], {
+          cwd: input.cwd,
+          env,
+          extendEnv: false,
+          detached: true,
+          stdin: "ignore",
+          forceKillAfter: FORCE_KILL_AFTER,
+        })
+      )
+      .pipe(Effect.result);
+
+    if (Result.isFailure(spawned)) {
+      return finishWith("not_started", {
+        text: spawned.failure.message.slice(0, NOTE_TAIL_CHARS),
+        truncated: false,
+      });
+    }
+
+    const handle = spawned.success;
+
+    yield* onStarted(handle.pid);
+
+    const status = yield* handle.all.pipe(
+      Stream.runForEach((chunk) =>
+        Effect.sync(() => {
+          tail.push(chunk);
+        })
+      ),
+      Effect.ignore,
+      Effect.andThen(handle.exitStatus),
+      Effect.option,
+      Effect.timeoutOption(COMMAND_TIME_LIMIT)
+    );
+
+    if (Option.isNone(status)) {
+      return finishWith("timed_out", tail.read());
+    }
+
+    return Option.match(status.value, {
+      onNone: () => finishWith("exited", tail.read()),
+      onSome: (found): CommandFinish =>
+        found._tag === "Exited"
+          ? {
+              ...finishWith("exited", tail.read()),
+              exitCode: Option.some(Number(found.code)),
+            }
+          : {
+              ...finishWith("killed", tail.read()),
+              signal: Option.some(found.signal),
+            },
+    });
+  }, Effect.scoped);
+
+  const settle = async (
+    task: RunningTask<CommandInput, CommandCheckpoint, null>,
+    runtime: TaskRuntime<CommandInput, CommandCheckpoint, null, object>,
+    finish: CommandFinish,
+    wake: boolean,
+    context: ChordContext
+  ): Promise<void> => {
+    const note = noteOf(task.id, task.input, finish);
+    const handle = await runtime.conversation(runtime.conversationId, context);
+    const now = runtime.now();
+    const placement: { value: NotePlacement | "no_conversation" } = {
+      value: "no_conversation",
     };
 
-    const endStray = async (
-      checkpoint: CommandCheckpoint,
-      context: ChordContext
-    ): Promise<void> => {
-      if (
-        checkpoint.phase === "running" &&
-        checkpoint.pid !== null &&
-        checkpoint.startTicks !== null
-      ) {
-        await runner.run(
-          withFs(endStrayCommand(checkpoint.pid, checkpoint.startTicks)),
+    await runtime.commit(async (tx) => {
+      if (handle !== undefined) {
+        const admitted = await admitNote(handle, tx, {
+          requestId: `command-ended:${String(task.id)}`,
+          note,
+          text: commandEndedText(note),
+          data: encodeNote(note),
+          wake,
+          now,
+        });
+
+        placement.value = admitted.placement;
+      }
+
+      recordEnd(
+        await tx.doc(BackgroundDoc, runtime.conversationId),
+        task.id,
+        finish,
+        now
+      );
+
+      return {
+        status: "terminal",
+        outcome:
+          finish.ending === "stopped"
+            ? { status: "aborted" }
+            : { status: "completed", result: null },
+      };
+    }, context);
+
+    live.delete(task.id);
+
+    await runner.run(
+      commandLine(
+        "background command ended",
+        "background_command.ended",
+        task.id,
+        runtime.conversationId,
+        {
+          ending: finish.ending,
+          exitCode: Option.getOrNull(finish.exitCode),
+          placement: placement.value,
+        }
+      ),
+      context
+    );
+  };
+
+  const endStray = async (
+    checkpoint: CommandCheckpoint,
+    context: ChordContext
+  ): Promise<void> => {
+    if (
+      checkpoint.phase === "running" &&
+      checkpoint.pid !== null &&
+      checkpoint.startTicks !== null
+    ) {
+      await runner.run(
+        withFs(endStrayCommand(checkpoint.pid, checkpoint.startTicks)),
+        context
+      );
+    }
+  };
+
+  const task = defineTask<CommandInput, CommandCheckpoint, null>({
+    name: BACKGROUND_COMMAND_TASK,
+    version: 1,
+    initial: () => ({ phase: "launch" }),
+    phases: {
+      launch: async (current, runtime, context) => {
+        await runtime.commit(
+          () => ({
+            status: "running",
+            checkpoint: { phase: "running", pid: null, startTicks: null },
+          }),
           context
         );
-      }
-    };
 
-    const task = defineTask<CommandInput, CommandCheckpoint, null>({
-      name: BACKGROUND_COMMAND_TASK,
-      version: 1,
-      initial: () => ({ phase: "launch" }),
-      phases: {
-        launch: async (current, runtime, context) => {
-          await runtime.commit(
-            () => ({
-              status: "running",
-              checkpoint: { phase: "running", pid: null, startTicks: null },
-            }),
-            context
-          );
+        const command: LiveCommand = {
+          tail: makeTailBuffer(),
+          finished: Option.none(),
+        };
+        const signalled = withAbortSignal(runtime.signal, context);
 
-          const command: LiveCommand = {
-            tail: makeTailBuffer(),
-            finished: Option.none(),
-          };
-          const signalled = withAbortSignal(runtime.signal, context);
+        live.set(current.id, command);
 
-          live.set(current.id, command);
+        const finish = await runner.run(
+          runCommand(current.input, command.tail, (pid) =>
+            recordPid(runtime, pid, signalled)
+          ),
+          signalled
+        );
 
-          const finish = await runner.run(
-            runCommand(current.input, command.tail, (pid) =>
-              recordPid(runtime, pid, signalled)
-            ),
-            signalled
-          );
+        command.finished = Option.some(finish);
 
-          command.finished = Option.some(finish);
-
-          await settle(current, runtime, finish, true, context);
-        },
-        running: async (current, runtime, context) => {
-          await endStray(current.state.checkpoint, context);
-          await settle(
-            current,
-            runtime,
-            finishWith("cut_off", NO_TAIL),
-            true,
-            context
-          );
-        },
+        await settle(current, runtime, finish, true, context);
       },
-      abort: async (current, runtime, context) => {
+      running: async (current, runtime, context) => {
         await endStray(current.state.checkpoint, context);
-
-        const known = Option.fromUndefinedOr(live.get(current.id));
-        const finish = Option.match(known, {
-          onNone: () => finishWith("stopped", NO_TAIL),
-          onSome: (command) =>
-            Option.getOrElse(command.finished, () =>
-              finishWith("stopped", command.tail.read())
-            ),
-        });
-
         await settle(
           current,
           runtime,
-          { ...finish, ending: "stopped" },
-          false,
+          finishWith("cut_off", NO_TAIL),
+          true,
           context
         );
       },
-    });
+    },
+    abort: async (current, runtime, context) => {
+      await endStray(current.state.checkpoint, context);
 
-    const start = async (
-      command: string,
+      const known = Option.fromUndefinedOr(live.get(current.id));
+      const finish = Option.match(known, {
+        onNone: () => finishWith("stopped", NO_TAIL),
+        onSome: (command) =>
+          Option.getOrElse(command.finished, () =>
+            finishWith("stopped", command.tail.read())
+          ),
+      });
+
+      await settle(
+        current,
+        runtime,
+        { ...finish, ending: "stopped" },
+        false,
+        context
+      );
+    },
+  });
+
+  const start = async (
+    command: string,
+    api: ToolExecutionApi,
+    context: ChordContext
+  ): Promise<ToolExecutionResult> => {
+    const found = await toolScopeOf(api, context);
+
+    if (Option.isNone(found)) {
+      return errorText(withoutCwdText);
+    }
+
+    const scope = found.value;
+
+    if (!Option.exists(scope.role, (role) => BACKGROUND_ROLES.has(role))) {
+      await runner.run(
+        commandLine(
+          "background command refused",
+          "background_command.refused",
+          api.taskId,
+          api.conversationId,
+          { reason: "role" }
+        ),
+        context
+      );
+
+      return errorText(outsideRoleText);
+    }
+
+    const now = api.now();
+    const started = await api.commit(async (tx) => {
+      const count = await liveCommandCount(tx, api.conversationId);
+
+      if (count >= MAX_LIVE_COMMANDS) {
+        return { _tag: "Full" as const, count };
+      }
+
+      const taskId = await tx.createTask(
+        task,
+        {
+          command,
+          cwd: scope.cwd,
+          threadId: Option.getOrNull(scope.threadId),
+        },
+        {
+          ownership: { kind: "conversation" },
+          conversationId: api.conversationId,
+          background: true,
+        }
+      );
+
+      recordStart(
+        await tx.doc(BackgroundDoc, api.conversationId),
+        taskId,
+        command,
+        now
+      );
+
+      return { _tag: "Started" as const, taskId };
+    }, context);
+
+    if (started._tag === "Full") {
+      await runner.run(
+        commandLine(
+          "background command refused",
+          "background_command.refused",
+          api.taskId,
+          api.conversationId,
+          { reason: "full", live: started.count }
+        ),
+        context
+      );
+
+      return errorText(fullText(started.count));
+    }
+
+    return { output: [{ type: "text", text: startedText(started.taskId) }] };
+  };
+
+  const withBackground = (bash: ToolRegistration): ToolRegistration => ({
+    ...bash,
+    execute: async (
+      args: unknown,
       api: ToolExecutionApi,
       context: ChordContext
-    ): Promise<ToolExecutionResult> => {
-      const agent = await api.agent(context);
+    ): Promise<ToolExecutionResult | ToolPark> => {
+      const decoded = decodeBackgroundArgs(args);
 
-      if (agent.cwd === undefined) {
-        return errorText(withoutCwdText);
-      }
-
-      const { cwd } = agent;
-      const binding = await readThreadBinding(api, api.conversationId, context);
-      const now = api.now();
-      const started = await api.commit(async (tx) => {
-        const count = await liveCommandCount(tx, api.conversationId);
-
-        if (count >= MAX_LIVE_COMMANDS) {
-          return { _tag: "Full" as const, count };
-        }
-
-        const taskId = await tx.createTask(
-          task,
-          {
-            command,
-            cwd,
-            threadId: Option.getOrNull(binding.threadId),
-          },
-          {
-            ownership: { kind: "conversation" },
-            conversationId: api.conversationId,
-            background: true,
-          }
-        );
-
-        recordStart(
-          await tx.doc(BackgroundDoc, api.conversationId),
-          taskId,
-          command,
-          now
-        );
-
-        return { _tag: "Started" as const, taskId };
-      }, context);
-
-      if (started._tag === "Full") {
-        await runner.run(
-          commandLine(
-            "background command refused",
-            "background_command.refused",
-            api.taskId,
-            api.conversationId,
-            { live: started.count }
-          ),
-          context
-        );
-
-        return errorText(fullText(started.count));
-      }
-
-      return { output: [{ type: "text", text: startedText(started.taskId) }] };
-    };
-
-    const withBackground = (bash: ToolRegistration): ToolRegistration => ({
-      ...bash,
-      execute: async (
-        args: unknown,
-        api: ToolExecutionApi,
-        context: ChordContext
-      ): Promise<ToolExecutionResult | ToolPark> => {
-        const decoded = decodeBackgroundArgs(args);
-
-        return Result.isSuccess(decoded)
-          ? await start(decoded.success.command, api, context)
-          : await bash.execute(args, api, context);
-      },
-    });
-
-    return { task, withBackground };
+      return Result.isSuccess(decoded)
+        ? await start(decoded.success.command, api, context)
+        : await bash.execute(args, api, context);
+    },
   });
+
+  return { task, withBackground };
+});

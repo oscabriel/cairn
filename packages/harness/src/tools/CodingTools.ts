@@ -1,11 +1,7 @@
 import path from "node:path";
 
-import type { ThreadId } from "@cairn/domain/Ids";
-import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type {
-  ConversationId,
   Extension,
-  ToolExecutionApi,
   ToolExecutionResult,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
@@ -27,18 +23,23 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner } from "../pi/Durable.ts";
-import { readThreadBinding } from "../pi/ThreadDoc.ts";
-import { ANTHROPIC_AUTH_ENV } from "../providers/AnthropicGuard.ts";
-import { PROVIDER_DESCRIPTORS } from "../providers/ProviderAuthMethod.ts";
 import { TranscriptHub } from "../transcript/TranscriptHub.ts";
 import {
   backgroundCommands,
   COMMAND_TIME_LIMIT,
   MAX_LIVE_COMMANDS,
 } from "./BackgroundCommands.ts";
-import { withTrailerHook } from "./CommitTrailer.ts";
 import { toolArgumentsDecoder, toolParameters } from "./SchemaParams.ts";
 import type { GatedToolSpec, ToolAction } from "./ToolAction.ts";
+import { bashEnvironment, childEnvironment, toolScopeOf } from "./ToolScope.ts";
+import type { ToolCallScope } from "./ToolScope.ts";
+
+export {
+  isSecretEnvName,
+  sanitizedEnvironment,
+  toolScopeOf,
+} from "./ToolScope.ts";
+export type { ToolCallScope } from "./ToolScope.ts";
 
 export const CODING_TOOLS_EXTENSION = "cairn.coding-tools";
 
@@ -61,13 +62,6 @@ export class ToolFailed extends Schema.TaggedError<ToolFailed>()("ToolFailed", {
   tool: Schema.String,
   message: Schema.String,
 }) {}
-
-export interface ToolCallScope {
-  readonly cwd: string;
-  readonly threadId: Option.Option<ThreadId>;
-  readonly conversationId: ConversationId;
-  readonly callId: string;
-}
 
 export interface ToolOutcome {
   readonly text: string;
@@ -272,47 +266,6 @@ const makeCapture = (retain: Retain) => {
   };
 };
 
-const SECRET_ENV_NAMES: ReadonlySet<string> = new Set([
-  ...ANTHROPIC_AUTH_ENV,
-  ...PROVIDER_DESCRIPTORS.flatMap((descriptor) => descriptor.envVars),
-  "OPENAI_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
-  "OPENROUTER_API_KEY",
-  "OPENCODE_API_KEY",
-  "OPENCODE_GO_API_KEY",
-]);
-
-const SECRET_ENV_PATTERN =
-  /^(?:ANTHROPIC_|CLAUDE_CODE_)|^CAIRN_(?:.*_)?(?:SECRET|TOKEN|KEY)$/u;
-
-export const isSecretEnvName = (name: string): boolean =>
-  SECRET_ENV_NAMES.has(name) || SECRET_ENV_PATTERN.test(name);
-
-export const sanitizedEnvironment = (
-  source: Readonly<Record<string, string | undefined>>
-): Readonly<Record<string, string>> => {
-  const env: Record<string, string> = {};
-
-  for (const [name, value] of Object.entries(source)) {
-    if (value !== undefined && !isSecretEnvName(name)) {
-      env[name] = value;
-    }
-  }
-
-  return env;
-};
-
-const childEnvironment = Effect.sync(() => sanitizedEnvironment(process.env));
-
-const bashEnvironment = (threadId: Option.Option<ThreadId>) =>
-  Effect.map(childEnvironment, (base) =>
-    Option.match(threadId, {
-      onNone: () => base,
-      onSome: (bound) => withTrailerHook(base, bound),
-    })
-  );
-
 const ok = (text: string): ToolOutcome => ({ text, isError: false });
 
 const PathArgument = Schema.String.check(Schema.isMinLength(1)).annotate({
@@ -371,7 +324,7 @@ const BashArgs = Schema.Struct({
   ),
   background: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: `Run it in the background for up to ${String(Duration.toHours(COMMAND_TIME_LIMIT))} hours, for long builds and test runs: bash returns at once with the command's id, and when it ends its exit code and the end of its output arrive as a note that wakes this thread. timeoutSeconds does not apply. At most ${String(MAX_LIVE_COMMANDS)} run at once per thread, and stopping the thread ends them. A file request_secret gave is removed soon after the turn ends, so the command must read it at its start.`,
+      description: `Run it in the background for up to ${String(Duration.toHours(COMMAND_TIME_LIMIT))} hours, for long builds and test runs: bash returns at once with the command's id, and when it ends its exit code and the end of its output arrive as a note that wakes this thread. timeoutSeconds does not apply. Only a project or scratch thread can run one, at most ${String(MAX_LIVE_COMMANDS)} at once, and stopping the thread ends them. A file request_secret gave is removed soon after the turn ends, so the command must read it at its start.`,
     })
   ),
 });
@@ -449,7 +402,7 @@ export class CodingTools extends Context.Service<
       const hub = yield* TranscriptHub;
       const runner = yield* durableRunner;
       const readOnlyRoots = yield* ReadOnlyRoots;
-      const background = yield* backgroundCommands(bashEnvironment);
+      const background = yield* backgroundCommands;
 
       const realParent = (
         candidate: string
@@ -877,21 +830,6 @@ const outcomeResult = (
         })
       ),
   });
-
-export const toolScopeOf = async (
-  api: ToolExecutionApi,
-  context: ChordContext
-): Promise<Option.Option<ToolCallScope>> => {
-  const agent = await api.agent(context);
-  const binding = await readThreadBinding(api, api.conversationId, context);
-
-  return Option.map(Option.fromUndefinedOr(agent.cwd), (cwd) => ({
-    cwd,
-    threadId: binding.threadId,
-    conversationId: api.conversationId,
-    callId: api.callId,
-  }));
-};
 
 export const registrationOf = <A>(
   tool: EffectTool<A, never>,

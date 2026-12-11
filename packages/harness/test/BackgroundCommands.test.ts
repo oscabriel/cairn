@@ -15,6 +15,7 @@ import { defineExtension, defineTask } from "@earendil-works/pi-durable";
 import type {
   EntryRecord,
   JsonObject,
+  Storage,
   TaskId,
 } from "@earendil-works/pi-durable";
 import { NodeServices } from "@effect/platform-node";
@@ -36,17 +37,26 @@ import {
 } from "../src/tools/SubagentTools.ts";
 import { NOTE_ENTRY_KIND } from "../src/transcript/TranscriptProjection.ts";
 import {
+  crashable,
+  freshStorage,
+  newFaux,
+  openSession,
   permissionsOf,
+  recorder,
   request,
   runTurn,
+  sandboxResource,
   settle,
   specOf,
   startKit,
+  tempDir,
   textTurn,
   thread,
   toolResultTexts,
   toolTurn,
+  workflowFixture,
 } from "./PiTestKit.ts";
+import type { KitOptions } from "./PiTestKit.ts";
 import { testLimit } from "./TestKit.ts";
 
 const LIMIT = testLimit(30_000);
@@ -286,6 +296,61 @@ const anchorTools = Layer.succeed(
     }),
   })
 );
+
+const killGroupAtEnd = (pid: number) =>
+  Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      if (groupAlive(pid)) {
+        process.kill(-pid, "SIGKILL");
+      }
+    })
+  );
+
+const hardCrashBrains = Effect.fnUntraced(function* () {
+  const dir = yield* tempDir;
+  const sandbox = yield* sandboxResource;
+  const faux = newFaux();
+  const approvals = yield* recorder;
+  const workflow = yield* workflowFixture;
+  const memory = freshStorage();
+  const options = (storage: Storage): KitOptions => ({
+    storage,
+    faux,
+    requester: approvals.layer,
+    workflow: workflow.layer,
+    attachmentsDirectory: path.join(dir, ".attachments"),
+  });
+  const frozen = crashable(memory);
+  const before = yield* openSession(options(frozen.storage), sandbox);
+
+  yield* Effect.addFinalizer(() => before.stop);
+
+  const reopen = Effect.gen(function* () {
+    const after = yield* openSession(
+      options(crashable(memory).storage),
+      sandbox
+    );
+
+    yield* Effect.addFinalizer(() => after.stop);
+
+    return after;
+  });
+
+  return {
+    dir,
+    faux,
+    before,
+    crash: Effect.sync(() => {
+      frozen.crash();
+    }),
+    reopen,
+  };
+});
+
+const leaderGone = (pid: number) =>
+  Effect.map(processStartTicks(pid), Option.isNone).pipe(
+    Effect.provide(NodeServices.layer)
+  );
 
 describe("background commands", () => {
   it.effect(
@@ -809,6 +874,137 @@ describe("background commands", () => {
           }
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    LIMIT
+  );
+
+  it.effect(
+    "end a process group a hard crash left running when the resumed command still finds it",
+    () =>
+      Effect.gen(function* () {
+        const brains = yield* hardCrashBrains();
+        const threadId = thread("thr_bg_stray");
+
+        yield* open(brains.before.pi, threadId, brains.dir);
+        brains.faux.setResponses([
+          toolTurn([background(waitingCommand(brains.dir, "never", 0))]),
+          textTurn("Started it."),
+          textTurn("It was cut off."),
+          ...Array.from({ length: SPARE_TURNS }, () => textTurn("spare")),
+        ]);
+        yield* runTurn(brains.before.pi, threadId, "req_stray", "start it");
+
+        const [pid = 0] = yield* startedPids(brains.before.pi, threadId, 1);
+
+        yield* killGroupAtEnd(pid);
+        yield* brains.crash;
+
+        const aliveAfterCrash = groupAlive(pid);
+        const after = yield* brains.reopen;
+
+        yield* notesSettled(after.pi, threadId, (notes) => notes.length > 0);
+
+        const gone = yield* settle(
+          Effect.sync(() => !groupAlive(pid)),
+          (done) => done
+        );
+        const entries = yield* after.pi.readEntries(threadId);
+
+        assert.deepStrictEqual(
+          {
+            aliveAfterCrash,
+            gone,
+            notes: commandNotes(entries).map(({ note }) => note.ending),
+          },
+          { aliveAfterCrash: true, gone: true, notes: ["cut_off"] }
+        );
+      }).pipe(Effect.scoped),
+    LIMIT
+  );
+
+  it.effect(
+    "leave a process group alone after a hard crash when its leader is gone and its start time cannot be checked",
+    () =>
+      Effect.gen(function* () {
+        const brains = yield* hardCrashBrains();
+        const threadId = thread("thr_bg_unverified");
+        const gate = path.join(brains.dir, "gate");
+
+        yield* open(brains.before.pi, threadId, brains.dir);
+        brains.faux.setResponses([
+          toolTurn([
+            background(
+              `sleep 30 & while [ ! -e ${JSON.stringify(gate)} ]; do sleep 0.05; done; exit 0`
+            ),
+          ]),
+          textTurn("Started it."),
+          textTurn("It was cut off."),
+          ...Array.from({ length: SPARE_TURNS }, () => textTurn("spare")),
+        ]);
+        yield* runTurn(brains.before.pi, threadId, "req_unverified", "start");
+
+        const [pid = 0] = yield* startedPids(brains.before.pi, threadId, 1);
+
+        yield* killGroupAtEnd(pid);
+        yield* brains.crash;
+        yield* release(brains.dir, "gate");
+        yield* settle(leaderGone(pid), (gone) => gone);
+
+        const after = yield* brains.reopen;
+
+        yield* notesSettled(after.pi, threadId, (notes) => notes.length > 0);
+        yield* pause(300);
+
+        const entries = yield* after.pi.readEntries(threadId);
+
+        assert.deepStrictEqual(
+          {
+            leaderGone: yield* leaderGone(pid),
+            groupAlive: groupAlive(pid),
+            notes: commandNotes(entries).map(({ note }) => note.ending),
+          },
+          { leaderGone: true, groupAlive: true, notes: ["cut_off"] }
+        );
+      }).pipe(Effect.scoped),
+    LIMIT
+  );
+
+  it.effect(
+    "refuse to start in a subagent's or a workflow node's thread, which Stop all does not reach once its run settles",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const roles = ["subagent", "workflow_node"] as const;
+
+        const outcomes = yield* Effect.forEach(roles, (role) =>
+          Effect.gen(function* () {
+            const threadId = thread(`thr_bg_${role}`);
+
+            yield* pi.createConversation({
+              ...specOf(threadId, kit.dir, permissionsOf("full-access")),
+              role,
+            });
+            kit.faux.setResponses([
+              toolTurn([background(waitingCommand(kit.dir, "never", 0))]),
+              textTurn("Could not start it."),
+            ]);
+
+            const entries = yield* runTurn(pi, threadId, `req_${role}`, "go");
+
+            return {
+              refused: toolResultTexts(entries).map((text) =>
+                text.includes("only a project or scratch thread can run one")
+              ),
+              records: (yield* commandsOf(pi, threadId)).length,
+            };
+          })
+        );
+
+        assert.deepStrictEqual(outcomes, [
+          { refused: [true], records: 0 },
+          { refused: [true], records: 0 },
+        ]);
+      }).pipe(Effect.scoped),
     LIMIT
   );
 });

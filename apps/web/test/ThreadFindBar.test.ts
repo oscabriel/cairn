@@ -108,6 +108,25 @@ describe("find in thread", () => {
 
     expect(highlights.size).toBe(0);
   });
+
+  it("opens the closed details blocks that hold the active match", () => {
+    stubHighlights();
+    const list = listOf(
+      [
+        '<div data-find-active><details data-slot="markdown-details"><summary>Garden</summary>',
+        '<details data-slot="markdown-details"><summary>North</summary><p>bean row</p></details>',
+        "</details></div>",
+        '<details data-slot="markdown-details"><summary>South</summary><p>bean row</p></details>',
+      ].join("")
+    );
+    const painter = makePainter({ listId: LIST_ID, query: "bean" });
+
+    expect(
+      [...list.querySelectorAll("details")].map((element) => element.open)
+    ).toStrictEqual([true, true, false]);
+
+    painter.dispose();
+  });
 });
 
 describe("the timeline minimap", () => {

@@ -2,6 +2,8 @@ import { Match, Option } from "effect";
 import type { View } from "effect/ui";
 import type { Html, Markdown } from "effect/ui/html";
 
+import { htmlProse } from "./MarkdownHtml.ts";
+
 export type TextDirection = "ltr" | "rtl";
 
 interface OpenFence {
@@ -295,7 +297,7 @@ const proseOfInlines = (content: ReadonlyArray<Markdown.Inline>): string =>
   content
     .map((inline) =>
       Match.valueTags(inline, {
-        Text: ({ value }) => value,
+        Text: ({ value }) => htmlProse(value),
         InlineCode: () => " ",
         HardBreak: () => " ",
         Image: ({ alt }) => alt,

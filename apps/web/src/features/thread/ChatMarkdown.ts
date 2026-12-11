@@ -693,12 +693,13 @@ const suffixCache = recentCache<ReadonlyMap<string, string>>(TEXT_CACHE_LIMIT);
 
 export const fileSuffixesOf = (
   text: string,
+  documents: ReadonlyArray<Markdown.Document>,
   folder: FileFolder
 ): ReadonlyMap<string, string> =>
   suffixCache.get(`${folder.root}\0${folder.baseDir}\0${text}`, () =>
     parentSuffixes([
       ...new Set(
-        parseChatBlocks(text)
+        documents
           .flatMap((document) => document.blocks)
           .flatMap(candidatesOf)
           .flatMap((position) =>
@@ -944,7 +945,7 @@ const markdownView = <Msg, R>(
       : -1;
   const suffixes = Option.match(files, {
     onNone: (): ReadonlyMap<string, string> => new Map(),
-    onSome: (shown) => fileSuffixesOf(text, shown.folder),
+    onSome: (shown) => fileSuffixesOf(text, documents, shown.folder),
   });
   let tables = 0;
   let images = 0;

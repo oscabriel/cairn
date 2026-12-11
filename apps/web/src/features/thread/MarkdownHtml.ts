@@ -1,5 +1,5 @@
 import { isInsideRanges, literalSpans } from "@cairn/domain/SkillMentions";
-import { Match, Predicate } from "effect";
+import { Match, Option, Predicate } from "effect";
 import type { View } from "effect/ui";
 import type { Html, Markdown } from "effect/ui/html";
 
@@ -54,26 +54,30 @@ interface OpenInline {
 
 export const DETAILS_ISLAND = "Details";
 
-const MARK = "\uFDD0";
+const MARK = "\uFEFF";
 
 const SUMMARY_SIGNAL = "\uFDD1";
 
-const RESERVED = /[\uFDD0\uFDD1]/gu;
+const RESERVED = /[\uFEFF\uFDD1]/gu;
 
-const MARKS = /\uFDD0/gu;
+const MARKS = /\uFEFF/gu;
 
-const RAW_TAG =
-  /<(?:\/?(?:details|summary|kbd|sub|sup|mark)|details open|br ?\/?)>/gu;
+const RAW_TAG_OR_MARK_ENTITY =
+  /<(?:\/?(?:details|summary|kbd|sub|sup|mark)|details open|br ?\/?)>|&#(?:[xX]0*[fF][eE][fF][fF]|0*65279);/gu;
+
+const TAG_HEAD = /^<\/?[a-z]+/u;
 
 const LINE_LEAD = /^[ \t]*(?:>[ \t]*|(?:[-*+]|\d{1,9}[.)])[ \t]+)*$/u;
 
-const DETAILS_MARK = /<(?<close>\/?)details(?: open)?>\uFDD0/gu;
+const DETAILS_MARK = /<(?<close>\/?)details\uFEFF(?: open)?>/gu;
 
 const STRUCTURE_MARK =
-  /<(?<close>\/?)(?<name>details|summary)(?<shown> open)?>\uFDD0/gu;
+  /<(?<close>\/?)(?<name>details|summary)\uFEFF(?<shown> open)?>/gu;
 
 const INLINE_MARK =
-  /<(?<close>\/?)(?<name>kbd|sub|sup|mark)>\uFDD0|<br ?\/?>\uFDD0/gu;
+  /<(?<close>\/?)(?<name>kbd|sub|sup|mark)\uFEFF>|<br\uFEFF ?\/?>/gu;
+
+const MARKED_TAG = /<\/?[a-z]+\uFEFF[^>]*>/gu;
 
 const DEFAULT_SUMMARY = "Details";
 
@@ -95,24 +99,60 @@ const isEscaped = (text: string, at: number): boolean => {
 const startsLine = (text: string, at: number): boolean =>
   LINE_LEAD.test(text.slice(text.lastIndexOf("\n", at - 1) + 1, at));
 
+const atColumnZero = (text: string, at: number): boolean =>
+  at === 0 || text.charAt(at - 1) === "\n";
+
+const followsText = (text: string, at: number): boolean =>
+  at > 0 &&
+  text.charAt(at - 1) === "\n" &&
+  text.slice(text.lastIndexOf("\n", at - 2) + 1, at - 1).trim() !== "";
+
 export const unmarkHtml = (value: string): string =>
   value.includes(MARK) ? value.replaceAll(MARKS, "") : value;
+
+export const htmlProse = (value: string): string =>
+  value.includes(MARK) ? value.replaceAll(MARKED_TAG, "") : value;
 
 export const markHtml = (text: string): string => {
   const clean = text.replaceAll(RESERVED, "");
 
-  if (!clean.includes("<")) {
+  if (!clean.includes("<") && !clean.includes("&#")) {
     return clean;
   }
 
   const literal = literalSpans(clean);
+  const openedAtColumnZero: Array<boolean> = [];
 
-  return clean.replaceAll(RAW_TAG, (tag: string, at: number) =>
-    isEscaped(clean, at) ||
-    isInsideRanges(literal, at) ||
-    (tag.startsWith("<details") && !startsLine(clean, at))
-      ? tag
-      : tag + MARK
+  return clean.replaceAll(
+    RAW_TAG_OR_MARK_ENTITY,
+    (found: string, at: number) => {
+      if (isEscaped(clean, at) || isInsideRanges(literal, at)) {
+        return found;
+      }
+
+      if (found.startsWith("&")) {
+        return "";
+      }
+
+      const opens = found.startsWith("<details");
+
+      if (opens && !startsLine(clean, at)) {
+        return found;
+      }
+
+      const tag = found.replace(TAG_HEAD, (head) => head + MARK);
+
+      if (opens) {
+        openedAtColumnZero.push(atColumnZero(clean, at));
+      }
+
+      const closesColumnZero =
+        found === "</details>" && (openedAtColumnZero.pop() ?? false);
+
+      return (opens || closesColumnZero) && followsText(clean, at)
+        ? `\n${tag}`
+        : tag;
+    }
   );
 };
 
@@ -199,10 +239,12 @@ const cleanInline = (inline: Markdown.Inline): Markdown.Inline =>
       ...image,
       url: unmarkHtml(image.url),
       alt: unmarkHtml(image.alt),
+      title: Option.map(image.title, unmarkHtml),
     }),
     Link: (link): Markdown.Inline => ({
       ...link,
       url: unmarkHtml(link.url),
+      title: Option.map(link.title, unmarkHtml),
       content: link.content.map(cleanInline),
     }),
     Emphasis: (inner): Markdown.Inline => ({

@@ -75,6 +75,17 @@ export const findRangesIn = (
   return found;
 };
 
+const CLOSED_DETAILS = 'details[data-slot="markdown-details"]:not([open])';
+
+const revealRange = (range: Range) => {
+  let closed = range.startContainer.parentElement?.closest(CLOSED_DETAILS);
+
+  while (closed instanceof HTMLDetailsElement) {
+    closed.open = true;
+    closed = closed.parentElement?.closest(CLOSED_DETAILS);
+  }
+};
+
 const clearHighlights = () => {
   CSS.highlights.delete(FIND_HIGHLIGHT);
   CSS.highlights.delete(FIND_ACTIVE_HIGHLIGHT);
@@ -90,6 +101,12 @@ const paint = (listId: string, query: string) => {
   }
 
   const found = findRangesIn(root, query);
+
+  for (const { active, range } of found) {
+    if (active) {
+      revealRange(range);
+    }
+  }
 
   CSS.highlights.set(
     FIND_HIGHLIGHT,

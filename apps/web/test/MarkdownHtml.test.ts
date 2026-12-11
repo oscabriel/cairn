@@ -12,6 +12,7 @@ import {
 import type { MarkdownActions } from "../src/features/thread/ChatMarkdown.ts";
 import { FileTarget } from "../src/features/thread/FileLinks.ts";
 import { loadGrammar } from "../src/features/thread/GrammarLoader.ts";
+import { TypesetMath } from "../src/features/thread/MathView.ts";
 
 const HostMessage = UiSchema.TaggedEnum({
   Copied: { key: Schema.String, text: Schema.String },
@@ -232,6 +233,96 @@ describe("raw HTML in a reply", () => {
       expect(Locator.textOf(s.root)).toContain(
         "Use <kbd>K</kbd>, <kbd>K</kbd> or <kbd>K</kbd>."
       );
+    })
+  );
+
+  it.effect(
+    "keeps tags inside math and a fenced block from shaping the reply",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* reply(
+          "Water is $a<sub>b</sub>$ here.\n\n```html\n<details>\n```\n\nNorth bed.\n\nSouth bed."
+        );
+
+        s.expectMount(TypesetMath({ tex: "a<sub>b</sub>", display: false }))
+          .expect(Locator.tag("sub"))
+          .toBeAbsent()
+          .expect(details)
+          .toBeAbsent()
+          .expect(Locator.attr("data-slot", "markdown-block"))
+          .toHaveCount(4);
+
+        expect(Locator.textOf(s.root)).toContain("$a<sub>b</sub>$");
+      })
+  );
+
+  it.effect("keeps underscore emphasis next to a tag", () =>
+    Effect.gen(function* () {
+      const s = yield* reply(
+        "<details>\n<summary>_Click to expand_</summary>\n\nBody.\n</details>\n\nFirst line<br>_note_ and <kbd>K</kbd>_x_ end"
+      );
+
+      s.expect(Locator.inside(Locator.tag("summary"), Locator.tag("em")))
+        .toHaveText("Click to expand")
+        .expect(Locator.tag("em"))
+        .toHaveCount(3)
+        .expect(Locator.tag("br"))
+        .toHaveCount(1)
+        .expect(Locator.tag("kbd"))
+        .toHaveText("K");
+
+      expect(Locator.textOf(s.root)).not.toContain("_");
+    })
+  );
+
+  it.effect("closes a details block right after a list or a quote", () =>
+    Effect.gen(function* () {
+      const s = yield* reply(
+        "<details>\n<summary>Files changed</summary>\n\n- a.ts\n- b.ts\n</details>\n\n<details>\n<summary>Quote</summary>\n\n> quoted\n</details>\n\nAfter."
+      );
+
+      s.expect(details)
+        .toHaveCount(2)
+        .expect(inDetails(Locator.tag("li")))
+        .toHaveCount(2)
+        .expect(inDetails(Locator.text("b.ts", { exact: true })))
+        .toHaveCount(1)
+        .expect(inDetails(Locator.tag("blockquote")))
+        .toHaveText("quoted")
+        .expect(inDetails(Locator.text("After.")))
+        .toBeAbsent()
+        .expect(Locator.text("After."))
+        .toExist();
+
+      expect(Locator.textOf(s.root)).not.toContain("</details>");
+    })
+  );
+
+  it.effect("keeps a tag written with a zero-width entity literal", () =>
+    Effect.gen(function* () {
+      const s = yield* reply(
+        "Press &lt;kbd&#xFEFF;&gt;K&lt;/kbd&#xFEFF;&gt; or <kbd>J</kbd>."
+      );
+
+      s.expect(Locator.tag("kbd")).toHaveText("J");
+
+      expect(Locator.textOf(s.root)).toContain("Press <kbd>K</kbd> or J.");
+    })
+  );
+
+  it.effect("reads a block's direction past an opening tag", () =>
+    Effect.gen(function* () {
+      const s = yield* reply("<mark>مهم</mark> نص عربي");
+
+      s.expect(Locator.tag("mark"))
+        .toHaveText("مهم")
+        .expect(
+          Locator.and(
+            Locator.attr("data-slot", "markdown-block"),
+            Locator.attr("dir", "rtl")
+          )
+        )
+        .toHaveCount(1);
     })
   );
 

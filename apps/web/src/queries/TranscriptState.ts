@@ -127,6 +127,17 @@ const sameLineage = (
   });
 };
 
+const reachesWindow = (
+  held: ReadonlyArray<TranscriptItem>,
+  window: TranscriptWindow
+): boolean => {
+  const shown = new Map(
+    window.items.map((item) => [item.offset, item.entryId])
+  );
+
+  return held.some((item) => shown.get(item.offset) === item.entryId);
+};
+
 export const applySnapshot = (
   state: TranscriptState,
   window: TranscriptWindow
@@ -134,6 +145,7 @@ export const applySnapshot = (
   const keepsEarlier =
     state.items.length > 0 &&
     state.entriesOffset < window.entriesOffset &&
+    reachesWindow(state.items, window) &&
     sameLineage(state.items, window);
   const earlier = keepsEarlier
     ? state.items.filter((item) => item.offset < window.entriesOffset)

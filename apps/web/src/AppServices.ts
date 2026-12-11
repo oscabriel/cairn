@@ -1,5 +1,6 @@
 import { Layer } from "effect";
 
+import { PrefetchThread } from "./features/shell/ThreadPrefetch.ts";
 import {
   AttachmentQueue,
   ReleaseAttachments,
@@ -85,6 +86,7 @@ export const appCommands = Layer.mergeAll(
   ChangeQueuedMessage.layer,
   ClearQueue.layer,
   LoadEarlierTranscript.layer,
+  PrefetchThread.layer,
   ProviderMethodsQuery.layer,
   ExecutorStatusQuery.layer,
   SlashCommandsQuery.layer,

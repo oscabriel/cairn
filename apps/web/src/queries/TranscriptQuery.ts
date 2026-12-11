@@ -15,6 +15,7 @@ import {
 import { Socket } from "effect/socket";
 import { Query } from "effect/ui";
 
+import { ThreadCache } from "../domain/ThreadCache.ts";
 import { BrainAccess } from "./BrainAccess.ts";
 import { BrainHttp } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
@@ -31,6 +32,7 @@ import {
   applyEvent,
   emptyTranscript,
   hasEarlier,
+  hasLiveContent,
   TranscriptState,
 } from "./TranscriptState.ts";
 import type { TranscriptKey } from "./TranscriptState.ts";
@@ -45,6 +47,8 @@ export const SILENCE_LIMIT = Duration.seconds(35);
 export const PROBE_WINDOW = Duration.millis(2500);
 
 export const PROBE_FRAME = "ping";
+
+export const SAVE_QUIET = Duration.seconds(2);
 
 export const redialDelay = (failures: number): Duration.Duration =>
   Duration.min(
@@ -217,6 +221,24 @@ const pumpFrames = (
     }
   });
 
+const keepWhenQuiet = Effect.fnUntraced(function* (
+  kicks: Queue.Dequeue<true>,
+  save: Effect.Effect<void>
+) {
+  while (true) {
+    yield* Queue.take(kicks);
+
+    let settling = true;
+
+    while (settling) {
+      yield* Effect.sleep(SAVE_QUIET);
+      settling = Option.isSome(yield* Queue.poll(kicks));
+    }
+
+    yield* save;
+  }
+});
+
 export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
   "cairn/web/queries/TranscriptQuery",
   {
@@ -232,6 +254,7 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
       const paging = yield* TranscriptPaging;
       const outer = yield* Effect.context<BrainHttp>();
       const wake = yield* ConnectionWake;
+      const cache = yield* ThreadCache;
 
       const earlierOf = Effect.fnUntraced(function* (
         target: BrainTarget,
@@ -256,7 +279,7 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
           );
       });
 
-      const step = (target: BrainTarget) =>
+      const step = (target: BrainTarget, synced: Ref.Ref<boolean>) =>
         Effect.fnUntraced(function* (
           state: TranscriptState,
           signal: TranscriptSignal
@@ -267,16 +290,19 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
             return [next, next === state ? [] : [next]] as const;
           }
 
-          return Option.match(decodeFrame(textOf(signal.data)), {
-            onNone: () => [state, []] as const,
+          return yield* Option.match(decodeFrame(textOf(signal.data)), {
+            onNone: () => Effect.succeed([state, []] as const),
             onSome: (event) => {
               if (event._tag === "Heartbeat") {
-                return [state, []] as const;
+                return Effect.succeed([state, []] as const);
               }
 
               const next = applyEvent(state, event);
 
-              return [next, [next]] as const;
+              return Effect.as(
+                event._tag === "Snapshot" ? Ref.set(synced, true) : Effect.void,
+                [next, [next]] as const
+              );
             },
           });
         });
@@ -294,6 +320,7 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
                   })
               )
             );
+            const cached = yield* cache.window(key);
             const signals = yield* Queue.unbounded<TranscriptSignal>();
 
             yield* paging.listen(key, signals);
@@ -319,8 +346,53 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
               })
             );
 
-            return Stream.fromQueue(signals).pipe(
-              Stream.mapAccumEffect(() => emptyTranscript(key), step(target))
+            const synced = yield* Ref.make(false);
+            const latest = yield* Ref.make(Option.none<TranscriptState>());
+            const saved = yield* Ref.make(
+              Option.map(cached, (state) => state.items)
+            );
+            const kicks = yield* Queue.sliding<true>(1);
+            const saveLatest = Effect.fnUntraced(function* (
+              settledOnly: boolean
+            ) {
+              const state = yield* Ref.get(latest);
+              const last = yield* Ref.get(saved);
+
+              if (
+                Option.isNone(state) ||
+                Option.exists(last, (items) => items === state.value.items) ||
+                (settledOnly && hasLiveContent(state.value.live))
+              ) {
+                return;
+              }
+
+              yield* Ref.set(saved, Option.some(state.value.items));
+              yield* cache.keep(state.value);
+            });
+            const note = Effect.fnUntraced(function* (state: TranscriptState) {
+              if (!(yield* Ref.get(synced))) {
+                return;
+              }
+
+              yield* Ref.set(latest, Option.some(state));
+
+              if (!hasLiveContent(state.live)) {
+                yield* Queue.offer(kicks, true);
+              }
+            });
+
+            yield* Effect.forkScoped(keepWhenQuiet(kicks, saveLatest(true)));
+            yield* Effect.addFinalizer(() => saveLatest(false));
+
+            return Stream.concat(
+              Stream.fromIterable(Option.toArray(cached)),
+              Stream.fromQueue(signals).pipe(
+                Stream.mapAccumEffect(
+                  () => Option.getOrElse(cached, () => emptyTranscript(key)),
+                  step(target, synced)
+                ),
+                Stream.tap(note)
+              )
             );
           })
         );
@@ -328,6 +400,7 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
   );
 
   static readonly layer = TranscriptQuery.layerNoDeps.pipe(
-    Layer.provideMerge(TranscriptPaging.layer)
+    Layer.provideMerge(TranscriptPaging.layer),
+    Layer.provide(ThreadCache.layer)
   );
 }

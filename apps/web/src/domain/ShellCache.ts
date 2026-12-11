@@ -1,4 +1,5 @@
 import { BrainId } from "@cairn/domain/Ids";
+import type { ThreadId } from "@cairn/domain/Ids";
 import { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import {
   Clock,
@@ -20,6 +21,25 @@ export const SHELL_KEY_PREFIX = "shell:";
 
 export const shellKeyOf = (brainId: BrainId): string =>
   `${SHELL_KEY_PREFIX}${brainId}`;
+
+export const THREAD_KEY_PREFIX = "thread:";
+
+export const THREAD_META_KEY_PREFIX = "thread-meta:";
+
+export const threadKeyOf = (brainId: BrainId, threadId: ThreadId): string =>
+  `${THREAD_KEY_PREFIX}${JSON.stringify([brainId, threadId])}`;
+
+export const threadMetaKeyOf = (brainId: BrainId, threadId: ThreadId): string =>
+  `${THREAD_META_KEY_PREFIX}${JSON.stringify([brainId, threadId])}`;
+
+const brainThreadPrefixesOf = (brainId: BrainId): ReadonlyArray<string> => {
+  const opened = `${JSON.stringify([brainId]).slice(0, -1)},`;
+
+  return [
+    `${THREAD_KEY_PREFIX}${opened}`,
+    `${THREAD_META_KEY_PREFIX}${opened}`,
+  ];
+};
 
 export const CachedShell = Schema.Struct({
   brainId: BrainId,
@@ -43,10 +63,8 @@ export class ShellCache extends Context.Service<
   static readonly layerNoDeps = Layer.effect(
     ShellCache,
     Effect.gen(function* () {
-      const store = KeyValueStore.toSchemaStore(
-        yield* KeyValueStore.KeyValueStore,
-        CachedShell
-      );
+      const raw = yield* KeyValueStore.KeyValueStore;
+      const store = KeyValueStore.toSchemaStore(raw, CachedShell);
       const catalog = yield* BrainCatalog;
 
       const drop = (key: string) =>
@@ -59,6 +77,39 @@ export class ShellCache extends Context.Service<
               )
             )
           );
+
+      const dropThreadsOf = Effect.fnUntraced(function* (
+        brainId: BrainId,
+        kept: ReadonlyArray<ThreadId>
+      ) {
+        const prefixes = brainThreadPrefixesOf(brainId);
+        const keep = new Set(
+          kept.flatMap((threadId) => [
+            threadKeyOf(brainId, threadId),
+            threadMetaKeyOf(brainId, threadId),
+          ])
+        );
+        const keys = yield* raw.keys.pipe(
+          Effect.catchTag("KeyValueStoreError", (failed) =>
+            Effect.as(
+              Effect.logDebug(
+                `ShellCache: the cached threads of ${brainId} were not listed (${failed.message})`
+              ),
+              []
+            )
+          )
+        );
+
+        yield* Effect.forEach(
+          keys.filter(
+            (key) =>
+              prefixes.some((prefix) => key.startsWith(prefix)) &&
+              !keep.has(key)
+          ),
+          drop,
+          { discard: true }
+        );
+      });
 
       const shellAt = Effect.fnUntraced(
         function* (key: string, usable: (shell: CachedShell) => boolean) {
@@ -143,6 +194,10 @@ export class ShellCache extends Context.Service<
               ),
           })
         );
+        yield* dropThreadsOf(
+          brainId,
+          sidebar.threads.map((thread) => thread.threadId)
+        );
 
         return shell;
       });
@@ -152,7 +207,11 @@ export class ShellCache extends Context.Service<
       ) {
         yield* Effect.forEach(
           brainIds,
-          (brainId) => drop(shellKeyOf(brainId)),
+          (brainId) =>
+            Effect.andThen(
+              drop(shellKeyOf(brainId)),
+              dropThreadsOf(brainId, [])
+            ),
           {
             discard: true,
           }

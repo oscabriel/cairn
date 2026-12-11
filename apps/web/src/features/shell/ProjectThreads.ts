@@ -1,8 +1,9 @@
+import { couldNotStart } from "@cairn/domain/aggregates/Thread";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { ProjectRow } from "@cairn/domain/views/ShellSidebarView";
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -30,9 +31,13 @@ import {
   titleOr,
 } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
+import { INTENT_DELAY, PrefetchThread } from "./ThreadPrefetch.ts";
 
 export const ProjectThreadsMessage = UiSchema.TaggedEnum({
   ClickedThread: { threadId: ThreadId },
+  PointedAtThread: { threadId: ThreadId },
+  LeftThread: {},
+  HeldOnThread: { threadId: ThreadId },
   ClickedRename: {},
   UpdatedTitle: { text: Schema.String },
   CancelledRename: {},
@@ -67,6 +72,7 @@ export const ProjectThreadsModel = Schema.Struct({
   removing: Schema.Boolean,
   restingOpen: Schema.Boolean,
   previousOpen: Schema.Boolean,
+  prefetched: Schema.Array(ThreadId),
   error: Schema.Option(Schema.String),
 });
 
@@ -88,6 +94,35 @@ const ProjectThreadsDef = Html.component({
     },
   },
 });
+
+export const AwaitThreadIntent = Command.make(
+  "AwaitThreadIntent",
+  { args: { threadId: ThreadId }, mode: "switch" },
+  ({ threadId }) =>
+    Effect.sleep(INTENT_DELAY).pipe(
+      Effect.as(ProjectThreadsMessage.HeldOnThread({ threadId }))
+    )
+);
+
+const handleHeldOnThread = ProjectThreadsDef.update(
+  "HeldOnThread",
+  ($, { threadId }) =>
+    $.model.prefetched.includes(threadId)
+      ? $.model
+      : $.evolve({
+          prefetched: (prefetched) => [...prefetched, threadId],
+        }).run(PrefetchThread.make({ threadId }))
+);
+
+const prefetches = (row: ThreadRow, active: boolean): boolean =>
+  !active && !couldNotStart(row.threadId, row.run);
+
+const pointedAt =
+  (row: ThreadRow, active: boolean) =>
+  (pointer: { readonly pointerType: string }) =>
+    pointer.pointerType === "mouse" && prefetches(row, active)
+      ? ProjectThreadsMessage.PointedAtThread({ threadId: row.threadId })
+      : undefined;
 
 const isTitle = Schema.is(Title);
 
@@ -265,6 +300,8 @@ const projectThreadCard = (
       "click",
       ProjectThreadsMessage.ClickedThread({ threadId: thread.threadId })
     )
+    .on("pointerenter", pointedAt(thread, active))
+    .on("pointerleave", ProjectThreadsMessage.LeftThread())
     .children(
       h.div
         .class("flex min-w-0 items-center gap-(--space-1-5)")
@@ -359,6 +396,8 @@ const managedThreadButton = (
       "click",
       ProjectThreadsMessage.ClickedThread({ threadId: row.threadId })
     )
+    .on("pointerenter", pointedAt(row, active))
+    .on("pointerleave", ProjectThreadsMessage.LeftThread())
     .children(
       h.div
         .class("flex min-w-0 items-center gap-(--space-1-5)")
@@ -470,11 +509,18 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
     removing: false,
     restingOpen: false,
     previousOpen: false,
+    prefetched: [],
     error: Option.none(),
   }),
   update: {
     ClickedThread: ($, { threadId }) =>
       $.emit(ProjectThreadsEvents.OpenedThread({ threadId })),
+    PointedAtThread: ($, { threadId }) =>
+      $.model.prefetched.includes(threadId)
+        ? $.model
+        : $.run(AwaitThreadIntent.make({ threadId })),
+    LeftThread: ($) => $.run(Command.interrupt(AwaitThreadIntent)),
+    HeldOnThread: handleHeldOnThread,
     ClickedRename: ($) =>
       $.evolve({ renaming: Option.some($.props.row.title), removing: false }),
     UpdatedTitle: ($, { text }) => $.evolve({ renaming: Option.some(text) }),

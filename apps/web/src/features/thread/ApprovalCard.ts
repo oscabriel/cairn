@@ -554,14 +554,27 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
             shown.criteria.map((criterion) =>
               h.li
                 .key(criterion.id)
-                .class("flex items-center gap-(--space-2)")
+                .class("flex flex-col gap-(--space-1)")
                 .children(
-                  Chip(h, "neutral", {
-                    glyph: Option.none(),
-                    label: criterion.judge._tag,
-                    count: Option.none(),
-                  }),
-                  h.span.children(criterion.text)
+                  h.div.class("flex items-center gap-(--space-2)").children(
+                    Chip(h, "neutral", {
+                      glyph: Option.none(),
+                      label: `${criterion.judge._tag} judge`,
+                      count: Option.none(),
+                    }),
+                    h.span.children(criterion.text)
+                  ),
+                  criterion.judge._tag === "model" &&
+                    RecordLines(h, [
+                      [
+                        "Judge model",
+                        Option.getOrElse(
+                          criterion.judge.spec,
+                          () => "The judge model in Settings"
+                        ),
+                      ],
+                      ["Rubric", criterion.judge.rubric],
+                    ])
                 )
             )
           ),

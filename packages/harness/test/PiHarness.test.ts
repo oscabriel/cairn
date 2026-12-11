@@ -26,6 +26,7 @@ import type { ConversationSpec } from "@cairn/domain/Ports";
 import {
   DELEGATED_TOOLS,
   DELEGATING_TOOLS,
+  GOAL_TOOLS,
   ReportDetails,
   SCHEDULE_TOOLS,
   SUBAGENT_TOOLS,
@@ -297,7 +298,7 @@ const subagentToolsOffered = (offered: ReadonlyArray<string>) =>
 const sorted = (names: ReadonlyArray<string>) => [...names].toSorted();
 
 const SCRATCH_TOOLS = DELEGATING_TOOLS.filter(
-  (name) => !SCHEDULE_TOOLS.includes(name)
+  (name) => !SCHEDULE_TOOLS.includes(name) && !GOAL_TOOLS.includes(name)
 );
 
 const lastRunOf = (entries: ReadonlyArray<EntryRecord>): RunId => {

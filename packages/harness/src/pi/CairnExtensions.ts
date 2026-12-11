@@ -5,6 +5,7 @@ import { contextExtension } from "../context/ContextSections.ts";
 import { providerPlaceExtension } from "../providers/ProviderPlace.ts";
 import { ApprovalGate } from "../tools/ApprovalGate.ts";
 import { CodingTools } from "../tools/CodingTools.ts";
+import { GoalTools } from "../tools/GoalTools.ts";
 import { HtmlRenderTools } from "../tools/HtmlRenderTools.ts";
 import { ScheduleTools } from "../tools/ScheduleTools.ts";
 import { SecretTools } from "../tools/SecretTools.ts";
@@ -21,6 +22,7 @@ export const cairnExtensions = (extra: ReadonlyArray<OrderedExtension> = []) =>
       const subagents = yield* SubagentTools;
       const schedules = yield* ScheduleTools;
       const secrets = yield* SecretTools;
+      const goals = yield* GoalTools;
       const gate = yield* ApprovalGate;
       const codemode = yield* Codemode;
       const context = yield* contextExtension;
@@ -33,6 +35,7 @@ export const cairnExtensions = (extra: ReadonlyArray<OrderedExtension> = []) =>
           { key: "subagentTools", extension: subagents.extension },
           { key: "scheduleTools", extension: schedules.extension },
           { key: "secretTools", extension: secrets.extension },
+          { key: "goalTools", extension: goals.extension },
           { key: "approvalGate", extension: gate.extension },
           { key: "codemode", extension: codemode.extension },
           { key: "context", extension: context },

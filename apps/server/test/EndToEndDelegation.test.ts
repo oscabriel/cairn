@@ -94,6 +94,7 @@ const DELEGATING_NAMES = [
   "delete_scheduled_task",
   "list_scheduled_tasks",
   "models",
+  "propose_goal",
   "run_scheduled_task_now",
   "schedule_task",
   "subagent_queue",

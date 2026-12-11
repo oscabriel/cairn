@@ -1253,7 +1253,7 @@ describe(DeliverApprovalSignal, () => {
   );
 
   it.effect(
-    "never signals a brief, budget raise or goal criteria, which park no harness task",
+    "never signals a brief or budget raise, which park no harness task, and signals goal criteria, whose propose_goal call waits",
     () =>
       Effect.gen(function* () {
         const payloads: ReadonlyArray<ApprovalPayload> = [
@@ -1319,7 +1319,7 @@ describe(DeliverApprovalSignal, () => {
         expect({
           cancelled,
           answered: answered.ports.callsOf("Signal").length,
-        }).toStrictEqual({ cancelled: [0, 0, 0], answered: 0 });
+        }).toStrictEqual({ cancelled: [0, 0, 1], answered: 0 });
       })
   );
 

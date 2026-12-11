@@ -24,6 +24,7 @@ import type {
 import {
   DELEGATED_TOOLS,
   DELEGATING_TOOLS,
+  GOAL_TOOLS,
   REPORT_TOOL,
   reportOfDetails,
   SCHEDULE_TOOLS,
@@ -451,7 +452,7 @@ const writePermissions = (
 
 const HIDDEN_TOOLS: Readonly<Record<ThreadRole, ReadonlyArray<string>>> = {
   project: DELEGATED_TOOLS,
-  scratch: [...DELEGATED_TOOLS, ...SCHEDULE_TOOLS],
+  scratch: [...DELEGATED_TOOLS, ...SCHEDULE_TOOLS, ...GOAL_TOOLS],
   subagent: DELEGATING_TOOLS,
   workflow_node: DELEGATING_TOOLS,
   judge: [...SUBAGENT_TOOLS, REQUEST_SECRET_TOOL],

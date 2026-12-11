@@ -438,9 +438,15 @@ export const signalValueOf = (
         note: null,
       });
     }
-    case "subagent_brief":
-    case "budget_raise":
     case "goal_criteria": {
+      return Option.some({
+        decision:
+          signal.answer.decision === "accept" ? "accept_once" : "decline",
+        note: Option.getOrNull(signal.answer.note),
+      });
+    }
+    case "subagent_brief":
+    case "budget_raise": {
       return Option.none();
     }
     default: {

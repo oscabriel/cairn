@@ -75,6 +75,7 @@ import type {
   UserQuestionRequest,
 } from "../src/tools/ApprovalGate.ts";
 import { CodingTools } from "../src/tools/CodingTools.ts";
+import { GOAL_TOOLS_EXTENSION, GoalTools } from "../src/tools/GoalTools.ts";
 import { HtmlRenderTools } from "../src/tools/HtmlRenderTools.ts";
 import {
   SCHEDULE_TOOLS_EXTENSION,
@@ -297,6 +298,7 @@ export interface KitOptions {
   readonly subagentTools?: Layer.Layer<SubagentTools>;
   readonly proposer?: Layer.Layer<WorkflowProposer>;
   readonly secretTools?: Layer.Layer<SecretTools>;
+  readonly goalTools?: Layer.Layer<GoalTools>;
 }
 
 const noSubagents = (operation: SubagentsUnavailable["operation"]) =>
@@ -361,6 +363,13 @@ export const unregisteredSecretTools = Layer.succeed(
   })
 );
 
+export const unregisteredGoalTools = Layer.succeed(
+  GoalTools,
+  GoalTools.of({
+    extension: defineExtension({ name: GOAL_TOOLS_EXTENSION, tools: [] }),
+  })
+);
+
 const acceptingRegistrar = Layer.succeed(
   HtmlRenderRegistrar,
   HtmlRenderRegistrar.of({ register: () => Effect.void })
@@ -418,7 +427,8 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
         Layer.provide(options.subagents ?? unavailableSubagents)
       ),
     unregisteredScheduleTools,
-    options.secretTools ?? unregisteredSecretTools
+    options.secretTools ?? unregisteredSecretTools,
+    options.goalTools ?? unregisteredGoalTools
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(

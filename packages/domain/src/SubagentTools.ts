@@ -60,6 +60,10 @@ export const WORKFLOW_TOOLS: ReadonlyArray<string> = [
   WORKFLOW_STATUS_TOOL,
 ];
 
+export const PROPOSE_GOAL_TOOL = "propose_goal";
+
+export const GOAL_TOOLS: ReadonlyArray<string> = [PROPOSE_GOAL_TOOL];
+
 export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_SPAWN_TOOL,
   SUBAGENT_SEND_TOOL,
@@ -71,6 +75,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   ASK_USER_TOOL,
   ...SCHEDULE_TOOLS,
   ...WORKFLOW_TOOLS,
+  ...GOAL_TOOLS,
 ];
 
 export const DELEGATED_TOOLS: ReadonlyArray<string> = [

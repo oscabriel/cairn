@@ -16,6 +16,7 @@ import type { ApprovalSignal } from "@cairn/domain/Ports";
 import {
   ASK_PARENT_TOOL,
   askParentOfDetails,
+  GOAL_TOOLS,
   MODELS_TOOL,
   modelsOfDetails,
   REPORT_TOOL,
@@ -589,7 +590,9 @@ describe(SubagentTools, () => {
           tools.map((tool) => tool.name),
           SUBAGENT_TOOLS.filter(
             (name) =>
-              !SCHEDULE_TOOLS.includes(name) && !WORKFLOW_TOOLS.includes(name)
+              !SCHEDULE_TOOLS.includes(name) &&
+              !WORKFLOW_TOOLS.includes(name) &&
+              !GOAL_TOOLS.includes(name)
           )
         );
         assert.isTrue(tools.every((tool) => tool.replay === "safe"));

@@ -28,6 +28,7 @@ import {
 } from "@cairn/harness/providers/ProviderRegistry";
 import { ApprovalGate } from "@cairn/harness/tools/ApprovalGate";
 import { CodingTools, ReadOnlyRoots } from "@cairn/harness/tools/CodingTools";
+import { GoalTools } from "@cairn/harness/tools/GoalTools";
 import { HtmlRenderTools } from "@cairn/harness/tools/HtmlRenderTools";
 import { ScheduleTools } from "@cairn/harness/tools/ScheduleTools";
 import { SecretTools } from "@cairn/harness/tools/SecretTools";
@@ -81,6 +82,7 @@ import { WorkspacePortLive } from "./ports/WorkspacePortLive.ts";
 import { ApprovalRequesterLive } from "./rim/ApprovalRequesterLive.ts";
 import { abortBridgeSessions, BridgeSessions } from "./rim/BridgeSessions.ts";
 import { CommitFeed } from "./rim/CommitFeedRim.ts";
+import { GoalOperationsLive } from "./rim/GoalOperationsLive.ts";
 import { HarnessAccess } from "./rim/HarnessAccess.ts";
 import { HtmlRenderRegistrarLive } from "./rim/HtmlRenderRegistrarLive.ts";
 import { ScheduleOperationsLive } from "./rim/ScheduleOperationsLive.ts";
@@ -277,13 +279,21 @@ const harnessLayer = (options: BrainServerOptions) => {
       )
     )
   );
+  const goals = GoalOperationsLive.pipe(
+    Layer.provide(
+      PeerModelCatalogLive.pipe(
+        Layer.provide(Layer.mergeAll(LocalModels.layer, PeerLink.layer))
+      )
+    )
+  );
   const tools = Layer.mergeAll(
     CodingTools.layerNoDeps.pipe(Layer.provide(readOnlyRoots)),
     Codemode.layerNoDeps.pipe(Layer.provide(proposer)),
     HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender)),
     subagents,
     ScheduleTools.layerNoDeps.pipe(Layer.provide(ScheduleOperationsLive)),
-    SecretTools.layerNoDeps.pipe(Layer.provide(SecretFilesLive))
+    SecretTools.layerNoDeps.pipe(Layer.provide(SecretFilesLive)),
+    GoalTools.layerNoDeps.pipe(Layer.provide(goals))
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const agentDir = Layer.succeed(AgentDir, options.agentDir);

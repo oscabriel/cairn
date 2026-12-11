@@ -33,6 +33,7 @@ import {
 } from "../src/features/thread/Composer.ts";
 import { SettingsPageNoDeps } from "../src/pages/SettingsPage.ts";
 import {
+  AT,
   BRAIN_A,
   brainSettings,
   OPUS,
@@ -103,6 +104,9 @@ const threadRow = (
   liveChildren: 0,
   unseen: false,
   goal: Option.none(),
+  lastActivityAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
 });
 
 const gardenRow: ProjectRow = {

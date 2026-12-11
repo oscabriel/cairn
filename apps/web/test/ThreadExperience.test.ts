@@ -606,6 +606,8 @@ const LINK_SIDEBAR = viewOf<ShellSidebar>({
         endedAt: Option.none(),
       },
       requestedAt: DateTime.makeUnsafe(STARTED),
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
     },
   ],
   requests: [],

@@ -102,6 +102,8 @@ const sidebarWith = (
         model: Option.none(),
         run: runOf("idle"),
         requestedAt: Schema.decodeSync(Schema.DateTimeUtcFromString)(AT),
+        branch: Option.none(),
+        spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
       },
       ...Option.toArray(seedlings).map((title) => ({
         threadId: SEEDLINGS,
@@ -116,6 +118,8 @@ const sidebarWith = (
         model: Option.none(),
         run: runOf("working"),
         requestedAt: Schema.decodeSync(Schema.DateTimeUtcFromString)(AT),
+        branch: Option.none(),
+        spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
       })),
     ],
     requests: [],

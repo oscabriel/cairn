@@ -158,6 +158,8 @@ const sidebarState: ShellSidebar = {
         endedAt: Option.none(),
       },
       requestedAt: utc("2026-12-01T10:00:00Z"),
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
     },
   ],
   requests: [],

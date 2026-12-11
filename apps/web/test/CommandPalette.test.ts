@@ -83,6 +83,9 @@ const threadRow = (
   liveChildren: 0,
   unseen: false,
   goal: Option.none(),
+  lastActivityAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
 });
 
 const projectRow = (

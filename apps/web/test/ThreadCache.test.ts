@@ -167,6 +167,8 @@ const sidebarListing = (threadIds: ReadonlyArray<ThreadId>): ShellSidebar =>
       requestedAt: Schema.decodeSync(Schema.DateTimeUtcFromString)(
         "2026-12-01T10:00:00Z"
       ),
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
     })),
     requests: [],
     goals: [],
@@ -761,6 +763,11 @@ const rowOf = (
   liveChildren: 0,
   unseen: false,
   goal: Option.none(),
+  lastActivityAt: Schema.decodeSync(Schema.DateTimeUtcFromString)(
+    "2026-12-01T10:00:00Z"
+  ),
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
   ...fields,
 });
 

@@ -321,6 +321,9 @@ const rowOf = (fields: Partial<ThreadRow> = {}): ThreadRow => ({
   liveChildren: 0,
   unseen: false,
   goal: Option.none(),
+  lastActivityAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
   ...fields,
 });
 
@@ -358,6 +361,8 @@ const cachedSidebar: ShellSidebar = shellSidebarOf({
       model: Option.none(),
       run: failedRun(RunId.make(SHED_THREAD), "unknown", Option.none()),
       requestedAt: AT,
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
     },
   ],
   requests: [],

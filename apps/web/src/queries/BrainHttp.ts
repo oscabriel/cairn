@@ -1,4 +1,9 @@
-import type { ApprovalId, AttachmentId, ThreadId } from "@cairn/domain/Ids";
+import type {
+  ApprovalId,
+  AttachmentId,
+  ProjectId,
+  ThreadId,
+} from "@cairn/domain/Ids";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { Redacted } from "effect";
 import {
@@ -231,6 +236,9 @@ export const transcriptImagePath = (
     `entries/${String(image.entryId)}/images/${String(image.index)}`
   );
 
+export const projectFaviconPath = (projectId: ProjectId): string =>
+  `/api/projects/${encodeURIComponent(projectId)}/favicon`;
+
 const attachmentPath = (attachmentId: AttachmentId): string =>
   `/api/attachments/${encodeURIComponent(attachmentId)}`;
 
@@ -332,6 +340,10 @@ export class BrainHttp extends Context.Service<
     issueWsTicket(
       target: BrainTarget
     ): Effect.Effect<IssuedTicket, BrainRequestFailed>;
+    faviconUrlOf(
+      target: BrainTarget,
+      projectId: ProjectId
+    ): Effect.Effect<string, BrainRequestFailed>;
     whoami(target: BrainTarget): Effect.Effect<WhoAmI, BrainRequestFailed>;
     listProviderMethods(
       target: BrainTarget
@@ -608,6 +620,18 @@ export class BrainHttp extends Context.Service<
             "/api/auth/ws-ticket",
             IssuedTicket
           )
+        ),
+        faviconUrlOf: Effect.fn("BrainHttp.faviconUrlOf")(
+          function* (target, projectId) {
+            const issued = yield* postEmpty(
+              "issueWsTicket",
+              target,
+              "/api/auth/ws-ticket",
+              IssuedTicket
+            );
+
+            return `${urlOf(target, projectFaviconPath(projectId))}?ticket=${encodeURIComponent(issued.ticket)}`;
+          }
         ),
         whoami: Effect.fn("BrainHttp.whoami")((target) =>
           get("whoami", target, "/api/auth/whoami", WhoAmI)

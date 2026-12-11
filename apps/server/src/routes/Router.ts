@@ -12,6 +12,7 @@ import { makeChangesRoutes } from "./ChangesRoutes.ts";
 import { makeCommandRoutes } from "./CommandRoutes.ts";
 import { makeDomainRoutes } from "./DomainRoutes.ts";
 import { makeExecutorRoutes } from "./ExecutorRoutes.ts";
+import { makeFaviconRoutes } from "./FaviconRoutes.ts";
 import { makeFileRoutes } from "./FileRoutes.ts";
 import { makeFolderRoutes } from "./FolderRoutes.ts";
 import {
@@ -97,6 +98,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makeExecutorRoutes,
     yield* makeFolderRoutes,
     yield* makeCommandRoutes,
+    yield* makeFaviconRoutes,
     yield* makePeerRoutes,
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,

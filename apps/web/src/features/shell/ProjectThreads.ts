@@ -3,10 +3,11 @@ import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { ProjectRow } from "@cairn/domain/views/ShellSidebarView";
-import { Effect, Option, Schema } from "effect";
+import { Clock, Effect, Option, Schedule, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, UiSchema } from "effect/ui";
+import { Command, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Tooltip } from "effect/ui/kit";
 
 import { CountBadge } from "../../kit/Badge.ts";
 import { Button, IconButton, buttonDefaults } from "../../kit/Button.ts";
@@ -21,6 +22,7 @@ import {
 } from "../../kit/Classes.ts";
 import { fieldDefaults, TextField } from "../../kit/Field.ts";
 import { Icon, ProviderMark, StatusGlyph } from "../../kit/Icons.ts";
+import { MENU_POSITIONER_CLASS } from "../../kit/Menu.ts";
 import type { Tone } from "../../kit/Tone.ts";
 import { TONE_TEXT } from "../../kit/Tone.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
@@ -31,6 +33,13 @@ import {
   titleOr,
 } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
+import {
+  HOVER_CARD_CLASS,
+  HOVER_CARD_DELAY_MS,
+  rowAge,
+  rowBranch,
+  threadHoverCardContent,
+} from "./ThreadHoverCard.ts";
 import { INTENT_DELAY, PrefetchThread } from "./ThreadPrefetch.ts";
 
 export const ProjectThreadsMessage = UiSchema.TaggedEnum({
@@ -38,6 +47,9 @@ export const ProjectThreadsMessage = UiSchema.TaggedEnum({
   PointedAtThread: { threadId: ThreadId },
   LeftThread: {},
   HeldOnThread: { threadId: ThreadId },
+  OpenedHoverCard: { threadId: ThreadId },
+  ClosedHoverCard: { threadId: ThreadId },
+  Ticked: { nowMs: Schema.Finite },
   ClickedRename: {},
   UpdatedTitle: { text: Schema.String },
   CancelledRename: {},
@@ -73,6 +85,8 @@ export const ProjectThreadsModel = Schema.Struct({
   restingOpen: Schema.Boolean,
   previousOpen: Schema.Boolean,
   prefetched: Schema.Array(ThreadId),
+  hoverCard: Schema.Option(ThreadId),
+  nowMs: Schema.Finite,
   error: Schema.Option(Schema.String),
 });
 
@@ -113,6 +127,61 @@ const handleHeldOnThread = ProjectThreadsDef.update(
           prefetched: (prefetched) => [...prefetched, threadId],
         }).run(PrefetchThread.make({ threadId }))
 );
+
+export const ROW_CLOCK_INTERVAL_MS = 30_000;
+
+const rowClock = Subscription.make("clock", ROW_CLOCK_INTERVAL_MS, (millis) =>
+  Stream.fromEffectSchedule(
+    Clock.currentTimeMillis,
+    Schedule.spaced(millis)
+  ).pipe(Stream.map((nowMs) => ProjectThreadsMessage.Ticked({ nowMs })))
+);
+
+type RowButton = ReturnType<Html.H<ProjectThreadsMessage>["button"]["attr"]>;
+
+interface RowCard {
+  readonly open: boolean;
+  readonly nowMs: number;
+}
+
+const withHoverCard = (
+  h: Html.H<ProjectThreadsMessage>,
+  row: ThreadRow,
+  card: RowCard,
+  fallbackTitle: string,
+  drawRow: (trigger: RowButton) => RowButton
+) =>
+  Tooltip(h, {
+    key: `hover-card:${row.threadId}`,
+    props: {
+      open: card.open,
+      delay: HOVER_CARD_DELAY_MS,
+      side: "inline-end",
+      align: "start",
+      sideOffset: 8,
+      describesTrigger: true,
+    },
+    onEmit: {
+      RequestedOpen: () =>
+        ProjectThreadsMessage.OpenedHoverCard({ threadId: row.threadId }),
+      RequestedClose: () =>
+        ProjectThreadsMessage.ClosedHoverCard({ threadId: row.threadId }),
+    },
+    view: (tooltip) =>
+      h.div.class("contents").children(
+        drawRow(tooltip.trigger(h.button)),
+        tooltip
+          .positioner(h.div)
+          .class(MENU_POSITIONER_CLASS)
+          .children(
+            tooltip
+              .popup(h.div)
+              .attr("data-slot", "thread-hover-card")
+              .class(HOVER_CARD_CLASS)
+              .children(threadHoverCardContent(h, row, fallbackTitle))
+          )
+      ),
+  });
 
 const prefetches = (row: ThreadRow, active: boolean): boolean =>
   !active && !couldNotStart(row.threadId, row.run);
@@ -259,6 +328,7 @@ const projectThreadCard = (
   h: Html.H<ProjectThreadsMessage>,
   thread: ThreadRow,
   active: boolean,
+  card: RowCard,
   awakeCount: number,
   restingCount: number
 ) => {
@@ -276,66 +346,78 @@ const projectThreadCard = (
       ? Option.getOrElse(counts, () => word)
       : [word, ...Option.toArray(counts)].join(" · ");
 
-  return h.button
-    .attrs({
-      type: "button",
-      "data-slot": "thread-row",
-      "data-thread": thread.threadId,
-      "data-state": word.toLowerCase(),
-      "data-unseen": thread.unseen ? "true" : undefined,
-      "aria-current": active ? "page" : undefined,
-    })
-    .class(
-      classNames(
-        "flex w-full min-w-0 flex-col gap-(--space-1) rounded-[9px] px-2.5 py-2 text-start",
-        FOCUS_RING_INSET,
-        FEEDBACK_MOTION,
-        PRESS_FEEDBACK,
-        active
-          ? "bg-select-3 text-ink-1"
-          : "bg-select-1 text-ink-1 hover:bg-select-2"
+  return withHoverCard(h, thread, card, "Project thread", (trigger) =>
+    trigger
+      .attrs({
+        type: "button",
+        "data-slot": "thread-row",
+        "data-thread": thread.threadId,
+        "data-state": word.toLowerCase(),
+        "data-unseen": thread.unseen ? "true" : undefined,
+        "aria-current": active ? "page" : undefined,
+      })
+      .class(
+        classNames(
+          "flex w-full min-w-0 flex-col gap-(--space-1) rounded-[9px] px-2.5 py-2 text-start",
+          FOCUS_RING_INSET,
+          FEEDBACK_MOTION,
+          PRESS_FEEDBACK,
+          active
+            ? "bg-select-3 text-ink-1"
+            : "bg-select-1 text-ink-1 hover:bg-select-2"
+        )
       )
-    )
-    .on(
-      "click",
-      ProjectThreadsMessage.ClickedThread({ threadId: thread.threadId })
-    )
-    .on("pointerenter", pointedAt(thread, active))
-    .on("pointerleave", ProjectThreadsMessage.LeftThread())
-    .children(
-      h.div
-        .class("flex min-w-0 items-center gap-(--space-1-5)")
-        .children(
-          stateGlyph(h, tone, thread.resting),
-          h.span
-            .class("min-w-0 flex-1 truncate text-ink-1", TYPE.ui, WEIGHT_STRONG)
-            .children(titleOr(thread.title, "Project thread")),
-          thread.unseen && unreadMark(h),
-          Option.isSome(thread.goal) &&
+      .on(
+        "click",
+        ProjectThreadsMessage.ClickedThread({ threadId: thread.threadId })
+      )
+      .on("pointerenter", pointedAt(thread, active))
+      .on("pointerleave", ProjectThreadsMessage.LeftThread())
+      .children(
+        h.div
+          .class("flex min-w-0 items-center gap-(--space-1-5)")
+          .children(
+            stateGlyph(h, tone, thread.resting),
             h.span
               .class(
-                "shrink-0 font-(family-name:--font-code) tabular-nums text-ink-3",
-                TYPE.micro
+                "min-w-0 flex-1 truncate text-ink-1",
+                TYPE.ui,
+                WEIGHT_STRONG
               )
-              .children(
-                `${String(thread.goal.value.met)}/${String(thread.goal.value.total)}`
-              ),
-          thread.pendingRequests > 0 &&
-            CountBadge(h, "waiting", thread.pendingRequests)
-        ),
-      h.div
-        .class(
-          "flex items-center justify-between gap-(--space-2) ps-[22px] text-ink-3",
-          TYPE.micro
-        )
-        .children(
-          h.span.class("truncate").children(summary),
-          Option.isSome(parsedModel) &&
+              .children(titleOr(thread.title, "Project thread")),
+            thread.unseen && unreadMark(h),
+            rowAge(h, thread, card.nowMs),
+            Option.isSome(thread.goal) &&
+              h.span
+                .class(
+                  "shrink-0 font-(family-name:--font-code) tabular-nums text-ink-3",
+                  TYPE.micro
+                )
+                .children(
+                  `${String(thread.goal.value.met)}/${String(thread.goal.value.total)}`
+                ),
+            thread.pendingRequests > 0 &&
+              CountBadge(h, "waiting", thread.pendingRequests)
+          ),
+        h.div
+          .class(
+            "flex items-center justify-between gap-(--space-2) ps-[22px] text-ink-3",
+            TYPE.micro
+          )
+          .children(
+            h.span.class("min-w-0 truncate").children(summary),
             h.span
-              .class("inline-flex shrink-0 items-center gap-1")
-              .children(ProviderMark(h, parsedModel.value.spec, "small"))
-        )
-    );
+              .class("inline-flex min-w-0 shrink items-center gap-1")
+              .children(
+                rowBranch(h, thread),
+                Option.isSome(parsedModel) &&
+                  h.span
+                    .class("inline-flex shrink-0")
+                    .children(ProviderMark(h, parsedModel.value.spec, "small"))
+              )
+          )
+      )
+  );
 };
 
 const stateToneClass = (tone: Tone): string => {
@@ -357,7 +439,8 @@ const stateToneClass = (tone: Tone): string => {
 const managedThreadButton = (
   h: Html.H<ProjectThreadsMessage>,
   row: ThreadRow,
-  active: boolean
+  active: boolean,
+  card: RowCard
 ) => {
   const tone = toneOf(row);
   const parsedModel = Option.map(row.model, parseModelSpec);
@@ -374,64 +457,68 @@ const managedThreadButton = (
     ? classNames("text-ink-1", WEIGHT_STRONG)
     : classNames("text-ink-1", WEIGHT_MEDIUM);
 
-  return h.button
-    .attrs({
-      type: "button",
-      "data-slot": "thread-row",
-      "data-thread": row.threadId,
-      "data-state": stateWordOf(row).toLowerCase(),
-      "data-unseen": row.unseen ? "true" : undefined,
-      "aria-current": active ? "page" : undefined,
-    })
-    .class(
-      classNames(
-        "flex w-full min-w-0 flex-col gap-0.5 rounded-[8px] px-2 py-1.5 text-start",
-        FOCUS_RING_INSET,
-        FEEDBACK_MOTION,
-        PRESS_FEEDBACK,
-        active ? "bg-select-3 text-ink-1" : "hover:bg-sidebar-row-hover"
+  return withHoverCard(h, row, card, "Untitled thread", (trigger) =>
+    trigger
+      .attrs({
+        type: "button",
+        "data-slot": "thread-row",
+        "data-thread": row.threadId,
+        "data-state": stateWordOf(row).toLowerCase(),
+        "data-unseen": row.unseen ? "true" : undefined,
+        "aria-current": active ? "page" : undefined,
+      })
+      .class(
+        classNames(
+          "flex w-full min-w-0 flex-col gap-0.5 rounded-[8px] px-2 py-1.5 text-start",
+          FOCUS_RING_INSET,
+          FEEDBACK_MOTION,
+          PRESS_FEEDBACK,
+          active ? "bg-select-3 text-ink-1" : "hover:bg-sidebar-row-hover"
+        )
       )
-    )
-    .on(
-      "click",
-      ProjectThreadsMessage.ClickedThread({ threadId: row.threadId })
-    )
-    .on("pointerenter", pointedAt(row, active))
-    .on("pointerleave", ProjectThreadsMessage.LeftThread())
-    .children(
-      h.div
-        .class("flex min-w-0 items-center gap-(--space-1-5)")
-        .children(
-          stateGlyph(h, tone, row.resting),
-          h.span
-            .class(
-              "min-w-0 flex-1 truncate",
-              TYPE.small,
-              settled && !row.unseen ? "text-ink-2" : titleWeight
-            )
-            .children(titleOr(row.title, "Untitled thread")),
-          row.unseen && unreadMark(h),
-          row.pendingRequests > 0 &&
-            CountBadge(h, "waiting", row.pendingRequests)
-        ),
-      h.div
-        .class(
-          "flex items-center justify-between gap-(--space-2) ps-[22px] text-ink-3",
-          TYPE.micro
-        )
-        .children(
-          h.span
-            .class("inline-flex min-w-0 items-center gap-1 truncate")
-            .children(
-              Option.isSome(parsedModel) &&
-                ProviderMark(h, parsedModel.value.spec, "small"),
-              h.span.class("truncate").children(subtitle)
-            ),
-          h.span
-            .class("shrink-0", stateToneClass(tone))
-            .children(stateWordOf(row))
-        )
-    );
+      .on(
+        "click",
+        ProjectThreadsMessage.ClickedThread({ threadId: row.threadId })
+      )
+      .on("pointerenter", pointedAt(row, active))
+      .on("pointerleave", ProjectThreadsMessage.LeftThread())
+      .children(
+        h.div
+          .class("flex min-w-0 items-center gap-(--space-1-5)")
+          .children(
+            stateGlyph(h, tone, row.resting),
+            h.span
+              .class(
+                "min-w-0 flex-1 truncate",
+                TYPE.small,
+                settled && !row.unseen ? "text-ink-2" : titleWeight
+              )
+              .children(titleOr(row.title, "Untitled thread")),
+            row.unseen && unreadMark(h),
+            row.pendingRequests > 0 &&
+              CountBadge(h, "waiting", row.pendingRequests),
+            rowAge(h, row, card.nowMs)
+          ),
+        h.div
+          .class(
+            "flex items-center justify-between gap-(--space-2) ps-[22px] text-ink-3",
+            TYPE.micro
+          )
+          .children(
+            h.span
+              .class("inline-flex min-w-0 items-center gap-1 truncate")
+              .children(
+                Option.isSome(parsedModel) &&
+                  ProviderMark(h, parsedModel.value.spec, "small"),
+                h.span.class("shrink-0 truncate").children(subtitle),
+                rowBranch(h, row)
+              ),
+            h.span
+              .class("shrink-0", stateToneClass(tone))
+              .children(stateWordOf(row))
+          )
+      )
+  );
 };
 
 const earlierThreadButton = (
@@ -510,11 +597,22 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
     restingOpen: false,
     previousOpen: false,
     prefetched: [],
+    hoverCard: Option.none(),
+    nowMs: 0,
     error: Option.none(),
   }),
   update: {
     ClickedThread: ($, { threadId }) =>
-      $.emit(ProjectThreadsEvents.OpenedThread({ threadId })),
+      $.evolve({ hoverCard: Option.none() }).emit(
+        ProjectThreadsEvents.OpenedThread({ threadId })
+      ),
+    OpenedHoverCard: ($, { threadId }) =>
+      $.evolve({ hoverCard: Option.some(threadId) }),
+    ClosedHoverCard: ($, { threadId }) =>
+      Option.exists($.model.hoverCard, (id) => id === threadId)
+        ? $.evolve({ hoverCard: Option.none() })
+        : $.model,
+    Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
     PointedAtThread: ($, { threadId }) =>
       $.model.prefetched.includes(threadId)
         ? $.model
@@ -539,9 +637,14 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
       ),
     Failed: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
   },
+  subscriptions: () => [rowClock],
   view: (h, model) => {
     const { row, activeThreadId } = h.props;
     const { awake, resting } = orderedManaged(row.managed);
+    const cardOf = (thread: ThreadRow): RowCard => ({
+      open: Option.exists(model.hoverCard, (id) => id === thread.threadId),
+      nowMs: model.nowMs,
+    });
 
     const header = Option.match(model.renaming, {
       onSome: (title) =>
@@ -730,6 +833,7 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
                   h,
                   thread,
                   Option.exists(activeThreadId, (id) => id === thread.threadId),
+                  cardOf(thread),
                   awake.length,
                   resting.length
                 )
@@ -761,7 +865,8 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
                       Option.exists(
                         activeThreadId,
                         (id) => id === thread.threadId
-                      )
+                      ),
+                      cardOf(thread)
                     )
                   )
                 )
@@ -790,7 +895,8 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
                         Option.exists(
                           activeThreadId,
                           (id) => id === thread.threadId
-                        )
+                        ),
+                        cardOf(thread)
                       )
                     )
                   )

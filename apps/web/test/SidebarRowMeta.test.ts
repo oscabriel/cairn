@@ -1,0 +1,427 @@
+import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
+import type {
+  ProjectRow,
+  ThreadRow,
+} from "@cairn/domain/views/ShellSidebarView";
+import { assert, describe, it } from "@effect/vitest";
+import { DateTime, Effect, Option, Predicate, Queue, Redacted } from "effect";
+import { HtmlScene } from "effect/ui/html/testing";
+import { Tooltip, TooltipEvents } from "effect/ui/kit";
+import { Locator } from "effect/ui/testing";
+
+import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
+import { Route } from "../src/domain/Route.ts";
+import {
+  ProjectThreadsEvents,
+  ProjectThreadsMessage,
+  ProjectThreadsNoDeps,
+  ROW_CLOCK_INTERVAL_MS,
+} from "../src/features/shell/ProjectThreads.ts";
+import {
+  LoadProjectFavicon,
+  RailFaviconNoDeps,
+} from "../src/features/shell/RailFavicon.ts";
+import {
+  ShellFrameNoDeps,
+  WIDE_VIEWPORT,
+} from "../src/features/shell/ShellFrame.ts";
+import { compactAgeText } from "../src/features/shell/ThreadHoverCard.ts";
+import { BrainHttp } from "../src/queries/BrainHttp.ts";
+import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
+import type { Dial, SeenRequest } from "./FakeBrain.ts";
+import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
+import { AT, BRAIN_A, SONNET, viewOf } from "./Fixtures.ts";
+
+const PROJECT = ProjectId.make("project-garden");
+
+const GARDEN = ThreadId.make("thread-garden");
+
+const SEEDLINGS = ThreadId.make("thread-seedlings");
+
+const minutesAfter = (minutes: number) => DateTime.add(AT, { minutes });
+
+const msAfter = (minutes: number) =>
+  DateTime.toEpochMillis(minutesAfter(minutes));
+
+const rowOf = (
+  threadId: ThreadId,
+  title: string,
+  fields: Partial<ThreadRow> = {}
+): ThreadRow => ({
+  threadId,
+  title: Option.some(title),
+  model: Option.none(),
+  relation: Option.none(),
+  run: {
+    activity: "idle",
+    runId: Option.none(),
+    errorClass: Option.none(),
+    errorDetail: Option.none(),
+    startedAt: Option.none(),
+    endedAt: Option.none(),
+  },
+  lastActivityAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
+  resting: false,
+  pendingRequests: 0,
+  requestKinds: [],
+  liveChildren: 0,
+  unseen: false,
+  goal: Option.none(),
+  ...fields,
+});
+
+const gardenThread = rowOf(GARDEN, "Garden", {
+  lastActivityAt: minutesAfter(-120),
+  model: Option.some(SONNET),
+  spent: { tokens: 4200, listMicros: 63_000, unpricedTokens: 0 },
+  liveChildren: 1,
+});
+
+const seedlingsThread = rowOf(SEEDLINGS, "Seedlings", {
+  relation: Option.some("subagent"),
+  lastActivityAt: minutesAfter(-5),
+  branch: Option.some("cairn/seedlings"),
+  run: {
+    activity: "working",
+    runId: Option.none(),
+    errorClass: Option.none(),
+    errorDetail: Option.none(),
+    startedAt: Option.some(minutesAfter(-5)),
+    endedAt: Option.none(),
+  },
+});
+
+const gardenRow: ProjectRow = {
+  projectId: PROJECT,
+  title: "Garden",
+  isScratch: false,
+  projectThread: Option.some(gardenThread),
+  managed: [seedlingsThread],
+  topLevel: [],
+  liveCount: 1,
+  restingCount: 0,
+  earlierCount: 0,
+  pendingRequests: 0,
+  needsYou: false,
+};
+
+const props = { row: gardenRow, activeThreadId: Option.none<ThreadId>() };
+
+const rowFor = (threadId: ThreadId) =>
+  Locator.and(
+    Locator.attr("data-slot", "thread-row"),
+    Locator.attr("data-thread", threadId)
+  );
+
+const ageIn = (threadId: ThreadId) =>
+  Locator.inside(rowFor(threadId), Locator.attr("data-slot", "row-age"));
+
+const branchIn = (threadId: ThreadId) =>
+  Locator.inside(rowFor(threadId), Locator.attr("data-slot", "row-branch"));
+
+const card = Locator.attr("data-slot", "thread-hover-card");
+
+const cardLine = (slot: string) =>
+  Locator.inside(card, Locator.attr("data-slot", slot));
+
+const CLOCK = `clock:${String(ROW_CLOCK_INTERVAL_MS)}`;
+
+const tick = ProjectThreadsMessage.Ticked({ nowMs: msAfter(0) });
+
+describe("a thread row's time and branch", () => {
+  it("counts the age as T3 Code's sidebar does", () => {
+    assert.deepStrictEqual(
+      [0, 59_000, 60_000, 59 * 60_000, 3 * 3_600_000, 50 * 3_600_000].map(
+        (age) => compactAgeText(1_000_000_000_000, 1_000_000_000_000 + age)
+      ),
+      ["now", "now", "1m", "59m", "3h", "2d"]
+    );
+  });
+
+  it.effect(
+    "shows each row's last activity once the clock has ticked, and the branch it works on",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+        s.expect(ageIn(GARDEN))
+          .toBeAbsent()
+          .subscription(CLOCK, tick)
+          .expect(ageIn(GARDEN))
+          .toHaveText("2h")
+          .expect(ageIn(GARDEN))
+          .toHaveAttribute("datetime", DateTime.formatIso(minutesAfter(-120)))
+          .expect(ageIn(SEEDLINGS))
+          .toHaveText("5m")
+          .expect(branchIn(SEEDLINGS))
+          .toHaveText("cairn/seedlings")
+          .expect(branchIn(GARDEN))
+          .toBeAbsent()
+          .subscription(
+            CLOCK,
+            ProjectThreadsMessage.Ticked({ nowMs: msAfter(55) })
+          )
+          .expect(ageIn(SEEDLINGS))
+          .toHaveText("1h");
+      })
+  );
+});
+
+describe("a thread row's hover card", () => {
+  it.effect(
+    "opens on the row it was asked for with its model, spend, live children and last activity, and closes",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+        s.subscription(CLOCK, tick)
+          .expect(card)
+          .toHaveCount(2)
+          .expect(Locator.and(card, Locator.attr("data-open", "")))
+          .toBeAbsent()
+          .childEmit(
+            Tooltip,
+            `hover-card:${GARDEN}`,
+            TooltipEvents.RequestedOpen()
+          )
+          .expect(Locator.and(card, Locator.attr("data-open", "")))
+          .toHaveCount(1)
+          .expect(Locator.inside(card, Locator.text("Garden")))
+          .toExist()
+          .expect(cardLine("card-model"))
+          .toHaveText("Sonnet 4.6")
+          .expect(cardLine("card-spend"))
+          .toHaveText("$0.06 · 4.2k tokens")
+          .expect(cardLine("card-children"))
+          .toHaveText("1 subagent working")
+          .expect(rowFor(GARDEN))
+          .toHaveAttribute("data-popup-open", "")
+          .childEmit(
+            Tooltip,
+            `hover-card:${GARDEN}`,
+            TooltipEvents.RequestedClose()
+          )
+          .expect(Locator.and(card, Locator.attr("data-open", "")))
+          .toBeAbsent();
+      })
+  );
+
+  it.effect("names the branch in a subagent's card", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+      s.childEmit(
+        Tooltip,
+        `hover-card:${SEEDLINGS}`,
+        TooltipEvents.RequestedOpen()
+      )
+        .expect(
+          Locator.inside(
+            Locator.and(card, Locator.attr("data-open", "")),
+            Locator.attr("data-slot", "card-branch")
+          )
+        )
+        .toHaveText("cairn/seedlings");
+    })
+  );
+
+  it.effect("keeps the row's own click and closes the card on it", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+      s.childEmit(
+        Tooltip,
+        `hover-card:${SEEDLINGS}`,
+        TooltipEvents.RequestedOpen()
+      )
+        .click(rowFor(SEEDLINGS))
+        .emitted(ProjectThreadsEvents.OpenedThread({ threadId: SEEDLINGS }))
+        .expect(Locator.and(card, Locator.attr("data-open", "")))
+        .toBeAbsent();
+    })
+  );
+});
+
+const SIDEBAR = shellSidebarOf({
+  projects: [
+    {
+      projectId: PROJECT,
+      title: "Garden",
+      root: "/home/garden",
+      isScratch: false,
+      projectThreadId: Option.some(GARDEN),
+      earlierThreadIds: [],
+    },
+  ],
+  threads: [
+    {
+      threadId: GARDEN,
+      projectId: PROJECT,
+      lineage: Option.none(),
+      title: Option.some("Garden"),
+      model: Option.none(),
+      run: gardenThread.run,
+      requestedAt: AT,
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
+    },
+  ],
+  requests: [],
+  goals: [],
+  visits: [],
+});
+
+const shellProps = {
+  brainId: BRAIN_A,
+  brains: [],
+  route: Route.BrainHome({ brainId: BRAIN_A }),
+  panel: "none",
+  overlay: "none",
+  clientSettings: DEFAULT_SETTINGS,
+  brainUrl: "https://attic.example",
+} as const;
+
+const bubble = Locator.and(
+  Locator.attr("data-slot", "project-bubble"),
+  Locator.attr("data-project", PROJECT)
+);
+
+const modB = {
+  key: "b",
+  code: "KeyB",
+  ctrl: true,
+  meta: false,
+  shift: false,
+  alt: false,
+  composing: false,
+  repeat: false,
+  editable: false,
+  selectionStart: null,
+  selectionEnd: null,
+  defaultPrevented: false,
+  timeStamp: 0,
+  modal: false,
+};
+
+const drawer = Locator.attr("data-slot", "drawer");
+
+describe("a rail bubble's favicon", () => {
+  it.effect(
+    "binds a favicon child for each folder project, over its initial",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ShellFrameNoDeps, shellProps);
+
+        s.loaded("sidebar", viewOf(SIDEBAR))
+          .expect(bubble)
+          .toHaveText("G")
+          .expect(bubble)
+          .toHaveAttribute("class", /(?:^|\s)group\/bubble(?:\s|$)/u);
+
+        assert.deepStrictEqual(
+          (s.get(bubble).children ?? []).flatMap((child) =>
+            Predicate.hasProperty(child, "component") &&
+            child.component === RailFaviconNoDeps &&
+            Predicate.hasProperty(child, "key") &&
+            Predicate.hasProperty(child, "props")
+              ? [{ key: child.key, props: child.props }]
+              : []
+          ),
+          [
+            {
+              key: `favicon:desktop:${BRAIN_A}:${PROJECT}`,
+              props: { brainId: BRAIN_A, projectId: PROJECT },
+            },
+          ]
+        );
+      })
+  );
+
+  it.effect(
+    "loads the favicon into an image that shows only once it has loaded",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RailFaviconNoDeps, {
+          brainId: BRAIN_A,
+          projectId: PROJECT,
+        });
+        const favicon = Locator.attr("data-slot", "project-favicon");
+
+        s.expect(favicon)
+          .toHaveAttributes({ alt: "", draggable: "false" })
+          .expect(favicon)
+          .toHaveAttribute(
+            "class",
+            /(?:^|\s)hidden\s(?:.*\s)?data-\[image-load=loaded\]:block$/u
+          )
+          .expectMount(
+            favicon,
+            LoadProjectFavicon({ brainId: BRAIN_A, projectId: PROJECT })
+          );
+      })
+  );
+
+  it.effect(
+    "asks the brain for a one-use ticket and puts it on the favicon's address",
+    () =>
+      Effect.gen(function* () {
+        const attic = serverOf("attic.example.test", "Attic", "attic-token");
+        const seen: Array<SeenRequest> = [];
+        const dials = yield* Queue.unbounded<Dial>();
+        const url = yield* Effect.gen(function* () {
+          const http = yield* BrainHttp;
+
+          return yield* http.faviconUrlOf(
+            {
+              baseUrl: urlOf("http://attic.example.test"),
+              token: Option.some(Redacted.make("attic-token")),
+            },
+            PROJECT
+          );
+        }).pipe(Effect.provide(fakeBrainsLayer([attic], seen, dials, false)));
+
+        assert.strictEqual(
+          url,
+          "http://attic.example.test/api/projects/project-garden/favicon?ticket=attic-ticket-1"
+        );
+      })
+  );
+});
+
+describe("the thread list key on a phone", () => {
+  it.effect(
+    "opens and closes the list's sheet instead of changing the desktop setting",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ShellFrameNoDeps, shellProps);
+
+        s.loaded("sidebar", viewOf(SIDEBAR))
+          .mediaQuery(WIDE_VIEWPORT, false)
+          .expect(drawer)
+          .toHaveAttribute("data-open", "false")
+          .fireDocument("keydown", modB)
+          .expectNone()
+          .expect(drawer)
+          .toHaveAttribute("data-open", "true")
+          .fireDocument("keydown", modB)
+          .expectNone()
+          .expect(drawer)
+          .toHaveAttribute("data-open", "false")
+          .mediaQuery(WIDE_VIEWPORT, true)
+          .fireDocument("keydown", modB)
+          .expectExact(SaveClientSettings);
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          patch: { sidebarHidden: true },
+        });
+        s.resolve(SaveClientSettings, {
+          ...DEFAULT_SETTINGS,
+          sidebarHidden: true,
+        })
+          .expect(drawer)
+          .toHaveAttribute("data-open", "false");
+      })
+  );
+});

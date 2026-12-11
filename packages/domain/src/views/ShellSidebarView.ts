@@ -14,14 +14,16 @@ import {
 } from "../Ids.ts";
 import {
   ApprovalKind,
+  BranchName,
   ModelSpec,
   NonNegativeInt,
   RelationToParent,
+  Spent,
   ThreadLineage,
   Title,
   WorkspacePath,
 } from "../Types.ts";
-import type { RunActivity } from "../Types.ts";
+import type { RunActivity, Workspace } from "../Types.ts";
 import { ApprovalIndexView } from "./ApprovalIndexView.ts";
 import { GoalPanelView, GoalTally } from "./GoalPanelView.ts";
 import { replaceOrAppend } from "./Lines.ts";
@@ -47,6 +49,8 @@ export const SidebarThread = Schema.Struct({
   model: Schema.OptionFromOptionalKey(ModelSpec),
   run: RunState,
   requestedAt: Schema.DateTimeUtc,
+  branch: Schema.OptionFromNullOr(BranchName),
+  spent: Spent,
 });
 
 export type SidebarThread = typeof SidebarThread.Type;
@@ -80,6 +84,9 @@ export const ThreadRow = Schema.Struct({
   model: Schema.OptionFromOptionalKey(ModelSpec),
   relation: Schema.OptionFromNullOr(RelationToParent),
   run: RunState,
+  lastActivityAt: Schema.DateTimeUtc,
+  branch: Schema.OptionFromNullOr(BranchName),
+  spent: Spent,
   resting: Schema.Boolean,
   pendingRequests: NonNegativeInt,
   requestKinds: Schema.Array(ApprovalKind),
@@ -143,6 +150,17 @@ export const lastVisitOf = (
     (visit) => visit.lastVisitedAt
   );
 
+export const lastActivityOf = (thread: SidebarThread): DateTime.Utc =>
+  Option.getOrElse(
+    Option.orElse(thread.run.endedAt, () => thread.run.startedAt),
+    () => thread.requestedAt
+  );
+
+export const branchOfWorkspace = (
+  workspace: Workspace
+): Option.Option<typeof BranchName.Type> =>
+  workspace._tag === "ScratchDir" ? Option.none() : workspace.branch;
+
 const requestKindsOf = (
   requests: ReadonlyArray<SidebarRequest>
 ): ReadonlyArray<ApprovalKind> => [
@@ -170,6 +188,9 @@ const threadRow = (facts: SidebarFacts, thread: SidebarThread): ThreadRow => {
     model: thread.model,
     relation: Option.map(thread.lineage, (lineage) => lineage.relation),
     run: thread.run,
+    lastActivityAt: lastActivityOf(thread),
+    branch: thread.branch,
+    spent: thread.spent,
     resting: pendingRequests === 0 && !isLiveActivity(thread.run.activity),
     pendingRequests,
     requestKinds: requestKindsOf(requests),
@@ -313,7 +334,7 @@ export class ShellSidebarView extends Domain.View(
       GoalPanelView: () => BRAIN_KEY,
       ThreadVisit: () => BRAIN_KEY,
     },
-    version: 2,
+    version: 3,
     evolve: {
       ProjectAdded: (sidebar, event, { source }) =>
         shellSidebarOf({
@@ -395,6 +416,8 @@ export class ShellSidebarView extends Domain.View(
                   model: state.model,
                   run: state.run,
                   requestedAt: state.requestedAt,
+                  branch: branchOfWorkspace(state.workspace),
+                  spent: state.spent,
                 }
               ),
         });
@@ -444,7 +467,7 @@ export class ShellSidebarView extends Domain.View(
   },
   {
     description:
-      "This brain's shell sidebar: each project with its project thread, the threads it manages (live and resting), its earlier project threads count, the requests waiting in its tree, each thread's unseen result and its goal tally, and the Needs you count across the brain.",
+      "This brain's shell sidebar: each project with its project thread, the threads it manages (live and resting), its earlier project threads count, the requests waiting in its tree, each thread's unseen result, goal tally, last activity, branch and spend, and the Needs you count across the brain.",
   }
 ) {}
 

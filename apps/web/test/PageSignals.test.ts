@@ -85,6 +85,8 @@ const topLevel = (
   model: Option.none(),
   run: runOf(activity),
   requestedAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
 });
 
 const sidebarOf = (
@@ -133,6 +135,8 @@ const sidebarOf = (
         model: Option.none(),
         run: runOf(fields.child ?? "idle"),
         requestedAt: AT,
+        branch: Option.none(),
+        spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
       },
       topLevel(HERB, PROJECT, Option.none(), "idle"),
       topLevel(ECHO, PROJECT, Option.some("Garden"), "idle"),

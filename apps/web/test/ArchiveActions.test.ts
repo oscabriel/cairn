@@ -26,6 +26,7 @@ import { CairnUi } from "../src/queries/CairnUi.ts";
 import { emptyTranscript } from "../src/queries/TranscriptState.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
+  AT,
   BRAIN_A,
   detailOf,
   NO_GOAL,
@@ -447,6 +448,9 @@ const projectRow = (projectThread: Option.Option<ThreadId>): ProjectRow => ({
     liveChildren: 0,
     unseen: false,
     goal: Option.none(),
+    lastActivityAt: AT,
+    branch: Option.none(),
+    spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
   })),
   managed: [],
   topLevel: [],

@@ -10,7 +10,7 @@ import { DateTime, Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import type { View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { Settings } from "../../domain/ClientSettings.ts";
 import type { StoredSettings } from "../../domain/ClientSettings.ts";
@@ -74,6 +74,11 @@ import {
 import { PageSignals } from "./PageSignals.ts";
 import { ProjectThreadsNoDeps, unreadMark } from "./ProjectThreads.ts";
 import {
+  INITIAL_UNDER_FAVICON_CLASS,
+  RailFaviconNoDeps,
+} from "./RailFavicon.ts";
+import type { RailFaviconPlace } from "./RailFavicon.ts";
+import {
   savedSidebarWidth,
   SHELL_WINDOW_SLOT,
   SIDEBAR_ROOM_CLASS,
@@ -123,6 +128,7 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   SteppedThread: { step: Schema.Finite },
   JumpedToRow: { index: Schema.Finite },
   ToggledThreadList: {},
+  ChangedViewport: { wide: Schema.Boolean },
   ResizedThreadList: { width: Schema.Finite, hidden: Schema.Boolean },
   SavedThreadList: {},
   FailedThreadListSave: {},
@@ -157,6 +163,7 @@ export type ShellFrameProps = typeof ShellFrameProps.Type;
 export const ShellFrameModel = Schema.Struct({
   selectedProject: Schema.Option(ProjectId),
   drawerOpen: Schema.Boolean,
+  wide: Schema.Boolean,
   scratchThread: Schema.Option(ThreadId),
   heroLaunch: Schema.Option(ProjectId),
   error: Schema.Option(Schema.String),
@@ -497,7 +504,8 @@ export const railBubble = <Msg>(
   h: Html.H<Msg>,
   row: ProjectRow,
   active: boolean,
-  onPress: Msg
+  onPress: Msg,
+  favicon: Option.Option<RailFaviconPlace> = Option.none()
 ) =>
   h.li.key(row.projectId).children(
     h.button
@@ -511,7 +519,7 @@ export const railBubble = <Msg>(
       })
       .class(
         classNames(
-          "relative flex size-[34px] items-center justify-center rounded-[9px]",
+          "group/bubble relative flex size-[34px] items-center justify-center rounded-[9px]",
           TYPE.small,
           WEIGHT_STRONG,
           FOCUS_RING,
@@ -523,7 +531,18 @@ export const railBubble = <Msg>(
         )
       )
       .on("click", onPress)
-      .children(brainInitials(row.title), bubbleMark(h, row))
+      .children(
+        h.span
+          .attr("aria-hidden", "true")
+          .class(INITIAL_UNDER_FAVICON_CLASS)
+          .children(brainInitials(row.title)),
+        Option.isSome(favicon) &&
+          RailFaviconNoDeps(h, {
+            key: `favicon:${favicon.value.placement}:${favicon.value.brainId}:${row.projectId}`,
+            props: { brainId: favicon.value.brainId, projectId: row.projectId },
+          }),
+        bubbleMark(h, row)
+      )
   );
 
 const footerLink = <R = never>(
@@ -604,10 +623,13 @@ const connectionMark = (
     }
   );
 
+export const WIDE_VIEWPORT = "(min-width: 48rem)";
+
 export const ShellFrameNoDeps = ShellFrameDef.make({
   init: () => ({
     selectedProject: Option.none(),
     drawerOpen: false,
+    wide: true,
     scratchThread: Option.none(),
     heroLaunch: Option.none(),
     error: Option.none(),
@@ -684,11 +706,14 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     SteppedThread: handleSteppedThread,
     JumpedToRow: handleJumpedToRow,
     ToggledThreadList: ($) =>
-      $.run(
-        saveThreadList({
-          sidebarHidden: !$.props.clientSettings.sidebarHidden,
-        })
-      ),
+      $.model.wide
+        ? $.run(
+            saveThreadList({
+              sidebarHidden: !$.props.clientSettings.sidebarHidden,
+            })
+          )
+        : $.evolve({ drawerOpen: (open) => !open }),
+    ChangedViewport: ($, { wide }) => $.evolve({ wide }),
     ResizedThreadList: ($, { width, hidden }) =>
       $.run(
         saveThreadList(
@@ -712,6 +737,9 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       "numbered-thread": (index) => ShellFrameMessage.JumpedToRow({ index }),
       "thread-list": () => ShellFrameMessage.ToggledThreadList(),
     }),
+    HtmlSubscription.onMediaQuery(WIDE_VIEWPORT, (wide) =>
+      ShellFrameMessage.ChangedViewport({ wide })
+    ),
   ],
   view: (h, model) => {
     const { props } = h;
@@ -786,7 +814,10 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                     props.route._tag !== "Usage" &&
                     props.route._tag !== "Scheduled" &&
                     props.route._tag !== "Workflows",
-                  ShellFrameMessage.ClickedProject({ projectId: row.projectId })
+                  ShellFrameMessage.ClickedProject({
+                    projectId: row.projectId,
+                  }),
+                  Option.some({ brainId: props.brainId, placement })
                 )
               )
             ),

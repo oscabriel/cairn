@@ -34,6 +34,7 @@ import {
   RememberThinking,
 } from "../src/queries/ClientCommands.ts";
 import {
+  AT,
   brainSettings,
   GLM,
   KIMI,
@@ -72,6 +73,9 @@ const threadRow = (
   liveChildren: 0,
   unseen: false,
   goal: Option.none(),
+  lastActivityAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
   ...overrides,
 });
 

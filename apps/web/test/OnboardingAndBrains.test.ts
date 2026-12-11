@@ -73,6 +73,7 @@ import { ConnectionSupervisor } from "../src/queries/ConnectionSupervisor.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
 import {
+  AT,
   BRAIN_A,
   BRAIN_B,
   brainSettings,
@@ -1216,6 +1217,9 @@ const scratchRow = (model: Option.Option<ModelSpec>): ProjectRow => ({
       liveChildren: 0,
       unseen: false,
       goal: Option.none(),
+      lastActivityAt: AT,
+      branch: Option.none(),
+      spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
     }))
   ),
 });

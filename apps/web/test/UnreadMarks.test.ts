@@ -101,6 +101,8 @@ const shownThread = (fields: Partial<ShownThread> = {}): ShownThread => ({
   model: Option.none(),
   run: runOf("idle"),
   requestedAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
   lastVisitedAt: Option.some(minutesAfter(2)),
   ...fields,
 });
@@ -404,6 +406,9 @@ const unseenRow = (fields: Partial<ThreadRow> = {}): ThreadRow => ({
   liveChildren: 0,
   unseen: true,
   goal: Option.none(),
+  lastActivityAt: AT,
+  branch: Option.none(),
+  spent: { tokens: 0, listMicros: 0, unpricedTokens: 0 },
   ...fields,
 });
 

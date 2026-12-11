@@ -1,6 +1,6 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
-import { describe, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { assert, describe, it } from "@effect/vitest";
+import { Effect, Option, Predicate, Schema } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
@@ -8,6 +8,11 @@ import {
   ComposerEvents,
   ComposerNoDeps,
 } from "../src/features/thread/Composer.ts";
+import {
+  QueuePanelEvents,
+  QueuePanelNoDeps,
+  QueuePanelProps,
+} from "../src/features/thread/QueuePanel.ts";
 import {
   ThreadViewMessage,
   ThreadViewNoDeps,
@@ -156,11 +161,35 @@ const openedOn = (record: ThreadRecord, transcript: TranscriptState) =>
       .expectMount(ObserveList({ id: LIST_ID }));
   });
 
-const queuePanel = Locator.attr("data-slot", "queue-panel");
+const threadView = Locator.attr("data-slot", "thread-view");
 
-const queuedRow = Locator.attr("data-slot", "queued-row");
+const nodesUnder = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
+  node,
+  ...(node.children ?? []).flatMap(nodesUnder),
+];
 
-const queueList = Locator.attr("data-slot", "queue-list");
+const isPanelProps = Schema.is(QueuePanelProps);
+
+const panelOf = (s: {
+  readonly get: (locator: Locator.Locator) => Locator.Node;
+}) =>
+  nodesUnder(s.get(threadView)).flatMap((node) =>
+    Predicate.hasProperty(node, "component") &&
+    node.component === QueuePanelNoDeps &&
+    Predicate.hasProperty(node, "props") &&
+    isPanelProps(node.props)
+      ? [
+          {
+            held: node.props.held,
+            phase: node.props.phase,
+            rows: node.props.rows.map((row) => [row.from, row.text, row.label]),
+          },
+        ]
+      : []
+  );
+
+const rowsOf = (s: Parameters<typeof panelOf>[0]) =>
+  panelOf(s).flatMap((panel) => panel.rows);
 
 const outboxRow = Locator.attr("data-role", "outbox");
 
@@ -196,9 +225,9 @@ describe("queued rows", () => {
           .expect(drawn(WATER))
           .toHaveCount(1)
           .expect(outboxRow)
-          .toBeAbsent()
-          .expect(queuedRow)
           .toBeAbsent();
+
+        assert.deepStrictEqual(rowsOf(s), []);
       })
   );
 
@@ -214,14 +243,18 @@ describe("queued rows", () => {
           ])
         );
 
-        s.expect(queuePanel)
-          .toExist()
-          .expect(queuedRow)
-          .toHaveCount(2)
-          .expect(queueList)
-          .toHaveText(`${WATER}QueuedBrain input${MULCH}Queued`)
-          .expect(outboxRow)
-          .toBeAbsent();
+        s.expect(outboxRow).toBeAbsent();
+
+        assert.deepStrictEqual(panelOf(s), [
+          {
+            held: false,
+            phase: "working",
+            rows: [
+              ["user", WATER, "Queued"],
+              ["brain", MULCH, "Queued"],
+            ],
+          },
+        ]);
       })
   );
 
@@ -237,38 +270,76 @@ describe("queued rows", () => {
         ]);
         const s = yield* openedOn(withActivity("working"), opening);
 
+        const drawnOnce = () => ({
+          transcript: s.all(drawn(WATER)).length,
+          queue: rowsOf(s),
+        });
+        const stages: Array<ReturnType<typeof drawnOnce>> = [];
+
+        s.childEmit(
+          ComposerNoDeps,
+          THREAD,
+          send("msg-water", WATER, "sending")
+        );
+        stages.push(drawnOnce());
+        s.loaded("transcript", listed);
+        stages.push(drawnOnce());
+        s.childEmit(
+          ComposerNoDeps,
+          THREAD,
+          send("msg-water", WATER, "accepted")
+        );
+        stages.push(drawnOnce());
+        s.loaded(
+          "transcript",
+          queued(placed, [fromUser(4, "msg-water", WATER)])
+        );
+        stages.push(drawnOnce());
+        s.loaded("transcript", placed).expect(outboxRow).toBeAbsent();
+        stages.push(drawnOnce());
+
+        assert.deepStrictEqual(stages, [
+          { transcript: 0, queue: [["user", WATER, "Not sent yet"]] },
+          { transcript: 0, queue: [["user", WATER, "Queued"]] },
+          { transcript: 0, queue: [["user", WATER, "Queued"]] },
+          { transcript: 1, queue: [] },
+          { transcript: 1, queue: [] },
+        ]);
+      })
+  );
+
+  it.effect(
+    "forgets a queued message the panel removed, so it does not come back as not sent yet",
+    () =>
+      Effect.gen(function* () {
+        const opening = transcriptOf(OPENING);
+        const s = yield* openedOn(withActivity("working"), opening);
+
         s.childEmit(ComposerNoDeps, THREAD, send("msg-water", WATER, "sending"))
-          .expect(queuedRow)
-          .toHaveText(`${WATER}Not sent yet`)
-          .expect(drawn(WATER))
-          .toHaveCount(1)
-          .loaded("transcript", listed)
-          .expect(queuedRow)
-          .toHaveText(`${WATER}Queued`)
-          .expect(drawn(WATER))
-          .toHaveCount(1)
+          .loaded(
+            "transcript",
+            queued(opening, [fromUser(4, "msg-water", WATER)])
+          )
           .childEmit(
             ComposerNoDeps,
             THREAD,
             send("msg-water", WATER, "accepted")
           )
-          .expect(drawn(WATER))
-          .toHaveCount(1)
-          .loaded(
-            "transcript",
-            queued(placed, [fromUser(4, "msg-water", WATER)])
+          .childEmit(
+            QueuePanelNoDeps,
+            THREAD,
+            QueuePanelEvents.Withdrew({ requestIds: ["msg-water"] })
           )
-          .expect(drawn(WATER))
-          .toHaveCount(1)
-          .expect(queuedRow)
-          .toBeAbsent()
-          .loaded("transcript", placed)
-          .expect(drawn(WATER))
-          .toHaveCount(1)
-          .expect(outboxRow)
-          .toBeAbsent()
-          .expect(queuePanel)
-          .toBeAbsent();
+          .loaded("transcript", opening);
+
+        const working = rowsOf(s);
+
+        s.loaded("detail", detailOf(withActivity("idle")));
+
+        assert.deepStrictEqual(
+          { working, idle: rowsOf(s), drawn: s.all(drawn(WATER)).length },
+          { working: [], idle: [], drawn: 0 }
+        );
       })
   );
 
@@ -283,10 +354,16 @@ describe("queued rows", () => {
         )
       );
 
-      s.expect(Locator.attr("data-slot", "queue-heading"))
-        .toHaveText("Held after Stop2")
-        .expect(queuedRow)
-        .toHaveCount(2);
+      assert.deepStrictEqual(panelOf(s), [
+        {
+          held: true,
+          phase: "stopped",
+          rows: [
+            ["user", WATER, "Queued"],
+            ["user", MULCH, "Queued"],
+          ],
+        },
+      ]);
     })
   );
 
@@ -297,12 +374,13 @@ describe("queued rows", () => {
         queued(transcriptOf(OPENING), [fromUser(4, "msg-water", WATER)], true)
       );
 
-      s.expect(Locator.attr("data-slot", "queue-heading"))
-        .toHaveText("Held after a failed run1")
-        .expect(Locator.attr("aria-label", "Held after a failed run"))
-        .toExist()
-        .expect(Locator.text("Held after Stop", { exact: true }))
-        .toBeAbsent();
+      assert.deepStrictEqual(panelOf(s), [
+        {
+          held: true,
+          phase: "failed",
+          rows: [["user", WATER, "Queued"]],
+        },
+      ]);
     })
   );
 });

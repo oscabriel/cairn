@@ -81,8 +81,8 @@ import {
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import {
+  QueuePanelNoDeps,
   queuePanelRows,
-  queuePanelView,
   transcriptOutbox,
 } from "./QueuePanel.ts";
 import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
@@ -200,6 +200,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     steer: Schema.Boolean,
     state: OutboxState,
   },
+  WithdrewQueued: { requestIds: Schema.Array(Schema.String) },
   ClickedAttachment: { attachmentId: AttachmentId },
   FailedDownload: { reason: Schema.String },
   Ignored: {},
@@ -1359,6 +1360,7 @@ const footerOf = (
 
 const queuePanelOf = (
   h: Html.H<ThreadViewMessage>,
+  props: ThreadViewProps,
   model: ThreadViewModel,
   transcript: Option.Option<TranscriptState>,
   detail: Option.Option<ThreadDetail>
@@ -1375,15 +1377,25 @@ const queuePanelOf = (
     {
       onNone: () => null,
       onSome: (state) =>
-        queuePanelView(h, {
-          held: state.queue.held,
-          phase: phaseOf(detail),
-          rows: queuePanelRows(
-            state.queue,
-            model.outbox,
-            parsedOf(state.items),
-            phaseOf(detail)
-          ),
+        QueuePanelNoDeps(h, {
+          key: props.threadId,
+          props: {
+            brainId: props.brainId,
+            threadId: props.threadId,
+            held: state.queue.held,
+            phase: phaseOf(detail),
+            rows: queuePanelRows(
+              state.queue,
+              model.outbox,
+              parsedOf(state.items),
+              phaseOf(detail)
+            ),
+            keys: panelKeysOf(props),
+          },
+          onEmit: {
+            Withdrew: ({ requestIds }) =>
+              ThreadViewMessage.WithdrewQueued({ requestIds }),
+          },
         }),
     }
   );
@@ -1565,6 +1577,11 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     TypedToFocus: ($, { key }) =>
       $.run(FocusComposer.make({ key, threadId: $.props.threadId })),
     GotOutbox: handleGotOutbox,
+    WithdrewQueued: ($, { requestIds }) =>
+      $.evolve({
+        outbox: (outbox) =>
+          outbox.filter((entry) => !requestIds.includes(entry.requestId)),
+      }),
     ClickedAttachment: ($, { attachmentId }) =>
       $.run(
         DownloadAttachment.make({
@@ -1737,7 +1754,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
             h.div
               .key("thread-queue")
               .class("contents")
-              .children(queuePanelOf(h, model, transcriptState, detail)),
+              .children(queuePanelOf(h, props, model, transcriptState, detail)),
             h.div
               .key("thread-footer")
               .class("contents")

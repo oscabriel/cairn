@@ -91,6 +91,8 @@ export const BrainOperation = Schema.Literals([
   "provideSecret",
   "fetchChanges",
   "fetchFilePatch",
+  "changeQueued",
+  "clearQueue",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -130,6 +132,30 @@ export const SecretProvided = Schema.Struct({ provided: Schema.Literal(true) });
 
 export type SecretProvided = typeof SecretProvided.Type;
 
+export const QueueItemChange = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("steer") }),
+  Schema.Struct({ action: Schema.Literal("remove") }),
+  Schema.Struct({ action: Schema.Literal("edit"), text: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("move"),
+    before: Schema.OptionFromNullOr(Schema.Int),
+  }),
+]);
+
+export type QueueItemChange = typeof QueueItemChange.Type;
+
+export const QueueChanged = Schema.Struct({ outcome: Schema.String });
+
+export type QueueChanged = typeof QueueChanged.Type;
+
+const ClearQueueRequest = Schema.Struct({
+  action: Schema.Literal("remove_all"),
+});
+
+export const QueueCleared = Schema.Struct({ removed: Schema.Int });
+
+export type QueueCleared = typeof QueueCleared.Type;
+
 export interface HistoryPage {
   readonly beforeOffset: Option.Option<number>;
   readonly limit: Option.Option<number>;
@@ -163,6 +189,18 @@ const threadPath = (threadId: ThreadId, action: string): string =>
 
 export const secretPath = (threadId: ThreadId, approvalId: ApprovalId) =>
   threadPath(threadId, `secrets/${encodeURIComponent(approvalId)}`);
+
+export const queuePath = (
+  threadId: ThreadId,
+  submissionId: Option.Option<number>
+): string =>
+  threadPath(
+    threadId,
+    Option.match(submissionId, {
+      onNone: () => "queue",
+      onSome: (id) => `queue/${String(id)}`,
+    })
+  );
 
 export interface TranscriptImageRef {
   readonly entryId: number;
@@ -393,6 +431,16 @@ export class BrainHttp extends Context.Service<
       range: ChangesRange,
       path: string
     ): Effect.Effect<FilePatch, BrainRequestFailed>;
+    changeQueued(
+      target: BrainTarget,
+      threadId: ThreadId,
+      submissionId: number,
+      change: QueueItemChange
+    ): Effect.Effect<QueueChanged, BrainRequestFailed>;
+    clearQueue(
+      target: BrainTarget,
+      threadId: ThreadId
+    ): Effect.Effect<QueueCleared, BrainRequestFailed>;
   }
 >()("cairn/web/queries/BrainHttp") {
   static readonly layerNoDeps = Layer.effect(
@@ -801,6 +849,25 @@ export class BrainHttp extends Context.Service<
               changesPath(threadId, range, Option.some(path)),
               FilePatch
             )
+        ),
+        changeQueued: Effect.fn("BrainHttp.changeQueued")(
+          (target, threadId, submissionId, change) =>
+            post(
+              "changeQueued",
+              target,
+              queuePath(threadId, Option.some(submissionId)),
+              { schema: QueueItemChange, value: change },
+              QueueChanged
+            )
+        ),
+        clearQueue: Effect.fn("BrainHttp.clearQueue")((target, threadId) =>
+          post(
+            "clearQueue",
+            target,
+            queuePath(threadId, Option.none()),
+            { schema: ClearQueueRequest, value: { action: "remove_all" } },
+            QueueCleared
+          )
         ),
         fetchTranscriptHistory: Effect.fn("BrainHttp.fetchTranscriptHistory")(
           (target, threadId, page) =>

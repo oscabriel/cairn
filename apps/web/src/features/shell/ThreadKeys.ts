@@ -8,7 +8,7 @@ import type { Html } from "effect/ui/html";
 import { TYPE } from "../../kit/Classes.ts";
 import { orderedManaged } from "./ProjectThreads.ts";
 
-export type KeyScope = "app" | "shell" | "composer" | "panel";
+export type KeyScope = "app" | "shell" | "composer" | "panel" | "queue";
 
 export interface KeyChord {
   readonly mod: boolean;
@@ -102,6 +102,13 @@ export const THREAD_KEYS = [
     chords: [letter("A", true)],
     label: "Choose the permission mode",
     scope: "composer",
+    whileModal: false,
+  },
+  {
+    id: "send-queued-now",
+    chords: [modChord("Enter", ["Enter"], "Enter", true)],
+    label: "Send the oldest queued message now, or resume a held queue",
+    scope: "queue",
     whileModal: false,
   },
   {

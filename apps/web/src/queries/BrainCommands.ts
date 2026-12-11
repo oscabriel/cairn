@@ -25,6 +25,9 @@ import {
   AttachmentsUnavailable,
   BrainHttp,
   BrainRequestFailed,
+  QueueChanged,
+  QueueCleared,
+  QueueItemChange,
 } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
 import {
@@ -631,6 +634,53 @@ export class SubmitTurn extends Command.Service<SubmitTurn>()(
             schedule: Schedule.exponential(SUBMIT_RETRY_BASE),
             times: SUBMIT_RETRY_TIMES,
           })
+        );
+    })
+  );
+}
+
+export class ChangeQueuedMessage extends Command.Service<ChangeQueuedMessage>()(
+  "cairn/web/ChangeQueuedMessage",
+  {
+    args: {
+      brainId: BrainId,
+      threadId: ThreadId,
+      submissionId: Schema.Int,
+      change: QueueItemChange,
+    },
+    success: QueueChanged,
+    error: BrainCallFailed,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, threadId, submissionId, change }) =>
+        withTarget(access, brainId, (target) =>
+          http.changeQueued(target, threadId, submissionId, change)
+        );
+    })
+  );
+}
+
+export class ClearQueue extends Command.Service<ClearQueue>()(
+  "cairn/web/ClearQueue",
+  {
+    args: { brainId: BrainId, threadId: ThreadId },
+    success: QueueCleared,
+    error: BrainCallFailed,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, threadId }) =>
+        withTarget(access, brainId, (target) =>
+          http.clearQueue(target, threadId)
         );
     })
   );

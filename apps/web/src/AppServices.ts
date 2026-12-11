@@ -14,6 +14,8 @@ import { StashDraft, UnstashDraft } from "./features/thread/PromptStash.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import {
   BrowseFolders,
+  ChangeQueuedMessage,
+  ClearQueue,
   CloneRepo,
   ConnectBrains,
   ConnectProvider,
@@ -80,6 +82,8 @@ export const appCommands = Layer.mergeAll(
   IssuePairingCode.layer,
   SubscribePush.layer,
   SubmitTurn.layer,
+  ChangeQueuedMessage.layer,
+  ClearQueue.layer,
   LoadEarlierTranscript.layer,
   ProviderMethodsQuery.layer,
   ExecutorStatusQuery.layer,

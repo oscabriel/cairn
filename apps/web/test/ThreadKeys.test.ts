@@ -503,13 +503,17 @@ describe("the Keyboard section", () => {
         .toHaveText(/Search threads and actions.*Ctrl\+K/u)
         .expect(section)
         .toHaveText(/Reopen the side panel's last closed tab.*Ctrl\+Shift\+T/u)
+        .expect(section)
+        .toHaveText(
+          /Send the oldest queued message now, or resume a held queue.*Ctrl\+Shift\+Enter/u
+        )
         .expect(
           Locator.inside(
             Locator.attr("data-slot", "key-list"),
             Locator.tag("dt")
           )
         )
-        .toHaveCount(11);
+        .toHaveCount(12);
     })
   );
 });

@@ -1,11 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
+import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { highlightedLines } from "../src/features/thread/ChatMarkdown.ts";
-import { loadGrammar } from "../src/features/thread/GrammarLoader.ts";
+import {
+  chatMarkdown,
+  highlightedLines,
+} from "../src/features/thread/ChatMarkdown.ts";
+import {
+  loadedGrammar,
+  loadGrammar,
+} from "../src/features/thread/GrammarLoader.ts";
 import {
   HighlightedCode,
   HighlightedCodeMessage,
@@ -25,46 +32,38 @@ const C_SOURCE =
 
 const PYTHON_SOURCE = "@dataclass\nclass Bed:\n    rows: int = 4  # north side";
 
+const GO_SOURCE = 'func main() {\n\tbeds := []string{"north"}\n}';
+
 const kindOf = (lines: ReadonlyArray<HighlightLine>, text: string) =>
   lines.flat().find((token) => token.text === text)?.kind;
+
+const token = (kind: string, text: string): Locator.Locator =>
+  Locator.and(Locator.className(`syn-${kind}`), Locator.text(text));
 
 describe("grammar highlighting", () => {
   it("names the grammar a fence asks for", () => {
     expect(grammarOf("ts")).toStrictEqual(Option.some("typescript"));
     expect(grammarOf("C++")).toStrictEqual(Option.some("cpp"));
     expect(grammarOf("console")).toStrictEqual(Option.some("shellsession"));
-    expect(grammarOf("kotlin")).toStrictEqual(Option.none());
-    expect(grammarOf("diff")).toStrictEqual(Option.none());
+    expect(["kotlin", "diff", "rest"].map(grammarOf)).toStrictEqual([
+      Option.none(),
+      Option.none(),
+      Option.none(),
+    ]);
   });
 
   it.effect("highlights a C block by its grammar once the grammar loads", () =>
     Effect.gen(function* () {
-      const before = highlightFence(C_SOURCE, "c", true);
-
-      expect(
-        before.flat().filter((token) => token.kind !== "plain")
-      ).toStrictEqual([]);
-
       yield* loadGrammar("c");
 
-      const after = highlightFence(C_SOURCE, "c", true);
+      const lines = highlightFence(C_SOURCE, "c", true);
 
-      expect(kindOf(after, "int")).toBe("keyword");
-      expect(kindOf(after, "return")).toBe("keyword");
-      expect(kindOf(after, "main")).toBe("function");
+      expect(kindOf(lines, "int")).toBe("keyword");
+      expect(kindOf(lines, "return")).toBe("keyword");
+      expect(kindOf(lines, "main")).toBe("function");
       expect(
-        after.map((line) => line.map((token) => token.text).join(""))
+        lines.map((line) => line.map((part) => part.text).join(""))
       ).toStrictEqual(C_SOURCE.split("\n"));
-    })
-  );
-
-  it.effect("keeps the built-in tokenizer while a grammar loads", () =>
-    Effect.sync(() => {
-      const source = "func main() { fmt.Println(42) }";
-
-      expect(highlightFence(source, "go", true)).toBe(
-        highlight(source, languageOf("go"))
-      );
     })
   );
 
@@ -73,12 +72,12 @@ describe("grammar highlighting", () => {
       yield* loadGrammar("python");
 
       const builtIn = highlight(PYTHON_SOURCE, languageOf("python"));
+      const settled = highlightFence(PYTHON_SOURCE, "python", true);
 
       expect(highlightFence(PYTHON_SOURCE, "python", false)).toBe(builtIn);
       expect(kindOf(builtIn, "@dataclass")).toBe("meta");
-      expect(
-        kindOf(highlightFence(PYTHON_SOURCE, "python", true), "@dataclass")
-      ).toBeUndefined();
+      expect(kindOf(settled, "@")).toBe("operator");
+      expect(kindOf(settled, "int")).toBe("function");
     })
   );
 
@@ -113,7 +112,7 @@ describe("grammar highlighting", () => {
       true
     );
 
-    expect(lines.flat().map((token) => token.kind)).toStrictEqual(["plain"]);
+    expect(lines.flat().map((part) => part.kind)).toStrictEqual(["plain"]);
   });
 
   it("keeps a diff on the line tokenizer", () => {
@@ -132,25 +131,31 @@ const codeScene = (props: HighlightedCodeProps) =>
 describe("highlighted code", () => {
   it.effect("shows built-in colours until its grammar arrives", () =>
     Effect.gen(function* () {
+      expect(loadedGrammar("go")).toStrictEqual(Option.none());
+
       const s = yield* codeScene({
-        text: "auto beds = std::size(rows);\nreturn beds;",
-        fence: "cpp",
+        text: GO_SOURCE,
+        fence: "go",
         streaming: false,
       });
 
-      s.expectExact(LoadGrammar.make({ grammar: "cpp" }))
+      s.expectExact(LoadGrammar.make({ grammar: "go" }))
+        .expect(token("keyword", "func"))
+        .toHaveCount(1)
+        .expect(token("keyword", "string"))
+        .toHaveCount(0)
         .expect(Locator.className("code-line"))
-        .toHaveCount(2)
-        .expect(Locator.className("syn-keyword"))
-        .toHaveCount(0);
+        .toHaveCount(3);
 
-      yield* loadGrammar("cpp");
+      yield* loadGrammar("go");
 
       s.resolve(LoadGrammar, HighlightedCodeMessage.LoadedGrammar())
-        .expect(Locator.className("syn-keyword"))
-        .toHaveCount(2)
+        .expect(token("keyword", "func"))
+        .toHaveCount(1)
+        .expect(token("keyword", "string"))
+        .toHaveCount(1)
         .expect(Locator.className("code-line"))
-        .toHaveCount(2);
+        .toHaveCount(3);
     })
   );
 
@@ -178,5 +183,100 @@ describe("highlighted code", () => {
 
       s.expect(Locator.className("code-line")).toHaveCount(2);
     })
+  );
+});
+
+const ReplyMessage = UiSchema.TaggedEnum({
+  Copied: { key: Schema.String, text: Schema.String },
+  Wrapped: { key: Schema.String },
+  OpenedImage: { url: Schema.String, alt: Schema.String },
+});
+
+type ReplyMessage = typeof ReplyMessage.Type;
+
+const ReplyHost = Html.component({
+  name: "ReplyHost",
+  props: Schema.Struct({ text: Schema.String, streaming: Schema.Boolean }),
+  model: Schema.Struct({}),
+  message: ReplyMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    Copied: ($) => $.model,
+    Wrapped: ($) => $.model,
+    OpenedImage: ($) => $.model,
+  },
+  view: (h) =>
+    h.div.children(
+      chatMarkdown<ReplyMessage>(
+        h,
+        h.props.text,
+        {
+          scope: "entry:4",
+          copied: Option.none(),
+          wrapped: new Set(),
+          onCopy: (key, text) => ReplyMessage.Copied({ key, text }),
+          onToggleWrap: (key) => ReplyMessage.Wrapped({ key }),
+          onOpenImage: (url, alt) => ReplyMessage.OpenedImage({ url, alt }),
+          files: Option.none(),
+          folderImage: Option.none(),
+          threads: Option.none(),
+        },
+        h.props.streaming
+      )
+    ),
+});
+
+const codeBlock = (at: "first" | "last"): Locator.Locator =>
+  Locator.make(`${at} code block`, (root) =>
+    Locator.attr("data-slot", "code-block")
+      .all(root)
+      .slice(at === "first" ? 0 : -1)
+      .slice(0, 1)
+  );
+
+describe("code in a reply", () => {
+  it.effect("highlights a settled reply's code by its grammar", () =>
+    Effect.gen(function* () {
+      yield* loadGrammar("c");
+
+      const s = yield* HtmlScene.make(ReplyHost, {
+        text: `Print the beds:\n\n\`\`\`c\n${C_SOURCE}\n\`\`\`\n\nDone.`,
+        streaming: false,
+      });
+
+      s.expect(token("keyword", "return"))
+        .toHaveCount(1)
+        .expect(token("function", "main"))
+        .toHaveCount(1);
+    })
+  );
+
+  it.effect(
+    "moves a closed block to its grammar while the open fence streams",
+    () =>
+      Effect.gen(function* () {
+        yield* loadGrammar("python");
+
+        const s = yield* HtmlScene.make(ReplyHost, {
+          text: `\`\`\`python\n${PYTHON_SOURCE}\n\`\`\`\n\nAnd the next bed:\n\n\`\`\`python\n${PYTHON_SOURCE}`,
+          streaming: true,
+        });
+
+        s.expect(Locator.inside(codeBlock("first"), token("operator", "@")))
+          .toHaveCount(1)
+          .expect(Locator.inside(codeBlock("first"), token("function", "int")))
+          .toHaveCount(1)
+          .expect(
+            Locator.inside(codeBlock("first"), token("meta", "@dataclass"))
+          )
+          .toHaveCount(0)
+          .expect(
+            Locator.inside(codeBlock("last"), token("meta", "@dataclass"))
+          )
+          .toHaveCount(1)
+          .expect(Locator.inside(codeBlock("last"), token("function", "int")))
+          .toHaveCount(0);
+      })
   );
 });

@@ -129,7 +129,7 @@ const rule = (kind: TokenKind | "word", source: string, flags = ""): Rule => ({
 const words = (list: string): ReadonlySet<string> =>
   new Set(list.split(" ").filter((word) => word !== ""));
 
-interface Grammar {
+interface BuiltInRules {
   readonly rules: ReadonlyArray<Rule>;
   readonly keywords: ReadonlySet<string>;
   readonly constants: ReadonlySet<string>;
@@ -137,12 +137,12 @@ interface Grammar {
   readonly typesCapitalized: boolean;
 }
 
-const grammar = (
+const builtInRules = (
   rules: ReadonlyArray<Rule>,
   keywords: string,
   constants: string,
   options: { caseInsensitive?: boolean; typesCapitalized?: boolean } = {}
-): Grammar => ({
+): BuiltInRules => ({
   rules,
   keywords: words(keywords),
   constants: words(constants),
@@ -163,7 +163,7 @@ const SLASH_COMMENT = rule("comment", String.raw`\/\/[^\n]*`);
 const BLOCK_COMMENT = rule("comment", String.raw`\/\*[\s\S]*?(?:\*\/|$)`);
 const HASH_COMMENT = rule("comment", String.raw`#[^\n]*`);
 
-const TYPESCRIPT = grammar(
+const TYPESCRIPT = builtInRules(
   [
     SLASH_COMMENT,
     BLOCK_COMMENT,
@@ -180,7 +180,7 @@ const TYPESCRIPT = grammar(
   "true false null undefined NaN Infinity"
 );
 
-const BASH = grammar(
+const BASH = builtInRules(
   [
     rule("comment", String.raw`(?:^|(?<=\s))#[^\n]*`, "m"),
     DOUBLE_QUOTED,
@@ -197,7 +197,7 @@ const BASH = grammar(
   { typesCapitalized: false }
 );
 
-const JSON_GRAMMAR = grammar(
+const JSON_RULES = builtInRules(
   [
     SLASH_COMMENT,
     BLOCK_COMMENT,
@@ -213,7 +213,7 @@ const JSON_GRAMMAR = grammar(
   { typesCapitalized: false }
 );
 
-const YAML = grammar(
+const YAML = builtInRules(
   [
     HASH_COMMENT,
     rule(
@@ -233,7 +233,7 @@ const YAML = grammar(
   { typesCapitalized: false }
 );
 
-const TOML = grammar(
+const TOML = builtInRules(
   [
     HASH_COMMENT,
     rule("heading", String.raw`^\s*\[\[?[^\]\n]*\]\]?`, "m"),
@@ -250,7 +250,7 @@ const TOML = grammar(
   { typesCapitalized: false }
 );
 
-const CSS = grammar(
+const CSS = builtInRules(
   [
     BLOCK_COMMENT,
     SLASH_COMMENT,
@@ -273,7 +273,7 @@ const CSS = grammar(
   { typesCapitalized: false }
 );
 
-const HTML = grammar(
+const HTML = builtInRules(
   [
     rule("comment", String.raw`<!--[\s\S]*?(?:-->|$)`),
     rule("meta", String.raw`<![^>]*>?`),
@@ -290,7 +290,7 @@ const HTML = grammar(
   { typesCapitalized: false }
 );
 
-const PYTHON = grammar(
+const PYTHON = builtInRules(
   [
     HASH_COMMENT,
     rule("string", String.raw`[rbfuRBFU]{0,2}"""[\s\S]*?(?:"""|$)`),
@@ -307,7 +307,7 @@ const PYTHON = grammar(
   "True False None"
 );
 
-const RUST = grammar(
+const RUST = builtInRules(
   [
     SLASH_COMMENT,
     BLOCK_COMMENT,
@@ -325,7 +325,7 @@ const RUST = grammar(
   "true false None Some Ok Err"
 );
 
-const GO = grammar(
+const GO = builtInRules(
   [
     SLASH_COMMENT,
     BLOCK_COMMENT,
@@ -341,7 +341,7 @@ const GO = grammar(
   "true false nil iota"
 );
 
-const SQL = grammar(
+const SQL = builtInRules(
   [
     rule("comment", String.raw`--[^\n]*`),
     BLOCK_COMMENT,
@@ -357,7 +357,7 @@ const SQL = grammar(
   { caseInsensitive: true, typesCapitalized: false }
 );
 
-const MARKDOWN = grammar(
+const MARKDOWN = builtInRules(
   [
     rule("heading", String.raw`^#{1,6}\s[^\n]*`, "m"),
     rule("string", String.raw`\x60[^\x60\n]+\x60`),
@@ -372,21 +372,22 @@ const MARKDOWN = grammar(
   { typesCapitalized: false }
 );
 
-const GRAMMARS: Readonly<Record<Exclude<Language, "diff" | "text">, Grammar>> =
-  {
-    typescript: TYPESCRIPT,
-    bash: BASH,
-    json: JSON_GRAMMAR,
-    yaml: YAML,
-    toml: TOML,
-    css: CSS,
-    html: HTML,
-    python: PYTHON,
-    rust: RUST,
-    go: GO,
-    sql: SQL,
-    markdown: MARKDOWN,
-  };
+const BUILT_IN_RULES: Readonly<
+  Record<Exclude<Language, "diff" | "text">, BuiltInRules>
+> = {
+  typescript: TYPESCRIPT,
+  bash: BASH,
+  json: JSON_RULES,
+  yaml: YAML,
+  toml: TOML,
+  css: CSS,
+  html: HTML,
+  python: PYTHON,
+  rust: RUST,
+  go: GO,
+  sql: SQL,
+  markdown: MARKDOWN,
+};
 
 export const HIGHLIGHT_LIMIT_CHARS = 200_000;
 
@@ -403,7 +404,7 @@ const nextNonSpace = (text: string, from: number): string => {
 };
 
 const wordKind = (
-  shown: Grammar,
+  shown: BuiltInRules,
   word: string,
   text: string,
   end: number,
@@ -452,7 +453,7 @@ const atLineStart = (text: string, index: number): boolean => {
 
 const tokenize = (
   text: string,
-  shown: Grammar
+  shown: BuiltInRules
 ): ReadonlyArray<HighlightToken> => {
   const tokens: Array<HighlightToken> = [];
   let plain = "";
@@ -588,7 +589,7 @@ const highlightNow = (
     return plainLines(body);
   }
 
-  return splitLines(tokenize(body, GRAMMARS[language]));
+  return splitLines(tokenize(body, BUILT_IN_RULES[language]));
 };
 
 export const highlight = (
@@ -664,7 +665,6 @@ const GRAMMAR_ALIASES: ReadonlyMap<string, GrammarName> = new Map([
   ["dotenv", "dotenv"],
   ["env", "dotenv"],
   ["http", "http"],
-  ["rest", "http"],
   ["svelte", "svelte"],
 ]);
 

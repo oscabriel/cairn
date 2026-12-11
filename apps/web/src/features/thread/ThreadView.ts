@@ -146,6 +146,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ClickedPanel: { panel: ThreadPanel },
   OpenedFile: { target: FileTarget },
   ChangedSidePanel: { panel: ThreadPanel, maximised: Schema.Boolean },
+  FailedSidePanel: { reason: Schema.String },
   OpenedThread: { threadId: ThreadId },
   Ticked: { nowMs: Schema.Finite },
   ToggledTurn: { key: Schema.String },
@@ -1387,6 +1388,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         ? next
         : next.emit(ThreadViewEvents.ToggledPanel({ panel }));
     },
+    FailedSidePanel: ($, { reason }) =>
+      $.evolve({ error: Option.some(reason) }),
     OpenedThread: ($, { threadId }) =>
       $.emit(ThreadViewEvents.OpenedThread({ threadId })),
     Ticked: ($, { nowMs }) =>
@@ -1663,6 +1666,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                   ThreadViewMessage.OpenedThread({ threadId }),
                 OpenedImage: ({ alt, url }) =>
                   ThreadViewMessage.OpenedUrlImage({ url, alt }),
+                Failed: ({ reason }) =>
+                  ThreadViewMessage.FailedSidePanel({ reason }),
               },
             })
           ),

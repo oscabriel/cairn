@@ -16,7 +16,7 @@ import { SCRIM_CLASS } from "../../kit/Sheet.ts";
 import { SaveClientSettings } from "../../queries/ClientCommands.ts";
 import { pressedKey } from "../shell/ThreadKeys.ts";
 import type { ThreadKeyPayload } from "../shell/ThreadKeys.ts";
-import { basenameOf, FileTarget } from "./FileLinks.ts";
+import { basenameOf, FileTarget, parentSuffixes } from "./FileLinks.ts";
 import { FilePreviewPanelNoDeps } from "./FilePreviewPanel.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
 import { PanelRequest, PanelRequests, PanelTab } from "./PanelRequests.ts";
@@ -63,6 +63,7 @@ export const SidePanelMessage = UiSchema.TaggedEnum({
   FollowedFile: { key: Schema.String, target: FileTarget },
   OpenedThread: { threadId: ThreadId },
   OpenedImage: { url: Schema.String, alt: Schema.String },
+  FailedSave: {},
   Ignored: {},
 });
 
@@ -72,6 +73,7 @@ export const SidePanelEvents = UiSchema.TaggedEnum({
   Changed: { panel: ShownPanel, maximised: Schema.Boolean },
   OpenedThread: { threadId: ThreadId },
   OpenedImage: { url: Schema.String, alt: Schema.String },
+  Failed: { reason: Schema.String },
 });
 
 export const CLOSED_TABS_KEPT = 20;
@@ -239,8 +241,8 @@ interface Drag {
   moved: boolean;
 }
 
-const panelOf = (node: HTMLElement): HTMLElement | null =>
-  node.closest<HTMLElement>(PANEL_SELECTOR);
+const panelOf = (node: HTMLElement): Option.Option<HTMLElement> =>
+  Option.fromNullOr(node.closest<HTMLElement>(PANEL_SELECTOR));
 
 const showWidth = (panel: HTMLElement, width: number): void => {
   panel.style.setProperty(PANEL_WIDTH_PROPERTY, `${String(width)}px`);
@@ -251,94 +253,94 @@ const KEY_STEPS: Readonly<Record<string, number>> = {
   ArrowRight: -RESIZE_STEP,
 };
 
-export const PanelResize = Mount.makeStream(
-  "PanelResize",
-  {},
-  (node: HTMLElement) =>
-    Stream.callback<number>((queue) =>
-      Effect.acquireRelease(
+export const panelResizes = (node: HTMLElement): Stream.Stream<number> =>
+  Stream.callback<number>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const controller = new AbortController();
+        const held: { drag: Option.Option<Drag> } = { drag: Option.none() };
+        const finish = () => {
+          if (Option.isSome(held.drag) && held.drag.value.moved) {
+            Queue.offerUnsafe(queue, held.drag.value.width);
+          }
+
+          held.drag = Option.none();
+        };
+        const listen = <K extends keyof HTMLElementEventMap>(
+          name: K,
+          handle: (event: HTMLElementEventMap[K]) => void
+        ) => {
+          node.addEventListener(name, handle, { signal: controller.signal });
+        };
+
+        listen("pointerdown", (event) => {
+          const panel = panelOf(node);
+
+          if (event.button !== 0 || Option.isNone(panel)) {
+            return;
+          }
+
+          const { width } = panel.value.getBoundingClientRect();
+
+          event.preventDefault();
+          node.setPointerCapture(event.pointerId);
+          held.drag = Option.some({
+            startX: event.clientX,
+            startWidth: width,
+            width,
+            moved: false,
+          });
+        });
+        listen("pointermove", (event) => {
+          const panel = panelOf(node);
+
+          if (Option.isNone(held.drag) || Option.isNone(panel)) {
+            return;
+          }
+
+          const drag = held.drag.value;
+
+          drag.width = clampedWidth(
+            drag.startWidth + drag.startX - event.clientX,
+            roomOf(panel.value)
+          );
+          drag.moved = true;
+          showWidth(panel.value, drag.width);
+        });
+        listen("pointerup", finish);
+        listen("pointercancel", finish);
+        listen("lostpointercapture", finish);
+        listen("keydown", (event) => {
+          const panel = panelOf(node);
+          const step = KEY_STEPS[event.key];
+
+          if (step === undefined || Option.isNone(panel)) {
+            return;
+          }
+
+          event.preventDefault();
+
+          const width = clampedWidth(
+            panel.value.getBoundingClientRect().width + step,
+            roomOf(panel.value)
+          );
+
+          showWidth(panel.value, width);
+          Queue.offerUnsafe(queue, width);
+        });
+
+        return controller;
+      }),
+      (controller) =>
         Effect.sync(() => {
-          const controller = new AbortController();
-          const held: { drag: Option.Option<Drag> } = { drag: Option.none() };
-          const finish = () => {
-            if (Option.isSome(held.drag) && held.drag.value.moved) {
-              Queue.offerUnsafe(queue, held.drag.value.width);
-            }
-
-            held.drag = Option.none();
-          };
-          const listen = <K extends keyof HTMLElementEventMap>(
-            name: K,
-            handle: (event: HTMLElementEventMap[K]) => void
-          ) => {
-            node.addEventListener(name, handle, { signal: controller.signal });
-          };
-
-          listen("pointerdown", (event) => {
-            const panel = panelOf(node);
-
-            if (event.button !== 0 || panel === null) {
-              return;
-            }
-
-            event.preventDefault();
-            node.setPointerCapture(event.pointerId);
-            held.drag = Option.some({
-              startX: event.clientX,
-              startWidth: panel.getBoundingClientRect().width,
-              width: panel.getBoundingClientRect().width,
-              moved: false,
-            });
-          });
-          listen("pointermove", (event) => {
-            const panel = panelOf(node);
-
-            if (Option.isNone(held.drag) || panel === null) {
-              return;
-            }
-
-            const drag = held.drag.value;
-
-            drag.width = clampedWidth(
-              drag.startWidth + drag.startX - event.clientX,
-              roomOf(panel)
-            );
-            drag.moved = true;
-            showWidth(panel, drag.width);
-          });
-          listen("pointerup", finish);
-          listen("pointercancel", finish);
-          listen("lostpointercapture", finish);
-          listen("keydown", (event) => {
-            const panel = panelOf(node);
-            const step = KEY_STEPS[event.key];
-
-            if (step === undefined || panel === null) {
-              return;
-            }
-
-            event.preventDefault();
-
-            const width = clampedWidth(
-              panel.getBoundingClientRect().width + step,
-              roomOf(panel)
-            );
-
-            showWidth(panel, width);
-            Queue.offerUnsafe(queue, width);
-          });
-
-          return controller;
-        }),
-        (controller) =>
-          Effect.sync(() => {
-            controller.abort();
-          })
-      )
+          controller.abort();
+        })
     )
-);
+  );
 
-const panelRequests = (threadId: ThreadId) =>
+export const PanelResize = Mount.makeStream("PanelResize", {}, panelResizes);
+
+export const panelRequests = (threadId: ThreadId) =>
   Subscription.make("panel-requests", threadId, (held) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -383,7 +385,17 @@ export const panelKeyMessage =
     );
   };
 
-const labelOf = (tab: PanelTab, root: Option.Option<string>): string =>
+type FolderSuffixes = ReadonlyMap<string, string>;
+
+const folderSuffixesOf = (tabs: ReadonlyArray<PanelTab>): FolderSuffixes =>
+  parentSuffixes(
+    tabs
+      .filter(PanelTab.is("File"))
+      .map((tab) => tab.target.path)
+      .filter((path) => path !== "")
+  );
+
+const nameOf = (tab: PanelTab, root: Option.Option<string>): string =>
   PanelTab.match(tab, {
     Work: () => "Work",
     Goal: () => "Goal",
@@ -392,6 +404,26 @@ const labelOf = (tab: PanelTab, root: Option.Option<string>): string =>
         target.path,
         Option.getOrElse(root, () => "")
       ),
+  });
+
+const folderOf = (
+  tab: PanelTab,
+  suffixes: FolderSuffixes
+): Option.Option<string> =>
+  PanelTab.match(tab, {
+    Work: () => Option.none(),
+    Goal: () => Option.none(),
+    File: ({ target }) => Option.fromUndefinedOr(suffixes.get(target.path)),
+  });
+
+const labelOf = (
+  tab: PanelTab,
+  root: Option.Option<string>,
+  suffixes: FolderSuffixes
+): string =>
+  Option.match(folderOf(tab, suffixes), {
+    onNone: () => nameOf(tab, root),
+    onSome: (folder) => `${nameOf(tab, root)} in ${folder}`,
   });
 
 const iconOf = (tab: PanelTab): IconName =>
@@ -457,11 +489,13 @@ const tabButton = (
   h: Html.H<SidePanelMessage>,
   props: SidePanelProps,
   model: SidePanelModel,
+  suffixes: FolderSuffixes,
   tab: PanelTab
 ) => {
   const key = tabKeyOf(tab);
   const active = Option.contains(model.active, key);
-  const label = labelOf(tab, props.root);
+  const label = labelOf(tab, props.root, suffixes);
+  const folder = folderOf(tab, suffixes);
 
   return h.div
     .key(key)
@@ -478,6 +512,7 @@ const tabButton = (
         .attrs({
           type: "button",
           role: "tab",
+          "aria-label": label,
           "aria-selected": active ? "true" : "false",
           title: titleOf(tab),
           "data-tab": key,
@@ -492,7 +527,9 @@ const tabButton = (
         .on("click", SidePanelMessage.ClickedTab({ key }))
         .children(
           Icon(h, iconOf(tab), "small"),
-          h.span.class("truncate").children(label)
+          h.span.class("truncate").children(nameOf(tab, props.root)),
+          Option.isSome(folder) &&
+            h.span.class("shrink-0 truncate text-ink-3").children(folder.value)
         ),
       h.button
         .attrs({
@@ -514,7 +551,8 @@ const tabButton = (
 const tabStrip = (
   h: Html.H<SidePanelMessage>,
   props: SidePanelProps,
-  model: SidePanelModel
+  model: SidePanelModel,
+  suffixes: FolderSuffixes
 ) =>
   h.div
     .class(
@@ -524,7 +562,9 @@ const tabStrip = (
       h.div
         .attrs({ role: "tablist", "aria-label": "Side panel tabs" })
         .class("flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto")
-        .children(model.tabs.map((tab) => tabButton(h, props, model, tab))),
+        .children(
+          model.tabs.map((tab) => tabButton(h, props, model, suffixes, tab))
+        ),
       h.span.class("max-lg:hidden").children(
         IconButton(
           h,
@@ -636,36 +676,43 @@ const panelView = (
   props: SidePanelProps,
   model: SidePanelModel,
   tab: PanelTab
-) => [
-  h.div
-    .key("panel-scrim")
-    .class(SCRIM_CLASS, "lg:hidden")
-    .attr("aria-hidden", "true")
-    .on("click", SidePanelMessage.ClickedClosePanel()),
-  h.aside
-    .key("panel")
-    .attrs({
-      "data-slot": "thread-panel",
-      "data-panel": panelNameOf(tab),
-      "data-maximised": model.maximised ? "true" : "false",
-      "aria-label": "Side panel",
-    })
-    .class(
-      "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex h-[85%] flex-col overflow-hidden rounded-t-(--radius-large) bg-surface-overlay shadow-(--elevation-3)",
-      "lg:relative lg:z-auto lg:h-auto lg:shrink-0 lg:overflow-visible lg:rounded-none lg:border-l lg:border-stroke-1 lg:bg-surface-panel lg:shadow-none",
-      model.maximised
-        ? "lg:min-w-0 lg:flex-1"
-        : "lg:w-[var(--side-panel-width,30rem)] lg:max-w-[calc(100%_-_30rem)] lg:min-w-[18rem]"
-    )
-    .children(
-      !model.maximised && resizeHandle(h),
-      tabStrip(h, props, model),
-      h.div
-        .attrs({ role: "tabpanel", "aria-label": labelOf(tab, props.root) })
-        .class("flex min-h-0 flex-1 flex-col overflow-hidden")
-        .children(tabBody(h, props, tab))
-    ),
-];
+) => {
+  const suffixes = folderSuffixesOf(model.tabs);
+
+  return [
+    h.div
+      .key("panel-scrim")
+      .class(SCRIM_CLASS, "lg:hidden")
+      .attr("aria-hidden", "true")
+      .on("click", SidePanelMessage.ClickedClosePanel()),
+    h.aside
+      .key("panel")
+      .attrs({
+        "data-slot": "thread-panel",
+        "data-panel": panelNameOf(tab),
+        "data-maximised": model.maximised ? "true" : "false",
+        "aria-label": "Side panel",
+      })
+      .class(
+        "fixed inset-x-0 bottom-0 z-(--layer-sheet) flex h-[85%] flex-col overflow-hidden rounded-t-(--radius-large) bg-surface-overlay shadow-(--elevation-3)",
+        "lg:relative lg:z-auto lg:h-auto lg:shrink-0 lg:overflow-visible lg:rounded-none lg:border-l lg:border-stroke-1 lg:bg-surface-panel lg:shadow-none",
+        model.maximised
+          ? "lg:min-w-0 lg:flex-1"
+          : "lg:w-[var(--side-panel-width,480px)] lg:max-w-[calc(100%_-_480px)] lg:min-w-[288px]"
+      )
+      .children(
+        !model.maximised && resizeHandle(h),
+        tabStrip(h, props, model, suffixes),
+        h.div
+          .attrs({
+            role: "tabpanel",
+            "aria-label": labelOf(tab, props.root, suffixes),
+          })
+          .class("flex min-h-0 flex-1 flex-col overflow-hidden")
+          .children(tabBody(h, props, tab))
+      ),
+  ];
+};
 
 export const SidePanelNoDeps = SidePanelDef.make({
   init: ({ props }) => {
@@ -733,7 +780,7 @@ export const SidePanelNoDeps = SidePanelDef.make({
         }).pipe(
           Command.match({
             onSuccess: () => SidePanelMessage.Ignored(),
-            onFailure: () => SidePanelMessage.Ignored(),
+            onFailure: () => SidePanelMessage.FailedSave(),
           })
         )
       ),
@@ -746,6 +793,12 @@ export const SidePanelNoDeps = SidePanelDef.make({
       $.emit(SidePanelEvents.OpenedThread({ threadId })),
     OpenedImage: ($, { alt, url }) =>
       $.emit(SidePanelEvents.OpenedImage({ url, alt })),
+    FailedSave: ($) =>
+      $.emit(
+        SidePanelEvents.Failed({
+          reason: "This browser could not save the side panel's width.",
+        })
+      ),
     Ignored: ($) => $.model,
   },
   subscriptions: ($) => [

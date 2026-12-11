@@ -1,10 +1,12 @@
 import { ThreadId } from "@cairn/domain/Ids";
 import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Fiber, Option, Stream } from "effect";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Effect, Fiber, Layer, Option, Schema, Stream } from "effect";
+import { Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Dismissal } from "effect/ui/kit";
-import { Locator } from "effect/ui/testing";
+import { Locator, Scene, TestHost } from "effect/ui/testing";
 
 import {
   applyClientSettings,
@@ -20,14 +22,20 @@ import {
   PanelRequest,
   PanelRequests,
   PanelTab,
+  RequestPanel,
 } from "../src/features/thread/PanelRequests.ts";
 import {
+  CLOSED_TABS_KEPT,
   clampedWidth,
   MIN_TRANSCRIPT_WIDTH,
+  PanelKeys,
+  panelRequests,
   PanelResize,
+  panelResizes,
   SidePanelEvents,
   SidePanelMessage,
   SidePanelNoDeps,
+  tabKeyOf,
 } from "../src/features/thread/SidePanel.ts";
 import type { SidePanelProps } from "../src/features/thread/SidePanel.ts";
 import { FocusInput } from "../src/features/thread/ThreadFindBar.ts";
@@ -36,7 +44,10 @@ import {
   ThreadViewNoDeps,
 } from "../src/features/thread/ThreadView.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
-import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
+import {
+  SaveClientSettings,
+  SettingsNotSaved,
+} from "../src/queries/ClientCommands.ts";
 import { emptyTranscript } from "../src/queries/TranscriptState.ts";
 import {
   BRAIN_A,
@@ -294,6 +305,126 @@ describe("the side panel's tabs", () => {
           .toExist();
       })
   );
+
+  it.effect("hears its keys under a modal only in an overlay's thread", () =>
+    Effect.gen(function* () {
+      const closeUnderModal = {
+        key: "w",
+        code: "KeyW",
+        ctrl: true,
+        modal: true,
+      } as const;
+      const page = yield* withWork;
+
+      page
+        .fireDocument("keydown", closeUnderModal)
+        .expectIgnored()
+        .expect(tab("Work"))
+        .toExist();
+
+      const overlay = yield* HtmlScene.make(SidePanelNoDeps, {
+        ...panelProps,
+        keys: "overlay",
+      });
+
+      overlay
+        .expectMount(PanelResize())
+        .fireDocument("keydown", closeUnderModal)
+        .emitted(changed("none"))
+        .expect(panel)
+        .toBeAbsent();
+    })
+  );
+
+  it.effect(
+    "merges a file that follows a link into a file already open in another tab",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withWorkAndFile;
+
+        s.subscription(REQUESTS, opened(fileAt("beds/north.ts")))
+          .click(tab("south.ts"))
+          .childEmit(
+            FilePreviewPanelNoDeps,
+            `${THREAD}:beds/south.ts`,
+            FilePreviewEvents.Opened({
+              target: {
+                path: "beds/north.ts",
+                line: Option.none(),
+                column: Option.none(),
+              },
+            })
+          )
+          .expect(tabs)
+          .toHaveCount(2)
+          .expect(tab("north.ts"))
+          .toHaveAttribute("aria-selected", "true")
+          .expect(tab("south.ts"))
+          .toBeAbsent();
+      })
+  );
+
+  it.effect(
+    "tells two open files with the same name apart by their folders",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withWork;
+
+        s.subscription(REQUESTS, opened(fileAt("src/index.ts")))
+          .emitted(changed("none"))
+          .subscription(REQUESTS, opened(fileAt("test/index.ts")))
+          .expect(tab("index.ts in src"))
+          .toHaveAttribute("aria-selected", "false")
+          .expect(tab("index.ts in test"))
+          .toHaveAttribute("aria-selected", "true")
+          .click(button("Close index.ts in test"))
+          .expect(tab("index.ts"))
+          .toHaveAttribute("aria-selected", "true")
+          .expect(button("Close index.ts"))
+          .toExist();
+      })
+  );
+
+  it.effect(
+    `remembers the last ${String(CLOSED_TABS_KEPT)} closed tabs and no more`,
+    () =>
+      Effect.gen(function* () {
+        const paths = Array.from(
+          { length: CLOSED_TABS_KEPT + 1 },
+          (_, index) => `beds/bed-${String(index)}.ts`
+        );
+        const s = yield* withWork;
+
+        s.subscription(REQUESTS, opened(fileAt(paths[0] ?? ""))).emitted(
+          changed("none")
+        );
+
+        for (const path of paths.slice(1)) {
+          s.subscription(REQUESTS, opened(fileAt(path)));
+        }
+
+        s.click(button("Close side panel"))
+          .expect(panel)
+          .toBeAbsent()
+          .fireDocument("keydown", reopenKey)
+          .expectMount(PanelResize());
+
+        for (const _ of paths.slice(2)) {
+          s.fireDocument("keydown", reopenKey).expectDefaultPrevented();
+        }
+
+        s.expect(tabs)
+          .toHaveCount(CLOSED_TABS_KEPT)
+          .fireDocument("keydown", reopenKey)
+          .expectIgnored()
+          .expect(tabs)
+          .toHaveCount(CLOSED_TABS_KEPT)
+          .expect(tab("bed-0.ts"))
+          .toBeAbsent()
+          .expect(tab("Work"))
+          .toBeAbsent();
+      })
+  );
 });
 
 describe("the side panel's size", () => {
@@ -330,12 +461,101 @@ describe("the side panel's size", () => {
     }).pipe(Effect.provide(ClientSettings.layerTest))
   );
 
+  it.effect("says so when this browser cannot save the width a drag left", () =>
+    Effect.gen(function* () {
+      const s = yield* withWork;
+
+      s.mounted(PanelResize(), 612)
+        .fail(SaveClientSettings, new SettingsNotSaved({ reason: "storage" }))
+        .emitted(
+          SidePanelEvents.Failed({
+            reason: "This browser could not save the side panel's width.",
+          })
+        );
+    })
+  );
+
+  it.effect(
+    "follows a drag of its edge within bounds and hands over the width once it is let go",
+    () =>
+      Effect.gen(function* () {
+        const thread = document.createElement("div");
+        const aside = document.createElement("aside");
+        const handle = document.createElement("div");
+        thread.dataset.slot = "thread-view";
+        aside.dataset.slot = "thread-panel";
+        aside.append(handle);
+        thread.append(aside);
+        document.body.append(thread);
+        Object.defineProperty(thread, "clientWidth", { value: 1400 });
+        aside.getBoundingClientRect = () => new DOMRect(920, 0, 480, 800);
+
+        const pointer = (name: string, clientX: number) =>
+          handle.dispatchEvent(
+            new PointerEvent(name, {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              pointerId: 1,
+              clientX,
+            })
+          );
+        const seen = yield* Stream.runCollect(
+          panelResizes(handle).pipe(Stream.take(3))
+        ).pipe(Effect.forkChild);
+
+        yield* Effect.yieldNow;
+        pointer("pointerdown", 1000);
+        pointer("pointerup", 1000);
+        pointer("pointerdown", 1000);
+        pointer("pointermove", 900);
+        const followed = aside.style.getPropertyValue("--side-panel-width");
+        pointer("pointerup", 900);
+        pointer("lostpointercapture", 900);
+        pointer("pointerdown", 1000);
+        pointer("pointermove", 200);
+        pointer("pointerup", 200);
+        handle.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })
+        );
+
+        const widths = yield* Fiber.join(seen);
+        thread.remove();
+
+        assert.strictEqual(followed, "580px");
+        assert.deepStrictEqual(widths, [
+          580,
+          1400 - MIN_TRANSCRIPT_WIDTH,
+          480 + 32,
+        ]);
+        assert.strictEqual(
+          aside.style.getPropertyValue("--side-panel-width"),
+          "512px"
+        );
+      })
+  );
+
   it("leaves the transcript its room and never shrinks below the least width", () => {
     assert.strictEqual(clampedWidth(900, 1200), 1200 - MIN_TRANSCRIPT_WIDTH);
     assert.strictEqual(clampedWidth(500, 1200), 500);
     assert.strictEqual(clampedWidth(100, 1200), MIN_PANEL_WIDTH);
     assert.strictEqual(clampedWidth(500, 400), MIN_PANEL_WIDTH);
   });
+
+  it.effect(
+    "leaves maximised when its last tab closes so the transcript comes back",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withWork;
+
+        s.click(button("Maximise side panel"))
+          .emitted(changed("work", true))
+          .click(button("Close Work"))
+          .emitted(changed("none", false))
+          .expect(panel)
+          .toBeAbsent();
+      })
+  );
 
   it.effect("maximises to the whole thread and restores", () =>
     Effect.gen(function* () {
@@ -356,7 +576,86 @@ describe("the side panel's size", () => {
   );
 });
 
+const ChannelProbeMessage = UiSchema.TaggedEnum({
+  ClickedOpen: { threadId: ThreadId, path: Schema.String },
+  Heard: { tab: Schema.String },
+});
+
+const ChannelProbe = Html.component({
+  name: "PanelChannelProbe",
+  props: Schema.Struct({}),
+  model: Schema.Struct({ heard: Schema.Array(Schema.String) }),
+  message: ChannelProbeMessage,
+}).make({
+  init: () => ({ heard: [] }),
+  update: {
+    ClickedOpen: ($, { path, threadId }) =>
+      $.run(
+        RequestPanel.make({
+          threadId,
+          request: PanelRequest.Open({ tab: fileAt(path) }),
+        })
+      ),
+    Heard: ($, { tab: heard }) => ({ heard: [...$.model.heard, heard] }),
+  },
+  subscriptions: () => [
+    Subscription.make(
+      "probe",
+      panelRequests(THREAD).stream.pipe(
+        Stream.filter(SidePanelMessage.is("GotRequest")),
+        Stream.map(({ request }) =>
+          ChannelProbeMessage.Heard({ tab: tabKeyOf(request.tab) })
+        )
+      )
+    ),
+  ],
+  view: (h, model) =>
+    h.div.children(
+      h.button
+        .on(
+          "click",
+          ChannelProbeMessage.ClickedOpen({
+            threadId: THREAD,
+            path: "beds/south.ts",
+          })
+        )
+        .children("Open south.ts here"),
+      h.button
+        .on(
+          "click",
+          ChannelProbeMessage.ClickedOpen({
+            threadId: ThreadId.make("thread-elsewhere"),
+            path: "beds/north.ts",
+          })
+        )
+        .children("Open north.ts elsewhere"),
+      h.p.attr("data-slot", "heard").children(model.heard.join(" "))
+    ),
+});
+
 describe("the side panel's requests", () => {
+  it.effect(
+    "carries a RequestPanel from anywhere to the panel of the thread it names",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(ChannelProbe, {});
+          const heard = Locator.attr("data-slot", "heard");
+
+          yield* play.click(button("Open north.ts elsewhere"));
+          yield* play.click(button("Open south.ts here"));
+          yield* play.expect(heard).toHaveText("file:beds/south.ts");
+        })
+      ).pipe(
+        Effect.provide(
+          RequestPanel.layer.pipe(
+            Layer.provideMerge(PanelRequests.layer),
+            Layer.provideMerge(TestHost.layer())
+          )
+        )
+      )
+  );
+
   it.effect("delivers a request only to the thread it names", () =>
     Effect.gen(function* () {
       const requests = yield* PanelRequests;
@@ -414,6 +713,13 @@ const SIDEBAR = viewOf(
 
 const heading = (name: string) => HtmlLocator.role("heading", { name });
 
+const decodePanelSeen = Schema.decodeUnknownSync(
+  Schema.Struct({ keys: PanelKeys, escapeHeld: Schema.Boolean })
+);
+
+const panelSeen = (view: Scene.Steps.Any["view"]) =>
+  decodePanelSeen(Scene.children(view, SidePanelNoDeps)[0]?.props);
+
 describe("the thread around its side panel", () => {
   it.effect("hides the transcript column while the panel is maximised", () =>
     Effect.gen(function* () {
@@ -433,6 +739,73 @@ describe("the thread around its side panel", () => {
         .emitted(ThreadViewEvents.ToggledPanel({ panel: "work" }))
         .expect(main)
         .toHaveAttribute("class", /lg:hidden/u);
+    })
+  );
+
+  it.effect(
+    "gives its side panel the keyboard the thread has and holds Escape while renaming",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadViewNoDeps, {
+          ...threadProps,
+          overlayActive: true,
+        });
+
+        s.loaded("detail", detailOf(threadRecord()))
+          .loaded("goal", NO_GOAL)
+          .keepPending("sidebar")
+          .loaded(
+            "transcript",
+            emptyTranscript({ brainId: BRAIN_A, threadId: THREAD })
+          );
+
+        assert.deepStrictEqual(panelSeen(s.view), {
+          keys: "off",
+          escapeHeld: false,
+        });
+
+        s.props({ ...threadProps, keyboardScope: "overlay" });
+
+        assert.deepStrictEqual(panelSeen(s.view), {
+          keys: "overlay",
+          escapeHeld: false,
+        });
+
+        s.props(threadProps)
+          .fire(heading("Garden planner"), "dblclick")
+          .expectMount(
+            Locator.attr("data-slot", "rename-form"),
+            Dismissal.TrackDismissal({ reasons: ["escape-key"] })
+          )
+          .expectMount(FocusInput({ focusToken: 0 }));
+
+        assert.deepStrictEqual(panelSeen(s.view), {
+          keys: "page",
+          escapeHeld: true,
+        });
+      })
+  );
+
+  it.effect("shows the side panel's failures in the thread's alert", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+
+      s.loaded("detail", detailOf(threadRecord()))
+        .loaded("goal", NO_GOAL)
+        .keepPending("sidebar")
+        .loaded(
+          "transcript",
+          emptyTranscript({ brainId: BRAIN_A, threadId: THREAD })
+        )
+        .childEmit(
+          SidePanelNoDeps,
+          THREAD,
+          SidePanelEvents.Failed({
+            reason: "This browser could not save the side panel's width.",
+          })
+        )
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("This browser could not save the side panel's width.");
     })
   );
 

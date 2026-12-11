@@ -319,6 +319,7 @@ export const unavailableSubagents = Layer.succeed(
     reply: () => noSubagents("reply"),
     askParent: () => noSubagents("ask_parent"),
     listModels: () => noSubagents("list_models"),
+    queue: () => noSubagents("queue"),
   })
 );
 

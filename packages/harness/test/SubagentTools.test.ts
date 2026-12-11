@@ -234,6 +234,14 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
       currentModel: Option.some(PARENT_MODEL),
       lastUsedModel: Option.none(),
     }),
+  queue: () =>
+    Effect.fail(
+      new SubagentsUnavailable({
+        operation: "queue",
+        retryable: false,
+        cause: "this fake keeps no queue",
+      })
+    ),
 });
 
 interface Fake {
@@ -299,6 +307,7 @@ const makeFake = Effect.fnUntraced(function* (
             })),
             impl.listModels(request)
           ),
+        queue: (request) => impl.queue(request),
       })
     ),
   } satisfies Fake;

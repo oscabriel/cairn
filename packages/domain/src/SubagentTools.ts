@@ -25,6 +25,8 @@ export const SUBAGENT_STOP_TOOL = "subagent_stop";
 
 export const SUBAGENT_REPLY_TOOL = "subagent_reply";
 
+export const SUBAGENT_QUEUE_TOOL = "subagent_queue";
+
 export const ASK_PARENT_TOOL = "ask_parent";
 
 export const REPORT_TOOL = "report";
@@ -64,6 +66,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_STATUS_TOOL,
   SUBAGENT_STOP_TOOL,
   SUBAGENT_REPLY_TOOL,
+  SUBAGENT_QUEUE_TOOL,
   MODELS_TOOL,
   ASK_USER_TOOL,
   ...SCHEDULE_TOOLS,
@@ -99,6 +102,31 @@ export type SpawnStatus = typeof SpawnStatus.Type;
 export const SendDelivery = Schema.Literals(["started", "queued", "steered"]);
 
 export type SendDelivery = typeof SendDelivery.Type;
+
+export const SubagentQueueAction = Schema.Literals([
+  "list",
+  "read",
+  "edit",
+  "withdraw",
+  "promote",
+]);
+
+export type SubagentQueueAction = typeof SubagentQueueAction.Type;
+
+export const SubagentQueueOutcome = Schema.Literals([
+  "listed",
+  "read",
+  "edited",
+  "withdrawn",
+  "promoted",
+  "not_yours",
+  "not_found",
+  "already_placed",
+  "settled",
+  "idle",
+]);
+
+export type SubagentQueueOutcome = typeof SubagentQueueOutcome.Type;
 
 export const AskParentStatus = Schema.Literals([
   "answered",
@@ -156,6 +184,17 @@ export const SubagentStopDetails = Schema.Struct({
 
 export type SubagentStopDetails = typeof SubagentStopDetails.Type;
 
+export const SubagentQueueDetails = Schema.Struct({
+  childThreadId: ThreadId,
+  action: SubagentQueueAction,
+  outcome: SubagentQueueOutcome,
+  item: Schema.OptionFromNullOr(NonNegativeInt),
+  newItem: Schema.OptionFromNullOr(NonNegativeInt),
+  queued: NonNegativeInt,
+});
+
+export type SubagentQueueDetails = typeof SubagentQueueDetails.Type;
+
 export const SubagentReplyDetails = Schema.Struct({
   approvalId: ApprovalId,
   childThreadId: ThreadId,
@@ -200,6 +239,7 @@ const decodeSpawnDetails = Schema.decodeUnknownOption(SubagentSpawnDetails);
 const decodeSendDetails = Schema.decodeUnknownOption(SubagentSendDetails);
 const decodeStatusDetails = Schema.decodeUnknownOption(SubagentStatusDetails);
 const decodeStopDetails = Schema.decodeUnknownOption(SubagentStopDetails);
+const decodeQueueDetails = Schema.decodeUnknownOption(SubagentQueueDetails);
 const decodeReplyDetails = Schema.decodeUnknownOption(SubagentReplyDetails);
 const decodeAskParentDetails = Schema.decodeUnknownOption(AskParentDetails);
 const decodeAskUserDetails = Schema.decodeUnknownOption(AskUserDetails);
@@ -224,6 +264,10 @@ export const statusOfDetails = (
 export const stopOfDetails = (
   details: unknown
 ): Option.Option<SubagentStopDetails> => decodeStopDetails(details);
+
+export const queueOfDetails = (
+  details: unknown
+): Option.Option<SubagentQueueDetails> => decodeQueueDetails(details);
 
 export const replyOfDetails = (
   details: unknown

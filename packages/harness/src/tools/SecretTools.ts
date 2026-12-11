@@ -11,10 +11,8 @@ import type {
 } from "@earendil-works/pi-durable";
 import { defineExtension } from "@earendil-works/pi-durable";
 import {
-  Cause,
   Context,
   Effect,
-  Exit,
   Layer,
   Option,
   Result,
@@ -31,6 +29,7 @@ import {
   approvalIdOf,
   ApprovalRequester,
 } from "./ApprovalGate.ts";
+import { attempt } from "./Attempt.ts";
 import { errorResult } from "./CodingTools.ts";
 import {
   toJsonValue,
@@ -112,8 +111,6 @@ export const secretDeliveryText = (retryable: boolean): string =>
     ? "The user gave the secret, but Cairn could not write it to a file just now. Call request_secret again later."
     : "The user gave the secret, but Cairn could not write it to a file. Say what it blocks and go on without it.";
 
-const STOPPED_TEXT = "The tool call was stopped before it finished.";
-
 const encodeDetails = toJsonValue(SecretRequestDetails);
 
 const decodeAnswered = Schema.decodeUnknownOption(ApprovalAnswered);
@@ -130,19 +127,6 @@ const said = (
   output: [{ type: "text", text }],
   details: encodeDetails({ approvalId, outcome }),
 });
-
-const attempt = async <A>(
-  runner: DurableRunner,
-  effect: Effect.Effect<Result.Result<A, string>>,
-  context: ChordContext
-): Promise<Result.Result<A, string>> =>
-  Exit.match(await runner.exit(effect, context), {
-    onSuccess: (result) => result,
-    onFailure: (cause) =>
-      Result.fail(
-        Cause.hasInterruptsOnly(cause) ? STOPPED_TEXT : Cause.pretty(cause)
-      ),
-  });
 
 type Answer = "provided" | "declined" | "expired" | "cancelled";
 

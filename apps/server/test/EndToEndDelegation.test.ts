@@ -96,6 +96,7 @@ const DELEGATING_NAMES = [
   "models",
   "run_scheduled_task_now",
   "schedule_task",
+  "subagent_queue",
   "subagent_reply",
   "subagent_send",
   "subagent_spawn",
@@ -109,6 +110,7 @@ const DELEGATING_NAMES = [
 const SCRATCH_NAMES = [
   "ask_user",
   "models",
+  "subagent_queue",
   "subagent_reply",
   "subagent_send",
   "subagent_spawn",

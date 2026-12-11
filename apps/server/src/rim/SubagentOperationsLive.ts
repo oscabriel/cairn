@@ -38,6 +38,7 @@ import type { ApprovalId, BrainId } from "@cairn/domain/Ids";
 import { ModelCatalogPort, RequestId } from "@cairn/domain/Ports";
 import { parentAcceptsWake } from "@cairn/domain/sagas/SettleSubagent";
 import type {
+  SubagentQueueOutcome,
   SubagentReplyDetails,
   SubagentSendDetails,
   SubagentSpawnDetails,
@@ -62,7 +63,16 @@ import { durable } from "@cairn/harness/pi/Durable";
 import { modelRefOfSpec } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness, ThreadIndexDoc } from "@cairn/harness/pi/PiHarness";
 import type { RoleRebound } from "@cairn/harness/pi/PiHarness";
+import { piSubmissionId } from "@cairn/harness/pi/PiIds";
 import { ProviderRegistry } from "@cairn/harness/providers/ProviderRegistry";
+import { isSentByParent } from "@cairn/harness/tools/SubagentQueue";
+import type {
+  QueuedMessage,
+  QueuedOwner,
+  QueueSubagentRequest,
+  SubagentQueueCommand,
+  SubagentQueueResult,
+} from "@cairn/harness/tools/SubagentQueue";
 import {
   NoParentThread,
   NotAQuestion,
@@ -92,6 +102,7 @@ import type {
   SubagentOutput,
   SubagentSummary,
 } from "@cairn/harness/tools/SubagentTools";
+import type { QueuedRow } from "@cairn/harness/transcript/TranscriptQueue";
 import { Duration, Effect, Layer, Option, Schedule, Schema } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -223,6 +234,36 @@ const budgetOver = (
     ),
     warnPercent: settings.defaultBudget.warnPercent,
   }));
+
+export const queuedOwnerOf = (
+  row: QueuedRow,
+  requestId: Option.Option<string>
+): QueuedOwner => {
+  if (row.from === "user") {
+    return "user";
+  }
+
+  if (row.from === "note") {
+    return "note";
+  }
+
+  return Option.exists(requestId, isSentByParent) ? "parent" : "brain";
+};
+
+type QueueChange = Extract<
+  SubagentQueueCommand,
+  { readonly _tag: "Withdraw" | "Promote" | "Edit" }
+>;
+
+interface QueueChanged {
+  readonly outcome: SubagentQueueOutcome;
+  readonly newItem: Option.Option<number>;
+}
+
+const unnumbered = (outcome: SubagentQueueOutcome): QueueChanged => ({
+  outcome,
+  newItem: Option.none(),
+});
 
 const questionCommandIdOf = (approvalId: ApprovalId): string =>
   `question:${approvalId}`;
@@ -790,6 +831,224 @@ export const SubagentOperationsLive = Layer.effect(
         Effect.catchDefect(unavailable("stop", false))
       );
 
+    const queuedRecordOf = Effect.fn("SubagentOperations.queuedRecordOf")(
+      function* (item: number) {
+        const pi = yield* harnessAccess.harness;
+        const id = piSubmissionId(item);
+
+        if (Option.isNone(id)) {
+          return Option.none();
+        }
+
+        return yield* durable("queued-submission", async (context) => {
+          const found = await pi.harness.submission(id.value, context);
+
+          if (found === undefined) {
+            return Option.none();
+          }
+
+          const record = await found.status(context);
+
+          return Option.some({
+            conversationId: record.conversationId,
+            input: record.type === "input",
+            status: record.status,
+            requestId: Option.fromUndefinedOr(record.requestId),
+          });
+        });
+      }
+    );
+
+    const queuedMessagesOf = Effect.fn("SubagentOperations.queuedMessagesOf")(
+      function* (childThreadId: ThreadId) {
+        const pi = yield* harnessAccess.harness;
+        const rows = yield* pi.listQueued(childThreadId);
+
+        return yield* Effect.forEach(rows, (row) =>
+          Effect.map(
+            row.from === "brain"
+              ? Effect.map(queuedRecordOf(row.submissionId), (record) =>
+                  Option.flatMap(record, (found) => found.requestId)
+                )
+              : Effect.succeedNone,
+            (requestId): QueuedMessage => ({
+              item: row.submissionId,
+              owner: queuedOwnerOf(row, requestId),
+              mode: row.mode,
+              text: row.text,
+            })
+          )
+        );
+      }
+    );
+
+    const goneOutcomeOf = Effect.fn("SubagentOperations.goneOutcomeOf")(
+      function* (childThreadId: ThreadId, item: number) {
+        const pi = yield* harnessAccess.harness;
+        const conversationId = yield* pi.conversationOf(childThreadId);
+        const record = yield* queuedRecordOf(item);
+
+        if (
+          Option.isNone(record) ||
+          record.value.conversationId !== conversationId ||
+          !record.value.input ||
+          record.value.status === "queued"
+        ) {
+          return "not_found" satisfies SubagentQueueOutcome;
+        }
+
+        return record.value.status === "placed"
+          ? ("already_placed" satisfies SubagentQueueOutcome)
+          : ("settled" satisfies SubagentQueueOutcome);
+      }
+    );
+
+    const editQueued = Effect.fn("SubagentOperations.editQueued")(function* (
+      child: ThreadRecord,
+      childThreadId: ThreadId,
+      command: Extract<SubagentQueueCommand, { readonly _tag: "Edit" }>
+    ) {
+      if (child.archived) {
+        return yield* new SubagentArchived({ threadId: childThreadId });
+      }
+
+      const id = piSubmissionId(command.item);
+
+      if (!isLive(child) || Option.isNone(id)) {
+        return unnumbered(isLive(child) ? "not_found" : "idle");
+      }
+
+      const pi = yield* harnessAccess.harness;
+      const reserved = yield* reserveSlot(childThreadId);
+      const release = reserved ? releaseSlot(childThreadId) : Effect.void;
+      const withdrawn = yield* pi
+        .withdrawQueued(childThreadId, id.value)
+        .pipe(Effect.tapError(() => release));
+
+      if (withdrawn !== "aborted") {
+        yield* release;
+
+        return unnumbered(withdrawn);
+      }
+
+      const submitted = yield* pi
+        .submitTurn({
+          threadId: childThreadId,
+          requestId: command.requestId,
+          kind: "follow_up",
+          inputKind: "brain",
+          text: Option.some(command.text),
+          attachments: [],
+        })
+        .pipe(Effect.tapError(() => release));
+
+      return {
+        outcome: "edited",
+        newItem: submitted.submissionId,
+      } satisfies QueueChanged;
+    });
+
+    const changeQueued = Effect.fn("SubagentOperations.changeQueued")(
+      function* (
+        child: ThreadRecord,
+        childThreadId: ThreadId,
+        command: QueueChange
+      ) {
+        if (command._tag === "Edit") {
+          return yield* editQueued(child, childThreadId, command);
+        }
+
+        const pi = yield* harnessAccess.harness;
+        const id = piSubmissionId(command.item);
+
+        if (Option.isNone(id)) {
+          return unnumbered("not_found");
+        }
+
+        if (command._tag === "Withdraw") {
+          const withdrawn = yield* pi.withdrawQueued(childThreadId, id.value);
+
+          return unnumbered(withdrawn === "aborted" ? "withdrawn" : withdrawn);
+        }
+
+        return unnumbered(yield* pi.promoteQueued(childThreadId, id.value));
+      }
+    );
+
+    const queueChecked = Effect.fn("SubagentOperations.queueChecked")(
+      function* (request: QueueSubagentRequest) {
+        const { command, childThreadId } = request;
+        const child = yield* ownedChild(request.callerThreadId, childThreadId);
+        const before = yield* queuedMessagesOf(childThreadId);
+        const resultOf = (
+          outcome: SubagentQueueOutcome,
+          queue: ReadonlyArray<QueuedMessage>,
+          target: Option.Option<QueuedMessage>,
+          newItem: Option.Option<number> = Option.none()
+        ): SubagentQueueResult => ({
+          childThreadId,
+          title: child.title,
+          working: isLive(child),
+          outcome,
+          queue,
+          target,
+          newItem,
+        });
+
+        if (command._tag === "List") {
+          return resultOf("listed", before, Option.none());
+        }
+
+        const target = Option.fromUndefinedOr(
+          before.find((message) => message.item === command.item)
+        );
+
+        if (Option.isNone(target)) {
+          const gone = yield* goneOutcomeOf(childThreadId, command.item);
+
+          return resultOf(gone, before, Option.none());
+        }
+
+        if (command._tag === "Read") {
+          return resultOf("read", before, target);
+        }
+
+        const changed =
+          target.value.owner === "parent"
+            ? yield* changeQueued(child, childThreadId, command)
+            : unnumbered("not_yours");
+
+        yield* Effect.logInfo("subagent queue answered").pipe(
+          Effect.annotateLogs({
+            event: "subagent.queue_answered",
+            threadId: request.callerThreadId,
+            childThreadId,
+            action: command._tag,
+            submissionId: command.item,
+            outcome: changed.outcome,
+            owner: target.value.owner,
+          })
+        );
+
+        const after =
+          changed.outcome === "not_yours"
+            ? before
+            : yield* queuedMessagesOf(childThreadId);
+
+        return resultOf(changed.outcome, after, target, changed.newItem);
+      }
+    );
+
+    const queue = (request: QueueSubagentRequest) =>
+      queueChecked(request).pipe(
+        Effect.catchTags({
+          ThreadNotOpen: unavailable("queue", true),
+          NoModelConfigured: unavailable("queue", false),
+          PiDurableError: unavailable("queue", true),
+        }),
+        Effect.catchDefect(unavailable("queue", false))
+      );
+
     const approvalState = (approvalId: ApprovalId) =>
       access.run(
         Effect.gen(function* () {
@@ -1118,6 +1377,7 @@ export const SubagentOperationsLive = Layer.effect(
       reply,
       askParent,
       listModels,
+      queue,
     });
   })
 );

@@ -32,6 +32,7 @@ import {
   ReportArtifact,
   ReportDetails,
   ReportSummary,
+  SUBAGENT_QUEUE_TOOL,
   SUBAGENT_REPLY_TOOL,
   SUBAGENT_SEND_TOOL,
   SUBAGENT_SPAWN_TOOL,
@@ -41,6 +42,7 @@ import {
   sendOfDetails,
   spawnOfDetails,
   stopOfDetails,
+  SubagentQueueDetails,
   SubagentReplyDetails,
   SubagentSendDetails,
   SubagentSendMode,
@@ -79,10 +81,8 @@ import type {
 } from "@earendil-works/pi-durable";
 import { defineExtension } from "@earendil-works/pi-durable";
 import {
-  Cause,
   Context,
   Effect,
-  Exit,
   Layer,
   Option,
   Random,
@@ -102,12 +102,28 @@ import {
   ApprovalRequester,
 } from "./ApprovalGate.ts";
 import type { UserQuestionRequest } from "./ApprovalGate.ts";
+import { attempt } from "./Attempt.ts";
 import { errorResult } from "./CodingTools.ts";
 import {
   toJsonValue,
   toolArgumentsDecoder,
   toolParameters,
 } from "./SchemaParams.ts";
+import {
+  changesQueue,
+  QUEUE_DESCRIPTION,
+  QUEUE_KEY_MEMO,
+  QUEUE_RESULT_MEMO,
+  QueueAnswer,
+  queueAnswerOf,
+  QueueArgs,
+  queueCommandOf,
+  sendRequestIdOf,
+} from "./SubagentQueue.ts";
+import type {
+  QueueSubagentRequest,
+  SubagentQueueResult,
+} from "./SubagentQueue.ts";
 
 export const SUBAGENT_TOOLS_EXTENSION = "cairn.subagent-tools";
 
@@ -356,6 +372,7 @@ export const SubagentOperation = Schema.Literals([
   "reply",
   "ask_parent",
   "list_models",
+  "queue",
 ]);
 
 export type SubagentOperation = typeof SubagentOperation.Type;
@@ -410,6 +427,13 @@ export type ReplyToQuestionError =
 
 export type AskParentError = NoParentThread | SubagentsUnavailable;
 
+export type QueueSubagentError =
+  | SubagentNotFound
+  | NotYourSubagent
+  | SubagentArchived
+  | CapacityFull
+  | SubagentsUnavailable;
+
 export class SubagentOperations extends Context.Service<
   SubagentOperations,
   {
@@ -437,6 +461,9 @@ export class SubagentOperations extends Context.Service<
     listModels(
       callerThreadId: ThreadId
     ): Effect.Effect<ModelListing, SubagentsUnavailable>;
+    queue(
+      request: QueueSubagentRequest
+    ): Effect.Effect<SubagentQueueResult, QueueSubagentError>;
   }
 >()("cairn/harness/tools/SubagentTools/SubagentOperations") {}
 
@@ -683,6 +710,10 @@ const encodeAskParent = toJsonValue(AskParentDetails);
 const encodeAskUser = toJsonValue(AskUserDetails);
 const encodeReport = toJsonValue(ReportDetails);
 const encodeModels = toJsonValue(ModelsDetails);
+const encodeQueueAnswer = toJsonValue(QueueAnswer);
+const encodeQueueDetails = toJsonValue(SubagentQueueDetails);
+
+const decodeQueueAnswer = Schema.decodeUnknownOption(QueueAnswer);
 
 const decodeAnswered = Schema.decodeUnknownOption(ApprovalAnswered);
 
@@ -751,21 +782,6 @@ const refuse = (text: string): Effect.Effect<Result.Result<never, string>> =>
 
 const answered = (result: ToolExecutionResult): Answer =>
   Result.succeed(result);
-
-const STOPPED_TEXT = "The tool call was stopped before it finished.";
-
-const run = async <A>(
-  runner: DurableRunner,
-  effect: Effect.Effect<Result.Result<A, string>>,
-  context: ChordContext
-): Promise<Result.Result<A, string>> =>
-  Exit.match(await runner.exit(effect, context), {
-    onSuccess: (result) => result,
-    onFailure: (cause) =>
-      Result.fail(
-        Cause.hasInterruptsOnly(cause) ? STOPPED_TEXT : Cause.pretty(cause)
-      ),
-  });
 
 const mintKey = Effect.map(
   Effect.all([
@@ -864,6 +880,7 @@ const OPERATION_WORDS: Readonly<Record<SubagentOperation, string>> = {
   reply: "deliver the answer",
   ask_parent: "pass your question on",
   list_models: "list the models",
+  queue: "reach the subagent's queue",
 };
 
 export const unavailableText = (error: SubagentsUnavailable): string =>
@@ -1262,6 +1279,11 @@ const recalled = async <A>(
 ): Promise<Option.Option<A>> =>
   decode(await api.memo<JsonValue>(memo, context));
 
+const queueResultOf = (answer: QueueAnswer): ToolExecutionResult => ({
+  ...said(answer.text, encodeQueueDetails(answer.details)),
+  ...(answer.failed ? { isError: true } : {}),
+});
+
 const budgetOf = (args: SpawnArgs): Option.Option<SpawnBudget> =>
   args.max_usd === undefined && args.max_tokens === undefined
     ? Option.none()
@@ -1289,7 +1311,7 @@ export class SubagentTools extends Context.Service<
         parameters: ModelsArgs,
         run: async (args, caller, _api, context) => {
           const filter = Option.fromUndefinedOr(args.filter);
-          const listed = await run(
+          const listed = await attempt(
             runner,
             operations.listModels(caller.threadId).pipe(
               Effect.map((listing) => {
@@ -1336,7 +1358,7 @@ export class SubagentTools extends Context.Service<
           const childThreadId = childThreadIdOf(
             await keyOf(api, runner, SPAWN_KEY_MEMO, context)
           );
-          const outcome = await run(
+          const outcome = await attempt(
             runner,
             operations
               .spawn({
@@ -1434,13 +1456,13 @@ export class SubagentTools extends Context.Service<
           }
 
           const key = await keyOf(api, runner, SEND_KEY_MEMO, context);
-          const outcome = await run(
+          const outcome = await attempt(
             runner,
             operations
               .send({
                 callerThreadId: caller.threadId,
                 childThreadId: args.thread_id,
-                requestId: RequestId.make(`subagent-send:${key}`),
+                requestId: sendRequestIdOf(key),
                 message: args.message,
                 mode: args.mode ?? "follow_up",
               })
@@ -1491,7 +1513,7 @@ export class SubagentTools extends Context.Service<
         parameters: StatusArgs,
         run: async (args, caller, _api, context) => {
           if (args.thread_id === undefined) {
-            const listed = await run(
+            const listed = await attempt(
               runner,
               operations.list(caller.threadId).pipe(
                 Effect.map((subagents) =>
@@ -1519,7 +1541,7 @@ export class SubagentTools extends Context.Service<
 
           const childThreadId = args.thread_id;
           const includeOutput = args.include_output ?? true;
-          const inspected = await run(
+          const inspected = await attempt(
             runner,
             operations
               .inspect({
@@ -1573,7 +1595,7 @@ export class SubagentTools extends Context.Service<
           }
 
           const key = await keyOf(api, runner, STOP_KEY_MEMO, context);
-          const outcome = await run(
+          const outcome = await attempt(
             runner,
             operations
               .stop({
@@ -1629,7 +1651,7 @@ export class SubagentTools extends Context.Service<
           }
 
           const key = await keyOf(api, runner, REPLY_KEY_MEMO, context);
-          const outcome = await run(
+          const outcome = await attempt(
             runner,
             operations
               .reply({
@@ -1688,6 +1710,83 @@ export class SubagentTools extends Context.Service<
         },
       });
 
+      const queue = delegating({
+        name: SUBAGENT_QUEUE_TOOL,
+        description: QUEUE_DESCRIPTION,
+        parameters: QueueArgs,
+        run: async (args, caller, api, context) => {
+          const known = await recalled(
+            api,
+            QUEUE_RESULT_MEMO,
+            decodeQueueAnswer,
+            context
+          );
+
+          if (Option.isSome(known)) {
+            return queueResultOf(known.value);
+          }
+
+          const key =
+            args.action === "edit"
+              ? await keyOf(api, runner, QUEUE_KEY_MEMO, context)
+              : "";
+          const command = queueCommandOf(args, sendRequestIdOf(key));
+
+          if (Result.isFailure(command)) {
+            return errorResult(command.failure);
+          }
+
+          const outcome = await attempt(
+            runner,
+            operations
+              .queue({
+                callerThreadId: caller.threadId,
+                childThreadId: args.thread_id,
+                command: command.success,
+              })
+              .pipe(
+                Effect.map((result) =>
+                  Result.succeed(queueAnswerOf(result, command.success))
+                ),
+                Effect.catchTags({
+                  SubagentNotFound: (error) =>
+                    refuse(notFoundText(error.threadId)),
+                  NotYourSubagent: (error) =>
+                    refuse(notYoursText(error.threadId)),
+                  SubagentArchived: (error) =>
+                    refuse(
+                      `Subagent ${error.threadId} is archived and takes no more messages, so nothing was done.`
+                    ),
+                  CapacityFull: (error) =>
+                    refuse(
+                      capacityText(
+                        error,
+                        "the edited message was not sent and the old one stays queued"
+                      )
+                    ),
+                  SubagentsUnavailable: (error) =>
+                    refuse(unavailableText(error)),
+                })
+              ),
+            context
+          );
+
+          if (Result.isFailure(outcome)) {
+            return errorResult(outcome.failure);
+          }
+
+          if (changesQueue(command.success)) {
+            await api.memo(
+              QUEUE_RESULT_MEMO,
+              encodeQueueAnswer(outcome.success),
+              context
+            );
+          }
+
+          return queueResultOf(outcome.success);
+        },
+      });
+
       const askParent = delegated({
         name: ASK_PARENT_TOOL,
         description: ASK_PARENT_DESCRIPTION,
@@ -1708,7 +1807,7 @@ export class SubagentTools extends Context.Service<
           const requested = await api.memo<string>(ASK_REQUESTED_MEMO, context);
 
           if (requested === undefined) {
-            const posted = await run(
+            const posted = await attempt(
               runner,
               operations
                 .askParent({
@@ -1767,7 +1866,7 @@ export class SubagentTools extends Context.Service<
           );
 
           if (requested === undefined) {
-            const posted = await run(
+            const posted = await attempt(
               runner,
               requester.askUser(userQuestionOf(args, caller, approvalId)).pipe(
                 Effect.as(Result.succeed<ApprovalRoute>("user")),
@@ -1817,6 +1916,7 @@ export class SubagentTools extends Context.Service<
             status,
             stop,
             reply,
+            queue,
             askParent,
             askUser,
             report,

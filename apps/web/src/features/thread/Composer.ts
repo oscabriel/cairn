@@ -133,6 +133,20 @@ import {
   withUnavailable,
   withUploaded,
 } from "./AttachmentTray.ts";
+import type { ComposerLook, FooterLayout } from "./ComposerFooter.ts";
+import {
+  collapsedPreview,
+  ComposerCollapseSetting,
+  composerLookOf,
+  ComposerWidths,
+  footerControlsClass,
+  footerLayoutOf,
+  isCollapsed,
+  isFolded,
+  modeItemContent,
+  moreMenu,
+  workspaceLabel,
+} from "./ComposerFooter.ts";
 import {
   appliedPick,
   CLOSED_MENU,
@@ -234,6 +248,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ChangedKeyboard: { open: Schema.Boolean },
   PressedPickerKey: { part: PickerPart },
   ChangedModeMenu: { open: Schema.Boolean, byKey: Schema.Boolean },
+  MeasuredWidth: { width: Schema.Finite },
+  ChangedCollapseSetting: { collapsed: Schema.Boolean },
+  LeftComposer: {},
+  PickedMoreModel: {},
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -306,6 +324,9 @@ export const ComposerModel = Schema.Struct({
   stashMenuOpen: Schema.Boolean,
   stashMenuByKey: Schema.Boolean,
   stashNote: Schema.Option(Schema.String),
+  width: Schema.Option(Schema.Finite),
+  collapseSetting: Schema.Boolean,
+  expanded: Schema.Boolean,
 });
 
 export type ComposerModel = typeof ComposerModel.Type;
@@ -1773,6 +1794,32 @@ const keyboardChanges = Subscription.make(
   )
 );
 
+const composerWidth = (scope: string) =>
+  Subscription.make("composer-width", scope, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const widths = yield* ComposerWidths;
+
+        return widths(held);
+      })
+    ).pipe(Stream.map((width) => ComposerMessage.MeasuredWidth({ width })))
+  );
+
+const collapseSetting = Subscription.make(
+  "composer-collapse",
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const setting = yield* ComposerCollapseSetting;
+
+      return setting.pipe(
+        Stream.map((collapsed) =>
+          ComposerMessage.ChangedCollapseSetting({ collapsed })
+        )
+      );
+    })
+  )
+);
+
 const pickerKeys = threadKeys<"composer", ComposerMessage>("composer", {
   "model-picker": () => ComposerMessage.PressedPickerKey({ part: "models" }),
   thinking: () => ComposerMessage.PressedPickerKey({ part: "thinking" }),
@@ -2145,26 +2192,68 @@ const modeMenu = (h: Html.H<ComposerMessage>, input: ModeMenuInput) => {
                       choice.mode === input.mode ? "true" : undefined
                     )
                     .class(menuItemClass(false), "items-start")
-                    .children(
-                      h.span
-                        .class("flex min-w-0 flex-1 flex-col gap-0.5")
-                        .children(
-                          h.span
-                            .class("text-ink-1", WEIGHT_MEDIUM)
-                            .children(modeWord(choice.mode)),
-                          h.span
-                            .attr("data-slot", "mode-description")
-                            .class("text-ink-3", TYPE.small)
-                            .children(modeDescription(choice.mode))
-                        ),
-                      choice.mode === input.mode && Icon(h, "Check", "small")
-                    )
+                    .children(modeItemContent(h, choice.mode, input.mode))
                 )
               )
           )
       ),
   });
 };
+
+const collapsedOf = (model: ComposerModel, menuOpen: boolean): boolean =>
+  isCollapsed({
+    setting: model.collapseSetting,
+    expanded: model.expanded,
+    holding:
+      menuOpen || model.modeMenuOpen || model.stashMenuOpen || model.dragging,
+  });
+
+const draftStatus = (
+  h: Html.H<ComposerMessage>,
+  model: ComposerModel,
+  look: ComposerLook,
+  placeholder: string
+) => [
+  Option.isSome(model.pendingSend) &&
+    !look.collapsed &&
+    waitingNote(h, model.attachments),
+  look.collapsed &&
+    collapsedPreview(h, {
+      draft: model.draft,
+      placeholder,
+      attachments: model.attachments.length,
+    }),
+];
+
+const leftComposer = ({ within }: { readonly within: boolean }) =>
+  within ? undefined : ComposerMessage.LeftComposer();
+
+interface ModeControlInput extends ModeMenuInput {
+  readonly layout: FooterLayout;
+  readonly choice: ModelChoice;
+  readonly workspaceLabel: string;
+}
+
+const modeControl = (h: Html.H<ComposerMessage>, input: ModeControlInput) =>
+  isFolded(input.layout, "mode")
+    ? moreMenu(h, {
+        scope: input.scope,
+        layout: input.layout,
+        model: input.choice.chosen,
+        modelFallback: input.choice.loaded
+          ? CHOOSE_MODEL_LABEL
+          : LOADING_MODELS_LABEL,
+        mode: input.mode,
+        modeChoices: modeChoicesOf(input.mode, input.modes),
+        workspaceLabel: input.workspaceLabel,
+        open: input.open,
+        byKey: input.byKey,
+        onOpenChange: (open) =>
+          ComposerMessage.ChangedModeMenu({ open, byKey: false }),
+        onPickModel: ComposerMessage.PickedMoreModel(),
+        onPickMode: (value) => ComposerMessage.PickedMode({ value }),
+      })
+    : modeMenu(h, input);
 
 export const ComposerNoDeps = ComposerDef.make({
   init: () => ({
@@ -2197,6 +2286,9 @@ export const ComposerNoDeps = ComposerDef.make({
     stashMenuOpen: false,
     stashMenuByKey: false,
     stashNote: Option.none(),
+    width: Option.none(),
+    collapseSetting: false,
+    expanded: false,
   }),
   update: {
     UpdatedDraft: ($, { text, caret }) =>
@@ -2223,7 +2315,8 @@ export const ComposerNoDeps = ComposerDef.make({
     RecalledHistory: handleRecall,
     LoadedDraft: handleLoadedDraft,
     ChangedDraftElsewhere: handleChangedElsewhere,
-    ChangedFocus: ($, { focused }) => $.evolve({ focused }),
+    ChangedFocus: ($, { focused }) =>
+      $.evolve({ focused, expanded: focused || $.model.expanded }),
     CameBackLive: handleCameBackLive,
     PastedText: handlePastedText,
     ArmedInlinePaste: ($, { start, end }) =>
@@ -2275,6 +2368,19 @@ export const ComposerNoDeps = ComposerDef.make({
       }),
     ChangedModeMenu: ($, { open, byKey }) =>
       $.evolve({ modeMenuOpen: open, modeMenuByKey: open && byKey }),
+    MeasuredWidth: ($, { width }) => $.evolve({ width: Option.some(width) }),
+    ChangedCollapseSetting: ($, { collapsed }) =>
+      $.evolve({ collapseSetting: collapsed }),
+    LeftComposer: ($) =>
+      $.model.expanded ? $.evolve({ expanded: false }) : $.model,
+    PickedMoreModel: ($) =>
+      $.evolve({
+        modeMenuOpen: false,
+        pickerRequest: {
+          count: $.model.pickerRequest.count + 1,
+          part: "models",
+        },
+      }),
   },
   subscriptions: ($) => {
     const scope = composerScope($.props.target);
@@ -2290,6 +2396,8 @@ export const ComposerNoDeps = ComposerDef.make({
       Option.isSome($.model.inlinePaste) && inlinePasteRelease,
       keyboardChanges,
       pickerKeys,
+      composerWidth(scope),
+      collapseSetting,
     ];
   },
   view: (h, model) => {
@@ -2327,12 +2435,25 @@ export const ComposerNoDeps = ComposerDef.make({
     const hasDraft = hasContent(model);
     const waiting = Option.isSome(model.pendingSend);
     const lengthNotice = lengthNoticeOf(model.draft.trim().length);
+    const layout = footerLayoutOf({
+      width: model.width,
+      showsFollowUps: working && hasDraft,
+      showsStash: model.stashed.length > 0,
+    });
+    const collapsed = collapsedOf(model, menuOpen);
+    const look = composerLookOf(collapsed);
 
     return h.form
-      .attrs({ "data-slot": "composer", "aria-label": "Composer" })
+      .attrs({
+        "data-slot": "composer",
+        "aria-label": "Composer",
+        "data-composer-scope": scope,
+        "data-collapsed": look.state,
+      })
       .class(
         classNames(
-          "relative flex flex-col gap-1 rounded-(--radius-large) bg-surface-raised p-2 shadow-(--elevation-2)",
+          "relative flex gap-1 rounded-(--radius-large) bg-surface-raised p-2 shadow-(--elevation-2)",
+          look.form,
           FOCUS_WITHIN_RING,
           model.dragging &&
             "outline-2 outline-offset-1 outline-dashed outline-stroke-focus"
@@ -2348,6 +2469,7 @@ export const ComposerNoDeps = ComposerDef.make({
       )
       .on("dragenter", ComposerMessage.EnteredDrag())
       .on("dragleave", ComposerMessage.LeftDrag())
+      .on("focusout", leftComposer)
       .children(
         model.dragging &&
           h.div
@@ -2366,15 +2488,17 @@ export const ComposerNoDeps = ComposerDef.make({
             highlightedRef: HighlightedItem,
             onPick: (index) => ComposerMessage.PickedMenuItem({ index }),
           }),
-        attachmentTray(h, model.attachments, {
-          brainId: h.props.brainId,
-          onRemove: (localId) =>
-            ComposerMessage.ClickedRemoveAttachment({ localId }),
-          onRetry: (localId) =>
-            ComposerMessage.ClickedRetryAttachment({ localId }),
-          onImageLoad: ComposerMessage.ShowedAttachmentImage(),
-        }),
-        waiting && waitingNote(h, model.attachments),
+        h.div.class(look.tray).children(
+          attachmentTray(h, model.attachments, {
+            brainId: h.props.brainId,
+            onRemove: (localId) =>
+              ComposerMessage.ClickedRemoveAttachment({ localId }),
+            onRetry: (localId) =>
+              ComposerMessage.ClickedRetryAttachment({ localId }),
+            onImageLoad: ComposerMessage.ShowedAttachmentImage(),
+          })
+        ),
+        draftStatus(h, model, look, h.props.placeholder),
         h.textarea
           .ref(MessageField)
           .attrs({
@@ -2391,11 +2515,7 @@ export const ComposerNoDeps = ComposerDef.make({
             placeholder: h.props.placeholder,
             rows: String(rowsFor(model.draft)),
           })
-          .class(
-            "field-sizing-content max-h-[40dvh] min-h-12 w-full resize-none overflow-y-auto bg-transparent px-2.5 pt-1.5 pb-1 text-ink-1 outline-none placeholder:text-ink-3",
-            TYPE.body,
-            TOUCH_INPUT_TEXT
-          )
+          .class(look.message, TYPE.body, TOUCH_INPUT_TEXT)
           .value(model.draft)
           .on("input", ({ value, selectionStart }) =>
             ComposerMessage.UpdatedDraft({
@@ -2445,9 +2565,13 @@ export const ComposerNoDeps = ComposerDef.make({
             { preventDefault: true }
           ),
         h.div
-          .class("flex items-center justify-between gap-2 px-1 pt-0.5")
+          .attrs({
+            "data-slot": "composer-footer",
+            "data-folded": layout.folded.join(" "),
+          })
+          .class(look.footer)
           .children(
-            h.div.class("flex min-w-0 flex-1 items-center gap-1").children(
+            h.div.class(footerControlsClass(look, layout)).children(
               attachButton(h, scope),
               ModelPickerNoDeps(h, {
                 key: `model:${scope}`,
@@ -2467,12 +2591,15 @@ export const ComposerNoDeps = ComposerDef.make({
                   Selected: ({ spec }) => ComposerMessage.PickedModel({ spec }),
                 },
               }),
-              modeMenu(h, {
+              modeControl(h, {
                 scope,
                 mode,
                 modes,
                 open: model.modeMenuOpen,
                 byKey: model.modeMenuByKey,
+                layout,
+                choice,
+                workspaceLabel: h.props.workspaceLabel,
               }),
               stashMenu(h, {
                 scope,
@@ -2484,16 +2611,7 @@ export const ComposerNoDeps = ComposerDef.make({
                   ComposerMessage.ChangedStashMenu({ open, byKey: false }),
                 onPick: (id) => ComposerMessage.PickedStash({ id }),
               }),
-              h.span
-                .attr("data-slot", "workspace-label")
-                .class(
-                  "hidden min-w-0 items-center gap-1 px-1.5 font-(family-name:--font-code) text-ink-3 sm:inline-flex",
-                  TYPE.micro
-                )
-                .children(
-                  Icon(h, "GitBranch", "small"),
-                  h.span.class("truncate").children(h.props.workspaceLabel)
-                )
+              workspaceLabel(h, layout, h.props.workspaceLabel)
             ),
             h.span
               .attr("id", hintId)
@@ -2516,7 +2634,7 @@ export const ComposerNoDeps = ComposerDef.make({
           h.p
             .attrs({ role: "status", "data-slot": "length-left" })
             .class(
-              "px-2 pt-1",
+              "w-full px-2 pt-1",
               lengthNotice.value.over ? "text-tone-failed" : "text-ink-3",
               TYPE.small
             )
@@ -2524,19 +2642,19 @@ export const ComposerNoDeps = ComposerDef.make({
         Option.isSome(model.stashNote) &&
           h.p
             .attrs({ role: "status", "data-slot": "stash-note" })
-            .class("px-2 pt-1 text-ink-2", TYPE.small)
+            .class("w-full px-2 pt-1 text-ink-2", TYPE.small)
             .children(model.stashNote.value),
         needsModel &&
           choice.loaded &&
           Option.isNone(model.error) &&
           h.p
             .attrs({ role: "status", "data-slot": "model-needed" })
-            .class("px-2 pt-1 text-ink-2", TYPE.small)
+            .class("w-full px-2 pt-1 text-ink-2", TYPE.small)
             .children(choice.neededText),
         Option.isSome(model.error) &&
           h.p
             .attr("role", "alert")
-            .class("px-2 pt-1 text-tone-failed", TYPE.small)
+            .class("w-full px-2 pt-1 text-tone-failed", TYPE.small)
             .children(model.error.value)
       );
   },

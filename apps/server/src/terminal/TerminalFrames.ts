@@ -40,9 +40,17 @@ export const TerminalResizeFrame = Schema.TaggedStruct("Resize", {
   rows: TerminalRows,
 });
 
+export const TerminalAckFrame = Schema.TaggedStruct("Ack", {
+  chars: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+
+export const TerminalPingFrame = Schema.TaggedStruct("Ping", {});
+
 export const TerminalClientFrame = Schema.Union([
   TerminalInputFrame,
   TerminalResizeFrame,
+  TerminalAckFrame,
+  TerminalPingFrame,
 ]);
 
 export type TerminalClientFrame = typeof TerminalClientFrame.Type;
@@ -79,9 +87,12 @@ export const TerminalOutput = Schema.TaggedStruct("Output", {
   data: Schema.String,
 });
 
+export const TerminalHeartbeat = Schema.TaggedStruct("Heartbeat", {});
+
 export const TerminalServerFrame = Schema.Union([
   TerminalAttached,
   TerminalOutput,
+  TerminalHeartbeat,
   TerminalExited,
   TerminalClosed,
 ]);

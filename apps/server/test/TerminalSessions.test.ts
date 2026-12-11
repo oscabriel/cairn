@@ -1,8 +1,13 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
-import { ArchiveThread, Thread } from "@cairn/domain/aggregates/Thread";
-import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import {
+  ArchiveThread,
+  RequestLaunch,
+  Thread,
+} from "@cairn/domain/aggregates/Thread";
+import { CurrentActor } from "@cairn/domain/Auth";
+import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { Workspace } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
@@ -10,6 +15,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   Cause,
   Deferred,
+  Duration,
   Effect,
   Logger,
   Option,
@@ -21,9 +27,14 @@ import type { Scope } from "effect";
 
 import { PairRequest } from "../src/auth/AuthGate.ts";
 import { peerToken } from "../src/auth/Tokens.ts";
+import { HeartbeatInterval } from "../src/routes/TranscriptRoutes.ts";
 import { TerminalServerFrame } from "../src/terminal/TerminalFrames.ts";
 import {
+  ATTACHMENT_BACKLOG_CHARS,
   loginShellOf,
+  TERMINAL_IDLE_TIMEOUT,
+  TerminalBacklogLimit,
+  TerminalIdleTimeout,
   TerminalShell,
   trimScrollback,
 } from "../src/terminal/TerminalSessions.ts";
@@ -45,6 +56,8 @@ const TERMINAL_LIMIT = testLimit(120_000);
 const QUICK_ANSWER = testLimit(10_000);
 
 const PEER_SECRET = "terminal-peer-secret-0123456789abcdef";
+
+const PEER_BRAIN = "brain-terminal-peer";
 
 const Ticket = Schema.Struct({ ticket: Schema.String });
 
@@ -69,8 +82,23 @@ interface TerminalSocket {
   readonly closed: Deferred.Deferred<Closed>;
   readonly type: (data: string) => Effect.Effect<void>;
   readonly resize: (cols: number, rows: number) => Effect.Effect<void>;
+  readonly ping: Effect.Effect<void>;
   readonly close: Effect.Effect<void>;
 }
+
+type Acknowledging = "acknowledges" | "never acknowledges";
+
+interface Settings {
+  readonly idleTimeout: Duration.Duration;
+  readonly heartbeat: Duration.Duration;
+  readonly backlog: number;
+}
+
+const SETTINGS: Settings = {
+  idleTimeout: TERMINAL_IDLE_TIMEOUT,
+  heartbeat: Duration.hours(1),
+  backlog: ATTACHMENT_BACKLOG_CHARS,
+};
 
 interface World {
   readonly brain: Brain;
@@ -81,7 +109,8 @@ interface World {
 }
 
 const openTerminal = (
-  url: string
+  url: string,
+  acknowledging: Acknowledging = "acknowledges"
 ): Effect.Effect<TerminalSocket, never, Scope.Scope> =>
   Effect.gen(function* () {
     const frames = yield* Queue.unbounded<TerminalServerFrame>();
@@ -95,9 +124,15 @@ const openTerminal = (
     );
     const opened = yield* Effect.callback<boolean>((resume) => {
       socket.addEventListener("message", (event) => {
-        Option.map(decodeFrame(String(event.data)), (frame) =>
-          Queue.offerUnsafe(frames, frame)
-        );
+        Option.map(decodeFrame(String(event.data)), (frame) => {
+          if (frame._tag === "Output" && acknowledging === "acknowledges") {
+            socket.send(
+              JSON.stringify({ _tag: "Ack", chars: frame.data.length })
+            );
+          }
+
+          return Queue.offerUnsafe(frames, frame);
+        });
       });
       socket.addEventListener("close", (event) => {
         Deferred.doneUnsafe(
@@ -127,6 +162,7 @@ const openTerminal = (
       type: (data: string) => sendFrame({ _tag: "Input", data }),
       resize: (cols: number, rows: number) =>
         sendFrame({ _tag: "Resize", cols, rows }),
+      ping: sendFrame({ _tag: "Ping" }),
       close: Effect.sync(() => {
         socket.close();
       }),
@@ -185,14 +221,19 @@ const terminalAs = Effect.fnUntraced(function* (
   world: World,
   threadId: ThreadId,
   terminalId: number,
-  size = ""
+  size = "",
+  acknowledging: Acknowledging = "acknowledges"
 ) {
   const ticket = yield* ticketOf(world.brain, world.token);
 
   return yield* openTerminal(
-    terminalPath(world.brain, threadId, terminalId, `ticket=${ticket}${size}`)
+    terminalPath(world.brain, threadId, terminalId, `ticket=${ticket}${size}`),
+    acknowledging
   );
 });
+
+const awaitAttached = (socket: TerminalSocket) =>
+  framesUntil(socket, "the attached frame", (frames) => frames.length > 0);
 
 const threadOf = (detail: ThreadDetail | null) =>
   detail !== null && detail.thread._tag === "Thread"
@@ -267,13 +308,17 @@ const eventsIn = (logs: ReadonlyArray<string>): ReadonlyArray<string> =>
 
 const withWorld = <A, E>(
   prefix: string,
-  use: (world: World) => Effect.Effect<A, E, Scope.Scope>
+  use: (world: World) => Effect.Effect<A, E, Scope.Scope>,
+  settings: Settings = SETTINGS
 ) =>
   Effect.gen(function* () {
     const dir = yield* tempDir(prefix);
     const logs: Array<string> = [];
     const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") }).pipe(
       Effect.provideService(TerminalShell, { file: "/bin/sh", args: [] }),
+      Effect.provideService(TerminalIdleTimeout, settings.idleTimeout),
+      Effect.provideService(TerminalBacklogLimit, settings.backlog),
+      Effect.provideService(HeartbeatInterval, settings.heartbeat),
       Effect.provideService(
         Logger.CurrentLoggers,
         new Set([captureLogs(logs)])
@@ -441,7 +486,7 @@ describe("terminal sessions", () => {
             last: { _tag: "Closed", reason: "archived" },
             closed: { code: 1000, reason: "archived" },
             reopened: 409,
-            events: ["terminal_opened", "terminal_closed"],
+            events: ["terminal_opened", "terminal_closed", "terminal_refused"],
           });
         })
       ),
@@ -462,7 +507,7 @@ describe("terminal sessions", () => {
             code: code.code,
             label: "Peer",
             peer: {
-              brainId: "brain-terminal-peer",
+              brainId: PEER_BRAIN,
               name: "Peer",
               baseUrl: "http://127.0.0.1:9",
               secret: PEER_SECRET,
@@ -471,9 +516,52 @@ describe("terminal sessions", () => {
 
           yield* world.brain.server.authGate.pair(request, Option.none());
 
+          const sent = ThreadId.make("t-terminal-sent-by-peer");
+          const sentOrigin = yield* world.brain.access.run(
+            Effect.gen(function* () {
+              const threads = yield* Thread;
+
+              yield* threads
+                .send(
+                  new RequestLaunch({
+                    threadId: sent,
+                    projectId: ProjectId.make("p-terminal-main"),
+                    lineage: Option.some({
+                      parentThreadId: world.threadId,
+                      rootThreadId: world.threadId,
+                      relation: "subagent",
+                    }),
+                    launch: {
+                      title: Option.none(),
+                      model: Option.none(),
+                      workspace: projectCheckout,
+                      modeCeiling: "full-access",
+                      permissions: { mode: "full-access", allow: [] },
+                      budget: NO_LIMIT_BUDGET,
+                    },
+                    initialPrompt: Option.none(),
+                    doneWhen: Option.none(),
+                  })
+                )
+                .pipe(
+                  Effect.provideService(CurrentActor, {
+                    _tag: "PeerBrain",
+                    brainId: BrainId.make(PEER_BRAIN),
+                  })
+                );
+
+              const state = yield* threads.get(sent);
+
+              return state._tag === "Thread" ? state.origin : Option.none();
+            })
+          );
           const peerTicket = yield* ticketOf(
             world.brain,
-            peerToken("brain-terminal-peer", PEER_SECRET)
+            peerToken(PEER_BRAIN, PEER_SECRET)
+          );
+          const peerOwnTicket = yield* ticketOf(
+            world.brain,
+            peerToken(PEER_BRAIN, PEER_SECRET)
           );
           const fresh = yield* ticketOf(world.brain, world.token);
 
@@ -483,6 +571,10 @@ describe("terminal sessions", () => {
             forged: yield* handshake(url("ticket=forged")),
             spent: yield* handshake(url(`ticket=${spent}`)),
             peer: yield* handshake(url(`ticket=${peerTicket}`)),
+            sentOrigin,
+            peerOwnThread: yield* handshake(
+              terminalPath(world.brain, sent, 1, `ticket=${peerOwnTicket}`)
+            ),
             outOfRange: yield* handshake(url(`ticket=${fresh}`, 9)),
             events: eventsIn(world.logs),
           }).toStrictEqual({
@@ -491,6 +583,8 @@ describe("terminal sessions", () => {
             forged: 401,
             spent: 401,
             peer: 403,
+            sentOrigin: Option.some(PEER_BRAIN),
+            peerOwnThread: 403,
             outOfRange: 404,
             events: ["terminal_opened"],
           });
@@ -531,6 +625,135 @@ describe("terminal sessions", () => {
             printed: false,
           });
         })
+      ),
+    TERMINAL_LIMIT
+  );
+
+  it.live(
+    "ends a terminal that no socket has held for the idle timeout",
+    () =>
+      withWorld(
+        "cairn-terminal-idle-",
+        (world) =>
+          Effect.gen(function* () {
+            const first = yield* terminalAs(world, world.threadId, 1);
+
+            yield* first.type("printf 'mark%s\\n' er\r");
+            yield* printed(first, "the marker printed", "marker");
+            yield* first.close;
+            yield* Deferred.await(first.closed);
+
+            const events = yield* eventually(
+              "the idle terminal to close",
+              Effect.sync(() => eventsIn(world.logs)),
+              (seen) => seen.includes("terminal_closed"),
+              QUICK_ANSWER
+            );
+            const again = yield* terminalAs(world, world.threadId, 1);
+            const replayed = yield* awaitAttached(again);
+
+            expect({
+              events,
+              idle: world.logs.some(
+                (line) =>
+                  line.includes('"event":"terminal_closed"') &&
+                  line.includes('"reason":"idle"')
+              ),
+              replayed: textOf(replayed).includes("marker"),
+              opened: eventsIn(world.logs),
+            }).toStrictEqual({
+              events: ["terminal_opened", "terminal_closed"],
+              idle: true,
+              replayed: false,
+              opened: ["terminal_opened", "terminal_closed", "terminal_opened"],
+            });
+          }),
+        { ...SETTINGS, idleTimeout: Duration.millis(300) }
+      ),
+    TERMINAL_LIMIT
+  );
+
+  it.live(
+    "closes a socket that stops acknowledging output and keeps the one that acknowledges it",
+    () =>
+      withWorld(
+        "cairn-terminal-backlog-",
+        (world) =>
+          Effect.gen(function* () {
+            const reader = yield* terminalAs(world, world.threadId, 1);
+
+            yield* awaitAttached(reader);
+
+            const stalled = yield* terminalAs(
+              world,
+              world.threadId,
+              1,
+              "",
+              "never acknowledges"
+            );
+
+            yield* awaitAttached(stalled);
+            yield* reader.type(
+              "for i in 1 2 3 4 5; do head -c 40000 /dev/zero | tr '\\0' a; printf '\\n'; sleep 1; done; printf 'fin%s\\n' ished\r"
+            );
+
+            const stalledClosed = yield* Deferred.await(stalled.closed);
+
+            yield* printed(reader, "the last burst", "finished");
+
+            expect({
+              stalledClosed,
+              readerOpen: yield* Deferred.isDone(reader.closed),
+            }).toStrictEqual({
+              stalledClosed: { code: 4408, reason: "lagging" },
+              readerOpen: false,
+            });
+          }),
+        { ...SETTINGS, backlog: 96 * 1024 }
+      ),
+    TERMINAL_LIMIT
+  );
+
+  it.live(
+    "answers a ping with a heartbeat",
+    () =>
+      withWorld("cairn-terminal-ping-", (world) =>
+        Effect.gen(function* () {
+          const socket = yield* terminalAs(world, world.threadId, 1);
+
+          yield* awaitAttached(socket);
+          yield* socket.ping;
+
+          const frames = yield* framesUntil(socket, "the heartbeat", (seen) =>
+            seen.some((frame) => frame._tag === "Heartbeat")
+          );
+
+          expect(
+            frames.filter((frame) => frame._tag === "Heartbeat")
+          ).toStrictEqual([{ _tag: "Heartbeat" }]);
+        })
+      ),
+    TERMINAL_LIMIT
+  );
+
+  it.live(
+    "sends a heartbeat while the shell is quiet",
+    () =>
+      withWorld(
+        "cairn-terminal-heartbeat-",
+        (world) =>
+          Effect.gen(function* () {
+            const socket = yield* terminalAs(world, world.threadId, 1);
+            const frames = yield* framesUntil(
+              socket,
+              "two heartbeats",
+              (seen) =>
+                seen.filter((frame) => frame._tag === "Heartbeat").length >= 2
+            );
+
+            expect(frames[0]?._tag).toBe("Attached");
+          }),
+        { ...SETTINGS, heartbeat: Duration.millis(200) }
       ),
     TERMINAL_LIMIT
   );

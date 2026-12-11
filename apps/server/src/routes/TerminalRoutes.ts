@@ -1,5 +1,6 @@
 import { ThreadId } from "@cairn/domain/Ids";
-import { Effect, Option, Schema, Stream } from "effect";
+import { Effect, Match, Option, Schema, Stream } from "effect";
+import type { Duration } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { Socket } from "effect/socket";
 
@@ -29,7 +30,7 @@ import {
 } from "./Http.ts";
 import type { Request, Response, Route, RouteEffect } from "./Http.ts";
 import { guardThreadWith } from "./ThreadAccess.ts";
-import { decodePathSegment } from "./TranscriptRoutes.ts";
+import { decodePathSegment, HeartbeatInterval } from "./TranscriptRoutes.ts";
 
 export const TERMINAL_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/terminals\/(?<terminalId>\d+)$/u;
@@ -84,15 +85,26 @@ export const openRefused = (error: TerminalOpenError): Response => {
 const closeReasonOf = (end: TerminalEnd): string =>
   end._tag === "Exited" ? "exited" : end.reason;
 
+const HEARTBEAT: TerminalServerFrame = { _tag: "Heartbeat" };
+
 const serve = Effect.fnUntraced(function* (
   socket: Socket.Socket,
   attachment: TerminalAttachment,
-  revoked: Effect.Effect<void>
+  revoked: Effect.Effect<void>,
+  heartbeatEvery: Duration.Duration
 ) {
   const pull = yield* Socket.readerString(socket);
   const writer = yield* socket.writer;
   const send = (frame: TerminalServerFrame) =>
     writer.write(encodeServerFrame(frame));
+  const answer = (frame: TerminalClientFrame) =>
+    Match.valueTags(frame, {
+      Input: (input) => attachment.write(input.data),
+      Resize: (resize) =>
+        attachment.resize({ cols: resize.cols, rows: resize.rows }),
+      Ack: (ack) => attachment.acknowledge(ack.chars),
+      Ping: () => send(HEARTBEAT),
+    });
 
   yield* send({
     _tag: "Attached",
@@ -130,10 +142,7 @@ const serve = Effect.fnUntraced(function* (
         (text) =>
           Option.match(decodeClientFrame(text), {
             onNone: () => Effect.void,
-            onSome: (frame) =>
-              frame._tag === "Input"
-                ? attachment.write(frame.data)
-                : attachment.resize({ cols: frame.cols, rows: frame.rows }),
+            onSome: answer,
           }),
         { discard: true }
       )
@@ -147,13 +156,16 @@ const serve = Effect.fnUntraced(function* (
     )
   );
 
-  yield* Effect.raceAll([pump, drain, cut]);
+  const beats = Effect.forever(Effect.delay(send(HEARTBEAT), heartbeatEvery));
+
+  yield* Effect.raceAllFirst([pump, drain, cut, beats]);
 }, Effect.scoped);
 
 export const makeTerminalRoutes = Effect.gen(function* () {
   const gate = yield* AuthGate;
   const access = yield* DomainAccess;
   const sessions = yield* TerminalSessions;
+  const heartbeatEvery = yield* HeartbeatInterval;
 
   const guardThread = guardThreadWith(access);
 
@@ -208,10 +220,11 @@ export const makeTerminalRoutes = Effect.gen(function* () {
                 yield* serve(
                   socket,
                   attachment,
-                  gate.awaitRevoked(actor.value)
+                  gate.awaitRevoked(actor.value),
+                  heartbeatEvery
                 ).pipe(
-                  Effect.catchCause(() =>
-                    Effect.logDebug("a terminal socket closed").pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logDebug("a terminal socket closed", cause).pipe(
                       Effect.annotateLogs({ threadId, terminalId })
                     )
                   ),

@@ -10,7 +10,6 @@ import {
   Stream,
 } from "effect";
 import type { Cause, Scope } from "effect";
-import { spawn } from "node-pty";
 
 import type { TerminalSize } from "./TerminalFrames.ts";
 
@@ -19,6 +18,7 @@ export const HANGUP_GRACE = Duration.seconds(2);
 export const KILL_GRACE = Duration.seconds(1);
 
 export const TerminalHostOperation = Schema.Literals([
+  "load",
   "spawn",
   "write",
   "resize",
@@ -62,17 +62,33 @@ export class TerminalHost extends Context.Service<
     ): Effect.Effect<PtyProcess, TerminalHostError, Scope.Scope>;
   }
 >()("cairn/server/terminal/TerminalHost") {
-  static readonly layer = Layer.succeed(
+  static readonly layer = Layer.effect(
     TerminalHost,
-    TerminalHost.of({
-      spawn: Effect.fn("TerminalHost.spawn")(function* (options: PtySpawn) {
+    Effect.gen(function* () {
+      const nodePty = yield* Effect.cached(
+        Effect.tryPromise({
+          try: async () => await import("node-pty"),
+          catch: (cause) =>
+            new TerminalHostError({
+              message:
+                "Loading node-pty's native module failed, so this brain cannot run terminals. Build it on the brain's host with pnpm rebuild node-pty, then restart the brain.",
+              operation: "load",
+              cause,
+            }),
+        })
+      );
+
+      const spawn = Effect.fn("TerminalHost.spawn")(function* (
+        options: PtySpawn
+      ) {
+        const { spawn: spawnPty } = yield* nodePty;
         const output = yield* Queue.unbounded<string, Cause.Done>();
         const exited = yield* Deferred.make<PtyExit>();
 
         const pty = yield* Effect.acquireRelease(
           Effect.try({
             try: () => {
-              const started = spawn(options.file, [...options.args], {
+              const started = spawnPty(options.file, [...options.args], {
                 name: "xterm-256color",
                 cols: options.size.cols,
                 rows: options.size.rows,
@@ -168,7 +184,9 @@ export class TerminalHost extends Context.Service<
           write,
           resize,
         } satisfies PtyProcess;
-      }),
+      });
+
+      return TerminalHost.of({ spawn });
     })
   );
 }

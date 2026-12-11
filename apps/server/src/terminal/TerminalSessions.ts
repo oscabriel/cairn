@@ -37,7 +37,12 @@ export const MAX_TERMINAL_SESSIONS = 32;
 
 export const SCROLLBACK_MAX_CHARS = 512 * 1024;
 
-export const ATTACHMENT_BACKLOG = 4096;
+export const ATTACHMENT_BACKLOG_CHARS = 4 * 1024 * 1024;
+
+export class TerminalBacklogLimit extends Context.Reference<number>(
+  "cairn/server/terminal/TerminalSessions/TerminalBacklogLimit",
+  { defaultValue: () => ATTACHMENT_BACKLOG_CHARS }
+) {}
 
 export const TERMINAL_IDLE_TIMEOUT = Duration.minutes(30);
 
@@ -104,6 +109,12 @@ export interface TerminalAttachment {
   readonly end: Effect.Effect<Option.Option<TerminalEnd>>;
   write(data: string): Effect.Effect<void>;
   resize(size: TerminalSize): Effect.Effect<void>;
+  acknowledge(chars: number): Effect.Effect<void>;
+}
+
+interface Listener {
+  readonly queue: Queue.Queue<string, Cause.Done>;
+  unacknowledged: number;
 }
 
 interface Session {
@@ -112,7 +123,7 @@ interface Session {
   readonly pty: PtyProcess;
   readonly scope: Scope.Closeable;
   readonly ended: Deferred.Deferred<TerminalEnd>;
-  readonly listeners: Set<Queue.Queue<string, Cause.Done>>;
+  readonly listeners: Set<Listener>;
   readonly scrollback: Array<string>;
   scrollbackChars: number;
   size: TerminalSize;
@@ -174,6 +185,7 @@ export class TerminalSessions extends Context.Service<
       const access = yield* DomainAccess;
       const folders = yield* ThreadFolders;
       const idleTimeout = yield* TerminalIdleTimeout;
+      const backlogLimit = yield* TerminalBacklogLimit;
       const shell = yield* TerminalShell;
       const layerScope = yield* Effect.scope;
       const opening = yield* Semaphore.make(1);
@@ -225,7 +237,7 @@ export class TerminalSessions extends Context.Service<
           forget(session);
 
           for (const listener of session.listeners) {
-            Queue.endUnsafe(listener);
+            Queue.endUnsafe(listener.queue);
           }
 
           session.listeners.clear();
@@ -269,9 +281,13 @@ export class TerminalSessions extends Context.Service<
           );
 
           for (const listener of session.listeners) {
-            if (!Queue.offerUnsafe(listener, chunk)) {
-              Queue.endUnsafe(listener);
+            listener.unacknowledged += chunk.length;
+
+            if (listener.unacknowledged > backlogLimit) {
+              Queue.endUnsafe(listener.queue);
               session.listeners.delete(listener);
+            } else {
+              Queue.offerUnsafe(listener.queue, chunk);
             }
           }
         });
@@ -370,9 +386,24 @@ export class TerminalSessions extends Context.Service<
           })
           .pipe(
             Scope.provide(scope),
-            Effect.tapError(() => Scope.close(scope, Exit.void)),
-            Effect.mapError((error) =>
-              refusal(threadId, terminalId, "ShellFailed", error.message)
+            Effect.tapError((failure) =>
+              Scope.close(scope, Exit.void).pipe(
+                Effect.andThen(
+                  Effect.logWarning(
+                    "could not start a terminal's shell",
+                    failure
+                  )
+                ),
+                Effect.annotateLogs({
+                  event: "terminal_refused",
+                  threadId,
+                  terminalId,
+                  reason: "ShellFailed",
+                })
+              )
+            ),
+            Effect.mapError((failure) =>
+              refusal(threadId, terminalId, "ShellFailed", failure.message)
             )
           );
         const session: Session = {
@@ -392,18 +423,19 @@ export class TerminalSessions extends Context.Service<
         held.set(terminalId, session);
         sessions.set(threadId, held);
 
-        yield* pty.output.pipe(
-          Stream.runForEach((chunk) => record(session, chunk)),
-          Effect.andThen(pty.exit),
-          Effect.flatMap((exit) =>
-            finish(session, {
-              _tag: "Exited",
-              exitCode: exit.exitCode,
-              signal: exit.signal,
-            })
-          ),
-          Effect.forkIn(scope)
-        );
+        yield* Effect.gen(function* () {
+          yield* Stream.runForEach(pty.output, (chunk) =>
+            record(session, chunk)
+          );
+
+          const exit = yield* pty.exit;
+
+          yield* finish(session, {
+            _tag: "Exited",
+            exitCode: exit.exitCode,
+            signal: exit.signal,
+          });
+        }).pipe(Effect.forkIn(scope));
         yield* watchArchive(session).pipe(Effect.forkIn(scope));
 
         yield* Effect.logInfo("opened a terminal").pipe(
@@ -431,23 +463,21 @@ export class TerminalSessions extends Context.Service<
           return;
         }
 
-        yield* session.pty.resize(size).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              session.size = size;
+        yield* Effect.gen(function* () {
+          yield* session.pty.resize(size);
+
+          session.size = size;
+
+          yield* Effect.logInfo("resized a terminal").pipe(
+            Effect.annotateLogs({
+              event: "terminal_resized",
+              threadId: session.threadId,
+              terminalId: session.terminalId,
+              cols: size.cols,
+              rows: size.rows,
             })
-          ),
-          Effect.andThen(
-            Effect.logInfo("resized a terminal").pipe(
-              Effect.annotateLogs({
-                event: "terminal_resized",
-                threadId: session.threadId,
-                terminalId: session.terminalId,
-                cols: size.cols,
-                rows: size.rows,
-              })
-            )
-          ),
+          );
+        }).pipe(
           Effect.catchTag("TerminalHostError", (failure) =>
             Effect.logWarning("could not resize a terminal").pipe(
               Effect.annotateLogs({
@@ -481,16 +511,17 @@ export class TerminalSessions extends Context.Service<
             );
 
       const join = Effect.fnUntraced(function* (session: Session) {
-        const listener = yield* Queue.bounded<string, Cause.Done>(
-          ATTACHMENT_BACKLOG
-        );
+        const listener: Listener = {
+          queue: yield* Queue.unbounded<string, Cause.Done>(),
+          unacknowledged: 0,
+        };
         const scrollback = yield* Effect.acquireRelease(
           Effect.gen(function* () {
             yield* disarmIdle(session);
 
             return yield* Effect.sync(() => {
               if (Deferred.isDoneUnsafe(session.ended)) {
-                Queue.endUnsafe(listener);
+                Queue.endUnsafe(listener.queue);
               } else {
                 session.listeners.add(listener);
               }
@@ -508,7 +539,7 @@ export class TerminalSessions extends Context.Service<
           terminalId: session.terminalId,
           size: session.size,
           scrollback,
-          output: Stream.fromQueue(listener),
+          output: Stream.fromQueue(listener.queue),
           end: Effect.gen(function* () {
             return (yield* Deferred.isDone(session.ended))
               ? Option.some(yield* Deferred.await(session.ended))
@@ -516,47 +547,71 @@ export class TerminalSessions extends Context.Service<
           }),
           write: (data: string) => write(session, data),
           resize: (size: TerminalSize) => resize(session, size),
+          acknowledge: (chars: number) =>
+            Effect.sync(() => {
+              listener.unacknowledged = Math.max(
+                0,
+                listener.unacknowledged - chars
+              );
+            }),
         } satisfies TerminalAttachment;
       });
 
-      const attach = Effect.fn("TerminalSessions.attach")(function* (
-        threadId: ThreadId,
-        terminalId: TerminalId,
-        size: Option.Option<TerminalSize>
-      ) {
-        const state = yield* threadStateOf(threadId);
+      const attach = Effect.fn("TerminalSessions.attach")(
+        function* (
+          threadId: ThreadId,
+          terminalId: TerminalId,
+          size: Option.Option<TerminalSize>
+        ) {
+          const state = yield* threadStateOf(threadId);
 
-        if (Option.isNone(state) || state.value._tag !== "Thread") {
-          return yield* refusal(
-            threadId,
-            terminalId,
-            "ThreadMissing",
-            `Opening terminal ${String(terminalId)} refused: thread ${threadId} does not exist on this brain.`
+          if (Option.isNone(state) || state.value._tag !== "Thread") {
+            return yield* refusal(
+              threadId,
+              terminalId,
+              "ThreadMissing",
+              `Opening terminal ${String(terminalId)} refused: thread ${threadId} does not exist on this brain.`
+            );
+          }
+
+          if (state.value.archived) {
+            return yield* refusal(
+              threadId,
+              terminalId,
+              "ThreadArchived",
+              `Opening terminal ${String(terminalId)} refused: thread ${threadId} is archived. Unarchive it to open a terminal.`
+            );
+          }
+
+          const session = yield* opening.withPermits(1)(
+            Option.match(live(threadId, terminalId), {
+              onNone: () => open(threadId, terminalId, size),
+              onSome: (found) =>
+                Option.match(size, {
+                  onNone: () => Effect.succeed(found),
+                  onSome: (wanted) => Effect.as(resize(found, wanted), found),
+                }),
+            })
           );
-        }
 
-        if (state.value.archived) {
-          return yield* refusal(
-            threadId,
-            terminalId,
-            "ThreadArchived",
-            `Opening terminal ${String(terminalId)} refused: thread ${threadId} is archived. Unarchive it to open a terminal.`
-          );
-        }
-
-        const session = yield* opening.withPermits(1)(
-          Option.match(live(threadId, terminalId), {
-            onNone: () => open(threadId, terminalId, size),
-            onSome: (found) =>
-              Option.match(size, {
-                onNone: () => Effect.succeed(found),
-                onSome: (wanted) => Effect.as(resize(found, wanted), found),
-              }),
-          })
-        );
-
-        return yield* join(session);
-      });
+          return yield* join(session);
+        },
+        (effect, threadId, terminalId) =>
+          effect.pipe(
+            Effect.tapError((refused) =>
+              refused.reason === "ShellFailed"
+                ? Effect.void
+                : Effect.logInfo("refused a terminal").pipe(
+                    Effect.annotateLogs({
+                      event: "terminal_refused",
+                      threadId,
+                      terminalId,
+                      reason: refused.reason,
+                    })
+                  )
+            )
+          )
+      );
 
       yield* Effect.addFinalizer(() =>
         Effect.forEach(

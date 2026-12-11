@@ -71,6 +71,7 @@ const panelProps: SidePanelProps = {
   initial: "work",
   keys: "page",
   escapeHeld: false,
+  hasComposer: true,
 };
 
 const fileAt = (path: string, line: Option.Option<number> = Option.none()) =>

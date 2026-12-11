@@ -1866,6 +1866,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                 initial: props.panel,
                 keys: panelKeysOf(props),
                 escapeHeld: escapes(model),
+                hasComposer: hasComposer(thread),
               },
               onEmit: {
                 Changed: ({ maximised, panel }) =>

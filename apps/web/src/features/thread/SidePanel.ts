@@ -40,6 +40,7 @@ export const SidePanelProps = Schema.Struct({
   initial: ShownPanel,
   keys: PanelKeys,
   escapeHeld: Schema.Boolean,
+  hasComposer: Schema.Boolean,
 });
 
 export type SidePanelProps = typeof SidePanelProps.Type;
@@ -575,7 +576,12 @@ const tabBody = (
     Changes: ({ focus }) =>
       ChangesPanelNoDeps(h, {
         key: props.threadId,
-        props: { brainId: props.brainId, threadId: props.threadId, focus },
+        props: {
+          brainId: props.brainId,
+          threadId: props.threadId,
+          focus,
+          hasComposer: props.hasComposer,
+        },
       }),
   });
 

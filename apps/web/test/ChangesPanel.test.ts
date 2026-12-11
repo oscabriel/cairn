@@ -5,6 +5,7 @@ import { Component, Query } from "effect/ui";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import { ComposerInbox, PutInComposer } from "../src/domain/ComposerInbox.ts";
 import {
   ChangesPanelNoDeps,
   rangeOfScope,
@@ -209,6 +210,7 @@ const brainLayer = Effect.fn("ChangesPanel.brainLayer")(function* (
   attic.routes.push(changesRoute(attic.token, changes));
 
   return Layer.mergeAll(
+    PutInComposer.layer.pipe(Layer.provide(ComposerInbox.layer)),
     ChangesQuery.layer,
     FilePatchQuery.layer,
     ReviewQuery.layer,
@@ -357,6 +359,7 @@ describe("the changes panel", () => {
               brainId: BRAIN_A,
               threadId: THREAD,
               focus: Option.none(),
+              hasComposer: true,
             });
 
             yield* play
@@ -422,6 +425,7 @@ describe("the changes panel", () => {
               brainId: BRAIN_A,
               threadId: THREAD,
               focus: Option.none(),
+              hasComposer: true,
             });
 
             yield* play
@@ -497,6 +501,7 @@ describe("the changes panel", () => {
               brainId: BRAIN_A,
               threadId: THREAD,
               focus: Option.none(),
+              hasComposer: true,
             });
 
             yield* play
@@ -585,6 +590,7 @@ describe("opening the changes panel", () => {
         initial: "work",
         keys: "page",
         escapeHeld: false,
+        hasComposer: true,
       });
       const toggle = SidePanelMessage.GotRequest({
         request: PanelRequest.Toggle({

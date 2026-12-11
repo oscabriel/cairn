@@ -7,6 +7,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import type { DiffLayout } from "../src/domain/ClientSettings.ts";
+import { ComposerInbox, PutInComposer } from "../src/domain/ComposerInbox.ts";
 import {
   ChangesRoom,
   DiffLayoutSetting,
@@ -185,6 +186,7 @@ const brainLayer = Effect.fn("ReviewScopes.brainLayer")(function* (
   attic.routes.push(reviewRoute(attic.token, review));
 
   return Layer.mergeAll(
+    PutInComposer.layer.pipe(Layer.provide(ComposerInbox.layer)),
     ChangesQuery.layer,
     FilePatchQuery.layer,
     ReviewQuery.layer,
@@ -381,6 +383,7 @@ describe("the changes panel's branch and commit scopes", () => {
               brainId: BRAIN_A,
               threadId: THREAD,
               focus: Option.none(),
+              hasComposer: true,
             });
 
             seen.length = 0;
@@ -461,6 +464,7 @@ describe("the changes panel's branch and commit scopes", () => {
               brainId: BRAIN_A,
               threadId: THREAD,
               focus: Option.none(),
+              hasComposer: true,
             });
 
             seen.length = 0;
@@ -531,6 +535,7 @@ describe("the changes panel's branch and commit scopes", () => {
               brainId: BRAIN_A,
               threadId: THREAD,
               focus: Option.none(),
+              hasComposer: true,
             });
 
             yield* play.change(scopePicker, "branch");
@@ -575,6 +580,7 @@ describe("the changes panel's branch and commit scopes", () => {
               brainId: BRAIN_A,
               threadId: THREAD,
               focus: Option.none(),
+              hasComposer: true,
             });
 
             yield* play.change(scopePicker, "branch");

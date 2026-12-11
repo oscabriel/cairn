@@ -8,6 +8,11 @@ import { Html } from "effect/ui/html";
 
 import { DiffLayout } from "../../../domain/ClientSettings.ts";
 import {
+  PutInComposer,
+  threadComposerScope,
+} from "../../../domain/ComposerInbox.ts";
+import { buttonClass } from "../../../kit/Button.ts";
+import {
   classNames,
   FOCUS_RING,
   FOCUS_RING_INSET,
@@ -46,6 +51,14 @@ import {
   DiffLayoutSetting,
   shownLayout,
 } from "./ChangesLayout.ts";
+import {
+  CommentDraft,
+  commentId,
+  DiffComment,
+  reviewInsert,
+  withComment,
+  withoutComment,
+} from "./DiffComments.ts";
 import { diffTreeOf, diffTreeRows, statOf, totalStatOf } from "./DiffTree.ts";
 import type { DiffStat, DiffTreeNode } from "./DiffTree.ts";
 import { changesFailureText, DiffView } from "./DiffView.ts";
@@ -67,6 +80,7 @@ export const ChangesPanelProps = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
   focus: Schema.Option(ChangesFocus),
+  hasComposer: Schema.Boolean,
 });
 
 export type ChangesPanelProps = typeof ChangesPanelProps.Type;
@@ -84,6 +98,7 @@ export const ChangesPanelModel = Schema.Struct({
   layout: DiffLayout,
   roomy: Schema.Boolean,
   seenRun: Schema.Option(CheckpointTurn),
+  comments: Schema.Array(DiffComment),
 });
 
 export type ChangesPanelModel = typeof ChangesPanelModel.Type;
@@ -101,6 +116,13 @@ export const ChangesPanelMessage = UiSchema.TaggedEnum({
   RevealedGenerated: { path: Schema.String },
   ChangedLayout: { layout: DiffLayout },
   MeasuredRoom: { roomy: Schema.Boolean },
+  Commented: {
+    path: Schema.String,
+    listing: Schema.String,
+    draft: CommentDraft,
+  },
+  RemovedComment: { id: Schema.String },
+  ClickedSendComments: {},
 });
 
 export type ChangesPanelMessage = typeof ChangesPanelMessage.Type;
@@ -788,6 +810,20 @@ const fileBody = (
       source: listing.source,
       path: entry.path,
       layout: shownLayout(model.layout, model.roomy),
+      commentable: props.hasComposer,
+      comments: model.comments.filter(
+        (comment) =>
+          comment.path === entry.path && comment.listing === listing.key
+      ),
+    },
+    onEmit: {
+      Commented: ({ draft }) =>
+        ChangesPanelMessage.Commented({
+          path: entry.path,
+          listing: listing.key,
+          draft,
+        }),
+      Removed: ({ id }) => ChangesPanelMessage.RemovedComment({ id }),
     },
   });
 };
@@ -1084,6 +1120,71 @@ const commitsView = (h: H, list: CommitList) => {
   );
 };
 
+const commentCount = (count: number): string =>
+  `${String(count)} ${count === 1 ? "comment" : "comments"}`;
+
+const reviewTray = (h: H, comments: ReadonlyArray<DiffComment>) =>
+  comments.length > 0 &&
+  h.section
+    .attrs({
+      "aria-label": "Review comments",
+      "data-slot": "changes-review-comments",
+    })
+    .class("shrink-0 border-t border-stroke-1 bg-surface-raised")
+    .children(
+      h.ul.class("max-h-40 overflow-y-auto py-(--space-1)").children(
+        comments.map((comment) =>
+          h.li
+            .key(comment.id)
+            .class(
+              "flex items-start gap-(--space-2) px-(--space-3) py-(--space-1)"
+            )
+            .children(
+              h.div
+                .class("min-w-0 flex-1", TYPE.small)
+                .children(
+                  h.p
+                    .class("truncate text-ink-2")
+                    .children(
+                      h.span
+                        .class("font-(family-name:--font-code)")
+                        .children(comment.path),
+                      `, ${comment.range}`
+                    ),
+                  h.p.class("line-clamp-2 text-ink-1").children(comment.text)
+                ),
+              h.button
+                .attrs({
+                  type: "button",
+                  "aria-label": `Remove the comment on ${comment.path}, ${comment.range}`,
+                  title: "Remove comment",
+                })
+                .class(buttonClass("ghost", "small"), "w-7 px-0")
+                .on(
+                  "click",
+                  ChangesPanelMessage.RemovedComment({ id: comment.id })
+                )
+                .children(Icon(h, "Trash2", "small"))
+            )
+        )
+      ),
+      h.div
+        .attr("data-slot", "changes-review-actions")
+        .class(
+          "flex flex-wrap items-center gap-(--space-2) border-t border-stroke-1 px-(--space-3) py-(--space-2)"
+        )
+        .children(
+          h.span
+            .class("min-w-0 flex-1 text-ink-3", TYPE.small)
+            .children(commentCount(comments.length)),
+          h.button
+            .attrs({ type: "button" })
+            .class(buttonClass("primary", "small"))
+            .on("click", ChangesPanelMessage.ClickedSendComments())
+            .children("Send comments")
+        )
+    );
+
 const loading = (h: H) => notice(h, "Loading the changes", "status");
 
 const failed = (h: H) => notice(h, "The changes could not be loaded.", "alert");
@@ -1149,6 +1250,7 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
     layout: "unified",
     roomy: false,
     seenRun: Option.none(),
+    comments: [],
   }),
   update: {
     PickedScope: ($, { value }) =>
@@ -1206,6 +1308,27 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
       $.evolve({ revealed: (paths) => [...paths, path] }),
     ChangedLayout: ($, { layout }) => $.evolve({ layout: () => layout }),
     MeasuredRoom: ($, { roomy }) => $.evolve({ roomy: () => roomy }),
+    Commented: ($, { draft, listing, path }) =>
+      $.evolve({
+        comments: (held) =>
+          withComment(held, {
+            id: commentId(listing, path, draft),
+            path,
+            listing,
+            ...draft,
+          }),
+      }),
+    RemovedComment: ($, { id }) =>
+      $.evolve({ comments: (held) => withoutComment(held, id) }),
+    ClickedSendComments: ($) =>
+      $.props.hasComposer && $.model.comments.length > 0
+        ? $.evolve({ comments: () => [] }).run(
+            PutInComposer.make({
+              scope: threadComposerScope($.props.threadId),
+              insert: reviewInsert($.model.comments),
+            })
+          )
+        : $.model,
   },
   subscriptions: ({ props }) => [
     diffLayoutChanges,
@@ -1231,7 +1354,8 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
               Mount.map((roomy) => ChangesPanelMessage.MeasuredRoom({ roomy }))
             )
           )
-          .children(bodyView(h, props, model, h.queries))
+          .children(bodyView(h, props, model, h.queries)),
+        props.hasComposer && reviewTray(h, model.comments)
       );
   },
 });

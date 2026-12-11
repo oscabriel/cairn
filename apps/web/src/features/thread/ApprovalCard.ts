@@ -7,7 +7,7 @@ import {
   ToolGateDecision,
   toolGateOffers,
 } from "@cairn/domain/Types";
-import type { Budget, DisplayText } from "@cairn/domain/Types";
+import type { Budget, DisplayText, Judge } from "@cairn/domain/Types";
 import { Match, Option, Redacted, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -444,6 +444,32 @@ const noteField = (
     ),
   });
 
+const argvText = (argv: ReadonlyArray<string>): string =>
+  argv
+    .map((arg) => (/[\s"']/u.test(arg) ? JSON.stringify(arg) : arg))
+    .join(" ");
+
+const judgeLines = (h: Html.H<ApprovalCardMessage>, judge: Judge) =>
+  Match.valueTags(judge, {
+    user: () => [],
+    model: (shown) => [
+      RecordLines(h, [
+        [
+          "Judge model",
+          Option.getOrElse(shown.spec, () => "The judge model in Settings"),
+        ],
+        ["Rubric", shown.rubric],
+      ]),
+    ],
+    command: (shown) => [
+      RecordLines(h, [
+        ["Command", argvText(shown.argv)],
+        ["Met when it exits with", String(shown.expectExit)],
+        ["Time limit", `${String(shown.timeoutSec)} seconds`],
+      ]),
+    ],
+  });
+
 const budgetField = (
   h: Html.H<ApprovalCardMessage>,
   model: ApprovalCardModel,
@@ -564,17 +590,7 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
                     }),
                     h.span.children(criterion.text)
                   ),
-                  criterion.judge._tag === "model" &&
-                    RecordLines(h, [
-                      [
-                        "Judge model",
-                        Option.getOrElse(
-                          criterion.judge.spec,
-                          () => "The judge model in Settings"
-                        ),
-                      ],
-                      ["Rubric", criterion.judge.rubric],
-                    ])
+                  judgeLines(h, criterion.judge)
                 )
             )
           ),

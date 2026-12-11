@@ -44,7 +44,13 @@ export const GOAL_REQUESTED_MEMO = "cairn.goal.requested";
 
 export const GOAL_MAX_CRITERIA = 32;
 
-export const ProposedJudge = Schema.Literals(["user", "model"]);
+export const GOAL_COMMAND_MAX_ARGS = 64;
+
+export const GOAL_COMMAND_DEFAULT_TIMEOUT_SEC = 600;
+
+export const GOAL_COMMAND_MAX_TIMEOUT_SEC = 3600;
+
+export const ProposedJudge = Schema.Literals(["user", "model", "command"]);
 
 export type ProposedJudge = typeof ProposedJudge.Type;
 
@@ -63,7 +69,7 @@ export const GoalCriterionArgs = Schema.Struct({
   text: trimmed(StatedText, "The condition, stated so its judge can check it."),
   judge: ProposedJudge.annotate({
     description:
-      "Who decides it. user: the user marks it met or not on the goal panel. model: a model judge reads the work against the rubric.",
+      "Who decides it. user: the user marks it met or not on the goal panel. model: a model judge reads the work against the rubric. command: a command whose exit code decides.",
   }),
   model: Schema.optionalKey(
     trimmed(
@@ -77,6 +83,27 @@ export const GoalCriterionArgs = Schema.Struct({
       "Model judges only, and required for them: what evidence meets the criterion."
     )
   ),
+  argv: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isMinLength(1)))
+      .check(Schema.isMinLength(1), Schema.isMaxLength(GOAL_COMMAND_MAX_ARGS))
+      .annotate({
+        description:
+          'Command judges only, and required for them: the command as an argv list, run without a shell in the thread\'s folder, such as ["pnpm", "test"].',
+      })
+  ),
+  expect_exit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 })).annotate({
+      description:
+        "Command judges only. The exit code that means met. Default 0.",
+    })
+  ),
+  timeout_sec: Schema.optionalKey(
+    Schema.Int.check(
+      Schema.isBetween({ minimum: 1, maximum: GOAL_COMMAND_MAX_TIMEOUT_SEC })
+    ).annotate({
+      description: `Command judges only. Seconds before the command is cut off. Default ${String(GOAL_COMMAND_DEFAULT_TIMEOUT_SEC)}, at most ${String(GOAL_COMMAND_MAX_TIMEOUT_SEC)}.`,
+    })
+  ),
 });
 
 export type GoalCriterionArgs = typeof GoalCriterionArgs.Type;
@@ -86,8 +113,8 @@ export const ProposeGoalArgs = Schema.Struct({
     StatedText,
     "What the goal is, in a sentence, shown to the user on the goal card and panel."
   ),
-  criteria: Schema.NonEmptyArray(GoalCriterionArgs)
-    .check(Schema.isMaxLength(GOAL_MAX_CRITERIA))
+  criteria: Schema.Array(GoalCriterionArgs)
+    .check(Schema.isMinLength(1), Schema.isMaxLength(GOAL_MAX_CRITERIA))
     .annotate({
       description: `The checkable conditions that together mean the goal is met, 1 to ${String(GOAL_MAX_CRITERIA)}, each with the judge that decides it.`,
     }),
@@ -126,7 +153,6 @@ export class GoalsUnavailable extends Schema.TaggedError<GoalsUnavailable>()(
   "GoalsUnavailable",
   {
     operation: Schema.Literals(["propose"]),
-    retryable: Schema.Boolean,
     cause: Schema.Defect(),
   }
 ) {}
@@ -156,7 +182,7 @@ export const GoalProposalDetails = Schema.Struct({
 
 export type GoalProposalDetails = typeof GoalProposalDetails.Type;
 
-export const PROPOSE_GOAL_DESCRIPTION = `Propose a goal for this project thread: an objective and the criteria that together mean it is met, each with the outside judge that decides it, the user or a model judge. The user reads it on a goal card and accepts or declines it; your run waits for the answer. Accepting makes it this thread's goal, in place of any goal it had, and the goal panel then shows each criterion's state. Propose a goal when the user asks for one or agrees to work toward a stated outcome, not for a single small task.`;
+export const PROPOSE_GOAL_DESCRIPTION = `Propose a goal for this project thread: an objective and the criteria that together mean it is met, each with the outside judge that decides it: the user, a model judge or a command. The user reads it on a goal card and accepts or declines it; your run waits for the answer. Accepting makes it this thread's goal, in place of any goal it had, and the goal panel then shows each criterion's state. Propose a goal when the user asks for one or agrees to work toward a stated outcome, not for a single small task.`;
 
 const ROLE_NAMES: Readonly<Record<ThreadRole, string>> = {
   project: "a project thread",
@@ -180,6 +206,11 @@ export const GOAL_REFUSED_ROLE_TEXT = (role: ThreadRole): string => {
     : `${PROPOSE_GOAL_TOOL} is for project threads: a goal belongs to the project thread the user talks to, and this thread is ${ROLE_NAMES[role]}, so nothing was proposed. Report your result instead; your parent accepts it.`;
 };
 
+const argvText = (argv: ReadonlyArray<string>): string =>
+  argv
+    .map((arg) => (/[\s"']/u.test(arg) ? JSON.stringify(arg) : arg))
+    .join(" ");
+
 const judgeName = (judge: Judge): string => {
   switch (judge._tag) {
     case "user": {
@@ -192,7 +223,7 @@ const judgeName = (judge: Judge): string => {
       });
     }
     case "command": {
-      return "a command";
+      return `the command ${argvText(judge.argv)}`;
     }
     default: {
       return judge satisfies never;
@@ -213,14 +244,13 @@ export const GOAL_ACCEPTED_TEXT = (
     "Work toward it. A criterion is met only when its judge records a verdict: the user marks the ones they judge on the goal panel, so tell them when one is ready to check.",
   ].join("\n");
 
-const noteText = (note: Option.Option<string>): string =>
-  Option.match(note, {
-    onNone: () => "",
-    onSome: (text) => ` Their note: "${text}"`,
-  });
-
 export const GOAL_DECLINED_TEXT = (note: Option.Option<string>): string =>
-  `The user declined the goal, so no goal was set.${noteText(note)} Ask the user what they want, or propose a revised goal that does what the note says.`;
+  Option.match(note, {
+    onNone: () =>
+      "The user declined the goal, so no goal was set. Ask the user what they want before proposing another.",
+    onSome: (text) =>
+      `The user declined the goal, so no goal was set. Their note: "${text}" Propose a revised goal that does what the note says, or ask the user what they want.`,
+  });
 
 export const GOAL_EXPIRED_TEXT =
   "The goal proposal expired without an answer. No goal was set.";
@@ -237,16 +267,41 @@ export const GOAL_DUPLICATE_TEXT = (id: string): string =>
 export const GOAL_NEEDS_RUBRIC_TEXT = (index: number): string =>
   `criteria[${String(index)}].rubric: a model judge needs a rubric saying what evidence meets the criterion. Nothing was proposed.`;
 
-export const GOAL_USER_EXTRAS_TEXT = (index: number): string =>
-  `criteria[${String(index)}]: model and rubric are for model judges, and this criterion is judged by the user. Drop them, or make it a model judge. Nothing was proposed.`;
+export const GOAL_NEEDS_ARGV_TEXT = (index: number): string =>
+  `criteria[${String(index)}].argv: a command judge needs the command as an argv list, such as ["pnpm", "test"]. It runs without a shell in the thread's folder. Nothing was proposed.`;
+
+const JUDGE_FIELDS = {
+  user: [],
+  model: ["model", "rubric"],
+  command: ["argv", "expect_exit", "timeout_sec"],
+} as const satisfies Record<
+  ProposedJudge,
+  ReadonlyArray<Exclude<keyof GoalCriterionArgs, "id" | "text" | "judge">>
+>;
+
+type JudgeField = (typeof JUDGE_FIELDS)[ProposedJudge][number];
+
+const JUDGE_WORDS: Readonly<Record<ProposedJudge, string>> = {
+  user: "a criterion the user judges",
+  model: "a model judge",
+  command: "a command judge",
+};
+
+export const GOAL_FOREIGN_FIELDS_TEXT = (
+  index: number,
+  judge: ProposedJudge,
+  fields: Arr.NonEmptyReadonlyArray<JudgeField>
+): string =>
+  `criteria[${String(index)}]: ${fields.join(", ")} ${fields.length === 1 ? "is" : "are"} not for ${JUDGE_WORDS[judge]}. Drop ${fields.length === 1 ? "it" : "them"}, or change the judge. Nothing was proposed.`;
+
+export const GOAL_NO_CRITERIA_TEXT =
+  "criteria: a goal needs at least one criterion. Nothing was proposed.";
 
 const refusedText = (refused: GoalProposalRefused): string =>
   `${refused.message} Nothing was proposed.`;
 
-const unavailableText = (error: GoalsUnavailable): string =>
-  error.retryable
-    ? "Cairn could not put the goal to the user just now. Try once more; if it fails again, tell the user."
-    : "Cairn could not put the goal to the user, so nothing was proposed. Tell the user.";
+const UNAVAILABLE_TEXT =
+  "Cairn could not put the goal to the user, so nothing was proposed. Tell the user.";
 
 const encodeDetails = toJsonValue(GoalProposalDetails);
 
@@ -254,23 +309,58 @@ const decodeAnswered = Schema.decodeUnknownOption(ApprovalAnswered);
 
 const decodeArgs = toolArgumentsDecoder(PROPOSE_GOAL_TOOL, ProposeGoalArgs);
 
+const foreignFields = (
+  criterion: GoalCriterionArgs
+): ReadonlyArray<JudgeField> =>
+  ProposedJudge.literals
+    .flatMap((judge) => (judge === criterion.judge ? [] : JUDGE_FIELDS[judge]))
+    .filter((field) => criterion[field] !== undefined);
+
+const ownJudgeOf = (
+  criterion: GoalCriterionArgs,
+  index: number
+): Result.Result<Judge, string> => {
+  switch (criterion.judge) {
+    case "user": {
+      return Result.succeed({ _tag: "user" });
+    }
+    case "model": {
+      return criterion.rubric === undefined
+        ? Result.fail(GOAL_NEEDS_RUBRIC_TEXT(index))
+        : Result.succeed({
+            _tag: "model",
+            spec: Option.fromUndefinedOr(criterion.model),
+            rubric: criterion.rubric,
+          });
+    }
+    case "command": {
+      const argv = criterion.argv ?? [];
+
+      return Arr.isReadonlyArrayNonEmpty(argv)
+        ? Result.succeed({
+            _tag: "command",
+            argv,
+            expectExit: criterion.expect_exit ?? 0,
+            timeoutSec:
+              criterion.timeout_sec ?? GOAL_COMMAND_DEFAULT_TIMEOUT_SEC,
+          })
+        : Result.fail(GOAL_NEEDS_ARGV_TEXT(index));
+    }
+    default: {
+      return criterion.judge satisfies never;
+    }
+  }
+};
+
 const judgeOf = (
   criterion: GoalCriterionArgs,
   index: number
 ): Result.Result<Judge, string> => {
-  if (criterion.judge === "user") {
-    return criterion.model === undefined && criterion.rubric === undefined
-      ? Result.succeed({ _tag: "user" })
-      : Result.fail(GOAL_USER_EXTRAS_TEXT(index));
-  }
+  const foreign = foreignFields(criterion);
 
-  return criterion.rubric === undefined
-    ? Result.fail(GOAL_NEEDS_RUBRIC_TEXT(index))
-    : Result.succeed({
-        _tag: "model",
-        spec: Option.fromUndefinedOr(criterion.model),
-        rubric: criterion.rubric,
-      });
+  return Arr.isReadonlyArrayNonEmpty(foreign)
+    ? Result.fail(GOAL_FOREIGN_FIELDS_TEXT(index, criterion.judge, foreign))
+    : ownJudgeOf(criterion, index);
 };
 
 const firstDuplicate = (
@@ -294,7 +384,7 @@ export const goalProposalOf = (
     return Result.fail(GOAL_DUPLICATE_TEXT(duplicate.value));
   }
 
-  return Result.map(
+  return Result.flatMap(
     Result.all(
       Arr.map(args.criteria, (criterion, index) =>
         Result.map(judgeOf(criterion, index), (judge): CriterionSpec => ({
@@ -304,12 +394,15 @@ export const goalProposalOf = (
         }))
       )
     ),
-    (criteria): GoalProposal => ({
-      threadId,
-      approvalId,
-      objective: args.objective,
-      criteria,
-    })
+    (criteria): Result.Result<GoalProposal, string> =>
+      Arr.isReadonlyArrayNonEmpty(criteria)
+        ? Result.succeed({
+            threadId,
+            approvalId,
+            objective: args.objective,
+            criteria,
+          })
+        : Result.fail(GOAL_NO_CRITERIA_TEXT)
   );
 };
 
@@ -439,7 +532,7 @@ const propose = async (
       Effect.catchTags({
         GoalProposalRefused: (refused) =>
           Effect.succeedSome(refusedText(refused)),
-        GoalsUnavailable: (error) => Effect.succeedSome(unavailableText(error)),
+        GoalsUnavailable: () => Effect.succeedSome(UNAVAILABLE_TEXT),
       })
     ),
     context

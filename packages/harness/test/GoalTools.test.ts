@@ -13,12 +13,10 @@ import { Effect, Layer, Option, Queue, Result, Schema } from "effect";
 
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import {
-  GOAL_ACCEPTED_TEXT,
   GOAL_DECLINED_TEXT,
   GOAL_DUPLICATE_TEXT,
   GOAL_NEEDS_RUBRIC_TEXT,
   GOAL_REFUSED_ROLE_TEXT,
-  GOAL_USER_EXTRAS_TEXT,
   GoalOperations,
   GoalProposalDetails,
   GoalProposalRefused,
@@ -27,6 +25,7 @@ import {
   ProposeGoalArgs,
 } from "../src/tools/GoalTools.ts";
 import type { GoalOutcome, GoalProposal } from "../src/tools/GoalTools.ts";
+import { toolParameters } from "../src/tools/SchemaParams.ts";
 import {
   request,
   specOf,
@@ -61,6 +60,12 @@ const ARGS = {
       model: " opencode-go/judge-1 ",
       rubric: "The notes list each merged change.",
     },
+    {
+      id: "build",
+      text: "The build passes.",
+      judge: "command",
+      argv: ["pnpm", "build"],
+    },
   ],
 };
 
@@ -75,7 +80,25 @@ const CRITERIA: Arr.NonEmptyReadonlyArray<CriterionSpec> = [
       rubric: "The notes list each merged change.",
     },
   },
+  {
+    id: CriterionId.make("build"),
+    text: "The build passes.",
+    judge: {
+      _tag: "command",
+      argv: ["pnpm", "build"],
+      expectExit: 0,
+      timeoutSec: 600,
+    },
+  },
 ];
+
+const ACCEPTED_TEXT = [
+  'The user accepted the goal "Ship the release". It is now this thread\'s goal, with 3 criteria:',
+  "- tests (the user): The test suite passes.",
+  "- notes (a model judge on opencode-go/judge-1): The release notes name every change.",
+  "- build (the command pnpm build): The build passes.",
+  "Work toward it. A criterion is met only when its judge records a verdict: the user marks the ones they judge on the goal panel, so tell them when one is ready to check.",
+].join("\n");
 
 const decodeArgs = Schema.decodeUnknownResult(ProposeGoalArgs);
 
@@ -119,17 +142,75 @@ describe("propose_goal's arguments", () => {
     );
   });
 
-  it("refuses a model judge without a rubric, and a user judge with model fields", () => {
+  it("judges a command criterion with its argv, exit code and time limit, defaulting to exit 0 within 600 seconds", () => {
+    assert.deepStrictEqual(
+      [
+        criterionOf({ judge: "command", argv: ["pnpm", "test"] }),
+        criterionOf({
+          judge: "command",
+          argv: ["sh", "-c", "exit 3"],
+          expect_exit: 3,
+          timeout_sec: 3600,
+        }),
+      ].map((args) =>
+        Result.map(proposalOf(args), (proposal) => proposal.criteria[0].judge)
+      ),
+      [
+        Result.succeed({
+          _tag: "command" as const,
+          argv: ["pnpm", "test"] as const,
+          expectExit: 0,
+          timeoutSec: 600,
+        }),
+        Result.succeed({
+          _tag: "command" as const,
+          argv: ["sh", "-c", "exit 3"] as const,
+          expectExit: 3,
+          timeoutSec: 3600,
+        }),
+      ]
+    );
+  });
+
+  it("refuses a model judge without a rubric, a command judge without argv, and fields that belong to another judge", () => {
     assert.deepStrictEqual(
       [
         proposalOf(criterionOf({ judge: "model" })),
+        proposalOf(criterionOf({ judge: "command" })),
         proposalOf(criterionOf({ rubric: "It is done." })),
-        proposalOf(criterionOf({ model: "faux/faux-1" })),
+        proposalOf(criterionOf({ model: "faux/faux-1", timeout_sec: 60 })),
+        proposalOf(
+          criterionOf({
+            judge: "model",
+            rubric: "It is done.",
+            argv: ["pnpm", "test"],
+          })
+        ),
+        proposalOf(
+          criterionOf({
+            judge: "command",
+            argv: ["pnpm", "test"],
+            rubric: "It is done.",
+          })
+        ),
       ],
       [
         Result.fail(GOAL_NEEDS_RUBRIC_TEXT(0)),
-        Result.fail(GOAL_USER_EXTRAS_TEXT(0)),
-        Result.fail(GOAL_USER_EXTRAS_TEXT(0)),
+        Result.fail(
+          'criteria[0].argv: a command judge needs the command as an argv list, such as ["pnpm", "test"]. It runs without a shell in the thread\'s folder. Nothing was proposed.'
+        ),
+        Result.fail(
+          "criteria[0]: rubric is not for a criterion the user judges. Drop it, or change the judge. Nothing was proposed."
+        ),
+        Result.fail(
+          "criteria[0]: model, timeout_sec are not for a criterion the user judges. Drop them, or change the judge. Nothing was proposed."
+        ),
+        Result.fail(
+          "criteria[0]: argv is not for a model judge. Drop it, or change the judge. Nothing was proposed."
+        ),
+        Result.fail(
+          "criteria[0]: rubric is not for a command judge. Drop it, or change the judge. Nothing was proposed."
+        ),
       ]
     );
   });
@@ -147,15 +228,54 @@ describe("propose_goal's arguments", () => {
     );
   });
 
-  it("takes only the user or a model as a judge, and at least one criterion", () => {
+  it("takes only the user, a model or a command as a judge, at least one criterion, and a command within its limits", () => {
     const refused = [
-      criterionOf({ judge: "command", argv: ["pnpm", "test"] }),
+      criterionOf({ judge: "verifier" }),
       { objective: OBJECTIVE, criteria: [] },
       { objective: "   ", criteria: ARGS.criteria },
       criterionOf({ id: "has space" }),
+      criterionOf({ judge: "command", argv: [] }),
+      criterionOf({ judge: "command", argv: ["pnpm", ""] }),
+      criterionOf({ judge: "command", argv: ["pnpm"], timeout_sec: 3601 }),
+      criterionOf({ judge: "command", argv: ["pnpm"], expect_exit: 256 }),
     ].map((args) => Result.isFailure(proposalOf(args)));
 
-    assert.deepStrictEqual(refused, [true, true, true, true]);
+    assert.deepStrictEqual(refused, [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it("describes its criteria once, with no positional items a strict provider would refuse", () => {
+    const schema = JSON.stringify(toolParameters(ProposeGoalArgs));
+
+    assert.deepStrictEqual(
+      {
+        prefixItems: schema.includes("prefixItems"),
+        rubricDescriptions: schema.split("Model judges only, and required")
+          .length,
+      },
+      { prefixItems: false, rubricDescriptions: 2 }
+    );
+  });
+
+  it("tells the model what the user said when they decline, with or without a note", () => {
+    assert.deepStrictEqual(
+      [
+        GOAL_DECLINED_TEXT(Option.none()),
+        GOAL_DECLINED_TEXT(Option.some("Leave the notes out.")),
+      ],
+      [
+        "The user declined the goal, so no goal was set. Ask the user what they want before proposing another.",
+        'The user declined the goal, so no goal was set. Their note: "Leave the notes out." Propose a revised goal that does what the note says, or ask the user what they want.',
+      ]
+    );
   });
 });
 
@@ -309,7 +429,7 @@ const answeredWith = (signal: ApprovalSignal, reopen = false) =>
 
 describe("propose_goal", () => {
   it.effect(
-    "proposes a project thread's goal once, parks, and tells the model the goal is set once the user accepts it",
+    "proposes a project thread's goal, parks through a crash, and tells the model the goal is set once the user accepts it",
     () =>
       Effect.gen(function* () {
         const seen = yield* answeredWith(
@@ -338,7 +458,7 @@ describe("propose_goal", () => {
             parked: 1,
             outcome: "delivered",
             result: Option.some({
-              text: GOAL_ACCEPTED_TEXT(OBJECTIVE, CRITERIA),
+              text: ACCEPTED_TEXT,
               isError: false,
               outcome: Option.some<GoalOutcome>("accepted"),
             }),
@@ -360,7 +480,7 @@ describe("propose_goal", () => {
         assert.deepStrictEqual(
           seen.result,
           Option.some({
-            text: GOAL_DECLINED_TEXT(Option.some("Leave the notes out.")),
+            text: 'The user declined the goal, so no goal was set. Their note: "Leave the notes out." Propose a revised goal that does what the note says, or ask the user what they want.',
             isError: false,
             outcome: Option.some<GoalOutcome>("declined"),
           })

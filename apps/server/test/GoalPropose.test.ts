@@ -18,11 +18,7 @@ import { ModelSpec, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { ApprovalKind, CriterionSpec } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
 import { ROLE_SECTION } from "@cairn/harness/context/RolePrompt";
-import {
-  GOAL_ACCEPTED_TEXT,
-  GOAL_DECLINED_TEXT,
-  GOAL_REFUSED_ROLE_TEXT,
-} from "@cairn/harness/tools/GoalTools";
+import { GOAL_REFUSED_ROLE_TEXT } from "@cairn/harness/tools/GoalTools";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type {
   AssistantMessage,
@@ -60,6 +56,8 @@ const tests = CriterionId.make("tests");
 
 const notes = CriterionId.make("notes");
 
+const build = CriterionId.make("build");
+
 const GOAL_ARGS = {
   objective: OBJECTIVE,
   criteria: [
@@ -70,6 +68,13 @@ const GOAL_ARGS = {
       judge: "model",
       model: JUDGE_MODEL,
       rubric: "The notes list each merged change.",
+    },
+    {
+      id: "build",
+      text: "The build passes.",
+      judge: "command",
+      argv: ["pnpm", "build"],
+      timeout_sec: 900,
     },
   ],
 };
@@ -85,31 +90,76 @@ const CRITERIA: ReadonlyArray<CriterionSpec> = [
       rubric: "The notes list each merged change.",
     },
   },
+  {
+    id: build,
+    text: "The build passes.",
+    judge: {
+      _tag: "command",
+      argv: ["pnpm", "build"],
+      expectExit: 0,
+      timeoutSec: 900,
+    },
+  },
 ];
 
-const ownModelArgs = {
-  objective: OBJECTIVE,
-  criteria: [
-    {
-      id: "notes",
-      text: "The release notes name every change.",
-      judge: "model",
-      model: FAUX_MODEL,
-      rubric: "The notes list each merged change.",
-    },
-  ],
-};
+const ACCEPTED_TEXT = [
+  'The user accepted the goal "Ship the release". It is now this thread\'s goal, with 3 criteria:',
+  "- tests (the user): The test suite passes.",
+  "- notes (a model judge on faux/faux-2): The release notes name every change.",
+  "- build (the command pnpm build): The build passes.",
+  "Work toward it. A criterion is met only when its judge records a verdict: the user marks the ones they judge on the goal panel, so tell them when one is ready to check.",
+].join("\n");
 
-const unnamedJudgeArgs = {
+const judgedOn = (model: Option.Option<string>) => ({
   objective: OBJECTIVE,
   criteria: [
     {
       id: "notes",
       text: "The release notes name every change.",
       judge: "model",
+      ...Option.match(model, {
+        onNone: () => ({}),
+        onSome: (named) => ({ model: named }),
+      }),
       rubric: "The notes list each merged change.",
     },
   ],
+});
+
+const OWN_MODEL_TEXT = (named: string) =>
+  `Criterion notes names ${named}, this thread's own model, so its judge would grade its own work. Name another model, or leave model out to judge on the judge model the user set in Settings. Nothing was proposed.`;
+
+const REFUSED_JUDGES: ReadonlyArray<{
+  readonly model: Option.Option<string>;
+  readonly says: string;
+}> = [
+  { model: Option.some(FAUX_MODEL), says: OWN_MODEL_TEXT(FAUX_MODEL) },
+  {
+    model: Option.some("faux/faux-1:high"),
+    says: OWN_MODEL_TEXT("faux/faux-1:high"),
+  },
+  {
+    model: Option.some("elsewhere/FAUX-1"),
+    says: OWN_MODEL_TEXT("elsewhere/FAUX-1"),
+  },
+  {
+    model: Option.some("faux/faux-9"),
+    says: "Criterion notes's judge model faux/faux-9 cannot run now",
+  },
+  {
+    model: Option.none(),
+    says: "Criterion notes names no judge model, and the user has set no judge model in Settings. Name a model that is not this thread's own, as the models tool lists it. Nothing was proposed.",
+  },
+];
+
+const NO_SETTINGS_CHANGE = {
+  brainId: Option.none(),
+  name: Option.none(),
+  titleModel: Option.none(),
+  judgeModel: Option.none(),
+  defaultBudget: Option.none(),
+  bridgeEnabled: Option.none(),
+  bridgeSlotCap: Option.none(),
 };
 
 class MessageRefused extends Schema.TaggedError<MessageRefused>()(
@@ -406,9 +456,7 @@ describe("propose_goal end to end", () => {
             requestKinds: Option.some(["goal_criteria"]),
             needsYou: 1,
           },
-          told: [
-            { text: GOAL_ACCEPTED_TEXT(OBJECTIVE, CRITERIA), isError: false },
-          ],
+          told: [{ text: ACCEPTED_TEXT, isError: false }],
           stored: Option.some({
             status: "answered",
             decider: Option.some({
@@ -419,8 +467,8 @@ describe("propose_goal end to end", () => {
           goalRequests: 1,
           objective: OBJECTIVE,
           criteria: CRITERIA.map((spec) => ({ spec, state: "pending" })),
-          boundTally: { met: 0, notMet: 0, total: 2 },
-          markedTally: { met: 1, notMet: 0, total: 2 },
+          boundTally: { met: 0, notMet: 0, total: 3 },
+          markedTally: { met: 1, notMet: 0, total: 3 },
         });
       }).pipe(Effect.scoped),
     GOAL_LIMIT
@@ -461,7 +509,7 @@ describe("propose_goal end to end", () => {
         }).toStrictEqual({
           told: [
             {
-              text: GOAL_DECLINED_TEXT(Option.some("Leave the notes out.")),
+              text: 'The user declined the goal, so no goal was set. Their note: "Leave the notes out." Propose a revised goal that does what the note says, or ask the user what they want.',
               isError: false,
             },
           ],
@@ -472,7 +520,7 @@ describe("propose_goal end to end", () => {
   );
 
   it.live(
-    "refuses a model judge on the thread's own model, and one named nowhere while no judge model is set, raising no card",
+    "refuses a model judge on the thread's own model under any thinking level or provider, one that cannot run, and one named nowhere while no judge model is set, raising no card",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-e2e-goal-own-");
@@ -488,58 +536,140 @@ describe("propose_goal end to end", () => {
         yield* openProject(brain, device.token, root, ids);
         Option.map(brain.faux, (handle) => {
           handle.setResponses(
-            scripted(requests, (messages) => {
-              const seen = answersOf(messages, PROPOSE_GOAL_TOOL).length;
-
-              if (seen === 0) {
-                return toolTurn([[PROPOSE_GOAL_TOOL, ownModelArgs]]);
-              }
-
-              return seen === 1
-                ? toolTurn([[PROPOSE_GOAL_TOOL, unnamedJudgeArgs]])
-                : textTurn("No goal then.");
-            })
+            scripted(requests, (messages) =>
+              Option.match(
+                Option.fromUndefinedOr(
+                  REFUSED_JUDGES[answersOf(messages, PROPOSE_GOAL_TOOL).length]
+                ),
+                {
+                  onNone: () => textTurn("No goal then."),
+                  onSome: (judge) =>
+                    toolTurn([[PROPOSE_GOAL_TOOL, judgedOn(judge.model)]]),
+                }
+              )
+            )
           );
         });
         yield* ask(brain, device.token, ids, "Set a goal for the release.");
 
         const told = yield* eventually(
-          "both refusals to reach the model",
-          goalAnswers(requests),
-          (found) => found.length >= 3
+          "every refusal to reach the model",
+          Effect.sync(() =>
+            answersOf(requests.at(-1) ?? [], PROPOSE_GOAL_TOOL)
+          ),
+          (found) => found.length >= REFUSED_JUDGES.length
         );
         const detail = yield* withApi(brain, device.token, (api) =>
           api.ThreadDetailView.get(ids.threadId)
         );
 
         expect({
-          told: told.slice(-2).map((answer) => ({
+          told: told.map((answer, index) => ({
             isError: answer.isError,
-            ownModel: answer.text.includes(
-              `names ${FAUX_MODEL}, this thread's own model`
-            ),
-            noJudgeModel: answer.text.includes(
-              "the user has set no judge model"
-            ),
+            says: answer.text.slice(0, REFUSED_JUDGES[index]?.says.length ?? 0),
             nothingProposed: answer.text.endsWith("Nothing was proposed."),
           })),
           goalRequests: requestsOfKind(detail, "goal_criteria").length,
         }).toStrictEqual({
-          told: [
+          told: REFUSED_JUDGES.map((judge) => ({
+            isError: true,
+            says: judge.says,
+            nothingProposed: true,
+          })),
+          goalRequests: 0,
+        });
+      }).pipe(Effect.scoped),
+    GOAL_LIMIT
+  );
+
+  it.live(
+    "judges a criterion that names no model on the Settings judge model, shown on the card, and refuses it while that is the thread's own model",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-goal-settings-");
+        const root = path.join(dir, "project");
+        const ids = idsOf("settings");
+
+        mkdirSync(root);
+
+        const brain = yield* staged(path.join(dir, "brain"));
+        const device = yield* pairDevice(brain, "Goal laptop");
+        const requests: Array<ReadonlyArray<Message>> = [];
+        const judgeOn = (model: string) =>
+          withApi(brain, device.token, (api) =>
+            api.UpdateSettings(
+              {
+                ...NO_SETTINGS_CHANGE,
+                judgeModel: Option.some(Option.some(model)),
+              },
+              { consistency: "strong" }
+            )
+          );
+
+        yield* openProject(brain, device.token, root, ids);
+        Option.map(brain.faux, (handle) => {
+          handle.setResponses(
+            scripted(requests, (messages) =>
+              Option.exists(lastOf(messages), (last) => last.role === "user")
+                ? toolTurn([[PROPOSE_GOAL_TOOL, judgedOn(Option.none())]])
+                : textTurn("Waiting on the goal.")
+            )
+          );
+        });
+        yield* judgeOn("faux/faux-1:low");
+        yield* ask(brain, device.token, ids, "Set a goal for the release.");
+
+        const refusedOwn = yield* eventually(
+          "the refusal to reach the model",
+          goalAnswers(requests),
+          (found) => found.length > 0
+        );
+
+        yield* eventually(
+          "the run to settle",
+          withApi(brain, device.token, (api) =>
+            api.ThreadDetailView.get(ids.threadId)
+          ),
+          (detail) =>
+            detail?.thread._tag === "Thread" &&
+            detail.thread.run.activity === "idle"
+        );
+        yield* judgeOn(JUDGE_MODEL);
+        yield* ask(brain, device.token, ids, "Try the goal again.");
+
+        const card = yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the goal proposal to wait on the user",
+            api.ThreadDetailView.get(ids.threadId),
+            (detail) => Option.isSome(pendingGoal(detail))
+          )
+        ).pipe(Effect.map(pendingGoal));
+
+        expect({
+          refusedOwn,
+          shown: Option.map(card, ({ approval }) => approval.payload),
+        }).toStrictEqual({
+          refusedOwn: [
             {
+              text: "Criterion notes names no judge model, and the judge model the user set in Settings, faux/faux-1:low, is this thread's own model, so its judge would grade its own work. Name another model, as the models tool lists it. Nothing was proposed.",
               isError: true,
-              ownModel: true,
-              noJudgeModel: false,
-              nothingProposed: true,
-            },
-            {
-              isError: true,
-              ownModel: false,
-              noJudgeModel: true,
-              nothingProposed: true,
             },
           ],
-          goalRequests: 0,
+          shown: Option.some({
+            _tag: "goal_criteria",
+            objective: OBJECTIVE,
+            criteria: [
+              {
+                id: notes,
+                text: "The release notes name every change.",
+                judge: {
+                  _tag: "model",
+                  spec: Option.some(ModelSpec.make(JUDGE_MODEL)),
+                  rubric: "The notes list each merged change.",
+                },
+              },
+            ],
+          }),
         });
       }).pipe(Effect.scoped),
     GOAL_LIMIT

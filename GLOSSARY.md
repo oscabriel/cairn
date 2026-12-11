@@ -164,7 +164,7 @@ _Avoid_: system message, user message (for these)
 
 **Mirror**: The record that escalating a subagent's question places in its parent. An answer from either thread settles both, once.
 
-**Goal**: A thread with stated criteria that owns the subagents working toward them. Still a thread: same transcript, sidebar row and composer. Its criteria are met only when an outside judge says so. The project thread is the natural goal thread and carries one goal at a time; a subagent's thread has none. Its model proposes one with `propose_goal` (an objective and criteria, each judged by the user or a model judge), which raises a goal card, a `goal_criteria` approval only the user answers, and waits for the answer in the same run: Accept binds the goal in place of any earlier one and tells the model so; Decline returns the user's note. A model judge on the thread's own model is refused, and one naming no model judges on the judge model, which must be set.
+**Goal**: A thread with stated criteria that owns the subagents working toward them. Still a thread: same transcript, sidebar row and composer. Its criteria are met only when an outside judge says so. The project thread is the natural goal thread and carries one goal at a time; a subagent's thread has none. Its model proposes one with `propose_goal` (an objective and criteria, each judged by the user, a model judge or a command), which raises a goal card, a `goal_criteria` approval only the user answers, and waits for the answer in the same run: Accept binds the goal in place of any earlier one and tells the model so; Decline returns the user's note. A model judge on the thread's own model, under any provider or thinking level, is refused, as is one whose model cannot run. One naming no model is judged on the judge model in Settings, which must be set and must not be the thread's own model, and the card names that model; a command judge's card shows its argv, the exit code that means met and its time limit.
 
 _Avoid_: task, epic, project (for the goal)
 
@@ -482,7 +482,7 @@ _Avoid_: cost (for a plan's figure)
 
 _Avoid_: e2e, test suite (for the recipe)
 
-**Outside judge**: Anything other than the model that did the work that decides whether the work is right: a test, a conformance suite, a screenshot comparison, a model judge or verifier on another model, or the user. A goal's model judge on the thread's own model is refused unless the user names that model for it (as the judge model in Settings), and a subagent's parent accepting its result is not one; a brief's `done_when` command, which Cairn runs when the child's run completes, is one.
+**Outside judge**: Anything other than the model that did the work that decides whether the work is right: a test, a conformance suite, a screenshot comparison, a model judge or verifier on another model, or the user. A goal's model judge on the thread's own model is refused unless the user names that model for it, and a subagent's parent accepting its result is not one; a brief's `done_when` command, which Cairn runs when the child's run completes, is one.
 
 _Avoid_: reviewer (alone), checker
 

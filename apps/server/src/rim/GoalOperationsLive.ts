@@ -5,23 +5,26 @@ import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { BRAIN_KEY } from "@cairn/domain/Ids";
 import { ModelCatalogPort } from "@cairn/domain/Ports";
 import type { CriterionSpec, ModelSpec } from "@cairn/domain/Types";
+import { modelRefOfSpec } from "@cairn/harness/pi/HarnessModels";
 import {
   GoalOperations,
   GoalProposalRefused,
   GoalsUnavailable,
 } from "@cairn/harness/tools/GoalTools";
 import type { GoalProposal } from "@cairn/harness/tools/GoalTools";
+import type { Array as Arr } from "effect";
 import { Effect, Layer, Option } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { approvalCommandId } from "./ApprovalRequesterLive.ts";
 
-const THINKING_SUFFIX = /:(?:off|minimal|low|medium|high|xhigh|max)$/u;
+const modelIdOf = (spec: ModelSpec): string =>
+  Option.match(modelRefOfSpec(spec), {
+    onNone: () => spec,
+    onSome: (ref) => ref.modelId,
+  }).toLowerCase();
 
-export const modelIdOf = (spec: ModelSpec): string =>
-  spec.replace(THINKING_SUFFIX, "").split("/").slice(1).join("/").toLowerCase();
-
-export const isSameModel = (left: ModelSpec, right: ModelSpec): boolean =>
+const isSameModel = (left: ModelSpec, right: ModelSpec): boolean =>
   modelIdOf(left) === modelIdOf(right);
 
 const refused = (
@@ -35,13 +38,11 @@ const refused = (
     message,
   });
 
-const unavailable = (retryable: boolean) => (cause: unknown) =>
+const unavailable = (cause: unknown) =>
   Effect.logWarning("a goal proposal could not be recorded", cause).pipe(
     Effect.annotateLogs({ operation: "propose" }),
     Effect.andThen(
-      Effect.fail(
-        new GoalsUnavailable({ operation: "propose", retryable, cause })
-      )
+      Effect.fail(new GoalsUnavailable({ operation: "propose", cause }))
     )
   );
 
@@ -96,7 +97,7 @@ export const GoalOperationsLive = Layer.effect(
                 `Criterion ${criterion.id}'s judge model ${spec} cannot run now (${availability.reason}). Call models and name one it lists.`
               )
             )
-          : Effect.void;
+          : Effect.succeed(spec);
       }
     );
 
@@ -107,19 +108,32 @@ export const GoalOperationsLive = Layer.effect(
         criterion: CriterionSpec,
         spec: Option.Option<ModelSpec>
       ) {
+        const isOwn = (judge: ModelSpec) =>
+          Option.exists(models.own, (own) => isSameModel(own, judge));
+
         if (Option.isNone(spec)) {
-          return Option.isNone(models.judge)
+          if (Option.isNone(models.judge)) {
+            return yield* refused(
+              proposal,
+              "no_judge_model",
+              `Criterion ${criterion.id} names no judge model, and the user has set no judge model in Settings. Name a model that is not this thread's own, as the models tool lists it.`
+            );
+          }
+
+          const judge = models.judge.value;
+
+          return isOwn(judge)
             ? yield* refused(
                 proposal,
-                "no_judge_model",
-                `Criterion ${criterion.id} names no judge model, and the user has set no judge model in Settings. Name a model that is not this thread's own, as the models tool lists it.`
+                "own_model",
+                `Criterion ${criterion.id} names no judge model, and the judge model the user set in Settings, ${judge}, is this thread's own model, so its judge would grade its own work. Name another model, as the models tool lists it.`
               )
-            : yield* checkAvailable(proposal, criterion, models.judge.value);
+            : yield* checkAvailable(proposal, criterion, judge);
         }
 
         const named = spec.value;
 
-        return Option.exists(models.own, (own) => isSameModel(own, named))
+        return isOwn(named)
           ? yield* refused(
               proposal,
               "own_model",
@@ -129,16 +143,29 @@ export const GoalOperationsLive = Layer.effect(
       }
     );
 
-    const checkJudge = (
+    const checkedCriterion = (
       proposal: GoalProposal,
       models: JudgeModels,
       criterion: CriterionSpec
-    ) =>
-      criterion.judge._tag === "model"
-        ? checkModelJudge(proposal, models, criterion, criterion.judge.spec)
-        : Effect.void;
+    ): Effect.Effect<CriterionSpec, GoalProposalRefused> => {
+      const { judge } = criterion;
 
-    const request = (proposal: GoalProposal, thread: ThreadRecord) =>
+      return judge._tag === "model"
+        ? Effect.map(
+            checkModelJudge(proposal, models, criterion, judge.spec),
+            (spec): CriterionSpec => ({
+              ...criterion,
+              judge: { ...judge, spec: Option.some(spec) },
+            })
+          )
+        : Effect.succeed(criterion);
+    };
+
+    const request = (
+      proposal: GoalProposal,
+      thread: ThreadRecord,
+      criteria: Arr.NonEmptyReadonlyArray<CriterionSpec>
+    ) =>
       access.run(
         Effect.gen(function* () {
           const approvals = yield* Approval;
@@ -161,7 +188,7 @@ export const GoalOperationsLive = Layer.effect(
                 payload: {
                   _tag: "goal_criteria",
                   objective: proposal.objective,
-                  criteria: proposal.criteria,
+                  criteria,
                 },
               }),
               { commandId: approvalCommandId(proposal) }
@@ -179,16 +206,14 @@ export const GoalOperationsLive = Layer.effect(
         const thread = yield* threadRecord(proposal);
         const settings = yield* brainSettings;
         const models: JudgeModels = {
-          own: Option.orElse(thread.model, () => settings.lastUsedModel),
+          own: thread.model,
           judge: settings.judgeModel,
         };
-
-        yield* Effect.forEach(
-          proposal.criteria,
-          (criterion) => checkJudge(proposal, models, criterion),
-          { discard: true }
+        const criteria = yield* Effect.forEach(proposal.criteria, (criterion) =>
+          checkedCriterion(proposal, models, criterion)
         );
-        yield* request(proposal, thread);
+
+        yield* request(proposal, thread, criteria);
         yield* Effect.logInfo("goal.proposed").pipe(
           Effect.annotateLogs({
             event: "goal.proposed",
@@ -213,10 +238,10 @@ export const GoalOperationsLive = Layer.effect(
           )
         ),
         Effect.catchTags({
-          CommandIdReused: unavailable(false),
-          InvalidRoute: unavailable(false),
+          CommandIdReused: unavailable,
+          InvalidRoute: unavailable,
         }),
-        Effect.catchDefect(unavailable(false))
+        Effect.catchDefect(unavailable)
       );
 
     return GoalOperations.of({ propose });

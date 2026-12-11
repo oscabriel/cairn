@@ -390,7 +390,7 @@ _Avoid_: revise (in prose; it is the decision's wire name), reject
 
 **Decider**: Who settled an approval record: the user, a parent thread answering its child's question, the permission mode, a workflow's envelope, a judge, expiry, or the system (a stop or boot). Every record past pending names one.
 
-**Escalate**: To pass a child's question up from its parent to the user, because the parent chose to, the parent was stopped or failed, the run that saw the question ended, the parent thread was archived or deleted, or 15 minutes passed after the child asked it with no answer (`QuestionTimeout`). The parent's `cairn.escalations` records each one and why. The user answers it in the child's thread, which the parent thread's banner opens, and either answer settles both records once.
+**Escalate**: To pass a child's question up from its parent to the user, because the parent chose to, the parent was stopped or failed, the run that saw the question ended, the parent thread was archived or deleted, or 15 minutes passed after the child asked it with no answer (`QuestionTimeout`). The parent's `cairn.escalations` records each one and why. The user answers it in the child's thread, which the parent thread's banner opens, and the first answer, the user's or the parent's, settles the one record.
 
 _Avoid_: forward, bubble up
 

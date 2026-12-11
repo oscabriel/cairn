@@ -55,15 +55,13 @@ export const descendantAsksOf = (
   });
 
 export const parentHeldQuestionsOf = (
-  detail: Option.Option<ThreadDetail>,
-  threadId: ThreadId
+  detail: Option.Option<ThreadDetail>
 ): ReadonlyArray<ApprovalLine> =>
   Option.match(detail, {
     onNone: (): ReadonlyArray<ApprovalLine> => [],
     onSome: (state) =>
       state.approvals.filter(
         (line) =>
-          line.approval.threadId === threadId &&
           line.approval.status === "pending" &&
           line.approval.kind === "question" &&
           line.approval.route === "parent"
@@ -98,17 +96,22 @@ export const ThreadRequestsNoDeps = ThreadRequestsDef.make({
   view: (h) => {
     const detail = detailOf(h.queries.detail);
     const asks = descendantAsksOf(detail, h.props.threadId);
-    const held = parentHeldQuestionsOf(detail, h.props.threadId);
+    const held = parentHeldQuestionsOf(detail);
 
     return h.div.class("contents").children(
-      held.map((line) =>
+      held.length > 0 &&
         h.div
-          .key(line.approvalId)
-          .class(
-            "mx-auto w-full max-w-(--chat-content-max-width) px-(--space-5) pt-(--space-2) pb-(--space-2)"
-          )
-          .children(requestCard(h, line))
-      ),
+          .class("max-h-[50dvh] shrink-0 overflow-y-auto overscroll-contain")
+          .children(
+            held.map((line) =>
+              h.div
+                .key(line.approvalId)
+                .class(
+                  "mx-auto w-full max-w-(--chat-content-max-width) px-(--space-5) pt-(--space-2) pb-(--space-2)"
+                )
+                .children(requestCard(h, line))
+            )
+          ),
       asks.length > 0 &&
         h.div.class("px-(--space-4) pt-(--space-2)").children(
           Banner(h, {

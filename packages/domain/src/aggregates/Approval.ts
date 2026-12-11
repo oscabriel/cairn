@@ -199,8 +199,7 @@ export class TimeOutQuestion extends Domain.Command("TimeOutQuestion", {
 const questionHeldByParent = (approval: RequestedApproval): boolean =>
   approval.status === "pending" &&
   approval.kind === "question" &&
-  approval.route === "parent" &&
-  Option.isNone(approval.escalation);
+  approval.route === "parent";
 
 export const pendingApproval = (
   state: ApprovalState,

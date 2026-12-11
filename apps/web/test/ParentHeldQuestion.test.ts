@@ -53,6 +53,11 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 
 const answerField = HtmlLocator.role("textbox", { name: "Your answer" });
 
+const halfScreenScroller = Locator.and(
+  Locator.className("max-h-[50dvh]"),
+  Locator.className("overflow-y-auto")
+);
+
 const nodesUnder = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
   node,
   ...(node.children ?? []).flatMap(nodesUnder),
@@ -118,6 +123,31 @@ describe("a question a subagent's parent holds", () => {
         );
 
         assert.deepStrictEqual(placedCards(s.root), []);
+      })
+  );
+
+  it.effect(
+    "scrolls inside a region at most half the screen tall, so a long question leaves the composer in reach",
+    () =>
+      Effect.gen(function* () {
+        const long = questionOf("approval-long", {
+          route: "parent",
+          payload: {
+            _tag: "question",
+            question: "Which bed? ".repeat(372),
+            options: ["North", "South"],
+          },
+        });
+        const s = yield* HtmlScene.make(ThreadRequestsNoDeps, {
+          threadId: THREAD,
+        });
+
+        s.loaded("detail", detailOf(asChild, { approvals: [long] }));
+
+        assert.deepStrictEqual(
+          Locator.all(s.root, halfScreenScroller).flatMap(placedCards),
+          [cardProps(long)]
+        );
       })
   );
 

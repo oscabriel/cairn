@@ -426,7 +426,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
                   )
                 );
 
-              yield* Effect.raceAll([pump, drain, revoked]);
+              yield* Effect.raceAllFirst([pump, drain, revoked]);
             })
           ).pipe(
             Effect.catchCause((cause) =>

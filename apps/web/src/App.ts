@@ -11,6 +11,7 @@ import {
   parseRoute,
   Route,
 } from "./domain/Route.ts";
+import type { CachedShell } from "./domain/ShellCache.ts";
 import { AddBrainDialogNoDeps } from "./features/brains/AddBrainDialog.ts";
 import {
   BrainLine,
@@ -18,6 +19,12 @@ import {
 } from "./features/brains/BrainSwitcher.ts";
 import { connectionProblemText, connectionWord } from "./features/Describe.ts";
 import { OnboardingWizardNoDeps } from "./features/onboarding/OnboardingWizard.ts";
+import {
+  cachedSidebarOf,
+  ShellCacheLoader,
+  ShellCacheOwner,
+} from "./features/shell/CachedShells.ts";
+import { CachedShellView } from "./features/shell/CachedShellView.ts";
 import { ShellFrame, ShellOverlay } from "./features/shell/ShellFrame.ts";
 import { threadKeys } from "./features/shell/ThreadKeys.ts";
 import { ThreadPanel } from "./features/thread/ThreadView.ts";
@@ -73,6 +80,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     brainId: BrainId,
     projectId: Schema.Option(ProjectId),
   },
+  ForgotShells: { brainIds: Schema.Array(BrainId) },
 });
 
 export type AppMessage = typeof AppMessage.Type;
@@ -87,6 +95,7 @@ export const AppModel = Schema.Struct({
   overlay: ShellOverlay,
   panel: ThreadPanel,
   settings: Settings,
+  forgetting: Schema.Array(BrainId),
 });
 
 export type AppModel = typeof AppModel.Type;
@@ -247,8 +256,12 @@ const handleRemove = AppDef.update("AskedRemove", ($, { brainId }) => {
     (active) => active === brainId
   );
 
+  const forgetting = [...$.model.forgetting, brainId];
+
   if (!wasActive) {
-    return $.evolve({ brains: others }).run(ForgetBrain.make({ brainId }));
+    return $.evolve({ brains: others, forgetting }).run(
+      ForgetBrain.make({ brainId })
+    );
   }
 
   const path = Option.match(Option.fromNullishOr(others[0]), {
@@ -258,6 +271,7 @@ const handleRemove = AppDef.update("AskedRemove", ($, { brainId }) => {
 
   return $.evolve({
     brains: others,
+    forgetting,
     activeBrainId: Option.map(
       Option.fromNullishOr(others[0]),
       (brain) => brain.brainId
@@ -311,12 +325,106 @@ const notPaired = (h: Html.H<AppMessage>) => [
   ),
 ];
 
-const offlineScreen = (
+const isRefused = (model: AppModel, brainId: BrainId): boolean =>
+  model.brains.some(
+    (line) => line.brainId === brainId && line.state === "unauthenticated"
+  );
+
+export const shellsToForget = (model: AppModel): ReadonlyArray<BrainId> => [
+  ...new Set([
+    ...model.forgetting,
+    ...model.brains
+      .filter((line) => line.state === "unauthenticated")
+      .map((line) => line.brainId),
+  ]),
+];
+
+const offlineBody = (
   h: Html.H<AppMessage>,
   model: AppModel,
   brain: Option.Option<BrainLine>
 ) =>
-  h.div
+  Option.match(brain, {
+    onNone: () =>
+      model.connectionsKnown
+        ? notPaired(h)
+        : [
+            h.p
+              .attrs({
+                "data-slot": "brain-connecting",
+                role: "status",
+              })
+              .class("text-ink-3", TYPE.ui)
+              .children("Connecting to this brain"),
+          ],
+    onSome: (line) => [
+      h.h1.class("text-ink-1", TYPE.title, WEIGHT_STRONG).children(line.name),
+      Banner(h, {
+        tone: line.state === "offline" ? "failed" : "waiting",
+        mark: Option.some(
+          line.state === "connecting" || line.state === "reconnecting"
+            ? "busy"
+            : "warning"
+        ),
+        title: connectionWord(line.state),
+        detail: Option.map(line.problem, connectionProblemText),
+        actions: [
+          Button(
+            h,
+            {
+              ...buttonDefaults<AppMessage>(),
+              size: "small",
+              onPress: Option.some(
+                AppMessage.AskedReconnect({ brainId: line.brainId })
+              ),
+            },
+            ["Reconnect"]
+          ),
+        ],
+      }),
+    ],
+  });
+
+const offlineSwitcher = (h: Html.H<AppMessage>, model: AppModel) =>
+  BrainSwitcherNoDeps(h, {
+    props: { brains: model.brains, activeBrainId: model.activeBrainId },
+    onEmit: {
+      Selected: ({ brainId }) =>
+        AppMessage.Navigated({ path: homeOf(brainId) }),
+      AddBrain: () => AppMessage.AskedAddBrain(),
+      Reconnect: ({ brainId }) => AppMessage.AskedReconnect({ brainId }),
+      Remove: ({ brainId }) => AppMessage.AskedRemove({ brainId }),
+    },
+  });
+
+const offlineScreen = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  shells: ReadonlyArray<CachedShell>,
+  brainId: BrainId,
+  brain: Option.Option<BrainLine>
+) => {
+  const cached = isRefused(model, brainId)
+    ? Option.none()
+    : cachedSidebarOf(shells, brainId);
+
+  if (Option.isSome(cached)) {
+    return CachedShellView(h, {
+      brainId,
+      brainName: Option.match(brain, {
+        onNone: () => "Brain",
+        onSome: (line) => line.name,
+      }),
+      state: Option.map(brain, (line) => line.state),
+      route: model.route,
+      sidebar: cached.value,
+      switcher: offlineSwitcher(h, model),
+      body: offlineBody(h, model, brain),
+      navigate: (path) => AppMessage.Navigated({ path }),
+    });
+  }
+
+  return h.div
     .attrs({ "data-slot": "brain-offline" })
     .class("flex h-dvh w-full bg-surface-frame text-ink-1")
     .children(
@@ -324,70 +432,143 @@ const offlineScreen = (
         .class(
           "flex w-[52px] shrink-0 flex-col items-center bg-surface-rail py-(--space-3)"
         )
-        .children(
-          BrainSwitcherNoDeps(h, {
-            props: { brains: model.brains, activeBrainId: model.activeBrainId },
-            onEmit: {
-              Selected: ({ brainId }) =>
-                AppMessage.Navigated({ path: homeOf(brainId) }),
-              AddBrain: () => AppMessage.AskedAddBrain(),
-              Reconnect: ({ brainId }) =>
-                AppMessage.AskedReconnect({ brainId }),
-              Remove: ({ brainId }) => AppMessage.AskedRemove({ brainId }),
-            },
-          })
-        ),
+        .children(offlineSwitcher(h, model)),
       h.main
         .class(
           "flex flex-1 flex-col items-center justify-center bg-surface-ground p-(--space-6) md:my-2 md:mr-2 md:rounded-xl md:shadow-(--elevation-1)"
         )
         .children(
-          h.div.class("flex w-full max-w-md flex-col gap-(--space-3)").children(
-            Option.match(brain, {
-              onNone: () =>
-                model.connectionsKnown
-                  ? notPaired(h)
-                  : [
-                      h.p
-                        .attrs({
-                          "data-slot": "brain-connecting",
-                          role: "status",
-                        })
-                        .class("text-ink-3", TYPE.ui)
-                        .children("Connecting to this brain"),
-                    ],
-              onSome: (line) => [
-                h.h1
-                  .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
-                  .children(line.name),
-                Banner(h, {
-                  tone: line.state === "offline" ? "failed" : "waiting",
-                  mark: Option.some(
-                    line.state === "connecting" || line.state === "reconnecting"
-                      ? "busy"
-                      : "warning"
-                  ),
-                  title: connectionWord(line.state),
-                  detail: Option.map(line.problem, connectionProblemText),
-                  actions: [
-                    Button(
-                      h,
-                      {
-                        ...buttonDefaults<AppMessage>(),
-                        size: "small",
-                        onPress: Option.some(
-                          AppMessage.AskedReconnect({ brainId: line.brainId })
-                        ),
-                      },
-                      ["Reconnect"]
-                    ),
-                  ],
-                }),
-              ],
-            })
-          )
+          h.div
+            .class("flex w-full max-w-md flex-col gap-(--space-3)")
+            .children(offlineBody(h, model, brain))
         )
     );
+};
+
+const appView = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  shells: ReadonlyArray<CachedShell>
+) => {
+  const shellCache = h.div
+    .key("app-shell-cache")
+    .class("contents")
+    .children(
+      ShellCacheLoader(h, {
+        key: "shell-cache-loader",
+        props: { forget: shellsToForget(model) },
+        onEmit: {
+          Forgot: ({ brainIds }) => AppMessage.ForgotShells({ brainIds }),
+        },
+      })
+    );
+
+  if (!model.loaded) {
+    return h.div
+      .attr("data-slot", "app")
+      .class("contents")
+      .children(
+        h.div
+          .key("app-page")
+          .attrs({ "data-slot": "app-loading", role: "status" })
+          .class(
+            "flex h-dvh items-center justify-center bg-surface-ground text-ink-3"
+          )
+          .children("Opening Cairn"),
+        shellCache
+      );
+  }
+
+  const brainId = brainOfRoute(model.route);
+  const onboarding =
+    model.route._tag === "Onboarding" ||
+    (model.route._tag === "Home" && model.brains.length === 0);
+
+  const page = onboarding
+    ? OnboardingWizardNoDeps(h, {
+        props: { brains: model.brains, pageAddress: model.pageAddress },
+        onEmit: {
+          Finished: ({ brainId: finished, projectId }) =>
+            AppMessage.FinishedOnboarding({ brainId: finished, projectId }),
+        },
+      })
+    : Option.match(brainId, {
+        onNone: () =>
+          h.main
+            .class(
+              "m-auto flex flex-col items-center gap-(--space-2) p-(--space-6)"
+            )
+            .children(
+              h.h1.class("text-ink-1", TYPE.title).children("Nothing here"),
+              Button(
+                h,
+                {
+                  ...buttonDefaults<AppMessage>(),
+                  onPress: Option.some(AppMessage.Navigated({ path: "/" })),
+                },
+                ["Go home"]
+              )
+            ),
+        onSome: (active) => {
+          const brain = Option.fromNullishOr(
+            model.brains.find((line) => line.brainId === active)
+          );
+
+          if (Option.isNone(brain) || brain.value.generation === 0) {
+            return offlineScreen(h, model, shells, active, brain);
+          }
+
+          return ShellFrame(h, {
+            key: `${active}:${String(brain.value.generation)}`,
+            props: {
+              brainId: active,
+              brains: model.brains,
+              route: model.route,
+              panel: model.panel,
+              overlay: model.overlay,
+              clientSettings: model.settings,
+              brainUrl: brain.value.url,
+            },
+            onEmit: {
+              Navigate: ({ path }) => AppMessage.Navigated({ path }),
+              ChangedOverlay: ({ overlay }) =>
+                AppMessage.ChangedOverlay({ overlay }),
+              ChangedPanel: ({ panel }) => AppMessage.ChangedPanel({ panel }),
+              SelectedBrain: ({ brainId: selected }) =>
+                AppMessage.SelectedBrain({ brainId: selected }),
+              AddBrain: () => AppMessage.AskedAddBrain(),
+              ReconnectBrain: ({ brainId: target }) =>
+                AppMessage.AskedReconnect({ brainId: target }),
+              RemoveBrain: ({ brainId: target }) =>
+                AppMessage.AskedRemove({ brainId: target }),
+              ChangedClientSettings: ({ settings }) =>
+                AppMessage.ChangedClientSettings({ settings }),
+            },
+          });
+        },
+      });
+
+  return h.div
+    .attr("data-slot", "app")
+    .class("contents")
+    .children(
+      h.div.key("app-page").class("contents").children(page),
+      h.div
+        .key("app-add-brain")
+        .class("contents")
+        .children(
+          AddBrainDialogNoDeps(h, {
+            props: { open: model.overlay === "add-brain" },
+            onEmit: {
+              Closed: () => AppMessage.ChangedOverlay({ overlay: "none" }),
+              Added: ({ brainId: added }) =>
+                AppMessage.AddedBrain({ brainId: added }),
+            },
+          })
+        ),
+      shellCache
+    );
+};
 
 export const App = AppDef.make({
   init: ($) =>
@@ -401,6 +582,7 @@ export const App = AppDef.make({
       overlay: "none",
       panel: "none",
       settings: DEFAULT_SETTINGS,
+      forgetting: [],
     })
       .run(
         LoadClient.make().pipe(
@@ -452,6 +634,12 @@ export const App = AppDef.make({
         activeBrainId: Option.some(brainId),
         route: Route.BrainHome({ brainId }),
       }).run(NavigateTo.make({ path: homeOf(brainId) })),
+    ForgotShells: ($, { brainIds }) =>
+      $.evolve({
+        forgetting: $.model.forgetting.filter(
+          (brainId) => !brainIds.includes(brainId)
+        ),
+      }),
   },
   subscriptions: () => [
     navigationChanges,
@@ -462,98 +650,9 @@ export const App = AppDef.make({
         AppMessage.PressedPalette({ modal }),
     }),
   ],
-  view: (h, model) => {
-    if (!model.loaded) {
-      return h.div
-        .attrs({ "data-slot": "app-loading", role: "status" })
-        .class(
-          "flex h-dvh items-center justify-center bg-surface-ground text-ink-3"
-        )
-        .children("Opening Cairn");
-    }
-
-    const brainId = brainOfRoute(model.route);
-    const onboarding =
-      model.route._tag === "Onboarding" ||
-      (model.route._tag === "Home" && model.brains.length === 0);
-
-    const page = onboarding
-      ? OnboardingWizardNoDeps(h, {
-          props: { brains: model.brains, pageAddress: model.pageAddress },
-          onEmit: {
-            Finished: ({ brainId: finished, projectId }) =>
-              AppMessage.FinishedOnboarding({ brainId: finished, projectId }),
-          },
-        })
-      : Option.match(brainId, {
-          onNone: () =>
-            h.main
-              .class(
-                "m-auto flex flex-col items-center gap-(--space-2) p-(--space-6)"
-              )
-              .children(
-                h.h1.class("text-ink-1", TYPE.title).children("Nothing here"),
-                Button(
-                  h,
-                  {
-                    ...buttonDefaults<AppMessage>(),
-                    onPress: Option.some(AppMessage.Navigated({ path: "/" })),
-                  },
-                  ["Go home"]
-                )
-              ),
-          onSome: (active) => {
-            const brain = Option.fromNullishOr(
-              model.brains.find((line) => line.brainId === active)
-            );
-
-            if (Option.isNone(brain) || brain.value.generation === 0) {
-              return offlineScreen(h, model, brain);
-            }
-
-            return ShellFrame(h, {
-              key: `${active}:${String(brain.value.generation)}`,
-              props: {
-                brainId: active,
-                brains: model.brains,
-                route: model.route,
-                panel: model.panel,
-                overlay: model.overlay,
-                clientSettings: model.settings,
-                brainUrl: brain.value.url,
-              },
-              onEmit: {
-                Navigate: ({ path }) => AppMessage.Navigated({ path }),
-                ChangedOverlay: ({ overlay }) =>
-                  AppMessage.ChangedOverlay({ overlay }),
-                ChangedPanel: ({ panel }) => AppMessage.ChangedPanel({ panel }),
-                SelectedBrain: ({ brainId: selected }) =>
-                  AppMessage.SelectedBrain({ brainId: selected }),
-                AddBrain: () => AppMessage.AskedAddBrain(),
-                ReconnectBrain: ({ brainId: target }) =>
-                  AppMessage.AskedReconnect({ brainId: target }),
-                RemoveBrain: ({ brainId: target }) =>
-                  AppMessage.AskedRemove({ brainId: target }),
-                ChangedClientSettings: ({ settings }) =>
-                  AppMessage.ChangedClientSettings({ settings }),
-              },
-            });
-          },
-        });
-
-    return h.div
-      .attr("data-slot", "app")
-      .class("contents")
-      .children(
-        page,
-        AddBrainDialogNoDeps(h, {
-          props: { open: model.overlay === "add-brain" },
-          onEmit: {
-            Closed: () => AppMessage.ChangedOverlay({ overlay: "none" }),
-            Added: ({ brainId: added }) =>
-              AppMessage.AddedBrain({ brainId: added }),
-          },
-        })
-      );
-  },
+  view: (h, model) =>
+    ShellCacheOwner(h, {
+      key: "shell-cache",
+      view: (cache) => appView(h, model, cache.shells),
+    }),
 });

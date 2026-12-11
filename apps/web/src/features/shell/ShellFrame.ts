@@ -13,6 +13,7 @@ import { Html } from "effect/ui/html";
 
 import { Settings } from "../../domain/ClientSettings.ts";
 import { formatRoute, Route } from "../../domain/Route.ts";
+import type { CachedShell } from "../../domain/ShellCache.ts";
 import { CountBadge } from "../../kit/Badge.ts";
 import { Banner } from "../../kit/Banner.ts";
 import { Button, IconButton, buttonDefaults } from "../../kit/Button.ts";
@@ -58,6 +59,12 @@ import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
 import { LOCAL_ZONE } from "../thread/TimeFormat.ts";
+import {
+  CATCHING_UP,
+  cachedSidebarOf,
+  CachedShells,
+  ShellCacheKeeper,
+} from "./CachedShells.ts";
 import { PageSignals } from "./PageSignals.ts";
 import { ProjectThreadsNoDeps, unreadMark } from "./ProjectThreads.ts";
 import {
@@ -144,6 +151,7 @@ const ShellFrameDef = Html.component({
   model: ShellFrameModel,
   message: ShellFrameMessage,
   events: ShellFrameEvents,
+  reads: { cachedShells: { owner: CachedShells, optional: true } },
   queries: {
     sidebar: {
       query: CairnUi.ShellSidebarView,
@@ -231,6 +239,41 @@ const sidebarOf = (
   >
 ): Option.Option<ShellSidebar> =>
   AsyncResult.isSuccess(result) ? result.value.state : Option.none();
+
+interface ShownSidebar {
+  readonly sidebar: Option.Option<ShellSidebar>;
+  readonly catchingUp: boolean;
+}
+
+export const shownSidebarOf = (
+  live: Option.Option<ShellSidebar>,
+  cached: Option.Option<ShellSidebar>
+): ShownSidebar =>
+  Option.isSome(live)
+    ? { sidebar: live, catchingUp: false }
+    : { sidebar: cached, catchingUp: Option.isSome(cached) };
+
+const visibleSidebarOf = (
+  result: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<ShellSidebar> },
+    unknown
+  >,
+  cachedShells: ReadonlyArray<CachedShell> | undefined,
+  brainId: BrainId
+): ShownSidebar =>
+  shownSidebarOf(
+    sidebarOf(result),
+    AsyncResult.isInitial(result)
+      ? cachedSidebarOf(cachedShells, brainId)
+      : Option.none()
+  );
+
+const pageNameOf = (route: Route): Option.Option<string> =>
+  route._tag === "Settings" ||
+  route._tag === "Usage" ||
+  route._tag === "Scheduled"
+    ? Option.some(route._tag)
+    : Option.none();
 
 const handleClearScratch = ShellFrameDef.update("ClickedClearScratch", ($) =>
   $.evolve({ error: Option.none() }).run(
@@ -353,7 +396,11 @@ const handleSteppedThread = ShellFrameDef.update(
   ($, { step }) =>
     Option.match(
       walkTargetOf(
-        sidebarOf($.queries.sidebar),
+        visibleSidebarOf(
+          $.queries.sidebar,
+          $.reads.cachedShells,
+          $.props.brainId
+        ).sidebar,
         $.props.route,
         $.model.selectedProject,
         (walk, current) => steppedThreadOf(walk, current, step)
@@ -371,7 +418,8 @@ const handleSteppedThread = ShellFrameDef.update(
 const handleJumpedToRow = ShellFrameDef.update("JumpedToRow", ($, { index }) =>
   Option.match(
     walkTargetOf(
-      sidebarOf($.queries.sidebar),
+      visibleSidebarOf($.queries.sidebar, $.reads.cachedShells, $.props.brainId)
+        .sidebar,
       $.props.route,
       $.model.selectedProject,
       (walk) => Option.fromNullishOr(walk[index])
@@ -386,7 +434,7 @@ const handleJumpedToRow = ShellFrameDef.update("JumpedToRow", ($, { index }) =>
   )
 );
 
-const bubbleMark = (h: Html.H<ShellFrameMessage>, row: ProjectRow) => {
+const bubbleMark = <Msg>(h: Html.H<Msg>, row: ProjectRow) => {
   if (row.pendingRequests > 0) {
     return h.span
       .class(
@@ -413,10 +461,11 @@ const bubbleMark = (h: Html.H<ShellFrameMessage>, row: ProjectRow) => {
   );
 };
 
-const railBubble = (
-  h: Html.H<ShellFrameMessage>,
+export const railBubble = <Msg>(
+  h: Html.H<Msg>,
   row: ProjectRow,
-  active: boolean
+  active: boolean,
+  onPress: Msg
 ) =>
   h.li.key(row.projectId).children(
     h.button
@@ -441,10 +490,7 @@ const railBubble = (
             : "bg-select-1 text-ink-2 hover:bg-select-2 hover:text-ink-1"
         )
       )
-      .on(
-        "click",
-        ShellFrameMessage.ClickedProject({ projectId: row.projectId })
-      )
+      .on("click", onPress)
       .children(brainInitials(row.title), bubbleMark(h, row))
   );
 
@@ -536,7 +582,11 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     Navigated: ($, { path }) =>
       $.evolve({ drawerOpen: false }).emit(navigate(path)),
     ClickedProject: ($, { projectId }) => {
-      const sidebar = sidebarOf($.queries.sidebar);
+      const { sidebar } = visibleSidebarOf(
+        $.queries.sidebar,
+        $.reads.cachedShells,
+        $.props.brainId
+      );
       const row = Option.flatMap(sidebar, (shown) =>
         Option.fromNullishOr(
           shown.rows.find((line) => line.projectId === projectId)
@@ -608,7 +658,11 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
   ],
   view: (h, model) => {
     const { props } = h;
-    const sidebar = sidebarOf(h.queries.sidebar);
+    const { sidebar, catchingUp } = visibleSidebarOf(
+      h.queries.sidebar,
+      h.reads.cachedShells,
+      props.brainId
+    );
     const active = Option.flatMap(sidebar, (shown) =>
       activeProjectOf(shown, props.route, model.selectedProject)
     );
@@ -672,7 +726,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                   ) &&
                     props.route._tag !== "Settings" &&
                     props.route._tag !== "Usage" &&
-                    props.route._tag !== "Scheduled"
+                    props.route._tag !== "Scheduled",
+                  ShellFrameMessage.ClickedProject({ projectId: row.projectId })
                 )
               )
             ),
@@ -691,6 +746,23 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
           )
         );
 
+    const projectList = Option.match(active, {
+      onNone: () =>
+        h.p.class("px-2 text-ink-3", TYPE.small).children("No projects yet."),
+      onSome: (row) =>
+        ProjectThreadsNoDeps(h, {
+          key: row.projectId,
+          props: { row, activeThreadId: activeThread },
+          onEmit: {
+            OpenedThread: ({ threadId }) =>
+              ShellFrameMessage.Navigated({
+                path: threadPath(props.brainId, threadId),
+              }),
+            Removed: () => ShellFrameMessage.RemovedProject(),
+          },
+        }),
+    });
+
     const threadList = h.aside
       .attrs({ "data-slot": "sidebar", "aria-label": "Project threads" })
       .class(
@@ -705,11 +777,16 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 .attr("aria-hidden", "true")
                 .class(
                   "inline-block size-1.5 rounded-(--radius-round)",
-                  Option.exists(brain, (line) => line.state === "live")
+                  !catchingUp &&
+                    Option.exists(brain, (line) => line.state === "live")
                     ? "bg-tone-done"
                     : "bg-tone-waiting"
                 ),
-              brainName
+              brainName,
+              catchingUp &&
+                h.span
+                  .attrs({ "data-slot": "shell-catching-up", role: "status" })
+                  .children(`· ${CATCHING_UP}`)
             ),
           IconButton(
             h,
@@ -723,36 +800,20 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             Icon(h, "Search", "small")
           )
         ),
-        AsyncResult.match(h.queries.sidebar, {
-          onInitial: () =>
-            h.p
-              .class("px-2 text-ink-3", TYPE.small)
-              .children("Loading projects"),
-          onFailure: () =>
-            h.p
-              .attr("role", "alert")
-              .class("px-2 text-tone-failed", TYPE.small)
-              .children("The projects could not be read."),
-          onSuccess: () =>
-            Option.match(active, {
-              onNone: () =>
+        catchingUp
+          ? projectList
+          : AsyncResult.match(h.queries.sidebar, {
+              onInitial: () =>
                 h.p
                   .class("px-2 text-ink-3", TYPE.small)
-                  .children("No projects yet."),
-              onSome: (row) =>
-                ProjectThreadsNoDeps(h, {
-                  key: row.projectId,
-                  props: { row, activeThreadId: activeThread },
-                  onEmit: {
-                    OpenedThread: ({ threadId }) =>
-                      ShellFrameMessage.Navigated({
-                        path: threadPath(props.brainId, threadId),
-                      }),
-                    Removed: () => ShellFrameMessage.RemovedProject(),
-                  },
-                }),
+                  .children("Loading projects"),
+              onFailure: () =>
+                h.p
+                  .attr("role", "alert")
+                  .class("px-2 text-tone-failed", TYPE.small)
+                  .children("The projects could not be read."),
+              onSuccess: () => projectList,
             }),
-        }),
         h.div
           .class("mt-auto flex flex-col gap-0.5 border-t border-stroke-1 pt-2")
           .children(
@@ -1076,10 +1137,15 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                     h.span
                       .class("min-w-0 flex-1 truncate", TYPE.ui, WEIGHT_MEDIUM)
                       .children(
-                        Option.match(active, {
-                          onNone: () => brainName,
-                          onSome: (row) => `${brainName} / ${row.title}`,
-                        })
+                        Option.match(
+                          Option.orElse(pageNameOf(props.route), () =>
+                            Option.map(active, (row): string => row.title)
+                          ),
+                          {
+                            onNone: () => brainName,
+                            onSome: (place) => `${brainName} / ${place}`,
+                          }
+                        )
                       )
                   ),
                 h.div
@@ -1159,6 +1225,17 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 sounds: props.clientSettings.sounds,
               },
             })
+          ),
+        h.div
+          .key("shell-cache-keeper")
+          .class("contents")
+          .children(
+            Option.exists(brain, (line) => line.state === "unauthenticated")
+              ? null
+              : ShellCacheKeeper(h, {
+                  key: `shell-cache:${props.brainId}`,
+                  props: { brainId: props.brainId },
+                })
           )
       );
   },

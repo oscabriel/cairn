@@ -36,6 +36,7 @@ import {
   SubscribePush,
   VerifyDraftAttachments,
 } from "./queries/BrainCommands.ts";
+import { ChangesQuery, FilePatchQuery } from "./queries/ChangesQueries.ts";
 import {
   CarryDraft,
   ClearDraft,
@@ -85,6 +86,8 @@ export const appCommands = Layer.mergeAll(
   SlashCommandsQuery.layer,
   FilePreviewQuery.layer,
   PathSearchQuery.layer,
+  ChangesQuery.layer,
+  FilePatchQuery.layer,
   VerifyDraftAttachments.layer,
   DownloadAttachment.layer,
   StageAttachment.layer,

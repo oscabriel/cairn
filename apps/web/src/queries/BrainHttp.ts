@@ -50,6 +50,8 @@ import {
   WhoAmI,
 } from "./BrainWire.ts";
 import type { CommandScope } from "./BrainWire.ts";
+import { ChangesSummary, changesPath, FilePatch } from "./ChangesWire.ts";
+import type { ChangesRange } from "./ChangesWire.ts";
 import { HISTORY_PAGE_LIMIT, TranscriptWindow } from "./TranscriptWire.ts";
 
 export interface BrainTarget {
@@ -87,6 +89,8 @@ export const BrainOperation = Schema.Literals([
   "listDirectory",
   "searchPaths",
   "provideSecret",
+  "fetchChanges",
+  "fetchFilePatch",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -378,6 +382,17 @@ export class BrainHttp extends Context.Service<
       approvalId: ApprovalId,
       value: Redacted.Redacted
     ): Effect.Effect<SecretProvided, BrainRequestFailed>;
+    fetchChanges(
+      target: BrainTarget,
+      threadId: ThreadId,
+      range: ChangesRange
+    ): Effect.Effect<ChangesSummary, BrainRequestFailed>;
+    fetchFilePatch(
+      target: BrainTarget,
+      threadId: ThreadId,
+      range: ChangesRange,
+      path: string
+    ): Effect.Effect<FilePatch, BrainRequestFailed>;
   }
 >()("cairn/web/queries/BrainHttp") {
   static readonly layerNoDeps = Layer.effect(
@@ -767,6 +782,24 @@ export class BrainHttp extends Context.Service<
               secretPath(threadId, approvalId),
               { schema: ProvideSecretRequest, value: { value } },
               SecretProvided
+            )
+        ),
+        fetchChanges: Effect.fn("BrainHttp.fetchChanges")(
+          (target, threadId, range) =>
+            get(
+              "fetchChanges",
+              target,
+              changesPath(threadId, range, Option.none()),
+              ChangesSummary
+            )
+        ),
+        fetchFilePatch: Effect.fn("BrainHttp.fetchFilePatch")(
+          (target, threadId, range, path) =>
+            get(
+              "fetchFilePatch",
+              target,
+              changesPath(threadId, range, Option.some(path)),
+              FilePatch
             )
         ),
         fetchTranscriptHistory: Effect.fn("BrainHttp.fetchTranscriptHistory")(

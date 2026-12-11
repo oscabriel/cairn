@@ -263,30 +263,34 @@ describe("the side panel's tabs", () => {
       })
   );
 
-  it.effect("follows a file to another path and closes when it asks", () =>
-    Effect.gen(function* () {
-      const s = yield* withWorkAndFile;
+  it.effect(
+    "follows a file to another path and closes from its tab alone",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withWorkAndFile;
 
-      s.childEmit(
-        FilePreviewPanelNoDeps,
-        `${THREAD}:beds/south.ts`,
-        FilePreviewEvents.Opened({
-          target: { path: "beds", line: Option.none(), column: Option.none() },
-        })
-      )
-        .expect(tab("beds"))
-        .toHaveAttribute("aria-selected", "true")
-        .expect(tabs)
-        .toHaveCount(2)
-        .childEmit(
+        s.childEmit(
           FilePreviewPanelNoDeps,
-          `${THREAD}:beds`,
-          FilePreviewEvents.Closed()
+          `${THREAD}:beds/south.ts`,
+          FilePreviewEvents.Opened({
+            target: {
+              path: "beds",
+              line: Option.none(),
+              column: Option.none(),
+            },
+          })
         )
-        .emitted(changed("work"))
-        .expect(tab("beds"))
-        .toBeAbsent();
-    })
+          .expect(tab("beds"))
+          .toHaveAttribute("aria-selected", "true")
+          .expect(tabs)
+          .toHaveCount(2)
+          .expect(button("Close file preview"))
+          .toBeAbsent()
+          .click(button("Close beds"))
+          .emitted(changed("work"))
+          .expect(tab("beds"))
+          .toBeAbsent();
+      })
   );
 
   it.effect(

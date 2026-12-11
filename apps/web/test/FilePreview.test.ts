@@ -319,7 +319,7 @@ describe("the file preview panel", () => {
     })
   );
 
-  it.effect("shows a table as a table and closes on request", () =>
+  it.effect("shows a table as a table and leaves closing to its tab", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(
         FilePreviewPanelNoDeps,
@@ -329,8 +329,8 @@ describe("the file preview panel", () => {
       s.loaded("preview", text("delimited", "yield.tsv", "bed\tkg\nnorth\t4"))
         .expect(Locator.tag("thead"))
         .toHaveText("bedkg")
-        .click(HtmlLocator.role("button", { name: "Close file preview" }))
-        .emitted(FilePreviewEvents.Closed());
+        .expect(HtmlLocator.role("button", { name: "Close file preview" }))
+        .toBeAbsent();
     })
   );
 });

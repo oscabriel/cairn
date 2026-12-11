@@ -18,6 +18,7 @@ import { SCRIM_CLASS } from "../../kit/Sheet.ts";
 import { SaveClientSettings } from "../../queries/ClientCommands.ts";
 import { pressedKey } from "../shell/ThreadKeys.ts";
 import type { ThreadKeyPayload } from "../shell/ThreadKeys.ts";
+import { ChangesPanelNoDeps } from "./changes/ChangesPanel.ts";
 import { basenameOf, FileTarget, parentSuffixes } from "./FileLinks.ts";
 import { FilePreviewPanelNoDeps } from "./FilePreviewPanel.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
@@ -87,6 +88,7 @@ export const tabKeyOf = (tab: PanelTab): string =>
     Work: () => "work",
     Goal: () => "goal",
     File: ({ target }) => `file:${target.path}`,
+    Changes: () => "changes",
   });
 
 const sameTab =
@@ -107,6 +109,7 @@ export const shownPanelOf = (model: SidePanelModel): ShownPanel =>
         Work: (): ShownPanel => "work",
         Goal: (): ShownPanel => "goal",
         File: (): ShownPanel => "none",
+        Changes: (): ShownPanel => "none",
       }),
   });
 
@@ -320,6 +323,7 @@ const nameOf = (tab: PanelTab, root: Option.Option<string>): string =>
         target.path,
         Option.getOrElse(root, () => "")
       ),
+    Changes: () => "Changes",
   });
 
 const folderOf = (
@@ -330,6 +334,7 @@ const folderOf = (
     Work: () => Option.none(),
     Goal: () => Option.none(),
     File: ({ target }) => Option.fromUndefinedOr(suffixes.get(target.path)),
+    Changes: () => Option.none(),
   });
 
 const labelOf = (
@@ -348,6 +353,7 @@ const iconOf = (tab: PanelTab): IconName =>
     Goal: (): IconName => "Target",
     File: ({ target }): IconName =>
       target.path === "" ? "FolderOpen" : "File",
+    Changes: (): IconName => "FileDiff",
   });
 
 const panelNameOf = (tab: PanelTab): string =>
@@ -355,6 +361,7 @@ const panelNameOf = (tab: PanelTab): string =>
     Work: () => "work",
     Goal: () => "goal",
     File: () => "file",
+    Changes: () => "changes",
   });
 
 const titleOf = (tab: PanelTab): string =>
@@ -362,6 +369,7 @@ const titleOf = (tab: PanelTab): string =>
     Work: () => "Work",
     Goal: () => "Goal",
     File: ({ target }) => (target.path === "" ? "." : target.path),
+    Changes: () => "Changes",
   });
 
 const SidePanelDef = Html.component({
@@ -477,7 +485,9 @@ const tabStrip = (
     .children(
       h.div
         .attrs({ role: "tablist", "aria-label": "Side panel tabs" })
-        .class("flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto")
+        .class(
+          "panel-tab-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
+        )
         .children(
           model.tabs.map((tab) => tabButton(h, props, model, suffixes, tab))
         ),
@@ -557,12 +567,15 @@ const tabBody = (
                   key: tabKeyOf(tab),
                   target: next,
                 }),
-              Closed: () =>
-                SidePanelMessage.ClickedCloseTab({ key: tabKeyOf(tab) }),
               OpenedImage: ({ alt, url }) =>
                 SidePanelMessage.OpenedImage({ url, alt }),
             },
           }),
+      }),
+    Changes: () =>
+      ChangesPanelNoDeps(h, {
+        key: props.threadId,
+        props: { brainId: props.brainId, threadId: props.threadId },
       }),
   });
 

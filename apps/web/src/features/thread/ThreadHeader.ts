@@ -23,6 +23,7 @@ import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { contextMeter } from "./ContextMeter.ts";
+import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
 import type { ToolVisibility } from "./TranscriptModel.ts";
 import { runStatus } from "./WorkPanel.ts";
@@ -438,6 +439,40 @@ const metaChips = <Msg>(
 const narrowHidden = <Msg>(h: Html.H<Msg>, word: string) =>
   h.span.class("@max-md/header:sr-only").children(word);
 
+export const ChangesToggleMessage = UiSchema.TaggedEnum({ Clicked: {} });
+
+export const ChangesToggle = Html.component({
+  name: "ChangesToggle",
+  props: Schema.Struct({ threadId: ThreadId }),
+  model: Schema.Struct({}),
+  message: ChangesToggleMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    Clicked: ($) =>
+      $.run(
+        RequestPanel.make({
+          threadId: $.props.threadId,
+          request: PanelRequest.Toggle({ tab: PanelTab.Changes() }),
+        })
+      ),
+  },
+  view: (h) =>
+    Button(
+      h,
+      {
+        ...buttonDefaults<typeof ChangesToggleMessage.Type>(),
+        variant: "ghost",
+        size: "small",
+        onPress: Option.some(ChangesToggleMessage.Clicked()),
+      },
+      [Icon(h, "FileDiff", "small"), narrowHidden(h, "Changes")]
+    ),
+});
+
+export const showsChanges = (thread: Option.Option<ThreadRecord>): boolean =>
+  Option.exists(thread, (shown) => shown.workspace._tag !== "ScratchDir");
+
 export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
   const parentId = Option.flatMap(input.thread, (shown) =>
     Option.map(shown.lineage, (lineage) => lineage.parentThreadId)
@@ -500,6 +535,11 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
                 count: input.goalMet,
               }
             ),
+          showsChanges(input.thread) &&
+            ChangesToggle(h, {
+              key: `changes-${input.threadId}`,
+              props: { threadId: input.threadId },
+            }),
           Button(
             h,
             {

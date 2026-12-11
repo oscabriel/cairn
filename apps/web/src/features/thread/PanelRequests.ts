@@ -8,6 +8,7 @@ export const PanelTab = UiSchema.TaggedEnum({
   Work: {},
   Goal: {},
   File: { target: FileTarget },
+  Changes: {},
 });
 
 export type PanelTab = typeof PanelTab.Type;

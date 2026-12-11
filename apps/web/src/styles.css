@@ -750,7 +750,8 @@ html[data-chat-width="wide"] {
   }
 
   @supports (animation-timeline: scroll()) {
-    .chat-markdown-table-scroll {
+    .chat-markdown-table-scroll,
+    .panel-tab-scroll {
       mask-image: linear-gradient(
         to right,
         transparent,
@@ -762,7 +763,8 @@ html[data-chat-width="wide"] {
       animation-timeline: scroll(self inline);
     }
 
-    .chat-markdown-table-scroll:dir(rtl) {
+    .chat-markdown-table-scroll:dir(rtl),
+    .panel-tab-scroll:dir(rtl) {
       mask-image: linear-gradient(
         to left,
         transparent,

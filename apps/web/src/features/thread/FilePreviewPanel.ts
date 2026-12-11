@@ -4,7 +4,6 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { buttonDefaults, IconButton } from "../../kit/Button.ts";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
@@ -31,7 +30,6 @@ import { highlight, languageOfPath } from "./SyntaxHighlight.ts";
 
 export const FilePreviewMessage = UiSchema.TaggedEnum({
   ClickedOpen: { target: FileTarget },
-  ClickedClose: {},
   ClickedImage: { url: Schema.String, alt: Schema.String },
   ToggledSource: {},
   ToggledWrap: {},
@@ -46,7 +44,6 @@ export type FilePreviewMessage = typeof FilePreviewMessage.Type;
 
 export const FilePreviewEvents = UiSchema.TaggedEnum({
   Opened: { target: FileTarget },
-  Closed: {},
   OpenedImage: { url: Schema.String, alt: Schema.String },
 });
 
@@ -290,7 +287,6 @@ export const FilePreviewPanelNoDeps = FilePreviewDef.make({
   update: {
     ClickedOpen: ($, { target }) =>
       $.emit(FilePreviewEvents.Opened({ target })),
-    ClickedClose: ($) => $.emit(FilePreviewEvents.Closed()),
     ClickedImage: ($, { alt, url }) =>
       $.emit(FilePreviewEvents.OpenedImage({ url, alt })),
     ToggledSource: ($) => $.evolve({ source: !$.model.source }),
@@ -478,31 +474,22 @@ const panelHeader = (
       "flex flex-col gap-(--space-2) border-b border-stroke-1 px-(--space-3) py-(--space-2)"
     )
     .children(
-      h.div.class("flex items-center gap-(--space-2)").children(
-        h.span
-          .class("shrink-0 text-ink-3")
-          .children(
-            Icon(
-              h,
-              Option.exists(value, (shown) => shown._tag === "Directory")
-                ? "FolderOpen"
-                : "File",
-              "small"
-            )
-          ),
-        breadcrumbs(h, props),
-        IconButton(
-          h,
-          {
-            ...buttonDefaults<FilePreviewMessage>(),
-            variant: "ghost",
-            size: "small",
-            onPress: Option.some(FilePreviewMessage.ClickedClose()),
-          },
-          "Close file preview",
-          Icon(h, "X")
-        )
-      ),
+      h.div
+        .class("flex items-center gap-(--space-2)")
+        .children(
+          h.span
+            .class("shrink-0 text-ink-3")
+            .children(
+              Icon(
+                h,
+                Option.exists(value, (shown) => shown._tag === "Directory")
+                  ? "FolderOpen"
+                  : "File",
+                "small"
+              )
+            ),
+          breadcrumbs(h, props)
+        ),
       h.div
         .attrs({ role: "toolbar", "aria-label": "File actions" })
         .class("flex flex-wrap items-center gap-0.5")

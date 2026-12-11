@@ -455,6 +455,7 @@ const stepOf = (
     approvalId: ApprovalId.make(`approval-${workflowId}`),
     name: Title.make(name),
     description: DisplayText.make(`${name} the repository.`),
+    args: Option.none(),
     envelope: {
       scriptHash: scriptHash(SCRIPT),
       models: [{ spec: ModelSpec.make("faux/faux-1"), write: false }],

@@ -129,7 +129,7 @@ export const approvedLaunchOf = (
 ): ApprovedLaunch => ({
   workflowId,
   scriptHash: workflow.envelope.scriptHash,
-  args: null,
+  args: Option.getOrNull(workflow.args),
   budgetTokens: workflow.budget.maxTokens,
   sample: workflow.runOnOne ? Option.some(1) : Option.none(),
 });

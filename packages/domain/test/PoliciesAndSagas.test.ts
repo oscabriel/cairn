@@ -1632,6 +1632,7 @@ describe(ExecuteWorkflowStop, () => {
       scriptHash: envelopeOf().scriptHash,
       nodeCount: 1,
       budget: envelopeOf().budget,
+      plan: Option.none(),
     })
   );
 
@@ -2036,6 +2037,7 @@ describe(LaunchRunWatcher, () => {
                 scriptHash: envelopeOf().scriptHash,
                 nodeCount: 1,
                 budget: envelopeOf().budget,
+                plan: Option.none(),
               })
             )
           ),

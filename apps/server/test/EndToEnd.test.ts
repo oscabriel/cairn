@@ -2263,6 +2263,7 @@ describe("Cairn end to end", () => {
           scriptHash,
           nodeCount: 2,
           budget: NO_LIMIT_BUDGET,
+          plan: Option.none(),
         });
 
         const stepsOf = (api: CairnClient) =>

@@ -10,6 +10,7 @@ import {
   NonNegativeInt,
   ScriptHash,
   Title,
+  WorkflowEstimate,
 } from "@cairn/domain/Types";
 import type { ThreadRole } from "@cairn/domain/Types";
 import type { WorkflowStep } from "@cairn/domain/views/WorkflowStepsView";
@@ -29,6 +30,7 @@ import {
   Schema,
   SchemaTransformation,
 } from "effect";
+import type { FileSystem } from "effect";
 
 import type { DurableRunner } from "../pi/Durable.ts";
 import { readThreadBinding } from "../pi/ThreadDoc.ts";
@@ -47,6 +49,11 @@ import {
   UNBOUND_TEXT,
 } from "../tools/SubagentTools.ts";
 import { isRewrittenWorkflow, workflowSourceOf } from "./Prelude.ts";
+import type { WorkflowSource } from "./Prelude.ts";
+import { RecipeName, resolveRecipe } from "./Recipes.ts";
+import type { Recipe, RecipeNotFound } from "./Recipes.ts";
+import { DryRunSite, dryRunLimits, dryRunWorkflow } from "./WorkflowDryRun.ts";
+import type { DryRunPlan } from "./WorkflowDryRun.ts";
 
 export const PLAN_REQUESTED_MEMO = "cairn.workflow.plan.requested";
 
@@ -55,6 +62,8 @@ export const SCRIPT_MAX_LENGTH = 65_536;
 export const PLAN_MAX_MODELS = 16;
 
 export const PLAN_MAX_NODES = 1000;
+
+export const ARGS_MAX_CHARS = 16_384;
 
 const WORKFLOW_ID_PREFIX = "wf-t";
 
@@ -68,10 +77,15 @@ export const WorkflowProposal = Schema.Struct({
   name: Title,
   description: DisplayText,
   scriptHash: ScriptHash,
+  args: Schema.Json,
   models: Schema.Array(EnvelopeModel),
   maxNodes: Schema.Option(NonNegativeInt),
   maxListMicros: Schema.Option(NonNegativeInt),
   maxTokens: Schema.Option(NonNegativeInt),
+  callSites: Schema.Array(DryRunSite),
+  nodeCount: NonNegativeInt,
+  unbounded: Schema.Boolean,
+  estimate: WorkflowEstimate,
 });
 
 export type WorkflowProposal = typeof WorkflowProposal.Type;
@@ -138,13 +152,27 @@ export const WorkflowPlanArgs = Schema.Struct({
     DisplayText,
     "What the workflow does and why, in a sentence or two, shown to the user."
   ),
-  script: Schema.String.check(
-    Schema.isMinLength(1),
-    Schema.isMaxLength(SCRIPT_MAX_LENGTH)
-  ).annotate({
-    description:
-      "The whole workflow script, starting with `export const meta = { name: ... };`. Run exactly this text with codemode after Go.",
-  }),
+  script: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(SCRIPT_MAX_LENGTH)
+    ).annotate({
+      description:
+        "The whole workflow script, starting with `export const meta = { name: ... };`. Run exactly this text with codemode after Go. Give script or recipe, not both.",
+    })
+  ),
+  recipe: Schema.optionalKey(
+    trimmed(
+      RecipeName,
+      "A saved workflow's meta.name instead of a script: a built-in recipe (council, fan-out) or one in the project's .cairn/workflows/ folder. Give script or recipe, not both."
+    )
+  ),
+  args: Schema.optionalKey(
+    Schema.Json.annotate({
+      description:
+        "Optional. The workflow's arguments, read by the script as `args`: a recipe says which it takes. JSON of at most 16384 characters.",
+    })
+  ),
   models: Schema.optionalKey(
     Schema.Array(PlanModel)
       .check(Schema.isMinLength(1), Schema.isMaxLength(PLAN_MAX_MODELS))
@@ -191,10 +219,11 @@ export type WorkflowStatusArgs = typeof WorkflowStatusArgs.Type;
 export const DEFAULT_MAX_NODES = 10;
 
 export const PLAN_DESCRIPTION = [
-  "Propose a workflow script and wait for the user's answer before running it.",
-  "A workflow fans work out to workflow nodes from code: the script starts with `export const meta = { name: ... };` and then calls agent(prompt, { label, phase, model }), verify(result, { claim }), parallel([...thunks]), pipeline(items, ...stages), phase(title), log(text), approve({ summary }) and reads budget.",
+  "Propose a workflow script, or a saved recipe by name, and wait for the user's answer before running it.",
+  "A workflow fans work out to workflow nodes from code: the script starts with `export const meta = { name: ... };` and then calls agent(prompt, { label, phase, model }), verify(result, { claim }), parallel([...thunks]), pipeline(items, ...stages), phase(title), log(text), approve({ summary }) and reads budget and args.",
   "agent() resolves with the node's answer, or null when the node was refused, stopped or failed, so handle null.",
-  "The user sees a launch card with the node cap, the script's hash and the budget. On Go, call codemode at once, in this same run, with exactly the same script: any change needs a new proposal, and the approval lapses when this run ends.",
+  "Cairn first dry-runs the script with every agent() answering at once with a placeholder text, so a script must not fail on a placeholder answer; a script that throws in the dry run is refused with its line.",
+  "The user sees a launch card with the dry run's call sites, node count and estimate, the node cap and the budget. On Go, call codemode at once, in this same run, with exactly the same script (for a recipe, the script the answer gives): any change needs a new proposal, and the approval lapses when this run ends.",
   "Run on 1 first runs it with pipeline() taking only its first item. Send back comes with notes: propose a revised script. Decline ends it.",
 ].join(" ");
 
@@ -207,11 +236,37 @@ export const NOT_A_WORKFLOW_TEXT =
 export const PRELUDED_TEXT =
   "This script already carries the Cairn workflow prelude. Propose the workflow source itself. Nothing was proposed.";
 
+export const SCRIPT_OR_RECIPE_TEXT =
+  "workflow_plan takes a script or a recipe, exactly one of them. Nothing was proposed.";
+
+export const ARGS_TOO_LARGE_TEXT = (chars: number) =>
+  `The workflow's args are ${String(chars)} characters written out, over the ${String(ARGS_MAX_CHARS)} limit. Pass paths or ids and let the nodes read the rest. Nothing was proposed.`;
+
 export const GO_TEXT = (workflowId: WorkflowId, name: string) =>
   `Go: workflow ${workflowId} (${name}) is approved. Now call codemode with exactly the same script, unchanged, in this run.`;
 
 export const RUN_ON_ONE_TEXT = (workflowId: WorkflowId, name: string) =>
   `Go on one item: workflow ${workflowId} (${name}) is approved to run with pipeline() taking only its first item. Now call codemode with exactly the same script, unchanged, in this run. To run on all items afterwards, propose it again.`;
+
+const recipeScriptText = (recipe: Recipe): string =>
+  ` The script of recipe ${recipe.name} follows; pass it as codemode's code exactly as it stands, from its first line to its last:\n\n${recipe.source}`;
+
+export const GO_RECIPE_TEXT = (
+  workflowId: WorkflowId,
+  name: string,
+  recipe: Recipe
+) =>
+  `Go: workflow ${workflowId} (${name}) is approved. Now call codemode with exactly this script, unchanged, in this run.${recipeScriptText(recipe)}`;
+
+export const RUN_ON_ONE_RECIPE_TEXT = (
+  workflowId: WorkflowId,
+  name: string,
+  recipe: Recipe
+) =>
+  `Go on one item: workflow ${workflowId} (${name}) is approved to run with pipeline() taking only its first item. Now call codemode with exactly this script, unchanged, in this run. To run on all items afterwards, propose it again.${recipeScriptText(recipe)}`;
+
+export const RECIPE_GONE_TEXT = (name: string, missing: RecipeNotFound) =>
+  `The user approved workflow ${name}, but its recipe can no longer be read: ${missing.message} Do not run anything; propose it again.`;
 
 const noteText = (note: Option.Option<string>): string =>
   Option.match(note, { onNone: () => "", onSome: (text) => `: ${text}` });
@@ -277,7 +332,8 @@ const said = (
 export const launchAnswerText = (
   workflowId: WorkflowId,
   name: string,
-  answer: Option.Option<ApprovalAnswered>
+  answer: Option.Option<ApprovalAnswered>,
+  recipe: Option.Option<Recipe> = Option.none()
 ): string =>
   Option.match(answer, {
     onNone: () => CANCELLED_TEXT(name, Option.none()),
@@ -286,10 +342,16 @@ export const launchAnswerText = (
 
       switch (found.launch) {
         case "go": {
-          return GO_TEXT(workflowId, name);
+          return Option.match(recipe, {
+            onNone: () => GO_TEXT(workflowId, name),
+            onSome: (saved) => GO_RECIPE_TEXT(workflowId, name, saved),
+          });
         }
         case "run_on_one": {
-          return RUN_ON_ONE_TEXT(workflowId, name);
+          return Option.match(recipe, {
+            onNone: () => RUN_ON_ONE_TEXT(workflowId, name),
+            onSome: (saved) => RUN_ON_ONE_RECIPE_TEXT(workflowId, name, saved),
+          });
         }
         case "send_back": {
           return SENT_BACK_TEXT(name, note);
@@ -316,13 +378,17 @@ const outcomeWord = (answer: Option.Option<ApprovalAnswered>): string =>
       found.launch ?? (found.decision === "expired" ? "expired" : "cancelled"),
   });
 
-const answered = async (
+const startsRun = (answer: Option.Option<ApprovalAnswered>): boolean =>
+  Option.exists(
+    answer,
+    (found) => found.launch === "go" || found.launch === "run_on_one"
+  );
+
+const readLaunchAnswer = async (
   api: ToolExecutionApi,
   approvalId: ApprovalId,
-  workflowId: WorkflowId,
-  name: string,
   context: ChordContext
-): Promise<Option.Option<ToolExecutionResult>> => {
+): Promise<Option.Option<Option.Option<ApprovalAnswered>>> => {
   const signal = await api.readSignal(
     ApprovalAnsweredSignal,
     approvalId,
@@ -333,17 +399,10 @@ const answered = async (
     return Option.none();
   }
 
-  const answer =
+  return Option.some(
     signal.kind === "expired"
       ? Option.some<ApprovalAnswered>({ decision: "expired", note: null })
-      : decodeAnswered(signal.value);
-
-  return Option.some(
-    said(launchAnswerText(workflowId, name, answer), {
-      workflowId,
-      approvalId,
-      outcome: outcomeWord(answer),
-    })
+      : decodeAnswered(signal.value)
   );
 };
 
@@ -354,7 +413,8 @@ export const proposalOf = (
   args: WorkflowPlanArgs,
   threadId: ThreadId,
   taskId: TaskId,
-  scriptHash: ScriptHash
+  scriptHash: ScriptHash,
+  plan: DryRunPlan
 ): WorkflowProposal => ({
   threadId,
   workflowId: workflowIdOf(taskId),
@@ -362,10 +422,15 @@ export const proposalOf = (
   name: args.name,
   description: args.description,
   scriptHash,
+  args: args.args ?? null,
   models: args.models ?? [],
   maxNodes: Option.fromUndefinedOr(args.max_nodes),
   maxListMicros: budgetMicros(Option.fromUndefinedOr(args.max_usd)),
   maxTokens: Option.fromUndefinedOr(args.max_tokens),
+  callSites: plan.sites,
+  nodeCount: plan.nodeCount,
+  unbounded: plan.unbounded,
+  estimate: plan.estimate,
 });
 
 const parkOnLaunch = (approvalId: ApprovalId): ToolPark => ({
@@ -392,9 +457,114 @@ const propose = async (
     context
   );
 
+export interface WorkflowPlanSupport {
+  readonly files: FileSystem.FileSystem;
+  readonly sandboxMemoryBytes: number;
+}
+
+type ScriptChoice =
+  | { readonly _tag: "script"; readonly script: string }
+  | { readonly _tag: "recipe"; readonly recipe: RecipeName };
+
+const choiceOf = (args: WorkflowPlanArgs): Option.Option<ScriptChoice> => {
+  if (args.script !== undefined && args.recipe === undefined) {
+    return Option.some({ _tag: "script", script: args.script });
+  }
+
+  return args.recipe !== undefined && args.script === undefined
+    ? Option.some({ _tag: "recipe", recipe: args.recipe })
+    : Option.none();
+};
+
+const recipeOf = async (
+  support: WorkflowPlanSupport,
+  runner: DurableRunner,
+  api: ToolExecutionApi,
+  name: RecipeName,
+  context: ChordContext
+): Promise<Result.Result<Recipe, RecipeNotFound>> => {
+  const agent = await api.agent(context);
+
+  return await runner.run(
+    Effect.result(
+      resolveRecipe(support.files, Option.fromUndefinedOr(agent.cwd), name)
+    ),
+    context
+  );
+};
+
+const answeredRecipe = async (
+  choice: ScriptChoice,
+  answer: Option.Option<ApprovalAnswered>,
+  load: (name: RecipeName) => Promise<Result.Result<Recipe, RecipeNotFound>>
+): Promise<Result.Result<Option.Option<Recipe>, RecipeNotFound>> =>
+  choice._tag === "recipe" && startsRun(answer)
+    ? Result.map(await load(choice.recipe), Option.some)
+    : Result.succeed(Option.none());
+
+const workflowSourceFor = async (
+  choice: ScriptChoice,
+  load: (name: RecipeName) => Promise<Result.Result<Recipe, RecipeNotFound>>
+): Promise<Result.Result<WorkflowSource, string>> => {
+  if (choice._tag === "script" && isRewrittenWorkflow(choice.script)) {
+    return Result.fail(PRELUDED_TEXT);
+  }
+
+  const text =
+    choice._tag === "script"
+      ? Result.succeed(choice.script)
+      : Result.map(
+          Result.mapError(
+            await load(choice.recipe),
+            (missing) => `${missing.message} Nothing was proposed.`
+          ),
+          (recipe) => recipe.source
+        );
+
+  return Result.flatMap(text, (source) =>
+    Option.match(workflowSourceOf(source), {
+      onNone: () => Result.fail(NOT_A_WORKFLOW_TEXT),
+      onSome: Result.succeed,
+    })
+  );
+};
+
+const dryRun = async (
+  support: WorkflowPlanSupport,
+  runner: DurableRunner,
+  args: WorkflowPlanArgs,
+  threadId: ThreadId,
+  source: WorkflowSource,
+  context: ChordContext
+): Promise<Result.Result<DryRunPlan, string>> =>
+  await runner.run(
+    dryRunWorkflow({
+      name: args.name,
+      script: source,
+      args: args.args ?? null,
+      budgetTokens: Option.fromUndefinedOr(args.max_tokens),
+      limits: dryRunLimits(support.sandboxMemoryBytes),
+    }).pipe(
+      Effect.tapErrorTag("DryRunRefused", (refused) =>
+        Effect.logInfo("workflow.dry_run_refused").pipe(
+          Effect.annotateLogs({ threadId, reason: refused.reason })
+        )
+      ),
+      Effect.result,
+      Effect.map((result) =>
+        Result.mapError(
+          result,
+          (refused) => `${refused.message} Nothing was proposed.`
+        )
+      )
+    ),
+    context
+  );
+
 export const workflowPlanTool = (
   proposer: WorkflowProposer["Service"],
-  runner: DurableRunner
+  runner: DurableRunner,
+  support: WorkflowPlanSupport
 ): ToolRegistration => ({
   name: WORKFLOW_PLAN_TOOL,
   description: PLAN_DESCRIPTION,
@@ -418,47 +588,83 @@ export const workflowPlanTool = (
       return errorResult(decoded.failure.message);
     }
 
-    if (isRewrittenWorkflow(decoded.success.script)) {
-      return errorResult(PRELUDED_TEXT);
+    const plan = decoded.success;
+    const choice = choiceOf(plan);
+
+    if (Option.isNone(choice)) {
+      return errorResult(SCRIPT_OR_RECIPE_TEXT);
     }
 
-    const source = workflowSourceOf(decoded.success.script);
+    const argsChars = JSON.stringify(plan.args ?? null).length;
 
-    if (Option.isNone(source)) {
-      return errorResult(NOT_A_WORKFLOW_TEXT);
+    if (argsChars > ARGS_MAX_CHARS) {
+      return errorResult(ARGS_TOO_LARGE_TEXT(argsChars));
     }
 
-    const proposal = proposalOf(
-      decoded.success,
-      caller.success,
-      api.taskId,
-      source.value.hash
-    );
-    const outcome = await answered(
-      api,
-      proposal.approvalId,
-      proposal.workflowId,
-      proposal.name,
-      context
-    );
+    const load = async (name: RecipeName) =>
+      await recipeOf(support, runner, api, name, context);
+    const workflowId = workflowIdOf(api.taskId);
+    const approvalId = approvalIdOf(api.taskId);
+    const answer = await readLaunchAnswer(api, approvalId, context);
 
-    if (Option.isSome(outcome)) {
-      return outcome.value;
+    if (Option.isSome(answer)) {
+      const recipe = await answeredRecipe(choice.value, answer.value, load);
+
+      return Result.match(recipe, {
+        onFailure: (missing) =>
+          errorResult(RECIPE_GONE_TEXT(plan.name, missing)),
+        onSuccess: (saved) =>
+          said(launchAnswerText(workflowId, plan.name, answer.value, saved), {
+            workflowId,
+            approvalId,
+            outcome: outcomeWord(answer.value),
+          }),
+      });
+    }
+
+    const source = await workflowSourceFor(choice.value, load);
+
+    if (Result.isFailure(source)) {
+      return errorResult(source.failure);
     }
 
     const requested = await api.memo<string>(PLAN_REQUESTED_MEMO, context);
 
     if (requested === undefined) {
-      const refusal = await propose(proposer, runner, proposal, context);
+      const tried = await dryRun(
+        support,
+        runner,
+        plan,
+        caller.success,
+        source.success,
+        context
+      );
+
+      if (Result.isFailure(tried)) {
+        return errorResult(tried.failure);
+      }
+
+      const refusal = await propose(
+        proposer,
+        runner,
+        proposalOf(
+          plan,
+          caller.success,
+          api.taskId,
+          source.success.hash,
+          tried.success
+        ),
+        context
+      );
 
       if (Option.isSome(refusal)) {
         return errorResult(refusal.value);
       }
 
-      await api.memo(PLAN_REQUESTED_MEMO, proposal.workflowId, context);
+      await api.memo(PLAN_REQUESTED_MEMO, workflowId, context);
     }
 
-    return parkOnLaunch(proposal.approvalId);
+    return parkOnLaunch(approvalId);
   },
 });
 

@@ -30,6 +30,7 @@ import {
 import {
   Context,
   Effect,
+  FileSystem,
   Layer,
   Option,
   Predicate,
@@ -641,6 +642,7 @@ export class Codemode extends Context.Service<
         const nodes = yield* WorkflowNodes;
         const requester = yield* ApprovalRequester;
         const proposer = yield* WorkflowProposer;
+        const files = yield* FileSystem.FileSystem;
         const runner = yield* durableRunner;
 
         return Codemode.of({
@@ -655,7 +657,10 @@ export class Codemode extends Context.Service<
               ...NODE_TOOLS.map((name) =>
                 nodeTool(name, nodes, requester, runner)
               ),
-              workflowPlanTool(proposer, runner),
+              workflowPlanTool(proposer, runner, {
+                files,
+                sandboxMemoryBytes: SANDBOX_MEMORY_LIMIT_BYTES,
+              }),
               workflowStatusTool(proposer, runner),
             ],
             hooks: [

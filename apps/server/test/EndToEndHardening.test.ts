@@ -456,6 +456,7 @@ describe("Cairn hardening end to end", () => {
           scriptHash,
           nodeCount: 4,
           budget,
+          plan: Option.none(),
         });
         yield* withApi(brain, device.token, (api) =>
           api.AnswerWorkflowLaunch(

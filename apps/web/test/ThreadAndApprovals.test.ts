@@ -392,6 +392,7 @@ describe("approval cards", () => {
       scriptHash: ScriptHash.make("sha-beds"),
       nodeCount: 3,
       budget: NO_BUDGET,
+      plan: Option.none(),
     })
   );
   const launchProps = {

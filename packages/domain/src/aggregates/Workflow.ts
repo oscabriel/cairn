@@ -17,6 +17,7 @@ import {
   ModelSpec,
   NodeStatus,
   NOTHING_SPENT,
+  OptionFromAbsentOrNull,
   PeerOrigin,
   PermissionMode,
   ScriptHash,
@@ -91,6 +92,12 @@ export const EnvelopeExceededReason = Schema.Literals([
 
 export type EnvelopeExceededReason = typeof EnvelopeExceededReason.Type;
 
+const absentArgs = OptionFromAbsentOrNull(Schema.Json);
+
+const argsByDefault = absentArgs.pipe(
+  Schema.withConstructorDefault(Effect.succeedNone)
+);
+
 export const WorkflowNode = Schema.Struct({
   nodeId: NodeId,
   phase: Schema.OptionFromNullOr(Title),
@@ -113,6 +120,7 @@ export const WorkflowRecord = Schema.TaggedStruct("Workflow", {
   approvalId: ApprovalId,
   name: Title,
   description: DisplayText,
+  args: absentArgs,
   envelope: WorkflowEnvelope,
   callSites: Schema.Array(CallSite),
   status: WorkflowStatus,
@@ -146,6 +154,7 @@ export class WorkflowProposed extends Domain.Event("WorkflowProposed", {
   approvalId: ApprovalId,
   name: Title,
   description: DisplayText,
+  args: argsByDefault,
   envelope: WorkflowEnvelope,
   callSites: Schema.Array(CallSite),
   phases: Schema.Array(Title),
@@ -276,6 +285,7 @@ export class ProposeWorkflow extends Domain.Command("ProposeWorkflow", {
     approvalId: ApprovalId,
     name: Title,
     description: DisplayText,
+    args: argsByDefault,
     envelope: WorkflowEnvelope,
     callSites: Schema.Array(CallSite),
     phases: Schema.Array(Title),
@@ -576,6 +586,7 @@ export class Workflow extends Domain.Aggregate(
                 approvalId: command.approvalId,
                 name: command.name,
                 description: command.description,
+                args: command.args,
                 envelope: command.envelope,
                 callSites: command.callSites,
                 phases: uniqueTitles(command.phases),
@@ -840,6 +851,7 @@ export class Workflow extends Domain.Aggregate(
               approvalId: event.approvalId,
               name: event.name,
               description: event.description,
+              args: event.args,
               envelope: event.envelope,
               callSites: event.callSites,
               status: "proposed" as const,

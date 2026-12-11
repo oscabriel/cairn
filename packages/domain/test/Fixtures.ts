@@ -303,6 +303,7 @@ export const workflowLaunch = (
   scriptHash,
   nodeCount: 2,
   budget,
+  plan: Option.none(),
 });
 
 export const budgetRaise = (from: Budget, to: Budget): ApprovalPayload => ({

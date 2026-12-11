@@ -6,10 +6,17 @@ import { ProposeWorkflow, Workflow } from "@cairn/domain/aggregates/Workflow";
 import { BRAIN_KEY } from "@cairn/domain/Ids";
 import type { RunId, ThreadId } from "@cairn/domain/Ids";
 import { ModelCatalogPort } from "@cairn/domain/Ports";
-import type { Budget, EnvelopeModel, ModelSpec } from "@cairn/domain/Types";
+import type {
+  Budget,
+  CallSite,
+  EnvelopeModel,
+  ModelSpec,
+} from "@cairn/domain/Types";
 import { WorkflowStepsView } from "@cairn/domain/views/WorkflowStepsView";
+import type { DryRunSite } from "@cairn/harness/codemode/WorkflowDryRun";
 import {
   DEFAULT_MAX_NODES,
+  PLAN_MAX_NODES,
   WorkflowProposalRefused,
   WorkflowProposer,
   WorkflowsUnavailable,
@@ -52,6 +59,34 @@ export const budgetOf = (
   maxTokens: Option.orElse(proposal.maxTokens, () => fallback.maxTokens),
   warnPercent: fallback.warnPercent,
 });
+
+export const callSiteOf =
+  (models: ReadonlyArray<EnvelopeModel>) =>
+  (site: DryRunSite): CallSite => {
+    const model = Option.orElse(site.model, () =>
+      Option.fromUndefinedOr(models[0]?.spec)
+    );
+
+    return {
+      line: site.line,
+      column: site.column,
+      model,
+      label: site.label,
+      phase: site.phase,
+      schemaName: Option.none(),
+      write: Option.exists(model, (spec) =>
+        models.some((granted) => granted.spec === spec && granted.write)
+      ),
+      maxCount: site.bounded ? Option.some(site.runs) : Option.none(),
+    };
+  };
+
+export const nodeCapOf = (proposal: WorkflowProposal): number =>
+  Option.getOrElse(
+    Option.filter(proposal.maxNodes, (cap) => cap > 0),
+    () =>
+      Math.min(PLAN_MAX_NODES, Math.max(DEFAULT_MAX_NODES, proposal.nodeCount))
+  );
 
 const refused = (
   proposal: WorkflowProposal,
@@ -180,10 +215,8 @@ export const WorkflowProposerLive = Layer.effect(
           settings.lastUsedModel
         );
         const budget = budgetOf(proposal, settings.defaultBudget);
-        const maxNodes = Option.getOrElse(
-          Option.filter(proposal.maxNodes, (cap) => cap > 0),
-          () => DEFAULT_MAX_NODES
-        );
+        const maxNodes = nodeCapOf(proposal);
+        const callSites = proposal.callSites.map(callSiteOf(models));
 
         yield* access.run(
           Effect.gen(function* () {
@@ -200,6 +233,7 @@ export const WorkflowProposerLive = Layer.effect(
                   approvalId: proposal.approvalId,
                   name: proposal.name,
                   description: proposal.description,
+                  args: Option.fromNullishOr(proposal.args),
                   envelope: {
                     scriptHash: proposal.scriptHash,
                     models,
@@ -207,7 +241,7 @@ export const WorkflowProposerLive = Layer.effect(
                     maxNodes,
                     budget,
                   },
-                  callSites: [],
+                  callSites,
                   phases: [],
                 }),
                 { commandId: proposeCommandId(proposal) }
@@ -237,8 +271,18 @@ export const WorkflowProposerLive = Layer.effect(
                     _tag: "workflow_launch",
                     workflowId: proposal.workflowId,
                     scriptHash: proposal.scriptHash,
-                    nodeCount: maxNodes,
+                    nodeCount: proposal.nodeCount,
                     budget,
+                    plan: Option.some({
+                      name: proposal.name,
+                      description: proposal.description,
+                      callSites,
+                      unbounded: proposal.unbounded,
+                      estimate: proposal.estimate,
+                      nodeCap: maxNodes,
+                      models,
+                      args: proposal.args,
+                    }),
                   },
                 }),
                 { commandId: approvalCommandId(proposal) }

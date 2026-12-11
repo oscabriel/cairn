@@ -594,11 +594,32 @@ export const QuestionPayload = Schema.TaggedStruct("question", {
   ),
 });
 
+export const WorkflowEstimate = Schema.Struct({
+  tokensLow: NonNegativeInt,
+  tokensHigh: NonNegativeInt,
+});
+
+export type WorkflowEstimate = typeof WorkflowEstimate.Type;
+
+export const LaunchPlan = Schema.Struct({
+  name: Title,
+  description: DisplayText,
+  callSites: Schema.Array(CallSite),
+  unbounded: Schema.Boolean,
+  estimate: WorkflowEstimate,
+  nodeCap: PositiveInt,
+  models: Schema.Array(EnvelopeModel),
+  args: Schema.Json,
+});
+
+export type LaunchPlan = typeof LaunchPlan.Type;
+
 export const WorkflowLaunchPayload = Schema.TaggedStruct("workflow_launch", {
   workflowId: WorkflowId,
   scriptHash: ScriptHash,
   nodeCount: NonNegativeInt,
   budget: Budget,
+  plan: Schema.OptionFromOptionalKey(LaunchPlan),
 });
 
 export const BudgetRaisePayload = Schema.TaggedStruct("budget_raise", {

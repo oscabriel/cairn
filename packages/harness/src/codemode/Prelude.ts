@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { APPROVE_STEP_TOOL, ScriptHash } from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 
-export const PRELUDE_VERSION = 1;
+export const PRELUDE_VERSION = 2;
 
 export const PRELUDE_MARK = "const __cairnPreludeVersion = ";
 
@@ -71,7 +71,17 @@ export const PreludeBake = Schema.Struct({
 
 export type PreludeBake = typeof PreludeBake.Type;
 
+export const SOURCE_END_FUNCTION = "__cairnSourceEnd";
+
 export const PRELUDE_SOURCE = `${PRELUDE_MARK}${PRELUDE_VERSION};
+function __cairnSite() {
+  var frames = String(new Error().stack || "").split("\\n");
+  for (var i = 0; i < frames.length; i++) {
+    var found = /codemode\\.js:(\\d+):(\\d+)\\)?$/.exec(frames[i]);
+    if (found && Number(found[1]) <= ${SOURCE_END_FUNCTION}()) return found[1] + ":" + found[2];
+  }
+  return null;
+}
 function __cairnText(value) {
   return value === undefined || value === null ? null : String(value);
 }
@@ -114,6 +124,7 @@ async function agent(prompt, opts) {
   try {
     var outcome = await tools.${NODE_AGENT}({
       workflowId: WORKFLOW,
+      site: __cairnSite(),
       prompt: prompt,
       label: __cairnText(o.label),
       phase: o.phase === undefined || o.phase === null ? __cairnPhase : String(o.phase),
@@ -205,6 +216,11 @@ const BAKE_OPENING = "function __cairnBake() {\n  return JSON.parse(";
 
 const BAKE_CLOSING = ");\n}\n";
 
+const lineCount = (text: string): number => text.split("\n").length;
+
+const sourceEnd = (source: string): string =>
+  `function ${SOURCE_END_FUNCTION}() {\n  return ${String(lineCount(source))};\n}\n`;
+
 export const rewriteScript = (
   script: WorkflowSource,
   bake: PreludeBake
@@ -213,7 +229,30 @@ export const rewriteScript = (
   const body = script.source.slice(script.exportAt + "export".length);
   const baked = JSON.stringify(JSON.stringify(bake));
 
-  return `${before}${PRELUDE_OPENING}${body}\n});\n${PRELUDE_SOURCE}${BAKE_OPENING}${baked}${BAKE_CLOSING}`;
+  return `${before}${PRELUDE_OPENING}${body}\n});\n${PRELUDE_SOURCE}${sourceEnd(script.source)}${BAKE_OPENING}${baked}${BAKE_CLOSING}`;
+};
+
+export interface SourcePosition {
+  readonly line: number;
+  readonly column: number;
+}
+
+export const sourcePositionOf = (
+  script: WorkflowSource,
+  rewritten: SourcePosition,
+  wrapperColumns: number
+): SourcePosition => {
+  const before = script.source.slice(0, script.exportAt);
+  const exportLine = lineCount(before);
+  const exportColumn = script.exportAt - before.lastIndexOf("\n");
+  const firstLineShift = rewritten.line === 1 ? wrapperColumns : 0;
+  const column = rewritten.column - firstLineShift;
+  const openingShift =
+    rewritten.line === exportLine && column > exportColumn
+      ? PRELUDE_OPENING.length - "export".length
+      : 0;
+
+  return { line: rewritten.line, column: column - openingShift };
 };
 
 export const isRewrittenWorkflow = (source: string): boolean =>

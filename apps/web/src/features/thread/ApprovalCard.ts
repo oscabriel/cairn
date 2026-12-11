@@ -31,6 +31,7 @@ import {
   spentText,
   titleOr,
 } from "../Describe.ts";
+import { LaunchPlanLines } from "./LaunchPlanLines.ts";
 
 export const ApprovalCardMessage = UiSchema.TaggedEnum({
   UpdatedNote: { text: Schema.String },
@@ -555,11 +556,7 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
         }),
       ],
       workflow_launch: (shown) => [
-        RecordLines(h, [
-          ["Nodes", String(shown.nodeCount)],
-          ["Script", shown.scriptHash],
-          ["Budget", budgetText(shown.budget)],
-        ]),
+        ...LaunchPlanLines(h, shown),
         noteField(h, model, "Note"),
         budgetField(h, model, shown.budget),
       ],

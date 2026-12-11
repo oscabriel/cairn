@@ -21,6 +21,7 @@ import {
   REPORT_TOOL,
   replyOfDetails,
   reportOfDetails,
+  SCHEDULE_TOOLS,
   sendOfDetails,
   spawnOfDetails,
   statusOfDetails,
@@ -576,7 +577,7 @@ describe(SubagentTools, () => {
 
         assert.sameMembers(
           tools.map((tool) => tool.name),
-          [...SUBAGENT_TOOLS]
+          SUBAGENT_TOOLS.filter((name) => !SCHEDULE_TOOLS.includes(name))
         );
         assert.isTrue(tools.every((tool) => tool.replay === "safe"));
         assert.isTrue(

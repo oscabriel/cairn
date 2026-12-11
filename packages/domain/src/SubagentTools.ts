@@ -31,6 +31,24 @@ export const REPORT_TOOL = "report";
 
 export const ASK_USER_TOOL = "ask_user";
 
+export const SCHEDULE_TASK_TOOL = "schedule_task";
+
+export const LIST_SCHEDULED_TASKS_TOOL = "list_scheduled_tasks";
+
+export const UPDATE_SCHEDULED_TASK_TOOL = "update_scheduled_task";
+
+export const DELETE_SCHEDULED_TASK_TOOL = "delete_scheduled_task";
+
+export const RUN_SCHEDULED_TASK_NOW_TOOL = "run_scheduled_task_now";
+
+export const SCHEDULE_TOOLS: ReadonlyArray<string> = [
+  SCHEDULE_TASK_TOOL,
+  LIST_SCHEDULED_TASKS_TOOL,
+  UPDATE_SCHEDULED_TASK_TOOL,
+  DELETE_SCHEDULED_TASK_TOOL,
+  RUN_SCHEDULED_TASK_NOW_TOOL,
+];
+
 export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_SPAWN_TOOL,
   SUBAGENT_SEND_TOOL,
@@ -39,6 +57,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_REPLY_TOOL,
   MODELS_TOOL,
   ASK_USER_TOOL,
+  ...SCHEDULE_TOOLS,
 ];
 
 export const DELEGATED_TOOLS: ReadonlyArray<string> = [

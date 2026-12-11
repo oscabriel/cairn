@@ -73,6 +73,10 @@ import type {
 import { CodingTools } from "../src/tools/CodingTools.ts";
 import { HtmlRenderTools } from "../src/tools/HtmlRenderTools.ts";
 import {
+  SCHEDULE_TOOLS_EXTENSION,
+  ScheduleTools,
+} from "../src/tools/ScheduleTools.ts";
+import {
   SUBAGENT_TOOLS_EXTENSION,
   SubagentOperations,
   SubagentsUnavailable,
@@ -313,6 +317,13 @@ export const unregisteredSubagentTools = Layer.succeed(
   })
 );
 
+export const unregisteredScheduleTools = Layer.succeed(
+  ScheduleTools,
+  ScheduleTools.of({
+    extension: defineExtension({ name: SCHEDULE_TOOLS_EXTENSION, tools: [] }),
+  })
+);
+
 const acceptingRegistrar = Layer.succeed(
   HtmlRenderRegistrar,
   HtmlRenderRegistrar.of({ register: () => Effect.void })
@@ -366,7 +377,8 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
     options.subagentTools ??
       SubagentTools.layerNoDeps.pipe(
         Layer.provide(options.subagents ?? unavailableSubagents)
-      )
+      ),
+    unregisteredScheduleTools
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(

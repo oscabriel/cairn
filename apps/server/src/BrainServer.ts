@@ -29,6 +29,7 @@ import {
 import { ApprovalGate } from "@cairn/harness/tools/ApprovalGate";
 import { CodingTools, ReadOnlyRoots } from "@cairn/harness/tools/CodingTools";
 import { HtmlRenderTools } from "@cairn/harness/tools/HtmlRenderTools";
+import { ScheduleTools } from "@cairn/harness/tools/ScheduleTools";
 import { SubagentTools } from "@cairn/harness/tools/SubagentTools";
 import { TranscriptHub } from "@cairn/harness/transcript/TranscriptHub";
 import { TranscriptStream } from "@cairn/harness/transcript/TranscriptStream";
@@ -80,6 +81,7 @@ import { abortBridgeSessions, BridgeSessions } from "./rim/BridgeSessions.ts";
 import { CommitFeed } from "./rim/CommitFeedRim.ts";
 import { HarnessAccess } from "./rim/HarnessAccess.ts";
 import { HtmlRenderRegistrarLive } from "./rim/HtmlRenderRegistrarLive.ts";
+import { ScheduleOperationsLive } from "./rim/ScheduleOperationsLive.ts";
 import {
   rebindThreadRoles,
   SubagentOperationsLive,
@@ -267,7 +269,8 @@ const harnessLayer = (options: BrainServerOptions) => {
     CodingTools.layerNoDeps.pipe(Layer.provide(readOnlyRoots)),
     Codemode.layerNoDeps,
     HtmlRenderTools.layerNoDeps.pipe(Layer.provide(htmlRender)),
-    subagents
+    subagents,
+    ScheduleTools.layerNoDeps.pipe(Layer.provide(ScheduleOperationsLive))
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const agentDir = Layer.succeed(AgentDir, options.agentDir);

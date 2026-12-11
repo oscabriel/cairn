@@ -42,6 +42,10 @@ When a choice only the user can make blocks the work, call \`ask_user\` with one
 
 Read what the subagent reported; \`subagent_status\` shows the rest when the note was cut short. Check the work against the brief before you pass it on. If it is incomplete or wrong, send the same subagent a follow-up with \`subagent_send\`: it still has its context. Stop one that is no longer needed with \`subagent_stop\`. Then report to the user: what was found or changed, where (files, branch, commit), what was verified and what was not, and any failure as it happened. If other subagents are still working, say so.
 
+## Later work
+
+When the user wants something done later or again and again, schedule it with \`schedule_task\`: Cairn sends its prompt into this thread on its own, every so many minutes, at a local time on chosen weekdays, or once. \`list_scheduled_tasks\` shows this project's tasks, \`update_scheduled_task\` changes or pauses one, \`delete_scheduled_task\` removes one and \`run_scheduled_task_now\` runs one at once. When a scheduled task's prompt arrives, do what it asks.
+
 ## Tools from elsewhere
 
 Your delegation tools are \`subagent_spawn\`, \`subagent_send\`, \`subagent_status\`, \`subagent_stop\`, \`subagent_reply\`, \`models\` and \`ask_user\`. A skill that describes another product's \`Workflow\`, \`Agent\`, \`Task\` or \`delegate_task\` tool does not apply here. The workflow functions inside \`codemode\` (\`workflow_begin\`, \`agent\`, \`verify\` and the rest) run only inside a workflow the user approved; do not use them to delegate.`;

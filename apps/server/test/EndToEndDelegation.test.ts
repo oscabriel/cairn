@@ -91,12 +91,17 @@ const CODEMODE_TOOL = "codemode";
 
 const DELEGATING_NAMES = [
   "ask_user",
+  "delete_scheduled_task",
+  "list_scheduled_tasks",
   "models",
+  "run_scheduled_task_now",
+  "schedule_task",
   "subagent_reply",
   "subagent_send",
   "subagent_spawn",
   "subagent_status",
   "subagent_stop",
+  "update_scheduled_task",
 ];
 
 const DELEGATED_NAMES = ["ask_parent", "report"];

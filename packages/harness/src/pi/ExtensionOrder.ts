@@ -5,6 +5,7 @@ export const ExtensionKey = Schema.Literals([
   "codingTools",
   "htmlRender",
   "subagentTools",
+  "scheduleTools",
   "approvalGate",
   "codemode",
   "executorTools",

@@ -23,7 +23,7 @@ import type { StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import type { AnsweredOutcome } from "./AnsweredRequest.ts";
-import { chatMarkdown } from "./ChatMarkdown.ts";
+import { chatMarkdown, sentMessageMarkdown } from "./ChatMarkdown.ts";
 import type {
   FileLinkActions,
   FolderImageView,
@@ -363,7 +363,7 @@ const userRow = <Msg, R>(
             tall && !expanded && "max-h-44 overflow-hidden fade-bottom"
           )
           .children(
-            chatMarkdown(
+            sentMessageMarkdown(
               h,
               row.text,
               markdownActions(context, row.key, Option.some(slots.folderImage)),

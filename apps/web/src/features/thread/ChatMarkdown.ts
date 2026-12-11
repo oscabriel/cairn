@@ -28,6 +28,18 @@ import type {
 import { HighlightedCode } from "./HighlightedCode.ts";
 import { markdownBlocks, markdownBlockViews } from "./MarkdownBlocks.ts";
 import {
+  DETAILS_ISLAND,
+  detailsChunks,
+  detailsView,
+  holdsHtml,
+  htmlDocument,
+  htmlTextView,
+  isDetailsSummary,
+  markHtml,
+  summaryView,
+  unmarkHtml,
+} from "./MarkdownHtml.ts";
+import {
   endsInOpenFence,
   markMath,
   mathParts,
@@ -86,6 +98,11 @@ const TEXT_CACHE_LIMIT = 200;
 const parseCache = recentCache<Markdown.Document>(PARSE_CACHE_LIMIT);
 
 const blocksCache =
+  recentCache<ReadonlyArray<Markdown.Document>>(TEXT_CACHE_LIMIT);
+
+const htmlParseCache = recentCache<Markdown.Document>(TEXT_CACHE_LIMIT);
+
+const replyBlocksCache =
   recentCache<ReadonlyArray<Markdown.Document>>(TEXT_CACHE_LIMIT);
 
 export const AlertKind = [
@@ -221,6 +238,26 @@ export const parseChatBlocks = (
     );
   });
 
+const parseReplyChunk = (chunk: string, last: boolean): Markdown.Document => {
+  if (!holdsHtml(chunk)) {
+    return last ? parseUncached(chunk) : parseChatMarkdown(chunk);
+  }
+
+  return last
+    ? htmlDocument(parseUncached(chunk))
+    : htmlParseCache.get(chunk, () => htmlDocument(parseChatMarkdown(chunk)));
+};
+
+export const parseReplyBlocks = (
+  text: string
+): ReadonlyArray<Markdown.Document> =>
+  replyBlocksCache.get(text, () => {
+    const chunks = detailsChunks(markdownBlocks(markHtml(text)));
+    const last = chunks.length - 1;
+
+    return chunks.map((chunk, index) => parseReplyChunk(chunk, index === last));
+  });
+
 export const parseCacheSize = (): number => parseCache.size();
 
 export const inlineText = (content: ReadonlyArray<Markdown.Inline>): string =>
@@ -228,7 +265,7 @@ export const inlineText = (content: ReadonlyArray<Markdown.Inline>): string =>
     .map((inline) => {
       switch (inline._tag) {
         case "Text": {
-          return unmarkMath(inline.value);
+          return unmarkHtml(unmarkMath(inline.value));
         }
         case "InlineCode": {
           return inline.value;
@@ -892,13 +929,14 @@ const textView = <Msg>(h: Html.H<Msg>, value: string) => {
   );
 };
 
-export const chatMarkdown = <Msg, R = never>(
+const markdownView = <Msg, R>(
   h: Html.H<Msg>,
   text: string,
   actions: MarkdownActions<Msg, R>,
-  streaming: boolean
+  streaming: boolean,
+  html: boolean
 ) => {
-  const documents = parseChatBlocks(text);
+  const documents = html ? parseReplyBlocks(text) : parseChatBlocks(text);
   const { files, folderImage, threads } = actions;
   const openFence =
     streaming && endsInOpenFence(text)
@@ -929,8 +967,15 @@ export const chatMarkdown = <Msg, R = never>(
               index === openFence
             );
       },
-      Text: (inner, node) => textView(inner, node.value),
+      Text: (inner, node) =>
+        html
+          ? htmlTextView(inner, node.value, (value) => textView(inner, value))
+          : textView(inner, node.value),
       Paragraph: (inner, paragraph, content) => {
+        if (html && isDetailsSummary(paragraph)) {
+          return summaryView(inner, content);
+        }
+
         const [only] = paragraph.content;
         const sole =
           paragraph.content.length === 1 && only?._tag === "Text"
@@ -1063,6 +1108,8 @@ export const chatMarkdown = <Msg, R = never>(
     islands: {
       Alert: (inner, attributes, content) =>
         alertView(inner, attributes, content),
+      [DETAILS_ISLAND]: (inner, attributes, content) =>
+        detailsView(inner, attributes, content),
     },
   };
 
@@ -1079,3 +1126,17 @@ export const chatMarkdown = <Msg, R = never>(
       })
     );
 };
+
+export const chatMarkdown = <Msg, R = never>(
+  h: Html.H<Msg>,
+  text: string,
+  actions: MarkdownActions<Msg, R>,
+  streaming: boolean
+) => markdownView(h, text, actions, streaming, true);
+
+export const sentMessageMarkdown = <Msg, R = never>(
+  h: Html.H<Msg>,
+  text: string,
+  actions: MarkdownActions<Msg, R>,
+  streaming: boolean
+) => markdownView(h, text, actions, streaming, false);

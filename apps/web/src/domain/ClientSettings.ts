@@ -1,5 +1,5 @@
 import { ThinkingLevel } from "@cairn/domain/Types";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Schema, Stream } from "effect";
 import { KeyValueStore } from "effect/persistence";
 
 import { ClientStorage } from "./ClientStorage.ts";
@@ -42,6 +42,8 @@ export const FontScale = Schema.Finite.check(
   Schema.isBetween({ minimum: MIN_FONT_SCALE, maximum: MAX_FONT_SCALE })
 );
 
+export const FONT_SCALE_PROPERTY = "--font-scale";
+
 export const MIN_PANEL_WIDTH = 288;
 
 export const MAX_PANEL_WIDTH = 4096;
@@ -53,6 +55,18 @@ export const PanelWidth = Schema.Finite.check(
 );
 
 export const PANEL_WIDTH_PROPERTY = "--side-panel-width";
+
+export const MIN_SIDEBAR_WIDTH = 208;
+
+export const MAX_SIDEBAR_WIDTH = 4096;
+
+export const DEFAULT_SIDEBAR_WIDTH = 256;
+
+export const SidebarWidth = Schema.Finite.check(
+  Schema.isBetween({ minimum: MIN_SIDEBAR_WIDTH, maximum: MAX_SIDEBAR_WIDTH })
+);
+
+export const SIDEBAR_WIDTH_PROPERTY = "--sidebar-width";
 
 export const MAX_REMEMBERED_THINKING = 64;
 
@@ -82,6 +96,8 @@ export const Settings = Schema.Struct({
   composerCollapsed: Schema.Boolean,
   fontScale: FontScale,
   panelWidth: PanelWidth,
+  sidebarWidth: SidebarWidth,
+  sidebarHidden: Schema.Boolean,
   thinkingByModel: ThinkingByModel,
 });
 
@@ -97,6 +113,8 @@ export const DEFAULT_SETTINGS: Settings = {
   composerCollapsed: false,
   fontScale: 1,
   panelWidth: DEFAULT_PANEL_WIDTH,
+  sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+  sidebarHidden: false,
   thinkingByModel: {},
 };
 
@@ -110,6 +128,8 @@ export const StoredSettings = Schema.Struct({
   composerCollapsed: Schema.optionalKey(Schema.Boolean),
   fontScale: Schema.optionalKey(FontScale),
   panelWidth: Schema.optionalKey(PanelWidth),
+  sidebarWidth: Schema.optionalKey(SidebarWidth),
+  sidebarHidden: Schema.optionalKey(Schema.Boolean),
   thinkingByModel: Schema.optionalKey(ThinkingByModel),
 });
 
@@ -147,11 +167,15 @@ export const applyClientSettings = (
   root.dataset.composerCollapsed = settings.composerCollapsed
     ? "true"
     : "false";
-  root.style.setProperty("--font-scale", String(settings.fontScale));
+  root.style.setProperty(FONT_SCALE_PROPERTY, String(settings.fontScale));
   root.style.fontSize = `${String(settings.fontScale * 100)}%`;
   root.style.setProperty(
     PANEL_WIDTH_PROPERTY,
     `${String(settings.panelWidth)}px`
+  );
+  root.style.setProperty(
+    SIDEBAR_WIDTH_PROPERTY,
+    `${String(settings.sidebarWidth)}px`
   );
 };
 
@@ -160,6 +184,7 @@ export class ClientSettings extends Context.Service<
   {
     readonly get: Effect.Effect<Settings>;
     update(patch: SettingsPatch): Effect.Effect<Settings, SettingsWriteFailed>;
+    readonly changes: Stream.Stream<Settings>;
   }
 >()("cairn/web/domain/ClientSettings") {
   static readonly layerNoDeps = Layer.effect(
@@ -169,6 +194,9 @@ export class ClientSettings extends Context.Service<
         yield* KeyValueStore.KeyValueStore,
         StoredSettings
       );
+      const saved = yield* PubSub.unbounded<Settings>();
+
+      yield* Effect.addFinalizer(() => PubSub.shutdown(saved));
 
       const read = store.get(CLIENT_SETTINGS_KEY).pipe(
         Effect.map(
@@ -196,11 +224,16 @@ export class ClientSettings extends Context.Service<
               Effect.fail(new SettingsWriteFailed({ reason: "encoding" })),
           })
         );
+        yield* PubSub.publish(saved, next);
 
         return next;
       });
 
-      return ClientSettings.of({ get: read, update });
+      return ClientSettings.of({
+        get: read,
+        update,
+        changes: Stream.fromPubSub(saved),
+      });
     })
   );
 

@@ -24,6 +24,7 @@ import { describeThreadRow, titleOr } from "../Describe.ts";
 import { cachedMarkOf } from "./CachedShells.ts";
 import { orderedManaged } from "./ProjectThreads.ts";
 import { activeProjectOf, railBubble } from "./ShellFrame.ts";
+import { SIDEBAR_ROOM_CLASS, sidebarWidthClass } from "./SidebarEdge.ts";
 
 export interface CachedShellContent<Msg, R> {
   readonly brainId: BrainId;
@@ -31,6 +32,7 @@ export interface CachedShellContent<Msg, R> {
   readonly state: Option.Option<ConnectionState>;
   readonly route: Route;
   readonly sidebar: ShellSidebar;
+  readonly sidebarHidden: boolean;
   readonly switcher: View.Node<Msg, R>;
   readonly body: View.Children<Msg, R>;
   readonly navigate: (path: string) => Msg;
@@ -168,9 +170,15 @@ export const CachedShellView = <Msg, R>(
         )
         .children(
           h.aside
-            .attrs({ "data-slot": "sidebar", "aria-label": "Project threads" })
+            .attrs({
+              "data-slot": "sidebar",
+              "data-hidden": content.sidebarHidden ? "true" : "false",
+              "aria-label": "Project threads",
+            })
             .class(
-              "order-2 flex w-full shrink-0 flex-col gap-(--space-2) p-2 md:order-1 md:w-64 md:overflow-y-auto md:border-r md:border-stroke-1 md:bg-surface-sidebar"
+              "order-2 flex w-full shrink-0 flex-col gap-(--space-2) p-2 md:order-1 md:overflow-y-auto md:border-r md:border-stroke-1 md:bg-surface-sidebar",
+              SIDEBAR_ROOM_CLASS,
+              sidebarWidthClass(content.sidebarHidden)
             )
             .children(
               h.p

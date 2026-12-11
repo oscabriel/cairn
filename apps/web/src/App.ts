@@ -3,7 +3,11 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { Command, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { DEFAULT_SETTINGS, Settings } from "./domain/ClientSettings.ts";
+import {
+  ClientSettings,
+  DEFAULT_SETTINGS,
+  Settings,
+} from "./domain/ClientSettings.ts";
 import { Navigation } from "./domain/Navigation.ts";
 import {
   brainOfRoute,
@@ -311,6 +315,21 @@ const connectionChanges = Subscription.make(
   )
 );
 
+export const clientSettingsChanges = Subscription.make(
+  "client-settings",
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const settings = yield* ClientSettings;
+
+      return settings.changes.pipe(
+        Stream.map((next) =>
+          AppMessage.ChangedClientSettings({ settings: next })
+        )
+      );
+    })
+  )
+);
+
 const notPaired = (h: Html.H<AppMessage>) => [
   h.h1
     .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
@@ -416,6 +435,7 @@ const offlineScreen = (
       state: Option.map(brain, (line) => line.state),
       route: model.route,
       sidebar: cached.value,
+      sidebarHidden: model.settings.sidebarHidden,
       switcher: offlineSwitcher(h, model),
       body: offlineBody(h, model, brain),
       navigate: (path) => AppMessage.Navigated({ path }),
@@ -651,6 +671,7 @@ export const App = AppDef.make({
   subscriptions: () => [
     navigationChanges,
     connectionChanges,
+    clientSettingsChanges,
     threadKeys<"app", AppMessage>("app", {
       scratch: (_index, modal) => AppMessage.PressedScratch({ modal }),
       "command-palette": (_index, modal) =>

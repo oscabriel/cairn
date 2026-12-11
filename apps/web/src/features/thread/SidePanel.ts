@@ -1,5 +1,5 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
-import { Effect, Option, Queue, Schema, Stream } from "effect";
+import { Effect, Function, Option, Schema, Stream } from "effect";
 import { Command, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
@@ -10,6 +10,8 @@ import {
 } from "../../domain/ClientSettings.ts";
 import { buttonDefaults, IconButton } from "../../kit/Button.ts";
 import { classNames, FOCUS_RING_INSET, TYPE } from "../../kit/Classes.ts";
+import { edgeResizes, resizeHandle } from "../../kit/EdgeResize.ts";
+import type { ResizableEdge } from "../../kit/EdgeResize.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import { SCRIM_CLASS } from "../../kit/Sheet.ts";
@@ -77,8 +79,6 @@ export const SidePanelEvents = UiSchema.TaggedEnum({
 });
 
 export const CLOSED_TABS_KEPT = 20;
-
-export const RESIZE_STEP = 32;
 
 export const MIN_TRANSCRIPT_WIDTH = 480;
 
@@ -234,13 +234,6 @@ export const clampedWidth = (width: number, room: number): number =>
 const roomOf = (panel: HTMLElement): number =>
   panel.closest(CONTAINER_SELECTOR)?.clientWidth ?? globalThis.innerWidth;
 
-interface Drag {
-  readonly startX: number;
-  readonly startWidth: number;
-  width: number;
-  moved: boolean;
-}
-
 const panelOf = (node: HTMLElement): Option.Option<HTMLElement> =>
   Option.fromNullOr(node.closest<HTMLElement>(PANEL_SELECTOR));
 
@@ -248,95 +241,18 @@ const showWidth = (panel: HTMLElement, width: number): void => {
   panel.style.setProperty(PANEL_WIDTH_PROPERTY, `${String(width)}px`);
 };
 
-const KEY_STEPS: Readonly<Record<string, number>> = {
-  ArrowLeft: RESIZE_STEP,
-  ArrowRight: -RESIZE_STEP,
+const PANEL_EDGE: ResizableEdge = {
+  hostOf: panelOf,
+  growsToward: "left",
+  clamp: (wanted, panel) => clampedWidth(wanted, roomOf(panel)),
+  show: (panel, { width }) => {
+    showWidth(panel, width);
+  },
+  settle: Function.constVoid,
 };
 
 export const panelResizes = (node: HTMLElement): Stream.Stream<number> =>
-  Stream.callback<number>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const controller = new AbortController();
-        const held: { drag: Option.Option<Drag> } = { drag: Option.none() };
-        const finish = () => {
-          if (Option.isSome(held.drag) && held.drag.value.moved) {
-            Queue.offerUnsafe(queue, held.drag.value.width);
-          }
-
-          held.drag = Option.none();
-        };
-        const listen = <K extends keyof HTMLElementEventMap>(
-          name: K,
-          handle: (event: HTMLElementEventMap[K]) => void
-        ) => {
-          node.addEventListener(name, handle, { signal: controller.signal });
-        };
-
-        listen("pointerdown", (event) => {
-          const panel = panelOf(node);
-
-          if (event.button !== 0 || Option.isNone(panel)) {
-            return;
-          }
-
-          const { width } = panel.value.getBoundingClientRect();
-
-          event.preventDefault();
-          node.setPointerCapture(event.pointerId);
-          held.drag = Option.some({
-            startX: event.clientX,
-            startWidth: width,
-            width,
-            moved: false,
-          });
-        });
-        listen("pointermove", (event) => {
-          const panel = panelOf(node);
-
-          if (Option.isNone(held.drag) || Option.isNone(panel)) {
-            return;
-          }
-
-          const drag = held.drag.value;
-
-          drag.width = clampedWidth(
-            drag.startWidth + drag.startX - event.clientX,
-            roomOf(panel.value)
-          );
-          drag.moved = true;
-          showWidth(panel.value, drag.width);
-        });
-        listen("pointerup", finish);
-        listen("pointercancel", finish);
-        listen("lostpointercapture", finish);
-        listen("keydown", (event) => {
-          const panel = panelOf(node);
-          const step = KEY_STEPS[event.key];
-
-          if (step === undefined || Option.isNone(panel)) {
-            return;
-          }
-
-          event.preventDefault();
-
-          const width = clampedWidth(
-            panel.value.getBoundingClientRect().width + step,
-            roomOf(panel.value)
-          );
-
-          showWidth(panel.value, width);
-          Queue.offerUnsafe(queue, width);
-        });
-
-        return controller;
-      }),
-      (controller) =>
-        Effect.sync(() => {
-          controller.abort();
-        })
-    )
-  );
+  edgeResizes(node, PANEL_EDGE).pipe(Stream.map(({ width }) => width));
 
 export const PanelResize = Mount.makeStream("PanelResize", {}, panelResizes);
 
@@ -650,26 +566,19 @@ const tabBody = (
       }),
   });
 
-const resizeHandle = (h: Html.H<SidePanelMessage>) =>
-  h.div
-    .attrs({
-      role: "separator",
-      "aria-orientation": "vertical",
-      "aria-label": "Resize the side panel",
-      tabindex: "0",
-      "data-slot": "side-panel-resize",
-    })
-    .class(
-      classNames(
-        "absolute inset-y-0 -left-1 z-(--layer-raised) hidden w-2 cursor-col-resize touch-none hover:bg-select-2 active:bg-select-3 lg:block",
-        FOCUS_RING_INSET
-      )
+const panelHandle = (h: Html.H<SidePanelMessage>) =>
+  resizeHandle(
+    h,
+    {
+      label: "Resize the side panel",
+      slot: "side-panel-resize",
+      side: "left",
+      from: "lg",
+    },
+    PanelResize().pipe(
+      Mount.map((width) => SidePanelMessage.ResizedPanel({ width }))
     )
-    .onMount(
-      PanelResize().pipe(
-        Mount.map((width) => SidePanelMessage.ResizedPanel({ width }))
-      )
-    );
+  );
 
 const panelView = (
   h: Html.H<SidePanelMessage>,
@@ -701,7 +610,7 @@ const panelView = (
           : "lg:w-[var(--side-panel-width,480px)] lg:max-w-[calc(100%_-_480px)] lg:min-w-[288px]"
       )
       .children(
-        !model.maximised && resizeHandle(h),
+        !model.maximised && panelHandle(h),
         tabStrip(h, props, model, suffixes),
         h.div
           .attrs({

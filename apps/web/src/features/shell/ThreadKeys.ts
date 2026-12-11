@@ -63,6 +63,13 @@ export const THREAD_KEYS = [
     whileModal: false,
   },
   {
+    id: "thread-list",
+    chords: [letter("B", false)],
+    label: "Show or hide the thread list",
+    scope: "shell",
+    whileModal: false,
+  },
+  {
     id: "scratch",
     chords: [letter("J", false)],
     label: "Show or hide the scratch thread",

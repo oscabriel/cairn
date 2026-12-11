@@ -468,6 +468,8 @@ describe(ClientSettings, () => {
       composerCollapsed: true,
       fontScale: 1.2,
       panelWidth: 560,
+      sidebarWidth: 256,
+      sidebarHidden: false,
       thinkingByModel: {},
     });
 

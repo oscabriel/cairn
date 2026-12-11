@@ -12,6 +12,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Settings } from "../../domain/ClientSettings.ts";
+import type { StoredSettings } from "../../domain/ClientSettings.ts";
 import { formatRoute, Route } from "../../domain/Route.ts";
 import type { CachedShell } from "../../domain/ShellCache.ts";
 import { CountBadge } from "../../kit/Badge.ts";
@@ -34,7 +35,7 @@ import { SettingsPageNoDeps } from "../../pages/SettingsPage.ts";
 import { UsagePageNoDeps } from "../../pages/UsagePage.ts";
 import { brainLayer } from "../../queries/BrainScope.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { MintId } from "../../queries/ClientCommands.ts";
+import { MintId, SaveClientSettings } from "../../queries/ClientCommands.ts";
 import {
   BrainLine,
   BrainSwitcherNoDeps,
@@ -67,6 +68,14 @@ import {
 } from "./CachedShells.ts";
 import { PageSignals } from "./PageSignals.ts";
 import { ProjectThreadsNoDeps, unreadMark } from "./ProjectThreads.ts";
+import {
+  savedSidebarWidth,
+  SHELL_WINDOW_SLOT,
+  SIDEBAR_ROOM_CLASS,
+  SIDEBAR_FRAME_SLOT,
+  sidebarWidthClass,
+  ThreadListEdge,
+} from "./SidebarEdge.ts";
 import {
   isApplePlatform,
   keyTextOf,
@@ -108,6 +117,10 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   HeroLaunched: { threadId: ThreadId },
   SteppedThread: { step: Schema.Finite },
   JumpedToRow: { index: Schema.Finite },
+  ToggledThreadList: {},
+  ResizedThreadList: { width: Schema.Finite, hidden: Schema.Boolean },
+  SavedThreadList: {},
+  FailedThreadListSave: {},
 });
 
 export type ShellFrameMessage = typeof ShellFrameMessage.Type;
@@ -141,6 +154,7 @@ export const ShellFrameModel = Schema.Struct({
   scratchThread: Schema.Option(ThreadId),
   heroLaunch: Schema.Option(ProjectId),
   error: Schema.Option(Schema.String),
+  threadListError: Schema.Option(Schema.String),
 });
 
 export type ShellFrameModel = typeof ShellFrameModel.Type;
@@ -434,6 +448,17 @@ const handleJumpedToRow = ShellFrameDef.update("JumpedToRow", ($, { index }) =>
   )
 );
 
+const saveThreadList = (patch: typeof StoredSettings.Type) =>
+  SaveClientSettings.make({ patch }).pipe(
+    Command.match({
+      onSuccess: () => ShellFrameMessage.SavedThreadList(),
+      onFailure: () => ShellFrameMessage.FailedThreadListSave(),
+    })
+  );
+
+const THREAD_LIST_NOT_SAVED =
+  "This browser could not save the thread list's width or whether it shows.";
+
 const bubbleMark = <Msg>(h: Html.H<Msg>, row: ProjectRow) => {
   if (row.pendingRequests > 0) {
     return h.span
@@ -577,6 +602,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     scratchThread: Option.none(),
     heroLaunch: Option.none(),
     error: Option.none(),
+    threadListError: Option.none(),
   }),
   update: {
     Navigated: ($, { path }) =>
@@ -648,12 +674,30 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       ),
     SteppedThread: handleSteppedThread,
     JumpedToRow: handleJumpedToRow,
+    ToggledThreadList: ($) =>
+      $.run(
+        saveThreadList({
+          sidebarHidden: !$.props.clientSettings.sidebarHidden,
+        })
+      ),
+    ResizedThreadList: ($, { width, hidden }) =>
+      $.run(
+        saveThreadList(
+          hidden
+            ? { sidebarHidden: true }
+            : { sidebarWidth: savedSidebarWidth(width) }
+        )
+      ),
+    SavedThreadList: ($) => $.evolve({ threadListError: Option.none() }),
+    FailedThreadListSave: ($) =>
+      $.evolve({ threadListError: Option.some(THREAD_LIST_NOT_SAVED) }),
   },
   subscriptions: () => [
     threadKeys<"shell", ShellFrameMessage>("shell", {
       "previous-thread": () => ShellFrameMessage.SteppedThread({ step: -1 }),
       "next-thread": () => ShellFrameMessage.SteppedThread({ step: 1 }),
       "numbered-thread": (index) => ShellFrameMessage.JumpedToRow({ index }),
+      "thread-list": () => ShellFrameMessage.ToggledThreadList(),
     }),
   ],
   view: (h, model) => {
@@ -678,6 +722,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       onSome: (line) => line.name,
     });
     const activeThread = routeThread(props.route);
+    const listHidden = props.clientSettings.sidebarHidden;
     const scratchRow = Option.flatMap(sidebar, scratchRowOf);
     const scratchThread = Option.orElse(model.scratchThread, () =>
       Option.flatMap(scratchRow, (row) =>
@@ -743,7 +788,21 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             },
             "Add project",
             Icon(h, "FolderPlus", "small")
-          )
+          ),
+          placement === "desktop" &&
+            h.div.class("mt-auto").children(
+              IconButton(
+                h,
+                {
+                  ...buttonDefaults<ShellFrameMessage>(),
+                  variant: "ghost",
+                  size: "small",
+                  onPress: Option.some(ShellFrameMessage.ToggledThreadList()),
+                },
+                listHidden ? "Show the thread list" : "Hide the thread list",
+                Icon(h, "PanelLeft", "small")
+              )
+            )
         );
 
     const projectList = Option.match(active, {
@@ -766,7 +825,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     const threadList = h.aside
       .attrs({ "data-slot": "sidebar", "aria-label": "Project threads" })
       .class(
-        "flex w-64 shrink-0 flex-col gap-(--space-2) overflow-y-auto border-r border-stroke-1 bg-surface-sidebar p-2"
+        "flex w-full min-w-0 flex-col gap-(--space-2) overflow-y-auto border-r border-stroke-1 bg-surface-sidebar p-2"
       )
       .children(
         h.div.class("flex items-center justify-between px-1.5 pt-1").children(
@@ -857,6 +916,27 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               props.route._tag === "Settings"
             )
           )
+      );
+
+    const sidebarFrame = h.div
+      .attrs({
+        "data-slot": SIDEBAR_FRAME_SLOT,
+        "data-hidden": listHidden ? "true" : "false",
+      })
+      .class(
+        "relative flex w-64 shrink-0 transition-opacity duration-(--duration-feedback) data-hiding:opacity-50 md:min-w-0 md:shrink",
+        sidebarWidthClass(listHidden)
+      )
+      .children(
+        threadList,
+        !listHidden &&
+          ThreadListEdge(h, {
+            key: "thread-list-edge",
+            onEmit: {
+              Resized: ({ width, hidden }) =>
+                ShellFrameMessage.ResizedThreadList({ width, hidden }),
+            },
+          })
       );
 
     const onThreadEvents = {
@@ -1093,6 +1173,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
           .children(railIn("desktop")),
         h.div
           .key("shell-inset-window")
+          .attr("data-slot", SHELL_WINDOW_SLOT)
           .class(
             "flex min-h-0 min-w-0 flex-1 overflow-hidden bg-surface-ground md:my-2 md:mr-2 md:rounded-xl md:shadow-(--elevation-1)"
           )
@@ -1106,12 +1187,13 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               .class(
                 model.drawerOpen
                   ? "fixed inset-y-0 left-0 z-(--layer-sheet) flex shadow-(--elevation-3) md:static md:z-auto md:shadow-none"
-                  : "hidden md:flex"
+                  : "hidden md:flex",
+                SIDEBAR_ROOM_CLASS
               )
               .children(
                 model.drawerOpen &&
                   h.div.class("flex md:hidden").children(railIn("drawer")),
-                threadList
+                sidebarFrame
               ),
             h.div
               .key("shell-column")
@@ -1151,7 +1233,17 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 h.div
                   .key("shell-connection-mark")
                   .class("contents")
-                  .children(connectionMark(h, brain)),
+                  .children(
+                    connectionMark(h, brain),
+                    Option.isSome(model.threadListError) &&
+                      h.p
+                        .attr("role", "alert")
+                        .class(
+                          "px-(--space-4) pt-(--space-2) text-tone-failed",
+                          TYPE.small
+                        )
+                        .children(model.threadListError.value)
+                  ),
                 h.div
                   .key("shell-main")
                   .class("flex min-h-0 flex-1")

@@ -160,6 +160,7 @@ const DETAIL: ThreadDetail = {
     projectId: PROJECT,
     lineage: Option.none(),
     title: Option.some("Garden planner"),
+    titleSource: Option.some("user"),
     model: Option.some(SONNET),
     workspace: {
       _tag: "ProjectCheckout",

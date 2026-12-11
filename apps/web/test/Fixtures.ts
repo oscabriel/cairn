@@ -51,6 +51,7 @@ export const threadRecord = (
   projectId: PROJECT,
   lineage: Option.none(),
   title: Option.some("Garden planner"),
+  titleSource: Option.some("user"),
   model: Option.none(),
   workspace: {
     _tag: "ProjectCheckout",

@@ -345,6 +345,7 @@ describe("data kept before a stop named who asked for it", () => {
       projectId: P1,
       lineage: Option.some(subagentOf(T1)),
       title: Option.none(),
+      titleSource: Option.none(),
       model: Option.none(),
       workspace: worktree,
       origin: Option.none(),

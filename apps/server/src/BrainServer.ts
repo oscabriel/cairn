@@ -78,6 +78,7 @@ import { LocalModels, PeerModelCatalogLive } from "./ports/PeerModelCatalog.ts";
 import { ProjectRoots } from "./ports/ProjectRoots.ts";
 import { ProviderAccountsLive } from "./ports/ProviderAccountsLive.ts";
 import { PushKeys, PushPortLive, PushTransport } from "./ports/PushPortLive.ts";
+import { TitlePortLive } from "./ports/TitlePortLive.ts";
 import { WorkspacePortLive } from "./ports/WorkspacePortLive.ts";
 import { ApprovalRequesterLive } from "./rim/ApprovalRequesterLive.ts";
 import { abortBridgeSessions, BridgeSessions } from "./rim/BridgeSessions.ts";
@@ -325,7 +326,8 @@ const portsLayer = Layer.mergeAll(
   PeerDelegationPortLive,
   BridgeStopPortLive,
   PushPortLive,
-  PeerModelCatalogLive
+  PeerModelCatalogLive,
+  TitlePortLive
 ).pipe(
   Layer.provideMerge(
     Layer.mergeAll(

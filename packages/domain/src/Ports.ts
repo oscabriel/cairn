@@ -7,7 +7,11 @@ import {
   CommitId,
   FailedCheckpoint,
 } from "./aggregates/Checkpoint.ts";
-import { InteractionMode, ParentStop } from "./aggregates/Thread.ts";
+import {
+  InteractionMode,
+  ParentStop,
+  TitleBasis,
+} from "./aggregates/Thread.ts";
 import type { ForkPoint } from "./aggregates/Thread.ts";
 import type { AttachmentId } from "./Ids.ts";
 import {
@@ -537,3 +541,18 @@ export class ModelCatalogPort extends Context.Service<
     check(spec: ModelSpec): Effect.Effect<ModelAvailability>;
   }
 >()("cairn/domain/Ports/ModelCatalogPort") {}
+
+export const TitleRequest = Schema.Struct({
+  threadId: ThreadId,
+  basis: TitleBasis,
+  model: Schema.OptionFromNullOr(ModelSpec),
+});
+
+export type TitleRequest = typeof TitleRequest.Type;
+
+export class TitlePort extends Context.Service<
+  TitlePort,
+  {
+    generate(request: TitleRequest): Effect.Effect<Option.Option<Title>>;
+  }
+>()("cairn/domain/Ports/TitlePort") {}

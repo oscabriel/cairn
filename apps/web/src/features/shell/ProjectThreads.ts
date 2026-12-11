@@ -384,7 +384,7 @@ const projectThreadCard = (
                 TYPE.ui,
                 WEIGHT_STRONG
               )
-              .children(titleOr(thread.title, "Project thread")),
+              .children("Project thread"),
             thread.unseen && unreadMark(h),
             rowAge(h, thread, card.nowMs),
             Option.isSome(thread.goal) &&

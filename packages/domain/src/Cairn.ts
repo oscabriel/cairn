@@ -69,6 +69,10 @@ import {
   SendScheduledPromptLive,
 } from "./policies/FireScheduledTask.ts";
 import {
+  GenerateThreadTitle,
+  GenerateThreadTitleLive,
+} from "./policies/GenerateThreadTitle.ts";
+import {
   LaunchRunWatcher,
   LaunchRunWatcherLive,
 } from "./policies/LaunchRunWatcher.ts";
@@ -212,6 +216,7 @@ export class Cairn extends Domain.Model("Cairn", {
     ArmScheduledTask,
     SendScheduledPrompt,
     CaptureCheckpoint,
+    GenerateThreadTitle,
   ],
   sagas: [LaunchThread, StartSubagent, SettleSubagent],
 }) {}
@@ -240,6 +245,7 @@ export const CairnHandlers = Layer.mergeAll(
   ArmScheduledTaskLive,
   SendScheduledPromptLive,
   CaptureCheckpointLive,
+  GenerateThreadTitleLive,
   ThreadDetailViewLive,
   GoalPanelViewLive,
   WorkflowStepsViewLive,

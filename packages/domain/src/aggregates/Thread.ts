@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
-import { DateTime, Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Equal, Option, Schema } from "effect";
 
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandThreadFrom, originForLaunch } from "../CommandAccess.ts";
@@ -101,10 +101,23 @@ export type InteractionMode = typeof InteractionMode.Type;
 
 export const DEFAULT_INTERACTION_MODE: InteractionMode = "default";
 
+export const ThreadTitleSource = Schema.Literals([
+  "launch",
+  "user",
+  "generated",
+]);
+
+export type ThreadTitleSource = typeof ThreadTitleSource.Type;
+
+export const TitleBasis = Schema.Literals(["first_message", "conversation"]);
+
+export type TitleBasis = typeof TitleBasis.Type;
+
 export const ThreadRecord = Schema.TaggedStruct("Thread", {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
   title: Schema.OptionFromNullOr(Title),
+  titleSource: OptionFromAbsentOrNull(ThreadTitleSource),
   model: Schema.OptionFromNullOr(ModelSpec),
   workspace: Workspace,
   origin: PeerOrigin,
@@ -189,7 +202,16 @@ export class LaunchRetried extends Domain.Event("LaunchRetried", {}) {}
 
 export class ThreadRenamed extends Domain.Event("ThreadRenamed", {
   title: Title,
+  source: ThreadTitleSource.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("user" as const)),
+    Schema.withConstructorDefault(Effect.succeed("user" as const))
+  ),
 }) {}
+
+export class TitleRegenerationRequested extends Domain.Event(
+  "TitleRegenerationRequested",
+  {}
+) {}
 
 export class ModelChanged extends Domain.Event("ModelChanged", {
   model: Schema.OptionFromNullOr(ModelSpec),
@@ -375,6 +397,27 @@ export class RenameThread extends Domain.Command("RenameThread", {
   rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
 }) {}
 
+export class RegenerateTitle extends Domain.Command("RegenerateTitle", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId },
+  events: [TitleRegenerationRequested],
+  rejects: [ThreadNotFound, ThreadArchivedError, ThreadNotLaunched, Forbidden],
+}) {}
+
+export class RecordGeneratedTitle extends Domain.Command(
+  "RecordGeneratedTitle",
+  {
+    input: {
+      threadId: ThreadId,
+      title: Title,
+      basis: TitleBasis,
+      replacing: Schema.OptionFromNullOr(Title),
+    },
+    events: [ThreadRenamed],
+    rejects: [ThreadNotFound, ThreadArchivedError],
+  }
+) {}
+
 export class SetModel extends Domain.Command("SetModel", {
   middleware: [AuthMiddleware],
   input: { threadId: ThreadId, model: ModelSpec },
@@ -553,6 +596,26 @@ export const topLevelLaunch = (
         forkFrom,
       })
     : new InvalidBudget({ budget: launch.budget });
+
+export const awaitsFirstTitle = (thread: ThreadRecord): boolean =>
+  Option.isNone(thread.lineage) &&
+  !thread.archived &&
+  (Option.isNone(thread.title) ||
+    Option.contains(thread.titleSource, "launch"));
+
+export const generatedTitleEvents = (
+  thread: ThreadRecord,
+  command: RecordGeneratedTitle
+): ReadonlyArray<ThreadRenamed> => {
+  const replaceable =
+    Equal.equals(thread.title, command.replacing) &&
+    !Option.contains(thread.title, command.title);
+  const allowed = command.basis === "conversation" || awaitsFirstTitle(thread);
+
+  return replaceable && allowed
+    ? [new ThreadRenamed({ title: command.title, source: "generated" })]
+    : [];
+};
 
 export const launchStopped = (thread: ThreadRecord): boolean =>
   thread.archived ||
@@ -781,6 +844,8 @@ export class Thread extends Domain.Aggregate(
       MarkLaunched,
       RetryLaunch,
       RenameThread,
+      RegenerateTitle,
+      RecordGeneratedTitle,
       SetModel,
       SetPermissions,
       SetInteractionMode,
@@ -875,11 +940,34 @@ export class Thread extends Domain.Aggregate(
 
           yield* commandThreadFrom(live.origin);
 
-          return Option.isSome(live.title) && live.title.value === command.title
+          return Option.contains(live.title, command.title) &&
+            Option.contains(live.titleSource, "user")
             ? []
             : [new ThreadRenamed({ title: command.title })];
         }
       ),
+      RegenerateTitle: Effect.fn("Thread.RegenerateTitle")(
+        function* (thread, command) {
+          const live = liveThread(thread, command.threadId);
+
+          if (live._tag !== "Thread") {
+            return yield* live;
+          }
+
+          yield* commandThreadFrom(live.origin);
+
+          return live.launched
+            ? [new TitleRegenerationRequested({})]
+            : yield* new ThreadNotLaunched({ threadId: command.threadId });
+        }
+      ),
+      RecordGeneratedTitle: (thread, command) => {
+        const live = liveThread(thread, command.threadId);
+
+        return live._tag === "Thread"
+          ? generatedTitleEvents(live, command)
+          : live;
+      },
       SetModel: Effect.fn("Thread.SetModel")(function* (thread, command) {
         const live = liveThread(thread, command.threadId);
 
@@ -1022,6 +1110,10 @@ export class Thread extends Domain.Aggregate(
               projectId: event.projectId,
               lineage: event.lineage,
               title: event.title,
+              titleSource: Option.map(
+                event.title,
+                (): ThreadTitleSource => "launch"
+              ),
               model: event.model,
               workspace: event.workspace,
               origin: event.origin,
@@ -1066,8 +1158,13 @@ export class Thread extends Domain.Aggregate(
           : thread,
       ThreadRenamed: (thread, event) =>
         thread._tag === "Thread"
-          ? { ...thread, title: Option.some(event.title) }
+          ? {
+              ...thread,
+              title: Option.some(event.title),
+              titleSource: Option.some(event.source),
+            }
           : thread,
+      TitleRegenerationRequested: (thread) => thread,
       ModelChanged: (thread, event) =>
         thread._tag === "Thread" ? { ...thread, model: event.model } : thread,
       PermissionsChanged: (thread, event) =>

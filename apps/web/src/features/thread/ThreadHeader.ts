@@ -32,6 +32,7 @@ export type ThreadPanelName = "none" | "work" | "goal";
 
 export const HeaderAction = {
   rename: "rename",
+  regenerateTitle: "regenerate-title",
   copyId: "copy-id",
   find: "find",
   showAll: "showAll",
@@ -44,6 +45,7 @@ export const HeaderAction = {
 export interface HeaderInput<Msg> {
   readonly thread: Option.Option<ThreadRecord>;
   readonly untitled: string;
+  readonly namesProject: boolean;
   readonly panel: ThreadPanelName;
   readonly goalMet: Option.Option<number>;
   readonly context: Option.Option<ContextUsage>;
@@ -112,6 +114,18 @@ export const markThreadUnread = <Msg>(
     })
   );
 
+export const regenerateThreadTitle = <Msg>(
+  threadId: ThreadId,
+  onFailed: (reason: string) => Msg,
+  onDone: Msg
+) =>
+  CairnUi.RegenerateTitle.make({ input: { threadId } }).pipe(
+    Command.match({
+      onSuccess: () => onDone,
+      onFailure: (failure) => onFailed(commandFailureText(failure)),
+    })
+  );
+
 const markUnreadAction: MenuAction = {
   value: HeaderAction.markUnread,
   label: "Mark unread",
@@ -132,6 +146,13 @@ export const headerActions = (
           value: HeaderAction.rename,
           label: "Rename thread",
           icon: Option.some<"Pencil">("Pencil"),
+          isDestructive: false,
+          isDisabled: false,
+        },
+        {
+          value: HeaderAction.regenerateTitle,
+          label: "Regenerate title",
+          icon: Option.some<"Sparkles">("Sparkles"),
           isDestructive: false,
           isDisabled: false,
         },
@@ -357,7 +378,10 @@ const titleView = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) =>
         .children(
           Option.match(input.thread, {
             onNone: () => "Loading thread",
-            onSome: (shown) => titleOr(shown.title, input.untitled),
+            onSome: (shown) =>
+              input.namesProject
+                ? input.untitled
+                : titleOr(shown.title, input.untitled),
           })
         ),
   });

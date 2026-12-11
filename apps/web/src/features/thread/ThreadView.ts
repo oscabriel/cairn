@@ -129,6 +129,7 @@ import {
   canArchiveThread,
   HeaderAction,
   markThreadUnread,
+  regenerateThreadTitle,
   threadHeader,
 } from "./ThreadHeader.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
@@ -891,6 +892,20 @@ const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
       markThreadUnread<ThreadViewMessage>(
         $.props.threadId,
         (reason) => ThreadViewMessage.FailedMarkUnread({ reason }),
+        ThreadViewMessage.Ignored()
+      )
+    );
+  }
+
+  if (value === HeaderAction.regenerateTitle) {
+    if (!canRenameThread($.props, threadOf($.queries.detail))) {
+      return closed;
+    }
+
+    return $.evolve({ menuOpen: false }).run(
+      regenerateThreadTitle<ThreadViewMessage>(
+        $.props.threadId,
+        (reason) => ThreadViewMessage.FailedRename({ reason }),
         ThreadViewMessage.Ignored()
       )
     );
@@ -1820,6 +1835,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     const header = threadHeader(h, {
       thread,
       untitled: untitledOf(props, thread, sidebar),
+      namesProject: props.isProjectThread,
       panel: model.panelShown,
       goalMet,
       context: Option.flatMap(transcriptState, (state) => state.context),

@@ -332,6 +332,7 @@ describe("data kept before a refresh could fork", () => {
       projectId: P1,
       lineage: Option.none(),
       title: Option.none(),
+      titleSource: Option.none(),
       model: Option.some(SONNET),
       workspace: launchSpec().workspace,
       origin: Option.none(),

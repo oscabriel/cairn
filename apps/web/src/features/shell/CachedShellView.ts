@@ -119,7 +119,12 @@ const cachedProject = <Msg, R>(
         .class("flex flex-col gap-0.5")
         .children(
           ...Option.toArray(row.projectThread).map((thread) =>
-            cachedThreadRow(h, content, thread, "Project thread")
+            cachedThreadRow(
+              h,
+              content,
+              { ...thread, title: Option.none() },
+              "Project thread"
+            )
           ),
           ...awake.map((thread) =>
             cachedThreadRow(h, content, thread, "Untitled thread")

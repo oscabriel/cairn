@@ -29,6 +29,7 @@ import {
   PeerDelegationPort,
   PiHarnessPort,
   PushPort,
+  TitlePort,
   WorkspaceFailed,
   WorkspacePort,
 } from "../src/Ports.ts";
@@ -51,12 +52,14 @@ import type {
   PreparedWorkspace,
   PushDelivery,
   RunOutcomeSummary,
+  TitleRequest,
   TurnRequest,
 } from "../src/Ports.ts";
 import type {
   ModelSpec,
   RunFailureClass,
   SubagentStopPolicy,
+  Title,
 } from "../src/Types.ts";
 
 export type PortCall =
@@ -107,7 +110,8 @@ export type PortCall =
   | { readonly _tag: "Push"; readonly delivery: PushDelivery }
   | { readonly _tag: "ModelCheck"; readonly spec: ModelSpec }
   | { readonly _tag: "RemoveAttachment"; readonly attachmentId: AttachmentId }
-  | { readonly _tag: "Checkpoint"; readonly request: CheckpointRequest };
+  | { readonly _tag: "Checkpoint"; readonly request: CheckpointRequest }
+  | { readonly _tag: "Title"; readonly request: TitleRequest };
 
 export type PortCallTag = PortCall["_tag"];
 
@@ -129,6 +133,7 @@ export interface PortScript {
   readonly repositories: ReadonlyArray<ThreadId>;
   readonly failingCheckpoints: ReadonlyArray<ThreadId>;
   readonly checkpointFiles: ReadonlyArray<ChangedFile>;
+  readonly titles: ReadonlyArray<readonly [ThreadId, Title]>;
 }
 
 export const calmPorts: PortScript = {
@@ -144,6 +149,7 @@ export const calmPorts: PortScript = {
   repositories: [],
   failingCheckpoints: [],
   checkpointFiles: [],
+  titles: [],
 };
 
 export interface TestPorts {
@@ -157,6 +163,7 @@ export interface TestPorts {
     | ModelCatalogPort
     | AttachmentCleanupPort
     | CheckpointPort
+    | TitlePort
   >;
   readonly calls: () => ReadonlyArray<PortCall>;
   readonly callsOf: <Tag extends PortCallTag>(
@@ -395,6 +402,15 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
           capture: (request) =>
             record({ _tag: "Checkpoint", request }).pipe(
               Effect.as(fakeCheckpointOf(script, request))
+            ),
+        })
+      ),
+      Context.add(
+        TitlePort,
+        TitlePort.of({
+          generate: (request) =>
+            record({ _tag: "Title", request }).pipe(
+              Effect.as(lookup(script.titles, request.threadId))
             ),
         })
       )

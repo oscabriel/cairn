@@ -212,6 +212,8 @@ describe("Prove.report on the aggregates", () => {
           MarkLaunched: "Proved",
           RetryLaunch: "Proved",
           RenameThread: "Proved",
+          RegenerateTitle: "Proved",
+          RecordGeneratedTitle: "Proved",
           SetModel: "Proved",
           SetPermissions: "Proved",
           SetInteractionMode: "Proved",

@@ -1,8 +1,13 @@
+import type {
+  CapturedCheckpoint,
+  CheckpointTurn,
+} from "@cairn/domain/aggregates/Checkpoint";
 import { HTML_PREVIEW_TOOL } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import type { DoneWhenCheck, HarnessNote } from "@cairn/domain/Ports";
 import type { RunFailureClass, RunOutcome } from "@cairn/domain/Types";
 import { AttachmentRef } from "@cairn/domain/Types";
+import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { DateTime, Option, Schema } from "effect";
 
@@ -215,6 +220,11 @@ export type TimelineRow =
       readonly summary: AnsweredSummary;
     })
   | (RowBase & { readonly _tag: "VisitLine" })
+  | (RowBase & {
+      readonly _tag: "ChangedFiles";
+      readonly turn: CheckpointTurn;
+      readonly capture: CapturedCheckpoint;
+    })
   | (RowBase & {
       readonly _tag: "Outbox";
       readonly text: string;
@@ -1567,6 +1577,131 @@ export const withVisitLine = (
   const placed = placeVisitLine(rows, lastVisitMs.value);
 
   visitLineCache.set(rows, { lastVisitMs: lastVisitMs.value, rows: placed });
+
+  return placed;
+};
+
+const OPENER_TAGS: ReadonlySet<TimelineRowTag> = new Set<TimelineRowTag>([
+  "User",
+  "BrainInput",
+  "SubagentNote",
+]);
+
+const TRAILING_TAGS: ReadonlySet<TimelineRowTag> = new Set<TimelineRowTag>([
+  "LiveWork",
+  "LiveAssistant",
+  "Approval",
+  "WorkingHeader",
+  "Outbox",
+]);
+
+const openerAfter = (row: TimelineRow, atMs: number): boolean =>
+  OPENER_TAGS.has(row._tag) &&
+  Option.exists(stampOfRow(row), (ms) => ms > atMs);
+
+const runEndIndex = (
+  rows: ReadonlyArray<TimelineRow>,
+  atMs: number
+): number => {
+  const opener = rows.findIndex((row) => openerAfter(row, atMs));
+
+  if (opener !== -1) {
+    return rows[opener - 1]?._tag === "VisitLine" ? opener - 1 : opener;
+  }
+
+  const lastOpener = rows.findLastIndex((row) => OPENER_TAGS.has(row._tag));
+  const trailing = rows.findIndex(
+    (row, index) => index > lastOpener && TRAILING_TAGS.has(row._tag)
+  );
+
+  return trailing === -1 ? rows.length : trailing;
+};
+
+const changedRunsOf = (
+  checkpoints: ReadonlyArray<CheckpointLine>
+): ReadonlyArray<{
+  readonly turn: CheckpointTurn;
+  readonly atMs: number;
+  readonly capture: CapturedCheckpoint;
+}> =>
+  checkpoints.flatMap((line) =>
+    line.turn > 0 &&
+    line.capture._tag === "Captured" &&
+    line.capture.files.length + line.capture.omittedFiles > 0
+      ? [
+          {
+            turn: line.turn,
+            atMs: DateTime.toEpochMillis(line.at),
+            capture: line.capture,
+          },
+        ]
+      : []
+  );
+
+const changedFilesCache = new WeakMap<
+  ReadonlyArray<TimelineRow>,
+  {
+    readonly checkpoints: ReadonlyArray<CheckpointLine>;
+    readonly rows: ReadonlyArray<TimelineRow>;
+  }
+>();
+
+const firstOpenerMs = (
+  rows: ReadonlyArray<TimelineRow>
+): Option.Option<number> =>
+  Option.flatMap(
+    Option.fromUndefinedOr(rows.find((row) => OPENER_TAGS.has(row._tag))),
+    stampOfRow
+  );
+
+const placeChangedFiles = (
+  rows: ReadonlyArray<TimelineRow>,
+  checkpoints: ReadonlyArray<CheckpointLine>
+): ReadonlyArray<TimelineRow> => {
+  const placed = new Map<number, Array<TimelineRow>>();
+  const firstMs = firstOpenerMs(rows);
+  const shown = changedRunsOf(checkpoints).filter((run) =>
+    Option.exists(firstMs, (ms) => ms <= run.atMs)
+  );
+
+  for (const run of shown) {
+    const at = runEndIndex(rows, run.atMs);
+    const held = placed.get(at) ?? [];
+
+    held.push({
+      ...base(`changes:${String(run.turn)}`, ""),
+      _tag: "ChangedFiles",
+      turn: run.turn,
+      capture: run.capture,
+    });
+    placed.set(at, held);
+  }
+
+  return placed.size === 0
+    ? rows
+    : [
+        ...rows.flatMap((row, index) => [...(placed.get(index) ?? []), row]),
+        ...(placed.get(rows.length) ?? []),
+      ];
+};
+
+export const withChangedFiles = (
+  rows: ReadonlyArray<TimelineRow>,
+  checkpoints: ReadonlyArray<CheckpointLine>
+): ReadonlyArray<TimelineRow> => {
+  if (checkpoints.length === 0) {
+    return rows;
+  }
+
+  const held = changedFilesCache.get(rows);
+
+  if (held !== undefined && held.checkpoints === checkpoints) {
+    return held.rows;
+  }
+
+  const placed = placeChangedFiles(rows, checkpoints);
+
+  changedFilesCache.set(rows, { checkpoints, rows: placed });
 
   return placed;
 };

@@ -1,3 +1,7 @@
+import type {
+  CapturedCheckpoint,
+  CheckpointTurn,
+} from "@cairn/domain/aggregates/Checkpoint";
 import { couldNotStart } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import {
@@ -7,6 +11,7 @@ import {
 } from "@cairn/domain/HtmlRender";
 import { AttachmentId, BRAIN_KEY, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { AttachmentRef, ModelSpec, Title } from "@cairn/domain/Types";
+import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import type {
   ApprovalLine,
@@ -72,6 +77,11 @@ import {
 } from "../Describe.ts";
 import { resolveFallbackModel } from "../models/ModelResolution.ts";
 import { LoadAttachmentImage } from "./AttachmentImage.ts";
+import {
+  changedFilesCard,
+  changedFilesFrame,
+  checkpointsOf,
+} from "./changes/ChangedFilesCard.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
 import { FileTarget } from "./FileLinks.ts";
 import { htmlRenderDialogView, HtmlRenderView } from "./HtmlRenderDialog.ts";
@@ -125,6 +135,7 @@ import {
   unsentOutbox,
   userPromptsOf,
   userTurnsOf,
+  withChangedFiles,
   withVisitLine,
 } from "./TranscriptModel.ts";
 import type {
@@ -315,6 +326,15 @@ const ThreadViewDef = Html.component({
     sidebar: {
       query: CairnUi.ShellSidebarView,
       args: () => ({ key: BRAIN_KEY }),
+    },
+    checkpoints: {
+      query: CairnUi.ChangedFilesView,
+      args: ({ props, queries }) =>
+        Option.isSome(
+          threadFolderOf(threadOf(queries.detail), props.projectRoot)
+        )
+          ? { key: props.threadId }
+          : undefined,
     },
     settings: {
       query: CairnUi.SettingsView,
@@ -1238,7 +1258,9 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
       }),
     folderImageView<ThreadViewMessage>(props, (url, alt) =>
       ThreadViewMessage.OpenedUrlImage({ url, alt })
-    )
+    ),
+    (turn: CheckpointTurn, capture: CapturedCheckpoint) =>
+      changedFilesCard(h, props.threadId, turn, capture)
   );
 
 const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
@@ -1250,7 +1272,9 @@ const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
       h.div.class("w-full").style({
         height: `${String(htmlRenderFrameHeight(render, HTML_RENDER_COLUMN_WIDTH, Option.none()))}px`,
       }),
-    folderImageFrame
+    folderImageFrame,
+    (_turn: CheckpointTurn, capture: CapturedCheckpoint) =>
+      changedFilesFrame(h, capture)
   );
 
 const transcriptBody = (
@@ -1261,10 +1285,12 @@ const transcriptBody = (
   detail: Option.Option<ThreadDetail>,
   folder: Option.Option<string>,
   sidebar: Option.Option<ShellSidebar>,
-  quotable: boolean
+  quotable: boolean,
+  checkpoints: ReadonlyArray<CheckpointLine>
 ) => {
-  const { entries, rows } = derive(detail, value, model, false);
-  const list = framedList(model.list, rows, entries, model.outbox);
+  const derived = derive(detail, value, model, false);
+  const rows = withChangedFiles(derived.rows, checkpoints);
+  const list = framedList(model.list, rows, derived.entries, model.outbox);
   const matches = model.findOpen
     ? matchesFor(detail, Option.some(value), model, model.findQuery)
     : [];
@@ -1739,7 +1765,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           detail,
           folder,
           sidebar,
-          hasComposer(thread)
+          hasComposer(thread),
+          checkpointsOf(h.queries.checkpoints)
         ),
     });
 

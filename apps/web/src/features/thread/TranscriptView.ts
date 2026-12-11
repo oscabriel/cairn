@@ -1,3 +1,7 @@
+import type {
+  CapturedCheckpoint,
+  CheckpointTurn,
+} from "@cairn/domain/aggregates/Checkpoint";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFrameHeight,
@@ -23,6 +27,7 @@ import type { StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import type { AnsweredOutcome } from "./AnsweredRequest.ts";
+import { changedFilesHeight } from "./changes/ChangedFilesCard.ts";
 import { chatMarkdown, sentMessageMarkdown } from "./ChatMarkdown.ts";
 import type {
   FileLinkActions,
@@ -90,6 +95,10 @@ export interface RowSlots<Msg, R> {
   readonly attachmentPicture: (attachment: AttachmentRef) => View.Input<Msg, R>;
   readonly htmlRender: (render: HtmlRenderRef) => View.Input<Msg, R>;
   readonly folderImage: FolderImageView<Msg, R>;
+  readonly changedFiles: (
+    turn: CheckpointTurn,
+    capture: CapturedCheckpoint
+  ) => View.Input<Msg, R>;
 }
 
 export const rowSlots = <
@@ -99,6 +108,7 @@ export const rowSlots = <
   AttachmentR,
   RenderR,
   FolderImageR,
+  ChangedFilesR,
 >(
   picture: (image: ImageRef, position: number) => View.Input<Msg, PictureR>,
   approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>,
@@ -106,16 +116,21 @@ export const rowSlots = <
     attachment: AttachmentRef
   ) => View.Input<Msg, AttachmentR>,
   htmlRender: (render: HtmlRenderRef) => View.Input<Msg, RenderR>,
-  folderImage: FolderImageView<Msg, FolderImageR>
+  folderImage: FolderImageView<Msg, FolderImageR>,
+  changedFiles: (
+    turn: CheckpointTurn,
+    capture: CapturedCheckpoint
+  ) => View.Input<Msg, ChangedFilesR>
 ): RowSlots<
   Msg,
-  PictureR | ApprovalR | AttachmentR | RenderR | FolderImageR
+  PictureR | ApprovalR | AttachmentR | RenderR | FolderImageR | ChangedFilesR
 > => ({
   picture,
   approval,
   attachmentPicture,
   htmlRender,
   folderImage,
+  changedFiles,
 });
 
 export const TALL_MESSAGE_LINES = 14;
@@ -1342,6 +1357,11 @@ const answeredRequestRow = <Msg>(
     );
 };
 
+const changedFilesRow = <Msg, R>(
+  row: Extract<TimelineRow, { readonly _tag: "ChangedFiles" }>,
+  slots: RowSlots<Msg, R>
+) => slots.changedFiles(row.turn, row.capture);
+
 const rowBody = <Msg, R>(
   h: Html.H<Msg>,
   row: TimelineRow,
@@ -1429,6 +1449,10 @@ const restRowBody = <Msg, R>(
     return answeredRequestRow(h, row);
   }
 
+  if (row._tag === "ChangedFiles") {
+    return changedFilesRow(row, slots);
+  }
+
   return row._tag === "Approval" ? approvalRow(h, row, slots) : null;
 };
 
@@ -1508,6 +1532,10 @@ export const estimatedRowHeight = (row: TimelineRow): number => {
 
   if (row._tag === "LiveWork") {
     return 60 + row.tools.length * 40;
+  }
+
+  if (row._tag === "ChangedFiles") {
+    return changedFilesHeight(row.capture);
   }
 
   if (row._tag === "Subagents") {
@@ -1602,6 +1630,10 @@ const liveRevision = (row: TimelineRow): string => {
 
   if (row._tag === "Outbox") {
     return `o:${row.label}`;
+  }
+
+  if (row._tag === "ChangedFiles") {
+    return `c:${String(row.turn)}:${String(row.capture.files.length)}:${String(row.capture.omittedFiles)}`;
   }
 
   return row._tag === "Subagents"

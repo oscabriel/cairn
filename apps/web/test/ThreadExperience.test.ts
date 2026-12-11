@@ -284,6 +284,7 @@ const openedOnFiles = Effect.gen(function* () {
     .loaded("detail", detailOf(threadRecord()))
     .loaded("goal", NO_GOAL)
     .keepPending("sidebar")
+    .keepPending("checkpoints")
     .loaded("transcript", fileTranscript)
     .expectMount(ObserveList({ id: LIST_ID }));
 });

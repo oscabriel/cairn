@@ -380,6 +380,7 @@ describe("the changes panel's branch and commit scopes", () => {
             const play = yield* HtmlPlay.make(ChangesPanelNoDeps, {
               brainId: BRAIN_A,
               threadId: THREAD,
+              focus: Option.none(),
             });
 
             seen.length = 0;
@@ -459,6 +460,7 @@ describe("the changes panel's branch and commit scopes", () => {
             const play = yield* HtmlPlay.make(ChangesPanelNoDeps, {
               brainId: BRAIN_A,
               threadId: THREAD,
+              focus: Option.none(),
             });
 
             seen.length = 0;
@@ -528,6 +530,7 @@ describe("the changes panel's branch and commit scopes", () => {
             const play = yield* HtmlPlay.make(ChangesPanelNoDeps, {
               brainId: BRAIN_A,
               threadId: THREAD,
+              focus: Option.none(),
             });
 
             yield* play.change(scopePicker, "branch");
@@ -571,6 +574,7 @@ describe("the changes panel's branch and commit scopes", () => {
             const play = yield* HtmlPlay.make(ChangesPanelNoDeps, {
               brainId: BRAIN_A,
               threadId: THREAD,
+              focus: Option.none(),
             });
 
             yield* play.change(scopePicker, "branch");

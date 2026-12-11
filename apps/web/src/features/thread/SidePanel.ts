@@ -572,10 +572,10 @@ const tabBody = (
             },
           }),
       }),
-    Changes: () =>
+    Changes: ({ focus }) =>
       ChangesPanelNoDeps(h, {
         key: props.threadId,
-        props: { brainId: props.brainId, threadId: props.threadId },
+        props: { brainId: props.brainId, threadId: props.threadId, focus },
       }),
   });
 

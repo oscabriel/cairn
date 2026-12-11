@@ -356,6 +356,7 @@ describe("the changes panel", () => {
             const play = yield* HtmlPlay.make(ChangesPanelNoDeps, {
               brainId: BRAIN_A,
               threadId: THREAD,
+              focus: Option.none(),
             });
 
             yield* play
@@ -420,6 +421,7 @@ describe("the changes panel", () => {
             const play = yield* HtmlPlay.make(ChangesPanelNoDeps, {
               brainId: BRAIN_A,
               threadId: THREAD,
+              focus: Option.none(),
             });
 
             yield* play
@@ -494,6 +496,7 @@ describe("the changes panel", () => {
             const play = yield* HtmlPlay.make(ChangesPanelNoDeps, {
               brainId: BRAIN_A,
               threadId: THREAD,
+              focus: Option.none(),
             });
 
             yield* play
@@ -564,7 +567,9 @@ describe("opening the changes panel", () => {
 
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         threadId: THREAD,
-        request: PanelRequest.Toggle({ tab: PanelTab.Changes() }),
+        request: PanelRequest.Toggle({
+          tab: PanelTab.Changes({ focus: Option.none() }),
+        }),
       });
 
       s.resolve(RequestPanel, Component.noop);
@@ -582,7 +587,9 @@ describe("opening the changes panel", () => {
         escapeHeld: false,
       });
       const toggle = SidePanelMessage.GotRequest({
-        request: PanelRequest.Toggle({ tab: PanelTab.Changes() }),
+        request: PanelRequest.Toggle({
+          tab: PanelTab.Changes({ focus: Option.none() }),
+        }),
       });
       const requests = `panel-requests:"${THREAD}"`;
 

@@ -384,6 +384,7 @@ describe("images a reply names in the thread's folder", () => {
       s.loaded("detail", detailOf(threadRecord()))
         .loaded("goal", NO_GOAL)
         .keepPending("sidebar")
+        .keepPending("checkpoints")
         .loaded("transcript", chartTranscript)
         .expectMount(ObserveList({ id: "transcript-thread-garden" }))
         .expect(HtmlLocator.role("dialog"))

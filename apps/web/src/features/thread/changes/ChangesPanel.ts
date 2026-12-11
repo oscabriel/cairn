@@ -40,6 +40,7 @@ import type {
 } from "../../../queries/ReviewWire.ts";
 import { timeText } from "../../Describe.ts";
 import { toolbarButton } from "../ChatMarkdown.ts";
+import { ChangesFocus } from "../PanelRequests.ts";
 import {
   ChangesRoom,
   DiffLayoutSetting,
@@ -65,6 +66,7 @@ export type ChangesScope = typeof ChangesScope.Type;
 export const ChangesPanelProps = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
+  focus: Schema.Option(ChangesFocus),
 });
 
 export type ChangesPanelProps = typeof ChangesPanelProps.Type;
@@ -88,6 +90,7 @@ export type ChangesPanelModel = typeof ChangesPanelModel.Type;
 
 export const ChangesPanelMessage = UiSchema.TaggedEnum({
   PickedScope: { value: Schema.String },
+  Focused: { scope: Schema.String, path: Schema.Option(Schema.String) },
   ToggledWhitespace: {},
   ClickedRefresh: {},
   SawCheckpoint: { turn: CheckpointTurn },
@@ -266,6 +269,18 @@ const diffLayoutChanges = Subscription.make(
     })
   )
 );
+
+const focusRequests = (focus: Option.Option<ChangesFocus>) =>
+  Option.match(focus, {
+    onNone: () => [],
+    onSome: ({ path, request, scope }) => [
+      Subscription.make(
+        "changes-focus",
+        [request, scope, Option.getOrElse(path, () => "")],
+        () => Stream.make(ChangesPanelMessage.Focused({ scope, path }))
+      ),
+    ],
+  });
 
 const ChangesPanelDef = Html.component({
   name: "ChangesPanel",
@@ -1141,6 +1156,24 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
         onNone: () => $.model,
         onSome: (scope) => $.set(freshScope($.model, scope)),
       }),
+    Focused: ($, { path, scope }) =>
+      Option.match(scopeOfValue(scope), {
+        onNone: () => $.model,
+        onSome: (picked) => {
+          const fresh = freshScope($.model, picked);
+
+          return $.set(
+            Option.match(path, {
+              onNone: () => fresh,
+              onSome: (shown) => ({
+                ...withFileOpen(fresh, shown, true),
+                focus: Option.some(shown),
+                focusCount: fresh.focusCount + 1,
+              }),
+            })
+          );
+        },
+      }),
     ToggledWhitespace: ($) =>
       $.evolve({ ignoreWhitespace: !$.model.ignoreWhitespace }),
     ClickedRefresh: ($) => $.run(...refreshOf($.props, $.model)),
@@ -1174,7 +1207,10 @@ export const ChangesPanelNoDeps = ChangesPanelDef.make({
     ChangedLayout: ($, { layout }) => $.evolve({ layout: () => layout }),
     MeasuredRoom: ($, { roomy }) => $.evolve({ roomy: () => roomy }),
   },
-  subscriptions: () => [diffLayoutChanges],
+  subscriptions: ({ props }) => [
+    diffLayoutChanges,
+    ...focusRequests(props.focus),
+  ],
   view: (h, model) => {
     const { props } = h;
     const marks = Option.match(summaryOf(h.queries.summary), {

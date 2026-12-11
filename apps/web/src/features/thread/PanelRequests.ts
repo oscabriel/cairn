@@ -1,14 +1,22 @@
 import { ThreadId } from "@cairn/domain/Ids";
-import { Context, Effect, Layer, PubSub, Stream } from "effect";
+import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
 import { Command, UiSchema } from "effect/ui";
 
 import { FileTarget } from "./FileLinks.ts";
+
+export const ChangesFocus = Schema.Struct({
+  scope: Schema.String,
+  path: Schema.Option(Schema.String),
+  request: Schema.String,
+});
+
+export type ChangesFocus = typeof ChangesFocus.Type;
 
 export const PanelTab = UiSchema.TaggedEnum({
   Work: {},
   Goal: {},
   File: { target: FileTarget },
-  Changes: {},
+  Changes: { focus: Schema.Option(ChangesFocus) },
 });
 
 export type PanelTab = typeof PanelTab.Type;

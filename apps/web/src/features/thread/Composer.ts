@@ -169,6 +169,7 @@ import {
 import type { ComposerMenu } from "./ComposerMenu.ts";
 import { composerTriggerOf, mayListCommands } from "./ComposerTrigger.ts";
 import type { ComposerTrigger } from "./ComposerTrigger.ts";
+import { WriteField } from "./FieldWrite.ts";
 import {
   insertedText,
   isPasteInlineChord,
@@ -189,6 +190,14 @@ import {
   stashMenu,
   UnstashDraft,
 } from "./PromptStash.ts";
+import {
+  appliedEdit,
+  indentLines,
+  newlineEdit,
+  outdentLines,
+  TextEdit,
+} from "./TextEditing.ts";
+import type { TextSelection } from "./TextEditing.ts";
 
 export const ComposerTarget = UiSchema.TaggedEnum({
   Thread: {
@@ -263,6 +272,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PickedMoreModel: {},
   PickedMoreStash: {},
   ReceivedInsert: { insert: ComposerInsert },
+  EditedText: { edit: TextEdit },
+  WroteField: { text: Schema.String, caret: Schema.Finite },
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -306,6 +317,7 @@ export type DismissedTrigger = typeof DismissedTrigger.Type;
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   caret: Schema.Finite,
+  writing: Schema.Option(Schema.String),
   highlighted: Schema.Finite,
   dismissed: Schema.Option(DismissedTrigger),
   heroMode: PermissionMode,
@@ -1438,8 +1450,7 @@ const handleReceivedInsert = ComposerDef.update(
       $.props,
       {
         ...$.model,
-        draft: received.text,
-        caret: received.text.length,
+        writing: Option.some(received.text),
         attachments: [...$.model.attachments, ...restoring.attachments],
         nextAttachment: restoring.next,
         historyIndex: -1,
@@ -1451,8 +1462,9 @@ const handleReceivedInsert = ComposerDef.update(
 
     return $.set(plan.model).run(
       HtmlCommand.focus(MessageField, () => Component.noop),
-      HtmlCommand.select(MessageField, () => Component.noop, {
+      writeField($.model.draft, received.text, {
         start: received.text.length,
+        end: received.text.length,
       }),
       ...verifying($.props.brainId, added),
       ...plan.commands
@@ -1762,6 +1774,45 @@ export const historyKey = (
     : undefined;
 };
 
+interface EditPress extends PressedKey {
+  readonly alt: boolean;
+  readonly selectionStart: number | null;
+  readonly selectionEnd: number | null;
+}
+
+const editOf = (
+  key: EditPress,
+  draft: string,
+  selection: TextSelection
+): Option.Option<TextEdit> => {
+  if (key.key === "Tab") {
+    return key.shift
+      ? outdentLines(draft, selection)
+      : indentLines(draft, selection);
+  }
+
+  return key.key === "Enter" ? newlineEdit(draft, selection) : Option.none();
+};
+
+export const editKey = (
+  key: EditPress,
+  draft: string,
+  caret: number
+): ComposerMessage | undefined => {
+  if (key.composing || key.ctrl || key.meta || key.alt) {
+    return undefined;
+  }
+
+  const start = key.selectionStart ?? caret;
+  const selection = { start, end: key.selectionEnd ?? start };
+
+  return Option.getOrUndefined(
+    Option.map(editOf(key, draft, selection), (edit) =>
+      ComposerMessage.EditedText({ edit })
+    )
+  );
+};
+
 export const MIN_ROWS = 2;
 
 export const MAX_ROWS = 12;
@@ -2022,6 +2073,55 @@ const listedCommands = <E>(
 ): ReadonlyArray<SlashCommand> =>
   AsyncResult.isSuccess(result) ? result.value.commands : NO_COMMANDS;
 
+const typedOver = (model: ComposerModel, text: string, caret: number) => ({
+  highlighted: 0,
+  dismissed: Option.filter(model.dismissed, (dismissed) =>
+    Option.exists(
+      composerTriggerOf(text, caret),
+      (trigger) =>
+        trigger.start === dismissed.start &&
+        text.slice(trigger.start, trigger.end) === dismissed.token
+    )
+  ),
+  historyIndex: -1,
+  requestId: model.inFlight ? model.requestId : Option.none(),
+  stashNote: Option.none(),
+});
+
+const writeField = (before: string, after: string, selection: TextSelection) =>
+  WriteField.make({ ref: MessageField, before, after, selection }).pipe(
+    Command.map(() =>
+      ComposerMessage.WroteField({ text: after, caret: selection.start })
+    )
+  );
+
+const handleUpdatedDraft = ComposerDef.update(
+  "UpdatedDraft",
+  ($, { text, caret }) => {
+    if (text === $.model.draft) {
+      return $.evolve({ caret });
+    }
+
+    return Option.contains($.model.writing, text)
+      ? $.evolve({ draft: text, caret, writing: Option.none() })
+      : $.evolve({
+          draft: text,
+          caret,
+          writing: Option.none(),
+          ...typedOver($.model, text, caret),
+        });
+  }
+);
+
+const handleEditedText = ComposerDef.update("EditedText", ($, { edit }) => {
+  const text = appliedEdit($.model.draft, edit);
+
+  return $.evolve({
+    writing: Option.some(text),
+    ...typedOver($.model, text, edit.selection.start),
+  }).run(writeField($.model.draft, text, edit.selection));
+});
+
 const handleHighlight = ComposerDef.update("MovedHighlight", ($, { step }) => {
   const count = menuRowCount(menuOf($.model, $.queries));
 
@@ -2057,15 +2157,15 @@ const handlePick = ComposerDef.update("PickedMenuItem", ($, { index }) => {
   }
 
   return $.evolve({
-    draft: applied.value.text,
-    caret: applied.value.caret,
+    writing: Option.some(applied.value.text),
     highlighted: 0,
     dismissed: Option.none(),
     requestId: $.model.inFlight ? $.model.requestId : Option.none(),
   }).run(
     HtmlCommand.focus(MessageField, () => Component.noop),
-    HtmlCommand.select(MessageField, () => Component.noop, {
+    writeField($.model.draft, applied.value.text, {
       start: applied.value.caret,
+      end: applied.value.caret,
     })
   );
 });
@@ -2082,16 +2182,16 @@ const handleRecall = ComposerDef.update("RecalledHistory", ($, { step }) => {
   const text = index === -1 ? stash : (history[index] ?? "");
 
   return $.evolve({
-    draft: text,
-    caret: text.length,
+    writing: Option.some(text),
     historyIndex: index,
     stash,
     dismissed: Option.map(composerTriggerOf(text, text.length), (trigger) =>
       dismissedOf(text, trigger)
     ),
   }).run(
-    HtmlCommand.select(MessageField, () => Component.noop, {
+    writeField($.model.draft, text, {
       start: text.length,
+      end: text.length,
     })
   );
 });
@@ -2375,6 +2475,7 @@ export const ComposerNoDeps = ComposerDef.make({
   init: () => ({
     draft: "",
     caret: 0,
+    writing: Option.none(),
     highlighted: 0,
     dismissed: Option.none(),
     heroMode: DEFAULT_PERMISSION_MODE,
@@ -2407,25 +2508,12 @@ export const ComposerNoDeps = ComposerDef.make({
     expanded: false,
   }),
   update: {
-    UpdatedDraft: ($, { text, caret }) =>
-      text === $.model.draft
-        ? $.evolve({ caret })
-        : $.evolve({
-            draft: text,
-            caret,
-            highlighted: 0,
-            dismissed: Option.filter($.model.dismissed, (dismissed) =>
-              Option.exists(
-                composerTriggerOf(text, caret),
-                (trigger) =>
-                  trigger.start === dismissed.start &&
-                  text.slice(trigger.start, trigger.end) === dismissed.token
-              )
-            ),
-            historyIndex: -1,
-            requestId: $.model.inFlight ? $.model.requestId : Option.none(),
-            stashNote: Option.none(),
-          }),
+    UpdatedDraft: handleUpdatedDraft,
+    EditedText: handleEditedText,
+    WroteField: ($, { text, caret }) =>
+      Option.contains($.model.writing, text) || $.model.draft === text
+        ? $.evolve({ draft: text, caret, writing: Option.none() })
+        : $.model,
     PressedSend: sendAs(false),
     PressedSteer: sendAs(true),
     RecalledHistory: handleRecall,
@@ -2661,7 +2749,8 @@ export const ComposerNoDeps = ComposerDef.make({
                     h.props.history.length
                   )) ??
               stashKey(key, hasDraft) ??
-              onSendKey(key),
+              onSendKey(key) ??
+              editKey(key, model.draft, model.caret),
             { preventDefault: true }
           )
           .on(

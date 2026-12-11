@@ -25,6 +25,7 @@ import {
   ComposerNoDeps,
   ComposerTarget,
 } from "../src/features/thread/Composer.ts";
+import { WriteField } from "../src/features/thread/FieldWrite.ts";
 import {
   ClearSelection,
   offersSelectionToolbar,
@@ -181,14 +182,16 @@ describe("the composer inbox", () => {
 
         s.type(message, "Is the south fence enough?")
           .subscription(INBOX, received(quoteInsert(replyQuote(REPLY))))
-          .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
+          .expectExact(HtmlCommand.Focus, WriteField)
           .check((current) => {
             assert.deepInclude(current.pending[1]?.command.args, {
-              options: { start: joined.length },
+              before: "Is the south fence enough?",
+              after: joined,
+              selection: { start: joined.length, end: joined.length },
             });
           })
           .resolve(HtmlCommand.Focus, { found: true })
-          .resolve(HtmlCommand.Select, { found: true })
+          .resolve(WriteField, false)
           .expect(message)
           .toHaveValue(joined);
       })
@@ -205,9 +208,9 @@ describe("the composer inbox", () => {
           ComposerMessage.LoadedDraft({ held: EMPTY_HELD })
         )
           .subscription(INBOX, received(quoteInsert("> Water them weekly.")))
-          .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
+          .expectExact(HtmlCommand.Focus, WriteField)
           .resolve(HtmlCommand.Focus, { found: true })
-          .resolve(HtmlCommand.Select, { found: true })
+          .resolve(WriteField, false)
           .expect(message)
           .toHaveValue("> Water them weekly.\n\n")
           .type(message, "> Water them weekly.\n\nHow much?")

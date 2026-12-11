@@ -20,6 +20,7 @@ import {
   ComposerTarget,
   sendKey,
 } from "../src/features/thread/Composer.ts";
+import { WriteField } from "../src/features/thread/FieldWrite.ts";
 import { SubmitTurn } from "../src/queries/BrainCommands.ts";
 import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
@@ -258,7 +259,7 @@ describe("the composer", () => {
         .toHaveCount(1)
         .fire(message, "keydown", key("Enter"))
         .resolve(HtmlCommand.Focus, { found: true })
-        .resolve(HtmlCommand.Select, { found: true })
+        .resolve(WriteField, false)
         .expect(message)
         .toHaveValue("tidy the bed /skill:prune-roses ")
         .expect(menu)
@@ -266,7 +267,7 @@ describe("the composer", () => {
         .type(message, "tidy the bed /skill:prune-roses /skill")
         .click(Locator.attr("data-command", "/skill:sow-peas"))
         .resolve(HtmlCommand.Focus, { found: true })
-        .resolve(HtmlCommand.Select, { found: true })
+        .resolve(WriteField, false)
         .expect(message)
         .toHaveValue("tidy the bed /skill:prune-roses /skill:sow-peas ");
 
@@ -298,7 +299,7 @@ describe("the composer", () => {
         .toHaveCount(1)
         .fire(message, "keydown", key("Tab"))
         .resolve(HtmlCommand.Focus, { found: true })
-        .resolve(HtmlCommand.Select, { found: true })
+        .resolve(WriteField, false)
         .expect(message)
         .toHaveValue("it costs $100 so $sow-peas ")
         .expect(skills)
@@ -355,7 +356,7 @@ describe("the composer", () => {
           })
           .fire(message, "keydown", key("Enter"))
           .resolve(HtmlCommand.Focus, { found: true })
-          .resolve(HtmlCommand.Select, { found: true })
+          .resolve(WriteField, false)
           .expect(message)
           .toHaveValue("read [north bed.md](beds/north%20bed.md) ")
           .expect(files)
@@ -632,11 +633,11 @@ describe("the composer", () => {
       };
 
       s.fire(message, "keydown", up)
-        .resolve(HtmlCommand.Select, { found: true })
+        .resolve(WriteField, false)
         .expect(message)
         .toHaveValue("Water the beds")
         .fire(message, "keydown", up)
-        .resolve(HtmlCommand.Select, { found: true })
+        .resolve(WriteField, false)
         .expect(message)
         .toHaveValue("Plan the raised beds")
         .fire(message, "keydown", {
@@ -645,7 +646,7 @@ describe("the composer", () => {
           selectionStart: 20,
           selectionEnd: 20,
         })
-        .resolve(HtmlCommand.Select, { found: true })
+        .resolve(WriteField, false)
         .expect(message)
         .toHaveValue("Water the beds");
     })

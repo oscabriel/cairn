@@ -1,6 +1,6 @@
 import type { WorkflowEnd } from "@cairn/domain/aggregates/Workflow";
-import { ThreadId, WorkflowId } from "@cairn/domain/Ids";
-import { ScriptHash } from "@cairn/domain/Types";
+import { ApprovalId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
+import { ScriptHash, TrimmedNonEmptyString } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
@@ -56,8 +56,13 @@ import {
   toolParameters,
 } from "../tools/SchemaParams.ts";
 import {
+  ASK_CHOICE_MAX_LENGTH,
+  ASK_MAX_CHOICES,
+  ASK_QUESTION_MAX_LENGTH,
+  ASK_TIMEOUT_MAX_MINUTES,
   isRewrittenWorkflow,
   NODE_AGENT,
+  NODE_ASK,
   NODE_APPROVE,
   NODE_BUDGET,
   NODE_LOG,
@@ -94,6 +99,8 @@ export const REWRITTEN_TEXT =
 
 export const UNGATED_NODE_TEXT = (name: string) =>
   `${name} runs only inside an approved workflow script.`;
+
+export const ASK_REQUESTED_MEMO = "cairn.workflow.ask.requested";
 
 export const ApprovedLaunch = Schema.Struct({
   workflowId: WorkflowId,
@@ -162,6 +169,48 @@ const ApproveArgs = Schema.Struct({
   summary: Schema.String,
 });
 
+export const AskQuestion = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(ASK_QUESTION_MAX_LENGTH)
+);
+
+export const AskChoices = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(ASK_CHOICE_MAX_LENGTH))
+).check(Schema.isMaxLength(ASK_MAX_CHOICES));
+
+export const AskTimeoutMinutes = Schema.Finite.check(
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(ASK_TIMEOUT_MAX_MINUTES)
+);
+
+const AskArgs = Schema.Struct({
+  workflowId: Schema.String,
+  question: AskQuestion,
+  choices: AskChoices,
+  timeoutMinutes: Schema.NullOr(AskTimeoutMinutes),
+});
+
+type AskArgs = typeof AskArgs.Type;
+
+export const AskNodeStep = Schema.Union([
+  Schema.TaggedStruct("Raise", {
+    approvalId: ApprovalId,
+    question: AskQuestion,
+    choices: AskChoices,
+    timeoutMinutes: Schema.OptionFromNullOr(AskTimeoutMinutes),
+  }),
+  Schema.TaggedStruct("Read", { approvalId: ApprovalId }),
+  Schema.TaggedStruct("Withdraw", { approvalId: ApprovalId }),
+]);
+
+export type AskNodeStep = typeof AskNodeStep.Type;
+
+export const AskStamp = Schema.Struct({
+  decider: Schema.NullOr(Schema.String),
+  at: Schema.NullOr(Schema.String),
+});
+
+export type AskStamp = typeof AskStamp.Type;
+
 const NestedInput = Schema.Struct({
   kind: Schema.Literal("nested"),
   parent: Schema.Finite,
@@ -174,6 +223,10 @@ const decodeBake = Schema.decodeUnknownOption(PreludeBake);
 const decodeAnswered = Schema.decodeUnknownOption(ApprovalAnswered);
 
 const encodeOutcome = toJsonValue(NodeOutcome);
+
+const encodeAskStep = toJsonValue(AskNodeStep);
+
+const decodeAskStamp = Schema.decodeUnknownOption(AskStamp);
 
 const refused = (reason: string): NodeOutcome => ({
   status: "refused",
@@ -203,6 +256,7 @@ const NODE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   [NODE_PHASE]: "Name the workflow's current phase.",
   [NODE_LOG]: "Add a line to the workflow's log.",
   [NODE_BUDGET]: "Read the workflow's token budget.",
+  [NODE_ASK]: "Ask the user a question with choices and wait for the answer.",
 };
 
 const gateOfParent = async (
@@ -287,6 +341,129 @@ const decodeWorkflowArgs = toolArgumentsDecoder("workflow node", WorkflowArgs);
 
 const decodeApproveArgs = toolArgumentsDecoder(NODE_APPROVE, ApproveArgs);
 
+const decodeAskArgs = toolArgumentsDecoder(NODE_ASK, AskArgs);
+
+const NO_STAMP: AskStamp = { decider: null, at: null };
+
+const answeredText = (
+  answer: Option.Option<ApprovalAnswered>
+): Option.Option<string> =>
+  Option.map(
+    Option.filter(answer, (found) => found.decision === "answer"),
+    (found) => found.note ?? ""
+  );
+
+const askNode = async (
+  ask: AskArgs,
+  workflowId: WorkflowId,
+  api: ToolExecutionApi,
+  context: ChordContext,
+  nodes: WorkflowNodes["Service"],
+  runner: DurableRunner
+): Promise<ToolExecutionResult | ToolPark> => {
+  const approvalId = approvalIdOf(api.taskId);
+  const binding = await readThreadBinding(api, api.conversationId, context);
+  const step = async (askStep: AskNodeStep) =>
+    await runner.run(
+      nodes.run({
+        name: NODE_ASK,
+        workflowId,
+        threadId: binding.threadId,
+        taskId: Number(api.taskId),
+        args: encodeAskStep(askStep),
+      }),
+      context
+    );
+  const signal = await api.readSignal(
+    ApprovalAnsweredSignal,
+    approvalId,
+    context
+  );
+
+  if (signal !== undefined) {
+    const text = answeredText(
+      signal.kind === "value" ? decodeAnswered(signal.value) : Option.none()
+    );
+
+    if (Option.isNone(text)) {
+      return outcomeResult({ status: "ok", value: null, reason: null });
+    }
+
+    const read = await step({ _tag: "Read", approvalId });
+    const stamp =
+      read.status === "ok"
+        ? Option.getOrElse(decodeAskStamp(read.value), () => NO_STAMP)
+        : NO_STAMP;
+
+    return outcomeResult({
+      status: "ok",
+      value: {
+        choice: ask.choices.includes(text.value) ? text.value : null,
+        text: text.value,
+        decider: stamp.decider,
+        at: stamp.at,
+      },
+      reason: null,
+    });
+  }
+
+  if (Option.isNone(binding.threadId)) {
+    return outcomeResult(refused(UNGATED_NODE_TEXT(NODE_ASK)));
+  }
+
+  const requested = await api.memo<string>(ASK_REQUESTED_MEMO, context);
+
+  if (requested === undefined) {
+    const raised = await step({
+      _tag: "Raise",
+      approvalId,
+      question: ask.question,
+      choices: ask.choices,
+      timeoutMinutes: Option.fromNullOr(ask.timeoutMinutes),
+    });
+
+    if (raised.status !== "ok") {
+      return outcomeResult(raised);
+    }
+
+    await api.memo(ASK_REQUESTED_MEMO, NODE_ASK, context);
+  }
+
+  return {
+    kind: "sleep",
+    signals: [ApprovalAnsweredSignal.key(approvalId)],
+  };
+};
+
+const withdrawAsk = async (
+  args: unknown,
+  api: ToolExecutionApi,
+  context: ChordContext,
+  nodes: WorkflowNodes["Service"],
+  runner: DurableRunner
+): Promise<void> => {
+  const decoded = decodeWorkflowArgs(args);
+  const requested = await api.memo<string>(ASK_REQUESTED_MEMO, context);
+
+  if (Result.isFailure(decoded) || requested === undefined) {
+    return;
+  }
+
+  await runner.run(
+    nodes.run({
+      name: NODE_ASK,
+      workflowId: WorkflowId.make(decoded.success.workflowId),
+      threadId: Option.none(),
+      taskId: Number(api.taskId),
+      args: encodeAskStep({
+        _tag: "Withdraw",
+        approvalId: approvalIdOf(api.taskId),
+      }),
+    }),
+    context
+  );
+};
+
 const nodeTool = (
   name: string,
   nodes: WorkflowNodes["Service"],
@@ -324,6 +501,22 @@ const nodeTool = (
       });
     }
 
+    if (name === NODE_ASK) {
+      return await Result.match(decodeAskArgs(args), {
+        onFailure: async (failure) =>
+          await Promise.resolve(outcomeResult(refused(failure.message))),
+        onSuccess: async (ask) =>
+          await askNode(
+            ask,
+            WorkflowId.make(gate.value.workflowId),
+            api,
+            context,
+            nodes,
+            runner
+          ),
+      });
+    }
+
     const binding = await readThreadBinding(api, api.conversationId, context);
     const outcome = await runner.run(
       nodes.run({
@@ -338,6 +531,13 @@ const nodeTool = (
 
     return outcomeResult(outcome);
   },
+  ...(name === NODE_ASK
+    ? {
+        cancel: async (args, api, context) => {
+          await withdrawAsk(args, api, context, nodes, runner);
+        },
+      }
+    : {}),
 });
 
 type GateResult =

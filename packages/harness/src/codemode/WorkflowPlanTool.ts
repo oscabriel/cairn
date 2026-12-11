@@ -224,8 +224,9 @@ export const DEFAULT_MAX_NODES = 10;
 
 export const PLAN_DESCRIPTION = [
   "Propose a workflow script, or a saved recipe by name, and wait for the user's answer before running it.",
-  "A workflow fans work out to workflow nodes from code: the script starts with `export const meta = { name: ... };` and then calls agent(prompt, { label, phase, model }), verify(result, { claim }), parallel([...thunks]), pipeline(items, ...stages), phase(title), log(text), approve({ summary }) and reads budget and args.",
+  "A workflow fans work out to workflow nodes from code: the script starts with `export const meta = { name: ... };` and then calls agent(prompt, { label, phase, model }), verify(result, { claim }), parallel([...thunks]), pipeline(items, ...stages), phase(title), log(text), approve({ summary }), ask({ question, choices, timeoutMinutes }) and reads budget and args.",
   "agent() resolves with the node's answer, or null when the node was refused, stopped or failed, so handle null.",
+  "ask() puts a question to the user on this thread, with up to 9 choices, and waits however long they take unless timeoutMinutes is given; it resolves with { choice, text, decider, at }, where choice is null when they answered in their own words, or with null when they declined, it timed out or the workflow stopped. In the dry run it answers at once with its first choice.",
   "Cairn first dry-runs the script with every agent() answering at once with a placeholder text, so a script must not fail on a placeholder answer; a script that throws in the dry run, in a pipeline() stage and a parallel() thunk too, is refused with its line.",
   "The user sees a launch card with the dry run's call sites, node count and estimate, the node cap and the budget. On Go, call codemode at once, in this same run, with exactly the same script (for a recipe, the script the answer gives): any change needs a new proposal, and the approval lapses when this run ends.",
   "Run on 1 first runs it with pipeline() taking only its first item. Send back comes with notes: propose a revised script. Decline ends it.",

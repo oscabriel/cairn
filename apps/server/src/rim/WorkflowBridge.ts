@@ -41,6 +41,7 @@ import {
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { makeAgentNode, verifyOutcome } from "./WorkflowAgentNode.ts";
+import { makeAskNode } from "./WorkflowAskNode.ts";
 
 export const SUPPORTED_NODES: ReadonlyArray<string> = [
   "agent",
@@ -49,6 +50,7 @@ export const SUPPORTED_NODES: ReadonlyArray<string> = [
   "phase",
   "log",
   "budget",
+  "ask",
 ];
 
 export const GATE_CATCH_UP = Duration.seconds(3);
@@ -293,6 +295,7 @@ export const WorkflowNodesLive = Layer.effect(
   Effect.gen(function* () {
     const access = yield* DomainAccess;
     const agent = yield* makeAgentNode;
+    const ask = yield* makeAskNode;
 
     const phase = (call: NodeCall) =>
       Option.match(titleOf(call.args), {
@@ -354,6 +357,10 @@ export const WorkflowNodesLive = Layer.effect(
     const run = (call: NodeCall): Effect.Effect<NodeOutcome> => {
       if (call.name === "agent") {
         return agent(call);
+      }
+
+      if (call.name === "ask") {
+        return ask(call);
       }
 
       if (call.name === "verify") {

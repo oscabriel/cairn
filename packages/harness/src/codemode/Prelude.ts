@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 
-import { APPROVE_STEP_TOOL, ScriptHash } from "@cairn/domain/Types";
+import {
+  APPROVE_STEP_TOOL,
+  QUESTION_PAYLOAD_MAX_OPTIONS,
+  ScriptHash,
+} from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 
-export const PRELUDE_VERSION = 2;
+export const PRELUDE_VERSION = 3;
 
 export const PRELUDE_MARK = "const __cairnPreludeVersion = ";
 
@@ -18,6 +22,17 @@ export const NODE_APPROVE = APPROVE_STEP_TOOL;
 export const NODE_PHASE = "phase";
 export const NODE_LOG = "log";
 export const NODE_BUDGET = "budget";
+export const NODE_ASK = "ask";
+
+export const ASK_MAX_CHOICES = QUESTION_PAYLOAD_MAX_OPTIONS;
+
+export const ASK_QUESTION_MAX_LENGTH = 3000;
+
+export const ASK_CHOICE_MAX_LENGTH = 200;
+
+export const ASK_TIMEOUT_MAX_MINUTES = 7 * 24 * 60;
+
+export const ASK_DRY_RUN_TEXT = "(dry run: no answer)";
 
 export const NODE_TOOLS: ReadonlyArray<string> = [
   WORKFLOW_BEGIN,
@@ -27,6 +42,7 @@ export const NODE_TOOLS: ReadonlyArray<string> = [
   NODE_PHASE,
   NODE_LOG,
   NODE_BUDGET,
+  NODE_ASK,
 ];
 
 const META_OPENING = /^\s*export\s+const\s+meta\b/u;
@@ -160,6 +176,49 @@ async function approve(request) {
   var o = __cairnOptions("approve", request);
   try {
     var outcome = await tools.${NODE_APPROVE}({ workflowId: WORKFLOW, summary: String(o.summary) });
+    return outcome && outcome.status === "ok" ? outcome.value : null;
+  } catch (error) {
+    return null;
+  }
+}
+function __cairnAsked(request) {
+  var o = __cairnOptions("ask", request);
+  var question = typeof o.question === "string" ? o.question.trim() : "";
+  if (question === "") throw new TypeError("ask({ question }): question must be a non-empty string");
+  if (question.length > ${ASK_QUESTION_MAX_LENGTH}) {
+    throw new RangeError("ask({ question }): a question takes at most ${ASK_QUESTION_MAX_LENGTH} characters and got " + question.length);
+  }
+  var given = o.choices === undefined || o.choices === null ? [] : o.choices;
+  if (!Array.isArray(given)) throw new TypeError("ask({ choices }): choices must be an array of strings");
+  if (given.length > ${ASK_MAX_CHOICES}) {
+    throw new RangeError("ask({ choices }): the question card shows at most ${ASK_MAX_CHOICES} choices and got " + given.length);
+  }
+  var choices = given.map(function (choice) {
+    var text = typeof choice === "string" ? choice.trim() : "";
+    if (text === "" || text.length > ${ASK_CHOICE_MAX_LENGTH}) {
+      throw new TypeError("ask({ choices }): each choice must be a string of 1 to ${ASK_CHOICE_MAX_LENGTH} characters");
+    }
+    return text;
+  });
+  var timeout = o.timeoutMinutes === undefined || o.timeoutMinutes === null ? null : o.timeoutMinutes;
+  if (timeout !== null && !(typeof timeout === "number" && timeout > 0 && timeout <= ${ASK_TIMEOUT_MAX_MINUTES})) {
+    throw new RangeError("ask({ timeoutMinutes }): timeoutMinutes must be a number of minutes above 0 and at most ${ASK_TIMEOUT_MAX_MINUTES}");
+  }
+  return { question: question, choices: choices, timeoutMinutes: timeout };
+}
+async function ask(request) {
+  var asked = __cairnAsked(request);
+  if (typeof ${DRY_RUN_FUNCTION} === "function") {
+    var first = asked.choices.length > 0 ? asked.choices[0] : null;
+    return { choice: first, text: first === null ? ${JSON.stringify(ASK_DRY_RUN_TEXT)} : first, decider: "user", at: null };
+  }
+  try {
+    var outcome = await tools.${NODE_ASK}({
+      workflowId: WORKFLOW,
+      question: asked.question,
+      choices: asked.choices,
+      timeoutMinutes: asked.timeoutMinutes
+    });
     return outcome && outcome.status === "ok" ? outcome.value : null;
   } catch (error) {
     return null;

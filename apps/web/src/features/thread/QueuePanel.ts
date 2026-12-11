@@ -26,6 +26,7 @@ export interface QueuePanelRow {
 
 export interface QueuePanel {
   readonly held: boolean;
+  readonly phase: RunPhase;
   readonly rows: ReadonlyArray<QueuePanelRow>;
 }
 
@@ -33,6 +34,15 @@ const FROM_WORD: Readonly<Record<QueuedRow["from"], Option.Option<string>>> = {
   user: Option.none(),
   brain: Option.some("Brain input"),
   note: Option.some("Note"),
+};
+
+const HELD_HEADING: Readonly<Record<RunPhase, string>> = {
+  stopped: "Held after Stop",
+  failed: "Held after a failed run",
+  idle: "Held",
+  preparing: "Held",
+  working: "Held",
+  other: "Held",
 };
 
 const listedRequestIds = (queue: QueueState): ReadonlySet<string> =>
@@ -162,14 +172,14 @@ const rowView = <Msg>(h: Html.H<Msg>, row: QueuePanelRow) =>
 
 export const queuePanelView = <Msg>(
   h: Html.H<Msg>,
-  { held, rows }: QueuePanel
+  { held, phase, rows }: QueuePanel
 ) =>
   rows.length > 0 &&
   h.section
     .attrs({
       "data-slot": "queue-panel",
       "data-held": held ? "true" : "false",
-      "aria-label": held ? "Held after Stop" : "Queued messages",
+      "aria-label": held ? HELD_HEADING[phase] : "Queued messages",
     })
     .class("mx-auto w-full max-w-(--chat-content-max-width) px-(--space-5)")
     .children(
@@ -186,11 +196,13 @@ export const queuePanelView = <Msg>(
             .children(
               h.span
                 .attr("data-slot", "queue-heading")
-                .class("inline-flex items-baseline gap-(--space-1-5)")
+                .class(
+                  "inline-flex shrink-0 items-baseline gap-(--space-1-5) whitespace-nowrap"
+                )
                 .children(
                   h.span
                     .class(WEIGHT_MEDIUM, held && "text-tone-waiting")
-                    .children(held ? "Held after Stop" : "Queued"),
+                    .children(held ? HELD_HEADING[phase] : "Queued"),
                   h.span
                     .class("tabular-nums text-ink-3")
                     .children(String(rows.length))
@@ -202,7 +214,9 @@ export const queuePanelView = <Msg>(
             ),
           h.ol
             .attr("data-slot", "queue-list")
-            .class("flex flex-col py-(--space-1)")
+            .class(
+              "flex max-h-[min(10rem,25dvh)] flex-col overflow-y-auto overscroll-contain py-(--space-1)"
+            )
             .children(rows.map((row) => rowView(h, row)))
         )
     );

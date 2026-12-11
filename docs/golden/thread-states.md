@@ -161,7 +161,7 @@ What the web client shows for each state today. Two functions give a thread's wo
 | `idle`, unseen | "Completed", in the done tone, on the row. | Sidebar row |
 | `idle` or `stopped` otherwise | "Settled" on the row; "Resting" or "Stopped" on the badge. | Sidebar row, chat header, work panel |
 | Queued input | Its row in the queue panel above the composer, marked "Queued", or "Steering" for a steer, with "Brain input" or "Note" before an input the user did not send. | Queue panel |
-| Held queue | The queue panel's heading "Held after Stop" with the count, and "Your next message sends these first." | Queue panel |
+| Held queue | The queue panel's heading with the count, "Held after Stop" after a Stop and "Held after a failed run" after a failed run, and "Your next message sends these first." | Queue panel |
 | A send the brain has not acknowledged | "Not sent yet", in the queue panel while the thread works, else at the end of the transcript; "Sent" there once acknowledged. | Queue panel, transcript |
 | `answered`, `cancelled`, `expired` request | The settled-request line under the turn that asked it. | Transcript |
 

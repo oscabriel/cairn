@@ -1375,6 +1375,7 @@ const queuePanelOf = (
       onSome: (state) =>
         queuePanelView(h, {
           held: state.queue.held,
+          phase: phaseOf(detail),
           rows: queuePanelRows(
             state.queue,
             model.outbox,

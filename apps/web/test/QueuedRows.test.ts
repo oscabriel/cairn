@@ -289,4 +289,20 @@ describe("queued rows", () => {
         .toHaveCount(2);
     })
   );
+
+  it.effect("marks a queue a failed run kept as held after a failed run", () =>
+    Effect.gen(function* () {
+      const s = yield* openedOn(
+        withActivity("failed"),
+        queued(transcriptOf(OPENING), [fromUser(4, "msg-water", WATER)], true)
+      );
+
+      s.expect(Locator.attr("data-slot", "queue-heading"))
+        .toHaveText("Held after a failed run1")
+        .expect(Locator.attr("aria-label", "Held after a failed run"))
+        .toExist()
+        .expect(Locator.text("Held after Stop", { exact: true }))
+        .toBeAbsent();
+    })
+  );
 });

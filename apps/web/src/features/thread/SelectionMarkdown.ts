@@ -15,6 +15,7 @@ const SKIPPED_SELECTOR = [
   "textarea",
   "select",
   "svg",
+  "[popover]",
   '[aria-hidden="true"]',
   ".sr-only",
   ".chat-markdown-codeblock-header",
@@ -93,17 +94,22 @@ const isBlock = (node: Node): boolean =>
   !isCopySkipped(node) &&
   (BLOCK_TAGS.has(node.tagName) || isDisplayMath(node));
 
-export const visibleTextOf = (node: Node): string => {
+export const visibleTextNodesOf = (node: Node): ReadonlyArray<Text> => {
   if (isText(node)) {
-    return node.data;
+    return [node];
   }
 
   if (isElement(node) && isCopySkipped(node)) {
-    return "";
+    return [];
   }
 
-  return [...node.childNodes].map(visibleTextOf).join("");
+  return [...node.childNodes].flatMap(visibleTextNodesOf);
 };
+
+export const visibleTextOf = (node: Node): string =>
+  visibleTextNodesOf(node)
+    .map((text) => text.data)
+    .join("");
 
 const longestRun = (text: string, mark: string): number =>
   Math.max(

@@ -1338,11 +1338,13 @@ const ArgsJson = Schema.fromJsonString(Schema.Json);
 
 const decodeArgs = Schema.decodeUnknownOption(ArgsJson);
 
+export const decodedArgsSummary = (slot: LiveToolSlot): Option.Option<string> =>
+  Option.map(decodeArgs(slot.argsPreview), (args) =>
+    toolSummary(slot.name, args, Option.none(), true)
+  );
+
 export const liveArgsSummary = (slot: LiveToolSlot): string =>
-  Option.match(decodeArgs(slot.argsPreview), {
-    onNone: () => slot.argsPreview,
-    onSome: (args) => toolSummary(slot.name, args, Option.none(), true),
-  });
+  Option.getOrElse(decodedArgsSummary(slot), () => slot.argsPreview);
 
 const ansiOutput = <Msg>(h: Html.H<Msg>, text: string) =>
   parseAnsi(text).map((segment) =>

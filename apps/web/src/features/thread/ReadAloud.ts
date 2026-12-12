@@ -23,7 +23,11 @@ import {
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
-import { isCopySkipped, visibleTextOf } from "./SelectionMarkdown.ts";
+import {
+  isCopySkipped,
+  visibleTextNodesOf,
+  visibleTextOf,
+} from "./SelectionMarkdown.ts";
 
 export const READ_KEY = "data-read-key";
 
@@ -198,6 +202,7 @@ export class ReadAloud extends Context.Service<
     readonly pause: Effect.Effect<void>;
     readonly resume: Effect.Effect<void>;
     readonly stop: Effect.Effect<void>;
+    stopIn(threadId: ThreadId): Effect.Effect<void>;
     setSpeed(speed: number): Effect.Effect<void>;
     readonly reading: Stream.Stream<Option.Option<Reading>>;
   }
@@ -310,6 +315,16 @@ export class ReadAloud extends Context.Service<
         yield* SubscriptionRef.set(state, Option.none());
       }).pipe(Effect.withSpan("ReadAloud.stop"));
 
+      const stopIn = Effect.fn("ReadAloud.stopIn")(function* (
+        threadId: ThreadId
+      ) {
+        const held = yield* SubscriptionRef.get(state);
+
+        if (Option.exists(held, (shown) => shown.threadId === threadId)) {
+          yield* stop;
+        }
+      });
+
       const setSpeed = Effect.fn("ReadAloud.setSpeed")(function* (
         next: number
       ) {
@@ -334,6 +349,7 @@ export class ReadAloud extends Context.Service<
         pause,
         resume,
         stop,
+        stopIn,
         setSpeed,
         reading: SubscriptionRef.changes(state),
       });
@@ -424,22 +440,14 @@ export class SetReadingSpeed extends Command.Service<SetReadingSpeed>()(
   );
 }
 
-const textRangeOf = (
+export const spokenWordRangeOf = (
   block: Element,
   word: SpokenWord
 ): Option.Option<Range> => {
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      node.parentElement !== null &&
-      node.parentElement.closest("[data-copy-skip], button, svg, .sr-only") ===
-        null
-        ? NodeFilter.FILTER_ACCEPT
-        : NodeFilter.FILTER_REJECT,
-  });
   let offset = 0;
 
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    const length = node.textContent?.length ?? 0;
+  for (const node of visibleTextNodesOf(block)) {
+    const { length } = node.data;
 
     if (word.start < offset + length) {
       const range = document.createRange();
@@ -491,7 +499,7 @@ const paintReading = (mark: ReadingMark) => {
   CSS.highlights.set(READ_BLOCK_HIGHLIGHT, new Highlight(whole));
 
   const word = Option.flatMap(mark.word, (spoken) =>
-    textRangeOf(block.value, spoken)
+    spokenWordRangeOf(block.value, spoken)
   );
 
   if (Option.isSome(word)) {
@@ -569,19 +577,23 @@ export const ReadAloudBarMessage = UiSchema.TaggedEnum({
   PickedSpeed: { value: Schema.String },
 });
 
-const readingOf = (threadId: string) =>
+export const readingShownIn = (threadId: ThreadId) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const reader = yield* ReadAloud;
 
-      return reader.reading;
+      return reader.reading.pipe(
+        Stream.map((reading) =>
+          ReadAloudBarMessage.GotReading({
+            reading: Option.filter(
+              reading,
+              (shown) => shown.threadId === threadId
+            ),
+          })
+        ),
+        Stream.ensuring(reader.stopIn(threadId))
+      );
     })
-  ).pipe(
-    Stream.map((reading) =>
-      ReadAloudBarMessage.GotReading({
-        reading: Option.filter(reading, (shown) => shown.threadId === threadId),
-      })
-    )
   );
 
 const BAR_BUTTON = classNames(
@@ -617,7 +629,7 @@ export const ReadAloudBarNoDeps = Html.component({
     },
   },
   subscriptions: ($) => [
-    Subscription.make("read-aloud", $.props.threadId, readingOf),
+    Subscription.make("read-aloud", $.props.threadId, readingShownIn),
   ],
   view: (h, model) =>
     Option.match(model.reading, {

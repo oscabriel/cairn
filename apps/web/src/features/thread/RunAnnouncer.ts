@@ -16,7 +16,7 @@ import type { TranscriptState } from "../../queries/TranscriptState.ts";
 import { describeThreadState } from "../Describe.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
 import { humanToolName } from "./ToolPresentation.ts";
-import { liveArgsSummary } from "./TranscriptView.ts";
+import { decodedArgsSummary } from "./TranscriptView.ts";
 
 export const AnnouncedPhase = Schema.Literals([
   "idle",
@@ -191,15 +191,17 @@ export const runSnapshotOf = (
       unseen: false,
     }).word,
   })),
-  steps: transcript.live.tools.map((slot) => ({
-    key: slot.callId,
-    label: stepLabel(
-      (liveArgsSummary(slot) || humanToolName(slot.name)).replaceAll(
-        /\s+/gu,
-        " "
-      )
-    ),
-  })),
+  steps: transcript.live.tools
+    .filter((slot) => slot.status !== "pending")
+    .map((slot) => ({
+      key: slot.callId,
+      label: stepLabel(
+        Option.getOrElse(
+          Option.filter(decodedArgsSummary(slot), (summary) => summary !== ""),
+          () => humanToolName(slot.name)
+        ).replaceAll(/\s+/gu, " ")
+      ),
+    })),
 });
 
 export const RunAnnouncerProps = Schema.Struct({

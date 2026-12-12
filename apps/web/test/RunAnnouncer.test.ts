@@ -208,6 +208,31 @@ describe("the run announcer's live region", () => {
       })
   );
 
+  it.effect(
+    "names a step once it is past pending, by its tool when its arguments were cut off",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openAnnouncer;
+        const cut = '{"path":"notes.md","content":"Raised beds along the';
+        const writing = (status: LiveToolSlot["status"]): LiveToolSlot => ({
+          callId: "call-3",
+          name: "write",
+          status,
+          argsPreview: cut,
+        });
+
+        s.loaded("detail", detailOf(working))
+          .loaded("transcript", transcriptWith("", []))
+          .loaded("transcript", transcriptWith("", [writing("pending")]))
+          .expect(region)
+          .toHaveText("")
+          .loaded("transcript", transcriptWith("", [writing("running")]))
+          .expect(region)
+          .toHaveText("Write")
+          .resolve(QuietAnnouncer, RunAnnouncerMessage.Quieted({ serial: 1 }));
+      })
+  );
+
   it.effect("holds a step that comes inside the quiet gap until it ends", () =>
     Effect.gen(function* () {
       const s = yield* openAnnouncer;

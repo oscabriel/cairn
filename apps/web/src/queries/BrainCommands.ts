@@ -60,7 +60,7 @@ import {
   isLive,
 } from "./ConnectionSupervisor.ts";
 import type { BrainConnection } from "./ConnectionSupervisor.ts";
-import { ThreadSearchResult } from "./ThreadSearchWire.ts";
+import { SearchedThreads } from "./ThreadSearchWire.ts";
 import { PageOutcome, TranscriptPaging } from "./TranscriptPaging.ts";
 
 export const LinkProblem = Schema.Literals([
@@ -805,7 +805,7 @@ export class ThreadSearchQuery extends Query.Service<ThreadSearchQuery>()(
   "cairn/web/ThreadSearchQuery",
   {
     args: { brainId: BrainId, text: Schema.String, limit: Schema.Int },
-    success: ThreadSearchResult,
+    success: SearchedThreads,
     error: BrainCallFailed,
     staleTime: "10 seconds",
   }
@@ -817,7 +817,9 @@ export class ThreadSearchQuery extends Query.Service<ThreadSearchQuery>()(
 
       return ({ brainId, limit, text }) =>
         withTarget(access, brainId, (target) =>
-          http.searchThreads(target, text, limit)
+          http
+            .searchThreads(target, text, limit)
+            .pipe(Effect.map((found) => ({ text, ...found })))
         );
     })
   );

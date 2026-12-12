@@ -35,7 +35,7 @@ import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import { threadSearchPath } from "../src/queries/ThreadSearchWire.ts";
 import type {
   ThreadSearchHit,
-  ThreadSearchResult,
+  SearchedThreads,
 } from "../src/queries/ThreadSearchWire.ts";
 import {
   applyEarlier,
@@ -96,7 +96,11 @@ const notesHit: ThreadSearchHit = {
   message: Option.none(),
 };
 
-const FOUND: ThreadSearchResult = { hits: [notesHit, shedHit], partial: false };
+const FOUND: SearchedThreads = {
+  text: "flaky login",
+  hits: [notesHit, shedHit],
+  partial: false,
+};
 
 const paletteProps = {
   brainId: BRAIN_A,
@@ -182,6 +186,29 @@ describe("searching every thread from the palette", () => {
       })
   );
 
+  it.effect(
+    "opens a result kept while the next search runs at the text that found it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openPalette;
+
+        s.type(search, "flaky login")
+          .loaded("messages", FOUND)
+          .type(search, "flaky logout")
+          .keepPending("messages")
+          .click(option(/Shed tablet/u))
+          .emitted(CommandPaletteEvents.Navigate({ path: threadPath(THREAD) }))
+          .expectExact(OpenFindAt);
+
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          threadId: THREAD,
+          request: { query: "flaky login", entryId: 510, offset: 10 },
+        });
+
+        s.resolve(OpenFindAt, Component.noop);
+      })
+  );
+
   it.effect("opens a thread found by its title alone without find", () =>
     Effect.gen(function* () {
       const s = yield* openPalette;
@@ -200,7 +227,7 @@ describe("searching every thread from the palette", () => {
       const s = yield* openPalette;
 
       s.type(search, "zzqqxx")
-        .loaded("messages", { hits: [], partial: true })
+        .loaded("messages", { text: "zzqqxx", hits: [], partial: true })
         .expect(messagesStatus)
         .toHaveText(/No message matches that\./u)
         .expect(Locator.attr("data-slot", "palette-messages-partial"))

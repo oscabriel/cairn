@@ -42,6 +42,13 @@ export const ThreadSearchResult = Schema.Struct({
 
 export type ThreadSearchResult = typeof ThreadSearchResult.Type;
 
+export const SearchedThreads = Schema.Struct({
+  text: Schema.String,
+  ...ThreadSearchResult.fields,
+});
+
+export type SearchedThreads = typeof SearchedThreads.Type;
+
 export const searchableThreadQuery = (text: string): string =>
   text.trim().slice(0, THREAD_SEARCH_MAX_LENGTH);
 

@@ -40,7 +40,7 @@ import {
   searchableThreadQuery,
   THREAD_SEARCH_LIMIT,
 } from "../../queries/ThreadSearchWire.ts";
-import type { ThreadSearchResult } from "../../queries/ThreadSearchWire.ts";
+import type { SearchedThreads } from "../../queries/ThreadSearchWire.ts";
 import { BrainLine } from "../brains/BrainSwitcher.ts";
 import { isApplePlatform, threadKeys } from "../shell/ThreadKeys.ts";
 import { OpenFindAt } from "../thread/FindRequests.ts";
@@ -373,7 +373,7 @@ interface PaletteResults {
   >;
   readonly paths: AsyncResult.AsyncResult<PathSearch, unknown>;
   readonly contents: AsyncResult.AsyncResult<ContentSearchResult, unknown>;
-  readonly messages: AsyncResult.AsyncResult<ThreadSearchResult, unknown>;
+  readonly messages: AsyncResult.AsyncResult<SearchedThreads, unknown>;
 }
 
 interface ListResults extends PaletteResults {
@@ -382,10 +382,7 @@ interface ListResults extends PaletteResults {
     ContentSearchResult,
     BrainCallFailed
   >;
-  readonly messages: AsyncResult.AsyncResult<
-    ThreadSearchResult,
-    BrainCallFailed
-  >;
+  readonly messages: AsyncResult.AsyncResult<SearchedThreads, BrainCallFailed>;
 }
 
 const focusSearch = HtmlCommand.focus(SearchField, () => Component.noop);
@@ -503,10 +500,14 @@ const pickRowsOf = (
 const messageRowsFor = (
   model: CommandPaletteModel,
   sections: ReadonlyArray<PaletteSection>,
-  result: AsyncResult.AsyncResult<ThreadSearchResult, unknown>
+  result: AsyncResult.AsyncResult<SearchedThreads, unknown>
 ): ReadonlyArray<MessageRow> =>
   isThreadSearchable(model.query) && AsyncResult.isSuccess(result)
-    ? messageRowsOf(result.value.hits, listedThreadsOf(sections), model.query)
+    ? messageRowsOf(
+        result.value.hits,
+        listedThreadsOf(sections),
+        result.value.text
+      )
     : [];
 
 const sectionsFor = (
@@ -776,7 +777,7 @@ const messageNotice = (
 const messagesBody = (
   h: H,
   rows: ReadonlyArray<MessageRow>,
-  result: AsyncResult.AsyncResult<ThreadSearchResult, BrainCallFailed>,
+  result: AsyncResult.AsyncResult<SearchedThreads, BrainCallFailed>,
   start: number,
   highlighted: Option.Option<number>
 ) =>
@@ -811,7 +812,7 @@ const MESSAGES_GROUP = "messages";
 const messagesGroup = (
   h: H,
   rows: ReadonlyArray<MessageRow>,
-  result: AsyncResult.AsyncResult<ThreadSearchResult, BrainCallFailed>,
+  result: AsyncResult.AsyncResult<SearchedThreads, BrainCallFailed>,
   start: number,
   highlighted: Option.Option<number>
 ) =>
@@ -835,7 +836,7 @@ const messagesGroup = (
 interface MessageSearch {
   readonly searched: boolean;
   readonly rows: ReadonlyArray<MessageRow>;
-  readonly result: AsyncResult.AsyncResult<ThreadSearchResult, BrainCallFailed>;
+  readonly result: AsyncResult.AsyncResult<SearchedThreads, BrainCallFailed>;
 }
 
 const commandList = (

@@ -151,6 +151,7 @@ const ReplyHost = Html.component({
           files: Option.some({
             folder: { root: ROOT, baseDir: "" },
             onOpen: (target: FileTarget) => HostMessage.OpenedFile({ target }),
+            onDownload: Option.none(),
           }),
           folderImage: Option.some(
             folderImageView<HostMessage>(

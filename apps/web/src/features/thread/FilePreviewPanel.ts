@@ -25,9 +25,14 @@ import {
   toolbarButton,
 } from "./ChatMarkdown.ts";
 import {
+  DownloadFolderFile,
+  folderDownloadFailureText,
+} from "./DownloadFolderFile.ts";
+import {
   basenameOf,
   FileTarget,
   formatPosition,
+  fullPathOf,
   parentOf,
 } from "./FileLinks.ts";
 import { formatBytes } from "./ImageFit.ts";
@@ -45,6 +50,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   ClearedCopy: { key: Schema.String },
   ClickedDownload: {},
   FailedDownload: { reason: Schema.String },
+  ClickedDownloadFile: { path: Schema.String },
   Ignored: {},
 });
 
@@ -242,9 +248,6 @@ export const parseDelimited = (
 export const separatorOf = (path: string): string =>
   path.toLowerCase().endsWith(".tsv") ? "\t" : ",";
 
-export const fullPathOf = (root: string, path: string): string =>
-  path === "" ? root : `${root.replace(/\/+$/u, "")}/${path}`;
-
 export interface Crumb {
   readonly label: string;
   readonly path: string;
@@ -298,7 +301,9 @@ export const FilePreviewPanelNoDeps = FilePreviewDef.make({
   init: () => FRESH_MODEL,
   update: {
     ClickedOpen: ($, { target }) =>
-      $.emit(FilePreviewEvents.Opened({ target })),
+      $.evolve({ failure: Option.none() }).emit(
+        FilePreviewEvents.Opened({ target })
+      ),
     ClickedImage: ($, { alt, url }) =>
       $.emit(FilePreviewEvents.OpenedImage({ url, alt })),
     ToggledSource: ($) => $.evolve({ source: !$.model.source }),
@@ -325,6 +330,22 @@ export const FilePreviewPanelNoDeps = FilePreviewDef.make({
     ClickedDownload: ($) => $.model,
     FailedDownload: ($, { reason }) =>
       $.evolve({ failure: Option.some(reason) }),
+    ClickedDownloadFile: ($, { path }) =>
+      $.evolve({ failure: Option.none() }).run(
+        DownloadFolderFile.make({
+          brainId: $.props.brainId,
+          threadId: $.props.threadId,
+          path,
+        }).pipe(
+          Command.match({
+            onSuccess: () => FilePreviewMessage.Ignored(),
+            onFailure: (failure) =>
+              FilePreviewMessage.FailedDownload({
+                reason: folderDownloadFailureText(failure),
+              }),
+          })
+        )
+      ),
     Ignored: ($) => $.model,
   },
   view: (h, model) => {
@@ -343,6 +364,11 @@ export const FilePreviewPanelNoDeps = FilePreviewDef.make({
       .class("flex min-h-0 flex-1 flex-col")
       .children(
         panelHeader(h, props, model, shown),
+        Option.isSome(model.failure) &&
+          h.p
+            .attrs({ role: "alert", "data-slot": "file-preview-failure" })
+            .class("px-(--space-3) py-(--space-2) text-tone-failed", TYPE.ui)
+            .children(model.failure.value),
         h.div
           .attrs({ "data-slot": "file-preview-body" })
           .class("min-h-0 flex-1 overflow-auto")
@@ -659,6 +685,9 @@ const markdownView = (
           folder: { root: props.root, baseDir: parentOf(props.target.path) },
           onOpen: (target: FileTarget) =>
             FilePreviewMessage.ClickedOpen({ target }),
+          onDownload: Option.some((target: FileTarget) =>
+            FilePreviewMessage.ClickedDownloadFile({ path: target.path })
+          ),
         })),
         folderImage: Option.map(shown.folder, (props) =>
           folderImageView<FilePreviewMessage>(props, (url, alt) =>
@@ -1063,6 +1092,7 @@ export const AttachmentPreviewPanelNoDeps = AttachmentPreviewDef.make({
       ),
     FailedDownload: ($, { reason }) =>
       $.evolve({ failure: Option.some(reason) }),
+    ClickedDownloadFile: ($) => $.model,
     Ignored: ($) => $.model,
   },
   view: (h, model) => {

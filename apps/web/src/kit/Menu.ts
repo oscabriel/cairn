@@ -63,9 +63,20 @@ export const menuItemClass = (isDestructive: boolean): string =>
       : "text-ink-1 [&_svg]:text-ink-2"
   );
 
-export const ActionMenu = <Msg>(
+export interface DrawnTriggerMenuConfig<Msg> {
+  readonly key: string;
+  readonly label: string;
+  readonly open: boolean;
+  readonly actions: ReadonlyArray<MenuAction>;
+  readonly triggerClass: string;
+  readonly triggerContent: View.Content<Msg>;
+  readonly onOpenChange: (open: boolean) => Msg;
+  readonly onPick: (value: string) => Msg;
+}
+
+export const DrawnTriggerMenu = <Msg>(
   h: Html.H<Msg>,
-  config: ActionMenuConfig<Msg>
+  config: DrawnTriggerMenuConfig<Msg>
 ) =>
   KitMenu(h, {
     key: config.key,
@@ -95,12 +106,9 @@ export const ActionMenu = <Msg>(
                 "aria-label": config.label,
                 title: config.label,
               })
-              .class(
-                buttonClass(config.trigger.variant, config.trigger.size),
-                config.trigger.size === "small" ? "w-7 px-0" : "w-8 px-0"
-              ),
+              .class(config.triggerClass),
           })
-          .children(Icon(h, config.trigger.icon)),
+          .children(config.triggerContent),
         menu
           .positioner(h.div)
           .class(MENU_POSITIONER_CLASS)
@@ -112,6 +120,24 @@ export const ActionMenu = <Msg>(
               .children(menuItems(h, menu.item, config.actions))
           )
       ),
+  });
+
+export const ActionMenu = <Msg>(
+  h: Html.H<Msg>,
+  config: ActionMenuConfig<Msg>
+) =>
+  DrawnTriggerMenu(h, {
+    key: config.key,
+    label: config.label,
+    open: config.open,
+    actions: config.actions,
+    triggerClass: classNames(
+      buttonClass(config.trigger.variant, config.trigger.size),
+      config.trigger.size === "small" ? "w-7 px-0" : "w-8 px-0"
+    ),
+    triggerContent: Icon(h, config.trigger.icon),
+    onOpenChange: config.onOpenChange,
+    onPick: config.onPick,
   });
 
 type MenuItemPart = ContextMenuParts["item"];

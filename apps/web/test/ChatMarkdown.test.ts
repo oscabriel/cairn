@@ -72,6 +72,7 @@ const MarkdownHost = Html.component({
           files: Option.map(h.props.root, (root) => ({
             folder: { root, baseDir: "" },
             onOpen: (target: FileTarget) => HostMessage.OpenedFile({ target }),
+            onDownload: Option.none(),
           })),
           folderImage: Option.none(),
           threads: Option.none(),

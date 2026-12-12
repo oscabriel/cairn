@@ -12,6 +12,7 @@ import {
   ChangeReviewComments,
   ReviewComments,
 } from "./features/thread/changes/ReviewComments.ts";
+import { DownloadFolderFile } from "./features/thread/DownloadFolderFile.ts";
 import { AddImageToChat } from "./features/thread/ImageAnnotation.ts";
 import {
   PanelRequests,
@@ -131,6 +132,7 @@ export const appCommands = Layer.mergeAll(
   ReviewPatchQuery.layer,
   VerifyDraftAttachments.layer,
   DownloadAttachment.layer,
+  DownloadFolderFile.layer,
   StageAttachment.layer,
   UploadAttachment.layer,
   ReleaseAttachments.layer,

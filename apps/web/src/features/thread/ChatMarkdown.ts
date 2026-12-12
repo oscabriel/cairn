@@ -1,5 +1,13 @@
 import type { BrainId, ThreadId } from "@cairn/domain/Ids";
-import { Effect, Match, Option, Predicate, Schema, Stream } from "effect";
+import {
+  Effect,
+  Function,
+  Match,
+  Option,
+  Predicate,
+  Schema,
+  Stream,
+} from "effect";
 import { Component, Mount } from "effect/ui";
 import type { View } from "effect/ui";
 import { Markdown, MarkdownParser } from "effect/ui/html";
@@ -8,6 +16,7 @@ import type { Html } from "effect/ui/html";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
+import { FileChipMenuNoDeps } from "./FileChipMenu.ts";
 import {
   basenameOf,
   formatPosition,
@@ -61,6 +70,13 @@ import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 export interface FileLinkActions<Msg> {
   readonly folder: FileFolder;
   readonly onOpen: (target: FileTarget) => Msg;
+  readonly onDownload: Option.Option<(target: FileTarget) => Msg>;
+}
+
+export interface FileChipCopy<Msg> {
+  readonly key: string;
+  readonly copied: boolean;
+  readonly onCopy: (text: string) => Msg;
 }
 
 export interface ThreadLinkActions<Msg> {
@@ -727,6 +743,7 @@ export const fileSuffixesOf = (
 
 export const fileChip = <Msg>(
   h: Html.H<Msg>,
+  copy: FileChipCopy<Msg>,
   resolved: ResolvedLink,
   files: FileLinkActions<Msg>,
   suffixes: ReadonlyMap<string, string>
@@ -738,8 +755,7 @@ export const fileChip = <Msg>(
     ...target,
     path: target.path === "" ? name : target.path,
   });
-
-  return h.button
+  const chip = h.button
     .attrs({
       type: "button",
       title: shown,
@@ -761,6 +777,35 @@ export const fileChip = <Msg>(
             onSome: (column) => `:${String(column)}`,
           })}`
         )
+    );
+
+  return h.span
+    .attr("data-slot", "file-chip-group")
+    .class(
+      "inline-flex max-w-full items-stretch gap-px align-bottom [.file-link-labeled>&]:ms-1 [&>.file-chip]:min-w-0"
+    )
+    .children(
+      chip,
+      FileChipMenuNoDeps(h, {
+        key: copy.key,
+        props: {
+          root: files.folder.root,
+          target,
+          isFolder: resolved.isFolder,
+          canDownload: Option.isSome(files.onDownload),
+          shown,
+          copied: copy.copied,
+        },
+        onEmit: {
+          Opened: ({ target: picked }) => files.onOpen(picked),
+          Copied: ({ text }) => copy.onCopy(text),
+          Downloaded: ({ target: picked }) =>
+            Option.match(files.onDownload, {
+              onNone: Function.constUndefined,
+              onSome: (onDownload) => onDownload(picked),
+            }),
+        },
+      })
     );
 };
 
@@ -964,6 +1009,18 @@ const markdownView = <Msg, R>(
   let tables = 0;
   let images = 0;
   let codeBlocks = 0;
+  let fileChips = 0;
+  const nextChipCopy = (): FileChipCopy<Msg> => {
+    const key = `${actions.scope}:file:${String(fileChips)}`;
+
+    fileChips += 1;
+
+    return {
+      key,
+      copied: Option.contains(actions.copied, key),
+      onCopy: (path) => actions.onCopy(key, path),
+    };
+  };
   const config: Markdown.ViewConfig<Msg, R> = {
     views: {
       CodeBlock: (inner, block, occurrence) => {
@@ -1048,12 +1105,24 @@ const markdownView = <Msg, R>(
               onNone: () => inner.span.children(content),
               onSome: (resolved) =>
                 isLabelOf(inlineText(link.content), resolved.target)
-                  ? fileChip(inner, resolved, files.value, suffixes)
+                  ? fileChip(
+                      inner,
+                      nextChipCopy(),
+                      resolved,
+                      files.value,
+                      suffixes
+                    )
                   : inner.span
                       .class("file-link-labeled")
                       .children(
                         content,
-                        fileChip(inner, resolved, files.value, suffixes)
+                        fileChip(
+                          inner,
+                          nextChipCopy(),
+                          resolved,
+                          files.value,
+                          suffixes
+                        )
                       ),
             }
           );
@@ -1095,7 +1164,13 @@ const markdownView = <Msg, R>(
         );
 
         if (Option.isSome(resolved) && Option.isSome(files)) {
-          return fileChip(inner, resolved.value, files.value, suffixes);
+          return fileChip(
+            inner,
+            nextChipCopy(),
+            resolved.value,
+            files.value,
+            suffixes
+          );
         }
 
         return isFileReference(code.value)

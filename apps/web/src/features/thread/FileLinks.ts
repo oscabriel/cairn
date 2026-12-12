@@ -431,6 +431,21 @@ export const basenameOf = (path: string, root: string): string =>
     ? (normalizedSegments(root).at(-1) ?? "/")
     : path.slice(path.lastIndexOf("/") + 1);
 
+export const fullPathOf = (root: string, path: string): string =>
+  path === "" ? root : `${root.replace(/\/+$/u, "")}/${path}`;
+
+export const relativePathText = (target: FileTarget): string =>
+  formatPosition({ ...target, path: target.path === "" ? "." : target.path });
+
+export const fullPathText = (root: string, target: FileTarget): string =>
+  formatPosition({ ...target, path: fullPathOf(root, target.path) });
+
+export const folderOf = (target: FileTarget): FileTarget => ({
+  path: parentOf(target.path),
+  line: Option.none(),
+  column: Option.none(),
+});
+
 export const parentSuffixes = (
   paths: ReadonlyArray<string>
 ): ReadonlyMap<string, string> => {

@@ -96,6 +96,10 @@ import {
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
 import { openingFocus, pasteAtEnd, strayPastes } from "./ComposerFocus.ts";
 import {
+  DownloadFolderFile,
+  folderDownloadFailureText,
+} from "./DownloadFolderFile.ts";
+import {
   canRewindThread,
   carriedPromptOf,
   forkEntryOf,
@@ -295,6 +299,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   WithdrewQueued: { requestIds: Schema.Array(Schema.String) },
   ClickedAttachment: { attachmentId: AttachmentId },
   FailedDownload: { reason: Schema.String },
+  ClickedDownloadFile: { path: Schema.String },
   Ignored: {},
 });
 
@@ -1604,6 +1609,9 @@ const rowContext = (
   files: Option.map(folder, (root) => ({
     folder: { root, baseDir: "" },
     onOpen: (target: FileTarget) => ThreadViewMessage.OpenedFile({ target }),
+    onDownload: Option.some((target: FileTarget) =>
+      ThreadViewMessage.ClickedDownloadFile({ path: target.path })
+    ),
   })),
   onRunInTerminal: Option.map(
     folder,
@@ -2257,6 +2265,22 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         )
       ),
     FailedDownload: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    ClickedDownloadFile: ($, { path }) =>
+      $.run(
+        DownloadFolderFile.make({
+          brainId: $.props.brainId,
+          threadId: $.props.threadId,
+          path,
+        }).pipe(
+          Command.match({
+            onSuccess: () => ThreadViewMessage.Ignored(),
+            onFailure: (failure) =>
+              ThreadViewMessage.FailedDownload({
+                reason: folderDownloadFailureText(failure),
+              }),
+          })
+        )
+      ),
     Ignored: ($) => $.model,
   },
   subscriptions: ($) => {

@@ -1,15 +1,24 @@
 import { ApprovalId } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
-import { ASK_USER_TOOL, askUserOfDetails } from "@cairn/domain/SubagentTools";
+import {
+  ASK_PARENT_TOOL,
+  ASK_USER_TOOL,
+  askUserOfDetails,
+} from "@cairn/domain/SubagentTools";
 import type { AssistantMessage, FauxResponseStep } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { ToolTask } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option, Queue } from "effect";
+import { Effect, Option, Queue, Result } from "effect";
 
 import { noteText } from "../src/pi/PiHarness.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
-import { ASK_USER_UNBLOCKED_TEXT } from "../src/tools/SubagentTools.ts";
+import { toolArgumentsDecoder } from "../src/tools/SchemaParams.ts";
+import {
+  ASK_USER_UNBLOCKED_TEXT,
+  AskParentArgs,
+  AskUserArgs,
+} from "../src/tools/SubagentTools.ts";
 import {
   request,
   specOf,
@@ -202,4 +211,37 @@ describe("ask_user with several questions", () => {
       }).pipe(Effect.scoped),
     ASK_LIMIT
   );
+});
+
+describe("question arguments", () => {
+  const both = {
+    question: LEAD,
+    options: ["main", "release"],
+    questions: richArgs.questions,
+  };
+
+  it("refuses flat options together with questions, saying to pick one", () => {
+    const user = toolArgumentsDecoder(ASK_USER_TOOL, AskUserArgs)(both);
+    const parent = toolArgumentsDecoder(ASK_PARENT_TOOL, AskParentArgs)(both);
+
+    assert.isTrue(Result.isFailure(user));
+    assert.isTrue(Result.isFailure(parent));
+    assert.include(
+      Result.isFailure(user) ? user.failure.message : "",
+      "options or questions, not both"
+    );
+    assert.include(
+      Result.isFailure(parent) ? parent.failure.message : "",
+      "options or questions, not both"
+    );
+  });
+
+  it("accepts flat options alone and questions alone", () => {
+    const decode = toolArgumentsDecoder(ASK_USER_TOOL, AskUserArgs);
+
+    assert.isTrue(
+      Result.isSuccess(decode({ question: LEAD, options: ["a", "b"] }))
+    );
+    assert.isTrue(Result.isSuccess(decode(richArgs)));
+  });
 });

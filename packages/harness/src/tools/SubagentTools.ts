@@ -615,7 +615,7 @@ type RichQuestionArgs = typeof RichQuestionArgs.Type;
 const RichQuestionsArgs = Schema.Array(RichQuestionArgs)
   .check(Schema.isMinLength(1), Schema.isMaxLength(RICH_QUESTIONS_MAX))
   .annotate({
-    description: `Optional. 1 to ${String(RICH_QUESTIONS_MAX)} related questions shown together on one card, each with its own choices, when one decision has several parts. question then says in one line what they decide.`,
+    description: `Optional. 1 to ${String(RICH_QUESTIONS_MAX)} related questions shown together on one card, each with its own choices, when one decision has several parts. question then says in one line what they decide; leave options out when you pass these.`,
   });
 
 const richQuestionOf = (args: RichQuestionArgs): RichQuestion => ({
@@ -635,6 +635,18 @@ export const richQuestionsOf = (
   Option.map(Option.fromUndefinedOr(questions), (given) =>
     given.map(richQuestionOf)
   );
+
+const optionsOrQuestions = (args: {
+  readonly options?: ReadonlyArray<string>;
+  readonly questions?: ReadonlyArray<RichQuestionArgs>;
+}): boolean | string =>
+  args.options === undefined ||
+  args.questions === undefined ||
+  "pass options or questions, not both: put the choices on each question's options instead";
+
+const OnlyOptionsOrQuestions = Schema.makeFilter(optionsOrQuestions, {
+  identifier: "OptionsOrQuestions",
+});
 
 const SUBAGENT_THREAD_ID_TEXT =
   "The subagent's thread id, as subagent_spawn or subagent_status gave it.";
@@ -782,7 +794,7 @@ export const AskParentArgs = Schema.Struct({
       })
   ),
   questions: Schema.optionalKey(RichQuestionsArgs),
-});
+}).check(OnlyOptionsOrQuestions);
 
 export type AskParentArgs = typeof AskParentArgs.Type;
 
@@ -808,7 +820,7 @@ export const AskUserArgs = Schema.Struct({
         "Optional, default true. false to keep working while the user decides: the tool returns at once and their answer arrives later as a note that wakes this thread. Use it only when the work can go on without the answer.",
     })
   ),
-});
+}).check(OnlyOptionsOrQuestions);
 
 export type AskUserArgs = typeof AskUserArgs.Type;
 

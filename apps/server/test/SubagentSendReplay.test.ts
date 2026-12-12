@@ -399,8 +399,7 @@ const OWED: ResultRequest = {
 const requestOf = (world: World) =>
   durable(
     "read-result-request",
-    async (context) =>
-      await readResultRequest(world.pi.harness, CHILD, context)
+    async (context) => await readResultRequest(world.pi.harness, CHILD, context)
   );
 
 const setRequest = (world: World, request: ResultRequest) =>

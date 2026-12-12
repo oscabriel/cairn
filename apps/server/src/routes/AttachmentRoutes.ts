@@ -37,7 +37,7 @@ import type {
 } from "../auth/SignedTokens.ts";
 import { hexOf } from "../auth/Tokens.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
-import { FolderFiles, mimeTypeOfName } from "../workspace/FolderFiles.ts";
+import { FolderFiles } from "../workspace/FolderFiles.ts";
 import type { ServedFile } from "../workspace/FolderFiles.ts";
 import { ThreadFolders } from "../workspace/ThreadFolders.ts";
 import { fileRefusal, noFolder } from "./FileRoutes.ts";
@@ -594,19 +594,11 @@ export const makeAttachmentRoutes = Effect.gen(function* () {
         }
 
         const confined = yield* Effect.result(
-          files.confine(folder.value, resource.path)
+          files.servable(folder.value, resource.path, download)
         );
 
         if (Result.isFailure(confined)) {
           return fileRefusal(confined.failure);
-        }
-
-        if (Option.isNone(mimeTypeOfName(confined.success.real))) {
-          return refuse(
-            415,
-            "not_servable",
-            `${resource.path} is not an image, a PDF or an HTML page, so the brain does not serve it.`
-          );
         }
 
         return yield* signedUrl(
@@ -632,20 +624,22 @@ export const makeAttachmentRoutes = Effect.gen(function* () {
         return refuse(404, "not_found", "This thread has no folder now.");
       }
 
-      return yield* files.serve(folder.value, resource.path).pipe(
-        Effect.map((served) => {
-          const reply = threadFileReplyOf(served, claims.download);
+      return yield* files
+        .serve(folder.value, resource.path, claims.download)
+        .pipe(
+          Effect.map((served) => {
+            const reply = threadFileReplyOf(served, claims.download);
 
-          return HttpServerResponse.uint8Array(served.bytes, {
-            status: 200,
-            contentType: reply.contentType,
-            headers: reply.headers,
-          });
-        }),
-        Effect.catchTag("FolderFileRefused", (failure) =>
-          Effect.succeed(fileRefusal(failure))
-        )
-      );
+            return HttpServerResponse.uint8Array(served.bytes, {
+              status: 200,
+              contentType: reply.contentType,
+              headers: reply.headers,
+            });
+          }),
+          Effect.catchTag("FolderFileRefused", (failure) =>
+            Effect.succeed(fileRefusal(failure))
+          )
+        );
     });
 
   const serveAttachment = (

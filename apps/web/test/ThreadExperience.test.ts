@@ -6,12 +6,16 @@ import { DateTime, Effect, Option } from "effect";
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Dismissal } from "effect/ui/kit";
-import { Locator } from "effect/ui/testing";
+import { Locator, Scene } from "effect/ui/testing";
 
 import {
   ComposerEvents,
   ComposerNoDeps,
 } from "../src/features/thread/Composer.ts";
+import {
+  FileChipMenuEvents,
+  FileChipMenuNoDeps,
+} from "../src/features/thread/FileChipMenu.ts";
 import { historyLoadInit } from "../src/features/thread/HistoryAutoLoad.ts";
 import {
   PanelRequest,
@@ -531,9 +535,18 @@ describe("thread keys", () => {
   it.effect("asks the side panel to open a file a reply names", () =>
     Effect.gen(function* () {
       const s = yield* openedOnFiles;
+      const [chip] = Scene.children(s.view, FileChipMenuNoDeps);
 
-      s.click(
-        HtmlLocator.role("button", { name: "Open beds/south.ts:12" })
+      s.childEmit(
+        FileChipMenuNoDeps,
+        chip?.key ?? "",
+        FileChipMenuEvents.Opened({
+          target: {
+            path: "beds/south.ts",
+            line: Option.some(12),
+            column: Option.none(),
+          },
+        })
       ).expectExact(RequestPanel);
 
       expect(s.pending[0]?.command.args).toStrictEqual({

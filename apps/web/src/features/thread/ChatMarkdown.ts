@@ -755,37 +755,13 @@ export const fileChip = <Msg>(
     ...target,
     path: target.path === "" ? name : target.path,
   });
-  const chip = h.button
-    .attrs({
-      type: "button",
-      title: shown,
-      "aria-label": `Open ${shown}`,
-      "data-slot": "file-link",
-      "data-kind": resolved.isFolder ? "folder" : "file",
-    })
-    .class(classNames("file-chip", FOCUS_RING))
-    .on("click", files.onOpen(target))
-    .children(
-      Icon(h, resolved.isFolder ? "Folder" : "File", "small"),
-      h.span.class("file-chip-name").children(name),
-      Option.isSome(suffix) &&
-        h.span.class("file-chip-parent").children(suffix.value),
-      Option.isSome(target.line) &&
-        h.span.class("file-chip-line").children(
-          `:${String(target.line.value)}${Option.match(target.column, {
-            onNone: () => "",
-            onSome: (column) => `:${String(column)}`,
-          })}`
-        )
-    );
 
   return h.span
     .attr("data-slot", "file-chip-group")
     .class(
-      "inline-flex max-w-full items-stretch gap-px align-bottom [.file-link-labeled>&]:ms-1 [&>.file-chip]:min-w-0"
+      "inline-flex max-w-full items-stretch gap-px align-bottom [.file-link-labeled>&]:ms-1 [&_.file-chip]:min-w-0"
     )
     .children(
-      chip,
       FileChipMenuNoDeps(h, {
         key: copy.key,
         props: {
@@ -794,6 +770,7 @@ export const fileChip = <Msg>(
           isFolder: resolved.isFolder,
           canDownload: Option.isSome(files.onDownload),
           shown,
+          parent: suffix,
           copied: copy.copied,
         },
         onEmit: {

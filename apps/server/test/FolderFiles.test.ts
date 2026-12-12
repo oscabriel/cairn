@@ -205,10 +205,12 @@ describe("folder files", () => {
       const reason = yield* refusalOf(files.read(root, "pipe")).pipe(
         Effect.timeoutOption(Duration.millis(testLimit(2000)))
       );
-      const served = yield* refusalOf(files.serve(root, "pipe"));
+      const served = yield* refusalOf(files.serve(root, "pipe", false));
+      const handed = yield* refusalOf(files.serve(root, "pipe", true));
 
       assert.deepStrictEqual(reason, Option.some("not_a_file"));
       assert.strictEqual(served, "not_servable");
+      assert.strictEqual(handed, "not_a_file");
     }).pipe(Effect.provide(FilesLayer))
   );
 
@@ -249,14 +251,52 @@ describe("folder files", () => {
     Effect.gen(function* () {
       const { root } = yield* tree;
       const files = yield* FolderFiles;
-      const image = yield* files.serve(root, "dot.png");
-      const text = yield* refusalOf(files.serve(root, "src/app.ts"));
-      const escaped = yield* refusalOf(files.serve(root, "escape.txt"));
+      const image = yield* files.serve(root, "dot.png", false);
+      const text = yield* refusalOf(files.serve(root, "src/app.ts", false));
+      const escaped = yield* refusalOf(files.serve(root, "escape.txt", false));
 
       assert.strictEqual(image.mimeType, "image/png");
       assert.deepStrictEqual([...image.bytes], [...PNG_1X1]);
       assert.strictEqual(text, "not_servable");
       assert.strictEqual(escaped, "outside_folder");
     }).pipe(Effect.provide(FilesLayer))
+  );
+
+  it.live(
+    "hands any regular file inside the folder over for download, and no folder",
+    () =>
+      Effect.gen(function* () {
+        const { root } = yield* tree;
+        const files = yield* FolderFiles;
+        const binary = yield* files.serve(root, "nul.bin", true);
+        const text = yield* files.servable(root, "src/app.ts", true);
+        const folder = yield* refusalOf(files.servable(root, "src", true));
+        const shown = yield* refusalOf(
+          files.servable(root, "src/app.ts", false)
+        );
+        const escaped = yield* refusalOf(
+          files.servable(root, "escape.txt", true)
+        );
+
+        assert.deepStrictEqual(
+          {
+            kind: binary.kind,
+            type: binary.mimeType,
+            name: binary.name,
+            bytes: [...binary.bytes],
+          },
+          {
+            kind: "download",
+            type: "application/octet-stream",
+            name: "nul.bin",
+            bytes: [0x61, 0x00, 0x62],
+          }
+        );
+        assert.strictEqual(text.relative, "src/app.ts");
+        assert.deepStrictEqual(
+          [folder, shown, escaped],
+          ["not_a_file", "not_servable", "outside_folder"]
+        );
+      }).pipe(Effect.provide(FilesLayer))
   );
 });

@@ -99,10 +99,16 @@ const addThread = (
     );
   });
 
-const mint = (brain: Brain, token: string, threadId: ThreadId, file: string) =>
+const mint = (
+  brain: Brain,
+  token: string,
+  threadId: ThreadId,
+  file: string,
+  download = false
+) =>
   postJson(
     `${brain.server.baseUrl}/api/assets/url`,
-    { resource: { _tag: "ThreadFile", threadId, path: file } },
+    { resource: { _tag: "ThreadFile", threadId, path: file }, download },
     bearer(token)
   );
 
@@ -110,9 +116,10 @@ const minted = (
   brain: Brain,
   token: string,
   threadId: ThreadId,
-  file: string
+  file: string,
+  download = false
 ) =>
-  mint(brain, token, threadId, file).pipe(
+  mint(brain, token, threadId, file, download).pipe(
     Effect.flatMap((reply) =>
       Schema.decodeUnknownEffect(AssetUrlResponse)(reply.body)
     )
@@ -143,6 +150,7 @@ describe("thread files end to end", () => {
           path.join(root, "draw.svg"),
           '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
         );
+        writeFileSync(path.join(root, "seeds.db"), Buffer.from([0, 1, 2]));
         writeFileSync(path.join(outside, "far.png"), PNG_1X1);
 
         const brain = yield* bootBrain({ dataDir });
@@ -261,6 +269,34 @@ describe("thread files end to end", () => {
           ids.threadId,
           "../outside/far.png"
         );
+        const binaryDownload = yield* minted(
+          brain,
+          device.token,
+          ids.threadId,
+          "seeds.db",
+          true
+        );
+        const textDownload = yield* minted(
+          brain,
+          device.token,
+          ids.threadId,
+          "src/main.ts",
+          true
+        );
+        const folderDownload = yield* mint(
+          brain,
+          device.token,
+          ids.threadId,
+          "src",
+          true
+        );
+        const outsideDownload = yield* mint(
+          brain,
+          device.token,
+          ids.threadId,
+          "../outside/far.png",
+          true
+        );
         const anonymousMint = yield* postJson(`${base}/api/assets/url`, {
           resource: {
             _tag: "ThreadFile",
@@ -273,6 +309,8 @@ describe("thread files end to end", () => {
         const pdfServed = yield* fetchRaw(`${base}${pdf.url}`);
         const htmlServed = yield* fetchRaw(`${base}${html.url}`);
         const svgServed = yield* fetchRaw(`${base}${svg.url}`);
+        const binaryServed = yield* fetchRaw(`${base}${binaryDownload.url}`);
+        const textServed = yield* fetchRaw(`${base}${textDownload.url}`);
 
         rmSync(path.join(root, "swap.png"));
         symlinkSync(path.join(outside, "far.png"), path.join(root, "swap.png"));
@@ -290,6 +328,8 @@ describe("thread files end to end", () => {
           textMint: textMint.status,
           outsideMint: outsideMint.status,
           anonymousMint: anonymousMint.status,
+          folderDownload: folderDownload.status,
+          outsideDownload: outsideDownload.status,
           swapped: swapped.status,
         }).toStrictEqual({
           anonymous: 401,
@@ -302,6 +342,8 @@ describe("thread files end to end", () => {
           textMint: 415,
           outsideMint: 403,
           anonymousMint: 401,
+          folderDownload: 409,
+          outsideDownload: 403,
           swapped: 403,
         });
         expect({
@@ -336,6 +378,30 @@ describe("thread files end to end", () => {
           },
         });
         expect([...imageServed.bytes]).toStrictEqual([...PNG_1X1]);
+        expect(
+          [binaryServed, textServed].map((reply) => ({
+            ...headersOf(reply),
+            disposition: reply.headers.get("content-disposition"),
+            bytes: [...reply.bytes],
+          }))
+        ).toStrictEqual([
+          {
+            status: 200,
+            type: "application/octet-stream",
+            nosniff: "nosniff",
+            policy: SANDBOXED,
+            disposition: "attachment; filename*=UTF-8''seeds.db",
+            bytes: [0, 1, 2],
+          },
+          {
+            status: 200,
+            type: "application/octet-stream",
+            nosniff: "nosniff",
+            policy: SANDBOXED,
+            disposition: "attachment; filename*=UTF-8''main.ts",
+            bytes: [...Buffer.from("export {};\n")],
+          },
+        ]);
 
         yield* brain.stop;
       }),

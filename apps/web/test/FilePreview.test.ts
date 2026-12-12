@@ -5,6 +5,10 @@ import { Locator } from "effect/ui/testing";
 
 import { parseChatMarkdown } from "../src/features/thread/ChatMarkdown.ts";
 import {
+  FileChipMenuEvents,
+  FileChipMenuNoDeps,
+} from "../src/features/thread/FileChipMenu.ts";
+import {
   inlineCodeCandidate,
   isLabelOf,
   linkDestinationCandidate,
@@ -242,7 +246,11 @@ describe("the file preview panel", () => {
       )
         .expect(HtmlLocator.role("heading", { name: "Beds" }))
         .toExist()
-        .click(HtmlLocator.role("button", { name: "Open beds/north.md" }))
+        .childEmit(
+          FileChipMenuNoDeps,
+          "file:beds/plan.md:file:0",
+          FileChipMenuEvents.Opened({ target: at("beds/north.md") })
+        )
         .emitted(FilePreviewEvents.Opened({ target: at("beds/north.md") }))
         .click(HtmlLocator.role("button", { name: "Show source" }))
         .expect(Locator.attr("data-slot", "file-source"))

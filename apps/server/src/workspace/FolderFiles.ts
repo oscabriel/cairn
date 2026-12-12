@@ -4,6 +4,7 @@ import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { MAX_ATTACHMENT_BYTES } from "@cairn/domain/AttachmentLimits";
+import { OCTET_STREAM } from "@cairn/harness/attachments/Sniff";
 import {
   Context,
   Effect,
@@ -37,7 +38,7 @@ export const MediaKind = Schema.Literals(["image", "pdf"]);
 
 export type MediaKind = typeof MediaKind.Type;
 
-export const ServedKind = Schema.Literals(["image", "pdf", "html"]);
+export const ServedKind = Schema.Literals(["image", "pdf", "html", "download"]);
 
 export type ServedKind = typeof ServedKind.Type;
 
@@ -194,6 +195,26 @@ export const mimeTypeOfName = (name: string): Option.Option<string> => {
   return kind === "html" ? Option.some(HTML_TYPE) : Option.none();
 };
 
+interface ServedType {
+  readonly kind: ServedKind;
+  readonly mimeType: string;
+}
+
+const servedTypeOf = (
+  name: string,
+  download: boolean
+): Option.Option<ServedType> => {
+  if (download) {
+    return Option.some({ kind: "download", mimeType: OCTET_STREAM });
+  }
+
+  const kind = kindOfName(name);
+
+  return kind === "image" || kind === "pdf" || kind === "html"
+    ? Option.map(mimeTypeOfName(name), (mimeType) => ({ kind, mimeType }))
+    : Option.none();
+};
+
 export const isWithin = (root: string, candidate: string): boolean => {
   const relative = path.relative(root, candidate);
 
@@ -346,9 +367,15 @@ export class FolderFiles extends Context.Service<
       root: string,
       requested: string
     ): Effect.Effect<DirectoryListing, FolderFileRefused>;
+    servable(
+      root: string,
+      requested: string,
+      download: boolean
+    ): Effect.Effect<ConfinedPath, FolderFileRefused>;
     serve(
       root: string,
-      requested: string
+      requested: string,
+      download: boolean
     ): Effect.Effect<ServedFile, FolderFileRefused>;
   }
 >()("cairn/server/workspace/FolderFiles") {
@@ -609,19 +636,16 @@ export class FolderFiles extends Context.Service<
         } satisfies DirectoryListing;
       });
 
-      const serve = Effect.fn("FolderFiles.serve")(function* (
+      const checked = Effect.fnUntraced(function* (
         root: string,
-        requested: string
+        requested: string,
+        download: boolean
       ) {
         const confined = yield* confine(root, requested);
         const shown = shownOf(confined.relative);
-        const kind = kindOfName(confined.real);
-        const mimeType = mimeTypeOfName(confined.real);
+        const type = servedTypeOf(confined.real, download);
 
-        if (
-          Option.isNone(mimeType) ||
-          (kind !== "image" && kind !== "pdf" && kind !== "html")
-        ) {
+        if (Option.isNone(type)) {
           return yield* refused(
             "not_servable",
             shown,
@@ -648,17 +672,40 @@ export class FolderFiles extends Context.Service<
           );
         }
 
-        const bytes = yield* readFrom(handle, info.size, shown);
+        return { confined, shown, type: type.value, handle, size: info.size };
+      });
+
+      const servable = Effect.fn("FolderFiles.servable")(function* (
+        root: string,
+        requested: string,
+        download: boolean
+      ) {
+        const { confined } = yield* checked(root, requested, download);
+
+        return confined;
+      }, Effect.scoped);
+
+      const serve = Effect.fn("FolderFiles.serve")(function* (
+        root: string,
+        requested: string,
+        download: boolean
+      ) {
+        const { confined, shown, type, handle, size } = yield* checked(
+          root,
+          requested,
+          download
+        );
+        const bytes = yield* readFrom(handle, size, shown);
 
         return {
-          kind,
+          kind: type.kind,
           name: path.basename(confined.real),
-          mimeType: mimeType.value,
+          mimeType: type.mimeType,
           bytes,
         } satisfies ServedFile;
       }, Effect.scoped);
 
-      return FolderFiles.of({ confine, read, list, serve });
+      return FolderFiles.of({ confine, read, list, servable, serve });
     })
   );
 }

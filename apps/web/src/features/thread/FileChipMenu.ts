@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -7,6 +7,7 @@ import { Icon } from "../../kit/Icons.ts";
 import { DrawnTriggerMenu, menuAction } from "../../kit/Menu.ts";
 import type { MenuAction } from "../../kit/Menu.ts";
 import {
+  basenameOf,
   FileTarget,
   folderOf,
   fullPathText,
@@ -27,6 +28,7 @@ export const FileChipMenuProps = Schema.Struct({
   isFolder: Schema.Boolean,
   canDownload: Schema.Boolean,
   shown: Schema.String,
+  parent: Schema.Option(Schema.String),
   copied: Schema.Boolean,
 });
 
@@ -39,6 +41,7 @@ export const FileChipMenuModel = Schema.Struct({
 export type FileChipMenuModel = typeof FileChipMenuModel.Type;
 
 export const FileChipMenuMessage = UiSchema.TaggedEnum({
+  ClickedChip: {},
   ChangedOpen: { open: Schema.Boolean },
   Picked: { value: Schema.String },
 });
@@ -65,9 +68,24 @@ export const fileChipActions = (
 ];
 
 const TRIGGER_CLASS = classNames(
-  "relative inline-flex shrink-0 cursor-pointer items-center self-stretch rounded-(--radius-mark) bg-select-2 px-0.5 text-ink-3 hover:bg-select-3 hover:text-ink-1 data-popup-open:bg-select-3 data-popup-open:text-ink-1 after:absolute after:-inset-1 after:content-[''] pointer-coarse:after:-inset-2.5",
+  "relative inline-flex shrink-0 cursor-pointer items-center self-stretch rounded-(--radius-mark) bg-select-2 px-0.5 text-ink-3 hover:bg-select-3 hover:text-ink-1 data-popup-open:bg-select-3 data-popup-open:text-ink-1 after:absolute after:-inset-y-1 after:left-0 after:-right-1 after:content-[''] pointer-coarse:after:-inset-y-2.5 pointer-coarse:after:-right-2.5",
   FOCUS_RING
 );
+
+const opensMenu = (key: { readonly key: string; readonly shift: boolean }) =>
+  (key.key === "F10" && key.shift) || key.key === "ContextMenu"
+    ? FileChipMenuMessage.ChangedOpen({ open: true })
+    : undefined;
+
+const placeText = (target: FileTarget): string =>
+  Option.match(target.line, {
+    onNone: () => "",
+    onSome: (line) =>
+      `:${String(line)}${Option.match(target.column, {
+        onNone: () => "",
+        onSome: (column) => `:${String(column)}`,
+      })}`,
+  });
 
 const FileChipMenuDef = Html.component({
   name: "FileChipMenu",
@@ -80,6 +98,8 @@ const FileChipMenuDef = Html.component({
 export const FileChipMenuNoDeps = FileChipMenuDef.make({
   init: () => ({ open: false }),
   update: {
+    ClickedChip: ($) =>
+      $.emit(FileChipMenuEvents.Opened({ target: $.props.target })),
     ChangedOpen: ($, { open }) => $.evolve({ open }),
     Picked: ($, { value }) => {
       const closed = $.evolve({ open: false });
@@ -122,19 +142,51 @@ export const FileChipMenuNoDeps = FileChipMenuDef.make({
   view: (h, model) => {
     const { props } = h;
     const label = props.copied ? "Copied" : `Actions for ${props.shown}`;
+    const { target } = props;
+    const place = placeText(target);
 
-    return DrawnTriggerMenu(h, {
-      key: "menu",
-      label,
-      open: model.open,
-      actions: fileChipActions(
-        props.target,
-        props.canDownload && !props.isFolder
-      ),
-      triggerClass: TRIGGER_CLASS,
-      triggerContent: Icon(h, props.copied ? "Check" : "ChevronDown", "small"),
-      onOpenChange: (open) => FileChipMenuMessage.ChangedOpen({ open }),
-      onPick: (value) => FileChipMenuMessage.Picked({ value }),
-    });
+    return h.div.class("contents").children(
+      h.button
+        .attrs({
+          type: "button",
+          title: props.shown,
+          "aria-label": `Open ${props.shown}`,
+          "data-slot": "file-link",
+          "data-kind": props.isFolder ? "folder" : "file",
+        })
+        .class(classNames("file-chip", FOCUS_RING))
+        .on("click", FileChipMenuMessage.ClickedChip())
+        .on(
+          "contextmenu",
+          () => FileChipMenuMessage.ChangedOpen({ open: true }),
+          {
+            preventDefault: true,
+          }
+        )
+        .on("keydown", opensMenu, { preventDefault: true })
+        .children(
+          Icon(h, props.isFolder ? "Folder" : "File", "small"),
+          h.span
+            .class("file-chip-name")
+            .children(basenameOf(target.path, props.root)),
+          Option.isSome(props.parent) &&
+            h.span.class("file-chip-parent").children(props.parent.value),
+          place !== "" && h.span.class("file-chip-line").children(place)
+        ),
+      DrawnTriggerMenu(h, {
+        key: "menu",
+        label,
+        open: model.open,
+        actions: fileChipActions(target, props.canDownload && !props.isFolder),
+        triggerClass: TRIGGER_CLASS,
+        triggerContent: Icon(
+          h,
+          props.copied ? "Check" : "ChevronDown",
+          "small"
+        ),
+        onOpenChange: (open) => FileChipMenuMessage.ChangedOpen({ open }),
+        onPick: (value) => FileChipMenuMessage.Picked({ value }),
+      })
+    );
   },
 });

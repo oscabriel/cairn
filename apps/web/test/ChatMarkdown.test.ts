@@ -3,7 +3,7 @@ import { Effect, Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, Scene } from "effect/ui/testing";
 
 import {
   chatMarkdown,
@@ -18,6 +18,11 @@ import {
 } from "../src/features/thread/ChatMarkdown.ts";
 import { fileMentionOf } from "../src/features/thread/ComposerTrigger.ts";
 import {
+  FileChipMenuEvents,
+  FileChipMenuNoDeps,
+  FileChipMenuProps,
+} from "../src/features/thread/FileChipMenu.ts";
+import {
   FileTarget,
   formatPosition,
 } from "../src/features/thread/FileLinks.ts";
@@ -27,6 +32,35 @@ import {
   highlightCacheSize,
   languageOf,
 } from "../src/features/thread/SyntaxHighlight.ts";
+
+const decodeChip = Schema.decodeUnknownOption(FileChipMenuProps);
+
+const chipsOf = (view: Parameters<typeof Scene.children>[0]) =>
+  Scene.children(view, FileChipMenuNoDeps).flatMap((child) =>
+    Option.toArray(
+      Option.map(decodeChip(child.props), (props) => ({
+        key: child.key ?? "",
+        shown: props.shown,
+        parent: props.parent,
+        isFolder: props.isFolder,
+        target: props.target,
+      }))
+    )
+  );
+
+const openChip = (
+  view: Parameters<typeof Scene.children>[0],
+  shown: string
+) => {
+  const chip = chipsOf(view).find((each) => each.shown === shown);
+
+  assert.isDefined(chip);
+
+  return {
+    key: chip.key,
+    event: FileChipMenuEvents.Opened({ target: chip.target }),
+  };
+};
 
 const HostMessage = UiSchema.TaggedEnum({
   Copied: { key: Schema.String, text: Schema.String },
@@ -212,13 +246,18 @@ describe("chat markdown", () => {
         root: Option.some("/home/gardener/garden"),
       });
 
-      s.expect(Locator.attr("data-slot", "file-link"))
-        .toHaveCount(2)
-        .expect(Locator.attr("data-file-reference", "true"))
+      assert.deepStrictEqual(
+        chipsOf(s.view).map((chip) => chip.shown),
+        ["beds/south.ts:12", "docs/plan.md"]
+      );
+
+      const south = openChip(s.view, "beds/south.ts:12");
+
+      s.expect(Locator.attr("data-file-reference", "true"))
         .toHaveText("../shed/saw.ts")
         .expect(Locator.tag("a"))
         .toBeAbsent()
-        .click(HtmlLocator.role("button", { name: "Open beds/south.ts:12" }))
+        .childEmit(FileChipMenuNoDeps, south.key, south.event)
         .expect(Locator.tag("output"))
         .toHaveText("beds/south.ts:12");
     })
@@ -231,10 +270,13 @@ describe("chat markdown", () => {
         root: Option.some("/home/gardener/garden"),
       });
 
-      s.expect(HtmlLocator.role("button", { name: "Open north/index.ts" }))
-        .toHaveText("index.tsnorth")
-        .expect(HtmlLocator.role("button", { name: "Open south/index.ts" }))
-        .toHaveText("index.tssouth");
+      assert.deepStrictEqual(
+        chipsOf(s.view).map((chip) => [chip.shown, chip.parent]),
+        [
+          ["north/index.ts", Option.some("north")],
+          ["south/index.ts", Option.some("south")],
+        ]
+      );
     })
   );
 
@@ -251,15 +293,21 @@ describe("chat markdown", () => {
         root: Option.some("/home/gardener/garden"),
       });
 
-      s.expect(Locator.attr("data-slot", "file-link"))
-        .toHaveCount(4)
-        .expect(Locator.attr("data-kind", "folder"))
-        .toHaveText("beds")
-        .expect(Locator.tag("a"))
+      assert.deepStrictEqual(
+        chipsOf(s.view).map((chip) => [chip.shown, chip.isFolder]),
+        [
+          ["beds/south bed.md", false],
+          ["beds", true],
+          [".gitignore", false],
+          ["notes/[draft] (v2).md", false],
+        ]
+      );
+
+      const draft = openChip(s.view, "notes/[draft] (v2).md");
+
+      s.expect(Locator.tag("a"))
         .toBeAbsent()
-        .click(
-          HtmlLocator.role("button", { name: "Open notes/[draft] (v2).md" })
-        )
+        .childEmit(FileChipMenuNoDeps, draft.key, draft.event)
         .expect(Locator.tag("output"))
         .toHaveText("notes/[draft] (v2).md");
     })

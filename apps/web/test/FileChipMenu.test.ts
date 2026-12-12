@@ -11,18 +11,20 @@ import {
   DownloadFolderFile,
   downloadFolderFileWith,
   folderDownloadFailureText,
-  FolderFileNotDownloadable,
 } from "../src/features/thread/DownloadFolderFile.ts";
 import {
   FileChipAction,
   FileChipMenuEvents,
   FileChipMenuNoDeps,
 } from "../src/features/thread/FileChipMenu.ts";
-import { FileTarget } from "../src/features/thread/FileLinks.ts";
+import {
+  FileTarget,
+  formatPosition,
+} from "../src/features/thread/FileLinks.ts";
 import { FilePreviewPanelNoDeps } from "../src/features/thread/FilePreviewPanel.ts";
 import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
-import { BrainHttp } from "../src/queries/BrainHttp.ts";
+import { BrainHttp, BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { CopyText } from "../src/queries/ClientCommands.ts";
 import { FilePreview } from "../src/queries/FileQueries.ts";
@@ -56,7 +58,8 @@ const chipProps = (
   target,
   isFolder: fields.isFolder ?? false,
   canDownload: fields.canDownload ?? true,
-  shown: target.path,
+  shown: formatPosition(target),
+  parent: Option.none<string>(),
   copied: false,
 });
 
@@ -64,6 +67,19 @@ const opened = MenuEvents.RequestedOpen({
   reason: "trigger-press",
   triggerId: null,
 });
+
+const folderRefusal = () =>
+  new BrainRequestFailed({
+    operation: "mintAssetUrl",
+    reason: "refused",
+    status: Option.some(409),
+    code: Option.some("not_a_file"),
+    detail: Option.some(
+      "beds is not a regular file, so the brain does not serve it."
+    ),
+  });
+
+const closed = MenuEvents.RequestedClose({ reason: "escape-key" });
 
 const picked = (value: string) => MenuEvents.Picked({ value });
 
@@ -189,7 +205,7 @@ describe("a file chip's menu", () => {
         const s = yield* HtmlScene.make(FileChipMenuNoDeps, chipProps(SOUTH));
 
         s.expect(
-          HtmlLocator.role("button", { name: "Actions for beds/south.ts" })
+          HtmlLocator.role("button", { name: "Actions for beds/south.ts:12" })
         ).toExist();
 
         const copied = yield* HtmlScene.make(FileChipMenuNoDeps, {
@@ -198,6 +214,98 @@ describe("a file chip's menu", () => {
         });
 
         copied.expect(HtmlLocator.role("button", { name: "Copied" })).toExist();
+      })
+  );
+});
+
+const chipButton = HtmlLocator.role("button", {
+  name: "Open beds/south.ts:12",
+});
+
+const RIGHT_CLICK = {
+  button: 2,
+  x: 40,
+  y: 12,
+  shift: false,
+  ctrl: false,
+  alt: false,
+  meta: false,
+  pointerId: 1,
+  pointerType: "mouse",
+} as const;
+
+describe("a file chip", () => {
+  it.effect("opens its file on a click and names its parent and line", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(FileChipMenuNoDeps, {
+        ...chipProps(SOUTH),
+        parent: Option.some("beds"),
+      });
+
+      s.expect(chipButton)
+        .toHaveText("south.tsbeds:12")
+        .expect(Locator.attr("data-kind", "file"))
+        .toExist()
+        .click(chipButton)
+        .emitted(FileChipMenuEvents.Opened({ target: SOUTH }))
+        .expect(expanded)
+        .toBeAbsent();
+    })
+  );
+
+  it.effect(
+    "opens the same menu on a right click, Shift+F10 and the menu key, and leaves other keys alone",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(FileChipMenuNoDeps, chipProps(SOUTH));
+
+        s.fire(chipButton, "contextmenu", RIGHT_CLICK)
+          .expect(expanded)
+          .toExist()
+          .expect(popup)
+          .toHaveText(
+            "Open in panelShow in folderDownloadCopy relative pathCopy full path"
+          )
+          .childEmit(KitMenu, "menu", picked(FileChipAction.copyRelative))
+          .emitted(FileChipMenuEvents.Copied({ text: "beds/south.ts:12" }))
+          .expect(expanded)
+          .toBeAbsent()
+          .keydown(chipButton, "F10", { shift: true })
+          .expect(expanded)
+          .toExist()
+          .childEmit(KitMenu, "menu", closed)
+          .expect(expanded)
+          .toBeAbsent()
+          .keydown(chipButton, "ContextMenu")
+          .expect(expanded)
+          .toExist()
+          .childEmit(KitMenu, "menu", closed)
+          .keydown(chipButton, "F10")
+          .expectIgnored()
+          .expect(expanded)
+          .toBeAbsent();
+      })
+  );
+
+  it.effect(
+    "grows the trigger's hit area away from the chip, on touch screens too",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(FileChipMenuNoDeps, chipProps(SOUTH));
+        const trigger = HtmlLocator.role("button", {
+          name: "Actions for beds/south.ts:12",
+        });
+
+        s.expect(trigger)
+          .toHaveAttribute(
+            "class",
+            /(?:^| )after:left-0 .*pointer-coarse:after:-inset-y-2\.5 pointer-coarse:after:-right-2\.5(?: |$)/u
+          )
+          .expect(trigger)
+          .toHaveAttribute(
+            "class",
+            /^(?!.*after:-(?:inset-(?!y-)|left-|start-|inset-x-))/u
+          );
       })
   );
 });
@@ -362,10 +470,7 @@ describe("a download from a file chip in a thread", () => {
           isProjectThread: false,
           projectRoot: Option.some(ROOT),
         });
-        const refusal = new FolderFileNotDownloadable({
-          path: "beds/seeds.db",
-          reason: "binary",
-        });
+        const refusal = folderRefusal();
 
         s.loaded("detail", detailOf(threadRecord()))
           .loaded("goal", NO_GOAL)
@@ -418,10 +523,7 @@ describe("a download from a file chip in the file panel", () => {
         root: ROOT,
         target: at("beds/plan.md"),
       });
-      const refusal = new FolderFileNotDownloadable({
-        path: "beds/seeds.db",
-        reason: "binary",
-      });
+      const refusal = folderRefusal();
 
       s.loaded(
         "preview",
@@ -458,7 +560,12 @@ const ATTIC_TARGET: BrainTarget = {
   token: Option.some(Redacted.make("attic-token")),
 };
 
-const READ_PATH = `/api/threads/${THREAD}/files/read`;
+const MINT_PATH = "/api/assets/url";
+
+const FOLDER_REFUSAL = {
+  code: "not_a_file",
+  message: "beds is not a regular file, so the brain does not serve it.",
+};
 
 const saved: Array<{ readonly href: string; readonly name: string }> = [];
 
@@ -476,43 +583,22 @@ const downloadOf = (path: string) =>
     const attic = serverOf("attic.example.test", "Attic", "attic-token");
     const seen: Array<SeenRequest> = [];
     const dials = yield* Queue.unbounded<Dial>();
-    const reads: Record<string, unknown> = {
-      "beds/south.ts": {
-        kind: "text",
-        path: "beds/south.ts",
-        sizeBytes: 17,
-        truncated: false,
-        content: "export const x=1;",
-      },
-      "beds/huge.log": {
-        kind: "text",
-        path: "beds/huge.log",
-        sizeBytes: 5_000_000,
-        truncated: true,
-        content: "a",
-      },
-      "beds/seeds.db": { kind: "binary", path: "beds/seeds.db", sizeBytes: 9 },
-      "beds/map.png": {
-        kind: "image",
-        path: "beds/map.png",
-        sizeBytes: 9,
-        mimeType: "image/png",
-      },
-    };
+    const refusesFolder = jsonRoute(
+      attic,
+      "POST",
+      MINT_PATH,
+      () => FOLDER_REFUSAL,
+      409
+    );
+    const signs = jsonRoute(attic, "POST", MINT_PATH, () => ({
+      url: "/api/assets/minted",
+      expiresAt: 1_900_000_000_000,
+    }));
 
-    attic.routes.push(
-      jsonRoute(attic, "GET", READ_PATH, (request) =>
-        Option.getOrElse(
-          Option.fromNullishOr(
-            reads[new URLSearchParams(request.search).get("path") ?? ""]
-          ),
-          () => ({})
-        )
-      ),
-      jsonRoute(attic, "POST", "/api/assets/url", () => ({
-        url: "/api/assets/minted-map",
-        expiresAt: 1_900_000_000_000,
-      }))
+    attic.routes.push((request) =>
+      Option.contains(request.body, mintOf("beds"))
+        ? refusesFolder(request)
+        : signs(request)
     );
 
     saved.length = 0;
@@ -548,71 +634,64 @@ const downloadOf = (path: string) =>
     };
   });
 
+const mintOf = (path: string) =>
+  JSON.stringify({
+    resource: { _tag: "ThreadFile", threadId: THREAD, path },
+    download: true,
+  });
+
 describe("downloading a file of the thread's folder", () => {
   it.effect(
-    "saves a text file under its own name from what the brain read",
+    "saves any file, text, image or binary, from a download address the brain signed",
     () =>
       Effect.gen(function* () {
-        const {
-          exit,
-          minted,
-          saved: clicks,
-        } = yield* downloadOf("beds/south.ts");
+        const files = ["beds/south.ts", "beds/map.png", "beds/seeds.db"];
+        const runs = yield* Effect.forEach(files, downloadOf);
 
-        assert.isTrue(Exit.isSuccess(exit));
-        assert.deepStrictEqual(minted, []);
         assert.deepStrictEqual(
-          clicks.map(({ href, name }) => [href.startsWith("blob:"), name]),
-          [[true, "south.ts"]]
+          runs.map(({ exit }) => Exit.isSuccess(exit)),
+          [true, true, true]
+        );
+        assert.deepStrictEqual(
+          runs.flatMap(({ minted }) => minted),
+          files.map(mintOf)
+        );
+        assert.deepStrictEqual(
+          runs.flatMap(({ saved: clicks }) => clicks),
+          [
+            {
+              href: "http://attic.example.test/api/assets/minted",
+              name: "south.ts",
+            },
+            {
+              href: "http://attic.example.test/api/assets/minted",
+              name: "map.png",
+            },
+            {
+              href: "http://attic.example.test/api/assets/minted",
+              name: "seeds.db",
+            },
+          ]
         );
       })
   );
 
-  it.effect("saves an image from a download address the brain signed", () =>
-    Effect.gen(function* () {
-      const { exit, minted, saved: clicks } = yield* downloadOf("beds/map.png");
-
-      assert.isTrue(Exit.isSuccess(exit));
-      assert.deepStrictEqual(minted, [
-        JSON.stringify({
-          resource: {
-            _tag: "ThreadFile",
-            threadId: THREAD,
-            path: "beds/map.png",
-          },
-          download: true,
-        }),
-      ]);
-      assert.deepStrictEqual(clicks, [
-        {
-          href: "http://attic.example.test/api/assets/minted-map",
-          name: "map.png",
-        },
-      ]);
-    })
-  );
-
   it.effect(
-    "refuses a binary file and a text file larger than the brain reads, and saves nothing",
+    "says why when the brain will not sign the address, and saves nothing",
     () =>
       Effect.gen(function* () {
-        const binary = yield* downloadOf("beds/seeds.db");
-        const huge = yield* downloadOf("beds/huge.log");
+        const folder = yield* downloadOf("beds");
 
         assert.deepStrictEqual(
-          [binary.exit, huge.exit].map((exit) =>
-            Option.map(Exit.findErrorOption(exit), folderDownloadFailureText)
+          Option.map(
+            Exit.findErrorOption(folder.exit),
+            folderDownloadFailureText
           ),
-          [
-            Option.some(
-              "beds/seeds.db is neither text, an image nor a PDF, so the brain does not serve it for download."
-            ),
-            Option.some(
-              "beds/huge.log is larger than 1 MB, so it cannot be downloaded from here."
-            ),
-          ]
+          Option.some(
+            "The file did not download. The brain refused the request (refused: not_a_file). beds is not a regular file, so the brain does not serve it."
+          )
         );
-        assert.deepStrictEqual([...binary.saved, ...huge.saved], []);
+        assert.deepStrictEqual(folder.saved, []);
       })
   );
 });

@@ -68,6 +68,7 @@ export type TerminalDrawerProps = typeof TerminalDrawerProps.Type;
 export const TerminalDrawerModel = Schema.Struct({
   restored: Schema.Boolean,
   open: Schema.Boolean,
+  openedThisVisit: Schema.Boolean,
   tabs: Schema.Array(TerminalTab),
   active: Schema.Option(TerminalNumber),
   height: Schema.Finite,
@@ -106,6 +107,7 @@ const freshTab = (id: number): TerminalTab => ({
 export const initialDrawer: TerminalDrawerModel = {
   restored: false,
   open: CLOSED_DRAWER.open,
+  openedThisVisit: CLOSED_DRAWER.open,
   tabs: [],
   active: Option.none(),
   height: CLOSED_DRAWER.height,
@@ -128,11 +130,13 @@ export const restoredDrawer = (
   }
 
   const tabs = layout.value.tabs.map(freshTab);
+  const open = layout.value.open && tabs.length > 0;
 
   return {
     ...model,
     restored: true,
-    open: layout.value.open && tabs.length > 0,
+    open,
+    openedThisVisit: open,
     tabs,
     active: Option.filter(layout.value.active, (id) =>
       tabs.some((tab) => tab.id === id)
@@ -150,17 +154,20 @@ const freeIdOf = (model: TerminalDrawerModel): Option.Option<number> =>
 
 export const withNewTab = (model: TerminalDrawerModel): TerminalDrawerModel =>
   Option.match(freeIdOf(model), {
-    onNone: () => ({ ...model, open: true }),
+    onNone: () => ({ ...model, open: true, openedThisVisit: true }),
     onSome: (id) => ({
       ...model,
       open: true,
+      openedThisVisit: true,
       tabs: [...model.tabs, freshTab(id)],
       active: Option.some(id),
     }),
   });
 
 export const openedDrawer = (model: TerminalDrawerModel): TerminalDrawerModel =>
-  model.tabs.length === 0 ? withNewTab(model) : { ...model, open: true };
+  model.tabs.length === 0
+    ? withNewTab(model)
+    : { ...model, open: true, openedThisVisit: true };
 
 export const toggledDrawer = (
   model: TerminalDrawerModel
@@ -684,7 +691,8 @@ export const TerminalDrawerNoDeps = TerminalDrawerDef.make({
       .attr("data-slot", "terminal-drawer-host")
       .class("contents")
       .children(
-        (model.open || model.tabs.length > 0) && drawerView(h, h.props, model)
+        (model.open || (model.openedThisVisit && model.tabs.length > 0)) &&
+          drawerView(h, h.props, model)
       ),
 });
 

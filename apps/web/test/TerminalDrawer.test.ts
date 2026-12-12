@@ -53,6 +53,7 @@ import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { ConnectionWake } from "../src/queries/ConnectionSupervisor.ts";
 import { TICKET_PARAM } from "../src/queries/TicketWebSocket.ts";
+import { REDIAL_BASE } from "../src/queries/TranscriptQuery.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
@@ -85,6 +86,8 @@ const drawer = Locator.attr("data-slot", "terminal-drawer");
 const tab = (name: string) => HtmlLocator.role("tab", { name });
 
 const tabs = HtmlLocator.role("tab");
+
+const screens = Locator.attr("data-slot", "terminal-screen");
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
@@ -275,6 +278,41 @@ describe("the terminal drawer", () => {
         .expectMount(screenOf(1))
         .expectMount(screenOf(3));
     })
+  );
+
+  it.effect(
+    "starts no terminal for a layout left hidden until the drawer opens, and keeps them once hidden again",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TerminalDrawerNoDeps, drawerProps);
+
+        s.subscription(
+          RECALL,
+          TerminalDrawerMessage.Restored({
+            layout: Option.some({
+              open: false,
+              tabs: [1, 2],
+              active: Option.some(2),
+              height: 300,
+            }),
+          })
+        )
+          .expect(drawer)
+          .toBeAbsent()
+          .expect(screens)
+          .toHaveCount(0)
+          .fireDocument("keydown", toggleKey)
+          .expect(tab("Terminal 2"))
+          .toHaveAttribute("aria-selected", "true")
+          .expectMount(DrawerResize())
+          .expectMount(screenOf(1))
+          .expectMount(screenOf(2))
+          .click(button("Hide terminal"))
+          .expect(drawer)
+          .toHaveAttribute("class", /(?:^|\s)hidden(?:\s|$)/u)
+          .expect(screens)
+          .toHaveCount(2);
+      })
   );
 
   it.effect("says why a thread without a folder has no terminal", () =>
@@ -788,6 +826,32 @@ describe(terminalSession, () => {
         );
       })
     )
+  );
+
+  it.effect(
+    "redials after the first delay again when a drop follows a healthy attach",
+    () =>
+      session(({ dials }) =>
+        Effect.gen(function* () {
+          const redialed: Array<boolean> = [];
+          let next = Option.some(yield* Queue.take(dials));
+
+          while (Option.isSome(next) && redialed.length < 3) {
+            const { socket } = next.value;
+
+            yield* attach(socket, "");
+            yield* Effect.sync(() => {
+              socket.drop();
+            });
+            yield* settle;
+            yield* advance(REDIAL_BASE);
+            next = yield* Queue.poll(dials);
+            redialed.push(Option.isSome(next));
+          }
+
+          assert.deepStrictEqual(redialed, [true, true, true]);
+        })
+      )
   );
 
   it.effect("gives up on a terminal that never opens", () =>

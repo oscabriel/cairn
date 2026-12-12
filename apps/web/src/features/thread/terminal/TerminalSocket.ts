@@ -128,12 +128,12 @@ interface Connection {
   readonly screen: TerminalScreen;
   readonly outbox: Queue.Queue<string>;
   readonly probes: Queue.Dequeue<true>;
-  readonly attached: Ref.Ref<boolean>;
+  readonly attaches: Ref.Ref<number>;
   readonly reports: Queue.Queue<TerminalReport, Cause.Done>;
 }
 
 const connectOnce = Effect.fnUntraced(function* (connection: Connection) {
-  const { attached, outbox, probes, reports, screen, socket } = connection;
+  const { attaches, outbox, probes, reports, screen, socket } = connection;
   const reader = yield* socket.reader;
   const writer = yield* socket.writer;
   const heard = yield* Ref.make({
@@ -150,7 +150,7 @@ const connectOnce = Effect.fnUntraced(function* (connection: Connection) {
           Attached: (attach) =>
             Effect.gen(function* () {
               yield* screen.reset(attach.scrollback);
-              yield* Ref.set(attached, true);
+              yield* Ref.update(attaches, (count) => count + 1);
               yield* Queue.offer(reports, TerminalReport.Attached());
 
               return Option.none<TerminalEnd>();
@@ -277,7 +277,7 @@ export const terminalSession = (
       const target = reached.value;
       const outbox = yield* Queue.unbounded<string>();
       const probes = yield* Queue.sliding<true>(1);
-      const attached = yield* Ref.make(false);
+      const attaches = yield* Ref.make(0);
       const sockets = yield* Layer.build(
         TicketWebSocket(target, (failed) => access.report(key.brainId, failed))
       ).pipe(Effect.provideContext(outer));
@@ -315,9 +315,11 @@ export const terminalSession = (
         let failures = 0;
 
         while (true) {
+          const attachesBefore = yield* Ref.get(attaches);
           const exit = yield* Effect.exit(
-            connectOnce({ socket, screen, outbox, probes, attached, reports })
+            connectOnce({ socket, screen, outbox, probes, attaches, reports })
           );
+          const attachesAfter = yield* Ref.get(attaches);
           const outcome: Outcome = Exit.isSuccess(exit)
             ? { _tag: "Ended", end: exit.value }
             : outcomeOfFailure(exit.cause);
@@ -334,9 +336,9 @@ export const terminalSession = (
             return yield* finish(TerminalReport.Failed({ text: REVOKED_TEXT }));
           }
 
-          failures += 1;
+          failures = attachesAfter > attachesBefore ? 1 : failures + 1;
 
-          if (!(yield* Ref.get(attached)) && failures >= OPEN_ATTEMPTS) {
+          if (attachesAfter === 0 && failures >= OPEN_ATTEMPTS) {
             return yield* finish(TerminalReport.Failed({ text: REFUSED_TEXT }));
           }
 

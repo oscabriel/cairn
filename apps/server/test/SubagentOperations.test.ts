@@ -730,6 +730,8 @@ describe("SubagentOperationsLive.send", () => {
           requestId: RequestId.make("subagent-send:one"),
           message: BriefText.make("Now read it again."),
           mode: "follow_up",
+          freshContext: false,
+          model: Option.none(),
         });
 
         yield* held.started;
@@ -749,6 +751,8 @@ describe("SubagentOperationsLive.send", () => {
           requestId: RequestId.make("subagent-send:two"),
           message: BriefText.make("Look at the second line too."),
           mode: "steer",
+          freshContext: false,
+          model: Option.none(),
         });
         const queued = yield* world.ops.send({
           callerThreadId: PARENT,
@@ -756,6 +760,8 @@ describe("SubagentOperationsLive.send", () => {
           requestId: RequestId.make("subagent-send:three"),
           message: BriefText.make("Then stop."),
           mode: "follow_up",
+          freshContext: false,
+          model: Option.none(),
         });
 
         yield* held.release;
@@ -767,6 +773,8 @@ describe("SubagentOperationsLive.send", () => {
           requestId: RequestId.make("subagent-send:four"),
           message: BriefText.make("One more look."),
           mode: "steer",
+          freshContext: false,
+          model: Option.none(),
         });
 
         yield* resting(world, CHILD);
@@ -819,6 +827,8 @@ describe("SubagentOperationsLive.send", () => {
               requestId: RequestId.make(`subagent-send:${key}`),
               message,
               mode: "follow_up",
+              freshContext: false,
+              model: Option.none(),
             })
           );
 
@@ -970,6 +980,8 @@ describe("SubagentOperationsLive.stop", () => {
           requestId: RequestId.make("subagent-send:work"),
           message: BriefText.make("Work on it."),
           mode: "follow_up",
+          freshContext: false,
+          model: Option.none(),
         });
         yield* held.started;
         yield* eventually(

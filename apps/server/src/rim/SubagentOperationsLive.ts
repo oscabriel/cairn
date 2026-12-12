@@ -20,6 +20,8 @@ import type { ProjectState } from "@cairn/domain/aggregates/Project";
 import { Settings } from "@cairn/domain/aggregates/Settings";
 import {
   RequestSubagentStop,
+  SetModel,
+  StopReason,
   Thread,
   ThreadArchivedError,
   ThreadExists,
@@ -92,10 +94,14 @@ import {
   QuestionSettled,
   QuestionWithUser,
   SubagentArchived,
+  SubagentAwaitsAnswer,
+  SubagentBusy,
   SubagentLevelUnsupported,
+  SubagentModelOnPeer,
   SubagentModelUnavailable,
   SubagentNotFound,
   SubagentOperations,
+  SubagentStillStopping,
   SubagentsUnavailable,
   SubagentWorktreeUnavailable,
 } from "@cairn/harness/tools/SubagentTools";
@@ -134,6 +140,12 @@ import type { ConnectedLine } from "./ProviderStanding.ts";
 export const RUN_CATCH_UP = Duration.seconds(5);
 
 const RUN_CATCH_UP_POLL = Schedule.spaced(Duration.millis(50));
+
+export const RESTART_SETTLE = Duration.seconds(30);
+
+const RESTART_POLL = Schedule.spaced(Duration.millis(100));
+
+export const RESTART_REASON = StopReason.make("restart");
 
 const decodeBranch = Schema.decodeUnknownOption(BranchName);
 
@@ -641,6 +653,147 @@ export const SubagentOperationsLive = Layer.effect(
           )
         );
 
+    const sendModelChecked = Effect.fn("SubagentOperations.sendModelChecked")(
+      function* (model: ModelSpec) {
+        const availability = yield* catalog.check(model);
+
+        if (availability._tag === "Unavailable") {
+          return yield* new SubagentModelUnavailable({
+            model,
+            reason: availability.reason,
+          });
+        }
+
+        if (availability._tag === "OnPeer") {
+          return yield* new SubagentModelOnPeer({
+            model,
+            brainId: availability.brainId,
+          });
+        }
+
+        return yield* levelChecked(model);
+      }
+    );
+
+    const questionWaiting = Effect.fn("SubagentOperations.questionWaiting")(
+      function* (childThreadId: ThreadId) {
+        const detail = yield* detailOf(childThreadId);
+        const requests = Option.match(detail, {
+          onNone: (): ReadonlyArray<ApprovalLine> => [],
+          onSome: (view) => view.approvals,
+        });
+
+        return Option.fromUndefinedOr(
+          pendingOf(childThreadId, requests).flatMap(
+            ({ approvalId, approval }) =>
+              approval.payload._tag === "question"
+                ? [
+                    new SubagentAwaitsAnswer({
+                      threadId: childThreadId,
+                      question: {
+                        approvalId,
+                        question: approval.payload.question,
+                      },
+                      withUser: !withParent(approval),
+                    }),
+                  ]
+                : []
+          )[0]
+        );
+      }
+    );
+
+    const settledAfterStop = (childThreadId: ThreadId) =>
+      threadState(childThreadId).pipe(
+        Effect.map((state) => state._tag !== "Thread" || !isLive(state)),
+        Effect.repeat({ until: (settled) => settled, schedule: RESTART_POLL }),
+        Effect.timeoutOption(RESTART_SETTLE),
+        Effect.map(Option.isSome)
+      );
+
+    const stopForRestart = Effect.fn("SubagentOperations.stopForRestart")(
+      function* (request: SendToSubagentRequest, child: ThreadRecord) {
+        if (!isLive(child)) {
+          return false;
+        }
+
+        if (!child.stopRequested) {
+          yield* access
+            .run(
+              Effect.gen(function* () {
+                const threads = yield* Thread;
+
+                yield* threads
+                  .send(
+                    new RequestSubagentStop({
+                      threadId: request.childThreadId,
+                      parentThreadId: request.callerThreadId,
+                      reason: Option.some(RESTART_REASON),
+                    }),
+                    {
+                      commandId: RequestId.make(`${request.requestId}:restart`),
+                    }
+                  )
+                  .pipe(asSystem("subagent-send"));
+              })
+            )
+            .pipe(
+              Effect.catchTags({
+                ThreadArchivedError: () =>
+                  Effect.fail(
+                    new SubagentArchived({ threadId: request.childThreadId })
+                  ),
+                ThreadNotFound: () =>
+                  Effect.fail(
+                    new SubagentNotFound({ threadId: request.childThreadId })
+                  ),
+              })
+            );
+        }
+
+        if (!(yield* settledAfterStop(request.childThreadId))) {
+          return yield* new SubagentStillStopping({
+            threadId: request.childThreadId,
+          });
+        }
+
+        return true;
+      }
+    );
+
+    const switchModel = Effect.fn("SubagentOperations.switchModel")(function* (
+      childThreadId: ThreadId,
+      child: ThreadRecord,
+      model: ModelSpec
+    ) {
+      yield* access
+        .run(
+          Effect.gen(function* () {
+            const threads = yield* Thread;
+
+            yield* threads
+              .send(new SetModel({ threadId: childThreadId, model }))
+              .pipe(asSystem("subagent-send"));
+          })
+        )
+        .pipe(
+          Effect.catchTags({
+            ThreadArchivedError: () =>
+              Effect.fail(new SubagentArchived({ threadId: childThreadId })),
+            ThreadNotFound: () =>
+              Effect.fail(new SubagentNotFound({ threadId: childThreadId })),
+          })
+        );
+
+      const pi = yield* harnessAccess.harness;
+
+      yield* pi.setModel({
+        threadId: childThreadId,
+        lineage: child.lineage,
+        model: Option.some(model),
+      });
+    });
+
     const sendChecked = Effect.fn("SubagentOperations.sendChecked")(function* (
       request: SendToSubagentRequest
     ) {
@@ -653,15 +806,55 @@ export const SubagentOperationsLive = Layer.effect(
         return yield* new SubagentArchived({ threadId: request.childThreadId });
       }
 
+      if (Option.isSome(request.model)) {
+        yield* sendModelChecked(request.model.value);
+      }
+
+      const restarting = request.mode === "restart";
+
+      if (!restarting) {
+        const question = yield* questionWaiting(request.childThreadId);
+
+        if (Option.isSome(question)) {
+          return yield* question.value;
+        }
+      }
+
+      if (request.freshContext && !restarting && isLive(child)) {
+        return yield* new SubagentBusy({ threadId: request.childThreadId });
+      }
+
+      const restarted = restarting
+        ? yield* stopForRestart(request, child)
+        : false;
+
+      if (Option.isSome(request.model)) {
+        yield* switchModel(request.childThreadId, child, request.model.value);
+      }
+
       const pi = yield* harnessAccess.harness;
+
+      if (request.freshContext) {
+        const reset = yield* pi.resetAsBrain(
+          request.childThreadId,
+          request.requestId
+        );
+
+        if (!reset) {
+          return yield* new SubagentBusy({ threadId: request.childThreadId });
+        }
+      }
+
       const sent = (delivery: SubagentSendDetails["delivery"]) =>
         ({
           childThreadId: request.childThreadId,
           title: child.title,
           delivery,
+          model: request.model,
+          freshContext: request.freshContext,
         }) satisfies SubagentSendDetails;
 
-      if (request.mode === "steer") {
+      if (request.mode === "steer" && !request.freshContext) {
         const steered = yield* pi.steerAsBrain({
           threadId: request.childThreadId,
           requestId: request.requestId,
@@ -690,6 +883,10 @@ export const SubagentOperationsLive = Layer.effect(
           )
         );
 
+      if (restarted) {
+        return sent("restarted");
+      }
+
       return sent(isLive(child) ? "queued" : "started");
     });
 
@@ -698,7 +895,11 @@ export const SubagentOperationsLive = Layer.effect(
         Effect.catchTags({
           ThreadNotOpen: unavailable("send", true),
           NoModelConfigured: unavailable("send", false),
+          ModelUnresolved: unavailable("send", false),
           PiDurableError: unavailable("send", true),
+          ConsistencyTimeout: unavailable("send", true),
+          CommandIdReused: unavailable("send", false),
+          Forbidden: unavailable("send", false),
         }),
         Effect.catchDefect(unavailable("send", false))
       );

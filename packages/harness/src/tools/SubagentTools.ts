@@ -207,6 +207,8 @@ export const SendToSubagentRequest = Schema.Struct({
   requestId: RequestId,
   message: BriefText,
   mode: SubagentSendMode,
+  freshContext: Schema.Boolean,
+  model: Schema.Option(ModelSpec),
 });
 
 export type SendToSubagentRequest = typeof SendToSubagentRequest.Type;
@@ -343,6 +345,26 @@ export const WorktreeUnavailableReason = Schema.Literals([
   "no_base_branch",
 ]);
 
+export class SubagentModelOnPeer extends Schema.TaggedError<SubagentModelOnPeer>()(
+  "SubagentModelOnPeer",
+  { model: ModelSpec, brainId: BrainId }
+) {}
+
+export class SubagentAwaitsAnswer extends Schema.TaggedError<SubagentAwaitsAnswer>()(
+  "SubagentAwaitsAnswer",
+  { threadId: ThreadId, question: PendingQuestion, withUser: Schema.Boolean }
+) {}
+
+export class SubagentBusy extends Schema.TaggedError<SubagentBusy>()(
+  "SubagentBusy",
+  { threadId: ThreadId }
+) {}
+
+export class SubagentStillStopping extends Schema.TaggedError<SubagentStillStopping>()(
+  "SubagentStillStopping",
+  { threadId: ThreadId }
+) {}
+
 export class SubagentWorktreeUnavailable extends Schema.TaggedError<SubagentWorktreeUnavailable>()(
   "SubagentWorktreeUnavailable",
   { parentThreadId: ThreadId, reason: WorktreeUnavailableReason }
@@ -441,6 +463,12 @@ export type SendToSubagentError =
   | SubagentNotFound
   | NotYourSubagent
   | SubagentArchived
+  | SubagentAwaitsAnswer
+  | SubagentBusy
+  | SubagentStillStopping
+  | SubagentModelUnavailable
+  | SubagentModelOnPeer
+  | SubagentLevelUnsupported
   | CapacityFull
   | SubagentsUnavailable;
 
@@ -593,8 +621,20 @@ export const SendArgs = Schema.Struct({
   mode: Schema.optionalKey(
     SubagentSendMode.annotate({
       description:
-        'Optional, default "follow_up": read after its current answer, or start it again if it is idle. "steer" reaches a working subagent at its next step.',
+        'Optional, default "follow_up": read after its current answer, or start it again if it is idle. "steer" reaches a working subagent at its next step. "restart" stops its current work, without waking this thread, and starts it again on this message.',
     })
+  ),
+  fresh_context: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        'Optional, default false. true starts it on this message without its earlier conversation, like /clear; it never steers, so a working subagent needs mode "restart".',
+    })
+  ),
+  model: Schema.optionalKey(
+    trimmed(
+      ModelSpec,
+      "Optional. Switch the subagent to this exact spec, as models lists it, before it reads the message. Omit it to keep its model."
+    )
   ),
 });
 
@@ -718,7 +758,7 @@ export const SPAWN_DESCRIPTION =
   "Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status.";
 
 export const SEND_DESCRIPTION =
-  "Send a follow-up message to one of this thread's subagents, which keeps its whole conversation: a correction, more detail or a next step. Its next result arrives as a settlement note, like its first; end your turn after sending.";
+  'Send a follow-up message to one of this thread\'s subagents, which keeps its whole conversation unless fresh_context is true: a correction, more detail or a next step. Pass mode "restart" to stop its current work and start it on this message, and model to switch it to another model first. A subagent waiting on its own question takes no message: answer it with subagent_reply. Its next result arrives as a settlement note, like its first; end your turn after sending.';
 
 export const STATUS_DESCRIPTION =
   "Show this thread's subagents. Without thread_id, list each with its state, model, workspace and waiting questions. With thread_id, show that subagent and its latest report or final message, for when a settlement note was cut short, or to read a settled result whose note still waits behind this turn: that note then arrives without waking this thread. Do not call it in a loop to wait: settlements arrive on their own.";
@@ -946,10 +986,42 @@ const SEND_WORDS: Readonly<Record<SubagentSendDetails["delivery"], string>> = {
   started: "it started working on it",
   queued: "it reads it after its current answer",
   steered: "it reads it at its next step",
+  restarted:
+    "its earlier work was stopped without waking this thread, and it started working on this message",
 };
 
+const sendSetupText = (details: SubagentSendDetails): string =>
+  [
+    ...Option.toArray(Option.map(details.model, (model) => ` on ${model}`)),
+    ...(details.freshContext ? [" without its earlier conversation"] : []),
+  ].join("");
+
 export const sendText = (details: SubagentSendDetails): string =>
-  `Sent to subagent ${nameOf(details.childThreadId, details.title)}; ${SEND_WORDS[details.delivery]}. Its next result arrives as a settlement note. ${citeText(details.childThreadId, details.title)}`;
+  `Sent to subagent ${nameOf(details.childThreadId, details.title)}${sendSetupText(details)}; ${SEND_WORDS[details.delivery]}. Its next result arrives as a settlement note. ${citeText(details.childThreadId, details.title)}`;
+
+export const awaitsAnswerText = (error: SubagentAwaitsAnswer): string =>
+  [
+    `Nothing was sent: subagent ${error.threadId} is waiting on its question (approval_id ${error.question.approvalId}), and a message cannot reach it until it is answered.`,
+    ` The question: ${error.question.question}\n`,
+    error.withUser
+      ? "The question has gone to the user, who answers it in the subagent's thread; tell the user it waits for them, and never answer it yourself."
+      : `Answer it with subagent_reply and approval_id ${error.question.approvalId} only when the answer follows from the user's instructions; otherwise ask the user. Never guess an answer.`,
+    ' To drop the question and give it new work, send again with mode "restart".',
+  ].join("");
+
+export const busyText = (threadId: ThreadId): string =>
+  `Nothing was sent: subagent ${threadId} is working, and fresh_context starts a new conversation only between runs. Send again with mode "restart" to stop its current work first, or without fresh_context to keep its conversation.`;
+
+export const stillStoppingText = (threadId: ThreadId): string =>
+  `Subagent ${threadId} was asked to stop but has not stopped yet, so the message was not sent. Send it again with mode "follow_up" in a moment.`;
+
+export const sendLevelText = (error: SubagentLevelUnsupported): string =>
+  error.levels.length === 0
+    ? `Model ${error.model} names thinking level ${json(error.level)}, and its model takes none. Nothing was sent and its model was not changed. Pass the spec without :${error.level}.`
+    : `Model ${error.model} names thinking level ${json(error.level)}, but its levels are ${error.levels.join(", ")}. Nothing was sent and its model was not changed. Pass one of those levels, or the spec without a level for its default.`;
+
+export const sendModelText = (model: ModelSpec, reason: string): string =>
+  `Model ${model} cannot run this subagent now: ${reason}. Nothing was sent and its model was not changed. Call models for the specs available, and tell the user if the one they asked for is not there; never substitute another.`;
 
 export const stopText = (details: SubagentStopDetails): string =>
   `${
@@ -1445,6 +1517,8 @@ export class SubagentTools extends Context.Service<
                 requestId: sendRequestIdOf(key),
                 message: args.message,
                 mode: args.mode ?? "follow_up",
+                freshContext: args.fresh_context ?? false,
+                model: Option.fromUndefinedOr(args.model),
               })
               .pipe(
                 Effect.map((details) =>
@@ -1459,6 +1533,27 @@ export class SubagentTools extends Context.Service<
                     refuse(
                       `Subagent ${error.threadId} is archived and takes no more messages. Start a new subagent instead.`
                     ),
+                  SubagentAwaitsAnswer: (error) =>
+                    refuse(awaitsAnswerText(error)),
+                  SubagentBusy: (error) => refuse(busyText(error.threadId)),
+                  SubagentStillStopping: (error) =>
+                    refuse(stillStoppingText(error.threadId)),
+                  SubagentModelUnavailable: (error) =>
+                    refuse(
+                      sendModelText(
+                        error.model,
+                        MODEL_UNAVAILABLE_WORDS[error.reason]
+                      )
+                    ),
+                  SubagentModelOnPeer: (error) =>
+                    refuse(
+                      sendModelText(
+                        error.model,
+                        `it runs on the peer brain ${error.brainId}, and a subagent keeps the brain it started on`
+                      )
+                    ),
+                  SubagentLevelUnsupported: (error) =>
+                    refuse(sendLevelText(error)),
                   CapacityFull: (error) =>
                     refuse(
                       capacityText(

@@ -622,6 +622,7 @@ const SEND_DELIVERY: Readonly<Record<SendDelivery, string>> = {
   started: "",
   queued: " · queued",
   steered: " · steered",
+  restarted: " · restarted",
 };
 
 const sendSummary: Summarizer = (args, settled, running, childTitles) => {

@@ -58,6 +58,7 @@ import {
   Harness,
   InboxDoc,
   LiveDoc,
+  ResetEntry,
 } from "@earendil-works/pi-durable";
 import type {
   AgentState,
@@ -1115,6 +1116,10 @@ export class PiHarness extends Context.Service<
       Option.Option<SubmissionId>,
       ThreadNotOpen | NoModelConfigured | PiDurableError
     >;
+    resetAsBrain(
+      threadId: ThreadId,
+      requestId: RequestId
+    ): Effect.Effect<boolean, ThreadNotOpen | PiDurableError>;
     deliverNote(
       delivery: NoteDelivery
     ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
@@ -1767,6 +1772,43 @@ export class PiHarness extends Context.Service<
         );
       });
 
+      const resetAsBrain = Effect.fn("PiHarness.resetAsBrain")(function* (
+        threadId: ThreadId,
+        requestId: RequestId
+      ) {
+        const handle = yield* handleOf(threadId);
+        const resetRequestId = `${requestId}:fresh-context`;
+
+        return yield* durable(
+          "reset-as-brain",
+          async (context) =>
+            await handle.commit(async (tx) => {
+              const known = await tx.submissionByRequest(
+                handle.id,
+                resetRequestId
+              );
+
+              if (known !== undefined) {
+                return true;
+              }
+
+              const live = await tx.doc(LiveDoc, handle.id);
+
+              if (live.run !== undefined) {
+                return false;
+              }
+
+              await handle.admit(tx, {
+                type: "write",
+                requestId: resetRequestId,
+                entry: { kind: ResetEntry.kind, head: "self" },
+              });
+
+              return true;
+            }, context)
+        );
+      });
+
       const deliverNote = Effect.fn("PiHarness.deliverNote")(function* (
         delivery: NoteDelivery
       ) {
@@ -2410,6 +2452,7 @@ export class PiHarness extends Context.Service<
         listCommands,
         steer,
         steerAsBrain,
+        resetAsBrain,
         deliverNote,
         withdrawSettlementWake,
         awaitSubmission,

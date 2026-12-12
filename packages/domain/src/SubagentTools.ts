@@ -1,11 +1,12 @@
 import type { Option } from "effect";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { ApprovalId, ThreadId } from "./Ids.ts";
 import { PROPOSE_PLAN_TOOL } from "./PlanTools.ts";
 import {
   ModelSpec,
   NonNegativeInt,
+  OptionFromAbsentOrNull,
   PermissionMode,
   ReportStatus,
   SETTLEMENT_INLINE_LIMIT,
@@ -98,7 +99,11 @@ export const SubagentWorkspaceChoice = Schema.Literals(["project", "worktree"]);
 
 export type SubagentWorkspaceChoice = typeof SubagentWorkspaceChoice.Type;
 
-export const SubagentSendMode = Schema.Literals(["follow_up", "steer"]);
+export const SubagentSendMode = Schema.Literals([
+  "follow_up",
+  "steer",
+  "restart",
+]);
 
 export type SubagentSendMode = typeof SubagentSendMode.Type;
 
@@ -106,7 +111,12 @@ export const SpawnStatus = Schema.Literals(["starting", "already_started"]);
 
 export type SpawnStatus = typeof SpawnStatus.Type;
 
-export const SendDelivery = Schema.Literals(["started", "queued", "steered"]);
+export const SendDelivery = Schema.Literals([
+  "started",
+  "queued",
+  "steered",
+  "restarted",
+]);
 
 export type SendDelivery = typeof SendDelivery.Type;
 
@@ -172,6 +182,10 @@ export const SubagentSendDetails = Schema.Struct({
   childThreadId: ThreadId,
   title: Schema.OptionFromNullOr(Title),
   delivery: SendDelivery,
+  model: OptionFromAbsentOrNull(ModelSpec),
+  freshContext: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false))
+  ),
 });
 
 export type SubagentSendDetails = typeof SubagentSendDetails.Type;

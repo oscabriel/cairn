@@ -1587,6 +1587,8 @@ describe("delegation through a booted brain", () => {
               childThreadId: child,
               title: "Twice",
               delivery: "started",
+              model: null,
+              freshContext: false,
             },
           ],
           settlements: [

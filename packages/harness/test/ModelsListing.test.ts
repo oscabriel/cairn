@@ -251,6 +251,8 @@ describe("delegation results", () => {
       childThreadId: CHILD,
       title: Option.some(Title.make("Read the parser")),
       delivery: "queued",
+      model: Option.none(),
+      freshContext: false,
     });
     const stopped = stopText({
       childThreadId: CHILD,

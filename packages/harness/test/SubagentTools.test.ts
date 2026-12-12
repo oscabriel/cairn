@@ -202,6 +202,8 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
       childThreadId: request.childThreadId,
       title: Option.some("Read the parser"),
       delivery: "queued" as const,
+      model: Option.none(),
+      freshContext: false,
     }),
   list: () => Effect.succeed([]),
   inspect: () =>

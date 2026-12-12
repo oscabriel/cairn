@@ -298,6 +298,8 @@ const sendAsParent = (
     requestId: RequestId.make(`subagent-send:${key}`),
     message: BriefText.make(message),
     mode,
+    freshContext: false,
+    model: Option.none(),
   });
 
 const submitTo = (

@@ -277,7 +277,7 @@ describe("content search", () => {
         })
       );
     },
-    testLimit(5_000)
+    testLimit(5000)
   );
 });
 

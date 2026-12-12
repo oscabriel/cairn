@@ -128,13 +128,20 @@ describe("deleting a scratch thread end to end", () => {
             );
 
             const sidebar = yield* eventually(
-              "the new scratch thread to reach the sidebar",
+              "the new scratch thread to replace the old one in the sidebar",
               api.ShellSidebarView.get(BRAIN_KEY),
               (shown) =>
                 shown !== null &&
-                shown.threads.some((thread) => thread.threadId === NEW_SCRATCH)
+                shown.threads.some(
+                  (thread) => thread.threadId === NEW_SCRATCH
+                ) &&
+                !shown.threads.some((thread) => thread.threadId === OLD_SCRATCH)
             );
-            const detail = yield* api.ThreadDetailView.get(OLD_SCRATCH);
+            const detail = yield* eventually(
+              "the old scratch thread to leave its detail view",
+              api.ThreadDetailView.get(OLD_SCRATCH),
+              (shown) => shown?.thread._tag !== "Thread"
+            );
 
             return {
               threads: (sidebar?.threads ?? [])

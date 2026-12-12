@@ -225,6 +225,15 @@ describe("thread titles end to end", () => {
           )
         );
 
+        yield* eventually(
+          "the scratch thread's first turn to end",
+          brain.pi.waitForIdle(SCRATCH_THREAD).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false)
+          ),
+          (idle) => idle
+        );
+
         titles.setResponses([answering(SECOND_TITLE)]);
 
         const second = yield* withApi(brain, device.token, (api) =>

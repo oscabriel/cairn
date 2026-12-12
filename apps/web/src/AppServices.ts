@@ -13,6 +13,7 @@ import {
   ReviewComments,
 } from "./features/thread/changes/ReviewComments.ts";
 import { DownloadFolderFile } from "./features/thread/DownloadFolderFile.ts";
+import { FindRequests, OpenFindAt } from "./features/thread/FindRequests.ts";
 import { AddImageToChat } from "./features/thread/ImageAnnotation.ts";
 import {
   PanelRequests,
@@ -55,6 +56,7 @@ import {
   SubmitTurn,
   SubscribePush,
   ThreadFindQuery,
+  ThreadSearchQuery,
   VerifyDraftAttachments,
 } from "./queries/BrainCommands.ts";
 import { ChangesQuery, FilePatchQuery } from "./queries/ChangesQueries.ts";
@@ -118,6 +120,7 @@ export const appCommands = Layer.mergeAll(
   LoadEarlierTranscript.layer,
   LoadTranscriptThrough.layer,
   ThreadFindQuery.layer,
+  ThreadSearchQuery.layer,
   PrefetchThread.layer,
   ProviderMethodsQuery.layer,
   ExecutorStatusQuery.layer,
@@ -138,6 +141,7 @@ export const appCommands = Layer.mergeAll(
   UploadAttachment.layer,
   ReleaseAttachments.layer,
   RequestPanel.layer,
+  OpenFindAt.layer,
   PutInComposer.layer,
   AddImageToChat.layer,
   ChangeReviewComments.layer,
@@ -147,6 +151,7 @@ export const appCommands = Layer.mergeAll(
   Layer.provideMerge(TranscriptQuery.layer),
   Layer.provideMerge(AttachmentQueue.layerNoDeps),
   Layer.provideMerge(PanelRequests.layer),
+  Layer.provideMerge(FindRequests.layer),
   Layer.provideMerge(TerminalRequests.layer),
   Layer.provideMerge(ReviewComments.layer),
   Layer.provideMerge(ComposerInbox.layer)

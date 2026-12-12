@@ -18,6 +18,7 @@ import {
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import { SCRIM_CLASS } from "../../kit/Sheet.ts";
+import { ThreadSearchQuery } from "../../queries/BrainCommands.ts";
 import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { CopyText, SaveClientSettings } from "../../queries/ClientCommands.ts";
@@ -34,8 +35,15 @@ import {
   PathSearchQuery,
 } from "../../queries/FileQueries.ts";
 import type { PathSearch } from "../../queries/FileQueries.ts";
+import {
+  isThreadSearchable,
+  searchableThreadQuery,
+  THREAD_SEARCH_LIMIT,
+} from "../../queries/ThreadSearchWire.ts";
+import type { ThreadSearchResult } from "../../queries/ThreadSearchWire.ts";
 import { BrainLine } from "../brains/BrainSwitcher.ts";
 import { isApplePlatform, threadKeys } from "../shell/ThreadKeys.ts";
+import { OpenFindAt } from "../thread/FindRequests.ts";
 import {
   PanelRequest,
   PanelTab,
@@ -66,6 +74,12 @@ import type {
   PaletteSection,
   PaletteSource,
 } from "./PaletteItems.ts";
+import {
+  listedThreadsOf,
+  MESSAGES_HEADING,
+  messageRowsOf,
+} from "./PaletteMessages.ts";
+import type { MessageRow } from "./PaletteMessages.ts";
 
 export const CommandPaletteProps = Schema.Struct({
   brainId: BrainId,
@@ -131,6 +145,8 @@ export const CONTENTS_LABEL = "Search file contents";
 export const FILE_SEARCH_DEBOUNCE = Duration.millis(100);
 
 export const CONTENT_SEARCH_DEBOUNCE = Duration.millis(200);
+
+export const MESSAGE_SEARCH_DEBOUNCE = Duration.millis(250);
 
 const MODE_LABEL: Readonly<Record<PaletteMode, string>> = {
   command: PALETTE_LABEL,
@@ -198,6 +214,18 @@ export const contentSearchArgs = (
     })
   );
 
+export const messageSearchArgs = (
+  props: CommandPaletteProps,
+  model: CommandPaletteModel
+) =>
+  props.open && model.mode === "command" && isThreadSearchable(model.query)
+    ? Option.some({
+        brainId: props.brainId,
+        text: searchableThreadQuery(model.query),
+        limit: THREAD_SEARCH_LIMIT,
+      })
+    : Option.none();
+
 const CommandPaletteDef = Html.component({
   name: "CommandPalette",
   props: CommandPaletteProps,
@@ -227,6 +255,12 @@ const CommandPaletteDef = Html.component({
       args: ({ props, model }) =>
         Option.getOrUndefined(contentSearchArgs(props, model)),
       debounce: CONTENT_SEARCH_DEBOUNCE,
+    },
+    messages: {
+      query: ThreadSearchQuery,
+      args: ({ props, model }) =>
+        Option.getOrUndefined(messageSearchArgs(props, model)),
+      debounce: MESSAGE_SEARCH_DEBOUNCE,
     },
   },
 });
@@ -339,12 +373,17 @@ interface PaletteResults {
   >;
   readonly paths: AsyncResult.AsyncResult<PathSearch, unknown>;
   readonly contents: AsyncResult.AsyncResult<ContentSearchResult, unknown>;
+  readonly messages: AsyncResult.AsyncResult<ThreadSearchResult, unknown>;
 }
 
 interface ListResults extends PaletteResults {
   readonly paths: AsyncResult.AsyncResult<PathSearch, BrainCallFailed>;
   readonly contents: AsyncResult.AsyncResult<
     ContentSearchResult,
+    BrainCallFailed
+  >;
+  readonly messages: AsyncResult.AsyncResult<
+    ThreadSearchResult,
     BrainCallFailed
   >;
 }
@@ -363,6 +402,14 @@ const handlePicked = CommandPaletteDef.update("Picked", ($, { target }) => {
           formatRoute(Route.Thread({ brainId: $.props.brainId, threadId }))
         )
       ),
+    OpenThreadAt: ({ entryId, offset, query, threadId }) =>
+      cleared
+        .run(OpenFindAt.make({ threadId, request: { query, entryId, offset } }))
+        .emit(
+          navigate(
+            formatRoute(Route.Thread({ brainId: $.props.brainId, threadId }))
+          )
+        ),
     OpenSettings: () =>
       cleared.emit(
         navigate(formatRoute(Route.Settings({ brainId: $.props.brainId })))
@@ -438,17 +485,29 @@ const pickRowsOf = (
     Match.when("contents", () =>
       matchGroupsOf(matchesOf(queries.contents)).flatMap((group) => group.rows)
     ),
-    Match.orElse(() =>
-      optionsOf(
-        sectionsFor(
-          props,
-          model,
-          sidebarOf(queries.sidebar),
-          earlierOf(queries.earlier)
-        )
-      )
-    )
+    Match.orElse(() => {
+      const sections = sectionsFor(
+        props,
+        model,
+        sidebarOf(queries.sidebar),
+        earlierOf(queries.earlier)
+      );
+
+      return [
+        ...optionsOf(sections),
+        ...messageRowsFor(model, sections, queries.messages),
+      ];
+    })
   );
+
+const messageRowsFor = (
+  model: CommandPaletteModel,
+  sections: ReadonlyArray<PaletteSection>,
+  result: AsyncResult.AsyncResult<ThreadSearchResult, unknown>
+): ReadonlyArray<MessageRow> =>
+  isThreadSearchable(model.query) && AsyncResult.isSuccess(result)
+    ? messageRowsOf(result.value.hits, listedThreadsOf(sections), model.query)
+    : [];
 
 const sectionsFor = (
   props: CommandPaletteProps,
@@ -657,17 +716,153 @@ const emptyText = (sidebar: Option.Option<ShellSidebar>): string =>
     ? "Loading threads"
     : "No thread or action matches that.";
 
+const messageRow = (h: H, row: MessageRow, index: number, active: boolean) =>
+  pickButton(h, row, index, active, ROW_CLASS)
+    .attr("data-slot", "palette-message")
+    .children(
+      h.span
+        .attr("aria-hidden", "true")
+        .class("inline-flex shrink-0 self-start pt-0.5 text-ink-3")
+        .children(Icon(h, "MessageCircle", "small")),
+      h.span.class("flex min-w-0 flex-1 flex-col").children(
+        h.span.class("truncate text-ink-1", WEIGHT_MEDIUM).children(row.label),
+        Option.match(row.excerpt, {
+          onNone: () =>
+            row.place !== "" &&
+            h.span.class("truncate text-ink-3", TYPE.small).children(row.place),
+          onSome: (excerpt) =>
+            h.span
+              .attr("data-slot", "palette-message-excerpt")
+              .class("line-clamp-2 text-ink-2 md:truncate", TYPE.small)
+              .children(
+                h.span
+                  .attr("data-source", excerpt.source)
+                  .class("text-ink-3", WEIGHT_MEDIUM)
+                  .children(`${excerpt.speaker}: `),
+                markedTextOf(excerpt.text, excerpt.ranges).map((piece) =>
+                  piece.marked
+                    ? h.mark
+                        .class("bg-transparent text-ink-1", WEIGHT_MEDIUM)
+                        .children(piece.text)
+                    : piece.text
+                )
+              ),
+        }),
+        Option.isSome(row.excerpt) &&
+          row.place !== "" &&
+          h.span
+            .attr("data-slot", "palette-message-place")
+            .class("truncate text-ink-3", TYPE.micro)
+            .children(row.place)
+      )
+    );
+
+const messageNotice = (
+  h: H,
+  text: string,
+  role: "status" | "alert" | undefined,
+  slot = "palette-messages-status"
+) =>
+  h.p
+    .key(slot)
+    .attrs({ role, "data-slot": slot })
+    .class(
+      "px-2.5 py-2",
+      role === "alert" ? "text-tone-failed" : "text-ink-3",
+      TYPE.small
+    )
+    .children(text);
+
+const messagesBody = (
+  h: H,
+  rows: ReadonlyArray<MessageRow>,
+  result: AsyncResult.AsyncResult<ThreadSearchResult, BrainCallFailed>,
+  start: number,
+  highlighted: Option.Option<number>
+) =>
+  AsyncResult.matchWithError(result, {
+    onInitial: () => messageNotice(h, "Searching messages", "status"),
+    onError: (failure) => messageNotice(h, searchFailureText(failure), "alert"),
+    onDefect: () =>
+      messageNotice(h, "The message search failed. Try again.", "alert"),
+    onSuccess: ({ value }) => [
+      ...(rows.length === 0
+        ? [messageNotice(h, "No message matches that.", undefined)]
+        : rows.map((row, offset) =>
+            messageRow(
+              h,
+              row,
+              start + offset,
+              Option.contains(highlighted, start + offset)
+            )
+          )),
+      value.partial &&
+        messageNotice(
+          h,
+          "Some older threads were not searched. Add words to narrow the search.",
+          undefined,
+          "palette-messages-partial"
+        ),
+    ],
+  });
+
+const MESSAGES_GROUP = "messages";
+
+const messagesGroup = (
+  h: H,
+  rows: ReadonlyArray<MessageRow>,
+  result: AsyncResult.AsyncResult<ThreadSearchResult, BrainCallFailed>,
+  start: number,
+  highlighted: Option.Option<number>
+) =>
+  h.div
+    .key(MESSAGES_GROUP)
+    .attrs({
+      role: "group",
+      "aria-labelledby": `${LIST_ID}-${MESSAGES_GROUP}`,
+      "aria-busy": AsyncResult.isWaiting(result) ? "true" : undefined,
+      "data-slot": "palette-messages",
+    })
+    .class("flex flex-col gap-0.5")
+    .children(
+      h.div
+        .attrs({ id: `${LIST_ID}-${MESSAGES_GROUP}`, role: "presentation" })
+        .class(GROUP_HEADING_CLASS)
+        .children(MESSAGES_HEADING),
+      messagesBody(h, rows, result, start, highlighted)
+    );
+
+interface MessageSearch {
+  readonly searched: boolean;
+  readonly rows: ReadonlyArray<MessageRow>;
+  readonly result: AsyncResult.AsyncResult<ThreadSearchResult, BrainCallFailed>;
+}
+
 const commandList = (
   h: H,
   sections: ReadonlyArray<PaletteSection>,
   sidebar: Option.Option<ShellSidebar>,
-  highlighted: Option.Option<number>
+  highlighted: Option.Option<number>,
+  messages: MessageSearch
 ) => {
-  if (optionsOf(sections).length === 0) {
-    return notice(h, emptyText(sidebar), undefined);
+  const count = optionsOf(sections).length;
+  const found = messages.searched
+    ? [messagesGroup(h, messages.rows, messages.result, count, highlighted)]
+    : [];
+
+  if (count === 0) {
+    return [notice(h, emptyText(sidebar), undefined), ...found];
   }
 
-  return sections.map((section, index) => {
+  return [...commandSections(h, sections, highlighted), ...found];
+};
+
+const commandSections = (
+  h: H,
+  sections: ReadonlyArray<PaletteSection>,
+  highlighted: Option.Option<number>
+) =>
+  sections.map((section, index) => {
     const start = sections
       .slice(0, index)
       .reduce((sum, before) => sum + before.items.length, 0);
@@ -694,7 +889,6 @@ const commandList = (
         )
       );
   });
-};
 
 const filesList = (
   h: H,
@@ -861,13 +1055,18 @@ const listBody = (
   }
 
   const sidebar = sidebarOf(queries.sidebar);
-
-  return commandList(
-    h,
-    sectionsFor(props, model, sidebar, earlierOf(queries.earlier)),
+  const sections = sectionsFor(
+    props,
+    model,
     sidebar,
-    highlighted
+    earlierOf(queries.earlier)
   );
+
+  return commandList(h, sections, sidebar, highlighted, {
+    searched: isThreadSearchable(model.query),
+    rows: messageRowsFor(model, sections, queries.messages),
+    result: queries.messages,
+  });
 };
 
 export const CommandPaletteNoDeps = CommandPaletteDef.make({

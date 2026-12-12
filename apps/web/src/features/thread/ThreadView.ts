@@ -108,6 +108,7 @@ import {
   rewindSheet,
 } from "./EditFromHere.ts";
 import { FileTarget } from "./FileLinks.ts";
+import { FindRequest, findRequestsOf } from "./FindRequests.ts";
 import { goalChipOf } from "./GoalPanel.ts";
 import {
   askedHistory,
@@ -282,6 +283,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ZoomedHtmlRender: { zoom: Schema.Finite },
   ClosedHtmlRender: {},
   OpenedFind: {},
+  RequestedFind: { request: FindRequest },
   ChangedFind: { query: Schema.String },
   SteppedFind: { step: Schema.Finite },
   ClosedFind: {},
@@ -1146,6 +1148,30 @@ const handleSteppedFind = ThreadViewDef.update("SteppedFind", ($, { step }) => {
     )
   );
 });
+
+const handleRequestedFind = ThreadViewDef.update(
+  "RequestedFind",
+  ($, { request }) =>
+    $.evolve({
+      findOpen: true,
+      menuOpen: false,
+      findQuery: request.query,
+      findIndex: 0,
+      findFocus: $.model.findFocus + 1,
+      findJump: Option.some({
+        entryId: request.entryId,
+        offset: request.offset,
+      }),
+    }).run(
+      LoadTranscriptThrough.make({
+        brainId: $.props.brainId,
+        threadId: $.props.threadId,
+        offset: request.offset,
+      }).pipe(
+        Command.map((outcome) => ThreadViewMessage.LoadedThrough({ outcome }))
+      )
+    )
+);
 
 const handleLoadedThrough = ThreadViewDef.update(
   "LoadedThrough",
@@ -2278,6 +2304,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         menuOpen: false,
         findFocus: $.model.findFocus + 1,
       }),
+    RequestedFind: handleRequestedFind,
     ChangedFind: handleChangedFind,
     SteppedFind: handleSteppedFind,
     ClosedFind: ($) =>
@@ -2379,6 +2406,11 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               ),
             ({ file, text }) => ThreadViewMessage.PastedOutside({ text, file })
           )
+        ),
+      $.props.keyboardScope !== "panel" &&
+        Option.isSome(transcriptOf($.queries.transcript)) &&
+        findRequestsOf(threadId, (request) =>
+          ThreadViewMessage.RequestedFind({ request })
         ),
       clockTicks(brainId, working ? TICK_WORKING : TICK_IDLE),
       HtmlSubscription.onDocument(

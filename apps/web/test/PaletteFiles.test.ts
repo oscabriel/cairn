@@ -236,6 +236,7 @@ describe("the palette's file picker", () => {
         .expect(option(/Go to file.*Ctrl\+P/u))
         .toExist()
         .type(field("Search threads and actions"), "grep")
+        .keepPending("messages")
         .expect(highlighted)
         .toHaveText(/Search file contents.*Ctrl\+Shift\+F/u)
         .fire(field("Search threads and actions"), "keydown", key("Enter"))

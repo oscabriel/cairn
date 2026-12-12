@@ -25,6 +25,12 @@ import {
 
 export const PaletteTarget = UiSchema.TaggedEnum({
   OpenThread: { threadId: ThreadId },
+  OpenThreadAt: {
+    threadId: ThreadId,
+    query: Schema.String,
+    entryId: Schema.Finite,
+    offset: Schema.Finite,
+  },
   OpenSettings: {},
   OpenUsage: {},
   ShowScratch: {},

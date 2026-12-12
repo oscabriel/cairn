@@ -80,6 +80,7 @@ import {
   reviewPath,
 } from "./ReviewWire.ts";
 import type { ReviewRange } from "./ReviewWire.ts";
+import { ThreadSearchResult, threadSearchPath } from "./ThreadSearchWire.ts";
 import { HISTORY_PAGE_LIMIT, TranscriptWindow } from "./TranscriptWire.ts";
 
 export interface BrainTarget {
@@ -120,6 +121,7 @@ export const BrainOperation = Schema.Literals([
   "listDirectory",
   "searchPaths",
   "searchContents",
+  "searchThreads",
   "provideSecret",
   "fetchChanges",
   "fetchFilePatch",
@@ -594,6 +596,11 @@ export class BrainHttp extends Context.Service<
       threadId: ThreadId,
       request: ContentSearchRequest
     ): Effect.Effect<ContentSearchResult, BrainRequestFailed>;
+    searchThreads(
+      target: BrainTarget,
+      query: string,
+      limit: number
+    ): Effect.Effect<ThreadSearchResult, BrainRequestFailed>;
     fetchTranscriptImage(
       target: BrainTarget,
       threadId: ThreadId,
@@ -1121,6 +1128,15 @@ export class BrainHttp extends Context.Service<
               target,
               contentSearchPath(threadId, request),
               ContentSearchResult
+            )
+        ),
+        searchThreads: Effect.fn("BrainHttp.searchThreads")(
+          (target, query, limit) =>
+            get(
+              "searchThreads",
+              target,
+              threadSearchPath(query, limit),
+              ThreadSearchResult
             )
         ),
         provideSecret: Effect.fn("BrainHttp.provideSecret")(

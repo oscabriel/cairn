@@ -94,6 +94,7 @@ import {
   rebindThreadRoles,
   SubagentOperationsLive,
 } from "./rim/SubagentOperationsLive.ts";
+import { ThreadSearch } from "./rim/ThreadSearch.ts";
 import {
   WorkflowGatePortLive,
   WorkflowNodesLive,
@@ -362,6 +363,7 @@ const httpLayer = Layer.unwrap(
       FolderFiles.layer,
       PathSearch.layer,
       ContentSearch.layer,
+      ThreadSearch.layer,
       TerminalSessions.layer
     ).pipe(Layer.provideMerge(ThreadFolders.layer))
   )

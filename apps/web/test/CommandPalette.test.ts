@@ -372,6 +372,7 @@ describe("finding with the command palette", () => {
         const s = yield* openPalette;
 
         s.type(search, "lumber")
+          .keepPending("messages")
           .expect(option(/North bed lumber/u))
           .toHaveText(/Workshop · Subagent · Working/u)
           .expect(highlighted)
@@ -391,9 +392,11 @@ describe("finding with the command palette", () => {
         const s = yield* openPalette;
 
         s.type(search, "plan")
+          .keepPending("messages")
           .expect(option(/Old planting plan/u))
           .toHaveText(/Garden · Earlier project thread/u)
           .type(search, "bed")
+          .keepPending("messages")
           .expect(highlighted)
           .toHaveText(/East bed/u)
           .fire(search, "keydown", key("ArrowDown"))
@@ -440,6 +443,7 @@ describe("finding with the command palette", () => {
       const s = yield* openPalette;
 
       s.type(search, "zzqqxx")
+        .keepPending("messages")
         .expect(Locator.attr("data-slot", "command-palette-empty"))
         .toHaveText("No thread or action matches that.")
         .fire(search, "keydown", key("Enter"))
@@ -495,6 +499,7 @@ describe("the command palette's actions", () => {
       const light = { ...DEFAULT_SETTINGS, theme: "light" } as const;
 
       s.type(search, "theme")
+        .keepPending("messages")
         .expect(highlighted)
         .toHaveText("Switch to the light theme")
         .fire(search, "keydown", key("Enter"))
@@ -524,6 +529,7 @@ describe("the command palette's actions", () => {
       ).toExist();
 
       s.type(search, "east")
+        .keepPending("messages")
         .childEmit(
           Dialog,
           PALETTE_DIALOG_KEY,
@@ -542,6 +548,7 @@ describe("the command palette's actions", () => {
         const s = yield* openPalette;
 
         s.type(search, "find")
+          .keepPending("messages")
           .expect(highlighted)
           .toHaveText("Find in this thread")
           .fire(search, "keydown", key("Enter"))
@@ -576,6 +583,7 @@ describe("the command palette's actions", () => {
         const s = yield* openPalette;
 
         s.type(search, "copy link")
+          .keepPending("messages")
           .fire(search, "keydown", key("Enter"))
           .expectDefaultPrevented()
           .expectExact(CopyText);

@@ -108,6 +108,7 @@ import {
   rewindSheet,
 } from "./EditFromHere.ts";
 import { FileTarget } from "./FileLinks.ts";
+import { goalChipOf } from "./GoalPanel.ts";
 import {
   askedHistory,
   HistoryLoad,
@@ -2396,12 +2397,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     const { props } = h;
     const thread = threadOf(h.queries.detail);
     const detail = detailOf(h.queries.detail);
-    const goalMet = AsyncResult.isSuccess(h.queries.goal)
-      ? Option.flatMap(h.queries.goal.value.state, (panel) =>
-          panel.goal._tag === "Bound"
-            ? Option.some(panel.tally.met)
-            : Option.none()
-        )
+    const goal = AsyncResult.isSuccess(h.queries.goal)
+      ? Option.flatMap(h.queries.goal.value.state, goalChipOf)
       : Option.none();
     const canRefresh = Option.exists(
       thread,
@@ -2423,7 +2420,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       untitled: untitledOf(props, thread, sidebar),
       namesProject: props.isProjectThread,
       panel: model.panelShown,
-      goalMet,
+      goal,
       context: Option.flatMap(transcriptState, (state) => state.context),
       canRefresh,
       confirmingRefresh: model.confirmingRefresh,

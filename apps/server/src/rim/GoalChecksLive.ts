@@ -12,7 +12,7 @@ import type {
   CriterionCheck,
   GoalCheckRequest,
 } from "@cairn/harness/tools/GoalTools";
-import { DateTime, Duration, Effect, Layer, Result } from "effect";
+import { DateTime, Duration, Effect, Layer, Option, Result } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 
@@ -42,6 +42,20 @@ export const isStillQueued = (
       DateTime.isLessThan(now, DateTime.addDuration(run.queuedAt, expires))
   );
 };
+
+const inactiveRefusal = (status: "paused" | "cleared"): GoalCheckRefused =>
+  new GoalCheckRefused({
+    reason: status === "paused" ? "goal_paused" : "goal_cleared",
+    unknown: [],
+    known: [],
+  });
+
+export const inactiveGoalRefusal = (
+  goal: BoundGoal
+): Option.Option<GoalCheckRefused> =>
+  goal.status === "active"
+    ? Option.none()
+    : Option.some(inactiveRefusal(goal.status));
 
 export const selectedCriteria = (
   goal: BoundGoal,
@@ -136,6 +150,12 @@ export const GoalChecksLive = Layer.effect(
             });
           }
 
+          const inactive = inactiveGoalRefusal(goal);
+
+          if (Option.isSome(inactive)) {
+            return yield* inactive.value;
+          }
+
           const selected = selectedCriteria(goal, request.criteria);
 
           if (Result.isFailure(selected)) {
@@ -169,6 +189,7 @@ export const GoalChecksLive = Layer.effect(
                 known: [],
               })
             ),
+          GoalInactive: (error) => Effect.fail(inactiveRefusal(error.status)),
           UnknownCriterion: (error) =>
             Effect.fail(
               new GoalCheckRefused({

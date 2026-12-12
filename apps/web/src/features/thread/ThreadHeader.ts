@@ -25,6 +25,7 @@ import { SaveClientSettings } from "../../queries/ClientCommands.ts";
 import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
+import type { GoalChip } from "./GoalPanel.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { TerminalToggle } from "./terminal/TerminalDrawer.ts";
 import { canDeleteThread, DeleteConfirmNoDeps } from "./ThreadDelete.ts";
@@ -53,7 +54,7 @@ export interface HeaderInput<Msg> {
   readonly untitled: string;
   readonly namesProject: boolean;
   readonly panel: ThreadPanelName;
-  readonly goalMet: Option.Option<number>;
+  readonly goal: Option.Option<GoalChip>;
   readonly context: Option.Option<ContextUsage>;
   readonly canRefresh: boolean;
   readonly confirmingRefresh: boolean;
@@ -605,8 +606,9 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
               Icon(h, "Search", "small")
             )
           ),
-          Option.isSome(input.goalMet) &&
+          Option.isSome(input.goal) &&
             h.span
+              .attr("data-slot", "goal-chip")
               .class(
                 "contents @max-2xl/header:[&_[data-slot=chip]>span.truncate]:sr-only"
               )
@@ -618,9 +620,20 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
                     onPress: Option.some(input.onPanel("goal")),
                   },
                   {
-                    glyph: Option.some(Icon(h, "Target", "small")),
-                    label: "Goal",
-                    count: input.goalMet,
+                    glyph: Option.some(
+                      h.span
+                        .class("contents")
+                        .children(
+                          Icon(h, "Target", "small"),
+                          h.span
+                            .attr("aria-hidden", "true")
+                            .attr("data-slot", "goal-chip-compact")
+                            .class("hidden tabular-nums @max-2xl/header:inline")
+                            .children(input.goal.value.compact)
+                        )
+                    ),
+                    label: input.goal.value.label,
+                    count: Option.none(),
                   }
                 )
               ),

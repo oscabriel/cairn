@@ -875,6 +875,33 @@ const todoWriteSummary: Summarizer = (args) =>
     onSome: todoTally,
   });
 
+const criteriaCountOf = (args: Schema.Json): Option.Option<number> => {
+  const { criteria } = recordOf(args);
+
+  return Arr.isArray(criteria) && criteria.length > 0
+    ? Option.some(criteria.length)
+    : Option.none();
+};
+
+const proposeGoalSummary: Summarizer = (args, settled, running) => {
+  const head = verb(phaseOf(settled, running), {
+    running: "Proposing a goal",
+    done: "Proposed a goal",
+    attempted: "Propose a goal",
+  });
+  const objective = Option.match(stringArg(args, "objective"), {
+    onNone: () => "",
+    onSome: (shown) => `: ${firstLine(shown)}`,
+  });
+  const criteria = Option.match(criteriaCountOf(args), {
+    onNone: () => "",
+    onSome: (count) =>
+      ` (${String(count)} ${count === 1 ? "criterion" : "criteria"})`,
+  });
+
+  return `${head}${objective}${criteria}`;
+};
+
 const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   html_preview: htmlPreviewSummary,
   html_render: htmlRenderSummary,
@@ -903,7 +930,7 @@ const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   agent: agentSummary,
   task: agentSummary,
   [ASK_USER_TOOL]: askUserSummary,
-  propose_goal: () => "Propose a goal",
+  propose_goal: proposeGoalSummary,
   [PROPOSE_PLAN_TOOL]: proposePlanSummary,
   [TODO_WRITE_TOOL]: todoWriteSummary,
   websearch: webSearchSummary,

@@ -231,6 +231,7 @@ const withRuns = (
     queuedAt: STORY_START,
   })),
   boundAt: STORY_START,
+  status: "active",
 });
 
 describe("a judge run's standing", () => {

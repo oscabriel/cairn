@@ -214,7 +214,12 @@ export type CriterionCheck = typeof CriterionCheck.Type;
 export class GoalCheckRefused extends Schema.TaggedError<GoalCheckRefused>()(
   "GoalCheckRefused",
   {
-    reason: Schema.Literals(["no_goal", "unknown_criteria"]),
+    reason: Schema.Literals([
+      "no_goal",
+      "unknown_criteria",
+      "goal_paused",
+      "goal_cleared",
+    ]),
     unknown: Schema.Array(CriterionId),
     known: Schema.Array(CriterionId),
   }
@@ -399,6 +404,11 @@ export const GOAL_CHECK_UNKNOWN_TEXT = (
   known: ReadonlyArray<string>
 ): string =>
   `criteria: the goal has no criterion ${unknown.join(", ")}. Its criteria are ${known.join(", ")}. Nothing was checked.`;
+
+export const GOAL_CHECK_PAUSED_TEXT =
+  "The user paused this thread's goal, so nothing was checked. Its judges run again once the user resumes it from the goal panel.";
+
+export const GOAL_CHECK_CLEARED_TEXT = `The user cleared this thread's goal, so nothing was checked. Propose a new goal with ${PROPOSE_GOAL_TOOL} if the user wants one.`;
 
 const GOAL_CHECK_UNAVAILABLE_TEXT =
   "Cairn could not queue the goal's judges, so nothing was checked. Tell the user.";
@@ -790,10 +800,18 @@ export const proposeGoalTool = (
 
 const decodeCheckArgs = toolArgumentsDecoder(GOAL_CHECK_TOOL, GoalCheckArgs);
 
-const checkRefusalText = (refused: GoalCheckRefused): string =>
-  refused.reason === "no_goal"
-    ? GOAL_CHECK_NO_GOAL_TEXT
-    : GOAL_CHECK_UNKNOWN_TEXT(refused.unknown, refused.known);
+const CHECK_REFUSAL_TEXT: Readonly<
+  Record<GoalCheckRefused["reason"], (refused: GoalCheckRefused) => string>
+> = {
+  no_goal: () => GOAL_CHECK_NO_GOAL_TEXT,
+  goal_paused: () => GOAL_CHECK_PAUSED_TEXT,
+  goal_cleared: () => GOAL_CHECK_CLEARED_TEXT,
+  unknown_criteria: (refused) =>
+    GOAL_CHECK_UNKNOWN_TEXT(refused.unknown, refused.known),
+};
+
+export const goalCheckRefusalText = (refused: GoalCheckRefused): string =>
+  CHECK_REFUSAL_TEXT[refused.reason](refused);
 
 const checked = async (
   checks: GoalChecks["Service"],
@@ -806,7 +824,7 @@ const checked = async (
       Effect.map((found) => Result.succeed(goalCheckText(found))),
       Effect.catchTags({
         GoalCheckRefused: (refused) =>
-          Effect.succeed(Result.fail(checkRefusalText(refused))),
+          Effect.succeed(Result.fail(goalCheckRefusalText(refused))),
         GoalsUnavailable: () =>
           Effect.succeed(Result.fail(GOAL_CHECK_UNAVAILABLE_TEXT)),
       })

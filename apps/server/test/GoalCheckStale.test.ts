@@ -2,10 +2,16 @@ import type { BoundGoal } from "@cairn/domain/aggregates/Goal";
 import { CriterionId, JudgeRunId } from "@cairn/domain/Ids";
 import type { CriterionSpec } from "@cairn/domain/Types";
 import { DisplayText } from "@cairn/domain/Types";
+import {
+  GOAL_CHECK_CLEARED_TEXT,
+  GOAL_CHECK_PAUSED_TEXT,
+  goalCheckRefusalText,
+} from "@cairn/harness/tools/GoalTools";
 import { describe, expect, it } from "@effect/vitest";
 import { DateTime, Duration, Option } from "effect";
 
 import {
+  inactiveGoalRefusal,
   isStillQueued,
   JUDGE_RUN_GRACE,
   MODEL_JUDGE_RUN_LIMIT,
@@ -55,6 +61,7 @@ const goalWith = (criterion: CriterionSpec): BoundGoal => ({
     },
   ],
   boundAt: QUEUED_AT,
+  status: "active",
 });
 
 const after = (duration: Duration.Duration) =>
@@ -79,5 +86,25 @@ describe("a judge run that never ended", () => {
         after(Duration.sum(modelLimit, Duration.seconds(1)))
       ),
     ]).toStrictEqual([true, false, true, false]);
+  });
+});
+
+const refusalOf = (status: BoundGoal["status"]) =>
+  Option.map(
+    inactiveGoalRefusal({ ...goalWith(build), status }),
+    goalCheckRefusalText
+  );
+
+describe("goal_check on a goal the user paused or cleared", () => {
+  it("refuses and says why, and checks an active goal", () => {
+    expect([
+      refusalOf("active"),
+      refusalOf("paused"),
+      refusalOf("cleared"),
+    ]).toStrictEqual([
+      Option.none(),
+      Option.some(GOAL_CHECK_PAUSED_TEXT),
+      Option.some(GOAL_CHECK_CLEARED_TEXT),
+    ]);
   });
 });

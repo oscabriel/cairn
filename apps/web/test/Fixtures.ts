@@ -9,7 +9,7 @@ import {
   ProjectId,
   ThreadId,
 } from "@cairn/domain/Ids";
-import { ModelSpec } from "@cairn/domain/Types";
+import { ModelSpec, NOTHING_SPENT } from "@cairn/domain/Types";
 import type { ApprovalPayload, Budget, Judge } from "@cairn/domain/Types";
 import type { GoalPanel } from "@cairn/domain/views/GoalPanelView";
 import type {
@@ -146,17 +146,34 @@ export const goalOf = (criteria: ReadonlyArray<CriterionRecord>) =>
       criteria,
       judgeRuns: [],
       boundAt: AT,
+      status: "active",
     },
     tally: {
       met: criteria.filter((shown) => shown.state === "met").length,
       notMet: criteria.filter((shown) => shown.state === "not_met").length,
       total: criteria.length,
     },
+    status: "active",
+    spentSinceBound: NOTHING_SPENT,
+    workedMillisSinceBound: 0,
+    work: {
+      spent: NOTHING_SPENT,
+      spentAtBinding: NOTHING_SPENT,
+      runningSince: Option.none(),
+    },
   });
 
 export const NO_GOAL = viewOf<GoalPanel>({
   goal: { _tag: "Unbound" },
   tally: { met: 0, notMet: 0, total: 0 },
+  status: "active",
+  spentSinceBound: NOTHING_SPENT,
+  workedMillisSinceBound: 0,
+  work: {
+    spent: NOTHING_SPENT,
+    spentAtBinding: NOTHING_SPENT,
+    runningSince: Option.none(),
+  },
 });
 
 export const NO_STEPS = viewOf<WorkflowSteps>({ workflows: [] });

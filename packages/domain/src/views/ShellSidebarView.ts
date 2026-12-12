@@ -334,7 +334,7 @@ export class ShellSidebarView extends Domain.View(
       GoalPanelView: () => BRAIN_KEY,
       ThreadVisit: () => BRAIN_KEY,
     },
-    version: 3,
+    version: 4,
     evolve: {
       ProjectAdded: (sidebar, event, { source }) =>
         shellSidebarOf({
@@ -453,9 +453,18 @@ export class ShellSidebarView extends Domain.View(
         withVisit(sidebar, source.id, event.at),
       ThreadMarkedUnread: (sidebar, event, { source }) =>
         withVisit(sidebar, source.id, event.visitedAt),
-      GoalPanelView: (sidebar, _event, { source, state }) =>
-        state === null || state.goal._tag !== "Bound"
-          ? sidebar
+      GoalPanelView: (sidebar, _event, { source, state }) => {
+        if (state === null || state.goal._tag !== "Bound") {
+          return sidebar;
+        }
+
+        return state.status === "cleared"
+          ? shellSidebarOf({
+              ...sidebar,
+              goals: sidebar.goals.filter(
+                (goal) => goal.threadId !== source.id
+              ),
+            })
           : shellSidebarOf({
               ...sidebar,
               goals: replaceOrAppend(
@@ -463,7 +472,8 @@ export class ShellSidebarView extends Domain.View(
                 (goal) => goal.threadId === source.id,
                 { threadId: source.id, tally: state.tally }
               ),
-            }),
+            });
+      },
     },
   },
   {

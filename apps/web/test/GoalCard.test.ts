@@ -70,6 +70,8 @@ describe("The goal card", () => {
           approval: proposal.approval,
         });
 
+        card.keepPending("goal");
+
         expect(
           Locator.all(
             card.root,

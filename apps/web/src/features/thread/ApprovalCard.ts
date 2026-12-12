@@ -15,6 +15,7 @@ import type {
   RichQuestion,
 } from "@cairn/domain/Types";
 import { Match, Option, Redacted, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -22,6 +23,7 @@ import { Button, buttonDefaults } from "../../kit/Button.ts";
 import type { ButtonVariant } from "../../kit/Button.ts";
 import { Card, RecordLines } from "../../kit/Card.ts";
 import { Chip } from "../../kit/Chip.ts";
+import { TYPE } from "../../kit/Classes.ts";
 import { fieldDefaults, TextField } from "../../kit/Field.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
@@ -37,6 +39,7 @@ import {
   spentText,
   titleOr,
 } from "../Describe.ts";
+import { replacedObjectiveOf } from "./GoalPanel.ts";
 import { LaunchPlanLines } from "./LaunchPlanLines.ts";
 import {
   RichQuestionList,
@@ -151,6 +154,15 @@ const ApprovalCardDef = Html.component({
   model: ApprovalCardModel,
   message: ApprovalCardMessage,
   events: ApprovalCardEvents,
+  queries: {
+    goal: {
+      query: CairnUi.GoalPanelView,
+      args: ({ props }) =>
+        props.approval.payload._tag === "goal_criteria"
+          ? { key: props.threadId }
+          : undefined,
+    },
+  },
 });
 
 const NO_DECIDER = { decider: Option.none() };
@@ -720,6 +732,20 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
       ],
       goal_criteria: (shown) => [
         h.p.children(shown.objective),
+        ...Option.match(
+          AsyncResult.isSuccess(h.queries.goal)
+            ? Option.flatMap(h.queries.goal.value.state, replacedObjectiveOf)
+            : Option.none(),
+          {
+            onNone: () => [],
+            onSome: (objective) => [
+              h.p
+                .attr("data-slot", "goal-replaces")
+                .class("text-tone-waiting", TYPE.small)
+                .children(`Accept replaces this thread's goal: ${objective}`),
+            ],
+          }
+        ),
         h.ul
           .attr("aria-label", "Criteria")
           .class("flex flex-col gap-(--space-1)")

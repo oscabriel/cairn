@@ -41,12 +41,19 @@ export const JudgeRunRecord = Schema.Struct({
 
 export type JudgeRunRecord = typeof JudgeRunRecord.Type;
 
+export const GoalStatus = Schema.Literals(["active", "paused", "cleared"]);
+
+export type GoalStatus = typeof GoalStatus.Type;
+
 export const BoundGoal = Schema.TaggedStruct("Bound", {
   origin: PeerOrigin,
   objective: DisplayText,
   criteria: Schema.Array(CriterionRecord),
   judgeRuns: Schema.Array(JudgeRunRecord),
   boundAt: Schema.DateTimeUtc,
+  status: GoalStatus.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("active" as const))
+  ),
 });
 
 export type BoundGoal = typeof BoundGoal.Type;
@@ -75,10 +82,22 @@ export class VerdictRecorded extends Domain.Event("VerdictRecorded", {
   verdict: Verdict,
 }) {}
 
+export class GoalPaused extends Domain.Event("GoalPaused", {}) {}
+
+export class GoalResumed extends Domain.Event("GoalResumed", {}) {}
+
+export class GoalCleared extends Domain.Event("GoalCleared", {}) {}
+
 export class GoalNotBound extends Domain.Rejection(
   "GoalNotBound",
   { threadId: ThreadId },
   { httpApiStatus: 404 }
+) {}
+
+export class GoalInactive extends Domain.Rejection(
+  "GoalInactive",
+  { threadId: ThreadId, status: Schema.Literals(["paused", "cleared"]) },
+  { httpApiStatus: 409 }
 ) {}
 
 export class NotUserJudged extends Domain.Rejection(
@@ -123,7 +142,7 @@ export class QueueJudgeRun extends Domain.Command("QueueJudgeRun", {
     criterionId: CriterionId,
   },
   events: [JudgeRunQueued],
-  rejects: [GoalNotBound, UnknownCriterion],
+  rejects: [GoalNotBound, GoalInactive, UnknownCriterion],
 }) {}
 
 export class RecordVerdict extends Domain.Command("RecordVerdict", {
@@ -141,7 +160,34 @@ export class MarkUserCriterion extends Domain.Command("MarkUserCriterion", {
     note: Note,
   },
   events: [VerdictRecorded],
-  rejects: [GoalNotBound, UnknownCriterion, NotUserJudged, Forbidden],
+  rejects: [
+    GoalNotBound,
+    GoalInactive,
+    UnknownCriterion,
+    NotUserJudged,
+    Forbidden,
+  ],
+}) {}
+
+export class PauseGoal extends Domain.Command("PauseGoal", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId },
+  events: [GoalPaused],
+  rejects: [GoalNotBound, GoalInactive, Forbidden],
+}) {}
+
+export class ResumeGoal extends Domain.Command("ResumeGoal", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId },
+  events: [GoalResumed],
+  rejects: [GoalNotBound, GoalInactive, Forbidden],
+}) {}
+
+export class ClearGoal extends Domain.Command("ClearGoal", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId },
+  events: [GoalCleared],
+  rejects: [GoalNotBound, Forbidden],
 }) {}
 
 export const criteriaProblem = (
@@ -173,6 +219,42 @@ const boundGoal = (
   threadId: ThreadId
 ): BoundGoal | GoalNotBound =>
   state._tag === "Bound" ? state : new GoalNotBound({ threadId });
+
+const activeGoal = (
+  state: GoalState,
+  threadId: ThreadId
+): BoundGoal | GoalNotBound | GoalInactive => {
+  const bound = boundGoal(state, threadId);
+
+  return bound._tag === "Bound" && bound.status !== "active"
+    ? new GoalInactive({ threadId, status: bound.status })
+    : bound;
+};
+
+const lifecycleGoal = Effect.fn("Goal.lifecycleGoal")(function* (
+  state: GoalState,
+  threadId: ThreadId
+) {
+  const bound = boundGoal(state, threadId);
+
+  if (bound._tag !== "Bound") {
+    return yield* bound;
+  }
+
+  yield* commandThreadFrom(bound.origin);
+
+  return bound;
+});
+
+const supersedeQueued = (
+  runs: ReadonlyArray<JudgeRunRecord>
+): ReadonlyArray<JudgeRunRecord> =>
+  runs.map((run) =>
+    run.status === "queued" ? { ...run, status: "superseded" as const } : run
+  );
+
+const withStatus = (state: GoalState, status: GoalStatus): GoalState =>
+  state._tag === "Bound" ? { ...state, status } : state;
 
 const criterionOf = (
   goal: BoundGoal,
@@ -222,7 +304,15 @@ export class Goal extends Domain.Aggregate(
         goal._tag === "Unbound" ||
         hasUniqueCriteria(goal.criteria.map((criterion) => criterion.spec)),
     },
-    commands: [BindGoal, QueueJudgeRun, RecordVerdict, MarkUserCriterion],
+    commands: [
+      BindGoal,
+      QueueJudgeRun,
+      RecordVerdict,
+      MarkUserCriterion,
+      PauseGoal,
+      ResumeGoal,
+      ClearGoal,
+    ],
     keyOf: (command) => command.threadId,
     decide: {
       BindGoal: (_, command) => {
@@ -235,7 +325,7 @@ export class Goal extends Domain.Aggregate(
         return bound._tag === "GoalBound" ? [bound] : bound;
       },
       QueueJudgeRun: (goal, command) => {
-        const bound = boundGoal(goal, command.threadId);
+        const bound = activeGoal(goal, command.threadId);
 
         if (bound._tag !== "Bound") {
           return bound;
@@ -279,7 +369,8 @@ export class Goal extends Domain.Aggregate(
           });
         }
 
-        return isSupersededRun(bound, command.verdict.judgeRunId)
+        return bound.status === "cleared" ||
+          isSupersededRun(bound, command.verdict.judgeRunId)
           ? []
           : [verdictRecorded(command.criterionId, command.verdict)];
       },
@@ -292,6 +383,13 @@ export class Goal extends Domain.Aggregate(
           }
 
           yield* commandThreadFrom(bound.origin);
+
+          if (bound.status === "cleared") {
+            return yield* new GoalInactive({
+              threadId: command.threadId,
+              status: "cleared",
+            });
+          }
 
           const criterion = criterionOf(bound, command.criterionId);
 
@@ -320,6 +418,35 @@ export class Goal extends Domain.Aggregate(
             : yield* new NotUserJudged({ criterionId: command.criterionId });
         }
       ),
+      PauseGoal: Effect.fn("Goal.PauseGoal")(function* (goal, command) {
+        const bound = yield* lifecycleGoal(goal, command.threadId);
+
+        if (bound.status === "cleared") {
+          return yield* new GoalInactive({
+            threadId: command.threadId,
+            status: "cleared",
+          });
+        }
+
+        return bound.status === "paused" ? [] : [new GoalPaused()];
+      }),
+      ResumeGoal: Effect.fn("Goal.ResumeGoal")(function* (goal, command) {
+        const bound = yield* lifecycleGoal(goal, command.threadId);
+
+        if (bound.status === "cleared") {
+          return yield* new GoalInactive({
+            threadId: command.threadId,
+            status: "cleared",
+          });
+        }
+
+        return bound.status === "active" ? [] : [new GoalResumed()];
+      }),
+      ClearGoal: Effect.fn("Goal.ClearGoal")(function* (goal, command) {
+        const bound = yield* lifecycleGoal(goal, command.threadId);
+
+        return bound.status === "cleared" ? [] : [new GoalCleared()];
+      }),
     },
     evolve: {
       GoalBound: (_, event, envelope) => ({
@@ -334,6 +461,7 @@ export class Goal extends Domain.Aggregate(
         })),
         judgeRuns: [],
         boundAt: envelope.at,
+        status: "active" as const,
       }),
       JudgeRunQueued: (goal, event, envelope) =>
         goal._tag === "Bound"
@@ -383,10 +511,20 @@ export class Goal extends Domain.Aggregate(
           ),
         };
       },
+      GoalPaused: (goal) => withStatus(goal, "paused"),
+      GoalResumed: (goal) => withStatus(goal, "active"),
+      GoalCleared: (goal) =>
+        goal._tag === "Bound"
+          ? {
+              ...goal,
+              status: "cleared" as const,
+              judgeRuns: supersedeQueued(goal.judgeRuns),
+            }
+          : goal,
     },
   },
   {
     description:
-      "A goal thread's objective and criteria, each with the judge that decides it, its latest verdict and its judge runs.",
+      "A goal thread's objective and criteria, each with the judge that decides it, its latest verdict and its judge runs, and whether the goal is active, paused or cleared. A paused or cleared goal queues no judge run; clearing keeps the record, drops the runs still queued and lets a new goal be bound.",
   }
 ) {}

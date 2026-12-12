@@ -91,6 +91,10 @@ import {
   SubagentsUnavailable,
   SubagentTools,
 } from "../src/tools/SubagentTools.ts";
+import {
+  THREAD_READ_TOOLS_EXTENSION,
+  ThreadReadTools,
+} from "../src/tools/ThreadReadTools.ts";
 import { TranscriptHub } from "../src/transcript/TranscriptHub.ts";
 import { TranscriptStream } from "../src/transcript/TranscriptStream.ts";
 
@@ -370,6 +374,16 @@ export const unregisteredGoalTools = Layer.succeed(
   })
 );
 
+export const unregisteredThreadReadTools = Layer.succeed(
+  ThreadReadTools,
+  ThreadReadTools.of({
+    extension: defineExtension({
+      name: THREAD_READ_TOOLS_EXTENSION,
+      tools: [],
+    }),
+  })
+);
+
 const acceptingRegistrar = Layer.succeed(
   HtmlRenderRegistrar,
   HtmlRenderRegistrar.of({ register: () => Effect.void })
@@ -428,7 +442,8 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
       ),
     unregisteredScheduleTools,
     options.secretTools ?? unregisteredSecretTools,
-    options.goalTools ?? unregisteredGoalTools
+    options.goalTools ?? unregisteredGoalTools,
+    unregisteredThreadReadTools
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(

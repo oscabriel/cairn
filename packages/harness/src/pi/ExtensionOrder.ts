@@ -9,6 +9,7 @@ export const ExtensionKey = Schema.Literals([
   "secretTools",
   "goalTools",
   "planTools",
+  "threadRead",
   "approvalGate",
   "codemode",
   "executorTools",

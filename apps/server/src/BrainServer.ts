@@ -33,6 +33,7 @@ import { HtmlRenderTools } from "@cairn/harness/tools/HtmlRenderTools";
 import { ScheduleTools } from "@cairn/harness/tools/ScheduleTools";
 import { SecretTools } from "@cairn/harness/tools/SecretTools";
 import { SubagentTools } from "@cairn/harness/tools/SubagentTools";
+import { ThreadReadTools } from "@cairn/harness/tools/ThreadReadTools";
 import { TranscriptHub } from "@cairn/harness/transcript/TranscriptHub";
 import { TranscriptStream } from "@cairn/harness/transcript/TranscriptStream";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
@@ -94,6 +95,7 @@ import {
   rebindThreadRoles,
   SubagentOperationsLive,
 } from "./rim/SubagentOperationsLive.ts";
+import { ThreadReaderLive } from "./rim/ThreadReaderLive.ts";
 import { ThreadSearch } from "./rim/ThreadSearch.ts";
 import {
   WorkflowGatePortLive,
@@ -298,6 +300,7 @@ const harnessLayer = (options: BrainServerOptions) => {
     subagents,
     ScheduleTools.layerNoDeps.pipe(Layer.provide(ScheduleOperationsLive)),
     SecretTools.layerNoDeps.pipe(Layer.provide(SecretFilesLive)),
+    ThreadReadTools.layerNoDeps.pipe(Layer.provide(ThreadReaderLive)),
     GoalTools.layerNoDeps.pipe(
       Layer.provide(Layer.merge(goals, GoalChecksLive))
     )

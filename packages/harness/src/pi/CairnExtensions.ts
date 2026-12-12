@@ -11,6 +11,7 @@ import { planToolsExtension } from "../tools/PlanTools.ts";
 import { ScheduleTools } from "../tools/ScheduleTools.ts";
 import { SecretTools } from "../tools/SecretTools.ts";
 import { SubagentTools } from "../tools/SubagentTools.ts";
+import { ThreadReadTools } from "../tools/ThreadReadTools.ts";
 import { HarnessExtensions } from "./ExtensionOrder.ts";
 import type { OrderedExtension } from "./ExtensionOrder.ts";
 
@@ -24,6 +25,7 @@ export const cairnExtensions = (extra: ReadonlyArray<OrderedExtension> = []) =>
       const schedules = yield* ScheduleTools;
       const secrets = yield* SecretTools;
       const goals = yield* GoalTools;
+      const threadReads = yield* ThreadReadTools;
       const gate = yield* ApprovalGate;
       const codemode = yield* Codemode;
       const context = yield* contextExtension;
@@ -38,6 +40,7 @@ export const cairnExtensions = (extra: ReadonlyArray<OrderedExtension> = []) =>
           { key: "secretTools", extension: secrets.extension },
           { key: "goalTools", extension: goals.extension },
           { key: "planTools", extension: planToolsExtension },
+          { key: "threadRead", extension: threadReads.extension },
           { key: "approvalGate", extension: gate.extension },
           { key: "codemode", extension: codemode.extension },
           { key: "context", extension: context },

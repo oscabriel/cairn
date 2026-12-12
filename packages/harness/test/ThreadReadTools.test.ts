@@ -1,0 +1,563 @@
+import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { ModelSpec, Title } from "@cairn/domain/Types";
+import type { ThreadRole } from "@cairn/domain/Types";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
+import type { FauxProviderHandle } from "@earendil-works/pi-ai";
+import {
+  createRegistry,
+  Harness,
+  MemoryStorage,
+} from "@earendil-works/pi-durable";
+import type {
+  Conversation,
+  Extension,
+  JsonObject,
+} from "@earendil-works/pi-durable";
+import { assert, describe, it } from "@effect/vitest";
+import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
+
+import { hiddenToolsOf } from "../src/pi/PiHarness.ts";
+import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
+import {
+  THREAD_LIST_TOOL,
+  THREAD_READ_REFUSED_TEXT,
+  THREAD_READ_TOOL,
+  THREAD_READ_TOOLS,
+  THREAD_SEARCH_TOOL,
+  ThreadReader,
+  ThreadReadTools,
+} from "../src/tools/ThreadReadTools.ts";
+import type {
+  ListedThread,
+  ThreadListRequest,
+  ThreadReadRequest,
+  ThreadSearchRequest,
+} from "../src/tools/ThreadReadTools.ts";
+import {
+  pageOf,
+  THREAD_READ_BUDGET,
+  THREAD_READ_MAX_ITEM_CHARS,
+} from "../src/transcript/ThreadPages.ts";
+import type { PageRequest } from "../src/transcript/ThreadPages.ts";
+import {
+  runTurn,
+  specOf,
+  startKit,
+  textTurn,
+  thread,
+  toolTurn,
+} from "./PiTestKit.ts";
+
+const CALLER = ThreadId.make("thread-reading");
+
+const EARLIER = ThreadId.make("thread-earlier");
+
+const PROJECT = ProjectId.make("project-reading");
+
+const AT = DateTime.makeUnsafe("2026-12-12T09:00:00Z");
+
+const earlierThread: ListedThread = {
+  threadId: EARLIER,
+  title: Option.some(Title.make("Earlier work")),
+  place: "earlier_project_thread",
+  parentThreadId: Option.none(),
+  activity: "idle",
+  archived: false,
+  model: Option.some(ModelSpec.make("faux/faux-1")),
+  lastActivityAt: AT,
+  isCaller: false,
+};
+
+const request = (overrides: Partial<PageRequest> = {}): PageRequest => ({
+  view: "messages",
+  before: Option.none(),
+  after: Option.none(),
+  item: Option.none(),
+  textOffset: 0,
+  limit: 10,
+  maxCharsPerItem: 500,
+  budget: THREAD_READ_BUDGET,
+  ...overrides,
+});
+
+interface Calls {
+  readonly list: ReadonlyArray<ThreadListRequest>;
+  readonly read: ReadonlyArray<ThreadReadRequest>;
+  readonly search: ReadonlyArray<ThreadSearchRequest>;
+}
+
+interface Rig {
+  readonly calls: Ref.Ref<Calls>;
+  readonly extension: Extension;
+  readonly faux: FauxProviderHandle;
+  readonly harness: Harness;
+}
+
+const rig = Effect.gen(function* () {
+  const calls = yield* Ref.make<Calls>({ list: [], read: [], search: [] });
+  const reader = Layer.succeed(
+    ThreadReader,
+    ThreadReader.of({
+      list: (listRequest) =>
+        Effect.as(
+          Ref.update(calls, (all) => ({
+            ...all,
+            list: [...all.list, listRequest],
+          })),
+          {
+            projectId: PROJECT,
+            projectTitle: Option.some(Title.make("Reading")),
+            threads: [earlierThread],
+            cursor: listRequest.cursor,
+            total: 1,
+          }
+        ),
+      read: (readRequest) =>
+        Effect.as(
+          Ref.update(calls, (all) => ({
+            ...all,
+            read: [...all.read, readRequest],
+          })),
+          {
+            thread: earlierThread,
+            page: {
+              view: readRequest.page.view,
+              total: 3,
+              items: [
+                {
+                  position: 7,
+                  label: "assistant",
+                  text: "x".repeat(500),
+                  start: 0,
+                  end: 500,
+                  length: 1200,
+                },
+              ],
+              earlier: Option.some(7),
+              later: Option.none(),
+              missingItem: Option.none(),
+            },
+          }
+        ),
+      search: (searchRequest) =>
+        Effect.as(
+          Ref.update(calls, (all) => ({
+            ...all,
+            search: [...all.search, searchRequest],
+          })),
+          { hits: [], more: false, partial: false }
+        ),
+    })
+  );
+  const services = yield* Layer.build(
+    ThreadReadTools.layerNoDeps.pipe(Layer.provide(reader))
+  );
+  const { extension } = Context.get(services, ThreadReadTools);
+  const faux = fauxProvider();
+  const harness = yield* Effect.acquireRelease(
+    Effect.promise(async () => {
+      const models = createModels();
+      const registry = createRegistry();
+
+      models.setProvider(faux.provider);
+      registry.install(extension);
+
+      const opened = await Harness.open(
+        new MemoryStorage(),
+        { models, registry },
+        BACKGROUND_CONTEXT
+      );
+
+      opened.resume();
+
+      return opened;
+    }),
+    (opened) =>
+      Effect.promise(async () => {
+        await opened.close(BACKGROUND_CONTEXT);
+      })
+  );
+
+  return { calls, extension, faux, harness } satisfies Rig;
+});
+
+const openThread = (opened: Rig, role: ThreadRole | null) =>
+  Effect.promise(async () => {
+    const model = opened.faux.getModel();
+
+    return await opened.harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: { model: { provider: model.provider, modelId: model.id } },
+        init: async (tx, conversationId) => {
+          const doc = await tx.doc(ThreadDoc, conversationId);
+
+          doc.threadId = CALLER;
+          doc.role = role;
+        },
+      },
+      BACKGROUND_CONTEXT
+    );
+  });
+
+interface Seen {
+  readonly text: string;
+  readonly isError: boolean;
+}
+
+const resultOf = (conversation: Conversation) =>
+  Effect.promise(async () => {
+    const view = await conversation.context(BACKGROUND_CONTEXT);
+
+    return view.entries
+      .flatMap((entry) => entry.model ?? [])
+      .flatMap((message): ReadonlyArray<Seen> =>
+        message.role === "toolResult"
+          ? [
+              {
+                text: message.content
+                  .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                  .join("\n"),
+                isError: message.isError,
+              },
+            ]
+          : []
+      );
+  });
+
+const callTool = Effect.fnUntraced(function* (
+  opened: Rig,
+  role: ThreadRole | null,
+  name: string,
+  args: JsonObject
+) {
+  const conversation = yield* openThread(opened, role);
+
+  opened.faux.setResponses([
+    fauxAssistantMessage([fauxToolCall(name, args, { id: "call_0" })], {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage([fauxText("done")]),
+  ]);
+  yield* Effect.promise(async () => {
+    await conversation.submit(
+      { type: "input", content: "go" },
+      BACKGROUND_CONTEXT
+    );
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  });
+
+  const [seen] = yield* resultOf(conversation);
+
+  assert.isDefined(seen);
+
+  return seen ?? { text: "", isError: true };
+});
+
+describe("the thread reading tools", () => {
+  it.effect(
+    "registers thread_list, thread_read and thread_search as replay-safe and hides them from a judge only",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* rig;
+        const tools = opened.extension.tools ?? [];
+
+        assert.deepStrictEqual(
+          tools.map((tool) => tool.name),
+          [THREAD_LIST_TOOL, THREAD_READ_TOOL, THREAD_SEARCH_TOOL]
+        );
+        assert.isTrue(tools.every((tool) => tool.replay === "safe"));
+        assert.deepStrictEqual(
+          (
+            [
+              "project",
+              "scratch",
+              "subagent",
+              "workflow_node",
+              "judge",
+            ] as const
+          ).map((role) =>
+            THREAD_READ_TOOLS.some((name) => hiddenToolsOf(role).includes(name))
+          ),
+          [false, false, false, false, true]
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("refuses a judge without reading anything", () =>
+    Effect.gen(function* () {
+      const opened = yield* rig;
+      const seen = yield* callTool(opened, "judge", THREAD_READ_TOOL, {
+        thread_id: EARLIER,
+      });
+
+      assert.isTrue(seen.isError);
+      assert.strictEqual(seen.text, THREAD_READ_REFUSED_TEXT(THREAD_READ_TOOL));
+      assert.deepStrictEqual(yield* Ref.get(opened.calls), {
+        list: [],
+        read: [],
+        search: [],
+      });
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "decodes thread_read's arguments, clamps its limits and says how to read on past a cut",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* rig;
+        const seen = yield* callTool(opened, "subagent", THREAD_READ_TOOL, {
+          thread_id: `  ${EARLIER} `,
+          view: "activity",
+          before_position: 12,
+          limit: 500,
+          max_chars_per_item: 90_000,
+        });
+        const [sent] = (yield* Ref.get(opened.calls)).read;
+
+        assert.isFalse(seen.isError);
+        assert.deepStrictEqual(
+          sent === undefined
+            ? null
+            : {
+                caller: sent.callerThreadId,
+                threadId: sent.threadId,
+                view: sent.page.view,
+                before: sent.page.before,
+                after: sent.page.after,
+                limit: sent.page.limit,
+                maxChars: sent.page.maxCharsPerItem,
+                budget: sent.page.budget,
+              },
+          {
+            caller: CALLER,
+            threadId: EARLIER,
+            view: "activity",
+            before: Option.some(12),
+            after: Option.none(),
+            limit: 100,
+            maxChars: THREAD_READ_MAX_ITEM_CHARS,
+            budget: THREAD_READ_BUDGET,
+          }
+        );
+        assert.include(
+          seen.text,
+          `[Earlier work](cairn-thread://v1/${EARLIER})`
+        );
+        assert.include(
+          seen.text,
+          `[cut at 500 of 1200 characters: read on with thread_id ${EARLIER}, item_position 7, text_offset 500]`
+        );
+        assert.include(
+          seen.text,
+          `Earlier items: thread_id ${EARLIER}, before_position 7.`
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "refuses arguments that do not decode before asking the reader",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* rig;
+        const shortQuery = yield* callTool(
+          opened,
+          "project",
+          THREAD_SEARCH_TOOL,
+          { query: " a " }
+        );
+        const badView = yield* callTool(opened, "project", THREAD_READ_TOOL, {
+          thread_id: EARLIER,
+          view: "everything",
+        });
+        const badStart = yield* callTool(opened, "project", THREAD_READ_TOOL, {
+          thread_id: EARLIER,
+          after_position: -2,
+        });
+        const listed = yield* callTool(opened, "scratch", THREAD_LIST_TOOL, {});
+
+        assert.deepStrictEqual(
+          [shortQuery, badView, badStart].map((seen) => [
+            seen.isError,
+            /thread_(?:search|read)/u.test(seen.text),
+          ]),
+          [
+            [true, true],
+            [true, true],
+            [true, true],
+          ]
+        );
+        assert.isFalse(listed.isError);
+        assert.include(listed.text, "Threads 1 to 1 of 1");
+        assert.include(listed.text, "earlier project thread");
+
+        const calls = yield* Ref.get(opened.calls);
+
+        assert.deepStrictEqual(
+          [calls.read.length, calls.search.length, calls.list.length],
+          [0, 0, 1]
+        );
+        assert.deepStrictEqual(
+          calls.list.map((sent) => [
+            sent.includeSubagents,
+            sent.cursor,
+            sent.limit,
+          ]),
+          [[true, 0, 10]]
+        );
+      }).pipe(Effect.scoped)
+  );
+});
+
+describe("paging a thread's transcript", () => {
+  it.effect(
+    "pages newest first with stable positions, reads from the start, shows tool calls only in the activity view and reads a cut item on",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_pages");
+        const long = `Beans ${"and more beans ".repeat(60)}end.`;
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses([
+          toolTurn([["read_file", { path: "garden/beans.md" }]]),
+          textTurn(long),
+          textTurn("Second answer."),
+          textTurn("Third answer."),
+        ]);
+        yield* runTurn(pi, threadId, "req_1", "First question?");
+        yield* runTurn(pi, threadId, "req_2", "Second question?");
+
+        const entries = yield* runTurn(
+          pi,
+          threadId,
+          "req_3",
+          "Third question?"
+        );
+        const newest = pageOf(entries, request({ limit: 2 }));
+        const older = pageOf(
+          entries,
+          request({
+            limit: 2,
+            before: Option.some(newest.items[0]?.position ?? 0),
+          })
+        );
+        const again = pageOf(entries, request({ limit: 2 }));
+        const fromStart = pageOf(
+          entries,
+          request({ limit: 2, after: Option.some(-1) })
+        );
+        const activity = pageOf(entries, request({ view: "activity" }));
+        const [, longItem] = fromStart.items;
+        const rest = pageOf(
+          entries,
+          request({
+            item: Option.some(longItem?.position ?? 0),
+            textOffset: longItem?.end ?? 0,
+          })
+        );
+
+        assert.deepStrictEqual(
+          newest.items.map((item) => [item.label, item.text]),
+          [
+            ["user", "Third question?"],
+            ["assistant", "Third answer."],
+          ]
+        );
+        assert.deepStrictEqual(
+          again.items.map((item) => item.position),
+          newest.items.map((item) => item.position)
+        );
+        assert.deepStrictEqual(
+          older.items.map((item) => item.text),
+          ["Second question?", "Second answer."]
+        );
+        assert.deepStrictEqual(
+          Option.getOrNull(newest.earlier),
+          newest.items[0]?.position ?? null
+        );
+        assert.isTrue(Option.isNone(newest.later));
+        assert.strictEqual(newest.total, 6);
+        assert.deepStrictEqual(
+          fromStart.items.map((item) => [item.label, item.end, item.length]),
+          [
+            ["user", 15, 15],
+            ["assistant", 500, long.length],
+          ]
+        );
+        assert.deepStrictEqual(
+          Option.getOrNull(fromStart.later),
+          longItem?.position ?? null
+        );
+        assert.deepStrictEqual(
+          rest.items.map((item) => [item.start, item.text]),
+          [[500, long.slice(500)]]
+        );
+        assert.isTrue(
+          activity.items.some((item) =>
+            item.text.includes('→ read_file {"path":"garden/beans.md"}')
+          )
+        );
+        assert.isTrue(
+          activity.items.some((item) =>
+            item.label.startsWith("tool result: read_file")
+          )
+        );
+        assert.isFalse(
+          [...newest.items, ...older.items, ...fromStart.items].some((item) =>
+            item.text.includes("→ read")
+          )
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "keeps a page within its character budget, dropping the oldest items first",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_budget");
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses(
+          Array.from({ length: 4 }, (_, index) =>
+            textTurn(`${String(index)}${"y".repeat(9000)}`)
+          )
+        );
+
+        let entries = yield* runTurn(pi, threadId, "req_0", "Go 0");
+
+        for (const index of [1, 2, 3]) {
+          entries = yield* runTurn(
+            pi,
+            threadId,
+            `req_${String(index)}`,
+            `Go ${String(index)}`
+          );
+        }
+
+        const page = pageOf(
+          entries,
+          request({ limit: 100, maxCharsPerItem: THREAD_READ_MAX_ITEM_CHARS })
+        );
+        const shown = page.items.reduce(
+          (sum, item) => sum + item.text.length,
+          0
+        );
+
+        assert.isAtMost(shown, THREAD_READ_BUDGET);
+        assert.isBelow(page.items.length, page.total);
+        assert.deepStrictEqual(page.items.at(-1)?.text.slice(0, 1), "3");
+        assert.isTrue(Option.isSome(page.earlier));
+      }).pipe(Effect.scoped)
+  );
+});

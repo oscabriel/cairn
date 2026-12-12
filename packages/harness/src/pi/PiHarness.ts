@@ -121,6 +121,7 @@ import type { BackgroundStopOutcome } from "../tools/BackgroundCommands.ts";
 import { verdictNoteText } from "../tools/GoalTools.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
+import { THREAD_READ_TOOLS } from "../tools/ThreadReadTools.ts";
 import {
   acceptedResultOf,
   freshRequest,
@@ -556,7 +557,7 @@ const HIDDEN_TOOLS: Readonly<Record<ThreadRole, ReadonlyArray<string>>> = {
   scratch: [...DELEGATED_TOOLS, ...SCHEDULE_TOOLS, ...GOAL_TOOLS],
   subagent: DELEGATING_TOOLS,
   workflow_node: DELEGATING_TOOLS,
-  judge: [...SUBAGENT_TOOLS, REQUEST_SECRET_TOOL],
+  judge: [...SUBAGENT_TOOLS, REQUEST_SECRET_TOOL, ...THREAD_READ_TOOLS],
 };
 
 const ROLE_HIDDEN_TOOLS: ReadonlySet<string> = new Set(

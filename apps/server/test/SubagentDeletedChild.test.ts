@@ -249,6 +249,7 @@ describe("a deleted subagent", () => {
             mode: "follow_up",
             freshContext: false,
             model: Option.none(),
+            outputSchema: Option.none(),
           })
         );
         const inspected = yield* Effect.exit(

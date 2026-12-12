@@ -14,10 +14,17 @@ import { ProjectId, RunId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { BriefText, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import { ROLE_SECTION } from "@cairn/harness/context/RolePrompt";
+import { durable } from "@cairn/harness/pi/Durable";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { SubagentOperations } from "@cairn/harness/tools/SubagentTools";
 import type { SendToSubagentRequest } from "@cairn/harness/tools/SubagentTools";
+import {
+  freshRequest,
+  readResultRequest,
+  writeResultRequest,
+} from "@cairn/harness/tools/TypedResult";
+import type { ResultRequest } from "@cairn/harness/tools/TypedResult";
 import {
   createModels,
   fauxAssistantMessage,
@@ -36,6 +43,7 @@ import {
   Option,
   Predicate,
 } from "effect";
+import type { Schema } from "effect";
 
 import { brainServer } from "../src/BrainServer.ts";
 import { DomainAccess } from "../src/model/DomainAccess.ts";
@@ -281,6 +289,7 @@ const sendRequest = (
   mode: "follow_up",
   freshContext: false,
   model: Option.none(),
+  outputSchema: Option.none(),
   ...overrides,
 });
 
@@ -363,6 +372,145 @@ describe("a replayed subagent_send", () => {
           sent: deliveryOf(sent),
           replayed: deliveryOf(replayed),
         }).toStrictEqual({ sent: "started", replayed: "started" });
+      }).pipe(Effect.scoped),
+    REPLAY_LIMIT
+  );
+});
+
+const COUNT_SCHEMA: Schema.JsonObject = {
+  type: "object",
+  properties: { count: { type: "integer" } },
+  required: ["count"],
+};
+
+const OTHER_SCHEMA: Schema.JsonObject = {
+  type: "object",
+  properties: { answer: { type: "string" } },
+  required: ["answer"],
+};
+
+const OWED: ResultRequest = {
+  schema: Option.some(OTHER_SCHEMA),
+  calls: 1,
+  nudgeCounted: false,
+  accepted: false,
+};
+
+const requestOf = (world: World) =>
+  durable(
+    "read-result-request",
+    async (context) =>
+      await readResultRequest(world.pi.harness, CHILD, context)
+  );
+
+const setRequest = (world: World, request: ResultRequest) =>
+  durable("write-result-request", async (context) => {
+    await world.pi.harness.commit(
+      async (tx) => await writeResultRequest(tx, CHILD, request),
+      context
+    );
+  });
+
+const refusalOf = <A, E>(exit: Exit.Exit<A, E>): string =>
+  Exit.match(exit, {
+    onSuccess: () => "sent",
+    onFailure: (cause) => {
+      const failure = cause.reasons.find((reason) => reason._tag === "Fail");
+
+      return Predicate.isObject(failure) &&
+        "error" in failure &&
+        Predicate.isObject(failure.error) &&
+        "reason" in failure.error
+        ? String(failure.error.reason)
+        : "no reason";
+    },
+  });
+
+describe("output_schema on a subagent_send", () => {
+  it.live(
+    "asks the run a send starts for a typed result, and a send without one leaves the next run owing none",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* childWorld();
+        const typedRun = held();
+
+        yield* setRequest(world, OWED);
+        yield* childAnswers(world, [typedRun.response]);
+        yield* world.ops.send(
+          sendRequest("typed", { outputSchema: Option.some(COUNT_SCHEMA) })
+        );
+        yield* typedRun.started;
+        yield* activityIs(world, CHILD, true);
+
+        const asked = yield* requestOf(world);
+
+        yield* typedRun.release;
+        yield* activityIs(world, CHILD, false);
+        yield* world.pi.waitForIdle(CHILD);
+        yield* world.ops.send(sendRequest("untyped", {}));
+
+        const cleared = yield* requestOf(world);
+
+        yield* activityIs(world, CHILD, false);
+
+        expect({ asked, cleared: cleared.schema }).toStrictEqual({
+          asked: freshRequest(Option.some(COUNT_SCHEMA)),
+          cleared: Option.none(),
+        });
+      }).pipe(Effect.scoped),
+    REPLAY_LIMIT
+  );
+
+  it.live(
+    "keeps what a working run owes through a steer and a follow-up, and takes a new schema only with a restart",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* childWorld();
+        const working = held();
+
+        yield* childAnswers(world, [working.response]);
+        yield* world.ops.send(sendRequest("first", {}));
+        yield* working.started;
+        yield* activityIs(world, CHILD, true);
+        yield* setRequest(world, OWED);
+
+        const steered = yield* Effect.exit(
+          world.ops.send(sendRequest("steer", { mode: "steer" }))
+        );
+        const queued = yield* Effect.exit(
+          world.ops.send(sendRequest("queued", {}))
+        );
+        const typed = yield* Effect.exit(
+          world.ops.send(
+            sendRequest("typed", { outputSchema: Option.some(COUNT_SCHEMA) })
+          )
+        );
+        const typedSteer = yield* Effect.exit(
+          world.ops.send(
+            sendRequest("typed-steer", {
+              mode: "steer",
+              outputSchema: Option.some(COUNT_SCHEMA),
+            })
+          )
+        );
+        const kept = yield* requestOf(world);
+
+        yield* working.release;
+        yield* activityIs(world, CHILD, false);
+
+        expect({
+          steered: deliveryOf(steered),
+          queued: deliveryOf(queued),
+          typed: refusalOf(typed),
+          typedSteer: refusalOf(typedSteer),
+          kept,
+        }).toStrictEqual({
+          steered: "steered",
+          queued: "queued",
+          typed: "output_schema",
+          typedSteer: "output_schema",
+          kept: OWED,
+        });
       }).pipe(Effect.scoped),
     REPLAY_LIMIT
   );

@@ -126,6 +126,7 @@ const settlement = (childThreadId: ThreadId): HarnessNote => ({
   workspace: Option.none(),
   summary: Option.none(),
   result: Option.none(),
+  resultMissing: false,
   errorDetail: Option.none(),
   wakesPaused: false,
   parentStop: Option.none(),

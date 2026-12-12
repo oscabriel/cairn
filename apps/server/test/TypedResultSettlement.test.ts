@@ -10,7 +10,10 @@ import {
 } from "@cairn/domain/SubagentTools";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import { ROLE_SECTION } from "@cairn/harness/context/RolePrompt";
-import { NUDGE_TEXT } from "@cairn/harness/tools/TypedResult";
+import {
+  NUDGE_TEXT,
+  RESULT_MISSING_TEXT,
+} from "@cairn/harness/tools/TypedResult";
 import { NOTE_ENTRY_KIND } from "@cairn/harness/transcript/TranscriptProjection";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type {
@@ -438,6 +441,37 @@ describe("typed result settlements", () => {
           settlements: [Option.some({ value: COUNTED, divergence: "None" })],
           childNudges: 1,
           replies: [STARTED, WOKEN],
+        });
+      }).pipe(Effect.scoped),
+    TYPED_LIMIT
+  );
+
+  it.live(
+    "a child that ignores its nudge settles with a line saying the result is missing",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* delegate({
+          name: "missing-result",
+          schema: true,
+          child: () => textTurn("There are two files."),
+          readStatus: true,
+        });
+        const [settlement] = outcome.settlements;
+
+        expect({
+          settlements: outcome.settlements.length,
+          result: settlement?.result,
+          noteSaysMissing: settlement?.text.includes(RESULT_MISSING_TEXT),
+          statusSaysMissing: outcome.status.some((text) =>
+            text.includes(RESULT_MISSING_TEXT)
+          ),
+          childNudges: outcome.childNudges,
+        }).toStrictEqual({
+          settlements: 1,
+          result: Option.none(),
+          noteSaysMissing: true,
+          statusSaysMissing: true,
+          childNudges: 1,
         });
       }).pipe(Effect.scoped),
     TYPED_LIMIT

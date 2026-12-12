@@ -281,7 +281,12 @@ describe("delegation results", () => {
     );
     assert.include(
       inspectionText(
-        { subagent: SUMMARY, output: Option.none(), result: Option.none() },
+        {
+          subagent: SUMMARY,
+          output: Option.none(),
+          result: Option.none(),
+          resultMissing: false,
+        },
         true
       ),
       `\n  Link: ${LINK}`

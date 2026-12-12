@@ -300,6 +300,7 @@ const sendAsParent = (
     mode,
     freshContext: false,
     model: Option.none(),
+    outputSchema: Option.none(),
   });
 
 const submitTo = (

@@ -1,5 +1,6 @@
 import { ThreadId } from "@cairn/domain/Ids";
 import {
+  SUBAGENT_SEND_TOOL,
   SUBAGENT_SPAWN_TOOL,
   SUBMIT_RESULT_TOOL,
   submitResultOfDetails,
@@ -32,7 +33,15 @@ import type {
   Extension,
 } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Context, Effect, Layer, Option, Predicate, Ref } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Ref,
+} from "effect";
 import type { Schema } from "effect";
 
 import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
@@ -41,7 +50,10 @@ import {
   SubagentsUnavailable,
   SubagentTools,
 } from "../src/tools/SubagentTools.ts";
-import type { SpawnSubagentRequest } from "../src/tools/SubagentTools.ts";
+import type {
+  SendToSubagentRequest,
+  SpawnSubagentRequest,
+} from "../src/tools/SubagentTools.ts";
 import {
   acceptedResultOf,
   freshRequest,
@@ -50,6 +62,7 @@ import {
   resultSchemaProblem,
   writeResultRequest,
 } from "../src/tools/TypedResult.ts";
+import type { ResultRequest } from "../src/tools/TypedResult.ts";
 import { recorder } from "./PiTestKit.ts";
 import { testLimit } from "./TestKit.ts";
 
@@ -75,29 +88,77 @@ const unavailable = Effect.fail(
   new SubagentsUnavailable({
     operation: "list",
     retryable: false,
-    cause: "this fake only spawns",
+    cause: "this fake only spawns and sends",
   })
 );
 
+const refusal = new SubagentsUnavailable({
+  operation: "send",
+  retryable: false,
+  cause: "this fake refuses",
+});
+
+interface SentSeen {
+  readonly request: SendToSubagentRequest;
+  readonly asked: ResultRequest;
+}
+
+interface Calls {
+  readonly spawned: Ref.Ref<ReadonlyArray<SpawnSubagentRequest>>;
+  readonly sent: Ref.Ref<ReadonlyArray<SentSeen>>;
+}
+
 const fakeOperations = (
-  spawned: Ref.Ref<ReadonlyArray<SpawnSubagentRequest>>
+  calls: Calls,
+  opened: Deferred.Deferred<Harness>,
+  refuses: boolean
 ) =>
   Layer.succeed(
     SubagentOperations,
     SubagentOperations.of({
       spawn: (request) =>
-        Effect.as(
-          Ref.update(spawned, (all) => [...all, request]),
-          {
+        Effect.gen(function* () {
+          yield* Ref.update(calls.spawned, (all) => [...all, request]);
+
+          if (refuses) {
+            return yield* refusal;
+          }
+
+          return {
             childThreadId: request.childThreadId,
             title: request.title,
             model: FAUX,
             workspaceKind: "ProjectCheckout" as const,
             mode: "auto" as const,
             status: "starting" as const,
+          };
+        }),
+      send: (request) =>
+        Effect.gen(function* () {
+          const harness = yield* Deferred.await(opened);
+          const asked = yield* Effect.promise(
+            async () =>
+              await readResultRequest(
+                harness,
+                request.childThreadId,
+                BACKGROUND_CONTEXT
+              )
+          );
+
+          yield* Ref.update(calls.sent, (all) => [...all, { request, asked }]);
+
+          if (refuses) {
+            return yield* refusal;
           }
-        ),
-      send: () => unavailable,
+
+          return {
+            childThreadId: request.childThreadId,
+            title: Option.none(),
+            delivery: "started" as const,
+            model: Option.none(),
+            freshContext: false,
+          };
+        }),
       list: () => unavailable,
       inspect: () => unavailable,
       stop: () => unavailable,
@@ -113,14 +174,22 @@ interface Rig {
   readonly extension: Extension;
   readonly faux: FauxProviderHandle;
   readonly spawned: Ref.Ref<ReadonlyArray<SpawnSubagentRequest>>;
+  readonly sent: Ref.Ref<ReadonlyArray<SentSeen>>;
 }
 
-const rig = Effect.gen(function* () {
-  const spawned = yield* Ref.make<ReadonlyArray<SpawnSubagentRequest>>([]);
+const rigWith = Effect.fnUntraced(function* (refuses: boolean) {
+  const calls: Calls = {
+    spawned: yield* Ref.make<ReadonlyArray<SpawnSubagentRequest>>([]),
+    sent: yield* Ref.make<ReadonlyArray<SentSeen>>([]),
+  };
+  const opened = yield* Deferred.make<Harness>();
   const services = yield* Layer.build(
     SubagentTools.layerNoDeps.pipe(
       Layer.provide(
-        Layer.mergeAll(fakeOperations(spawned), (yield* recorder).layer)
+        Layer.mergeAll(
+          fakeOperations(calls, opened, refuses),
+          (yield* recorder).layer
+        )
       )
     )
   );
@@ -134,26 +203,36 @@ const rig = Effect.gen(function* () {
       models.setProvider(faux.provider);
       registry.install(extension);
 
-      const opened = await Harness.open(
+      const started = await Harness.open(
         new MemoryStorage(),
         { models, registry },
         BACKGROUND_CONTEXT
       );
 
-      opened.resume();
+      started.resume();
 
-      return opened;
+      return started;
     }),
-    (opened) =>
+    (started) =>
       Effect.ignore(
         Effect.tryPromise(async () => {
-          await opened.close(BACKGROUND_CONTEXT);
+          await started.close(BACKGROUND_CONTEXT);
         })
       )
   );
 
-  return { harness, extension, faux, spawned } satisfies Rig;
+  yield* Deferred.succeed(opened, harness);
+
+  return {
+    harness,
+    extension,
+    faux,
+    spawned: calls.spawned,
+    sent: calls.sent,
+  } satisfies Rig;
 });
+
+const rig = rigWith(false);
 
 const openThread = (current: Rig, threadId: ThreadId, role: ThreadRole) =>
   Effect.promise(async () => {
@@ -174,18 +253,16 @@ const openThread = (current: Rig, threadId: ThreadId, role: ThreadRole) =>
     );
   });
 
-const askFor = (current: Rig, threadId: ThreadId, schema: Schema.JsonObject) =>
+const setRequest = (current: Rig, threadId: ThreadId, request: ResultRequest) =>
   Effect.promise(async () => {
     await current.harness.commit(
-      async (tx) =>
-        await writeResultRequest(
-          tx,
-          threadId,
-          freshRequest(Option.some(schema))
-        ),
+      async (tx) => await writeResultRequest(tx, threadId, request),
       BACKGROUND_CONTEXT
     );
   });
+
+const askFor = (current: Rig, threadId: ThreadId, schema: Schema.JsonObject) =>
+  setRequest(current, threadId, freshRequest(Option.some(schema)));
 
 const requestOf = (current: Rig, threadId: ThreadId) =>
   Effect.promise(
@@ -538,6 +615,123 @@ describe("output_schema on subagent_spawn", () => {
         assert.include(seen?.text, "root is a union");
         assert.include(seen?.text, "No subagent was started.");
         assert.deepStrictEqual(yield* Ref.get(current.spawned), []);
+      }).pipe(Effect.scoped),
+    RESULT_LIMIT
+  );
+});
+
+const OTHER_SCHEMA: Schema.JsonObject = {
+  type: "object",
+  properties: { answer: { type: "string" } },
+  required: ["answer"],
+};
+
+const OWED: ResultRequest = {
+  schema: Option.some(OTHER_SCHEMA),
+  calls: 1,
+  nudgeCounted: false,
+  accepted: false,
+};
+
+const sendTo = (current: Rig, schema: Option.Option<Schema.JsonObject>) =>
+  Effect.gen(function* () {
+    const parent = yield* openThread(current, PARENT, "project");
+
+    return yield* run(current, parent, [
+      toolTurn(SUBAGENT_SEND_TOOL, {
+        thread_id: CHILD,
+        message: "Count them again.",
+        ...Option.match(schema, {
+          onNone: () => ({}),
+          onSome: (found) => ({ output_schema: found }),
+        }),
+      }),
+      textTurn("Sent."),
+    ]);
+  });
+
+describe("output_schema on subagent_send", () => {
+  it.effect(
+    "hands the schema to the operation that starts the run, and leaves the request alone until it does",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* rig;
+
+        yield* setRequest(current, CHILD, OWED);
+
+        const entries = yield* sendTo(current, Option.some(COUNT_SCHEMA));
+        const [seen] = yield* Ref.get(current.sent);
+
+        assert.isFalse(resultsOf(entries)[0]?.isError);
+        assert.deepStrictEqual(
+          seen?.request.outputSchema,
+          Option.some(COUNT_SCHEMA)
+        );
+        assert.deepStrictEqual(seen?.asked, OWED);
+        assert.deepStrictEqual(yield* requestOf(current, CHILD), OWED);
+      }).pipe(Effect.scoped),
+    RESULT_LIMIT
+  );
+
+  it.effect(
+    "hands no schema on when the parent passes none, so the operation decides what the run owes",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* rig;
+
+        yield* setRequest(current, CHILD, OWED);
+        yield* sendTo(current, Option.none());
+
+        const [seen] = yield* Ref.get(current.sent);
+
+        assert.deepStrictEqual(seen?.request.outputSchema, Option.none());
+        assert.deepStrictEqual(yield* requestOf(current, CHILD), OWED);
+      }).pipe(Effect.scoped),
+    RESULT_LIMIT
+  );
+
+  it.effect(
+    "a refused send never touches the request of the thread it named",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* rigWith(true);
+
+        yield* setRequest(current, CHILD, OWED);
+
+        const entries = yield* sendTo(current, Option.some(COUNT_SCHEMA));
+        const [seen] = yield* Ref.get(current.sent);
+
+        assert.isTrue(resultsOf(entries)[0]?.isError);
+        assert.deepStrictEqual(seen?.asked, OWED);
+        assert.deepStrictEqual(yield* requestOf(current, CHILD), OWED);
+      }).pipe(Effect.scoped),
+    RESULT_LIMIT
+  );
+});
+
+describe("a refused subagent_spawn", () => {
+  it.effect(
+    "leaves no request for the child it did not start",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* rigWith(true);
+        const parent = yield* openThread(current, PARENT, "project");
+        const entries = yield* run(current, parent, [
+          toolTurn(SUBAGENT_SPAWN_TOOL, {
+            title: "Count files",
+            task: "Count the files.",
+            output_schema: COUNT_SCHEMA,
+          }),
+          textTurn("Refused."),
+        ]);
+        const [spawned] = yield* Ref.get(current.spawned);
+
+        assert.isDefined(spawned);
+        assert.isTrue(resultsOf(entries)[0]?.isError);
+        assert.deepStrictEqual(
+          (yield* requestOf(current, spawned.childThreadId)).schema,
+          Option.none()
+        );
       }).pipe(Effect.scoped),
     RESULT_LIMIT
   );

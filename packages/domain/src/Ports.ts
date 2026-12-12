@@ -258,10 +258,15 @@ export const TypedResult = Schema.Struct({
 
 export type TypedResult = typeof TypedResult.Type;
 
+const FalseWhenAbsent = Schema.Boolean.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(false))
+);
+
 export const RunOutcomeSummary = Schema.Struct({
   summary: Schema.OptionFromNullOr(SettlementSummary),
   errorDetail: Schema.OptionFromNullOr(DisplayText),
   result: OptionFromAbsentOrNull(TypedResult),
+  resultMissing: FalseWhenAbsent,
 });
 
 export type RunOutcomeSummary = typeof RunOutcomeSummary.Type;
@@ -270,11 +275,8 @@ export const NO_RUN_OUTCOME: RunOutcomeSummary = {
   summary: Option.none(),
   errorDetail: Option.none(),
   result: Option.none(),
+  resultMissing: false,
 };
-
-const FalseWhenAbsent = Schema.Boolean.pipe(
-  Schema.withDecodingDefaultKey(Effect.succeed(false))
-);
 
 export const CommandEnding = Schema.Literals([
   "exited",
@@ -298,6 +300,7 @@ export const HarnessNote = Schema.Union([
     workspace: OptionFromAbsentOrNull(Workspace),
     summary: OptionFromAbsentOrNull(SettlementSummary),
     result: OptionFromAbsentOrNull(TypedResult),
+    resultMissing: FalseWhenAbsent,
     errorDetail: OptionFromAbsentOrNull(DisplayText),
     wakesPaused: FalseWhenAbsent,
     parentStop: OptionFromAbsentOrNull(ParentStop),

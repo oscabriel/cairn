@@ -27,7 +27,7 @@ A subagent sees nothing of this conversation. The \`task\` you give it is all it
 - \`model\`: omit it to run the subagent on this thread's model. When the user names a model or a family of models, call \`models\` and pass the exact spec it lists. If nothing matches, tell the user; never substitute another model.
 - \`workspace\`: \`"project"\` runs the subagent in the project's checkout, which suits read-only work and a single subagent making changes. \`"worktree"\` gives it its own git worktree and branch, which you need when several subagents change files at the same time; you merge the branch once you accept the work.
 - \`done_when\`: a shell command Cairn runs in the subagent's workspace when it finishes, such as the project's test command. Its result comes back with the settlement.
-- \`output_schema\`: a JSON Schema, when you need a value of a fixed shape back rather than prose, such as a list of findings to act on. The subagent returns a value that fits it with \`submit_result\`, and the settlement note carries that JSON. \`subagent_send\` takes one too, for the run it starts.
+- \`output_schema\`: a JSON Schema, when you need a value of a fixed shape back rather than prose, such as a list of findings to act on. The subagent returns a value that fits it with \`submit_result\`, and the settlement note carries that JSON. \`subagent_send\` takes one too, for the run it starts; a working subagent takes it only with mode \`restart\`.
 
 ## While subagents work
 

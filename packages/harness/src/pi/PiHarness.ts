@@ -120,7 +120,13 @@ import {
 import type { BackgroundStopOutcome } from "../tools/BackgroundCommands.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
-import { acceptedResultOf } from "../tools/TypedResult.ts";
+import {
+  acceptedResultOf,
+  freshRequest,
+  readResultRequest,
+  RESULT_MISSING_TEXT,
+  writeResultRequest,
+} from "../tools/TypedResult.ts";
 import type { QueueState } from "../transcript/QueueState.ts";
 import type {
   LiveDelta,
@@ -396,6 +402,7 @@ const settlementText = (note: SettlementNote): string => {
   return [
     head.join("\n"),
     ...Option.toArray(Option.map(note.result, typedResultText)),
+    ...(note.resultMissing ? [RESULT_MISSING_TEXT] : []),
     ...body,
     ...(note.wakesPaused ? [WAKES_PAUSED_TEXT] : []),
   ].join("\n\n");
@@ -1083,7 +1090,8 @@ const errorDetailOf = (text: string): Option.Option<string> =>
 export const runOutcomeOf = (
   entries: ReadonlyArray<EntryRecord>,
   taskId: number,
-  failure: Option.Option<string>
+  failure: Option.Option<string>,
+  resultOwed: boolean
 ): RunOutcomeSummary => {
   const run = runEntriesOf(entries, taskId);
   const assistants = run.flatMap((entry) => Option.toArray(assistantOf(entry)));
@@ -1120,6 +1128,7 @@ export const runOutcomeOf = (
       errorDetailOf
     ),
     result,
+    resultMissing: resultOwed && Option.isNone(result),
   };
 };
 
@@ -1190,6 +1199,10 @@ export class PiHarness extends Context.Service<
       threadId: ThreadId,
       requestId: RequestId
     ): Effect.Effect<boolean, ThreadNotOpen | PiDurableError>;
+    askResult(
+      threadId: ThreadId,
+      schema: Option.Option<Schema.JsonObject>
+    ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
     deliverNote(
       delivery: NoteDelivery
     ): Effect.Effect<SubmissionId, ThreadNotOpen | PiDurableError>;
@@ -1883,6 +1896,21 @@ export class PiHarness extends Context.Service<
         );
       });
 
+      const askResult = Effect.fn("PiHarness.askResult")(function* (
+        threadId: ThreadId,
+        schema: Option.Option<Schema.JsonObject>
+      ) {
+        const handle = yield* handleOf(threadId);
+
+        yield* durable("ask-result", async (context) => {
+          await handle.commit(
+            async (tx) =>
+              await writeResultRequest(tx, threadId, freshRequest(schema)),
+            context
+          );
+        });
+      });
+
       const deliverNote = Effect.fn("PiHarness.deliverNote")(function* (
         delivery: NoteDelivery
       ) {
@@ -2449,8 +2477,17 @@ export class PiHarness extends Context.Service<
           task?.conversationId === conversationId
             ? failureOfTask(task)
             : Option.none<string>();
+        const asked = yield* durable(
+          "read-result-request",
+          async (context) => await readResultRequest(harness, threadId, context)
+        );
 
-        return runOutcomeOf(entries, taskId.value, failure);
+        return runOutcomeOf(
+          entries,
+          taskId.value,
+          failure,
+          Option.isSome(asked.schema) && !asked.accepted
+        );
       });
 
       const waitForIdle = Effect.fn("PiHarness.waitForIdle")(function* (
@@ -2585,6 +2622,7 @@ export class PiHarness extends Context.Service<
         steer,
         steerAsBrain,
         resetAsBrain,
+        askResult,
         deliverNote,
         withdrawSettlementWake,
         awaitSubmission,

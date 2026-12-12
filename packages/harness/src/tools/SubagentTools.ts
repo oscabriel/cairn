@@ -157,6 +157,7 @@ import {
   NUDGE_TEXT,
   nudgeDue,
   readResultRequest,
+  RESULT_MISSING_TEXT,
   RESULT_TOOL_DESCRIPTION,
   resultSchemaProblem,
   ResultToolText,
@@ -243,6 +244,7 @@ export const SendToSubagentRequest = Schema.Struct({
   mode: SubagentSendMode,
   freshContext: Schema.Boolean,
   model: Schema.Option(ModelSpec),
+  outputSchema: Schema.Option(Schema.JsonObject),
 });
 
 export type SendToSubagentRequest = typeof SendToSubagentRequest.Type;
@@ -321,6 +323,7 @@ export const SubagentInspection = Schema.Struct({
   subagent: SubagentSummary,
   output: Schema.Option(SubagentOutput),
   result: Schema.Option(TypedResult),
+  resultMissing: Schema.Boolean,
 });
 
 export type SubagentInspection = typeof SubagentInspection.Type;
@@ -391,9 +394,14 @@ export class SubagentAwaitsAnswer extends Schema.TaggedError<SubagentAwaitsAnswe
   { threadId: ThreadId, question: PendingQuestion, withUser: Schema.Boolean }
 ) {}
 
+export const SubagentBusyReason = Schema.Literals([
+  "fresh_context",
+  "output_schema",
+]);
+
 export class SubagentBusy extends Schema.TaggedError<SubagentBusy>()(
   "SubagentBusy",
-  { threadId: ThreadId }
+  { threadId: ThreadId, reason: SubagentBusyReason }
 ) {}
 
 export class SubagentStillStopping extends Schema.TaggedError<SubagentStillStopping>()(
@@ -919,7 +927,7 @@ export const SPAWN_DESCRIPTION =
   "Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status. Pass output_schema when you need a value of a fixed shape back: the subagent returns it with submit_result, and the settlement note carries the JSON.";
 
 export const SEND_DESCRIPTION =
-  'Send a follow-up message to one of this thread\'s subagents, which keeps its whole conversation unless fresh_context is true: a correction, more detail or a next step. Pass mode "restart" to stop its current work and start it on this message, and model to switch it to another model first. A subagent waiting on its own question takes no message: answer it with subagent_reply. Its next result arrives as a settlement note, like its first; end your turn after sending. Pass output_schema to ask this run for a typed result; without it, the run owes none.';
+  'Send a follow-up message to one of this thread\'s subagents, which keeps its whole conversation unless fresh_context is true: a correction, more detail or a next step. Pass mode "restart" to stop its current work and start it on this message, and model to switch it to another model first. A subagent waiting on its own question takes no message: answer it with subagent_reply. Its next result arrives as a settlement note, like its first; end your turn after sending. Pass output_schema to ask the run this message starts for a typed result, which a working subagent takes only with mode "restart"; without it, a new run owes none and a working one keeps what it owes.';
 
 export const STATUS_DESCRIPTION =
   "Show this thread's subagents. Without thread_id, list each with its state, model, workspace and waiting questions. With thread_id, show that subagent and its latest report or final message, with its typed result when it submitted one, for when a settlement note was cut short, or to read a settled result whose note still waits behind this turn: that note then arrives without waking this thread. Do not call it in a loop to wait: settlements arrive on their own.";
@@ -1173,8 +1181,15 @@ export const awaitsAnswerText = (error: SubagentAwaitsAnswer): string =>
     ' To drop the question and give it new work, send again with mode "restart".',
   ].join("");
 
-export const busyText = (threadId: ThreadId): string =>
-  `Nothing was sent: subagent ${threadId} is working, and fresh_context starts a new conversation only between runs. Send again with mode "restart" to stop its current work first, or without fresh_context to keep its conversation.`;
+const BUSY_WORDS: Readonly<Record<SubagentBusy["reason"], string>> = {
+  fresh_context:
+    'fresh_context starts a new conversation only between runs. Send again with mode "restart" to stop its current work first, or without fresh_context to keep its conversation.',
+  output_schema:
+    'a typed result is asked of a whole run, so output_schema reaches it only between runs. Send again once it settles, with mode "restart" to stop its current work first, or without output_schema to add to the run it owes.',
+};
+
+export const busyText = (error: SubagentBusy): string =>
+  `Nothing was sent: subagent ${error.threadId} is working, and ${BUSY_WORDS[error.reason]}`;
 
 export const stillStoppingText = (threadId: ThreadId): string =>
   `Subagent ${threadId} was asked to stop but has not stopped yet, so the message was not sent. Send it again with mode "follow_up" in a moment.`;
@@ -1272,7 +1287,8 @@ export const inspectionText = (
     ...(includeOutput
       ? [
           ...Option.match(inspection.result, {
-            onNone: () => [],
+            onNone: () =>
+              inspection.resultMissing ? ["", RESULT_MISSING_TEXT] : [],
             onSome: resultLines,
           }),
           ...Option.match(inspection.output, {
@@ -1745,18 +1761,6 @@ export class SubagentTools extends Context.Service<
           }
 
           const key = await keyOf(api, runner, SEND_KEY_MEMO, context);
-          const current = await readResultRequest(api, args.thread_id, context);
-          const previous =
-            Option.isSome(outputSchema) || Option.isSome(current.schema)
-              ? Option.some(
-                  await requestResult(
-                    api,
-                    args.thread_id,
-                    freshRequest(outputSchema),
-                    context
-                  )
-                )
-              : Option.none<ResultRequest>();
           const outcome = await attempt(
             runner,
             operations
@@ -1768,6 +1772,7 @@ export class SubagentTools extends Context.Service<
                 mode: args.mode ?? "follow_up",
                 freshContext: args.fresh_context ?? false,
                 model: Option.fromUndefinedOr(args.model),
+                outputSchema,
               })
               .pipe(
                 Effect.map((details) =>
@@ -1784,7 +1789,7 @@ export class SubagentTools extends Context.Service<
                     ),
                   SubagentAwaitsAnswer: (error) =>
                     refuse(awaitsAnswerText(error)),
-                  SubagentBusy: (error) => refuse(busyText(error.threadId)),
+                  SubagentBusy: (error) => refuse(busyText(error)),
                   SubagentStillStopping: (error) =>
                     refuse(stillStoppingText(error.threadId)),
                   SubagentModelUnavailable: (error) =>
@@ -1818,10 +1823,6 @@ export class SubagentTools extends Context.Service<
           );
 
           if (Result.isFailure(outcome)) {
-            if (Option.isSome(previous)) {
-              await requestResult(api, args.thread_id, previous.value, context);
-            }
-
             return errorResult(outcome.failure);
           }
 

@@ -400,6 +400,7 @@ describe("data kept before a stop named who asked for it", () => {
       workspace: Option.none(),
       summary: Option.none(),
       result: Option.none(),
+      resultMissing: false,
       errorDetail: Option.none(),
       wakesPaused: false,
       parentStop,

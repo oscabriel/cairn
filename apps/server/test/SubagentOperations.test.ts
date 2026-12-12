@@ -732,6 +732,7 @@ describe("SubagentOperationsLive.send", () => {
           mode: "follow_up",
           freshContext: false,
           model: Option.none(),
+          outputSchema: Option.none(),
         });
 
         yield* held.started;
@@ -753,6 +754,7 @@ describe("SubagentOperationsLive.send", () => {
           mode: "steer",
           freshContext: false,
           model: Option.none(),
+          outputSchema: Option.none(),
         });
         const queued = yield* world.ops.send({
           callerThreadId: PARENT,
@@ -762,6 +764,7 @@ describe("SubagentOperationsLive.send", () => {
           mode: "follow_up",
           freshContext: false,
           model: Option.none(),
+          outputSchema: Option.none(),
         });
 
         yield* held.release;
@@ -775,6 +778,7 @@ describe("SubagentOperationsLive.send", () => {
           mode: "steer",
           freshContext: false,
           model: Option.none(),
+          outputSchema: Option.none(),
         });
 
         yield* resting(world, CHILD);
@@ -829,6 +833,7 @@ describe("SubagentOperationsLive.send", () => {
               mode: "follow_up",
               freshContext: false,
               model: Option.none(),
+              outputSchema: Option.none(),
             })
           );
 
@@ -982,6 +987,7 @@ describe("SubagentOperationsLive.stop", () => {
           mode: "follow_up",
           freshContext: false,
           model: Option.none(),
+          outputSchema: Option.none(),
         });
         yield* held.started;
         yield* eventually(

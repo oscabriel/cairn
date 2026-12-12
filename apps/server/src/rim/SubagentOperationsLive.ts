@@ -174,6 +174,29 @@ const isLive = (thread: ThreadRecord): boolean =>
   !thread.archived &&
   (thread.run.activity === "working" || thread.run.activity === "preparing");
 
+const busyReasonOf = (
+  request: SendToSubagentRequest,
+  child: ThreadRecord
+): Option.Option<SubagentBusy["reason"]> => {
+  if (request.mode === "restart" || !isLive(child)) {
+    return Option.none();
+  }
+
+  if (request.freshContext) {
+    return Option.some("fresh_context");
+  }
+
+  return Option.isSome(request.outputSchema)
+    ? Option.some("output_schema")
+    : Option.none();
+};
+
+const startsRun = (
+  request: SendToSubagentRequest,
+  child: ThreadRecord
+): boolean =>
+  request.mode !== "follow_up" || request.freshContext || !isLive(child);
+
 const withParent = (approval: RequestedApproval): boolean =>
   approval.route === "parent" && Option.isNone(approval.escalation);
 
@@ -854,8 +877,13 @@ export const SubagentOperationsLive = Layer.effect(
         }
       }
 
-      if (request.freshContext && !restarting && isLive(child)) {
-        return yield* new SubagentBusy({ threadId: request.childThreadId });
+      const busy = busyReasonOf(request, child);
+
+      if (Option.isSome(busy)) {
+        return yield* new SubagentBusy({
+          threadId: request.childThreadId,
+          reason: busy.value,
+        });
       }
 
       const restarted = restarting
@@ -875,7 +903,10 @@ export const SubagentOperationsLive = Layer.effect(
         );
 
         if (!reset) {
-          return yield* new SubagentBusy({ threadId: request.childThreadId });
+          return yield* new SubagentBusy({
+            threadId: request.childThreadId,
+            reason: "fresh_context",
+          });
         }
       }
 
@@ -892,6 +923,10 @@ export const SubagentOperationsLive = Layer.effect(
       }
 
       const reserved = yield* reserveSlot(request.childThreadId);
+
+      if (startsRun(request, child)) {
+        yield* pi.askResult(request.childThreadId, request.outputSchema);
+      }
 
       yield* pi
         .submitTurn({
@@ -1031,6 +1066,7 @@ export const SubagentOperationsLive = Layer.effect(
             from: summary.from,
           })),
           result: outcome.result,
+          resultMissing: outcome.resultMissing,
         } satisfies SubagentInspection;
       }
     );

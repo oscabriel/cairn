@@ -32,6 +32,7 @@ import {
   sendText,
   stillStoppingText,
   SubagentAwaitsAnswer,
+  SubagentBusy,
   SubagentLevelUnsupported,
   SubagentOperations,
   SubagentsUnavailable,
@@ -181,8 +182,10 @@ describe("subagent_send texts", () => {
   });
 
   it("explains a refused fresh context, a stop that did not finish and a model that cannot run", () => {
-    assert.include(busyText(CHILD), 'mode "restart"');
-    assert.include(busyText(CHILD), "Nothing was sent");
+    const busy = new SubagentBusy({ threadId: CHILD, reason: "fresh_context" });
+
+    assert.include(busyText(busy), 'mode "restart"');
+    assert.include(busyText(busy), "Nothing was sent");
     assert.include(stillStoppingText(CHILD), 'mode "follow_up"');
     assert.include(
       sendModelText(SIDE, "its provider is failing"),

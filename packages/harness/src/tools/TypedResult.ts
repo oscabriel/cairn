@@ -92,6 +92,9 @@ const ResultCallDoc = defineDoc<ResultCallState>({
 export const NUDGE_TEXT =
   "Cairn note: your parent asked for a typed result and you have not submitted one. Call submit_result now with your result and how your work differs from the brief.";
 
+export const RESULT_MISSING_TEXT =
+  "It was asked for a typed result and submitted none.";
+
 const LAST_WORDS = "Reply in plain text with what you found, and call report.";
 
 export const ResultToolText = {

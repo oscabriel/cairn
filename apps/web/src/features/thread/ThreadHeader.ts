@@ -635,7 +635,10 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
                     label: input.goal.value.label,
                     count: Option.none(),
                   }
-                )
+                ).attrs({
+                  "aria-label": `Goal: ${input.goal.value.label}`,
+                  title: `Goal: ${input.goal.value.label}`,
+                })
               ),
           showsChanges(input.thread) &&
             ChangesToggle(h, {

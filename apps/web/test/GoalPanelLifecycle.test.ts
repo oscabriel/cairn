@@ -214,6 +214,22 @@ describe("the goal chip", () => {
     })
   );
 
+  it.effect("names itself the goal to a screen reader and on hover", () =>
+    Effect.gen(function* () {
+      const active = yield* mounted(goalIn("active"));
+
+      active
+        .expect(button("Goal: 1 of 2 met"))
+        .toHaveAttribute("title", "Goal: 1 of 2 met");
+
+      const paused = yield* mounted(goalIn("paused"));
+
+      paused
+        .expect(button("Goal: Paused"))
+        .toHaveAttribute("title", "Goal: Paused");
+    })
+  );
+
   it.effect("reads Paused while the goal is paused", () =>
     Effect.gen(function* () {
       const s = yield* mounted(goalIn("paused"));

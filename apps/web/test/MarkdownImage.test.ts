@@ -4,7 +4,7 @@ import { HttpClient } from "effect/http";
 import { Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, Scene } from "effect/ui/testing";
 
 import {
   chatMarkdown,
@@ -15,6 +15,7 @@ import {
   FilePreviewEvents,
   FilePreviewPanelNoDeps,
 } from "../src/features/thread/FilePreviewPanel.ts";
+import { ImageAnnotationNoDeps } from "../src/features/thread/ImageAnnotation.ts";
 import { LightboxGestures } from "../src/features/thread/ImageLightbox.ts";
 import {
   folderImageView,
@@ -415,6 +416,41 @@ describe("images a reply names in the thread's folder", () => {
         .expect(HtmlLocator.role("img", { name: "Bed yields" }))
         .toHaveAttribute("src", `https://attic.example${MINTED}`);
     })
+  );
+
+  it.effect(
+    "offers drawing on an opened image, and adding it to the chat only while the thread takes messages",
+    () =>
+      Effect.gen(function* () {
+        const placed = yield* Effect.forEach([false, true], (archived) =>
+          Effect.map(HtmlScene.make(ThreadViewNoDeps, threadProps), (s) =>
+            Scene.children(
+              s
+                .loaded("detail", detailOf(threadRecord({ archived })))
+                .loaded("goal", NO_GOAL)
+                .keepPending("sidebar")
+                .keepPending("checkpoints")
+                .loaded("transcript", chartTranscript)
+                .expectMount(ObserveList({ id: "transcript-thread-garden" }))
+                .childEmit(
+                  MarkdownImageNoDeps,
+                  "assistant:2:0:image:0",
+                  MarkdownImageEvents.Opened({
+                    url: `https://attic.example${MINTED}`,
+                    alt: "Bed yields",
+                  })
+                )
+                .expectMount(LightboxGestures()).view,
+              ImageAnnotationNoDeps
+            ).map((child) => child.props)
+          )
+        );
+
+        expect(placed).toMatchObject([
+          [{ canAddToChat: true }],
+          [{ canAddToChat: false }],
+        ]);
+      })
   );
 
   it.effect("shows a folder image in a previewed Markdown file", () =>

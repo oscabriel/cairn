@@ -13,9 +13,10 @@ import {
   Option,
   Ref,
   Schema,
+  Stream,
   SubscriptionRef,
 } from "effect";
-import type { Redacted, Stream } from "effect";
+import type { Redacted } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
@@ -297,6 +298,48 @@ export interface ImageBytes {
   readonly mimeType: string;
 }
 
+export interface TextHead {
+  readonly text: string;
+  readonly truncated: boolean;
+}
+
+interface BytesHead {
+  readonly chunks: ReadonlyArray<Uint8Array>;
+  readonly taken: number;
+  readonly truncated: boolean;
+}
+
+const NO_BYTES: BytesHead = { chunks: [], taken: 0, truncated: false };
+
+const withChunk =
+  (limit: number) =>
+  (head: BytesHead, chunk: Uint8Array): BytesHead => {
+    const room = limit - head.taken;
+    const kept = chunk.subarray(0, room);
+
+    return {
+      chunks: [...head.chunks, kept],
+      taken: head.taken + kept.length,
+      truncated: chunk.length > room,
+    };
+  };
+
+const textOfHead = (head: BytesHead): TextHead => {
+  const bytes = new Uint8Array(head.taken);
+
+  let at = 0;
+
+  for (const chunk of head.chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
+  }
+
+  return {
+    text: new TextDecoder().decode(bytes, { stream: head.truncated }),
+    truncated: head.truncated,
+  };
+};
+
 export const transcriptImagePath = (
   threadId: ThreadId,
   image: TranscriptImageRef
@@ -515,6 +558,11 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       mintedPath: string
     ): Effect.Effect<ImageBytes, BrainRequestFailed>;
+    fetchAssetText(
+      target: BrainTarget,
+      mintedPath: string,
+      limitBytes: number
+    ): Effect.Effect<TextHead, BrainRequestFailed>;
     fetchTranscriptHistory(
       target: BrainTarget,
       threadId: ThreadId,
@@ -660,7 +708,7 @@ export class BrainHttp extends Context.Service<
           .execute(request)
           .pipe(Effect.mapError(() => failure(operation, "unreachable")));
 
-      const fetchImage = Effect.fnUntraced(function* (
+      const assetResponse = Effect.fnUntraced(function* (
         operation: BrainOperation,
         target: BrainTarget,
         path: string
@@ -683,6 +731,15 @@ export class BrainHttp extends Context.Service<
           );
         }
 
+        return response;
+      });
+
+      const fetchImage = Effect.fnUntraced(function* (
+        operation: BrainOperation,
+        target: BrainTarget,
+        path: string
+      ) {
+        const response = yield* assetResponse(operation, target, path);
         const buffer = yield* response.arrayBuffer.pipe(
           Effect.mapError(() =>
             failure(operation, "malformed", Option.some(response.status))
@@ -696,6 +753,25 @@ export class BrainHttp extends Context.Service<
             () => "application/octet-stream"
           ),
         } satisfies ImageBytes;
+      }, bounded);
+
+      const fetchTextHead = Effect.fnUntraced(function* (
+        operation: BrainOperation,
+        target: BrainTarget,
+        path: string,
+        limitBytes: number
+      ) {
+        const response = yield* assetResponse(operation, target, path);
+        const head = yield* response.stream.pipe(
+          Stream.scan(() => NO_BYTES, withChunk(limitBytes)),
+          Stream.takeUntil((read) => read.truncated),
+          Stream.runLast,
+          Effect.mapError(() =>
+            failure(operation, "malformed", Option.some(response.status))
+          )
+        );
+
+        return textOfHead(Option.getOrElse(head, () => NO_BYTES));
       }, bounded);
 
       const refused = Effect.fnUntraced(function* (
@@ -1004,6 +1080,10 @@ export class BrainHttp extends Context.Service<
         ),
         fetchAsset: Effect.fn("BrainHttp.fetchAsset")((target, mintedPath) =>
           fetchImage("fetchAsset", target, mintedPath)
+        ),
+        fetchAssetText: Effect.fn("BrainHttp.fetchAssetText")(
+          (target, mintedPath, limitBytes) =>
+            fetchTextHead("fetchAsset", target, mintedPath, limitBytes)
         ),
         fetchTranscriptImage: Effect.fn("BrainHttp.fetchTranscriptImage")(
           (target, threadId, image) =>

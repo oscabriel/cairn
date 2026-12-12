@@ -187,15 +187,18 @@ export class AttachmentPreviewQuery extends Query.Service<AttachmentPreviewQuery
         kind: TextFileKind
       ) {
         const asset = yield* minted(target, attachment, variant);
-        const read = yield* http.fetchAsset(target, asset.url);
-        const shown = read.bytes.subarray(0, ATTACHMENT_TEXT_LIMIT);
+        const read = yield* http.fetchAssetText(
+          target,
+          asset.url,
+          ATTACHMENT_TEXT_LIMIT
+        );
 
         return FilePreview.Text({
           kind,
           path: attachment.name,
           sizeBytes: attachment.sizeBytes,
-          truncated: read.bytes.length > ATTACHMENT_TEXT_LIMIT,
-          content: new TextDecoder().decode(shown),
+          truncated: read.truncated,
+          content: read.text,
           url: Option.none(),
         });
       });

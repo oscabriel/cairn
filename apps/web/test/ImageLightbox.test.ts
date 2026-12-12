@@ -4,8 +4,12 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Dialog, DialogEvents } from "effect/ui/kit";
-import { Locator } from "effect/ui/testing";
+import { Locator, Scene } from "effect/ui/testing";
 
+import {
+  AnnotationTarget,
+  ImageAnnotationNoDeps,
+} from "../src/features/thread/ImageAnnotation.ts";
 import {
   FIT_ZOOM,
   imageKeyOf,
@@ -38,7 +42,7 @@ type HostMessage = typeof HostMessage.Type;
 
 const LightboxHost = Html.component({
   name: "LightboxHost",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ canAddToChat: Schema.Boolean }),
   model: Schema.Struct({ lightbox: Schema.Option(Lightbox) }),
   message: HostMessage,
 }).make({
@@ -77,7 +81,7 @@ const LightboxHost = Html.component({
             onZoom: (zoom) => HostMessage.Zoomed({ zoom }),
             onLoaded: HostMessage.Ignored(),
             onIgnored: HostMessage.Ignored(),
-            canAddToChat: true,
+            canAddToChat: h.props.canAddToChat,
           }),
       })
     ),
@@ -134,7 +138,7 @@ describe("the image lightbox", () => {
 
   it.effect("steps, zooms and closes as a modal dialog", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(LightboxHost, {});
+      const s = yield* HtmlScene.make(LightboxHost, { canAddToChat: true });
       const counter = Locator.attr("data-slot", "lightbox-counter");
       const zoom = Locator.attr("data-slot", "lightbox-zoom");
 
@@ -172,9 +176,36 @@ describe("the image lightbox", () => {
     })
   );
 
+  it.effect(
+    "places drawing on the shown image, passing on whether it may be added to the chat",
+    () =>
+      Effect.gen(function* () {
+        const placed = yield* Effect.forEach([true, false], (canAddToChat) =>
+          Effect.map(HtmlScene.make(LightboxHost, { canAddToChat }), (s) =>
+            Scene.children(
+              s.expectMount(LightboxGestures()).view,
+              ImageAnnotationNoDeps
+            ).map((child) => child.props)
+          )
+        );
+
+        expect(placed).toStrictEqual(
+          [true, false].map((canAddToChat) => [
+            {
+              brainId: BRAIN_A,
+              threadId: THREAD,
+              target: AnnotationTarget.Remote({ url: `${PIXEL}1` }),
+              name: "North bed",
+              canAddToChat,
+            },
+          ])
+        );
+      })
+  );
+
   it.effect("zooms on a pinch and closes on a press beside the image", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(LightboxHost, {});
+      const s = yield* HtmlScene.make(LightboxHost, { canAddToChat: true });
 
       s.mounted(LightboxGestures(), { _tag: "Wheeled", step: 1 })
         .expect(Locator.attr("data-slot", "lightbox-zoom"))

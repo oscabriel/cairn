@@ -37,6 +37,7 @@ import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import { DownloadAttachment } from "../src/queries/BrainCommands.ts";
 import { BrainHttp, BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import {
+  ATTACHMENT_TEXT_LIMIT,
   AttachmentPreviewQuery,
   FilePreview,
 } from "../src/queries/FileQueries.ts";
@@ -364,7 +365,10 @@ const httpTo = (server: FakeServer, seen: Array<SeenRequest>) =>
     )
   );
 
-const attachmentBrain = (body: string, type: string) => {
+const attachmentBrain = (
+  body: string | ReadableStream<Uint8Array>,
+  type: string
+) => {
   const server = serverOf("attic.example", "Attic", "attic-token");
 
   server.routes.push(
@@ -450,6 +454,54 @@ describe("reading an attachment for the viewer", () => {
       );
       assert.deepStrictEqual(mintedVariants(seen), ["text"]);
     })
+  );
+
+  it.effect(
+    "reads only the first mebibyte of a long text and cuts it between characters",
+    () =>
+      Effect.gen(function* () {
+        const encoder = new TextEncoder();
+        const wide = encoder.encode("é".repeat(32 * 1024));
+        const pulled = { bytes: 0 };
+        const body = new ReadableStream<Uint8Array>(
+          {
+            pull: (controller) => {
+              if (pulled.bytes >= 4 * ATTACHMENT_TEXT_LIMIT) {
+                controller.close();
+
+                return;
+              }
+
+              const chunk = pulled.bytes === 0 ? encoder.encode("a") : wide;
+
+              pulled.bytes += chunk.length;
+              controller.enqueue(chunk);
+            },
+          },
+          { highWaterMark: 0 }
+        );
+        const { preview } = yield* previewOf(
+          attachmentBrain(body, "text/plain; charset=utf-8"),
+          NOTES
+        );
+        const content = preview._tag === "Text" ? preview.content : "";
+
+        assert.deepStrictEqual(
+          {
+            truncated: preview._tag === "Text" && preview.truncated,
+            length: content.length,
+            replaced: content.includes("\uFFFD"),
+            last: content.at(-1),
+          },
+          {
+            truncated: true,
+            length: 1 + Math.floor((ATTACHMENT_TEXT_LIMIT - 1) / 2),
+            replaced: false,
+            last: "é",
+          }
+        );
+        assert.isBelow(pulled.bytes, 2 * ATTACHMENT_TEXT_LIMIT);
+      })
   );
 
   it.effect("frames a PDF by its signed URL without reading it", () =>
@@ -711,29 +763,130 @@ describe("drawing on an image in the viewer", () => {
   );
 
   it.effect(
+    "adds an image the page already holds as a data URL without asking the brain",
+    () =>
+      Effect.gen(function* () {
+        const server = serverOf("attic.example", "Attic", "attic-token");
+        const seen: Array<SeenRequest> = [];
+        const encoded = btoa(String.fromCodePoint(...PNG_BYTES));
+
+        const inserted = yield* Effect.gen(function* () {
+          const inbox = yield* ComposerInbox;
+          const add = imageAdderWith(
+            yield* BrainAccess,
+            yield* BrainHttp,
+            inbox
+          );
+
+          yield* add({
+            ...addArgs,
+            target: AnnotationTarget.Remote({
+              url: `data:image/png;base64,${encoded}`,
+            }),
+            marks: [],
+          });
+
+          return yield* Stream.runHead(inbox.inserts(THREAD));
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              accessTo(server),
+              httpTo(server, seen),
+              ComposerInbox.layer
+            )
+          )
+        );
+
+        const [file] = Option.getOrThrow(inserted).files;
+
+        assert.strictEqual(file?.type, "image/png");
+        assert.strictEqual(file?.size, PNG_BYTES.length);
+        assert.deepStrictEqual(seen, []);
+      })
+  );
+
+  it.effect("fetches an image the brain serves under its own address", () =>
+    Effect.gen(function* () {
+      const server = serverOf("attic.example", "Attic", "attic-token");
+      const seen: Array<SeenRequest> = [];
+
+      server.routes.push((request) =>
+        request.method === "GET" && request.path === "/api/files/beds.png"
+          ? Option.some(
+              new Response(PNG_BYTES, {
+                status: 200,
+                headers: { "content-type": "image/png" },
+              })
+            )
+          : Option.none()
+      );
+
+      const inserted = yield* Effect.gen(function* () {
+        const inbox = yield* ComposerInbox;
+        const add = imageAdderWith(yield* BrainAccess, yield* BrainHttp, inbox);
+
+        yield* add({
+          ...addArgs,
+          target: AnnotationTarget.Remote({
+            url: "https://attic.example/api/files/beds.png?sig=1",
+          }),
+          marks: [],
+        });
+
+        return yield* Stream.runHead(inbox.inserts(THREAD));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            accessTo(server),
+            httpTo(server, seen),
+            ComposerInbox.layer
+          )
+        )
+      );
+
+      const [file] = Option.getOrThrow(inserted).files;
+
+      assert.strictEqual(file?.size, PNG_BYTES.length);
+      assert.deepStrictEqual(
+        seen.map((request) => `${request.path}${request.search}`),
+        ["/api/files/beds.png?sig=1"]
+      );
+    })
+  );
+
+  it.effect(
     "refuses an image the brain does not serve instead of fetching it",
     () =>
       Effect.gen(function* () {
         const server = serverOf("attic.example", "Attic", "attic-token");
         const seen: Array<SeenRequest> = [];
 
-        const failure = yield* Effect.gen(function* () {
+        const elsewhere = [
+          "https://elsewhere.example/beds.png",
+          "https://attic.example.evil.example/beds.png",
+          "https://attic.example@evil.example/beds.png",
+          "http://attic.example/beds.png",
+          "https://attic.example:8443/beds.png",
+          "not a url",
+        ];
+
+        const failures = yield* Effect.gen(function* () {
           const add = imageAdderWith(
             yield* BrainAccess,
             yield* BrainHttp,
             yield* ComposerInbox
           );
 
-          return yield* add({
-            ...addArgs,
-            target: AnnotationTarget.Remote({
-              url: "https://elsewhere.example/beds.png",
-            }),
-            marks: [],
-          }).pipe(
-            Effect.as(Option.none<string>()),
-            Effect.catchTag("ImageNotAdded", (refused) =>
-              Effect.succeedSome(refused.reason)
+          return yield* Effect.forEach(elsewhere, (url) =>
+            add({
+              ...addArgs,
+              target: AnnotationTarget.Remote({ url }),
+              marks: [],
+            }).pipe(
+              Effect.as(Option.none<string>()),
+              Effect.catchTag("ImageNotAdded", (refused) =>
+                Effect.succeedSome(refused.reason)
+              )
             )
           );
         }).pipe(
@@ -746,7 +899,10 @@ describe("drawing on an image in the viewer", () => {
           )
         );
 
-        assert.deepStrictEqual(failure, Option.some("elsewhere"));
+        assert.deepStrictEqual(
+          failures,
+          elsewhere.map(() => Option.some("elsewhere"))
+        );
         assert.deepStrictEqual(seen, []);
       })
   );

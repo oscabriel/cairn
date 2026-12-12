@@ -1,5 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
-import { Effect, Function, Option, Schema, Stream } from "effect";
+import { Effect, Function, Option, Result, Schema, Stream } from "effect";
+import { Base64 } from "effect/encoding";
 import { Command, Mount, UiSchema } from "effect/ui";
 import { Canvas, Html } from "effect/ui/html";
 import { Dialog } from "effect/ui/kit";
@@ -13,7 +14,7 @@ import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import { BrainAccess } from "../../queries/BrainAccess.ts";
 import { BrainHttp } from "../../queries/BrainHttp.ts";
-import type { ImageBytes } from "../../queries/BrainHttp.ts";
+import type { BrainTarget, ImageBytes } from "../../queries/BrainHttp.ts";
 
 export const AnnotationTarget = UiSchema.TaggedEnum({
   Transcript: { entryId: Schema.Finite, index: Schema.Finite },
@@ -158,6 +159,46 @@ const ELSEWHERE =
 const NOT_PAINTED =
   "This browser could not draw the annotated image, so it was not added. Add the original instead.";
 
+const parseUrl = Option.liftThrowable((raw: string) => new URL(raw));
+
+const DATA_IMAGE =
+  /^data:(?<mimeType>image\/[\w.+-]+)(?:;[^,;]*)*?(?<base64>;base64)?,(?<payload>.*)$/su;
+
+const dataImageOf = (url: string): Option.Option<ImageBytes> =>
+  Option.flatMap(
+    Option.fromNullishOr(DATA_IMAGE.exec(url)?.groups),
+    (parts) => {
+      const mimeType = parts.mimeType ?? "";
+      const payload = parts.payload ?? "";
+      const bytes =
+        parts.base64 === undefined
+          ? Option.map(
+              Option.liftThrowable(decodeURIComponent)(payload),
+              (text) => new TextEncoder().encode(text)
+            )
+          : Result.getSuccess(Base64.decode(payload));
+
+      return Option.map(bytes, (decoded) => ({
+        bytes: new Uint8Array(decoded),
+        mimeType,
+      }));
+    }
+  );
+
+const brainPathOf = (brain: BrainTarget, url: string): Option.Option<string> =>
+  Option.flatMap(parseUrl(brain.baseUrl), (base) => {
+    const root = base.pathname.replace(/\/+$/u, "");
+
+    return Option.flatMap(parseUrl(url), (asked) =>
+      asked.origin === base.origin &&
+      asked.username === "" &&
+      asked.password === "" &&
+      asked.pathname.startsWith(`${root}/`)
+        ? Option.some(`${asked.pathname.slice(root.length)}${asked.search}`)
+        : Option.none()
+    );
+  });
+
 export const imageBytesWith = (
   access: BrainAccess["Service"],
   http: BrainHttp["Service"]
@@ -173,17 +214,22 @@ export const imageBytesWith = (
         });
       }
 
-      if (!target.url.startsWith(brain.baseUrl)) {
+      const held = dataImageOf(target.url);
+
+      if (Option.isSome(held)) {
+        return held.value;
+      }
+
+      const path = brainPathOf(brain, target.url);
+
+      if (Option.isNone(path)) {
         return yield* new ImageNotAdded({
           reason: "elsewhere",
           message: ELSEWHERE,
         });
       }
 
-      return yield* http.fetchAsset(
-        brain,
-        target.url.slice(brain.baseUrl.length)
-      );
+      return yield* http.fetchAsset(brain, path.value);
     },
     Effect.catchTags({
       BrainUnavailable: () =>

@@ -13,7 +13,7 @@ import type { RouteEffect } from "./Http.ts";
 export type ThreadVerdict = "allowed" | "forbidden" | "missing";
 
 export const verdictOf = (actor: Actor, state: ThreadState): ThreadVerdict => {
-  if (state._tag !== "Thread") {
+  if (state._tag !== "Thread" || state.deleted) {
     return "missing";
   }
 

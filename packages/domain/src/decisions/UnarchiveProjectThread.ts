@@ -11,7 +11,7 @@ import {
   ProjectThreadConflict,
 } from "../aggregates/Project.ts";
 import {
-  presentThread,
+  existingThread,
   Thread,
   ThreadNotFound,
   ThreadUnarchived,
@@ -65,7 +65,7 @@ export class UnarchiveProjectThreadDecision extends Domain.Decision(
         return yield* active;
       }
 
-      const present = presentThread(thread.state, command.threadId);
+      const present = existingThread(thread.state, command.threadId);
 
       if (present._tag !== "Thread") {
         return yield* present;

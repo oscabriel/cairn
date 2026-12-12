@@ -14,6 +14,7 @@ export class CairnApi extends Domain.Api(
       "RefreshProjectThread",
       "ArchiveProjectThread",
       "UnarchiveProjectThread",
+      "DeleteThread",
       "LaunchScratchThread",
       "RequestLaunch",
       "RetryLaunch",

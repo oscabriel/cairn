@@ -21,6 +21,7 @@ import { AnswerToolApprovalDecision } from "./decisions/AnswerToolApproval.ts";
 import { AnswerWorkflowLaunchDecision } from "./decisions/AnswerWorkflowLaunch.ts";
 import { ApproveAndReserveSubagentDecision } from "./decisions/ApproveAndReserveSubagent.ts";
 import { ArchiveProjectThreadDecision } from "./decisions/ArchiveProjectThread.ts";
+import { DeleteThreadDecision } from "./decisions/DeleteThread.ts";
 import { LaunchProjectThreadDecision } from "./decisions/LaunchProjectThread.ts";
 import { LaunchScratchThreadDecision } from "./decisions/LaunchScratchThread.ts";
 import { MarkThreadUnreadDecision } from "./decisions/MarkThreadUnread.ts";
@@ -57,6 +58,7 @@ import {
   EscalateOpenQuestions,
   EscalateOpenQuestionsLive,
 } from "./policies/EscalateOpenQuestions.ts";
+import { ExecuteDelete, ExecuteDeleteLive } from "./policies/ExecuteDelete.ts";
 import { ExecuteStop, ExecuteStopLive } from "./policies/ExecuteStop.ts";
 import {
   ExecuteWorkflowStop,
@@ -180,6 +182,7 @@ export class Cairn extends Domain.Model("Cairn", {
     RefreshProjectThreadDecision,
     ArchiveProjectThreadDecision,
     UnarchiveProjectThreadDecision,
+    DeleteThreadDecision,
     LaunchScratchThreadDecision,
     MarkThreadVisitedDecision,
     MarkThreadUnreadDecision,
@@ -211,6 +214,7 @@ export class Cairn extends Domain.Model("Cairn", {
     ApplyInteractionMode,
     TrackLastUsedModel,
     ExecuteStop,
+    ExecuteDelete,
     ExecuteWorkflowStop,
     EscalateOpenQuestions,
     WorkflowBudgetGuard,
@@ -242,6 +246,7 @@ export const CairnHandlers = Layer.mergeAll(
   ApplyInteractionModeLive,
   TrackLastUsedModelLive,
   ExecuteStopLive,
+  ExecuteDeleteLive,
   ExecuteWorkflowStopLive,
   EscalateOpenQuestionsLive,
   WorkflowBudgetGuardLive,

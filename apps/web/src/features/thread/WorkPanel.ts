@@ -32,6 +32,7 @@ import {
   tokensOf,
 } from "../Describe.ts";
 import { BackgroundCommandsPanelNoDeps } from "./BackgroundCommandsPanel.ts";
+import { canDeleteChild, deleteThreadCommand } from "./ThreadDelete.ts";
 import { TodoStepsPanelNoDeps } from "./TodoStepsPanel.ts";
 
 export const StopTarget = UiSchema.TaggedEnum({
@@ -60,6 +61,11 @@ export const WorkPanelMessage = UiSchema.TaggedEnum({
   ConfirmedArchive: {},
   SucceededArchive: {},
   FailedArchive: { reason: Schema.String },
+  AskedDelete: { target: ArchiveTarget },
+  CancelledDelete: {},
+  ConfirmedDelete: {},
+  SucceededDelete: {},
+  FailedDelete: { reason: Schema.String },
   ClickedThread: { threadId: ThreadId },
 });
 
@@ -77,6 +83,7 @@ export const WorkPanelProps = Schema.Struct({
 export const WorkPanelModel = Schema.Struct({
   confirming: Schema.Option(StopTarget),
   archiving: Schema.Option(ArchiveTarget),
+  deleting: Schema.Option(ArchiveTarget),
   error: Schema.Option(Schema.String),
 });
 
@@ -148,6 +155,20 @@ const handleConfirmedArchive = WorkPanelDef.update("ConfirmedArchive", ($) =>
                 reason: commandFailureText(failure),
               }),
           })
+        )
+      ),
+  })
+);
+
+const handleConfirmedDelete = WorkPanelDef.update("ConfirmedDelete", ($) =>
+  Option.match($.model.deleting, {
+    onNone: () => $.model,
+    onSome: (target) =>
+      $.evolve({ error: Option.none() }).run(
+        deleteThreadCommand<WorkPanelMessage>(
+          target,
+          WorkPanelMessage.SucceededDelete(),
+          (reason) => WorkPanelMessage.FailedDelete({ reason })
         )
       ),
   })
@@ -361,6 +382,63 @@ const archiveControl = (
     );
 };
 
+const deleteControl = (
+  h: Html.H<WorkPanelMessage>,
+  model: WorkPanelModel,
+  target: ArchiveTarget,
+  label: string,
+  busy: boolean
+) => {
+  const confirming = Option.exists(
+    model.deleting,
+    (shown) => shown.threadId === target.threadId
+  );
+
+  if (!confirming) {
+    return Button(
+      h,
+      {
+        ...buttonDefaults<WorkPanelMessage>(),
+        size: "small",
+        variant: "ghost",
+        isDisabled: busy,
+        label: Option.some(label),
+        onPress: Option.some(WorkPanelMessage.AskedDelete({ target })),
+      },
+      ["Delete"]
+    );
+  }
+
+  return h.span
+    .attr("role", "group")
+    .attr("aria-label", `${label}?`)
+    .class("inline-flex flex-wrap items-center gap-(--space-1)")
+    .children(
+      h.span.class("text-ink-2", TYPE.small).children("Delete for good?"),
+      Button(
+        h,
+        {
+          ...buttonDefaults<WorkPanelMessage>(),
+          size: "small",
+          variant: "ghost",
+          onPress: Option.some(WorkPanelMessage.CancelledDelete()),
+        },
+        ["Keep"]
+      ),
+      Button(
+        h,
+        {
+          ...buttonDefaults<WorkPanelMessage>(),
+          size: "small",
+          variant: "danger",
+          isBusy: busy,
+          onPress: Option.some(WorkPanelMessage.ConfirmedDelete()),
+        },
+        ["Delete now"]
+      )
+    );
+};
+
 const childRow = (
   h: Html.H<WorkPanelMessage>,
   model: WorkPanelModel,
@@ -380,20 +458,43 @@ const childRow = (
           : runStatus(child.threadId, child.thread)
       ),
       threadLink(h, child.threadId, title),
-      canArchiveChild(child) &&
+      (canArchiveChild(child) || canDeleteChild(child.thread)) &&
         h.span
-          .class("ms-auto")
+          .class("ms-auto inline-flex flex-wrap items-center gap-(--space-1)")
           .children(
-            archiveControl(
-              h,
-              model,
-              { projectId: child.thread.projectId, threadId: child.threadId },
-              `Archive ${title}`,
-              busy
-            )
+            canArchiveChild(child) &&
+              !confirmingDeleteOf(model, child.threadId) &&
+              archiveControl(
+                h,
+                model,
+                { projectId: child.thread.projectId, threadId: child.threadId },
+                `Archive ${title}`,
+                busy
+              ),
+            canDeleteChild(child.thread) &&
+              !confirmingArchiveOf(model, child.threadId) &&
+              deleteControl(
+                h,
+                model,
+                { projectId: child.thread.projectId, threadId: child.threadId },
+                `Delete ${title}`,
+                busy
+              )
           )
     );
 };
+
+const confirmingArchiveOf = (
+  model: WorkPanelModel,
+  threadId: ThreadId
+): boolean =>
+  Option.exists(model.archiving, (shown) => shown.threadId === threadId);
+
+const confirmingDeleteOf = (
+  model: WorkPanelModel,
+  threadId: ThreadId
+): boolean =>
+  Option.exists(model.deleting, (shown) => shown.threadId === threadId);
 
 const PARENT_LABEL: Readonly<Record<RelationToParent, string>> = {
   subagent: "The thread that started this subagent",
@@ -642,6 +743,7 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
   init: () => ({
     confirming: Option.none(),
     archiving: Option.none(),
+    deleting: Option.none(),
     error: Option.none(),
   }),
   update: {
@@ -652,11 +754,25 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
     SucceededStop: ($) => $.model,
     FailedStop: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     AskedArchive: ($, { target }) =>
-      $.evolve({ archiving: Option.some(target), error: Option.none() }),
+      $.evolve({
+        archiving: Option.some(target),
+        deleting: Option.none(),
+        error: Option.none(),
+      }),
     CancelledArchive: ($) => $.evolve({ archiving: Option.none() }),
     ConfirmedArchive: handleConfirmedArchive,
     SucceededArchive: ($) => $.evolve({ archiving: Option.none() }),
     FailedArchive: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    AskedDelete: ($, { target }) =>
+      $.evolve({
+        deleting: Option.some(target),
+        archiving: Option.none(),
+        error: Option.none(),
+      }),
+    CancelledDelete: ($) => $.evolve({ deleting: Option.none() }),
+    ConfirmedDelete: handleConfirmedDelete,
+    SucceededDelete: ($) => $.evolve({ deleting: Option.none() }),
+    FailedDelete: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ClickedThread: ($, { threadId }) =>
       $.emit(WorkPanelEvents.OpenedThread({ threadId })),
   },
@@ -665,7 +781,8 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
       h.isRunning(CairnUi.RequestStop) ||
       h.isRunning(CairnUi.StopWorkflow) ||
       h.isRunning(CairnUi.StopNode) ||
-      h.isRunning(CairnUi.ArchiveProjectThread);
+      h.isRunning(CairnUi.ArchiveProjectThread) ||
+      h.isRunning(CairnUi.DeleteThread);
 
     const lineage = AsyncResult.match(h.queries.detail, {
       onInitial: () => [h.p.class("text-ink-3").children("Loading")],

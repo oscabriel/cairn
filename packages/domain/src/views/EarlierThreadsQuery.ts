@@ -98,9 +98,21 @@ export class EarlierThreadsView extends Domain.View(
                   replaced: [...history.replaced, { threadId, replacedAt: at }],
                 },
         }),
-      ThreadIndexView: (history, event, { source, state }) =>
-        state !== null && state._tag === "Thread"
+      ThreadIndexView: (history, event, { source, state }) => {
+        if (state === null || state._tag !== "Thread") {
+          return history;
+        }
+
+        return state.deleted
           ? {
+              replaced: history.replaced.filter(
+                (thread) => thread.threadId !== source.id
+              ),
+              topLevel: history.topLevel.filter(
+                (thread) => thread.threadId !== source.id
+              ),
+            }
+          : {
               replaced:
                 event._tag === "ThreadUnarchived"
                   ? history.replaced.filter(
@@ -117,13 +129,13 @@ export class EarlierThreadsView extends Domain.View(
                   archived: state.archived,
                 }
               ),
-            }
-          : history,
+            };
+      },
     },
   },
   {
     description:
-      "Each project's top-level threads and the project threads a refresh replaced and nothing unarchived since, from which its earlier project threads are read.",
+      "Each project's top-level threads and the project threads a refresh replaced and nothing unarchived or deleted since, from which its earlier project threads are read.",
   }
 ) {}
 

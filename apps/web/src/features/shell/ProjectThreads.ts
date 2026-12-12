@@ -33,6 +33,7 @@ import {
   titleOr,
 } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
+import { DeletePreviousNoDeps } from "./DeletePrevious.ts";
 import {
   HOVER_CARD_CLASS,
   HOVER_CARD_DELAY_MS,
@@ -808,7 +809,11 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
                     },
                     ["Load more"]
                   )
-                )
+                ),
+              DeletePreviousNoDeps(h, {
+                key: `delete-previous:${row.projectId}`,
+                props: { projectId: row.projectId },
+              })
             ),
         }),
     ];

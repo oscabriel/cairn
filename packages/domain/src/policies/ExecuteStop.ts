@@ -17,7 +17,7 @@ export class ExecuteStop extends Domain.Policy(
   { from: Thread, on: [StopRequested] },
   {
     description:
-      "Carry out a stop: abort the conversation, keeping its queued inputs held unless the thread is archived (an archive or a refresh drops them), and fire the bridge stop, or ask the peer brain that runs the thread; cancel its pending approvals; and stop its live children when the stop asks for that.",
+      "Carry out a stop: abort the conversation, keeping its queued inputs held unless the thread is archived or deleted (an archive, a refresh or a delete drops them), and fire the bridge stop, or ask the peer brain that runs the thread; cancel its pending approvals; and stop its live children when the stop asks for that.",
   }
 ) {}
 
@@ -46,7 +46,7 @@ export const liveChildrenToStop = (
     : [];
 
 export const keepsQueue = (thread: ThreadState): boolean =>
-  thread._tag === "Thread" && !thread.archived;
+  thread._tag === "Thread" && !thread.archived && !thread.deleted;
 
 export const ExecuteStopLive = ExecuteStop.toLayer(
   Effect.gen(function* () {

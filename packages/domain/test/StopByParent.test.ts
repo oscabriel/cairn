@@ -365,6 +365,7 @@ describe("data kept before a stop named who asked for it", () => {
       stopRequested: true,
       wakeHeld: true,
       archived: false,
+      deleted: false,
       requestedAt: runStarted(R1).at,
       doneWhen: Option.none(),
       autoWakes: Option.none(),

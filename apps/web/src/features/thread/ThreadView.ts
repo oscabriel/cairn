@@ -127,6 +127,7 @@ import { RunBannerNoDeps } from "./RunBanner.ts";
 import { SelectionToolbarNoDeps } from "./SelectionToolbar.ts";
 import { SidePanelNoDeps } from "./SidePanel.ts";
 import type { PanelKeys } from "./SidePanel.ts";
+import { canDeleteThread } from "./ThreadDelete.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
 import { findBar } from "./ThreadFindBar.ts";
 import {
@@ -244,6 +245,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ChangedMenu: { open: Schema.Boolean },
   PickedMenu: { value: Schema.String },
   ClosedArchive: {},
+  ClosedDelete: {},
   StartedRename: {},
   ChangedRename: { title: Schema.String },
   SubmittedRename: {},
@@ -320,6 +322,7 @@ export const ThreadViewModel = Schema.Struct({
   outbox: Schema.Array(OutboxEntry),
   menuOpen: Schema.Boolean,
   confirmingArchive: Schema.Boolean,
+  confirmingDelete: Schema.Boolean,
   renaming: Schema.Option(Schema.String),
   autoLoadedAt: Schema.Finite,
   panelShown: ThreadPanel,
@@ -1010,6 +1013,16 @@ const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
     };
   }
 
+  if (value === HeaderAction.delete) {
+    return {
+      ...closed,
+      confirmingDelete: canDeleteThread(
+        threadOf($.queries.detail),
+        $.props.isProjectThread
+      ),
+    };
+  }
+
   if (value === HeaderAction.markUnread) {
     return $.evolve({ menuOpen: false }).run(
       markThreadUnread<ThreadViewMessage>(
@@ -1081,6 +1094,10 @@ const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
 
   if ($.model.confirmingArchive) {
     return $.evolve({ confirmingArchive: false });
+  }
+
+  if ($.model.confirmingDelete) {
+    return $.evolve({ confirmingDelete: false });
   }
 
   return $.model;
@@ -1247,7 +1264,10 @@ const isBusy = (model: ThreadViewModel): boolean =>
   Option.isSome(model.renaming);
 
 const escapes = (model: ThreadViewModel): boolean =>
-  isBusy(model) || model.confirmingRefresh || model.confirmingArchive;
+  isBusy(model) ||
+  model.confirmingRefresh ||
+  model.confirmingArchive ||
+  model.confirmingDelete;
 
 export const keyMessage =
   (context: KeyContext) =>
@@ -1738,6 +1758,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     outbox: [],
     menuOpen: false,
     confirmingArchive: false,
+    confirmingDelete: false,
     renaming: Option.none(),
     autoLoadedAt: -1,
     panelShown: props.panel,
@@ -1917,6 +1938,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     ChangedMenu: ($, { open }) => $.evolve({ menuOpen: open }),
     PickedMenu: handlePickedMenu,
     ClosedArchive: ($) => $.evolve({ confirmingArchive: false }),
+    ClosedDelete: ($) => $.evolve({ confirmingDelete: false }),
     StartedRename: ($) =>
       canRenameThread($.props, threadOf($.queries.detail))
         ? startedRename($.model, threadOf($.queries.detail))
@@ -2041,9 +2063,12 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       renaming: model.renaming,
       canRename: canRenameThread(props, thread),
       renameBusy: h.isRunning(CairnUi.RenameThread),
+      brainId: props.brainId,
       threadId: props.threadId,
       confirmingArchive: model.confirmingArchive,
       onArchiveClosed: ThreadViewMessage.ClosedArchive(),
+      confirmingDelete: model.confirmingDelete,
+      onDeleteClosed: ThreadViewMessage.ClosedDelete(),
       menuOpen: model.menuOpen,
       visibility: props.toolVisibility,
       onOpenThread: (threadId) => ThreadViewMessage.OpenedThread({ threadId }),

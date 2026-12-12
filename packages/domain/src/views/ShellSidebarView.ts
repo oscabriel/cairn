@@ -395,7 +395,7 @@ export class ShellSidebarView extends Domain.View(
         return shellSidebarOf({
           ...sidebar,
           projects:
-            event._tag === "ThreadUnarchived"
+            event._tag === "ThreadUnarchived" || state.deleted
               ? sidebar.projects.map((project) => ({
                   ...project,
                   earlierThreadIds: project.earlierThreadIds.filter(
@@ -403,23 +403,24 @@ export class ShellSidebarView extends Domain.View(
                   ),
                 }))
               : sidebar.projects,
-          threads: state.archived
-            ? others
-            : replaceOrAppend(
-                sidebar.threads,
-                (thread) => thread.threadId === source.id,
-                {
-                  threadId: source.id,
-                  projectId: state.projectId,
-                  lineage: state.lineage,
-                  title: state.title,
-                  model: state.model,
-                  run: state.run,
-                  requestedAt: state.requestedAt,
-                  branch: branchOfWorkspace(state.workspace),
-                  spent: state.spent,
-                }
-              ),
+          threads:
+            state.archived || state.deleted
+              ? others
+              : replaceOrAppend(
+                  sidebar.threads,
+                  (thread) => thread.threadId === source.id,
+                  {
+                    threadId: source.id,
+                    projectId: state.projectId,
+                    lineage: state.lineage,
+                    title: state.title,
+                    model: state.model,
+                    run: state.run,
+                    requestedAt: state.requestedAt,
+                    branch: branchOfWorkspace(state.workspace),
+                    spent: state.spent,
+                  }
+                ),
         });
       },
       ApprovalIndexView: (sidebar, _event, { source, state }) => {

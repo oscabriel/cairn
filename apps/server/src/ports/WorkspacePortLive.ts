@@ -354,6 +354,29 @@ const makeWorkspaces = Effect.gen(function* () {
       )
     );
 
+  const discard = (threadId: ThreadId): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const worktree = worktreePathOf(threadId);
+      const scratch = scratchPathOf(threadId);
+
+      if (yield* fs.exists(worktree)) {
+        yield* releaseWorktree(threadId, worktree);
+      }
+
+      if (yield* fs.exists(scratch)) {
+        yield* fs.remove(scratch, { recursive: true });
+        yield* Effect.logInfo("removed a deleted thread's scratch folder").pipe(
+          Effect.annotateLogs({ threadId, path: scratch })
+        );
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not discard a workspace", cause).pipe(
+          Effect.annotateLogs({ threadId })
+        )
+      )
+    );
+
   const repairOrphanedScratch = (
     activeThreadIds: ReadonlyArray<ThreadId>
   ): Effect.Effect<ScratchRepair> =>
@@ -389,7 +412,7 @@ const makeWorkspaces = Effect.gen(function* () {
     );
 
   return {
-    port: WorkspacePort.of({ prepare, release }),
+    port: WorkspacePort.of({ prepare, release, discard }),
     admin: WorkspaceAdmin.of({
       worktreePathOf,
       scratchPathOf,

@@ -130,6 +130,9 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
   stopRequested: Schema.Boolean,
   wakeHeld: Schema.Boolean,
   archived: Schema.Boolean,
+  deleted: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false))
+  ),
   requestedAt: Schema.DateTimeUtc,
   doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   autoWakes: OptionFromAbsentOrNull(AutoWakeWindow),
@@ -261,6 +264,8 @@ export class WakeHeld extends Domain.Event("WakeHeld", {}) {}
 export class ThreadArchived extends Domain.Event("ThreadArchived", {}) {}
 
 export class ThreadUnarchived extends Domain.Event("ThreadUnarchived", {}) {}
+
+export class ThreadDeleted extends Domain.Event("ThreadDeleted", {}) {}
 
 export class IdleCompactionDue extends Domain.Event("IdleCompactionDue", {
   afterRunId: RunId,
@@ -485,6 +490,12 @@ export class UnarchiveThread extends Domain.Command("UnarchiveThread", {
   rejects: [ThreadNotFound],
 }) {}
 
+export class DeleteChildThread extends Domain.Command("DeleteChildThread", {
+  input: { threadId: ThreadId },
+  events: [StopRequested, WakeHeld, ThreadDeleted],
+  rejects: [ThreadNotFound],
+}) {}
+
 export class CompactWhenIdle extends Domain.Command("CompactWhenIdle", {
   input: { threadId: ThreadId, afterRunId: RunId },
   events: [IdleCompactionDue],
@@ -628,6 +639,7 @@ export const generatedTitleEvents = (
 
 export const launchStopped = (thread: ThreadRecord): boolean =>
   thread.archived ||
+  thread.deleted ||
   thread.stopRequested ||
   thread.run.activity === "stopped" ||
   thread.run.activity === "failed";
@@ -682,17 +694,28 @@ export const presentThread = (
 ): ThreadRecord | ThreadNotFound =>
   state._tag === "Thread" ? state : new ThreadNotFound({ threadId });
 
+export const existingThread = (
+  state: ThreadState,
+  threadId: ThreadId
+): ThreadRecord | ThreadNotFound => {
+  const present = presentThread(state, threadId);
+
+  return present._tag === "Thread" && present.deleted
+    ? new ThreadNotFound({ threadId })
+    : present;
+};
+
 export const liveThread = (
   state: ThreadState,
   threadId: ThreadId
 ): ThreadRecord | ThreadNotFound | ThreadArchivedError => {
-  const present = presentThread(state, threadId);
+  const existing = existingThread(state, threadId);
 
-  if (present._tag !== "Thread") {
-    return present;
+  if (existing._tag !== "Thread") {
+    return existing;
   }
 
-  return present.archived ? new ThreadArchivedError({ threadId }) : present;
+  return existing.archived ? new ThreadArchivedError({ threadId }) : existing;
 };
 
 export interface StopAttribution {
@@ -743,6 +766,18 @@ export const archiveEvents = (
         ...stopEvents(thread, "stop", UNATTRIBUTED_STOP),
         new ThreadArchived({}),
       ];
+
+export const deleteEvents = (
+  thread: ThreadRecord
+): ReadonlyArray<StopRequested | WakeHeld | ThreadDeleted> => {
+  if (thread.deleted) {
+    return [];
+  }
+
+  return thread.archived
+    ? [new ThreadDeleted({})]
+    : [...stopEvents(thread, "stop", UNATTRIBUTED_STOP), new ThreadDeleted({})];
+};
 
 const isSameRun = (run: RunState, runId: RunId): boolean =>
   Option.isSome(run.runId) && run.runId.value === runId;
@@ -802,6 +837,7 @@ const settledRun = (thread: ThreadRecord, event: RunSettled): ThreadRecord => {
 export const stillIdleAfter = (state: ThreadState, runId: RunId): boolean =>
   state._tag === "Thread" &&
   !state.archived &&
+  !state.deleted &&
   state.run.activity === "idle" &&
   isSameRun(state.run, runId);
 
@@ -870,6 +906,7 @@ export class Thread extends Domain.Aggregate(
       RequestSubagentStop,
       ArchiveThread,
       UnarchiveThread,
+      DeleteChildThread,
       CompactWhenIdle,
       CountAutoWake,
     ],
@@ -1084,18 +1121,23 @@ export class Thread extends Domain.Aggregate(
           : live;
       },
       ArchiveThread: (thread, command) => {
-        const present = presentThread(thread, command.threadId);
+        const present = existingThread(thread, command.threadId);
 
         return present._tag === "Thread" ? archiveEvents(present) : present;
       },
       UnarchiveThread: (thread, command) => {
-        const present = presentThread(thread, command.threadId);
+        const present = existingThread(thread, command.threadId);
 
         if (present._tag !== "Thread") {
           return present;
         }
 
         return present.archived ? [new ThreadUnarchived({})] : [];
+      },
+      DeleteChildThread: (thread, command) => {
+        const present = presentThread(thread, command.threadId);
+
+        return present._tag === "Thread" ? deleteEvents(present) : present;
       },
       CompactWhenIdle: (thread, command) =>
         stillIdleAfter(thread, command.afterRunId)
@@ -1153,6 +1195,7 @@ export class Thread extends Domain.Aggregate(
               stopRequested: false,
               wakeHeld: false,
               archived: false,
+              deleted: false,
               requestedAt: envelope.at,
               doneWhen: event.doneWhen,
               autoWakes: Option.none(),
@@ -1211,6 +1254,8 @@ export class Thread extends Domain.Aggregate(
         thread._tag === "Thread" ? { ...thread, archived: true } : thread,
       ThreadUnarchived: (thread) =>
         thread._tag === "Thread" ? { ...thread, archived: false } : thread,
+      ThreadDeleted: (thread) =>
+        thread._tag === "Thread" ? { ...thread, deleted: true } : thread,
       IdleCompactionDue: (thread) => thread,
       AutoWakeCounted: (thread, event) =>
         thread._tag === "Thread"
@@ -1220,6 +1265,6 @@ export class Thread extends Domain.Aggregate(
   },
   {
     description:
-      "One conversation's control-plane record: its project, lineage, workspace, permissions, budget, spend, wake hold and run activity.",
+      "One conversation's control-plane record: its project, lineage, workspace, permissions, budget, spend, wake hold, run activity, and whether it was archived or deleted.",
   }
 ) {}

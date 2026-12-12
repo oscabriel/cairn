@@ -352,6 +352,7 @@ describe("data kept before a refresh could fork", () => {
       stopRequested: false,
       wakeHeld: false,
       archived: false,
+      deleted: false,
       requestedAt: CLOCK_START,
       doneWhen: Option.none(),
       autoWakes: Option.none(),

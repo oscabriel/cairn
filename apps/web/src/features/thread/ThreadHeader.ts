@@ -1,4 +1,5 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
+import type { BrainId } from "@cairn/domain/Ids";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Option, Schema } from "effect";
 import { Command, Mount, UiSchema } from "effect/ui";
@@ -26,6 +27,7 @@ import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { contextMeter } from "./ContextMeter.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
+import { canDeleteThread, DeleteConfirmNoDeps } from "./ThreadDelete.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
 import { runStatus } from "./WorkPanel.ts";
 
@@ -41,6 +43,7 @@ export const HeaderAction = {
   hideAll: "hideAll",
   zen: "zen",
   archive: "archive",
+  delete: "delete",
   markUnread: "mark-unread",
 } as const;
 
@@ -57,9 +60,12 @@ export interface HeaderInput<Msg> {
   readonly renaming: Option.Option<string>;
   readonly canRename: boolean;
   readonly renameBusy: boolean;
+  readonly brainId: BrainId;
   readonly threadId: ThreadId;
   readonly confirmingArchive: boolean;
   readonly onArchiveClosed: Msg;
+  readonly confirmingDelete: boolean;
+  readonly onDeleteClosed: Msg;
   readonly menuOpen: boolean;
   readonly visibility: ToolVisibility;
   readonly onOpenThread: (threadId: ThreadId) => Msg;
@@ -165,7 +171,8 @@ export const headerActions = (
   visibility: ToolVisibility,
   canRename: boolean,
   canArchive: boolean,
-  canMarkUnread = false
+  canMarkUnread = false,
+  canDelete = false
 ): ReadonlyArray<MenuAction> => [
   ...(canRename
     ? [
@@ -213,6 +220,17 @@ export const headerActions = (
           value: HeaderAction.archive,
           label: "Archive thread",
           icon: Option.some<"Lock">("Lock"),
+          isDestructive: true,
+          isDisabled: false,
+        },
+      ]
+    : []),
+  ...(canDelete
+    ? [
+        {
+          value: HeaderAction.delete,
+          label: "Delete thread",
+          icon: Option.some<"Trash2">("Trash2"),
           isDestructive: true,
           isDisabled: false,
         },
@@ -625,7 +643,8 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
               input.visibility,
               input.canRename,
               canArchiveThread(input.thread),
-              canMarkThreadUnread(input.thread)
+              canMarkThreadUnread(input.thread),
+              canDeleteThread(input.thread, input.namesProject)
             ),
             trigger: { variant: "ghost", size: "small", icon: "Ellipsis" },
             onOpenChange: input.onMenuOpen,
@@ -636,6 +655,12 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
   const archiving = Option.filter(
     input.thread,
     () => input.confirmingArchive && canArchiveThread(input.thread)
+  );
+  const deleting = Option.filter(
+    input.thread,
+    () =>
+      input.confirmingDelete &&
+      canDeleteThread(input.thread, input.namesProject)
   );
 
   return [
@@ -651,6 +676,24 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
             archiving.value.run.activity === "preparing",
         },
         onEmit: { Closed: () => input.onArchiveClosed },
+      }),
+    Option.isSome(deleting) &&
+      DeleteConfirmNoDeps(h, {
+        key: `delete-${input.threadId}`,
+        props: {
+          brainId: input.brainId,
+          projectId: deleting.value.projectId,
+          threadId: input.threadId,
+          parentId: Option.map(
+            deleting.value.lineage,
+            (lineage) => lineage.parentThreadId
+          ),
+          working:
+            !deleting.value.archived &&
+            (deleting.value.run.activity === "working" ||
+              deleting.value.run.activity === "preparing"),
+        },
+        onEmit: { Closed: () => input.onDeleteClosed },
       }),
   ];
 };

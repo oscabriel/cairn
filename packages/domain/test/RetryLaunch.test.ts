@@ -152,6 +152,7 @@ const flakyWorkspaces = (
               return request.workspace;
             }),
           release: () => Effect.void,
+          discard: () => Effect.void,
         });
       })
     ),

@@ -128,17 +128,24 @@ const withChild = (
   view: ThreadDetail,
   threadId: ThreadId,
   state: ThreadState | null
-): ThreadDetail =>
-  state !== null && state._tag === "Thread"
-    ? {
-        ...view,
-        children: replaceOrAppend(
-          view.children,
-          (line) => line.threadId === threadId,
-          { threadId, thread: state }
-        ),
-      }
-    : view;
+): ThreadDetail => {
+  if (state === null || state._tag !== "Thread") {
+    return view;
+  }
+
+  return {
+    ...view,
+    children: state.deleted
+      ? view.children.filter((line) => line.threadId !== threadId)
+      : replaceOrAppend(view.children, (line) => line.threadId === threadId, {
+          threadId,
+          thread: state,
+        }),
+  };
+};
+
+const shownThread = (state: ThreadState): ThreadState =>
+  state._tag === "Thread" && state.deleted ? { _tag: "Absent" } : state;
 
 export const isLiveChild = (child: ChildLine): boolean =>
   !child.thread.archived &&
@@ -178,7 +185,7 @@ export class ThreadDetailView extends Domain.View(
     evolve: {
       ThreadIndexView: {
         own: (view, _event, { state }) =>
-          state === null ? view : { ...view, thread: state },
+          state === null ? view : { ...view, thread: shownThread(state) },
         parent: (view, _event, { source, state }) =>
           withChild(view, source.id, state),
       },
@@ -194,7 +201,7 @@ export class ThreadDetailView extends Domain.View(
   },
   {
     description:
-      "One thread as its chat header, composer, parent banner and work panel show it: its record, its own approvals (pending and recent settled), its children and the requests waiting below it.",
+      "One thread as its chat header, composer, parent banner and work panel show it: its record, its own approvals (pending and recent settled), its children and the requests waiting below it. A deleted thread reads as absent and leaves its parent's children.",
   }
 ) {}
 

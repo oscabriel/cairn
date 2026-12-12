@@ -2,7 +2,11 @@ import * as Domain from "@alchemy.run/domain";
 import { Effect, Option } from "effect";
 import type { DateTime } from "effect";
 
-import { presentThread, Thread, ThreadNotFound } from "../aggregates/Thread.ts";
+import {
+  existingThread,
+  Thread,
+  ThreadNotFound,
+} from "../aggregates/Thread.ts";
 import {
   hasUnseenResult,
   ThreadVisit,
@@ -44,7 +48,7 @@ export class MarkThreadVisitedDecision extends Domain.Decision(
       command: MarkThreadVisited,
       context: { readonly now: DateTime.Utc }
     ) {
-      const present = presentThread(thread.state, command.threadId);
+      const present = existingThread(thread.state, command.threadId);
 
       if (present._tag !== "Thread") {
         return yield* present;

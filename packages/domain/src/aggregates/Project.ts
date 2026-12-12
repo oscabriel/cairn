@@ -75,6 +75,7 @@ export const ProjectThreadConflictReason = Schema.Literals([
   "not_project_thread",
   "folder_project",
   "wrong_project",
+  "current_project_thread",
 ]);
 
 export class ProjectThreadConflict extends Domain.Rejection(

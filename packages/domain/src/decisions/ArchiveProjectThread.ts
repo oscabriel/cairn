@@ -12,7 +12,7 @@ import {
 } from "../aggregates/Project.ts";
 import {
   archiveEvents,
-  presentThread,
+  existingThread,
   StopRequested,
   Thread,
   ThreadArchived,
@@ -68,7 +68,7 @@ export class ArchiveProjectThreadDecision extends Domain.Decision(
         return yield* active;
       }
 
-      const present = presentThread(thread.state, command.threadId);
+      const present = existingThread(thread.state, command.threadId);
 
       if (present._tag !== "Thread") {
         yield* commandBrainWide();

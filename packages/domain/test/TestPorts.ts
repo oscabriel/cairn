@@ -74,6 +74,7 @@ import type {
 export type PortCall =
   | { readonly _tag: "Prepare"; readonly request: PreparedWorkspace }
   | { readonly _tag: "Release"; readonly threadId: ThreadId }
+  | { readonly _tag: "Discard"; readonly threadId: ThreadId }
   | { readonly _tag: "Open"; readonly spec: ConversationSpec }
   | {
       readonly _tag: "Fork";
@@ -276,6 +277,7 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             return request.workspace;
           }),
         release: (threadId) => record({ _tag: "Release", threadId }),
+        discard: (threadId) => record({ _tag: "Discard", threadId }),
       })
     ).pipe(
       Context.add(

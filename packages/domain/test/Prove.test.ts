@@ -223,6 +223,7 @@ describe("Prove.report on the aggregates", () => {
           RequestSubagentStop: "Proved",
           ArchiveThread: "Proved",
           UnarchiveThread: "Proved",
+          DeleteChildThread: "Proved",
           CompactWhenIdle: "Proved",
           CountAutoWake: "Proved",
         };

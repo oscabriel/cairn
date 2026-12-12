@@ -1244,6 +1244,10 @@ const scratchModelOnStart = (
 
     s.resolve(CairnUi.LaunchScratchThread, RECEIPT);
 
+    if (row.topLevel.length > 0) {
+      s.resolve(CairnUi.DeleteThread, RECEIPT);
+    }
+
     return { s, model };
   });
 

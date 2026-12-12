@@ -97,6 +97,7 @@ export class WorkspacePort extends Context.Service<
       request: PreparedWorkspace
     ): Effect.Effect<Workspace, WorkspaceFailed>;
     release(threadId: ThreadId): Effect.Effect<void>;
+    discard(threadId: ThreadId): Effect.Effect<void>;
   }
 >()("cairn/domain/Ports/WorkspacePort") {}
 

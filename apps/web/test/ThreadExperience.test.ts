@@ -212,6 +212,7 @@ const MODEL: ThreadViewModel = {
   outbox: [],
   menuOpen: false,
   confirmingArchive: false,
+  confirmingDelete: false,
   renaming: Option.none(),
   autoLoadedAt: -1,
   panelShown: "none",

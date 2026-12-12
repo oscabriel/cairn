@@ -63,6 +63,7 @@ import {
 import { shownThreadOf } from "../palette/PaletteItems.ts";
 import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
+import { deleteInTurn } from "../thread/ThreadDelete.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
 import { LOCAL_ZONE } from "../thread/TimeFormat.ts";
 import {
@@ -117,6 +118,10 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   ClickedClearScratch: {},
   MintedScratch: { threadId: Schema.String },
   LaunchedScratch: { threadId: ThreadId },
+  DeletedOldScratch: {
+    projectId: ProjectId,
+    remaining: Schema.Array(ThreadId),
+  },
   FailedScratch: { reason: Schema.String },
   SelectedBrain: { brainId: BrainId },
   AskedAddBrain: {},
@@ -392,6 +397,47 @@ const handleMintedScratch = ShellFrameDef.update(
       )
     );
   }
+);
+
+const deleteOldScratch = (
+  projectId: ProjectId,
+  remaining: ReadonlyArray<ThreadId>
+) =>
+  deleteInTurn<ShellFrameMessage>(
+    projectId,
+    remaining,
+    (rest) =>
+      ShellFrameMessage.DeletedOldScratch({ projectId, remaining: rest }),
+    (reason) => ShellFrameMessage.FailedScratch({ reason })
+  );
+
+const handleLaunchedScratch = ShellFrameDef.update(
+  "LaunchedScratch",
+  ($, { threadId }) => {
+    const launched = $.evolve({ scratchThread: Option.some(threadId) });
+    const scratch = Option.flatMap(sidebarOf($.queries.sidebar), scratchRowOf);
+
+    return Option.match(
+      Option.flatMap(scratch, (row) =>
+        deleteOldScratch(
+          row.projectId,
+          row.topLevel
+            .map((line) => line.threadId)
+            .filter((old) => old !== threadId)
+        )
+      ),
+      { onNone: () => launched, onSome: (command) => launched.run(command) }
+    );
+  }
+);
+
+const handleDeletedOldScratch = ShellFrameDef.update(
+  "DeletedOldScratch",
+  ($, { projectId, remaining }) =>
+    Option.match(deleteOldScratch(projectId, remaining), {
+      onNone: () => $.model,
+      onSome: (command) => $.run(command),
+    })
 );
 
 const navigate = (path: string) => ShellFrameEvents.Navigate({ path });
@@ -684,8 +730,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         ),
     ClickedClearScratch: handleClearScratch,
     MintedScratch: handleMintedScratch,
-    LaunchedScratch: ($, { threadId }) =>
-      $.evolve({ scratchThread: Option.some(threadId) }),
+    LaunchedScratch: handleLaunchedScratch,
+    DeletedOldScratch: handleDeletedOldScratch,
     FailedScratch: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     SelectedBrain: ($, { brainId }) =>
       $.emit(ShellFrameEvents.SelectedBrain({ brainId })),
@@ -1208,7 +1254,9 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             ...buttonDefaults<ShellFrameMessage>(),
             size: "small",
             isDisabled: Option.isNone(scratchRow),
-            isBusy: h.isRunning(CairnUi.LaunchScratchThread),
+            isBusy:
+              h.isRunning(CairnUi.LaunchScratchThread) ||
+              h.isRunning(CairnUi.DeleteThread),
             onPress: Option.some(ShellFrameMessage.ClickedClearScratch()),
           },
           [Option.isSome(scratchThread) ? "Clear" : "Start scratch thread"]

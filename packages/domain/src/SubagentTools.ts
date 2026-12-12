@@ -231,9 +231,17 @@ export const AskParentDetails = Schema.Struct({
 
 export type AskParentDetails = typeof AskParentDetails.Type;
 
+export const AskUserStatus = Schema.Literals([
+  ...AskParentStatus.literals,
+  "asked",
+]);
+
+export type AskUserStatus = typeof AskUserStatus.Type;
+
 export const AskUserDetails = Schema.Struct({
   approvalId: ApprovalId,
-  status: AskParentStatus,
+  status: AskUserStatus,
+  answer: OptionFromAbsentOrNull(Schema.String),
 });
 
 export type AskUserDetails = typeof AskUserDetails.Type;

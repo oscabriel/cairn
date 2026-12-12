@@ -115,6 +115,8 @@ export const ApprovalRequesterLive = Layer.effect(
           question: question.question,
           options: question.options,
           reasonFor: [],
+          questions: question.questions,
+          blocking: question.blocking,
         },
       });
       yield* Effect.logInfo("user.question_raised").pipe(
@@ -122,6 +124,7 @@ export const ApprovalRequesterLive = Layer.effect(
           threadId: question.threadId,
           approvalId: question.approvalId,
           route: "user",
+          blocking: question.blocking,
         })
       );
     });

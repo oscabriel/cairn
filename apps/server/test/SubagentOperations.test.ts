@@ -1060,12 +1060,14 @@ describe("SubagentOperationsLive.askParent and reply", () => {
           approvalId: question,
           question: DisplayText.make("Which file?"),
           options: [DisplayText.make("README"), DisplayText.make("LICENSE")],
+          questions: Option.none(),
         });
         const again = yield* world.ops.askParent({
           threadId: CHILD,
           approvalId: question,
           question: DisplayText.make("Which file?"),
           options: [DisplayText.make("README"), DisplayText.make("LICENSE")],
+          questions: Option.none(),
         });
         const notes = yield* eventually(
           "the question note to reach the parent",
@@ -1083,6 +1085,7 @@ describe("SubagentOperationsLive.askParent and reply", () => {
             approvalId: ApprovalId.make("tool.ask-top"),
             question: DisplayText.make("Anyone?"),
             options: [],
+            questions: Option.none(),
           })
         );
 
@@ -1205,6 +1208,7 @@ describe("SubagentOperationsLive.askParent and reply", () => {
           approvalId: question,
           question: DisplayText.make("Which file?"),
           options: [],
+          questions: Option.none(),
         });
         const refused = yield* Effect.exit(
           world.ops.reply({

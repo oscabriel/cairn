@@ -19,6 +19,8 @@ const asked = approvalLine(
     question: "Ship the release today?",
     options: ["Hold", "Ship"],
     reasonFor: ["Hold"],
+    questions: Option.none(),
+    blocking: true,
   })
 );
 
@@ -60,6 +62,7 @@ describe("a question whose choice needs a reason", () => {
               decision: "answer",
               text: "Hold",
               reason: Option.some("The changelog is not written"),
+              answers: Option.none(),
             },
             decider: Option.none(),
           },
@@ -90,6 +93,7 @@ describe("a question whose choice needs a reason", () => {
             decision: "answer",
             text: "Ship",
             reason: Option.none(),
+            answers: Option.none(),
           },
           decider: Option.none(),
         },
@@ -110,6 +114,7 @@ describe("a question whose choice needs a reason", () => {
         decision: "answer",
         text: "Hold",
         reason: Option.some("The changelog is not written"),
+        answers: Option.none(),
       }),
       decider: Option.some({ _tag: "User", deviceId: Option.none() }),
     });

@@ -41,6 +41,8 @@ const questionOf = (id: string, fields: Partial<RequestedApproval>) =>
         question: "Which bed gets the tomatoes?",
         options: ["North", "South"],
         reasonFor: [],
+        questions: Option.none(),
+        blocking: true,
       },
       {
         parentThreadId: Option.some(PARENT),
@@ -168,6 +170,7 @@ describe("a question a subagent's parent holds", () => {
               decision: "answer",
               text: "The south bed",
               reason: Option.none(),
+              answers: Option.none(),
             },
             decider: Option.none(),
           },

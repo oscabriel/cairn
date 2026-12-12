@@ -294,6 +294,8 @@ export const question = (text = "Which one?"): ApprovalPayload => ({
   question: text,
   options: ["left", "right"],
   reasonFor: [],
+  questions: Option.none(),
+  blocking: true,
 });
 
 export const workflowLaunch = (

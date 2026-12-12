@@ -7,7 +7,13 @@ import {
   ToolGateDecision,
   toolGateOffers,
 } from "@cairn/domain/Types";
-import type { Budget, DisplayText, Judge } from "@cairn/domain/Types";
+import type {
+  Budget,
+  DisplayText,
+  Judge,
+  QuestionPayload,
+  RichQuestion,
+} from "@cairn/domain/Types";
 import { Match, Option, Redacted, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -32,6 +38,12 @@ import {
   titleOr,
 } from "../Describe.ts";
 import { LaunchPlanLines } from "./LaunchPlanLines.ts";
+import {
+  RichQuestionList,
+  richReply,
+  withCustom,
+  withPick,
+} from "./RichQuestionForm.ts";
 
 export const ApprovalCardMessage = UiSchema.TaggedEnum({
   UpdatedNote: { text: Schema.String },
@@ -43,6 +55,9 @@ export const ApprovalCardMessage = UiSchema.TaggedEnum({
   ClickedOption: { text: Schema.String },
   ClickedAnswer: {},
   ClickedDeclineQuestion: {},
+  ToggledPick: { question: Schema.Int, label: Schema.String },
+  UpdatedCustom: { question: Schema.Int, text: Schema.String },
+  ClickedSendAnswers: {},
   ClickedLaunch: { decision: LaunchDecision },
   ClickedBudgetRaise: { decision: AcceptDecision },
   ClickedGoalCriteria: { decision: AcceptDecision },
@@ -72,6 +87,8 @@ export const ApprovalCardModel = Schema.Struct({
   answer: Schema.String,
   budget: Schema.String,
   secret: Schema.Redacted(Schema.String),
+  picks: Schema.Array(Schema.Array(Schema.String)),
+  customs: Schema.Array(Schema.String),
   error: Schema.Option(Schema.String),
 });
 
@@ -253,6 +270,7 @@ const handleOption = ApprovalCardDef.update("ClickedOption", ($, { text }) => {
             decision: "answer",
             text,
             reason: needsReason ? Option.some(written) : Option.none(),
+            answers: Option.none(),
           },
           ...NO_DECIDER,
         },
@@ -274,6 +292,7 @@ const handleAnswer = ApprovalCardDef.update("ClickedAnswer", ($) =>
                 decision: "answer",
                 text: $.model.answer.trim(),
                 reason: Option.none(),
+                answers: Option.none(),
               },
               ...NO_DECIDER,
             },
@@ -281,6 +300,11 @@ const handleAnswer = ApprovalCardDef.update("ClickedAnswer", ($) =>
         )
       )
 );
+
+const richQuestionsOf = (approval: RequestedApproval) =>
+  approval.payload._tag === "question"
+    ? approval.payload.questions
+    : Option.none();
 
 const handleDeclineQuestion = ApprovalCardDef.update(
   "ClickedDeclineQuestion",
@@ -293,14 +317,73 @@ const handleDeclineQuestion = ApprovalCardDef.update(
             answer: {
               _tag: "question",
               decision: "decline",
-              text: "",
+              text: Option.isSome(richQuestionsOf($.props.approval))
+                ? $.model.note.trim()
+                : "",
               reason: Option.none(),
+              answers: Option.none(),
             },
             ...NO_DECIDER,
           },
         })
       )
     )
+);
+
+const handlePick = ApprovalCardDef.update(
+  "ToggledPick",
+  ($, { question, label }) =>
+    Option.match(richQuestionsOf($.props.approval), {
+      onNone: () => $.model,
+      onSome: (questions) =>
+        $.evolve({
+          ...withPick($.model, questions, question, label),
+          error: Option.none(),
+        }),
+    })
+);
+
+const handleCustom = ApprovalCardDef.update(
+  "UpdatedCustom",
+  ($, { question, text }) =>
+    Option.match(richQuestionsOf($.props.approval), {
+      onNone: () => $.model,
+      onSome: (questions) =>
+        $.evolve({ ...withCustom($.model, questions, question, text) }),
+    })
+);
+
+const handleSendAnswers = ApprovalCardDef.update("ClickedSendAnswers", ($) =>
+  Option.match(richQuestionsOf($.props.approval), {
+    onNone: () => $.model,
+    onSome: (questions) => {
+      const reply = richReply(questions, $.model);
+
+      if (reply._tag === "Unanswered") {
+        return $.evolve({
+          error: Option.some(`Answer "${reply.header}" first.`),
+        });
+      }
+
+      return $.evolve({ error: Option.none() }).run(
+        answered(
+          CairnUi.AnswerApproval.make({
+            input: {
+              approvalId: $.props.approvalId,
+              answer: {
+                _tag: "question",
+                decision: "answer",
+                text: reply.text,
+                reason: Option.none(),
+                answers: Option.some(reply.answers),
+              },
+              ...NO_DECIDER,
+            },
+          })
+        )
+      );
+    },
+  })
 );
 
 const handleLaunch = ApprovalCardDef.update(
@@ -509,12 +592,36 @@ const budgetField = (
     ),
   });
 
+export const UNBLOCKED_HINT =
+  "The agent keeps working while you decide; your answer reaches it as a note.";
+
+const richQuestionBody = (
+  h: Html.H<ApprovalCardMessage>,
+  model: ApprovalCardModel,
+  shown: QuestionPayload,
+  questions: ReadonlyArray<RichQuestion>
+) => [
+  h.p.children(shown.question),
+  RichQuestionList(h, {
+    questions,
+    state: model,
+    onPick: (question, label) =>
+      ApprovalCardMessage.ToggledPick({ question, label }),
+    onCustom: (question, text) =>
+      ApprovalCardMessage.UpdatedCustom({ question, text }),
+  }),
+  noteField(h, model, "Reason, if you decline (optional)"),
+  !shown.blocking && h.p.class("text-ink-3").children(UNBLOCKED_HINT),
+];
+
 export const ApprovalCardNoDeps = ApprovalCardDef.make({
   init: () => ({
     note: "",
     answer: "",
     budget: "",
     secret: NO_SECRET,
+    picks: [],
+    customs: [],
     error: Option.none(),
   }),
   update: {
@@ -527,6 +634,9 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
     ClickedOption: handleOption,
     ClickedAnswer: handleAnswer,
     ClickedDeclineQuestion: handleDeclineQuestion,
+    ToggledPick: handlePick,
+    UpdatedCustom: handleCustom,
+    ClickedSendAnswers: handleSendAnswers,
     ClickedLaunch: handleLaunch,
     ClickedBudgetRaise: handleBudgetRaise,
     ClickedGoalCriteria: handleGoalCriteria,
@@ -534,9 +644,14 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
     ClickedProvideSecret: handleProvideSecret,
     ClickedDeclineSecret: handleDeclineSecret,
     SucceededAnswer: ($) =>
-      $.evolve({ note: "", answer: "", budget: "", secret: NO_SECRET }).emit(
-        ApprovalCardEvents.Answered({ approvalId: $.props.approvalId })
-      ),
+      $.evolve({
+        note: "",
+        answer: "",
+        budget: "",
+        secret: NO_SECRET,
+        picks: [],
+        customs: [],
+      }).emit(ApprovalCardEvents.Answered({ approvalId: $.props.approvalId })),
     FailedAnswer: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
   },
   view: (h, model) => {
@@ -570,18 +685,26 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
         noteField(h, model, "Note"),
         budgetField(h, model, shown.budget),
       ],
-      question: (shown) => [
-        h.p.children(shown.question),
-        TextField(h, {
-          ...fieldDefaults("answer", "Your answer", model.answer, (text) =>
-            ApprovalCardMessage.UpdatedAnswer({ text })
-          ),
-          hint:
-            shown.reasonFor.length === 0
-              ? Option.none()
-              : Option.some(reasonHint(shown.reasonFor)),
-        }),
-      ],
+      question: (shown) =>
+        Option.isSome(shown.questions)
+          ? richQuestionBody(h, model, shown, shown.questions.value)
+          : [
+              h.p.children(shown.question),
+              TextField(h, {
+                ...fieldDefaults(
+                  "answer",
+                  "Your answer",
+                  model.answer,
+                  (text) => ApprovalCardMessage.UpdatedAnswer({ text })
+                ),
+                hint:
+                  shown.reasonFor.length === 0
+                    ? Option.none()
+                    : Option.some(reasonHint(shown.reasonFor)),
+              }),
+              !shown.blocking &&
+                h.p.class("text-ink-3").children(UNBLOCKED_HINT),
+            ],
       workflow_launch: (shown) => [
         ...LaunchPlanLines(h, shown),
         noteField(h, model, "Note"),
@@ -678,32 +801,62 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
           idle
         ),
       ],
-      question: (shown) => [
-        choice(
-          h,
-          "Decline",
-          ApprovalCardMessage.ClickedDeclineQuestion(),
-          "danger",
-          idle
-        ),
-        ...shown.options.map((option) =>
-          choice(
-            h,
-            option,
-            ApprovalCardMessage.ClickedOption({ text: option }),
-            "secondary",
-            {
-              busy,
-              disabled:
-                shown.reasonFor.includes(option) && model.answer.trim() === "",
-            }
-          )
-        ),
-        choice(h, "Answer", ApprovalCardMessage.ClickedAnswer(), "primary", {
-          busy,
-          disabled: model.answer.trim() === "",
-        }),
-      ],
+      question: (shown) =>
+        Option.isSome(shown.questions)
+          ? [
+              choice(
+                h,
+                "Decline",
+                ApprovalCardMessage.ClickedDeclineQuestion(),
+                "danger",
+                idle
+              ),
+              choice(
+                h,
+                "Send answers",
+                ApprovalCardMessage.ClickedSendAnswers(),
+                "primary",
+                {
+                  busy,
+                  disabled:
+                    richReply(shown.questions.value, model)._tag ===
+                    "Unanswered",
+                }
+              ),
+            ]
+          : [
+              choice(
+                h,
+                "Decline",
+                ApprovalCardMessage.ClickedDeclineQuestion(),
+                "danger",
+                idle
+              ),
+              ...shown.options.map((option) =>
+                choice(
+                  h,
+                  option,
+                  ApprovalCardMessage.ClickedOption({ text: option }),
+                  "secondary",
+                  {
+                    busy,
+                    disabled:
+                      shown.reasonFor.includes(option) &&
+                      model.answer.trim() === "",
+                  }
+                )
+              ),
+              choice(
+                h,
+                "Answer",
+                ApprovalCardMessage.ClickedAnswer(),
+                "primary",
+                {
+                  busy,
+                  disabled: model.answer.trim() === "",
+                }
+              ),
+            ],
       workflow_launch: () => [
         choice(
           h,

@@ -372,7 +372,13 @@ const answer = (
     api.AnswerApproval(
       {
         approvalId,
-        answer: { _tag: "question", decision, text, reason },
+        answer: {
+          _tag: "question",
+          decision,
+          text,
+          reason,
+          answers: Option.none(),
+        },
         decider: Option.none(),
       },
       { consistency: "strong" }
@@ -537,6 +543,8 @@ describe("a workflow's ask()", () => {
                 question: `Workflow Release asks: ${QUESTION}`,
                 options: CHOICES,
                 reasonFor: [],
+                questions: Option.none(),
+                blocking: true,
               },
             },
           ],

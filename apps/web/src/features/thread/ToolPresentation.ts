@@ -1,6 +1,7 @@
 import { PROPOSE_PLAN_TOOL, TODO_WRITE_TOOL } from "@cairn/domain/PlanTools";
 import {
   ASK_PARENT_TOOL,
+  ASK_USER_TOOL,
   MODELS_TOOL,
   REPORT_TOOL,
   SUBAGENT_REPLY_TOOL,
@@ -11,6 +12,7 @@ import {
 } from "@cairn/domain/SubagentTools";
 import type {
   AskParentStatus,
+  AskUserStatus,
   SendDelivery,
 } from "@cairn/domain/SubagentTools";
 import type { ReportStatus } from "@cairn/domain/Types";
@@ -769,6 +771,36 @@ const askParentSummary: Summarizer = (args, settled, running) => {
   return `${head}${question}${status}`;
 };
 
+const ASK_USER_STATUS: Readonly<Record<AskUserStatus, string>> = {
+  ...ASK_STATUS,
+  asked: " · not waiting for the answer",
+};
+
+const askUserSummary: Summarizer = (args, settled, running) => {
+  const asked = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "AskUser" ? Option.some(shown.details) : Option.none()
+  );
+  const head = verb(phaseOf(settled, running), {
+    running: "Asking you",
+    done: "Asked you",
+    attempted: "Ask you",
+  });
+  const question = Option.match(stringArg(args, "question"), {
+    onNone: () => "",
+    onSome: (shown) => `: ${firstLine(shown)}`,
+  });
+  const outcome = Option.match(asked, {
+    onNone: () => "",
+    onSome: (details) =>
+      Option.match(details.answer, {
+        onNone: () => ASK_USER_STATUS[details.status],
+        onSome: (answer) => ` · you answered ${quoted(answer)}`,
+      }),
+  });
+
+  return `${head}${question}${outcome}`;
+};
+
 const REPORT_HEAD: Readonly<Record<ReportStatus, string>> = {
   done: "Reported",
   partial: "Reported partial work",
@@ -870,7 +902,7 @@ const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   subagent: agentSummary,
   agent: agentSummary,
   task: agentSummary,
-  ask_user: () => "Ask you",
+  [ASK_USER_TOOL]: askUserSummary,
   propose_goal: () => "Propose a goal",
   [PROPOSE_PLAN_TOOL]: proposePlanSummary,
   [TODO_WRITE_TOOL]: todoWriteSummary,

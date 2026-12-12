@@ -199,6 +199,7 @@ describe("ask_user end to end", () => {
               decision: "answer",
               text: "Ship from main.",
               reason: Option.none(),
+              answers: Option.none(),
             },
             decider: Option.none(),
           })
@@ -232,6 +233,8 @@ describe("ask_user end to end", () => {
               question: QUESTION,
               options: OPTIONS,
               reasonFor: [],
+              questions: Option.none(),
+              blocking: true,
             },
           }),
           waitedWithoutAModelRequest: 1,

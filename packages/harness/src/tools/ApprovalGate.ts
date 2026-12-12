@@ -7,6 +7,7 @@ import type {
 import {
   DisplayText,
   LaunchDecision,
+  RichQuestions,
   SecretLabel,
   ToolName,
 } from "@cairn/domain/Types";
@@ -130,6 +131,8 @@ export const UserQuestionRequest = Schema.Struct({
   threadId: ThreadId,
   question: DisplayText,
   options: Schema.Array(DisplayText),
+  questions: Schema.Option(RichQuestions),
+  blocking: Schema.Boolean,
 });
 
 export type UserQuestionRequest = typeof UserQuestionRequest.Type;

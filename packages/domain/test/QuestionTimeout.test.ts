@@ -81,6 +81,7 @@ const answerLeft = {
   decision: "answer" as const,
   text: "left",
   reason: Option.none(),
+  answers: Option.none(),
 };
 
 describe(QuestionTimeout, () => {

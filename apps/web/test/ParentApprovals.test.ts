@@ -116,6 +116,8 @@ const question = (id: string, fields: Partial<RequestedApproval>) =>
         question: "Which bed gets the tomatoes?",
         options: ["North", "South"],
         reasonFor: [],
+        questions: Option.none(),
+        blocking: true,
       },
       { parentThreadId: Option.some(THREAD), rootThreadId: THREAD, ...fields }
     )
@@ -230,6 +232,8 @@ describe("a subagent's request in its parent thread", () => {
             question: "Which bed? ".repeat(372),
             options: ["North", "South"],
             reasonFor: [],
+            questions: Option.none(),
+            blocking: true,
           },
         });
         const s = yield* HtmlScene.make(ThreadRequestsNoDeps, {
@@ -581,6 +585,7 @@ describe("an answered request in the transcript", () => {
       decision: "answer",
       text: "The south bed",
       reason: Option.none(),
+      answers: Option.none(),
     }),
     decider: Option.some({ _tag: "User", deviceId: Option.none() }),
     requestedAt: askedAt(STARTED + 2000),
@@ -619,6 +624,7 @@ describe("an answered request in the transcript", () => {
         decision: "answer",
         text: "North",
         reason: Option.none(),
+        answers: Option.none(),
       }),
       decider: Option.some({ _tag: "ParentThread", threadId: PARENT }),
       requestedAt: askedAt(STARTED + 61_500),
@@ -898,6 +904,7 @@ describe("a thread's transcript showing its requests", () => {
           decision: "answer",
           text: "The south bed",
           reason: Option.none(),
+          answers: Option.none(),
         }),
         decider: Option.some({ _tag: "User", deviceId: Option.none() }),
         requestedAt: askedAt(STARTED + 2000),

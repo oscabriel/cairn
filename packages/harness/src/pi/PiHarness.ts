@@ -41,6 +41,7 @@ import type {
   ModelSpec,
   Permissions,
   PreparedAttachment,
+  RichQuestion,
   RunFailureClass,
   ThinkingLevel,
   ThreadRole,
@@ -382,6 +383,26 @@ const settlementText = (note: SettlementNote): string => {
   ].join("\n\n");
 };
 
+type QuestionAnsweredNote = Extract<
+  HarnessNote,
+  { readonly _tag: "QuestionAnswered" }
+>;
+
+const richQuestionLines = (
+  question: RichQuestion,
+  index: number
+): ReadonlyArray<string> => [
+  `${String(index + 1)}. ${question.header}: ${question.question}${
+    question.multiSelect ? " (pick any)" : ""
+  }`,
+  ...question.options.map((option) =>
+    option.description === ""
+      ? `   - ${option.label}`
+      : `   - ${option.label}: ${option.description}`
+  ),
+  ...(question.allowCustom ? ["   - or an answer in their own words"] : []),
+];
+
 const questionText = (note: QuestionNote): string =>
   [
     [
@@ -391,11 +412,37 @@ const questionText = (note: QuestionNote): string =>
       ...(note.options.length === 0
         ? []
         : ["Choices:", ...note.options.map((option) => `- ${option}`)]),
+      ...Option.match(note.questions, {
+        onNone: () => [],
+        onSome: (questions) => questions.flatMap(richQuestionLines),
+      }),
     ].join("\n"),
     `Answer it with subagent_reply, approval_id "${note.approvalId}". If only the user can decide, ask the user.`,
   ].join("\n\n");
 
+const questionAnsweredText = (note: QuestionAnsweredNote): string =>
+  [
+    [
+      note.decision === "answer"
+        ? "Cairn note: the user answered the question you asked without waiting."
+        : "Cairn note: the user declined the question you asked without waiting.",
+      `Question: ${note.question}`,
+    ].join("\n"),
+    ...(note.decision === "answer"
+      ? [
+          `Answer:\n${note.text}`,
+          ...Option.toArray(
+            Option.map(note.reason, (reason) => `Their reason: ${reason}`)
+          ),
+        ]
+      : [note.text === "" ? "They gave no reason." : `Reason: ${note.text}`]),
+  ].join("\n\n");
+
 export const noteText = (note: HarnessNote): string => {
+  if (note._tag === "QuestionAnswered") {
+    return questionAnsweredText(note);
+  }
+
   if (note._tag === "Settlement") {
     return settlementText(note);
   }

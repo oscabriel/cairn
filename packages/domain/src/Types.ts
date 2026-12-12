@@ -591,13 +591,47 @@ const QuestionOptions = Schema.Array(DisplayText).check(
   Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS)
 );
 
+export const RICH_QUESTIONS_MAX = 4;
+
+export const RichQuestionOption = Schema.Struct({
+  label: DisplayText,
+  description: DisplayText,
+});
+
+export type RichQuestionOption = typeof RichQuestionOption.Type;
+
+export const RichQuestion = Schema.Struct({
+  header: DisplayText,
+  question: DisplayText,
+  options: Schema.Array(RichQuestionOption).check(
+    Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS)
+  ),
+  multiSelect: Schema.Boolean,
+  allowCustom: Schema.Boolean,
+});
+
+export type RichQuestion = typeof RichQuestion.Type;
+
+export const RichQuestions = Schema.Array(RichQuestion).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(RICH_QUESTIONS_MAX)
+);
+
 export const QuestionPayload = Schema.TaggedStruct("question", {
   question: DisplayText,
   options: QuestionOptions,
   reasonFor: QuestionOptions.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([]))
   ),
+  questions: Schema.OptionFromOptionalNullOr(RichQuestions, {
+    onNoneEncoding: null,
+  }),
+  blocking: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(true))
+  ),
 });
+
+export type QuestionPayload = typeof QuestionPayload.Type;
 
 export const WorkflowEstimate = Schema.Struct({
   tokensLow: NonNegativeInt,
@@ -708,13 +742,83 @@ export const SubagentBriefAnswer = Schema.TaggedStruct("subagent_brief", {
   budget: Schema.OptionFromNullOr(Budget),
 });
 
+export const RichAnswer = Schema.Struct({
+  picked: Schema.Array(DisplayText).check(
+    Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS)
+  ),
+  custom: Schema.OptionFromOptionalNullOr(DisplayText, {
+    onNoneEncoding: null,
+  }),
+});
+
+export type RichAnswer = typeof RichAnswer.Type;
+
 export const QuestionAnswer = Schema.TaggedStruct("question", {
   decision: QuestionDecision,
   text: DisplayText,
   reason: Schema.OptionFromOptionalNullOr(DisplayText, {
     onNoneEncoding: null,
   }),
+  answers: Schema.OptionFromOptionalNullOr(
+    Schema.Array(RichAnswer).check(Schema.isMaxLength(RICH_QUESTIONS_MAX)),
+    { onNoneEncoding: null }
+  ),
 });
+
+export type QuestionAnswer = typeof QuestionAnswer.Type;
+
+const customOf = (answer: RichAnswer): Option.Option<string> =>
+  Option.filter(
+    Option.map(answer.custom, (text) => text.trim()),
+    (text) => text !== ""
+  );
+
+export const richAnswerFits = (
+  question: RichQuestion,
+  answer: RichAnswer
+): boolean => {
+  const labels = new Set(question.options.map((option) => option.label));
+  const custom = customOf(answer);
+  const chosen = answer.picked.length + (Option.isSome(custom) ? 1 : 0);
+
+  return (
+    answer.picked.every((label) => labels.has(label)) &&
+    new Set(answer.picked).size === answer.picked.length &&
+    (question.allowCustom || Option.isNone(custom)) &&
+    chosen > 0 &&
+    (question.multiSelect || chosen === 1)
+  );
+};
+
+export const richAnswerText = (
+  questions: ReadonlyArray<RichQuestion>,
+  answers: ReadonlyArray<RichAnswer>
+): string =>
+  questions
+    .flatMap((question, index) => {
+      const answer = answers[index];
+
+      return answer === undefined
+        ? []
+        : [
+            `${question.header}: ${[
+              ...answer.picked,
+              ...Option.toArray(customOf(answer)),
+            ].join(", ")}`,
+          ];
+    })
+    .join("\n");
+
+export const richAnswersFit = (
+  questions: ReadonlyArray<RichQuestion>,
+  answers: ReadonlyArray<RichAnswer>
+): boolean =>
+  questions.length === answers.length &&
+  questions.every((question, index) => {
+    const answer = answers[index];
+
+    return answer !== undefined && richAnswerFits(question, answer);
+  });
 
 export const WorkflowLaunchAnswer = Schema.TaggedStruct("workflow_launch", {
   decision: LaunchDecision,

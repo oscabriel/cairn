@@ -46,7 +46,13 @@ const answer = (decision: "answer" | "decline", text: string) =>
   ({
     _tag: "Answered",
     kind: "question",
-    answer: { _tag: "question", decision, text, reason: Option.none() },
+    answer: {
+      _tag: "question",
+      decision,
+      text,
+      reason: Option.none(),
+      answers: Option.none(),
+    },
   }) satisfies ApprovalSignal;
 
 const submit = (
@@ -208,6 +214,7 @@ describe("ask_user", () => {
             Option.some({
               approvalId: seen.asked.approvalId,
               status: "answered",
+              answer: Option.some("Ship from main."),
             })
           );
         }).pipe(Effect.scoped),

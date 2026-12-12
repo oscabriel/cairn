@@ -51,7 +51,10 @@ import {
   SubagentStopDetails,
   SubagentWorkspaceChoice,
 } from "@cairn/domain/SubagentTools";
-import type { AskParentStatus } from "@cairn/domain/SubagentTools";
+import type {
+  AskParentStatus,
+  AskUserStatus,
+} from "@cairn/domain/SubagentTools";
 import {
   ApprovalKind,
   ApprovalRoute,
@@ -63,14 +66,20 @@ import {
   PermissionMode,
   ProviderKind,
   QUESTION_PAYLOAD_MAX_OPTIONS,
+  RICH_QUESTIONS_MAX,
   ReportStatus,
+  RichQuestions,
   RunActivity,
   ThinkingLevel,
   Title,
   TrimmedNonEmptyString,
   Workspace,
 } from "@cairn/domain/Types";
-import type { ThreadRole, WorkspaceKind } from "@cairn/domain/Types";
+import type {
+  RichQuestion,
+  ThreadRole,
+  WorkspaceKind,
+} from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
@@ -165,6 +174,8 @@ export const QUESTION_MIN_OPTIONS = 2;
 
 export const QUESTION_MAX_OPTIONS = 6;
 
+export const QUESTION_HEADER_MAX_LENGTH = 40;
+
 export const ASK_USER_REQUESTED_MEMO = "cairn.user.ask.requested";
 
 export const REPLY_MAX_LENGTH = 4096;
@@ -244,6 +255,7 @@ export const AskParentRequest = Schema.Struct({
   approvalId: ApprovalId,
   question: DisplayText,
   options: Schema.Array(DisplayText),
+  questions: Schema.Option(RichQuestions),
 });
 
 export type AskParentRequest = typeof AskParentRequest.Type;
@@ -549,6 +561,81 @@ const OptionText = TrimmedNonEmptyString.check(
   Schema.isMaxLength(QUESTION_OPTION_MAX_LENGTH)
 );
 
+const HeaderText = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(QUESTION_HEADER_MAX_LENGTH)
+);
+
+const RichOptionArgs = Schema.Struct({
+  label: trimmed(OptionText, "A short choice, a few words."),
+  description: Schema.optionalKey(
+    trimmed(QuestionText, "Optional. What this choice means or leads to.")
+  ),
+});
+
+const distinctLabels = (
+  options: ReadonlyArray<{ readonly label: string }>
+): boolean | string =>
+  new Set(options.map((option) => option.label)).size === options.length ||
+  "each choice needs a different label";
+
+const RichQuestionArgs = Schema.Struct({
+  header: trimmed(
+    HeaderText,
+    `A short label for the question, at most ${String(QUESTION_HEADER_MAX_LENGTH)} characters, such as "Scope".`
+  ),
+  question: trimmed(
+    QuestionText,
+    "The question, with the context needed to answer it."
+  ),
+  options: Schema.Array(RichOptionArgs)
+    .check(
+      Schema.isMinLength(QUESTION_MIN_OPTIONS),
+      Schema.isMaxLength(QUESTION_PAYLOAD_MAX_OPTIONS),
+      Schema.makeFilter(distinctLabels, { identifier: "DistinctLabels" })
+    )
+    .annotate({
+      description: `${String(QUESTION_MIN_OPTIONS)} to ${String(QUESTION_PAYLOAD_MAX_OPTIONS)} choices, each with a different label.`,
+    }),
+  multi_select: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Optional, default false. true when more than one choice may be picked.",
+    })
+  ),
+  allow_custom: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Optional, default true. false when only the listed choices make sense.",
+    })
+  ),
+});
+
+type RichQuestionArgs = typeof RichQuestionArgs.Type;
+
+const RichQuestionsArgs = Schema.Array(RichQuestionArgs)
+  .check(Schema.isMinLength(1), Schema.isMaxLength(RICH_QUESTIONS_MAX))
+  .annotate({
+    description: `Optional. 1 to ${String(RICH_QUESTIONS_MAX)} related questions shown together on one card, each with its own choices, when one decision has several parts. question then says in one line what they decide.`,
+  });
+
+const richQuestionOf = (args: RichQuestionArgs): RichQuestion => ({
+  header: args.header,
+  question: args.question,
+  options: args.options.map((option) => ({
+    label: option.label,
+    description: option.description ?? "",
+  })),
+  multiSelect: args.multi_select ?? false,
+  allowCustom: args.allow_custom ?? true,
+});
+
+export const richQuestionsOf = (
+  questions: ReadonlyArray<RichQuestionArgs> | undefined
+): Option.Option<ReadonlyArray<RichQuestion>> =>
+  Option.map(Option.fromUndefinedOr(questions), (given) =>
+    given.map(richQuestionOf)
+  );
+
 const SUBAGENT_THREAD_ID_TEXT =
   "The subagent's thread id, as subagent_spawn or subagent_status gave it.";
 
@@ -694,6 +781,7 @@ export const AskParentArgs = Schema.Struct({
         description: `Optional. ${String(QUESTION_MIN_OPTIONS)} to ${String(QUESTION_MAX_OPTIONS)} choices when there are a few clear ones.`,
       })
   ),
+  questions: Schema.optionalKey(RichQuestionsArgs),
 });
 
 export type AskParentArgs = typeof AskParentArgs.Type;
@@ -713,6 +801,13 @@ export const AskUserArgs = Schema.Struct({
         description: `Optional. ${String(QUESTION_MIN_OPTIONS)} to ${String(QUESTION_PAYLOAD_MAX_OPTIONS)} choices when there are a few clear ones; the user can still answer in their own words.`,
       })
   ),
+  questions: Schema.optionalKey(RichQuestionsArgs),
+  blocking: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Optional, default true. false to keep working while the user decides: the tool returns at once and their answer arrives later as a note that wakes this thread. Use it only when the work can go on without the answer.",
+    })
+  ),
 });
 
 export type AskUserArgs = typeof AskUserArgs.Type;
@@ -726,6 +821,8 @@ export const userQuestionOf = (
   threadId: caller.threadId,
   question: args.question,
   options: args.options ?? [],
+  questions: richQuestionsOf(args.questions),
+  blocking: args.blocking ?? true,
 });
 
 export const ReportArgs = Schema.Struct({
@@ -770,10 +867,10 @@ export const REPLY_DESCRIPTION =
   "Answer a question one of this thread's subagents asked with ask_parent; it waits until it gets an answer. Only questions can be answered here: a subagent's tool approvals belong to the user. If only the user can decide, ask the user and pass on their answer.";
 
 export const ASK_PARENT_DESCRIPTION =
-  "Ask the thread that started you one question, when something blocks you that the code and the machine cannot settle. Your run waits until your parent, or the user, answers, and the answer comes back as this tool's result. Do not use it to ask for permission to use a tool.";
+  "Ask the thread that started you one question, or up to four related ones with questions, when something blocks you that the code and the machine cannot settle. Your run waits until your parent, or the user, answers, and the answer comes back as this tool's result. Do not use it to ask for permission to use a tool.";
 
 export const ASK_USER_DESCRIPTION =
-  "Ask the user one question, when a choice only they can make blocks the work, instead of asking in your reply and ending your turn. They see it as a card with your choices and can answer in their own words. Your run waits until they answer, and the answer comes back as this tool's result. Do not use it to ask for permission to use a tool.";
+  "Ask the user one question, or up to four related ones with questions, when a choice only they can make blocks the work, instead of asking in your reply and ending your turn. They see it as a card with your choices and can answer in their own words. Your run waits until they answer, and the answer comes back as this tool's result; pass blocking false to keep working instead and hear the answer later as a note. Do not use it to ask for permission to use a tool.";
 
 export const REPORT_DESCRIPTION =
   "Record your final report for the thread that started you, before you end your turn. Your parent sees this report, not your conversation, so say plainly what failed or was not done. Calling it again replaces the earlier report.";
@@ -1201,6 +1298,11 @@ export const askUserText = (
     }
   }
 };
+
+export const ASK_USER_UNBLOCKED_TEXT =
+  "The question is on the user's card. Keep working on what does not depend on it; their answer arrives later as a note that wakes this thread. Do not ask it again.";
+
+const unblockedStatus: AskUserStatus = "asked";
 
 export const ASK_USER_REFUSED_TEXT = (tool: string, role: ThreadRole) =>
   role === "judge"
@@ -1890,6 +1992,7 @@ export class SubagentTools extends Context.Service<
                   approvalId,
                   question: args.question,
                   options: args.options ?? [],
+                  questions: richQuestionsOf(args.questions),
                 })
                 .pipe(
                   Effect.map((question) => Result.succeed(question.route)),
@@ -1924,14 +2027,21 @@ export class SubagentTools extends Context.Service<
         refused: ASK_USER_REFUSED_TEXT,
         run: async (args, caller, api, context) => {
           const approvalId = approvalIdOf(api.taskId);
-          const outcome = await questionOutcome(api, approvalId, context);
+          const blocking = args.blocking ?? true;
+          const outcome = blocking
+            ? await questionOutcome(api, approvalId, context)
+            : Option.none<QuestionOutcome>();
 
           if (Option.isSome(outcome)) {
             const { status: askStatus, note } = outcome.value;
 
             return said(
               askUserText(askStatus, note),
-              encodeAskUser({ approvalId, status: askStatus })
+              encodeAskUser({
+                approvalId,
+                status: askStatus,
+                answer: askStatus === "answered" ? note : Option.none(),
+              })
             );
           }
 
@@ -1958,6 +2068,17 @@ export class SubagentTools extends Context.Service<
             }
 
             await api.memo(ASK_USER_REQUESTED_MEMO, posted.success, context);
+          }
+
+          if (!blocking) {
+            return said(
+              ASK_USER_UNBLOCKED_TEXT,
+              encodeAskUser({
+                approvalId,
+                status: unblockedStatus,
+                answer: Option.none(),
+              })
+            );
           }
 
           return parkOnQuestion(approvalId);

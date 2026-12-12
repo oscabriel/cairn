@@ -111,6 +111,8 @@ export const makeAskNode = Effect.gen(function* () {
                   question: workflowQuestionText(workflow.name, step.question),
                   options: step.choices,
                   reasonFor: step.reasonFor,
+                  questions: Option.none(),
+                  blocking: true,
                 },
               }),
               { commandId: approvalCommandId(step) }

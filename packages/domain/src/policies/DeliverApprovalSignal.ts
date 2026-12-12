@@ -7,6 +7,7 @@ import {
   ApprovalCancelled,
   ApprovalExpired,
 } from "../aggregates/Approval.ts";
+import type { ApprovalState } from "../aggregates/Approval.ts";
 import { ApprovalId, ThreadId } from "../Ids.ts";
 import {
   ApprovalSignalOutcome,
@@ -15,7 +16,7 @@ import {
   requestIdOf,
 } from "../Ports.ts";
 import type { ApprovalSignal } from "../Ports.ts";
-import type { ApprovalKind } from "../Types.ts";
+import type { ApprovalKind, QuestionPayload } from "../Types.ts";
 import { policyRetry } from "./PolicyRetry.ts";
 
 export class ApprovalSignalRefused extends Schema.TaggedError<ApprovalSignalRefused>()(
@@ -35,7 +36,7 @@ export class DeliverApprovalSignal extends Domain.Policy(
   },
   {
     description:
-      "Signal the waiting conversation once a tool gate, question, workflow launch, secret request or goal proposal settles. A delivered, duplicate or closed signal is done; an invalid or unknown one fails so the inbox delivers it again. Briefs and budget raises park no harness task, so they settle through their decisions and sagas and are never signalled.",
+      "Signal the waiting conversation once a tool gate, question, workflow launch, secret request or goal proposal settles. A delivered, duplicate or closed signal is done; an invalid or unknown one fails so the inbox delivers it again. Briefs and budget raises park no harness task, so they settle through their decisions and sagas and are never signalled. A question asked without blocking parks nothing either: its answer reaches the asking thread as a note that wakes it.",
   }
 ) {}
 
@@ -69,6 +70,15 @@ const signalOf = (
   }
 };
 
+const unblockedQuestion = (
+  state: ApprovalState
+): Option.Option<QuestionPayload> =>
+  state._tag === "Requested" &&
+  state.payload._tag === "question" &&
+  !state.payload.blocking
+    ? Option.some(state.payload)
+    : Option.none();
+
 export const DeliverApprovalSignalLive = DeliverApprovalSignal.toLayer(
   Effect.gen(function* () {
     const harness = yield* PiHarnessPort;
@@ -79,12 +89,55 @@ export const DeliverApprovalSignalLive = DeliverApprovalSignal.toLayer(
       event,
       envelope,
     }) {
+      const approval = yield* approvals.get(source);
+      const unblocked = unblockedQuestion(approval);
+
+      if (Option.isSome(unblocked)) {
+        if (
+          event._tag !== "ApprovalAnswered" ||
+          event.answer._tag !== "question"
+        ) {
+          yield* Effect.logInfo("question closed unanswered").pipe(
+            Effect.annotateLogs({
+              event: "question.closed",
+              approvalId: source.id,
+              threadId: event.threadId,
+            })
+          );
+          return;
+        }
+
+        yield* harness
+          .deliverNote({
+            threadId: event.threadId,
+            requestId: requestIdOf(envelope, "note"),
+            note: {
+              _tag: "QuestionAnswered",
+              approvalId: source.id,
+              question: unblocked.value.question,
+              decision: event.answer.decision,
+              text: event.answer.text,
+              reason: event.answer.reason,
+            },
+            wake: true,
+          })
+          .pipe(Effect.orDie);
+        yield* Effect.logInfo("question answer delivered as a note").pipe(
+          Effect.annotateLogs({
+            event: "question.answer_noted",
+            approvalId: source.id,
+            threadId: event.threadId,
+          })
+        );
+        return;
+      }
+
       const kind =
         event._tag === "ApprovalAnswered"
           ? Option.some(event.kind)
           : Option.map(
               Option.liftPredicate(
-                yield* approvals.get(source),
+                approval,
                 (state) => state._tag === "Requested"
               ),
               (state) => state.kind

@@ -2029,6 +2029,7 @@ const rightWith = (reason: Option.Option<string>): ApprovalAnswer => ({
   decision: "answer",
   text: "right",
   reason,
+  answers: Option.none(),
 });
 
 const invalid = (reason: InvalidDecisionReason) =>
@@ -2104,6 +2105,7 @@ describe(Approval, () => {
             decision: "answer",
             text: "left",
             reason: Option.none(),
+            answers: Option.none(),
           },
         ],
         [
@@ -2257,6 +2259,7 @@ describe(Approval, () => {
             decision: "answer",
             text: "x",
             reason: Option.none(),
+            answers: Option.none(),
           })
         ),
         Story.rejected(invalid("kind_mismatch")),
@@ -2308,6 +2311,8 @@ describe(Approval, () => {
         question: "Which bed?",
         options: ["left", "right"],
         reasonFor: ["right"],
+        questions: Option.none(),
+        blocking: true,
       });
 
       return story(
@@ -2351,6 +2356,7 @@ describe(Approval, () => {
         decision: "answer",
         text: "left",
         reason: Option.none(),
+        answers: Option.none(),
       };
       const parent: Decider = { _tag: "ParentThread", threadId: T1 };
       const stranger: Decider = { _tag: "ParentThread", threadId: T2 };
@@ -2375,6 +2381,7 @@ describe(Approval, () => {
         decision: "answer",
         text: "right",
         reason: Option.none(),
+        answers: Option.none(),
       };
 
       return story(
@@ -2430,6 +2437,7 @@ describe(Approval, () => {
             decision: "decline",
             text: "",
             reason: Option.none(),
+            answers: Option.none(),
           })
         ),
         Story.rejected(new ApprovalNotFound({ approvalId: A1 })),

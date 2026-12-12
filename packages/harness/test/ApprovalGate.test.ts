@@ -45,7 +45,13 @@ const questionAnswer = (
 ): ApprovalSignal => ({
   _tag: "Answered",
   kind: "question",
-  answer: { _tag: "question", decision, text, reason: Option.none() },
+  answer: {
+    _tag: "question",
+    decision,
+    text,
+    reason: Option.none(),
+    answers: Option.none(),
+  },
 });
 
 const signalFor = (signal: ApprovalSignal) =>
@@ -350,6 +356,7 @@ describe("ApprovalGate", () => {
             decision: "answer",
             text: "yes",
             reason: Option.none(),
+            answers: Option.none(),
           },
         },
       });

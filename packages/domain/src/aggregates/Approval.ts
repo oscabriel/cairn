@@ -12,6 +12,8 @@ import {
   ApprovalRoute,
   Decider,
   PeerOrigin,
+  richAnswersFit,
+  richAnswerText,
 } from "../Types.ts";
 
 export const ApprovalStatus = Schema.Literals([
@@ -130,6 +132,7 @@ export const InvalidDecisionReason = Schema.Literals([
   "once_only",
   "user_only",
   "secret_through_brain",
+  "answers_misfit",
 ]);
 
 export type InvalidDecisionReason = typeof InvalidDecisionReason.Type;
@@ -239,6 +242,29 @@ const missesReason = (
   approval.payload.reasonFor.includes(answer.text) &&
   Option.isNone(Option.filter(answer.reason, (reason) => reason.trim() !== ""));
 
+const answersMisfit = (
+  approval: RequestedApproval,
+  answer: ApprovalAnswer
+): boolean => {
+  if (
+    approval.payload._tag !== "question" ||
+    answer._tag !== "question" ||
+    Option.isNone(answer.answers)
+  ) {
+    return false;
+  }
+
+  const answers = answer.answers.value;
+
+  return Option.match(approval.payload.questions, {
+    onNone: () => true,
+    onSome: (questions) =>
+      answer.decision !== "answer" ||
+      !richAnswersFit(questions, answers) ||
+      answer.text !== richAnswerText(questions, answers),
+  });
+};
+
 const raisesBudgetWithoutGo = (answer: ApprovalAnswer): boolean =>
   (answer._tag === "subagent_brief" &&
     Option.isSome(answer.budget) &&
@@ -268,6 +294,10 @@ export const answerProblem = (
 
   if (missesNote(answer) || missesReason(approval, answer)) {
     return Option.some("missing_note");
+  }
+
+  if (answersMisfit(approval, answer)) {
+    return Option.some("answers_misfit");
   }
 
   if (raisesBudgetWithoutGo(answer)) {

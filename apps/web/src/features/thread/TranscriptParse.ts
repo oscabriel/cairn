@@ -3,7 +3,9 @@ import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import { HarnessNote } from "@cairn/domain/Ports";
 import {
   ASK_PARENT_TOOL,
+  ASK_USER_TOOL,
   askParentOfDetails,
+  askUserOfDetails,
   MODELS_TOOL,
   modelsOfDetails,
   replyOfDetails,
@@ -21,6 +23,7 @@ import {
 } from "@cairn/domain/SubagentTools";
 import type {
   AskParentDetails,
+  AskUserDetails,
   ModelsDetails,
   ReportDetails,
   SubagentReplyDetails,
@@ -65,6 +68,7 @@ export type DelegationDetails =
   | { readonly _tag: "Stop"; readonly details: SubagentStopDetails }
   | { readonly _tag: "Reply"; readonly details: SubagentReplyDetails }
   | { readonly _tag: "AskParent"; readonly details: AskParentDetails }
+  | { readonly _tag: "AskUser"; readonly details: AskUserDetails }
   | { readonly _tag: "Report"; readonly details: ReportDetails };
 
 const DELEGATION_PARSERS: Readonly<
@@ -103,6 +107,11 @@ const DELEGATION_PARSERS: Readonly<
   [ASK_PARENT_TOOL]: (details) =>
     Option.map(askParentOfDetails(details), (parsed) => ({
       _tag: "AskParent",
+      details: parsed,
+    })),
+  [ASK_USER_TOOL]: (details) =>
+    Option.map(askUserOfDetails(details), (parsed) => ({
+      _tag: "AskUser",
       details: parsed,
     })),
   [REPORT_TOOL]: (details) =>

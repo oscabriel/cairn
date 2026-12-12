@@ -29,7 +29,7 @@ const expandIn = (
 
     return {
       texts: yield* Effect.forEach(texts, (text) =>
-        slash.expand(Option.some(cwd), text)
+        slash.expand(Option.some(cwd), text, [])
       ),
       commands: yield* slash.list(Option.some(cwd)),
     };

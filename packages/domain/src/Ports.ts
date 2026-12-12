@@ -12,6 +12,7 @@ import {
   InteractionMode,
   ParentStop,
   TitleBasis,
+  ToolSwitches,
 } from "./aggregates/Thread.ts";
 import type { ForkPoint } from "./aggregates/Thread.ts";
 import type { AttachmentId } from "./Ids.ts";
@@ -118,6 +119,7 @@ export const HarnessOperation = Schema.Literals([
   "fork",
   "interaction",
   "compact",
+  "toolSwitches",
 ]);
 
 export class HarnessFailed extends Schema.TaggedError<HarnessFailed>()(
@@ -165,6 +167,13 @@ export const InteractionChoice = Schema.Struct({
 });
 
 export type InteractionChoice = typeof InteractionChoice.Type;
+
+export const ToolSwitchesChoice = Schema.Struct({
+  threadId: ThreadId,
+  toolSwitches: ToolSwitches,
+});
+
+export type ToolSwitchesChoice = typeof ToolSwitchesChoice.Type;
 
 export const TurnKind = Schema.Literals(["initial", "follow_up"]);
 
@@ -373,6 +382,9 @@ export class PiHarnessPort extends Context.Service<
     ): Effect.Effect<void, HarnessFailed>;
     setInteractionMode(
       choice: InteractionChoice
+    ): Effect.Effect<void, HarnessFailed>;
+    setToolSwitches(
+      choice: ToolSwitchesChoice
     ): Effect.Effect<void, HarnessFailed>;
     submitTurn(request: TurnRequest): Effect.Effect<void, HarnessFailed>;
     signalApproval(

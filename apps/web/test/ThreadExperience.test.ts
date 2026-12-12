@@ -218,6 +218,7 @@ const MODEL: ThreadViewModel = {
   menuOpen: false,
   confirmingArchive: false,
   confirmingDelete: false,
+  toolsOpen: false,
   renaming: Option.none(),
   findJump: Option.none(),
   history: historyLoadInit,

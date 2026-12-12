@@ -83,6 +83,7 @@ export const threadRecord = (
   forkFrom: Option.none(),
   interaction: "default",
   limitResume: Option.none(),
+  toolSwitches: { disabledSkills: [] },
   ...fields,
 });
 

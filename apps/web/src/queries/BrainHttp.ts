@@ -81,6 +81,7 @@ import {
 } from "./ReviewWire.ts";
 import type { ReviewRange } from "./ReviewWire.ts";
 import { ThreadSearchResult, threadSearchPath } from "./ThreadSearchWire.ts";
+import { ThreadToolsListing, threadToolsPath } from "./ThreadToolsWire.ts";
 import { HISTORY_PAGE_LIMIT, TranscriptWindow } from "./TranscriptWire.ts";
 
 export interface BrainTarget {
@@ -131,6 +132,7 @@ export const BrainOperation = Schema.Literals([
   "fetchReviewPatch",
   "fetchCommits",
   "stopBackgroundCommand",
+  "listThreadTools",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -653,6 +655,10 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       threadId: ThreadId
     ): Effect.Effect<CommitList, BrainRequestFailed>;
+    listThreadTools(
+      target: BrainTarget,
+      threadId: ThreadId
+    ): Effect.Effect<ThreadToolsListing, BrainRequestFailed>;
     readonly slowRequests: Stream.Stream<ReadonlyArray<SlowRequest>>;
   }
 >()("cairn/web/queries/BrainHttp") {
@@ -1215,6 +1221,15 @@ export class BrainHttp extends Context.Service<
         ),
         fetchCommits: Effect.fn("BrainHttp.fetchCommits")((target, threadId) =>
           get("fetchCommits", target, commitsPath(threadId), CommitList)
+        ),
+        listThreadTools: Effect.fn("BrainHttp.listThreadTools")(
+          (target, threadId) =>
+            get(
+              "listThreadTools",
+              target,
+              threadToolsPath(threadId),
+              ThreadToolsListing
+            )
         ),
         fetchTranscriptHistory: Effect.fn("BrainHttp.fetchTranscriptHistory")(
           (target, threadId, page) =>

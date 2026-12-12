@@ -299,6 +299,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PickedMenu: { value: Schema.String },
   ClosedArchive: {},
   ClosedDelete: {},
+  ClosedTools: {},
   StartedRename: {},
   ChangedRename: { title: Schema.String },
   SubmittedRename: {},
@@ -378,6 +379,7 @@ export const ThreadViewModel = Schema.Struct({
   menuOpen: Schema.Boolean,
   confirmingArchive: Schema.Boolean,
   confirmingDelete: Schema.Boolean,
+  toolsOpen: Schema.Boolean,
   renaming: Schema.Option(Schema.String),
   findJump: Schema.Option(FindJump),
   history: HistoryLoad,
@@ -1276,6 +1278,10 @@ const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
     };
   }
 
+  if (value === HeaderAction.tools) {
+    return { ...closed, toolsOpen: true };
+  }
+
   if (value === HeaderAction.markUnread) {
     return $.evolve({ menuOpen: false }).run(
       markThreadUnread<ThreadViewMessage>(
@@ -2114,6 +2120,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     menuOpen: false,
     confirmingArchive: false,
     confirmingDelete: false,
+    toolsOpen: false,
     renaming: Option.none(),
     findJump: Option.none(),
     history: historyLoadInit,
@@ -2332,6 +2339,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     PickedMenu: handlePickedMenu,
     ClosedArchive: ($) => $.evolve({ confirmingArchive: false }),
     ClosedDelete: ($) => $.evolve({ confirmingDelete: false }),
+    ClosedTools: ($) => $.evolve({ toolsOpen: false }),
     StartedRename: ($) =>
       canRenameThread($.props, threadOf($.queries.detail))
         ? startedRename($.model, threadOf($.queries.detail))
@@ -2483,6 +2491,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       onArchiveClosed: ThreadViewMessage.ClosedArchive(),
       confirmingDelete: model.confirmingDelete,
       onDeleteClosed: ThreadViewMessage.ClosedDelete(),
+      toolsOpen: model.toolsOpen,
+      onToolsClosed: ThreadViewMessage.ClosedTools(),
       menuOpen: model.menuOpen,
       visibility: props.toolVisibility,
       onOpenThread: (threadId) => ThreadViewMessage.OpenedThread({ threadId }),

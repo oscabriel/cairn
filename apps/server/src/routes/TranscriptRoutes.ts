@@ -75,6 +75,7 @@ import type {
 } from "./Http.ts";
 import { makeQueueRoutes } from "./QueueRoutes.ts";
 import { guardThreadWith } from "./ThreadAccess.ts";
+import { makeThreadToolsRoutes } from "./ThreadToolsRoutes.ts";
 
 export const HISTORY_DEFAULT_LIMIT = 50;
 
@@ -345,6 +346,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const heartbeatEvery = yield* HeartbeatInterval;
   const queueRoutes = yield* makeQueueRoutes;
   const backgroundRoutes = yield* makeBackgroundRoutes;
+  const toolsRoutes = yield* makeThreadToolsRoutes;
 
   const guardThread = guardThreadWith(access);
 
@@ -967,10 +969,13 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
   const handle: Route = (request, path) => {
     const imaged = Option.orElse(
-      Option.orElse(imageRoute(request, path), () =>
-        queueRoutes(request, path)
+      Option.orElse(
+        Option.orElse(imageRoute(request, path), () =>
+          queueRoutes(request, path)
+        ),
+        () => backgroundRoutes(request, path)
       ),
-      () => backgroundRoutes(request, path)
+      () => toolsRoutes(request, path)
     );
 
     if (Option.isSome(imaged)) {

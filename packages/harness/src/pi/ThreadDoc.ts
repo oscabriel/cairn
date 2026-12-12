@@ -1,6 +1,7 @@
 import {
   DEFAULT_INTERACTION_MODE,
   InteractionMode,
+  SkillName,
 } from "@cairn/domain/aggregates/Thread";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { ConversationSpec } from "@cairn/domain/Ports";
@@ -29,9 +30,10 @@ export type ThreadDocState = JsonObject & {
   origin: string | null;
   projectTitle: string | null;
   interaction: string;
+  disabledSkills: Array<string>;
 };
 
-export const THREAD_DOC_VERSION = 3;
+export const THREAD_DOC_VERSION = 4;
 
 const StoredPermissions = Schema.Struct({
   mode: PermissionMode,
@@ -50,6 +52,16 @@ const decodeTitle = Schema.decodeUnknownOption(Title);
 
 const decodeInteraction = Schema.decodeUnknownOption(InteractionMode);
 
+const decodeDisabledSkills = Schema.decodeUnknownOption(
+  Schema.Array(SkillName)
+);
+
+const disabledSkillsOf = (value: JsonValue | undefined): Array<string> =>
+  Option.match(decodeDisabledSkills(value), {
+    onNone: () => [],
+    onSome: (names) => [...names],
+  });
+
 export type ThreadDocSpec = Pick<
   ConversationSpec,
   "threadId" | "permissions" | "role" | "origin" | "projectTitle"
@@ -65,6 +77,7 @@ export const threadStateOf = (spec: ThreadDocSpec): ThreadDocState => ({
   origin: Option.getOrNull(spec.origin),
   projectTitle: Option.getOrNull(spec.projectTitle),
   interaction: DEFAULT_INTERACTION_MODE,
+  disabledSkills: [],
 });
 
 export interface ThreadBinding {
@@ -74,6 +87,7 @@ export interface ThreadBinding {
   readonly origin: Option.Option<BrainId>;
   readonly projectTitle: Option.Option<Title>;
   readonly interaction: InteractionMode;
+  readonly disabledSkills: ReadonlyArray<string>;
 }
 
 export const FAIL_CLOSED_PERMISSIONS: Permissions = {
@@ -108,6 +122,8 @@ export const migrateThreadDoc = (
           () => FAIL_CLOSED_INTERACTION
         )
       : DEFAULT_INTERACTION_MODE,
+  disabledSkills:
+    fromVersion >= 4 ? disabledSkillsOf(value.disabledSkills) : [],
 });
 
 export const THREAD_DOC_KIND = "cairn.thread";
@@ -128,6 +144,7 @@ export const ThreadDoc = defineDoc<ThreadDocState>({
     origin: null,
     projectTitle: null,
     interaction: DEFAULT_INTERACTION_MODE,
+    disabledSkills: [],
   }),
   migrate: migrateThreadDoc,
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 32,
@@ -162,6 +179,8 @@ export const bindingOf = (
           decodeInteraction(state.interaction),
           () => FAIL_CLOSED_INTERACTION
         ),
+  disabledSkills:
+    state === undefined ? [] : disabledSkillsOf(state.disabledSkills),
 });
 
 export const readThreadBinding = async (

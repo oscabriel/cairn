@@ -243,7 +243,11 @@ const byName = Order.mapInput(
 export class SlashCommands extends Context.Service<
   SlashCommands,
   {
-    expand(cwd: Option.Option<string>, text: string): Effect.Effect<string>;
+    expand(
+      cwd: Option.Option<string>,
+      text: string,
+      disabledSkills: ReadonlyArray<string>
+    ): Effect.Effect<string>;
     list(
       cwd: Option.Option<string>
     ): Effect.Effect<ReadonlyArray<SlashCommand>>;
@@ -275,7 +279,8 @@ export class SlashCommands extends Context.Service<
 
       const expand = Effect.fn("SlashCommands.expand")(function* (
         cwd: Option.Option<string>,
-        text: string
+        text: string,
+        disabledSkills: ReadonlyArray<string>
       ) {
         if (
           !mayHoldCommand(text) ||
@@ -290,7 +295,12 @@ export class SlashCommands extends Context.Service<
 
         const expanded = yield* Effect.forEach(
           skillReferencesOf(text).flatMap((name) =>
-            read.skills.filter((skill) => skill.name === name).slice(0, 1)
+            read.skills
+              .filter(
+                (skill) =>
+                  skill.name === name && !disabledSkills.includes(skill.name)
+              )
+              .slice(0, 1)
           ),
           blockOf
         ).pipe(Effect.map((blocks) => blocks.flatMap(Option.toArray)));

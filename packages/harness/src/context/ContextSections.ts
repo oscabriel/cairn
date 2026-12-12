@@ -139,7 +139,10 @@ interface GitPaths {
 }
 
 export interface ContextReader {
-  read(cwd: Option.Option<string>): Effect.Effect<ContextRead>;
+  read(
+    cwd: Option.Option<string>,
+    disabledSkills: ReadonlyArray<string>
+  ): Effect.Effect<ContextRead>;
 }
 
 export const makeContextReader = Effect.gen(function* () {
@@ -355,7 +358,8 @@ export const makeContextReader = Effect.gen(function* () {
   });
 
   const read = Effect.fn("ContextSections.read")(function* (
-    cwd: Option.Option<string>
+    cwd: Option.Option<string>,
+    disabledSkills: ReadonlyArray<string>
   ) {
     const agentFile = Option.isSome(agentDir)
       ? yield* fileIn(agentDir.value)
@@ -395,7 +399,7 @@ export const makeContextReader = Effect.gen(function* () {
       preamble: textOfFiles(system),
       projectContext: projectContextText([...agent, ...workspace]),
       addendum: textOfFiles(append),
-      skills: skills.skillsPrompt,
+      skills: skills.skillsPromptWithout(disabledSkills),
       problems: skills.problems,
     } satisfies ContextRead;
   });
@@ -438,8 +442,11 @@ export const contextExtension: Effect.Effect<
   const pins = new Map<number, { key: string; value: ContextRead }>();
   const logged = new Set<string>();
 
-  const report = Effect.fnUntraced(function* (cwd: Option.Option<string>) {
-    const context = yield* reader.read(cwd);
+  const report = Effect.fnUntraced(function* (
+    cwd: Option.Option<string>,
+    disabledSkills: ReadonlyArray<string>
+  ) {
+    const context = yield* reader.read(cwd, disabledSkills);
 
     for (const file of context.files) {
       const key = `${file.path}\0${Option.getOrElse(file.reason, () => "")}`;
@@ -481,8 +488,13 @@ export const contextExtension: Effect.Effect<
       return held.value;
     }
 
+    const { disabledSkills } = await readThreadBinding(
+      input.read,
+      input.conversationId,
+      chord
+    );
     const value = await runner.run(
-      report(Option.fromNullishOr(input.agent.cwd)),
+      report(Option.fromNullishOr(input.agent.cwd), disabledSkills),
       chord
     );
 

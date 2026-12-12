@@ -101,6 +101,39 @@ export type InteractionMode = typeof InteractionMode.Type;
 
 export const DEFAULT_INTERACTION_MODE: InteractionMode = "default";
 
+export const SKILL_NAME_MAX_LENGTH = 128;
+
+export const MAX_SWITCHED_OFF_SKILLS = 256;
+
+export const SkillName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(SKILL_NAME_MAX_LENGTH)
+);
+
+export type SkillName = typeof SkillName.Type;
+
+export const ToolSwitches = Schema.Struct({
+  disabledSkills: Schema.Array(SkillName).check(
+    Schema.isMaxLength(MAX_SWITCHED_OFF_SKILLS)
+  ),
+});
+
+export type ToolSwitches = typeof ToolSwitches.Type;
+
+export const ALL_TOOLS_ON: ToolSwitches = { disabledSkills: [] };
+
+export const normalToolSwitches = (switches: ToolSwitches): ToolSwitches => ({
+  disabledSkills: [...new Set(switches.disabledSkills)].toSorted(),
+});
+
+export const sameToolSwitches = (
+  left: ToolSwitches,
+  right: ToolSwitches
+): boolean =>
+  left.disabledSkills.length === right.disabledSkills.length &&
+  left.disabledSkills.every(
+    (name, index) => right.disabledSkills[index] === name
+  );
+
 export const ThreadTitleSource = Schema.Literals([
   "launch",
   "user",
@@ -149,6 +182,9 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
     Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_INTERACTION_MODE))
   ),
   limitResume: OptionFromAbsentOrNull(LimitResume),
+  toolSwitches: ToolSwitches.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(ALL_TOOLS_ON))
+  ),
 });
 
 export type ThreadRecord = typeof ThreadRecord.Type;
@@ -236,6 +272,10 @@ export class InteractionModeChanged extends Domain.Event(
   "InteractionModeChanged",
   { interaction: InteractionMode }
 ) {}
+
+export class ToolSwitchesChanged extends Domain.Event("ToolSwitchesChanged", {
+  toolSwitches: ToolSwitches,
+}) {}
 
 export class BudgetUpdated extends Domain.Event("BudgetUpdated", {
   budget: Budget,
@@ -477,6 +517,13 @@ export class SetInteractionMode extends Domain.Command("SetInteractionMode", {
   middleware: [AuthMiddleware],
   input: { threadId: ThreadId, interaction: InteractionMode },
   events: [InteractionModeChanged],
+  rejects: [ThreadNotFound, ThreadArchivedError, ThreadNotLaunched, Forbidden],
+}) {}
+
+export class SetToolSwitches extends Domain.Command("SetToolSwitches", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId, toolSwitches: ToolSwitches },
+  events: [ToolSwitchesChanged],
   rejects: [ThreadNotFound, ThreadArchivedError, ThreadNotLaunched, Forbidden],
 }) {}
 
@@ -1009,6 +1056,7 @@ export class Thread extends Domain.Aggregate(
       SetModel,
       SetPermissions,
       SetInteractionMode,
+      SetToolSwitches,
       SetBudget,
       RecordRunState,
       RequestStop,
@@ -1196,6 +1244,30 @@ export class Thread extends Domain.Aggregate(
               ];
         }
       ),
+      SetToolSwitches: Effect.fn("Thread.SetToolSwitches")(
+        function* (thread, command) {
+          const live = liveThread(thread, command.threadId);
+
+          if (live._tag !== "Thread") {
+            return yield* live;
+          }
+
+          yield* commandThreadFrom(live.origin);
+
+          if (!live.launched) {
+            return yield* new ThreadNotLaunched({ threadId: command.threadId });
+          }
+
+          const toolSwitches = normalToolSwitches(command.toolSwitches);
+
+          return sameToolSwitches(
+            normalToolSwitches(live.toolSwitches),
+            toolSwitches
+          )
+            ? []
+            : [new ToolSwitchesChanged({ toolSwitches })];
+        }
+      ),
       SetBudget: Effect.fn("Thread.SetBudget")(function* (thread, command) {
         const live = liveThread(thread, command.threadId);
 
@@ -1361,6 +1433,7 @@ export class Thread extends Domain.Aggregate(
               forkFrom: event.forkFrom,
               interaction: DEFAULT_INTERACTION_MODE,
               limitResume: Option.none(),
+              toolSwitches: ALL_TOOLS_ON,
             },
       ThreadLaunched: (thread, event) =>
         thread._tag === "Thread" && !thread.launched
@@ -1396,6 +1469,10 @@ export class Thread extends Domain.Aggregate(
       InteractionModeChanged: (thread, event) =>
         thread._tag === "Thread"
           ? { ...thread, interaction: event.interaction }
+          : thread,
+      ToolSwitchesChanged: (thread, event) =>
+        thread._tag === "Thread"
+          ? { ...thread, toolSwitches: event.toolSwitches }
           : thread,
       BudgetUpdated: (thread, event) =>
         thread._tag === "Thread" ? { ...thread, budget: event.budget } : thread,

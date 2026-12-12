@@ -203,6 +203,7 @@ const OPERATION_WORD: Readonly<Record<BrainOperation, string>> = {
   fetchReviewPatch: "Loading a review diff",
   fetchCommits: "Listing commits",
   stopBackgroundCommand: "Stopping a background command",
+  listThreadTools: "Listing a thread's tools",
 };
 
 export const operationWord = (operation: BrainOperation): string =>

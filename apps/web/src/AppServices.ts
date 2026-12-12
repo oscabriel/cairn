@@ -33,6 +33,7 @@ import {
   TypeInTerminal,
 } from "./features/thread/terminal/TerminalRequests.ts";
 import { ThreadMemory } from "./features/thread/ThreadMemory.ts";
+import { ThreadToolsQuery } from "./features/thread/ThreadToolsSheet.ts";
 import { StopBackgroundCommand } from "./queries/BackgroundCommandCalls.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
 import { BrainClock } from "./queries/BrainClock.ts";
@@ -139,6 +140,7 @@ export const appCommands = Layer.mergeAll(
   FilePatchQuery.layer,
   ReviewQuery.layer,
   CommitsQuery.layer,
+  ThreadToolsQuery.layer,
   ReviewPatchQuery.layer,
   VerifyDraftAttachments.layer,
   DownloadAttachment.layer,

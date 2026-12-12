@@ -1515,6 +1515,7 @@ describe(PiHarness, () => {
           origin: "brain_peer",
           projectTitle: "Garden",
           interaction: "default",
+          disabledSkills: [],
         });
       }).pipe(Effect.scoped)
   );

@@ -373,6 +373,7 @@ describe("data kept before a stop named who asked for it", () => {
       forkFrom: Option.none(),
       interaction: "default",
       limitResume: Option.none(),
+      toolSwitches: { disabledSkills: [] },
     };
     const parentStop = Option.some({ reason: Option.some(WRONG_TURN) });
     const settle = {

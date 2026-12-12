@@ -118,6 +118,7 @@ describe("history windows and thread bindings", () => {
         origin: null,
         projectTitle: null,
         interaction: "default",
+        disabledSkills: [],
       }).permissions,
       FAIL_CLOSED_PERMISSIONS
     );
@@ -129,6 +130,7 @@ describe("history windows and thread bindings", () => {
         origin: null,
         projectTitle: null,
         interaction: "default",
+        disabledSkills: [],
       }).permissions,
       { mode: "auto", allow: ["bash"] }
     );
@@ -148,6 +150,7 @@ describe("history windows and thread bindings", () => {
       origin: null,
       projectTitle: null,
       interaction: "default",
+      disabledSkills: [],
     });
     assert.deepStrictEqual(
       migrateThreadDoc({ threadId: "thr_kept", permissions: "garbled" }, 1)
@@ -183,6 +186,7 @@ describe("history windows and thread bindings", () => {
       origin: "",
       projectTitle: "   ",
       interaction: "default",
+      disabledSkills: [],
     });
 
     assert.deepStrictEqual(

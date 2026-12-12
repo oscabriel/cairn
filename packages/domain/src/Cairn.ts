@@ -41,6 +41,10 @@ import {
   ApplyPermissionsChange,
   ApplyPermissionsChangeLive,
 } from "./policies/ApplyPermissionsChange.ts";
+import {
+  ApplyToolSwitches,
+  ApplyToolSwitchesLive,
+} from "./policies/ApplyToolSwitches.ts";
 import { BriefExpiry, BriefExpiryLive } from "./policies/BriefExpiry.ts";
 import {
   CaptureCheckpoint,
@@ -226,6 +230,7 @@ export class Cairn extends Domain.Model("Cairn", {
     ApplyModelChange,
     ApplyPermissionsChange,
     ApplyInteractionMode,
+    ApplyToolSwitches,
     TrackLastUsedModel,
     ExecuteStop,
     ExecuteDelete,
@@ -264,6 +269,7 @@ export const CairnHandlers = Layer.mergeAll(
   ApplyModelChangeLive,
   ApplyPermissionsChangeLive,
   ApplyInteractionModeLive,
+  ApplyToolSwitchesLive,
   TrackLastUsedModelLive,
   ExecuteStopLive,
   ExecuteDeleteLive,

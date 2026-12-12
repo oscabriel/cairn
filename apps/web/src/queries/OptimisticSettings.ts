@@ -123,6 +123,14 @@ export const OptimisticSettings = {
       })),
     ],
   },
+  SetToolSwitches: {
+    optimistic: ({ input }, queries) => [
+      detailPatch(queries, input.threadId, (thread) => ({
+        ...thread,
+        toolSwitches: input.toolSwitches,
+      })),
+    ],
+  },
 } satisfies NonNullable<
   DomainEffectUI.MakeOptions<typeof CairnApi>["commands"]
 >;

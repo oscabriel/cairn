@@ -189,6 +189,7 @@ const DETAIL: ThreadDetail = {
     forkFrom: Option.none(),
     interaction: "default",
     limitResume: Option.none(),
+    toolSwitches: { disabledSkills: [] },
   },
   approvals: [
     gateOf("approval-dug", "answered"),

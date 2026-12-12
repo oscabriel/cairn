@@ -31,6 +31,7 @@ import { TerminalToggle } from "./terminal/TerminalDrawer.ts";
 import { canDeleteThread, DeleteConfirmNoDeps } from "./ThreadDelete.ts";
 import { detailsToggle } from "./ThreadDetails.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
+import { ThreadToolsSheetNoDeps } from "./ThreadToolsSheet.ts";
 import { runStatus } from "./WorkPanel.ts";
 
 export type ThreadPanelName = "none" | "work" | "goal";
@@ -47,6 +48,7 @@ export const HeaderAction = {
   archive: "archive",
   delete: "delete",
   markUnread: "mark-unread",
+  tools: "tools",
 } as const;
 
 export interface HeaderInput<Msg> {
@@ -68,6 +70,8 @@ export interface HeaderInput<Msg> {
   readonly onArchiveClosed: Msg;
   readonly confirmingDelete: boolean;
   readonly onDeleteClosed: Msg;
+  readonly toolsOpen: boolean;
+  readonly onToolsClosed: Msg;
   readonly menuOpen: boolean;
   readonly visibility: ToolVisibility;
   readonly onOpenThread: (threadId: ThreadId) => Msg;
@@ -163,6 +167,22 @@ export const regenerateThreadTitle = <Msg>(
     })
   );
 
+export const canSwitchThreadTools = (
+  thread: Option.Option<ThreadRecord>
+): boolean =>
+  Option.exists(
+    thread,
+    (shown) => shown.launched && !shown.archived && !shown.deleted
+  );
+
+const toolsAction: MenuAction = {
+  value: HeaderAction.tools,
+  label: "Tools",
+  icon: Option.some("Wrench"),
+  isDestructive: false,
+  isDisabled: false,
+};
+
 const markUnreadAction: MenuAction = {
   value: HeaderAction.markUnread,
   label: "Mark unread",
@@ -176,7 +196,8 @@ export const headerActions = (
   canRename: boolean,
   canArchive: boolean,
   canMarkUnread = false,
-  canDelete = false
+  canDelete = false,
+  canSwitchTools = false
 ): ReadonlyArray<MenuAction> => [
   ...(canRename
     ? [
@@ -197,6 +218,7 @@ export const headerActions = (
       ]
     : []),
   ...(canMarkUnread ? [markUnreadAction] : []),
+  ...(canSwitchTools ? [toolsAction] : []),
   {
     value: HeaderAction.find,
     label: "Find in thread",
@@ -671,7 +693,8 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
               input.canRename,
               canArchiveThread(input.thread),
               canMarkThreadUnread(input.thread),
-              canDeleteThread(input.thread, input.namesProject)
+              canDeleteThread(input.thread, input.namesProject),
+              canSwitchThreadTools(input.thread)
             ),
             trigger: { variant: "ghost", size: "small", icon: "Ellipsis" },
             onOpenChange: input.onMenuOpen,
@@ -692,6 +715,13 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
 
   return [
     header,
+    input.toolsOpen &&
+      canSwitchThreadTools(input.thread) &&
+      ThreadToolsSheetNoDeps(h, {
+        key: `tools-${input.threadId}`,
+        props: { brainId: input.brainId, threadId: input.threadId },
+        onEmit: { Closed: () => input.onToolsClosed },
+      }),
     Option.isSome(archiving) &&
       ArchiveConfirmNoDeps(h, {
         key: `archive-${input.threadId}`,

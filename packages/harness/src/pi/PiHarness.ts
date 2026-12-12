@@ -20,6 +20,7 @@ import type {
   RequestId,
   RunOutcomeSummary,
   SettlementSummary,
+  ToolSwitchesChoice,
   TurnRequest,
   TypedResult,
 } from "@cairn/domain/Ports";
@@ -182,7 +183,7 @@ import type {
 import { piConversationId, piEntryId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
 import { observeQueueState } from "./QueueObservation.ts";
-import { ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
+import { readThreadBinding, ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
 import type { ThreadDocState } from "./ThreadDoc.ts";
 import {
   admitNote,
@@ -235,6 +236,11 @@ export class CrashGuardLimit extends Context.Reference<Option.Option<number>>(
 ) {}
 
 const NO_GUARD: CodemodeGuardReport = { preserved: [], ended: [] };
+
+export interface ThreadSkill {
+  readonly name: string;
+  readonly description: string;
+}
 
 export interface SteerRequest {
   readonly threadId: ThreadId;
@@ -1183,6 +1189,15 @@ export class PiHarness extends Context.Service<
     setInteractionMode(
       choice: InteractionChoice
     ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
+    setToolSwitches(
+      choice: ToolSwitchesChoice
+    ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
+    skillsOf(
+      threadId: ThreadId
+    ): Effect.Effect<
+      ReadonlyArray<ThreadSkill>,
+      ThreadNotOpen | PiDurableError
+    >;
     submitTurn(
       request: TurnRequest
     ): Effect.Effect<
@@ -1543,6 +1558,20 @@ export class PiHarness extends Context.Service<
         }
       );
 
+      const setToolSwitches = Effect.fn("PiHarness.setToolSwitches")(function* (
+        choice: ToolSwitchesChoice
+      ) {
+        const conversationId = yield* conversationOf(choice.threadId);
+
+        yield* durable("set-tool-switches", async (context) => {
+          await harness.commit(async (tx) => {
+            const thread = await tx.doc(ThreadDoc, conversationId);
+
+            thread.disabledSkills = [...choice.toolSwitches.disabledSkills];
+          }, context);
+        });
+      });
+
       const rebind = (conversationId: ConversationId, spec: ConversationSpec) =>
         durable("rebind", async (context) => {
           await harness.commit(async (tx) => {
@@ -1627,11 +1656,39 @@ export class PiHarness extends Context.Service<
         return handle;
       });
 
+      const disabledSkillsOf = (handle: Conversation) =>
+        durable("thread-binding", async (context) => {
+          const binding = await readThreadBinding(harness, handle.id, context);
+
+          return binding.disabledSkills;
+        });
+
       const listCommands = Effect.fn("PiHarness.listCommands")(function* (
         threadId: ThreadId
       ) {
+        const handle = yield* handleOf(threadId);
+        const disabledSkills = yield* disabledSkillsOf(handle);
+        const listed = yield* slash.list(yield* folderOf(handle));
+
         return withBuiltins(
-          yield* slash.list(yield* folderOf(yield* handleOf(threadId)))
+          listed.filter(
+            (command) =>
+              command.kind !== "skill" || !disabledSkills.includes(command.name)
+          )
+        );
+      });
+
+      const skillsOf = Effect.fn("PiHarness.skillsOf")(function* (
+        threadId: ThreadId
+      ) {
+        const listed = yield* slash.list(
+          yield* folderOf(yield* handleOf(threadId))
+        );
+
+        return listed.flatMap((command): ReadonlyArray<ThreadSkill> =>
+          command.kind === "skill"
+            ? [{ name: command.name, description: command.description }]
+            : []
         );
       });
 
@@ -1640,7 +1697,11 @@ export class PiHarness extends Context.Service<
         text: string
       ) {
         return mayHoldCommand(text)
-          ? yield* slash.expand(yield* folderOf(handle), text)
+          ? yield* slash.expand(
+              yield* folderOf(handle),
+              text,
+              yield* disabledSkillsOf(handle)
+            )
           : text;
       });
 
@@ -2620,6 +2681,8 @@ export class PiHarness extends Context.Service<
         setModel,
         setPermissions,
         setInteractionMode,
+        setToolSwitches,
+        skillsOf,
         conversationOf,
         rebindRole,
         readOutcome,
@@ -2721,6 +2784,10 @@ export class PiHarness extends Context.Service<
           pi
             .setInteractionMode(choice)
             .pipe(Effect.mapError(failedWith(choice.threadId, "interaction"))),
+        setToolSwitches: (choice) =>
+          pi
+            .setToolSwitches(choice)
+            .pipe(Effect.mapError(failedWith(choice.threadId, "toolSwitches"))),
         submitTurn: (request) =>
           pi
             .submitTurn(request)

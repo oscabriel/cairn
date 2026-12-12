@@ -61,14 +61,14 @@ const firstLineOf = (body: string): string => {
 
 export interface ResourceRead {
   readonly skills: ReadonlyArray<CatalogSkill>;
-  readonly skillsPrompt: string;
+  skillsPromptWithout(disabledSkills: ReadonlyArray<string>): string;
   readonly templates: ReadonlyArray<PromptTemplate>;
   readonly problems: ReadonlyArray<string>;
 }
 
 export const NO_RESOURCES: ResourceRead = {
   skills: [],
-  skillsPrompt: "",
+  skillsPromptWithout: () => "",
   templates: [],
   problems: [],
 };
@@ -309,10 +309,15 @@ export const makePiResources = Effect.gen(function* () {
 
           return {
             skills,
-            skillsPrompt: formatSkillsForPrompt(
-              loaded.skills.filter((skill) => Option.isNone(hiddenOf(skill))),
-              "bash"
-            ).trim(),
+            skillsPromptWithout: (disabledSkills) =>
+              formatSkillsForPrompt(
+                loaded.skills.filter(
+                  (skill) =>
+                    Option.isNone(hiddenOf(skill)) &&
+                    !disabledSkills.includes(skill.name)
+                ),
+                "bash"
+              ).trim(),
             templates: templates.templates,
             problems: [
               ...unread,

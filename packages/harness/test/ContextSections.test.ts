@@ -38,7 +38,7 @@ const write = (file: string, text: string) => {
 const readIn = (root: string, cwd: string, agentDir: Option.Option<string>) =>
   Effect.gen(function* () {
     const reader = yield* makeContextReader;
-    const context = yield* reader.read(Option.some(cwd));
+    const context = yield* reader.read(Option.some(cwd), []);
 
     return {
       ...context,

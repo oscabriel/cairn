@@ -201,6 +201,55 @@ describe("the hero's project picker", () => {
     })
   );
 
+  it.effect(
+    "moves the highlight with the arrow keys, wrapping at both ends, and picks Add project with Enter",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(HeroProjectPickerNoDeps, pickerProps);
+        const highlighted = Locator.attr("data-highlighted", "true");
+        const arrow = (key: string) => {
+          s.fire(popover, "keydown", pressed(key)).resolve(
+            HtmlCommand.ScrollIntoView,
+            { found: true }
+          );
+        };
+
+        s.click(button(/Project: Garden/u))
+          .resolve(HtmlCommand.Focus, { found: true })
+          .expect(highlighted)
+          .toHaveText("Garden");
+        arrow("ArrowUp");
+        s.expect(highlighted).toHaveText("Add project");
+        arrow("ArrowDown");
+        s.expect(highlighted).toHaveText("Garden");
+        arrow("ArrowDown");
+        s.expect(highlighted).toHaveText("Workshop");
+        arrow("ArrowDown");
+        s.expect(highlighted).toHaveText("Greenhouse");
+        arrow("ArrowDown");
+        s.expect(highlighted)
+          .toHaveText("Add project")
+          .fire(popover, "keydown", pressed("Enter"))
+          .emitted(HeroProjectPickerEvents.AddProject())
+          .expect(popover)
+          .toBeAbsent();
+      })
+  );
+
+  it.effect("sets its own weight and tracking rather than the headline's", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(HeroProjectPickerNoDeps, pickerProps);
+
+      s.click(button(/Project: Garden/u))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .expect(popover)
+        .toHaveAttribute(
+          "class",
+          /(^| )font-\(--weight-regular\) tracking-normal( |$)/u
+        );
+    })
+  );
+
   it.effect("says when no project matches", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(HeroProjectPickerNoDeps, pickerProps);

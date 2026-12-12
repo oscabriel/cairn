@@ -309,6 +309,7 @@ export const HeroProjectPickerNoDeps = HeroProjectPickerDef.make({
           classNames(
             "cairn-popover z-[51] flex flex-col overflow-hidden bg-surface-overlay text-start text-ink-1 shadow-(--elevation-3)",
             TYPE.ui,
+            "font-(--weight-regular) tracking-normal",
             "max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:max-h-[80dvh] max-sm:rounded-t-(--radius-large) max-sm:pb-[env(safe-area-inset-bottom)]",
             "sm:absolute sm:top-[calc(100%+6px)] sm:left-1/2 sm:w-72 sm:-translate-x-1/2 sm:origin-top sm:rounded-(--radius-large)"
           )

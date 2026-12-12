@@ -406,6 +406,7 @@ export class RequestLaunch extends Domain.Command("RequestLaunch", {
     launch: LaunchSpec,
     initialPrompt: OptionFromAbsentOrNull(BriefText),
     doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
+    forkFrom: absentByDefault(ForkPoint),
   },
   events: [LaunchRequested],
   rejects: [
@@ -1028,6 +1029,10 @@ export class Thread extends Domain.Aggregate(
         function* (thread, command) {
           const origin = yield* originForLaunch(Option.isNone(command.lineage));
 
+          if (Option.isSome(command.forkFrom) && Option.isSome(origin)) {
+            return yield* new Forbidden({ reason: "peer_scope" });
+          }
+
           if (thread._tag === "Thread") {
             return yield* new ThreadExists({ threadId: command.threadId });
           }
@@ -1054,7 +1059,7 @@ export class Thread extends Domain.Aggregate(
             budget: launch.budget,
             initialPrompt: command.initialPrompt,
             doneWhen: command.doneWhen,
-            forkFrom: Option.none(),
+            forkFrom: command.forkFrom,
           });
 
           return requested._tag === "LaunchRequested"

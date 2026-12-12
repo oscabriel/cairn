@@ -690,6 +690,7 @@ describe("Cairn hardening end to end", () => {
             status: "ok",
             value: "The node surveyed the repository.",
             reason: null,
+            node: "wf-e2e-nodes.n7",
           },
           node: {
             status: "done",

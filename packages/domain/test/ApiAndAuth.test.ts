@@ -70,6 +70,7 @@ const rootLaunch = (threadId: ThreadId = T1) => ({
   launch: launchSpec(),
   initialPrompt: Option.none(),
   doneWhen: Option.none(),
+  forkFrom: Option.none(),
 });
 
 const peerChildLaunch = {
@@ -83,6 +84,7 @@ const peerChildLaunch = {
   }),
   initialPrompt: Option.none(),
   doneWhen: Option.none(),
+  forkFrom: Option.none(),
 };
 
 const tagOf = (error: { readonly _tag: string }) => error._tag;

@@ -7,7 +7,7 @@ import {
 } from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 
-export const PRELUDE_VERSION = 4;
+export const PRELUDE_VERSION = 5;
 
 export const PRELUDE_MARK = "const __cairnPreludeVersion = ";
 
@@ -33,6 +33,8 @@ export const ASK_CHOICE_MAX_LENGTH = 200;
 export const ASK_TIMEOUT_MAX_MINUTES = 7 * 24 * 60;
 
 export const ASK_DRY_RUN_TEXT = "(dry run: no answer)";
+
+export const NODE_DRY_RUN_ID = "(dry run node)";
 
 export const NODE_TOOLS: ReadonlyArray<string> = [
   WORKFLOW_BEGIN,
@@ -141,22 +143,54 @@ function __cairnOptions(name, opts) {
   if (typeof opts !== "object" || Array.isArray(opts)) throw new TypeError(name + "(): options must be an object");
   return opts;
 }
-async function agent(prompt, opts) {
+function __cairnAgentCall(prompt, opts) {
   var o = __cairnOptions("agent", opts);
   if (typeof prompt !== "string" || prompt.trim() === "") throw new TypeError("agent(prompt): prompt must be a non-empty string");
-  try {
-    var outcome = await tools.${NODE_AGENT}({
-      workflowId: WORKFLOW,
-      site: __cairnSite(),
-      prompt: prompt,
-      label: __cairnText(o.label),
-      phase: o.phase === undefined || o.phase === null ? __cairnPhase : String(o.phase),
-      model: __cairnText(o.model)
-    });
-    return outcome && outcome.status === "ok" ? outcome.value : null;
-  } catch (error) {
-    return null;
+  var returns = o.returns === undefined || o.returns === null ? null : o.returns;
+  if (returns !== null && (typeof returns !== "object" || Array.isArray(returns))) {
+    throw new TypeError("agent(prompt, { returns }): returns must be a JSON Schema object");
   }
+  var resume = o.resume === undefined || o.resume === null ? null : o.resume;
+  if (resume !== null && (typeof resume !== "string" || resume === "")) {
+    throw new TypeError("agent(prompt, { resume }): resume must be the node id agent.try() gave");
+  }
+  if (resume !== null && o.model !== undefined && o.model !== null) {
+    throw new TypeError("agent(prompt, { resume }): a resumed node keeps the model of the node it continues, so drop model");
+  }
+  return {
+    workflowId: WORKFLOW,
+    site: __cairnSite(),
+    prompt: prompt,
+    label: __cairnText(o.label),
+    phase: o.phase === undefined || o.phase === null ? __cairnPhase : String(o.phase),
+    model: __cairnText(o.model),
+    returns: returns,
+    resume: resume
+  };
+}
+async function __cairnAgentOutcome(prompt, opts) {
+  var call = __cairnAgentCall(prompt, opts);
+  var dry = typeof ${DRY_RUN_FUNCTION} === "function";
+  try {
+    var outcome = await tools.${NODE_AGENT}(call);
+    if (!outcome) return { status: "failed", value: null, reason: null, node: null };
+    var ok = outcome.status === "ok";
+    return {
+      status: outcome.status,
+      value: ok && !(dry && call.returns !== null) ? outcome.value : null,
+      reason: outcome.reason === undefined ? null : outcome.reason,
+      node: typeof outcome.node === "string" ? outcome.node : dry && ok ? ${JSON.stringify(NODE_DRY_RUN_ID)} : null
+    };
+  } catch (error) {
+    return { status: "failed", value: null, reason: __cairnMessage(error), node: null };
+  }
+}
+async function agent(prompt, opts) {
+  var outcome = await __cairnAgentOutcome(prompt, opts);
+  return outcome.status === "ok" ? outcome.value : null;
+}
+async function __cairnAgentTry(prompt, opts) {
+  return await __cairnAgentOutcome(prompt, opts);
 }
 async function verify(result, opts) {
   var o = __cairnOptions("verify", opts);
@@ -278,7 +312,7 @@ function __cairnBudget(total) {
 }
 `;
 
-export const PRELUDE_OPENING = `const __cairnBaked = __cairnBake(), WORKFLOW = __cairnBaked.workflowId, SAMPLE = __cairnBaked.sample, __cairnPending = [], args = __cairnFreeze(__cairnBaked.args), budget = __cairnBudget(__cairnBaked.budgetTokens); let __cairnPhase = null; await tools.${
+export const PRELUDE_OPENING = `const __cairnBaked = __cairnBake(), WORKFLOW = __cairnBaked.workflowId, SAMPLE = __cairnBaked.sample, __cairnPending = [], args = __cairnFreeze(__cairnBaked.args), budget = __cairnBudget(__cairnBaked.budgetTokens); let __cairnPhase = null; agent.try = __cairnAgentTry; await tools.${
   WORKFLOW_BEGIN
 }({ workflowId: WORKFLOW, scriptHash: __cairnBaked.scriptHash, preludeVersion: ${String(
   PRELUDE_VERSION

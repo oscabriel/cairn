@@ -141,6 +141,7 @@ export const NodeOutcome = Schema.Struct({
   status: NodeStatus,
   value: Schema.Json,
   reason: Schema.NullOr(Schema.String),
+  node: Schema.optionalKey(Schema.String),
 });
 
 export type NodeOutcome = typeof NodeOutcome.Type;

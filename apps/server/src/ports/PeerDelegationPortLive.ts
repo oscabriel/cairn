@@ -208,6 +208,7 @@ export const PeerDelegationPortLive = Layer.effect(
               },
               initialPrompt: request.initialPrompt,
               doneWhen: request.doneWhen,
+              forkFrom: Option.none(),
             },
             { commandId: request.requestId }
           )

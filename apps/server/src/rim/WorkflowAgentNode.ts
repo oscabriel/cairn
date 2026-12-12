@@ -1,12 +1,19 @@
-import { RequestLaunch, Thread } from "@cairn/domain/aggregates/Thread";
-import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
+import {
+  ConversationEntryId,
+  RequestLaunch,
+  Thread,
+} from "@cairn/domain/aggregates/Thread";
+import type { ForkPoint, ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import {
   RecordSpend,
   ReserveNode,
   SettleNode,
   Workflow,
 } from "@cairn/domain/aggregates/Workflow";
-import type { WorkflowRecord } from "@cairn/domain/aggregates/Workflow";
+import type {
+  WorkflowNode,
+  WorkflowRecord,
+} from "@cairn/domain/aggregates/Workflow";
 import { asSystem } from "@cairn/domain/AsSystem";
 import { NodeId, ThreadId } from "@cairn/domain/Ids";
 import type { WorkflowId } from "@cairn/domain/Ids";
@@ -19,11 +26,28 @@ import {
   NO_LIMIT_BUDGET,
   Title,
 } from "@cairn/domain/Types";
-import type { PermissionMode, Workspace } from "@cairn/domain/Types";
+import type {
+  NodeStatus,
+  PermissionMode,
+  Workspace,
+} from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import { WorkflowIndexView } from "@cairn/domain/views/WorkflowIndexView";
 import type { NodeCall, NodeOutcome } from "@cairn/harness/codemode/Codemode";
-import { Duration, Effect, Option, Predicate, Schedule, Schema } from "effect";
+import type { PiHarness } from "@cairn/harness/pi/PiHarness";
+import {
+  acceptedResultOf,
+  resultSchemaProblem,
+} from "@cairn/harness/tools/TypedResult";
+import {
+  Duration,
+  Effect,
+  Option,
+  Predicate,
+  Result,
+  Schedule,
+  Schema,
+} from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 import {
@@ -46,9 +70,15 @@ const AgentArgs = Schema.Struct({
   label: Schema.optional(Schema.NullOr(Schema.String)),
   phase: Schema.optional(Schema.NullOr(Schema.String)),
   model: Schema.optional(Schema.NullOr(Schema.String)),
+  returns: Schema.optional(Schema.NullOr(Schema.JsonObject)),
+  resume: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 type AgentArgs = typeof AgentArgs.Type;
+
+type EntryRecord = Effect.Success<
+  ReturnType<PiHarness["Service"]["readEntries"]>
+>[number];
 
 const decodeAgentArgs = Schema.decodeUnknownOption(AgentArgs);
 const decodeDisplayText = Schema.decodeUnknownOption(DisplayText);
@@ -67,6 +97,11 @@ const failed = (reason: string): NodeOutcome => ({
   reason,
 });
 
+export interface ResumedNode {
+  readonly nodeId: NodeId;
+  readonly childThreadId: ThreadId;
+}
+
 export interface AgentPlan {
   readonly workflowId: WorkflowId;
   readonly nodeId: NodeId;
@@ -79,6 +114,8 @@ export interface AgentPlan {
   readonly model: ModelSpec;
   readonly write: boolean;
   readonly mode: PermissionMode;
+  readonly returns: Option.Option<Schema.JsonObject>;
+  readonly resume: Option.Option<ResumedNode>;
 }
 
 export const nodeIdsOf = (workflowId: WorkflowId, taskId: number) => {
@@ -120,6 +157,32 @@ const childWorkspaceOf = (parent: ThreadRecord): Workspace =>
     ? { _tag: "ScratchDir", path: Option.none() }
     : { _tag: "ProjectCheckout", branch: Option.none(), path: Option.none() };
 
+const SETTLED_NODE: ReadonlySet<NodeStatus> = new Set<NodeStatus>([
+  "done",
+  "failed",
+  "stopped",
+]);
+
+const resumedNodeOf = (
+  args: AgentArgs,
+  workflow: WorkflowRecord
+): Option.Option<WorkflowNode | string> =>
+  Option.map(Option.fromNullishOr(args.resume), (nodeId) => {
+    const node = workflow.nodes.find((found) => found.nodeId === nodeId);
+
+    if (node === undefined) {
+      return `agent's resume names no node of this workflow: ${nodeId}.`;
+    }
+
+    if (!SETTLED_NODE.has(node.status) || Option.isNone(node.childThreadId)) {
+      return `agent can resume only a settled node that ran a thread, and node ${nodeId} is ${node.status}.`;
+    }
+
+    return Predicate.isNotNullish(args.model)
+      ? "A resumed node keeps the model of the node it continues; drop model."
+      : node;
+  });
+
 export const planAgentNode = (
   call: NodeCall,
   args: AgentArgs,
@@ -132,8 +195,28 @@ export const planAgentNode = (
     return "agent takes a prompt of 1 to 4096 characters.";
   }
 
+  const returns = Option.fromNullishOr(args.returns);
+  const problem = Option.flatMap(returns, resultSchemaProblem);
+
+  if (Option.isSome(problem)) {
+    return `agent's returns: ${problem.value}`;
+  }
+
+  const resumed = resumedNodeOf(args, workflow);
+
+  if (Option.isSome(resumed) && Predicate.isString(resumed.value)) {
+    return resumed.value;
+  }
+
+  const earlier = Option.filter(
+    resumed,
+    (node): node is WorkflowNode => !Predicate.isString(node)
+  );
   const model = Option.orElse(
-    Option.flatMap(Option.fromNullishOr(args.model), decodeModelSpec),
+    Option.orElse(
+      Option.map(earlier, (node) => node.model),
+      () => Option.flatMap(Option.fromNullishOr(args.model), decodeModelSpec)
+    ),
     () => Option.fromUndefinedOr(workflow.envelope.models[0]?.spec)
   );
   const ceiling = widestMode(workflow.envelope.modes);
@@ -160,8 +243,50 @@ export const planAgentNode = (
       (granted) => granted.spec === model.value && granted.write
     ),
     mode: clampMode(parent.permissions.mode, ceiling.value),
+    returns,
+    resume: Option.flatMap(earlier, (node) =>
+      Option.map(node.childThreadId, (childThreadId) => ({
+        nodeId: node.nodeId,
+        childThreadId,
+      }))
+    ),
   });
 };
+
+const ownEntries = (
+  entries: ReadonlyArray<EntryRecord>,
+  forkFrom: Option.Option<ForkPoint>
+): ReadonlyArray<EntryRecord> =>
+  Option.match(forkFrom, {
+    onNone: () => entries,
+    onSome: (point) => entries.filter((entry) => entry.id > point.entryId),
+  });
+
+const answerOf = (
+  plan: AgentPlan,
+  entries: ReadonlyArray<EntryRecord>,
+  answered: boolean
+): Result.Result<Schema.Json, string> =>
+  Option.match(plan.returns, {
+    onNone: () =>
+      Result.fromOption(
+        Option.filter(lastAssistantText(entries), () => answered),
+        () => "The node's thread gave no answer."
+      ),
+    onSome: () =>
+      Result.fromOption(
+        Option.map(
+          Option.fromUndefinedOr(
+            entries
+              .flatMap((entry) => Option.toArray(acceptedResultOf(entry)))
+              .at(-1)
+          ),
+          (result) => result.value
+        ),
+        () =>
+          "The node's thread submitted no result that fits its returns schema."
+      ),
+  });
 
 export const makeAgentNode = Effect.gen(function* () {
   const access = yield* DomainAccess;
@@ -180,7 +305,9 @@ export const makeAgentNode = Effect.gen(function* () {
 
         const parent = yield* threads.get(Thread.ref(workflow.value.threadId));
 
-        return Option.isSome(parent) && parent.value._tag === "Thread"
+        return Option.isSome(parent) &&
+          parent.value._tag === "Thread" &&
+          !parent.value.deleted
           ? Option.some([workflow.value, parent.value] as const)
           : Option.none<readonly [WorkflowRecord, ThreadRecord]>();
       })
@@ -243,7 +370,7 @@ export const makeAgentNode = Effect.gen(function* () {
       })
     );
 
-  const launch = (plan: AgentPlan) =>
+  const launch = (plan: AgentPlan, forkFrom: Option.Option<ForkPoint>) =>
     access.run(
       Effect.gen(function* () {
         const threads = yield* Thread;
@@ -272,6 +399,7 @@ export const makeAgentNode = Effect.gen(function* () {
               },
               initialPrompt: Option.none(),
               doneWhen: Option.none(),
+              forkFrom,
             }),
             { commandId: `launch:${plan.nodeId}` }
           )
@@ -285,18 +413,21 @@ export const makeAgentNode = Effect.gen(function* () {
       })
     );
 
-  const childState = (plan: AgentPlan) =>
+  const threadState = (threadId: ThreadId) =>
     access.run(
       Effect.gen(function* () {
         const threads = yield* ThreadIndexView;
-        const child = yield* threads.get(Thread.ref(plan.childThreadId));
+        const child = yield* threads.get(Thread.ref(threadId));
 
         return Option.filter(
           child,
-          (state): state is ThreadRecord => state._tag === "Thread"
+          (state): state is ThreadRecord =>
+            state._tag === "Thread" && !state.deleted
         );
       })
     );
+
+  const childState = (plan: AgentPlan) => threadState(plan.childThreadId);
 
   const awaitOpen = (plan: AgentPlan) =>
     childState(plan).pipe(
@@ -306,10 +437,36 @@ export const makeAgentNode = Effect.gen(function* () {
       Effect.map(Option.flatten)
     );
 
-  const recordSpend = (plan: AgentPlan) =>
+  const forkPointOf = (resumed: ResumedNode) =>
+    Effect.gen(function* () {
+      const earlier = yield* threadState(resumed.childThreadId);
+
+      if (Option.isNone(earlier) || !earlier.value.launched) {
+        return Option.none<ForkPoint>();
+      }
+
+      const harness = yield* harnessAccess.harness;
+
+      yield* harness.waitForIdle(resumed.childThreadId);
+
+      const entries = yield* harness.readEntries(resumed.childThreadId);
+
+      return Option.map(
+        Option.fromUndefinedOr(entries.at(-1)),
+        (entry): ForkPoint => ({
+          threadId: resumed.childThreadId,
+          entryId: ConversationEntryId.make(entry.id),
+        })
+      );
+    });
+
+  const recordSpend = (plan: AgentPlan, forkFrom: Option.Option<ForkPoint>) =>
     Effect.gen(function* () {
       const harness = yield* harnessAccess.harness;
-      const entries = yield* harness.readEntries(plan.childThreadId);
+      const entries = ownEntries(
+        yield* harness.readEntries(plan.childThreadId),
+        forkFrom
+      );
       const receipt = receiptOfUsage(conversationUsageOf(entries));
 
       yield* access.run(
@@ -327,18 +484,26 @@ export const makeAgentNode = Effect.gen(function* () {
         })
       );
 
-      return lastAssistantText(entries);
+      return entries;
     });
 
   const converse = (plan: AgentPlan) =>
     Effect.gen(function* () {
       const harness = yield* harnessAccess.harness;
+      const requestId = RequestId.make(`node:${plan.nodeId}:prompt`);
 
       yield* harness.waitForIdle(plan.childThreadId);
 
+      if (
+        Option.isSome(plan.returns) &&
+        !(yield* harness.admittedRequest(plan.childThreadId, requestId))
+      ) {
+        yield* harness.askResult(plan.childThreadId, plan.returns);
+      }
+
       const submitted = yield* harness.submitTurn({
         threadId: plan.childThreadId,
-        requestId: RequestId.make(`node:${plan.nodeId}:prompt`),
+        requestId,
         kind: "follow_up",
         inputKind: "brain",
         text: Option.some(plan.prompt),
@@ -354,9 +519,13 @@ export const makeAgentNode = Effect.gen(function* () {
       return Option.exists(settled, (record) => record.status === "done");
     });
 
-  const finish = (plan: AgentPlan, answered: boolean) =>
+  const finish = (
+    plan: AgentPlan,
+    forkFrom: Option.Option<ForkPoint>,
+    answered: boolean
+  ) =>
     Effect.gen(function* () {
-      const answer = yield* recordSpend(plan);
+      const entries = yield* recordSpend(plan, forkFrom);
       const child = yield* childState(plan);
       const stopped = Option.exists(child, (thread) => thread.stopRequested);
 
@@ -366,18 +535,21 @@ export const makeAgentNode = Effect.gen(function* () {
         return failed("The node's thread was stopped.");
       }
 
-      if (!answered || Option.isNone(answer)) {
+      const answer = answerOf(plan, entries, answered);
+
+      if (Result.isFailure(answer)) {
         yield* settle(plan, "failed");
 
-        return failed("The node's thread gave no answer.");
+        return failed(answer.failure);
       }
 
       yield* settle(plan, "done");
 
       return {
         status: "ok",
-        value: answer.value,
+        value: answer.success,
         reason: null,
+        node: plan.nodeId,
       } satisfies NodeOutcome;
     });
 
@@ -389,7 +561,18 @@ export const makeAgentNode = Effect.gen(function* () {
         return refused(refusal.value);
       }
 
-      yield* launch(plan);
+      const forkFrom = yield* Option.match(plan.resume, {
+        onNone: () => Effect.succeedNone,
+        onSome: forkPointOf,
+      });
+
+      if (Option.isSome(plan.resume) && Option.isNone(forkFrom)) {
+        yield* settle(plan, "failed");
+
+        return failed("The node to resume has no conversation to continue.");
+      }
+
+      yield* launch(plan, forkFrom);
       yield* settle(plan, "running");
 
       const child = yield* awaitOpen(plan);
@@ -408,7 +591,7 @@ export const makeAgentNode = Effect.gen(function* () {
 
       const answered = yield* converse(plan);
 
-      return yield* finish(plan, answered);
+      return yield* finish(plan, forkFrom, answered);
     }).pipe(
       Effect.onInterrupt(() =>
         settle(plan, "stopped").pipe(
@@ -425,7 +608,7 @@ export const makeAgentNode = Effect.gen(function* () {
 
       if (Option.isNone(args)) {
         return refused(
-          "agent takes a prompt and optional label, phase, model."
+          "agent takes a prompt and optional label, phase, model, returns (a JSON Schema object) and resume (a node id)."
         );
       }
 

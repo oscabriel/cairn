@@ -204,6 +204,11 @@ const childWorld = Effect.fnUntraced(function* () {
     world.pi.conversationOf(CHILD).pipe(Effect.option),
     Option.isSome
   );
+  yield* eventually(
+    "the child to answer its task",
+    world.pi.readEntries(CHILD),
+    (entries) => JSON.stringify(entries).includes("The child is done.")
+  );
   yield* activityIs(world, CHILD, false);
   yield* world.pi.waitForIdle(CHILD);
   yield* world.pi.waitForIdle(PARENT);

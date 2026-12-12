@@ -3,6 +3,7 @@ import path from "node:path";
 
 import {
   ArchiveThread,
+  DeleteChildThread,
   RequestLaunch,
   Thread,
 } from "@cairn/domain/aggregates/Thread";
@@ -487,6 +488,44 @@ describe("terminal sessions", () => {
             closed: { code: 1000, reason: "archived" },
             reopened: 409,
             events: ["terminal_opened", "terminal_closed", "terminal_refused"],
+          });
+        })
+      ),
+    TERMINAL_LIMIT
+  );
+
+  it.live(
+    "closes a deleted thread's terminal",
+    () =>
+      withWorld("cairn-terminal-delete-", (world) =>
+        Effect.gen(function* () {
+          const socket = yield* terminalAs(world, world.threadId, 1);
+
+          yield* framesUntil(
+            socket,
+            "the attached frame",
+            (frames) => frames.length > 0
+          );
+          yield* world.brain.access.run(
+            Effect.gen(function* () {
+              const threads = yield* Thread;
+
+              yield* threads.send(
+                new DeleteChildThread({ threadId: world.threadId })
+              );
+            })
+          );
+
+          const frames = yield* framesUntil(
+            socket,
+            "the closed frame",
+            (seen) => seen.some((frame) => frame._tag === "Closed")
+          );
+          const closed = yield* Deferred.await(socket.closed);
+
+          expect({ last: frames.at(-1), closed }).toStrictEqual({
+            last: { _tag: "Closed", reason: "deleted" },
+            closed: { code: 1000, reason: "deleted" },
           });
         })
       ),

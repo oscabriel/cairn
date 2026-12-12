@@ -158,7 +158,9 @@ const SETTLED_ACTIVITIES: ReadonlySet<RunActivity> = new Set([
 ]);
 
 const recordOf = (state: ThreadState): Option.Option<ThreadRecord> =>
-  state._tag === "Thread" ? Option.some(state) : Option.none();
+  state._tag === "Thread" && !state.deleted
+    ? Option.some(state)
+    : Option.none();
 
 const parentOf = (thread: ThreadRecord): Option.Option<ThreadId> =>
   Option.map(thread.lineage, (lineage) => lineage.parentThreadId);

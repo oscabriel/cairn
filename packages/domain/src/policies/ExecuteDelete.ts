@@ -3,6 +3,7 @@ import { Effect, Option, Order } from "effect";
 
 import {
   DeleteChildThread,
+  RunSettled,
   Thread,
   ThreadDeleted,
 } from "../aggregates/Thread.ts";
@@ -15,10 +16,10 @@ import { policyRetry } from "./PolicyRetry.ts";
 
 export class ExecuteDelete extends Domain.Policy(
   "ExecuteDelete",
-  { from: Thread, on: [ThreadDeleted] },
+  { from: Thread, on: [ThreadDeleted, RunSettled] },
   {
     description:
-      "Carry out a delete: delete each child thread in turn, whose own deletes reach their children, and discard the deleted thread's folder. The stop that came with the delete has already stopped its run.",
+      "Carry out a delete: delete each child thread in turn, whose own deletes reach their children, and discard the deleted thread's folder. The stop that came with the delete may still be ending its run, so the folder is discarded again when a deleted thread's run settles, taking what the run wrote while it stopped.",
   }
 ) {}
 
@@ -37,7 +38,17 @@ export const ExecuteDeleteLive = ExecuteDelete.toLayer(
     const details = yield* ThreadDetailView;
     const workspaces = yield* WorkspacePort;
 
-    return Effect.fn("ExecuteDelete.handle")(function* ({ source }) {
+    return Effect.fn("ExecuteDelete.handle")(function* ({ source, event }) {
+      if (event._tag === "RunSettled") {
+        const thread = yield* threads.get(source);
+
+        if (thread._tag === "Thread" && thread.deleted) {
+          yield* workspaces.discard(source.id);
+        }
+
+        return;
+      }
+
       const detail = yield* details.get(source).pipe(Effect.orDie);
 
       yield* Effect.forEach(

@@ -9,6 +9,7 @@ import {
   ProjectThreadConflict,
 } from "../src/aggregates/Project.ts";
 import {
+  RecordRunState,
   SetModel,
   StopRequested,
   Thread,
@@ -25,7 +26,8 @@ import {
 } from "../src/decisions/DeleteThread.ts";
 import { UnarchiveProjectThread } from "../src/decisions/UnarchiveProjectThread.ts";
 import { BRAIN_KEY } from "../src/Ids.ts";
-import type { ThreadId } from "../src/Ids.ts";
+import type { RunId, ThreadId } from "../src/Ids.ts";
+import type { RunOutcome } from "../src/Types.ts";
 import { EarlierThreadsQuery } from "../src/views/EarlierThreadsQuery.ts";
 import { ShellSidebarView } from "../src/views/ShellSidebarView.ts";
 import type { ShellSidebar } from "../src/views/ShellSidebarView.ts";
@@ -37,12 +39,16 @@ import {
   HAIKU,
   launchedHistory,
   launchSpec,
+  NO_SPEND,
   P1,
   R1,
+  R2,
   requestLaunch,
+  runSettled,
   runStarted,
   SCRATCH,
   scratchDir,
+  STORY_START,
   subagentOf,
   T1,
   T2,
@@ -91,6 +97,20 @@ const childOf = (
 
 const sidebarThreadIds = (sidebar: ShellSidebar): ReadonlyArray<ThreadId> =>
   sidebar.threads.map((thread) => thread.threadId).toSorted();
+
+const settle = (threadId: ThreadId, runId: RunId, outcome: RunOutcome) =>
+  new RecordRunState({
+    threadId,
+    runId,
+    report: {
+      _tag: "Settled",
+      at: STORY_START,
+      outcome,
+      errorClass: Option.none(),
+      receipt: NO_SPEND,
+      continuedBy: Option.none(),
+    },
+  });
 
 const stopped = [
   new StopRequested({ subagents: "stop" }),
@@ -250,6 +270,31 @@ describe(DeleteThread, () => {
             .toSorted(),
           aborted: ports.callsOf("Abort"),
         }).toStrictEqual({ discarded: [CHILD, T1], aborted: [] });
+      })
+  );
+
+  it.effect(
+    "discards a deleted thread's folder again once its stopped run settles, and leaves a live thread's folder alone when its run settles",
+    () =>
+      Effect.gen(function* () {
+        const { story, ports } = cairnStory();
+
+        yield* story(
+          asDevice,
+          Story.given(Project.ref(SCRATCH), scratchAdded),
+          Story.given(Thread.ref(T1), ...scratchThread(T1), runStarted(R1)),
+          Story.given(Thread.ref(T2), ...scratchThread(T2), runStarted(R2)),
+          Story.when(new DeleteThread({ projectId: SCRATCH, threadId: T1 })),
+          committed(Thread.ref(T1), ...stopped, new ThreadDeleted({})),
+          Story.when(settle(T1, R1, "stopped")),
+          committed(Thread.ref(T1), runSettled(R1, "stopped", NO_SPEND)),
+          Story.when(settle(T2, R2, "completed")),
+          committed(Thread.ref(T2), runSettled(R2, "completed", NO_SPEND))
+        ).pipe(withFrozenClock);
+
+        expect(
+          ports.callsOf("Discard").map((call) => call.threadId)
+        ).toStrictEqual([T1, T1]);
       })
   );
 

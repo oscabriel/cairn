@@ -57,6 +57,7 @@ export type TerminalClientFrame = typeof TerminalClientFrame.Type;
 
 export const TerminalCloseReason = Schema.Literals([
   "archived",
+  "deleted",
   "idle",
   "stopping",
 ]);

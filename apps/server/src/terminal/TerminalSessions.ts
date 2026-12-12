@@ -162,8 +162,22 @@ const refusal = (
   message: string
 ) => new TerminalOpenError({ message, reason, threadId, terminalId });
 
-const isArchived = (state: Option.Option<ThreadState>): boolean =>
-  Option.exists(state, (thread) => thread._tag === "Thread" && thread.archived);
+const endingOf = (
+  state: Option.Option<ThreadState>
+): Option.Option<TerminalCloseReason> =>
+  Option.flatMap(state, (thread) => {
+    if (thread._tag !== "Thread") {
+      return Option.none();
+    }
+
+    if (thread.deleted) {
+      return Option.some<TerminalCloseReason>("deleted");
+    }
+
+    return thread.archived
+      ? Option.some<TerminalCloseReason>("archived")
+      : Option.none();
+  });
 
 const sameSize = (left: TerminalSize, right: TerminalSize): boolean =>
   left.cols === right.cols && left.rows === right.rows;
@@ -319,7 +333,7 @@ export class TerminalSessions extends Context.Service<
         }
       });
 
-      const watchArchive = (session: Session) =>
+      const watchEnding = (session: Session) =>
         access
           .run(
             Effect.gen(function* () {
@@ -327,21 +341,27 @@ export class TerminalSessions extends Context.Service<
 
               return yield* threads
                 .watch(Thread.ref(session.threadId))
-                .pipe(Stream.filter(isArchived), Stream.runHead);
+                .pipe(
+                  Stream.map(endingOf),
+                  Stream.filter(Option.isSome),
+                  Stream.runHead
+                );
             })
           )
           .pipe(
-            Effect.flatMap((archived) =>
-              Option.isSome(archived)
-                ? close(session, "archived")
-                : Effect.logWarning(
-                    "a terminal's archive watch ended without the thread archived"
+            Effect.flatMap((ending) =>
+              Option.match(Option.flatten(ending), {
+                onSome: (reason) => close(session, reason),
+                onNone: () =>
+                  Effect.logWarning(
+                    "a terminal's thread watch ended without the thread archived or deleted"
                   ).pipe(
                     Effect.annotateLogs({
                       threadId: session.threadId,
                       terminalId: session.terminalId,
                     })
-                  )
+                  ),
+              })
             )
           );
 
@@ -436,7 +456,7 @@ export class TerminalSessions extends Context.Service<
             signal: exit.signal,
           });
         }).pipe(Effect.forkIn(scope));
-        yield* watchArchive(session).pipe(Effect.forkIn(scope));
+        yield* watchEnding(session).pipe(Effect.forkIn(scope));
 
         yield* Effect.logInfo("opened a terminal").pipe(
           Effect.annotateLogs({
@@ -565,7 +585,11 @@ export class TerminalSessions extends Context.Service<
         ) {
           const state = yield* threadStateOf(threadId);
 
-          if (Option.isNone(state) || state.value._tag !== "Thread") {
+          if (
+            Option.isNone(state) ||
+            state.value._tag !== "Thread" ||
+            state.value.deleted
+          ) {
             return yield* refusal(
               threadId,
               terminalId,

@@ -1,4 +1,5 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { AttachmentRef } from "@cairn/domain/Types";
 import { Effect, Match, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
@@ -7,10 +8,15 @@ import { Html } from "effect/ui/html";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
+import { DownloadAttachment } from "../../queries/BrainCommands.ts";
 import type { DirectoryListing } from "../../queries/BrainWire.ts";
 import { CopyText } from "../../queries/ClientCommands.ts";
 import type { FilePreview } from "../../queries/FileQueries.ts";
-import { FilePreviewQuery } from "../../queries/FileQueries.ts";
+import {
+  ATTACHMENT_KIND_LABEL,
+  AttachmentPreviewQuery,
+  FilePreviewQuery,
+} from "../../queries/FileQueries.ts";
 import { callFailureText } from "../Describe.ts";
 import type { CallFailure } from "../Describe.ts";
 import {
@@ -37,6 +43,8 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   ClickedCopy: { key: Schema.String, text: Schema.String },
   Copied: { key: Schema.String },
   ClearedCopy: { key: Schema.String },
+  ClickedDownload: {},
+  FailedDownload: { reason: Schema.String },
   Ignored: {},
 });
 
@@ -61,6 +69,7 @@ export const FilePreviewModel = Schema.Struct({
   wrapped: Schema.Boolean,
   wrappedBlocks: Schema.Array(Schema.String),
   copied: Schema.Option(Schema.String),
+  failure: Schema.Option(Schema.String),
 });
 
 export type FilePreviewModel = typeof FilePreviewModel.Type;
@@ -269,6 +278,14 @@ export const failureText = (failure: CallFailure): string =>
     onSome: (code) => refusalText[code] ?? callFailureText(failure),
   });
 
+const FRESH_MODEL: FilePreviewModel = {
+  source: false,
+  wrapped: false,
+  wrappedBlocks: [],
+  copied: Option.none(),
+  failure: Option.none(),
+};
+
 const toggled = (keys: ReadonlyArray<string>, key: string) =>
   keys.includes(key) ? keys.filter((held) => held !== key) : [...keys, key];
 
@@ -278,12 +295,7 @@ const atTarget = (
 ): FileTarget => ({ path, line: Option.none(), column: Option.none() });
 
 export const FilePreviewPanelNoDeps = FilePreviewDef.make({
-  init: () => ({
-    source: false,
-    wrapped: false,
-    wrappedBlocks: [],
-    copied: Option.none(),
-  }),
+  init: () => FRESH_MODEL,
   update: {
     ClickedOpen: ($, { target }) =>
       $.emit(FilePreviewEvents.Opened({ target })),
@@ -310,6 +322,9 @@ export const FilePreviewPanelNoDeps = FilePreviewDef.make({
       Option.contains($.model.copied, key)
         ? $.evolve({ copied: Option.none() })
         : $.model,
+    ClickedDownload: ($) => $.model,
+    FailedDownload: ($, { reason }) =>
+      $.evolve({ failure: Option.some(reason) }),
     Ignored: ($) => $.model,
   },
   view: (h, model) => {
@@ -533,17 +548,29 @@ const panelHeader = (
     );
 };
 
+interface ShownFile {
+  readonly path: string;
+  readonly line: Option.Option<number>;
+  readonly folder: Option.Option<FilePreviewProps>;
+}
+
+const shownInFolder = (props: FilePreviewProps): ShownFile => ({
+  path: props.target.path,
+  line: props.target.line,
+  folder: Option.some(props),
+});
+
 const sourceView = (
   h: Html.H<FilePreviewMessage>,
-  props: FilePreviewProps,
+  file: ShownFile,
   model: FilePreviewModel,
   content: string
 ) => {
   const lines = highlightedLines(
     h,
-    highlight(content, languageOfPath(props.target.path))
+    highlight(content, languageOfPath(file.path))
   );
-  const line = Option.getOrElse(props.target.line, () => 0);
+  const line = Option.getOrElse(file.line, () => 0);
   const frame = h.div
     .attrs({
       "data-slot": "file-source",
@@ -552,9 +579,7 @@ const sourceView = (
     .class("file-source");
 
   return (
-    line > 0
-      ? frame.onMount(RevealLine({ path: props.target.path, line }))
-      : frame
+    line > 0 ? frame.onMount(RevealLine({ path: file.path, line })) : frame
   ).children(
     h.pre.children(
       h.code.children(
@@ -614,7 +639,7 @@ const delimitedView = (
 
 const markdownView = (
   h: Html.H<FilePreviewMessage>,
-  props: FilePreviewProps,
+  shown: ShownFile,
   model: FilePreviewModel,
   content: string
 ) =>
@@ -623,18 +648,19 @@ const markdownView = (
       h,
       content,
       {
-        scope: `file:${props.target.path}`,
+        scope: `file:${shown.path}`,
         copied: model.copied,
         wrapped: new Set(model.wrappedBlocks),
         onCopy: (key, text) => FilePreviewMessage.ClickedCopy({ key, text }),
         onToggleWrap: (key) => FilePreviewMessage.ToggledBlockWrap({ key }),
         onOpenImage: (url, alt) =>
           FilePreviewMessage.ClickedImage({ url, alt }),
-        files: Option.some({
+        files: Option.map(shown.folder, (props) => ({
           folder: { root: props.root, baseDir: parentOf(props.target.path) },
-          onOpen: (target) => FilePreviewMessage.ClickedOpen({ target }),
-        }),
-        folderImage: Option.some(
+          onOpen: (target: FileTarget) =>
+            FilePreviewMessage.ClickedOpen({ target }),
+        })),
+        folderImage: Option.map(shown.folder, (props) =>
           folderImageView<FilePreviewMessage>(props, (url, alt) =>
             FilePreviewMessage.ClickedImage({ url, alt })
           )
@@ -675,17 +701,17 @@ const truncatedNote = (h: Html.H<FilePreviewMessage>, sizeBytes: number) =>
 
 const textBody = (
   h: Html.H<FilePreviewMessage>,
-  props: FilePreviewProps,
+  shown: ShownFile,
   model: FilePreviewModel,
   value: typeof FilePreview.cases.Text.Type
 ) => {
   const rendered = () => {
     if (model.source || value.kind === "text") {
-      return sourceView(h, props, model, value.content);
+      return sourceView(h, shown, model, value.content);
     }
 
     if (value.kind === "markdown") {
-      return markdownView(h, props, model, value.content);
+      return markdownView(h, shown, model, value.content);
     }
 
     if (value.kind === "delimited") {
@@ -693,7 +719,7 @@ const textBody = (
     }
 
     return Option.match(value.url, {
-      onNone: () => sourceView(h, props, model, value.content),
+      onNone: () => sourceView(h, shown, model, value.content),
       onSome: (url) =>
         frameView(
           h,
@@ -827,7 +853,7 @@ const previewBody = (
   value: FilePreview
 ) =>
   Match.valueTags(value, {
-    Text: (text) => textBody(h, props, model, text),
+    Text: (text) => textBody(h, shownInFolder(props), model, text),
     Media: (media) => mediaBody(h, media),
     Binary: ({ sizeBytes }) =>
       notice(
@@ -837,3 +863,237 @@ const previewBody = (
       ),
     Directory: ({ listing }) => listingView(h, props, listing),
   });
+
+export const AttachmentPreviewProps = Schema.Struct({
+  brainId: BrainId,
+  attachment: AttachmentRef,
+});
+
+export type AttachmentPreviewProps = typeof AttachmentPreviewProps.Type;
+
+const AttachmentPreviewDef = Html.component({
+  name: "AttachmentPreviewPanel",
+  props: AttachmentPreviewProps,
+  model: FilePreviewModel,
+  message: FilePreviewMessage,
+  events: FilePreviewEvents,
+  queries: {
+    preview: {
+      query: AttachmentPreviewQuery,
+      args: ({ props }) => ({
+        brainId: props.brainId,
+        attachment: props.attachment,
+      }),
+    },
+  },
+});
+
+const shownAttachment = (attachment: AttachmentRef): ShownFile => ({
+  path: attachment.name,
+  line: Option.none(),
+  folder: Option.none(),
+});
+
+export const attachmentMetaOf = (attachment: AttachmentRef): string =>
+  `${ATTACHMENT_KIND_LABEL[attachment.kind]} · ${formatBytes(attachment.sizeBytes)}`;
+
+const attachmentHeader = (
+  h: Html.H<FilePreviewMessage>,
+  attachment: AttachmentRef,
+  model: FilePreviewModel,
+  value: Option.Option<FilePreview>
+) => {
+  const rendering = Option.exists(value, hasRendering);
+  const text = Option.flatMap(value, (shown) =>
+    shown._tag === "Text" ? Option.some(shown) : Option.none()
+  );
+  const textual = Option.exists(
+    text,
+    (shown) => model.source || shown.kind === "text"
+  );
+  const external = Option.flatMap(value, (shown) =>
+    shown._tag === "Media" ? Option.some(shown.url) : Option.none()
+  );
+  const copied = Option.contains(model.copied, CopyKey.contents);
+
+  return h.header
+    .class(
+      "flex flex-col gap-(--space-2) border-b border-stroke-1 px-(--space-3) py-(--space-2)"
+    )
+    .children(
+      h.div
+        .class("flex min-w-0 items-center gap-(--space-2)")
+        .children(
+          h.span
+            .class("shrink-0 text-ink-3")
+            .children(Icon(h, "File", "small")),
+          h.span
+            .attr("title", attachment.name)
+            .class("min-w-0 truncate text-ink-1", TYPE.small)
+            .children(attachment.name),
+          h.span
+            .attr("data-slot", "attachment-meta")
+            .class("shrink-0 text-ink-3 tabular-nums", TYPE.micro)
+            .children(attachmentMetaOf(attachment))
+        ),
+      h.div
+        .attrs({ role: "toolbar", "aria-label": "Attachment actions" })
+        .class("flex flex-wrap items-center gap-0.5")
+        .children(
+          rendering &&
+            toolbarButton(
+              h,
+              model.source ? "Show rendered" : "Show source",
+              model.source ? "Eye" : "SquareTerminal",
+              FilePreviewMessage.ToggledSource(),
+              Option.some(model.source),
+              Option.some("Source")
+            ),
+          textual &&
+            toolbarButton(
+              h,
+              model.wrapped ? "Stop wrapping lines" : "Wrap lines",
+              "WrapText",
+              FilePreviewMessage.ToggledWrap(),
+              Option.some(model.wrapped),
+              Option.some("Wrap")
+            ),
+          Option.isSome(text) &&
+            toolbarButton(
+              h,
+              copied ? "Copied contents" : "Copy contents",
+              copied ? "Check" : "Copy",
+              FilePreviewMessage.ClickedCopy({
+                key: CopyKey.contents,
+                text: text.value.content,
+              }),
+              Option.none(),
+              Option.some("Contents")
+            ),
+          toolbarButton(
+            h,
+            `Download ${attachment.name}`,
+            "ArrowDownToLine",
+            FilePreviewMessage.ClickedDownload(),
+            Option.none(),
+            Option.some("Download")
+          ),
+          Option.isSome(external) &&
+            h.a
+              .attrs({
+                href: external.value,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                title: "Open in a new tab",
+              })
+              .class(
+                classNames(
+                  "inline-flex h-6 items-center gap-1 rounded-(--radius-small) px-1.5 text-ink-3 hover:bg-select-2 hover:text-ink-1",
+                  TYPE.micro,
+                  FOCUS_RING
+                )
+              )
+              .children(Icon(h, "Globe", "small"), "New tab")
+        ),
+      Option.isSome(model.failure) &&
+        h.p
+          .attrs({ role: "alert", "data-slot": "attachment-failure" })
+          .class("text-tone-failed", TYPE.small)
+          .children(model.failure.value)
+    );
+};
+
+const NOT_SHOWN =
+  "This attachment cannot be shown here. Download it to open it.";
+
+const attachmentBody = (
+  h: Html.H<FilePreviewMessage>,
+  attachment: AttachmentRef,
+  model: FilePreviewModel,
+  value: FilePreview
+) =>
+  Match.valueTags(value, {
+    Text: (text) => textBody(h, shownAttachment(attachment), model, text),
+    Media: (media) => mediaBody(h, media),
+    Binary: () => notice(h, NOT_SHOWN, "status"),
+    Directory: () => notice(h, NOT_SHOWN, "status"),
+  });
+
+export const AttachmentPreviewPanelNoDeps = AttachmentPreviewDef.make({
+  init: () => FRESH_MODEL,
+  update: {
+    ClickedOpen: ($) => $.model,
+    ClickedImage: ($, { alt, url }) =>
+      $.emit(FilePreviewEvents.OpenedImage({ url, alt })),
+    ToggledSource: ($) => $.evolve({ source: !$.model.source }),
+    ToggledWrap: ($) => $.evolve({ wrapped: !$.model.wrapped }),
+    ToggledBlockWrap: ($, { key }) =>
+      $.evolve({ wrappedBlocks: (keys) => toggled(keys, key) }),
+    ClickedCopy: ($, { key, text }) =>
+      $.run(
+        CopyText.make({ text }).pipe(
+          Command.match({
+            onSuccess: () => FilePreviewMessage.Copied({ key }),
+            onFailure: () => FilePreviewMessage.Ignored(),
+          })
+        )
+      ),
+    Copied: ($, { key }) =>
+      $.evolve({ copied: Option.some(key) }).run(
+        ClearFileCopyLater.make({ key })
+      ),
+    ClearedCopy: ($, { key }) =>
+      Option.contains($.model.copied, key)
+        ? $.evolve({ copied: Option.none() })
+        : $.model,
+    ClickedDownload: ($) =>
+      $.evolve({ failure: Option.none() }).run(
+        DownloadAttachment.make({
+          brainId: $.props.brainId,
+          attachmentId: $.props.attachment.id,
+        }).pipe(
+          Command.match({
+            onSuccess: () => FilePreviewMessage.Ignored(),
+            onFailure: (failure) =>
+              FilePreviewMessage.FailedDownload({
+                reason: `The attachment did not download. ${callFailureText(failure)}`,
+              }),
+          })
+        )
+      ),
+    FailedDownload: ($, { reason }) =>
+      $.evolve({ failure: Option.some(reason) }),
+    Ignored: ($) => $.model,
+  },
+  view: (h, model) => {
+    const { attachment } = h.props;
+    const { preview } = h.queries;
+    const shown = AsyncResult.isSuccess(preview)
+      ? Option.some(preview.value)
+      : Option.none();
+
+    return h.section
+      .attrs({
+        "data-slot": "attachment-preview",
+        "data-attachment": attachment.id,
+        "aria-label": `Attachment ${attachment.name}`,
+      })
+      .class("flex min-h-0 flex-1 flex-col")
+      .children(
+        attachmentHeader(h, attachment, model, shown),
+        h.div
+          .attrs({ "data-slot": "file-preview-body" })
+          .class("min-h-0 flex-1 overflow-auto")
+          .children(
+            AsyncResult.matchWithError(preview, {
+              onInitial: () => notice(h, "Opening the attachment", "status"),
+              onError: (failure) => notice(h, failureText(failure), "alert"),
+              onDefect: () =>
+                notice(h, "The attachment could not be opened.", "alert"),
+              onSuccess: ({ value }) =>
+                attachmentBody(h, attachment, model, value),
+            })
+          )
+      );
+  },
+});

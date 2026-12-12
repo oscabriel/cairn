@@ -12,6 +12,7 @@ import {
   ChangeReviewComments,
   ReviewComments,
 } from "./features/thread/changes/ReviewComments.ts";
+import { AddImageToChat } from "./features/thread/ImageAnnotation.ts";
 import {
   PanelRequests,
   RequestPanel,
@@ -68,6 +69,7 @@ import {
 } from "./queries/ClientCommands.ts";
 import { ConnectionSupervisor } from "./queries/ConnectionSupervisor.ts";
 import {
+  AttachmentPreviewQuery,
   ContentSearchQuery,
   FilePreviewQuery,
   PathSearchQuery,
@@ -119,6 +121,7 @@ export const appCommands = Layer.mergeAll(
   ExecutorStatusQuery.layer,
   SlashCommandsQuery.layer,
   FilePreviewQuery.layer,
+  AttachmentPreviewQuery.layer,
   PathSearchQuery.layer,
   ContentSearchQuery.layer,
   ChangesQuery.layer,
@@ -133,6 +136,7 @@ export const appCommands = Layer.mergeAll(
   ReleaseAttachments.layer,
   RequestPanel.layer,
   PutInComposer.layer,
+  AddImageToChat.layer,
   ChangeReviewComments.layer,
   RequestTerminal.layer,
   TypeInTerminal.layer

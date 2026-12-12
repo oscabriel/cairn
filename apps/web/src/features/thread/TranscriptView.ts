@@ -7,17 +7,19 @@ import {
   htmlRenderFrameHeight,
 } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
-import type { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
+import { ThreadId } from "@cairn/domain/Ids";
+import type { AttachmentId, BrainId } from "@cairn/domain/Ids";
 import type {
   ProposedPlan,
   TodoItem,
   TodoStatus,
 } from "@cairn/domain/PlanTools";
-import type { AttachmentKind, AttachmentRef } from "@cairn/domain/Types";
+import { AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { Option, Schema } from "effect";
+import { UiSchema } from "effect/ui";
 import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 
 import type { TimestampFormat } from "../../domain/ClientSettings.ts";
 import {
@@ -30,6 +32,7 @@ import {
 import { Icon, StatusGlyph } from "../../kit/Icons.ts";
 import type { IconName, StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
+import { isPreviewable } from "../../queries/FileQueries.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import type { AnsweredOutcome } from "./AnsweredRequest.ts";
 import { changedFilesHeight } from "./changes/ChangedFilesCard.ts";
@@ -39,7 +42,8 @@ import type {
   FolderImageView,
   MarkdownActions,
 } from "./ChatMarkdown.ts";
-import { formatBytes } from "./ImageFit.ts";
+import { attachmentMetaOf } from "./FilePreviewPanel.ts";
+import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { todoTally } from "./PlanArtifacts.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 import {
@@ -114,6 +118,11 @@ export interface RowSlots<Msg, R> {
     capture: CapturedCheckpoint
   ) => View.Input<Msg, R>;
   readonly planActions: (key: string) => View.Input<Msg, R>;
+  readonly attachmentPreview: (
+    h: Html.H<Msg>,
+    threadId: ThreadId,
+    attachment: AttachmentRef
+  ) => View.Input<Msg, R>;
 }
 
 export const noPlanActions = (): null => null;
@@ -127,6 +136,7 @@ export const rowSlots = <
   FolderImageR,
   ChangedFilesR,
   PlanActionsR = never,
+  PreviewR = never,
 >(
   picture: (image: ImageRef, position: number) => View.Input<Msg, PictureR>,
   approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>,
@@ -139,7 +149,12 @@ export const rowSlots = <
     turn: CheckpointTurn,
     capture: CapturedCheckpoint
   ) => View.Input<Msg, ChangedFilesR>,
-  planActions: (key: string) => View.Input<Msg, PlanActionsR> = noPlanActions
+  planActions: (key: string) => View.Input<Msg, PlanActionsR> = noPlanActions,
+  attachmentPreview: (
+    h: Html.H<Msg>,
+    threadId: ThreadId,
+    attachment: AttachmentRef
+  ) => View.Input<Msg, PreviewR> = attachmentPreviewFrame
 ): RowSlots<
   Msg,
   | PictureR
@@ -149,6 +164,7 @@ export const rowSlots = <
   | FolderImageR
   | ChangedFilesR
   | PlanActionsR
+  | PreviewR
 > => ({
   picture,
   approval,
@@ -157,6 +173,7 @@ export const rowSlots = <
   folderImage,
   changedFiles,
   planActions,
+  attachmentPreview,
 });
 
 export const TALL_MESSAGE_LINES = 14;
@@ -286,55 +303,139 @@ const imageStrip = <Msg, R>(
       images.map((_, index) => imageThumb(h, context, slots, images, index))
     );
 
-const KIND_LABEL: Readonly<Record<AttachmentKind, string>> = {
-  image: "Image",
-  text: "Text",
-  pdf: "PDF",
-  docx: "Word document",
-  file: "File",
-  html: "HTML page",
-};
+const CHIP_BUTTON = classNames(
+  "flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 ps-2.5 pe-2 text-start hover:bg-select-1",
+  FOCUS_RING
+);
 
-const attachmentChip = <Msg>(
+const chipBody = <Msg>(
   h: Html.H<Msg>,
-  context: RowContext<Msg>,
+  attachment: AttachmentRef,
+  glyph: IconName
+) => [
+  h.span.class("text-ink-2").children(Icon(h, "File", "regular")),
+  h.span
+    .class("flex min-w-0 flex-1 flex-col")
+    .children(
+      h.span
+        .class("truncate text-ink-1", TYPE.small, WEIGHT_MEDIUM)
+        .children(attachment.name),
+      h.span
+        .class("text-ink-3", TYPE.micro)
+        .children(attachmentMetaOf(attachment))
+    ),
+  h.span.class("text-ink-3").children(Icon(h, glyph, "small")),
+];
+
+export const attachmentPreviewFrame = <Msg>(
+  h: Html.H<Msg>,
+  _threadId: ThreadId,
   attachment: AttachmentRef
 ) =>
-  h.button
-    .key(`attachment:${attachment.id}`)
-    .attrs({
-      type: "button",
-      "data-slot": "attachment-chip",
-      "aria-label": `Download ${attachment.name}, ${KIND_LABEL[attachment.kind]}, ${formatBytes(attachment.sizeBytes)}`,
-      title: `Download ${attachment.name}`,
-    })
-    .class(
-      classNames(
-        "flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-(--radius-medium) border border-stroke-1 bg-surface-raised py-1.5 ps-2.5 pe-2 text-start hover:bg-select-1 sm:max-w-[18rem]",
-        FOCUS_RING
-      )
-    )
-    .on("click", context.onOpenAttachment(attachment.id))
-    .children(
-      h.span.class("text-ink-2").children(Icon(h, "File", "regular")),
-      h.span
-        .class("flex min-w-0 flex-1 flex-col")
-        .children(
-          h.span
-            .class("truncate text-ink-1", TYPE.small, WEIGHT_MEDIUM)
-            .children(attachment.name),
-          h.span
-            .class("text-ink-3", TYPE.micro)
-            .children(
-              `${KIND_LABEL[attachment.kind]} · ${formatBytes(attachment.sizeBytes)}`
-            )
-        ),
-      h.span.class("text-ink-3").children(Icon(h, "ArrowDownToLine", "small"))
-    );
+  h.span
+    .attr("data-slot", "attachment-preview-frame")
+    .class(CHIP_BUTTON)
+    .children(chipBody(h, attachment, "Eye"));
 
-const attachmentChips = <Msg>(
+const AttachmentPreviewMessage = UiSchema.TaggedEnum({ ClickedPreview: {} });
+
+export const AttachmentPreviewButtonNoDeps = Html.component({
+  name: "AttachmentPreviewButton",
+  props: Schema.Struct({ threadId: ThreadId, attachment: AttachmentRef }),
+  model: Schema.Struct({}),
+  message: AttachmentPreviewMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    ClickedPreview: ($) =>
+      $.run(
+        RequestPanel.make({
+          threadId: $.props.threadId,
+          request: PanelRequest.Open({
+            tab: PanelTab.Attachment({ attachment: $.props.attachment }),
+          }),
+        })
+      ),
+  },
+  view: (h) => {
+    const { attachment } = h.props;
+
+    return h.button
+      .attrs({
+        type: "button",
+        "data-slot": "attachment-preview",
+        "aria-label": `Preview ${attachment.name}, ${attachmentMetaOf(attachment)}`,
+        title: `Preview ${attachment.name}`,
+      })
+      .class(CHIP_BUTTON, "rounded-s-(--radius-medium)")
+      .on("click", AttachmentPreviewMessage.ClickedPreview())
+      .children(chipBody(h, attachment, "Eye"));
+  },
+});
+
+export const attachmentPreviewButton = <Msg>(
+  h: Html.H<Msg>,
+  threadId: ThreadId,
+  attachment: AttachmentRef
+) =>
+  AttachmentPreviewButtonNoDeps(h, {
+    key: `${threadId}:${attachment.id}`,
+    props: { threadId, attachment },
+  });
+
+const attachmentChip = <Msg, R>(
   h: Html.H<Msg>,
   context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>,
+  attachment: AttachmentRef
+) => {
+  const previewable = isPreviewable(attachment);
+
+  return h.div
+    .key(`attachment:${attachment.id}`)
+    .attrs({
+      "data-slot": "attachment-chip",
+      "data-previewable": previewable ? "true" : "false",
+    })
+    .class(
+      "flex max-w-full min-w-0 items-stretch overflow-hidden rounded-(--radius-medium) border border-stroke-1 bg-surface-raised sm:max-w-[18rem]"
+    )
+    .children(
+      previewable
+        ? slots.attachmentPreview(h, context.threadId, attachment)
+        : h.button
+            .attrs({
+              type: "button",
+              "data-slot": "attachment-download",
+              "aria-label": `Download ${attachment.name}, ${attachmentMetaOf(attachment)}`,
+              title: `Download ${attachment.name}`,
+            })
+            .class(CHIP_BUTTON)
+            .on("click", context.onOpenAttachment(attachment.id))
+            .children(chipBody(h, attachment, "ArrowDownToLine")),
+      previewable &&
+        h.button
+          .attrs({
+            type: "button",
+            "data-slot": "attachment-download",
+            "aria-label": `Download ${attachment.name}`,
+            title: `Download ${attachment.name}`,
+          })
+          .class(
+            classNames(
+              "flex shrink-0 cursor-pointer items-center border-s border-stroke-1 px-2 text-ink-3 hover:bg-select-1 hover:text-ink-1",
+              FOCUS_RING
+            )
+          )
+          .on("click", context.onOpenAttachment(attachment.id))
+          .children(Icon(h, "ArrowDownToLine", "small"))
+    );
+};
+
+const attachmentChips = <Msg, R>(
+  h: Html.H<Msg>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>,
   attachments: ReadonlyArray<AttachmentRef>
 ) =>
   attachments.length > 0 &&
@@ -342,7 +443,9 @@ const attachmentChips = <Msg>(
     .attrs({ "data-slot": "attachment-chips" })
     .class("flex max-w-[80%] flex-wrap justify-end gap-(--space-2)")
     .children(
-      attachments.map((attachment) => attachmentChip(h, context, attachment))
+      attachments.map((attachment) =>
+        attachmentChip(h, context, slots, attachment)
+      )
     );
 
 const outboxImage = <Msg, R>(
@@ -433,7 +536,7 @@ const userRow = <Msg, R>(
           )
           .children(Icon(h, "CornerUpRight", "small"), STEER_MARK_TEXT),
       imageStrip(h, context, slots, row.images, "end"),
-      attachmentChips(h, context, row.files),
+      attachmentChips(h, context, slots, row.files),
       row.text !== "" &&
         h.div
           .attr("data-slot", "user-bubble")
@@ -502,6 +605,7 @@ const outboxRow = <Msg, R>(
       attachmentChips(
         h,
         context,
+        slots,
         row.attachments.filter((attachment) => attachment.kind !== "image")
       ),
       row.text !== "" &&

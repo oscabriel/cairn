@@ -77,6 +77,7 @@ const LightboxHost = Html.component({
             onZoom: (zoom) => HostMessage.Zoomed({ zoom }),
             onLoaded: HostMessage.Ignored(),
             onIgnored: HostMessage.Ignored(),
+            canAddToChat: true,
           }),
       })
     ),

@@ -203,6 +203,7 @@ import type {
 } from "./TranscriptModel.ts";
 import type { ImageRef, ParsedEntry } from "./TranscriptParse.ts";
 import {
+  attachmentPreviewButton,
   estimatedRowHeight,
   rowRevision,
   rowSlots,
@@ -1721,7 +1722,8 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
     ),
     (turn: CheckpointTurn, capture: CapturedCheckpoint) =>
       changedFilesCard(h, props.threadId, turn, capture),
-    (key: string) => planImplement(h, props.brainId, props.threadId, key)
+    (key: string) => planImplement(h, props.brainId, props.threadId, key),
+    attachmentPreviewButton
   );
 
 const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
@@ -2577,6 +2579,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                   onZoom: (zoom) => ThreadViewMessage.ZoomedLightbox({ zoom }),
                   onLoaded: ThreadViewMessage.Ignored(),
                   onIgnored: ThreadViewMessage.Ignored(),
+                  canAddToChat: hasComposer(thread),
                 }),
             })
           )

@@ -1,4 +1,5 @@
 import { ThreadId } from "@cairn/domain/Ids";
+import { AttachmentRef } from "@cairn/domain/Types";
 import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
 import { Command, UiSchema } from "effect/ui";
 
@@ -16,6 +17,7 @@ export const PanelTab = UiSchema.TaggedEnum({
   Work: {},
   Goal: {},
   File: { target: FileTarget },
+  Attachment: { attachment: AttachmentRef },
   Changes: { focus: Schema.Option(ChangesFocus) },
 });
 

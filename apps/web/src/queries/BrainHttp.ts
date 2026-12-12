@@ -114,6 +114,7 @@ export const BrainOperation = Schema.Literals([
   "createUploadUrl",
   "attachmentStatus",
   "mintAssetUrl",
+  "fetchAsset",
   "readFile",
   "listDirectory",
   "searchPaths",
@@ -510,6 +511,10 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       request: AssetUrlRequest
     ): Effect.Effect<AssetUrl, BrainRequestFailed>;
+    fetchAsset(
+      target: BrainTarget,
+      mintedPath: string
+    ): Effect.Effect<ImageBytes, BrainRequestFailed>;
     fetchTranscriptHistory(
       target: BrainTarget,
       threadId: ThreadId,
@@ -996,6 +1001,9 @@ export class BrainHttp extends Context.Service<
             { schema: AssetUrlRequest, value: request },
             AssetUrl
           )
+        ),
+        fetchAsset: Effect.fn("BrainHttp.fetchAsset")((target, mintedPath) =>
+          fetchImage("fetchAsset", target, mintedPath)
         ),
         fetchTranscriptImage: Effect.fn("BrainHttp.fetchTranscriptImage")(
           (target, threadId, image) =>

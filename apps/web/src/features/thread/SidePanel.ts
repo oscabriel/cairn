@@ -20,7 +20,10 @@ import { pressedKey } from "../shell/ThreadKeys.ts";
 import type { ThreadKeyPayload } from "../shell/ThreadKeys.ts";
 import { ChangesPanelNoDeps } from "./changes/ChangesPanel.ts";
 import { basenameOf, FileTarget, parentSuffixes } from "./FileLinks.ts";
-import { FilePreviewPanelNoDeps } from "./FilePreviewPanel.ts";
+import {
+  AttachmentPreviewPanelNoDeps,
+  FilePreviewPanelNoDeps,
+} from "./FilePreviewPanel.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
 import { PanelRequest, PanelRequests, PanelTab } from "./PanelRequests.ts";
 import { WorkPanelNoDeps } from "./WorkPanel.ts";
@@ -89,6 +92,7 @@ export const tabKeyOf = (tab: PanelTab): string =>
     Work: () => "work",
     Goal: () => "goal",
     File: ({ target }) => `file:${target.path}`,
+    Attachment: ({ attachment }) => `attachment:${attachment.id}`,
     Changes: () => "changes",
   });
 
@@ -110,6 +114,7 @@ export const shownPanelOf = (model: SidePanelModel): ShownPanel =>
         Work: (): ShownPanel => "work",
         Goal: (): ShownPanel => "goal",
         File: (): ShownPanel => "none",
+        Attachment: (): ShownPanel => "none",
         Changes: (): ShownPanel => "none",
       }),
   });
@@ -272,7 +277,10 @@ export const panelRequests = (threadId: ThreadId) =>
   );
 
 const activeIsFile = (model: SidePanelModel): boolean =>
-  Option.exists(activeTabOf(model), PanelTab.is("File"));
+  Option.exists(
+    activeTabOf(model),
+    (tab) => PanelTab.is("File")(tab) || PanelTab.is("Attachment")(tab)
+  );
 
 export const panelKeyMessage =
   (props: SidePanelProps, model: SidePanelModel) =>
@@ -324,6 +332,7 @@ const nameOf = (tab: PanelTab, root: Option.Option<string>): string =>
         target.path,
         Option.getOrElse(root, () => "")
       ),
+    Attachment: ({ attachment }) => attachment.name,
     Changes: () => "Changes",
   });
 
@@ -335,6 +344,7 @@ const folderOf = (
     Work: () => Option.none(),
     Goal: () => Option.none(),
     File: ({ target }) => Option.fromUndefinedOr(suffixes.get(target.path)),
+    Attachment: () => Option.none(),
     Changes: () => Option.none(),
   });
 
@@ -354,6 +364,7 @@ const iconOf = (tab: PanelTab): IconName =>
     Goal: (): IconName => "Target",
     File: ({ target }): IconName =>
       target.path === "" ? "FolderOpen" : "File",
+    Attachment: (): IconName => "Paperclip",
     Changes: (): IconName => "FileDiff",
   });
 
@@ -362,6 +373,7 @@ const panelNameOf = (tab: PanelTab): string =>
     Work: () => "work",
     Goal: () => "goal",
     File: () => "file",
+    Attachment: () => "attachment",
     Changes: () => "changes",
   });
 
@@ -370,6 +382,7 @@ const titleOf = (tab: PanelTab): string =>
     Work: () => "Work",
     Goal: () => "Goal",
     File: ({ target }) => (target.path === "" ? "." : target.path),
+    Attachment: ({ attachment }) => attachment.name,
     Changes: () => "Changes",
   });
 
@@ -572,6 +585,16 @@ const tabBody = (
                 SidePanelMessage.OpenedImage({ url, alt }),
             },
           }),
+      }),
+    Attachment: ({ attachment }) =>
+      AttachmentPreviewPanelNoDeps(h, {
+        key: `${props.threadId}:attachment:${attachment.id}`,
+        props: { brainId: props.brainId, attachment },
+        onEmit: {
+          Opened: () => SidePanelMessage.Ignored(),
+          OpenedImage: ({ alt, url }) =>
+            SidePanelMessage.OpenedImage({ url, alt }),
+        },
       }),
     Changes: ({ focus }) =>
       ChangesPanelNoDeps(h, {

@@ -7,6 +7,7 @@ import { Dialog } from "effect/ui/kit";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
+import { AnnotationTarget, ImageAnnotationNoDeps } from "./ImageAnnotation.ts";
 import { LoadTranscriptImage } from "./TranscriptImage.ts";
 
 export const LightboxImage = UiSchema.TaggedEnum({
@@ -65,6 +66,13 @@ export const imageKeyOf = (image: LightboxImage): string =>
   LightboxImage.match(image, {
     Transcript: ({ entryId, index }) => `${String(entryId)}:${String(index)}`,
     Remote: ({ url }) => url,
+  });
+
+export const annotationTargetOf = (image: LightboxImage): AnnotationTarget =>
+  LightboxImage.match(image, {
+    Transcript: ({ entryId, index }) =>
+      AnnotationTarget.Transcript({ entryId, index }),
+    Remote: ({ url }) => AnnotationTarget.Remote({ url }),
   });
 
 export type LightboxKey =
@@ -169,6 +177,7 @@ export interface LightboxActions<Msg> {
   readonly onZoom: (zoom: number) => Msg;
   readonly onLoaded: Msg;
   readonly onIgnored: Msg;
+  readonly canAddToChat: boolean;
 }
 
 const IMAGE_CLASS =
@@ -458,10 +467,20 @@ export const lightboxView = <Msg>(
                 onNone: () => null,
                 onSome: (alt) =>
                   h.p
-                    .class("pb-4 text-center text-ink-2", TYPE.small)
+                    .class("pb-2 text-center text-ink-2", TYPE.small)
                     .children(alt),
               }
-            )
+            ),
+            ImageAnnotationNoDeps(h, {
+              key: `annotation:${imageKeyOf(image)}`,
+              props: {
+                brainId: actions.brainId,
+                threadId: actions.threadId,
+                target: annotationTargetOf(image),
+                name: image.alt,
+                canAddToChat: actions.canAddToChat,
+              },
+            })
           )
       );
     },

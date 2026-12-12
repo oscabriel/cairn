@@ -1,4 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { AttachmentRef } from "@cairn/domain/Types";
+import type { AttachmentKind } from "@cairn/domain/Types";
 import { Effect, Option, Schema } from "effect";
 import { Query, UiSchema } from "effect/ui";
 
@@ -13,6 +15,7 @@ import {
   PathEntry,
   TextFileKind,
 } from "./BrainWire.ts";
+import type { AttachmentVariant } from "./BrainWire.ts";
 import {
   ContentSearchOptions,
   ContentSearchResult,
@@ -117,6 +120,124 @@ export class FilePreviewQuery extends Query.Service<FilePreviewQuery>()(
       return ({ brainId, threadId, path }) =>
         Effect.flatMap(access.targetOf(brainId), (target) =>
           previewOf(target, threadId, path)
+        );
+    })
+  );
+}
+
+export const ATTACHMENT_TEXT_LIMIT = 1024 * 1024;
+
+export const ATTACHMENT_KIND_LABEL: Readonly<Record<AttachmentKind, string>> = {
+  image: "Image",
+  text: "Text",
+  pdf: "PDF",
+  docx: "Word document",
+  file: "File",
+  html: "HTML page",
+};
+
+export const isPreviewable = (attachment: AttachmentRef): boolean =>
+  attachment.kind === "pdf" ||
+  attachment.kind === "text" ||
+  attachment.kind === "docx";
+
+const MARKDOWN_NAME = /\.(?:md|markdown|mdx)$/iu;
+
+const DELIMITED_NAME = /\.(?:csv|tsv)$/iu;
+
+export const textKindOfName = (name: string): TextFileKind => {
+  if (MARKDOWN_NAME.test(name)) {
+    return "markdown";
+  }
+
+  return DELIMITED_NAME.test(name) ? "delimited" : "text";
+};
+
+export class AttachmentPreviewQuery extends Query.Service<AttachmentPreviewQuery>()(
+  "cairn/web/AttachmentPreviewQuery",
+  {
+    args: { brainId: BrainId, attachment: AttachmentRef },
+    success: FilePreview,
+    error: BrainCallFailed,
+    staleTime: "30 minutes",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      const minted = (
+        target: BrainTarget,
+        attachment: AttachmentRef,
+        variant: AttachmentVariant
+      ) =>
+        http.mintAssetUrl(target, {
+          resource: {
+            _tag: "Attachment",
+            attachmentId: attachment.id,
+            variant,
+          },
+        });
+
+      const textOf = Effect.fnUntraced(function* (
+        target: BrainTarget,
+        attachment: AttachmentRef,
+        variant: AttachmentVariant,
+        kind: TextFileKind
+      ) {
+        const asset = yield* minted(target, attachment, variant);
+        const read = yield* http.fetchAsset(target, asset.url);
+        const shown = read.bytes.subarray(0, ATTACHMENT_TEXT_LIMIT);
+
+        return FilePreview.Text({
+          kind,
+          path: attachment.name,
+          sizeBytes: attachment.sizeBytes,
+          truncated: read.bytes.length > ATTACHMENT_TEXT_LIMIT,
+          content: new TextDecoder().decode(shown),
+          url: Option.none(),
+        });
+      });
+
+      const previewOf = Effect.fnUntraced(function* (
+        target: BrainTarget,
+        attachment: AttachmentRef
+      ) {
+        if (attachment.kind === "pdf") {
+          const asset = yield* minted(target, attachment, "original");
+
+          return FilePreview.Media({
+            kind: "pdf",
+            path: attachment.name,
+            sizeBytes: attachment.sizeBytes,
+            mimeType: attachment.mimeType,
+            url: `${target.baseUrl}${asset.url}`,
+          });
+        }
+
+        if (attachment.kind === "text") {
+          return yield* textOf(
+            target,
+            attachment,
+            "original",
+            textKindOfName(attachment.name)
+          );
+        }
+
+        if (attachment.kind === "docx") {
+          return yield* textOf(target, attachment, "text", "text");
+        }
+
+        return FilePreview.Binary({
+          path: attachment.name,
+          sizeBytes: attachment.sizeBytes,
+        });
+      });
+
+      return ({ attachment, brainId }) =>
+        Effect.flatMap(access.targetOf(brainId), (target) =>
+          previewOf(target, attachment)
         );
     })
   );

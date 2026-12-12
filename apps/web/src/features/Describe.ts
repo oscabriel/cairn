@@ -186,6 +186,7 @@ const OPERATION_WORD: Readonly<Record<BrainOperation, string>> = {
   createUploadUrl: "Preparing an upload",
   attachmentStatus: "Checking an attachment",
   mintAssetUrl: "Preparing a download",
+  fetchAsset: "Loading a file",
   readFile: "Reading a file",
   listDirectory: "Listing a folder",
   searchPaths: "Searching files",

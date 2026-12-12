@@ -11,6 +11,7 @@ import {
   ThreadNotFound,
 } from "@cairn/domain/aggregates/Thread";
 import { ApprovalId, BrainId, ThreadId } from "@cairn/domain/Ids";
+import { PROPOSE_PLAN_TOOL } from "@cairn/domain/PlanTools";
 import { RequestId } from "@cairn/domain/Ports";
 import type { ApprovalSignal } from "@cairn/domain/Ports";
 import {
@@ -593,7 +594,8 @@ describe(SubagentTools, () => {
             (name) =>
               !SCHEDULE_TOOLS.includes(name) &&
               !WORKFLOW_TOOLS.includes(name) &&
-              !GOAL_TOOLS.includes(name)
+              !GOAL_TOOLS.includes(name) &&
+              name !== PROPOSE_PLAN_TOOL
           )
         );
         assert.isTrue(tools.every((tool) => tool.replay === "safe"));

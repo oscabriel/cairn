@@ -2,6 +2,7 @@ import type { Option } from "effect";
 import { Schema } from "effect";
 
 import { ApprovalId, ThreadId } from "./Ids.ts";
+import { PROPOSE_PLAN_TOOL } from "./PlanTools.ts";
 import {
   ModelSpec,
   NonNegativeInt,
@@ -73,6 +74,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_QUEUE_TOOL,
   MODELS_TOOL,
   ASK_USER_TOOL,
+  PROPOSE_PLAN_TOOL,
   ...SCHEDULE_TOOLS,
   ...WORKFLOW_TOOLS,
   ...GOAL_TOOLS,

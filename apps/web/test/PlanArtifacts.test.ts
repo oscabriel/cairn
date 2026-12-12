@@ -208,6 +208,94 @@ describe("a turn's plan artifacts", () => {
   });
 });
 
+describe("plans under Answers only", () => {
+  it("still draws the proposed plan and the todo list when the turn has no answer", () => {
+    const rows = deriveFromItems(PLANNED, { ...settled, visibility: "zen" });
+
+    assert.deepStrictEqual(
+      rows.map((row) => row._tag),
+      ["User", "PlanArtifact", "PlanArtifact"]
+    );
+    assert.deepStrictEqual(
+      planRows(rows).map((artifact) => artifact._tag),
+      ["TodoList", "ProposedPlan"]
+    );
+  });
+});
+
+const actionableOf = (rows: ReadonlyArray<TimelineRow>) =>
+  rows.flatMap((row) =>
+    row._tag === "PlanArtifact" && row.artifact._tag === "ProposedPlan"
+      ? [[row.artifact.callId, row.actionable] as const]
+      : []
+  );
+
+describe("which plan Implement is offered on", () => {
+  const SECOND = { title: "Rename the paths", markdown: "1. Rename the paths" };
+
+  it("offers it on the newest plan only, and on none once the user has written after it", () => {
+    const replanned = [
+      ...PLANNED,
+      user(10, "Rename the paths too"),
+      call(11, "call-plan-2", "propose_plan", SECOND),
+      result(12, "call-plan-2", "propose_plan", "The plan is shown."),
+    ];
+    const answered = [...replanned, user(13, "Do something else instead")];
+
+    assert.deepStrictEqual(
+      [
+        actionableOf(deriveFromItems(PLANNED, settled)),
+        actionableOf(deriveFromItems(replanned, settled)),
+        actionableOf(deriveFromItems(answered, settled)),
+      ],
+      [
+        [["call-plan", true]],
+        [
+          ["call-plan", false],
+          ["call-plan-2", true],
+        ],
+        [
+          ["call-plan", false],
+          ["call-plan-2", false],
+        ],
+      ]
+    );
+  });
+});
+
+describe("a plan the user has written after", () => {
+  it.effect("draws its card without Implement", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadViewNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+        sendShortcut: "enter",
+        followUp: "queue",
+        timestampFormat: "relative",
+        toolVisibility: "showAll",
+        panel: "none",
+        keyboardScope: "page",
+        overlayActive: false,
+        isProjectThread: false,
+        projectRoot: Option.none(),
+      });
+
+      s.loaded("detail", detailOf(threadRecord()))
+        .loaded("goal", NO_GOAL)
+        .keepPending("sidebar")
+        .loaded(
+          "transcript",
+          transcriptOf([...PLANNED, user(10, "Leave the beds as they are")])
+        )
+        .expectMount(ObserveList({ id: "transcript-thread-garden" }))
+        .expect(Locator.attr("data-slot", "proposed-plan"))
+        .toHaveCount(1);
+
+      assert.lengthOf(Scene.children(s.view, PlanImplementNoDeps), 0);
+    })
+  );
+});
+
 describe("the todo list's steps", () => {
   it("times each step from the write that started it to the write that completed it", () => {
     const steps = latestTodoSteps(

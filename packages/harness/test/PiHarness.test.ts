@@ -17,6 +17,7 @@ import {
   RunId,
 } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
+import { PROPOSE_PLAN_TOOL } from "@cairn/domain/PlanTools";
 import {
   HarnessFailed,
   HarnessNote,
@@ -1625,7 +1626,8 @@ describe(PiHarness, () => {
         assert.deepStrictEqual(
           yield* offeredTools(pi, child),
           (yield* offeredTools(pi, parent)).filter(
-            (name) => !WORKFLOW_TOOLS.includes(name)
+            (name) =>
+              !WORKFLOW_TOOLS.includes(name) && name !== PROPOSE_PLAN_TOOL
           )
         );
         assert.deepStrictEqual(visibleKinds(entries), [

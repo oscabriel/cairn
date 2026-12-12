@@ -1,10 +1,15 @@
 import type { ThreadId } from "@cairn/domain/Ids";
 import { PROPOSE_PLAN_TOOL, TODO_WRITE_TOOL } from "@cairn/domain/PlanTools";
+import { getCurrentTools } from "@earendil-works/pi-ai";
+import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import { BASH } from "../src/tools/CodingTools.ts";
-import { PROPOSED_PLAN_TEXT } from "../src/tools/PlanTools.ts";
+import {
+  PROPOSE_PLAN_REFUSED_TEXT,
+  PROPOSED_PLAN_TEXT,
+} from "../src/tools/PlanTools.ts";
 import type { Kit } from "./PiTestKit.ts";
 import {
   permissionsOf,
@@ -163,4 +168,46 @@ describe("the plan tools", () => {
       }).pipe(Effect.scoped),
     PLAN_LIMIT
   );
+
+  for (const role of ["subagent", "workflow_node", "judge"] as const) {
+    it.effect(
+      `does not offer propose_plan to a ${role}, and refuses its call without ending the run`,
+      () =>
+        Effect.gen(function* () {
+          const kit = yield* startKit();
+          const { pi } = yield* kit.current;
+          const threadId = thread(`thr_plan_refused_${role}`);
+          const offered: Array<ReadonlyArray<string>> = [];
+          const proposing: FauxResponseStep = (context) => {
+            offered.push(
+              getCurrentTools(context.messages).map((tool) => tool.name)
+            );
+
+            return toolTurn([
+              [
+                "codemode",
+                {
+                  code: `return await tools.${PROPOSE_PLAN_TOOL}(${JSON.stringify(PLAN)});`,
+                },
+              ],
+            ]);
+          };
+
+          yield* pi.createConversation({
+            ...specOf(threadId, kit.dir, permissionsOf("full-access")),
+            role,
+          });
+          kit.faux.setResponses([proposing, textTurn("Reported instead.")]);
+
+          const texts = toolResultTexts(
+            yield* runTurn(pi, threadId, "req_plan_refused", "plan it")
+          );
+
+          assert.notInclude(offered[0] ?? [], PROPOSE_PLAN_TOOL);
+          assert.include(texts.join("\n"), PROPOSE_PLAN_REFUSED_TEXT(role));
+          assert.strictEqual(kit.faux.state.callCount, 2);
+        }).pipe(Effect.scoped),
+      PLAN_LIMIT
+    );
+  }
 });

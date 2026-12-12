@@ -173,6 +173,7 @@ export type TimelineRow =
   | (RowBase & {
       readonly _tag: "PlanArtifact";
       readonly artifact: PlanArtifact;
+      readonly actionable: boolean;
     })
   | (RowBase & {
       readonly _tag: "Assistant";
@@ -1066,6 +1067,7 @@ const planArtifactRows = (
           ),
           _tag: "PlanArtifact",
           artifact,
+          actionable: false,
         }
       : {
           ...base(
@@ -1074,6 +1076,7 @@ const planArtifactRows = (
           ),
           _tag: "PlanArtifact",
           artifact,
+          actionable: false,
         }
   );
 
@@ -1236,6 +1239,7 @@ const turnRows = (
       ...head,
       ...answerOnlyRows(units, context.children),
       ...htmlRenderRows(items),
+      ...planArtifactRows(turn.key, items),
       ...answered,
       ...(active ? [] : tail),
     ];
@@ -1548,6 +1552,28 @@ const answeredByTurn = (
   return placed;
 };
 
+const isProposedPlan = (row: TimelineRow): boolean =>
+  row._tag === "PlanArtifact" && row.artifact._tag === "ProposedPlan";
+
+const withActionablePlan = (
+  rows: ReadonlyArray<TimelineRow>
+): ReadonlyArray<TimelineRow> => {
+  const newest = rows.findLastIndex(isProposedPlan);
+
+  if (
+    newest === -1 ||
+    rows.slice(newest + 1).some((row) => row._tag === "User")
+  ) {
+    return rows;
+  }
+
+  return rows.map((row, index) =>
+    index === newest && row._tag === "PlanArtifact"
+      ? { ...row, actionable: true }
+      : row
+  );
+};
+
 export const deriveTimelineRows = (
   entries: ReadonlyArray<ParsedEntry>,
   context: DeriveContext
@@ -1574,7 +1600,7 @@ export const deriveTimelineRows = (
   const lastTurnEntries = lastTurn?.entries ?? [];
 
   return groupUsers([
-    ...rows,
+    ...withActionablePlan(rows),
     ...orphans,
     ...liveRows(lastTurnEntries, context),
     ...approvalRows(context.approvals),

@@ -1018,6 +1018,7 @@ const proposedPlanCard = <Msg, R>(
   h: Html.H<Msg>,
   key: string,
   plan: ProposedPlan,
+  actionable: boolean,
   context: RowContext<Msg>,
   slots: RowSlots<Msg, R>
 ) => {
@@ -1083,7 +1084,7 @@ const proposedPlanCard = <Msg, R>(
               Icon(h, copied ? "Check" : "Copy", "small"),
               copied ? "Copied" : "Copy"
             ),
-          slots.planActions(key)
+          actionable && slots.planActions(key)
         )
     );
 };
@@ -1155,7 +1156,14 @@ const planArtifactRow = <Msg, R>(
     .class(ROW_GAP)
     .children(
       row.artifact._tag === "ProposedPlan"
-        ? proposedPlanCard(h, row.key, row.artifact.plan, context, slots)
+        ? proposedPlanCard(
+            h,
+            row.key,
+            row.artifact.plan,
+            row.actionable,
+            context,
+            slots
+          )
         : todoListCard(h, row.artifact.items)
     );
 
@@ -1839,7 +1847,7 @@ const quietRevision = <Msg>(
 
   if (row._tag === "PlanArtifact") {
     return row.artifact._tag === "ProposedPlan"
-      ? `p:${String(row.artifact.plan.markdown.length)}:${setKey(context.expandedMessages, row.key)}`
+      ? `p:${String(row.artifact.plan.markdown.length)}:${row.actionable ? "a" : "s"}:${setKey(context.expandedMessages, row.key)}`
       : `t:${row.artifact.items.map((item) => `${item.status}${String(item.content.length)}`).join(",")}`;
   }
 

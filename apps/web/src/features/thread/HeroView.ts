@@ -38,6 +38,7 @@ export const HeroViewProps = Schema.Struct({
   projectId: ProjectId,
   projectTitle: Schema.String,
   projects: Schema.Array(HeroProject),
+  canStartScratch: Schema.Boolean,
   scratchShortcut: Schema.Option(Schema.String),
   sendShortcut: SendShortcut,
 });
@@ -123,12 +124,16 @@ export const HeroViewNoDeps = Html.component({
                     h.span.class("hidden shrink-0 sm:inline").children("?")
                   )
               ),
-            Option.isSome(h.props.scratchShortcut) &&
+            h.props.canStartScratch &&
               h.button
                 .attrs({
                   type: "button",
                   "data-slot": "hero-without-project",
-                  title: `Start a scratch thread (${h.props.scratchShortcut.value})`,
+                  title: Option.match(h.props.scratchShortcut, {
+                    onNone: () => "Start a scratch thread",
+                    onSome: (shortcut) =>
+                      `Start a scratch thread (${shortcut})`,
+                  }),
                 })
                 .class(
                   classNames(

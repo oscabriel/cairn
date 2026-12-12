@@ -296,7 +296,7 @@ describe("the thread keys", () => {
         keyTextOf("model-picker", false),
         keyTextOf("scratch", true),
       ],
-      ["Cmd+Shift+]", "Ctrl+1 to 9", "Ctrl+Shift+M", "Cmd+J"]
+      ["Cmd+Shift+]", "Ctrl+1 to 9", "Ctrl+Shift+M", "Cmd+J"].map(Option.some)
     );
   });
 });

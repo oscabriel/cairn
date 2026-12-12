@@ -242,7 +242,7 @@ export const actionItemsOf = (
           "File",
           ["open file", "file picker", "find file"],
           PaletteTarget.ShowFiles(),
-          Option.some(keyTextOf("file-picker", source.apple))
+          keyTextOf("file-picker", source.apple)
         ),
         action(
           "contents",
@@ -250,7 +250,7 @@ export const actionItemsOf = (
           "Search",
           ["find in files", "grep", "text search", "search project"],
           PaletteTarget.SearchContents(),
-          Option.some(keyTextOf("content-search", source.apple))
+          keyTextOf("content-search", source.apple)
         ),
       ],
     }),
@@ -260,7 +260,7 @@ export const actionItemsOf = (
       "SquareTerminal",
       ["scratch", "quick question"],
       PaletteTarget.ShowScratch(),
-      Option.some(keyTextOf("scratch", source.apple))
+      keyTextOf("scratch", source.apple)
     ),
     action(
       "add-project",

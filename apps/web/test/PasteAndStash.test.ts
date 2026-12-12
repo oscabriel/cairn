@@ -12,6 +12,10 @@ import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import {
+  applyClientSettings,
+  DEFAULT_SETTINGS,
+} from "../src/domain/ClientSettings.ts";
+import {
   draftKeyOf,
   DraftStore,
   EMPTY_HELD,
@@ -520,7 +524,7 @@ describe("the prompt stash", () => {
           .expectDefaultPrevented()
           .expect(Locator.attr("data-slot", "stash-note"))
           .toHaveText(
-            "Nothing is stashed. Cmd+S or Ctrl+S stashes the draft you are writing."
+            "Nothing is stashed. Ctrl+S stashes the draft you are writing."
           )
           .expect(Locator.attr("data-slot", "stash"))
           .toBeAbsent()
@@ -528,6 +532,56 @@ describe("the prompt stash", () => {
           .expect(Locator.attr("data-slot", "stash-note"))
           .toBeAbsent();
       })
+  );
+
+  it.effect(
+    "names the stash key as the user bound it, and leaves it out once it is unassigned",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* loadedScene;
+        const root = globalThis.document.documentElement;
+
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            applyClientSettings(root, DEFAULT_SETTINGS);
+          })
+        );
+        applyClientSettings(root, {
+          ...DEFAULT_SETTINGS,
+          keyBindings: {
+            "stash-prompt": {
+              mod: true,
+              alt: true,
+              shift: false,
+              code: "KeyS",
+            },
+          },
+        });
+        s.keydown(message, "s", { ctrl: true, alt: true })
+          .expectDefaultPrevented()
+          .expect(Locator.attr("data-slot", "stash-note"))
+          .toHaveText(
+            "Nothing is stashed. Ctrl+Alt+S stashes the draft you are writing."
+          )
+          .subscription(
+            STASH,
+            ComposerMessage.ListedStash({
+              entries: [entryOf("stash-1", "Plan the beds", [])],
+            })
+          )
+          .expect(Locator.attr("data-slot", "stash"))
+          .toHaveAttribute(
+            "title",
+            "Stashed prompts (Ctrl+Alt+S on an empty composer)"
+          );
+        applyClientSettings(root, {
+          ...DEFAULT_SETTINGS,
+          keyBindings: { "stash-prompt": "unassigned" },
+        });
+        s.type(message, "Plan")
+          .expect(Locator.attr("data-slot", "stash"))
+          .toHaveAttribute("title", "Stashed prompts");
+      }).pipe(Effect.scoped)
   );
 
   it.effect(

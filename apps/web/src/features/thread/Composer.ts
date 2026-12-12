@@ -107,7 +107,12 @@ import {
   modelNeededText,
   resolveFallbackModel,
 } from "../models/ModelResolution.ts";
-import { isKeyPressed, threadKeys } from "../shell/ThreadKeys.ts";
+import {
+  isApplePlatform,
+  isKeyPressed,
+  keyTextOf,
+  threadKeys,
+} from "../shell/ThreadKeys.ts";
 import {
   appCommandsOf,
   isRefreshableIn,
@@ -202,10 +207,10 @@ import {
   isFromOtherBrain,
   STASH_BUSY_TEXT,
   STASH_ELSEWHERE_TEXT,
-  STASH_EMPTY_TEXT,
   STASH_GONE_TEXT,
   STASH_UNSENT_TEXT,
   StashDraft,
+  stashEmptyText,
   stashMenu,
   UnstashDraft,
 } from "./PromptStash.ts";
@@ -1428,13 +1433,18 @@ const handleStashed = ComposerDef.update("StashedDraft", ($, { entry }) =>
       }).run(...released($.model.attachments))
 );
 
+const stashKeyText = (): Option.Option<string> =>
+  keyTextOf("stash-prompt", isApplePlatform(globalThis.navigator.userAgent));
+
 const handleStashMenu = ComposerDef.update(
   "ChangedStashMenu",
   ($, { open, byKey }) =>
     open && $.model.stashed.length === 0
       ? $.evolve({
           stashMenuOpen: false,
-          stashNote: byKey ? Option.some(STASH_EMPTY_TEXT) : Option.none(),
+          stashNote: byKey
+            ? Option.some(stashEmptyText(stashKeyText()))
+            : Option.none(),
         })
       : $.evolve({
           stashMenuOpen: open,
@@ -2965,6 +2975,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 entries: model.stashed,
                 open: model.stashMenuOpen,
                 byKey: model.stashMenuByKey,
+                keyText: stashKeyText(),
                 onOpenChange: (open) =>
                   ComposerMessage.ChangedStashMenu({ open, byKey: false }),
                 onPick: (id) => ComposerMessage.PickedStash({ id }),

@@ -365,7 +365,7 @@ describe("saving the thread list's width and visibility", () => {
     );
     assert.deepStrictEqual(
       [keyTextOf("thread-list", true), keyTextOf("thread-list", false)],
-      ["Cmd+B", "Ctrl+B"]
+      [Option.some("Cmd+B"), Option.some("Ctrl+B")]
     );
   });
 

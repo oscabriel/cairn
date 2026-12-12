@@ -16,6 +16,7 @@ import {
 } from "../src/domain/ClientSettings.ts";
 import type { KeyOverrides, Settings } from "../src/domain/ClientSettings.ts";
 import { formatRoute, Route } from "../src/domain/Route.ts";
+import { actionItemsOf } from "../src/features/palette/PaletteItems.ts";
 import {
   conflictsOf,
   PLAIN_KEY_TEXT,
@@ -25,12 +26,14 @@ import {
   withoutBinding,
 } from "../src/features/shell/KeyBindings.ts";
 import {
+  scratchShortcutHint,
   ShellFrameEvents,
   ShellFrameNoDeps,
 } from "../src/features/shell/ShellFrame.ts";
 import {
   boundThreadKeys,
   isKeyPressed,
+  KEY_RECORDING_ATTRIBUTE,
   keyTextIn,
   pressedKey,
   pressedKeyIn,
@@ -38,6 +41,10 @@ import {
   threadKeyRowOf,
 } from "../src/features/shell/ThreadKeys.ts";
 import type { ThreadKeyRow } from "../src/features/shell/ThreadKeys.ts";
+import {
+  HeroViewNoDeps,
+  START_WITHOUT_PROJECT,
+} from "../src/features/thread/HeroView.ts";
 import {
   PanelResize,
   SidePanelEvents,
@@ -82,6 +89,8 @@ const altN = press("n", "KeyN", { alt: true });
 
 const defaultNext = press("}", "BracketRight", { ctrl: true, shift: true });
 
+const footerLinks = Locator.attr("data-slot", "footer-link");
+
 const rowOf = (id: ThreadKeyRow["id"]): ThreadKeyRow =>
   Option.getOrThrow(threadKeyRowOf(id));
 
@@ -101,8 +110,8 @@ describe("resolving key bindings", () => {
         Option.some({ id: "next-thread", index: 0 }),
         Option.none(),
         Option.none(),
-        "Option+N",
-        "Alt+N",
+        Option.some("Option+N"),
+        Option.some("Alt+N"),
       ]
     );
   });
@@ -125,7 +134,7 @@ describe("resolving key bindings", () => {
       [
         Option.some({ id: "numbered-thread", index: 6 }),
         Option.none(),
-        "Ctrl+Alt+1 to 9",
+        Option.some("Ctrl+Alt+1 to 9"),
       ]
     );
   });
@@ -164,7 +173,12 @@ describe("resolving key bindings", () => {
           scratch
         ),
       ],
-      [Option.none(), "", {}, Option.some({ id: "scratch", index: 0 })]
+      [
+        Option.none(),
+        Option.none(),
+        {},
+        Option.some({ id: "scratch", index: 0 }),
+      ]
     );
   });
 
@@ -288,6 +302,69 @@ describe("the page's bindings", () => {
       globalThis.document.documentElement.hasAttribute(KEY_BINDINGS_ATTRIBUTE)
     );
   });
+
+  it.effect(
+    "leaves out the key of an unassigned shortcut wherever it is hinted",
+    () =>
+      Effect.gen(function* () {
+        const unassigned: Settings = {
+          ...DEFAULT_SETTINGS,
+          keyBindings: {
+            scratch: "unassigned",
+            "file-picker": "unassigned",
+            "content-search": "unassigned",
+          },
+        };
+
+        applyClientSettings(globalThis.document.documentElement, unassigned);
+
+        const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)";
+        const hints = Object.fromEntries(
+          actionItemsOf({
+            brainId: BRAIN_A,
+            brains: [],
+            sidebar: Option.none(),
+            earlier: [],
+            activeProject: Option.none(),
+            openThread: Option.some(THREAD),
+            theme: "dark",
+            apple: true,
+          }).map((item) => [item.key, item.hint])
+        );
+        const shell = yield* HtmlScene.make(
+          ShellFrameNoDeps,
+          shellProps(unassigned)
+        );
+        const hero = yield* HtmlScene.make(HeroViewNoDeps, {
+          brainId: BRAIN_A,
+          projectId: PROJECT,
+          projectTitle: "Garden",
+          projects: [],
+          canStartScratch: true,
+          scratchShortcut: scratchShortcutHint(mac),
+          sendShortcut: "enter",
+        });
+
+        assert.deepStrictEqual(
+          [
+            scratchShortcutHint(mac),
+            hints["action:scratch"],
+            hints["action:files"],
+            hints["action:contents"],
+          ],
+          [Option.none(), Option.none(), Option.none(), Option.none()]
+        );
+        shell
+          .loaded("sidebar", viewOf(SIDEBAR))
+          .expect(Locator.inside(footerLinks, Locator.tag("kbd")))
+          .toHaveCount(0)
+          .expect(Locator.text("Scratch", { exact: true }))
+          .toExist();
+        hero
+          .expect(HtmlLocator.role("button", { name: START_WITHOUT_PROJECT }))
+          .toHaveAttribute("title", "Start a scratch thread");
+      })
+  );
 
   it.effect("maximises and hides the side panel from the keyboard", () =>
     Effect.gen(function* () {
@@ -478,6 +555,32 @@ describe("the Keyboard section", () => {
         s.resolve(SaveClientSettings, DEFAULT_SETTINGS)
           .expect(keyRow("next-thread"))
           .toHaveText(/Ctrl\+Shift\+\]/u);
+      })
+  );
+
+  it.effect(
+    "marks the row it records so the page's other shortcuts stand aside",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openKeys({});
+
+        s.expect(Locator.attr(KEY_RECORDING_ATTRIBUTE))
+          .toHaveCount(0)
+          .click(
+            button(
+              "Record new keys for Search the contents of the thread's folder"
+            )
+          )
+          .expect(
+            Locator.and(
+              keyRow("content-search"),
+              Locator.attr(KEY_RECORDING_ATTRIBUTE, "true")
+            )
+          )
+          .toExist()
+          .fireDocument("keydown", press("Escape", "Escape"))
+          .expect(Locator.attr(KEY_RECORDING_ATTRIBUTE))
+          .toHaveCount(0);
       })
   );
 

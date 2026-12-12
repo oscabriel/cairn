@@ -75,8 +75,18 @@ export const stashLabelOf = (entry: StashEntry): string => {
   );
 };
 
-export const STASH_EMPTY_TEXT =
-  "Nothing is stashed. Cmd+S or Ctrl+S stashes the draft you are writing.";
+export const stashEmptyText = (keyText: Option.Option<string>): string =>
+  Option.match(keyText, {
+    onNone: () => "Nothing is stashed.",
+    onSome: (key) =>
+      `Nothing is stashed. ${key} stashes the draft you are writing.`,
+  });
+
+export const stashMenuTitle = (keyText: Option.Option<string>): string =>
+  Option.match(keyText, {
+    onNone: () => "Stashed prompts",
+    onSome: (key) => `Stashed prompts (${key} on an empty composer)`,
+  });
 
 export const STASH_BUSY_TEXT =
   "The draft has uploads in flight. Stash it once they finish.";
@@ -101,6 +111,7 @@ export interface StashMenuInput<Msg> {
   readonly entries: ReadonlyArray<StashEntry>;
   readonly open: boolean;
   readonly byKey: boolean;
+  readonly keyText: Option.Option<string>;
   readonly onOpenChange: (open: boolean) => Msg;
   readonly onPick: (id: string) => Msg;
 }
@@ -136,7 +147,7 @@ export const stashMenu = <Msg>(h: Html.H<Msg>, input: StashMenuInput<Msg>) =>
               type: "button",
               "data-slot": "stash",
               "aria-label": `Stashed prompts: ${String(input.entries.length)}`,
-              title: "Stashed prompts (Cmd+S or Ctrl+S on an empty composer)",
+              title: stashMenuTitle(input.keyText),
             }),
           })
           .class(

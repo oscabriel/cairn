@@ -258,6 +258,14 @@ export const boundThreadKeys = (overrides: KeyOverrides): BoundThreadKeys =>
 export const pageThreadKeys = (): BoundThreadKeys =>
   boundThreadKeys(pageKeyOverrides());
 
+export const KEY_RECORDING_ATTRIBUTE = "data-key-recording";
+
+export const isRecordingKeys = (): boolean =>
+  globalThis.document.querySelector(`[${KEY_RECORDING_ATTRIBUTE}]`) !== null;
+
+const pressablePageKeys = (): BoundThreadKeys =>
+  isRecordingKeys() ? [] : pageThreadKeys();
+
 export type ThreadKeyPayload = HtmlSubscription.GlobalPayload<Html.KeyPayload>;
 
 export const pressedKeyIn = (
@@ -289,10 +297,10 @@ export const pressedKeyIn = (
 export const pressedKey = (
   scope: KeyScope,
   payload: ThreadKeyPayload
-): Option.Option<KeyPress> => pressedKeyIn(pageThreadKeys(), scope, payload);
+): Option.Option<KeyPress> => pressedKeyIn(pressablePageKeys(), scope, payload);
 
 export const isKeyPressed = (id: ThreadKeyId, press: ChordPress): boolean =>
-  pageThreadKeys().some(
+  pressablePageKeys().some(
     (row) =>
       row.id === id && row.chords.some((chord) => chordMatches(chord, press))
   );
@@ -315,10 +323,12 @@ const listenKeys = <S extends KeyScope, Msg>(
     "keydown",
     (payload) =>
       Option.getOrUndefined(
-        Option.flatMap(pressedKeyIn(tableOf(), scope, payload), (press) =>
-          Option.map(Option.fromNullishOr(table[press.id]), (handler) =>
-            handler(press.index, payload.modal)
-          )
+        Option.flatMap(
+          pressedKeyIn(isRecordingKeys() ? [] : tableOf(), scope, payload),
+          (press) =>
+            Option.map(Option.fromNullishOr(table[press.id]), (handler) =>
+              handler(press.index, payload.modal)
+            )
         )
       ),
     { preventDefault: true, capture }
@@ -360,31 +370,35 @@ const chordText = (chord: KeyChord, apple: boolean): string =>
 export const keyText = (
   row: { readonly chords: ReadonlyArray<KeyChord> },
   apple: boolean
-): string => {
+): Option.Option<string> => {
   const [first] = row.chords;
   const last = row.chords.at(-1);
 
   if (first === undefined || last === undefined) {
-    return "";
+    return Option.none();
   }
 
-  return first === last
-    ? chordText(first, apple)
-    : `${chordText(first, apple)} to ${last.label}`;
+  return Option.some(
+    first === last
+      ? chordText(first, apple)
+      : `${chordText(first, apple)} to ${last.label}`
+  );
 };
 
 export const keyTextIn = (
   table: BoundThreadKeys,
   id: ThreadKeyId,
   apple: boolean
-): string =>
-  Option.match(Option.fromNullishOr(table.find((row) => row.id === id)), {
-    onNone: () => "",
-    onSome: (row) => keyText(row, apple),
-  });
+): Option.Option<string> =>
+  Option.flatMap(
+    Option.fromNullishOr(table.find((row) => row.id === id)),
+    (row) => keyText(row, apple)
+  );
 
-export const keyTextOf = (id: ThreadKeyId, apple: boolean): string =>
-  keyTextIn(pageThreadKeys(), id, apple);
+export const keyTextOf = (
+  id: ThreadKeyId,
+  apple: boolean
+): Option.Option<string> => keyTextIn(pageThreadKeys(), id, apple);
 
 export const threadWalkOf = (row: ProjectRow): ReadonlyArray<ThreadId> => {
   const { awake } = orderedManaged(row.managed);
@@ -464,7 +478,7 @@ const shownKeyText = (
     return RECORDING_TEXT;
   }
 
-  return row.chords.length === 0 ? UNASSIGNED_TEXT : keyText(row, apple);
+  return Option.getOrElse(keyText(row, apple), () => UNASSIGNED_TEXT);
 };
 
 const keyNote = <Msg>(h: Html.H<Msg>, slot: string, text: string) =>
@@ -492,6 +506,7 @@ export const keyList = <Msg>(
           .attrs({
             "data-key-id": row.id,
             "data-overridden": row.overridden ? "true" : "false",
+            [KEY_RECORDING_ATTRIBUTE]: recording ? "true" : undefined,
           })
           .class(
             "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-stroke-1 py-2.5 first:border-t-0"

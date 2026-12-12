@@ -19,6 +19,7 @@ import {
   markedTextOf,
   NO_THREAD_TEXT,
 } from "../src/features/palette/PaletteFiles.ts";
+import { KEY_RECORDING_ATTRIBUTE } from "../src/features/shell/ThreadKeys.ts";
 import {
   PanelRequest,
   PanelTab,
@@ -182,6 +183,37 @@ describe("the palette's file picker", () => {
         .expect(Locator.text(NO_THREAD_TEXT))
         .toExist();
     })
+  );
+
+  it.effect(
+    "does not open while Settings records a shortcut, and opens once it stops",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(CommandPaletteNoDeps, paletteProps);
+        const recorder = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const marked = globalThis.document.createElement("div");
+
+            marked.setAttribute(KEY_RECORDING_ATTRIBUTE, "true");
+            globalThis.document.body.append(marked);
+
+            return marked;
+          }),
+          (marked) =>
+            Effect.sync(() => {
+              marked.remove();
+            })
+        );
+
+        s.fireDocument("keydown", FILE_KEY)
+          .expectIgnored()
+          .fireDocument("keydown", CONTENT_KEY)
+          .expectIgnored();
+        recorder.remove();
+        s.fireDocument("keydown", FILE_KEY).emitted(
+          CommandPaletteEvents.Opened()
+        );
+      }).pipe(Effect.scoped)
   );
 
   it.effect("does not open over another dialog", () =>

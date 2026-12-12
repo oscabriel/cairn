@@ -210,7 +210,7 @@ const ShellFrameDef = Html.component({
   },
 });
 
-export const scratchShortcutHint = (userAgent: string): string =>
+export const scratchShortcutHint = (userAgent: string): Option.Option<string> =>
   keyTextOf("scratch", isApplePlatform(userAgent));
 
 const userAgentOf = (): string => globalThis.navigator.userAgent;
@@ -1053,7 +1053,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               "Scratch",
               "SquareTerminal",
               ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
-              Option.some(scratchShortcutHint(userAgentOf())),
+              scratchShortcutHint(userAgentOf()),
               props.overlay === "scratch",
               Option.exists(scratchRow, (row) => row.needsYou)
             ),
@@ -1244,9 +1244,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                       projectId: folder.projectId,
                       title: folder.title,
                     })),
-                    scratchShortcut: Option.map(scratchRow, () =>
-                      scratchShortcutHint(userAgentOf())
-                    ),
+                    canStartScratch: Option.isSome(scratchRow),
+                    scratchShortcut: scratchShortcutHint(userAgentOf()),
                     sendShortcut: props.clientSettings.sendShortcut,
                   },
                   onEmit: {

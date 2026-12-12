@@ -72,12 +72,14 @@ const pickerProps: HeroProjectPickerProps = {
 };
 
 const heroProps = (
+  canStartScratch = true,
   scratchShortcut: Option.Option<string> = Option.some("Ctrl+Shift+S")
 ): HeroViewProps => ({
   brainId: BRAIN_A,
   projectId: GARDEN,
   projectTitle: "Garden",
   projects: PROJECTS,
+  canStartScratch,
   scratchShortcut,
   sendShortcut: "enter",
 });
@@ -349,7 +351,7 @@ describe("the hero headline", () => {
 
   it.effect("offers no scratch link on a brain without a scratch project", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(HeroViewNoDeps, heroProps(Option.none()));
+      const s = yield* HtmlScene.make(HeroViewNoDeps, heroProps(false));
 
       s.expect(button("or start without a project")).toBeAbsent();
     })
@@ -396,8 +398,9 @@ describe("the hero in the shell", () => {
               { projectId: WORKSHOP, title: "Workshop" },
               { projectId: GREENHOUSE, title: "Greenhouse" },
             ],
-            scratchShortcut: Option.some(
-              scratchShortcutHint(globalThis.navigator.userAgent)
+            canStartScratch: true,
+            scratchShortcut: scratchShortcutHint(
+              globalThis.navigator.userAgent
             ),
             sendShortcut: DEFAULT_SETTINGS.sendShortcut,
           },

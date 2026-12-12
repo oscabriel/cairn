@@ -172,6 +172,7 @@ const OPERATION_WORD: Readonly<Record<BrainOperation, string>> = {
   unsubscribePush: "Turning off notifications",
   submitTurn: "Sending a message",
   fetchTranscriptHistory: "Loading earlier messages",
+  findInThread: "Searching the thread",
   fetchTranscriptImage: "Loading an image",
   fetchProjectFavicon: "Loading a project icon",
   createUploadUrl: "Preparing an upload",

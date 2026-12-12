@@ -149,7 +149,7 @@ describe("the thread transcript", () => {
           threadId: THREAD,
         });
 
-        s.resolve(LoadEarlierTranscript, Component.noop)
+        s.resolve(LoadEarlierTranscript, "loaded")
           .loaded(
             "transcript",
             applyEvent(windowed, {

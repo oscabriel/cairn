@@ -1,12 +1,29 @@
-import { Context, Effect, Layer, Queue, Ref } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Ref,
+  Schema,
+} from "effect";
 import type { Scope } from "effect";
 
 import { transcriptKeyOf } from "./TranscriptState.ts";
 import type { TranscriptKey } from "./TranscriptState.ts";
 
+export const PageOutcome = Schema.Literals(["loaded", "failed", "nothing"]);
+
+export type PageOutcome = typeof PageOutcome.Type;
+
 export type TranscriptSignal =
   | { readonly _tag: "Frame"; readonly data: string | Uint8Array }
-  | { readonly _tag: "LoadEarlier" };
+  | {
+      readonly _tag: "LoadEarlier";
+      readonly through: Option.Option<number>;
+      readonly outcome: Deferred.Deferred<PageOutcome>;
+    };
 
 type Listeners = ReadonlyMap<
   string,
@@ -20,7 +37,8 @@ export class TranscriptPaging extends Context.Service<
       key: TranscriptKey,
       signals: Queue.Queue<TranscriptSignal>
     ): Effect.Effect<void, never, Scope.Scope>;
-    loadEarlier(key: TranscriptKey): Effect.Effect<boolean>;
+    loadEarlier(key: TranscriptKey): Effect.Effect<PageOutcome>;
+    loadThrough(key: TranscriptKey, offset: number): Effect.Effect<PageOutcome>;
   }
 >()("cairn/web/queries/TranscriptPaging") {
   static readonly layer = Layer.effect(
@@ -53,22 +71,39 @@ export class TranscriptPaging extends Context.Service<
         );
       });
 
-      const loadEarlier = Effect.fn("TranscriptPaging.loadEarlier")(function* (
-        key: TranscriptKey
+      const request = Effect.fnUntraced(function* (
+        key: TranscriptKey,
+        through: Option.Option<number>
       ) {
         const queues =
           (yield* Ref.get(listeners)).get(transcriptKeyOf(key)) ?? [];
 
+        if (queues.length === 0) {
+          return "nothing" as const;
+        }
+
+        const outcome = yield* Deferred.make<PageOutcome>();
+
         yield* Effect.forEach(
           queues,
-          (queue) => Queue.offer(queue, { _tag: "LoadEarlier" }),
+          (queue) =>
+            Queue.offer(queue, { _tag: "LoadEarlier", through, outcome }),
           { discard: true }
         );
 
-        return queues.length > 0;
+        return yield* Deferred.await(outcome);
       });
 
-      return TranscriptPaging.of({ listen, loadEarlier });
+      const loadEarlier = Effect.fn("TranscriptPaging.loadEarlier")(
+        (key: TranscriptKey) => request(key, Option.none())
+      );
+
+      const loadThrough = Effect.fn("TranscriptPaging.loadThrough")(
+        (key: TranscriptKey, offset: number) =>
+          request(key, Option.some(offset))
+      );
+
+      return TranscriptPaging.of({ listen, loadEarlier, loadThrough });
     })
   );
 }

@@ -57,9 +57,13 @@ import { Icon } from "../../kit/Icons.ts";
 import {
   DownloadAttachment,
   LoadEarlierTranscript,
+  LoadTranscriptThrough,
+  ThreadFindQuery,
 } from "../../queries/BrainCommands.ts";
+import type { ThreadFindMatch } from "../../queries/BrainHttp.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { CarryDraft, CopyText, MintId } from "../../queries/ClientCommands.ts";
+import { PageOutcome } from "../../queries/TranscriptPaging.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import { hasEarlier } from "../../queries/TranscriptState.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
@@ -101,6 +105,15 @@ import {
   rewindSheet,
 } from "./EditFromHere.ts";
 import { FileTarget } from "./FileLinks.ts";
+import {
+  askedHistory,
+  HistoryLoad,
+  historyLoadInit,
+  loadedHistory,
+  scrolledHistory,
+  settledHistory,
+} from "./HistoryAutoLoad.ts";
+import type { HistoryStep } from "./HistoryAutoLoad.ts";
 import { htmlRenderDialogView, HtmlRenderView } from "./HtmlRenderDialog.ts";
 import { htmlRenderFrame } from "./HtmlRenderFrame.ts";
 import type { FrameImage } from "./HtmlRenderFrame.ts";
@@ -129,7 +142,14 @@ import { SidePanelNoDeps } from "./SidePanel.ts";
 import type { PanelKeys } from "./SidePanel.ts";
 import { canDeleteThread } from "./ThreadDelete.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
-import { findBar } from "./ThreadFindBar.ts";
+import {
+  earlierMatchesOf,
+  findBar,
+  FindJump,
+  findStepOf,
+  jumpIndexOf,
+  shownFindIndex,
+} from "./ThreadFindBar.ts";
 import {
   canArchiveThread,
   HeaderAction,
@@ -199,6 +219,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   FailedVisibility: { reason: Schema.String },
   ClickedLoadEarlier: {},
+  LoadedEarlier: { outcome: PageOutcome },
+  LoadedThrough: { outcome: PageOutcome },
   AskedRefresh: {},
   CancelledRefresh: {},
   ConfirmedRefresh: {},
@@ -324,7 +346,8 @@ export const ThreadViewModel = Schema.Struct({
   confirmingArchive: Schema.Boolean,
   confirmingDelete: Schema.Boolean,
   renaming: Schema.Option(Schema.String),
-  autoLoadedAt: Schema.Finite,
+  findJump: Schema.Option(FindJump),
+  history: HistoryLoad,
   panelShown: ThreadPanel,
   panelMaximised: Schema.Boolean,
   lastVisitMs: Schema.Option(Schema.Finite),
@@ -337,8 +360,6 @@ export const COPIED_FOR = Duration.millis(1500);
 export const THREAD_PLACEHOLDER =
   "Write to this thread. @ files, $ skills, / commands";
 
-export const AUTO_LOAD_TOP_PX = 240;
-
 export const TICK_WORKING = Duration.seconds(1);
 
 export const TICK_IDLE = Duration.seconds(30);
@@ -348,6 +369,11 @@ export const threadViewSelector = (threadId: string): string =>
 
 export const composerSelector = (threadId: string): string =>
   `${threadViewSelector(threadId)} textarea[aria-label="Message"]`;
+
+const transcriptOf = (
+  result: AsyncResult.AsyncResult<TranscriptState, unknown>
+): Option.Option<TranscriptState> =>
+  AsyncResult.isSuccess(result) ? Option.some(result.value) : Option.none();
 
 const ThreadViewDef = Html.component({
   name: "ThreadView",
@@ -382,6 +408,19 @@ const ThreadViewDef = Html.component({
           threadFolderOf(threadOf(queries.detail), props.projectRoot)
         )
           ? { key: props.threadId }
+          : undefined,
+    },
+    find: {
+      query: ThreadFindQuery,
+      args: ({ model, props, queries }) =>
+        model.findOpen &&
+        model.findQuery.trim() !== "" &&
+        Option.exists(transcriptOf(queries.transcript), hasEarlier)
+          ? {
+              brainId: props.brainId,
+              threadId: props.threadId,
+              text: model.findQuery.trim(),
+            }
           : undefined,
     },
     settings: {
@@ -468,11 +507,6 @@ const threadLinkTargetOf = (
       })
     )
   );
-
-const transcriptOf = (
-  result: AsyncResult.AsyncResult<TranscriptState, unknown>
-): Option.Option<TranscriptState> =>
-  AsyncResult.isSuccess(result) ? Option.some(result.value) : Option.none();
 
 interface Parsed {
   readonly entries: ReadonlyArray<ParsedEntry>;
@@ -868,6 +902,107 @@ const handleRestored = ThreadViewDef.update("Restored", ($, { remembered }) =>
   })
 );
 
+const findResultOf = (
+  result: AsyncResult.AsyncResult<
+    { readonly matches: ReadonlyArray<ThreadFindMatch> },
+    unknown
+  >
+): Option.Option<ReadonlyArray<ThreadFindMatch>> =>
+  AsyncResult.isSuccess(result)
+    ? Option.some(result.value.matches)
+    : Option.none();
+
+const earlierFound = (
+  find: AsyncResult.AsyncResult<
+    { readonly matches: ReadonlyArray<ThreadFindMatch> },
+    unknown
+  >,
+  transcript: Option.Option<TranscriptState>
+): ReadonlyArray<ThreadFindMatch> =>
+  Option.match(transcript, {
+    onNone: () => [],
+    onSome: (state) =>
+      earlierMatchesOf(findResultOf(find), state.entriesOffset),
+  });
+
+const historyStepOf = (
+  model: ThreadViewModel,
+  message: ListMessage,
+  canLoad: boolean
+): HistoryStep => {
+  if (message._tag === "Scrolled") {
+    return scrolledHistory(model.history, message, canLoad);
+  }
+
+  return message._tag === "SettledScroll"
+    ? settledHistory(
+        model.history,
+        model.list.scrollTop,
+        model.list.viewportHeight,
+        canLoad
+      )
+    : { load: model.history, requestPage: false };
+};
+
+const entryIdOfRow = (row: TimelineRow): Option.Option<number> => {
+  if (row._tag === "User" || row._tag === "Assistant") {
+    return Option.some(row.entryId);
+  }
+
+  const keyed = /^entry:(?<entryId>\d+)$/u.exec(row.key)?.groups?.entryId;
+
+  return keyed === undefined ? Option.none() : Option.some(Number(keyed));
+};
+
+const landedFindJump = (
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  detail: Option.Option<ThreadDetail>,
+  transcript: Option.Option<TranscriptState>
+): ThreadViewModel =>
+  Option.match(model.findJump, {
+    onNone: () => model,
+    onSome: (jump) => {
+      if (
+        !Option.exists(
+          transcript,
+          (state) => state.entriesOffset <= jump.offset
+        )
+      ) {
+        return model;
+      }
+
+      const rows = Option.match(transcript, {
+        onNone: (): ReadonlyArray<TimelineRow> => [],
+        onSome: (state) =>
+          derive(
+            detail,
+            state,
+            model,
+            shownVisibility(props.toolVisibility, true),
+            true
+          ).rows,
+      });
+      const byKey = new Map(rows.map((row) => [row.key, row]));
+      const matches = findMatches(rows, model.findQuery);
+      const index = jumpIndexOf(
+        matches.map((match) =>
+          Option.flatMap(
+            Option.fromUndefinedOr(byKey.get(match.rowKey)),
+            entryIdOfRow
+          )
+        ),
+        jump
+      );
+
+      return revealed(
+        { ...model, findJump: Option.none() },
+        matches[index],
+        index
+      );
+    },
+  });
+
 const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
   const placed = placedOnShownRow(
     $.props,
@@ -878,29 +1013,29 @@ const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
   );
   const list = listUpdate(placed.list, message);
   const transcript = transcriptOf($.queries.transcript);
-  const nearTop =
-    message._tag === "Scrolled" &&
-    message.byUser &&
-    message.scrollTop < AUTO_LOAD_TOP_PX;
-  const offset = Option.match(transcript, {
-    onNone: () => -1,
-    onSome: (state) => (hasEarlier(state) ? state.entriesOffset : -1),
-  });
-
-  if (!nearTop || offset === -1 || offset === $.model.autoLoadedAt) {
-    return $.evolve({ list, pendingPlace: () => placed.pendingPlace });
-  }
-
-  return $.evolve({
-    list,
-    pendingPlace: () => placed.pendingPlace,
-    autoLoadedAt: offset,
-  }).run(
-    LoadEarlierTranscript.make({
-      brainId: $.props.brainId,
-      threadId: $.props.threadId,
-    })
+  const step = historyStepOf(
+    { ...$.model, list },
+    message,
+    Option.exists(transcript, hasEarlier)
   );
+  const landed = landedFindJump(
+    $.props,
+    { ...$.model, list, pendingPlace: placed.pendingPlace, history: step.load },
+    detailOf($.queries.detail),
+    transcript
+  );
+  const next = $.set(landed);
+
+  return step.requestPage
+    ? next.run(
+        LoadEarlierTranscript.make({
+          brainId: $.props.brainId,
+          threadId: $.props.threadId,
+        }).pipe(
+          Command.map((outcome) => ThreadViewMessage.LoadedEarlier({ outcome }))
+        )
+      )
+    : next;
 });
 
 const handleCopy = ThreadViewDef.update("ClickedCopy", ($, { key, text }) =>
@@ -925,28 +1060,75 @@ const handleChangedFind = ThreadViewDef.update(
       query
     );
 
-    return revealed({ ...$.model, findQuery: query }, matches[0], 0);
+    return revealed(
+      { ...$.model, findQuery: query, findJump: Option.none() },
+      matches[0],
+      0
+    );
   }
 );
 
 const handleSteppedFind = ThreadViewDef.update("SteppedFind", ($, { step }) => {
+  const transcript = transcriptOf($.queries.transcript);
   const matches = matchesFor(
     detailOf($.queries.detail),
-    transcriptOf($.queries.transcript),
+    transcript,
     $.model,
     $.props.toolVisibility,
     $.model.findQuery
   );
+  const next = findStepOf(
+    $.model.findIndex,
+    step,
+    earlierFound($.queries.find, transcript),
+    matches.length
+  );
 
-  if (matches.length === 0) {
+  if (next._tag === "None") {
     return $.model;
   }
 
-  const index =
-    ($.model.findIndex + step + matches.length * 2) % matches.length;
+  if (next._tag === "Loaded") {
+    return revealed(
+      { ...$.model, findJump: Option.none() },
+      matches[next.index],
+      next.index
+    );
+  }
 
-  return revealed($.model, matches[index], index);
+  return $.evolve({
+    findIndex: next.findIndex,
+    findJump: Option.some(next.jump),
+  }).run(
+    LoadTranscriptThrough.make({
+      brainId: $.props.brainId,
+      threadId: $.props.threadId,
+      offset: next.jump.offset,
+    }).pipe(
+      Command.map((outcome) => ThreadViewMessage.LoadedThrough({ outcome }))
+    )
+  );
 });
+
+const handleLoadedThrough = ThreadViewDef.update(
+  "LoadedThrough",
+  ($, { outcome }) =>
+    outcome === "failed"
+      ? $.evolve({
+          findJump: Option.none(),
+          error: Option.some(
+            "Loading earlier messages to reach the match failed. Step to it again to retry."
+          ),
+        })
+      : $.set(
+          landedFindJump(
+            $.props,
+            $.model,
+            detailOf($.queries.detail),
+            transcriptOf($.queries.transcript)
+          )
+        )
+);
 
 const startedRename = (
   model: ThreadViewModel,
@@ -1081,7 +1263,12 @@ const handlePressedEscape = ThreadViewDef.update("PressedEscape", ($) => {
   }
 
   if ($.model.findOpen) {
-    return $.evolve({ findOpen: false, findQuery: "", findIndex: 0 });
+    return $.evolve({
+      findOpen: false,
+      findQuery: "",
+      findIndex: 0,
+      findJump: Option.none(),
+    });
   }
 
   if (Option.isSome($.model.renaming)) {
@@ -1536,7 +1723,11 @@ const transcriptBody = (
   sidebar: Option.Option<ShellSidebar>,
   quotable: boolean,
   checkpoints: ReadonlyArray<CheckpointLine>,
-  rewind: Option.Option<RewindActions<ThreadViewMessage>>
+  rewind: Option.Option<RewindActions<ThreadViewMessage>>,
+  found: AsyncResult.AsyncResult<
+    { readonly matches: ReadonlyArray<ThreadFindMatch> },
+    unknown
+  >
 ) => {
   const derived = derive(
     detail,
@@ -1556,8 +1747,14 @@ const transcriptBody = (
         model.findQuery
       )
     : [];
+  const earlier = model.findOpen ? earlierFound(found, Option.some(value)) : [];
+  const shownIndex = shownFindIndex(
+    model.findIndex,
+    earlier.length,
+    matches.length
+  );
   const activeMatch = Option.map(
-    Option.fromUndefinedOr(matches[model.findIndex]),
+    Option.fromUndefinedOr(matches[shownIndex - earlier.length]),
     (match) => match.rowKey
   );
   const context = rowContext(
@@ -1574,25 +1771,55 @@ const transcriptBody = (
 
   return h.div.class("relative flex min-h-0 flex-1 flex-col").children(
     hasEarlier(value) &&
-      h.div.class("flex justify-center py-(--space-2)").children(
-        Button(
-          h,
-          {
-            ...buttonDefaults<ThreadViewMessage>(),
-            variant: "ghost",
-            size: "small",
-            isBusy: h.isRunning(LoadEarlierTranscript),
-            onPress: Option.some(ThreadViewMessage.ClickedLoadEarlier()),
-          },
-          ["Load earlier"]
+      h.div
+        .class(
+          "flex items-center justify-center gap-(--space-2) py-(--space-2)"
         )
-      ),
+        .children(
+          Button(
+            h,
+            {
+              ...buttonDefaults<ThreadViewMessage>(),
+              variant: "ghost",
+              size: "small",
+              isBusy:
+                h.isRunning(LoadEarlierTranscript) ||
+                h.isRunning(LoadTranscriptThrough),
+              onPress: Option.some(ThreadViewMessage.ClickedLoadEarlier()),
+            },
+            ["Load earlier"]
+          ),
+          model.history.phase === "paused" &&
+            h.span
+              .attr("data-slot", "history-retry")
+              .class(
+                "inline-flex items-center gap-(--space-1) text-ink-3",
+                TYPE.small
+              )
+              .children(
+                "Earlier messages did not load.",
+                Button(
+                  h,
+                  {
+                    ...buttonDefaults<ThreadViewMessage>(),
+                    variant: "ghost",
+                    size: "small",
+                    isBusy: h.isRunning(LoadEarlierTranscript),
+                    onPress: Option.some(
+                      ThreadViewMessage.ClickedLoadEarlier()
+                    ),
+                  },
+                  ["Retry"]
+                )
+              )
+        ),
     model.findOpen &&
       findBar(h, {
         listId: model.list.id,
         query: model.findQuery,
-        index: model.findIndex,
-        total: matches.length,
+        index: shownIndex,
+        total: earlier.length + matches.length,
+        searching: AsyncResult.isWaiting(found),
         focusToken: model.findFocus,
         onChange: (query) => ThreadViewMessage.ChangedFind({ query }),
         onStep: (step) => ThreadViewMessage.SteppedFind({ step }),
@@ -1760,7 +1987,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     confirmingArchive: false,
     confirmingDelete: false,
     renaming: Option.none(),
-    autoLoadedAt: -1,
+    findJump: Option.none(),
+    history: historyLoadInit,
     panelShown: props.panel,
     panelMaximised: false,
     lastVisitMs: Option.none(),
@@ -1788,12 +2016,16 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     FailedVisibility: ($, { reason }) =>
       $.evolve({ error: Option.some(reason) }),
     ClickedLoadEarlier: ($) =>
-      $.run(
+      $.evolve({ history: askedHistory($.model.history) }).run(
         LoadEarlierTranscript.make({
           brainId: $.props.brainId,
           threadId: $.props.threadId,
-        })
+        }).pipe(
+          Command.map((outcome) => ThreadViewMessage.LoadedEarlier({ outcome }))
+        )
       ),
+    LoadedEarlier: ($, { outcome }) =>
+      $.evolve({ history: loadedHistory($.model.history, outcome) }),
     AskedRefresh: ($) => $.evolve({ confirmingRefresh: true }),
     CancelledRefresh: ($) => $.evolve({ confirmingRefresh: false }),
     ConfirmedRefresh: handleConfirmedRefresh,
@@ -1934,7 +2166,13 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     ChangedFind: handleChangedFind,
     SteppedFind: handleSteppedFind,
     ClosedFind: ($) =>
-      $.evolve({ findOpen: false, findQuery: "", findIndex: 0 }),
+      $.evolve({
+        findOpen: false,
+        findQuery: "",
+        findIndex: 0,
+        findJump: Option.none(),
+      }),
+    LoadedThrough: handleLoadedThrough,
     ChangedMenu: ($, { open }) => $.evolve({ menuOpen: open }),
     PickedMenu: handlePickedMenu,
     ClosedArchive: ($) => $.evolve({ confirmingArchive: false }),
@@ -2121,7 +2359,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                     rewind: { kind: "forkAfter", entryId },
                   }),
               })
-            : Option.none()
+            : Option.none(),
+          h.queries.find
         ),
     });
 

@@ -349,7 +349,7 @@ describe(TranscriptQuery, () => {
 
           attic.history.push(windowOf(0, 5, [itemAt(0), itemAt(1), itemAt(2)]));
 
-          assert.isTrue(yield* paging.loadEarlier(KEY));
+          assert.strictEqual(yield* paging.loadEarlier(KEY), "loaded");
 
           const paged = yield* awaitState(
             states,

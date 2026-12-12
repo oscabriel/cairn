@@ -12,6 +12,7 @@ import {
   ComposerEvents,
   ComposerNoDeps,
 } from "../src/features/thread/Composer.ts";
+import { historyLoadInit } from "../src/features/thread/HistoryAutoLoad.ts";
 import {
   PanelRequest,
   PanelTab,
@@ -214,7 +215,8 @@ const MODEL: ThreadViewModel = {
   confirmingArchive: false,
   confirmingDelete: false,
   renaming: Option.none(),
-  autoLoadedAt: -1,
+  findJump: Option.none(),
+  history: historyLoadInit,
   panelShown: "none",
   panelMaximised: false,
   lastVisitMs: Option.none(),

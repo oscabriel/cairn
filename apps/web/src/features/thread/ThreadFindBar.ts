@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Dismissal } from "effect/ui/kit";
@@ -11,6 +11,7 @@ import {
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
+import type { ThreadFindMatch } from "../../queries/BrainHttp.ts";
 import { PROBE } from "../../timeline/list/Place.ts";
 
 export const FIND_HIGHLIGHT = "thread-find";
@@ -211,11 +212,92 @@ export const FocusInput = Mount.make(
     ).pipe(Effect.as(Component.noop))
 );
 
+export const FindJump = Schema.Struct({
+  entryId: Schema.Finite,
+  offset: Schema.Finite,
+});
+
+export type FindJump = typeof FindJump.Type;
+
+export const earlierMatchesOf = (
+  found: Option.Option<ReadonlyArray<ThreadFindMatch>>,
+  entriesOffset: number
+): ReadonlyArray<ThreadFindMatch> =>
+  Option.match(found, {
+    onNone: () => [],
+    onSome: (matches) =>
+      matches.filter((match) => match.offset < entriesOffset),
+  });
+
+export const shownFindIndex = (
+  findIndex: number,
+  earlier: number,
+  loaded: number
+): number => {
+  const total = earlier + loaded;
+
+  return total === 0
+    ? 0
+    : Math.min(total - 1, Math.max(0, findIndex + earlier));
+};
+
+export type FindStep =
+  | { readonly _tag: "None" }
+  | { readonly _tag: "Loaded"; readonly index: number }
+  | {
+      readonly _tag: "Earlier";
+      readonly findIndex: number;
+      readonly jump: FindJump;
+    };
+
+export const findStepOf = (
+  findIndex: number,
+  step: number,
+  earlier: ReadonlyArray<ThreadFindMatch>,
+  loaded: number
+): FindStep => {
+  const total = earlier.length + loaded;
+
+  if (total === 0) {
+    return { _tag: "None" };
+  }
+
+  const shown = shownFindIndex(findIndex, earlier.length, loaded);
+  const next = (shown + step + total * 2) % total;
+  const target = earlier[next];
+
+  return target === undefined
+    ? { _tag: "Loaded", index: next - earlier.length }
+    : {
+        _tag: "Earlier",
+        findIndex: next - earlier.length,
+        jump: { entryId: target.entryId, offset: target.offset },
+      };
+};
+
+export const jumpIndexOf = (
+  entryIds: ReadonlyArray<Option.Option<number>>,
+  jump: FindJump
+): number => {
+  const exact = entryIds.findIndex((id) => Option.contains(id, jump.entryId));
+
+  if (exact !== -1) {
+    return exact;
+  }
+
+  const after = entryIds.findIndex((id) =>
+    Option.exists(id, (held) => held >= jump.entryId)
+  );
+
+  return Math.max(0, after);
+};
+
 export interface FindBarInput<Msg> {
   readonly listId: string;
   readonly query: string;
   readonly index: number;
   readonly total: number;
+  readonly searching: boolean;
   readonly focusToken: number;
   readonly onChange: (query: string) => Msg;
   readonly onStep: (step: number) => Msg;
@@ -241,9 +323,18 @@ const findButton = <Msg>(
     .on("click", message)
     .children(Icon(h, icon, "small"));
 
-export const findCountLabel = (index: number, total: number, query: string) => {
+export const findCountLabel = (
+  index: number,
+  total: number,
+  query: string,
+  searching: boolean
+) => {
   if (query.trim() === "") {
     return "";
+  }
+
+  if (total === 0 && searching) {
+    return "Searching";
   }
 
   return total === 0
@@ -296,7 +387,9 @@ export const findBar = <Msg>(h: Html.H<Msg>, input: FindBarInput<Msg>) =>
       h.span
         .attrs({ role: "status", "aria-live": "polite" })
         .class("min-w-16 text-end text-ink-3 tabular-nums", TYPE.small)
-        .children(findCountLabel(input.index, input.total, input.query)),
+        .children(
+          findCountLabel(input.index, input.total, input.query, input.searching)
+        ),
       findButton(
         h,
         "Previous match",

@@ -108,6 +108,7 @@ export const BrainOperation = Schema.Literals([
   "unsubscribePush",
   "submitTurn",
   "fetchTranscriptHistory",
+  "findInThread",
   "fetchTranscriptImage",
   "fetchProjectFavicon",
   "createUploadUrl",
@@ -321,6 +322,25 @@ export const filePath = (
 ): string =>
   `${threadPath(threadId, `files/${action}`)}?path=${encodeURIComponent(path)}`;
 
+export const ThreadFindMatch = Schema.Struct({
+  offset: Schema.Int,
+  entryId: Schema.Int,
+  count: Schema.Int,
+});
+
+export type ThreadFindMatch = typeof ThreadFindMatch.Type;
+
+export const ThreadFindResult = Schema.Struct({
+  total: Schema.Int,
+  matches: Schema.Array(ThreadFindMatch),
+  truncated: Schema.Boolean,
+});
+
+export type ThreadFindResult = typeof ThreadFindResult.Type;
+
+export const threadFindPath = (threadId: ThreadId, query: string): string =>
+  `${threadPath(threadId, "find")}?q=${encodeURIComponent(query)}`;
+
 export const pathSearchPath = (
   scope: CommandScope,
   query: string,
@@ -488,6 +508,11 @@ export class BrainHttp extends Context.Service<
       threadId: ThreadId,
       page: HistoryPage
     ): Effect.Effect<TranscriptWindow, BrainRequestFailed>;
+    findInThread(
+      target: BrainTarget,
+      threadId: ThreadId,
+      query: string
+    ): Effect.Effect<ThreadFindResult, BrainRequestFailed>;
     readFile(
       target: BrainTarget,
       threadId: ThreadId,
@@ -1086,6 +1111,15 @@ export class BrainHttp extends Context.Service<
               "fetchTranscriptHistory",
               historyRequest(target, threadId, page),
               TranscriptWindow
+            )
+        ),
+        findInThread: Effect.fn("BrainHttp.findInThread")(
+          (target, threadId, query) =>
+            get(
+              "findInThread",
+              target,
+              threadFindPath(threadId, query),
+              ThreadFindResult
             )
         ),
         slowRequests: SubscriptionRef.changes(slow),

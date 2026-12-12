@@ -26,6 +26,12 @@ import {
   TranscriptWindow,
 } from "@cairn/harness/transcript/TranscriptProjection";
 import {
+  FIND_MATCH_LIMIT,
+  searchTranscript,
+  ThreadFindResult,
+} from "@cairn/harness/transcript/TranscriptSearch";
+import { TranscriptSource } from "@cairn/harness/transcript/TranscriptSource";
+import {
   TranscriptEvent,
   TranscriptStream,
 } from "@cairn/harness/transcript/TranscriptStream";
@@ -75,7 +81,7 @@ export const HISTORY_DEFAULT_LIMIT = 50;
 export const HISTORY_MAX_LIMIT = 200;
 
 export const THREAD_ROUTE =
-  /^\/api\/threads\/(?<threadId>[^/]+)\/(?<action>history|transcript|messages|commands)$/u;
+  /^\/api\/threads\/(?<threadId>[^/]+)\/(?<action>history|find|transcript|messages|commands)$/u;
 
 export const OPENING_RETRY_SPACING = Duration.millis(100);
 
@@ -183,6 +189,8 @@ const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const encodeWindow = Schema.encodeEffect(TranscriptWindow);
 
 const encodeCommands = Schema.encodeSync(SlashCommandList);
+
+const encodeFound = Schema.encodeSync(ThreadFindResult);
 
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(TranscriptEvent));
 
@@ -332,6 +340,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const access = yield* DomainAccess;
   const pi = yield* PiHarness;
   const transcripts = yield* TranscriptStream;
+  const source = yield* TranscriptSource;
   const random = yield* SecureRandom.SecureRandom;
   const heartbeatEvery = yield* HeartbeatInterval;
   const queueRoutes = yield* makeQueueRoutes;
@@ -421,6 +430,45 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
           Effect.catchCause((cause) =>
             Effect.logWarning("could not read a transcript", cause).pipe(
               Effect.as(refuse(500, "transcript_failed"))
+            )
+          )
+        )
+      );
+    });
+
+  const find = (request: Request, threadId: ThreadId): RouteEffect =>
+    Effect.gen(function* () {
+      const actor = yield* actorOf(gate, request, "any");
+
+      if (Result.isFailure(actor)) {
+        return actor.failure;
+      }
+
+      const query = Option.getOrElse(queryOf(request, "q"), () => "");
+      const limit = Math.min(
+        FIND_MATCH_LIMIT,
+        Math.max(
+          1,
+          Option.getOrElse(
+            Option.flatMap(queryOf(request, "limit"), nonNegativeInt),
+            () => FIND_MATCH_LIMIT
+          )
+        )
+      );
+
+      return yield* guardThread(actor.success, threadId, () =>
+        Effect.gen(function* () {
+          const conversationId = yield* pi.conversationOf(threadId);
+          const entries = yield* source.activeEntries(conversationId);
+
+          return json(encodeFound(searchTranscript(entries, query, limit)));
+        }).pipe(
+          Effect.catchTag("ThreadNotOpen", () =>
+            Effect.succeed(json({ total: 0, matches: [], truncated: false }))
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not search a transcript", cause).pipe(
+              Effect.as(refuse(500, "find_failed"))
             )
           )
         )
@@ -902,6 +950,16 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
     );
   };
 
+  const reads: ReadonlyMap<
+    string,
+    (request: Request, threadId: ThreadId) => RouteEffect
+  > = new Map([
+    ["history", history],
+    ["find", find],
+    ["commands", commands],
+    ["transcript", stream],
+  ]);
+
   const handle: Route = (request, path) => {
     const imaged = Option.orElse(
       Option.orElse(imageRoute(request, path), () =>
@@ -937,16 +995,10 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       return Option.none();
     }
 
-    if (action === "history" && request.method === "GET") {
-      return Option.some(history(request, threadId.value));
-    }
+    const read = request.method === "GET" ? reads.get(action) : undefined;
 
-    if (action === "commands" && request.method === "GET") {
-      return Option.some(commands(request, threadId.value));
-    }
-
-    if (action === "transcript" && request.method === "GET") {
-      return Option.some(stream(request, threadId.value));
+    if (read !== undefined) {
+      return Option.some(read(request, threadId.value));
     }
 
     return action === "messages" && request.method === "POST"

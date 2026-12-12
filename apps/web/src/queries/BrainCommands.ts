@@ -29,6 +29,7 @@ import {
   QueueChanged,
   QueueCleared,
   QueueItemChange,
+  ThreadFindResult,
 } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
 import {
@@ -59,7 +60,7 @@ import {
   isLive,
 } from "./ConnectionSupervisor.ts";
 import type { BrainConnection } from "./ConnectionSupervisor.ts";
-import { TranscriptPaging } from "./TranscriptPaging.ts";
+import { PageOutcome, TranscriptPaging } from "./TranscriptPaging.ts";
 
 export const LinkProblem = Schema.Literals([
   "not_a_brain_address",
@@ -749,13 +750,52 @@ export class ClearQueue extends Command.Service<ClearQueue>()(
 
 export class LoadEarlierTranscript extends Command.Service<LoadEarlierTranscript>()(
   "cairn/web/LoadEarlierTranscript",
-  { args: { brainId: BrainId, threadId: ThreadId } }
+  { args: { brainId: BrainId, threadId: ThreadId }, success: PageOutcome }
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const paging = yield* TranscriptPaging;
 
       return (key) => paging.loadEarlier(key);
+    })
+  );
+}
+
+export class LoadTranscriptThrough extends Command.Service<LoadTranscriptThrough>()(
+  "cairn/web/LoadTranscriptThrough",
+  {
+    args: { brainId: BrainId, threadId: ThreadId, offset: Schema.Finite },
+    success: PageOutcome,
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const paging = yield* TranscriptPaging;
+
+      return ({ brainId, offset, threadId }) =>
+        paging.loadThrough({ brainId, threadId }, offset);
+    })
+  );
+}
+
+export class ThreadFindQuery extends Query.Service<ThreadFindQuery>()(
+  "cairn/web/ThreadFindQuery",
+  {
+    args: { brainId: BrainId, threadId: ThreadId, text: Schema.String },
+    success: ThreadFindResult,
+    error: BrainCallFailed,
+    staleTime: "10 seconds",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, text, threadId }) =>
+        withTarget(access, brainId, (target) =>
+          http.findInThread(target, threadId, text)
+        );
     })
   );
 }

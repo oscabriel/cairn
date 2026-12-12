@@ -2,6 +2,7 @@ import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import {
   Cause,
   Clock,
+  Deferred,
   Duration,
   Effect,
   Exit,
@@ -9,6 +10,7 @@ import {
   Option,
   Queue,
   Ref,
+  Result,
   Schema,
   Stream,
 } from "effect";
@@ -272,27 +274,59 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
       const wake = yield* ConnectionWake;
       const cache = yield* ThreadCache;
 
-      const earlierOf = Effect.fnUntraced(function* (
-        target: BrainTarget,
-        state: TranscriptState
-      ) {
-        if (!hasEarlier(state)) {
-          return state;
-        }
-
-        return yield* http
+      const pageBefore = (target: BrainTarget, state: TranscriptState) =>
+        http
           .fetchTranscriptHistory(target, state.threadId, {
             beforeOffset: Option.some(state.entriesOffset),
             limit: Option.some(HISTORY_PAGE_LIMIT),
           })
-          .pipe(
-            Effect.map((window) => applyEarlier(state, window)),
-            Effect.catchTag("BrainRequestFailed", (failed) =>
-              Effect.logWarning(
-                `TranscriptQuery: loading earlier entries failed (${failed.reason}); the transcript keeps what it holds`
-              ).pipe(Effect.as(state))
-            )
-          );
+          .pipe(Effect.map((window) => applyEarlier(state, window)));
+
+      const earlierThrough = Effect.fnUntraced(function* (
+        target: BrainTarget,
+        state: TranscriptState,
+        through: Option.Option<number>
+      ) {
+        let current = state;
+
+        do {
+          const before = current.entriesOffset;
+          const next = yield* Effect.result(pageBefore(target, current));
+
+          if (Result.isFailure(next)) {
+            yield* Effect.logWarning(
+              `TranscriptQuery: loading earlier entries failed (${next.failure.reason}); the transcript keeps what it holds`
+            );
+
+            return [state, "failed"] as const;
+          }
+
+          current = next.success;
+
+          if (current.entriesOffset >= before) {
+            break;
+          }
+        } while (
+          hasEarlier(current) &&
+          Option.exists(through, (offset) => current.entriesOffset > offset)
+        );
+
+        return [current, "loaded"] as const;
+      });
+
+      const earlierOf = Effect.fnUntraced(function* (
+        target: BrainTarget,
+        state: TranscriptState,
+        through: Option.Option<number>
+      ) {
+        if (
+          !hasEarlier(state) ||
+          Option.exists(through, (offset) => state.entriesOffset <= offset)
+        ) {
+          return [state, "nothing"] as const;
+        }
+
+        return yield* earlierThrough(target, state, through);
       });
 
       const step = (target: BrainTarget, synced: Ref.Ref<boolean>) =>
@@ -301,7 +335,13 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
           signal: TranscriptSignal
         ) {
           if (signal._tag === "LoadEarlier") {
-            const next = yield* earlierOf(target, state);
+            const [next, outcome] = yield* earlierOf(
+              target,
+              state,
+              signal.through
+            );
+
+            yield* Deferred.succeed(signal.outcome, outcome);
 
             return [next, next === state ? [] : [next]] as const;
           }

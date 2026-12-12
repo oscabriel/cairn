@@ -35,6 +35,7 @@ import {
   LinkExecutor,
   LinkPeer,
   LoadEarlierTranscript,
+  LoadTranscriptThrough,
   PairBrain,
   ProbeBrain,
   ProviderMethodsQuery,
@@ -44,6 +45,7 @@ import {
   SlashCommandsQuery,
   SubmitTurn,
   SubscribePush,
+  ThreadFindQuery,
   VerifyDraftAttachments,
 } from "./queries/BrainCommands.ts";
 import { ChangesQuery, FilePatchQuery } from "./queries/ChangesQueries.ts";
@@ -104,6 +106,8 @@ export const appCommands = Layer.mergeAll(
   ClearQueue.layer,
   StopBackgroundCommand.layer,
   LoadEarlierTranscript.layer,
+  LoadTranscriptThrough.layer,
+  ThreadFindQuery.layer,
   PrefetchThread.layer,
   ProviderMethodsQuery.layer,
   ExecutorStatusQuery.layer,

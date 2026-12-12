@@ -18,7 +18,9 @@ import type { AttachmentId } from "./Ids.ts";
 import {
   ApprovalId,
   BrainId,
+  CriterionId,
   DeviceId,
+  JudgeRunId,
   ProjectId,
   RunId,
   ThreadId,
@@ -32,6 +34,7 @@ import {
   BriefText,
   Budget,
   BudgetLine,
+  CriterionSpec,
   DisplayText,
   DoneWhenCommand,
   ModelSpec,
@@ -50,6 +53,7 @@ import {
   ThreadRole,
   Title,
   TrimmedNonEmptyString,
+  Verdict,
   Workspace,
 } from "./Types.ts";
 
@@ -335,6 +339,13 @@ export const HarnessNote = Schema.Union([
     tail: DisplayText,
     truncated: Schema.Boolean,
   }),
+  Schema.TaggedStruct("Verdict", {
+    judgeRunId: JudgeRunId,
+    criterionId: CriterionId,
+    criterion: DisplayText,
+    verdict: Verdict,
+    recorded: Schema.Boolean,
+  }),
 ]);
 
 export type HarnessNote = typeof HarnessNote.Type;
@@ -592,3 +603,19 @@ export class TitlePort extends Context.Service<
     generate(request: TitleRequest): Effect.Effect<Option.Option<Title>>;
   }
 >()("cairn/domain/Ports/TitlePort") {}
+
+export const JudgeRequest = Schema.Struct({
+  threadId: ThreadId,
+  judgeRunId: JudgeRunId,
+  objective: DisplayText,
+  criterion: CriterionSpec,
+});
+
+export type JudgeRequest = typeof JudgeRequest.Type;
+
+export class JudgePort extends Context.Service<
+  JudgePort,
+  {
+    run(request: JudgeRequest): Effect.Effect<Verdict>;
+  }
+>()("cairn/domain/Ports/JudgePort") {}

@@ -69,6 +69,7 @@ import {
 import { CheckpointPortLive } from "./ports/CheckpointPortLive.ts";
 import { DoneWhenPortLive } from "./ports/DoneWhenPortLive.ts";
 import { DoneWhenRegistry } from "./ports/DoneWhenRegistry.ts";
+import { JudgePortLive, JudgeWorkLive } from "./ports/JudgePortLive.ts";
 import {
   PeerDelegationPortLive,
   PeerPlacements,
@@ -83,6 +84,7 @@ import { WorkspacePortLive } from "./ports/WorkspacePortLive.ts";
 import { ApprovalRequesterLive } from "./rim/ApprovalRequesterLive.ts";
 import { abortBridgeSessions, BridgeSessions } from "./rim/BridgeSessions.ts";
 import { CommitFeed } from "./rim/CommitFeedRim.ts";
+import { GoalChecksLive } from "./rim/GoalChecksLive.ts";
 import { GoalOperationsLive } from "./rim/GoalOperationsLive.ts";
 import { HarnessAccess } from "./rim/HarnessAccess.ts";
 import { HtmlRenderRegistrarLive } from "./rim/HtmlRenderRegistrarLive.ts";
@@ -295,7 +297,9 @@ const harnessLayer = (options: BrainServerOptions) => {
     subagents,
     ScheduleTools.layerNoDeps.pipe(Layer.provide(ScheduleOperationsLive)),
     SecretTools.layerNoDeps.pipe(Layer.provide(SecretFilesLive)),
-    GoalTools.layerNoDeps.pipe(Layer.provide(goals))
+    GoalTools.layerNoDeps.pipe(
+      Layer.provide(Layer.merge(goals, GoalChecksLive))
+    )
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const agentDir = Layer.succeed(AgentDir, options.agentDir);
@@ -328,7 +332,10 @@ const portsLayer = Layer.mergeAll(
   BridgeStopPortLive,
   PushPortLive,
   PeerModelCatalogLive,
-  TitlePortLive
+  TitlePortLive,
+  JudgePortLive.pipe(
+    Layer.provide(JudgeWorkLive.pipe(Layer.provide(ThreadFolders.layer)))
+  )
 ).pipe(
   Layer.provideMerge(
     Layer.mergeAll(

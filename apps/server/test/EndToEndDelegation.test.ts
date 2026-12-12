@@ -92,6 +92,7 @@ const CODEMODE_TOOL = "codemode";
 const DELEGATING_NAMES = [
   "ask_user",
   "delete_scheduled_task",
+  "goal_check",
   "list_scheduled_tasks",
   "models",
   "propose_goal",

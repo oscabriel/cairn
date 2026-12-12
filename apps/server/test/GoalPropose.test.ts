@@ -107,7 +107,7 @@ const ACCEPTED_TEXT = [
   "- tests (the user): The test suite passes.",
   "- notes (a model judge on faux/faux-2): The release notes name every change.",
   "- build (the command pnpm build): The build passes.",
-  "Work toward it. A criterion is met only when its judge records a verdict: the user marks the ones they judge on the goal panel, so tell them when one is ready to check.",
+  "Work toward it. A criterion is met only when its judge records a verdict: call goal_check when the work is ready for its model and command judges, and tell the user when one they judge is ready to mark on the goal panel.",
 ].join("\n");
 
 const judgedOn = (model: Option.Option<string>) => ({

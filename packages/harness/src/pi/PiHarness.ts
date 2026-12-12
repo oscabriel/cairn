@@ -118,6 +118,7 @@ import {
   stopBackgroundCommand,
 } from "../tools/BackgroundCommands.ts";
 import type { BackgroundStopOutcome } from "../tools/BackgroundCommands.ts";
+import { verdictNoteText } from "../tools/GoalTools.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
 import {
@@ -478,6 +479,10 @@ export const noteText = (note: HarnessNote): string => {
 
   if (note._tag === "CommandEnded") {
     return commandEndedText(note);
+  }
+
+  if (note._tag === "Verdict") {
+    return verdictNoteText(note);
   }
 
   return `Cairn note: ${JSON.stringify(encodeNote(note))}`;
@@ -1130,6 +1135,35 @@ export const runOutcomeOf = (
     result,
     resultMissing: resultOwed && Option.isNone(result),
   };
+};
+
+export const latestSummaryOf = (
+  entries: ReadonlyArray<EntryRecord>
+): Option.Option<SettlementSummary> => {
+  for (const entry of entries.toReversed()) {
+    const report = reportOf(entry);
+
+    if (Option.isSome(report)) {
+      return Option.some(
+        summaryOf(
+          reportText(report.value),
+          "report",
+          Option.some(report.value.status)
+        )
+      );
+    }
+
+    const text = Option.map(assistantOf(entry), textOf).pipe(
+      Option.map((found) => found.trim()),
+      Option.filter((found) => found.length > 0)
+    );
+
+    if (Option.isSome(text)) {
+      return Option.some(summaryOf(text.value, "last_message", Option.none()));
+    }
+  }
+
+  return Option.none();
 };
 
 type GenerationRecord = Awaited<ReturnType<Harness["getTask"]>>;

@@ -1,5 +1,9 @@
 import { ApprovalId, CriterionId, ThreadId } from "@cairn/domain/Ids";
-import { PROPOSE_GOAL_TOOL } from "@cairn/domain/SubagentTools";
+import type { HarnessNote } from "@cairn/domain/Ports";
+import {
+  GOAL_CHECK_TOOL,
+  PROPOSE_GOAL_TOOL,
+} from "@cairn/domain/SubagentTools";
 import { CriterionSpec, DisplayText, ModelSpec } from "@cairn/domain/Types";
 import type { Judge, ThreadRole } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
@@ -152,7 +156,7 @@ export class GoalProposalRefused extends Schema.TaggedError<GoalProposalRefused>
 export class GoalsUnavailable extends Schema.TaggedError<GoalsUnavailable>()(
   "GoalsUnavailable",
   {
-    operation: Schema.Literals(["propose"]),
+    operation: Schema.Literals(["propose", "check"]),
     cause: Schema.Defect(),
   }
 ) {}
@@ -165,6 +169,65 @@ export class GoalOperations extends Context.Service<
     ): Effect.Effect<void, GoalProposalRefused | GoalsUnavailable>;
   }
 >()("cairn/harness/tools/GoalTools/GoalOperations") {}
+
+export const GoalCheckArgs = Schema.Struct({
+  criteria: Schema.optionalKey(
+    Schema.Array(
+      trimmed(CriterionId, "A criterion's id, as the goal names it.")
+    )
+      .check(Schema.isMinLength(1), Schema.isMaxLength(GOAL_MAX_CRITERIA))
+      .annotate({
+        description:
+          "The criteria to check, by id. Leave it out to check every criterion a model judge or a command decides.",
+      })
+  ),
+});
+
+export type GoalCheckArgs = typeof GoalCheckArgs.Type;
+
+export const GoalCheckRequest = Schema.Struct({
+  threadId: ThreadId,
+  taskId: Schema.Int,
+  criteria: Schema.Array(CriterionId),
+});
+
+export type GoalCheckRequest = typeof GoalCheckRequest.Type;
+
+export const CriterionCheckStatus = Schema.Literals([
+  "queued",
+  "already_queued",
+  "user",
+]);
+
+export type CriterionCheckStatus = typeof CriterionCheckStatus.Type;
+
+export const CriterionCheck = Schema.Struct({
+  criterion: CriterionSpec,
+  status: CriterionCheckStatus,
+});
+
+export type CriterionCheck = typeof CriterionCheck.Type;
+
+export class GoalCheckRefused extends Schema.TaggedError<GoalCheckRefused>()(
+  "GoalCheckRefused",
+  {
+    reason: Schema.Literals(["no_goal", "unknown_criteria"]),
+    unknown: Schema.Array(CriterionId),
+    known: Schema.Array(CriterionId),
+  }
+) {}
+
+export class GoalChecks extends Context.Service<
+  GoalChecks,
+  {
+    check(
+      request: GoalCheckRequest
+    ): Effect.Effect<
+      ReadonlyArray<CriterionCheck>,
+      GoalCheckRefused | GoalsUnavailable
+    >;
+  }
+>()("cairn/harness/tools/GoalTools/GoalChecks") {}
 
 export const GoalOutcome = Schema.Literals([
   "accepted",
@@ -192,19 +255,46 @@ const ROLE_NAMES: Readonly<Record<ThreadRole, string>> = {
   judge: "a judge",
 };
 
-export const GOAL_UNBOUND_TEXT = `${PROPOSE_GOAL_TOOL} works only in a Cairn thread, and this conversation is not bound to one, so nothing was proposed.`;
+interface GoalToolWords {
+  readonly tool: string;
+  readonly nothing: string;
+}
 
-export const GOAL_NO_ROLE_TEXT = `${PROPOSE_GOAL_TOOL} needs to know this thread's role, and this conversation does not record one, so nothing was proposed.`;
+const PROPOSE_WORDS: GoalToolWords = {
+  tool: PROPOSE_GOAL_TOOL,
+  nothing: "nothing was proposed",
+};
 
-export const GOAL_REFUSED_ROLE_TEXT = (role: ThreadRole): string => {
+const CHECK_WORDS: GoalToolWords = {
+  tool: GOAL_CHECK_TOOL,
+  nothing: "nothing was checked",
+};
+
+const unboundText = (words: GoalToolWords): string =>
+  `${words.tool} works only in a Cairn thread, and this conversation is not bound to one, so ${words.nothing}.`;
+
+const noRoleText = (words: GoalToolWords): string =>
+  `${words.tool} needs to know this thread's role, and this conversation does not record one, so ${words.nothing}.`;
+
+const refusedRoleText = (words: GoalToolWords, role: ThreadRole): string => {
   if (role === "judge") {
-    return `${PROPOSE_GOAL_TOOL} is not available to a judge, so nothing was proposed.`;
+    return `${words.tool} is not available to a judge, so ${words.nothing}.`;
   }
 
   return role === "scratch"
-    ? `${PROPOSE_GOAL_TOOL} is for project threads: a goal belongs to a project's project thread, and this is a scratch thread, so nothing was proposed. Tell the user to set the goal from a project.`
-    : `${PROPOSE_GOAL_TOOL} is for project threads: a goal belongs to the project thread the user talks to, and this thread is ${ROLE_NAMES[role]}, so nothing was proposed. Report your result instead; your parent accepts it.`;
+    ? `${words.tool} is for project threads: a goal belongs to a project's project thread, and this is a scratch thread, so ${words.nothing}. Tell the user to set the goal from a project.`
+    : `${words.tool} is for project threads: a goal belongs to the project thread the user talks to, and this thread is ${ROLE_NAMES[role]}, so ${words.nothing}. Report your result instead; your parent accepts it.`;
 };
+
+export const GOAL_UNBOUND_TEXT = unboundText(PROPOSE_WORDS);
+
+export const GOAL_NO_ROLE_TEXT = noRoleText(PROPOSE_WORDS);
+
+export const GOAL_REFUSED_ROLE_TEXT = (role: ThreadRole): string =>
+  refusedRoleText(PROPOSE_WORDS, role);
+
+export const GOAL_CHECK_REFUSED_ROLE_TEXT = (role: ThreadRole): string =>
+  refusedRoleText(CHECK_WORDS, role);
 
 const argvText = (argv: ReadonlyArray<string>): string =>
   argv
@@ -241,7 +331,7 @@ export const GOAL_ACCEPTED_TEXT = (
   [
     `The user accepted the goal "${objective}". It is now this thread's goal, with ${String(criteria.length)} criteri${criteria.length === 1 ? "on" : "a"}:`,
     ...criteria.map((criterion) => `- ${criterionLine(criterion)}`),
-    "Work toward it. A criterion is met only when its judge records a verdict: the user marks the ones they judge on the goal panel, so tell them when one is ready to check.",
+    `Work toward it. A criterion is met only when its judge records a verdict: call ${GOAL_CHECK_TOOL} when the work is ready for its model and command judges, and tell the user when one they judge is ready to mark on the goal panel.`,
   ].join("\n");
 
 export const GOAL_DECLINED_TEXT = (note: Option.Option<string>): string =>
@@ -296,6 +386,97 @@ export const GOAL_FOREIGN_FIELDS_TEXT = (
 
 export const GOAL_NO_CRITERIA_TEXT =
   "criteria: a goal needs at least one criterion. Nothing was proposed.";
+
+export const GOAL_CHECK_DESCRIPTION = `Check this project thread's goal: Cairn runs the outside judge of each criterion a model judge or a command decides, a command in the thread's folder or a model judge on its own model, and records its verdict on the goal panel. Each run leaves a verdict note in this conversation when it ends, saying whether the criterion is met and why; the note does not wake you. Check when you believe the work meets a criterion, not after every change. Criteria the user judges are not checked: ask the user to mark them on the goal panel.`;
+
+export const GOAL_CHECK_NO_GOAL_TEXT = `This thread has no goal, so nothing was checked. Propose one with ${PROPOSE_GOAL_TOOL} first.`;
+
+export const GOAL_CHECK_UNKNOWN_TEXT = (
+  unknown: ReadonlyArray<string>,
+  known: ReadonlyArray<string>
+): string =>
+  `criteria: the goal has no criterion ${unknown.join(", ")}. Its criteria are ${known.join(", ")}. Nothing was checked.`;
+
+const GOAL_CHECK_UNAVAILABLE_TEXT =
+  "Cairn could not queue the goal's judges, so nothing was checked. Tell the user.";
+
+const idList = (checks: ReadonlyArray<CriterionCheck>): string =>
+  checks.map((check) => check.criterion.id).join(", ");
+
+export const goalCheckText = (
+  checks: ReadonlyArray<CriterionCheck>
+): string => {
+  const queued = checks.filter((check) => check.status === "queued");
+  const pending = checks.filter((check) => check.status === "already_queued");
+  const user = checks.filter((check) => check.status === "user");
+
+  return [
+    ...(queued.length === 0
+      ? ["No judge run was queued."]
+      : [
+          [
+            `Queued ${String(queued.length)} judge run${queued.length === 1 ? "" : "s"}:`,
+            ...queued.map((check) => `- ${criterionLine(check.criterion)}`),
+          ].join("\n"),
+          "Each leaves a verdict note in this conversation when it ends, and only that verdict sets the criterion met or not met. The note does not wake this thread: go on with your work, or end your turn and tell the user the goal is being checked.",
+        ]),
+    ...(pending.length === 0
+      ? []
+      : [
+          `Already being judged, so not queued again: ${idList(pending)}. Its verdict note is still to come.`,
+        ]),
+    ...(user.length === 0
+      ? []
+      : [
+          `Judged by the user, so not queued: ${idList(user)}. Tell the user when ${user.length === 1 ? "it is" : "they are"} ready to mark on the goal panel.`,
+        ]),
+  ].join("\n\n");
+};
+
+const VERDICT_TAIL_CHARS = 1500;
+
+type VerdictNote = Extract<HarnessNote, { readonly _tag: "Verdict" }>;
+
+const verdictJudgeLine = (note: VerdictNote): string => {
+  const { evidence, judge } = note.verdict;
+
+  if (judge === "command") {
+    return Option.match(evidence.exitCode, {
+      onNone: () => "Judge: its command, which gave no exit code.",
+      onSome: (code) => `Judge: its command, which exited ${String(code)}.`,
+    });
+  }
+
+  return judge === "model"
+    ? Option.match(evidence.model, {
+        onNone: () => "Judge: a model judge.",
+        onSome: (model) => `Judge: a model judge on ${model}.`,
+      })
+    : "Judge: the user.";
+};
+
+export const verdictNoteText = (note: VerdictNote): string => {
+  const said = note.verdict.ok ? "met" : "not met";
+  const head = `Cairn note: judge run ${note.judgeRunId} found criterion ${note.criterionId} ("${note.criterion}") ${said}.`;
+
+  return [
+    [
+      note.recorded
+        ? head
+        : `${head} Nothing was recorded: the goal changed or a later check replaced this run after it was queued. Call ${GOAL_CHECK_TOOL} again for the criterion as it stands.`,
+      verdictJudgeLine(note),
+    ].join("\n"),
+    ...Option.toArray(
+      Option.map(note.verdict.evidence.note, (text) => `Evidence: ${text}`)
+    ),
+    ...Option.toArray(
+      Option.map(
+        note.verdict.evidence.outputTail,
+        (tail) => `Output ends:\n${tail.slice(-VERDICT_TAIL_CHARS)}`
+      )
+    ),
+  ].join("\n\n");
+};
 
 const refusedText = (refused: GoalProposalRefused): string =>
   `${refused.message} Nothing was proposed.`;
@@ -407,19 +588,20 @@ export const goalProposalOf = (
 };
 
 const callerThreadOf = (
-  binding: ThreadBinding
+  binding: ThreadBinding,
+  words: GoalToolWords = PROPOSE_WORDS
 ): Result.Result<ThreadId, string> => {
   if (Option.isNone(binding.threadId)) {
-    return Result.fail(GOAL_UNBOUND_TEXT);
+    return Result.fail(unboundText(words));
   }
 
   if (Option.isNone(binding.role)) {
-    return Result.fail(GOAL_NO_ROLE_TEXT);
+    return Result.fail(noRoleText(words));
   }
 
   return binding.role.value === "project"
     ? Result.succeed(binding.threadId.value)
-    : Result.fail(GOAL_REFUSED_ROLE_TEXT(binding.role.value));
+    : Result.fail(refusedRoleText(words, binding.role.value));
 };
 
 const said = (
@@ -597,6 +779,83 @@ export const proposeGoalTool = (
   },
 });
 
+const decodeCheckArgs = toolArgumentsDecoder(GOAL_CHECK_TOOL, GoalCheckArgs);
+
+const checkRefusalText = (refused: GoalCheckRefused): string =>
+  refused.reason === "no_goal"
+    ? GOAL_CHECK_NO_GOAL_TEXT
+    : GOAL_CHECK_UNKNOWN_TEXT(refused.unknown, refused.known);
+
+const checked = async (
+  checks: GoalChecks["Service"],
+  runner: DurableRunner,
+  request: GoalCheckRequest,
+  context: ChordContext
+): Promise<Result.Result<string, string>> =>
+  await runner.run(
+    checks.check(request).pipe(
+      Effect.map((found) => Result.succeed(goalCheckText(found))),
+      Effect.catchTags({
+        GoalCheckRefused: (refused) =>
+          Effect.succeed(Result.fail(checkRefusalText(refused))),
+        GoalsUnavailable: () =>
+          Effect.succeed(Result.fail(GOAL_CHECK_UNAVAILABLE_TEXT)),
+      })
+    ),
+    context
+  );
+
+export const GOAL_CHECKED_MEMO = "cairn.goal.checked";
+
+export const goalCheckTool = (
+  checks: GoalChecks["Service"],
+  runner: DurableRunner
+): ToolRegistration => ({
+  name: GOAL_CHECK_TOOL,
+  description: GOAL_CHECK_DESCRIPTION,
+  parameters: toolParameters(GoalCheckArgs),
+  replay: "safe",
+  execute: async (args: unknown, api, context) => {
+    const binding = await readThreadBinding(api, api.conversationId, context);
+    const caller = callerThreadOf(binding, CHECK_WORDS);
+
+    if (Result.isFailure(caller)) {
+      return errorResult(caller.failure);
+    }
+
+    const decoded = decodeCheckArgs(args);
+
+    if (Result.isFailure(decoded)) {
+      return errorResult(decoded.failure.message);
+    }
+
+    const remembered = await api.memo<string>(GOAL_CHECKED_MEMO, context);
+
+    if (remembered !== undefined) {
+      return { output: [{ type: "text", text: remembered }] };
+    }
+
+    const outcome = await checked(
+      checks,
+      runner,
+      {
+        threadId: caller.success,
+        taskId: Number(api.taskId),
+        criteria: decoded.success.criteria ?? [],
+      },
+      context
+    );
+
+    if (Result.isFailure(outcome)) {
+      return errorResult(outcome.failure);
+    }
+
+    const text = await api.memo(GOAL_CHECKED_MEMO, outcome.success, context);
+
+    return { output: [{ type: "text", text }] };
+  },
+});
+
 export class GoalTools extends Context.Service<
   GoalTools,
   { readonly extension: Extension }
@@ -605,12 +864,16 @@ export class GoalTools extends Context.Service<
     GoalTools,
     Effect.gen(function* () {
       const operations = yield* GoalOperations;
+      const checks = yield* GoalChecks;
       const runner = yield* durableRunner;
 
       return GoalTools.of({
         extension: defineExtension({
           name: GOAL_TOOLS_EXTENSION,
-          tools: [proposeGoalTool(operations, runner)],
+          tools: [
+            proposeGoalTool(operations, runner),
+            goalCheckTool(checks, runner),
+          ],
         }),
       });
     })

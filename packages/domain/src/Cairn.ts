@@ -106,6 +106,12 @@ import {
   WorkflowBudgetGuardLive,
 } from "./policies/WorkflowBudgetGuard.ts";
 import {
+  JudgeRun,
+  JudgeRunLive,
+  JudgeRunOnQueued,
+  JudgeRunOnQueuedLive,
+} from "./sagas/JudgeRun.ts";
+import {
   LaunchThread,
   LaunchThreadLive,
   LaunchThreadOnLaunch,
@@ -240,8 +246,9 @@ export class Cairn extends Domain.Model("Cairn", {
     ArmLimitedRunResume,
     ScheduleLimitResume,
     ResumeLimitedRun,
+    JudgeRunOnQueued,
   ],
-  sagas: [LaunchThread, StartSubagent, SettleSubagent],
+  sagas: [LaunchThread, StartSubagent, SettleSubagent, JudgeRun],
 }) {}
 
 export const CairnHandlers = Layer.mergeAll(
@@ -251,6 +258,8 @@ export const CairnHandlers = Layer.mergeAll(
   StartSubagentOnLaunchLive,
   SettleSubagentLive,
   SettleSubagentOnRunSettledLive,
+  JudgeRunLive,
+  JudgeRunOnQueuedLive,
   DeliverApprovalSignalLive,
   ApplyModelChangeLive,
   ApplyPermissionsChangeLive,

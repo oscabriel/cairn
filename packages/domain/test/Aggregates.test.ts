@@ -246,6 +246,7 @@ import {
   C2,
   C3,
   CHILD,
+  CLOCK_START,
   commandJudge,
   criterion,
   goalCriteria,
@@ -2583,12 +2584,9 @@ describe(Goal, () => {
     "replaces a stuck judge run, and drops the verdict the replaced run sends late",
     () =>
       story(
-        Story.given(goal, goalBoundEvent),
-        Story.when(
-          new QueueJudgeRun({ threadId: T1, judgeRunId: J1, criterionId: C3 })
-        ),
-        committed(
+        Story.given(
           goal,
+          goalBoundEvent,
           new JudgeRunQueued({ judgeRunId: J1, criterionId: C3 })
         ),
         Story.when(
@@ -2600,7 +2598,24 @@ describe(Goal, () => {
         ),
         committed(
           goal,
-          new JudgeRunQueued({ judgeRunId: J2, criterionId: C3 })
+          new JudgeRunQueued({ judgeRunId: J2, criterionId: C3 }),
+          new VerdictRecorded({
+            criterionId: C3,
+            state: "not_met",
+            verdict: {
+              ok: false,
+              judge: "command",
+              judgeRunId: Option.some(J2),
+              evidence: {
+                exitCode: Option.some(1),
+                outputTail: Option.none(),
+                commit: Option.none(),
+                model: Option.none(),
+                note: Option.none(),
+              },
+              at: CLOCK_START,
+            },
+          })
         ),
         Story.state(goal, (state) => {
           expect(
@@ -2608,7 +2623,7 @@ describe(Goal, () => {
               state.judgeRuns.map((run) => [run.judgeRunId, run.status])
           ).toStrictEqual([
             [J1, "superseded"],
-            [J2, "queued"],
+            [J2, "recorded"],
           ]);
         }),
         Story.when(

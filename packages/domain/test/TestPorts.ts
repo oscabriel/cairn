@@ -25,13 +25,20 @@ import {
   Unauthenticated,
 } from "../src/Auth.ts";
 import { Cairn, CairnHandlers } from "../src/Cairn.ts";
-import type { AttachmentId, BrainId, RunId, ThreadId } from "../src/Ids.ts";
+import type {
+  AttachmentId,
+  BrainId,
+  CriterionId,
+  RunId,
+  ThreadId,
+} from "../src/Ids.ts";
 import {
   AttachmentCleanupPort,
   BridgeStopPort,
   CheckpointPort,
   DoneWhenPort,
   HarnessFailed,
+  JudgePort,
   ModelCatalogPort,
   NO_RUN_OUTCOME,
   PeerDelegationFailed,
@@ -51,6 +58,7 @@ import type {
   ConversationSpec,
   DoneWhenCheck,
   DoneWhenRequest,
+  JudgeRequest,
   ModelAvailability,
   ModelChoice,
   NoteDelivery,
@@ -69,6 +77,7 @@ import type {
   RunFailureClass,
   SubagentStopPolicy,
   Title,
+  Verdict,
 } from "../src/Types.ts";
 
 export type PortCall =
@@ -122,6 +131,7 @@ export type PortCall =
   | { readonly _tag: "RemoveAttachment"; readonly attachmentId: AttachmentId }
   | { readonly _tag: "Checkpoint"; readonly request: CheckpointRequest }
   | { readonly _tag: "Title"; readonly request: TitleRequest }
+  | { readonly _tag: "Judge"; readonly request: JudgeRequest }
   | { readonly _tag: "IdleCompactionAt"; readonly threadId: ThreadId }
   | { readonly _tag: "CompactIdle"; readonly threadId: ThreadId };
 
@@ -146,6 +156,7 @@ export interface PortScript {
   readonly failingCheckpoints: ReadonlyArray<ThreadId>;
   readonly checkpointFiles: ReadonlyArray<ChangedFile>;
   readonly titles: ReadonlyArray<readonly [ThreadId, Title]>;
+  readonly verdicts: ReadonlyArray<readonly [CriterionId, boolean]>;
   readonly idleCompactions: ReadonlyArray<
     readonly [ThreadId, Duration.Duration]
   >;
@@ -165,6 +176,7 @@ export const calmPorts: PortScript = {
   failingCheckpoints: [],
   checkpointFiles: [],
   titles: [],
+  verdicts: [],
   idleCompactions: [],
 };
 
@@ -180,6 +192,7 @@ export interface TestPorts {
     | AttachmentCleanupPort
     | CheckpointPort
     | TitlePort
+    | JudgePort
   >;
   readonly calls: () => ReadonlyArray<PortCall>;
   readonly callsOf: <Tag extends PortCallTag>(
@@ -208,6 +221,35 @@ export const fakeCommitOf = (threadId: ThreadId, turn: number): CommitId =>
       "c"
     )
   );
+
+const fakeVerdictOf = (
+  script: PortScript,
+  request: JudgeRequest,
+  at: DateTime.Utc
+): Verdict => {
+  const ok = Option.getOrElse(
+    lookup(script.verdicts, request.criterion.id),
+    () => false
+  );
+  const { judge } = request.criterion;
+
+  return {
+    ok,
+    judge: judge._tag,
+    judgeRunId: Option.some(request.judgeRunId),
+    evidence: {
+      exitCode:
+        judge._tag === "command"
+          ? Option.some(ok ? judge.expectExit : judge.expectExit + 1)
+          : Option.none(),
+      outputTail: Option.none(),
+      commit: Option.none(),
+      model: judge._tag === "model" ? judge.spec : Option.none(),
+      note: Option.none(),
+    },
+    at,
+  };
+};
 
 const fakeCheckpointOf = (
   script: PortScript,
@@ -441,6 +483,16 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
           generate: (request) =>
             record({ _tag: "Title", request }).pipe(
               Effect.as(lookup(script.titles, request.threadId))
+            ),
+        })
+      ),
+      Context.add(
+        JudgePort,
+        JudgePort.of({
+          run: (request) =>
+            record({ _tag: "Judge", request }).pipe(
+              Effect.andThen(DateTime.now),
+              Effect.map((at) => fakeVerdictOf(script, request, at))
             ),
         })
       )

@@ -1,4 +1,4 @@
-import { ApprovalId, CriterionId } from "@cairn/domain/Ids";
+import { ApprovalId, CriterionId, JudgeRunId } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
 import type { ApprovalSignal, ConversationSpec } from "@cairn/domain/Ports";
 import { PROPOSE_GOAL_TOOL } from "@cairn/domain/SubagentTools";
@@ -9,7 +9,7 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { ToolTask } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import type { Array as Arr } from "effect";
-import { Effect, Layer, Option, Queue, Result, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Queue, Result, Schema } from "effect";
 
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import {
@@ -17,12 +17,15 @@ import {
   GOAL_DUPLICATE_TEXT,
   GOAL_NEEDS_RUBRIC_TEXT,
   GOAL_REFUSED_ROLE_TEXT,
+  GoalChecks,
+  goalCheckText,
   GoalOperations,
   GoalProposalDetails,
   GoalProposalRefused,
   goalProposalOf,
   GoalTools,
   ProposeGoalArgs,
+  verdictNoteText,
 } from "../src/tools/GoalTools.ts";
 import type { GoalOutcome, GoalProposal } from "../src/tools/GoalTools.ts";
 import { toolParameters } from "../src/tools/SchemaParams.ts";
@@ -69,27 +72,37 @@ const ARGS = {
   ],
 };
 
+const USER_CRITERION: CriterionSpec = {
+  id: tests,
+  text: "The test suite passes.",
+  judge: { _tag: "user" },
+};
+
+const MODEL_CRITERION: CriterionSpec = {
+  id: notes,
+  text: "The release notes name every change.",
+  judge: {
+    _tag: "model",
+    spec: Option.some(ModelSpec.make("opencode-go/judge-1")),
+    rubric: "The notes list each merged change.",
+  },
+};
+
+const COMMAND_CRITERION: CriterionSpec = {
+  id: CriterionId.make("build"),
+  text: "The build passes.",
+  judge: {
+    _tag: "command",
+    argv: ["pnpm", "build"],
+    expectExit: 0,
+    timeoutSec: 600,
+  },
+};
+
 const CRITERIA: Arr.NonEmptyReadonlyArray<CriterionSpec> = [
-  { id: tests, text: "The test suite passes.", judge: { _tag: "user" } },
-  {
-    id: notes,
-    text: "The release notes name every change.",
-    judge: {
-      _tag: "model",
-      spec: Option.some(ModelSpec.make("opencode-go/judge-1")),
-      rubric: "The notes list each merged change.",
-    },
-  },
-  {
-    id: CriterionId.make("build"),
-    text: "The build passes.",
-    judge: {
-      _tag: "command",
-      argv: ["pnpm", "build"],
-      expectExit: 0,
-      timeoutSec: 600,
-    },
-  },
+  USER_CRITERION,
+  MODEL_CRITERION,
+  COMMAND_CRITERION,
 ];
 
 const ACCEPTED_TEXT = [
@@ -97,7 +110,7 @@ const ACCEPTED_TEXT = [
   "- tests (the user): The test suite passes.",
   "- notes (a model judge on opencode-go/judge-1): The release notes name every change.",
   "- build (the command pnpm build): The build passes.",
-  "Work toward it. A criterion is met only when its judge records a verdict: the user marks the ones they judge on the goal panel, so tell them when one is ready to check.",
+  "Work toward it. A criterion is met only when its judge records a verdict: call goal_check when the work is ready for its model and command judges, and tell the user when one they judge is ready to mark on the goal panel.",
 ].join("\n");
 
 const decodeArgs = Schema.decodeUnknownResult(ProposeGoalArgs);
@@ -299,8 +312,14 @@ const rigWith = Effect.fnUntraced(function* (
         Effect.andThen(Queue.offer(proposed, proposal), answer(proposal)),
     })
   );
+  const checks = Layer.succeed(
+    GoalChecks,
+    GoalChecks.of({ check: () => Effect.succeed([]) })
+  );
   const kit = yield* startKit({
-    goalTools: GoalTools.layerNoDeps.pipe(Layer.provide(operations)),
+    goalTools: GoalTools.layerNoDeps.pipe(
+      Layer.provide(Layer.merge(operations, checks))
+    ),
   });
 
   return { kit, proposed } satisfies Rig;
@@ -605,4 +624,92 @@ describe("propose_goal", () => {
       }).pipe(Effect.scoped),
     GOAL_LIMIT
   );
+});
+
+describe("goal_check's words", () => {
+  it("lists the runs it queued and names the criteria it left alone", () => {
+    const [user, model, command] = [
+      USER_CRITERION,
+      MODEL_CRITERION,
+      COMMAND_CRITERION,
+    ];
+
+    assert.deepStrictEqual(
+      [
+        goalCheckText([
+          { criterion: command, status: "queued" },
+          { criterion: model, status: "already_queued" },
+          { criterion: user, status: "user" },
+        ]),
+        goalCheckText([{ criterion: user, status: "user" }]),
+      ],
+      [
+        [
+          "Queued 1 judge run:\n- build (the command pnpm build): The build passes.",
+          "Each leaves a verdict note in this conversation when it ends, and only that verdict sets the criterion met or not met. The note does not wake this thread: go on with your work, or end your turn and tell the user the goal is being checked.",
+          "Already being judged, so not queued again: notes. Its verdict note is still to come.",
+          "Judged by the user, so not queued: tests. Tell the user when it is ready to mark on the goal panel.",
+        ].join("\n\n"),
+        [
+          "No judge run was queued.",
+          "Judged by the user, so not queued: tests. Tell the user when it is ready to mark on the goal panel.",
+        ].join("\n\n"),
+      ]
+    );
+  });
+
+  it("says what a verdict note's judge found, and when nothing was recorded", () => {
+    const verdict = {
+      ok: true,
+      judge: "model" as const,
+      judgeRunId: Option.some(JudgeRunId.make("judge.4.1")),
+      evidence: {
+        exitCode: Option.none(),
+        outputTail: Option.none(),
+        commit: Option.none(),
+        model: Option.some(ModelSpec.make("opencode-go/judge-1")),
+        note: Option.some("The notes list all six changes."),
+      },
+      at: DateTime.makeUnsafe(0),
+    };
+    const note = {
+      _tag: "Verdict" as const,
+      judgeRunId: JudgeRunId.make("judge.4.1"),
+      criterionId: notes,
+      criterion: "The release notes name every change.",
+      verdict,
+      recorded: true,
+    };
+
+    assert.deepStrictEqual(
+      [
+        verdictNoteText(note),
+        verdictNoteText({
+          ...note,
+          recorded: false,
+          verdict: {
+            ...verdict,
+            ok: false,
+            judge: "command",
+            evidence: {
+              ...verdict.evidence,
+              exitCode: Option.some(1),
+              outputTail: Option.some("2 problems"),
+              note: Option.none(),
+            },
+          },
+        }),
+      ],
+      [
+        [
+          'Cairn note: judge run judge.4.1 found criterion notes ("The release notes name every change.") met.\nJudge: a model judge on opencode-go/judge-1.',
+          "Evidence: The notes list all six changes.",
+        ].join("\n\n"),
+        [
+          'Cairn note: judge run judge.4.1 found criterion notes ("The release notes name every change.") not met. Nothing was recorded: the goal changed or a later check replaced this run after it was queued. Call goal_check again for the criterion as it stands.\nJudge: its command, which exited 1.',
+          "Output ends:\n2 problems",
+        ].join("\n\n"),
+      ]
+    );
+  });
 });

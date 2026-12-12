@@ -1,6 +1,7 @@
 import type { InteractionMode } from "@cairn/domain/aggregates/Thread";
 import {
   DELETE_SCHEDULED_TASK_TOOL,
+  GOAL_CHECK_TOOL,
   RUN_SCHEDULED_TASK_NOW_TOOL,
   SCHEDULE_TASK_TOOL,
   SUBAGENT_SEND_TOOL,
@@ -50,6 +51,7 @@ export const PLAN_REFUSED_TOOLS: ReadonlyArray<string> = [
   UPDATE_SCHEDULED_TASK_TOOL,
   DELETE_SCHEDULED_TASK_TOOL,
   RUN_SCHEDULED_TASK_NOW_TOOL,
+  GOAL_CHECK_TOOL,
 ];
 
 export const planModeRefuses = (

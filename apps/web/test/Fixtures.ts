@@ -82,6 +82,7 @@ export const threadRecord = (
   stop: Option.none(),
   forkFrom: Option.none(),
   interaction: "default",
+  limitResume: Option.none(),
   ...fields,
 });
 

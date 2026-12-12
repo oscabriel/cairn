@@ -1,10 +1,17 @@
-import { canRetryLaunch, couldNotStart } from "@cairn/domain/aggregates/Thread";
+import {
+  armedFor,
+  canRetryLaunch,
+  couldNotStart,
+  limitedRunOf,
+} from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { BRAIN_KEY, BrainId, RunId, ThreadId } from "@cairn/domain/Ids";
+import { exhaustedWindowReset } from "@cairn/domain/policies/ResumeLimitedRuns";
 import { RequestId } from "@cairn/domain/Ports";
 import type { RunFailureClass } from "@cairn/domain/Types";
 import type { UsagePage } from "@cairn/domain/views/UsagePageView";
-import { Array as Arr, DateTime, Equal, Option, Schema } from "effect";
+import type { DateTime } from "effect";
+import { Equal, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -23,7 +30,9 @@ import {
   providerWordsText,
   runFailureText,
   usageLimitResetText,
+  usageLimitResumeText,
 } from "../Describe.ts";
+import type { CommandFailure } from "../Describe.ts";
 import { threadOf } from "./ThreadDetailResult.ts";
 import { LOCAL_ZONE } from "./TimeFormat.ts";
 
@@ -43,6 +52,9 @@ export const RunBannerMessage = UiSchema.TaggedEnum({
   ClickedTryAgain: { failureKey: FailureKey },
   TryAgainAccepted: {},
   TryAgainFailed: { failureKey: FailureKey, reason: Schema.String },
+  ClickedLimitResume: { failureKey: FailureKey, arm: Schema.Boolean },
+  LimitResumeChanged: {},
+  LimitResumeFailed: { failureKey: FailureKey, reason: Schema.String },
 });
 
 export type RunBannerMessage = typeof RunBannerMessage.Type;
@@ -56,6 +68,7 @@ export const RunBannerModel = Schema.Struct({
   dismissed: Schema.Option(FailureKey),
   continuing: Schema.Option(FailureKey),
   retrying: Schema.Option(FailureKey),
+  changingResume: Schema.Option(FailureKey),
   refusal: Schema.Option(
     Schema.Struct({ failureKey: FailureKey, reason: Schema.String })
   ),
@@ -71,6 +84,8 @@ interface FailedRun {
   readonly archived: boolean;
   readonly couldNotStart: boolean;
   readonly canTryAgain: boolean;
+  readonly resumable: boolean;
+  readonly resumesAt: Option.Option<DateTime.Utc>;
 }
 
 const failedRunOf =
@@ -85,27 +100,12 @@ const failedRunOf =
           archived: thread.archived,
           couldNotStart: couldNotStart(threadId, thread.run),
           canTryAgain: canRetryLaunch(thread),
+          resumable: Option.isSome(limitedRunOf(thread, threadId)),
+          resumesAt: Option.flatMap(thread.run.runId, (runId) =>
+            Option.map(armedFor(thread, runId), (armed) => armed.at)
+          ),
         }))
       : Option.none();
-
-const providerOfModel = (model: ThreadRecord["model"]): Option.Option<string> =>
-  Option.flatMap(model, (spec) =>
-    Option.fromUndefinedOr(spec.split("/").at(0))
-  );
-
-const usageResetOf = (
-  page: UsagePage,
-  model: ThreadRecord["model"]
-): Option.Option<DateTime.Utc> => {
-  const provider = providerOfModel(model);
-  const resets = page.providers
-    .filter((usage) => Option.contains(provider, usage.provider))
-    .flatMap((usage) => usage.planWindows)
-    .filter((window) => window.exhausted)
-    .flatMap((window) => Option.toArray(window.resetsAt));
-
-  return Arr.last(Arr.sort(resets, DateTime.Order));
-};
 
 const usageLimited = (thread: ThreadRecord): boolean =>
   thread.run.activity === "failed" &&
@@ -221,6 +221,46 @@ const handleTryAgainFailed = RunBannerDef.update(
     })
 );
 
+const handleClickedLimitResume = RunBannerDef.update(
+  "ClickedLimitResume",
+  ($, { failureKey, arm }) => {
+    if (sameFailure($.model.changingResume, failureKey)) {
+      return $.model;
+    }
+
+    const input = { input: { threadId: $.props.threadId } };
+    const outcome = {
+      onSuccess: () => RunBannerMessage.LimitResumeChanged(),
+      onFailure: (failure: CommandFailure) =>
+        RunBannerMessage.LimitResumeFailed({
+          failureKey,
+          reason: commandFailureText(failure),
+        }),
+    };
+    const changing = $.evolve({
+      changingResume: Option.some(failureKey),
+      refusal: Option.none(),
+    });
+
+    return arm
+      ? changing.run(
+          CairnUi.ArmLimitResume.make(input).pipe(Command.match(outcome))
+        )
+      : changing.run(
+          CairnUi.DisarmLimitResume.make(input).pipe(Command.match(outcome))
+        );
+  }
+);
+
+const handleLimitResumeFailed = RunBannerDef.update(
+  "LimitResumeFailed",
+  ($, { failureKey, reason }) =>
+    $.evolve({
+      changingResume: Option.none(),
+      refusal: Option.some({ failureKey, reason }),
+    })
+);
+
 const handleClickedDismiss = RunBannerDef.update(
   "ClickedDismiss",
   ($, { failureKey }) =>
@@ -235,16 +275,27 @@ const usageResetFrom = (
   model: ThreadRecord["model"]
 ): Option.Option<DateTime.Utc> =>
   AsyncResult.isSuccess(result)
-    ? Option.flatMap(result.value.state, (page) => usageResetOf(page, model))
+    ? Option.flatMap(result.value.state, (page) =>
+        exhaustedWindowReset(page, model)
+      )
     : Option.none();
 
 const failureSentence = (
   failed: FailedRun,
   reset: Option.Option<DateTime.Utc>
-): string =>
-  failed.failure === "usage_limit" && Option.isSome(reset)
+): string => {
+  if (failed.failure !== "usage_limit") {
+    return runFailureText(failed.failure);
+  }
+
+  if (Option.isSome(failed.resumesAt)) {
+    return usageLimitResumeText(failed.resumesAt.value, LOCAL_ZONE);
+  }
+
+  return Option.isSome(reset)
     ? usageLimitResetText(reset.value, LOCAL_ZONE)
     : runFailureText(failed.failure);
+};
 
 const runDetailOf = (
   failed: FailedRun,
@@ -298,6 +349,28 @@ const continueButton = (
     ["Continue"]
   );
 
+const limitResumeButton = (
+  h: Html.H<RunBannerMessage>,
+  model: RunBannerModel,
+  failed: FailedRun
+) =>
+  Button(
+    h,
+    {
+      ...buttonDefaults<RunBannerMessage>(),
+      size: "small",
+      variant: "ghost",
+      isBusy: sameFailure(model.changingResume, failed.failureKey),
+      onPress: Option.some(
+        RunBannerMessage.ClickedLimitResume({
+          failureKey: failed.failureKey,
+          arm: Option.isNone(failed.resumesAt),
+        })
+      ),
+    },
+    [Option.isSome(failed.resumesAt) ? "Cancel auto-resume" : "Resume at reset"]
+  );
+
 const offersTryAgain = (failed: FailedRun): boolean =>
   failed.couldNotStart && failed.canTryAgain;
 
@@ -312,6 +385,7 @@ export const RunBannerNoDeps = RunBannerDef.make({
     dismissed: Option.none(),
     continuing: Option.none(),
     retrying: Option.none(),
+    changingResume: Option.none(),
     refusal: Option.none(),
   }),
   update: {
@@ -323,6 +397,9 @@ export const RunBannerNoDeps = RunBannerDef.make({
     ClickedTryAgain: handleClickedTryAgain,
     TryAgainAccepted: ($) => $.evolve({ retrying: Option.none() }),
     TryAgainFailed: handleTryAgainFailed,
+    ClickedLimitResume: handleClickedLimitResume,
+    LimitResumeChanged: ($) => $.evolve({ changingResume: Option.none() }),
+    LimitResumeFailed: handleLimitResumeFailed,
   },
   view: (h, model) => {
     const shown = Option.filter(
@@ -373,6 +450,9 @@ export const RunBannerNoDeps = RunBannerDef.make({
             actions: [
               ...(offersTryAgain(failed)
                 ? [tryAgainButton(h, model, failed)]
+                : []),
+              ...(failed.resumable
+                ? [limitResumeButton(h, model, failed)]
                 : []),
               ...(offersContinue(failed)
                 ? [continueButton(h, model, failed)]

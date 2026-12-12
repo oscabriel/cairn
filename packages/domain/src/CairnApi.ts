@@ -27,6 +27,8 @@ export class CairnApi extends Domain.Api(
       "SetInteractionMode",
       "SetBudget",
       "RequestStop",
+      "ArmLimitResume",
+      "DisarmLimitResume",
       "AnswerApproval",
       "StopNode",
       "StopWorkflow",

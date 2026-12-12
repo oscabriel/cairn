@@ -84,6 +84,21 @@ export class ThreadIndexView extends Domain.View(
           ...envelope,
           id: source.id,
         }),
+      LimitResumeArmed: (thread, event, { envelope, source }) =>
+        evolveThread.LimitResumeArmed(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
+      LimitResumeDisarmed: (thread, event, { envelope, source }) =>
+        evolveThread.LimitResumeDisarmed(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
+      LimitResumeDue: (thread, event, { envelope, source }) =>
+        evolveThread.LimitResumeDue(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
       AutoWakeCounted: (thread, event, { envelope, source }) =>
         evolveThread.AutoWakeCounted(thread, event, {
           ...envelope,

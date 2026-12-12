@@ -55,6 +55,7 @@ export const BrainSettingsPatch = Schema.Struct({
   mdns: Schema.OptionFromOptionalKey(Schema.Boolean),
   allowInsecureLocal: Schema.OptionFromOptionalKey(Schema.Boolean),
   idleCompaction: Schema.OptionFromOptionalKey(Schema.Boolean),
+  autoResumeLimited: Schema.OptionFromOptionalKey(Schema.Boolean),
 });
 
 export type BrainSettingsPatch = typeof BrainSettingsPatch.Type;
@@ -76,6 +77,7 @@ export const EMPTY_PATCH: BrainSettingsPatch = {
   mdns: Option.none(),
   allowInsecureLocal: Option.none(),
   idleCompaction: Option.none(),
+  autoResumeLimited: Option.none(),
 };
 
 export const BrainFile = Schema.Struct({
@@ -160,6 +162,7 @@ export interface ResolvedBrainConfig {
   readonly mdns: boolean;
   readonly allowInsecureLocal: boolean;
   readonly idleCompaction: boolean;
+  readonly autoResumeLimited: boolean;
   readonly paths: BrainPaths;
 }
 
@@ -200,6 +203,7 @@ const merge = (
     under.allowInsecureLocal
   ),
   idleCompaction: firstSome(over.idleCompaction, under.idleCompaction),
+  autoResumeLimited: firstSome(over.autoResumeLimited, under.autoResumeLimited),
 });
 
 const invalid = (setting: string, message: string) =>
@@ -404,6 +408,10 @@ export const resolveBrainConfig = (
       mdns: Option.getOrElse(settings.mdns, () => false),
       allowInsecureLocal,
       idleCompaction: Option.getOrElse(settings.idleCompaction, () => false),
+      autoResumeLimited: Option.getOrElse(
+        settings.autoResumeLimited,
+        () => false
+      ),
       paths: brainPathsOf(dataDir),
     };
   });
@@ -544,6 +552,7 @@ const envPatchConfig = Config.all({
   mdns: optionalBoolean("CAIRN_MDNS"),
   allowInsecureLocal: optionalBoolean("CAIRN_ALLOW_INSECURE_LOCAL"),
   idleCompaction: optionalBoolean("CAIRN_IDLE_COMPACTION"),
+  autoResumeLimited: optionalBoolean("CAIRN_AUTO_RESUME_LIMITED"),
   dataDir: optionalString("CAIRN_DATA_DIR"),
   version: optionalString("CAIRN_VERSION"),
   home: optionalString("HOME"),
@@ -588,6 +597,7 @@ export const brainConfigInputFromEnv = Effect.gen(function* () {
       mdns: env.mdns,
       allowInsecureLocal: env.allowInsecureLocal,
       idleCompaction: env.idleCompaction,
+      autoResumeLimited: env.autoResumeLimited,
     },
   } satisfies BrainConfigInput;
 }).pipe(

@@ -90,6 +90,14 @@ import {
   QuestionTimeoutLive,
 } from "./policies/QuestionTimeout.ts";
 import {
+  ArmLimitedRunResume,
+  ArmLimitedRunResumeLive,
+  ResumeLimitedRun,
+  ResumeLimitedRunLive,
+  ScheduleLimitResume,
+  ScheduleLimitResumeLive,
+} from "./policies/ResumeLimitedRuns.ts";
+import {
   TrackLastUsedModel,
   TrackLastUsedModelLive,
 } from "./policies/TrackLastUsedModel.ts";
@@ -229,6 +237,9 @@ export class Cairn extends Domain.Model("Cairn", {
     GenerateThreadTitle,
     ScheduleIdleCompaction,
     RunIdleCompaction,
+    ArmLimitedRunResume,
+    ScheduleLimitResume,
+    ResumeLimitedRun,
   ],
   sagas: [LaunchThread, StartSubagent, SettleSubagent],
 }) {}
@@ -261,6 +272,9 @@ export const CairnHandlers = Layer.mergeAll(
   GenerateThreadTitleLive,
   ScheduleIdleCompactionLive,
   RunIdleCompactionLive,
+  ArmLimitedRunResumeLive,
+  ScheduleLimitResumeLive,
+  ResumeLimitedRunLive,
   ThreadDetailViewLive,
   GoalPanelViewLive,
   WorkflowStepsViewLive,

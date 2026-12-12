@@ -178,6 +178,10 @@ const overlay = (file: BrainFile, patch: BrainSettingsPatch): BrainFile => ({
     patch.idleCompaction,
     () => file.idleCompaction
   ),
+  autoResumeLimited: Option.orElse(
+    patch.autoResumeLimited,
+    () => file.autoResumeLimited
+  ),
 });
 
 const hasAnySetting = (patch: BrainSettingsPatch): boolean =>

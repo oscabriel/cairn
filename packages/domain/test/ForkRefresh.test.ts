@@ -359,6 +359,7 @@ describe("data kept before a refresh could fork", () => {
       stop: Option.none(),
       forkFrom: Option.some(FROM_T1),
       interaction: "default",
+      limitResume: Option.none(),
     };
 
     expect([

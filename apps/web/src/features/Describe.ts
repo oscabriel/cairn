@@ -41,12 +41,20 @@ export const MODEL_REQUIRED_TEXT =
 export const NO_MODEL_CONFIGURED_TEXT =
   "This thread has no model yet. Choose one from the model menu, then send again.";
 
+export const NOT_USAGE_LIMITED_TEXT =
+  "This thread's last run did not stop on a usage limit, so there is no reset to wait for.";
+
 export const commandFailureText = (failure: CommandFailure): string =>
   Match.valueTags(failure, {
-    Rejected: ({ rejection }) =>
-      rejection._tag === "ModelRequired"
-        ? MODEL_REQUIRED_TEXT
-        : `The brain refused this (${rejection._tag}).`,
+    Rejected: ({ rejection }) => {
+      if (rejection._tag === "ModelRequired") {
+        return MODEL_REQUIRED_TEXT;
+      }
+
+      return rejection._tag === "NotUsageLimited"
+        ? NOT_USAGE_LIMITED_TEXT
+        : `The brain refused this (${rejection._tag}).`;
+    },
     Denied: () => "This device may not do that. Pair it again from Settings.",
     Unknown: () => "The brain did not answer. Try again.",
     TimedOut: () =>
@@ -258,6 +266,12 @@ export const usageLimitResetText = (
   zone: DateTime.TimeZone
 ): string =>
   `Usage limit reached. Retry after ${localClockText(resetsAt, zone)}.`;
+
+export const usageLimitResumeText = (
+  resumesAt: DateTime.Utc,
+  zone: DateTime.TimeZone
+): string =>
+  `Usage limit reached. Resumes at ${localClockText(resumesAt, zone)}.`;
 
 export const providerWordsText = (words: string): string =>
   `The provider said: ${sentence(words)}`;

@@ -113,6 +113,13 @@ export const TitleBasis = Schema.Literals(["first_message", "conversation"]);
 
 export type TitleBasis = typeof TitleBasis.Type;
 
+export const LimitResume = Schema.Struct({
+  runId: RunId,
+  at: Schema.DateTimeUtc,
+});
+
+export type LimitResume = typeof LimitResume.Type;
+
 export const ThreadRecord = Schema.TaggedStruct("Thread", {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
@@ -141,6 +148,7 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
   interaction: InteractionMode.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_INTERACTION_MODE))
   ),
+  limitResume: OptionFromAbsentOrNull(LimitResume),
 });
 
 export type ThreadRecord = typeof ThreadRecord.Type;
@@ -271,6 +279,23 @@ export class IdleCompactionDue extends Domain.Event("IdleCompactionDue", {
   afterRunId: RunId,
 }) {}
 
+export class LimitResumeRequested extends Domain.Event("LimitResumeRequested", {
+  runId: RunId,
+}) {}
+
+export class LimitResumeArmed extends Domain.Event("LimitResumeArmed", {
+  runId: RunId,
+  at: Schema.DateTimeUtc,
+}) {}
+
+export class LimitResumeDisarmed extends Domain.Event("LimitResumeDisarmed", {
+  runId: RunId,
+}) {}
+
+export class LimitResumeDue extends Domain.Event("LimitResumeDue", {
+  runId: RunId,
+}) {}
+
 export class AutoWakeCounted extends Domain.Event("AutoWakeCounted", {
   window: AutoWakeWindow,
 }) {}
@@ -363,6 +388,12 @@ export class ThreadNotLaunched extends Domain.Rejection(
 export class AutoWakeLimitReached extends Domain.Rejection(
   "AutoWakeLimitReached",
   { threadId: ThreadId, window: AutoWakeWindow },
+  { httpApiStatus: 409 }
+) {}
+
+export class NotUsageLimited extends Domain.Rejection(
+  "NotUsageLimited",
+  { threadId: ThreadId },
   { httpApiStatus: 409 }
 ) {}
 
@@ -499,6 +530,30 @@ export class DeleteChildThread extends Domain.Command("DeleteChildThread", {
 export class CompactWhenIdle extends Domain.Command("CompactWhenIdle", {
   input: { threadId: ThreadId, afterRunId: RunId },
   events: [IdleCompactionDue],
+}) {}
+
+export class ArmLimitResume extends Domain.Command("ArmLimitResume", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId },
+  events: [LimitResumeRequested],
+  rejects: [ThreadNotFound, ThreadArchivedError, NotUsageLimited, Forbidden],
+}) {}
+
+export class DisarmLimitResume extends Domain.Command("DisarmLimitResume", {
+  middleware: [AuthMiddleware],
+  input: { threadId: ThreadId },
+  events: [LimitResumeDisarmed],
+  rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
+}) {}
+
+export class RecordLimitResume extends Domain.Command("RecordLimitResume", {
+  input: { threadId: ThreadId, runId: RunId, at: Schema.DateTimeUtc },
+  events: [LimitResumeArmed],
+}) {}
+
+export class ResumeAfterLimit extends Domain.Command("ResumeAfterLimit", {
+  input: { threadId: ThreadId, runId: RunId },
+  events: [LimitResumeDue],
 }) {}
 
 export class CountAutoWake extends Domain.Command("CountAutoWake", {
@@ -743,6 +798,7 @@ const stopRecorded = (
 ): ThreadRecord => ({
   ...thread,
   stopRequested: true,
+  limitResume: Option.none(),
   stop: Option.map(event.requestedBy, (requestedBy) => ({
     requestedBy,
     reason: event.reason,
@@ -782,6 +838,57 @@ export const deleteEvents = (
 const isSameRun = (run: RunState, runId: RunId): boolean =>
   Option.isSome(run.runId) && run.runId.value === runId;
 
+export const limitedRunOf = (
+  state: ThreadState,
+  threadId: ThreadId
+): Option.Option<RunId> =>
+  state._tag === "Thread" &&
+  !state.archived &&
+  !state.deleted &&
+  state.run.activity === "failed" &&
+  Option.contains(state.run.errorClass, "usage_limit") &&
+  !couldNotStart(threadId, state.run) &&
+  !Option.exists(state.lineage, (lineage) => lineage.relation !== "subagent")
+    ? state.run.runId
+    : Option.none();
+
+export const armedFor = (
+  state: ThreadState,
+  runId: RunId
+): Option.Option<LimitResume> =>
+  state._tag === "Thread"
+    ? Option.filter(state.limitResume, (armed) => armed.runId === runId)
+    : Option.none();
+
+const limitResumeArmedEvents = (
+  state: ThreadState,
+  command: RecordLimitResume
+): ReadonlyArray<LimitResumeArmed> => {
+  const resumable = Option.contains(
+    limitedRunOf(state, command.threadId),
+    command.runId
+  );
+  const unchanged = Option.exists(armedFor(state, command.runId), (armed) =>
+    DateTime.Equivalence(armed.at, command.at)
+  );
+
+  return resumable && !unchanged
+    ? [new LimitResumeArmed({ runId: command.runId, at: command.at })]
+    : [];
+};
+
+const limitResumeDueEvents = (
+  state: ThreadState,
+  command: ResumeAfterLimit
+): ReadonlyArray<LimitResumeDue> =>
+  Option.contains(limitedRunOf(state, command.threadId), command.runId) &&
+  Option.isSome(armedFor(state, command.runId))
+    ? [new LimitResumeDue({ runId: command.runId })]
+    : [];
+
+const withoutLimitResume = (state: ThreadState): ThreadState =>
+  state._tag === "Thread" ? { ...state, limitResume: Option.none() } : state;
+
 const settledActivity = (outcome: RunOutcome): RunActivity => {
   if (outcome === "completed") {
     return "idle";
@@ -799,6 +906,7 @@ const startedRun = (
   wakeHeld: false,
   stopRequested: false,
   stop: Option.none(),
+  limitResume: Option.none(),
   run: {
     activity: "working",
     runId: Option.some(runId),
@@ -908,6 +1016,10 @@ export class Thread extends Domain.Aggregate(
       UnarchiveThread,
       DeleteChildThread,
       CompactWhenIdle,
+      ArmLimitResume,
+      DisarmLimitResume,
+      RecordLimitResume,
+      ResumeAfterLimit,
       CountAutoWake,
     ],
     keyOf: (command) => command.threadId,
@@ -1143,6 +1255,47 @@ export class Thread extends Domain.Aggregate(
         stillIdleAfter(thread, command.afterRunId)
           ? [new IdleCompactionDue({ afterRunId: command.afterRunId })]
           : [],
+      ArmLimitResume: Effect.fn("Thread.ArmLimitResume")(
+        function* (thread, command) {
+          const live = liveThread(thread, command.threadId);
+
+          if (live._tag !== "Thread") {
+            return yield* live;
+          }
+
+          yield* commandThreadFrom(live.origin);
+
+          const limited = limitedRunOf(live, command.threadId);
+
+          if (Option.isNone(limited)) {
+            return yield* new NotUsageLimited({ threadId: command.threadId });
+          }
+
+          return [new LimitResumeRequested({ runId: limited.value })];
+        }
+      ),
+      DisarmLimitResume: Effect.fn("Thread.DisarmLimitResume")(
+        function* (thread, command) {
+          const live = liveThread(thread, command.threadId);
+
+          if (live._tag !== "Thread") {
+            return yield* live;
+          }
+
+          yield* commandThreadFrom(live.origin);
+
+          return Option.match(live.limitResume, {
+            onNone: () => [],
+            onSome: (armed) => [
+              new LimitResumeDisarmed({ runId: armed.runId }),
+            ],
+          });
+        }
+      ),
+      RecordLimitResume: (thread, command) =>
+        limitResumeArmedEvents(thread, command),
+      ResumeAfterLimit: (thread, command) =>
+        limitResumeDueEvents(thread, command),
       CountAutoWake: (thread, command) => {
         const present = presentThread(thread, command.threadId);
 
@@ -1202,6 +1355,7 @@ export class Thread extends Domain.Aggregate(
               stop: Option.none(),
               forkFrom: event.forkFrom,
               interaction: DEFAULT_INTERACTION_MODE,
+              limitResume: Option.none(),
             },
       ThreadLaunched: (thread, event) =>
         thread._tag === "Thread" && !thread.launched
@@ -1251,12 +1405,26 @@ export class Thread extends Domain.Aggregate(
       WakeHeld: (thread) =>
         thread._tag === "Thread" ? { ...thread, wakeHeld: true } : thread,
       ThreadArchived: (thread) =>
-        thread._tag === "Thread" ? { ...thread, archived: true } : thread,
+        thread._tag === "Thread"
+          ? { ...thread, archived: true, limitResume: Option.none() }
+          : thread,
       ThreadUnarchived: (thread) =>
         thread._tag === "Thread" ? { ...thread, archived: false } : thread,
       ThreadDeleted: (thread) =>
-        thread._tag === "Thread" ? { ...thread, deleted: true } : thread,
+        thread._tag === "Thread"
+          ? { ...thread, deleted: true, limitResume: Option.none() }
+          : thread,
       IdleCompactionDue: (thread) => thread,
+      LimitResumeRequested: (thread) => thread,
+      LimitResumeArmed: (thread, event) =>
+        thread._tag === "Thread"
+          ? {
+              ...thread,
+              limitResume: Option.some({ runId: event.runId, at: event.at }),
+            }
+          : thread,
+      LimitResumeDisarmed: withoutLimitResume,
+      LimitResumeDue: withoutLimitResume,
       AutoWakeCounted: (thread, event) =>
         thread._tag === "Thread"
           ? { ...thread, autoWakes: Option.some(event.window) }

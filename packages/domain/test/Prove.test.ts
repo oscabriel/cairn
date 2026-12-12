@@ -225,6 +225,10 @@ describe("Prove.report on the aggregates", () => {
           UnarchiveThread: "Proved",
           DeleteChildThread: "Proved",
           CompactWhenIdle: "Proved",
+          ArmLimitResume: "Proved",
+          DisarmLimitResume: "Proved",
+          RecordLimitResume: "Proved",
+          ResumeAfterLimit: "Proved",
           CountAutoWake: "Proved",
         };
 

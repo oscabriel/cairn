@@ -1,5 +1,6 @@
 import { Cairn, CairnHandlers } from "@cairn/domain/Cairn";
 import { IdleCompactionEnabled } from "@cairn/domain/policies/IdleCompaction";
+import { AutoResumeLimitedRuns } from "@cairn/domain/policies/ResumeLimitedRuns";
 import { Context, Deferred, Effect, Layer } from "effect";
 
 import { BrainConfig } from "../config/BrainConfig.ts";
@@ -11,8 +12,19 @@ export const idleCompactionSetting = Layer.effect(
   })
 );
 
+export const autoResumeLimitedSetting = Layer.effect(
+  AutoResumeLimitedRuns,
+  Effect.gen(function* () {
+    return (yield* BrainConfig).autoResumeLimited;
+  })
+);
+
 export const DomainModel = Cairn.layer(
-  CairnHandlers.pipe(Layer.provide(idleCompactionSetting))
+  CairnHandlers.pipe(
+    Layer.provide(
+      Layer.mergeAll(idleCompactionSetting, autoResumeLimitedSetting)
+    )
+  )
 );
 
 export type DomainServices = Layer.Success<typeof DomainModel>;

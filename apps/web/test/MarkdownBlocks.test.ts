@@ -83,6 +83,7 @@ const StreamHost = Html.component({
           files: Option.none(),
           folderImage: Option.none(),
           threads: Option.none(),
+          runInTerminal: Option.none(),
         },
         model.streaming
       ),

@@ -514,6 +514,8 @@ describe("the Keyboard section", () => {
         .expect(section)
         .toHaveText(/Reopen the side panel's last closed tab.*Ctrl\+Shift\+T/u)
         .expect(section)
+        .toHaveText(/Show or hide the thread's terminal.*Ctrl\+`/u)
+        .expect(section)
         .toHaveText(
           /Send the oldest queued message now, or resume a held queue.*Ctrl\+Shift\+Enter/u
         )
@@ -525,7 +527,7 @@ describe("the Keyboard section", () => {
             Locator.tag("dt")
           )
         )
-        .toHaveCount(16);
+        .toHaveCount(17);
     })
   );
 });

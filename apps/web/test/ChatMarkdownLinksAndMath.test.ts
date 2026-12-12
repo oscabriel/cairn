@@ -68,6 +68,7 @@ const MarkdownHost = Html.component({
                 : Option.none(),
             onOpen: (threadId) => HostMessage.OpenedThread({ threadId }),
           }),
+          runInTerminal: Option.none(),
         },
         h.props.streaming
       ),

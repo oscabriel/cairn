@@ -38,6 +38,8 @@
     "@twinkleplop/tsx": "catalog:",
     "@twinkleplop/typescript": "catalog:",
     "@twinkleplop/yaml": "catalog:",
+    "@xterm/addon-fit": "catalog:",
+    "@xterm/xterm": "catalog:",
     "effect": "catalog:",
     "heic-to": "catalog:",
     "katex": "catalog:"

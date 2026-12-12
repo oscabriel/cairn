@@ -158,6 +158,7 @@ const ReplyHost = Html.component({
             )
           ),
           threads: Option.none(),
+          runInTerminal: Option.none(),
         },
         false
       ),

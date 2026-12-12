@@ -640,6 +640,7 @@ const markdownView = (
           )
         ),
         threads: Option.none(),
+        runInTerminal: Option.none(),
       },
       false
     )

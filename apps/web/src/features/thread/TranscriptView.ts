@@ -94,6 +94,7 @@ export interface RowContext<Msg> {
   readonly onOpenAttachment: (attachmentId: AttachmentId) => Msg;
   readonly onOpenHtmlRender: (render: HtmlRenderRef) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
+  readonly onRunInTerminal: Option.Option<(command: string) => Msg>;
 }
 
 export interface RewindActions<Msg> {
@@ -191,6 +192,7 @@ const markdownActions = <Msg, R = never>(
     resolve: context.resolveThread,
     onOpen: (threadId: ThreadId) => context.onOpenThread(threadId),
   }),
+  runInTerminal: context.onRunInTerminal,
 });
 
 const copyButton = <Msg>(

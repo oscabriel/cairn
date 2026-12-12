@@ -221,6 +221,7 @@ const ReplyHost = Html.component({
           files: Option.none(),
           folderImage: Option.none(),
           threads: Option.none(),
+          runInTerminal: Option.none(),
         },
         h.props.streaming
       )

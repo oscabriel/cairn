@@ -49,6 +49,7 @@ import {
 import { mathView } from "./MathView.ts";
 import { recentCache } from "./RecentCache.ts";
 import type { HighlightLine } from "./SyntaxHighlight.ts";
+import { runnableCommand } from "./terminal/TerminalWire.ts";
 import {
   isThreadLinkPath,
   rewriteThreadDestination,
@@ -89,6 +90,7 @@ export interface MarkdownActions<Msg, R = never> {
   readonly files: Option.Option<FileLinkActions<Msg>>;
   readonly folderImage: Option.Option<FolderImageView<Msg, R>>;
   readonly threads: Option.Option<ThreadLinkActions<Msg>>;
+  readonly runInTerminal: Option.Option<(command: string) => Msg>;
 }
 
 export const PARSE_CACHE_LIMIT = 2000;
@@ -450,6 +452,9 @@ export const codeBlockView = <Msg, R>(
   const label = Option.getOrElse(metaLabel(block.meta), () => language);
   const wrapped = actions.wrapped.has(key);
   const copied = Option.contains(actions.copied, key);
+  const run = Option.flatMap(actions.runInTerminal, (onRun) =>
+    Option.map(runnableCommand(block.language, block.value, streaming), onRun)
+  );
 
   return h.div
     .attrs({
@@ -477,6 +482,15 @@ export const codeBlockView = <Msg, R>(
                 Option.some(wrapped),
                 Option.none()
               ),
+              Option.isSome(run) &&
+                toolbarButton(
+                  h,
+                  "Run in terminal",
+                  "Play",
+                  run.value,
+                  Option.none(),
+                  Option.none()
+                ),
               toolbarButton(
                 h,
                 copied ? "Copied" : "Copy code",

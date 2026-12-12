@@ -27,6 +27,7 @@ import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { contextMeter } from "./ContextMeter.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
+import { TerminalToggle } from "./terminal/TerminalDrawer.ts";
 import { canDeleteThread, DeleteConfirmNoDeps } from "./ThreadDelete.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
 import { runStatus } from "./WorkPanel.ts";
@@ -80,6 +81,7 @@ export interface HeaderInput<Msg> {
   readonly onMenuOpen: (open: boolean) => Msg;
   readonly onMenuPick: (value: string) => Msg;
   readonly onFind: Msg;
+  readonly terminal: boolean;
 }
 
 const VISIBILITY_LABEL: Readonly<Record<ToolVisibility, string>> = {
@@ -621,6 +623,11 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
           showsChanges(input.thread) &&
             ChangesToggle(h, {
               key: `changes-${input.threadId}`,
+              props: { threadId: input.threadId },
+            }),
+          input.terminal &&
+            TerminalToggle(h, {
+              key: `terminal-${input.threadId}`,
               props: { threadId: input.threadId },
             }),
           Button(

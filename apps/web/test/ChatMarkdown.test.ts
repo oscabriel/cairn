@@ -75,6 +75,7 @@ const MarkdownHost = Html.component({
           })),
           folderImage: Option.none(),
           threads: Option.none(),
+          runInTerminal: Option.none(),
         },
         false
       ),

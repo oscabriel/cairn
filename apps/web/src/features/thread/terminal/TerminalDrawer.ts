@@ -1,0 +1,723 @@
+import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { Effect, Option, Queue, Schema, Stream } from "effect";
+import { Mount, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
+
+import {
+  PutInComposer,
+  threadComposerScope,
+} from "../../../domain/ComposerInbox.ts";
+import { Button, buttonDefaults, IconButton } from "../../../kit/Button.ts";
+import { classNames, FOCUS_RING_INSET, TYPE } from "../../../kit/Classes.ts";
+import { Icon } from "../../../kit/Icons.ts";
+import { pressedKey } from "../../shell/ThreadKeys.ts";
+import type { ThreadKeyPayload } from "../../shell/ThreadKeys.ts";
+import { PanelKeys } from "../SidePanel.ts";
+import {
+  CLOSED_DRAWER,
+  clampedHeight,
+  DrawerLayout,
+  keepDrawer,
+  recallDrawer,
+} from "./TerminalLayouts.ts";
+import {
+  RequestTerminal,
+  TerminalRequest,
+  TerminalRequests,
+  TypeInTerminal,
+} from "./TerminalRequests.ts";
+import { TerminalReport } from "./TerminalSocket.ts";
+import {
+  MAX_TERMINALS_PER_THREAD,
+  runInput,
+  selectionText,
+  terminalLabel,
+  TerminalNumber,
+  terminalQuote,
+} from "./TerminalWire.ts";
+import { XtermTerminal } from "./XtermMount.ts";
+
+export const TerminalTabState = Schema.Literals(["live", "ended", "failed"]);
+
+export type TerminalTabState = typeof TerminalTabState.Type;
+
+export const TerminalTab = Schema.Struct({
+  id: TerminalNumber,
+  generation: Schema.Int,
+  state: TerminalTabState,
+  note: Schema.String,
+});
+
+export type TerminalTab = typeof TerminalTab.Type;
+
+export const TerminalSelection = Schema.Struct({
+  id: TerminalNumber,
+  text: Schema.String,
+});
+
+export const TerminalDrawerProps = Schema.Struct({
+  brainId: BrainId,
+  threadId: ThreadId,
+  available: Schema.Boolean,
+  hasComposer: Schema.Boolean,
+  keys: PanelKeys,
+});
+
+export type TerminalDrawerProps = typeof TerminalDrawerProps.Type;
+
+export const TerminalDrawerModel = Schema.Struct({
+  restored: Schema.Boolean,
+  open: Schema.Boolean,
+  tabs: Schema.Array(TerminalTab),
+  active: Schema.Option(TerminalNumber),
+  height: Schema.Finite,
+  selection: Schema.Option(TerminalSelection),
+});
+
+export type TerminalDrawerModel = typeof TerminalDrawerModel.Type;
+
+export const TerminalDrawerMessage = UiSchema.TaggedEnum({
+  Restored: { layout: Schema.Option(DrawerLayout) },
+  GotRequest: { request: TerminalRequest },
+  PressedToggle: {},
+  ClickedNew: {},
+  ClickedTab: { id: TerminalNumber },
+  ClickedCloseTab: { id: TerminalNumber },
+  ClickedHide: {},
+  ClickedRestart: { id: TerminalNumber },
+  ClickedAddToChat: {},
+  Reported: { id: TerminalNumber, report: TerminalReport },
+  Resized: { height: Schema.Finite },
+});
+
+export type TerminalDrawerMessage = typeof TerminalDrawerMessage.Type;
+
+export const DRAWER_SLOT = "terminal-drawer";
+
+export const RESIZE_STEP = 32;
+
+const freshTab = (id: number): TerminalTab => ({
+  id,
+  generation: 0,
+  state: "live",
+  note: "",
+});
+
+export const initialDrawer: TerminalDrawerModel = {
+  restored: false,
+  open: CLOSED_DRAWER.open,
+  tabs: [],
+  active: Option.none(),
+  height: CLOSED_DRAWER.height,
+  selection: Option.none(),
+};
+
+export const layoutOf = (model: TerminalDrawerModel): DrawerLayout => ({
+  open: model.open,
+  tabs: model.tabs.map((tab) => tab.id),
+  active: model.active,
+  height: model.height,
+});
+
+export const restoredDrawer = (
+  model: TerminalDrawerModel,
+  layout: Option.Option<DrawerLayout>
+): TerminalDrawerModel => {
+  if (Option.isNone(layout) || model.open || model.tabs.length > 0) {
+    return { ...model, restored: true };
+  }
+
+  const tabs = layout.value.tabs.map(freshTab);
+
+  return {
+    ...model,
+    restored: true,
+    open: layout.value.open && tabs.length > 0,
+    tabs,
+    active: Option.filter(layout.value.active, (id) =>
+      tabs.some((tab) => tab.id === id)
+    ).pipe(Option.orElse(() => Option.fromUndefinedOr(tabs[0]?.id))),
+    height: clampedHeight(layout.value.height),
+  };
+};
+
+const freeIdOf = (model: TerminalDrawerModel): Option.Option<number> =>
+  Option.fromUndefinedOr(
+    Array.from({ length: MAX_TERMINALS_PER_THREAD }, (_, at) => at + 1).find(
+      (id) => !model.tabs.some((tab) => tab.id === id)
+    )
+  );
+
+export const withNewTab = (model: TerminalDrawerModel): TerminalDrawerModel =>
+  Option.match(freeIdOf(model), {
+    onNone: () => ({ ...model, open: true }),
+    onSome: (id) => ({
+      ...model,
+      open: true,
+      tabs: [...model.tabs, freshTab(id)],
+      active: Option.some(id),
+    }),
+  });
+
+export const openedDrawer = (model: TerminalDrawerModel): TerminalDrawerModel =>
+  model.tabs.length === 0 ? withNewTab(model) : { ...model, open: true };
+
+export const toggledDrawer = (
+  model: TerminalDrawerModel
+): TerminalDrawerModel =>
+  model.open ? { ...model, open: false } : openedDrawer(model);
+
+export const withoutTab = (
+  model: TerminalDrawerModel,
+  id: number
+): TerminalDrawerModel => {
+  const at = model.tabs.findIndex((tab) => tab.id === id);
+
+  if (at === -1) {
+    return model;
+  }
+
+  const tabs = model.tabs.filter((tab) => tab.id !== id);
+  const neighbour = Option.fromUndefinedOr(tabs[at] ?? tabs[at - 1]);
+
+  return {
+    ...model,
+    open: model.open && tabs.length > 0,
+    tabs,
+    active: Option.contains(model.active, id)
+      ? Option.map(neighbour, (tab) => tab.id)
+      : model.active,
+    selection: Option.filter(model.selection, (held) => held.id !== id),
+  };
+};
+
+const restartedTab = (
+  model: TerminalDrawerModel,
+  id: number
+): TerminalDrawerModel => ({
+  ...model,
+  tabs: model.tabs.map((tab) =>
+    tab.id === id
+      ? {
+          ...tab,
+          generation: tab.generation + 1,
+          state: "live" as const,
+          note: "",
+        }
+      : tab
+  ),
+  active: Option.some(id),
+});
+
+const activeTabOf = (model: TerminalDrawerModel): Option.Option<TerminalTab> =>
+  Option.flatMap(model.active, (id) =>
+    Option.fromUndefinedOr(model.tabs.find((tab) => tab.id === id))
+  );
+
+export const runTarget = (
+  model: TerminalDrawerModel
+): readonly [TerminalDrawerModel, Option.Option<number>] => {
+  const opened = openedDrawer(model);
+  const active = activeTabOf(opened);
+
+  if (Option.exists(active, (tab) => tab.state === "live")) {
+    return [opened, Option.map(active, (tab) => tab.id)];
+  }
+
+  const added = withNewTab(opened);
+
+  if (added.tabs.length > opened.tabs.length) {
+    return [added, added.active];
+  }
+
+  return Option.match(active, {
+    onNone: () => [opened, Option.none()] as const,
+    onSome: (tab) =>
+      [restartedTab(opened, tab.id), Option.some(tab.id)] as const,
+  });
+};
+
+const reportedTab = (
+  model: TerminalDrawerModel,
+  id: number,
+  report: TerminalReport
+): TerminalDrawerModel =>
+  TerminalReport.match(report, {
+    Attached: () => model,
+    Selected: ({ text }) => ({
+      ...model,
+      selection:
+        selectionText(text) === ""
+          ? Option.filter(model.selection, (held) => held.id !== id)
+          : Option.some({ id, text }),
+    }),
+    Ended: ({ text }) => ({
+      ...model,
+      tabs: model.tabs.map((tab) =>
+        tab.id === id ? { ...tab, state: "ended" as const, note: text } : tab
+      ),
+    }),
+    Failed: ({ text }) => ({
+      ...model,
+      tabs: model.tabs.map((tab) =>
+        tab.id === id ? { ...tab, state: "failed" as const, note: text } : tab
+      ),
+    }),
+  });
+
+export const drawerRequests = (threadId: ThreadId) =>
+  Subscription.make("terminal-requests", threadId, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const requests = yield* TerminalRequests;
+
+        return requests.requests(ThreadId.make(held));
+      })
+    ).pipe(
+      Stream.map((request) => TerminalDrawerMessage.GotRequest({ request }))
+    )
+  );
+
+export const drawerKeyMessage =
+  (props: TerminalDrawerProps) =>
+  (payload: ThreadKeyPayload): TerminalDrawerMessage | undefined => {
+    if (props.keys === "off" || !props.available) {
+      return undefined;
+    }
+
+    const scoped =
+      props.keys === "overlay" ? { ...payload, modal: false } : payload;
+
+    return Option.getOrUndefined(
+      Option.map(pressedKey("terminal", scoped), () =>
+        TerminalDrawerMessage.PressedToggle()
+      )
+    );
+  };
+
+const DRAWER_SELECTOR = `[data-slot="${DRAWER_SLOT}"]`;
+
+const drawerOf = (handle: HTMLElement): Option.Option<HTMLElement> =>
+  Option.fromNullOr(handle.closest<HTMLElement>(DRAWER_SELECTOR));
+
+const showHeight = (drawer: HTMLElement, height: number): void => {
+  drawer.style.height = `${String(height)}px`;
+};
+
+const keyStep = (key: string): Option.Option<number> => {
+  if (key === "ArrowUp") {
+    return Option.some(RESIZE_STEP);
+  }
+
+  return key === "ArrowDown" ? Option.some(-RESIZE_STEP) : Option.none();
+};
+
+export const drawerResizes = (handle: HTMLElement): Stream.Stream<number> =>
+  Stream.callback<number>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const controller = new AbortController();
+        const drag = { startY: 0, startHeight: 0, height: 0, active: false };
+        const listen = <K extends keyof HTMLElementEventMap>(
+          name: K,
+          react: (event: HTMLElementEventMap[K]) => void
+        ) => {
+          handle.addEventListener(name, react, { signal: controller.signal });
+        };
+        const finish = () => {
+          if (drag.active && drag.height !== drag.startHeight) {
+            Queue.offerUnsafe(queue, drag.height);
+          }
+
+          drag.active = false;
+        };
+
+        listen("pointerdown", (event) => {
+          const drawer = drawerOf(handle);
+
+          if (event.button !== 0 || Option.isNone(drawer)) {
+            return;
+          }
+
+          event.preventDefault();
+          handle.setPointerCapture(event.pointerId);
+          drag.startY = event.clientY;
+          drag.startHeight = drawer.value.getBoundingClientRect().height;
+          drag.height = drag.startHeight;
+          drag.active = true;
+        });
+        listen("pointermove", (event) => {
+          const drawer = drawerOf(handle);
+
+          if (!drag.active || Option.isNone(drawer)) {
+            return;
+          }
+
+          drag.height = clampedHeight(
+            drag.startHeight + drag.startY - event.clientY
+          );
+          showHeight(drawer.value, drag.height);
+        });
+        listen("pointerup", finish);
+        listen("pointercancel", finish);
+        listen("lostpointercapture", finish);
+        listen("keydown", (event) => {
+          const drawer = drawerOf(handle);
+          const step = keyStep(event.key);
+
+          if (Option.isNone(step) || Option.isNone(drawer)) {
+            return;
+          }
+
+          event.preventDefault();
+
+          const height = clampedHeight(
+            drawer.value.getBoundingClientRect().height + step.value
+          );
+
+          showHeight(drawer.value, height);
+          Queue.offerUnsafe(queue, height);
+        });
+
+        return controller;
+      }),
+      (controller) =>
+        Effect.sync(() => {
+          controller.abort();
+        })
+    )
+  );
+
+export const DrawerResize = Mount.makeStream(
+  "TerminalDrawerResize",
+  {},
+  drawerResizes
+);
+
+const tabKeyOf = (tab: TerminalTab): string =>
+  `${String(tab.id)}:${String(tab.generation)}`;
+
+const tabButton = (
+  h: Html.H<TerminalDrawerMessage>,
+  model: TerminalDrawerModel,
+  tab: TerminalTab
+) => {
+  const active = Option.contains(model.active, tab.id);
+  const label = terminalLabel(tab.id);
+
+  return h.div
+    .key(String(tab.id))
+    .class(
+      classNames(
+        "flex shrink-0 items-center rounded-(--radius-small)",
+        active
+          ? "bg-select-3 text-ink-1"
+          : "text-ink-3 hover:bg-select-2 hover:text-ink-1"
+      )
+    )
+    .children(
+      h.button
+        .attrs({
+          type: "button",
+          role: "tab",
+          "aria-selected": active ? "true" : "false",
+          "data-terminal": String(tab.id),
+          "data-state": tab.state,
+        })
+        .class(
+          classNames(
+            "flex cursor-pointer items-center gap-1.5 py-1 ps-2 pe-1",
+            FOCUS_RING_INSET
+          ),
+          TYPE.small
+        )
+        .on("click", TerminalDrawerMessage.ClickedTab({ id: tab.id }))
+        .children(Icon(h, "SquareTerminal", "small"), h.span.children(label)),
+      h.button
+        .attrs({
+          type: "button",
+          "aria-label": `Close ${label}`,
+          title: `Close ${label}`,
+        })
+        .class(
+          classNames(
+            "me-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-small) text-ink-3 hover:bg-select-2 hover:text-ink-1",
+            FOCUS_RING_INSET
+          )
+        )
+        .on("click", TerminalDrawerMessage.ClickedCloseTab({ id: tab.id }))
+        .children(Icon(h, "X", "small"))
+    );
+};
+
+const toolbar = (
+  h: Html.H<TerminalDrawerMessage>,
+  props: TerminalDrawerProps,
+  model: TerminalDrawerModel
+) =>
+  h.div
+    .class(
+      "flex h-10 shrink-0 items-center gap-(--space-1) border-b border-stroke-1 ps-(--space-2) pe-(--space-1)"
+    )
+    .children(
+      h.div
+        .attrs({ role: "tablist", "aria-label": "Terminals" })
+        .class(
+          "panel-tab-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
+        )
+        .children(model.tabs.map((tab) => tabButton(h, model, tab))),
+      props.hasComposer &&
+        Option.isSome(model.selection) &&
+        Button(
+          h,
+          {
+            ...buttonDefaults<TerminalDrawerMessage>(),
+            variant: "ghost",
+            size: "small",
+            onPress: Option.some(TerminalDrawerMessage.ClickedAddToChat()),
+          },
+          [Icon(h, "MessageCircle", "small"), "Add to chat"]
+        ),
+      IconButton(
+        h,
+        {
+          ...buttonDefaults<TerminalDrawerMessage>(),
+          variant: "ghost",
+          size: "small",
+          isDisabled: model.tabs.length >= MAX_TERMINALS_PER_THREAD,
+          onPress: Option.some(TerminalDrawerMessage.ClickedNew()),
+        },
+        "New terminal",
+        Icon(h, "Plus", "small")
+      ),
+      IconButton(
+        h,
+        {
+          ...buttonDefaults<TerminalDrawerMessage>(),
+          variant: "ghost",
+          size: "small",
+          onPress: Option.some(TerminalDrawerMessage.ClickedHide()),
+        },
+        "Hide terminal",
+        Icon(h, "ChevronDown", "small")
+      )
+    );
+
+const tabBody = (
+  h: Html.H<TerminalDrawerMessage>,
+  props: TerminalDrawerProps,
+  model: TerminalDrawerModel,
+  tab: TerminalTab
+) => {
+  const shown = Option.contains(model.active, tab.id);
+  const label = terminalLabel(tab.id);
+
+  return h.div
+    .key(tabKeyOf(tab))
+    .attrs({ role: "tabpanel", "aria-label": label })
+    .class(
+      "relative min-h-0 flex-1 flex-col bg-surface-sunken",
+      shown ? "flex" : "hidden"
+    )
+    .children(
+      h.div
+        .attrs({
+          "data-slot": "terminal-screen",
+          "data-terminal": String(tab.id),
+        })
+        .class("min-h-0 flex-1 overflow-hidden ps-(--space-2) pt-(--space-1)")
+        .onMount(
+          XtermTerminal({
+            brainId: props.brainId,
+            threadId: props.threadId,
+            terminalId: tab.id,
+          }).pipe(
+            Mount.map((report) =>
+              TerminalDrawerMessage.Reported({ id: tab.id, report })
+            )
+          )
+        ),
+      tab.state !== "live" &&
+        h.div
+          .attrs({ role: "status", "data-slot": "terminal-ended" })
+          .class(
+            "flex shrink-0 flex-wrap items-center gap-(--space-2) border-t border-stroke-1 px-(--space-3) py-(--space-2) text-ink-2",
+            TYPE.small
+          )
+          .children(
+            h.span.class("min-w-0 flex-1").children(tab.note),
+            Button(
+              h,
+              {
+                ...buttonDefaults<TerminalDrawerMessage>(),
+                variant: "secondary",
+                size: "small",
+                onPress: Option.some(
+                  TerminalDrawerMessage.ClickedRestart({ id: tab.id })
+                ),
+              },
+              [Icon(h, "RotateCcw", "small"), "Start again"]
+            )
+          )
+    );
+};
+
+const drawerView = (
+  h: Html.H<TerminalDrawerMessage>,
+  props: TerminalDrawerProps,
+  model: TerminalDrawerModel
+) =>
+  h.section
+    .attrs({
+      "data-slot": DRAWER_SLOT,
+      "aria-label": "Terminal",
+    })
+    .class(
+      "relative flex max-h-[50dvh] min-h-[120px] shrink-0 flex-col border-t border-stroke-1 bg-surface-panel md:max-h-[70%]",
+      !model.open && "hidden"
+    )
+    .style({ height: `${String(model.height)}px` })
+    .children(
+      h.div
+        .attrs({
+          role: "separator",
+          "aria-orientation": "horizontal",
+          "aria-label": "Resize the terminal",
+          tabindex: "0",
+          "data-slot": "terminal-resize",
+        })
+        .class(
+          classNames(
+            "absolute inset-x-0 -top-1 z-(--layer-raised) h-2 cursor-row-resize touch-none hover:bg-select-2 active:bg-select-3 max-md:hidden",
+            FOCUS_RING_INSET
+          )
+        )
+        .onMount(
+          DrawerResize().pipe(
+            Mount.map((height) => TerminalDrawerMessage.Resized({ height }))
+          )
+        ),
+      toolbar(h, props, model),
+      props.available
+        ? model.tabs.map((tab) => tabBody(h, props, model, tab))
+        : h.p
+            .attr("role", "status")
+            .class("p-(--space-4) text-ink-3", TYPE.ui)
+            .children(
+              "This thread has no folder on the brain's host to start a terminal in."
+            )
+    );
+
+const TerminalDrawerDef = Html.component({
+  name: "TerminalDrawer",
+  props: TerminalDrawerProps,
+  model: TerminalDrawerModel,
+  message: TerminalDrawerMessage,
+});
+
+export const TerminalDrawerNoDeps = TerminalDrawerDef.make({
+  init: () => initialDrawer,
+  update: {
+    Restored: ($, { layout }) => $.set(restoredDrawer($.model, layout)),
+    GotRequest: ($, { request }) =>
+      TerminalRequest.match(request, {
+        Toggle: () => $.set(toggledDrawer($.model)),
+        Open: () => $.set(openedDrawer($.model)),
+        Run: ({ command }) => {
+          if (!$.props.available) {
+            return $.set(openedDrawer($.model));
+          }
+
+          const [next, target] = runTarget($.model);
+
+          return Option.match(target, {
+            onNone: () => $.set(next),
+            onSome: (terminalId) =>
+              $.set(next).run(
+                TypeInTerminal.make({
+                  threadId: $.props.threadId,
+                  terminalId,
+                  text: runInput(command),
+                })
+              ),
+          });
+        },
+      }),
+    PressedToggle: ($) => $.set(toggledDrawer($.model)),
+    ClickedNew: ($) => $.set(withNewTab($.model)),
+    ClickedTab: ($, { id }) => $.evolve({ active: Option.some(id) }),
+    ClickedCloseTab: ($, { id }) => $.set(withoutTab($.model, id)),
+    ClickedHide: ($) => $.evolve({ open: false }),
+    ClickedRestart: ($, { id }) => $.set(restartedTab($.model, id)),
+    ClickedAddToChat: ($) =>
+      Option.match($.model.selection, {
+        onNone: () => $.model,
+        onSome: ({ id, text }) =>
+          $.evolve({ selection: Option.none() }).run(
+            PutInComposer.make({
+              scope: threadComposerScope($.props.threadId),
+              insert: {
+                text: terminalQuote(id, text),
+                attachments: [],
+                files: [],
+                placement: "append",
+              },
+            })
+          ),
+      }),
+    Reported: ($, { id, report }) => $.set(reportedTab($.model, id, report)),
+    Resized: ($, { height }) => $.evolve({ height: clampedHeight(height) }),
+  },
+  subscriptions: ($) => [
+    $.model.restored
+      ? keepDrawer($.props.brainId, $.props.threadId, layoutOf($.model))
+      : recallDrawer($.props.brainId, $.props.threadId, (layout) =>
+          TerminalDrawerMessage.Restored({ layout })
+        ),
+    drawerRequests($.props.threadId),
+    HtmlSubscription.onDocument("keydown", drawerKeyMessage($.props), {
+      preventDefault: true,
+    }),
+  ],
+  view: (h, model) =>
+    h.div
+      .attr("data-slot", "terminal-drawer-host")
+      .class("contents")
+      .children(
+        (model.open || model.tabs.length > 0) && drawerView(h, h.props, model)
+      ),
+});
+
+export const TerminalToggleMessage = UiSchema.TaggedEnum({ Clicked: {} });
+
+export const TerminalToggle = Html.component({
+  name: "TerminalToggle",
+  props: Schema.Struct({ threadId: ThreadId }),
+  model: Schema.Struct({}),
+  message: TerminalToggleMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    Clicked: ($) =>
+      $.run(
+        RequestTerminal.make({
+          threadId: $.props.threadId,
+          request: TerminalRequest.Toggle(),
+        })
+      ),
+  },
+  view: (h) =>
+    Button(
+      h,
+      {
+        ...buttonDefaults<typeof TerminalToggleMessage.Type>(),
+        variant: "ghost",
+        size: "small",
+        onPress: Option.some(TerminalToggleMessage.Clicked()),
+      },
+      [
+        Icon(h, "SquareTerminal", "small"),
+        h.span.class("@max-2xl/header:sr-only").children("Terminal"),
+      ]
+    ),
+});

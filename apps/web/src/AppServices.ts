@@ -17,6 +17,12 @@ import {
   RequestPanel,
 } from "./features/thread/PanelRequests.ts";
 import { StashDraft, UnstashDraft } from "./features/thread/PromptStash.ts";
+import { TerminalLayouts } from "./features/thread/terminal/TerminalLayouts.ts";
+import {
+  RequestTerminal,
+  TerminalRequests,
+  TypeInTerminal,
+} from "./features/thread/terminal/TerminalRequests.ts";
 import { ThreadMemory } from "./features/thread/ThreadMemory.ts";
 import { StopBackgroundCommand } from "./queries/BackgroundCommandCalls.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
@@ -127,11 +133,14 @@ export const appCommands = Layer.mergeAll(
   ReleaseAttachments.layer,
   RequestPanel.layer,
   PutInComposer.layer,
-  ChangeReviewComments.layer
+  ChangeReviewComments.layer,
+  RequestTerminal.layer,
+  TypeInTerminal.layer
 ).pipe(
   Layer.provideMerge(TranscriptQuery.layer),
   Layer.provideMerge(AttachmentQueue.layerNoDeps),
   Layer.provideMerge(PanelRequests.layer),
+  Layer.provideMerge(TerminalRequests.layer),
   Layer.provideMerge(ReviewComments.layer),
   Layer.provideMerge(ComposerInbox.layer)
 );
@@ -139,7 +148,8 @@ export const appCommands = Layer.mergeAll(
 export const appServices = Layer.mergeAll(
   appCommands,
   ProjectFavicons.layer,
-  ThreadMemory.layer
+  ThreadMemory.layer,
+  TerminalLayouts.layer
 ).pipe(
   Layer.provideMerge(BrainAccess.layer),
   Layer.provideMerge(ConnectionSupervisor.layerNoDeps)

@@ -38,6 +38,7 @@ const actions: MarkdownActions<HostMessage> = {
     h.output.attr("data-slot", "folder-image").children(image.path)
   ),
   threads: Option.none(),
+  runInTerminal: Option.none(),
 };
 
 const MarkdownHost = Html.component({

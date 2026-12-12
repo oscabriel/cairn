@@ -140,6 +140,11 @@ import { RunBannerNoDeps } from "./RunBanner.ts";
 import { SelectionToolbarNoDeps } from "./SelectionToolbar.ts";
 import { SidePanelNoDeps } from "./SidePanel.ts";
 import type { PanelKeys } from "./SidePanel.ts";
+import { TerminalDrawerNoDeps } from "./terminal/TerminalDrawer.ts";
+import {
+  RequestTerminal,
+  TerminalRequest,
+} from "./terminal/TerminalRequests.ts";
 import { canDeleteThread } from "./ThreadDelete.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
 import {
@@ -251,6 +256,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ToggledWrap: { key: Schema.String },
   ClickedCopy: { key: Schema.String, text: Schema.String },
   ClickedReply: { text: Schema.String },
+  RanInTerminal: { command: Schema.String },
   Copied: { key: Schema.String },
   ClearedCopy: { key: Schema.String },
   OpenedImages: { images: Schema.Array(ImageAt), index: Schema.Finite },
@@ -1600,6 +1606,10 @@ const rowContext = (
     folder: { root, baseDir: "" },
     onOpen: (target: FileTarget) => ThreadViewMessage.OpenedFile({ target }),
   })),
+  onRunInTerminal: Option.map(
+    folder,
+    () => (command: string) => ThreadViewMessage.RanInTerminal({ command })
+  ),
 });
 
 const currentTurn = (
@@ -1870,6 +1880,13 @@ const transcriptBody = (
 const hasComposer = (thread: Option.Option<ThreadRecord>): boolean =>
   Option.exists(thread, (shown) => !shown.archived);
 
+const opensTerminal = (
+  thread: Option.Option<ThreadRecord>,
+  folder: Option.Option<string>
+): boolean =>
+  Option.isSome(folder) &&
+  Option.exists(thread, (shown) => !shown.archived && !shown.deleted);
+
 const footerOf = (
   h: Html.H<ThreadViewMessage>,
   props: ThreadViewProps,
@@ -2132,6 +2149,13 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           insert: quoteInsert(replyQuote(text)),
         })
       ),
+    RanInTerminal: ($, { command }) =>
+      $.run(
+        RequestTerminal.make({
+          threadId: $.props.threadId,
+          request: TerminalRequest.Run({ command }),
+        })
+      ),
     Copied: ($, { key }) =>
       $.evolve({ copied: Option.some(key) }).run(
         ClearCopiedLater.make({ key })
@@ -2340,6 +2364,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       onMenuOpen: (open) => ThreadViewMessage.ChangedMenu({ open }),
       onMenuPick: (value) => ThreadViewMessage.PickedMenu({ value }),
       onFind: ThreadViewMessage.OpenedFind(),
+      terminal: opensTerminal(thread, folder),
     });
 
     const transcript = AsyncResult.match(h.queries.transcript, {
@@ -2453,6 +2478,21 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .key("thread-footer")
               .class("contents")
               .children(footerOf(h, props, thread, history)),
+            h.div
+              .key("thread-terminal")
+              .class("contents")
+              .children(
+                TerminalDrawerNoDeps(h, {
+                  key: props.threadId,
+                  props: {
+                    brainId: props.brainId,
+                    threadId: props.threadId,
+                    available: opensTerminal(thread, folder),
+                    hasComposer: hasComposer(thread),
+                    keys: panelKeysOf(props),
+                  },
+                })
+              ),
             h.div
               .key("thread-selection")
               .class("contents")

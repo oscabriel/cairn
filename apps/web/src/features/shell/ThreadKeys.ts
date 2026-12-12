@@ -14,7 +14,8 @@ export type KeyScope =
   | "shell"
   | "composer"
   | "panel"
-  | "queue";
+  | "queue"
+  | "terminal";
 
 export interface KeyChord {
   readonly mod: boolean;
@@ -152,6 +153,13 @@ export const THREAD_KEYS = [
     chords: [modChord("Enter", ["Enter"], "Enter", true)],
     label: "Send the oldest queued message now, or resume a held queue",
     scope: "queue",
+    whileModal: false,
+  },
+  {
+    id: "toggle-terminal",
+    chords: [modChord("Backquote", ["`", "~"], "`", false)],
+    label: "Show or hide the thread's terminal",
+    scope: "terminal",
     whileModal: false,
   },
   {

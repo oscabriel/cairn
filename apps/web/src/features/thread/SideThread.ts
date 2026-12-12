@@ -74,6 +74,7 @@ export const sideThreadSettings = Subscription.make(
 
 const ownedTab = (tab: PanelTab, threadId: ThreadId): Option.Option<PanelTab> =>
   PanelTab.match(tab, {
+    Terminal: () => Option.none(),
     Work: () => Option.none(),
     Goal: () => Option.none(),
     Details: () => Option.none(),
@@ -100,6 +101,7 @@ export const forwardedRequest = (
   threadId: ThreadId
 ): Option.Option<PanelRequest> =>
   PanelRequest.match(request, {
+    ToggleVisibility: () => Option.none(),
     Open: ({ tab }) =>
       Option.map(ownedTab(tab, threadId), (owned) =>
         PanelRequest.Open({ tab: owned })

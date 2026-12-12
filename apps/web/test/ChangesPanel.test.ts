@@ -1,7 +1,7 @@
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Redacted, Stream } from "effect";
-import { Component, Query } from "effect/ui";
+import { Query } from "effect/ui";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
@@ -24,15 +24,14 @@ import {
 import {
   PanelRequest,
   PanelTab,
-  RequestPanel,
 } from "../src/features/thread/PanelRequests.ts";
 import {
   PanelResize,
+  PanelTabNavigation,
   SidePanelEvents,
   SidePanelMessage,
   SidePanelNoDeps,
 } from "../src/features/thread/SidePanel.ts";
-import { ChangesToggle } from "../src/features/thread/ThreadHeader.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
@@ -569,25 +568,6 @@ describe("the changes panel", () => {
 });
 
 describe("opening the changes panel", () => {
-  it.effect("asks the side panel for the Changes tab from the header", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ChangesToggle, { threadId: THREAD });
-
-      s.click(HtmlLocator.role("button", { name: "Changes" })).expectExact(
-        RequestPanel
-      );
-
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        threadId: THREAD,
-        request: PanelRequest.Toggle({
-          tab: PanelTab.Changes({ focus: Option.none(), owner: Option.none() }),
-        }),
-      });
-
-      s.resolve(RequestPanel, Component.noop);
-    })
-  );
-
   it.effect("shows Changes as a tab beside Work and toggles it closed", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(SidePanelNoDeps, {
@@ -595,6 +575,9 @@ describe("opening the changes panel", () => {
         threadId: THREAD,
         root: Option.some("/home/gardener/garden"),
         initial: "work",
+        terminal: true,
+        changes: true,
+        goal: true,
         keys: "page",
         escapeHeld: false,
         hasComposer: true,
@@ -607,8 +590,16 @@ describe("opening the changes panel", () => {
       const requests = `panel-requests:"${THREAD}"`;
 
       s.expectMount(PanelResize())
+        .expectMount(PanelTabNavigation())
         .subscription(requests, toggle)
-        .emitted(SidePanelEvents.Changed({ panel: "none", maximised: false }))
+        .emitted(
+          SidePanelEvents.Changed({
+            panel: "none",
+            maximised: false,
+            open: true,
+            terminal: false,
+          })
+        )
         .expect(HtmlLocator.role("tab", { name: "Changes" }))
         .toHaveAttribute("aria-selected", "true")
         .expect(HtmlLocator.role("tab"))
@@ -616,7 +607,14 @@ describe("opening the changes panel", () => {
         .expect(Locator.attr("data-panel", "changes"))
         .toExist()
         .subscription(requests, toggle)
-        .emitted(SidePanelEvents.Changed({ panel: "work", maximised: false }))
+        .emitted(
+          SidePanelEvents.Changed({
+            panel: "work",
+            maximised: false,
+            open: true,
+            terminal: false,
+          })
+        )
         .expect(HtmlLocator.role("tab", { name: "Changes" }))
         .toBeAbsent();
     })

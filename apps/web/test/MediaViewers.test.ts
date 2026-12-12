@@ -28,6 +28,9 @@ import {
 } from "../src/features/thread/PanelRequests.ts";
 import {
   PanelResize,
+  PanelTabNavigation,
+  SurfaceFocus,
+  SidePanelEvents,
   SidePanelMessage,
   SidePanelNoDeps,
 } from "../src/features/thread/SidePanel.ts";
@@ -229,6 +232,9 @@ describe("attachments on a sent message", () => {
           threadId: THREAD,
           root: Option.none(),
           initial: "none",
+          terminal: true,
+          changes: true,
+          goal: true,
           keys: "page",
           escapeHeld: false,
           hasComposer: true,
@@ -242,7 +248,16 @@ describe("attachments on a sent message", () => {
             }),
           })
         )
+          .emitted(
+            SidePanelEvents.Changed({
+              panel: "none",
+              maximised: false,
+              open: true,
+              terminal: false,
+            })
+          )
           .expectMount(PanelResize())
+          .expectMount(PanelTabNavigation())
           .expect(HtmlLocator.role("tab", { name: "soil-report.pdf" }))
           .toHaveAttribute("aria-selected", "true")
           .expect(Locator.attr("data-slot", "thread-panel"))
@@ -253,8 +268,9 @@ describe("attachments on a sent message", () => {
         ]);
 
         s.fireDocument("keydown", { key: "Escape" })
+          .expectMount(SurfaceFocus())
           .expect(Locator.attr("data-slot", "thread-panel"))
-          .toBeAbsent();
+          .toHaveAttribute("data-panel", "launcher");
       })
   );
 });

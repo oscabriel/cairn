@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Menu as KitMenu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import {
@@ -13,7 +14,6 @@ import {
 import { GoalPanelNoDeps } from "../src/features/thread/GoalPanel.ts";
 import {
   PanelRequest,
-  PanelTab,
   RequestPanel,
 } from "../src/features/thread/PanelRequests.ts";
 import { ReadOnlyBarNoDeps } from "../src/features/thread/ReadOnlyBar.ts";
@@ -22,6 +22,7 @@ import {
   SidePanelEvents,
   SidePanelNoDeps,
 } from "../src/features/thread/SidePanel.ts";
+import { HeaderAction } from "../src/features/thread/ThreadHeader.ts";
 import {
   ThreadViewEvents,
   ThreadViewNoDeps,
@@ -225,7 +226,11 @@ describe("the thread transcript", () => {
           .keepPending("sidebar")
           .loaded("transcript", windowed)
           .expectMount(TRANSCRIPT_LIST)
-          .click(button("Refresh thread"))
+          .childEmit(
+            KitMenu,
+            "thread-menu",
+            MenuEvents.Picked({ value: HeaderAction.refresh })
+          )
           .loaded("settings", viewOf(brainSettings()))
           .click(button("Refresh"))
           .resolve(MintId, "thread-fresh")
@@ -265,7 +270,11 @@ describe("the thread transcript", () => {
           .keepPending("sidebar")
           .loaded("transcript", windowed)
           .expectMount(TRANSCRIPT_LIST)
-          .click(button("Refresh thread"))
+          .childEmit(
+            KitMenu,
+            "thread-menu",
+            MenuEvents.Picked({ value: HeaderAction.refresh })
+          )
           .loaded("settings", viewOf(brainSettings()))
           .click(button("Refresh"))
           .resolve(MintId, "thread-fresh")
@@ -313,7 +322,7 @@ describe("the thread transcript", () => {
     })
   );
 
-  it.effect("opens the work panel from the header", () =>
+  it.effect("opens the side panel from the header", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
 
@@ -322,23 +331,28 @@ describe("the thread transcript", () => {
         .keepPending("sidebar")
         .loaded("transcript", windowed)
         .expectMount(TRANSCRIPT_LIST)
-        .click(button("Work"))
+        .click(button("Open side panel"))
         .expectExact(RequestPanel);
 
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         threadId: THREAD,
-        request: PanelRequest.Toggle({ tab: PanelTab.Work() }),
+        request: PanelRequest.ToggleVisibility(),
       });
 
       s.resolve(RequestPanel, Component.noop)
         .childEmit(
           SidePanelNoDeps,
           THREAD,
-          SidePanelEvents.Changed({ panel: "work", maximised: false })
+          SidePanelEvents.Changed({
+            panel: "work",
+            maximised: false,
+            open: true,
+            terminal: false,
+          })
         )
         .emitted(ThreadViewEvents.ToggledPanel({ panel: "work" }))
-        .expect(button("Work"))
-        .toHaveAttribute("aria-pressed", "true");
+        .expect(button("Open side panel"))
+        .toBeAbsent();
     })
   );
 });

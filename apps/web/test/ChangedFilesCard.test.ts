@@ -33,6 +33,8 @@ import {
 import type { ChangesFocus } from "../src/features/thread/PanelRequests.ts";
 import {
   PanelResize,
+  PanelTabNavigation,
+  SidePanelEvents,
   SidePanelMessage,
   SidePanelNoDeps,
 } from "../src/features/thread/SidePanel.ts";
@@ -528,7 +530,7 @@ describe("the thread view", () => {
 
 describe("the side panel", () => {
   it.effect(
-    "opens the Changes tab on the focus a card asked for, and keeps the panel's own choice when the header opens it",
+    "opens the Changes tab on the focus a card asked for, and keeps the panel's own choice when the launcher opens it",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(SidePanelNoDeps, {
@@ -536,6 +538,9 @@ describe("the side panel", () => {
           threadId: THREAD,
           root: Option.some("/home/gardener/garden"),
           initial: "none",
+          terminal: true,
+          changes: true,
+          goal: true,
           keys: "page",
           escapeHeld: false,
           hasComposer: true,
@@ -562,7 +567,17 @@ describe("the side panel", () => {
               }),
             }),
           })
-        ).expectMount(PanelResize());
+        )
+          .emitted(
+            SidePanelEvents.Changed({
+              panel: "none",
+              maximised: false,
+              open: true,
+              terminal: false,
+            })
+          )
+          .expectMount(PanelResize())
+          .expectMount(PanelTabNavigation());
 
         assert.deepStrictEqual(panelOf(), [
           {

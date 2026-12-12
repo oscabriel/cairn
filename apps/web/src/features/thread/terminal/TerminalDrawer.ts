@@ -12,7 +12,7 @@ import { classNames, FOCUS_RING_INSET, TYPE } from "../../../kit/Classes.ts";
 import { Icon } from "../../../kit/Icons.ts";
 import { pressedKey } from "../../shell/ThreadKeys.ts";
 import type { ThreadKeyPayload } from "../../shell/ThreadKeys.ts";
-import { PanelKeys } from "../SidePanel.ts";
+import { PanelKeys } from "../PanelRequests.ts";
 import {
   CLOSED_DRAWER,
   clampedHeight,
@@ -60,6 +60,7 @@ export const TerminalDrawerProps = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
   available: Schema.Boolean,
+  embedded: Schema.optionalKey(Schema.Boolean),
   hasComposer: Schema.Boolean,
   keys: PanelKeys,
 });
@@ -515,17 +516,18 @@ const toolbar = (
         "New terminal",
         Icon(h, "Plus", "small")
       ),
-      IconButton(
-        h,
-        {
-          ...buttonDefaults<TerminalDrawerMessage>(),
-          variant: "ghost",
-          size: "small",
-          onPress: Option.some(TerminalDrawerMessage.ClickedHide()),
-        },
-        "Hide terminal",
-        Icon(h, "ChevronDown", "small")
-      )
+      props.embedded !== true &&
+        IconButton(
+          h,
+          {
+            ...buttonDefaults<TerminalDrawerMessage>(),
+            variant: "ghost",
+            size: "small",
+            onPress: Option.some(TerminalDrawerMessage.ClickedHide()),
+          },
+          "Hide terminal",
+          Icon(h, "ChevronDown", "small")
+        )
     );
 
 const tabBody = (
@@ -599,31 +601,51 @@ const drawerView = (
       "aria-label": "Terminal",
     })
     .class(
-      "relative flex max-h-[50dvh] min-h-[120px] shrink-0 flex-col border-t border-stroke-1 bg-surface-panel md:max-h-[70%]",
-      !model.open && "hidden"
+      props.embedded === true
+        ? "relative flex min-h-0 flex-1 flex-col bg-surface-panel"
+        : "relative flex max-h-[50dvh] min-h-[120px] shrink-0 flex-col border-t border-stroke-1 bg-surface-panel md:max-h-[70%]",
+      props.embedded !== true && !model.open && "hidden"
     )
-    .style({ height: `${String(model.height)}px` })
+    .style({
+      height: props.embedded === true ? "auto" : `${String(model.height)}px`,
+    })
     .children(
-      h.div
-        .attrs({
-          role: "separator",
-          "aria-orientation": "horizontal",
-          "aria-label": "Resize the terminal",
-          tabindex: "0",
-          "data-slot": "terminal-resize",
-        })
-        .class(
-          classNames(
-            "absolute inset-x-0 -top-1 z-(--layer-raised) h-2 cursor-row-resize touch-none hover:bg-select-2 active:bg-select-3 max-md:hidden",
-            FOCUS_RING_INSET
+      props.embedded !== true &&
+        h.div
+          .attrs({
+            role: "separator",
+            "aria-orientation": "horizontal",
+            "aria-label": "Resize the terminal",
+            tabindex: "0",
+            "data-slot": "terminal-resize",
+          })
+          .class(
+            classNames(
+              "absolute inset-x-0 -top-1 z-(--layer-raised) h-2 cursor-row-resize touch-none hover:bg-select-2 active:bg-select-3 max-md:hidden",
+              FOCUS_RING_INSET
+            )
           )
-        )
-        .onMount(
-          DrawerResize().pipe(
-            Mount.map((height) => TerminalDrawerMessage.Resized({ height }))
+          .onMount(
+            DrawerResize().pipe(
+              Mount.map((height) => TerminalDrawerMessage.Resized({ height }))
+            )
+          ),
+      toolbar(h, props, model),
+      props.embedded === true &&
+        props.available &&
+        model.tabs.length === 0 &&
+        h.div.class("m-auto").children(
+          Button(
+            h,
+            {
+              ...buttonDefaults<TerminalDrawerMessage>(),
+              variant: "secondary",
+              size: "small",
+              onPress: Option.some(TerminalDrawerMessage.ClickedNew()),
+            },
+            [Icon(h, "SquareTerminal", "small"), "Start terminal"]
           )
         ),
-      toolbar(h, props, model),
       Option.isSome(model.notice) &&
         h.p
           .attrs({ role: "status", "data-slot": "terminal-notice" })
@@ -642,20 +664,34 @@ const drawerView = (
             )
     );
 
+export const TerminalDrawerEvents = UiSchema.TaggedEnum({ Dismissed: {} });
+
 const TerminalDrawerDef = Html.component({
   name: "TerminalDrawer",
   props: TerminalDrawerProps,
   model: TerminalDrawerModel,
   message: TerminalDrawerMessage,
+  events: TerminalDrawerEvents,
 });
 
 export const TerminalDrawerNoDeps = TerminalDrawerDef.make({
   init: () => initialDrawer,
   update: {
-    Restored: ($, { layout }) => $.set(restoredDrawer($.model, layout)),
+    Restored: ($, { layout }) => {
+      const restored = restoredDrawer($.model, layout);
+
+      return $.set(
+        $.props.embedded === true && $.props.available
+          ? openedDrawer(restored)
+          : restored
+      );
+    },
     GotRequest: ($, { request }) =>
       TerminalRequest.match(request, {
-        Toggle: () => $.set(toggledDrawer($.model)),
+        Toggle: () =>
+          $.props.embedded === true
+            ? $.emit(TerminalDrawerEvents.Dismissed())
+            : $.set(toggledDrawer($.model)),
         Open: () => $.set(openedDrawer($.model)),
         Run: ({ command }) =>
           $.set(
@@ -664,7 +700,10 @@ export const TerminalDrawerNoDeps = TerminalDrawerDef.make({
               : openedDrawer($.model)
           ),
       }),
-    PressedToggle: ($) => $.set(toggledDrawer($.model)),
+    PressedToggle: ($) =>
+      $.props.embedded === true
+        ? $.emit(TerminalDrawerEvents.Dismissed())
+        : $.set(toggledDrawer($.model)),
     ClickedNew: ($) => $.set(withNewTab($.model)),
     ClickedTab: ($, { id }) => $.evolve({ active: Option.some(id) }),
     ClickedCloseTab: ($, { id }) => {
@@ -715,7 +754,10 @@ export const TerminalDrawerNoDeps = TerminalDrawerDef.make({
   },
   subscriptions: ($) => [
     $.model.restored
-      ? keepDrawer($.props.brainId, $.props.threadId, layoutOf($.model))
+      ? keepDrawer($.props.brainId, $.props.threadId, {
+          ...layoutOf($.model),
+          open: $.model.open && $.props.embedded !== true,
+        })
       : recallDrawer($.props.brainId, $.props.threadId, (layout) =>
           TerminalDrawerMessage.Restored({ layout })
         ),
@@ -729,7 +771,9 @@ export const TerminalDrawerNoDeps = TerminalDrawerDef.make({
       .attr("data-slot", "terminal-drawer-host")
       .class("contents")
       .children(
-        (model.open || (model.openedThisVisit && model.tabs.length > 0)) &&
+        ((h.props.embedded === true && model.restored) ||
+          model.open ||
+          (model.openedThisVisit && model.tabs.length > 0)) &&
           drawerView(h, h.props, model)
       ),
 });
@@ -753,7 +797,7 @@ export const TerminalToggle = Html.component({
       ),
   },
   view: (h) =>
-    Button(
+    IconButton(
       h,
       {
         ...buttonDefaults<typeof TerminalToggleMessage.Type>(),
@@ -761,9 +805,7 @@ export const TerminalToggle = Html.component({
         size: "small",
         onPress: Option.some(TerminalToggleMessage.Clicked()),
       },
-      [
-        Icon(h, "SquareTerminal", "small"),
-        h.span.class("@max-2xl/header:sr-only").children("Terminal"),
-      ]
+      "Toggle terminal drawer",
+      h.span.class("rotate-90").children(Icon(h, "PanelRight"))
     ),
 });

@@ -5,6 +5,10 @@ import { Command, UiSchema } from "effect/ui";
 
 import { FileTarget } from "./FileLinks.ts";
 
+export const PanelKeys = Schema.Literals(["page", "overlay", "off"]);
+
+export type PanelKeys = typeof PanelKeys.Type;
+
 export const ChangesFocus = Schema.Struct({
   scope: Schema.String,
   path: Schema.Option(Schema.String),
@@ -14,6 +18,7 @@ export const ChangesFocus = Schema.Struct({
 export type ChangesFocus = typeof ChangesFocus.Type;
 
 export const PanelTab = UiSchema.TaggedEnum({
+  Terminal: {},
   Work: {},
   Goal: {},
   File: { target: FileTarget, owner: Schema.Option(ThreadId) },
@@ -31,6 +36,7 @@ export type PanelTab = typeof PanelTab.Type;
 export const PanelRequest = UiSchema.TaggedEnum({
   Open: { tab: PanelTab },
   Toggle: { tab: PanelTab },
+  ToggleVisibility: {},
 });
 
 export type PanelRequest = typeof PanelRequest.Type;

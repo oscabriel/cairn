@@ -47,6 +47,7 @@ import {
 } from "../src/features/thread/HeroView.ts";
 import {
   PanelResize,
+  PanelTabNavigation,
   SidePanelEvents,
   SidePanelNoDeps,
 } from "../src/features/thread/SidePanel.ts";
@@ -373,34 +374,60 @@ describe("the page's bindings", () => {
         threadId: THREAD,
         root: Option.none(),
         initial: "work",
+        terminal: true,
+        changes: true,
+        goal: true,
         keys: "page",
         escapeHeld: false,
         hasComposer: true,
       });
 
       s.expectMount(PanelResize())
+        .expectMount(PanelTabNavigation())
         .fireDocument("keydown", {
           key: "e",
           code: "KeyE",
           ctrl: true,
           alt: true,
         })
-        .emitted(SidePanelEvents.Changed({ panel: "work", maximised: true }))
+        .emitted(
+          SidePanelEvents.Changed({
+            panel: "work",
+            maximised: true,
+            open: true,
+            terminal: false,
+          })
+        )
         .fireDocument("keydown", {
           key: "b",
           code: "KeyB",
           meta: true,
           alt: true,
         })
-        .emitted(SidePanelEvents.Changed({ panel: "none", maximised: false }))
+        .emitted(
+          SidePanelEvents.Changed({
+            panel: "none",
+            maximised: false,
+            open: false,
+            terminal: false,
+          })
+        )
         .fireDocument("keydown", {
           key: "b",
           code: "KeyB",
           meta: true,
           alt: true,
         })
-        .emitted(SidePanelEvents.Changed({ panel: "work", maximised: false }))
-        .expectMount(PanelResize());
+        .emitted(
+          SidePanelEvents.Changed({
+            panel: "work",
+            maximised: false,
+            open: true,
+            terminal: false,
+          })
+        )
+        .expectMount(PanelResize())
+        .expectMount(PanelTabNavigation());
     })
   );
 });

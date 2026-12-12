@@ -133,6 +133,7 @@ import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { anchorSend, framedList } from "./NewTurnAnchor.ts";
 import { openBesideRequest } from "./OpenBeside.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
+import type { PanelKeys } from "./PanelRequests.ts";
 import { planImplement } from "./PlanImplement.ts";
 import {
   keptOutbox,
@@ -152,7 +153,6 @@ import { RunBannerNoDeps } from "./RunBanner.ts";
 import { markdownCopies } from "./SelectionMarkdown.ts";
 import { SelectionToolbarNoDeps } from "./SelectionToolbar.ts";
 import { SidePanelNoDeps } from "./SidePanel.ts";
-import type { PanelKeys } from "./SidePanel.ts";
 import { TerminalDrawerNoDeps } from "./terminal/TerminalDrawer.ts";
 import {
   RequestTerminal,
@@ -175,6 +175,7 @@ import {
   pickedVisibility,
   regenerateThreadTitle,
   saveToolVisibility,
+  showsChanges,
   threadHeader,
 } from "./ThreadHeader.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
@@ -261,10 +262,16 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ConfirmedRewind: {},
   FailedRefresh: { reason: Schema.String },
   ClickedPanel: { panel: ThreadPanel },
+  ToggledSidePanel: {},
   OpenedFile: { target: FileTarget },
   OpenedBeside: { threadId: ThreadId, title: Schema.String },
   ClickedDetails: {},
-  ChangedSidePanel: { panel: ThreadPanel, maximised: Schema.Boolean },
+  ChangedSidePanel: {
+    panel: ThreadPanel,
+    maximised: Schema.Boolean,
+    open: Schema.Boolean,
+    terminal: Schema.Boolean,
+  },
   FailedSidePanel: { reason: Schema.String },
   OpenedThread: { threadId: ThreadId },
   LeftMissingThread: {},
@@ -385,6 +392,8 @@ export const ThreadViewModel = Schema.Struct({
   history: HistoryLoad,
   panelShown: ThreadPanel,
   panelMaximised: Schema.Boolean,
+  panelOpen: Schema.Boolean,
+  panelTerminal: Schema.Boolean,
   lastVisitMs: Schema.Option(Schema.Finite),
 });
 
@@ -1255,6 +1264,10 @@ const handlePickedMenu = ThreadViewDef.update("PickedMenu", ($, { value }) => {
     return canRenameThread($.props, threadOf($.queries.detail))
       ? startedRename(closed, threadOf($.queries.detail))
       : closed;
+  }
+
+  if (value === HeaderAction.refresh) {
+    return { ...closed, confirmingRefresh: true };
   }
 
   if (value === HeaderAction.find) {
@@ -2133,6 +2146,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     history: historyLoadInit,
     panelShown: props.panel,
     panelMaximised: false,
+    panelOpen: props.panel !== "none",
+    panelTerminal: false,
     lastVisitMs: Option.none(),
   }),
   update: {
@@ -2195,6 +2210,13 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     CancelledRewind: ($) => $.evolve({ rewinding: Option.none() }),
     ConfirmedRewind: handleConfirmedRewind,
     FailedRefresh: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
+    ToggledSidePanel: ($) =>
+      $.run(
+        RequestPanel.make({
+          threadId: $.props.threadId,
+          request: PanelRequest.ToggleVisibility(),
+        })
+      ),
     ClickedPanel: ($, { panel }) =>
       panel === "none"
         ? $.model
@@ -2229,8 +2251,13 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           request: PanelRequest.Toggle({ tab: PanelTab.Details() }),
         })
       ),
-    ChangedSidePanel: ($, { maximised, panel }) => {
-      const next = $.evolve({ panelShown: panel, panelMaximised: maximised });
+    ChangedSidePanel: ($, { maximised, panel, open, terminal }) => {
+      const next = $.evolve({
+        panelShown: panel,
+        panelMaximised: maximised,
+        panelOpen: open,
+        panelTerminal: terminal,
+      });
 
       return panel === $.model.panelShown
         ? next
@@ -2504,7 +2531,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       visibility: props.toolVisibility,
       onOpenThread: (threadId) => ThreadViewMessage.OpenedThread({ threadId }),
       onPanel: (panel) => ThreadViewMessage.ClickedPanel({ panel }),
-      onAskRefresh: ThreadViewMessage.AskedRefresh(),
+
       onCancelRefresh: ThreadViewMessage.CancelledRefresh(),
       onConfirmRefresh: ThreadViewMessage.ConfirmedRefresh(),
       onStartRename: ThreadViewMessage.StartedRename(),
@@ -2513,9 +2540,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       onCancelRename: ThreadViewMessage.CancelledRename(),
       onMenuOpen: (open) => ThreadViewMessage.ChangedMenu({ open }),
       onMenuPick: (value) => ThreadViewMessage.PickedMenu({ value }),
-      onFind: ThreadViewMessage.OpenedFind(),
+      onTogglePanel: ThreadViewMessage.ToggledSidePanel(),
       onDetails: ThreadViewMessage.ClickedDetails(),
-      terminal: opensTerminal(thread, folder),
+      panelOpen: model.panelOpen,
     });
 
     const transcript = AsyncResult.match(h.queries.transcript, {
@@ -2646,8 +2673,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .class("contents")
               .children(
                 !beside &&
+                  !model.panelTerminal &&
                   TerminalDrawerNoDeps(h, {
                     key: props.threadId,
+                    onEmit: { Dismissed: () => ThreadViewMessage.Ignored() },
                     props: {
                       brainId: props.brainId,
                       threadId: props.threadId,
@@ -2692,13 +2721,21 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                   threadId: props.threadId,
                   root: folder,
                   initial: props.panel,
+                  changes: showsChanges(thread),
+                  goal: Option.isSome(goal),
+                  terminal: opensTerminal(thread, folder),
                   keys: panelKeysOf(props),
                   escapeHeld: escapes(model),
                   hasComposer: hasComposer(thread),
                 },
                 onEmit: {
-                  Changed: ({ maximised, panel }) =>
-                    ThreadViewMessage.ChangedSidePanel({ panel, maximised }),
+                  Changed: ({ maximised, panel, open, terminal }) =>
+                    ThreadViewMessage.ChangedSidePanel({
+                      panel,
+                      maximised,
+                      open,
+                      terminal,
+                    }),
                   OpenedThread: ({ threadId }) =>
                     ThreadViewMessage.OpenedThread({ threadId }),
                   OpenedImage: ({ alt, url }) =>

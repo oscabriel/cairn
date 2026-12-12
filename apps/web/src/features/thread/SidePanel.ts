@@ -9,7 +9,12 @@ import {
   PANEL_WIDTH_PROPERTY,
 } from "../../domain/ClientSettings.ts";
 import { buttonDefaults, IconButton } from "../../kit/Button.ts";
-import { classNames, FOCUS_RING_INSET, TYPE } from "../../kit/Classes.ts";
+import {
+  classNames,
+  FOCUS_RING_INSET,
+  TYPE,
+  WEIGHT_MEDIUM,
+} from "../../kit/Classes.ts";
 import { edgeResizes, resizeHandle } from "../../kit/EdgeResize.ts";
 import type { ResizableEdge } from "../../kit/EdgeResize.ts";
 import { Icon } from "../../kit/Icons.ts";
@@ -25,7 +30,16 @@ import {
   FilePreviewPanelNoDeps,
 } from "./FilePreviewPanel.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
-import { PanelRequest, PanelRequests, PanelTab } from "./PanelRequests.ts";
+import {
+  PanelKeys,
+  PanelRequest,
+  PanelRequests,
+  PanelTab,
+} from "./PanelRequests.ts";
+import {
+  TerminalDrawerNoDeps,
+  TerminalToggle,
+} from "./terminal/TerminalDrawer.ts";
 import { ThreadDetailsNoDeps } from "./ThreadDetails.ts";
 import { WorkPanelNoDeps } from "./WorkPanel.ts";
 
@@ -33,15 +47,14 @@ export const ShownPanel = Schema.Literals(["none", "work", "goal"]);
 
 export type ShownPanel = typeof ShownPanel.Type;
 
-export const PanelKeys = Schema.Literals(["page", "overlay", "off"]);
-
-export type PanelKeys = typeof PanelKeys.Type;
-
 export const SidePanelProps = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
   root: Schema.Option(Schema.String),
   initial: ShownPanel,
+  changes: Schema.Boolean,
+  goal: Schema.Boolean,
+  terminal: Schema.Boolean,
   keys: PanelKeys,
   escapeHeld: Schema.Boolean,
   hasComposer: Schema.Boolean,
@@ -50,6 +63,7 @@ export const SidePanelProps = Schema.Struct({
 export type SidePanelProps = typeof SidePanelProps.Type;
 
 export const SidePanelModel = Schema.Struct({
+  mode: Schema.Literals(["hidden", "launcher", "tab"]),
   tabs: Schema.Array(PanelTab),
   active: Schema.Option(Schema.String),
   closed: Schema.Array(PanelTab),
@@ -63,6 +77,8 @@ export const SidePanelMessage = UiSchema.TaggedEnum({
   ClickedTab: { key: Schema.String },
   ClickedCloseTab: { key: Schema.String },
   ClickedClosePanel: {},
+  ClickedAdd: {},
+  ToggleVisibility: {},
   ClickedMaximise: {},
   PressedCloseTab: {},
   PressedReopenTab: {},
@@ -78,7 +94,12 @@ export const SidePanelMessage = UiSchema.TaggedEnum({
 export type SidePanelMessage = typeof SidePanelMessage.Type;
 
 export const SidePanelEvents = UiSchema.TaggedEnum({
-  Changed: { panel: ShownPanel, maximised: Schema.Boolean },
+  Changed: {
+    panel: ShownPanel,
+    maximised: Schema.Boolean,
+    open: Schema.Boolean,
+    terminal: Schema.Boolean,
+  },
   OpenedThread: { threadId: ThreadId },
   OpenedImage: { url: Schema.String, alt: Schema.String },
   Failed: { reason: Schema.String },
@@ -96,6 +117,7 @@ const ownerKeyOf = (owner: Option.Option<ThreadId>): string =>
 
 export const tabKeyOf = (tab: PanelTab): string =>
   PanelTab.match(tab, {
+    Terminal: () => "terminal",
     Work: () => "work",
     Goal: () => "goal",
     File: ({ owner, target }) => `file:${ownerKeyOf(owner)}${target.path}`,
@@ -127,20 +149,16 @@ const activeTabOf = (model: SidePanelModel): Option.Option<PanelTab> =>
     Option.fromUndefinedOr(model.tabs.find(sameTab(key)))
   );
 
-export const shownPanelOf = (model: SidePanelModel): ShownPanel =>
-  Option.match(activeTabOf(model), {
+export const shownPanelOf = (model: SidePanelModel): ShownPanel => {
+  if (model.mode !== "tab") {
+    return "none";
+  }
+
+  return Option.match(model.active, {
     onNone: () => "none",
-    onSome: (tab) =>
-      PanelTab.match(tab, {
-        Work: (): ShownPanel => "work",
-        Goal: (): ShownPanel => "goal",
-        File: (): ShownPanel => "none",
-        Attachment: (): ShownPanel => "none",
-        Changes: (): ShownPanel => "none",
-        Thread: (): ShownPanel => "none",
-        Details: (): ShownPanel => "none",
-      }),
+    onSome: (key) => (key === "work" || key === "goal" ? key : "none"),
   });
+};
 
 const remembered = (
   closed: ReadonlyArray<PanelTab>,
@@ -162,6 +180,7 @@ export const openedTab = (
 
   return {
     ...model,
+    mode: "tab",
     tabs: held
       ? model.tabs.map((shown) => (sameTab(key)(shown) ? tab : shown))
       : [...model.tabs, tab],
@@ -185,6 +204,7 @@ export const closedTab = (
   const neighbour = Option.fromUndefinedOr(tabs[at] ?? tabs[at - 1]);
 
   return {
+    mode: tabs.length === 0 ? "launcher" : model.mode,
     tabs,
     active: Option.contains(model.active, key)
       ? Option.map(neighbour, tabKeyOf)
@@ -194,19 +214,21 @@ export const closedTab = (
   };
 };
 
-const closedPanel = (model: SidePanelModel): SidePanelModel => {
-  const active = activeTabOf(model);
-  const others = model.tabs
-    .filter((tab) => !Option.exists(active, (shown) => shown === tab))
-    .toReversed();
+const hiddenPanel = (model: SidePanelModel): SidePanelModel => ({
+  ...model,
+  mode: "hidden",
+  maximised: false,
+});
 
-  return {
-    tabs: [],
-    active: Option.none(),
-    closed: remembered(model.closed, [...Option.toArray(active), ...others]),
-    maximised: false,
-  };
-};
+const toggleVisibility = (model: SidePanelModel): SidePanelModel =>
+  model.mode === "hidden"
+    ? { ...model, mode: model.tabs.length > 0 ? "tab" : "launcher" }
+    : hiddenPanel(model);
+
+const toggleLauncher = (model: SidePanelModel): SidePanelModel => ({
+  ...model,
+  mode: model.mode === "launcher" && model.tabs.length > 0 ? "tab" : "launcher",
+});
 
 export const reopenedTab = (model: SidePanelModel): SidePanelModel =>
   Option.match(
@@ -216,10 +238,15 @@ export const reopenedTab = (model: SidePanelModel): SidePanelModel =>
     { onNone: () => model, onSome: (tab) => openedTab(model, tab) }
   );
 
-const toggledTab = (model: SidePanelModel, tab: PanelTab): SidePanelModel =>
-  Option.contains(model.active, tabKeyOf(tab))
-    ? closedTab(model, tabKeyOf(tab))
-    : openedTab(model, tab);
+const toggledTab = (model: SidePanelModel, tab: PanelTab): SidePanelModel => {
+  const key = tabKeyOf(tab);
+
+  if (model.mode === "tab" && Option.contains(model.active, key)) {
+    return model.tabs.length === 1 ? hiddenPanel(model) : closedTab(model, key);
+  }
+
+  return openedTab(model, tab);
+};
 
 const followedFile = (
   model: SidePanelModel,
@@ -309,17 +336,64 @@ const activeIsFile = (model: SidePanelModel): boolean =>
     (tab) => PanelTab.is("File")(tab) || PanelTab.is("Attachment")(tab)
   );
 
-const toggledPanelMessage = (model: SidePanelModel): SidePanelMessage => {
-  if (model.tabs.length > 0) {
-    return SidePanelMessage.ClickedClosePanel();
-  }
+interface Surface {
+  readonly label: string;
+  readonly shortcut: string;
+  readonly icon: IconName;
+  readonly tab: PanelTab;
+  readonly available: boolean;
+}
 
-  return model.closed.length > 0
-    ? SidePanelMessage.PressedReopenTab()
-    : SidePanelMessage.GotRequest({
-        request: PanelRequest.Open({ tab: PanelTab.Work() }),
-      });
-};
+export const surfacesFor = (props: SidePanelProps): ReadonlyArray<Surface> => [
+  {
+    label: "Terminal",
+    shortcut: "T",
+    icon: "SquareTerminal",
+    tab: PanelTab.Terminal(),
+    available: props.terminal,
+  },
+  {
+    label: "Files",
+    shortcut: "F",
+    icon: "FolderOpen",
+    tab: PanelTab.File({
+      owner: Option.none(),
+      target: { path: "", line: Option.none(), column: Option.none() },
+    }),
+    available: Option.isSome(props.root),
+  },
+  {
+    label: "Changes",
+    shortcut: "D",
+    icon: "FileDiff",
+    tab: PanelTab.Changes({ owner: Option.none(), focus: Option.none() }),
+    available: props.changes,
+  },
+  {
+    label: "Work",
+    shortcut: "W",
+    icon: "Bot",
+    tab: PanelTab.Work(),
+    available: true,
+  },
+  {
+    label: "Goal",
+    shortcut: "G",
+    icon: "Target",
+    tab: PanelTab.Goal(),
+    available: props.goal,
+  },
+  {
+    label: "Thread details",
+    shortcut: "I",
+    icon: "Info",
+    tab: PanelTab.Details(),
+    available: true,
+  },
+];
+
+const pickedSurface = (tab: PanelTab) =>
+  SidePanelMessage.GotRequest({ request: PanelRequest.Open({ tab }) });
 
 export const panelKeyMessage =
   (props: SidePanelProps, model: SidePanelModel) =>
@@ -331,8 +405,29 @@ export const panelKeyMessage =
     const scoped =
       props.keys === "overlay" ? { ...payload, modal: false } : payload;
 
+    if (
+      model.mode === "launcher" &&
+      !scoped.modal &&
+      !payload.editable &&
+      !payload.repeat &&
+      !payload.ctrl &&
+      !payload.alt &&
+      !payload.meta
+    ) {
+      const surface = surfacesFor(props).find(
+        (item) => item.available && item.shortcut === payload.key.toUpperCase()
+      );
+
+      if (surface !== undefined) {
+        return pickedSurface(surface.tab);
+      }
+    }
+
     if (payload.key === "Escape") {
-      return !props.escapeHeld && !scoped.modal && activeIsFile(model)
+      return !props.escapeHeld &&
+        !scoped.modal &&
+        (model.mode === "launcher" ||
+          (model.mode === "tab" && activeIsFile(model)))
         ? SidePanelMessage.PressedEscape()
         : undefined;
     }
@@ -341,17 +436,17 @@ export const panelKeyMessage =
       Option.flatMap(pressedKey("panel", scoped), (press) =>
         Match.value(press.id).pipe(
           Match.when("close-panel-tab", () =>
-            Option.isSome(model.active)
-              ? Option.some(SidePanelMessage.PressedCloseTab())
-              : Option.none()
+            model.mode === "hidden"
+              ? Option.none()
+              : Option.some(SidePanelMessage.PressedCloseTab())
           ),
           Match.when("toggle-side-panel", () =>
-            Option.some(toggledPanelMessage(model))
+            Option.some(SidePanelMessage.ToggleVisibility())
           ),
           Match.when("maximise-side-panel", () =>
-            model.tabs.length > 0
-              ? Option.some(SidePanelMessage.ClickedMaximise())
-              : Option.none()
+            model.mode === "hidden"
+              ? Option.none()
+              : Option.some(SidePanelMessage.ClickedMaximise())
           ),
           Match.orElse(() =>
             model.closed.length > 0
@@ -375,13 +470,16 @@ const folderSuffixesOf = (tabs: ReadonlyArray<PanelTab>): FolderSuffixes =>
 
 const nameOf = (tab: PanelTab, root: Option.Option<string>): string =>
   PanelTab.match(tab, {
+    Terminal: () => "Terminal",
     Work: () => "Work",
     Goal: () => "Goal",
     File: ({ target }) =>
-      basenameOf(
-        target.path,
-        Option.getOrElse(root, () => "")
-      ),
+      target.path === ""
+        ? "Files"
+        : basenameOf(
+            target.path,
+            Option.getOrElse(root, () => "")
+          ),
     Attachment: ({ attachment }) => attachment.name,
     Changes: () => "Changes",
     Thread: ({ title }) => title,
@@ -393,6 +491,7 @@ const folderOf = (
   suffixes: FolderSuffixes
 ): Option.Option<string> =>
   PanelTab.match(tab, {
+    Terminal: () => Option.none(),
     Work: () => Option.none(),
     Goal: () => Option.none(),
     File: ({ target }) => Option.fromUndefinedOr(suffixes.get(target.path)),
@@ -414,7 +513,8 @@ const labelOf = (
 
 const iconOf = (tab: PanelTab): IconName =>
   PanelTab.match(tab, {
-    Work: (): IconName => "PanelRight",
+    Terminal: (): IconName => "SquareTerminal",
+    Work: (): IconName => "Bot",
     Goal: (): IconName => "Target",
     File: ({ target }): IconName =>
       target.path === "" ? "FolderOpen" : "File",
@@ -426,6 +526,7 @@ const iconOf = (tab: PanelTab): IconName =>
 
 const panelNameOf = (tab: PanelTab): string =>
   PanelTab.match(tab, {
+    Terminal: () => "terminal",
     Work: () => "work",
     Goal: () => "goal",
     File: () => "file",
@@ -437,6 +538,7 @@ const panelNameOf = (tab: PanelTab): string =>
 
 const titleOf = (tab: PanelTab): string =>
   PanelTab.match(tab, {
+    Terminal: () => "Terminal",
     Work: () => "Work",
     Goal: () => "Goal",
     File: ({ target }) => (target.path === "" ? "." : target.path),
@@ -454,17 +556,24 @@ const SidePanelDef = Html.component({
   events: SidePanelEvents,
 });
 
+const showsTerminal = (model: SidePanelModel): boolean =>
+  model.mode === "tab" && Option.contains(model.active, "terminal");
+
 const changesFrom = (
   before: SidePanelModel,
   after: SidePanelModel
 ): ReadonlyArray<typeof SidePanelEvents.Type> =>
   shownPanelOf(before) === shownPanelOf(after) &&
+  (before.mode === "hidden") === (after.mode === "hidden") &&
+  showsTerminal(before) === showsTerminal(after) &&
   before.maximised === after.maximised
     ? []
     : [
         SidePanelEvents.Changed({
           panel: shownPanelOf(after),
           maximised: after.maximised,
+          open: after.mode !== "hidden",
+          terminal: showsTerminal(after),
         }),
       ];
 
@@ -473,15 +582,21 @@ const requested = (
   request: PanelRequest
 ): SidePanelModel =>
   PanelRequest.match(request, {
+    ToggleVisibility: () => toggleVisibility(model),
     Open: ({ tab }) => openedTab(model, tab),
     Toggle: ({ tab }) => toggledTab(model, tab),
   });
 
-const closedActive = (model: SidePanelModel): SidePanelModel =>
-  Option.match(model.active, {
+const closedActive = (model: SidePanelModel): SidePanelModel => {
+  if (model.mode === "launcher") {
+    return model.tabs.length > 0 ? toggleLauncher(model) : hiddenPanel(model);
+  }
+
+  return Option.match(model.active, {
     onNone: () => model,
     onSome: (key) => closedTab(model, key),
   });
+};
 
 const tabButton = (
   h: Html.H<SidePanelMessage>,
@@ -491,7 +606,7 @@ const tabButton = (
   tab: PanelTab
 ) => {
   const key = tabKeyOf(tab);
-  const active = Option.contains(model.active, key);
+  const active = model.mode === "tab" && Option.contains(model.active, key);
   const label = labelOf(tab, props.root, suffixes);
   const folder = folderOf(tab, suffixes);
 
@@ -546,6 +661,43 @@ const tabButton = (
     );
 };
 
+const revealSelection = (node: HTMLElement): void => {
+  node
+    .querySelector('[aria-selected="true"]')
+    ?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+};
+
+export const PanelTabNavigation = Mount.make(
+  "PanelTabNavigation",
+  {},
+  (node: HTMLElement) =>
+    Effect.gen(function* () {
+      const move = moveSurfaceFocus(node, true);
+      const observer = new MutationObserver(() => {
+        revealSelection(node);
+      });
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          node.addEventListener("keydown", move);
+          observer.observe(node, {
+            childList: true,
+            subtree: true,
+            attributeFilter: ["aria-selected"],
+          });
+          revealSelection(node);
+        }),
+        () =>
+          Effect.sync(() => {
+            observer.disconnect();
+            node.removeEventListener("keydown", move);
+          })
+      );
+
+      return Component.noop;
+    })
+);
+
 const tabStrip = (
   h: Html.H<SidePanelMessage>,
   props: SidePanelProps,
@@ -559,12 +711,28 @@ const tabStrip = (
     .children(
       h.div
         .attrs({ role: "tablist", "aria-label": "Side panel tabs" })
+        .onMount(PanelTabNavigation())
         .class(
-          "panel-tab-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
+          "panel-tab-scroll flex min-w-0 items-center gap-0.5 overflow-x-auto"
         )
         .children(
           model.tabs.map((tab) => tabButton(h, props, model, suffixes, tab))
         ),
+      IconButton(
+        h,
+        {
+          ...buttonDefaults<SidePanelMessage>(),
+          variant: "ghost",
+          size: "small",
+          isPressed: Option.some(
+            model.mode === "launcher" && model.tabs.length > 0
+          ),
+          onPress: Option.some(SidePanelMessage.ClickedAdd()),
+        },
+        "Open a surface",
+        Icon(h, "Plus", "small")
+      ),
+      h.span.class("flex-1"),
       h.span.class("max-lg:hidden").children(
         IconButton(
           h,
@@ -576,9 +744,17 @@ const tabStrip = (
             onPress: Option.some(SidePanelMessage.ClickedMaximise()),
           },
           model.maximised ? "Restore side panel" : "Maximise side panel",
-          Icon(h, model.maximised ? "Minimize2" : "Maximize2", "small")
+          Icon(h, model.maximised ? "Minimize2" : "Maximize2")
         )
       ),
+      props.terminal &&
+        !showsTerminal(model) &&
+        h.span.class("hidden lg:contents").children(
+          TerminalToggle(h, {
+            key: `terminal-${props.threadId}`,
+            props: { threadId: props.threadId },
+          })
+        ),
       IconButton(
         h,
         {
@@ -587,8 +763,8 @@ const tabStrip = (
           size: "small",
           onPress: Option.some(SidePanelMessage.ClickedClosePanel()),
         },
-        "Close side panel",
-        Icon(h, "X", "small")
+        "Hide side panel",
+        Icon(h, "PanelRight")
       )
     );
 
@@ -601,6 +777,22 @@ const tabBody = (
   tab: PanelTab
 ) =>
   PanelTab.match(tab, {
+    Terminal: () =>
+      TerminalDrawerNoDeps(h, {
+        key: `side:${props.threadId}`,
+        props: {
+          brainId: props.brainId,
+          threadId: props.threadId,
+          keys: props.keys,
+          hasComposer: props.hasComposer,
+          available: props.terminal,
+          embedded: true,
+        },
+        onEmit: {
+          Dismissed: () =>
+            SidePanelMessage.ClickedCloseTab({ key: "terminal" }),
+        },
+      }),
     Work: () =>
       h.div.class(LIST_BODY).children(
         WorkPanelNoDeps(h, {
@@ -720,11 +912,126 @@ const panelHandle = (h: Html.H<SidePanelMessage>) =>
     )
   );
 
+const moveSurfaceFocus =
+  (node: HTMLElement, tabs = false) =>
+  (event: KeyboardEvent): void => {
+    if (
+      event.isComposing ||
+      event.altKey ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.defaultPrevented
+    ) {
+      return;
+    }
+
+    const rows = [
+      ...node.querySelectorAll<HTMLButtonElement>(
+        tabs ? 'button[role="tab"]' : "button:enabled"
+      ),
+    ];
+    const focused = node.ownerDocument.activeElement;
+    const index =
+      focused instanceof HTMLButtonElement ? rows.indexOf(focused) : -1;
+    const last = rows.length - 1;
+    const target = Match.value(event.key).pipe(
+      Match.when(tabs ? "ArrowRight" : "ArrowDown", () =>
+        index === last ? 0 : index + 1
+      ),
+      Match.when(tabs ? "ArrowLeft" : "ArrowUp", () =>
+        index <= 0 ? last : index - 1
+      ),
+      Match.when("Home", () => 0),
+      Match.when("End", () => last),
+      Match.orElse(() => -1)
+    );
+
+    if (target >= 0) {
+      event.preventDefault();
+      rows[target]?.focus();
+      if (tabs) {
+        rows[target]?.click();
+      }
+    }
+  };
+
+export const SurfaceFocus = Mount.make(
+  "SurfaceFocus",
+  {},
+  (node: HTMLElement) =>
+    Effect.gen(function* () {
+      const move = moveSurfaceFocus(node);
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          node.focus({ preventScroll: true });
+          node.addEventListener("keydown", move);
+        }),
+        () =>
+          Effect.sync(() => {
+            node.removeEventListener("keydown", move);
+          })
+      );
+
+      return Component.noop;
+    })
+);
+
+const launcher = (h: Html.H<SidePanelMessage>, props: SidePanelProps) =>
+  h.div
+    .attrs({
+      "data-slot": "surface-launcher",
+      tabindex: "-1",
+      role: "group",
+      "aria-label": "Open a surface",
+    })
+    .class(
+      "flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-12 outline-none"
+    )
+    .onMount(SurfaceFocus())
+    .children(
+      h.div.class("mx-auto my-auto w-full max-w-xs py-6").children(
+        h.h3
+          .class("mb-3 text-center text-ink-1", TYPE.ui, WEIGHT_MEDIUM)
+          .children("Open a surface"),
+        h.div.class("flex flex-col gap-0.5").children(
+          surfacesFor(props).map((item) =>
+            h.button
+              .key(item.shortcut)
+              .attrs({
+                type: "button",
+                disabled: item.available ? undefined : "",
+                "aria-label": item.label,
+                "aria-keyshortcuts": item.shortcut,
+              })
+              .class(
+                classNames(
+                  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-(--radius-small) px-2.5 text-start text-ink-2 enabled:hover:bg-select-2 enabled:hover:text-ink-1 disabled:cursor-default disabled:opacity-40",
+                  FOCUS_RING_INSET
+                ),
+                TYPE.ui
+              )
+              .on("click", pickedSurface(item.tab))
+              .children(
+                Icon(h, item.icon),
+                h.span.class("flex-1").children(item.label),
+                h.kbd
+                  .class(
+                    "inline-flex size-5 items-center justify-center rounded-(--radius-small) bg-select-1 font-sans text-ink-3",
+                    TYPE.small
+                  )
+                  .children(item.shortcut)
+              )
+          )
+        )
+      )
+    );
+
 const panelView = (
   h: Html.H<SidePanelMessage>,
   props: SidePanelProps,
   model: SidePanelModel,
-  tab: PanelTab
+  tab: Option.Option<PanelTab>
 ) => {
   const suffixes = folderSuffixesOf(model.tabs);
 
@@ -738,7 +1045,10 @@ const panelView = (
       .key("panel")
       .attrs({
         "data-slot": "thread-panel",
-        "data-panel": panelNameOf(tab),
+        "data-panel": Option.match(tab, {
+          onNone: () => "launcher",
+          onSome: panelNameOf,
+        }),
         "data-maximised": model.maximised ? "true" : "false",
         "aria-label": "Side panel",
       })
@@ -750,15 +1060,17 @@ const panelView = (
           : "lg:w-[var(--side-panel-width,480px)] lg:max-w-[calc(100%_-_480px)] lg:min-w-[288px]"
       )
       .children(
-        !model.maximised && panelHandle(h),
         tabStrip(h, props, model, suffixes),
-        h.div
-          .attrs({
-            role: "tabpanel",
-            "aria-label": labelOf(tab, props.root, suffixes),
-          })
-          .class("flex min-h-0 flex-1 flex-col overflow-hidden")
-          .children(tabBody(h, props, tab))
+        Option.isNone(tab)
+          ? launcher(h, props)
+          : h.div
+              .attrs({
+                role: "tabpanel",
+                "aria-label": labelOf(tab.value, props.root, suffixes),
+              })
+              .class("flex min-h-0 flex-1 flex-col overflow-hidden")
+              .children(tabBody(h, props, tab.value)),
+        !model.maximised && panelHandle(h)
       ),
   ];
 };
@@ -769,6 +1081,7 @@ export const SidePanelNoDeps = SidePanelDef.make({
 
     return {
       tabs,
+      mode: tabs.length === 0 ? "hidden" : "tab",
       active: Option.map(Option.fromUndefinedOr(tabs[0]), tabKeyOf),
       closed: [],
       maximised: false,
@@ -781,7 +1094,11 @@ export const SidePanelNoDeps = SidePanelDef.make({
       return $.set(next).emit(...changesFrom($.model, next));
     },
     ClickedTab: ($, { key }) => {
-      const next = { ...$.model, active: Option.some(key) };
+      const next: SidePanelModel = {
+        ...$.model,
+        mode: "tab",
+        active: Option.some(key),
+      };
 
       return $.set(next).emit(...changesFrom($.model, next));
     },
@@ -790,15 +1107,25 @@ export const SidePanelNoDeps = SidePanelDef.make({
 
       return $.set(next).emit(...changesFrom($.model, next));
     },
+    ClickedAdd: ($) => {
+      const next = toggleLauncher($.model);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
+    ToggleVisibility: ($) => {
+      const next = toggleVisibility($.model);
+
+      return $.set(next).emit(...changesFrom($.model, next));
+    },
     ClickedClosePanel: ($) => {
-      const next = closedPanel($.model);
+      const next = hiddenPanel($.model);
 
       return $.set(next).emit(...changesFrom($.model, next));
     },
     ClickedMaximise: ($) => {
       const next = {
         ...$.model,
-        maximised: !$.model.maximised && $.model.tabs.length > 0,
+        maximised: !$.model.maximised,
       };
 
       return $.set(next).emit(...changesFrom($.model, next));
@@ -861,9 +1188,12 @@ export const SidePanelNoDeps = SidePanelDef.make({
       .attr("data-slot", "side-panel")
       .class("contents")
       .children(
-        Option.match(activeTabOf(model), {
-          onNone: () => null,
-          onSome: (tab) => panelView(h, h.props, model, tab),
-        })
+        model.mode !== "hidden" &&
+          panelView(
+            h,
+            h.props,
+            model,
+            model.mode === "launcher" ? Option.none() : activeTabOf(model)
+          )
       ),
 });

@@ -33,7 +33,7 @@ import type { QueuedRow, QueueState } from "../../queries/TranscriptWire.ts";
 import { callFailureText } from "../Describe.ts";
 import { pressedKey } from "../shell/ThreadKeys.ts";
 import type { ThreadKeyPayload } from "../shell/ThreadKeys.ts";
-import { PanelKeys } from "./SidePanel.ts";
+import { PanelKeys } from "./PanelRequests.ts";
 import { outboxLabel, unsentOutbox } from "./TranscriptModel.ts";
 import type { OutboxEntry, RunPhase } from "./TranscriptModel.ts";
 import type { ParsedEntry } from "./TranscriptParse.ts";

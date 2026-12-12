@@ -26,8 +26,6 @@ import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import type { GoalChip } from "./GoalPanel.ts";
-import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
-import { TerminalToggle } from "./terminal/TerminalDrawer.ts";
 import { canDeleteThread, DeleteConfirmNoDeps } from "./ThreadDelete.ts";
 import { detailsToggle } from "./ThreadDetails.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
@@ -41,6 +39,7 @@ export const HeaderAction = {
   regenerateTitle: "regenerate-title",
   copyId: "copy-id",
   find: "find",
+  refresh: "refresh",
   showAll: "showAll",
   hideSuccessful: "hideSuccessful",
   hideAll: "hideAll",
@@ -76,7 +75,7 @@ export interface HeaderInput<Msg> {
   readonly visibility: ToolVisibility;
   readonly onOpenThread: (threadId: ThreadId) => Msg;
   readonly onPanel: (panel: ThreadPanelName) => Msg;
-  readonly onAskRefresh: Msg;
+
   readonly onCancelRefresh: Msg;
   readonly onConfirmRefresh: Msg;
   readonly onStartRename: Msg;
@@ -85,9 +84,9 @@ export interface HeaderInput<Msg> {
   readonly onCancelRename: Msg;
   readonly onMenuOpen: (open: boolean) => Msg;
   readonly onMenuPick: (value: string) => Msg;
-  readonly onFind: Msg;
+  readonly onTogglePanel: Msg;
   readonly onDetails: Msg;
-  readonly terminal: boolean;
+  readonly panelOpen: boolean;
 }
 
 const VISIBILITY_LABEL: Readonly<Record<ToolVisibility, string>> = {
@@ -197,7 +196,8 @@ export const headerActions = (
   canArchive: boolean,
   canMarkUnread = false,
   canDelete = false,
-  canSwitchTools = false
+  canSwitchTools = false,
+  refresh: Option.Option<boolean> = Option.none()
 ): ReadonlyArray<MenuAction> => [
   ...(canRename
     ? [
@@ -217,6 +217,15 @@ export const headerActions = (
         },
       ]
     : []),
+  ...Option.toArray(
+    Option.map(refresh, (busy): MenuAction => ({
+      value: HeaderAction.refresh,
+      label: "Refresh thread",
+      icon: Option.some("RefreshCw"),
+      isDestructive: false,
+      isDisabled: busy,
+    }))
+  ),
   ...(canMarkUnread ? [markUnreadAction] : []),
   ...(canSwitchTools ? [toolsAction] : []),
   {
@@ -456,47 +465,34 @@ const titleView = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) =>
   });
 
 const refreshControl = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) =>
-  input.confirmingRefresh
-    ? h.span
-        .attrs({ role: "group", "aria-label": "Refresh this thread?" })
-        .class("inline-flex items-center gap-(--space-1)")
-        .children(
-          h.span
-            .class("hidden text-ink-2 md:inline", TYPE.small)
-            .children("Start a fresh project thread?"),
-          Button(
-            h,
-            {
-              ...buttonDefaults<Msg>(),
-              variant: "ghost",
-              size: "small",
-              onPress: Option.some(input.onCancelRefresh),
-            },
-            ["Cancel"]
-          ),
-          Button(
-            h,
-            {
-              ...buttonDefaults<Msg>(),
-              variant: "primary",
-              size: "small",
-              onPress: Option.some(input.onConfirmRefresh),
-            },
-            ["Refresh"]
-          )
-        )
-    : IconButton(
+  h.span
+    .attrs({ role: "group", "aria-label": "Refresh this thread?" })
+    .class("inline-flex items-center gap-(--space-1)")
+    .children(
+      h.span
+        .class("hidden text-ink-2 md:inline", TYPE.small)
+        .children("Start a fresh project thread?"),
+      Button(
         h,
         {
           ...buttonDefaults<Msg>(),
           variant: "ghost",
           size: "small",
-          isBusy: input.refreshing,
-          onPress: Option.some(input.onAskRefresh),
+          onPress: Option.some(input.onCancelRefresh),
         },
-        "Refresh thread",
-        Icon(h, "RefreshCw", "small")
-      );
+        ["Cancel"]
+      ),
+      Button(
+        h,
+        {
+          ...buttonDefaults<Msg>(),
+          variant: "primary",
+          size: "small",
+          onPress: Option.some(input.onConfirmRefresh),
+        },
+        ["Refresh"]
+      )
+    );
 
 const metaChips = <Msg>(
   h: Html.H<Msg>,
@@ -531,42 +527,6 @@ const metaChips = <Msg>(
 
 const narrowHidden = <Msg>(h: Html.H<Msg>, word: string) =>
   h.span.class("@max-2xl/header:sr-only").children(word);
-
-export const ChangesToggleMessage = UiSchema.TaggedEnum({ Clicked: {} });
-
-export const ChangesToggle = Html.component({
-  name: "ChangesToggle",
-  props: Schema.Struct({ threadId: ThreadId }),
-  model: Schema.Struct({}),
-  message: ChangesToggleMessage,
-}).make({
-  init: () => ({}),
-  update: {
-    Clicked: ($) =>
-      $.run(
-        RequestPanel.make({
-          threadId: $.props.threadId,
-          request: PanelRequest.Toggle({
-            tab: PanelTab.Changes({
-              focus: Option.none(),
-              owner: Option.none(),
-            }),
-          }),
-        })
-      ),
-  },
-  view: (h) =>
-    Button(
-      h,
-      {
-        ...buttonDefaults<typeof ChangesToggleMessage.Type>(),
-        variant: "ghost",
-        size: "small",
-        onPress: Option.some(ChangesToggleMessage.Clicked()),
-      },
-      [Icon(h, "FileDiff", "small"), narrowHidden(h, "Changes")]
-    ),
-});
 
 export const showsChanges = (thread: Option.Option<ThreadRecord>): boolean =>
   Option.exists(thread, (shown) => shown.workspace._tag !== "ScratchDir");
@@ -615,19 +575,6 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
             onNone: () => null,
             onSome: (shown) => metaChips(h, shown, Option.isSome(parentId)),
           }),
-          h.span.class("contents @max-md/header:hidden").children(
-            IconButton(
-              h,
-              {
-                ...buttonDefaults<Msg>(),
-                variant: "ghost",
-                size: "small",
-                onPress: Option.some(input.onFind),
-              },
-              "Find in thread",
-              Icon(h, "Search", "small")
-            )
-          ),
           Option.isSome(input.goal) &&
             h.span
               .attr("data-slot", "goal-chip")
@@ -662,28 +609,9 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
                   title: `Goal: ${input.goal.value.label}`,
                 })
               ),
-          showsChanges(input.thread) &&
-            ChangesToggle(h, {
-              key: `changes-${input.threadId}`,
-              props: { threadId: input.threadId },
-            }),
-          input.terminal &&
-            TerminalToggle(h, {
-              key: `terminal-${input.threadId}`,
-              props: { threadId: input.threadId },
-            }),
-          Button(
-            h,
-            {
-              ...buttonDefaults<Msg>(),
-              variant: "ghost",
-              size: "small",
-              isPressed: Option.some(input.panel === "work"),
-              onPress: Option.some(input.onPanel("work")),
-            },
-            [Icon(h, "PanelRight", "small"), narrowHidden(h, "Work")]
-          ),
-          input.canRefresh && refreshControl(h, input),
+          input.canRefresh &&
+            input.confirmingRefresh &&
+            refreshControl(h, input),
           ActionMenu(h, {
             key: "thread-menu",
             label: "Thread options",
@@ -694,12 +622,25 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
               canArchiveThread(input.thread),
               canMarkThreadUnread(input.thread),
               canDeleteThread(input.thread, input.namesProject),
-              canSwitchThreadTools(input.thread)
+              canSwitchThreadTools(input.thread),
+              input.canRefresh ? Option.some(input.refreshing) : Option.none()
             ),
             trigger: { variant: "ghost", size: "small", icon: "Ellipsis" },
             onOpenChange: input.onMenuOpen,
             onPick: input.onMenuPick,
-          })
+          }),
+          !input.panelOpen &&
+            IconButton(
+              h,
+              {
+                ...buttonDefaults<Msg>(),
+                variant: "ghost",
+                size: "small",
+                onPress: Option.some(input.onTogglePanel),
+              },
+              "Open side panel",
+              Icon(h, "PanelRight")
+            )
         )
     );
   const archiving = Option.filter(

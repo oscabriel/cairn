@@ -224,6 +224,8 @@ const MODEL: ThreadViewModel = {
   history: historyLoadInit,
   panelShown: "none",
   panelMaximised: false,
+  panelOpen: false,
+  panelTerminal: false,
   lastVisitMs: Option.none(),
 };
 

@@ -20,6 +20,8 @@ import {
 } from "../src/features/thread/PanelRequests.ts";
 import {
   PanelResize,
+  PanelTabNavigation,
+  SurfaceFocus,
   SidePanelEvents,
   SidePanelMessage,
   SidePanelNoDeps,
@@ -163,6 +165,9 @@ const panelProps: SidePanelProps = {
   threadId: THREAD,
   root: Option.some(ROOT),
   initial: "none",
+  terminal: true,
+  changes: true,
+  goal: true,
   keys: "page",
   escapeHeld: false,
   hasComposer: true,
@@ -257,7 +262,16 @@ describe("opening a subagent beside its parent", () => {
           .toHaveAttribute("aria-selected", "true")
           .expect(Locator.attr("data-slot", "thread-panel"))
           .toHaveAttribute("data-panel", "thread")
-          .expectMount(PanelResize());
+          .emitted(
+            SidePanelEvents.Changed({
+              panel: "none",
+              maximised: false,
+              open: true,
+              terminal: false,
+            })
+          )
+          .expectMount(PanelResize())
+          .expectMount(PanelTabNavigation());
 
         assert.deepStrictEqual(placedProps(s.root, SideThread), [
           { brainId: BRAIN_A, threadId: CHILD, title: CHILD_TITLE },
@@ -477,19 +491,28 @@ describe("the child's view beside its parent", () => {
           REQUESTS,
           requested(PanelRequest.Open({ tab: threadTab }))
         )
+          .emitted(
+            SidePanelEvents.Changed({
+              panel: "none",
+              maximised: false,
+              open: true,
+              terminal: false,
+            })
+          )
           .expectMount(PanelResize())
+          .expectMount(PanelTabNavigation())
           .childEmit(
             SideThread,
             `${THREAD}:thread:${CHILD}`,
             SideThreadEvents.Closed()
           )
+          .expectMount(SurfaceFocus())
           .expect(tab(CHILD_TITLE))
           .toBeAbsent()
           .subscription(
             REQUESTS,
             requested(PanelRequest.Open({ tab: threadTab }))
           )
-          .expectMount(PanelResize())
           .childEmit(
             SideThread,
             `${THREAD}:thread:${CHILD}`,
@@ -571,6 +594,8 @@ describe("the child's view beside its parent", () => {
     history: historyLoadInit,
     panelShown: "none",
     panelMaximised: false,
+    panelOpen: false,
+    panelTerminal: false,
     lastVisitMs: Option.none(),
   };
 
@@ -791,7 +816,16 @@ describe("the thread details tab", () => {
         .toHaveAttribute("aria-selected", "true")
         .expect(Locator.attr("data-slot", "thread-panel"))
         .toHaveAttribute("data-panel", "details")
-        .expectMount(PanelResize());
+        .emitted(
+          SidePanelEvents.Changed({
+            panel: "none",
+            maximised: false,
+            open: true,
+            terminal: false,
+          })
+        )
+        .expectMount(PanelResize())
+        .expectMount(PanelTabNavigation());
 
       assert.deepStrictEqual(
         Scene.children(s.view, ThreadDetailsNoDeps).map((child) => child.props),

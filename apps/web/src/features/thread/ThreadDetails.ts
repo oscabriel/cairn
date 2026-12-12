@@ -431,7 +431,9 @@ export const detailsToggle = <Msg>(
   context: Option.Option<ContextUsage>,
   onPress: Msg
 ) => {
-  const measured = Option.isSome(contextReadingOf(context));
+  if (Option.isNone(contextReadingOf(context))) {
+    return null;
+  }
 
   return h.button
     .attrs({
@@ -450,7 +452,7 @@ export const detailsToggle = <Msg>(
       contextMeter(h, context),
       h.span
         .attr("title", DETAILS_LABEL)
-        .class(classNames("flex", measured && "@sm/header:hidden"))
+        .class("flex @sm/header:hidden")
         .children(Icon(h, "Info", "small"))
     );
 };

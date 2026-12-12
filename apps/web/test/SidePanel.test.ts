@@ -20,6 +20,7 @@ import {
 } from "../src/features/thread/FilePreviewPanel.ts";
 import {
   PanelRequest,
+  PanelKeys,
   PanelRequests,
   PanelTab,
   RequestPanel,
@@ -28,9 +29,10 @@ import {
   CLOSED_TABS_KEPT,
   clampedWidth,
   MIN_TRANSCRIPT_WIDTH,
-  PanelKeys,
+  SurfaceFocus,
   panelRequests,
   PanelResize,
+  PanelTabNavigation,
   panelResizes,
   SidePanelEvents,
   SidePanelMessage,
@@ -69,6 +71,9 @@ const panelProps: SidePanelProps = {
   threadId: THREAD,
   root: Option.some(ROOT),
   initial: "work",
+  terminal: true,
+  changes: true,
+  goal: true,
   keys: "page",
   escapeHeld: false,
   hasComposer: true,
@@ -91,8 +96,12 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 
 const panel = Locator.attr("data-slot", "thread-panel");
 
-const changed = (panelShown: "none" | "work" | "goal", maximised = false) =>
-  SidePanelEvents.Changed({ panel: panelShown, maximised });
+const changed = (
+  panelShown: "none" | "work" | "goal",
+  maximised = false,
+  open = true,
+  terminal = false
+) => SidePanelEvents.Changed({ panel: panelShown, maximised, open, terminal });
 
 const reopenKey = {
   key: "T",
@@ -104,7 +113,7 @@ const reopenKey = {
 const withWork = Effect.gen(function* () {
   const s = yield* HtmlScene.make(SidePanelNoDeps, panelProps);
 
-  return s.expectMount(PanelResize());
+  return s.expectMount(PanelResize()).expectMount(PanelTabNavigation());
 });
 
 const withWorkAndFile = Effect.gen(function* () {
@@ -113,6 +122,66 @@ const withWorkAndFile = Effect.gen(function* () {
   return s
     .subscription(REQUESTS, opened(fileAt("beds/south.ts")))
     .emitted(changed("none"));
+});
+
+describe("the surface launcher", () => {
+  it.effect(
+    "opens Changes from the launcher and returns from the chooser without losing tabs",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withWork;
+        s.click(button("Open a surface"))
+          .emitted(changed("none"))
+          .expectMount(SurfaceFocus())
+          .click(button("Changes"))
+          .expect(tab("Changes"))
+          .toHaveAttribute("aria-selected", "true")
+          .click(button("Open a surface"))
+          .expectMount(SurfaceFocus())
+          .fireDocument("keydown", { key: "Escape" })
+          .expect(tab("Changes"))
+          .toHaveAttribute("aria-selected", "true")
+          .expect(tabs)
+          .toHaveCount(2);
+      })
+  );
+
+  it.effect(
+    "ignores typing, unavailable surfaces and modified keys, then opens the terminal",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SidePanelNoDeps, {
+          ...panelProps,
+          initial: "none",
+          goal: false,
+        });
+        s.subscription(
+          REQUESTS,
+          SidePanelMessage.GotRequest({
+            request: PanelRequest.ToggleVisibility(),
+          })
+        )
+          .emitted(changed("none"))
+          .expectMount(PanelResize())
+          .expectMount(PanelTabNavigation())
+          .expectMount(SurfaceFocus())
+          .fireDocument("keydown", { key: "g" })
+          .expectIgnored()
+          .fireDocument("keydown", { key: "t", editable: true })
+          .expectIgnored()
+          .fireDocument("keydown", { key: "t", ctrl: true })
+          .expectIgnored()
+          .fireDocument("keydown", { key: "t", composing: true })
+          .expectIgnored()
+          .fireDocument("keydown", { key: "t" })
+          .expectDefaultPrevented()
+          .emitted(changed("none", false, true, true))
+          .expect(tab("Terminal"))
+          .toHaveAttribute("aria-selected", "true")
+          .click(button("Hide side panel"))
+          .emitted(changed("none", false, false));
+      })
+  );
 });
 
 describe("the side panel's tabs", () => {
@@ -190,11 +259,11 @@ describe("the side panel's tabs", () => {
           .emitted(changed("work"))
           .fireDocument("keydown", { key: "w", code: "KeyW", ctrl: true })
           .emitted(changed("none"))
+          .expectMount(SurfaceFocus())
           .expect(panel)
-          .toBeAbsent()
+          .toHaveAttribute("data-panel", "launcher")
           .fireDocument("keydown", reopenKey)
           .emitted(changed("work"))
-          .expectMount(PanelResize())
           .expect(tab("Work"))
           .toExist()
           .fireDocument("keydown", reopenKey)
@@ -204,22 +273,28 @@ describe("the side panel's tabs", () => {
       })
   );
 
-  it.effect(
-    "closes every tab at once and brings back the active one first",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* withWorkAndFile;
+  it.effect("hides every tab and restores the active one on reopen", () =>
+    Effect.gen(function* () {
+      const s = yield* withWorkAndFile;
 
-        s.click(button("Close side panel"))
-          .expect(panel)
-          .toBeAbsent()
-          .fireDocument("keydown", reopenKey)
-          .expectMount(PanelResize())
-          .expect(tab("south.ts"))
-          .toHaveAttribute("aria-selected", "true")
-          .expect(tabs)
-          .toHaveCount(1);
-      })
+      s.click(button("Hide side panel"))
+        .emitted(changed("none", false, false))
+        .expect(panel)
+        .toBeAbsent()
+        .subscription(
+          REQUESTS,
+          SidePanelMessage.GotRequest({
+            request: PanelRequest.ToggleVisibility(),
+          })
+        )
+        .emitted(changed("none"))
+        .expectMount(PanelResize())
+        .expectMount(PanelTabNavigation())
+        .expect(tab("south.ts"))
+        .toHaveAttribute("aria-selected", "true")
+        .expect(tabs)
+        .toHaveCount(2);
+    })
   );
 
   it.effect("toggles the work tab from a second request for it", () =>
@@ -232,7 +307,7 @@ describe("the side panel's tabs", () => {
           request: PanelRequest.Toggle({ tab: PanelTab.Work() }),
         })
       )
-        .emitted(changed("none"))
+        .emitted(changed("none", false, false))
         .expect(panel)
         .toBeAbsent();
     })
@@ -249,6 +324,7 @@ describe("the side panel's tabs", () => {
 
         held
           .expectMount(PanelResize())
+          .expectMount(PanelTabNavigation())
           .subscription(REQUESTS, opened(fileAt("beds/south.ts")))
           .emitted(changed("none"))
           .fireDocument("keydown", { key: "Escape" })
@@ -307,6 +383,7 @@ describe("the side panel's tabs", () => {
         });
 
         s.expectMount(PanelResize())
+          .expectMount(PanelTabNavigation())
           .fireDocument("keydown", { key: "w", code: "KeyW", ctrl: true })
           .expectIgnored()
           .expect(tab("Work"))
@@ -337,10 +414,12 @@ describe("the side panel's tabs", () => {
 
       overlay
         .expectMount(PanelResize())
+        .expectMount(PanelTabNavigation())
         .fireDocument("keydown", closeUnderModal)
         .emitted(changed("none"))
+        .expectMount(SurfaceFocus())
         .expect(panel)
-        .toBeAbsent();
+        .toHaveAttribute("data-panel", "launcher");
     })
   );
 
@@ -411,11 +490,12 @@ describe("the side panel's tabs", () => {
           s.subscription(REQUESTS, opened(fileAt(path)));
         }
 
-        s.click(button("Close side panel"))
-          .expect(panel)
-          .toBeAbsent()
-          .fireDocument("keydown", reopenKey)
-          .expectMount(PanelResize());
+        s.click(button("Close Work"));
+        for (const [index] of paths.entries()) {
+          s.click(button(`Close bed-${String(index)}.ts`));
+        }
+
+        s.expectMount(SurfaceFocus()).fireDocument("keydown", reopenKey);
 
         for (const _ of paths.slice(2)) {
           s.fireDocument("keydown", reopenKey).expectDefaultPrevented();
@@ -560,8 +640,10 @@ describe("the side panel's size", () => {
           .emitted(changed("work", true))
           .click(button("Close Work"))
           .emitted(changed("none", false))
+          .expectMount(PanelResize())
+          .expectMount(SurfaceFocus())
           .expect(panel)
-          .toBeAbsent();
+          .toHaveAttribute("data-panel", "launcher");
       })
   );
 
@@ -612,7 +694,11 @@ const ChannelProbe = Html.component({
       panelRequests(THREAD).stream.pipe(
         Stream.filter(SidePanelMessage.is("GotRequest")),
         Stream.map(({ request }) =>
-          ChannelProbeMessage.Heard({ tab: tabKeyOf(request.tab) })
+          ChannelProbeMessage.Heard({
+            tab: PanelRequest.is("ToggleVisibility")(request)
+              ? "toggle"
+              : tabKeyOf(request.tab),
+          })
         )
       )
     ),

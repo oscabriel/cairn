@@ -20,6 +20,7 @@ import {
   ALL_TERMINALS_BUSY_TEXT,
   closeFailedText,
   DrawerResize,
+  TerminalDrawerEvents,
   TerminalDrawerMessage,
   TerminalDrawerNoDeps,
   TerminalToggle,
@@ -156,6 +157,24 @@ describe("the terminal drawer", () => {
         .expect(tabs)
         .toHaveCount(2);
     })
+  );
+
+  it.effect(
+    "opens an embedded terminal without a drawer handle and dismisses it with the shortcut",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* restoredScene({ ...drawerProps, embedded: true });
+
+        s.expectMount(screenOf(1))
+          .expect(tab("Terminal 1"))
+          .toExist()
+          .expect(Locator.attr("data-slot", "terminal-resize"))
+          .toBeAbsent()
+          .expect(button("Hide terminal"))
+          .toBeAbsent()
+          .fireDocument("keydown", toggleKey)
+          .emitted(TerminalDrawerEvents.Dismissed());
+      })
   );
 
   it.effect("leaves Mod+backtick alone where it has no terminal", () =>
@@ -436,12 +455,12 @@ describe("the terminal drawer", () => {
   );
 });
 
-describe("the header's terminal toggle", () => {
+describe("the side panel's terminal drawer toggle", () => {
   it.effect("asks the thread's drawer to show or hide", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TerminalToggle, { threadId: THREAD });
 
-      s.click(button("Terminal"))
+      s.click(button("Toggle terminal drawer"))
         .expectExact(
           RequestTerminal.make({
             threadId: THREAD,
@@ -539,7 +558,7 @@ describe("Run in terminal on a reply's shell block", () => {
   );
 
   it.effect(
-    "draws the drawer and the header's toggle only for a thread with a folder",
+    "keeps the drawer in the thread and its toggle out of the header",
     () =>
       Effect.gen(function* () {
         const withFolder = yield* threadScene(
@@ -557,7 +576,7 @@ describe("Run in terminal on a reply's shell block", () => {
           [shown(withFolder.view), shown(withoutFolder.view)],
           [
             {
-              toggles: 1,
+              toggles: 0,
               drawers: [{ ...drawerProps, available: true }],
             },
             {

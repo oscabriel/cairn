@@ -3,11 +3,13 @@ import { Effect, Schema } from "effect";
 
 import { ApprovalId, ThreadId } from "./Ids.ts";
 import { PROPOSE_PLAN_TOOL } from "./PlanTools.ts";
+import { Divergence } from "./Ports.ts";
 import {
   ModelSpec,
   NonNegativeInt,
   OptionFromAbsentOrNull,
   PermissionMode,
+  PositiveInt,
   ReportStatus,
   SETTLEMENT_INLINE_LIMIT,
   Title,
@@ -32,6 +34,8 @@ export const SUBAGENT_QUEUE_TOOL = "subagent_queue";
 export const ASK_PARENT_TOOL = "ask_parent";
 
 export const REPORT_TOOL = "report";
+
+export const SUBMIT_RESULT_TOOL = "submit_result";
 
 export const ASK_USER_TOOL = "ask_user";
 
@@ -84,6 +88,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
 export const DELEGATED_TOOLS: ReadonlyArray<string> = [
   ASK_PARENT_TOOL,
   REPORT_TOOL,
+  SUBMIT_RESULT_TOOL,
 ];
 
 export const SUBAGENT_TOOLS: ReadonlyArray<string> = [
@@ -94,6 +99,12 @@ export const SUBAGENT_TOOLS: ReadonlyArray<string> = [
 export const REPORT_SUMMARY_MAX_LENGTH = SETTLEMENT_INLINE_LIMIT;
 
 export const REPORT_MAX_ARTIFACTS = 32;
+
+export const MAX_RESULT_ATTEMPTS = 2;
+
+export const RESULT_SCHEMA_MAX_BYTES = 16_384;
+
+export const RESULT_SCHEMA_MAX_DEPTH = 8;
 
 export const SubagentWorkspaceChoice = Schema.Literals(["project", "worktree"]);
 
@@ -264,6 +275,14 @@ export const ReportDetails = Schema.Struct({
 
 export type ReportDetails = typeof ReportDetails.Type;
 
+export const SubmitResultDetails = Schema.Struct({
+  result: Schema.Json,
+  divergence: Divergence,
+  attempt: PositiveInt,
+});
+
+export type SubmitResultDetails = typeof SubmitResultDetails.Type;
+
 const decodeModelsDetails = Schema.decodeUnknownOption(ModelsDetails);
 const decodeSpawnDetails = Schema.decodeUnknownOption(SubagentSpawnDetails);
 const decodeSendDetails = Schema.decodeUnknownOption(SubagentSendDetails);
@@ -274,6 +293,8 @@ const decodeReplyDetails = Schema.decodeUnknownOption(SubagentReplyDetails);
 const decodeAskParentDetails = Schema.decodeUnknownOption(AskParentDetails);
 const decodeAskUserDetails = Schema.decodeUnknownOption(AskUserDetails);
 const decodeReportDetails = Schema.decodeUnknownOption(ReportDetails);
+const decodeSubmitResultDetails =
+  Schema.decodeUnknownOption(SubmitResultDetails);
 
 export const modelsOfDetails = (
   details: unknown
@@ -314,3 +335,7 @@ export const askUserOfDetails = (
 export const reportOfDetails = (
   details: unknown
 ): Option.Option<ReportDetails> => decodeReportDetails(details);
+
+export const submitResultOfDetails = (
+  details: unknown
+): Option.Option<SubmitResultDetails> => decodeSubmitResultDetails(details);

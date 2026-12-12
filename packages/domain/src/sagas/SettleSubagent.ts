@@ -76,7 +76,7 @@ export class SettleSubagent extends Domain.Saga(
   { key: SettlementKey, input: SettleSubagentInput },
   {
     description:
-      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported, and hand the parent its settlement as a note, with the run's recorded detail when the conversation reported none (a launch that failed before its conversation opened), with a wake unless the parent's wakes are held or its run stopped or failed, the parent stopped the child itself, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
+      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported and the typed result it submitted, and hand the parent its settlement as a note, with the run's recorded detail when the conversation reported none (a launch that failed before its conversation opened), with a wake unless the parent's wakes are held or its run stopped or failed, the parent stopped the child itself, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
   }
 ) {}
 
@@ -260,6 +260,7 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
           title: payload.title,
           workspace: Option.some(payload.workspace),
           summary: outcome.summary,
+          result: outcome.result,
           errorDetail: Option.orElse(
             outcome.errorDetail,
             () => payload.errorDetail

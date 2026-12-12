@@ -123,7 +123,7 @@ const SCRATCH_NAMES = [
   "workflow_status",
 ];
 
-const DELEGATED_NAMES = ["ask_parent", "report"];
+const DELEGATED_NAMES = ["ask_parent", "report", "submit_result"];
 
 const projectCheckout: Workspace = {
   _tag: "ProjectCheckout",

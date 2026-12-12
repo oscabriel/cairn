@@ -744,6 +744,7 @@ describe(SettleSubagent, () => {
                 title: Option.none(),
                 workspace: Option.some(worktree),
                 summary: Option.none(),
+                result: Option.none(),
                 errorDetail: Option.none(),
                 wakesPaused: false,
                 parentStop: Option.none(),
@@ -2513,6 +2514,7 @@ describe("a settlement note", () => {
       truncated: false,
     }),
     errorDetail: Option.none(),
+    result: Option.none(),
   };
 
   it.effect(
@@ -2560,6 +2562,7 @@ describe("a settlement note", () => {
               title: Option.some("Investigate"),
               workspace: Option.some(worktree),
               summary: outcome.summary,
+              result: Option.none(),
               errorDetail: Option.none(),
               wakesPaused: false,
               parentStop: Option.none(),

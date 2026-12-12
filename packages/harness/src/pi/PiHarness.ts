@@ -21,6 +21,7 @@ import type {
   RunOutcomeSummary,
   SettlementSummary,
   TurnRequest,
+  TypedResult,
 } from "@cairn/domain/Ports";
 import {
   DELEGATED_TOOLS,
@@ -119,6 +120,7 @@ import {
 import type { BackgroundStopOutcome } from "../tools/BackgroundCommands.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
+import { acceptedResultOf } from "../tools/TypedResult.ts";
 import type { QueueState } from "../transcript/QueueState.ts";
 import type {
   LiveDelta,
@@ -342,6 +344,21 @@ const summaryLabel = (summary: SettlementSummary): string =>
       })
     : "It did not call report. Its last message:";
 
+const resultJson = (value: TypedResult["value"]): string => {
+  const pretty = JSON.stringify(value, null, 2);
+
+  return pretty.length <= SETTLEMENT_INLINE_LIMIT
+    ? pretty
+    : JSON.stringify(value);
+};
+
+export const typedResultText = (result: TypedResult): string =>
+  [
+    "Its typed result, as JSON:",
+    resultJson(result.value),
+    `Divergence from the brief: ${result.divergence}`,
+  ].join("\n");
+
 export const WAKES_PAUSED_TEXT =
   "Wakes are paused: settlements woke this thread too often in the last hour, so this one did not. They resume once that hour has passed; until then, call subagent_status to see what settled.";
 
@@ -378,6 +395,7 @@ const settlementText = (note: SettlementNote): string => {
 
   return [
     head.join("\n"),
+    ...Option.toArray(Option.map(note.result, typedResultText)),
     ...body,
     ...(note.wakesPaused ? [WAKES_PAUSED_TEXT] : []),
   ].join("\n\n");
@@ -1072,6 +1090,9 @@ export const runOutcomeOf = (
   const report = Option.fromUndefinedOr(
     run.flatMap((entry) => Option.toArray(reportOf(entry))).at(-1)
   );
+  const result = Option.fromUndefinedOr(
+    run.flatMap((entry) => Option.toArray(acceptedResultOf(entry))).at(-1)
+  );
   const lastText = Option.fromUndefinedOr(
     assistants.map(textOf).findLast((text) => text.trim().length > 0)
   );
@@ -1098,6 +1119,7 @@ export const runOutcomeOf = (
       Option.orElse(failure, () => modelError),
       errorDetailOf
     ),
+    result,
   };
 };
 

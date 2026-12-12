@@ -280,7 +280,10 @@ describe("delegation results", () => {
       `\n  Link: ${LINK}\n- subagent-two: working; model faux/faux-1; the project's checkout.\n  Link: [subagent-two](cairn-thread://v1/subagent-two)\n`
     );
     assert.include(
-      inspectionText({ subagent: SUMMARY, output: Option.none() }, true),
+      inspectionText(
+        { subagent: SUMMARY, output: Option.none(), result: Option.none() },
+        true
+      ),
       `\n  Link: ${LINK}`
     );
   });

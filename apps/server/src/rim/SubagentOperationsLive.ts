@@ -38,7 +38,12 @@ import {
 } from "@cairn/domain/decisions/SpawnSubagent";
 import { BRAIN_KEY, ThreadId } from "@cairn/domain/Ids";
 import type { ApprovalId, BrainId } from "@cairn/domain/Ids";
-import { ModelCatalogPort, RequestId } from "@cairn/domain/Ports";
+import {
+  ModelCatalogPort,
+  NO_RUN_OUTCOME,
+  RequestId,
+} from "@cairn/domain/Ports";
+import type { RunOutcomeSummary } from "@cairn/domain/Ports";
 import { parentAcceptsWake } from "@cairn/domain/sagas/SettleSubagent";
 import type {
   SubagentQueueOutcome,
@@ -951,33 +956,26 @@ export const SubagentOperationsLive = Layer.effect(
       childThreadId: ThreadId
     ) {
       if (Option.isNone(child.run.runId)) {
-        return Option.none<SubagentOutput>();
+        return NO_RUN_OUTCOME;
       }
 
       const pi = yield* harnessAccess.harness;
-      const outcome = yield* pi
+
+      return yield* pi
         .readOutcome(childThreadId, child.run.runId.value)
         .pipe(
-          Effect.asSome,
-          Effect.catchTag("ThreadNotOpen", () => Effect.succeedNone)
+          Effect.catchTag("ThreadNotOpen", () => Effect.succeed(NO_RUN_OUTCOME))
         );
-
-      return Option.flatMap(outcome, (found) =>
-        Option.map(found.summary, (summary) => ({
-          text: summary.text,
-          from: summary.from,
-        }))
-      );
     });
 
     const acknowledgeRead = Effect.fn("SubagentOperations.acknowledgeRead")(
       function* (
         request: InspectSubagentRequest,
         child: ThreadRecord,
-        output: Option.Option<SubagentOutput>
+        outcome: RunOutcomeSummary
       ) {
         if (
-          Option.isNone(output) ||
+          (Option.isNone(outcome.summary) && Option.isNone(outcome.result)) ||
           !SETTLED_ACTIVITIES.has(child.run.activity) ||
           Option.isNone(child.run.runId)
         ) {
@@ -1020,15 +1018,19 @@ export const SubagentOperationsLive = Layer.effect(
           onNone: (): ReadonlyArray<ApprovalLine> => [],
           onSome: (view) => view.approvals,
         });
-        const output = request.includeOutput
+        const outcome = request.includeOutput
           ? yield* outputOf(child, request.childThreadId)
-          : Option.none();
+          : NO_RUN_OUTCOME;
 
-        yield* acknowledgeRead(request, child, output);
+        yield* acknowledgeRead(request, child, outcome);
 
         return {
           subagent: summaryOf(request.childThreadId, child, requests),
-          output,
+          output: Option.map(outcome.summary, (summary): SubagentOutput => ({
+            text: summary.text,
+            from: summary.from,
+          })),
+          result: outcome.result,
         } satisfies SubagentInspection;
       }
     );

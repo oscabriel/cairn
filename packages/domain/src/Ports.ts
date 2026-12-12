@@ -245,9 +245,23 @@ export const SettlementSummary = Schema.Struct({
 
 export type SettlementSummary = typeof SettlementSummary.Type;
 
+export const DIVERGENCE_MAX_LENGTH = 4096;
+
+export const Divergence = Schema.String.check(
+  Schema.isMaxLength(DIVERGENCE_MAX_LENGTH)
+);
+
+export const TypedResult = Schema.Struct({
+  value: Schema.Json,
+  divergence: Divergence,
+});
+
+export type TypedResult = typeof TypedResult.Type;
+
 export const RunOutcomeSummary = Schema.Struct({
   summary: Schema.OptionFromNullOr(SettlementSummary),
   errorDetail: Schema.OptionFromNullOr(DisplayText),
+  result: OptionFromAbsentOrNull(TypedResult),
 });
 
 export type RunOutcomeSummary = typeof RunOutcomeSummary.Type;
@@ -255,6 +269,7 @@ export type RunOutcomeSummary = typeof RunOutcomeSummary.Type;
 export const NO_RUN_OUTCOME: RunOutcomeSummary = {
   summary: Option.none(),
   errorDetail: Option.none(),
+  result: Option.none(),
 };
 
 const FalseWhenAbsent = Schema.Boolean.pipe(
@@ -282,6 +297,7 @@ export const HarnessNote = Schema.Union([
     title: OptionFromAbsentOrNull(Title),
     workspace: OptionFromAbsentOrNull(Workspace),
     summary: OptionFromAbsentOrNull(SettlementSummary),
+    result: OptionFromAbsentOrNull(TypedResult),
     errorDetail: OptionFromAbsentOrNull(DisplayText),
     wakesPaused: FalseWhenAbsent,
     parentStop: OptionFromAbsentOrNull(ParentStop),

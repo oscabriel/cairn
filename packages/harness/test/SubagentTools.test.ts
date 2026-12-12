@@ -207,7 +207,11 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
     }),
   list: () => Effect.succeed([]),
   inspect: () =>
-    Effect.succeed({ subagent: childSummary(), output: Option.none() }),
+    Effect.succeed({
+      subagent: childSummary(),
+      output: Option.none(),
+      result: Option.none(),
+    }),
   stop: (request) =>
     Effect.succeed({
       childThreadId: request.childThreadId,
@@ -1103,6 +1107,7 @@ describe(SubagentTools, () => {
             Effect.succeed({
               subagent: childSummary({ activity: "idle" }),
               output: Option.some({ text: long, from: "report" as const }),
+              result: Option.none(),
             }),
         }));
         const seen = yield* callTool(rig, projectThread, SUBAGENT_STATUS_TOOL, {

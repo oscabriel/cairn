@@ -15,9 +15,11 @@ import type {
 import { StopReason } from "@cairn/domain/aggregates/Thread";
 import { ApprovalId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import {
+  Divergence,
   ModelUnavailableReason,
   RequestId,
   SummarySource,
+  TypedResult,
 } from "@cairn/domain/Ports";
 import {
   ASK_PARENT_TOOL,
@@ -38,6 +40,8 @@ import {
   SUBAGENT_SPAWN_TOOL,
   SUBAGENT_STATUS_TOOL,
   SUBAGENT_STOP_TOOL,
+  SUBMIT_RESULT_TOOL,
+  SubmitResultDetails,
   replyOfDetails,
   sendOfDetails,
   spawnOfDetails,
@@ -89,7 +93,11 @@ import type {
   ToolPark,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { defineExtension } from "@earendil-works/pi-durable";
+import {
+  defineExtension,
+  GenerationTask,
+  hook,
+} from "@earendil-works/pi-durable";
 import {
   Context,
   Effect,
@@ -141,6 +149,21 @@ import type {
   QueueSubagentRequest,
   SubagentQueueResult,
 } from "./SubagentQueue.ts";
+import {
+  declaredMessages,
+  decideResult,
+  freshRequest,
+  NO_RESULT_REQUEST,
+  NUDGE_TEXT,
+  nudgeDue,
+  readResultRequest,
+  RESULT_TOOL_DESCRIPTION,
+  resultSchemaProblem,
+  ResultToolText,
+  runFirstOf,
+  writeResultRequest,
+} from "./TypedResult.ts";
+import type { ResultRequest } from "./TypedResult.ts";
 
 export const SUBAGENT_TOOLS_EXTENSION = "cairn.subagent-tools";
 
@@ -297,6 +320,7 @@ export type SubagentOutput = typeof SubagentOutput.Type;
 export const SubagentInspection = Schema.Struct({
   subagent: SubagentSummary,
   output: Schema.Option(SubagentOutput),
+  result: Schema.Option(TypedResult),
 });
 
 export type SubagentInspection = typeof SubagentInspection.Type;
@@ -651,6 +675,9 @@ const OnlyOptionsOrQuestions = Schema.makeFilter(optionsOrQuestions, {
 const SUBAGENT_THREAD_ID_TEXT =
   "The subagent's thread id, as subagent_spawn or subagent_status gave it.";
 
+const OUTPUT_SCHEMA_TEXT =
+  "Optional. A JSON Schema for a typed result: the subagent must return a value matching it with submit_result, and its settlement note carries that JSON. The root must be one object or type, not a union. Omit it for a report in prose.";
+
 export const ModelsArgs = Schema.Struct({
   filter: Schema.optionalKey(
     trimmed(
@@ -707,6 +734,11 @@ export const SpawnArgs = Schema.Struct({
         "Optional. A token budget; the subagent stops at it. Omit it for the default budget.",
     })
   ),
+  output_schema: Schema.optionalKey(
+    Schema.JsonObject.annotate({
+      description: OUTPUT_SCHEMA_TEXT,
+    })
+  ),
 });
 
 export type SpawnArgs = typeof SpawnArgs.Type;
@@ -734,6 +766,11 @@ export const SendArgs = Schema.Struct({
       ModelSpec,
       "Optional. Switch the subagent to this exact spec, as models lists it, before it reads the message. Omit it to keep its model."
     )
+  ),
+  output_schema: Schema.optionalKey(
+    Schema.JsonObject.annotate({
+      description: OUTPUT_SCHEMA_TEXT,
+    })
   ),
 });
 
@@ -860,17 +897,32 @@ export const ReportArgs = Schema.Struct({
 
 export type ReportArgs = typeof ReportArgs.Type;
 
+export const SubmitResultArgs = Schema.Struct({
+  result: Schema.Json.annotate({
+    description:
+      "The value your parent asked for, matching the schema it gave.",
+  }),
+  divergence: Schema.optionalKey(
+    trimmed(
+      Divergence,
+      'Optional, default "None". How your work differs from the brief.'
+    )
+  ),
+});
+
+export type SubmitResultArgs = typeof SubmitResultArgs.Type;
+
 export const MODELS_DESCRIPTION =
   "List the models a subagent can run on now, as exact specs to pass as model to subagent_spawn, with favorites marked and this thread's own model named: at most eight a provider besides favorites, this thread's model and the last used one, so pass filter to find any other. It also names the providers that cannot run a subagent now, and why. Call it when the user names a model or a family of models, and pass the spec it lists exactly. If nothing matches, tell the user; never substitute another model.";
 
 export const SPAWN_DESCRIPTION =
-  "Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status.";
+  "Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status. Pass output_schema when you need a value of a fixed shape back: the subagent returns it with submit_result, and the settlement note carries the JSON.";
 
 export const SEND_DESCRIPTION =
-  'Send a follow-up message to one of this thread\'s subagents, which keeps its whole conversation unless fresh_context is true: a correction, more detail or a next step. Pass mode "restart" to stop its current work and start it on this message, and model to switch it to another model first. A subagent waiting on its own question takes no message: answer it with subagent_reply. Its next result arrives as a settlement note, like its first; end your turn after sending.';
+  'Send a follow-up message to one of this thread\'s subagents, which keeps its whole conversation unless fresh_context is true: a correction, more detail or a next step. Pass mode "restart" to stop its current work and start it on this message, and model to switch it to another model first. A subagent waiting on its own question takes no message: answer it with subagent_reply. Its next result arrives as a settlement note, like its first; end your turn after sending. Pass output_schema to ask this run for a typed result; without it, the run owes none.';
 
 export const STATUS_DESCRIPTION =
-  "Show this thread's subagents. Without thread_id, list each with its state, model, workspace and waiting questions. With thread_id, show that subagent and its latest report or final message, for when a settlement note was cut short, or to read a settled result whose note still waits behind this turn: that note then arrives without waking this thread. Do not call it in a loop to wait: settlements arrive on their own.";
+  "Show this thread's subagents. Without thread_id, list each with its state, model, workspace and waiting questions. With thread_id, show that subagent and its latest report or final message, with its typed result when it submitted one, for when a settlement note was cut short, or to read a settled result whose note still waits behind this turn: that note then arrives without waking this thread. Do not call it in a loop to wait: settlements arrive on their own.";
 
 export const STOP_DESCRIPTION =
   "Stop one of this thread's subagents when its work is no longer needed or has gone wrong. Its current work ends and it settles as stopped; its thread stays, so subagent_status still shows it.";
@@ -884,6 +936,8 @@ export const ASK_PARENT_DESCRIPTION =
 export const ASK_USER_DESCRIPTION =
   "Ask the user one question, or up to four related ones with questions, when a choice only they can make blocks the work, instead of asking in your reply and ending your turn. They see it as a card with your choices and can answer in their own words. Your run waits until they answer, and the answer comes back as this tool's result; pass blocking false to keep working instead and hear the answer later as a note. Do not use it to ask for permission to use a tool.";
 
+export const SUBMIT_RESULT_DESCRIPTION = RESULT_TOOL_DESCRIPTION;
+
 export const REPORT_DESCRIPTION =
   "Record your final report for the thread that started you, before you end your turn. Your parent sees this report, not your conversation, so say plainly what failed or was not done. Calling it again replaces the earlier report.";
 
@@ -895,6 +949,7 @@ const encodeReply = toJsonValue(SubagentReplyDetails);
 const encodeAskParent = toJsonValue(AskParentDetails);
 const encodeAskUser = toJsonValue(AskUserDetails);
 const encodeReport = toJsonValue(ReportDetails);
+const encodeSubmitResult = toJsonValue(SubmitResultDetails);
 const encodeModels = toJsonValue(ModelsDetails);
 const encodeQueueAnswer = toJsonValue(QueueAnswer);
 const encodeQueueDetails = toJsonValue(SubagentQueueDetails);
@@ -1201,6 +1256,13 @@ const OUTPUT_HEADINGS: Readonly<Record<SubagentOutput["from"], string>> = {
   last_message: "It sent no report; the final message of its last run:",
 };
 
+const resultLines = (result: TypedResult): ReadonlyArray<string> => [
+  "",
+  "Its typed result, as JSON:",
+  JSON.stringify(result.value, null, 2),
+  `Divergence from the brief: ${result.divergence}`,
+];
+
 export const inspectionText = (
   inspection: SubagentInspection,
   includeOutput: boolean
@@ -1208,14 +1270,20 @@ export const inspectionText = (
   [
     ...summaryLines(inspection.subagent),
     ...(includeOutput
-      ? Option.match(inspection.output, {
-          onNone: () => ["", "It has no report or final message yet."],
-          onSome: (output) => [
-            "",
-            OUTPUT_HEADINGS[output.from],
-            cutOutput(output.text),
-          ],
-        })
+      ? [
+          ...Option.match(inspection.result, {
+            onNone: () => [],
+            onSome: resultLines,
+          }),
+          ...Option.match(inspection.output, {
+            onNone: () => ["", "It has no report or final message yet."],
+            onSome: (output) => [
+              "",
+              OUTPUT_HEADINGS[output.from],
+              cutOutput(output.text),
+            ],
+          }),
+        ]
       : []),
   ].join("\n");
 
@@ -1446,6 +1514,27 @@ const queueResultOf = (answer: QueueAnswer): ToolExecutionResult => ({
   ...(answer.failed ? { isError: true } : {}),
 });
 
+const requestResult = async (
+  api: ToolExecutionApi,
+  threadId: ThreadId,
+  request: ResultRequest,
+  context: ChordContext
+): Promise<ResultRequest> =>
+  await api.commit(
+    async (tx) => await writeResultRequest(tx, threadId, request),
+    context
+  );
+
+const outputSchemaRefused = (
+  schema: Option.Option<Schema.JsonObject>,
+  consequence: string
+): Option.Option<ToolExecutionResult> =>
+  Option.map(Option.flatMap(schema, resultSchemaProblem), (problem) =>
+    errorResult(`${problem} ${consequence}`)
+  );
+
+const text = (value: string) => [{ type: "text" as const, text: value }];
+
 const budgetOf = (args: SpawnArgs): Option.Option<SpawnBudget> =>
   args.max_usd === undefined && args.max_tokens === undefined
     ? Option.none()
@@ -1517,9 +1606,29 @@ export class SubagentTools extends Context.Service<
             return said(spawnText(known.value), encodeSpawn(known.value));
           }
 
+          const outputSchema = Option.fromUndefinedOr(args.output_schema);
+          const schemaRefused = outputSchemaRefused(
+            outputSchema,
+            "No subagent was started."
+          );
+
+          if (Option.isSome(schemaRefused)) {
+            return schemaRefused.value;
+          }
+
           const childThreadId = childThreadIdOf(
             await keyOf(api, runner, SPAWN_KEY_MEMO, context)
           );
+          const previous = Option.isSome(outputSchema)
+            ? Option.some(
+                await requestResult(
+                  api,
+                  childThreadId,
+                  freshRequest(outputSchema),
+                  context
+                )
+              )
+            : Option.none<ResultRequest>();
           const outcome = await attempt(
             runner,
             operations
@@ -1592,6 +1701,10 @@ export class SubagentTools extends Context.Service<
           );
 
           if (Result.isFailure(outcome)) {
+            if (Option.isSome(previous)) {
+              await requestResult(api, childThreadId, previous.value, context);
+            }
+
             return errorResult(outcome.failure);
           }
 
@@ -1621,7 +1734,29 @@ export class SubagentTools extends Context.Service<
             return said(sendText(known.value), encodeSend(known.value));
           }
 
+          const outputSchema = Option.fromUndefinedOr(args.output_schema);
+          const schemaRefused = outputSchemaRefused(
+            outputSchema,
+            "Nothing was sent."
+          );
+
+          if (Option.isSome(schemaRefused)) {
+            return schemaRefused.value;
+          }
+
           const key = await keyOf(api, runner, SEND_KEY_MEMO, context);
+          const current = await readResultRequest(api, args.thread_id, context);
+          const previous =
+            Option.isSome(outputSchema) || Option.isSome(current.schema)
+              ? Option.some(
+                  await requestResult(
+                    api,
+                    args.thread_id,
+                    freshRequest(outputSchema),
+                    context
+                  )
+                )
+              : Option.none<ResultRequest>();
           const outcome = await attempt(
             runner,
             operations
@@ -1683,6 +1818,10 @@ export class SubagentTools extends Context.Service<
           );
 
           if (Result.isFailure(outcome)) {
+            if (Option.isSome(previous)) {
+              await requestResult(api, args.thread_id, previous.value, context);
+            }
+
             return errorResult(outcome.failure);
           }
 
@@ -2114,9 +2253,111 @@ export class SubagentTools extends Context.Service<
           ),
       });
 
+      const submitResult = delegated({
+        name: SUBMIT_RESULT_TOOL,
+        description: SUBMIT_RESULT_DESCRIPTION,
+        parameters: SubmitResultArgs,
+        run: async (args, caller, api, context) => {
+          if (api.callId.includes("/")) {
+            return errorResult(ResultToolText.nested);
+          }
+
+          const first = await runFirstOf(api, api.conversationId, context);
+          const verdict = await api.commit(
+            async (tx) =>
+              await decideResult(tx, {
+                taskId: api.taskId,
+                conversationId: api.conversationId,
+                threadId: caller.threadId,
+                first,
+                submitted: {
+                  result: args.result,
+                  divergence: args.divergence ?? "None",
+                },
+              }),
+            context
+          );
+
+          switch (verdict.kind) {
+            case "accepted": {
+              return {
+                output: text(ResultToolText.accepted),
+                details: encodeSubmitResult({
+                  result: verdict.result.value,
+                  divergence: verdict.result.divergence,
+                  attempt: verdict.attempt,
+                }),
+                control: { terminate: true },
+              };
+            }
+            case "already": {
+              return {
+                output: text(ResultToolText.already),
+                control: { terminate: true },
+              };
+            }
+            case "rejected": {
+              return errorResult(
+                ResultToolText.rejected(verdict.attempt, verdict.errors)
+              );
+            }
+            case "capped": {
+              return errorResult(ResultToolText.capped);
+            }
+            case "not_asked": {
+              return errorResult(ResultToolText.notAsked);
+            }
+            default: {
+              return verdict satisfies never;
+            }
+          }
+        },
+      });
+
+      const resultHooks = hook(GenerationTask, {
+        beforeRequest: async (request, hookApi, context) => {
+          const binding = await readThreadBinding(
+            hookApi,
+            hookApi.conversationId,
+            context
+          );
+
+          const asked = Option.isSome(binding.threadId)
+            ? await readResultRequest(hookApi, binding.threadId.value, context)
+            : NO_RESULT_REQUEST;
+
+          return Option.getOrUndefined(
+            Option.map(
+              Option.filter(asked.schema, () => !asked.accepted),
+              (schema) => ({
+                messages: declaredMessages(request.messages, schema),
+              })
+            )
+          );
+        },
+        onYield: async (_answer, hookApi, context) => {
+          const binding = await readThreadBinding(
+            hookApi,
+            hookApi.conversationId,
+            context
+          );
+          const due =
+            Option.isSome(binding.threadId) &&
+            Option.exists(binding.role, (role) =>
+              DELEGATED_ROLES.includes(role)
+            ) &&
+            (await nudgeDue(hookApi, binding.threadId.value, context));
+
+          return due
+            ? { kind: "continue" as const, continue: NUDGE_TEXT }
+            : undefined;
+        },
+      });
+
       return SubagentTools.of({
         extension: defineExtension({
           name: SUBAGENT_TOOLS_EXTENSION,
+          hooks: [resultHooks],
           tools: [
             models,
             spawn,
@@ -2128,6 +2369,7 @@ export class SubagentTools extends Context.Service<
             askParent,
             askUser,
             report,
+            submitResult,
           ],
         }),
       });

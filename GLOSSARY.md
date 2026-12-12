@@ -182,7 +182,7 @@ _Avoid_: pipeline, DAG, job
 
 **Dispatch ledger**: A workflow's record of every node it dispatched: the brief that approved it, its model and its cost. A replay reads it, and the steps panel shows it.
 
-**Node**: One `agent()` call of a workflow script, recorded as a row of the dispatch ledger: a child thread on the model its call names (none: the launching thread's), offered only `ask_parent` and `report` of the delegation tools, and with no sidebar row.
+**Node**: One `agent()` call of a workflow script, recorded as a row of the dispatch ledger: a child thread on the model its call names (none: the launching thread's), offered only `ask_parent`, `report` and `submit_result` of the delegation tools, and with no sidebar row.
 
 **Launch approval**: The brief a workflow's `workflow_plan` call raises: the dry run's plan (call sites, node count, estimate, budget) frozen with its envelope. Go approves the ledger row in the answering commit; Run on 1 first approves it to run with `pipeline()` taking one item, a separate run with nothing carried over; Send back returns it to its model with notes, and nothing runs; Decline ends it. The card reads numbers first (the workflow's name, nodes, the estimate, whose unknown cost is never $0.00, the budget, what Go covers), then the model each call site runs on, then its arguments, folded. Until Cairn keeps a history of what nodes cost, the estimate is tokens only, 100k to 1M a node, and its cost reads unknown. The budget is what the call asked (`max_usd`, `max_tokens`) over the default budget; the user may change it on the card (Change budget), and the change travels in the answer with Go or Run on 1 first, never in the frozen plan. A launch belongs to the run that proposed it: the model runs it with `codemode` in that same run, and if the run ends first the row is declined (`run-stopped`), so Go is never a standing grant. The brain records a new run id at each tool round of a run, so it carries the launch from one round's id to the next (`CarryLaunch`). The `workflow_plan` call waits for the answer and returns it to the model: Go tells it to run the same script now (for a recipe, the answer carries the recipe's script), Send back carries the notes. Two Goes on one script in one run are two launches.
 
@@ -518,11 +518,11 @@ _Avoid_: cost (for a plan's figure)
 
 ## Results
 
-**Result tool**: `submit_result`, the tool a subagent ends with: a typed value checked against its brief's result schema, plus its divergence (the envelope `{ result, divergence }`). A child gets two attempts.
+**Result tool**: `submit_result`, the tool a subagent ends with when its parent asked for a typed result, by passing a JSON Schema as `output_schema` to `subagent_spawn` or `subagent_send`: a value checked against that schema, plus its divergence (the envelope `{ result, divergence }`). A rejected call names the paths that did not fit. A child gets two attempts, and an accepted result ends its run. The schema's root must be one object or type, not a union, at most 16,384 bytes and 8 levels deep, and the result at most 16,000 characters of JSON.
 
-**Typed result**: The value a subagent hands back through the result tool, kept in its `cairn.result`.
+**Typed result**: The value a subagent hands back through the result tool. The parent's request is kept in the brain's `cairn.result` document for the child's thread, which a spawn or send replaces for the run it starts; the accepted value comes back to the parent in the settlement note and in `subagent_status`.
 
-**Nudge**: The one input a subagent gets when its run ends without a result, asking it to call the result tool. It counts as an attempt when it comes before any call.
+**Nudge**: The one input a subagent gets when its run ends without the typed result its parent asked for, asking it to call the result tool. Its run goes on from the nudge, so the parent hears one settlement. It counts as an attempt when it comes before any call, and none comes once both attempts are used.
 
 **Divergence**: What a subagent says it did differently from its brief, carried beside its result.
 

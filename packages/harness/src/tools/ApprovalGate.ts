@@ -1,4 +1,5 @@
 import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
+import { PROPOSE_PLAN_TOOL } from "@cairn/domain/PlanTools";
 import type {
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
@@ -204,7 +205,7 @@ export const UNBOUND_TEXT = (toolName: string) =>
   `${toolName} needs an approval, but this conversation has no thread to ask, so it did not run.`;
 
 export const PLAN_MODE_TEXT = (summary: string) =>
-  `This thread is in plan mode, so ${summary} did not run. In plan mode you read and think but change nothing: no file edits, no commands, no subagents, workflows or scheduled tasks. Finish your turn by setting out your plan for the user. They switch plan mode off when they want it carried out.`;
+  `This thread is in plan mode, so ${summary} did not run. In plan mode you read and think but change nothing: no file edits, no commands, no subagents, workflows or scheduled tasks. Finish your turn by calling ${PROPOSE_PLAN_TOOL} with your plan, which shows it to the user with Implement. They press Implement, or switch plan mode off, when they want it carried out.`;
 
 export const CUT_OFF_TEXT = (toolName: string) =>
   `${toolName} was cut off after it started and is not run again: it may have taken effect. Check the current state with a read before running anything again.`;

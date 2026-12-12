@@ -113,6 +113,7 @@ import {
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { anchorSend, framedList } from "./NewTurnAnchor.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
+import { planImplement } from "./PlanImplement.ts";
 import {
   keptOutbox,
   QueuePanelNoDeps,
@@ -1406,7 +1407,8 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
       ThreadViewMessage.OpenedUrlImage({ url, alt })
     ),
     (turn: CheckpointTurn, capture: CapturedCheckpoint) =>
-      changedFilesCard(h, props.threadId, turn, capture)
+      changedFilesCard(h, props.threadId, turn, capture),
+    (key: string) => planImplement(h, props.brainId, props.threadId, key)
   );
 
 const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>

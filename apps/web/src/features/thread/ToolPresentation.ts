@@ -1,3 +1,4 @@
+import { PROPOSE_PLAN_TOOL, TODO_WRITE_TOOL } from "@cairn/domain/PlanTools";
 import {
   ASK_PARENT_TOOL,
   MODELS_TOOL,
@@ -17,6 +18,7 @@ import { Array as Arr, Option, Predicate } from "effect";
 import type { Schema } from "effect";
 
 import type { IconName } from "../../kit/Icons.ts";
+import { proposedPlanOf, todoItemsOf, todoTally } from "./PlanArtifacts.ts";
 import { recentCache } from "./RecentCache.ts";
 import { formatElapsed } from "./TimeFormat.ts";
 import type { DelegationDetails } from "./TranscriptParse.ts";
@@ -76,6 +78,8 @@ const KIND_BY_NAME: Readonly<Record<string, ToolKind>> = {
   workflow_plan: "code",
   html_preview: "read",
   html_render: "tool",
+  [PROPOSE_PLAN_TOOL]: "tool",
+  [TODO_WRITE_TOOL]: "tool",
 };
 
 export const toolKindOf = (name: string): ToolKind => {
@@ -825,6 +829,19 @@ const htmlRenderSummary: Summarizer = (args, _settled, running) => {
   return `${running ? "Rendering" : "Rendered"} "${firstLine(title)}"`;
 };
 
+const proposePlanSummary: Summarizer = (args, _settled, running) =>
+  Option.match(proposedPlanOf(args), {
+    onNone: () => (running ? "Proposing a plan" : "Propose a plan"),
+    onSome: (plan) =>
+      `${running ? "Proposing" : "Proposed"} a plan: ${quoted(plan.title)}`,
+  });
+
+const todoWriteSummary: Summarizer = (args) =>
+  Option.match(todoItemsOf(args), {
+    onNone: () => "Update the todo list",
+    onSome: todoTally,
+  });
+
 const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   html_preview: htmlPreviewSummary,
   html_render: htmlRenderSummary,
@@ -854,6 +871,8 @@ const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   task: agentSummary,
   ask_user: () => "Ask you",
   propose_goal: () => "Propose a goal",
+  [PROPOSE_PLAN_TOOL]: proposePlanSummary,
+  [TODO_WRITE_TOOL]: todoWriteSummary,
   websearch: webSearchSummary,
   web_search: webSearchSummary,
   webfetch: fetchSummary,

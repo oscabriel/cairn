@@ -8,6 +8,11 @@ import {
 } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import type { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
+import type {
+  ProposedPlan,
+  TodoItem,
+  TodoStatus,
+} from "@cairn/domain/PlanTools";
 import type { AttachmentKind, AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
 import { Option, Schema } from "effect";
@@ -35,6 +40,7 @@ import type {
   MarkdownActions,
 } from "./ChatMarkdown.ts";
 import { formatBytes } from "./ImageFit.ts";
+import { todoTally } from "./PlanArtifacts.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 import {
   formatElapsed,
@@ -106,7 +112,10 @@ export interface RowSlots<Msg, R> {
     turn: CheckpointTurn,
     capture: CapturedCheckpoint
   ) => View.Input<Msg, R>;
+  readonly planActions: (key: string) => View.Input<Msg, R>;
 }
+
+export const noPlanActions = (): null => null;
 
 export const rowSlots = <
   Msg,
@@ -116,6 +125,7 @@ export const rowSlots = <
   RenderR,
   FolderImageR,
   ChangedFilesR,
+  PlanActionsR = never,
 >(
   picture: (image: ImageRef, position: number) => View.Input<Msg, PictureR>,
   approval: (line: ApprovalLine) => View.Input<Msg, ApprovalR>,
@@ -127,10 +137,17 @@ export const rowSlots = <
   changedFiles: (
     turn: CheckpointTurn,
     capture: CapturedCheckpoint
-  ) => View.Input<Msg, ChangedFilesR>
+  ) => View.Input<Msg, ChangedFilesR>,
+  planActions: (key: string) => View.Input<Msg, PlanActionsR> = noPlanActions
 ): RowSlots<
   Msg,
-  PictureR | ApprovalR | AttachmentR | RenderR | FolderImageR | ChangedFilesR
+  | PictureR
+  | ApprovalR
+  | AttachmentR
+  | RenderR
+  | FolderImageR
+  | ChangedFilesR
+  | PlanActionsR
 > => ({
   picture,
   approval,
@@ -138,6 +155,7 @@ export const rowSlots = <
   htmlRender,
   folderImage,
   changedFiles,
+  planActions,
 });
 
 export const TALL_MESSAGE_LINES = 14;
@@ -996,6 +1014,151 @@ const htmlRenderRow = <Msg, R>(
       )
     );
 
+const proposedPlanCard = <Msg, R>(
+  h: Html.H<Msg>,
+  key: string,
+  plan: ProposedPlan,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) => {
+  const title = plan.title.trim();
+  const tall = isTallMessage(plan.markdown);
+  const expanded = context.expandedMessages.has(key);
+  const copyKey = `copy:${key}`;
+  const copied = Option.contains(context.copied, copyKey);
+
+  return h.section
+    .attrs({
+      "data-slot": "proposed-plan",
+      "aria-label": `Proposed plan: ${title}`,
+    })
+    .class(
+      "flex min-w-0 flex-col gap-(--space-3) rounded-(--radius-medium) border border-stroke-1 p-(--space-4)",
+      TYPE.body
+    )
+    .children(
+      h.div
+        .class("flex min-w-0 items-center gap-(--space-2)")
+        .children(
+          h.span
+            .class(
+              "shrink-0 rounded-full bg-select-2 px-2 py-0.5 text-ink-2",
+              TYPE.micro,
+              WEIGHT_MEDIUM
+            )
+            .children("Plan"),
+          h.h3
+            .attr("title", title)
+            .class("min-w-0 flex-1 truncate text-ink-1", WEIGHT_MEDIUM)
+            .children(title)
+        ),
+      h.div
+        .attr("data-slot", "proposed-plan-body")
+        .class(
+          "min-w-0 break-words",
+          tall && !expanded && "max-h-96 overflow-hidden fade-bottom"
+        )
+        .children(
+          chatMarkdown(
+            h,
+            plan.markdown,
+            markdownActions(context, key, Option.some(slots.folderImage)),
+            false
+          )
+        ),
+      h.div
+        .attr("data-slot", "proposed-plan-actions")
+        .class("flex min-w-0 flex-wrap items-center gap-(--space-2)")
+        .children(
+          tall && foldToggle(h, context, key, expanded),
+          h.button
+            .attrs({
+              type: "button",
+              "data-slot": "proposed-plan-copy",
+              "data-copied": copied ? "true" : "false",
+            })
+            .class(QUIET_BUTTON, TYPE.small)
+            .on("click", context.onCopy(copyKey, plan.markdown))
+            .children(
+              Icon(h, copied ? "Check" : "Copy", "small"),
+              copied ? "Copied" : "Copy"
+            ),
+          slots.planActions(key)
+        )
+    );
+};
+
+const TODO_LOOK: Readonly<
+  Record<TodoStatus, { readonly mark: StatusMark; readonly word: string }>
+> = {
+  pending: { mark: "todo", word: "pending" },
+  in_progress: { mark: "busy", word: "in progress" },
+  completed: { mark: "done", word: "completed" },
+};
+
+const TODO_TEXT: Readonly<Record<TodoStatus, string>> = {
+  pending: "text-ink-2",
+  in_progress: "text-ink-1",
+  completed: "text-ink-3 line-through",
+};
+
+export const todoChecklist = <Msg>(
+  h: Html.H<Msg>,
+  items: ReadonlyArray<TodoItem>
+) =>
+  h.ol
+    .attr("aria-label", "Steps")
+    .class("flex min-w-0 flex-col gap-1")
+    .children(
+      items.map((item, index) =>
+        h.li
+          .key(`${String(index)}:${item.content}`)
+          .attrs({ "data-slot": "todo-step", "data-status": item.status })
+          .class("flex min-w-0 items-start gap-(--space-2)")
+          .children(
+            StatusGlyph(h, TODO_LOOK[item.status].mark, "small"),
+            h.span
+              .class("min-w-0 break-words", TODO_TEXT[item.status])
+              .children(item.content.trim()),
+            h.span.class("sr-only").children(`, ${TODO_LOOK[item.status].word}`)
+          )
+      )
+    );
+
+const todoListCard = <Msg>(h: Html.H<Msg>, items: ReadonlyArray<TodoItem>) =>
+  h.section
+    .attrs({ "data-slot": "todo-list", "aria-label": "Todo list" })
+    .class(
+      "flex min-w-0 flex-col gap-(--space-2) rounded-(--radius-medium) bg-select-1 px-3 py-2",
+      TYPE.small
+    )
+    .children(
+      h.p
+        .class("flex min-w-0 items-center gap-(--space-1) text-ink-2")
+        .children(
+          Icon(h, "SquareCheck", "small"),
+          h.span
+            .class("min-w-0 truncate", WEIGHT_MEDIUM)
+            .children(todoTally(items))
+        ),
+      todoChecklist(h, items)
+    );
+
+const planArtifactRow = <Msg, R>(
+  h: Html.H<Msg>,
+  row: Extract<TimelineRow, { readonly _tag: "PlanArtifact" }>,
+  context: RowContext<Msg>,
+  slots: RowSlots<Msg, R>
+) =>
+  h.div
+    .attr("data-slot", "plan-artifact-row")
+    .class(ROW_GAP)
+    .children(
+      row.artifact._tag === "ProposedPlan"
+        ? proposedPlanCard(h, row.key, row.artifact.plan, context, slots)
+        : todoListCard(h, row.artifact.items)
+    );
+
 const TAIL_LINES = 12;
 
 const tailOf = (text: string): string =>
@@ -1465,6 +1628,10 @@ const restRowBody = <Msg, R>(
     return htmlRenderRow(h, row, context, slots);
   }
 
+  if (row._tag === "PlanArtifact") {
+    return planArtifactRow(h, row, context, slots);
+  }
+
   if (row._tag === "LiveWork") {
     return liveWorkRow(h, row, context);
   }
@@ -1586,6 +1753,12 @@ export const estimatedRowHeight = (row: TimelineRow): number => {
     return 60 + row.tools.length * 40;
   }
 
+  if (row._tag === "PlanArtifact") {
+    return row.artifact._tag === "ProposedPlan"
+      ? 120 + textHeight(row.artifact.plan.markdown, 80, 384)
+      : 56 + row.artifact.items.length * 24;
+  }
+
   if (row._tag === "ChangedFiles") {
     return changedFilesHeight(row.capture);
   }
@@ -1662,6 +1835,12 @@ const quietRevision = <Msg>(
 ): string => {
   if (row._tag === "BrainInput") {
     return `b:${String(row.text.length)}:${setKey(context.expandedMessages, row.key)}`;
+  }
+
+  if (row._tag === "PlanArtifact") {
+    return row.artifact._tag === "ProposedPlan"
+      ? `p:${String(row.artifact.plan.markdown.length)}:${setKey(context.expandedMessages, row.key)}`
+      : `t:${row.artifact.items.map((item) => `${item.status}${String(item.content.length)}`).join(",")}`;
   }
 
   if (row._tag === "SubagentNote") {

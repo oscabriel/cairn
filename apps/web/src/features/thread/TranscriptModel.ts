@@ -20,6 +20,8 @@ import type {
 } from "../../queries/TranscriptWire.ts";
 import { answeredSearchText, answeredSummaryOf } from "./AnsweredRequest.ts";
 import type { AnsweredSummary } from "./AnsweredRequest.ts";
+import { planArtifactsOf } from "./PlanArtifacts.ts";
+import type { PlanArtifact } from "./PlanArtifacts.ts";
 import {
   editDiffStat,
   foldLabel,
@@ -167,6 +169,10 @@ export type TimelineRow =
   | (RowBase & {
       readonly _tag: "HtmlRender";
       readonly render: HtmlRenderRef;
+    })
+  | (RowBase & {
+      readonly _tag: "PlanArtifact";
+      readonly artifact: PlanArtifact;
     })
   | (RowBase & {
       readonly _tag: "Assistant";
@@ -1040,6 +1046,30 @@ const htmlRenderRows = (
     )
   );
 
+const planArtifactRows = (
+  turnKey: string,
+  items: ReadonlyArray<WorkItem>
+): ReadonlyArray<TimelineRow> =>
+  planArtifactsOf(items).map((artifact) =>
+    artifact._tag === "ProposedPlan"
+      ? {
+          ...base(
+            `plan:${artifact.callId}`,
+            `${artifact.plan.title}\n${artifact.plan.markdown}`
+          ),
+          _tag: "PlanArtifact",
+          artifact,
+        }
+      : {
+          ...base(
+            `todos:${turnKey}`,
+            artifact.items.map((item) => item.content).join("\n")
+          ),
+          _tag: "PlanArtifact",
+          artifact,
+        }
+  );
+
 const terminalOf = (
   units: ReadonlyArray<Unit>
 ): Option.Option<Extract<Unit, { readonly _tag: "Text" }>> => {
@@ -1208,6 +1238,7 @@ const turnRows = (
       ...head,
       ...placeAfterStep(unitRows(units, NO_KEY, NO_KEY, context), spawned),
       ...htmlRenderRows(items),
+      ...planArtifactRows(turn.key, items),
       ...answered,
     ];
   }
@@ -1220,6 +1251,7 @@ const turnRows = (
       ...placeAfterStep(unitRows(units, terminalKey, NO_KEY, context), spawned),
       ...imagesRow(turn.key, items),
       ...htmlRenderRows(items),
+      ...planArtifactRows(turn.key, items),
       ...answered,
       ...tail,
     ];
@@ -1246,6 +1278,7 @@ const turnRows = (
     ...(open ? placeAfterStep(inner, spawned) : spawned),
     ...imagesRow(turn.key, items),
     ...htmlRenderRows(items),
+    ...planArtifactRows(turn.key, items),
     ...answered,
     ...tail,
   ];

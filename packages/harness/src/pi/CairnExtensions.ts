@@ -7,6 +7,7 @@ import { ApprovalGate } from "../tools/ApprovalGate.ts";
 import { CodingTools } from "../tools/CodingTools.ts";
 import { GoalTools } from "../tools/GoalTools.ts";
 import { HtmlRenderTools } from "../tools/HtmlRenderTools.ts";
+import { planToolsExtension } from "../tools/PlanTools.ts";
 import { ScheduleTools } from "../tools/ScheduleTools.ts";
 import { SecretTools } from "../tools/SecretTools.ts";
 import { SubagentTools } from "../tools/SubagentTools.ts";
@@ -36,6 +37,7 @@ export const cairnExtensions = (extra: ReadonlyArray<OrderedExtension> = []) =>
           { key: "scheduleTools", extension: schedules.extension },
           { key: "secretTools", extension: secrets.extension },
           { key: "goalTools", extension: goals.extension },
+          { key: "planTools", extension: planToolsExtension },
           { key: "approvalGate", extension: gate.extension },
           { key: "codemode", extension: codemode.extension },
           { key: "context", extension: context },

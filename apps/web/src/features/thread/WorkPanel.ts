@@ -32,6 +32,7 @@ import {
   tokensOf,
 } from "../Describe.ts";
 import { BackgroundCommandsPanelNoDeps } from "./BackgroundCommandsPanel.ts";
+import { TodoStepsPanelNoDeps } from "./TodoStepsPanel.ts";
 
 export const StopTarget = UiSchema.TaggedEnum({
   Thread: {},
@@ -757,6 +758,10 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
       .class("flex flex-col gap-(--space-4)")
       .children(
         section(h, "This thread", lineage),
+        TodoStepsPanelNoDeps(h, {
+          key: `todos:${h.props.threadId}`,
+          props: { brainId: h.props.brainId, threadId: h.props.threadId },
+        }),
         BackgroundCommandsPanelNoDeps(h, {
           key: `background:${h.props.threadId}`,
           props: { brainId: h.props.brainId, threadId: h.props.threadId },

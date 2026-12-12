@@ -257,10 +257,6 @@ export const turnOfSubmission = (
         return NodeTurn.Answered();
       }
 
-      if (Option.contains(end.reason, "aborted")) {
-        return NodeTurn.Stopped();
-      }
-
       return Option.match(
         Option.filter(end.detail, () =>
           Option.contains(end.reason, MODEL_ERROR)

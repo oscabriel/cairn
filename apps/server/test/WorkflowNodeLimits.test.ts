@@ -309,6 +309,7 @@ describe("a workflow node's turns", () => {
         unanswered("model_error", Option.some("socket hang up")),
         unanswered("model_error", Option.some(PROVIDER_WORDS)),
         unanswered("aborted", Option.none()),
+        unanswered("aborted", Option.some("restart_limit")),
         unanswered("nothing_to_answer", Option.none()),
         unanswered(
           "interrupted",
@@ -322,7 +323,8 @@ describe("a workflow node's turns", () => {
         failedWith("usage_limit"),
         failedWith("transport_error"),
         failedWith("provider_error"),
-        NodeTurn.Stopped(),
+        NodeTurn.Unanswered(),
+        NodeTurn.Unanswered(),
         NodeTurn.Unanswered(),
         NodeTurn.Unanswered(),
         "The node's thread was not done after 1 minute, its time limit, and was stopped.",

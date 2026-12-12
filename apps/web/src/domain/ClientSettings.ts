@@ -99,6 +99,34 @@ export const withRememberedThinking = (
   );
 };
 
+export const BoundChord = Schema.Struct({
+  mod: Schema.Boolean,
+  alt: Schema.Boolean,
+  shift: Schema.Boolean,
+  code: Schema.String,
+});
+
+export type BoundChord = typeof BoundChord.Type;
+
+export const KeyBinding = Schema.Union([
+  Schema.Literal("unassigned"),
+  BoundChord,
+]);
+
+export type KeyBinding = typeof KeyBinding.Type;
+
+export const KeyOverrides = Schema.Record(Schema.String, KeyBinding);
+
+export type KeyOverrides = typeof KeyOverrides.Type;
+
+export const KEY_BINDINGS_ATTRIBUTE = "data-key-bindings";
+
+const KeyOverridesJson = Schema.fromJsonString(KeyOverrides);
+
+const encodeKeyOverrides = Schema.encodeSync(KeyOverridesJson);
+
+export const decodeKeyOverrides = Schema.decodeOption(KeyOverridesJson);
+
 export const Settings = Schema.Struct({
   theme: Theme,
   sendShortcut: SendShortcut,
@@ -114,6 +142,7 @@ export const Settings = Schema.Struct({
   sidebarWidth: SidebarWidth,
   sidebarHidden: Schema.Boolean,
   thinkingByModel: ThinkingByModel,
+  keyBindings: KeyOverrides,
 });
 
 export type Settings = typeof Settings.Type;
@@ -133,6 +162,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   sidebarHidden: false,
   thinkingByModel: {},
+  keyBindings: {},
 };
 
 export const StoredSettings = Schema.Struct({
@@ -150,6 +180,7 @@ export const StoredSettings = Schema.Struct({
   sidebarWidth: Schema.optionalKey(SidebarWidth),
   sidebarHidden: Schema.optionalKey(Schema.Boolean),
   thinkingByModel: Schema.optionalKey(ThinkingByModel),
+  keyBindings: Schema.optionalKey(KeyOverrides),
 });
 
 export type SettingsPatch = Partial<Settings>;
@@ -187,6 +218,14 @@ export const applyClientSettings = (
   root.dataset.composerCollapsed = settings.composerCollapsed
     ? "true"
     : "false";
+  if (Object.keys(settings.keyBindings).length === 0) {
+    root.removeAttribute(KEY_BINDINGS_ATTRIBUTE);
+  } else {
+    root.setAttribute(
+      KEY_BINDINGS_ATTRIBUTE,
+      encodeKeyOverrides(settings.keyBindings)
+    );
+  }
   root.style.setProperty(FONT_SCALE_PROPERTY, String(settings.fontScale));
   root.style.fontSize = `${String(settings.fontScale * 100)}%`;
   root.style.setProperty(

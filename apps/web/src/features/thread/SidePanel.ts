@@ -1,5 +1,5 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
-import { Effect, Function, Option, Schema, Stream } from "effect";
+import { Effect, Function, Match, Option, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
@@ -309,6 +309,18 @@ const activeIsFile = (model: SidePanelModel): boolean =>
     (tab) => PanelTab.is("File")(tab) || PanelTab.is("Attachment")(tab)
   );
 
+const toggledPanelMessage = (model: SidePanelModel): SidePanelMessage => {
+  if (model.tabs.length > 0) {
+    return SidePanelMessage.ClickedClosePanel();
+  }
+
+  return model.closed.length > 0
+    ? SidePanelMessage.PressedReopenTab()
+    : SidePanelMessage.GotRequest({
+        request: PanelRequest.Open({ tab: PanelTab.Work() }),
+      });
+};
+
 export const panelKeyMessage =
   (props: SidePanelProps, model: SidePanelModel) =>
   (payload: ThreadKeyPayload): SidePanelMessage | undefined => {
@@ -326,17 +338,28 @@ export const panelKeyMessage =
     }
 
     return Option.getOrUndefined(
-      Option.flatMap(pressedKey("panel", scoped), (press) => {
-        if (press.id === "close-panel-tab") {
-          return Option.isSome(model.active)
-            ? Option.some(SidePanelMessage.PressedCloseTab())
-            : Option.none();
-        }
-
-        return model.closed.length > 0
-          ? Option.some(SidePanelMessage.PressedReopenTab())
-          : Option.none();
-      })
+      Option.flatMap(pressedKey("panel", scoped), (press) =>
+        Match.value(press.id).pipe(
+          Match.when("close-panel-tab", () =>
+            Option.isSome(model.active)
+              ? Option.some(SidePanelMessage.PressedCloseTab())
+              : Option.none()
+          ),
+          Match.when("toggle-side-panel", () =>
+            Option.some(toggledPanelMessage(model))
+          ),
+          Match.when("maximise-side-panel", () =>
+            model.tabs.length > 0
+              ? Option.some(SidePanelMessage.ClickedMaximise())
+              : Option.none()
+          ),
+          Match.orElse(() =>
+            model.closed.length > 0
+              ? Option.some(SidePanelMessage.PressedReopenTab())
+              : Option.none()
+          )
+        )
+      )
     );
   };
 

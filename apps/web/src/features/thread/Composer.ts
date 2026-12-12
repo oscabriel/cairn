@@ -107,7 +107,7 @@ import {
   modelNeededText,
   resolveFallbackModel,
 } from "../models/ModelResolution.ts";
-import { threadKeys } from "../shell/ThreadKeys.ts";
+import { isKeyPressed, threadKeys } from "../shell/ThreadKeys.ts";
 import {
   appCommandsOf,
   isRefreshableIn,
@@ -200,7 +200,6 @@ import {
 import { PlanToggleNoDeps } from "./PlanToggle.ts";
 import {
   isFromOtherBrain,
-  isStashChord,
   STASH_BUSY_TEXT,
   STASH_ELSEWHERE_TEXT,
   STASH_EMPTY_TEXT,
@@ -1791,7 +1790,7 @@ export const stashKey = (
   key: PressedKey & { readonly code: string; readonly alt: boolean },
   hasDraft: boolean
 ): ComposerMessage | undefined => {
-  if (key.composing || !isStashChord(key)) {
+  if (key.composing || !isKeyPressed("stash-prompt", key)) {
     return undefined;
   }
 

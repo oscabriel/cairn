@@ -527,7 +527,7 @@ describe("the Keyboard section", () => {
             Locator.tag("dt")
           )
         )
-        .toHaveCount(17);
+        .toHaveCount(20);
     })
   );
 });

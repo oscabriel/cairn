@@ -97,10 +97,10 @@ import {
 } from "./SidebarEdge.ts";
 import { SlowRequests } from "./SlowRequests.ts";
 import {
+  boundKeys,
   isApplePlatform,
   keyTextOf,
   steppedThreadOf,
-  threadKeys,
   threadWalkOf,
 } from "./ThreadKeys.ts";
 
@@ -826,15 +826,19 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         ? $.evolve({ archiveUndo: Option.none() })
         : $.model,
   },
-  subscriptions: () => [
-    threadKeys<"shell", ShellFrameMessage>("shell", {
-      "previous-thread": () => ShellFrameMessage.SteppedThread({ step: -1 }),
-      "next-thread": () => ShellFrameMessage.SteppedThread({ step: 1 }),
-      "numbered-thread": (index) => ShellFrameMessage.JumpedToRow({ index }),
-      "thread-list": () => ShellFrameMessage.ToggledThreadList(),
-      "next-region": () => ShellFrameMessage.CycledRegion({ step: 1 }),
-      "previous-region": () => ShellFrameMessage.CycledRegion({ step: -1 }),
-    }),
+  subscriptions: ($) => [
+    boundKeys<"shell", ShellFrameMessage>(
+      $.props.clientSettings.keyBindings,
+      "shell",
+      {
+        "previous-thread": () => ShellFrameMessage.SteppedThread({ step: -1 }),
+        "next-thread": () => ShellFrameMessage.SteppedThread({ step: 1 }),
+        "numbered-thread": (index) => ShellFrameMessage.JumpedToRow({ index }),
+        "thread-list": () => ShellFrameMessage.ToggledThreadList(),
+        "next-region": () => ShellFrameMessage.CycledRegion({ step: 1 }),
+        "previous-region": () => ShellFrameMessage.CycledRegion({ step: -1 }),
+      }
+    ),
     HtmlSubscription.onMediaQuery(WIDE_VIEWPORT, (wide) =>
       ShellFrameMessage.ChangedViewport({ wide })
     ),

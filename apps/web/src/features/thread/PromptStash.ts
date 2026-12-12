@@ -26,7 +26,6 @@ import {
   MENU_POSITIONER_CLASS,
   menuItemClass,
 } from "../../kit/Menu.ts";
-import type { ChordKeys } from "./LongPaste.ts";
 
 export class StashDraft extends Command.Service<StashDraft>()(
   "cairn/web/StashDraft",
@@ -61,12 +60,6 @@ export class UnstashDraft extends Command.Service<UnstashDraft>()(
     })
   );
 }
-
-export const isStashChord = (keys: ChordKeys): boolean =>
-  keys.ctrl !== keys.meta &&
-  !keys.shift &&
-  !keys.alt &&
-  (keys.code === "" ? keys.key.toLowerCase() === "s" : keys.code === "KeyS");
 
 const attachmentWords = (count: number): string =>
   `${String(count)} ${count === 1 ? "attachment" : "attachments"}`;

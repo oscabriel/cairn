@@ -16,10 +16,10 @@ import type {
   PeerLine,
   ProviderLine,
 } from "@cairn/domain/views/SettingsView";
-import { Match, Option, Schema } from "effect";
+import { Match, Option, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 
 import { formatPairingUri } from "../domain/BrainCatalog.ts";
 import type {
@@ -31,8 +31,10 @@ import type {
   Theme,
   TimestampFormat,
   ToolVisibility,
+  KeyOverrides,
 } from "../domain/ClientSettings.ts";
 import {
+  BoundChord,
   MAX_FONT_SCALE,
   MIN_FONT_SCALE,
   Settings,
@@ -50,7 +52,21 @@ import {
 } from "../features/models/ModelPicker.ts";
 import { parseModelSpec } from "../features/models/ModelSpecDisplay.ts";
 import { ProviderConnectFormNoDeps } from "../features/providers/ProviderConnectForm.ts";
-import { isApplePlatform, keyList } from "../features/shell/ThreadKeys.ts";
+import {
+  isBareEscape,
+  recordedChord,
+  recordedOverrides,
+  withBinding,
+  withoutBinding,
+} from "../features/shell/KeyBindings.ts";
+import {
+  boundThreadKeys,
+  isApplePlatform,
+  keyList,
+  threadKeyRowOf,
+  ThreadKeyName,
+} from "../features/shell/ThreadKeys.ts";
+import type { ThreadKeyId } from "../features/shell/ThreadKeys.ts";
 import { StatusBadge } from "../kit/Badge.ts";
 import type { Status } from "../kit/Badge.ts";
 import { Button, buttonDefaults } from "../kit/Button.ts";
@@ -138,6 +154,13 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({
   ClickedUnlinkPeer: { brainId: BrainId },
   ClickedSaveBrain: {},
   ClickedClient: { patch: StoredSettings },
+  ClickedRecordKey: { id: ThreadKeyName },
+  CancelledKeyRecording: {},
+  RecordedKey: { id: ThreadKeyName, chord: BoundChord },
+  RefusedKey: { reason: Schema.String },
+  ClickedUnassignKey: { id: ThreadKeyName },
+  ClickedResetKey: { id: ThreadKeyName },
+  ClickedResetAllKeys: {},
   Done: { notice: Schema.String },
   Failed: { reason: Schema.String },
 });
@@ -161,6 +184,8 @@ export const SettingsPageModel = Schema.Struct({
   revoking: Schema.Option(DeviceId),
   notice: Schema.Option(Schema.String),
   error: Schema.Option(Schema.String),
+  recordingKey: Schema.Option(ThreadKeyName),
+  keyProblem: Schema.Option(Schema.String),
 });
 
 export type SettingsPageModel = typeof SettingsPageModel.Type;
@@ -519,6 +544,65 @@ const handleClient = SettingsPageDef.update("ClickedClient", ($, { patch }) =>
     )
   )
 );
+
+const saveKeys = (keyBindings: KeyOverrides) =>
+  SaveClientSettings.make({ patch: { keyBindings } }).pipe(
+    Command.match({
+      onSuccess: () => Component.noop,
+      onFailure: () =>
+        SettingsPageMessage.Failed({
+          reason: "This browser could not save its shortcuts.",
+        }),
+    })
+  );
+
+const handleRecordedKey = SettingsPageDef.update(
+  "RecordedKey",
+  ($, { id, chord }) =>
+    $.evolve({ recordingKey: Option.none(), keyProblem: Option.none() }).run(
+      saveKeys(
+        Option.match(threadKeyRowOf(id), {
+          onNone: () => $.props.clientSettings.keyBindings,
+          onSome: (row) =>
+            recordedOverrides($.props.clientSettings.keyBindings, row, chord),
+        })
+      )
+    )
+);
+
+const recorderMessage = (
+  id: ThreadKeyId,
+  press: Html.KeyPayload
+): Option.Option<SettingsPageMessage> => {
+  if (press.composing || press.repeat) {
+    return Option.none();
+  }
+
+  if (isBareEscape(press)) {
+    return Option.some(SettingsPageMessage.CancelledKeyRecording());
+  }
+
+  return Option.map(
+    recordedChord(
+      Option.match(threadKeyRowOf(id), {
+        onNone: () => "single" as const,
+        onSome: (row) => row.shape,
+      }),
+      press
+    ),
+    Result.match({
+      onSuccess: (chord) => SettingsPageMessage.RecordedKey({ id, chord }),
+      onFailure: (reason) => SettingsPageMessage.RefusedKey({ reason }),
+    })
+  );
+};
+
+const keyRecorder = (id: ThreadKeyId) =>
+  HtmlSubscription.onDocument(
+    "keydown",
+    (press) => Option.getOrUndefined(recorderMessage(id, press)),
+    { preventDefault: true, capture: true }
+  );
 
 const sectionClass =
   "flex flex-col gap-(--space-4) border-t border-stroke-1 pt-7 first-of-type:border-t-0 first-of-type:pt-0";
@@ -1096,6 +1180,8 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
     revoking: Option.none(),
     notice: Option.none(),
     error: Option.none(),
+    recordingKey: Option.none(),
+    keyProblem: Option.none(),
   }),
   update: {
     UpdatedField: ($, { field: name, text }) =>
@@ -1204,11 +1290,35 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       ),
     ClickedSaveBrain: handleSaveBrain,
     ClickedClient: handleClient,
+    ClickedRecordKey: ($, { id }) =>
+      $.evolve({ recordingKey: Option.some(id), keyProblem: Option.none() }),
+    CancelledKeyRecording: ($) =>
+      $.evolve({ recordingKey: Option.none(), keyProblem: Option.none() }),
+    RecordedKey: handleRecordedKey,
+    RefusedKey: ($, { reason }) =>
+      $.evolve({ keyProblem: Option.some(reason) }),
+    ClickedUnassignKey: ($, { id }) =>
+      $.run(
+        saveKeys(
+          withBinding($.props.clientSettings.keyBindings, id, "unassigned")
+        )
+      ),
+    ClickedResetKey: ($, { id }) =>
+      $.run(saveKeys(withoutBinding($.props.clientSettings.keyBindings, id))),
+    ClickedResetAllKeys: ($) =>
+      $.evolve({ recordingKey: Option.none(), keyProblem: Option.none() }).run(
+        saveKeys({})
+      ),
     Done: ($, { notice }) =>
       $.evolve({ notice: Option.some(notice), error: Option.none() }),
     Failed: ($, { reason }) =>
       $.evolve({ error: Option.some(reason), notice: Option.none() }),
   },
+  subscriptions: ($) =>
+    Option.match($.model.recordingKey, {
+      onNone: () => [],
+      onSome: (id) => [keyRecorder(id)],
+    }),
   view: (h, model) => {
     const settings = settingsOf(h.queries.settings);
     const client = h.props.clientSettings;
@@ -1719,9 +1829,29 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         sectionHeader(
           h,
           "Keyboard",
-          "Shortcuts for threads and the composer. A browser can keep some of them for its own tabs."
+          "Shortcuts for threads and the composer, kept in this browser. A browser can keep some of them for its own tabs."
         ),
-        keyList(h, isApplePlatform(globalThis.navigator.userAgent))
+        Object.keys(client.keyBindings).length > 0 &&
+          h.div.children(
+            press(
+              h,
+              "Reset all shortcuts",
+              SettingsPageMessage.ClickedResetAllKeys()
+            )
+          ),
+        keyList(
+          h,
+          isApplePlatform(globalThis.navigator.userAgent),
+          boundThreadKeys(client.keyBindings),
+          {
+            recording: model.recordingKey,
+            problem: model.keyProblem,
+            onRecord: (id) => SettingsPageMessage.ClickedRecordKey({ id }),
+            onCancel: SettingsPageMessage.CancelledKeyRecording(),
+            onUnassign: (id) => SettingsPageMessage.ClickedUnassignKey({ id }),
+            onReset: (id) => SettingsPageMessage.ClickedResetKey({ id }),
+          }
+        )
       );
 
     return h.main

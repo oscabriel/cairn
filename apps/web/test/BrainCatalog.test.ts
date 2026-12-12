@@ -473,6 +473,7 @@ describe(ClientSettings, () => {
       sidebarWidth: 256,
       sidebarHidden: false,
       thinkingByModel: {},
+      keyBindings: {},
     });
 
     assert.isFalse(root.classList.contains("dark"));

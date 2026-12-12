@@ -31,7 +31,7 @@ import {
 import { CachedShellView } from "./features/shell/CachedShellView.ts";
 import { AttentionCleared } from "./features/shell/PageSignals.ts";
 import { ShellFrame, ShellOverlay } from "./features/shell/ShellFrame.ts";
-import { threadKeys } from "./features/shell/ThreadKeys.ts";
+import { boundKeys } from "./features/shell/ThreadKeys.ts";
 import { ThreadPanel } from "./features/thread/ThreadView.ts";
 import { Banner } from "./kit/Banner.ts";
 import { Button, buttonDefaults } from "./kit/Button.ts";
@@ -676,11 +676,11 @@ export const App = AppDef.make({
         ),
       }),
   },
-  subscriptions: () => [
+  subscriptions: ($) => [
     navigationChanges,
     connectionChanges,
     clientSettingsChanges,
-    threadKeys<"app", AppMessage>("app", {
+    boundKeys<"app", AppMessage>($.model.settings.keyBindings, "app", {
       scratch: (_index, modal) => AppMessage.PressedScratch({ modal }),
       "command-palette": (_index, modal) =>
         AppMessage.PressedPalette({ modal }),

@@ -95,6 +95,7 @@ const DELEGATING_NAMES = [
   "list_scheduled_tasks",
   "models",
   "propose_goal",
+  "propose_plan",
   "run_scheduled_task_now",
   "schedule_task",
   "subagent_queue",
@@ -111,6 +112,7 @@ const DELEGATING_NAMES = [
 const SCRATCH_NAMES = [
   "ask_user",
   "models",
+  "propose_plan",
   "subagent_queue",
   "subagent_reply",
   "subagent_send",

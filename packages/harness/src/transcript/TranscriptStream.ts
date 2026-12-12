@@ -34,6 +34,7 @@ export type TranscriptEvent = typeof TranscriptEvent.Type;
 export interface HistoryRequest {
   readonly beforeOffset: number;
   readonly limit: number;
+  readonly through: Option.Option<number>;
 }
 
 export interface ResumePoint {
@@ -135,7 +136,12 @@ export class TranscriptStream extends Context.Service<
       ) {
         const entries = yield* source.activeEntries(conversationId);
 
-        return historyOf(entries, request.beforeOffset, request.limit);
+        return historyOf(
+          entries,
+          request.beforeOffset,
+          request.limit,
+          request.through
+        );
       });
 
       const openingEvents = Effect.fnUntraced(function* (

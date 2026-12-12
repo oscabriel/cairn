@@ -85,6 +85,7 @@ export const makePrefetchThread = Effect.gen(function* () {
       const window = yield* http.fetchTranscriptHistory(target, key.threadId, {
         beforeOffset: Option.none(),
         limit: Option.none(),
+        through: Option.none(),
       });
 
       if (window.items.length === 0) {

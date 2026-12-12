@@ -1968,6 +1968,48 @@ export const findMatches = (
   });
 };
 
+const brainFoundEntryOf = (row: TimelineRow): Option.Option<number> => {
+  if (row._tag === "User" || row._tag === "Assistant") {
+    return Option.some(row.entryId);
+  }
+
+  const keyed =
+    row._tag === "Notice" && row.kind === "notice"
+      ? /^entry:(?<entryId>\d+)$/u.exec(row.key)?.groups?.entryId
+      : undefined;
+
+  return keyed === undefined ? Option.none() : Option.some(Number(keyed));
+};
+
+export const entryMatches = (
+  rows: ReadonlyArray<TimelineRow>,
+  query: string
+): ReadonlyArray<FindMatch> => {
+  const needle = query.trim().toLowerCase();
+
+  if (needle === "") {
+    return [];
+  }
+
+  const found = new Set<number>();
+
+  return rows.flatMap((row): ReadonlyArray<FindMatch> => {
+    const entry = brainFoundEntryOf(row);
+
+    if (
+      Option.isNone(entry) ||
+      found.has(entry.value) ||
+      !row.searchText.toLowerCase().includes(needle)
+    ) {
+      return [];
+    }
+
+    found.add(entry.value);
+
+    return [matchOf(row, NO_KEY)];
+  });
+};
+
 export const userPromptsOf = (
   entries: ReadonlyArray<ParsedEntry>
 ): ReadonlyArray<string> =>

@@ -373,14 +373,21 @@ const wholeOr = (value: number, fallback: number): number =>
 export const historyOf = (
   entries: ReadonlyArray<EntryRecord>,
   beforeOffset: number,
-  limit: number
+  limit: number,
+  through: Option.Option<number> = Option.none()
 ): TranscriptWindow => {
   const end = Math.max(
     0,
     Math.min(wholeOr(beforeOffset, entries.length), entries.length)
   );
   const size = Math.min(HISTORY_MAX_LIMIT, Math.max(1, wholeOr(limit, 1)));
-  const start = Math.max(0, end - size);
+  const start = Math.max(
+    0,
+    Option.match(through, {
+      onNone: () => end - size,
+      onSome: (offset) => Math.min(end - size, wholeOr(offset, end - size)),
+    })
+  );
 
   return {
     entriesOffset: start,

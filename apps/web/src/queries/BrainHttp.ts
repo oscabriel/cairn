@@ -237,6 +237,7 @@ export type QueueCleared = typeof QueueCleared.Type;
 export interface HistoryPage {
   readonly beforeOffset: Option.Option<number>;
   readonly limit: Option.Option<number>;
+  readonly through: Option.Option<number>;
 }
 
 const decodeRefusal = Schema.decodeUnknownOption(Refusal);
@@ -394,11 +395,17 @@ const historyRequest = (
       HttpClientRequest.setUrlParam(base, "beforeOffset", String(offset)),
   });
 
-  return HttpClientRequest.setUrlParam(
+  const withLimit = HttpClientRequest.setUrlParam(
     withOffset,
     "limit",
     String(Option.getOrElse(page.limit, () => HISTORY_PAGE_LIMIT))
   );
+
+  return Option.match(page.through, {
+    onNone: () => withLimit,
+    onSome: (offset) =>
+      HttpClientRequest.setUrlParam(withLimit, "through", String(offset)),
+  });
 };
 
 const foldersRequest = (target: BrainTarget, folder: Option.Option<string>) => {

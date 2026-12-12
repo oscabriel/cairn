@@ -399,6 +399,10 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         queryOf(request, "beforeOffset"),
         nonNegativeInt
       );
+      const through = Option.flatMap(
+        queryOf(request, "through"),
+        nonNegativeInt
+      );
       const limit = Math.min(
         HISTORY_MAX_LIMIT,
         Math.max(
@@ -418,6 +422,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
             : yield* transcripts.history(conversationId, {
                 beforeOffset: beforeOffset.value,
                 limit,
+                through,
               });
 
           return json(yield* encodeWindow(window));

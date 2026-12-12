@@ -274,11 +274,16 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
       const wake = yield* ConnectionWake;
       const cache = yield* ThreadCache;
 
-      const pageBefore = (target: BrainTarget, state: TranscriptState) =>
+      const pageBefore = (
+        target: BrainTarget,
+        state: TranscriptState,
+        through: Option.Option<number>
+      ) =>
         http
           .fetchTranscriptHistory(target, state.threadId, {
             beforeOffset: Option.some(state.entriesOffset),
             limit: Option.some(HISTORY_PAGE_LIMIT),
+            through,
           })
           .pipe(Effect.map((window) => applyEarlier(state, window)));
 
@@ -291,7 +296,9 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
 
         do {
           const before = current.entriesOffset;
-          const next = yield* Effect.result(pageBefore(target, current));
+          const next = yield* Effect.result(
+            pageBefore(target, current, through)
+          );
 
           if (Result.isFailure(next)) {
             yield* Effect.logWarning(

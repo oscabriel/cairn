@@ -177,6 +177,7 @@ import { ThreadVisitsNoDeps } from "./ThreadVisits.ts";
 import { timelineMinimap } from "./TimelineMinimap.ts";
 import { LoadTranscriptImage } from "./TranscriptImage.ts";
 import {
+  entryMatches,
   findMatches,
   makeRowsMemo,
   OutboxEntry,
@@ -357,6 +358,8 @@ export type ThreadViewModel = typeof ThreadViewModel.Type;
 
 export const COPIED_FOR = Duration.millis(1500);
 
+export const FIND_DEBOUNCE = Duration.millis(100);
+
 export const THREAD_PLACEHOLDER =
   "Write to this thread. @ files, $ skills, / commands";
 
@@ -422,6 +425,7 @@ const ThreadViewDef = Html.component({
               text: model.findQuery.trim(),
             }
           : undefined,
+      debounce: FIND_DEBOUNCE,
     },
     settings: {
       query: CairnUi.SettingsView,
@@ -669,6 +673,13 @@ const derive = (
   };
 };
 
+const loadedMatches = (
+  state: TranscriptState,
+  rows: ReadonlyArray<TimelineRow>,
+  query: string
+): ReadonlyArray<FindMatch> =>
+  hasEarlier(state) ? entryMatches(rows, query) : findMatches(rows, query);
+
 const matchesFor = (
   detail: Option.Option<ThreadDetail>,
   transcript: Option.Option<TranscriptState>,
@@ -679,7 +690,8 @@ const matchesFor = (
   Option.match(transcript, {
     onNone: () => [],
     onSome: (state) =>
-      findMatches(
+      loadedMatches(
+        state,
         derive(detail, state, model, shownVisibility(saved, true), true).rows,
         query
       ),
@@ -984,7 +996,10 @@ const landedFindJump = (
           ).rows,
       });
       const byKey = new Map(rows.map((row) => [row.key, row]));
-      const matches = findMatches(rows, model.findQuery);
+      const matches = Option.match(transcript, {
+        onNone: () => [],
+        onSome: (state) => loadedMatches(state, rows, model.findQuery),
+      });
       const index = jumpIndexOf(
         matches.map((match) =>
           Option.flatMap(

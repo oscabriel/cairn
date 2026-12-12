@@ -22,6 +22,11 @@ import { tempDir, testLimit } from "./TestKit.ts";
 
 const FIND_LIMIT = testLimit(120_000);
 
+const Window = Schema.Struct({
+  entriesOffset: Schema.Finite,
+  activeEntries: Schema.Finite,
+});
+
 const Found = Schema.Struct({
   total: Schema.Finite,
   matches: Schema.Array(
@@ -104,15 +109,33 @@ describe("finding text across a thread", () => {
           { headers: bearer(device.token) }
         );
 
+        const historyUrl = `${brain.server.baseUrl}/api/threads/${threadId}/history`;
+        const windowOf = (search: string) =>
+          send(`${historyUrl}${search}`, {
+            headers: bearer(device.token),
+          }).pipe(
+            Effect.flatMap((reply) =>
+              Schema.decodeUnknownEffect(Window)(reply.body)
+            )
+          );
+        const whole = yield* windowOf("");
+        const end = String(whole.activeEntries);
+        const onePage = yield* windowOf(`?beforeOffset=${end}&limit=1`);
+        const throughFirst = yield* windowOf(
+          `?beforeOffset=${end}&limit=1&through=0`
+        );
+
         yield* brain.stop;
 
         expect({
+          pages: [onePage.entriesOffset, throughFirst.entriesOffset],
           counts: found.matches.map(({ count }) => count),
           ordered:
             (found.matches[0]?.offset ?? 0) < (found.matches[1]?.offset ?? 0),
           anonymous: anonymous.status,
           blank: blank.body,
         }).toStrictEqual({
+          pages: [whole.activeEntries - 1, 0],
           counts: [1, 1],
           ordered: true,
           anonymous: 401,

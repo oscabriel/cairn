@@ -15,6 +15,7 @@ import {
   HISTORY_MAX_LIMIT,
   historyOf,
   isTurnEntry,
+  projectEntry,
   TRUNCATION_MARKER,
   windowOf,
 } from "../src/transcript/TranscriptProjection.ts";
@@ -70,6 +71,42 @@ describe("history windows and thread bindings", () => {
         assert.isAtMost(page.items.length, HISTORY_MAX_LIMIT);
       }
     }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "reaches back through an offset in one page, past the page limit",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_through");
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses([textTurn("one")]);
+
+        const entries = yield* runTurn(pi, threadId, "req_1", "first");
+        const length = HISTORY_MAX_LIMIT * 3;
+        const many = Array.from(
+          { length },
+          (_, index) => entries[index % entries.length] ?? entries[0]
+        ).flatMap((entry) => (entry === undefined ? [] : [entry]));
+        const through = historyOf(many, length, 50, Option.some(10));
+        const near = historyOf(many, length, 50, Option.some(length - 10));
+
+        assert.strictEqual(through.entriesOffset, 10);
+        assert.deepStrictEqual(
+          through.items.map((item) => item.offset),
+          many.flatMap((entry, offset) =>
+            offset >= 10
+              ? Option.toArray(projectEntry(entry, offset)).map(
+                  (item) => item.offset
+                )
+              : []
+          )
+        );
+        assert.isAbove(through.items.length, HISTORY_MAX_LIMIT);
+        assert.strictEqual(near.entriesOffset, length - 50);
+      }).pipe(Effect.scoped)
   );
 
   it("fails closed when stored permissions do not decode", () => {
@@ -182,6 +219,7 @@ describe("TranscriptStream", () => {
       const history = yield* transcript.history(conversationId, {
         beforeOffset: window.entriesOffset,
         limit: 3,
+        through: Option.none(),
       });
 
       assert.strictEqual(users.length, 10);

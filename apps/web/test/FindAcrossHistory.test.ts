@@ -124,7 +124,7 @@ const historySearches = (seen: ReadonlyArray<SeenRequest>) =>
 
 describe("loading history through a target", () => {
   it.effect(
-    "loads every page back to an entry and applies them as one change",
+    "loads back to an entry in one request and applies it as one change",
     () =>
       Effect.gen(function* () {
         const attic = serverOf("attic.example.test", "Attic", "attic-token");
@@ -155,26 +155,20 @@ describe("loading history through a target", () => {
           });
           yield* awaitState(states, (state) => state.entriesOffset === 250);
 
-          for (const start of [200, 150, 100, 50, 0]) {
-            attic.history.push(pageOf(start, start + 50));
-          }
+          attic.history.push(pageOf(10, 250));
 
           assert.strictEqual(yield* paging.loadThrough(KEY, 10), "loaded");
 
           const landed = yield* Queue.take(states);
 
-          assert.strictEqual(landed.entriesOffset, 0);
-          assert.strictEqual(landed.items.length, ENTRIES);
+          assert.strictEqual(landed.entriesOffset, 10);
+          assert.strictEqual(landed.items.length, ENTRIES - 10);
           assert.strictEqual(
             landed.items.find((item) => item.offset === 10)?.content,
             GARLIC
           );
           assert.deepStrictEqual(historySearches(seen), [
-            "?beforeOffset=250&limit=50",
-            "?beforeOffset=200&limit=50",
-            "?beforeOffset=150&limit=50",
-            "?beforeOffset=100&limit=50",
-            "?beforeOffset=50&limit=50",
+            "?beforeOffset=250&limit=50&through=10",
           ]);
           assert.strictEqual(yield* paging.loadThrough(KEY, 10), "nothing");
         }).pipe(Effect.provide(layer), Effect.scoped);
@@ -359,6 +353,80 @@ describe("find across a thread's whole history", () => {
           .toExist();
 
         assert.strictEqual(s.pending.length, 0);
+      })
+  );
+
+  it.effect(
+    "counts a loaded entry once and skips tool arguments while earlier pages are not loaded",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+        const toolWorded = applyEvent(
+          emptyTranscript({ brainId: BRAIN_A, threadId: THREAD }),
+          {
+            _tag: "Snapshot",
+            window: {
+              entriesOffset: 250,
+              activeEntries: ENTRIES,
+              items: [
+                itemAt(297, "user", "Where does the garlic go?"),
+                {
+                  ...itemAt(298, "assistant"),
+                  content: [
+                    {
+                      role: "assistant",
+                      content: [
+                        { type: "text", text: "Garlic goes by the gate." },
+                        {
+                          type: "toolCall",
+                          id: "call-garlic",
+                          name: "read_file",
+                          arguments: { path: "garlic-beds.md" },
+                        },
+                      ],
+                      stopReason: "toolUse",
+                    },
+                  ],
+                },
+                {
+                  ...itemAt(299, "tool_result"),
+                  content: [
+                    {
+                      role: "toolResult",
+                      toolCallId: "call-garlic",
+                      toolName: "read_file",
+                      content: [{ type: "text", text: "Rows of garlic." }],
+                      isError: false,
+                    },
+                  ],
+                },
+              ],
+            },
+          }
+        );
+
+        s.loaded("detail", detailOf(threadRecord()))
+          .loaded("goal", NO_GOAL)
+          .keepPending("sidebar")
+          .loaded("transcript", toolWorded)
+          .expectMount(ObserveList({ id: LIST_ID }))
+          .fireDocument("keydown", { key: "f", ctrl: true })
+          .expectMount(HighlightFind({ listId: LIST_ID, query: "" }))
+          .expectMount(Dismissal.TrackDismissal({ reasons: ["escape-key"] }))
+          .expectMount(FocusInput({ focusToken: 1 }))
+          .type(input, "garlic")
+          .expectMount(HighlightFind({ listId: LIST_ID, query: "garlic" }))
+          .loaded("find", {
+            total: 3,
+            matches: [
+              { offset: 10, entryId: 510, count: 1 },
+              { offset: 297, entryId: 797, count: 1 },
+              { offset: 298, entryId: 798, count: 1 },
+            ],
+            truncated: false,
+          })
+          .expect(status("2 of 3"))
+          .toExist();
       })
   );
 

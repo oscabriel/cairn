@@ -194,7 +194,26 @@ import {
   withoutTrigger,
 } from "./ComposerTrigger.ts";
 import type { ComposerTrigger } from "./ComposerTrigger.ts";
+import {
+  dictatedInto,
+  dictateButton,
+  dictateWidthOf,
+  dictationEvents,
+  dictationNotes,
+  dictationPill,
+  dictationSupport,
+  DictationEvent,
+  DictationState,
+  FinishDictation,
+  hasInterim,
+  IDLE_DICTATION,
+  isListening,
+  isSessionOf,
+  startedDictation,
+  withSession,
+} from "./Dictation.ts";
 import { WriteField } from "./FieldWrite.ts";
+import type { ChordKeys } from "./LongPaste.ts";
 import {
   insertedText,
   isPasteInlineChord,
@@ -299,6 +318,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   EditedText: { edit: TextEdit },
   WroteField: { text: Schema.String, caret: Schema.Finite },
   DroppedThread: { threadId: ThreadId, label: Schema.String },
+  FoundDictation: { supported: Schema.Boolean },
+  PressedDictate: {},
+  CancelledDictation: {},
+  DismissedDictationNote: {},
+  Dictated: { session: Schema.String, event: DictationEvent },
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -376,6 +400,7 @@ export const ComposerModel = Schema.Struct({
   width: Schema.Option(Schema.Finite),
   collapseSetting: Schema.Boolean,
   expanded: Schema.Boolean,
+  dictation: DictationState,
 });
 
 export type ComposerModel = typeof ComposerModel.Type;
@@ -752,6 +777,9 @@ interface SendPlan {
 const hasContent = (model: ComposerModel): boolean =>
   model.draft.trim() !== "" || model.attachments.length > 0;
 
+const hasWords = (model: ComposerModel): boolean =>
+  hasContent(model) || hasInterim(model.dictation);
+
 const canStash = (model: ComposerModel): boolean =>
   !model.inFlight && hasContent(model);
 
@@ -859,6 +887,21 @@ const settledPlan = (
 
 const sendAs = (steer: boolean) =>
   ComposerDef.update(($) => {
+    const listening = $.model.dictation.session;
+
+    if (Option.isSome(listening)) {
+      const finishing = $.evolve({
+        dictation: withSession($.model.dictation, () => ({
+          finishing: true,
+          sendAfter: Option.some(steer),
+        })),
+      });
+
+      return listening.value.finishing
+        ? finishing
+        : finishing.run(finishDictation(listening.value.id));
+    }
+
     const plan = sendPlan($.props, $.model, steer, choiceNow($));
 
     return $.set(plan.model)
@@ -1972,16 +2015,35 @@ const promptStash = Subscription.make(
   ).pipe(Stream.map((entries) => ComposerMessage.ListedStash({ entries })))
 );
 
+const dictationKey = (
+  model: ComposerModel,
+  key: { readonly key: string; readonly modal: boolean }
+): ComposerMessage | undefined =>
+  isListening(model.dictation) && key.key === "Escape" && !key.modal
+    ? ComposerMessage.CancelledDictation()
+    : undefined;
+
+const pasteKey = (
+  model: ComposerModel,
+  key: ChordKeys & {
+    readonly selectionStart: number | null;
+    readonly selectionEnd: number | null;
+  }
+): ComposerMessage | undefined =>
+  isPasteInlineChord(key)
+    ? ComposerMessage.ArmedInlinePaste({
+        start: key.selectionStart ?? model.caret,
+        end: key.selectionEnd ?? key.selectionStart ?? model.caret,
+      })
+    : undefined;
+
 const inlinePasteKeys = (model: ComposerModel) =>
   HtmlSubscription.onDocument(
     "keydown",
     (key) =>
-      !key.composing && isPasteInlineChord(key)
-        ? ComposerMessage.ArmedInlinePaste({
-            start: key.selectionStart ?? model.caret,
-            end: key.selectionEnd ?? key.selectionStart ?? model.caret,
-          })
-        : undefined,
+      key.composing
+        ? undefined
+        : (pasteKey(model, key) ?? dictationKey(model, key)),
     { capture: true }
   );
 
@@ -2045,7 +2107,22 @@ const pickerKeys = threadKeys<"composer", ComposerMessage>("composer", {
   thinking: () => ComposerMessage.PressedPickerKey({ part: "thinking" }),
   "permission-mode": () =>
     ComposerMessage.ChangedModeMenu({ open: true, byKey: true }),
+  dictation: () => ComposerMessage.PressedDictate(),
 });
+
+const dictationSupportFound = Subscription.make(
+  "dictation-support",
+  dictationSupport.pipe(
+    Stream.map((supported) => ComposerMessage.FoundDictation({ supported }))
+  )
+);
+
+const dictationSession = (session: string) =>
+  Subscription.make("dictation", session, (id) =>
+    dictationEvents(id).pipe(
+      Stream.map((event) => ComposerMessage.Dictated({ session: id, event }))
+    )
+  );
 
 const draftSave = (scope: string, model: ComposerModel) =>
   Subscription.make(
@@ -2341,6 +2418,99 @@ const handleRecall = ComposerDef.update("RecalledHistory", ($, { step }) => {
     })
   );
 });
+
+const finishDictation = (session: string) =>
+  FinishDictation.make({ session }).pipe(Command.map(() => Component.noop));
+
+const handlePressedDictate = ComposerDef.update("PressedDictate", ($) => {
+  const { dictation } = $.model;
+
+  if (!dictation.supported) {
+    return $.evolve({
+      dictation: { ...dictation, note: Option.some("unsupported" as const) },
+    });
+  }
+
+  return Option.match(dictation.session, {
+    onNone: () =>
+      $.evolve({
+        dictation: startedDictation(dictation, composerScope($.props.target)),
+      }),
+    onSome: (session) =>
+      session.finishing
+        ? $.model
+        : $.evolve({
+            dictation: withSession(dictation, () => ({ finishing: true })),
+          }).run(finishDictation(session.id)),
+  });
+});
+
+const handleDictated = ComposerDef.update(
+  "Dictated",
+  ($, { session, event }) => {
+    const { dictation } = $.model;
+
+    if (!isSessionOf(dictation, session)) {
+      return $.model;
+    }
+
+    return Match.valueTags(event, {
+      Started: ({ disclose }) =>
+        $.evolve({ dictation: withSession(dictation, () => ({ disclose })) }),
+      Failed: ({ problem }) =>
+        $.evolve({ dictation: { ...dictation, note: Option.some(problem) } }),
+      Heard: ({ final, interim }) => {
+        const heard = withSession(dictation, () => ({ interim }));
+
+        if (final.trim() === "") {
+          return $.evolve({ dictation: heard });
+        }
+
+        const before = Option.getOrElse($.model.writing, () => $.model.draft);
+        const placed = dictatedInto(before, $.model.caret, final);
+
+        return $.evolve({
+          dictation: heard,
+          writing: Option.some(placed.text),
+          ...typedOver($.model, placed.text, placed.caret),
+          caret: placed.caret,
+        }).run(
+          writeField(before, placed.text, {
+            start: placed.caret,
+            end: placed.caret,
+          })
+        );
+      },
+      Ended: () => {
+        const ended = { ...dictation, session: Option.none() };
+        const sendAfter = Option.flatMap(
+          dictation.session,
+          (current) => current.sendAfter
+        );
+
+        if (Option.isNone(sendAfter)) {
+          return $.evolve({ dictation: ended });
+        }
+
+        const plan = sendPlan(
+          $.props,
+          {
+            ...$.model,
+            dictation: ended,
+            draft: Option.getOrElse($.model.writing, () => $.model.draft),
+            writing: Option.none(),
+          },
+          sendAfter.value,
+          choiceNow($)
+        );
+
+        return $.set(plan.model)
+          .emit(...plan.events)
+          .run(...plan.commands);
+      },
+    });
+  }
+);
 
 interface SendActionsInput {
   readonly working: boolean;
@@ -2652,6 +2822,7 @@ export const ComposerNoDeps = ComposerDef.make({
     width: Option.none(),
     collapseSetting: false,
     expanded: false,
+    dictation: IDLE_DICTATION,
   }),
   update: {
     UpdatedDraft: handleUpdatedDraft,
@@ -2736,6 +2907,16 @@ export const ComposerNoDeps = ComposerDef.make({
           part: "models",
         },
       }),
+    FoundDictation: ($, { supported }) =>
+      $.evolve({ dictation: { ...$.model.dictation, supported } }),
+    PressedDictate: handlePressedDictate,
+    CancelledDictation: ($) =>
+      $.evolve({
+        dictation: { ...$.model.dictation, session: Option.none() },
+      }),
+    DismissedDictationNote: ($) =>
+      $.evolve({ dictation: { ...$.model.dictation, note: Option.none() } }),
+    Dictated: handleDictated,
   },
   subscriptions: ($) => {
     const scope = composerScope($.props.target);
@@ -2752,6 +2933,12 @@ export const ComposerNoDeps = ComposerDef.make({
       Option.isSome($.model.inlinePaste) && inlinePasteRelease,
       keyboardChanges,
       pickerKeys,
+      dictationSupportFound,
+      ...Option.toArray(
+        Option.map($.model.dictation.session, (session) =>
+          dictationSession(session.id)
+        )
+      ),
       composerWidth(scope),
       collapseSetting,
       restsWhenIdle($.model, $.props.target) &&
@@ -2792,11 +2979,14 @@ export const ComposerNoDeps = ComposerDef.make({
       empty: !hasContent(model),
     };
     const onSendKey = sendKey(sendContext);
-    const hasDraft = hasContent(model);
+    const hasDraft = hasWords(model);
     const waiting = Option.isSome(model.pendingSend);
     const lengthNotice = lengthNoticeOf(model.draft.trim().length);
     const layout = footerLayoutOf({
-      width: model.width,
+      width: Option.map(
+        model.width,
+        (width) => width - dictateWidthOf(model.dictation)
+      ),
       showsFollowUps: working && hasDraft,
       showsStash: model.stashed.length > 0,
     });
@@ -2930,6 +3120,10 @@ export const ComposerNoDeps = ComposerDef.make({
             },
             { preventDefault: true }
           ),
+        dictationPill(h, model.dictation, {
+          onFinish: ComposerMessage.PressedDictate(),
+          onCancel: ComposerMessage.CancelledDictation(),
+        }),
         h.div
           .attrs({
             "data-slot": "composer-footer",
@@ -2939,6 +3133,11 @@ export const ComposerNoDeps = ComposerDef.make({
           .children(
             h.div.class(footerControlsClass(look, layout)).children(
               attachButton(h, scope),
+              dictateButton(
+                h,
+                model.dictation,
+                ComposerMessage.PressedDictate()
+              ),
               ModelPickerNoDeps(h, {
                 key: `model:${scope}`,
                 props: {
@@ -3008,6 +3207,11 @@ export const ComposerNoDeps = ComposerDef.make({
               TYPE.small
             )
             .children(lengthNotice.value.text),
+        ...dictationNotes(
+          h,
+          model.dictation,
+          ComposerMessage.DismissedDictationNote()
+        ),
         Option.isSome(model.stashNote) &&
           h.p
             .attrs({ role: "status", "data-slot": "stash-note" })

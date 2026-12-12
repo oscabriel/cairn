@@ -180,6 +180,14 @@ export const THREAD_KEYS = [
     whileModal: false,
   },
   {
+    id: "dictation",
+    chords: [letter("D", true)],
+    shape: "single",
+    label: "Start or finish dictation",
+    scope: "composer",
+    whileModal: false,
+  },
+  {
     id: "send-queued-now",
     chords: [modChord("Enter", ["Enter"], "Enter", true)],
     shape: "single",

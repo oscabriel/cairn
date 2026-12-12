@@ -22,6 +22,7 @@ import { BrainAccess } from "./BrainAccess.ts";
 import { BrainHttp } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
 import { ConnectionWake } from "./ConnectionSupervisor.ts";
+import { reloadIfStale } from "./PageBuild.ts";
 import {
   TicketWebSocket,
   UNAUTHORIZED_CLOSE,
@@ -52,6 +53,8 @@ export const PROBE_WINDOW = Duration.millis(2500);
 export const PROBE_FRAME = "ping";
 
 export const SAVE_QUIET = Duration.seconds(2);
+
+export const BUILD_CHECK_AFTER_FAILURES = 2;
 
 export const redialDelay = (failures: number): Duration.Duration =>
   Duration.min(
@@ -89,6 +92,17 @@ const SILENCE_NOTE: Readonly<Record<TranscriptSocketSilent["reason"], string>> =
     probe_unanswered:
       "TranscriptQuery: the transcript socket did not answer a probe while the brain answers whoami; dialing a replacement",
   };
+
+const UNDECODED_NOTE =
+  "TranscriptQuery: a transcript frame did not decode and was skipped; this page may be older than the brain, and later such frames are skipped without a note";
+
+const noteUndecoded = Effect.fnUntraced(function* (
+  undecoded: Ref.Ref<boolean>
+) {
+  if (!(yield* Ref.getAndSet(undecoded, true))) {
+    yield* Effect.logWarning(UNDECODED_NOTE);
+  }
+});
 
 const decodeFrame = Schema.decodeUnknownOption(
   Schema.fromJsonString(TranscriptFrame)
@@ -128,6 +142,7 @@ interface Heard {
 interface Liveness {
   readonly probes: Queue.Dequeue<true>;
   readonly brainAnswers: Effect.Effect<boolean>;
+  readonly dialsFailing: Effect.Effect<void>;
 }
 
 const readFrames = Effect.fnUntraced(function* (
@@ -234,8 +249,17 @@ const pumpFrames = (
         "TranscriptQuery: the transcript socket closed; dialing again with a fresh ticket",
         exit
       );
-      yield* Effect.sleep(redialDelay(yield* Ref.get(failures)));
-      yield* Ref.update(failures, (count) => count + 1);
+      const failed = yield* Ref.updateAndGet(failures, (count) => count + 1);
+
+      yield* Effect.all(
+        [
+          failed >= BUILD_CHECK_AFTER_FAILURES
+            ? liveness.dialsFailing
+            : Effect.void,
+          Effect.sleep(redialDelay(failed - 1)),
+        ],
+        { concurrency: 2, discard: true }
+      );
     }
   });
 
@@ -336,7 +360,11 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
         return yield* earlierThrough(target, state, through);
       });
 
-      const step = (target: BrainTarget, synced: Ref.Ref<boolean>) =>
+      const step = (
+        target: BrainTarget,
+        synced: Ref.Ref<boolean>,
+        undecoded: Ref.Ref<boolean>
+      ) =>
         Effect.fnUntraced(function* (
           state: TranscriptState,
           signal: TranscriptSignal
@@ -354,7 +382,8 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
           }
 
           return yield* Option.match(decodeFrame(textOf(signal.data)), {
-            onNone: () => Effect.succeed([state, []] as const),
+            onNone: () =>
+              Effect.as(noteUndecoded(undecoded), [state, []] as const),
             onSome: (event) => {
               if (event._tag === "Heartbeat") {
                 return Effect.succeed([state, []] as const);
@@ -413,10 +442,19 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
               pumpFrames(socket, signals, {
                 probes,
                 brainAnswers: Effect.isSuccess(http.whoami(target)),
+                dialsFailing: http.fetchHealth(target).pipe(
+                  Effect.flatMap((health) => reloadIfStale(target, health)),
+                  Effect.catchTag("BrainRequestFailed", (failed) =>
+                    Effect.logDebug(
+                      `TranscriptQuery: the brain did not say which web build it serves (${failed.reason})`
+                    )
+                  )
+                ),
               })
             );
 
             const synced = yield* Ref.make(false);
+            const undecoded = yield* Ref.make(false);
             const latest = yield* Ref.make(Option.none<TranscriptState>());
             const saved = yield* Ref.make(
               Option.map(cached, (state) => state.items)
@@ -459,7 +497,7 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
               Stream.fromQueue(signals).pipe(
                 Stream.mapAccumEffect(
                   () => Option.getOrElse(cached, () => emptyTranscript(key)),
-                  step(target, synced)
+                  step(target, synced, undecoded)
                 ),
                 Stream.tap((state) =>
                   Ref.set(resumeFrom, resumePointOf(state))

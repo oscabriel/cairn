@@ -67,6 +67,7 @@ import { HeroViewNoDeps } from "../thread/HeroView.ts";
 import { deleteInTurn } from "../thread/ThreadDelete.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
 import { LOCAL_ZONE } from "../thread/TimeFormat.ts";
+import { BrainSkew } from "./BrainSkew.ts";
 import {
   CATCHING_UP,
   cachedSidebarOf,
@@ -1394,6 +1395,10 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                   .key("shell-connection-mark")
                   .class("contents")
                   .children(
+                    BrainSkew(h, {
+                      key: "brain-skew",
+                      props: { brainId: props.brainId },
+                    }),
                     connectionMark(h, brain),
                     SlowRequests(h, { key: "slow-requests" }),
                     Option.isSome(model.threadListError) &&

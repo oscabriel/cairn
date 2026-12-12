@@ -22,7 +22,6 @@ import type {
   ThreadDetail,
 } from "@cairn/domain/views/ThreadDetailView";
 import {
-  Clock,
   DateTime,
   Duration,
   Effect,
@@ -30,7 +29,6 @@ import {
   Match,
   Option,
   Result,
-  Schedule,
   Schema,
   Stream,
 } from "effect";
@@ -54,6 +52,7 @@ import { Draft } from "../../domain/DraftStore.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
+import { brainClockTicks } from "../../queries/BrainClock.ts";
 import {
   DownloadAttachment,
   LoadEarlierTranscript,
@@ -1389,12 +1388,11 @@ const lightboxFrom = (
   zoom: FIT_ZOOM,
 });
 
-const clockTicks = (interval: Duration.Duration) =>
+const clockTicks = (brainId: BrainId, interval: Duration.Duration) =>
   Subscription.make("clock", Duration.toMillis(interval), (millis) =>
-    Stream.fromEffectSchedule(
-      Clock.currentTimeMillis,
-      Schedule.spaced(Duration.millis(millis))
-    ).pipe(Stream.map((nowMs) => ThreadViewMessage.Ticked({ nowMs })))
+    brainClockTicks(brainId, Duration.millis(millis)).pipe(
+      Stream.map((nowMs) => ThreadViewMessage.Ticked({ nowMs }))
+    )
   );
 
 const isPrintable = (payload: { readonly key: string }) =>
@@ -2293,7 +2291,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
             ({ file, text }) => ThreadViewMessage.PastedOutside({ text, file })
           )
         ),
-      clockTicks(working ? TICK_WORKING : TICK_IDLE),
+      clockTicks(brainId, working ? TICK_WORKING : TICK_IDLE),
       HtmlSubscription.onDocument(
         "keydown",
         keyMessage({

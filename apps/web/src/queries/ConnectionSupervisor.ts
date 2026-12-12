@@ -1,5 +1,6 @@
 import type { BrainId } from "@cairn/domain/Ids";
 import {
+  Clock,
   Context,
   Duration,
   Effect,
@@ -19,13 +20,15 @@ import type { Redacted } from "effect";
 
 import { BrainCatalog, isLoopbackHost } from "../domain/BrainCatalog.ts";
 import type { BrainEntry } from "../domain/BrainCatalog.ts";
+import { BrainClock } from "./BrainClock.ts";
 import type { BrainRequestReason, BrainTarget } from "./BrainHttp.ts";
 import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
-import type { AuthDescriptor } from "./BrainWire.ts";
+import type { AuthDescriptor, BrainHealth } from "./BrainWire.ts";
 import { BrainApiTransport, mountBrainUi } from "./CairnUi.ts";
 import type { BrainServices } from "./CairnUi.ts";
 import { HeldWebSocket } from "./HeldWebSocket.ts";
 import type { BrainGate } from "./HeldWebSocket.ts";
+import { reloadIfStale } from "./PageBuild.ts";
 
 export const ConnectionState = Schema.Literals([
   "connecting",
@@ -218,7 +221,11 @@ const isRecoverable = (connection: BrainConnection): boolean =>
   !Option.contains(connection.problem, "brain_mismatch");
 
 type Probe =
-  | { readonly _tag: "Answered"; readonly descriptor: AuthDescriptor }
+  | {
+      readonly _tag: "Answered";
+      readonly descriptor: AuthDescriptor;
+      readonly health: BrainHealth;
+    }
   | {
       readonly _tag: "Failed";
       readonly problem: ConnectionProblem;
@@ -263,6 +270,7 @@ export class ConnectionSupervisor extends Context.Service<
       const network = yield* DeviceNetwork;
       const wakes = yield* Queue.sliding<true>(1);
       const transport = yield* BrainApiTransport;
+      const brainClock = yield* BrainClock;
 
       const publish = (connection: BrainConnection) =>
         SubscriptionRef.update(
@@ -383,10 +391,15 @@ export class ConnectionSupervisor extends Context.Service<
           };
         }
 
+        const askedAtMs = yield* Clock.currentTimeMillis;
         const probed = yield* Effect.all(
           [
             answeredInTime("fetchDescriptor", http.fetchDescriptor(target)),
-            answeredInTime("fetchHealth", http.fetchHealth(target)),
+            Effect.zipWith(
+              answeredInTime("fetchHealth", http.fetchHealth(target)),
+              Clock.currentTimeMillis,
+              (health, answeredAtMs) => ({ health, answeredAtMs })
+            ),
           ],
           { concurrency: 2 }
         ).pipe(Effect.result);
@@ -399,7 +412,7 @@ export class ConnectionSupervisor extends Context.Service<
           };
         }
 
-        const [descriptor, health] = probed.success;
+        const [descriptor, { health, answeredAtMs }] = probed.success;
 
         if (descriptor.brainId !== brainId || health.brainId !== brainId) {
           return {
@@ -422,7 +435,15 @@ export class ConnectionSupervisor extends Context.Service<
           };
         }
 
-        return { _tag: "Answered", descriptor };
+        if (Option.isSome(health.time)) {
+          yield* brainClock.record(brainId, {
+            brainMs: health.time.value,
+            askedAtMs,
+            answeredAtMs,
+          });
+        }
+
+        return { _tag: "Answered", descriptor, health };
       });
 
       const report = (
@@ -629,6 +650,8 @@ export class ConnectionSupervisor extends Context.Service<
           const answer = yield* probe(brainId, target, true);
 
           if (answer._tag === "Answered") {
+            yield* reloadIfStale(target, answer.health);
+
             if (Option.isSome(servicesFor(current, target))) {
               yield* publish({
                 ...current.value,

@@ -22,6 +22,8 @@ import {
 } from "@cairn/domain/Types";
 import { Schema } from "effect";
 
+export const BRAIN_PROTOCOL_VERSION = 1;
+
 export const AuthDescriptor = Schema.Struct({
   brainId: BrainId,
   name: Schema.String,
@@ -40,6 +42,8 @@ export const BrainHealth = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
   protocolVersion: Schema.Int,
+  build: Schema.OptionFromOptionalKey(Schema.String),
+  time: Schema.OptionFromOptionalKey(Schema.Finite),
 });
 
 export type BrainHealth = typeof BrainHealth.Type;

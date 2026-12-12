@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { Effect, FileSystem, Option } from "effect";
+import { Clock, Effect, FileSystem, Option, Schema } from "effect";
 import { Headers, HttpServerResponse } from "effect/http";
 
 import { AuthGate } from "../auth/AuthGate.ts";
@@ -9,6 +9,14 @@ import { json, notFound, NO_STORE } from "./Http.ts";
 import type { Request, Route, RouteEffect } from "./Http.ts";
 
 export const HEALTH_PATH = "/health";
+
+export const WEB_BUILD_FILE = "cairn-build.json";
+
+const WebBuild = Schema.Struct({
+  build: Schema.String.check(Schema.isNonEmpty()),
+});
+
+const decodeWebBuild = Schema.decodeOption(Schema.fromJsonString(WebBuild));
 
 export const RESERVED_PREFIXES: ReadonlyArray<string> = [
   "/api",
@@ -77,23 +85,48 @@ const acceptsHtml = (request: Request): boolean =>
     accept.toLowerCase().includes("text/html")
   );
 
+export const webBuildOf = Effect.fn("StaticRoutes.webBuildOf")(function* (
+  webRoot: Option.Option<string>
+) {
+  if (Option.isNone(webRoot)) {
+    return Option.none<string>();
+  }
+
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* fs
+    .readFileString(path.join(webRoot.value, WEB_BUILD_FILE))
+    .pipe(Effect.option);
+
+  return Option.map(Option.flatMap(text, decodeWebBuild), (file) => file.build);
+});
+
 export const makeHealthRoute = Effect.gen(function* () {
   const config = yield* BrainConfig;
   const gate = yield* AuthGate;
+  const fs = yield* FileSystem.FileSystem;
+
+  const answer = Effect.gen(function* () {
+    const build = yield* webBuildOf(config.webRoot).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs)
+    );
+
+    return json({
+      ok: true,
+      brainId: config.brainId,
+      name: config.name,
+      version: config.version,
+      protocolVersion: gate.descriptor.protocolVersion,
+      ...Option.match(build, {
+        onNone: () => ({}),
+        onSome: (served) => ({ build: served }),
+      }),
+      time: yield* Clock.currentTimeMillis,
+    });
+  });
 
   const handle: Route = (request, pathname) =>
     pathname === HEALTH_PATH && request.method === "GET"
-      ? Option.some(
-          Effect.succeed(
-            json({
-              ok: true,
-              brainId: config.brainId,
-              name: config.name,
-              version: config.version,
-              protocolVersion: gate.descriptor.protocolVersion,
-            })
-          )
-        )
+      ? Option.some(answer)
       : Option.none();
 
   return handle;

@@ -8,6 +8,7 @@ import {
   RecordSpend,
   ReserveNode,
   SettleNode,
+  StopNode,
   Workflow,
 } from "@cairn/domain/aggregates/Workflow";
 import type {
@@ -22,6 +23,7 @@ import {
   clampMode,
   DisplayText,
   isModeWithin,
+  isNodeStatusFinal,
   ModelSpec,
   NO_LIMIT_BUDGET,
   Title,
@@ -29,10 +31,12 @@ import {
 import type {
   NodeStatus,
   PermissionMode,
+  RunFailureClass,
   Workspace,
 } from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import type { NodeCall, NodeOutcome } from "@cairn/harness/codemode/Codemode";
+import { NODE_TIMEOUT_MAX_MINUTES } from "@cairn/harness/codemode/Prelude";
 import type { PiHarness } from "@cairn/harness/pi/PiHarness";
 import {
   acceptedResultOf,
@@ -51,10 +55,13 @@ import {
 import { DomainAccess } from "../model/DomainAccess.ts";
 import {
   conversationUsageOf,
+  failureClassOf,
   lastAssistantText,
   receiptOfUsage,
 } from "./CommitFeedRim.ts";
 import { HarnessAccess } from "./HarnessAccess.ts";
+import { NodeTurn, superviseNode } from "./WorkflowNodeTurns.ts";
+import type { NodeTurns } from "./WorkflowNodeTurns.ts";
 
 export const NODE_LAUNCH_TIMEOUT = Duration.minutes(2);
 
@@ -64,6 +71,8 @@ const SYSTEM_NAME = "workflow";
 
 const ID_PREFIX_CHARS = 100;
 
+const MODEL_ERROR = "model_error";
+
 const AgentArgs = Schema.Struct({
   prompt: Schema.String,
   label: Schema.optional(Schema.NullOr(Schema.String)),
@@ -71,6 +80,7 @@ const AgentArgs = Schema.Struct({
   model: Schema.optional(Schema.NullOr(Schema.String)),
   returns: Schema.optional(Schema.NullOr(Schema.JsonObject)),
   resume: Schema.optional(Schema.NullOr(Schema.String)),
+  timeoutMinutes: Schema.optional(Schema.NullOr(Schema.Finite)),
 });
 
 type AgentArgs = typeof AgentArgs.Type;
@@ -78,6 +88,10 @@ type AgentArgs = typeof AgentArgs.Type;
 type EntryRecord = Effect.Success<
   ReturnType<PiHarness["Service"]["readEntries"]>
 >[number];
+
+type SettledSubmission = Option.Option.Value<
+  Effect.Success<ReturnType<PiHarness["Service"]["awaitSubmission"]>>
+>;
 
 const decodeAgentArgs = Schema.decodeUnknownOption(AgentArgs);
 const decodeDisplayText = Schema.decodeUnknownOption(DisplayText);
@@ -120,6 +134,7 @@ export interface AgentPlan {
   readonly mode: PermissionMode;
   readonly returns: Option.Option<Schema.JsonObject>;
   readonly resume: Option.Option<ResumedNode>;
+  readonly limit: Option.Option<Duration.Duration>;
 }
 
 export const nodeIdsOf = (workflowId: WorkflowId, taskId: number) => {
@@ -187,6 +202,81 @@ const resumedNodeOf = (
       : node;
   });
 
+const limitOf = (
+  args: AgentArgs
+): Result.Result<Option.Option<Duration.Duration>, string> =>
+  Option.match(Option.fromNullishOr(args.timeoutMinutes), {
+    onNone: () => Result.succeed(Option.none()),
+    onSome: (minutes) =>
+      minutes > 0 && minutes <= NODE_TIMEOUT_MAX_MINUTES
+        ? Result.succeed(Option.some(Duration.millis(minutes * 60_000)))
+        : Result.fail(
+            `agent's timeoutMinutes must be a number of minutes above 0 and at most ${String(NODE_TIMEOUT_MAX_MINUTES)}.`
+          ),
+  });
+
+const minutesText = (limit: Duration.Duration): string => {
+  const minutes = Duration.toMillis(limit) / 60_000;
+
+  return minutes === 1 ? "1 minute" : `${String(minutes)} minutes`;
+};
+
+export const timedOutText = (limit: Duration.Duration): string =>
+  `The node's thread was not done after ${minutesText(limit)}, its time limit, and was stopped.`;
+
+export const failedRunText = (
+  failure: RunFailureClass,
+  retried: boolean
+): string =>
+  retried
+    ? `The node's run failed (${failure}), and failed again when it was tried once more.`
+    : `The node's run failed (${failure}).`;
+
+export interface SubmissionEnd {
+  readonly answered: boolean;
+  readonly reason: Option.Option<string>;
+  readonly detail: Option.Option<string>;
+}
+
+const submissionEndOf = (record: SettledSubmission): SubmissionEnd => ({
+  answered: record.status === "done",
+  reason: Option.fromNullishOr(record.reason),
+  detail: Option.filter(
+    Option.fromNullishOr(record.detail),
+    Predicate.isString
+  ),
+});
+
+export const turnOfSubmission = (
+  settled: Option.Option<SubmissionEnd>
+): NodeTurn =>
+  Option.match(settled, {
+    onNone: () => NodeTurn.Unanswered(),
+    onSome: (end) => {
+      if (end.answered) {
+        return NodeTurn.Answered();
+      }
+
+      if (Option.contains(end.reason, "aborted")) {
+        return NodeTurn.Stopped();
+      }
+
+      return Option.match(
+        Option.filter(end.detail, () =>
+          Option.contains(end.reason, MODEL_ERROR)
+        ),
+        {
+          onNone: () => NodeTurn.Unanswered(),
+          onSome: (detail) =>
+            NodeTurn.Failed({
+              failure: failureClassOf(detail),
+              retried: false,
+            }),
+        }
+      );
+    },
+  });
+
 export const planAgentNode = (
   call: NodeCall,
   args: AgentArgs,
@@ -204,6 +294,12 @@ export const planAgentNode = (
 
   if (Option.isSome(problem)) {
     return `agent's returns: ${problem.value}`;
+  }
+
+  const limit = limitOf(args);
+
+  if (Result.isFailure(limit)) {
+    return limit.failure;
   }
 
   const resumed = resumedNodeOf(args, workflow);
@@ -254,6 +350,7 @@ export const planAgentNode = (
         childThreadId,
       }))
     ),
+    limit: limit.success,
   });
 };
 
@@ -354,9 +451,10 @@ export const makeAgentNode = Effect.gen(function* () {
         })
       );
 
-  const settle = (
+  const settleAs = (
     plan: AgentPlan,
-    status: "running" | "done" | "failed" | "stopped"
+    status: "running" | "held" | "done" | "failed" | "stopped",
+    commandId: string
   ) =>
     access.run(
       Effect.gen(function* () {
@@ -369,8 +467,27 @@ export const makeAgentNode = Effect.gen(function* () {
             status,
             childThreadId: Option.some(plan.childThreadId),
           }),
-          { commandId: `settle:${plan.nodeId}:${status}` }
+          { commandId }
         );
+      })
+    );
+
+  const settle = (
+    plan: AgentPlan,
+    status: "running" | "done" | "failed" | "stopped"
+  ) => settleAs(plan, status, `settle:${plan.nodeId}:${status}`);
+
+  const stopNode = (plan: AgentPlan) =>
+    access.run(
+      Effect.gen(function* () {
+        const workflows = yield* Workflow;
+
+        yield* workflows
+          .send(
+            new StopNode({ workflowId: plan.workflowId, nodeId: plan.nodeId }),
+            { commandId: `time-limit:${plan.nodeId}` }
+          )
+          .pipe(asSystem(SYSTEM_NAME));
       })
     );
 
@@ -433,6 +550,26 @@ export const makeAgentNode = Effect.gen(function* () {
 
   const childState = (plan: AgentPlan) => threadState(plan.childThreadId);
 
+  const stoppedOrSettled = (plan: AgentPlan) =>
+    Effect.gen(function* () {
+      const child = yield* childState(plan);
+      const workflow = yield* access.run(
+        Effect.gen(function* () {
+          const workflows = yield* Workflow;
+
+          return yield* workflows.get(plan.workflowId);
+        })
+      );
+      const settled =
+        workflow._tag === "Workflow" &&
+        workflow.nodes.some(
+          (node) =>
+            node.nodeId === plan.nodeId && isNodeStatusFinal(node.status)
+        );
+
+      return settled || Option.exists(child, (thread) => thread.stopRequested);
+    });
+
   const awaitOpen = (plan: AgentPlan) =>
     childState(plan).pipe(
       Effect.repeat({ until: opened, schedule: LAUNCH_POLL }),
@@ -491,7 +628,35 @@ export const makeAgentNode = Effect.gen(function* () {
       return entries;
     });
 
-  const converse = (plan: AgentPlan) =>
+  const converse = (
+    plan: AgentPlan,
+    text: Option.Option<DisplayText>,
+    key: string
+  ) =>
+    Effect.gen(function* () {
+      const harness = yield* harnessAccess.harness;
+
+      yield* harness.waitForIdle(plan.childThreadId);
+
+      const submitted = yield* harness.submitTurn({
+        threadId: plan.childThreadId,
+        requestId: RequestId.make(`node:${plan.nodeId}:${key}`),
+        kind: "follow_up",
+        inputKind: "brain",
+        text,
+        attachments: [],
+      });
+      const settled = yield* Option.match(submitted.submissionId, {
+        onNone: () => Effect.succeedNone,
+        onSome: (id) => harness.awaitSubmission(id),
+      });
+
+      yield* harness.waitForIdle(plan.childThreadId);
+
+      return turnOfSubmission(Option.map(settled, submissionEndOf));
+    });
+
+  const prompt = (plan: AgentPlan) =>
     Effect.gen(function* () {
       const harness = yield* harnessAccess.harness;
       const requestId = RequestId.make(`node:${plan.nodeId}:prompt`);
@@ -505,33 +670,54 @@ export const makeAgentNode = Effect.gen(function* () {
         yield* harness.askResult(plan.childThreadId, plan.returns);
       }
 
-      const submitted = yield* harness.submitTurn({
-        threadId: plan.childThreadId,
-        requestId,
-        kind: "follow_up",
-        inputKind: "brain",
-        text: Option.some(plan.prompt),
-        attachments: [],
-      });
-      const settled = yield* Option.match(submitted.submissionId, {
-        onNone: () => Effect.succeedNone,
-        onSome: (id) => harness.awaitSubmission(id),
-      });
-
-      yield* harness.waitForIdle(plan.childThreadId);
-
-      return Option.exists(settled, (record) => record.status === "done");
+      return yield* converse(plan, Option.some(plan.prompt), "prompt");
     });
+
+  type TurnsError =
+    | Effect.Error<ReturnType<typeof prompt>>
+    | Effect.Error<ReturnType<typeof settleAs>>
+    | Effect.Error<ReturnType<typeof stopNode>>
+    | Effect.Error<ReturnType<typeof childState>>;
+
+  const turnsOf = (plan: AgentPlan): NodeTurns<TurnsError, never> => ({
+    prompt: prompt(plan),
+    goOn: (key: string) => converse(plan, Option.none(), key),
+    hold: (round: number) =>
+      settleAs(plan, "held", `settle:${plan.nodeId}:held:${String(round)}`),
+    release: (round: number) =>
+      settleAs(
+        plan,
+        "running",
+        `settle:${plan.nodeId}:running:${String(round)}`
+      ),
+    stopped: stoppedOrSettled(plan),
+    stop: stopNode(plan),
+  });
 
   const finish = (
     plan: AgentPlan,
     forkFrom: Option.Option<ForkPoint>,
-    answered: boolean
+    turn: NodeTurn
   ) =>
     Effect.gen(function* () {
+      const harness = yield* harnessAccess.harness;
+
+      if (turn._tag === "TimedOut") {
+        yield* harness.waitForIdle(plan.childThreadId);
+      }
+
       const entries = yield* recordSpend(plan, forkFrom);
+
+      if (turn._tag === "TimedOut") {
+        yield* settle(plan, "stopped");
+
+        return nodeFailed(plan, timedOutText(turn.limit));
+      }
+
       const child = yield* childState(plan);
-      const stopped = Option.exists(child, (thread) => thread.stopRequested);
+      const stopped =
+        turn._tag === "Stopped" ||
+        Option.exists(child, (thread) => thread.stopRequested);
 
       if (stopped) {
         yield* settle(plan, "stopped");
@@ -539,7 +725,13 @@ export const makeAgentNode = Effect.gen(function* () {
         return nodeFailed(plan, "The node's thread was stopped.");
       }
 
-      const answer = answerOf(plan, entries, answered);
+      if (turn._tag === "Failed") {
+        yield* settle(plan, "failed");
+
+        return nodeFailed(plan, failedRunText(turn.failure, turn.retried));
+      }
+
+      const answer = answerOf(plan, entries, turn._tag === "Answered");
 
       if (Result.isFailure(answer)) {
         yield* settle(plan, "failed");
@@ -596,9 +788,9 @@ export const makeAgentNode = Effect.gen(function* () {
         return nodeFailed(plan, "The node's thread was stopped.");
       }
 
-      const answered = yield* converse(plan);
+      const turn = yield* superviseNode(turnsOf(plan), plan.limit);
 
-      return yield* finish(plan, forkFrom, answered);
+      return yield* finish(plan, forkFrom, turn);
     }).pipe(
       Effect.onInterrupt(() =>
         settle(plan, "stopped").pipe(
@@ -615,7 +807,7 @@ export const makeAgentNode = Effect.gen(function* () {
 
       if (Option.isNone(args)) {
         return refused(
-          "agent takes a prompt and optional label, phase, model, returns (a JSON Schema object) and resume (a node id)."
+          "agent takes a prompt and optional label, phase, model, returns (a JSON Schema object), resume (a node id) and timeoutMinutes."
         );
       }
 

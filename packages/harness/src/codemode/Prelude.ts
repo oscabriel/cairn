@@ -7,7 +7,7 @@ import {
 } from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 
-export const PRELUDE_VERSION = 5;
+export const PRELUDE_VERSION = 6;
 
 export const PRELUDE_MARK = "const __cairnPreludeVersion = ";
 
@@ -31,6 +31,8 @@ export const ASK_QUESTION_MAX_LENGTH = 3000;
 export const ASK_CHOICE_MAX_LENGTH = 200;
 
 export const ASK_TIMEOUT_MAX_MINUTES = 7 * 24 * 60;
+
+export const NODE_TIMEOUT_MAX_MINUTES = 7 * 24 * 60;
 
 export const ASK_DRY_RUN_TEXT = "(dry run: no answer)";
 
@@ -157,6 +159,10 @@ function __cairnAgentCall(prompt, opts) {
   if (resume !== null && o.model !== undefined && o.model !== null) {
     throw new TypeError("agent(prompt, { resume }): a resumed node keeps the model of the node it continues, so drop model");
   }
+  var timeout = o.timeoutMinutes === undefined || o.timeoutMinutes === null ? null : o.timeoutMinutes;
+  if (timeout !== null && !(typeof timeout === "number" && timeout > 0 && timeout <= ${NODE_TIMEOUT_MAX_MINUTES})) {
+    throw new RangeError("agent(prompt, { timeoutMinutes }): timeoutMinutes must be a number of minutes above 0 and at most ${NODE_TIMEOUT_MAX_MINUTES}");
+  }
   return {
     workflowId: WORKFLOW,
     site: __cairnSite(),
@@ -165,7 +171,8 @@ function __cairnAgentCall(prompt, opts) {
     phase: o.phase === undefined || o.phase === null ? __cairnPhase : String(o.phase),
     model: __cairnText(o.model),
     returns: returns,
-    resume: resume
+    resume: resume,
+    timeoutMinutes: timeout
   };
 }
 async function __cairnAgentOutcome(prompt, opts) {

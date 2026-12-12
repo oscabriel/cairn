@@ -729,11 +729,18 @@ const dividerRow = (
 });
 
 const answerOnlyRows = (
-  units: ReadonlyArray<Unit>
+  units: ReadonlyArray<Unit>,
+  children: ReadonlyArray<SubagentChild>
 ): ReadonlyArray<TimelineRow> =>
-  units.flatMap((unit) =>
-    unit._tag === "Divider" ? [dividerRow(unit, NO_KEY)] : []
-  );
+  units.flatMap((unit): ReadonlyArray<TimelineRow> => {
+    if (unit._tag === "Divider") {
+      return [dividerRow(unit, NO_KEY)];
+    }
+
+    return unit._tag === "Notice" && unit.entry._tag === "Notice"
+      ? [noticeRow(unit.entry, NO_KEY, children)]
+      : [];
+  });
 
 const unitRows = (
   units: ReadonlyArray<Unit>,
@@ -1227,7 +1234,8 @@ const turnRows = (
   if (context.visibility === "zen") {
     return [
       ...head,
-      ...answerOnlyRows(units),
+      ...answerOnlyRows(units, context.children),
+      ...htmlRenderRows(items),
       ...answered,
       ...(active ? [] : tail),
     ];

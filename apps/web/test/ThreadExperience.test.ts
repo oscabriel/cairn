@@ -196,6 +196,7 @@ const MODEL: ThreadViewModel = {
   error: Option.none(),
   nowMs: 0,
   recalled: false,
+  pendingPlace: Option.none(),
   expandedTurns: [],
   expandedGroups: [],
   expandedItems: [],

@@ -16,11 +16,13 @@ import { ShellFrameNoDeps } from "../src/features/shell/ShellFrame.ts";
 import { ComposerNoDeps } from "../src/features/thread/Composer.ts";
 import {
   focusOpenedComposer,
+  openingFocus,
   pasteAtEnd,
   strayPasteOf,
   strayPastes,
   takesOpeningFocus,
 } from "../src/features/thread/ComposerFocus.ts";
+import { ComposerCollapseSetting } from "../src/features/thread/ComposerFooter.ts";
 import { HeaderAction } from "../src/features/thread/ThreadHeader.ts";
 import {
   recallThread,
@@ -307,6 +309,72 @@ describe("a thread opened again", () => {
     })
   );
 
+  it.effect(
+    "opens at the end and follows it when the remembered row is no longer in the transcript",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* opened(THREAD);
+
+        s.subscription(
+          Option.getOrElse(
+            keyStarting(s.subscriptions, "thread-recall"),
+            () => ""
+          ),
+          ThreadViewMessage.Restored({
+            remembered: Option.some({
+              ...AFTER_SCROLL,
+              place: Place.Row({ key: "live:gone", offset: -40 }),
+            }),
+          })
+        )
+          .expect(HtmlLocator.role("list", { name: "Transcript" }))
+          .toHaveAttributes({
+            "data-place-key": false,
+            "data-jump-seq": false,
+            "data-following": "true",
+          })
+          .expect(Locator.attr("aria-label", "Scroll to end"))
+          .toBeAbsent()
+          .expect(workItem)
+          .toExist();
+      })
+  );
+
+  it.effect(
+    "lands on the remembered row once a transcript that was still loading arrives",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadViewNoDeps, propsOf(THREAD));
+
+        s.loaded("detail", detailOf(threadRecord()))
+          .loaded("goal", NO_GOAL)
+          .keepPending("sidebar")
+          .keepPending("transcript")
+          .subscription(
+            Option.getOrElse(
+              keyStarting(s.subscriptions, "thread-recall"),
+              () => ""
+            ),
+            ThreadViewMessage.Restored({
+              remembered: Option.some(AFTER_SCROLL),
+            })
+          )
+          .loaded("transcript", transcript(THREAD))
+          .expectMount(ObserveList({ id: `transcript-${THREAD}` }))
+          .mounted(
+            ObserveList({ id: `transcript-${THREAD}` }),
+            Message.Resized({ width: 800, height: 600 })
+          )
+          .expect(HtmlLocator.role("list", { name: "Transcript" }))
+          .toHaveAttributes({
+            "data-place-key": "entry:1",
+            "data-place-offset": "-40",
+            "data-jump-seq": "1",
+            "data-following": "false",
+          });
+      })
+  );
+
   it.effect("keeps no more threads than its limit, dropping the oldest", () =>
     Effect.gen(function* () {
       const memory = yield* ThreadMemory;
@@ -413,6 +481,61 @@ describe("answers only", () => {
     assert.include(
       rows.map((row) => row.searchText),
       "Three beds along the south fence."
+    );
+  });
+
+  it("keeps the brain's notices and the pages a turn rendered, as T3 Code keeps them", () => {
+    const rows = deriveFromItems(
+      [
+        ...ITEMS.slice(0, 1),
+        {
+          ...item(2, "notice", null),
+          kind: "cairn.notice",
+          data: { reason: "run_failed", text: "The model stopped answering." },
+        },
+        item(3, "assistant", [
+          {
+            role: "assistant",
+            stopReason: "toolUse",
+            timestamp: STARTED + 1000,
+            content: [
+              {
+                type: "toolCall",
+                id: "call-render",
+                name: "html_render",
+                arguments: { html: "<p>beds</p>", title: "Bed yields" },
+              },
+            ],
+          },
+        ]),
+        item(4, "tool_result", [
+          {
+            role: "toolResult",
+            toolCallId: "call-render",
+            toolName: "html_render",
+            content: [{ type: "text", text: "Shown to the reader." }],
+            isError: false,
+            details: {
+              htmlRender: {
+                attachmentId: "att-0123456789abcdef01234567",
+                title: "Bed yields",
+                height: 400,
+                heights: [[640, 400]],
+              },
+            },
+          },
+        ]),
+      ],
+      zen()
+    );
+
+    assert.deepStrictEqual(
+      rows.map((row) => row._tag),
+      ["User", "Notice", "HtmlRender"]
+    );
+    assert.include(
+      rows.map((row) => row.searchText),
+      "The model stopped answering."
     );
   });
 
@@ -668,6 +791,30 @@ describe("opening a thread", () => {
       assert.isTrue(yield* Fiber.join(focusing));
       assert.strictEqual(document.activeElement, field);
     })
+  );
+
+  it.live(
+    "leaves the composer resting on one line when the composer rests collapsed",
+    () =>
+      Effect.gen(function* () {
+        const field = threadDom("");
+        const focusedWith = (collapsed: boolean) =>
+          Stream.runDrain(openingFocus(composerSelector(THREAD))).pipe(
+            Effect.provideService(
+              ComposerCollapseSetting,
+              Stream.make(collapsed)
+            ),
+            Effect.map(() => document.activeElement === field)
+          );
+
+        const collapsed = yield* focusedWith(true);
+        const open = yield* focusedWith(false);
+
+        assert.deepStrictEqual(
+          { collapsed, open },
+          { collapsed: false, open: true }
+        );
+      })
   );
 
   it.live("leaves focus in a field the user is typing in", () =>

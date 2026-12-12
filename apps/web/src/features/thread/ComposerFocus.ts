@@ -1,5 +1,6 @@
 import { Duration, Effect, Option, Predicate, Queue, Stream } from "effect";
 
+import { ComposerCollapseSetting } from "./ComposerFooter.ts";
 import { pastedFile, pastesAsFile } from "./LongPaste.ts";
 
 export const COARSE_POINTER = "(pointer: coarse)";
@@ -64,8 +65,22 @@ export const focusOpenedComposer = Effect.fnUntraced(function* (
   return true;
 });
 
+const restsCollapsed = Effect.gen(function* () {
+  const setting = yield* ComposerCollapseSetting;
+
+  return Option.getOrElse(yield* Stream.runHead(setting), () => false);
+});
+
 export const openingFocus = (selector: string): Stream.Stream<never> =>
-  Stream.fromEffect(focusOpenedComposer(selector)).pipe(Stream.drain);
+  Stream.fromEffect(
+    Effect.gen(function* () {
+      if (yield* restsCollapsed) {
+        return false;
+      }
+
+      return yield* focusOpenedComposer(selector);
+    })
+  ).pipe(Stream.drain);
 
 export interface StrayPaste {
   readonly text: string;

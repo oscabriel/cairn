@@ -58,15 +58,22 @@ const joined = (
   ...remembered.filter((key) => !held.includes(key)),
 ];
 
-const restoredList = (list: ListModel, place: Place): ListModel =>
+export const restoredList = (
+  list: ListModel,
+  place: Place,
+  shows: (key: string) => boolean
+): ListModel =>
   Place.match(place, {
     End: () => list,
     Anchored: () => list,
-    Row: (row) => ({
-      ...list,
-      place: Place.Row({ key: row.key, offset: row.offset }),
-      jumpSeq: list.jumpSeq + 1,
-    }),
+    Row: (row) =>
+      shows(row.key)
+        ? {
+            ...list,
+            place: Place.Row({ key: row.key, offset: row.offset }),
+            jumpSeq: list.jumpSeq + 1,
+          }
+        : list,
   });
 
 export const restoredFrom = <State extends ThreadPlaceState>(
@@ -74,7 +81,6 @@ export const restoredFrom = <State extends ThreadPlaceState>(
   remembered: RememberedThread
 ): State => ({
   ...state,
-  list: restoredList(state.list, remembered.place),
   expandedTurns: joined(state.expandedTurns, remembered.expandedTurns),
   expandedGroups: joined(state.expandedGroups, remembered.expandedGroups),
   expandedItems: joined(state.expandedItems, remembered.expandedItems),

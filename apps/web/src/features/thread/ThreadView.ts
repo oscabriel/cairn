@@ -69,6 +69,7 @@ import {
   isFollowingEnd,
   Model as ListModel,
   init as listInit,
+  Place,
 } from "../../timeline/list/Model.ts";
 import {
   scrollToEnd,
@@ -144,6 +145,7 @@ import {
   rememberedOf,
   rememberThread,
   restoredFrom,
+  restoredList,
 } from "./ThreadMemory.ts";
 import {
   requestCard,
@@ -302,6 +304,7 @@ export const ThreadViewModel = Schema.Struct({
   error: Schema.Option(Schema.String),
   nowMs: Schema.Finite,
   recalled: Schema.Boolean,
+  pendingPlace: Schema.Option(Place),
   expandedTurns: Keys,
   expandedGroups: Keys,
   expandedItems: Keys,
@@ -795,8 +798,82 @@ const handleMintedRefresh = ThreadViewDef.update(
   }
 );
 
+const shownRowKeys = (
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  detail: Option.Option<ThreadDetail>,
+  transcript: Option.Option<TranscriptState>,
+  checkpoints: ReadonlyArray<CheckpointLine>
+): Option.Option<ReadonlySet<string>> =>
+  Option.map(
+    transcript,
+    (value) =>
+      new Set(
+        withChangedFiles(
+          derive(
+            detail,
+            value,
+            model,
+            shownVisibility(props.toolVisibility, model.findOpen),
+            false
+          ).rows,
+          checkpoints
+        ).map((row) => row.key)
+      )
+  );
+
+const placedOnShownRow = (
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  detail: Option.Option<ThreadDetail>,
+  transcript: Option.Option<TranscriptState>,
+  checkpoints: ReadonlyArray<CheckpointLine>
+): ThreadViewModel =>
+  Option.match(model.pendingPlace, {
+    onNone: () => model,
+    onSome: (place) =>
+      Option.match(
+        shownRowKeys(props, model, detail, transcript, checkpoints),
+        {
+          onNone: () => model,
+          onSome: (keys) => ({
+            ...model,
+            list: restoredList(model.list, place, (key) => keys.has(key)),
+            pendingPlace: Option.none(),
+          }),
+        }
+      ),
+  });
+
+const handleRestored = ThreadViewDef.update("Restored", ($, { remembered }) =>
+  Option.match(remembered, {
+    onNone: () => $.evolve({ recalled: true }),
+    onSome: (held) =>
+      $.set(
+        placedOnShownRow(
+          $.props,
+          {
+            ...restoredFrom($.model, held),
+            recalled: true,
+            pendingPlace: Option.some(held.place),
+          },
+          detailOf($.queries.detail),
+          transcriptOf($.queries.transcript),
+          checkpointsOf($.queries.checkpoints)
+        )
+      ),
+  })
+);
+
 const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
-  const list = listUpdate($.model.list, message);
+  const placed = placedOnShownRow(
+    $.props,
+    $.model,
+    detailOf($.queries.detail),
+    transcriptOf($.queries.transcript),
+    checkpointsOf($.queries.checkpoints)
+  );
+  const list = listUpdate(placed.list, message);
   const transcript = transcriptOf($.queries.transcript);
   const nearTop =
     message._tag === "Scrolled" &&
@@ -808,10 +885,14 @@ const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
   });
 
   if (!nearTop || offset === -1 || offset === $.model.autoLoadedAt) {
-    return $.evolve({ list });
+    return $.evolve({ list, pendingPlace: () => placed.pendingPlace });
   }
 
-  return $.evolve({ list, autoLoadedAt: offset }).run(
+  return $.evolve({
+    list,
+    pendingPlace: () => placed.pendingPlace,
+    autoLoadedAt: offset,
+  }).run(
     LoadEarlierTranscript.make({
       brainId: $.props.brainId,
       threadId: $.props.threadId,
@@ -1641,6 +1722,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     error: Option.none(),
     nowMs: 0,
     recalled: false,
+    pendingPlace: Option.none(),
     expandedTurns: [],
     expandedGroups: [],
     expandedItems: [],
@@ -1664,12 +1746,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
   }),
   update: {
     GotList: handleGotList,
-    Restored: ($, { remembered }) =>
-      Option.match(remembered, {
-        onNone: () => $.evolve({ recalled: true }),
-        onSome: (held) =>
-          $.set({ ...restoredFrom($.model, held), recalled: true }),
-      }),
+    Restored: handleRestored,
     PastedOutside: ($, { file, text }) =>
       Option.match(file, {
         onNone: () =>

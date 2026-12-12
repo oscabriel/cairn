@@ -1891,6 +1891,11 @@ const transcriptBody = (
   );
   const live = onScreenSlots(h, props);
   const quiet = offScreenSlots(h);
+  const leading = hasEarlier(value)
+    ? Option.none()
+    : Option.map(Option.fromUndefinedOr(rows[0]), (row) => row.key);
+  const leads = (row: TimelineRow): boolean =>
+    Option.contains(leading, row.key);
 
   return h.div.class("relative flex min-h-0 flex-1 flex-col").children(
     hasEarlier(value) &&
@@ -1956,8 +1961,10 @@ const transcriptBody = (
           items: rows,
           itemToKey: (row) => row.key,
           itemToRevision: (row) => rowRevision(row, context),
-          itemToView: (row) => timelineRowView(h, row, context, live),
-          itemToOffScreenView: (row) => timelineRowView(h, row, context, quiet),
+          itemToView: (row) =>
+            timelineRowView(h, row, context, live, leads(row)),
+          itemToOffScreenView: (row) =>
+            timelineRowView(h, row, context, quiet, leads(row)),
           itemToEstimatedHeightPx: estimatedRowHeight,
           className:
             "min-h-0 flex-1 max-w-(--chat-content-max-width) mx-auto w-full",

@@ -193,6 +193,8 @@ export const isTallMessage = (text: string): boolean =>
 
 const ROW_GAP = "pb-(--space-3)";
 
+export const LEADING_ROW_SPACE = "pt-(--space-6)";
+
 const QUIET_BUTTON = classNames(
   "inline-flex cursor-pointer items-center gap-1 rounded-(--radius-small) px-1.5 py-0.5 text-ink-3 hover:bg-select-1 hover:text-ink-1",
   FOCUS_RING
@@ -1932,9 +1934,10 @@ export const timelineRowView = <Msg, R>(
   h: Html.H<Msg>,
   row: TimelineRow,
   context: RowContext<Msg>,
-  slots: RowSlots<Msg, R>
+  slots: RowSlots<Msg, R>,
+  leads: boolean
 ) =>
-  h.div.class("min-w-0 px-(--space-5)").children(
+  h.div.class("min-w-0 px-(--space-5)", leads && LEADING_ROW_SPACE).children(
     h.div
       .attrs({
         "data-row-tag": row._tag,

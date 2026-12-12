@@ -4,6 +4,7 @@ import { Effect, Option, Result, Schema } from "effect";
 
 import { AuthGate } from "../auth/AuthGate.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
+import { PeerPlacements } from "../ports/PeerDelegationPortLive.ts";
 import { actorOf } from "./Guard.ts";
 import { json, notFound, refuse } from "./Http.ts";
 import type { Request, Route, RouteEffect } from "./Http.ts";
@@ -19,6 +20,7 @@ export const ThreadSkillListing = Schema.Struct({
 
 export const ThreadToolsListing = Schema.Struct({
   skills: Schema.Array(ThreadSkillListing),
+  runsOnPeer: Schema.Boolean,
 });
 
 export type ThreadToolsListing = typeof ThreadToolsListing.Type;
@@ -34,6 +36,7 @@ export const makeThreadToolsRoutes = Effect.gen(function* () {
   const gate = yield* AuthGate;
   const access = yield* DomainAccess;
   const pi = yield* PiHarness;
+  const placements = yield* PeerPlacements;
 
   const guardThread = guardThreadWith(access);
 
@@ -46,9 +49,17 @@ export const makeThreadToolsRoutes = Effect.gen(function* () {
       }
 
       return yield* guardThread(actor.success, threadId, () =>
-        pi.skillsOf(threadId).pipe(
-          Effect.catchTag("ThreadNotOpen", () => Effect.succeed([])),
-          Effect.map((skills) => json(encodeListing({ skills }))),
+        Effect.gen(function* () {
+          if (Option.isSome(yield* placements.placementOf(threadId))) {
+            return json(encodeListing({ skills: [], runsOnPeer: true }));
+          }
+
+          const skills = yield* pi
+            .skillsOf(threadId)
+            .pipe(Effect.catchTag("ThreadNotOpen", () => Effect.succeed([])));
+
+          return json(encodeListing({ skills, runsOnPeer: false }));
+        }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("could not list a thread's tools", cause).pipe(
               Effect.as(refuse(500, "tools_failed"))

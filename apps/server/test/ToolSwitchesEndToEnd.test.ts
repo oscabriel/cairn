@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
@@ -36,17 +36,27 @@ const conversationSkillsOff = (brain: Brain, threadId: ThreadId) =>
 
 describe("tool switches end to end", () => {
   it.live(
-    "records a thread's switched off skills, carries them to its conversation, and lists its tools",
+    "records a thread's switched off skills, carries them to its conversation, lists its tools, and says when another brain runs the thread",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-e2e-switches-");
         const root = path.join(dir, "project");
         const projectId = ProjectId.make("p-e2e-switches");
         const threadId = ThreadId.make("t-e2e-switches");
+        const onPeer = ThreadId.make("t-e2e-switches-on-peer");
+        const peerRoot = path.join(dir, "peer-project");
+        const peerProjectId = ProjectId.make("p-e2e-switches-peer");
+        const dataDir = path.join(dir, "brain");
 
         mkdirSync(root);
+        mkdirSync(peerRoot);
+        mkdirSync(dataDir);
+        writeFileSync(
+          path.join(dataDir, "placements.json"),
+          JSON.stringify({ [onPeer]: "brain-switches-peer" })
+        );
 
-        const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
+        const brain = yield* bootBrain({ dataDir });
         const device = yield* pairDevice(brain, "Switches phone");
         const toolsOf = (id: string) =>
           send(`${brain.server.baseUrl}/api/threads/${id}/tools`, {
@@ -61,6 +71,31 @@ describe("tool switches end to end", () => {
               root,
               isScratch: false,
             });
+            yield* api.AddProject({
+              projectId: peerProjectId,
+              title: Title.make("Switches on a peer"),
+              root: peerRoot,
+              isScratch: false,
+            });
+            yield* api.LaunchProjectThread(
+              {
+                threadId: onPeer,
+                projectId: peerProjectId,
+                launch: {
+                  title: Option.none(),
+                  model: Option.some(FAUX_MODEL),
+                  workspace: {
+                    _tag: "ProjectCheckout",
+                    branch: Option.none(),
+                    path: Option.none(),
+                  },
+                  modeCeiling: "full-access",
+                  permissions: { mode: "full-access", allow: [] },
+                  budget: NO_LIMIT_BUDGET,
+                },
+              },
+              { consistency: "strong" }
+            );
             yield* api.LaunchProjectThread(
               {
                 threadId,
@@ -118,6 +153,7 @@ describe("tool switches end to end", () => {
         );
         const listed = yield* toolsOf(threadId);
         const unknown = yield* toolsOf("t-e2e-no-such-thread");
+        const peerListed = yield* toolsOf(onPeer);
 
         yield* brain.stop;
 
@@ -129,11 +165,13 @@ describe("tool switches end to end", () => {
           carried,
           listed,
           unknown: unknown.status,
+          peerListed,
         }).toStrictEqual({
           recorded: { disabledSkills: ["deploy", "review"] },
           carried: ["deploy", "review"],
-          listed: { status: 200, body: { skills: [] } },
+          listed: { status: 200, body: { skills: [], runsOnPeer: false } },
           unknown: 404,
+          peerListed: { status: 200, body: { skills: [], runsOnPeer: true } },
         });
       }).pipe(Effect.scoped),
     E2E_LIMIT

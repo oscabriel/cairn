@@ -10,6 +10,7 @@ export type ThreadSkillListing = typeof ThreadSkillListing.Type;
 
 export const ThreadToolsListing = Schema.Struct({
   skills: Schema.Array(ThreadSkillListing),
+  runsOnPeer: Schema.Boolean,
 });
 
 export type ThreadToolsListing = typeof ThreadToolsListing.Type;

@@ -1,8 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Option } from "effect";
+import { Effect, Option, Predicate } from "effect";
 import { Query } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Dialog, DialogEvents } from "effect/ui/kit";
+import {
+  Dialog,
+  DialogEvents,
+  Menu as KitMenu,
+  MenuEvents,
+} from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import {
@@ -12,14 +17,18 @@ import {
 } from "../src/features/thread/ThreadHeader.ts";
 import {
   NO_SKILLS_TEXT,
+  PEER_TOOLS_TEXT,
   ThreadToolsEvents,
   ThreadToolsSheetNoDeps,
 } from "../src/features/thread/ThreadToolsSheet.ts";
+import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { sheetClass } from "../src/kit/Sheet.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
+import { emptyTranscript } from "../src/queries/TranscriptState.ts";
 import {
   BRAIN_A,
   detailOf,
+  NO_GOAL,
   NOT_ANSWERED,
   RECEIPT,
   THREAD,
@@ -33,6 +42,7 @@ const LISTED = {
     { name: "prune-roses", description: "Prunes the roses." },
     { name: "water-beds", description: "Waters the beds." },
   ],
+  runsOnPeer: false,
 };
 
 const offered = (thread: ReturnType<typeof threadRecord>) =>
@@ -44,6 +54,50 @@ const offered = (thread: ReturnType<typeof threadRecord>) =>
     false,
     canSwitchThreadTools(Option.some(thread))
   ).some((action) => action.value === HeaderAction.tools);
+
+const TOOLS_KEY = `tools-${THREAD}`;
+
+interface PlacedChild {
+  readonly key: string;
+  readonly props: Locator.Node["props"];
+}
+
+const placedChildren = (node: Locator.Node): ReadonlyArray<PlacedChild> => [
+  ...(node.tag === undefined &&
+  Predicate.hasProperty(node, "key") &&
+  Predicate.isString(node.key)
+    ? [{ key: node.key, props: node.props }]
+    : []),
+  ...(node.children ?? []).flatMap(placedChildren),
+];
+
+const toolsSheetOf = (node: Locator.Node) =>
+  placedChildren(node).find((child) => child.key === TOOLS_KEY);
+
+const openThreadView = Effect.gen(function* () {
+  const s = yield* HtmlScene.make(ThreadViewNoDeps, {
+    brainId: BRAIN_A,
+    threadId: THREAD,
+    sendShortcut: "enter",
+    followUp: "queue",
+    timestampFormat: "relative",
+    toolVisibility: "showAll",
+    panel: "none",
+    keyboardScope: "page",
+    overlayActive: false,
+    isProjectThread: true,
+    projectRoot: Option.none(),
+  });
+
+  return s
+    .loaded("detail", detailOf(threadRecord({})))
+    .loaded("goal", NO_GOAL)
+    .keepPending("sidebar")
+    .loaded(
+      "transcript",
+      emptyTranscript({ brainId: BRAIN_A, threadId: THREAD })
+    );
+});
 
 const skillSwitch = (name: string) => HtmlLocator.role("switch", { name });
 
@@ -117,10 +171,27 @@ describe("the thread's tools sheet", () => {
         .toHaveText("The brain did not answer. Try again.");
       empty
         .loaded("detail", switchedOff())
-        .loaded("tools", { skills: [] })
+        .loaded("tools", { skills: [], runsOnPeer: false })
         .expect(HtmlLocator.role("status"))
         .toHaveText(NO_SKILLS_TEXT);
     })
+  );
+
+  it.effect(
+    "says a thread another brain runs cannot have its skills switched here, and offers no switch",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadToolsSheetNoDeps, props);
+
+        s.loaded("detail", switchedOff())
+          .loaded("tools", { skills: [], runsOnPeer: true })
+          .expect(HtmlLocator.role("status"))
+          .toHaveText(PEER_TOOLS_TEXT)
+          .expect(HtmlLocator.role("switch"))
+          .toHaveCount(0)
+          .expect(Locator.attr("data-slot", "tools-notice"))
+          .toHaveCount(1);
+      })
   );
 
   it.effect("tells its header when it is closed", () =>
@@ -157,6 +228,34 @@ describe("the thread's tools sheet", () => {
         )
         .toExist();
     })
+  );
+
+  it.effect(
+    "opens from Tools in the thread's menu and drops away once it closes",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openThreadView;
+
+        assert.isUndefined(toolsSheetOf(s.root));
+
+        s.expect(Locator.attr("data-menu-item", HeaderAction.tools))
+          .toExist()
+          .childEmit(
+            KitMenu,
+            "thread-menu",
+            MenuEvents.Picked({ value: HeaderAction.tools })
+          );
+
+        assert.deepStrictEqual(toolsSheetOf(s.root)?.props, props);
+
+        s.childEmit(
+          ThreadToolsSheetNoDeps,
+          TOOLS_KEY,
+          ThreadToolsEvents.Closed()
+        );
+
+        assert.isUndefined(toolsSheetOf(s.root));
+      })
   );
 
   it("is offered in the thread menu of a launched thread only", () => {

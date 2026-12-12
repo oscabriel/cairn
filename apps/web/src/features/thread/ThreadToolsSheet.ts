@@ -52,6 +52,9 @@ export const TOOLS_SHEET_INTRO =
 export const NO_SKILLS_TEXT =
   "This thread's folder offers no skills. Skills come from pi's skill folders and settings.";
 
+export const PEER_TOOLS_TEXT =
+  "This thread runs on another brain, which offers it that brain's skills, so they cannot be switched here.";
+
 export const ThreadToolsMessage = UiSchema.TaggedEnum({
   Toggled: { name: Schema.String },
   Succeeded: {},
@@ -194,6 +197,36 @@ const notice = (
     )
     .children(text);
 
+const listingBody = (
+  h: Html.H<ThreadToolsMessage>,
+  listing: ThreadToolsListing,
+  disabled: ReadonlyArray<string>
+) => {
+  if (listing.runsOnPeer) {
+    return notice(h, PEER_TOOLS_TEXT, "status");
+  }
+
+  if (listing.skills.length === 0) {
+    return notice(h, NO_SKILLS_TEXT, "status");
+  }
+
+  return h.section
+    .attrs({ "aria-label": "Skills", "data-slot": "tool-skills" })
+    .class("flex flex-col gap-(--space-1)")
+    .children(
+      h.h3
+        .class("px-(--space-3) text-ink-3", TYPE.micro, WEIGHT_MEDIUM)
+        .children("Skills"),
+      h.ul
+        .class("flex flex-col")
+        .children(
+          listing.skills.map((skill) =>
+            skillRow(h, skill, !disabled.includes(skill.name))
+          )
+        )
+    );
+};
+
 export const ThreadToolsSheetNoDeps = ThreadToolsDef.make({
   init: () => ({ error: Option.none() }),
   update: {
@@ -207,6 +240,10 @@ export const ThreadToolsSheetNoDeps = ThreadToolsDef.make({
       onNone: (): ReadonlyArray<string> => [],
       onSome: (thread) => thread.toolSwitches.disabledSkills,
     });
+    const onPeer = Option.exists(
+      AsyncResult.value(h.queries.tools),
+      (listing) => listing.runsOnPeer
+    );
 
     return Sheet(h, {
       id: `thread-tools-${h.props.threadId}`,
@@ -218,37 +255,17 @@ export const ThreadToolsSheetNoDeps = ThreadToolsDef.make({
       closeLabel: "Close tools",
       onClose: () => ThreadToolsMessage.RequestedClose(),
       body: [
-        h.p
-          .class("px-(--space-3) pt-(--space-1) text-ink-2", TYPE.small)
-          .children(TOOLS_SHEET_INTRO),
+        !onPeer &&
+          h.p
+            .class("px-(--space-3) pt-(--space-1) text-ink-2", TYPE.small)
+            .children(TOOLS_SHEET_INTRO),
         Option.isSome(model.error) && notice(h, model.error.value, "alert"),
         AsyncResult.matchWithError(h.queries.tools, {
           onInitial: () => notice(h, "Loading skills", "status"),
           onError: (failure) => notice(h, callFailureText(failure), "alert"),
           onDefect: () =>
             notice(h, "This thread's skills could not be listed.", "alert"),
-          onSuccess: ({ value }) =>
-            value.skills.length === 0
-              ? notice(h, NO_SKILLS_TEXT, "status")
-              : h.section
-                  .attrs({ "aria-label": "Skills", "data-slot": "tool-skills" })
-                  .class("flex flex-col gap-(--space-1)")
-                  .children(
-                    h.h3
-                      .class(
-                        "px-(--space-3) text-ink-3",
-                        TYPE.micro,
-                        WEIGHT_MEDIUM
-                      )
-                      .children("Skills"),
-                    h.ul
-                      .class("flex flex-col")
-                      .children(
-                        value.skills.map((skill) =>
-                          skillRow(h, skill, !disabled.includes(skill.name))
-                        )
-                      )
-                  ),
+          onSuccess: ({ value }) => listingBody(h, value, disabled),
         }),
       ],
       actions: [],

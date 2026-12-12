@@ -97,6 +97,7 @@ export const HeroViewNoDeps = Html.component({
             Outbox: Function.constUndefined,
             CarriedOver: ({ threadId }) =>
               HeroViewMessage.LaunchedThread({ threadId }),
+            RanCommand: Function.constUndefined,
           },
         })
       ),

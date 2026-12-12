@@ -1906,6 +1906,10 @@ const footerOf = (
                       state,
                     }),
                   CarriedOver: Function.constUndefined,
+                  RanCommand: ({ command }) =>
+                    command === "find"
+                      ? ThreadViewMessage.OpenedFind()
+                      : ThreadViewMessage.AskedRefresh(),
                 },
               })
             ),

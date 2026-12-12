@@ -243,10 +243,11 @@ describe("the composer", () => {
         .toBeAbsent()
         .type(message, "/")
         .loaded("commands", { commands: COMMANDS })
+        .keepPending("sidebar")
         .expect(Locator.attr("data-command"))
-        .toHaveCount(3)
+        .toHaveCount(5)
         .expect(Locator.attr("aria-selected", "true"))
-        .toHaveAttribute("data-command", "/water")
+        .toHaveAttribute("data-command", "/model")
         .fire(message, "keydown", key("ArrowUp"))
         .resolve(HtmlCommand.ScrollIntoView, { found: true })
         .expect(Locator.attr("aria-selected", "true"))
@@ -322,6 +323,7 @@ describe("the composer", () => {
         const notice = Locator.attr("data-slot", "composer-menu-notice");
 
         s.type(message, "read @be")
+          .keepPending("sidebar")
           .expect(notice)
           .toHaveText("Searching files…")
           .loaded("paths", {
@@ -362,6 +364,7 @@ describe("the composer", () => {
           .expect(files)
           .toBeAbsent()
           .type(message, "read @zz")
+          .keepPending("sidebar")
           .loaded("paths", { query: "zz", entries: [], truncated: false })
           .expect(notice)
           .toHaveText("No matching files or folders.")
@@ -369,6 +372,7 @@ describe("the composer", () => {
           .expect(notice)
           .toBeAbsent()
           .type(message, "read @zzz")
+          .keepPending("sidebar")
           .loaded("paths", { query: "zzz", entries: [], truncated: false })
           .expect(notice)
           .toHaveText("No matching files or folders.");

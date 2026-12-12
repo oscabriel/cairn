@@ -1,3 +1,4 @@
+import { ThreadId } from "@cairn/domain/Ids";
 import {
   isInsideRanges,
   isSkillMentionName,
@@ -5,10 +6,11 @@ import {
   SKILL_MENTION_SIGIL,
   STARTS_WITH_SKILL_SIGIL,
 } from "@cairn/domain/SkillMentions";
-import { Option } from "effect";
+import { Option, Schema } from "effect";
 
 import type { PathEntry } from "../../queries/BrainWire.ts";
 import { linkDestinationCandidate } from "./FileLinks.ts";
+import { THREAD_LINK_PREFIX } from "./ThreadLinks.ts";
 
 export const SKILL_TRIGGER = "/skill";
 
@@ -130,6 +132,32 @@ export const withReplacement = (
   };
 };
 
+export const withoutTrigger = (
+  text: string,
+  at: ComposerTrigger
+): AppliedText => {
+  const head = text.slice(0, at.start);
+
+  return {
+    text: `${head}${text.slice(at.end).replace(/^ /u, "")}`,
+    caret: head.length,
+  };
+};
+
+export const insertedAtCaret = (
+  text: string,
+  caret: number,
+  insertion: string
+): AppliedText => {
+  const before = text.slice(0, caret);
+  const head = `${before === "" || /\s$/u.test(before) ? before : `${before} `}${insertion} `;
+
+  return {
+    text: `${head}${text.slice(caret).replace(/^ /u, "")}`,
+    caret: head.length,
+  };
+};
+
 export const skillMentionOf = (name: string): string =>
   `${SKILL_MENTION_SIGIL}${name}`;
 
@@ -156,3 +184,36 @@ export const fileMentionOf = (entry: PathEntry): string => {
 
   return `[${escapedLabel(basenameOf(entry.path))}](${linked})`;
 };
+
+export const threadMentionOf = (threadId: ThreadId, label: string): string =>
+  `[${escapedLabel(label)}](${THREAD_LINK_PREFIX}${encodeURIComponent(threadId)})`;
+
+export const projectMentionOf = (title: string, root: string): string =>
+  `[${escapedLabel(title)}](${encodedDestination(root.endsWith("/") ? root : `${root}/`)})`;
+
+export const THREAD_DRAG_TYPE = "application/x-cairn-thread";
+
+export const THREAD_LABEL_DRAG_TYPE = "application/x-cairn-thread-label";
+
+export interface DraggedThread {
+  readonly threadId: ThreadId;
+  readonly label: string;
+}
+
+const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+
+export const threadDragData = (
+  dragged: DraggedThread
+): Readonly<Record<string, string>> => ({
+  [THREAD_DRAG_TYPE]: dragged.threadId,
+  [THREAD_LABEL_DRAG_TYPE]: dragged.label,
+  "text/plain": threadMentionOf(dragged.threadId, dragged.label),
+});
+
+export const draggedThreadOf = (
+  data: Readonly<Record<string, string>>
+): Option.Option<DraggedThread> =>
+  Option.map(decodeThreadId(data[THREAD_DRAG_TYPE]), (threadId) => ({
+    threadId,
+    label: data[THREAD_LABEL_DRAG_TYPE] ?? "Thread",
+  }));

@@ -9,6 +9,10 @@ import { Command, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Tooltip } from "effect/ui/kit";
 
+import {
+  PutInComposer,
+  threadComposerScope,
+} from "../../domain/ComposerInbox.ts";
 import { CountBadge } from "../../kit/Badge.ts";
 import { Button, IconButton, buttonDefaults } from "../../kit/Button.ts";
 import {
@@ -33,6 +37,7 @@ import {
   titleOr,
 } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
+import { threadDragData } from "../thread/ComposerTrigger.ts";
 import { DeletePreviousNoDeps } from "./DeletePrevious.ts";
 import {
   HOVER_CARD_CLASS,
@@ -48,6 +53,10 @@ export const ProjectThreadsMessage = UiSchema.TaggedEnum({
   PointedAtThread: { threadId: ThreadId },
   LeftThread: {},
   HeldOnThread: { threadId: ThreadId },
+  DroppedFiles: {
+    threadId: ThreadId,
+    files: Schema.Array(Schema.instanceOf(File)),
+  },
   OpenedHoverCard: { threadId: ThreadId },
   ClosedHoverCard: { threadId: ThreadId },
   Ticked: { nowMs: Schema.Finite },
@@ -194,6 +203,33 @@ const pointedAt =
       ? ProjectThreadsMessage.PointedAtThread({ threadId: row.threadId })
       : undefined;
 
+const asDragAndDrop = (
+  trigger: RowButton,
+  threadId: ThreadId,
+  label: string
+): RowButton =>
+  trigger
+    .draggable(threadDragData({ threadId, label }), { effectAllowed: "copy" })
+    .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+    .on("drop", ({ files }) =>
+      files.length > 0
+        ? ProjectThreadsMessage.DroppedFiles({ threadId, files })
+        : undefined
+    );
+
+const handleDroppedFiles = ProjectThreadsDef.update(
+  "DroppedFiles",
+  ($, { files, threadId }) =>
+    $.evolve({ hoverCard: Option.none() })
+      .emit(ProjectThreadsEvents.OpenedThread({ threadId }))
+      .run(
+        PutInComposer.make({
+          scope: threadComposerScope(threadId),
+          insert: { text: "", attachments: [], files, placement: "append" },
+        }).pipe(Command.map(() => ProjectThreadsMessage.Done()))
+      )
+);
+
 const isTitle = Schema.is(Title);
 
 const handleSaveTitle = ProjectThreadsDef.update("ClickedSaveTitle", ($) => {
@@ -328,6 +364,7 @@ const stateGlyph = (
 const projectThreadCard = (
   h: Html.H<ProjectThreadsMessage>,
   thread: ThreadRow,
+  projectTitle: string,
   active: boolean,
   card: RowCard,
   awakeCount: number,
@@ -348,7 +385,7 @@ const projectThreadCard = (
       : [word, ...Option.toArray(counts)].join(" · ");
 
   return withHoverCard(h, thread, card, "Project thread", (trigger) =>
-    trigger
+    asDragAndDrop(trigger, thread.threadId, projectTitle)
       .attrs({
         type: "button",
         "data-slot": "thread-row",
@@ -459,7 +496,7 @@ const managedThreadButton = (
     : classNames("text-ink-1", WEIGHT_MEDIUM);
 
   return withHoverCard(h, row, card, "Untitled thread", (trigger) =>
-    trigger
+    asDragAndDrop(trigger, row.threadId, titleOr(row.title, "Untitled thread"))
       .attrs({
         type: "button",
         "data-slot": "thread-row",
@@ -620,6 +657,7 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
         : $.run(AwaitThreadIntent.make({ threadId })),
     LeftThread: ($) => $.run(Command.interrupt(AwaitThreadIntent)),
     HeldOnThread: handleHeldOnThread,
+    DroppedFiles: handleDroppedFiles,
     ClickedRename: ($) =>
       $.evolve({ renaming: Option.some($.props.row.title), removing: false }),
     UpdatedTitle: ($, { text }) => $.evolve({ renaming: Option.some(text) }),
@@ -837,6 +875,7 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
                 projectThreadCard(
                   h,
                   thread,
+                  row.title,
                   Option.exists(activeThreadId, (id) => id === thread.threadId),
                   cardOf(thread),
                   awake.length,

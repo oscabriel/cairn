@@ -10,6 +10,7 @@ import {
   Permissions,
 } from "@cairn/domain/Types";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
+import type { SidebarFacts } from "@cairn/domain/views/ShellSidebarView";
 import {
   Duration,
   Effect,
@@ -108,6 +109,13 @@ import {
 } from "../models/ModelResolution.ts";
 import { threadKeys } from "../shell/ThreadKeys.ts";
 import {
+  appCommandsOf,
+  isRefreshableIn,
+  ThreadViewCommand,
+  threadViewCommandOf,
+} from "./AppCommands.ts";
+import type { AppCommand } from "./AppCommands.ts";
+import {
   AttachmentQueue,
   ReleaseAttachments,
   StageAttachment,
@@ -160,15 +168,26 @@ import {
   asksCompaction,
   CLOSED_MENU,
   ComposerMenuView,
-  matchingCommands,
+  matchingItems,
+  mentionMenuOf,
+  mentionsOf,
   menuOptionId,
   menuRowCount,
   menuTakesPick,
-  pathMenuOf,
+  NO_MENTIONS,
+  pickedAppCommand,
   wrappedIndex,
 } from "./ComposerMenu.ts";
 import type { ComposerMenu } from "./ComposerMenu.ts";
-import { composerTriggerOf, mayListCommands } from "./ComposerTrigger.ts";
+import {
+  composerTriggerOf,
+  draggedThreadOf,
+  insertedAtCaret,
+  mayListCommands,
+  THREAD_DRAG_TYPE,
+  threadMentionOf,
+  withoutTrigger,
+} from "./ComposerTrigger.ts";
 import type { ComposerTrigger } from "./ComposerTrigger.ts";
 import { WriteField } from "./FieldWrite.ts";
 import {
@@ -275,6 +294,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedInsert: { insert: ComposerInsert },
   EditedText: { edit: TextEdit },
   WroteField: { text: Schema.String, caret: Schema.Finite },
+  DroppedThread: { threadId: ThreadId, label: Schema.String },
 });
 
 export type ComposerMessage = typeof ComposerMessage.Type;
@@ -294,6 +314,7 @@ export const ComposerEvents = UiSchema.TaggedEnum({
     state: OutboxState,
   },
   CarriedOver: { threadId: ThreadId },
+  RanCommand: { command: ThreadViewCommand },
 });
 
 export const ComposerProps = Schema.Struct({
@@ -387,6 +408,10 @@ export const openTriggerOf = (
 
 export const PATH_SEARCH_DEBOUNCE = Duration.millis(100);
 
+const needsSidebar = (trigger: ComposerTrigger): boolean =>
+  trigger.kind === "commands" ||
+  (trigger.kind === "paths" && trigger.query !== "");
+
 const ComposerDef = Html.component({
   name: "Composer",
   props: ComposerProps,
@@ -403,6 +428,13 @@ const ComposerDef = Html.component({
       args: ({ props, model }) =>
         mayListCommands(model.draft)
           ? { brainId: props.brainId, scope: commandScopeOf(props.target) }
+          : undefined,
+    },
+    sidebar: {
+      query: CairnUi.ShellSidebarView,
+      args: ({ model }) =>
+        Option.exists(openTriggerOf(model), needsSidebar)
+          ? { key: BRAIN_KEY }
           : undefined,
     },
     paths: {
@@ -480,23 +512,61 @@ interface MenuQueries {
     unknown
   >;
   readonly paths: AsyncResult.AsyncResult<PathSearch, BrainCallFailed>;
+  readonly sidebar: AsyncResult.AsyncResult<
+    { readonly state: Option.Option<SidebarFacts> },
+    unknown
+  >;
 }
 
-const menuOf = (model: ComposerModel, queries: MenuQueries): ComposerMenu =>
+const sidebarOf = (queries: MenuQueries): Option.Option<SidebarFacts> =>
+  AsyncResult.isSuccess(queries.sidebar)
+    ? queries.sidebar.value.state
+    : Option.none();
+
+const currentThreadOf = (target: ComposerTarget): Option.Option<ThreadId> =>
+  target._tag === "Thread" ? Option.some(target.threadId) : Option.none();
+
+const offeredAppCommands = (
+  target: ComposerTarget,
+  queries: MenuQueries
+): ReadonlyArray<AppCommand> =>
+  appCommandsOf({
+    inThread: target._tag === "Thread",
+    working:
+      target._tag === "Thread" && target.working && !target.stopRequested,
+    refreshable:
+      target._tag === "Thread" &&
+      isRefreshableIn(sidebarOf(queries), target.threadId),
+  });
+
+const menuOf = (
+  props: ComposerProps,
+  model: ComposerModel,
+  queries: MenuQueries
+): ComposerMenu =>
   Option.match(openTriggerOf(model), {
     onNone: () => CLOSED_MENU,
     onSome: (trigger): ComposerMenu => {
       if (trigger.kind === "paths") {
-        return pathMenuOf(trigger, queries.paths);
+        return mentionMenuOf(
+          trigger,
+          queries.paths,
+          Option.match(sidebarOf(queries), {
+            onNone: () => NO_MENTIONS,
+            onSome: (facts) =>
+              mentionsOf(facts, trigger.query, currentThreadOf(props.target)),
+          })
+        );
       }
 
-      const commands = matchingCommands(
+      const items = matchingItems(
+        offeredAppCommands(props.target, queries),
         listedCommands(queries.commands),
         trigger
       );
 
-      return commands.length > 0
-        ? { _tag: "Commands", trigger, commands }
+      return items.length > 0
+        ? { _tag: "Commands", trigger, items }
         : CLOSED_MENU;
     },
   });
@@ -1610,6 +1680,19 @@ const handleModel = ComposerDef.update("PickedModel", ($, { spec }) => {
   );
 });
 
+const stopRequest = (threadId: ThreadId) =>
+  CairnUi.RequestStop.make({
+    input: { threadId, subagents: "keep" },
+  }).pipe(
+    Command.match({
+      onSuccess: () => ComposerMessage.SucceededChange(),
+      onFailure: (failure) =>
+        ComposerMessage.FailedChange({
+          reason: commandFailureText(failure),
+        }),
+    })
+  );
+
 const handleStop = ComposerDef.update("ClickedStop", ($) => {
   const { target } = $.props;
 
@@ -1617,19 +1700,7 @@ const handleStop = ComposerDef.update("ClickedStop", ($) => {
     return $.model;
   }
 
-  return $.evolve({ error: Option.none() }).run(
-    CairnUi.RequestStop.make({
-      input: { threadId: target.threadId, subagents: "keep" },
-    }).pipe(
-      Command.match({
-        onSuccess: () => ComposerMessage.SucceededChange(),
-        onFailure: (failure) =>
-          ComposerMessage.FailedChange({
-            reason: commandFailureText(failure),
-          }),
-      })
-    )
-  );
+  return $.evolve({ error: Option.none() }).run(stopRequest(target.threadId));
 });
 
 interface PressedKey {
@@ -2125,7 +2196,7 @@ const handleEditedText = ComposerDef.update("EditedText", ($, { edit }) => {
 });
 
 const handleHighlight = ComposerDef.update("MovedHighlight", ($, { step }) => {
-  const count = menuRowCount(menuOf($.model, $.queries));
+  const count = menuRowCount(menuOf($.props, $.model, $.queries));
 
   if (count === 0) {
     return $.model;
@@ -2152,7 +2223,46 @@ const handleDismiss = ComposerDef.update("DismissedMenu", ($) =>
 );
 
 const handlePick = ComposerDef.update("PickedMenuItem", ($, { index }) => {
-  const applied = appliedPick($.model.draft, menuOf($.model, $.queries), index);
+  const menu = menuOf($.props, $.model, $.queries);
+  const command = pickedAppCommand(menu, index);
+
+  if (Option.isSome(command) && menu._tag === "Commands") {
+    const cleared = withoutTrigger($.model.draft, menu.trigger);
+    const written = $.evolve({
+      writing: Option.some(cleared.text),
+      highlighted: 0,
+      dismissed: Option.none(),
+      ...(command.value.name === "model"
+        ? {
+            expanded: true,
+            pickerRequest: {
+              count: $.model.pickerRequest.count + 1,
+              part: "models" as const,
+            },
+          }
+        : {}),
+    })
+      .emit(
+        ...Option.toArray(
+          Option.map(threadViewCommandOf(command.value.name), (ran) =>
+            ComposerEvents.RanCommand({ command: ran })
+          )
+        )
+      )
+      .run(
+        writeField($.model.draft, cleared.text, {
+          start: cleared.caret,
+          end: cleared.caret,
+        })
+      );
+    const { target } = $.props;
+
+    return command.value.name === "stop" && target._tag === "Thread"
+      ? written.run(stopRequest(target.threadId))
+      : written;
+  }
+
+  const applied = appliedPick($.model.draft, menu, index);
 
   if (Option.isNone(applied)) {
     return $.model;
@@ -2171,6 +2281,31 @@ const handlePick = ComposerDef.update("PickedMenuItem", ($, { index }) => {
     })
   );
 });
+
+const handleDroppedThread = ComposerDef.update(
+  "DroppedThread",
+  ($, { label, threadId }) => {
+    const text = Option.getOrElse($.model.writing, () => $.model.draft);
+    const applied = insertedAtCaret(
+      text,
+      Math.min($.model.caret, text.length),
+      threadMentionOf(threadId, label)
+    );
+
+    return $.evolve({
+      writing: Option.some(applied.text),
+      dragging: false,
+      expanded: true,
+      ...typedOver($.model, applied.text, applied.caret),
+    }).run(
+      HtmlCommand.focus(MessageField, () => Component.noop),
+      writeField(text, applied.text, {
+        start: applied.caret,
+        end: applied.caret,
+      })
+    );
+  }
+);
 
 const handleRecall = ComposerDef.update("RecalledHistory", ($, { step }) => {
   const { history } = $.props;
@@ -2557,6 +2692,7 @@ export const ComposerNoDeps = ComposerDef.make({
     CarriedDraft: handleCarriedDraft,
     MovedHighlight: handleHighlight,
     PickedMenuItem: handlePick,
+    DroppedThread: handleDroppedThread,
     DismissedMenu: handleDismiss,
     MintedRequest: proceed,
     PickedMode: handleMode,
@@ -2634,7 +2770,7 @@ export const ComposerNoDeps = ComposerDef.make({
     );
     const needsModel = Option.isNone(choice.chosen);
     const menuId = `composer-menu-${scope}`;
-    const menu = menuOf(model, h.queries);
+    const menu = menuOf(h.props, model, h.queries);
     const menuOpen = menu._tag !== "Closed";
     const menuRows = menuRowCount(menu);
     const highlighted = wrappedIndex(model.highlighted, menuRows);
@@ -2676,11 +2812,14 @@ export const ComposerNoDeps = ComposerDef.make({
       )
       .attr("data-dragging", model.dragging ? "true" : "false")
       .on("submit", ComposerMessage.PressedSend())
-      .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-      .on("drop", ({ files }) =>
+      .dropTarget({ accepts: ["Files", THREAD_DRAG_TYPE], dropEffect: "copy" })
+      .on("drop", ({ data, files }) =>
         files.length > 0
           ? ComposerMessage.AddedFiles({ files })
-          : ComposerMessage.LeftDrag()
+          : Option.match(draggedThreadOf(data), {
+              onNone: () => ComposerMessage.LeftDrag(),
+              onSome: (dragged) => ComposerMessage.DroppedThread(dragged),
+            })
       )
       .on("dragenter", ComposerMessage.EnteredDrag())
       .on("dragleave", ComposerMessage.LeftDrag())
@@ -2693,7 +2832,10 @@ export const ComposerNoDeps = ComposerDef.make({
               TYPE.ui,
               WEIGHT_MEDIUM
             )
-            .children(Icon(h, "Paperclip", "regular"), "Drop files to attach"),
+            .children(
+              Icon(h, "Paperclip", "regular"),
+              "Drop to add to the message"
+            ),
         menuOpen &&
           ComposerMenuView(h, {
             id: menuId,

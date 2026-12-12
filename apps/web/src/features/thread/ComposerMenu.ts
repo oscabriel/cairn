@@ -1,4 +1,7 @@
-import { Cause, Match, Option } from "effect";
+import type { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import type { SidebarFacts } from "@cairn/domain/views/ShellSidebarView";
+import { lastActivityOf } from "@cairn/domain/views/ShellSidebarView";
+import { Cause, DateTime, Match, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { Renderer } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -9,9 +12,14 @@ import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import type { PathEntry, SlashCommand } from "../../queries/BrainWire.ts";
 import type { PathSearch } from "../../queries/FileQueries.ts";
 import { callFailureText } from "../Describe.ts";
+import { scoreSearchTokens, searchTokensOf } from "../TokenSearch.ts";
+import { appCommandLabel } from "./AppCommands.ts";
+import type { AppCommand } from "./AppCommands.ts";
 import {
   fileMentionOf,
+  projectMentionOf,
   skillMentionOf,
+  threadMentionOf,
   withReplacement,
 } from "./ComposerTrigger.ts";
 import type {
@@ -22,16 +30,41 @@ import type {
 
 export type PathMenuStatus = "ready" | "searching" | "failed";
 
+export type CommandItem =
+  | { readonly _tag: "App"; readonly command: AppCommand }
+  | { readonly _tag: "Listed"; readonly command: SlashCommand };
+
+export interface ThreadMention {
+  readonly threadId: ThreadId;
+  readonly label: string;
+  readonly detail: string;
+}
+
+export interface ProjectMention {
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly root: string;
+}
+
+export interface Mentions {
+  readonly threads: ReadonlyArray<ThreadMention>;
+  readonly projects: ReadonlyArray<ProjectMention>;
+}
+
+export const NO_MENTIONS: Mentions = { threads: [], projects: [] };
+
 export type ComposerMenu =
   | { readonly _tag: "Closed" }
   | {
       readonly _tag: "Commands";
       readonly trigger: ComposerTrigger;
-      readonly commands: ReadonlyArray<SlashCommand>;
+      readonly items: ReadonlyArray<CommandItem>;
     }
   | {
       readonly _tag: "Paths";
       readonly trigger: ComposerTrigger;
+      readonly threads: ReadonlyArray<ThreadMention>;
+      readonly projects: ReadonlyArray<ProjectMention>;
       readonly entries: ReadonlyArray<PathEntry>;
       readonly status: PathMenuStatus;
       readonly notice: Option.Option<string>;
@@ -109,6 +142,156 @@ export const matchingCommands = (
         .toSorted((left, right) => left.rank - right.rank)
         .map(({ command }) => command);
 
+const ranked = <A>(
+  scored: ReadonlyArray<{
+    readonly item: A;
+    readonly rank: Option.Option<number>;
+  }>
+): ReadonlyArray<A> =>
+  scored
+    .flatMap(({ item, rank }) =>
+      Option.match(rank, {
+        onNone: () => [],
+        onSome: (value) => [{ item, value }],
+      })
+    )
+    .toSorted((left, right) => left.value - right.value)
+    .map(({ item }) => item);
+
+export const matchingItems = (
+  apps: ReadonlyArray<AppCommand>,
+  commands: ReadonlyArray<SlashCommand>,
+  trigger: ComposerTrigger
+): ReadonlyArray<CommandItem> => {
+  const offered = trigger.kind === "commands" ? apps : [];
+  const shadowed = new Set<string>(offered.map((app) => app.name));
+  const listed = commands.filter(
+    (command) => command.kind === "skill" || !shadowed.has(command.name)
+  );
+
+  return ranked<CommandItem>([
+    ...offered.map((command) => ({
+      item: { _tag: "App" as const, command },
+      rank: rankIn(
+        [command.name],
+        command.description.toLowerCase(),
+        trigger.query
+      ),
+    })),
+    ...listed.map((command) => ({
+      item: { _tag: "Listed" as const, command },
+      rank: rankOf(command, trigger),
+    })),
+  ]);
+};
+
+export const MENTION_LIMIT = 5;
+
+const recencyOf = (facts: SidebarFacts, threadId: ThreadId): number =>
+  Option.match(
+    Option.fromUndefinedOr(
+      facts.threads.find((thread) => thread.threadId === threadId)
+    ),
+    {
+      onNone: () => 0,
+      onSome: (thread) => DateTime.toEpochMillis(lastActivityOf(thread)),
+    }
+  );
+
+const bestFirst = <A>(
+  scored: ReadonlyArray<{
+    readonly item: A;
+    readonly score: Option.Option<number>;
+    readonly recency: number;
+  }>
+): ReadonlyArray<A> =>
+  scored
+    .flatMap(({ item, recency, score }) =>
+      Option.match(score, {
+        onNone: () => [],
+        onSome: (value) => [{ item, value, recency }],
+      })
+    )
+    .toSorted(
+      (left, right) => left.value - right.value || right.recency - left.recency
+    )
+    .slice(0, MENTION_LIMIT)
+    .map(({ item }) => item);
+
+const basenameOfRoot = (root: string): string => {
+  const trimmed = root.replace(/\/+$/u, "");
+
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1);
+};
+
+export const mentionsOf = (
+  facts: SidebarFacts,
+  query: string,
+  current: Option.Option<ThreadId>
+): Mentions => {
+  const tokens = searchTokensOf(query);
+
+  if (tokens.length === 0) {
+    return NO_MENTIONS;
+  }
+
+  const threads = facts.threads.flatMap((thread) => {
+    const project = facts.projects.find(
+      (candidate) => candidate.projectId === thread.projectId
+    );
+
+    if (
+      project === undefined ||
+      Option.isSome(thread.lineage) ||
+      Option.contains(current, thread.threadId)
+    ) {
+      return [];
+    }
+
+    const isProjectThread = Option.contains(
+      project.projectThreadId,
+      thread.threadId
+    );
+    const label = isProjectThread
+      ? project.title
+      : Option.getOrElse(thread.title, () => "Untitled thread");
+    const mention: ThreadMention = {
+      threadId: thread.threadId,
+      label,
+      detail: isProjectThread ? "Project thread" : project.title,
+    };
+
+    return [
+      {
+        item: mention,
+        score: scoreSearchTokens(
+          [label, project.title],
+          tokens,
+          "within-token-length"
+        ),
+        recency: recencyOf(facts, thread.threadId),
+      },
+    ];
+  });
+  const projects = facts.projects
+    .filter((project) => !project.isScratch)
+    .map((project) => ({
+      item: {
+        projectId: project.projectId,
+        title: project.title,
+        root: project.root,
+      },
+      score: scoreSearchTokens(
+        [project.title, basenameOfRoot(project.root)],
+        tokens,
+        "within-token-length"
+      ),
+      recency: 0,
+    }));
+
+  return { threads: bestFirst(threads), projects: bestFirst(projects) };
+};
+
 const SEARCH_REFUSALS: Readonly<Record<string, string>> = {
   no_folder: "This thread has no folder to search.",
   not_found: "This thread's folder is missing.",
@@ -144,6 +327,7 @@ export const pathMenuOf = (
     return {
       _tag: "Paths",
       trigger,
+      ...NO_MENTIONS,
       entries: current.value,
       status: "ready",
       notice:
@@ -162,6 +346,7 @@ export const pathMenuOf = (
     return {
       _tag: "Paths",
       trigger,
+      ...NO_MENTIONS,
       entries: [],
       status: "failed",
       notice: Option.some(searchFailureText(failure.value)),
@@ -171,6 +356,7 @@ export const pathMenuOf = (
   return {
     _tag: "Paths",
     trigger,
+    ...NO_MENTIONS,
     entries: Option.match(AsyncResult.value(result), {
       onNone: () => [],
       onSome: (found) => found.entries,
@@ -180,20 +366,72 @@ export const pathMenuOf = (
   };
 };
 
+export const mentionMenuOf = (
+  trigger: ComposerTrigger,
+  result: AsyncResult.AsyncResult<PathSearch, BrainCallFailed>,
+  mentions: Mentions
+): ComposerMenu => {
+  const menu = pathMenuOf(trigger, result);
+
+  return menu._tag === "Paths" ? { ...menu, ...mentions } : menu;
+};
+
+const mentionCount = (mentions: Mentions): number =>
+  mentions.threads.length + mentions.projects.length;
+
 export const menuRowCount = (menu: ComposerMenu): number =>
   Match.valueTags(menu, {
     Closed: () => 0,
-    Commands: ({ commands }) => commands.length,
-    Paths: ({ entries }) => entries.length,
+    Commands: ({ items }) => items.length,
+    Paths: (paths) => mentionCount(paths) + paths.entries.length,
   });
 
 export const menuTakesPick = (menu: ComposerMenu): boolean =>
   Match.valueTags(menu, {
     Closed: () => false,
     Commands: () => true,
-    Paths: ({ entries, status }) =>
-      status === "searching" || (status === "ready" && entries.length > 0),
+    Paths: (paths) =>
+      mentionCount(paths) > 0 ||
+      paths.status === "searching" ||
+      (paths.status === "ready" && paths.entries.length > 0),
   });
+
+export const pickedAppCommand = (
+  menu: ComposerMenu,
+  index: number
+): Option.Option<AppCommand> =>
+  menu._tag === "Commands"
+    ? Option.flatMap(Option.fromUndefinedOr(menu.items[index]), (item) =>
+        item._tag === "App" ? Option.some(item.command) : Option.none()
+      )
+    : Option.none();
+
+const mentionPick = (
+  paths: Extract<ComposerMenu, { readonly _tag: "Paths" }>,
+  index: number
+): Option.Option<string> => {
+  const thread = paths.threads[index];
+
+  if (thread !== undefined) {
+    return Option.some(threadMentionOf(thread.threadId, thread.label));
+  }
+
+  const projectAt = index - paths.threads.length;
+  const project = paths.projects[projectAt];
+
+  if (project !== undefined) {
+    return Option.some(projectMentionOf(project.title, project.root));
+  }
+
+  return paths.status === "ready"
+    ? Option.map(
+        Option.fromUndefinedOr(
+          paths.entries[projectAt - paths.projects.length]
+        ),
+        fileMentionOf
+      )
+    : Option.none();
+};
 
 export const appliedPick = (
   text: string,
@@ -202,16 +440,22 @@ export const appliedPick = (
 ): Option.Option<AppliedText> =>
   Match.valueTags(menu, {
     Closed: () => Option.none(),
-    Commands: ({ commands, trigger }) =>
-      Option.map(Option.fromUndefinedOr(commands[index]), (command) =>
-        withReplacement(text, trigger, commandLabelFor(trigger.kind, command))
+    Commands: ({ items, trigger }) =>
+      Option.flatMap(Option.fromUndefinedOr(items[index]), (item) =>
+        item._tag === "Listed"
+          ? Option.some(
+              withReplacement(
+                text,
+                trigger,
+                commandLabelFor(trigger.kind, item.command)
+              )
+            )
+          : Option.none()
       ),
-    Paths: ({ entries, status, trigger }) =>
-      status === "ready"
-        ? Option.map(Option.fromUndefinedOr(entries[index]), (entry) =>
-            withReplacement(text, trigger, fileMentionOf(entry))
-          )
-        : Option.none(),
+    Paths: (paths) =>
+      Option.map(mentionPick(paths, index), (mention) =>
+        withReplacement(text, paths.trigger, mention)
+      ),
   });
 
 export const wrappedIndex = (index: number, count: number): number =>
@@ -249,6 +493,74 @@ const optionAttrs = (id: string, index: number, active: boolean) =>
     tabindex: "-1",
     "aria-selected": active ? "true" : "false",
   }) as const;
+
+const appCommandRow = <Msg>(
+  h: Html.H<Msg>,
+  config: ComposerMenuConfig<Msg>,
+  command: AppCommand,
+  index: number
+) => {
+  const active = index === config.highlighted;
+  const label = appCommandLabel(command);
+  const row = h.button
+    .key(`app:${label}`)
+    .attrs({
+      ...optionAttrs(config.id, index, active),
+      "data-command": label,
+      "data-command-kind": "app",
+    })
+    .class(
+      classNames(ROW_CLASS, "items-baseline gap-3", active && "bg-select-2")
+    )
+    .on("click", config.onPick(index))
+    .children(
+      h.span
+        .class("shrink-0 font-(family-name:--font-code) text-ink-1")
+        .children(label),
+      h.span
+        .class("min-w-0 flex-1 truncate text-ink-3")
+        .children(command.description)
+    );
+
+  return active ? row.ref(config.highlightedRef) : row;
+};
+
+const mentionRow = <Msg>(
+  h: Html.H<Msg>,
+  config: ComposerMenuConfig<Msg>,
+  mention: {
+    readonly key: string;
+    readonly attrs: Readonly<Record<string, string>>;
+    readonly icon: "MessageCircle" | "Folder";
+    readonly label: string;
+    readonly detail: string;
+  },
+  index: number
+) => {
+  const active = index === config.highlighted;
+  const row = h.button
+    .key(mention.key)
+    .attrs({
+      ...optionAttrs(config.id, index, active),
+      ...mention.attrs,
+      title: mention.label,
+    })
+    .class(classNames(ROW_CLASS, "items-center gap-2", active && "bg-select-2"))
+    .on("click", config.onPick(index))
+    .children(
+      h.span
+        .class("inline-flex shrink-0 text-ink-3")
+        .children(Icon(h, mention.icon, "small")),
+      h.span
+        .class("min-w-0 shrink truncate text-ink-1")
+        .children(mention.label),
+      h.span
+        .class("min-w-0 flex-1 truncate text-ink-3", TYPE.small)
+        .children(mention.detail)
+    );
+
+  return active ? row.ref(config.highlightedRef) : row;
+};
 
 const commandRow = <Msg>(
   h: Html.H<Msg>,
@@ -333,12 +645,45 @@ const pathRow = <Msg>(
 const rowsOf = <Msg>(h: Html.H<Msg>, config: ComposerMenuConfig<Msg>) =>
   Match.valueTags(config.menu, {
     Closed: () => [],
-    Commands: ({ commands, trigger }) =>
-      commands.map((command, index) =>
-        commandRow(h, config, trigger.kind, command, index)
+    Commands: ({ items, trigger }) =>
+      items.map((item, index) =>
+        item._tag === "App"
+          ? appCommandRow(h, config, item.command, index)
+          : commandRow(h, config, trigger.kind, item.command, index)
       ),
-    Paths: ({ entries }) =>
-      entries.map((entry, index) => pathRow(h, config, entry, index)),
+    Paths: ({ entries, projects, threads }) => [
+      ...threads.map((thread, index) =>
+        mentionRow(
+          h,
+          config,
+          {
+            key: `thread:${thread.threadId}`,
+            attrs: { "data-thread": thread.threadId },
+            icon: "MessageCircle",
+            label: thread.label,
+            detail: thread.detail,
+          },
+          index
+        )
+      ),
+      ...projects.map((project, index) =>
+        mentionRow(
+          h,
+          config,
+          {
+            key: `project:${project.projectId}`,
+            attrs: { "data-project": project.projectId },
+            icon: "Folder",
+            label: project.title,
+            detail: project.root,
+          },
+          threads.length + index
+        )
+      ),
+      ...entries.map((entry, index) =>
+        pathRow(h, config, entry, threads.length + projects.length + index)
+      ),
+    ],
   });
 
 export const ComposerMenuView = <Msg>(
@@ -350,6 +695,10 @@ export const ComposerMenuView = <Msg>(
   const notice = menu._tag === "Paths" ? menu.notice : Option.none<string>();
   const searching = menu._tag === "Paths" && menu.status === "searching";
   const rows = rowsOf(h, config);
+  const label =
+    menu._tag === "Paths" && mentionCount(menu) > 0
+      ? "Threads, projects and files"
+      : LISTBOX_LABEL[kind];
 
   return h.div
     .attrs({ "data-slot": "composer-menu", "data-kind": kind })
@@ -373,7 +722,7 @@ export const ComposerMenuView = <Msg>(
           .attrs({
             id: config.id,
             role: "listbox",
-            "aria-label": LISTBOX_LABEL[kind],
+            "aria-label": label,
             "aria-busy": searching ? "true" : "false",
           })
           .class(

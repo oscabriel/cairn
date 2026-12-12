@@ -47,7 +47,11 @@ const picked = (text: string, command: SlashCommand, caret = text.length) =>
   Option.flatMap(composerTriggerOf(text, caret), (trigger) =>
     appliedPick(
       text,
-      { _tag: "Commands", trigger, commands: [command] } satisfies ComposerMenu,
+      {
+        _tag: "Commands",
+        trigger,
+        items: [{ _tag: "Listed", command }],
+      } satisfies ComposerMenu,
       0
     )
   );

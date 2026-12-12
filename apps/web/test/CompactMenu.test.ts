@@ -74,7 +74,7 @@ describe("the composer's /compact", () => {
   });
 
   it.effect(
-    "offers /compact first for a slash, sends it, and holds no message bubble for it",
+    "offers /compact after the app commands, sends it, and holds no message bubble for it",
     () =>
       Effect.gen(function* () {
         const listed =
@@ -92,8 +92,12 @@ describe("the composer's /compact", () => {
 
         s.type(message, "/")
           .loaded("commands", listed)
+          .keepPending("sidebar")
           .expect(menu)
           .toExist()
+          .expect(Locator.attr("aria-selected", "true"))
+          .toHaveAttribute("data-command", "/model")
+          .type(message, "/comp")
           .expect(Locator.attr("aria-selected", "true"))
           .toHaveAttribute("data-command", "/compact")
           .expect(Locator.attr("data-command", "/compact"))

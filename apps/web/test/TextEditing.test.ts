@@ -406,6 +406,7 @@ describe("the composer's own edits", () => {
       const s = yield* composerScene([]);
 
       s.type(message, "read @be")
+        .keepPending("sidebar")
         .loaded("paths", {
           query: "be",
           entries: [{ path: "beds", kind: "directory" }],

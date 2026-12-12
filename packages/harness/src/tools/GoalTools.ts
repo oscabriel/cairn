@@ -41,6 +41,7 @@ import {
   toolArgumentsDecoder,
   toolParameters,
 } from "./SchemaParams.ts";
+import { modeAutoRuns } from "./ToolAction.ts";
 
 export const GOAL_TOOLS_EXTENSION = "cairn.goal-tools";
 
@@ -189,6 +190,7 @@ export const GoalCheckRequest = Schema.Struct({
   threadId: ThreadId,
   taskId: Schema.Int,
   criteria: Schema.Array(CriterionId),
+  commandsRun: Schema.Boolean,
 });
 
 export type GoalCheckRequest = typeof GoalCheckRequest.Type;
@@ -196,6 +198,7 @@ export type GoalCheckRequest = typeof GoalCheckRequest.Type;
 export const CriterionCheckStatus = Schema.Literals([
   "queued",
   "already_queued",
+  "command_asks",
   "user",
 ]);
 
@@ -387,7 +390,7 @@ export const GOAL_FOREIGN_FIELDS_TEXT = (
 export const GOAL_NO_CRITERIA_TEXT =
   "criteria: a goal needs at least one criterion. Nothing was proposed.";
 
-export const GOAL_CHECK_DESCRIPTION = `Check this project thread's goal: Cairn runs the outside judge of each criterion a model judge or a command decides, a command in the thread's folder or a model judge on its own model, and records its verdict on the goal panel. Each run leaves a verdict note in this conversation when it ends, saying whether the criterion is met and why; the note does not wake you. Check when you believe the work meets a criterion, not after every change. Criteria the user judges are not checked: ask the user to mark them on the goal panel.`;
+export const GOAL_CHECK_DESCRIPTION = `Check this project thread's goal: Cairn runs the outside judge of each criterion a model judge or a command decides, a command in the thread's folder or a model judge on its own model, and records its verdict on the goal panel. Each run leaves a verdict note in this conversation when it ends, saying whether the criterion is met and why; the note does not wake you. Check when you believe the work meets a criterion, not after every change. Criteria the user judges are not checked: ask the user to mark them on the goal panel. A command judge runs only in full access; in a mode where a command asks first it is not queued.`;
 
 export const GOAL_CHECK_NO_GOAL_TEXT = `This thread has no goal, so nothing was checked. Propose one with ${PROPOSE_GOAL_TOOL} first.`;
 
@@ -408,6 +411,7 @@ export const goalCheckText = (
 ): string => {
   const queued = checks.filter((check) => check.status === "queued");
   const pending = checks.filter((check) => check.status === "already_queued");
+  const asks = checks.filter((check) => check.status === "command_asks");
   const user = checks.filter((check) => check.status === "user");
 
   return [
@@ -424,6 +428,11 @@ export const goalCheckText = (
       ? []
       : [
           `Already being judged, so not queued again: ${idList(pending)}. Its verdict note is still to come.`,
+        ]),
+    ...(asks.length === 0
+      ? []
+      : [
+          `Judged by a command, which this thread's permission mode asks about before it runs, so not queued: ${idList(asks)}. A command judge runs only in full access. Tell the user.`,
         ]),
     ...(user.length === 0
       ? []
@@ -842,6 +851,7 @@ export const goalCheckTool = (
         threadId: caller.success,
         taskId: Number(api.taskId),
         criteria: decoded.success.criteria ?? [],
+        commandsRun: modeAutoRuns(binding.permissions.mode, "execute"),
       },
       context
     );

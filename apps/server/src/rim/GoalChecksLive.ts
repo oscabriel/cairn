@@ -2,6 +2,7 @@ import { Goal, QueueJudgeRun } from "@cairn/domain/aggregates/Goal";
 import type { BoundGoal, CriterionRecord } from "@cairn/domain/aggregates/Goal";
 import { JudgeRunId } from "@cairn/domain/Ids";
 import type { CriterionId } from "@cairn/domain/Ids";
+import type { CriterionSpec, Judge } from "@cairn/domain/Types";
 import {
   GoalCheckRefused,
   GoalChecks,
@@ -11,17 +12,36 @@ import type {
   CriterionCheck,
   GoalCheckRequest,
 } from "@cairn/harness/tools/GoalTools";
-import { Effect, Layer, Result } from "effect";
+import { DateTime, Duration, Effect, Layer, Result } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 
 export const judgeRunIdOf = (taskId: number, index: number): JudgeRunId =>
   JudgeRunId.make(`judge.${String(taskId)}.${String(index)}`);
 
-const isQueued = (goal: BoundGoal, criterionId: CriterionId): boolean =>
-  goal.judgeRuns.some(
-    (run) => run.criterionId === criterionId && run.status === "queued"
+export const JUDGE_RUN_GRACE = Duration.minutes(2);
+
+export const MODEL_JUDGE_RUN_LIMIT = Duration.minutes(5);
+
+const runLimitOf = (judge: Judge): Duration.Duration =>
+  judge._tag === "command"
+    ? Duration.seconds(judge.timeoutSec)
+    : MODEL_JUDGE_RUN_LIMIT;
+
+export const isStillQueued = (
+  goal: BoundGoal,
+  criterion: CriterionSpec,
+  now: DateTime.Utc
+): boolean => {
+  const expires = Duration.sum(runLimitOf(criterion.judge), JUDGE_RUN_GRACE);
+
+  return goal.judgeRuns.some(
+    (run) =>
+      run.criterionId === criterion.id &&
+      run.status === "queued" &&
+      DateTime.isLessThan(now, DateTime.addDuration(run.queuedAt, expires))
   );
+};
 
 export const selectedCriteria = (
   goal: BoundGoal,
@@ -74,7 +94,14 @@ export const GoalChecksLive = Layer.effect(
         return { criterion: spec, status: "user" } satisfies CriterionCheck;
       }
 
-      if (isQueued(goal, spec.id)) {
+      if (spec.judge._tag === "command" && !request.commandsRun) {
+        return {
+          criterion: spec,
+          status: "command_asks",
+        } satisfies CriterionCheck;
+      }
+
+      if (isStillQueued(goal, spec, yield* DateTime.now)) {
         return {
           criterion: spec,
           status: "already_queued",

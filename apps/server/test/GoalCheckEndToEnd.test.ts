@@ -5,7 +5,7 @@ import { BindGoal, Goal } from "@cairn/domain/aggregates/Goal";
 import { CriterionId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { GOAL_CHECK_TOOL } from "@cairn/domain/SubagentTools";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
-import type { CriterionSpec } from "@cairn/domain/Types";
+import type { CriterionSpec, PermissionMode } from "@cairn/domain/Types";
 import type {
   AssistantMessage,
   FauxResponseStep,
@@ -76,6 +76,12 @@ const CHECKED_TEXT = [
   "Judged by the user, so not queued: shown. Tell the user when it is ready to mark on the goal panel.",
 ].join("\n\n");
 
+const ASKS_TEXT = [
+  "No judge run was queued.",
+  "Judged by a command, which this thread's permission mode asks about before it runs, so not queued: green, red. A command judge runs only in full access. Tell the user.",
+  "Judged by the user, so not queued: shown. Tell the user when it is ready to mark on the goal panel.",
+].join("\n\n");
+
 class MessageRefused extends Schema.TaggedError<MessageRefused>()(
   "MessageRefused",
   { status: Schema.Finite }
@@ -125,7 +131,9 @@ const scripted = (requests: Array<ReadonlyArray<Message>>) =>
     return checking(context.messages);
   });
 
-const stagedThread = Effect.fnUntraced(function* () {
+const stagedThread = Effect.fnUntraced(function* (
+  mode: PermissionMode = "full-access"
+) {
   const dir = yield* tempDir("cairn-e2e-goal-check-");
   const root = path.join(dir, "project");
 
@@ -158,7 +166,7 @@ const stagedThread = Effect.fnUntraced(function* () {
               path: Option.none(),
             },
             modeCeiling: "full-access",
-            permissions: { mode: "full-access", allow: [] },
+            permissions: { mode, allow: [] },
             budget: NO_LIMIT_BUDGET,
           },
         },
@@ -273,6 +281,40 @@ describe("goal_check end to end", () => {
           greenNote: true,
           redNote: true,
           redTail: true,
+        });
+      }).pipe(Effect.scoped),
+    CHECK_LIMIT
+  );
+
+  it.live(
+    "queues no command judge where a command asks first, and says so",
+    () =>
+      Effect.gen(function* () {
+        const { brain, device } = yield* stagedThread("auto-accept-edits");
+        const requests: Array<ReadonlyArray<Message>> = [];
+
+        Option.map(brain.faux, (handle) => {
+          handle.setResponses(scripted(requests));
+        });
+        yield* ask(brain, device.token, "Check the goal.");
+
+        const told = yield* eventually(
+          "goal_check to answer the model",
+          Effect.sync(() => requests.flatMap(checkAnswers)),
+          (found) => found.length > 0
+        );
+        const runs = yield* brain.access.run(
+          Effect.gen(function* () {
+            const goals = yield* Goal;
+            const goal = yield* goals.get(THREAD);
+
+            return goal._tag === "Bound" ? goal.judgeRuns.length : -1;
+          })
+        );
+
+        expect({ told, runs }).toStrictEqual({
+          told: [{ text: ASKS_TEXT, isError: false }],
+          runs: 0,
         });
       }).pipe(Effect.scoped),
     CHECK_LIMIT

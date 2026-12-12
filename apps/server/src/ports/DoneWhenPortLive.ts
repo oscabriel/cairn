@@ -1,10 +1,12 @@
 import { Thread } from "@cairn/domain/aggregates/Thread";
-import type { ThreadId } from "@cairn/domain/Ids";
+import type { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { DoneWhenPort } from "@cairn/domain/Ports";
 import type { DoneWhenCheck, DoneWhenRequest } from "@cairn/domain/Ports";
 import { DisplayText } from "@cairn/domain/Types";
+import type { Permissions } from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import { sanitizedEnvironment } from "@cairn/harness/tools/CodingTools";
+import { modeAutoRuns } from "@cairn/harness/tools/ToolAction";
 import { Context, Duration, Effect, Layer, Option, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -15,6 +17,8 @@ import { ProjectRoots } from "./ProjectRoots.ts";
 export const DONE_WHEN_TIMEOUT = Duration.minutes(5);
 
 export const DONE_WHEN_DETAIL_CHARS = 2000;
+
+export const DONE_WHEN_FORCE_KILL_AFTER = Duration.seconds(5);
 
 export class DoneWhenCommands extends Context.Reference<
   (threadId: ThreadId) => Effect.Effect<Option.Option<string>>
@@ -35,6 +39,23 @@ export const tailOf = (text: string): Option.Option<DisplayText> => {
     : Option.some(DisplayText.make(trimmed.slice(-DONE_WHEN_DETAIL_CHARS)));
 };
 
+export const heldByMode = (
+  thread: Option.Option<{ readonly permissions: Permissions }>
+): Option.Option<DoneWhenCheck> =>
+  Option.exists(
+    thread,
+    (found) => !modeAutoRuns(found.permissions.mode, "execute")
+  )
+    ? Option.some({
+        status: "not_run",
+        detail: Option.some(
+          DisplayText.make(
+            "The subagent's permission mode asks before a command runs, so Cairn did not run the check."
+          )
+        ),
+      })
+    : Option.none();
+
 export const DoneWhenPortLive = Layer.effect(
   DoneWhenPort,
   Effect.gen(function* () {
@@ -45,8 +66,27 @@ export const DoneWhenPortLive = Layer.effect(
     const placements = yield* PeerPlacements;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
+    const threadOf = (threadId: ThreadId) =>
+      access
+        .run(
+          Effect.gen(function* () {
+            const view = yield* ThreadIndexView;
+
+            return yield* view.get(Thread.ref(threadId));
+          })
+        )
+        .pipe(
+          Effect.map(
+            Option.flatMap((state) =>
+              state._tag === "Thread" ? Option.some(state) : Option.none()
+            )
+          ),
+          Effect.orElseSucceed(() => Option.none())
+        );
+
     const cwdOf = Effect.fn("DoneWhenPort.cwdOf")(function* (
-      request: DoneWhenRequest
+      request: DoneWhenRequest,
+      thread: Option.Option<{ readonly projectId: ProjectId }>
     ) {
       const { workspace } = request;
 
@@ -54,17 +94,7 @@ export const DoneWhenPortLive = Layer.effect(
         return workspace.path;
       }
 
-      const thread = yield* access
-        .run(
-          Effect.gen(function* () {
-            const view = yield* ThreadIndexView;
-
-            return yield* view.get(Thread.ref(request.threadId));
-          })
-        )
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-
-      return Option.isSome(thread) && thread.value._tag === "Thread"
+      return Option.isSome(thread)
         ? yield* roots.lookup(thread.value.projectId)
         : Option.none<string>();
     });
@@ -79,6 +109,7 @@ export const DoneWhenPortLive = Layer.effect(
           env: sanitizedEnvironment(process.env),
           extendEnv: false,
           stdin: "ignore",
+          forceKillAfter: DONE_WHEN_FORCE_KILL_AFTER,
         })
       );
       const output = yield* handle.all.pipe(
@@ -112,7 +143,15 @@ export const DoneWhenPortLive = Layer.effect(
           return Option.none<DoneWhenCheck>();
         }
 
-        const cwd = yield* cwdOf(request);
+        const thread = yield* threadOf(request.threadId);
+
+        const held = heldByMode(thread);
+
+        if (Option.isSome(held)) {
+          return held;
+        }
+
+        const cwd = yield* cwdOf(request, thread);
 
         if (Option.isNone(cwd)) {
           return Option.some<DoneWhenCheck>({

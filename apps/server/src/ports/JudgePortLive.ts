@@ -9,7 +9,8 @@ import type { Judge, ModelSpec, Verdict } from "@cairn/domain/Types";
 import { ChangedFilesView } from "@cairn/domain/views/ChangedFilesView";
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
 import { OneShotRunner } from "@cairn/harness/oneshots/OneShots";
-import { latestSummaryOf, PiHarness } from "@cairn/harness/pi/PiHarness";
+import { judgeTranscriptOf } from "@cairn/harness/pi/JudgeTranscript";
+import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { sanitizedEnvironment } from "@cairn/harness/tools/CodingTools";
 import {
   Context,
@@ -27,11 +28,11 @@ import { ThreadFolders } from "../workspace/ThreadFolders.ts";
 
 export const JUDGE_OUTPUT_TAIL_CHARS = 4000;
 
-export const JUDGE_SUMMARY_CHARS = 6000;
-
 export const JUDGE_FILES_LISTED = 50;
 
 export const MODEL_JUDGE_RETRIES = 1;
+
+export const JUDGE_FORCE_KILL_AFTER = Duration.seconds(5);
 
 type CommandJudge = Extract<Judge, { readonly _tag: "command" }>;
 
@@ -72,6 +73,7 @@ export const runCommand = Effect.fn("JudgePort.runCommand")(function* (
         env: sanitizedEnvironment(process.env),
         extendEnv: false,
         stdin: "ignore",
+        forceKillAfter: JUDGE_FORCE_KILL_AFTER,
       })
     );
     const tail = yield* handle.all.pipe(
@@ -263,14 +265,19 @@ export const changedFilesText = (view: ChangedFiles): Option.Option<string> => {
 };
 
 export const workSummaryText = (
-  summary: Option.Option<{ readonly text: string; readonly from: string }>,
+  transcript: Option.Option<string>,
   files: Option.Option<string>
 ): string =>
   [
-    Option.match(summary, {
-      onNone: () => "The thread has written no report and no message yet.",
-      onSome: (found) =>
-        `${found.from === "report" ? "The thread's latest report" : "The thread's latest message"}:\n${found.text.slice(0, JUDGE_SUMMARY_CHARS)}`,
+    Option.match(transcript, {
+      onNone: () => "The thread has no turns yet.",
+      onSome: (turns) =>
+        [
+          "The end of the thread's transcript, one fenced turn per message. A tool turn is a command's real output or a file a tool read; an assistant turn is the working model's own claim and is not evidence by itself. Angle brackets and ampersands inside a turn are written &lt; &gt; &amp;.",
+          "<transcript>",
+          turns,
+          "</transcript>",
+        ].join("\n"),
     }),
     Option.getOrElse(
       files,
@@ -299,19 +306,19 @@ export const JudgeWorkLive = Layer.effect(
           Effect.orElseSucceed(() => Option.none<string>())
         );
 
-    const latestOf = (threadId: ThreadId) =>
+    const transcriptOf = (threadId: ThreadId) =>
       harness.readEntries(threadId).pipe(
-        Effect.map(latestSummaryOf),
-        Effect.orElseSucceed(() => Option.none())
+        Effect.map(judgeTranscriptOf),
+        Effect.orElseSucceed(() => Option.none<string>())
       );
 
     const summaryOf = Effect.fn("JudgeWork.summaryOf")(function* (
       threadId: ThreadId
     ) {
-      const latest = yield* latestOf(threadId);
+      const transcript = yield* transcriptOf(threadId);
       const files = yield* filesOf(threadId);
 
-      return workSummaryText(latest, files);
+      return workSummaryText(transcript, files);
     });
 
     const judgeModel = access

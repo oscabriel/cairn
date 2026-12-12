@@ -1137,35 +1137,6 @@ export const runOutcomeOf = (
   };
 };
 
-export const latestSummaryOf = (
-  entries: ReadonlyArray<EntryRecord>
-): Option.Option<SettlementSummary> => {
-  for (const entry of entries.toReversed()) {
-    const report = reportOf(entry);
-
-    if (Option.isSome(report)) {
-      return Option.some(
-        summaryOf(
-          reportText(report.value),
-          "report",
-          Option.some(report.value.status)
-        )
-      );
-    }
-
-    const text = Option.map(assistantOf(entry), textOf).pipe(
-      Option.map((found) => found.trim()),
-      Option.filter((found) => found.length > 0)
-    );
-
-    if (Option.isSome(text)) {
-      return Option.some(summaryOf(text.value, "last_message", Option.none()));
-    }
-  }
-
-  return Option.none();
-};
-
 type GenerationRecord = Awaited<ReturnType<Harness["getTask"]>>;
 
 export const failureOfTask = (

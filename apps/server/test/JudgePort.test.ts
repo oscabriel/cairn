@@ -177,6 +177,28 @@ describe("a command judge", () => {
   );
 
   it.live(
+    "ends a command that ignores the stop signal soon after its time limit",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-judge-stubborn-");
+        const { port } = yield* judgePort(Option.some(dir));
+        const verdict = yield* port.run(
+          requestFor(
+            commandJudge(["sh", "-c", "trap '' TERM; sleep 300"], 0, 1)
+          )
+        );
+
+        expect([verdict.ok, verdict.evidence.note]).toStrictEqual([
+          false,
+          Option.some(
+            "The command ran past its 1 second limit and was stopped."
+          ),
+        ]);
+      }),
+    COMMAND_LIMIT
+  );
+
+  it.live(
     "fails without running when the thread has no folder or the command cannot start",
     () =>
       Effect.gen(function* () {
@@ -328,20 +350,22 @@ describe("what a model judge reads", () => {
         turns: [],
       }),
       workSummaryText(
-        Option.some({
-          text: "Done: the notes list every change.",
-          from: "report",
-        }),
+        Option.some('<turn from="tool" tool="bash">\n3 passed\n</turn>'),
         files
       ),
       workSummaryText(Option.none(), Option.none()),
     ]).toStrictEqual([
       Option.none(),
       [
-        "The thread's latest report:\nDone: the notes list every change.",
+        [
+          "The end of the thread's transcript, one fenced turn per message. A tool turn is a command's real output or a file a tool read; an assistant turn is the working model's own claim and is not evidence by itself. Angle brackets and ampersands inside a turn are written &lt; &gt; &amp;.",
+          "<transcript>",
+          '<turn from="tool" tool="bash">\n3 passed\n</turn>',
+          "</transcript>",
+        ].join("\n"),
         "Files the thread's runs changed, from its checkpoints:\n- a.ts (+5 -1)\n- b.md (+5 -0)",
       ].join("\n\n"),
-      "The thread has written no report and no message yet.\n\nThe thread's checkpoints record no changed files.",
+      "The thread has no turns yet.\n\nThe thread's checkpoints record no changed files.",
     ]);
   });
 });

@@ -36,6 +36,7 @@ import { ThreadPanel } from "./features/thread/ThreadView.ts";
 import { Banner } from "./kit/Banner.ts";
 import { Button, buttonDefaults } from "./kit/Button.ts";
 import { TYPE, WEIGHT_STRONG } from "./kit/Classes.ts";
+import { DelayedStatus } from "./kit/DelayedStatus.ts";
 import {
   ConnectBrains,
   ForgetBrain,
@@ -492,7 +493,14 @@ const appView = (
           .class(
             "flex h-dvh items-center justify-center bg-surface-ground text-ink-3"
           )
-          .children("Opening Cairn"),
+          .children(
+            DelayedStatus(h, {
+              key: "app-opening",
+              props: { status: Option.some("opening") },
+              view: ({ shown }) =>
+                h.span.children(Option.isSome(shown) ? "Opening Cairn" : ""),
+            })
+          ),
         shellCache
       );
   }

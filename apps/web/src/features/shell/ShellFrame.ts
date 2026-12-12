@@ -28,6 +28,7 @@ import {
   WEIGHT_STRONG,
   classNames,
 } from "../../kit/Classes.ts";
+import { DelayedStatus } from "../../kit/DelayedStatus.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import { SCRIM_CLASS, Sheet } from "../../kit/Sheet.ts";
@@ -42,6 +43,7 @@ import {
 import { brainLayer } from "../../queries/BrainScope.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId, SaveClientSettings } from "../../queries/ClientCommands.ts";
+import { ConnectionState } from "../../queries/ConnectionSupervisor.ts";
 import {
   BrainLine,
   BrainSwitcherNoDeps,
@@ -648,43 +650,66 @@ const footerLink = <R = never>(
           .children(hint.value)
     );
 
+const shownConnectionState = Option.liftPredicate(Schema.is(ConnectionState));
+
+const connectionBanner = (
+  h: Html.H<ShellFrameMessage>,
+  line: BrainLine,
+  state: ConnectionState
+) =>
+  h.div
+    .attr("data-slot", "connection-mark")
+    .class("px-(--space-4) pt-(--space-2)")
+    .children(
+      Banner(h, {
+        tone: state === "offline" ? "failed" : "waiting",
+        mark: Option.some(state === "offline" ? "failed" : "busy"),
+        title: `${line.name}: ${connectionWord(state)}`,
+        detail: Option.map(line.problem, connectionProblemText),
+        actions: [
+          Button(
+            h,
+            {
+              ...buttonDefaults<ShellFrameMessage>(),
+              size: "small",
+              onPress: Option.some(
+                ShellFrameMessage.AskedReconnect({
+                  brainId: line.brainId,
+                })
+              ),
+            },
+            ["Reconnect"]
+          ),
+        ],
+      })
+    );
+
 const connectionMark = (
   h: Html.H<ShellFrameMessage>,
   brain: Option.Option<BrainLine>
 ) =>
-  Option.match(
-    Option.filter(brain, (line) => line.state !== "live"),
-    {
-      onNone: () => null,
-      onSome: (line) =>
-        h.div
-          .attr("data-slot", "connection-mark")
-          .class("px-(--space-4) pt-(--space-2)")
-          .children(
-            Banner(h, {
-              tone: line.state === "offline" ? "failed" : "waiting",
-              mark: Option.some(line.state === "offline" ? "failed" : "busy"),
-              title: `${line.name}: ${connectionWord(line.state)}`,
-              detail: Option.map(line.problem, connectionProblemText),
-              actions: [
-                Button(
-                  h,
-                  {
-                    ...buttonDefaults<ShellFrameMessage>(),
-                    size: "small",
-                    onPress: Option.some(
-                      ShellFrameMessage.AskedReconnect({
-                        brainId: line.brainId,
-                      })
-                    ),
-                  },
-                  ["Reconnect"]
-                ),
-              ],
-            })
-          ),
-    }
-  );
+  DelayedStatus(h, {
+    key: "connection-mark",
+    props: {
+      status: Option.map(
+        Option.filter(brain, (line) => line.state !== "live"),
+        (line) => line.state
+      ),
+    },
+    view: ({ shown }) =>
+      h.div.class("contents").children(
+        Option.match(
+          Option.all({
+            line: brain,
+            state: Option.flatMap(shown, shownConnectionState),
+          }),
+          {
+            onNone: () => [],
+            onSome: ({ line, state }) => connectionBanner(h, line, state),
+          }
+        )
+      ),
+  });
 
 export const WIDE_VIEWPORT = "(min-width: 48rem)";
 
@@ -983,9 +1008,14 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
           ? projectList
           : AsyncResult.match(h.queries.sidebar, {
               onInitial: () =>
-                h.p
-                  .class("px-2 text-ink-3", TYPE.small)
-                  .children("Loading projects"),
+                DelayedStatus(h, {
+                  key: "projects-loading",
+                  props: { status: Option.some("loading") },
+                  view: ({ shown }) =>
+                    h.p
+                      .class("px-2 text-ink-3", TYPE.small)
+                      .children(Option.isSome(shown) ? "Loading projects" : ""),
+                }),
               onFailure: () =>
                 h.p
                   .attr("role", "alert")
@@ -1101,6 +1131,10 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       Replaced: ({ threadId }: { readonly threadId: ThreadId }) =>
         ShellFrameMessage.Navigated({
           path: threadPath(props.brainId, threadId),
+        }),
+      LeftMissingThread: () =>
+        ShellFrameMessage.Navigated({
+          path: formatRoute(Route.BrainHome({ brainId: props.brainId })),
         }),
     };
 

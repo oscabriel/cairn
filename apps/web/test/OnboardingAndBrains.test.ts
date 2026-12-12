@@ -51,6 +51,7 @@ import {
   ShellFrameEvents,
   ShellFrameNoDeps,
 } from "../src/features/shell/ShellFrame.ts";
+import { DelayedStatus } from "../src/kit/DelayedStatus.ts";
 import { BrainClock } from "../src/queries/BrainClock.ts";
 import {
   BrowseFolders,
@@ -936,6 +937,12 @@ describe("several brains", () => {
         .expect(projectBubble("Garden"))
         .toBeAbsent()
         .expect(slot("connection-mark"))
+        .toBeAbsent()
+        .givenChild(DelayedStatus, "connection-mark", {
+          phase: "held",
+          shown: Option.none(),
+        })
+        .expect(slot("connection-mark"))
         .toHaveText(
           "Cellar: Reconnecting The brain cannot be reached.Reconnect"
         )
@@ -962,6 +969,12 @@ describe("the app across brains", () => {
         const s = yield* HtmlScene.make(App, {});
 
         s.expect(Locator.text("Opening Cairn"))
+          .toBeAbsent()
+          .givenChild(DelayedStatus, "app-opening", {
+            phase: "held",
+            shown: Option.none(),
+          })
+          .expect(Locator.text("Opening Cairn"))
           .toExist()
           .expectExact(LoadClient, ConnectBrains)
           .resolve(LoadClient, {

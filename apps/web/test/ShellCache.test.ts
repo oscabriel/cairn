@@ -51,6 +51,7 @@ import {
   ShellCacheOwner,
 } from "../src/features/shell/CachedShells.ts";
 import { ShellFrameNoDeps } from "../src/features/shell/ShellFrame.ts";
+import { DelayedStatus } from "../src/kit/DelayedStatus.ts";
 import { ConnectBrains, ForgetBrain } from "../src/queries/BrainCommands.ts";
 import { LoadClient, NavigateTo } from "../src/queries/ClientCommands.ts";
 import { BRAIN_A, BRAIN_B, viewOf } from "./Fixtures.ts";
@@ -391,7 +392,11 @@ describe("a reload with a cached shell", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ShellFrameNoDeps, shellProps(HOME));
 
-        s.expect(Locator.text("Loading projects"))
+        s.givenChild(DelayedStatus, "projects-loading", {
+          phase: "held",
+          shown: Option.none(),
+        })
+          .expect(Locator.text("Loading projects"))
           .toExist()
           .shared(CachedShells, [cachedOf(BRAIN_A, CACHED_SIDEBAR)])
           .expect(projectBubble("Garden"))
@@ -417,6 +422,10 @@ describe("a reload with a cached shell", () => {
       const s = yield* HtmlScene.make(ShellFrameNoDeps, shellProps(HOME));
 
       s.shared(CachedShells, [cachedOf(BRAIN_B, CACHED_SIDEBAR)])
+        .givenChild(DelayedStatus, "projects-loading", {
+          phase: "held",
+          shown: Option.none(),
+        })
         .expect(Locator.text("Loading projects"))
         .toExist()
         .expect(projectBubble("Garden"))

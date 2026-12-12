@@ -65,6 +65,7 @@ import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
 import {
   fakeBrainsLayer,
   holdReply,
+  jsonRoute,
   pairAll,
   serverOf,
   urlOf,
@@ -238,6 +239,16 @@ const asked: TranscriptWindow = {
 };
 
 const KEY: TranscriptKey = { brainId: BRAIN_A, threadId: THREAD };
+
+const servesHistory = (server: FakeServer) => {
+  server.routes.push(
+    jsonRoute(server, "GET", `/api/threads/${THREAD}/history`, () => ({
+      entriesOffset: 0,
+      activeEntries: 0,
+      items: [],
+    }))
+  );
+};
 
 const askedTranscript: TranscriptState = applyEvent(emptyTranscript(KEY), {
   _tag: "Snapshot",
@@ -527,6 +538,8 @@ describe("a page left open across a deploy", () => {
         );
         const health = yield* holdReply(attic, "GET", "/health");
 
+        servesHistory(attic);
+
         const redialed = yield* Effect.gen(function* () {
           yield* TranscriptQuery.changes(KEY).pipe(
             Stream.runDrain,
@@ -652,6 +665,7 @@ describe("a page left open across a deploy", () => {
         );
 
         answering(attic, { ...SAME_PROTOCOL, build: Option.some("build-new") });
+        servesHistory(attic);
 
         const healthAsks = () =>
           seen.filter((request) => request.path === "/health").length;

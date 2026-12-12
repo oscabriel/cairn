@@ -204,6 +204,11 @@ import type {
   SubagentChild,
   TimelineRow,
 } from "./TranscriptModel.ts";
+import {
+  isThreadMissing,
+  transcriptOpening,
+  transcriptUnopened,
+} from "./TranscriptOpening.ts";
 import type { ImageRef, ParsedEntry } from "./TranscriptParse.ts";
 import {
   attachmentPreviewButton,
@@ -250,6 +255,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ChangedSidePanel: { panel: ThreadPanel, maximised: Schema.Boolean },
   FailedSidePanel: { reason: Schema.String },
   OpenedThread: { threadId: ThreadId },
+  LeftMissingThread: {},
   OpenedUnseen: { lastVisitMs: Schema.Finite },
   FailedMarkUnread: { reason: Schema.String },
   Ticked: { nowMs: Schema.Finite },
@@ -307,6 +313,7 @@ export type ThreadViewMessage = typeof ThreadViewMessage.Type;
 
 export const ThreadViewEvents = UiSchema.TaggedEnum({
   OpenedThread: { threadId: ThreadId },
+  LeftMissingThread: {},
   ToggledPanel: { panel: ThreadPanel },
   Replaced: { threadId: ThreadId },
 });
@@ -2132,6 +2139,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       $.evolve({ error: Option.some(reason) }),
     OpenedThread: ($, { threadId }) =>
       $.emit(ThreadViewEvents.OpenedThread({ threadId })),
+    LeftMissingThread: ($) => $.emit(ThreadViewEvents.LeftMissingThread()),
     OpenedUnseen: ($, { lastVisitMs }) =>
       $.evolve({ lastVisitMs: Option.some(lastVisitMs) }),
     FailedMarkUnread: ($, { reason }) =>
@@ -2398,15 +2406,13 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     });
 
     const transcript = AsyncResult.match(h.queries.transcript, {
-      onInitial: () =>
-        h.p
-          .class("flex-1 px-(--space-4) py-(--space-6) text-ink-3")
-          .children("Opening the transcript"),
-      onFailure: () =>
-        h.p
-          .attr("role", "alert")
-          .class("flex-1 px-(--space-4) py-(--space-6) text-tone-failed")
-          .children("The transcript could not be opened."),
+      onInitial: () => transcriptOpening(h),
+      onFailure: (failure) =>
+        transcriptUnopened(
+          h,
+          isThreadMissing(failure),
+          ThreadViewMessage.LeftMissingThread()
+        ),
       onSuccess: ({ value }) =>
         transcriptBody(
           h,

@@ -20,7 +20,7 @@ import { Query } from "effect/ui";
 import { ThreadCache } from "../domain/ThreadCache.ts";
 import { BrainAccess } from "./BrainAccess.ts";
 import { BrainHttp } from "./BrainHttp.ts";
-import type { BrainTarget } from "./BrainHttp.ts";
+import type { BrainRequestFailed, BrainTarget } from "./BrainHttp.ts";
 import { ConnectionWake } from "./ConnectionSupervisor.ts";
 import { reloadIfStale } from "./PageBuild.ts";
 import {
@@ -76,7 +76,7 @@ export class TranscriptUnavailable extends Schema.TaggedError<TranscriptUnavaila
   {
     brainId: Schema.String,
     threadId: Schema.String,
-    reason: Schema.Literals(["unknown_brain", "not_live"]),
+    reason: Schema.Literals(["unknown_brain", "not_live", "thread_missing"]),
   }
 ) {}
 
@@ -143,12 +143,20 @@ interface Liveness {
   readonly probes: Queue.Dequeue<true>;
   readonly brainAnswers: Effect.Effect<boolean>;
   readonly dialsFailing: Effect.Effect<void>;
+  readonly threadMissing: Effect.Effect<boolean>;
 }
+
+export type DialingEnd = "refused" | "thread_missing";
+
+export const missingThreadOf = (failed: BrainRequestFailed): boolean =>
+  Option.contains(failed.status, 404) &&
+  Option.contains(failed.code, "not_found");
 
 const readFrames = Effect.fnUntraced(function* (
   socket: Socket.Socket,
   signals: Queue.Queue<TranscriptSignal>,
   failures: Ref.Ref<number>,
+  framed: Ref.Ref<boolean>,
   liveness: Liveness
 ) {
   const reader = yield* socket.reader;
@@ -168,6 +176,7 @@ const readFrames = Effect.fnUntraced(function* (
         at,
       }));
       yield* Ref.set(failures, 0);
+      yield* Ref.set(framed, true);
       yield* Queue.offerAll(
         signals,
         frames.map((data): TranscriptSignal => ({ _tag: "Frame", data }))
@@ -218,13 +227,14 @@ const pumpFrames = (
   socket: Socket.Socket,
   signals: Queue.Queue<TranscriptSignal>,
   liveness: Liveness
-) =>
+): Effect.Effect<DialingEnd> =>
   Effect.gen(function* () {
     const failures = yield* Ref.make(0);
 
     while (true) {
+      const framed = yield* Ref.make(false);
       const exit = yield* Effect.exit(
-        readFrames(socket, signals, failures, liveness).pipe(
+        readFrames(socket, signals, failures, framed, liveness).pipe(
           Effect.catchTag("TranscriptSocketSilent", (silent) =>
             Effect.succeed(silent.reason)
           )
@@ -242,7 +252,15 @@ const pumpFrames = (
           "TranscriptQuery: the brain refused this device; the transcript stops dialing"
         );
 
-        return;
+        return "refused";
+      }
+
+      if (!(yield* Ref.get(framed)) && (yield* liveness.threadMissing)) {
+        yield* Effect.logDebug(
+          "TranscriptQuery: the brain has no such thread; the transcript stops dialing"
+        );
+
+        return "thread_missing";
       }
 
       yield* Effect.logDebug(
@@ -438,6 +456,10 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
             ).pipe(Effect.provideContext(sockets));
 
             const probes = yield* Queue.sliding<true>(1);
+            const missing = yield* Deferred.make<
+              never,
+              TranscriptUnavailable
+            >();
 
             yield* Stream.runForEach(wake, () =>
               Queue.offer(probes, true)
@@ -454,7 +476,32 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
                     )
                   )
                 ),
-              })
+                threadMissing: http
+                  .fetchTranscriptHistory(target, key.threadId, {
+                    beforeOffset: Option.some(0),
+                    limit: Option.some(1),
+                    through: Option.none(),
+                  })
+                  .pipe(
+                    Effect.as(false),
+                    Effect.catchTag("BrainRequestFailed", (failed) =>
+                      Effect.succeed(missingThreadOf(failed))
+                    )
+                  ),
+              }).pipe(
+                Effect.flatMap((end) =>
+                  end === "thread_missing"
+                    ? Deferred.fail(
+                        missing,
+                        new TranscriptUnavailable({
+                          brainId: key.brainId,
+                          threadId: key.threadId,
+                          reason: "thread_missing",
+                        })
+                      )
+                    : Effect.void
+                )
+              )
             );
 
             const synced = yield* Ref.make(false);
@@ -508,7 +555,7 @@ export class TranscriptQuery extends Query.StreamService<TranscriptQuery>()(
                 ),
                 Stream.tap(note)
               )
-            );
+            ).pipe(Stream.interruptWhen(Deferred.await(missing)));
           })
         );
     })

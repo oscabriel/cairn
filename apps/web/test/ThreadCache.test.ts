@@ -814,6 +814,7 @@ describe("hovering a thread row", () => {
   it.effect("requests the thread's history once", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+        brainId: BRAIN,
         row: projectRow,
         activeThreadId: Option.some(THREAD),
       });
@@ -837,6 +838,7 @@ describe("hovering a thread row", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+          brainId: BRAIN,
           row: projectRow,
           activeThreadId: Option.some(THREAD),
         });
@@ -853,6 +855,7 @@ describe("hovering a thread row", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+          brainId: BRAIN,
           row: projectRow,
           activeThreadId: Option.some(THREAD),
         });

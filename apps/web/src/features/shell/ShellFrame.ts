@@ -929,7 +929,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       onSome: (row) =>
         ProjectThreadsNoDeps(h, {
           key: row.projectId,
-          props: { row, activeThreadId: activeThread },
+          props: { brainId: props.brainId, row, activeThreadId: activeThread },
           onEmit: {
             OpenedThread: ({ threadId }) =>
               ShellFrameMessage.Navigated({

@@ -6,65 +6,115 @@ import { Html } from "effect/ui/html";
 import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import { BRAIN_PROTOCOL_VERSION } from "../../queries/BrainWire.ts";
-import { ConnectionSupervisor } from "../../queries/ConnectionSupervisor.ts";
+import {
+  ConnectionSupervisor,
+  isLive,
+} from "../../queries/ConnectionSupervisor.ts";
 import type { BrainConnection } from "../../queries/ConnectionSupervisor.ts";
 import { PageBuild, servesThisPage } from "../../queries/PageBuild.ts";
 import type { PageBuildShape } from "../../queries/PageBuild.ts";
 
-export const ProtocolSkew = Schema.Struct({
+export const ProtocolSkew = Schema.TaggedStruct("ProtocolSkew", {
   name: Schema.String,
   brainProtocol: Schema.Int,
   pageProtocol: Schema.Int,
   reloadable: Schema.Boolean,
 });
 
-export type ProtocolSkew = typeof ProtocolSkew.Type;
+export const BuildSkew = Schema.TaggedStruct("BuildSkew", {
+  name: Schema.String,
+});
 
-export const protocolSkewOf = (
+export const BrainSkewNotice = Schema.Union([ProtocolSkew, BuildSkew]);
+
+export type BrainSkewNotice = typeof BrainSkewNotice.Type;
+
+const protocolSkewOf = (
   connection: BrainConnection,
   page: PageBuildShape
-): Option.Option<ProtocolSkew> =>
+): Option.Option<BrainSkewNotice> =>
   Option.flatMap(connection.descriptor, (descriptor) =>
     descriptor.protocolVersion === BRAIN_PROTOCOL_VERSION
       ? Option.none()
-      : Option.some({
-          name: descriptor.name,
-          brainProtocol: descriptor.protocolVersion,
-          pageProtocol: BRAIN_PROTOCOL_VERSION,
-          reloadable:
-            descriptor.protocolVersion > BRAIN_PROTOCOL_VERSION ||
-            servesThisPage(page, connection.target),
-        })
+      : Option.some(
+          ProtocolSkew.make({
+            name: descriptor.name,
+            brainProtocol: descriptor.protocolVersion,
+            pageProtocol: BRAIN_PROTOCOL_VERSION,
+            reloadable: servesThisPage(page, connection.target),
+          })
+        )
   );
 
-export const protocolSkewTitle = (skew: ProtocolSkew): string =>
-  skew.brainProtocol > skew.pageProtocol
+const buildSkewOf = (
+  connection: BrainConnection,
+  page: PageBuildShape
+): Option.Option<BrainSkewNotice> =>
+  isLive(connection) &&
+  servesThisPage(page, connection.target) &&
+  Option.isSome(page.build) &&
+  Option.isSome(connection.build) &&
+  page.build.value !== connection.build.value
+    ? Option.some(
+        BuildSkew.make({
+          name: Option.match(connection.descriptor, {
+            onNone: () => connection.entry.name,
+            onSome: (descriptor) => descriptor.name,
+          }),
+        })
+      )
+    : Option.none();
+
+export const brainSkewOf = (
+  connection: BrainConnection,
+  page: PageBuildShape
+): Option.Option<BrainSkewNotice> =>
+  Option.orElse(protocolSkewOf(connection, page), () =>
+    buildSkewOf(connection, page)
+  );
+
+export const brainSkewTitle = (skew: BrainSkewNotice): string => {
+  if (skew._tag === "BuildSkew") {
+    return `Cairn on ${skew.name} was updated after this page loaded.`;
+  }
+
+  return skew.brainProtocol > skew.pageProtocol
     ? `${skew.name} runs a newer Cairn than this page.`
     : `${skew.name} runs an older Cairn than this page.`;
+};
 
-export const protocolSkewDetail = (skew: ProtocolSkew): string => {
-  const versions = `The brain speaks protocol ${String(skew.brainProtocol)} and this page speaks ${String(skew.pageProtocol)}, so what this page shows or sends may be wrong.`;
+export const brainSkewDetail = (skew: BrainSkewNotice): string => {
+  if (skew._tag === "BuildSkew") {
+    return "Reload to load the page it serves now.";
+  }
+
+  const versions = `The brain speaks protocol ${String(skew.brainProtocol)} and this page speaks ${String(skew.pageProtocol)}, so this page does not connect to it.`;
 
   if (skew.reloadable) {
     return `${versions} Reload to load the page the brain serves.`;
   }
 
-  return `${versions} Update Cairn on that brain, then reconnect.`;
+  return skew.brainProtocol > skew.pageProtocol
+    ? `${versions} Update the Cairn that serves this page, then reload.`
+    : `${versions} Update Cairn on that brain, then reconnect.`;
 };
+
+const reloadableSkew = (skew: BrainSkewNotice): boolean =>
+  skew._tag === "BuildSkew" || skew.reloadable;
 
 export const BrainSkewProps = Schema.Struct({ brainId: BrainId });
 
 export type BrainSkewProps = typeof BrainSkewProps.Type;
 
 export const BrainSkewMessage = UiSchema.TaggedEnum({
-  ChangedSkew: { skew: Schema.Option(ProtocolSkew) },
+  ChangedSkew: { skew: Schema.Option(BrainSkewNotice) },
   PressedReload: {},
 });
 
 export type BrainSkewMessage = typeof BrainSkewMessage.Type;
 
 export const BrainSkewModel = Schema.Struct({
-  skew: Schema.Option(ProtocolSkew),
+  skew: Schema.Option(BrainSkewNotice),
 });
 
 export type BrainSkewModel = typeof BrainSkewModel.Type;
@@ -84,7 +134,7 @@ export const ReloadPage = Command.make(
 
 export const brainSkewChanges = (
   brainId: BrainId
-): Stream.Stream<Option.Option<ProtocolSkew>, never, ConnectionSupervisor> =>
+): Stream.Stream<Option.Option<BrainSkewNotice>, never, ConnectionSupervisor> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const supervisor = yield* ConnectionSupervisor;
@@ -94,10 +144,10 @@ export const brainSkewChanges = (
         Stream.map((connections) =>
           Option.flatMap(
             Option.fromUndefinedOr(connections.get(brainId)),
-            (connection) => protocolSkewOf(connection, page)
+            (connection) => brainSkewOf(connection, page)
           )
         ),
-        Stream.changesWith((left: Option.Option<ProtocolSkew>, right) =>
+        Stream.changesWith((left: Option.Option<BrainSkewNotice>, right) =>
           Equal.equals(left, right)
         )
       );
@@ -134,11 +184,11 @@ export const BrainSkew = Html.component({
           onNone: () => null,
           onSome: (skew) =>
             Banner(h, {
-              tone: "failed",
+              tone: skew._tag === "BuildSkew" ? "waiting" : "failed",
               mark: Option.none(),
-              title: protocolSkewTitle(skew),
-              detail: Option.some(protocolSkewDetail(skew)),
-              actions: skew.reloadable
+              title: brainSkewTitle(skew),
+              detail: Option.some(brainSkewDetail(skew)),
+              actions: reloadableSkew(skew)
                 ? [
                     Button(
                       h,

@@ -1,9 +1,9 @@
 import { couldNotStart } from "@cairn/domain/aggregates/Thread";
-import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { ProjectRow } from "@cairn/domain/views/ShellSidebarView";
-import { Clock, Effect, Match, Option, Schedule, Schema, Stream } from "effect";
+import { Duration, Effect, Match, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -29,6 +29,7 @@ import { Icon, ProviderMark, StatusGlyph } from "../../kit/Icons.ts";
 import { MENU_POSITIONER_CLASS, PlacedActionMenu } from "../../kit/Menu.ts";
 import type { Tone } from "../../kit/Tone.ts";
 import { TONE_TEXT } from "../../kit/Tone.ts";
+import { brainClockTicks } from "../../queries/BrainClock.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { CopyText } from "../../queries/ClientCommands.ts";
 import type { CommandFailure } from "../Describe.ts";
@@ -125,6 +126,7 @@ export const ProjectThreadsEvents = UiSchema.TaggedEnum({
 });
 
 export const ProjectThreadsProps = Schema.Struct({
+  brainId: BrainId,
   row: ProjectRow,
   activeThreadId: Schema.Option(ThreadId),
 });
@@ -191,12 +193,15 @@ const handleHeldOnThread = ProjectThreadsDef.update(
 
 export const ROW_CLOCK_INTERVAL_MS = 30_000;
 
-const rowClock = Subscription.make("clock", ROW_CLOCK_INTERVAL_MS, (millis) =>
-  Stream.fromEffectSchedule(
-    Clock.currentTimeMillis,
-    Schedule.spaced(millis)
-  ).pipe(Stream.map((nowMs) => ProjectThreadsMessage.Ticked({ nowMs })))
-);
+export const rowClockTicks = (brainId: BrainId, millis: number) =>
+  brainClockTicks(brainId, Duration.millis(millis)).pipe(
+    Stream.map((nowMs) => ProjectThreadsMessage.Ticked({ nowMs }))
+  );
+
+const rowClock = (brainId: BrainId) =>
+  Subscription.make("clock", ROW_CLOCK_INTERVAL_MS, (millis) =>
+    rowClockTicks(brainId, millis)
+  );
 
 type RowButton = ReturnType<Html.H<ProjectThreadsMessage>["button"]["attr"]>;
 
@@ -1099,7 +1104,7 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
       ),
     Failed: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
   },
-  subscriptions: () => [rowClock],
+  subscriptions: ($) => [rowClock($.props.brainId)],
   view: (h, model) => {
     const { row, activeThreadId } = h.props;
     const { awake, resting } = orderedManaged(row.managed);

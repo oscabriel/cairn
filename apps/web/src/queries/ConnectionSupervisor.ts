@@ -23,6 +23,7 @@ import type { BrainEntry } from "../domain/BrainCatalog.ts";
 import { BrainClock } from "./BrainClock.ts";
 import type { BrainRequestReason, BrainTarget } from "./BrainHttp.ts";
 import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
+import { BRAIN_PROTOCOL_VERSION } from "./BrainWire.ts";
 import type { AuthDescriptor, BrainHealth } from "./BrainWire.ts";
 import { BrainApiTransport, mountBrainUi } from "./CairnUi.ts";
 import type { BrainServices } from "./CairnUi.ts";
@@ -48,6 +49,7 @@ export const ConnectionProblem = Schema.Literals([
   "forbidden",
   "refused",
   "malformed",
+  "protocol_mismatch",
 ]);
 
 export type ConnectionProblem = typeof ConnectionProblem.Type;
@@ -58,6 +60,7 @@ export interface BrainConnection {
   readonly state: ConnectionState;
   readonly problem: Option.Option<ConnectionProblem>;
   readonly descriptor: Option.Option<AuthDescriptor>;
+  readonly build: Option.Option<string>;
   readonly services: Option.Option<Context.Context<BrainServices>>;
   readonly mount: number;
 }
@@ -205,7 +208,9 @@ const stateOfProblem = (problem: ConnectionProblem): ConnectionState =>
   isAuthProblem(problem) ? "unauthenticated" : "offline";
 
 const endsRecovery = (problem: ConnectionProblem): boolean =>
-  problem === "brain_mismatch" || problem === "no_network";
+  problem === "brain_mismatch" ||
+  problem === "no_network" ||
+  problem === "protocol_mismatch";
 
 const waitingState = (problem: ConnectionProblem): ConnectionState =>
   problem === "no_network" ? "offline" : "reconnecting";
@@ -214,7 +219,9 @@ const answers = (current: Connections, brainId: BrainId): boolean =>
   current.get(brainId)?.state === "live";
 
 const keepsServices = (problem: ConnectionProblem): boolean =>
-  !isAuthProblem(problem) && problem !== "brain_mismatch";
+  !isAuthProblem(problem) &&
+  problem !== "brain_mismatch" &&
+  problem !== "protocol_mismatch";
 
 const isRecoverable = (connection: BrainConnection): boolean =>
   (connection.state === "offline" || connection.state === "reconnecting") &&
@@ -230,6 +237,7 @@ type Probe =
       readonly _tag: "Failed";
       readonly problem: ConnectionProblem;
       readonly descriptor: Option.Option<AuthDescriptor>;
+      readonly health: Option.Option<BrainHealth>;
     };
 
 export const isLive = (connection: BrainConnection): boolean =>
@@ -388,6 +396,7 @@ export class ConnectionSupervisor extends Context.Service<
             _tag: "Failed",
             problem: "no_network",
             descriptor: Option.none(),
+            health: Option.none(),
           };
         }
 
@@ -409,6 +418,7 @@ export class ConnectionSupervisor extends Context.Service<
             _tag: "Failed",
             problem: yield* blame(target, problemOf(probed.failure)),
             descriptor: Option.none(),
+            health: Option.none(),
           };
         }
 
@@ -419,6 +429,7 @@ export class ConnectionSupervisor extends Context.Service<
             _tag: "Failed",
             problem: "brain_mismatch",
             descriptor: Option.some(descriptor),
+            health: Option.none(),
           };
         }
 
@@ -432,6 +443,7 @@ export class ConnectionSupervisor extends Context.Service<
             _tag: "Failed",
             problem: yield* blame(target, problemOf(whoami.failure)),
             descriptor: Option.some(descriptor),
+            health: Option.none(),
           };
         }
 
@@ -441,6 +453,18 @@ export class ConnectionSupervisor extends Context.Service<
             askedAtMs,
             answeredAtMs,
           });
+        }
+
+        if (
+          descriptor.protocolVersion !== BRAIN_PROTOCOL_VERSION ||
+          health.protocolVersion !== BRAIN_PROTOCOL_VERSION
+        ) {
+          return {
+            _tag: "Failed",
+            problem: "protocol_mismatch",
+            descriptor: Option.some(descriptor),
+            health: Option.some(health),
+          };
         }
 
         return { _tag: "Answered", descriptor, health };
@@ -479,6 +503,7 @@ export class ConnectionSupervisor extends Context.Service<
             ...base,
             state: "live",
             descriptor: Option.some(answer.descriptor),
+            build: answer.health.build,
           };
 
           if (stillMounted) {
@@ -534,6 +559,7 @@ export class ConnectionSupervisor extends Context.Service<
           state: opening,
           problem: Option.none(),
           descriptor: Option.none(),
+          build: Option.none(),
           services: Option.none(),
           mount: Option.match(before, {
             onNone: () => 0,
@@ -573,6 +599,7 @@ export class ConnectionSupervisor extends Context.Service<
           ...base,
           state: "live",
           descriptor: Option.some(answer.descriptor),
+          build: answer.health.build,
           services: Option.some(services),
           mount: generation,
         };
@@ -658,6 +685,7 @@ export class ConnectionSupervisor extends Context.Service<
                 state: "live",
                 problem: Option.none(),
                 descriptor: Option.some(answer.descriptor),
+                build: answer.health.build,
               });
 
               return;
@@ -666,6 +694,10 @@ export class ConnectionSupervisor extends Context.Service<
             yield* establish(entry.value, "reconnecting", true);
 
             return;
+          }
+
+          if (Option.isSome(answer.health)) {
+            yield* reloadIfStale(target, answer.health.value);
           }
 
           if (isAuthProblem(answer.problem)) {
@@ -730,6 +762,27 @@ export class ConnectionSupervisor extends Context.Service<
           }
         });
 
+      const heard = Effect.fnUntraced(function* (
+        brainId: BrainId,
+        health: BrainHealth
+      ) {
+        if (health.protocolVersion !== BRAIN_PROTOCOL_VERSION) {
+          yield* startRecovery(brainId, true);
+
+          return;
+        }
+
+        const current = yield* get(brainId);
+
+        if (
+          Option.isSome(current) &&
+          isLive(current.value) &&
+          !Equal.equals(current.value.build, health.build)
+        ) {
+          yield* publish({ ...current.value, build: health.build });
+        }
+      });
+
       const check = (connection: BrainConnection, woken: boolean) =>
         Effect.gen(function* () {
           const { brainId } = connection.entry;
@@ -742,6 +795,17 @@ export class ConnectionSupervisor extends Context.Service<
 
             if (whoami._tag === "Failure") {
               yield* handleFailure(brainId, whoami.failure);
+
+              return;
+            }
+
+            const health = yield* answeredInTime(
+              "fetchHealth",
+              http.fetchHealth(connection.target)
+            ).pipe(Effect.option);
+
+            if (Option.isSome(health)) {
+              yield* heard(brainId, health.value);
             }
 
             return;

@@ -1,6 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { TodoStatus } from "@cairn/domain/PlanTools";
-import { Clock, Option, Schedule, Schema, Stream } from "effect";
+import { Duration, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -8,6 +8,7 @@ import { Html } from "effect/ui/html";
 import { TYPE, WEIGHT_MEDIUM } from "../../kit/Classes.ts";
 import { StatusGlyph } from "../../kit/Icons.ts";
 import type { StatusMark } from "../../kit/Icons.ts";
+import { brainClockTicks } from "../../queries/BrainClock.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
 import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
@@ -109,12 +110,15 @@ const STEP_TEXT: Readonly<Record<TodoStatus, string>> = {
   completed: "text-ink-3",
 };
 
-const todoClock = Subscription.make("clock", TODO_CLOCK_MS, (millis) =>
-  Stream.fromEffectSchedule(
-    Clock.currentTimeMillis,
-    Schedule.spaced(millis)
-  ).pipe(Stream.map((nowMs) => TodoStepsMessage.Ticked({ nowMs })))
-);
+export const todoClockTicks = (brainId: BrainId, millis: number) =>
+  brainClockTicks(brainId, Duration.millis(millis)).pipe(
+    Stream.map((nowMs) => TodoStepsMessage.Ticked({ nowMs }))
+  );
+
+const todoClock = (brainId: BrainId) =>
+  Subscription.make("clock", TODO_CLOCK_MS, (millis) =>
+    todoClockTicks(brainId, millis)
+  );
 
 const stepRow = (
   h: Html.H<TodoStepsMessage>,
@@ -154,7 +158,7 @@ export const TodoStepsPanelNoDeps = TodoStepsDef.make({
     Option.exists(todoStepsOf($.queries.transcript), (list) =>
       list.steps.some(isTimedRunning)
     )
-      ? [todoClock]
+      ? [todoClock($.props.brainId)]
       : [],
   view: (h, model) =>
     h.div.class("contents").children(

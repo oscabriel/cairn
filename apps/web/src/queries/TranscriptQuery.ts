@@ -250,13 +250,17 @@ const pumpFrames = (
         exit
       );
       const failed = yield* Ref.updateAndGet(failures, (count) => count + 1);
+      const delay = redialDelay(failed - 1);
 
       yield* Effect.all(
         [
           failed >= BUILD_CHECK_AFTER_FAILURES
-            ? liveness.dialsFailing
+            ? Effect.timeoutOrElse(liveness.dialsFailing, {
+                duration: delay,
+                orElse: () => Effect.void,
+              })
             : Effect.void,
-          Effect.sleep(redialDelay(failed - 1)),
+          Effect.sleep(delay),
         ],
         { concurrency: 2, discard: true }
       );

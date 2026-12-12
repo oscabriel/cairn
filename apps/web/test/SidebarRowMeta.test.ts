@@ -162,7 +162,11 @@ const gardenRow: ProjectRow = {
   needsYou: false,
 };
 
-const props = { row: gardenRow, activeThreadId: Option.none<ThreadId>() };
+const props = {
+  brainId: BRAIN_A,
+  row: gardenRow,
+  activeThreadId: Option.none<ThreadId>(),
+};
 
 const rowFor = (threadId: ThreadId) =>
   Locator.and(

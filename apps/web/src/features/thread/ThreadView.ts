@@ -1393,11 +1393,17 @@ const lightboxFrom = (
   zoom: FIT_ZOOM,
 });
 
+export const threadClockTicks = (
+  brainId: BrainId,
+  interval: Duration.Duration
+) =>
+  brainClockTicks(brainId, interval).pipe(
+    Stream.map((nowMs) => ThreadViewMessage.Ticked({ nowMs }))
+  );
+
 const clockTicks = (brainId: BrainId, interval: Duration.Duration) =>
   Subscription.make("clock", Duration.toMillis(interval), (millis) =>
-    brainClockTicks(brainId, Duration.millis(millis)).pipe(
-      Stream.map((nowMs) => ThreadViewMessage.Ticked({ nowMs }))
-    )
+    threadClockTicks(brainId, Duration.millis(millis))
   );
 
 const isPrintable = (payload: { readonly key: string }) =>

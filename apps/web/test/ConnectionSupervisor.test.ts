@@ -6,6 +6,7 @@ import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 
 import { BrainCatalog } from "../src/domain/BrainCatalog.ts";
+import { BrainClock } from "../src/queries/BrainClock.ts";
 import {
   ConnectionSupervisor,
   ConnectionWake,
@@ -43,6 +44,7 @@ const supervised = <A, E>(
     const dials = yield* Queue.unbounded<Dial>();
     const wakes = yield* Queue.unbounded<true>();
     const layer = ConnectionSupervisor.layerNoDeps.pipe(
+      Layer.provideMerge(BrainClock.layerTest),
       Layer.provideMerge(fakeBrainsLayer([attic, studio], seen, dials, false)),
       Layer.provide(Layer.succeed(ConnectionWake, Stream.fromQueue(wakes)))
     );

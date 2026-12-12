@@ -230,6 +230,7 @@ describe("the project thread's row", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+          brainId: BRAIN_A,
           row: gardenRow,
           activeThreadId: Option.some(THREAD),
         });

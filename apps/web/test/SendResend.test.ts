@@ -36,6 +36,7 @@ import {
   SlowRequestsMessage,
 } from "../src/features/shell/SlowRequests.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
+import { BrainClock } from "../src/queries/BrainClock.ts";
 import { SubmitTurn } from "../src/queries/BrainCommands.ts";
 import type { SubmitFailed } from "../src/queries/BrainCommands.ts";
 import {
@@ -140,6 +141,7 @@ const sending = <A, E>(
     const layer = SubmitTurn.layer.pipe(
       Layer.provideMerge(BrainAccess.layer),
       Layer.provideMerge(ConnectionSupervisor.layerNoDeps),
+      Layer.provideMerge(BrainClock.layerTest),
       Layer.provideMerge(brainLayer),
       Layer.provide(Layer.succeed(ConnectionWake, Stream.fromQueue(wakes)))
     );

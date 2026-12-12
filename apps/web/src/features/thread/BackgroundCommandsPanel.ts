@@ -1,6 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { NonNegativeInt } from "@cairn/domain/Types";
-import { Clock, Option, Schedule, Schema, Stream } from "effect";
+import { Duration, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -16,6 +16,7 @@ import {
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import { StopBackgroundCommand } from "../../queries/BackgroundCommandCalls.ts";
+import { brainClockTicks } from "../../queries/BrainClock.ts";
 import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
@@ -169,12 +170,15 @@ const handleConfirmed = BackgroundCommandsDef.update("ConfirmedStop", ($) =>
   })
 );
 
-const commandClock = Subscription.make("clock", BACKGROUND_CLOCK_MS, (millis) =>
-  Stream.fromEffectSchedule(
-    Clock.currentTimeMillis,
-    Schedule.spaced(millis)
-  ).pipe(Stream.map((nowMs) => BackgroundCommandsMessage.Ticked({ nowMs })))
-);
+export const commandClockTicks = (brainId: BrainId, millis: number) =>
+  brainClockTicks(brainId, Duration.millis(millis)).pipe(
+    Stream.map((nowMs) => BackgroundCommandsMessage.Ticked({ nowMs }))
+  );
+
+const commandClock = (brainId: BrainId) =>
+  Subscription.make("clock", BACKGROUND_CLOCK_MS, (millis) =>
+    commandClockTicks(brainId, millis)
+  );
 
 const stopControl = (
   h: Html.H<BackgroundCommandsMessage>,
@@ -311,7 +315,7 @@ export const BackgroundCommandsPanelNoDeps = BackgroundCommandsDef.make({
   },
   subscriptions: ($) =>
     backgroundOf($.queries.transcript).some(isRunningCommand)
-      ? [commandClock]
+      ? [commandClock($.props.brainId)]
       : [],
   view: (h, model) => {
     const lines = backgroundOf(h.queries.transcript);

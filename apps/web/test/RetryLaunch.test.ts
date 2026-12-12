@@ -403,6 +403,7 @@ describe("the state of a thread that could not start", () => {
   it.effect("names a sidebar row that could not start", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+        brainId: BRAIN_A,
         row: projectRowOf(rowOf()),
         activeThreadId: Option.none(),
       });

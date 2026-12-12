@@ -153,6 +153,8 @@ const PROBLEM_TEXT: Readonly<Record<ConnectionProblem, string>> = {
     "The brain refuses this device or this page's address. Pair again, or add this page's origin to the brain's Allowed origins or CAIRN_ALLOWED_ORIGINS.",
   refused: "The brain refused the connection.",
   malformed: "The brain answered with something unexpected.",
+  protocol_mismatch:
+    "The brain runs another version of Cairn than this page, so this page does not connect to it.",
 };
 
 export const connectionProblemText = (problem: ConnectionProblem): string =>

@@ -51,6 +51,7 @@ import {
   ShellFrameEvents,
   ShellFrameNoDeps,
 } from "../src/features/shell/ShellFrame.ts";
+import { BrainClock } from "../src/queries/BrainClock.ts";
 import {
   BrowseFolders,
   CloneRepo,
@@ -1071,6 +1072,7 @@ const withFleet = <A, E>(
     const dials = yield* Queue.unbounded<Dial>();
     const layer = Layer.mergeAll(ProbeBrain.layer, PairBrain.layer).pipe(
       Layer.provideMerge(ConnectionSupervisor.layerNoDeps),
+      Layer.provideMerge(BrainClock.layerTest),
       Layer.provideMerge(
         fakeBrainsLayer(
           [servers.attic, servers.studio],

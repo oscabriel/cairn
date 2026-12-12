@@ -15,6 +15,7 @@ import type { Socket } from "effect/socket";
 import { BrainCatalog, brainUrlOf } from "../src/domain/BrainCatalog.ts";
 import type { BrainDraft, BrainUrl } from "../src/domain/BrainCatalog.ts";
 import { BrainHttp } from "../src/queries/BrainHttp.ts";
+import { BRAIN_PROTOCOL_VERSION } from "../src/queries/BrainWire.ts";
 import { SocketDialer } from "../src/queries/TicketWebSocket.ts";
 
 export const TICKET_EXPIRES_AT = 1_900_000_000_000;
@@ -160,7 +161,7 @@ const answer = (server: FakeServer, request: SeenRequest): Response => {
     return json(200, {
       brainId: server.servedBrainId,
       name: server.name,
-      protocolVersion: 3,
+      protocolVersion: BRAIN_PROTOCOL_VERSION,
       authMode: "device",
       authModes: ["device"],
       pairingEnabled: true,
@@ -174,7 +175,7 @@ const answer = (server: FakeServer, request: SeenRequest): Response => {
       brainId: server.servedBrainId,
       name: server.name,
       version: "0.0.0-test",
-      protocolVersion: 3,
+      protocolVersion: BRAIN_PROTOCOL_VERSION,
     });
   }
 

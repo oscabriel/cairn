@@ -513,6 +513,7 @@ describe("dragging a thread", () => {
   it.effect("makes each sidebar row draggable", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+        brainId: BRAIN_A,
         row: SIDEBAR.rows[0] ?? assert.fail("no project row"),
         activeThreadId: Option.none(),
       });
@@ -530,6 +531,7 @@ describe("dragging a thread", () => {
         type: "text/markdown",
       });
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+        brainId: BRAIN_A,
         row: SIDEBAR.rows[0] ?? assert.fail("no project row"),
         activeThreadId: Option.some(THREAD),
       });

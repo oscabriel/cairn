@@ -120,7 +120,11 @@ const gardenRow: ProjectRow = {
   needsYou: false,
 };
 
-const props = { row: gardenRow, activeThreadId: Option.none<ThreadId>() };
+const props = {
+  brainId: BRAIN_A,
+  row: gardenRow,
+  activeThreadId: Option.none<ThreadId>(),
+};
 
 const rowFor = (threadId: ThreadId) =>
   Locator.and(
@@ -284,6 +288,7 @@ describe("a thread row's menu", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+          brainId: BRAIN_A,
           row: gardenRow,
           activeThreadId: Option.some(SEEDLINGS),
         });
@@ -456,6 +461,7 @@ describe("moving through the rows with the keyboard", () => {
   it.effect("starts the tab stop on the open thread", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+        brainId: BRAIN_A,
         row: gardenRow,
         activeThreadId: Option.some(SEEDLINGS),
       });

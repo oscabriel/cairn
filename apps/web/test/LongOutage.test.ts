@@ -28,6 +28,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import type { BrainCatalog } from "../src/domain/BrainCatalog.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
+import { BrainClock } from "../src/queries/BrainClock.ts";
 import { brainLayer } from "../src/queries/BrainScope.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import {
@@ -316,6 +317,7 @@ const withBrain = <A, E>(
     const layer = TranscriptQuery.layer.pipe(
       Layer.provideMerge(BrainAccess.layer),
       Layer.provideMerge(ConnectionSupervisor.layerNoDeps),
+      Layer.provideMerge(BrainClock.layerTest),
       Layer.provideMerge(fakeBrainsLayer([attic], seen, dials, true)),
       Layer.provide(Layer.succeed(ConnectionWake, Stream.fromQueue(wakes))),
       Layer.provideMerge(TestHost.layer())

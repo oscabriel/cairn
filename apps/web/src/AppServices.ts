@@ -28,6 +28,7 @@ import {
 import { ThreadMemory } from "./features/thread/ThreadMemory.ts";
 import { StopBackgroundCommand } from "./queries/BackgroundCommandCalls.ts";
 import { BrainAccess } from "./queries/BrainAccess.ts";
+import { BrainClock } from "./queries/BrainClock.ts";
 import {
   BrowseFolders,
   ChangeQueuedMessage,
@@ -158,5 +159,6 @@ export const appServices = Layer.mergeAll(
   TerminalLayouts.layer
 ).pipe(
   Layer.provideMerge(BrainAccess.layer),
-  Layer.provideMerge(ConnectionSupervisor.layerNoDeps)
+  Layer.provideMerge(ConnectionSupervisor.layerNoDeps),
+  Layer.provideMerge(BrainClock.layer)
 );

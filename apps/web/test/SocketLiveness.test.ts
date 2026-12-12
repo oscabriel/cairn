@@ -15,6 +15,7 @@ import { Query } from "effect/ui";
 
 import type { BrainCatalog } from "../src/domain/BrainCatalog.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
+import { BrainClock } from "../src/queries/BrainClock.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import {
   ConnectionSupervisor,
@@ -253,6 +254,7 @@ const offlineDevice = <A, E>(
     const online = yield* Ref.make(false);
     const reports = yield* Queue.unbounded<boolean>();
     const layer = ConnectionSupervisor.layerNoDeps.pipe(
+      Layer.provideMerge(BrainClock.layerTest),
       Layer.provideMerge(fakeBrainsLayer([attic, local], seen, dials, false)),
       Layer.provide(Layer.succeed(ConnectionWake, Stream.never)),
       Layer.provide(

@@ -434,6 +434,7 @@ describe("the unread mark", () => {
   it.effect("draws on an unseen project thread's row with its word", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+        brainId: BRAIN_A,
         row: projectRow(unseenRow()),
         activeThreadId: Option.none(),
       });
@@ -445,6 +446,7 @@ describe("the unread mark", () => {
         .expect(Locator.text("Completed"))
         .toExist()
         .props({
+          brainId: BRAIN_A,
           row: projectRow(unseenRow({ unseen: false })),
           activeThreadId: Option.none(),
         })

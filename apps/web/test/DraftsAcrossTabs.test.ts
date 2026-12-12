@@ -31,6 +31,7 @@ import {
 } from "../src/features/thread/Composer.ts";
 import { AttachmentRefused } from "../src/features/thread/ImageFit.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
+import { BrainClock } from "../src/queries/BrainClock.ts";
 import {
   SubmitTurn,
   VerifyDraftAttachments,
@@ -608,6 +609,7 @@ describe("uploads across a drop and a reload", () => {
         const layer = AttachmentQueue.layerNoDeps.pipe(
           Layer.provideMerge(BrainAccess.layer),
           Layer.provideMerge(ConnectionSupervisor.layerNoDeps),
+          Layer.provideMerge(BrainClock.layerTest),
           Layer.provideMerge(fakeBrainsLayer([studio], seen, dials, true)),
           Layer.provide(Layer.succeed(ConnectionWake, Stream.never))
         );

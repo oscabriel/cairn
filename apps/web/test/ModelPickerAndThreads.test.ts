@@ -37,6 +37,7 @@ import {
   AT,
   brainSettings,
   GLM,
+  BRAIN_A,
   KIMI,
   OPUS,
   PROJECT,
@@ -547,6 +548,7 @@ describe("the project thread tree", () => {
         };
 
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+          brainId: BRAIN_A,
           row: project,
           activeThreadId: Option.some(root.threadId),
         });

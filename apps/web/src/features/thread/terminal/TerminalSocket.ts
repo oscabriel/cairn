@@ -1,4 +1,5 @@
 import type { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { TERMINAL_SNAPSHOT_FORMAT } from "@cairn/terminal/TerminalFrames";
 import {
   Cause,
   Clock,
@@ -26,12 +27,14 @@ import {
   socketUrlOf,
 } from "../../../queries/TicketWebSocket.ts";
 import { PROBE_WINDOW, redialDelay } from "../../../queries/TranscriptQuery.ts";
-import { TerminalRequests } from "./TerminalRequests.ts";
 import {
   decodeServerFrame,
   encodeClientFrame,
   endText,
   inputFrames,
+  replyFrames,
+  runFrame,
+  snapshotBytes,
   TERMINAL_SOCKET_CLOSE,
 } from "./TerminalWire.ts";
 import type { TerminalEnd, TerminalSize } from "./TerminalWire.ts";
@@ -43,7 +46,8 @@ export const TERMINAL_SILENCE_LIMIT = Duration.seconds(35);
 export const OPEN_ATTEMPTS = 3;
 
 export const TerminalReport = UiSchema.TaggedEnum({
-  Attached: {},
+  Attached: { sessionId: Schema.Option(Schema.String) },
+  Ran: {},
   Ended: { text: Schema.String },
   Failed: { text: Schema.String },
   Selected: { text: Schema.String },
@@ -51,13 +55,21 @@ export const TerminalReport = UiSchema.TaggedEnum({
 
 export type TerminalReport = typeof TerminalReport.Type;
 
+export interface TerminalAttach {
+  readonly snapshot: Option.Option<Uint8Array>;
+  readonly scrollback: string;
+  readonly grid: TerminalSize;
+}
+
 export interface TerminalScreen {
-  readonly size: Effect.Effect<TerminalSize>;
-  readonly reset: (scrollback: string) => Effect.Effect<void>;
+  readonly size: Effect.Effect<Option.Option<TerminalSize>>;
+  readonly reset: (attach: TerminalAttach) => Effect.Effect<boolean>;
   readonly write: (data: string) => Effect.Effect<void>;
+  readonly grid: (size: TerminalSize) => Effect.Effect<void>;
   readonly notice: (text: string) => Effect.Effect<void>;
   readonly input: Stream.Stream<string>;
-  readonly resized: Stream.Stream<TerminalSize>;
+  readonly replies: Stream.Stream<string>;
+  readonly resized: Stream.Stream<Option.Option<TerminalSize>>;
   readonly focused: Stream.Stream<unknown>;
 }
 
@@ -67,25 +79,41 @@ export interface TerminalKey {
   readonly terminalId: number;
 }
 
+export const terminalPathOf = (target: BrainTarget, key: TerminalKey): string =>
+  `${target.baseUrl}/api/threads/${encodeURIComponent(key.threadId)}/terminals/${String(key.terminalId)}`;
+
 export const terminalUrlOf = (
   target: BrainTarget,
   key: TerminalKey,
-  size: TerminalSize
+  size: Option.Option<TerminalSize>,
+  fresh: boolean,
+  snapshots: boolean
 ): string => {
-  const url = new URL(
-    socketUrlOf(
-      `${target.baseUrl}/api/threads/${encodeURIComponent(key.threadId)}/terminals/${String(key.terminalId)}`
-    )
-  );
+  const url = new URL(socketUrlOf(terminalPathOf(target, key)));
 
-  url.searchParams.set("cols", String(size.cols));
-  url.searchParams.set("rows", String(size.rows));
+  if (Option.isSome(size)) {
+    url.searchParams.set("cols", String(size.value.cols));
+    url.searchParams.set("rows", String(size.value.rows));
+  }
+
+  if (snapshots && !fresh) {
+    url.searchParams.set("snapshot", TERMINAL_SNAPSHOT_FORMAT);
+  }
+
+  if (fresh) {
+    url.searchParams.set("fresh", "1");
+  }
 
   return url.toString();
 };
 
 class TerminalSocketSilent extends Schema.TaggedError<TerminalSocketSilent>()(
   "TerminalSocketSilent",
+  {}
+) {}
+
+class SnapshotRefused extends Schema.TaggedError<SnapshotRefused>()(
+  "SnapshotRefused",
   {}
 ) {}
 
@@ -114,7 +142,9 @@ const outcomeOfFailure = (cause: Cause.Cause<unknown>): Outcome => {
   return Option.contains(code, TERMINAL_SOCKET_CLOSE.lagging) ||
     Option.exists(
       Cause.findErrorOption(cause),
-      Predicate.isTagged("TerminalSocketSilent")
+      (failure) =>
+        Predicate.isTagged(failure, "TerminalSocketSilent") ||
+        Predicate.isTagged(failure, "SnapshotRefused")
     )
     ? { _tag: "Redial", at: "once" }
     : { _tag: "Redial", at: "backoff" };
@@ -129,11 +159,15 @@ interface Connection {
   readonly outbox: Queue.Queue<string>;
   readonly probes: Queue.Dequeue<true>;
   readonly attaches: Ref.Ref<number>;
+  readonly fresh: Ref.Ref<boolean>;
+  readonly snapshots: Ref.Ref<boolean>;
+  readonly run: Ref.Ref<Option.Option<string>>;
   readonly reports: Queue.Queue<TerminalReport, Cause.Done>;
 }
 
 const connectOnce = Effect.fnUntraced(function* (connection: Connection) {
-  const { attaches, outbox, probes, reports, screen, socket } = connection;
+  const { attaches, fresh, outbox, probes, reports, run, screen, socket } =
+    connection;
   const reader = yield* socket.reader;
   const writer = yield* socket.writer;
   const heard = yield* Ref.make({
@@ -149,9 +183,35 @@ const connectOnce = Effect.fnUntraced(function* (connection: Connection) {
         Match.valueTags(frame, {
           Attached: (attach) =>
             Effect.gen(function* () {
-              yield* screen.reset(attach.scrollback);
+              const restored = yield* screen.reset({
+                snapshot: snapshotBytes(attach.snapshot),
+                scrollback: attach.scrollback,
+                grid: { cols: attach.cols, rows: attach.rows },
+              });
+              if (
+                !restored &&
+                attach.snapshot !== undefined &&
+                attach.scrollback === "" &&
+                (yield* Ref.getAndSet(connection.snapshots, false))
+              ) {
+                return yield* new SnapshotRefused();
+              }
+
               yield* Ref.update(attaches, (count) => count + 1);
-              yield* Queue.offer(reports, TerminalReport.Attached());
+              yield* Ref.set(fresh, false);
+              yield* Queue.offer(
+                reports,
+                TerminalReport.Attached({
+                  sessionId: Option.fromUndefinedOr(attach.sessionId),
+                })
+              );
+
+              const pending = yield* Ref.getAndSet(run, Option.none());
+
+              if (Option.isSome(pending)) {
+                yield* writer.write(pending.value);
+                yield* Queue.offer(reports, TerminalReport.Ran());
+              }
 
               return Option.none<TerminalEnd>();
             }),
@@ -162,6 +222,11 @@ const connectOnce = Effect.fnUntraced(function* (connection: Connection) {
 
               return Option.none<TerminalEnd>();
             }),
+          Grid: (grid) =>
+            Effect.as(
+              screen.grid({ cols: grid.cols, rows: grid.rows }),
+              Option.none<TerminalEnd>()
+            ),
           Heartbeat: () => Effect.succeedNone,
           Exited: (end) => Effect.succeedSome<TerminalEnd>(end),
           Closed: (end) => Effect.succeedSome<TerminalEnd>(end),
@@ -238,8 +303,12 @@ const connectOnce = Effect.fnUntraced(function* (connection: Connection) {
   return yield* Effect.raceAllFirst([read, send, acknowledge, watch, probe]);
 }, Effect.scoped);
 
-const resizeFrame = (size: TerminalSize): string =>
-  encodeClientFrame({ _tag: "Resize", cols: size.cols, rows: size.rows });
+const resizeFrame = (size: Option.Option<TerminalSize>): string =>
+  encodeClientFrame(
+    Option.isSome(size)
+      ? { _tag: "Resize", cols: size.value.cols, rows: size.value.rows }
+      : { _tag: "Hidden" }
+  );
 
 const UNAVAILABLE_TEXT =
   "The brain is not reachable, so the terminal could not be opened.";
@@ -249,18 +318,20 @@ const REFUSED_TEXT =
 
 const REVOKED_TEXT = "The brain no longer admits this device to the terminal.";
 
+const RUN_REFUSED_TEXT =
+  "The command was not run. The connection may have dropped or the terminal may already be open. Choose Start again to check the shell, then run the command in a new tab.";
+
+const RUN_TOO_LONG_TEXT =
+  "The command was not run, because it is too long to send to a terminal.";
+
 export const terminalSession = (
   key: TerminalKey,
-  screen: TerminalScreen
-): Stream.Stream<
-  TerminalReport,
-  never,
-  BrainAccess | BrainHttp | TerminalRequests
-> =>
+  screen: TerminalScreen,
+  command: Option.Option<string>
+): Stream.Stream<TerminalReport, never, BrainAccess | BrainHttp> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const access = yield* BrainAccess;
-      const requests = yield* TerminalRequests;
       const wake = yield* ConnectionWake;
       const outer = yield* Effect.context<BrainHttp>();
       const reports = yield* Queue.unbounded<TerminalReport, Cause.Done>();
@@ -274,7 +345,18 @@ export const terminalSession = (
         return Stream.fromQueue(reports);
       }
 
+      const pending = Option.map(command, runFrame);
+
+      if (Option.exists(pending, Option.isNone)) {
+        yield* finish(TerminalReport.Failed({ text: RUN_TOO_LONG_TEXT }));
+
+        return Stream.fromQueue(reports);
+      }
+
       const target = reached.value;
+      const run = yield* Ref.make(Option.flatten(pending));
+      const fresh = yield* Ref.make(Option.isSome(command));
+      const snapshots = yield* Ref.make(true);
       const outbox = yield* Queue.unbounded<string>();
       const probes = yield* Queue.sliding<true>(1);
       const attaches = yield* Ref.make(0);
@@ -282,17 +364,25 @@ export const terminalSession = (
         TicketWebSocket(target, (failed) => access.report(key.brainId, failed))
       ).pipe(Effect.provideContext(outer));
       const socket = yield* Socket.makeWebSocket(
-        Effect.map(screen.size, (size) => terminalUrlOf(target, key, size))
+        Effect.gen(function* () {
+          return terminalUrlOf(
+            target,
+            key,
+            yield* screen.size,
+            yield* Ref.get(fresh),
+            yield* Ref.get(snapshots)
+          );
+        })
       ).pipe(Effect.provideContext(sockets));
 
-      const queueInput = (data: string) =>
-        Queue.offerAll(outbox, inputFrames(data));
-
-      yield* Effect.forkScoped(Stream.runForEach(screen.input, queueInput));
       yield* Effect.forkScoped(
-        Stream.runForEach(
-          requests.typed(key.threadId, key.terminalId),
-          queueInput
+        Stream.runForEach(screen.input, (data) =>
+          Queue.offerAll(outbox, inputFrames(data))
+        )
+      );
+      yield* Effect.forkScoped(
+        Stream.runForEach(screen.replies, (data) =>
+          Queue.offerAll(outbox, replyFrames(data))
         )
       );
       yield* Effect.forkScoped(
@@ -311,13 +401,23 @@ export const terminalSession = (
         Stream.runForEach(wake, () => Queue.offer(probes, true))
       );
 
-      const run = Effect.gen(function* () {
+      const dial = Effect.gen(function* () {
         let failures = 0;
 
         while (true) {
           const attachesBefore = yield* Ref.get(attaches);
           const exit = yield* Effect.exit(
-            connectOnce({ socket, screen, outbox, probes, attaches, reports })
+            connectOnce({
+              socket,
+              screen,
+              outbox,
+              probes,
+              attaches,
+              fresh,
+              snapshots,
+              run,
+              reports,
+            })
           );
           const attachesAfter = yield* Ref.get(attaches);
           const outcome: Outcome = Exit.isSuccess(exit)
@@ -339,7 +439,11 @@ export const terminalSession = (
           failures = attachesAfter > attachesBefore ? 1 : failures + 1;
 
           if (attachesAfter === 0 && failures >= OPEN_ATTEMPTS) {
-            return yield* finish(TerminalReport.Failed({ text: REFUSED_TEXT }));
+            return yield* finish(
+              TerminalReport.Failed({
+                text: Option.isSome(command) ? RUN_REFUSED_TEXT : REFUSED_TEXT,
+              })
+            );
           }
 
           if (outcome.at === "backoff") {
@@ -348,7 +452,7 @@ export const terminalSession = (
         }
       });
 
-      yield* Effect.forkScoped(run);
+      yield* Effect.forkScoped(dial);
 
       return Stream.fromQueue(reports);
     })

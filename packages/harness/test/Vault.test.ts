@@ -95,6 +95,7 @@ describe("CredentialVault.layerFile", () => {
       });
       yield* vault.setDevice(DeviceId.make("dev_phone"), {
         tokenDigest: Redacted.make("digest-of-device-token"),
+        keyThumbprint: Option.some("device-key-thumbprint"),
         push: Option.some({
           endpoint: Redacted.make("https://push.example/abc"),
           auth: Redacted.make("push-auth-secret"),
@@ -157,6 +158,10 @@ describe("CredentialVault.layerFile", () => {
           "https://push.example/abc"
         );
         assert.strictEqual(device.value.push.value.p256dh, "BPublicKey");
+        assert.deepStrictEqual(
+          device.value.keyThumbprint,
+          Option.some("device-key-thumbprint")
+        );
       } else {
         assert.fail("the device push subscription was not reloaded");
       }
@@ -499,6 +504,51 @@ describe("CredentialVault.layerMemory", () => {
       assert.strictEqual(failed, "refresh refused");
       assert.strictEqual(keyOf(yield* vault.provider(id)), SECRET_KEY);
     }).pipe(Effect.provide(CredentialVault.layerMemory))
+  );
+
+  it.effect(
+    "changes a stored device in place, keeping its key binding, and leaves an unknown device absent",
+    () =>
+      Effect.gen(function* () {
+        const vault = yield* CredentialVault;
+        const id = DeviceId.make("dev_bound");
+
+        yield* vault.setDevice(id, {
+          tokenDigest: Redacted.make("digest"),
+          keyThumbprint: Option.some("thumbprint"),
+          push: Option.none(),
+        });
+
+        const changed = yield* vault.modifyDevice(id, (device) => ({
+          ...device,
+          push: Option.some({
+            endpoint: Redacted.make("https://push.example/xyz"),
+            auth: Redacted.make("auth"),
+            p256dh: "BKey",
+          }),
+        }));
+        const unknown = yield* vault.modifyDevice(
+          DeviceId.make("dev_unknown"),
+          (device) => device
+        );
+        const stored = yield* vault.device(id);
+
+        assert.deepStrictEqual(
+          Option.map(changed, (device) => [
+            device.keyThumbprint,
+            Option.isSome(device.push),
+          ]),
+          Option.some([Option.some("thumbprint"), true])
+        );
+        assert.deepStrictEqual(
+          Option.flatMap(stored, (device) => device.keyThumbprint),
+          Option.some("thumbprint")
+        );
+        assert.isTrue(Option.isNone(unknown));
+        assert.isTrue(
+          Option.isNone(yield* vault.device(DeviceId.make("dev_unknown")))
+        );
+      }).pipe(Effect.provide(CredentialVault.layerMemory))
   );
 });
 

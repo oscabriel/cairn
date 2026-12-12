@@ -474,6 +474,8 @@ describe(ClientSettings, () => {
       sidebarHidden: false,
       thinkingByModel: {},
       keyBindings: {},
+      terminalFontFamily: "",
+      terminalFontSize: 13,
     });
 
     assert.isFalse(root.classList.contains("dark"));

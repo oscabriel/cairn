@@ -13,6 +13,7 @@ import { Navigation } from "./domain/Navigation.ts";
 import { PushRegistrar } from "./domain/PushRegistrar.ts";
 import { parseRoute } from "./domain/Route.ts";
 import { BrainHttp } from "./queries/BrainHttp.ts";
+import { layerBrowserDeviceKeys } from "./queries/DeviceKeys.ts";
 
 class MountPointMissing extends Schema.TaggedError<MountPointMissing>()(
   "MountPointMissing",
@@ -25,7 +26,7 @@ const platform = Layer.mergeAll(
   BrainCatalog.layer,
   ClientSettings.layer,
   DraftStore.layer,
-  BrainHttp.layer,
+  BrainHttp.layer.pipe(Layer.provide(layerBrowserDeviceKeys)),
   Navigation.layerBrowser,
   PushRegistrar.layerBrowser,
   SecureRandom.layerWebCrypto,

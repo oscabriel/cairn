@@ -1,6 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { Effect, Option, Queue, Schema, Stream } from "effect";
-import { Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import {
@@ -20,22 +20,21 @@ import {
   keepDrawer,
   recallDrawer,
 } from "./TerminalLayouts.ts";
+import { GhosttyTerminal } from "./TerminalMount.ts";
 import {
+  CloseTerminal,
   RequestTerminal,
   TerminalRequest,
   TerminalRequests,
-  TypeInTerminal,
 } from "./TerminalRequests.ts";
 import { TerminalReport } from "./TerminalSocket.ts";
 import {
   MAX_TERMINALS_PER_THREAD,
-  runInput,
   selectionText,
   terminalLabel,
   TerminalNumber,
   terminalQuote,
 } from "./TerminalWire.ts";
-import { XtermTerminal } from "./XtermMount.ts";
 
 export const TerminalTabState = Schema.Literals(["live", "ended", "failed"]);
 
@@ -46,6 +45,8 @@ export const TerminalTab = Schema.Struct({
   generation: Schema.Int,
   state: TerminalTabState,
   note: Schema.String,
+  run: Schema.Option(Schema.String),
+  sessionId: Schema.Option(Schema.String),
 });
 
 export type TerminalTab = typeof TerminalTab.Type;
@@ -73,6 +74,7 @@ export const TerminalDrawerModel = Schema.Struct({
   active: Schema.Option(TerminalNumber),
   height: Schema.Finite,
   selection: Schema.Option(TerminalSelection),
+  notice: Schema.Option(Schema.String),
 });
 
 export type TerminalDrawerModel = typeof TerminalDrawerModel.Type;
@@ -84,6 +86,7 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   ClickedNew: {},
   ClickedTab: { id: TerminalNumber },
   ClickedCloseTab: { id: TerminalNumber },
+  FailedClose: { id: TerminalNumber },
   ClickedHide: {},
   ClickedRestart: { id: TerminalNumber },
   ClickedAddToChat: {},
@@ -97,11 +100,19 @@ export const DRAWER_SLOT = "terminal-drawer";
 
 export const RESIZE_STEP = 32;
 
+export const ALL_TERMINALS_BUSY_TEXT =
+  "All eight terminals are in use, so the command was not run. Close one and run it again.";
+
+export const closeFailedText = (id: number): string =>
+  `${terminalLabel(id)}'s shell could not be ended. It ends by itself after 30 minutes with no device attached.`;
+
 const freshTab = (id: number): TerminalTab => ({
   id,
   generation: 0,
   state: "live",
   note: "",
+  run: Option.none(),
+  sessionId: Option.none(),
 });
 
 export const initialDrawer: TerminalDrawerModel = {
@@ -112,6 +123,7 @@ export const initialDrawer: TerminalDrawerModel = {
   active: Option.none(),
   height: CLOSED_DRAWER.height,
   selection: Option.none(),
+  notice: Option.none(),
 };
 
 export const layoutOf = (model: TerminalDrawerModel): DrawerLayout => ({
@@ -161,6 +173,7 @@ export const withNewTab = (model: TerminalDrawerModel): TerminalDrawerModel =>
       openedThisVisit: true,
       tabs: [...model.tabs, freshTab(id)],
       active: Option.some(id),
+      notice: Option.none(),
     }),
   });
 
@@ -210,37 +223,31 @@ const restartedTab = (
           generation: tab.generation + 1,
           state: "live" as const,
           note: "",
+          run: Option.none(),
+          sessionId: Option.none(),
         }
       : tab
   ),
   active: Option.some(id),
 });
 
-const activeTabOf = (model: TerminalDrawerModel): Option.Option<TerminalTab> =>
-  Option.flatMap(model.active, (id) =>
-    Option.fromUndefinedOr(model.tabs.find((tab) => tab.id === id))
-  );
+export const withRunTab = (
+  model: TerminalDrawerModel,
+  command: string
+): TerminalDrawerModel => {
+  const opened = { ...model, open: true, openedThisVisit: true };
 
-export const runTarget = (
-  model: TerminalDrawerModel
-): readonly [TerminalDrawerModel, Option.Option<number>] => {
-  const opened = openedDrawer(model);
-  const active = activeTabOf(opened);
-
-  if (Option.exists(active, (tab) => tab.state === "live")) {
-    return [opened, Option.map(active, (tab) => tab.id)];
-  }
-
-  const added = withNewTab(opened);
-
-  if (added.tabs.length > opened.tabs.length) {
-    return [added, added.active];
-  }
-
-  return Option.match(active, {
-    onNone: () => [opened, Option.none()] as const,
-    onSome: (tab) =>
-      [restartedTab(opened, tab.id), Option.some(tab.id)] as const,
+  return Option.match(freeIdOf(opened), {
+    onNone: () => ({
+      ...opened,
+      notice: Option.some(ALL_TERMINALS_BUSY_TEXT),
+    }),
+    onSome: (id) => ({
+      ...opened,
+      tabs: [...opened.tabs, { ...freshTab(id), run: Option.some(command) }],
+      active: Option.some(id),
+      notice: Option.none(),
+    }),
   });
 };
 
@@ -250,7 +257,18 @@ const reportedTab = (
   report: TerminalReport
 ): TerminalDrawerModel =>
   TerminalReport.match(report, {
-    Attached: () => model,
+    Attached: ({ sessionId }) => ({
+      ...model,
+      tabs: model.tabs.map((tab) =>
+        tab.id === id ? { ...tab, sessionId } : tab
+      ),
+    }),
+    Ran: () => ({
+      ...model,
+      tabs: model.tabs.map((tab) =>
+        tab.id === id ? { ...tab, run: Option.none() } : tab
+      ),
+    }),
     Selected: ({ text }) => ({
       ...model,
       selection:
@@ -534,10 +552,11 @@ const tabBody = (
         })
         .class("min-h-0 flex-1 overflow-hidden ps-(--space-2) pt-(--space-1)")
         .onMount(
-          XtermTerminal({
+          GhosttyTerminal({
             brainId: props.brainId,
             threadId: props.threadId,
             terminalId: tab.id,
+            run: tab.run,
           }).pipe(
             Mount.map((report) =>
               TerminalDrawerMessage.Reported({ id: tab.id, report })
@@ -605,6 +624,14 @@ const drawerView = (
           )
         ),
       toolbar(h, props, model),
+      Option.isSome(model.notice) &&
+        h.p
+          .attrs({ role: "status", "data-slot": "terminal-notice" })
+          .class(
+            "shrink-0 border-b border-stroke-1 px-(--space-3) py-(--space-2) text-ink-2",
+            TYPE.small
+          )
+          .children(model.notice.value),
       props.available
         ? model.tabs.map((tab) => tabBody(h, props, model, tab))
         : h.p
@@ -630,30 +657,41 @@ export const TerminalDrawerNoDeps = TerminalDrawerDef.make({
       TerminalRequest.match(request, {
         Toggle: () => $.set(toggledDrawer($.model)),
         Open: () => $.set(openedDrawer($.model)),
-        Run: ({ command }) => {
-          if (!$.props.available) {
-            return $.set(openedDrawer($.model));
-          }
-
-          const [next, target] = runTarget($.model);
-
-          return Option.match(target, {
-            onNone: () => $.set(next),
-            onSome: (terminalId) =>
-              $.set(next).run(
-                TypeInTerminal.make({
-                  threadId: $.props.threadId,
-                  terminalId,
-                  text: runInput(command),
-                })
-              ),
-          });
-        },
+        Run: ({ command }) =>
+          $.set(
+            $.props.available
+              ? withRunTab($.model, command)
+              : openedDrawer($.model)
+          ),
       }),
     PressedToggle: ($) => $.set(toggledDrawer($.model)),
     ClickedNew: ($) => $.set(withNewTab($.model)),
     ClickedTab: ($, { id }) => $.evolve({ active: Option.some(id) }),
-    ClickedCloseTab: ($, { id }) => $.set(withoutTab($.model, id)),
+    ClickedCloseTab: ($, { id }) => {
+      const sessionId =
+        $.model.tabs.find((tab) => tab.id === id)?.sessionId ?? Option.none();
+      const next = $.set({ ...withoutTab($.model, id), notice: Option.none() });
+
+      if (Option.isNone(sessionId)) {
+        return next;
+      }
+
+      return next.run(
+        CloseTerminal.make({
+          brainId: $.props.brainId,
+          threadId: $.props.threadId,
+          terminalId: id,
+          sessionId: sessionId.value,
+        }).pipe(
+          Command.match({
+            onSuccess: () => Component.noop,
+            onFailure: () => TerminalDrawerMessage.FailedClose({ id }),
+          })
+        )
+      );
+    },
+    FailedClose: ($, { id }) =>
+      $.evolve({ notice: Option.some(closeFailedText(id)) }),
     ClickedHide: ($) => $.evolve({ open: false }),
     ClickedRestart: ($, { id }) => $.set(restartedTab($.model, id)),
     ClickedAddToChat: ($) =>

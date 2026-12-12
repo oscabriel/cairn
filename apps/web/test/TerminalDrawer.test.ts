@@ -17,6 +17,8 @@ import { Locator, Scene } from "effect/ui/testing";
 
 import { PutInComposer } from "../src/domain/ComposerInbox.ts";
 import {
+  ALL_TERMINALS_BUSY_TEXT,
+  closeFailedText,
   DrawerResize,
   TerminalDrawerMessage,
   TerminalDrawerNoDeps,
@@ -28,28 +30,32 @@ import {
   REMEMBERED_DRAWERS,
   TerminalLayouts,
 } from "../src/features/thread/terminal/TerminalLayouts.ts";
+import { GhosttyTerminal } from "../src/features/thread/terminal/TerminalMount.ts";
 import {
+  CloseTerminal,
   RequestTerminal,
   TerminalRequest,
-  TerminalRequests,
-  TypeInTerminal,
 } from "../src/features/thread/terminal/TerminalRequests.ts";
 import {
   ACK_EVERY,
   TerminalReport,
   terminalSession,
 } from "../src/features/thread/terminal/TerminalSocket.ts";
-import type { TerminalScreen } from "../src/features/thread/terminal/TerminalSocket.ts";
+import type {
+  TerminalAttach,
+  TerminalScreen,
+} from "../src/features/thread/terminal/TerminalSocket.ts";
 import {
+  endText,
   inputChunks,
   runnableCommand,
   TERMINAL_INPUT_MAX_LENGTH,
   TerminalClientFrame,
   terminalQuote,
 } from "../src/features/thread/terminal/TerminalWire.ts";
-import { XtermTerminal } from "../src/features/thread/terminal/XtermMount.ts";
 import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
+import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { ConnectionWake } from "../src/queries/ConnectionSupervisor.ts";
 import { TICKET_PARAM } from "../src/queries/TicketWebSocket.ts";
@@ -91,8 +97,22 @@ const screens = Locator.attr("data-slot", "terminal-screen");
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
-const screenOf = (terminalId: number) =>
-  XtermTerminal({ brainId: BRAIN_A, threadId: THREAD, terminalId });
+const screenOf = (
+  terminalId: number,
+  run: Option.Option<string> = Option.none()
+) => GhosttyTerminal({ brainId: BRAIN_A, threadId: THREAD, terminalId, run });
+
+const CLOSE_FIRST = {
+  sessionId: "session-1",
+  brainId: BRAIN_A,
+  threadId: THREAD,
+  terminalId: 1,
+};
+
+const runRequest = (command: string) =>
+  TerminalDrawerMessage.GotRequest({
+    request: TerminalRequest.Run({ command }),
+  });
 
 const restoredScene = (props: TerminalDrawerProps = drawerProps) =>
   Effect.gen(function* () {
@@ -149,33 +169,27 @@ describe("the terminal drawer", () => {
     })
   );
 
-  it.effect("runs a command in the active terminal, opening one first", () =>
+  it.effect("runs a command in a fresh terminal, opening the drawer", () =>
     Effect.gen(function* () {
       const s = yield* restoredScene();
 
-      s.subscription(
-        REQUESTS,
-        TerminalDrawerMessage.GotRequest({
-          request: TerminalRequest.Run({ command: "git status" }),
-        })
-      )
+      s.subscription(REQUESTS, runRequest("git status"))
         .expect(tab("Terminal 1"))
         .toHaveAttribute("aria-selected", "true")
-        .expectMount(screenOf(1))
+        .expectMount(screenOf(1, Option.some("git status")))
         .expectMount(DrawerResize())
-        .expectExact(
-          TypeInTerminal.make({
-            threadId: THREAD,
-            terminalId: 1,
-            text: "git status\r",
-          })
-        )
-        .resolve(TypeInTerminal, Component.noop);
+        .expectNone()
+        .mounted(screenOf(1, Option.some("git status")), TerminalReport.Ran())
+        .expect(tabs)
+        .toHaveCount(1)
+        .expect(screens)
+        .toHaveCount(1)
+        .expectNone();
     })
   );
 
   it.effect(
-    "starts a new terminal for a command when the active one ended",
+    "runs a command in a new terminal beside a live one, never in it",
     () =>
       Effect.gen(function* () {
         const s = yield* restoredScene();
@@ -187,28 +201,117 @@ describe("the terminal drawer", () => {
           .expectMount(DrawerResize())
           .mounted(
             screenOf(1),
-            TerminalReport.Ended({ text: "The shell exited with code 0." })
+            TerminalReport.Attached({ sessionId: Option.some("session-1") })
           )
-          .expect(Locator.attr("data-slot", "terminal-ended"))
-          .toHaveText(/exited with code 0/u)
-          .subscription(
-            REQUESTS,
-            TerminalDrawerMessage.GotRequest({
-              request: TerminalRequest.Run({ command: "ls" }),
-            })
-          )
+          .subscription(REQUESTS, runRequest("ls"))
+          .expect(tabs)
+          .toHaveCount(2)
           .expect(tab("Terminal 2"))
           .toHaveAttribute("aria-selected", "true")
-          .expectMount(screenOf(2))
-          .expectExact(
-            TypeInTerminal.make({
-              threadId: THREAD,
-              terminalId: 2,
-              text: "ls\r",
-            })
-          )
-          .resolve(TypeInTerminal, Component.noop);
+          .expectMount(screenOf(2, Option.some("ls")))
+          .expectNone();
       })
+  );
+
+  it.effect(
+    "runs nothing and says why when all eight terminals are in use",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TerminalDrawerNoDeps, drawerProps);
+
+        s.subscription(
+          RECALL,
+          TerminalDrawerMessage.Restored({
+            layout: Option.some({
+              open: true,
+              tabs: [1, 2, 3, 4, 5, 6, 7, 8],
+              active: Option.some(1),
+              height: 300,
+            }),
+          })
+        )
+          .expectMount(DrawerResize())
+          .expectMount(screenOf(1))
+          .expectMount(screenOf(2))
+          .expectMount(screenOf(3))
+          .expectMount(screenOf(4))
+          .expectMount(screenOf(5))
+          .expectMount(screenOf(6))
+          .expectMount(screenOf(7))
+          .expectMount(screenOf(8))
+          .subscription(REQUESTS, runRequest("ls"))
+          .expect(tabs)
+          .toHaveCount(8)
+          .expect(Locator.attr("data-slot", "terminal-notice"))
+          .toHaveText(ALL_TERMINALS_BUSY_TEXT)
+          .expectNone();
+      })
+  );
+
+  it.effect("closing a refused run never ends another device's shell", () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene();
+
+      s.subscription(REQUESTS, runRequest("ls"))
+        .expectMount(DrawerResize())
+        .mounted(
+          screenOf(1, Option.some("ls")),
+          TerminalReport.Failed({ text: "Occupied" })
+        )
+        .click(button("Close Terminal 1"))
+        .expect(tabs)
+        .toHaveCount(0)
+        .expectNone();
+    })
+  );
+
+  it.effect("ends a closed tab's shell on the brain", () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene();
+
+      s.fireDocument("keydown", toggleKey)
+        .mounted(
+          screenOf(1),
+          TerminalReport.Attached({ sessionId: Option.some("session-1") })
+        )
+        .expectMount(DrawerResize())
+        .click(button("Close Terminal 1"))
+        .expectExact(CloseTerminal)
+        .expect(tabs)
+        .toHaveCount(0);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, CLOSE_FIRST);
+      s.resolve(CloseTerminal, Component.noop);
+    })
+  );
+
+  it.effect("says so when a closed tab's shell could not be ended", () =>
+    Effect.gen(function* () {
+      const s = yield* restoredScene();
+
+      s.fireDocument("keydown", toggleKey)
+        .mounted(
+          screenOf(1),
+          TerminalReport.Attached({ sessionId: Option.some("session-1") })
+        )
+        .expectMount(DrawerResize())
+        .click(button("New terminal"))
+        .expectMount(screenOf(2))
+        .click(button("Close Terminal 1"))
+        .expectExact(CloseTerminal)
+        .fail(
+          CloseTerminal,
+          new BrainRequestFailed({
+            operation: "closeTerminal",
+            reason: "unreachable",
+            status: Option.none(),
+            code: Option.none(),
+            detail: Option.none(),
+          })
+        )
+        .expect(Locator.attr("data-slot", "terminal-notice"))
+        .toHaveText(closeFailedText(1));
+    })
   );
 
   it.effect("adds a terminal selection to the chat as a fenced block", () =>
@@ -569,49 +672,73 @@ const advance = (duration: Duration.Duration) =>
 interface Watched {
   readonly screen: TerminalScreen;
   readonly written: Array<string>;
-  readonly resets: Array<string>;
+  readonly resets: Array<TerminalAttach>;
+  readonly grids: Array<string>;
   readonly notices: Array<string>;
   readonly typed: Queue.Queue<string>;
+  readonly replies: Queue.Queue<string>;
 }
 
 const watchedScreen = Effect.gen(function* () {
   const written: Array<string> = [];
-  const resets: Array<string> = [];
+  const resets: Array<TerminalAttach> = [];
+  const grids: Array<string> = [];
   const notices: Array<string> = [];
   const typed = yield* Queue.unbounded<string>();
+  const replies = yield* Queue.unbounded<string>();
   const screen: TerminalScreen = {
-    size: Effect.succeed({ cols: 80, rows: 24 }),
-    reset: (scrollback) =>
+    size: Effect.succeedSome({ cols: 80, rows: 24 }),
+    reset: (attach) =>
       Effect.sync(() => {
-        resets.push(scrollback);
+        resets.push(attach);
+
+        return Option.exists(attach.snapshot, (bytes) => bytes.length > 1);
       }),
     write: (data) =>
       Effect.sync(() => {
         written.push(data);
+      }),
+    grid: (size) =>
+      Effect.sync(() => {
+        grids.push(`${String(size.cols)}x${String(size.rows)}`);
       }),
     notice: (text) =>
       Effect.sync(() => {
         notices.push(text);
       }),
     input: Stream.fromQueue(typed),
+    replies: Stream.fromQueue(replies),
     resized: Stream.never,
     focused: Stream.never,
   };
 
-  return { screen, written, resets, notices, typed } satisfies Watched;
+  return {
+    screen,
+    written,
+    resets,
+    grids,
+    notices,
+    typed,
+    replies,
+  } satisfies Watched;
 });
 
 const framesOf = (socket: FakeSocket) =>
   socket.sent.map((data) => decodeClientFrame(data));
 
+const scrollbacksOf = (watched: Watched) =>
+  watched.resets.map((reset) => reset.scrollback);
+
 interface Session {
   readonly dials: Queue.Queue<Dial>;
   readonly reports: Queue.Queue<TerminalReport>;
   readonly watched: Watched;
-  readonly requests: TerminalRequests["Service"];
 }
 
-const session = <A, E>(body: (opened: Session) => Effect.Effect<A, E>) =>
+const session = <A, E>(
+  body: (opened: Session) => Effect.Effect<A, E>,
+  run: Option.Option<string> = Option.none()
+) =>
   Effect.gen(function* () {
     const attic = serverOf("attic.example.test", "Attic", "attic-token");
     const dials = yield* Queue.unbounded<Dial>();
@@ -621,49 +748,53 @@ const session = <A, E>(body: (opened: Session) => Effect.Effect<A, E>) =>
       baseUrl: urlOf(`http://${attic.host}`),
       token: Option.some(Redacted.make("attic-token")),
     };
-    const layer = TerminalRequests.layer.pipe(
-      Layer.provideMerge(
-        Layer.succeed(
-          BrainAccess,
-          BrainAccess.of({
-            targetOf: () => Effect.succeed(target),
-            report: () => Effect.void,
-          })
-        )
-      ),
+    const layer = Layer.succeed(
+      BrainAccess,
+      BrainAccess.of({
+        targetOf: () => Effect.succeed(target),
+        report: () => Effect.void,
+      })
+    ).pipe(
       Layer.provideMerge(fakeBrainsLayer([attic], [], dials, true)),
       Layer.provideMerge(Layer.succeed(ConnectionWake, Stream.never))
     );
 
     return yield* Effect.gen(function* () {
-      const requests = yield* TerminalRequests;
-
       yield* terminalSession(
         { brainId: BRAIN_A, threadId: THREAD, terminalId: 1 },
-        watched.screen
+        watched.screen,
+        run
       ).pipe(
         Stream.runForEach((report) => Queue.offer(reports, report)),
         Effect.forkScoped
       );
 
-      return yield* body({ dials, reports, watched, requests });
+      return yield* body({ dials, reports, watched });
     }).pipe(Effect.provide(layer), Effect.scoped);
   });
 
-const attach = (socket: FakeSocket, scrollback: string) =>
+const attach = (
+  socket: FakeSocket,
+  scrollback: string,
+  snapshot: Option.Option<string> = Option.none()
+) =>
   Effect.andThen(
     Effect.sync(() => {
       socket.message({
         _tag: "Attached",
+        sessionId: "session-1",
         terminalId: 1,
         cols: 80,
         rows: 24,
         scrollback,
+        ...Option.match(snapshot, {
+          onNone: () => ({}),
+          onSome: (held) => ({ snapshot: held }),
+        }),
       });
     }),
     settle
   );
-
 describe(terminalSession, () => {
   it.effect(
     "dials the thread's terminal with a ticket, draws the scrollback and output, and acknowledges what it drew",
@@ -678,6 +809,7 @@ describe(terminalSession, () => {
               protocol: first.url.protocol,
               cols: first.url.searchParams.get("cols"),
               rows: first.url.searchParams.get("rows"),
+              fresh: first.url.searchParams.get("fresh"),
               ticket: first.url.searchParams.get(TICKET_PARAM),
             },
             {
@@ -685,6 +817,7 @@ describe(terminalSession, () => {
               protocol: "ws:",
               cols: "80",
               rows: "24",
+              fresh: null,
               ticket: "attic-ticket-1",
             }
           );
@@ -699,7 +832,7 @@ describe(terminalSession, () => {
 
           assert.deepStrictEqual(
             {
-              resets: watched.resets,
+              resets: scrollbacksOf(watched),
               written: watched.written,
               frames: framesOf(first.socket),
               report: yield* Queue.take(reports),
@@ -708,7 +841,9 @@ describe(terminalSession, () => {
               resets: ["$ ls\r\nbeds\r\n"],
               written: ["hello", " world"],
               frames: [{ _tag: "Ack", chars: 11 }],
-              report: TerminalReport.Attached(),
+              report: TerminalReport.Attached({
+                sessionId: Option.some("session-1"),
+              }),
             }
           );
         })
@@ -716,16 +851,16 @@ describe(terminalSession, () => {
   );
 
   it.effect(
-    "sends what is typed and what Run in terminal types, split under the brain's limit",
+    "sends what is typed as input and what the screen answers as replies, split under the brain's limit",
     () =>
-      session(({ dials, requests, watched }) =>
+      session(({ dials, watched }) =>
         Effect.gen(function* () {
           const first = yield* Queue.take(dials);
 
           yield* attach(first.socket, "");
           yield* Queue.offer(watched.typed, "l");
-          yield* requests.type(THREAD, 1, "git status\r");
-          yield* requests.type(THREAD, 2, "elsewhere\r");
+          yield* settle;
+          yield* Queue.offer(watched.replies, "\u001B[?1;2c");
           yield* settle;
           yield* Queue.offer(
             watched.typed,
@@ -735,16 +870,161 @@ describe(terminalSession, () => {
 
           assert.deepStrictEqual(
             framesOf(first.socket).map((frame) =>
-              frame._tag === "Input" ? frame.data.length : frame._tag
+              frame._tag === "Input" || frame._tag === "Reply"
+                ? `${frame._tag}:${String(frame.data.length)}`
+                : frame._tag
             ),
-            [1, 11, TERMINAL_INPUT_MAX_LENGTH, 5]
+            [
+              "Input:1",
+              "Reply:7",
+              `Input:${String(TERMINAL_INPUT_MAX_LENGTH)}`,
+              "Input:5",
+            ]
           );
-          assert.deepStrictEqual(framesOf(first.socket)[1], {
-            _tag: "Input",
-            data: "git status\r",
-          });
         })
       )
+  );
+
+  it.effect(
+    "runs a command once in a fresh shell and never again on a redial",
+    () =>
+      session(
+        ({ dials, reports }) =>
+          Effect.gen(function* () {
+            const first = yield* Queue.take(dials);
+            const freshFirst = first.url.searchParams.get("fresh");
+
+            yield* attach(first.socket, "");
+
+            const sentFirst = framesOf(first.socket);
+
+            yield* Effect.sync(() => {
+              first.socket.close(4408, "lagging");
+            });
+            yield* settle;
+
+            const second = yield* Queue.take(dials);
+
+            yield* attach(second.socket, "$ git status\r\n");
+
+            assert.deepStrictEqual(
+              {
+                freshFirst,
+                freshSecond: second.url.searchParams.get("fresh"),
+                sentFirst,
+                sentSecond: framesOf(second.socket),
+                reports: [
+                  yield* Queue.take(reports),
+                  yield* Queue.take(reports),
+                  yield* Queue.take(reports),
+                ],
+              },
+              {
+                freshFirst: "1",
+                freshSecond: null,
+                sentFirst: [{ _tag: "Run", data: "git status\r" }],
+                sentSecond: [],
+                reports: [
+                  TerminalReport.Attached({
+                    sessionId: Option.some("session-1"),
+                  }),
+                  TerminalReport.Ran(),
+                  TerminalReport.Attached({
+                    sessionId: Option.some("session-1"),
+                  }),
+                ],
+              }
+            );
+          }),
+        Option.some("git status")
+      )
+  );
+
+  it.effect(
+    "says the command was not run when no fresh terminal opens for it",
+    () =>
+      session(
+        ({ dials, reports }) =>
+          Effect.gen(function* () {
+            const fresh: Array<string | null> = [];
+
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              const dial = yield* Queue.take(dials);
+
+              fresh.push(dial.url.searchParams.get("fresh"));
+              yield* Effect.sync(() => {
+                dial.socket.drop();
+              });
+              yield* advance(Duration.seconds(30));
+            }
+
+            const failed = yield* Queue.take(reports);
+
+            assert.deepStrictEqual(
+              {
+                fresh,
+                failed:
+                  failed._tag === "Failed" &&
+                  failed.text.startsWith("The command was not run"),
+              },
+              { fresh: ["1", "1", "1"], failed: true }
+            );
+          }),
+        Option.some("make")
+      )
+  );
+
+  it.effect(
+    "redials without snapshots when the client cannot restore the screen",
+    () =>
+      session(({ dials, watched }) =>
+        Effect.gen(function* () {
+          const first = yield* Queue.take(dials);
+
+          yield* attach(first.socket, "", Option.some("AQ=="));
+
+          const second = yield* Queue.take(dials);
+
+          yield* attach(second.socket, "raw");
+
+          assert.deepStrictEqual(
+            [
+              first.url.searchParams.has("snapshot"),
+              second.url.searchParams.has("snapshot"),
+              scrollbacksOf(watched),
+            ],
+            [true, false, ["", "raw"]]
+          );
+        })
+      )
+  );
+
+  it.effect("restores the brain's snapshot and follows the shared grid", () =>
+    session(({ dials, watched }) =>
+      Effect.gen(function* () {
+        const first = yield* Queue.take(dials);
+
+        yield* attach(first.socket, "plain", Option.some("AQID"));
+        yield* attach(first.socket, "plain", Option.some("not base64!"));
+        yield* Effect.sync(() => {
+          first.socket.message({ _tag: "Grid", cols: 100, rows: 30 });
+        });
+        yield* settle;
+
+        assert.deepStrictEqual(
+          {
+            snapshots: watched.resets.map((reset) =>
+              Option.map(reset.snapshot, (bytes) => [...bytes])
+            ),
+            grids: watched.grids,
+          },
+          {
+            snapshots: [Option.some([1, 2, 3]), Option.none()],
+            grids: ["100x30"],
+          }
+        );
+      })
+    )
   );
 
   it.effect(
@@ -767,7 +1047,7 @@ describe(terminalSession, () => {
           assert.deepStrictEqual(
             {
               ticket: second.url.searchParams.get(TICKET_PARAM),
-              resets: watched.resets,
+              resets: scrollbacksOf(watched),
             },
             { ticket: "attic-ticket-2", resets: ["one", "one two"] }
           );
@@ -794,7 +1074,9 @@ describe(terminalSession, () => {
             dialed: yield* Queue.size(dials),
           },
           {
-            attached: TerminalReport.Attached(),
+            attached: TerminalReport.Attached({
+              sessionId: Option.some("session-1"),
+            }),
             ended: TerminalReport.Ended({
               text: "The shell exited with code 0.",
             }),
@@ -875,4 +1157,21 @@ describe(terminalSession, () => {
       })
     )
   );
+});
+
+describe("terminal endings", () => {
+  it("names why the brain closed a terminal", () => {
+    assert.deepStrictEqual(
+      [
+        endText({ _tag: "Closed", reason: "closed" }),
+        endText({ _tag: "Closed", reason: "revoked" }),
+        endText({ _tag: "Exited", exitCode: 0, signal: Option.some(9) }),
+      ],
+      [
+        "The terminal was closed, and its shell ended.",
+        "The terminal closed because this device's access was revoked.",
+        "The shell was ended by signal 9.",
+      ]
+    );
+  });
 });

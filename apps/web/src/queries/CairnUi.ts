@@ -1,10 +1,12 @@
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { CairnApi } from "@cairn/domain/CairnApi";
 import { Context, Effect, Layer, Option, Redacted } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient } from "effect/http";
 import { Query } from "effect/ui";
 
 import type { BrainTarget } from "./BrainHttp.ts";
+import { deviceIdOfToken } from "./DeviceKeys.ts";
+import { DeviceSessions } from "./DeviceSessions.ts";
 import { OptimisticSettings } from "./OptimisticSettings.ts";
 import { ProvideSecret } from "./SecretCommands.ts";
 import { TicketWebSocket } from "./TicketWebSocket.ts";
@@ -35,21 +37,27 @@ const apiClientOf = (target: BrainTarget) =>
 export const authorizationOf = (
   target: BrainTarget
 ): Readonly<Record<string, string>> =>
-  Option.match(target.token, {
-    onNone: () => ({}),
-    onSome: (token) => ({ authorization: `Bearer ${Redacted.value(token)}` }),
-  });
+  Option.match(
+    Option.filter(target.token, (token) =>
+      Option.isNone(deviceIdOfToken(Redacted.value(token)))
+    ),
+    {
+      onNone: () => ({}),
+      onSome: (token) => ({
+        authorization: `Bearer ${Redacted.value(token)}`,
+      }),
+    }
+  );
 
 export const AuthorizedHttpClient = (target: BrainTarget) =>
   Layer.effect(
     HttpClient.HttpClient,
-    Effect.map(HttpClient.HttpClient, (client) =>
-      Option.match(target.token, {
-        onNone: () => client,
-        onSome: (token) =>
-          HttpClient.mapRequest(client, HttpClientRequest.bearerToken(token)),
-      })
-    )
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      const sessions = yield* DeviceSessions;
+
+      return sessions.client(target, client);
+    })
   );
 
 export const mountBrainUi = (

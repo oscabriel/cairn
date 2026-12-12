@@ -288,6 +288,10 @@ describe("pairing a brain", () => {
         .toHaveText(
           `NameCellarBrain id${BRAIN_B}Addresshttps://cellar.exampleSign indevice`
         )
+        .expect(slot("pair-access"))
+        .toHaveText(
+          "Pairing gives this browser full access to Cellar: every thread and file, terminals, and pairing or revoking devices. Browsers that support device keys keep this sign-in tied to this browser. Other browsers store a bearer token."
+        )
         .expect(textbox("Pairing code"))
         .toHaveValue("")
         .click(button("Pair"))

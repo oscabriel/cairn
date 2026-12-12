@@ -45,9 +45,9 @@ import {
 import { makeTerminalRoutes } from "./TerminalRoutes.ts";
 import { makeTranscriptRoutes } from "./TranscriptRoutes.ts";
 
-export const CORS_ALLOWED_METHODS = "GET, POST, OPTIONS";
+export const CORS_ALLOWED_METHODS = "GET, POST, DELETE, OPTIONS";
 
-export const CORS_DEFAULT_HEADERS = "authorization, content-type";
+export const CORS_DEFAULT_HEADERS = "authorization, content-type, dpop";
 
 export const CORS_MAX_AGE_SECONDS = "600";
 
@@ -65,6 +65,7 @@ export const isCrossOriginReadable = (request: Request, path: string) =>
 
 export const corsHeadersFor = (origin: string): Record<string, string> => ({
   "access-control-allow-origin": origin,
+  "access-control-expose-headers": "Date",
   vary: "origin",
 });
 

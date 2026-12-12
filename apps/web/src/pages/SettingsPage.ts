@@ -36,7 +36,9 @@ import type {
 import {
   BoundChord,
   MAX_FONT_SCALE,
+  MAX_TERMINAL_FONT_SIZE,
   MIN_FONT_SCALE,
+  MIN_TERMINAL_FONT_SIZE,
   Settings,
   StoredSettings,
 } from "../domain/ClientSettings.ts";
@@ -110,6 +112,7 @@ export const SettingsField = Schema.Literals([
   "renameLabel",
   "peerUrl",
   "peerCode",
+  "terminalFont",
 ]);
 
 export type SettingsField = typeof SettingsField.Type;
@@ -892,20 +895,22 @@ const deviceLine = (h: H, model: SettingsPageModel, line: DeviceLine) =>
                     variant: "primary",
                   })
                 )
-            : h.div
-                .class("flex min-w-0 flex-1 flex-col")
-                .children(
-                  h.span
-                    .class("truncate text-ink-1", WEIGHT_MEDIUM)
-                    .children(device.label),
-                  h.span
-                    .class("text-ink-3", TYPE.small)
-                    .children(
-                      device.hasPush
-                        ? `${device.platform} · Notifications on`
-                        : device.platform
-                    )
-                ),
+            : h.div.class("flex min-w-0 flex-1 flex-col").children(
+                h.span
+                  .class("truncate text-ink-1", WEIGHT_MEDIUM)
+                  .children(device.label),
+                h.span
+                  .attr("data-slot", "device-access")
+                  .class("text-ink-3", TYPE.small)
+                  .children(
+                    [
+                      device.platform,
+                      "Full access",
+                      device.keyBound ? "Key-bound" : "Token only",
+                      ...(device.hasPush ? ["Notifications on"] : []),
+                    ].join(" · ")
+                  )
+              ),
           !renaming &&
             press(
               h,
@@ -1112,6 +1117,11 @@ const fontScaleOf = (scale: number): number =>
     MAX_FONT_SCALE,
     Math.max(MIN_FONT_SCALE, Math.round(scale * 100) / 100)
   );
+
+const terminalFontSizeOf = (size: number): number =>
+  Math.min(MAX_TERMINAL_FONT_SIZE, Math.max(MIN_TERMINAL_FONT_SIZE, size));
+
+const TERMINAL_FONT_LIMIT = 200;
 
 const NAV_ITEMS: ReadonlyArray<{
   readonly id: string;
@@ -1491,7 +1501,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         sectionHeader(
           h,
           "Authorized devices",
-          "Each paired browser or CLI holds its own revocable bearer token."
+          "Every paired device has full access: threads, files, terminals, and pairing or revoking devices. Supported browsers use a device key. Other browsers and the CLI use a bearer token."
         ),
         Option.match(settings, {
           onNone: () => null,
@@ -1531,6 +1541,12 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                   .class("text-ink-2", TYPE.small)
                   .children(
                     "Enter this code on the new device, or open the link there. Valid for 5 minutes."
+                  ),
+                h.p
+                  .attr("data-slot", "pairing-access")
+                  .class("text-ink-1", TYPE.small)
+                  .children(
+                    "Whoever redeems this code gets full access to this brain: every thread and file, terminals, and pairing or revoking devices. Share it only with a device you own."
                   ),
                 h.p
                   .attr("data-slot", "code")
@@ -1816,6 +1832,86 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                     },
                   }),
                   { variant: "secondary" }
+                )
+              )
+            ),
+          h.div
+            .attr("data-slot", "terminal-font")
+            .class(
+              "flex flex-wrap items-end gap-3 border-t border-stroke-1 py-3"
+            )
+            .children(
+              h.div.class("min-w-0 flex-1").children(
+                field(h, model, "terminalFont", "Terminal font", {
+                  fallback: client.terminalFontFamily,
+                  placeholder: "The app's code font",
+                  hint: "A monospace font installed on this device, such as JetBrains Mono. Leave it empty for the app's code font; a font that is not monospace is not used.",
+                })
+              ),
+              press(
+                h,
+                "Save font",
+                SettingsPageMessage.ClickedClient({
+                  patch: {
+                    terminalFontFamily: textOr(
+                      model,
+                      "terminalFont",
+                      client.terminalFontFamily
+                    )
+                      .trim()
+                      .slice(0, TERMINAL_FONT_LIMIT),
+                  },
+                }),
+                { variant: "secondary" }
+              )
+            ),
+          h.div
+            .attrs({ role: "group", "aria-label": "Terminal text size" })
+            .class(
+              "flex flex-wrap items-center justify-between gap-3 border-t border-stroke-1 py-3"
+            )
+            .children(
+              h.div
+                .class("flex flex-col gap-0.5")
+                .children(
+                  h.span
+                    .class("text-ink-1", TYPE.ui, WEIGHT_MEDIUM)
+                    .children("Terminal text size"),
+                  h.span
+                    .class("text-ink-3", TYPE.small)
+                    .children("Size of the text in a thread's terminal")
+                ),
+              h.div.class("flex items-center gap-2").children(
+                press(
+                  h,
+                  "Smaller",
+                  SettingsPageMessage.ClickedClient({
+                    patch: {
+                      terminalFontSize: terminalFontSizeOf(
+                        client.terminalFontSize - 1
+                      ),
+                    },
+                  }),
+                  { variant: "secondary", name: "Smaller terminal text" }
+                ),
+                h.span
+                  .attr("data-slot", "terminal-font-size")
+                  .class(
+                    "min-w-10 text-center font-(family-name:--font-code) tabular-nums text-ink-1",
+                    TYPE.small
+                  )
+                  .children(`${String(client.terminalFontSize)}px`),
+                press(
+                  h,
+                  "Larger",
+                  SettingsPageMessage.ClickedClient({
+                    patch: {
+                      terminalFontSize: terminalFontSizeOf(
+                        client.terminalFontSize + 1
+                      ),
+                    },
+                  }),
+                  { variant: "secondary", name: "Larger terminal text" }
                 )
               )
             )

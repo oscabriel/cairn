@@ -1,12 +1,16 @@
 # Third-party notices
 
-Cairn holds code ported from these projects, each under the MIT License. The permission notice below applies to each.
+Cairn includes code and assets from these projects under the MIT License. The permission notice below applies to each.
 
-| Project                       | Copyright notice                  |
-| ----------------------------- | --------------------------------- |
-| pingdotgg/t3code              | Copyright (c) 2026 T3 Tools Inc.  |
-| elidickinson/pi-claude-bridge | Copyright (c) 2026 Eli Dickinson  |
-| phosphor-icons/core           | Copyright (c) 2020 Phosphor Icons |
+| Project | Copyright notice |
+| --- | --- |
+| pingdotgg/t3code | Copyright (c) 2026 T3 Tools Inc. |
+| elidickinson/pi-claude-bridge | Copyright (c) 2026 Eli Dickinson |
+| phosphor-icons/core | Copyright (c) 2020 Phosphor Icons |
+| [libghostty-vt](https://lib.ghostty.org/vt/) | Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors |
+| [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | Copyright (c) 2014 Ryan L McIntyre |
+
+The web app and brain use the same [libghostty-vt 1.1.0 WebAssembly module](https://release.files.ghostty.org/libghostty-vt/1.1.0/ghostty-vt-1.1.0-small.wasm), stored as `packages/terminal/src/ghostty-vt.wasm`. Check it against the release's [SHA256SUMS](https://release.files.ghostty.org/libghostty-vt/1.1.0/SHA256SUMS) when updating. The browser adapter and its `ghostty-write-pty.wasm` callback come from T3 Code at `7e432625`. The font comes from T3 Code at `fe27e8e3`.
 
 ```text
 MIT License

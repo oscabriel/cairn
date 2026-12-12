@@ -60,6 +60,7 @@ import {
   isLive,
 } from "./ConnectionSupervisor.ts";
 import type { BrainConnection } from "./ConnectionSupervisor.ts";
+import { DeviceSessions } from "./DeviceSessions.ts";
 import { SearchedThreads } from "./ThreadSearchWire.ts";
 import { PageOutcome, TranscriptPaging } from "./TranscriptPaging.ts";
 
@@ -325,9 +326,25 @@ export class ForgetBrain extends Command.Service<ForgetBrain>()(
           )
         );
 
+      const forgetKey = (brainId: BrainId) =>
+        Effect.gen(function* () {
+          const sessions = yield* Effect.serviceOption(DeviceSessions);
+          const deviceId = Option.flatMap(
+            yield* catalog.find(brainId),
+            (entry) => entry.deviceId
+          );
+
+          if (Option.isSome(sessions) && Option.isSome(deviceId)) {
+            yield* sessions.value.forget(deviceId.value);
+          }
+        });
+
       return ({ brainId }) =>
         Effect.andThen(
-          Effect.andThen(unsubscribe(brainId), supervisor.disconnect(brainId)),
+          Effect.andThen(
+            Effect.andThen(unsubscribe(brainId), forgetKey(brainId)),
+            supervisor.disconnect(brainId)
+          ),
           catalog
             .remove(brainId)
             .pipe(

@@ -1,4 +1,14 @@
+import type { Actor } from "@cairn/domain/Auth";
 import { ThreadId } from "@cairn/domain/Ids";
+import {
+  TERMINAL_SNAPSHOT_FORMAT,
+  TERMINAL_SOCKET_CLOSE,
+  TerminalClientFrame,
+  TerminalId,
+  TerminalServerFrame,
+  TerminalSize,
+} from "@cairn/terminal/TerminalFrames";
+import type { TerminalEnd } from "@cairn/terminal/TerminalFrames";
 import { Effect, Match, Option, Schema, Stream } from "effect";
 import type { Duration } from "effect";
 import { HttpServerResponse } from "effect/http";
@@ -6,14 +16,6 @@ import { Socket } from "effect/socket";
 
 import { AuthGate } from "../auth/AuthGate.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
-import {
-  TERMINAL_SOCKET_CLOSE,
-  TerminalClientFrame,
-  TerminalId,
-  TerminalServerFrame,
-  TerminalSize,
-} from "../terminal/TerminalFrames.ts";
-import type { TerminalEnd } from "../terminal/TerminalFrames.ts";
 import { TerminalSessions } from "../terminal/TerminalSessions.ts";
 import type {
   TerminalAttachment,
@@ -22,11 +24,11 @@ import type {
 import { requestOriginAllowed } from "./Guard.ts";
 import {
   forbidden,
-  isDeviceActor,
   isUpgrade,
   notFound,
   queryOf,
   refuse,
+  unauthenticated,
 } from "./Http.ts";
 import type { Request, Response, Route, RouteEffect } from "./Http.ts";
 import { guardThreadWith } from "./ThreadAccess.ts";
@@ -63,6 +65,14 @@ export const requestedSizeOf = (
     decodeSize
   );
 
+export const freshRequested = (request: Request): boolean =>
+  Option.exists(queryOf(request, "fresh"), (fresh) => fresh === "1");
+
+const deviceOf = (actor: Actor) =>
+  actor._tag === "Device" ? Option.some(actor) : Option.none();
+
+const PEER_REFUSED = "A peer brain may not open or close a terminal.";
+
 const OPEN_REFUSALS: Readonly<
   Record<
     TerminalOpenError["reason"],
@@ -73,6 +83,7 @@ const OPEN_REFUSALS: Readonly<
   ThreadArchived: { status: 409, code: "thread_archived" },
   NoFolder: { status: 409, code: "no_folder" },
   TooManyTerminals: { status: 409, code: "too_many_terminals" },
+  Occupied: { status: 409, code: "terminal_occupied" },
   ShellFailed: { status: 500, code: "terminal_failed" },
 };
 
@@ -84,6 +95,11 @@ export const openRefused = (error: TerminalOpenError): Response => {
 
 const closeReasonOf = (end: TerminalEnd): string =>
   end._tag === "Exited" ? "exited" : end.reason;
+
+const closeCodeOf = (end: TerminalEnd): number =>
+  end._tag === "Closed" && end.reason === "revoked"
+    ? TERMINAL_SOCKET_CLOSE.revoked
+    : TERMINAL_SOCKET_CLOSE.ended;
 
 const HEARTBEAT: TerminalServerFrame = { _tag: "Heartbeat" };
 
@@ -100,8 +116,13 @@ const serve = Effect.fnUntraced(function* (
   const answer = (frame: TerminalClientFrame) =>
     Match.valueTags(frame, {
       Input: (input) => attachment.write(input.data),
+      Reply: (reply) => attachment.reply(reply.data),
+      Run: (run) => attachment.run(run.data),
       Resize: (resize) =>
-        attachment.resize({ cols: resize.cols, rows: resize.rows }),
+        attachment.resize(
+          Option.some({ cols: resize.cols, rows: resize.rows })
+        ),
+      Hidden: () => attachment.resize(Option.none()),
       Ack: (ack) => attachment.acknowledge(ack.chars),
       Ping: () => send(HEARTBEAT),
     });
@@ -109,15 +130,18 @@ const serve = Effect.fnUntraced(function* (
   yield* send({
     _tag: "Attached",
     terminalId: attachment.terminalId,
+    sessionId: attachment.sessionId,
     cols: attachment.size.cols,
     rows: attachment.size.rows,
     scrollback: attachment.scrollback,
+    ...Option.match(attachment.snapshot, {
+      onNone: () => ({}),
+      onSome: (snapshot) => ({ snapshot }),
+    }),
   });
 
   const pump = Effect.gen(function* () {
-    yield* Stream.runForEach(attachment.output, (data) =>
-      send({ _tag: "Output", data })
-    );
+    yield* Stream.runForEach(attachment.events, send);
 
     const end = yield* attachment.end;
 
@@ -128,10 +152,7 @@ const serve = Effect.fnUntraced(function* (
     } else {
       yield* send(end.value);
       yield* writer.write(
-        new Socket.CloseEvent(
-          TERMINAL_SOCKET_CLOSE.ended,
-          closeReasonOf(end.value)
-        )
+        new Socket.CloseEvent(closeCodeOf(end.value), closeReasonOf(end.value))
       );
     }
   });
@@ -204,50 +225,97 @@ export const makeTerminalRoutes = Effect.gen(function* () {
         );
       }
 
-      const size = requestedSizeOf(request);
+      const device = deviceOf(actor.value);
+
+      if (Option.isNone(device)) {
+        return forbidden(PEER_REFUSED);
+      }
+
+      const viewer = {
+        device: {
+          deviceId: device.value.deviceId,
+          revoked: gate.awaitRevoked(actor.value),
+        },
+        size: requestedSizeOf(request),
+        fresh: freshRequested(request),
+        acceptsSnapshot: Option.contains(
+          queryOf(request, "snapshot"),
+          TERMINAL_SNAPSHOT_FORMAT
+        ),
+      };
 
       return yield* guardThread(actor.value, threadId, () =>
-        isDeviceActor(actor.value)
-          ? Effect.scoped(
-              Effect.gen(function* () {
-                const attachment = yield* sessions.attach(
-                  threadId,
-                  terminalId,
-                  size
-                );
-                const socket = yield* request.upgrade;
+        Effect.scoped(
+          Effect.gen(function* () {
+            const attachment = yield* sessions.attach(
+              threadId,
+              terminalId,
+              viewer
+            );
+            const socket = yield* request.upgrade;
 
-                yield* serve(
-                  socket,
-                  attachment,
-                  gate.awaitRevoked(actor.value),
-                  heartbeatEvery
-                ).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logDebug("a terminal socket closed", cause).pipe(
-                      Effect.annotateLogs({ threadId, terminalId })
-                    )
-                  ),
-                  Effect.interruptible
-                );
-
-                return HttpServerResponse.empty();
-              })
+            yield* serve(
+              socket,
+              attachment,
+              viewer.device.revoked,
+              heartbeatEvery
             ).pipe(
-              Effect.catchTag("TerminalOpenError", (error) =>
-                Effect.succeed(openRefused(error))
-              ),
               Effect.catchCause((cause) =>
-                Effect.logWarning(
-                  "could not open a terminal socket",
-                  cause
-                ).pipe(
-                  Effect.annotateLogs({ threadId, terminalId }),
-                  Effect.as(refuse(500, "terminal_failed"))
+                Effect.logDebug("a terminal socket closed", cause).pipe(
+                  Effect.annotateLogs({ threadId, terminalId })
                 )
-              )
+              ),
+              Effect.interruptible
+            );
+
+            return HttpServerResponse.empty();
+          })
+        ).pipe(
+          Effect.catchTag("TerminalOpenError", (error) =>
+            Effect.succeed(openRefused(error))
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not open a terminal socket", cause).pipe(
+              Effect.annotateLogs({ threadId, terminalId }),
+              Effect.as(refuse(500, "terminal_failed"))
             )
-          : Effect.succeed(forbidden("A peer brain may not open a terminal."))
+          )
+        )
+      );
+    });
+
+  const end = (
+    request: Request,
+    threadId: ThreadId,
+    terminalId: TerminalId
+  ): RouteEffect =>
+    Effect.gen(function* () {
+      const actor = yield* gate.authenticate(request);
+
+      if (Option.isNone(actor)) {
+        return unauthenticated();
+      }
+
+      const device = deviceOf(actor.value);
+
+      if (Option.isNone(device)) {
+        return forbidden(PEER_REFUSED);
+      }
+
+      const sessionId = queryOf(request, "session");
+
+      if (Option.isNone(sessionId)) {
+        return refuse(
+          400,
+          "session_required",
+          "Choose the shell to close by its session id."
+        );
+      }
+
+      return yield* guardThread(actor.value, threadId, () =>
+        sessions
+          .close(threadId, terminalId, device.value.deviceId, sessionId.value)
+          .pipe(Effect.as(HttpServerResponse.empty({ status: 204 })))
       );
     });
 
@@ -255,7 +323,10 @@ export const makeTerminalRoutes = Effect.gen(function* () {
     const match = TERMINAL_ROUTE.exec(path);
     const groups = match?.groups;
 
-    if (groups === undefined || request.method !== "GET") {
+    if (
+      groups === undefined ||
+      (request.method !== "GET" && request.method !== "DELETE")
+    ) {
       return Option.none();
     }
 
@@ -272,7 +343,11 @@ export const makeTerminalRoutes = Effect.gen(function* () {
       return Option.some(Effect.succeed(notFound()));
     }
 
-    return Option.some(open(request, threadId.value, terminalId.value));
+    return Option.some(
+      request.method === "DELETE"
+        ? end(request, threadId.value, terminalId.value)
+        : open(request, threadId.value, terminalId.value)
+    );
   };
 
   return handle;

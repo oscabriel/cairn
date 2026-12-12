@@ -1,4 +1,5 @@
 import {
+  BindDeviceKey,
   Device,
   PairDevice,
   TouchDevice,
@@ -43,7 +44,16 @@ import {
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { superviseForever } from "../ops/Supervise.ts";
 import {
-  bearerOf,
+  checkProof,
+  markProof,
+  NO_PROOF_MARKS,
+  PROOF_HEADER,
+  proofUrlMatches,
+} from "./DeviceProof.ts";
+import type { CheckedProof, ProofFailure, ProofMarks } from "./DeviceProof.ts";
+import {
+  accessToken,
+  authorizationOf,
   deviceToken,
   digestOf,
   hexOf,
@@ -66,6 +76,10 @@ export const MAX_PAIRING_FAILURES = 5;
 export const MAX_WS_TICKETS = 1024;
 
 export const TOUCH_THROTTLE_MILLIS = 60 * 1000;
+
+export const ACCESS_TTL_MILLIS = 10 * 60 * 1000;
+
+export const PAIRED_ACCESS = "full" as const;
 
 export const ADMISSION_HEADER = "x-cairn-admitted";
 
@@ -122,11 +136,19 @@ export const PairRequest = Schema.Struct({
 
 export type PairRequest = typeof PairRequest.Type;
 
+export const DeviceBinding = Schema.Literals(["key", "token"]);
+
+export type DeviceBinding = typeof DeviceBinding.Type;
+
+export const PairedAccess = Schema.Literal(PAIRED_ACCESS);
+
 export const PairedDevice = Schema.Struct({
   deviceId: DeviceId,
   token: Schema.String,
   brainId: BrainId,
   name: Schema.String,
+  binding: DeviceBinding,
+  access: PairedAccess,
 });
 
 export type PairedDevice = typeof PairedDevice.Type;
@@ -143,6 +165,7 @@ export const PairingRefusal = Schema.Literals([
   "invalid_code",
   "self_link",
   "commit_failed",
+  "proof_refused",
 ]);
 
 export type PairingRefusal = typeof PairingRefusal.Type;
@@ -152,6 +175,49 @@ export class PairingRefused extends Schema.TaggedError<PairingRefused>()(
   { message: Schema.String, reason: PairingRefusal }
 ) {}
 
+export const SessionRefusal = Schema.Literals([
+  "unauthenticated",
+  "proof_refused",
+  "key_mismatch",
+  "commit_failed",
+]);
+
+export type SessionRefusal = typeof SessionRefusal.Type;
+
+export class SessionRefused extends Schema.TaggedError<SessionRefused>()(
+  "SessionRefused",
+  {
+    message: Schema.String,
+    reason: SessionRefusal,
+    proof: Schema.Option(Schema.String),
+  }
+) {}
+
+export const IssuedSession = Schema.Struct({
+  accessToken: Schema.String,
+  tokenType: Schema.Literal("DPoP"),
+  expiresIn: Schema.Int,
+  expiresAt: Schema.Int,
+  deviceId: DeviceId,
+  access: PairedAccess,
+});
+
+export type IssuedSession = typeof IssuedSession.Type;
+
+const AccessClaims = Schema.Struct({
+  deviceId: DeviceId,
+  thumbprint: Schema.String,
+  expiresAt: Schema.Int,
+});
+
+type AccessClaims = typeof AccessClaims.Type;
+
+const AccessClaimsJson = Schema.fromJsonString(AccessClaims);
+
+const encodeAccessClaims = Schema.encodeSync(AccessClaimsJson);
+
+const decodeAccessClaims = Schema.decodeUnknownOption(AccessClaimsJson);
+
 export interface PairingCodeOptions {
   readonly ttlMillis?: number;
   readonly label?: string;
@@ -160,6 +226,7 @@ export interface PairingCodeOptions {
 export interface IssuedCode {
   readonly code: string;
   readonly expiresAt: number;
+  readonly access: typeof PAIRED_ACCESS;
 }
 
 export interface IssuedTicket {
@@ -246,7 +313,20 @@ const commitFailed = (what: string) => (cause: unknown) =>
   });
 
 const stripHeaders = (headers: Headers.Headers): Headers.Headers =>
-  Headers.remove(Headers.remove(headers, ADMISSION_HEADER), "authorization");
+  Headers.remove(
+    Headers.remove(Headers.remove(headers, ADMISSION_HEADER), "authorization"),
+    PROOF_HEADER
+  );
+
+export const pathOfRequest = (
+  request: HttpServerRequest.HttpServerRequest
+): string => new URL(request.url, "http://cairn.invalid").pathname;
+
+const sessionRefused = (reason: SessionRefusal, message: string) =>
+  new SessionRefused({ message, reason, proof: Option.none() });
+
+const proofRefusedMessage = (failure: ProofFailure): string =>
+  `The brain refused this device's proof of its key (${failure}). Check the device clock, reload, or pair this device again.`;
 
 export type PairResult =
   | ({ readonly _tag: "Device" } & PairedDevice)
@@ -261,6 +341,13 @@ export class AuthGate extends Context.Service<
       request: PairRequest,
       origin: Option.Option<string>
     ): Effect.Effect<PairResult, PairingRefused>;
+    pairWithProof(
+      request: PairRequest,
+      from: HttpServerRequest.HttpServerRequest
+    ): Effect.Effect<PairResult, PairingRefused>;
+    openSession(
+      from: HttpServerRequest.HttpServerRequest
+    ): Effect.Effect<IssuedSession, SessionRefused>;
     authenticate(
       request: HttpServerRequest.HttpServerRequest
     ): Effect.Effect<Option.Option<Actor>>;
@@ -291,6 +378,8 @@ export class AuthGate extends Context.Service<
       const access = yield* DomainAccess;
       const random = yield* SecureRandom.SecureRandom;
       const admissionKey = yield* random.randomBytes(32);
+      const accessKey = yield* random.randomBytes(32);
+      const proofMarks = yield* Ref.make<ProofMarks>(NO_PROOF_MARKS);
       const codeBook = yield* Ref.make<CodeBook>({
         codes: new Map(),
         failures: 0,
@@ -315,6 +404,7 @@ export class AuthGate extends Context.Service<
         authMode: config.authMode,
         authModes: [
           "pairing-code",
+          "dpop",
           "bearer-token",
           "ws-ticket",
           ...(config.authMode === "proxy" ? ["trusted-proxy"] : []),
@@ -439,7 +529,7 @@ export class AuthGate extends Context.Service<
             failures: book.failures,
           }));
 
-          return { code, expiresAt };
+          return { code, expiresAt, access: PAIRED_ACCESS };
         }
       );
 
@@ -475,12 +565,125 @@ export class AuthGate extends Context.Service<
         return code;
       });
 
+      const inspectProof = Effect.fn("AuthGate.inspectProof")(function* (
+        request: HttpServerRequest.HttpServerRequest,
+        token: Option.Option<string>,
+        thumbprint: Option.Option<string>
+      ) {
+        const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+        const checked = checkProof(Headers.get(request.headers, PROOF_HEADER), {
+          method: request.method,
+          urlMatches: proofUrlMatches({
+            host: Headers.get(request.headers, "host"),
+            path: pathOfRequest(request),
+            publicUrl: config.publicUrl,
+          }),
+          accessToken: token,
+          thumbprint,
+          nowSeconds,
+        });
+
+        return checked;
+      });
+
+      const rememberProof = (proof: CheckedProof) =>
+        Effect.gen(function* () {
+          const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+
+          return yield* Ref.modify(proofMarks, (marks) =>
+            markProof(marks, proof, now)
+          );
+        });
+
+      const verifyProof = Effect.fn("AuthGate.verifyProof")(function* (
+        request: HttpServerRequest.HttpServerRequest,
+        token: Option.Option<string>,
+        thumbprint: Option.Option<string>
+      ) {
+        const checked = yield* inspectProof(request, token, thumbprint);
+
+        if (Result.isFailure(checked)) {
+          return checked;
+        }
+
+        return (yield* rememberProof(checked.success))
+          ? checked
+          : Result.fail<ProofFailure>("replayed");
+      });
+
+      const bindKey = Effect.fn("AuthGate.bindKey")(function* (
+        deviceId: DeviceId,
+        thumbprint: string
+      ) {
+        const stored = yield* vault
+          .modifyDevice(deviceId, (device) =>
+            Option.isSome(device.keyThumbprint)
+              ? device
+              : { ...device, keyThumbprint: Option.some(thumbprint) }
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new SessionRefused({
+                  message: `Binding this device to its key failed while storing it: ${String(cause)}. Try again.`,
+                  reason: "commit_failed",
+                  proof: Option.none(),
+                })
+            )
+          );
+
+        if (
+          !Option.exists(
+            Option.flatMap(stored, (device) => device.keyThumbprint),
+            (bound) => bound === thumbprint
+          )
+        ) {
+          return yield* new SessionRefused({
+            message:
+              "This device's credential is bound to a different key. Pair this device again.",
+            reason: "key_mismatch",
+            proof: Option.some("key_mismatch"),
+          });
+        }
+
+        yield* Effect.logInfo("bound a device to its key").pipe(
+          Effect.annotateLogs({ event: "device_key_bound", deviceId })
+        );
+
+        return thumbprint;
+      });
+
+      const recordBinding = (deviceId: DeviceId, thumbprint: string) =>
+        access
+          .run(
+            Effect.gen(function* () {
+              const devices = yield* Device;
+
+              yield* devices.send(new BindDeviceKey({ deviceId, thumbprint }), {
+                commandId: `bind:${deviceId}`,
+              });
+            })
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "could not record a device's key binding",
+                cause
+              )
+            )
+          );
+
       const pairDevice = Effect.fn("AuthGate.pairDevice")(function* (
         request: PairRequest,
-        origin: Option.Option<string>
+        origin: Option.Option<string>,
+        thumbprint: Option.Option<string>
       ) {
+        const id = `dev-${hexOf(yield* random.randomBytes(8))}`;
         const deviceId = DeviceId.make(
-          `dev-${hexOf(yield* random.randomBytes(8))}`
+          Option.match(thumbprint, {
+            onNone: () => id,
+            onSome: (fingerprint) => `${id}:${fingerprint}`,
+          })
         );
         const secret = secretOf(yield* random.randomBytes(TOKEN_SECRET_BYTES));
         const allowedOrigin = Option.filter(
@@ -491,6 +694,7 @@ export class AuthGate extends Context.Service<
         yield* vault
           .setDevice(deviceId, {
             tokenDigest: Redacted.make(digestOf(secret)),
+            keyThumbprint: thumbprint,
             push: Option.none(),
           })
           .pipe(Effect.mapError(commitFailed("storing the device secret")));
@@ -509,6 +713,13 @@ export class AuthGate extends Context.Service<
                 }),
                 { commandId: `pair:${deviceId}` }
               );
+
+              if (Option.isSome(thumbprint)) {
+                yield* devices.send(
+                  new BindDeviceKey({ deviceId, thumbprint: thumbprint.value }),
+                  { commandId: `bind:${deviceId}` }
+                );
+              }
             })
           )
           .pipe(
@@ -518,7 +729,11 @@ export class AuthGate extends Context.Service<
 
         yield* forgive(`device:${deviceId}`);
         yield* Effect.logInfo("paired a device").pipe(
-          Effect.annotateLogs({ event: "device_paired", deviceId })
+          Effect.annotateLogs({
+            event: "device_paired",
+            deviceId,
+            binding: Option.isSome(thumbprint) ? "key" : "token",
+          })
         );
 
         return {
@@ -527,6 +742,10 @@ export class AuthGate extends Context.Service<
           token: deviceToken(deviceId, secret),
           brainId: config.brainId,
           name: config.name,
+          binding: Option.isSome(thumbprint)
+            ? ("key" as const)
+            : ("token" as const),
+          access: PAIRED_ACCESS,
         };
       });
 
@@ -589,7 +808,41 @@ export class AuthGate extends Context.Service<
         yield* redeemCode(request.code);
 
         return request.peer === undefined
-          ? yield* pairDevice(request, origin)
+          ? yield* pairDevice(request, origin, Option.none())
+          : yield* linkPeer(request.peer);
+      });
+
+      const pairWithProof = Effect.fn("AuthGate.pairWithProof")(function* (
+        request: PairRequest,
+        from: HttpServerRequest.HttpServerRequest
+      ) {
+        const offered = Headers.has(from.headers, PROOF_HEADER);
+        const proof = offered
+          ? yield* inspectProof(from, Option.none(), Option.none())
+          : Result.fail<ProofFailure>("missing");
+
+        if (offered && Result.isFailure(proof)) {
+          return yield* new PairingRefused({
+            message: proofRefusedMessage(proof.failure),
+            reason: "proof_refused",
+          });
+        }
+
+        yield* redeemCode(request.code);
+
+        if (Result.isSuccess(proof) && !(yield* rememberProof(proof.success))) {
+          return yield* new PairingRefused({
+            message: proofRefusedMessage("replayed"),
+            reason: "proof_refused",
+          });
+        }
+
+        return request.peer === undefined
+          ? yield* pairDevice(
+              request,
+              originOf(from),
+              Option.map(Result.getSuccess(proof), (held) => held.thumbprint)
+            )
           : yield* linkPeer(request.peer);
       });
 
@@ -637,17 +890,183 @@ export class AuthGate extends Context.Service<
         }
 
         const stored = yield* vault.device(deviceId.value);
-        const valid = Option.exists(stored, (device) =>
+        const valid = Option.filter(stored, (device) =>
           sameText(Redacted.value(device.tokenDigest), digestOf(secret))
         );
 
-        if (!valid) {
+        if (Option.isNone(valid)) {
+          return Option.none<Actor>();
+        }
+
+        if (Option.isSome(valid.value.keyThumbprint)) {
+          yield* Effect.logWarning(
+            "refused a bearer token for a key-bound device"
+          ).pipe(
+            Effect.annotateLogs({
+              event: "bearer_refused",
+              deviceId: deviceId.value,
+            })
+          );
+
           return Option.none<Actor>();
         }
 
         yield* touch(deviceId.value);
 
         return Option.some<Actor>({ _tag: "Device", deviceId: deviceId.value });
+      });
+
+      const accessClaimsOf = (
+        payload: string,
+        signature: string,
+        now: number
+      ): Option.Option<AccessClaims> => {
+        if (!sameText(signature, signatureOf(accessKey, payload))) {
+          return Option.none();
+        }
+
+        return Option.filter(
+          Result.match(Base64Url.decode(payload), {
+            onFailure: () => Option.none<AccessClaims>(),
+            onSuccess: (bytes) => decodeAccessClaims(textDecoder.decode(bytes)),
+          }),
+          (claims) => claims.expiresAt > now
+        );
+      };
+
+      const verifyAccess = Effect.fn("AuthGate.verifyAccess")(function* (
+        request: HttpServerRequest.HttpServerRequest,
+        token: string,
+        payload: string,
+        signature: string
+      ) {
+        const now = yield* Clock.currentTimeMillis;
+        const claims = accessClaimsOf(payload, signature, now);
+
+        if (Option.isNone(claims)) {
+          return Option.none<Actor>();
+        }
+
+        const { deviceId, thumbprint } = claims.value;
+
+        if (yield* isRevokedKey(`device:${deviceId}`)) {
+          return Option.none<Actor>();
+        }
+
+        const proof = yield* verifyProof(
+          request,
+          Option.some(token),
+          Option.some(thumbprint)
+        );
+
+        if (Result.isFailure(proof)) {
+          yield* Effect.logDebug("refused a device proof").pipe(
+            Effect.annotateLogs({
+              event: "proof_refused",
+              deviceId,
+              failure: proof.failure,
+            })
+          );
+
+          return Option.none<Actor>();
+        }
+
+        yield* touch(deviceId);
+
+        return Option.some<Actor>({ _tag: "Device", deviceId });
+      });
+
+      const openSession = Effect.fn("AuthGate.openSession")(function* (
+        from: HttpServerRequest.HttpServerRequest
+      ) {
+        const presented = Option.flatMap(
+          Headers.get(from.headers, "authorization"),
+          authorizationOf
+        );
+        const parsed = Option.flatMap(
+          Option.filter(presented, (held) => held.scheme === "DPoP"),
+          (held) =>
+            Option.map(
+              Option.filter(
+                parseToken(held.token),
+                (token) => token.kind === "device"
+              ),
+              (token) => ({ ...token, raw: held.token })
+            )
+        );
+        const deviceId = Option.flatMap(parsed, (token) =>
+          Schema.decodeOption(DeviceId)(token.id)
+        );
+
+        if (Option.isNone(parsed) || Option.isNone(deviceId)) {
+          return yield* sessionRefused(
+            "unauthenticated",
+            "Open a session with Authorization: DPoP <device token> and a DPoP proof."
+          );
+        }
+
+        const stored = Option.filter(
+          yield* vault.device(deviceId.value),
+          (device) =>
+            sameText(
+              Redacted.value(device.tokenDigest),
+              digestOf(parsed.value.secret)
+            )
+        );
+
+        if (
+          Option.isNone(stored) ||
+          (yield* isRevokedKey(`device:${deviceId.value}`))
+        ) {
+          return yield* sessionRefused(
+            "unauthenticated",
+            "The brain does not know this device. Pair it again."
+          );
+        }
+
+        const proof = yield* verifyProof(
+          from,
+          Option.some(parsed.value.raw),
+          stored.value.keyThumbprint
+        );
+
+        if (Result.isFailure(proof)) {
+          return yield* new SessionRefused({
+            message: proofRefusedMessage(proof.failure),
+            reason:
+              proof.failure === "key_mismatch"
+                ? "key_mismatch"
+                : "proof_refused",
+            proof: Option.some(proof.failure),
+          });
+        }
+
+        if (Option.isNone(stored.value.keyThumbprint)) {
+          yield* bindKey(deviceId.value, proof.success.thumbprint);
+        }
+
+        yield* recordBinding(deviceId.value, proof.success.thumbprint);
+
+        const now = yield* Clock.currentTimeMillis;
+        const expiresAt = now + ACCESS_TTL_MILLIS;
+        const payload = Base64Url.encode(
+          encodeAccessClaims({
+            deviceId: deviceId.value,
+            thumbprint: proof.success.thumbprint,
+            expiresAt,
+          })
+        );
+
+        yield* touch(deviceId.value);
+
+        return {
+          accessToken: accessToken(payload, signatureOf(accessKey, payload)),
+          tokenType: "DPoP" as const,
+          expiresIn: Math.floor(ACCESS_TTL_MILLIS / 1000),
+          expiresAt,
+          deviceId: deviceId.value,
+          access: PAIRED_ACCESS,
+        };
       });
 
       const verifyPeer = Effect.fn("AuthGate.verifyPeer")(function* (
@@ -715,24 +1134,36 @@ export class AuthGate extends Context.Service<
       const authenticate = Effect.fn("AuthGate.authenticate")(function* (
         request: HttpServerRequest.HttpServerRequest
       ) {
-        const bearer = Option.flatMap(
+        const presented = Option.flatMap(
           Headers.get(request.headers, "authorization"),
-          bearerOf
+          authorizationOf
         );
 
-        if (Option.isNone(bearer)) {
+        if (Option.isNone(presented)) {
           return ambientActor(request);
         }
 
-        const parsed = parseToken(bearer.value);
+        const parsed = parseToken(presented.value.token);
 
         if (Option.isNone(parsed)) {
           return Option.none<Actor>();
         }
 
-        return parsed.value.kind === "device"
-          ? yield* verifyDevice(parsed.value.id, parsed.value.secret)
-          : yield* verifyPeer(parsed.value.id, parsed.value.secret);
+        const { kind, id, secret } = parsed.value;
+
+        if (presented.value.scheme === "DPoP") {
+          return kind === "access"
+            ? yield* verifyAccess(request, presented.value.token, id, secret)
+            : Option.none<Actor>();
+        }
+
+        if (kind === "device") {
+          return yield* verifyDevice(id, secret);
+        }
+
+        return kind === "peer"
+          ? yield* verifyPeer(id, secret)
+          : Option.none<Actor>();
       });
 
       const issueWsTicket = Effect.fn("AuthGate.issueWsTicket")(function* (
@@ -907,6 +1338,8 @@ export class AuthGate extends Context.Service<
         descriptor,
         issuePairingCode,
         pair,
+        pairWithProof,
+        openSession,
         authenticate,
         issueWsTicket,
         redeemWsTicket,

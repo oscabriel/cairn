@@ -14,6 +14,7 @@ Cairn is one brain per person: a Node server that keeps your threads, runs your 
 ## What you need
 
 - Node 26.11 or later and pnpm 10.30 for a bare-metal install, or Docker with Compose v2.24 or later.
+- For Linux outside Docker, install Python 3, make and a C++ compiler before running `pnpm install`. The terminal uses `node-pty`, which builds its native module on Linux.
 - A way for your devices to reach the brain over HTTPS: Tailscale Serve, or a reverse proxy such as Caddy or nginx. Browsers only install the PWA and keep service workers on HTTPS.
 - An API key or login for at least one model provider.
 
@@ -144,6 +145,10 @@ The brain checks the peer address of each request against `CAIRN_TRUSTED_PROXY_I
 Either way set `CAIRN_PUBLIC_URL` to the address the proxy serves.
 
 ## Pairing your first device
+
+Only pair devices you trust with the host account that runs the brain. Each paired device has full access, including running commands in a terminal and pairing more devices. A thread’s permission mode governs its agent. The terminal runs your own commands directly.
+
+Browsers with Web Crypto and IndexedDB bind the device token to a signing key when they pair. An existing browser binds on its first session after upgrading. The browser renews its ten-minute access automatically. If you clear the key, revoke the old device from another paired device and pair again. The CLI and clients without a key still use a bearer token. Keep their saved credentials private.
 
 In token mode every device pairs once with a six-character code that lasts five minutes. The brain logs one at its first boot (`pairing code ABC123`), and after that a code can only come from the brain's own machine, over loopback, or from a paired device:
 

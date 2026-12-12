@@ -73,6 +73,8 @@ import {
   ContentSearchResult,
 } from "./ContentSearchWire.ts";
 import type { ContentSearchRequest } from "./ContentSearchWire.ts";
+import { DeviceKeyFailed } from "./DeviceKeys.ts";
+import { DeviceSessions, PROOF_HEADER } from "./DeviceSessions.ts";
 import {
   CommitList,
   commitsPath,
@@ -133,6 +135,7 @@ export const BrainOperation = Schema.Literals([
   "fetchCommits",
   "stopBackgroundCommand",
   "listThreadTools",
+  "closeTerminal",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -410,13 +413,8 @@ export const contentSearchPath = (
   `${threadPath(threadId, "files/contents")}?${contentSearchQuery(request)}`;
 
 const authorized = (
-  request: HttpClientRequest.HttpClientRequest,
-  target: BrainTarget
-): HttpClientRequest.HttpClientRequest =>
-  Option.match(target.token, {
-    onNone: () => request,
-    onSome: (token) => HttpClientRequest.bearerToken(request, token),
-  }).pipe(HttpClientRequest.acceptJson);
+  request: HttpClientRequest.HttpClientRequest
+): HttpClientRequest.HttpClientRequest => HttpClientRequest.acceptJson(request);
 
 const withBody = <B extends Schema.Top & { readonly EncodingServices: never }>(
   operation: BrainOperation,
@@ -434,8 +432,7 @@ const historyRequest = (
   page: HistoryPage
 ) => {
   const base = authorized(
-    HttpClientRequest.get(urlOf(target, threadPath(threadId, "history"))),
-    target
+    HttpClientRequest.get(urlOf(target, threadPath(threadId, "history")))
   );
   const withOffset = Option.match(page.beforeOffset, {
     onNone: () => base,
@@ -457,10 +454,7 @@ const historyRequest = (
 };
 
 const foldersRequest = (target: BrainTarget, folder: Option.Option<string>) => {
-  const base = authorized(
-    HttpClientRequest.get(urlOf(target, "/api/folders")),
-    target
-  );
+  const base = authorized(HttpClientRequest.get(urlOf(target, "/api/folders")));
 
   return Option.match(folder, {
     onNone: () => base,
@@ -640,6 +634,12 @@ export class BrainHttp extends Context.Service<
       threadId: ThreadId,
       commandId: number
     ): Effect.Effect<BackgroundCommandStopped, BrainRequestFailed>;
+    closeTerminal(
+      target: BrainTarget,
+      threadId: ThreadId,
+      terminalId: number,
+      sessionId: string
+    ): Effect.Effect<void, BrainRequestFailed>;
     fetchReview(
       target: BrainTarget,
       threadId: ThreadId,
@@ -666,6 +666,7 @@ export class BrainHttp extends Context.Service<
     BrainHttp,
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
+      const sessions = yield* DeviceSessions;
       const slow = yield* SubscriptionRef.make<ReadonlyArray<SlowRequest>>([]);
       const requestIds = yield* Ref.make(0);
 
@@ -715,26 +716,40 @@ export class BrainHttp extends Context.Service<
 
       const execute = (
         operation: BrainOperation,
+        target: BrainTarget,
         request: HttpClientRequest.HttpClientRequest
       ) =>
-        client
+        sessions
+          .client(target, client)
           .execute(request)
-          .pipe(Effect.mapError(() => failure(operation, "unreachable")));
+          .pipe(
+            Effect.mapError(({ reason }) =>
+              reason._tag === "TransportError" &&
+              reason.cause instanceof DeviceKeyFailed &&
+              reason.cause.operation === "missing"
+                ? failure(
+                    operation,
+                    "unauthenticated",
+                    Option.none(),
+                    Option.some("key_missing"),
+                    Option.some(
+                      "This browser lost its device key. Pair it again."
+                    )
+                  )
+                : failure(operation, "unreachable")
+            )
+          );
 
       const assetResponse = Effect.fnUntraced(function* (
         operation: BrainOperation,
         target: BrainTarget,
         path: string
       ) {
-        const request = Option.match(target.token, {
-          onNone: () => HttpClientRequest.get(urlOf(target, path)),
-          onSome: (token) =>
-            HttpClientRequest.bearerToken(
-              HttpClientRequest.get(urlOf(target, path)),
-              token
-            ),
-        });
-        const response = yield* execute(operation, request);
+        const response = yield* execute(
+          operation,
+          target,
+          HttpClientRequest.get(urlOf(target, path))
+        );
 
         if (response.status < 200 || response.status >= 300) {
           return yield* failure(
@@ -827,10 +842,11 @@ export class BrainHttp extends Context.Service<
         S extends Schema.Top & { readonly DecodingServices: never },
       >(
         operation: BrainOperation,
+        target: BrainTarget,
         request: HttpClientRequest.HttpClientRequest,
         success: S
       ) {
-        const response = yield* execute(operation, request);
+        const response = yield* execute(operation, target, request);
 
         return yield* answered(operation, response, success);
       }, bounded);
@@ -843,7 +859,8 @@ export class BrainHttp extends Context.Service<
       ) =>
         call(
           operation,
-          authorized(HttpClientRequest.get(urlOf(target, path)), target),
+          target,
+          authorized(HttpClientRequest.get(urlOf(target, path))),
           success
         );
 
@@ -859,12 +876,12 @@ export class BrainHttp extends Context.Service<
       ) {
         const request = yield* withBody(
           operation,
-          authorized(HttpClientRequest.post(urlOf(target, path)), target),
+          authorized(HttpClientRequest.post(urlOf(target, path))),
           body.schema,
           body.value
         );
 
-        return yield* call(operation, request, success);
+        return yield* call(operation, target, request, success);
       });
 
       const postEmpty = <
@@ -877,7 +894,8 @@ export class BrainHttp extends Context.Service<
       ) =>
         call(
           operation,
-          authorized(HttpClientRequest.post(urlOf(target, path)), target),
+          target,
+          authorized(HttpClientRequest.post(urlOf(target, path))),
           success
         );
 
@@ -888,14 +906,72 @@ export class BrainHttp extends Context.Service<
         fetchHealth: Effect.fn("BrainHttp.fetchHealth")((target) =>
           get("fetchHealth", target, "/health", BrainHealth)
         ),
-        pairDevice: Effect.fn("BrainHttp.pairDevice")((target, request) =>
-          post(
-            "pairDevice",
-            target,
-            "/api/auth/pair",
-            { schema: PairRequest, value: request },
-            PairedDevice
-          )
+        pairDevice: Effect.fn("BrainHttp.pairDevice")(
+          function* (target, request) {
+            const url = urlOf(target, "/api/auth/pair");
+            const offered = yield* sessions
+              .offerKey("POST", url)
+              .pipe(
+                Effect.mapError(() =>
+                  failure(
+                    "pairDevice",
+                    "refused",
+                    Option.none(),
+                    Option.some("key_not_created"),
+                    Option.some(
+                      "This browser could not save and use a device key. Check site storage permissions. The pairing code has not been used."
+                    )
+                  )
+                )
+              );
+            const plain = authorized(HttpClientRequest.post(url));
+            const sent = yield* withBody(
+              "pairDevice",
+              Option.match(offered, {
+                onNone: () => plain,
+                onSome: (held) =>
+                  HttpClientRequest.setHeader(plain, PROOF_HEADER, held.proof),
+              }),
+              PairRequest,
+              request
+            );
+            const paired = yield* call(
+              "pairDevice",
+              { baseUrl: target.baseUrl, token: Option.none() },
+              sent,
+              PairedDevice
+            ).pipe(
+              Effect.onError(() =>
+                Option.isSome(offered)
+                  ? sessions.forget(offered.value.storageId)
+                  : Effect.void
+              )
+            );
+
+            if (Option.isSome(offered) && paired.binding !== "key") {
+              yield* sessions.forget(offered.value.storageId);
+            }
+
+            if (Option.isSome(offered) && paired.binding === "key") {
+              yield* sessions
+                .keepKey(paired.deviceId, offered.value)
+                .pipe(
+                  Effect.mapError(() =>
+                    failure(
+                      "pairDevice",
+                      "refused",
+                      Option.none(),
+                      Option.some("key_not_kept"),
+                      Option.some(
+                        "This browser could not keep the device key it paired with. Pair this device again."
+                      )
+                    )
+                  )
+                );
+            }
+
+            return paired;
+          }
         ),
         issuePairingCode: Effect.fn("BrainHttp.issuePairingCode")(
           (target, request) =>
@@ -968,7 +1044,12 @@ export class BrainHttp extends Context.Service<
           get("executorStatus", target, "/api/executor/status", ExecutorStatus)
         ),
         listFolders: Effect.fn("BrainHttp.listFolders")((target, folder) =>
-          call("listFolders", foldersRequest(target, folder), FolderListing)
+          call(
+            "listFolders",
+            target,
+            foldersRequest(target, folder),
+            FolderListing
+          )
         ),
         listCommands: Effect.fn("BrainHttp.listCommands")((target, scope) =>
           get("listCommands", target, commandsPath(scope), SlashCommandList)
@@ -1028,13 +1109,12 @@ export class BrainHttp extends Context.Service<
               authorized(
                 HttpClientRequest.post(
                   urlOf(target, threadPath(threadId, "messages"))
-                ),
-                target
+                )
               ),
               TurnRequest,
               request
             );
-            const response = yield* execute("submitTurn", sent);
+            const response = yield* execute("submitTurn", target, sent);
 
             if (response.status !== 409) {
               return yield* answered("submitTurn", response, AcceptedTurn);
@@ -1192,6 +1272,33 @@ export class BrainHttp extends Context.Service<
             QueueCleared
           )
         ),
+        closeTerminal: Effect.fn("BrainHttp.closeTerminal")(
+          (target, threadId, terminalId, sessionId) =>
+            bounded(
+              execute(
+                "closeTerminal",
+                target,
+                authorized(
+                  HttpClientRequest.delete(
+                    urlOf(
+                      target,
+                      threadPath(
+                        threadId,
+                        `terminals/${String(terminalId)}?session=${encodeURIComponent(sessionId)}`
+                      )
+                    )
+                  )
+                )
+              ).pipe(
+                Effect.flatMap((response) =>
+                  response.status >= 200 && response.status < 300
+                    ? Effect.void
+                    : refused("closeTerminal", response)
+                )
+              ),
+              "closeTerminal"
+            )
+        ),
         stopBackgroundCommand: Effect.fn("BrainHttp.stopBackgroundCommand")(
           (target, threadId, commandId) =>
             postEmpty(
@@ -1235,6 +1342,7 @@ export class BrainHttp extends Context.Service<
           (target, threadId, page) =>
             call(
               "fetchTranscriptHistory",
+              target,
               historyRequest(target, threadId, page),
               TranscriptWindow
             )
@@ -1251,7 +1359,7 @@ export class BrainHttp extends Context.Service<
         slowRequests: SubscriptionRef.changes(slow),
       });
     })
-  );
+  ).pipe(Layer.provideMerge(DeviceSessions.layerNoDeps));
 
   static readonly layer = BrainHttp.layerNoDeps.pipe(
     Layer.provide(FetchHttpClient.layer)

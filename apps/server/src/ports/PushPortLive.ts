@@ -182,14 +182,10 @@ export const PushPortLive = Layer.effect(
 
     const dropSubscription = (deviceId: DeviceId) =>
       Effect.gen(function* () {
-        const device = yield* vault.device(deviceId);
-
-        if (Option.isSome(device)) {
-          yield* vault.setDevice(deviceId, {
-            ...device.value,
-            push: Option.none(),
-          });
-        }
+        yield* vault.modifyDevice(deviceId, (device) => ({
+          ...device,
+          push: Option.none(),
+        }));
 
         yield* access.run(
           Effect.gen(function* () {

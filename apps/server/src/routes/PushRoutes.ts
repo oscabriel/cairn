@@ -79,7 +79,10 @@ export const makePushRoutes = Effect.gen(function* () {
     endpointHost: Option.Option<string>
   ) =>
     Effect.gen(function* () {
-      const secret = yield* vault.device(deviceId);
+      const secret = yield* vault.modifyDevice(deviceId, (device) => ({
+        ...device,
+        push: subscription,
+      }));
 
       if (Option.isNone(secret)) {
         return refuse(
@@ -88,8 +91,6 @@ export const makePushRoutes = Effect.gen(function* () {
           "This device has no stored secret."
         );
       }
-
-      yield* vault.setDevice(deviceId, { ...secret.value, push: subscription });
       yield* access.run(
         Effect.gen(function* () {
           const devices = yield* Device;

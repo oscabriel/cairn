@@ -22,8 +22,7 @@ type Library =
   | "durable"
   | "nodePty"
   | "piAi"
-  | "twinkleplop"
-  | "xterm";
+  | "twinkleplop";
 
 const restrictions = {
   durable: {
@@ -128,16 +127,6 @@ const restrictions = {
       },
     ],
   },
-  xterm: {
-    paths: [],
-    patterns: [
-      {
-        group: ["@xterm/*", "@xterm/**"],
-        message:
-          "xterm is imported only in apps/web/src/features/thread/terminal/XtermMount.ts (coding standard S42).",
-      },
-    ],
-  },
 } satisfies Record<
   Library,
   {
@@ -163,7 +152,6 @@ const libraries: ReadonlyArray<Library> = [
   "anthropicOAuth",
   "twinkleplop",
   "nodePty",
-  "xterm",
 ];
 
 const server = (pattern: string) => `apps/server/src/${pattern}`;
@@ -350,6 +338,30 @@ const strata: ReadonlyArray<{
     ],
   },
   {
+    root: "packages/terminal/src/",
+    nodeFree: true,
+    patterns: [
+      {
+        group: [
+          ...nodeBuiltins,
+          ...appsGroup,
+          "@cairn/**",
+          ...escapes(
+            "domain",
+            "domain-sqlite",
+            "protocol",
+            "client-logic",
+            "harness",
+            "bridge"
+          ),
+          ...piPackages,
+        ],
+        message:
+          "The terminal wire format and Ghostty engine are shared by the browser and brain. Keep host and app dependencies in the adapters (coding standard S44).",
+      },
+    ],
+  },
+  {
     root: "packages/protocol/src/",
     nodeFree: true,
     patterns: [
@@ -457,11 +469,8 @@ const zones: ReadonlyArray<{
     files: ["apps/web/src/features/thread/GrammarLoader.ts"],
     allowed: ["twinkleplop"],
   },
-  {
-    files: ["apps/web/src/features/thread/terminal/XtermMount.ts"],
-    allowed: ["xterm"],
-  },
   { files: ["apps/cli/src/**"], allowed: [] },
+  { files: ["packages/terminal/src/**"], allowed: [] },
   { files: ["packages/protocol/src/**"], allowed: [] },
   { files: ["packages/client-logic/src/**"], allowed: [] },
 ];

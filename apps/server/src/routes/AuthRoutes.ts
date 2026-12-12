@@ -4,7 +4,6 @@ import { Effect, Option, Schema } from "effect";
 import {
   AuthGate,
   isDirectLoopback,
-  originOf,
   PAIRING_CODE_TTL_MILLIS,
   PairRequest,
 } from "../auth/AuthGate.ts";
@@ -37,6 +36,8 @@ export const WhoAmI = Schema.Struct({
   actor: Schema.Unknown,
 });
 
+export const SESSION_PATH = "/api/auth/session";
+
 const pairedBody = (result: PairResult) =>
   result._tag === "Device"
     ? {
@@ -44,6 +45,8 @@ const pairedBody = (result: PairResult) =>
         token: result.token,
         brainId: result.brainId,
         name: result.name,
+        binding: result.binding,
+        access: result.access,
       }
     : { brainId: result.brainId, name: result.name, peer: true };
 
@@ -67,7 +70,7 @@ export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
         );
       }
 
-      return yield* gate.pair(body.value, originOf(request)).pipe(
+      return yield* gate.pairWithProof(body.value, request).pipe(
         Effect.map((result) => json(pairedBody(result))),
         Effect.catchTag("PairingRefused", (refused) =>
           Effect.succeed(
@@ -116,6 +119,21 @@ export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
     })
   );
 
+  const session = route("POST", SESSION_PATH, (request) =>
+    gate.openSession(request).pipe(
+      Effect.map((issued) => json(issued)),
+      Effect.catchTag("SessionRefused", (refused) =>
+        Effect.succeed(
+          refuse(
+            refused.reason === "commit_failed" ? 500 : 401,
+            refused.reason,
+            refused.message
+          )
+        )
+      )
+    )
+  );
+
   const wsTicket = route("POST", "/api/auth/ws-ticket", (request) =>
     Effect.gen(function* () {
       const actor = yield* gate.authenticate(request);
@@ -144,6 +162,7 @@ export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
     descriptor,
     pair,
     pairingCode,
+    session,
     wsTicket,
     whoami,
   ]) satisfies Route;

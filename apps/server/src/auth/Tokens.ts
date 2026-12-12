@@ -13,7 +13,16 @@ export const DEVICE_TOKEN_PREFIX = "d";
 
 export const PEER_TOKEN_PREFIX = "p";
 
-export type TokenKind = "device" | "peer";
+export const ACCESS_TOKEN_PREFIX = "a";
+
+export type TokenKind = "device" | "peer" | "access";
+
+export type AuthorizationScheme = "Bearer" | "DPoP";
+
+export interface Authorization {
+  readonly scheme: AuthorizationScheme;
+  readonly token: string;
+}
 
 export interface ParsedToken {
   readonly kind: TokenKind;
@@ -61,6 +70,9 @@ export const deviceToken = (deviceId: string, secret: string): string =>
 export const peerToken = (brainId: string, secret: string): string =>
   `${PEER_TOKEN_PREFIX}.${brainId}.${secret}`;
 
+export const accessToken = (payload: string, signature: string): string =>
+  `${ACCESS_TOKEN_PREFIX}.${payload}.${signature}`;
+
 export const parseToken = (token: string): Option.Option<ParsedToken> => {
   const first = token.indexOf(".");
   const last = token.lastIndexOf(".");
@@ -77,13 +89,30 @@ export const parseToken = (token: string): Option.Option<ParsedToken> => {
     return Option.some({ kind: "device", id, secret });
   }
 
+  if (prefix === ACCESS_TOKEN_PREFIX) {
+    return Option.some({ kind: "access", id, secret });
+  }
+
   return prefix === PEER_TOKEN_PREFIX
     ? Option.some({ kind: "peer", id, secret })
     : Option.none();
 };
 
-export const bearerOf = (authorization: string): Option.Option<string> => {
-  const match = /^Bearer\s+(?<token>\S+)$/iu.exec(authorization.trim());
+export const authorizationOf = (
+  header: string
+): Option.Option<Authorization> => {
+  const match = /^(?<scheme>Bearer|DPoP)\s+(?<token>\S+)$/iu.exec(
+    header.trim()
+  );
+  const scheme = match?.groups?.scheme?.toLowerCase();
+  const token = match?.groups?.token;
 
-  return Option.fromNullishOr(match?.groups?.token);
+  if (scheme === undefined || token === undefined) {
+    return Option.none();
+  }
+
+  return Option.some({
+    scheme: scheme === "dpop" ? "DPoP" : "Bearer",
+    token,
+  });
 };

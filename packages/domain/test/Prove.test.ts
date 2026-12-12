@@ -137,6 +137,7 @@ describe("Prove.report on the aggregates", () => {
             RenameDevice: "Proved",
             UpdatePush: "Proved",
             TouchDevice: "Proved",
+            BindDeviceKey: "Proved",
             RevokeDevice: "Proved",
           },
           peer: {

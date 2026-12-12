@@ -32,6 +32,9 @@ export const DeviceSummary = Schema.Union([
     hasPush: Schema.Boolean,
     pairedAt: Schema.DateTimeUtc,
     lastSeenAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
+    keyBound: Schema.Boolean.pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed(false))
+    ),
   }),
   Schema.TaggedStruct("Revoked", {
     label: Title,
@@ -294,6 +297,7 @@ export class SettingsView extends Domain.View(
               hasPush: false,
               pairedAt,
               lastSeenAt: Option.none(),
+              keyBound: false,
             },
           }
         ),
@@ -312,6 +316,11 @@ export class SettingsView extends Domain.View(
         withPairedDevice(view, source.id, (device) => ({
           ...device,
           lastSeenAt: Option.some(event.at),
+        })),
+      DeviceKeyBound: (view, _event, { source }) =>
+        withPairedDevice(view, source.id, (device) => ({
+          ...device,
+          keyBound: true,
         })),
       DeviceRevoked: (view, _event, { at: revokedAt, source }) =>
         withPairedDevice(view, source.id, (device) => ({

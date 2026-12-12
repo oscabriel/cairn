@@ -221,6 +221,7 @@ const brainSettings = (fields: Partial<BrainSettings> = {}) =>
           hasPush: false,
           pairedAt: AT,
           lastSeenAt: Option.none(),
+          keyBound: true,
         },
       },
     ],
@@ -719,6 +720,7 @@ describe("settings: devices", () => {
       s.resolve(IssuePairingCode, {
         code: "QX7-41B",
         expiresAt: DateTime.makeUnsafe("2026-12-01T10:10:00Z"),
+        access: "full",
       })
         .expect(Locator.inside(slot("pairing-code"), slot("code")))
         .toHaveText("QX7-41B")
@@ -730,8 +732,24 @@ describe("settings: devices", () => {
             brainId: Option.some(BRAIN_A),
             name: Option.some("Attic"),
           })
+        )
+        .expect(Locator.inside(slot("pairing-code"), slot("pairing-access")))
+        .toHaveText(
+          "Whoever redeems this code gets full access to this brain: every thread and file, terminals, and pairing or revoking devices. Share it only with a device you own."
         );
     })
+  );
+
+  it.effect(
+    "names each paired device's access and whether a key binds it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openSettings();
+
+        s.expect(slot("device-access")).toHaveText(
+          "iphone · Full access · Key-bound"
+        );
+      })
   );
 
   it.effect("revokes a device only after a second press", () =>

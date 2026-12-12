@@ -10,6 +10,7 @@
   "dependencies": {
     "@alchemy.run/domain": "catalog:",
     "@cairn/domain": "workspace:*",
+    "@cairn/terminal": "workspace:*",
     "@effect/platform-browser": "catalog:",
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
@@ -38,8 +39,6 @@
     "@twinkleplop/tsx": "catalog:",
     "@twinkleplop/typescript": "catalog:",
     "@twinkleplop/yaml": "catalog:",
-    "@xterm/addon-fit": "catalog:",
-    "@xterm/xterm": "catalog:",
     "effect": "catalog:",
     "heic-to": "catalog:",
     "katex": "catalog:"

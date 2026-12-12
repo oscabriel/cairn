@@ -14,6 +14,7 @@ The brain runs on the Beelink as a user unit and serves the web app at `code.gne
 - `packages/domain`: the aggregates, views, sagas and policies, with `packages/domain-sqlite` storing them.
 - `packages/harness`: pi-durable, the providers, the tools, the credential vault and the Executor client.
 - `packages/bridge`: the provider built on the Agent SDK.
+- `packages/terminal` holds the terminal frames and Ghostty engine shared by the brain and web app.
 - `packages/protocol` and `packages/client-logic`: what the brain and its clients share.
 - `packaging/`: how anyone runs a brain of their own.
 - `ops/`: how this brain runs on the Beelink.
@@ -37,6 +38,8 @@ pnpm check   # the gate: format, lint, typecheck and test; one line when it pass
 pnpm dev     # a dev brain and the web client on ephemeral loopback ports, never the deployed 3774
 pnpm ship    # this checkout onto the live brain, committed or not; rolls back if it does not come up
 ```
+
+Pair only devices you trust with the brain’s host account. A paired device can start agents, open a shell as the brain’s user and pair other devices.
 
 A new device needs a pairing code. On the brain's own machine, `node apps/cli/src/main.ts pair --uri` prints the first one; after that, a paired device issues them from Settings.
 

@@ -20,7 +20,7 @@ import {
   ProviderKind,
   Title,
 } from "@cairn/domain/Types";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 export const BRAIN_PROTOCOL_VERSION = 1;
 
@@ -56,11 +56,25 @@ export const PairRequest = Schema.Struct({
 
 export type PairRequest = typeof PairRequest.Type;
 
+export const DeviceBinding = Schema.Literals(["key", "token"]);
+
+export type DeviceBinding = typeof DeviceBinding.Type;
+
+export const PairedAccess = Schema.Literal("full");
+
+export type PairedAccess = typeof PairedAccess.Type;
+
 export const PairedDevice = Schema.Struct({
   deviceId: DeviceId,
   token: Schema.String,
   brainId: BrainId,
   name: Schema.String,
+  binding: DeviceBinding.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("token" as const))
+  ),
+  access: PairedAccess.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("full" as const))
+  ),
 });
 
 export type PairedDevice = typeof PairedDevice.Type;
@@ -77,6 +91,9 @@ export type PairingCodeRequest = typeof PairingCodeRequest.Type;
 export const IssuedCode = Schema.Struct({
   code: Schema.String,
   expiresAt: Schema.DateTimeUtcFromMillis,
+  access: PairedAccess.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("full" as const))
+  ),
 });
 
 export type IssuedCode = typeof IssuedCode.Type;

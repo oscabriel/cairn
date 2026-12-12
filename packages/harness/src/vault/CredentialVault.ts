@@ -52,6 +52,7 @@ export type PushSubscriptionSecret = typeof PushSubscriptionSecret.Type;
 
 export const DeviceSecret = Schema.Struct({
   tokenDigest: SecretString,
+  keyThumbprint: Schema.OptionFromOptionalKey(Schema.String),
   push: Schema.OptionFromNullOr(PushSubscriptionSecret),
 });
 
@@ -295,6 +296,25 @@ const makeService = Effect.fnUntraced(function* (
         ...contents,
         devices: Record.set(contents.devices, deviceId, secret),
       })),
+    modifyDevice: (deviceId, f) =>
+      SynchronizedRef.modifyEffect(ref, (current) => {
+        const stored = Record.get(current.devices, deviceId);
+
+        if (Option.isNone(stored)) {
+          return Effect.succeed([stored, current] as const);
+        }
+
+        const next = f(stored.value);
+        const contents: VaultContents = {
+          ...current,
+          devices: Record.set(current.devices, deviceId, next),
+        };
+
+        return Effect.as(store.save(contents), [
+          Option.some(next),
+          contents,
+        ] as const);
+      }),
     removeDevice: (deviceId) =>
       write((contents) => ({
         ...contents,
@@ -600,6 +620,10 @@ export class CredentialVault extends Context.Service<
       deviceId: DeviceId,
       secret: DeviceSecret
     ): Effect.Effect<void, VaultError>;
+    modifyDevice(
+      deviceId: DeviceId,
+      f: (current: DeviceSecret) => DeviceSecret
+    ): Effect.Effect<Option.Option<DeviceSecret>, VaultError>;
     removeDevice(deviceId: DeviceId): Effect.Effect<void, VaultError>;
     peer(brainId: BrainId): Effect.Effect<Option.Option<PeerSecret>>;
     setPeer(

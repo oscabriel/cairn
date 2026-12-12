@@ -15,6 +15,9 @@ export const PairedDevice = Schema.TaggedStruct("Paired", {
   push: Schema.OptionFromNullOr(PushMetadata),
   pairedAt: Schema.DateTimeUtc,
   lastSeenAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
+  keyBound: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false))
+  ),
 });
 
 export type PairedDevice = typeof PairedDevice.Type;
@@ -47,6 +50,10 @@ export class PushUpdated extends Domain.Event("PushUpdated", {
 
 export class DeviceTouched extends Domain.Event("DeviceTouched", {
   at: Schema.DateTimeUtc,
+}) {}
+
+export class DeviceKeyBound extends Domain.Event("DeviceKeyBound", {
+  thumbprint: Schema.String,
 }) {}
 
 export class DeviceRevoked extends Domain.Event("DeviceRevoked", {}) {}
@@ -103,6 +110,12 @@ export class TouchDevice extends Domain.Command("TouchDevice", {
   rejects: [DeviceNotFound, DeviceAlreadyRevoked],
 }) {}
 
+export class BindDeviceKey extends Domain.Command("BindDeviceKey", {
+  input: { deviceId: DeviceId, thumbprint: Schema.String },
+  events: [DeviceKeyBound],
+  rejects: [DeviceNotFound, DeviceAlreadyRevoked],
+}) {}
+
 export class RevokeDevice extends Domain.Command("RevokeDevice", {
   middleware: [AuthMiddleware],
   input: { deviceId: DeviceId },
@@ -144,7 +157,14 @@ export class Device extends Domain.Aggregate(
     id: DeviceId,
     state: DeviceState,
     initial: { _tag: "Absent" },
-    commands: [PairDevice, RenameDevice, UpdatePush, TouchDevice, RevokeDevice],
+    commands: [
+      PairDevice,
+      RenameDevice,
+      UpdatePush,
+      TouchDevice,
+      BindDeviceKey,
+      RevokeDevice,
+    ],
     keyOf: (command) => command.deviceId,
     decide: {
       PairDevice: (device, command) => {
@@ -201,6 +221,17 @@ export class Device extends Domain.Aggregate(
           ? []
           : [new DeviceTouched({ at: context.now })];
       },
+      BindDeviceKey: (device, command) => {
+        const paired = pairedDevice(device, command.deviceId);
+
+        if (paired._tag !== "Paired") {
+          return paired;
+        }
+
+        return paired.keyBound
+          ? []
+          : [new DeviceKeyBound({ thumbprint: command.thumbprint })];
+      },
       RevokeDevice: Effect.fn("Device.RevokeDevice")(
         function* (device, command) {
           yield* commandBrainWide();
@@ -224,6 +255,7 @@ export class Device extends Domain.Aggregate(
               push: Option.none(),
               pairedAt: envelope.at,
               lastSeenAt: Option.none(),
+              keyBound: false,
             }
           : device,
       DeviceRenamed: (device, event) =>
@@ -234,6 +266,8 @@ export class Device extends Domain.Aggregate(
         device._tag === "Paired"
           ? { ...device, lastSeenAt: Option.some(event.at) }
           : device,
+      DeviceKeyBound: (device) =>
+        device._tag === "Paired" ? { ...device, keyBound: true } : device,
       DeviceRevoked: (device, _, envelope) =>
         device._tag === "Paired"
           ? {
@@ -247,6 +281,6 @@ export class Device extends Domain.Aggregate(
   },
   {
     description:
-      "A paired client: its label, platform, allowed origin, push registration host, last sighting and whether it was revoked.",
+      "A paired client: its label, platform, allowed origin, push registration host, last sighting, whether its credential is bound to a key it holds, and whether it was revoked.",
   }
 ) {}

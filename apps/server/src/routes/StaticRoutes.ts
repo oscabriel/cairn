@@ -36,7 +36,7 @@ export const BRAIN_CONNECT_SOURCES: ReadonlyArray<string> = [
 
 export const CONTENT_SECURITY_POLICY: string = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
   "style-src-attr 'unsafe-inline'",
   "img-src 'self' blob: data:",

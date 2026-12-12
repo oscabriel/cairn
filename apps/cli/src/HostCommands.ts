@@ -34,6 +34,9 @@ export const HOSTS_SPEC: ArgSpec = {
   switches: [],
 };
 
+export const FULL_ACCESS_DISCLOSURE =
+  "full access: every thread and file, terminals, and pairing or revoking devices";
+
 export const IssuedCode = Schema.Struct({
   code: Schema.String,
   expiresAt: Schema.Finite,
@@ -135,6 +138,9 @@ const printPairUri = Effect.fn("HostCommands.printPairUri")(function* (
       name: descriptor.name,
     })
   );
+  yield* output.err(
+    `whoever redeems this code gets ${FULL_ACCESS_DISCLOSURE} on ${descriptor.name}`
+  );
 });
 
 const pairWithCode = Effect.fn("HostCommands.pairWithCode")(function* (
@@ -196,6 +202,9 @@ const pairWithCode = Effect.fn("HostCommands.pairWithCode")(function* (
   yield* store.setToken(paired.brainId, Redacted.make(paired.token));
   yield* output.out(
     `paired with ${descriptor.name} (${paired.brainId}) as device ${paired.deviceId}`
+  );
+  yield* output.out(
+    `this device has ${FULL_ACCESS_DISCLOSURE}; it holds a bearer token, revocable under Settings, Devices`
   );
   yield* output.out(`saved as host ${saved.name} at ${saved.url}`);
 

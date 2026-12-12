@@ -1,3 +1,4 @@
+import type { TerminalSize } from "@cairn/terminal/TerminalFrames";
 import {
   Context,
   Deferred,
@@ -10,8 +11,6 @@ import {
   Stream,
 } from "effect";
 import type { Cause, Scope } from "effect";
-
-import type { TerminalSize } from "./TerminalFrames.ts";
 
 export const HANGUP_GRACE = Duration.seconds(2);
 

@@ -28,9 +28,9 @@ import {
 } from "./features/thread/ReadAloud.ts";
 import { TerminalLayouts } from "./features/thread/terminal/TerminalLayouts.ts";
 import {
+  CloseTerminal,
   RequestTerminal,
   TerminalRequests,
-  TypeInTerminal,
 } from "./features/thread/terminal/TerminalRequests.ts";
 import { ThreadMemory } from "./features/thread/ThreadMemory.ts";
 import { ThreadToolsQuery } from "./features/thread/ThreadToolsSheet.ts";
@@ -154,7 +154,7 @@ export const appCommands = Layer.mergeAll(
   AddImageToChat.layer,
   ChangeReviewComments.layer,
   RequestTerminal.layer,
-  TypeInTerminal.layer,
+  CloseTerminal.layer,
   ReadRowAloud.layer,
   ControlReading.layer,
   SetReadingSpeed.layer

@@ -81,6 +81,21 @@ export const SidebarWidth = Schema.Finite.check(
 
 export const SIDEBAR_WIDTH_PROPERTY = "--sidebar-width";
 
+export const MIN_TERMINAL_FONT_SIZE = 8;
+
+export const MAX_TERMINAL_FONT_SIZE = 28;
+
+export const DEFAULT_TERMINAL_FONT_SIZE = 13;
+
+export const TerminalFontSize = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_TERMINAL_FONT_SIZE,
+    maximum: MAX_TERMINAL_FONT_SIZE,
+  })
+);
+
+export const TerminalFontFamily = Schema.String.check(Schema.isMaxLength(200));
+
 export const MAX_REMEMBERED_THINKING = 64;
 
 export const ThinkingByModel = Schema.Record(Schema.String, ThinkingLevel);
@@ -143,6 +158,8 @@ export const Settings = Schema.Struct({
   sidebarHidden: Schema.Boolean,
   thinkingByModel: ThinkingByModel,
   keyBindings: KeyOverrides,
+  terminalFontFamily: TerminalFontFamily,
+  terminalFontSize: TerminalFontSize,
 });
 
 export type Settings = typeof Settings.Type;
@@ -163,6 +180,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarHidden: false,
   thinkingByModel: {},
   keyBindings: {},
+  terminalFontFamily: "",
+  terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
 };
 
 export const StoredSettings = Schema.Struct({
@@ -181,6 +200,8 @@ export const StoredSettings = Schema.Struct({
   sidebarHidden: Schema.optionalKey(Schema.Boolean),
   thinkingByModel: Schema.optionalKey(ThinkingByModel),
   keyBindings: Schema.optionalKey(KeyOverrides),
+  terminalFontFamily: Schema.optionalKey(TerminalFontFamily),
+  terminalFontSize: Schema.optionalKey(TerminalFontSize),
 });
 
 export type SettingsPatch = Partial<Settings>;

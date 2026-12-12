@@ -14,6 +14,7 @@
     "@cairn/domain": "workspace:*",
     "@cairn/domain-sqlite": "workspace:*",
     "@cairn/harness": "workspace:*",
+    "@cairn/terminal": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "effect": "catalog:",

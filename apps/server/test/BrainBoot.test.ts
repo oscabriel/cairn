@@ -91,7 +91,7 @@ describe("a freshly booted brain", () => {
       sources: BRAIN_CONNECT_SOURCES,
       kept: [
         "connect-src 'self' http: https: ws: wss:",
-        "script-src 'self'",
+        "script-src 'self' 'wasm-unsafe-eval'",
         "object-src 'none'",
         "frame-ancestors 'none'",
         "default-src 'self'",

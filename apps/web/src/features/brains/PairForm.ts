@@ -197,6 +197,12 @@ export const PairFormNoDeps = PairFormDef.make({
           ),
           isDisabled: pairing,
         }),
+        h.p
+          .attr("data-slot", "pair-access")
+          .class("text-ink-2", TYPE.small)
+          .children(
+            `Pairing gives this browser full access to ${probe.descriptor.name}: every thread and file, terminals, and pairing or revoking devices. Browsers that support device keys keep this sign-in tied to this browser. Other browsers store a bearer token.`
+          ),
         h.div.class("flex justify-end gap-(--space-2)").children(
           Button(
             h,

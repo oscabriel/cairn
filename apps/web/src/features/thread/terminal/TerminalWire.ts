@@ -1,62 +1,27 @@
-import { Option, Schema } from "effect";
+import {
+  TERMINAL_INPUT_MAX_LENGTH,
+  TerminalClientFrame,
+  TerminalServerFrame,
+} from "@cairn/terminal/TerminalFrames";
+import type {
+  TerminalCloseReason,
+  TerminalEnd,
+} from "@cairn/terminal/TerminalFrames";
+import { Option, Result, Schema } from "effect";
+import { Base64 } from "effect/encoding";
 
-export const MAX_TERMINALS_PER_THREAD = 8;
-
-export const TERMINAL_INPUT_MAX_LENGTH = 65_536;
-
-export const MAX_TERMINAL_COLUMNS = 1000;
-
-export const MAX_TERMINAL_ROWS = 500;
-
-export const TerminalNumber = Schema.Int.check(
-  Schema.isBetween({ minimum: 1, maximum: MAX_TERMINALS_PER_THREAD })
-);
-
-export type TerminalNumber = typeof TerminalNumber.Type;
-
-export const TerminalSize = Schema.Struct({
-  cols: Schema.Int.check(
-    Schema.isBetween({ minimum: 1, maximum: MAX_TERMINAL_COLUMNS })
-  ),
-  rows: Schema.Int.check(
-    Schema.isBetween({ minimum: 1, maximum: MAX_TERMINAL_ROWS })
-  ),
-});
-
-export type TerminalSize = typeof TerminalSize.Type;
-
-export const TerminalClientFrame = Schema.Union([
-  Schema.TaggedStruct("Input", { data: Schema.String }),
-  Schema.TaggedStruct("Resize", { cols: Schema.Int, rows: Schema.Int }),
-  Schema.TaggedStruct("Ack", { chars: Schema.Int }),
-  Schema.TaggedStruct("Ping", {}),
-]);
-
-export type TerminalClientFrame = typeof TerminalClientFrame.Type;
-
-export const TerminalServerFrame = Schema.Union([
-  Schema.TaggedStruct("Attached", {
-    terminalId: Schema.Int,
-    cols: Schema.Int,
-    rows: Schema.Int,
-    scrollback: Schema.String,
-  }),
-  Schema.TaggedStruct("Output", { data: Schema.String }),
-  Schema.TaggedStruct("Heartbeat", {}),
-  Schema.TaggedStruct("Exited", {
-    exitCode: Schema.Int,
-    signal: Schema.OptionFromNullOr(Schema.Int),
-  }),
-  Schema.TaggedStruct("Closed", { reason: Schema.String }),
-]);
-
-export type TerminalServerFrame = typeof TerminalServerFrame.Type;
-
-export const TERMINAL_SOCKET_CLOSE = {
-  ended: 1000,
-  lagging: 4408,
-  revoked: 4401,
-} as const;
+export {
+  MAX_TERMINAL_COLUMNS,
+  MAX_TERMINAL_ROWS,
+  MAX_TERMINALS_PER_THREAD,
+  TERMINAL_INPUT_MAX_LENGTH,
+  TERMINAL_SOCKET_CLOSE,
+  TerminalClientFrame,
+  TerminalNumber,
+  TerminalServerFrame,
+  TerminalSize,
+} from "@cairn/terminal/TerminalFrames";
+export type { TerminalEnd } from "@cairn/terminal/TerminalFrames";
 
 export const encodeClientFrame = Schema.encodeSync(
   Schema.fromJsonString(TerminalClientFrame)
@@ -95,16 +60,25 @@ export const inputFrames = (data: string): ReadonlyArray<string> =>
     encodeClientFrame({ _tag: "Input", data: chunk })
   );
 
-export type TerminalEnd = Extract<
-  TerminalServerFrame,
-  { readonly _tag: "Exited" | "Closed" }
->;
+export const replyFrames = (data: string): ReadonlyArray<string> =>
+  inputChunks(data).map((chunk) =>
+    encodeClientFrame({ _tag: "Reply", data: chunk })
+  );
 
-const CLOSE_TEXT: Readonly<Record<string, string>> = {
+export const snapshotBytes = (
+  snapshot: string | undefined
+): Option.Option<Uint8Array> =>
+  snapshot === undefined
+    ? Option.none()
+    : Result.getSuccess(Base64.decode(snapshot));
+
+const CLOSE_TEXT: Readonly<Record<TerminalCloseReason, string>> = {
   archived: "The terminal closed because its thread was archived.",
   deleted: "The terminal closed because its thread was deleted.",
   idle: "The terminal closed after 30 minutes with no device attached.",
   stopping: "The terminal closed because the brain is stopping.",
+  closed: "The terminal was closed, and its shell ended.",
+  revoked: "The terminal closed because this device's access was revoked.",
 };
 
 export const endText = (end: TerminalEnd): string =>
@@ -113,7 +87,7 @@ export const endText = (end: TerminalEnd): string =>
         onNone: () => `The shell exited with code ${String(end.exitCode)}.`,
         onSome: (signal) => `The shell was ended by signal ${String(signal)}.`,
       })
-    : (CLOSE_TEXT[end.reason] ?? "The terminal closed.");
+    : CLOSE_TEXT[end.reason];
 
 const SHELL_FENCES = new Set([
   "sh",
@@ -144,6 +118,14 @@ export const runnableCommand = (
 };
 
 export const runInput = (command: string): string => `${command}\r`;
+
+export const runFrame = (command: string): Option.Option<string> => {
+  const data = runInput(command);
+
+  return data.length > TERMINAL_INPUT_MAX_LENGTH
+    ? Option.none()
+    : Option.some(encodeClientFrame({ _tag: "Run", data }));
+};
 
 const LINE_BREAKS = /\r\n?/gu;
 

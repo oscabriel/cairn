@@ -470,6 +470,7 @@ describe("cairn pair, hosts and auth", () => {
                 "u"
               )
             ),
+            "this device has full access: every thread and file, terminals, and pairing or revoking devices; it holds a bearer token, revocable under Settings, Devices",
             `saved as host home at ${server.baseUrl}`,
             "default host: home",
           ],

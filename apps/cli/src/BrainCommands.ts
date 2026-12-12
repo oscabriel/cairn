@@ -174,6 +174,10 @@ const overlay = (file: BrainFile, patch: BrainSettingsPatch): BrainFile => ({
     patch.allowInsecureLocal,
     () => file.allowInsecureLocal
   ),
+  idleCompaction: Option.orElse(
+    patch.idleCompaction,
+    () => file.idleCompaction
+  ),
 });
 
 const hasAnySetting = (patch: BrainSettingsPatch): boolean =>

@@ -84,6 +84,7 @@ import {
   Clock,
   Context,
   Effect,
+  FiberSet,
   Layer,
   Option,
   Predicate,
@@ -139,8 +140,10 @@ import {
 } from "./HarnessModels.ts";
 import {
   compactIdleConversation,
+  compactOncePerRequest,
   IDLE_COMPACTION_MIN_TOKENS,
   idleCompactionWindowOf,
+  noteIdleCompaction,
   startCompaction,
 } from "./IdleCompaction.ts";
 import type {
@@ -1188,8 +1191,9 @@ export class PiHarness extends Context.Service<
     >;
     requestCompaction(
       threadId: ThreadId,
-      instructions: Option.Option<string>
-    ): Effect.Effect<TaskId<CompactionResult>, ThreadNotOpen | PiDurableError>;
+      instructions: Option.Option<string>,
+      requestId: RequestId
+    ): Effect.Effect<boolean, ThreadNotOpen | PiDurableError>;
     idleCompactionWindow(
       threadId: ThreadId
     ): Effect.Effect<
@@ -1282,6 +1286,8 @@ export class PiHarness extends Context.Service<
       });
 
       harness.resume();
+
+      const idleNotices = yield* FiberSet.make<boolean>();
 
       const lookup = (threadId: ThreadId) =>
         durable("thread-index", async (context) => {
@@ -2122,9 +2128,15 @@ export class PiHarness extends Context.Service<
       });
 
       const requestCompaction = Effect.fn("PiHarness.requestCompaction")(
-        function* (threadId: ThreadId, instructions: Option.Option<string>) {
-          return yield* startCompaction(
+        function* (
+          threadId: ThreadId,
+          instructions: Option.Option<string>,
+          requestId: RequestId
+        ) {
+          return yield* compactOncePerRequest(
+            harness,
             yield* handleOf(threadId),
+            requestId,
             instructions
           );
         }
@@ -2134,7 +2146,10 @@ export class PiHarness extends Context.Service<
         threadId: ThreadId,
         instructions: Option.Option<string>
       ) {
-        const taskId = yield* requestCompaction(threadId, instructions);
+        const taskId = yield* startCompaction(
+          yield* handleOf(threadId),
+          instructions
+        );
 
         return yield* durable(
           "wait-compaction",
@@ -2156,13 +2171,28 @@ export class PiHarness extends Context.Service<
         minTokens: number
       ) {
         const handle = yield* handleOf(threadId);
-
-        return yield* compactIdleConversation(
+        const outcome = yield* compactIdleConversation(
           harness,
           handle,
           yield* activeEntries(handle.id),
           minTokens
         );
+
+        if (outcome._tag === "Started") {
+          yield* FiberSet.run(
+            idleNotices,
+            noteIdleCompaction(harness, handle, outcome.taskId).pipe(
+              Effect.catchTag("PiDurableError", (failure) =>
+                Effect.logWarning(
+                  "idle compaction notice not written",
+                  failure
+                ).pipe(Effect.annotateLogs({ threadId }), Effect.as(false))
+              )
+            )
+          );
+        }
+
+        return outcome;
       });
 
       const fork = Effect.fn("PiHarness.fork")(

@@ -54,6 +54,7 @@ export const BrainSettingsPatch = Schema.Struct({
   chromiumPath: Schema.OptionFromOptionalKey(Schema.String),
   mdns: Schema.OptionFromOptionalKey(Schema.Boolean),
   allowInsecureLocal: Schema.OptionFromOptionalKey(Schema.Boolean),
+  idleCompaction: Schema.OptionFromOptionalKey(Schema.Boolean),
 });
 
 export type BrainSettingsPatch = typeof BrainSettingsPatch.Type;
@@ -74,6 +75,7 @@ export const EMPTY_PATCH: BrainSettingsPatch = {
   chromiumPath: Option.none(),
   mdns: Option.none(),
   allowInsecureLocal: Option.none(),
+  idleCompaction: Option.none(),
 };
 
 export const BrainFile = Schema.Struct({
@@ -157,6 +159,7 @@ export interface ResolvedBrainConfig {
   readonly chromiumPath: Option.Option<string>;
   readonly mdns: boolean;
   readonly allowInsecureLocal: boolean;
+  readonly idleCompaction: boolean;
   readonly paths: BrainPaths;
 }
 
@@ -196,6 +199,7 @@ const merge = (
     over.allowInsecureLocal,
     under.allowInsecureLocal
   ),
+  idleCompaction: firstSome(over.idleCompaction, under.idleCompaction),
 });
 
 const invalid = (setting: string, message: string) =>
@@ -399,6 +403,7 @@ export const resolveBrainConfig = (
       chromiumPath: settings.chromiumPath,
       mdns: Option.getOrElse(settings.mdns, () => false),
       allowInsecureLocal,
+      idleCompaction: Option.getOrElse(settings.idleCompaction, () => false),
       paths: brainPathsOf(dataDir),
     };
   });
@@ -538,6 +543,7 @@ const envPatchConfig = Config.all({
   chromiumPath: optionalString("CAIRN_CHROMIUM_PATH"),
   mdns: optionalBoolean("CAIRN_MDNS"),
   allowInsecureLocal: optionalBoolean("CAIRN_ALLOW_INSECURE_LOCAL"),
+  idleCompaction: optionalBoolean("CAIRN_IDLE_COMPACTION"),
   dataDir: optionalString("CAIRN_DATA_DIR"),
   version: optionalString("CAIRN_VERSION"),
   home: optionalString("HOME"),
@@ -581,6 +587,7 @@ export const brainConfigInputFromEnv = Effect.gen(function* () {
       chromiumPath: env.chromiumPath,
       mdns: env.mdns,
       allowInsecureLocal: env.allowInsecureLocal,
+      idleCompaction: env.idleCompaction,
     },
   } satisfies BrainConfigInput;
 }).pipe(

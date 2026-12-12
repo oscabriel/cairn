@@ -1,6 +1,11 @@
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+
 import { ModelSpec } from "@cairn/domain/Types";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Duration, Effect, Option } from "effect";
@@ -17,14 +22,18 @@ import {
   idleCompactionWindowOf,
 } from "../src/pi/IdleCompaction.ts";
 import { piConversationId, piEntryId } from "../src/pi/PiIds.ts";
+import { BASH } from "../src/tools/CodingTools.ts";
 import { NOTICE_ENTRY_KIND } from "../src/transcript/TranscriptProjection.ts";
 import {
+  permissionsOf,
+  request,
   runTurn,
   settle,
   specOf,
   startKit,
   textTurn,
   thread,
+  toolTurn,
 } from "./PiTestKit.ts";
 import { testLimit } from "./TestKit.ts";
 
@@ -110,6 +119,43 @@ describe("the /compact command", () => {
       WATER,
     ]);
   });
+
+  it.effect(
+    "starts one compaction for a request id however often it is sent",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit({
+          settings: { compaction: { keepRecentTokens: 1 } },
+        });
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_compact_resent");
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses([
+          textTurn("first"),
+          textTurn("second"),
+          textTurn("The user said hello twice."),
+          textTurn("A second summary nobody asked for."),
+        ]);
+        yield* runTurn(pi, threadId, "req_1", "hello");
+        yield* runTurn(pi, threadId, "req_2", "hello again");
+
+        const sent = request("req_compact_once");
+        const first = yield* pi.requestCompaction(
+          threadId,
+          Option.none(),
+          sent
+        );
+        const again = yield* pi.requestCompaction(
+          threadId,
+          Option.none(),
+          sent
+        );
+
+        assert.deepStrictEqual([first, again], [true, false]);
+      }).pipe(Effect.scoped),
+    testLimit(30_000)
+  );
 
   it.effect(
     "offers compact first in a thread's commands",
@@ -266,18 +312,26 @@ describe("compacting an idle thread", () => {
 
         const outcome = yield* pi.compactIdle(threadId, 1);
         const entries = yield* settle(pi.readEntries(threadId), (found) =>
-          found.some((entry) => entry.kind === "pi.compaction")
+          found.some((entry) => entry.kind === NOTICE_ENTRY_KIND)
         );
 
         assert.deepStrictEqual(
           {
             started: outcome._tag,
+            kinds: entries
+              .filter(
+                (entry) =>
+                  entry.kind === NOTICE_ENTRY_KIND ||
+                  entry.kind === "pi.compaction"
+              )
+              .map((entry) => entry.kind),
             notices: entries
               .filter((entry) => entry.kind === NOTICE_ENTRY_KIND)
               .map((entry) => entry.data),
           },
           {
             started: "Started",
+            kinds: ["pi.compaction", NOTICE_ENTRY_KIND],
             notices: [
               {
                 reason: "idle_compaction",
@@ -286,6 +340,100 @@ describe("compacting an idle thread", () => {
             ],
           }
         );
+      }).pipe(Effect.scoped),
+    testLimit(30_000)
+  );
+
+  it.effect(
+    "writes no notice when the idle compaction fails",
+    () =>
+      Effect.gen(function* () {
+        const faux = fauxProvider({ provider: "claude-bridge" });
+        const kit = yield* startKit({
+          faux,
+          settings: {
+            compaction: { keepRecentTokens: 1 },
+            retry: { enabled: false, maxRetries: 0, baseDelayMs: 0 },
+          },
+        });
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_idle_failed");
+
+        const conversationId = yield* pi.createConversation({
+          ...specOf(threadId, kit.dir),
+          model: Option.some(ModelSpec.make("claude-bridge/faux-1")),
+        });
+        faux.setResponses([textTurn("first"), textTurn("second")]);
+        yield* runTurn(pi, threadId, "req_1", "hello");
+        yield* runTurn(pi, threadId, "req_2", "hello again");
+
+        const outcome = yield* pi.compactIdle(threadId, 1);
+        const live = yield* settle(
+          Effect.promise(
+            async () =>
+              await pi.harness.snapshot(
+                LiveDoc,
+                conversationId,
+                BACKGROUND_CONTEXT
+              )
+          ),
+          (found) => found?.compactionFailure !== undefined
+        );
+        const entries = yield* pi.readEntries(threadId);
+
+        assert.deepStrictEqual(
+          {
+            started: outcome._tag,
+            failed: live?.compactionFailure !== undefined,
+            notices: entries.filter((entry) => entry.kind === NOTICE_ENTRY_KIND)
+              .length,
+          },
+          { started: "Started", failed: true, notices: 0 }
+        );
+      }).pipe(Effect.scoped),
+    testLimit(30_000)
+  );
+
+  it.effect(
+    "leaves a thread alone while one of its background commands runs",
+    () =>
+      Effect.gen(function* () {
+        const faux = fauxProvider({ provider: "claude-bridge" });
+        const kit = yield* startKit({
+          faux,
+          settings: { compaction: { keepRecentTokens: 1 } },
+        });
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_idle_background");
+        const gate = path.join(kit.dir, "gate");
+
+        yield* pi.createConversation({
+          ...specOf(threadId, kit.dir, permissionsOf("full-access")),
+          model: Option.some(ModelSpec.make("claude-bridge/faux-1")),
+        });
+        faux.setResponses([
+          toolTurn([
+            [
+              BASH,
+              {
+                command: `while [ ! -e ${JSON.stringify(gate)} ]; do sleep 0.05; done`,
+                background: true,
+              },
+            ],
+          ]),
+          textTurn("It runs in the background."),
+          textTurn("It ended."),
+          textTurn("It ended."),
+        ]);
+        yield* runTurn(pi, threadId, "req_1", "start the watcher");
+
+        const outcome = yield* pi.compactIdle(threadId, 1);
+
+        yield* Effect.sync(() => {
+          writeFileSync(gate, "");
+        });
+
+        assert.deepStrictEqual(outcome, { _tag: "Skipped", reason: "busy" });
       }).pipe(Effect.scoped),
     testLimit(30_000)
   );

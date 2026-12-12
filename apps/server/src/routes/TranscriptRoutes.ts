@@ -747,7 +747,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
       const submit = (attachments: ReadonlyArray<PreparedAttachment>) => {
         if (Option.isSome(compaction)) {
           return Effect.asVoid(
-            pi.requestCompaction(threadId, compaction.value)
+            pi.requestCompaction(threadId, compaction.value, requestId)
           );
         }
 

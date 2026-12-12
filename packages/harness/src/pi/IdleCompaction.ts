@@ -1,15 +1,17 @@
 import { PROVIDER_ID as BRIDGE_PROVIDER } from "@cairn/bridge/ClaudeModels";
 import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import { defineDoc, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import type {
   CompactionResult,
   Conversation,
   EntryRecord,
   Harness,
+  JsonObject,
   TaskId,
 } from "@earendil-works/pi-durable";
 import { DateTime, Duration, Effect, Option } from "effect";
 
+import { BackgroundDoc } from "../tools/BackgroundCommands.ts";
 import { NOTICE_ENTRY_KIND } from "../transcript/TranscriptProjection.ts";
 import { responseTokensOf } from "./ContextUsage.ts";
 import { durable } from "./Durable.ts";
@@ -33,7 +35,11 @@ export interface IdleCompactionWindow {
 }
 
 export type IdleCompactionOutcome =
-  | { readonly _tag: "Started"; readonly window: IdleCompactionWindow }
+  | {
+      readonly _tag: "Started";
+      readonly window: IdleCompactionWindow;
+      readonly taskId: TaskId<CompactionResult>;
+    }
   | {
       readonly _tag: "Skipped";
       readonly reason: "no_window" | "expired" | "busy";
@@ -106,13 +112,37 @@ const busyOf = (harness: Harness, conversation: Conversation) =>
   durable("idle-compaction-busy", async (context) => {
     const live = await harness.snapshot(LiveDoc, conversation.id, context);
     const inbox = await harness.snapshot(InboxDoc, conversation.id, context);
+    const background = await harness.snapshot(
+      BackgroundDoc,
+      conversation.id,
+      context
+    );
 
     return (
       live?.run !== undefined ||
       (live?.compactions?.length ?? 0) > 0 ||
-      (inbox?.items.length ?? 0) > 0
+      (inbox?.items.length ?? 0) > 0 ||
+      Object.values(background?.commands ?? {}).some(
+        (command) => command.status === "running"
+      )
     );
   });
+
+export const COMPACTION_REQUESTS_DOC_KIND = "cairn.compaction-requests";
+
+const KEPT_COMPACTION_REQUESTS = 32;
+
+type CompactionRequestsState = JsonObject & { requestIds: Array<string> };
+
+export const CompactionRequestsDoc = defineDoc<CompactionRequestsState>({
+  kind: COMPACTION_REQUESTS_DOC_KIND,
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ requestIds: [] }),
+  checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 32,
+});
 
 export const startCompaction = (
   conversation: Conversation,
@@ -123,6 +153,45 @@ export const startCompaction = (
     async (context) =>
       await conversation.compact(Option.getOrUndefined(instructions), context)
   );
+
+export const compactOncePerRequest = Effect.fnUntraced(function* (
+  harness: Harness,
+  conversation: Conversation,
+  requestId: string,
+  instructions: Option.Option<string>
+): Effect.fn.Return<boolean, PiDurableError> {
+  const admitted = yield* durable(
+    "compaction-request-admitted",
+    async (context) => {
+      const requests = await harness.snapshot(
+        CompactionRequestsDoc,
+        conversation.id,
+        context
+      );
+
+      return requests?.requestIds.includes(requestId) ?? false;
+    }
+  );
+
+  if (admitted) {
+    return false;
+  }
+
+  yield* startCompaction(conversation, instructions);
+  yield* durable("compaction-request-record", async (context) => {
+    await conversation.commit(async (tx) => {
+      const requests = await tx.doc(CompactionRequestsDoc, conversation.id);
+
+      requests.requestIds.push(requestId);
+      requests.requestIds.splice(
+        0,
+        Math.max(0, requests.requestIds.length - KEPT_COMPACTION_REQUESTS)
+      );
+    }, context);
+  });
+
+  return true;
+});
 
 export const compactIdleConversation = Effect.fnUntraced(function* (
   harness: Harness,
@@ -146,15 +215,34 @@ export const compactIdleConversation = Effect.fnUntraced(function* (
     return { _tag: "Skipped", reason: "busy" };
   }
 
-  yield* startCompaction(conversation, Option.none());
-  yield* durable("idle-compaction-notice", async (context) => {
+  const taskId = yield* startCompaction(conversation, Option.none());
+
+  return { _tag: "Started", window: window.value, taskId };
+});
+
+export const noteIdleCompaction = (
+  harness: Harness,
+  conversation: Conversation,
+  taskId: TaskId<CompactionResult>
+): Effect.Effect<boolean, PiDurableError> =>
+  durable("idle-compaction-notice", async (context) => {
+    const settled = await harness.waitForTask(taskId, context);
+    const { outcome } = settled.state;
+
+    if (
+      outcome.status !== "completed" ||
+      (outcome.result.entryId === undefined &&
+        outcome.result.submissionId === undefined)
+    ) {
+      return false;
+    }
+
     await conversation.commit(async (tx) => {
       await tx.appendEntry(conversation.id, {
         kind: NOTICE_ENTRY_KIND,
         data: { reason: "idle_compaction", text: IDLE_COMPACTION_NOTICE },
       });
     }, context);
-  });
 
-  return { _tag: "Started", window: window.value };
-});
+    return true;
+  });

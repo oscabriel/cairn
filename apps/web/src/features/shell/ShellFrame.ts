@@ -1236,6 +1236,13 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                     brainId: props.brainId,
                     projectId: row.projectId,
                     projectTitle: row.title,
+                    projects: folders.map((folder) => ({
+                      projectId: folder.projectId,
+                      title: folder.title,
+                    })),
+                    scratchShortcut: Option.map(scratchRow, () =>
+                      scratchShortcutHint(userAgentOf())
+                    ),
                     sendShortcut: props.clientSettings.sendShortcut,
                   },
                   onEmit: {
@@ -1245,6 +1252,14 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                       }),
                     Launched: ({ threadId }) =>
                       ShellFrameMessage.HeroLaunched({ threadId }),
+                    PickedProject: ({ projectId }) =>
+                      ShellFrameMessage.ClickedProject({ projectId }),
+                    AddProject: () =>
+                      ShellFrameMessage.ChangedOverlay({
+                        overlay: "add-project",
+                      }),
+                    StartWithoutProject: () =>
+                      ShellFrameMessage.ChangedOverlay({ overlay: "scratch" }),
                   },
                 });
                 const launching = Option.contains(

@@ -1,16 +1,26 @@
 import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
-import { Function, Schema } from "effect";
+import { Function, Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { SendShortcut } from "../../domain/ClientSettings.ts";
-import { TYPE, WEIGHT_STRONG } from "../../kit/Classes.ts";
+import {
+  classNames,
+  FEEDBACK_MOTION,
+  FOCUS_RING,
+  TYPE,
+  WEIGHT_STRONG,
+} from "../../kit/Classes.ts";
 import { brainInitials } from "../brains/BrainSwitcher.ts";
 import { ComposerNoDeps, ComposerTarget } from "./Composer.ts";
+import { HeroProject, HeroProjectPickerNoDeps } from "./HeroProjectPicker.ts";
 
 export const HeroViewMessage = UiSchema.TaggedEnum({
   LaunchingThread: { threadId: ThreadId },
   LaunchedThread: { threadId: ThreadId },
+  PickedProject: { projectId: ProjectId },
+  AskedAddProject: {},
+  AskedWithoutProject: {},
 });
 
 export type HeroViewMessage = typeof HeroViewMessage.Type;
@@ -18,20 +28,26 @@ export type HeroViewMessage = typeof HeroViewMessage.Type;
 export const HeroViewEvents = UiSchema.TaggedEnum({
   Launching: { threadId: ThreadId },
   Launched: { threadId: ThreadId },
+  PickedProject: { projectId: ProjectId },
+  AddProject: {},
+  StartWithoutProject: {},
 });
 
 export const HeroViewProps = Schema.Struct({
   brainId: BrainId,
   projectId: ProjectId,
   projectTitle: Schema.String,
+  projects: Schema.Array(HeroProject),
+  scratchShortcut: Schema.Option(Schema.String),
   sendShortcut: SendShortcut,
 });
+
+export type HeroViewProps = typeof HeroViewProps.Type;
 
 export const HERO_PLACEHOLDER =
   "Describe the work. @ files, $ skills, / commands";
 
-export const heroHeading = (projectTitle: string): string =>
-  `What should we build in ${projectTitle}?`;
+export const START_WITHOUT_PROJECT = "or start without a project";
 
 export const HeroViewNoDeps = Html.component({
   name: "HeroView",
@@ -46,6 +62,10 @@ export const HeroViewNoDeps = Html.component({
       $.emit(HeroViewEvents.Launching({ threadId })),
     LaunchedThread: ($, { threadId }) =>
       $.emit(HeroViewEvents.Launched({ threadId })),
+    PickedProject: ($, { projectId }) =>
+      $.emit(HeroViewEvents.PickedProject({ projectId })),
+    AskedAddProject: ($) => $.emit(HeroViewEvents.AddProject()),
+    AskedWithoutProject: ($) => $.emit(HeroViewEvents.StartWithoutProject()),
   },
   view: (h) =>
     h.section
@@ -66,12 +86,60 @@ export const HeroViewNoDeps = Html.component({
               )
               .children(brainInitials(h.props.projectTitle)),
             h.h1
+              .attr("data-slot", "hero-heading")
               .class(
-                "text-center tracking-[-0.02em] text-ink-1",
+                "flex w-full max-w-full flex-col items-center justify-center text-center tracking-[-0.02em] text-ink-1 sm:flex-row sm:gap-x-[0.3em]",
                 TYPE.display,
                 WEIGHT_STRONG
               )
-              .children(heroHeading(h.props.projectTitle)),
+              .children(
+                h.span
+                  .attr("data-slot", "hero-heading-narrow")
+                  .class("sm:hidden")
+                  .children("What should we build?"),
+                h.span
+                  .attr("data-slot", "hero-heading-wide")
+                  .class("hidden shrink-0 sm:inline")
+                  .children("What should we build in"),
+                h.span
+                  .attr("data-slot", "hero-heading-project")
+                  .class(
+                    "flex min-w-0 max-w-full items-baseline justify-center max-sm:text-(length:--text-body) max-sm:leading-(--text-body-leading) max-sm:font-(--weight-medium)"
+                  )
+                  .children(
+                    HeroProjectPickerNoDeps(h, {
+                      key: "hero-project-picker",
+                      props: {
+                        projectId: h.props.projectId,
+                        projectTitle: h.props.projectTitle,
+                        projects: h.props.projects,
+                      },
+                      onEmit: {
+                        Picked: ({ projectId }) =>
+                          HeroViewMessage.PickedProject({ projectId }),
+                        AddProject: () => HeroViewMessage.AskedAddProject(),
+                      },
+                    }),
+                    h.span.class("hidden shrink-0 sm:inline").children("?")
+                  )
+              ),
+            Option.isSome(h.props.scratchShortcut) &&
+              h.button
+                .attrs({
+                  type: "button",
+                  "data-slot": "hero-without-project",
+                  title: `Start a scratch thread (${h.props.scratchShortcut.value})`,
+                })
+                .class(
+                  classNames(
+                    "cursor-pointer rounded-(--radius-small) text-ink-3 underline-offset-2 hover:text-ink-1 hover:underline",
+                    TYPE.small,
+                    FOCUS_RING,
+                    FEEDBACK_MOTION
+                  )
+                )
+                .on("click", HeroViewMessage.AskedWithoutProject())
+                .children(START_WITHOUT_PROJECT),
             h.p
               .class("max-w-[44ch] text-ink-3", TYPE.ui)
               .children(

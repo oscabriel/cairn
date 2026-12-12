@@ -85,7 +85,10 @@ const key = (name: string) =>
 
 const fileTab = (path: string, line: Option.Option<number>) =>
   PanelRequest.Open({
-    tab: PanelTab.File({ target: { path, line, column: Option.none() } }),
+    tab: PanelTab.File({
+      target: { path, line, column: Option.none() },
+      owner: Option.none(),
+    }),
   });
 
 const match = (

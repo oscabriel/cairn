@@ -558,6 +558,7 @@ describe("thread keys", () => {
               line: Option.some(12),
               column: Option.none(),
             },
+            owner: Option.none(),
           }),
         }),
       });

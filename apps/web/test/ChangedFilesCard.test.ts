@@ -226,6 +226,7 @@ const changesRequest = (scope: string, path: Option.Option<string>) =>
   PanelRequest.Open({
     tab: PanelTab.Changes({
       focus: Option.some({ scope, path, request: "7" }),
+      owner: Option.none(),
     }),
   });
 
@@ -555,7 +556,10 @@ describe("the side panel", () => {
           requests,
           SidePanelMessage.GotRequest({
             request: PanelRequest.Open({
-              tab: PanelTab.Changes({ focus: Option.some(focus) }),
+              tab: PanelTab.Changes({
+                focus: Option.some(focus),
+                owner: Option.none(),
+              }),
             }),
           })
         ).expectMount(PanelResize());
@@ -573,7 +577,10 @@ describe("the side panel", () => {
           requests,
           SidePanelMessage.GotRequest({
             request: PanelRequest.Open({
-              tab: PanelTab.Changes({ focus: Option.none() }),
+              tab: PanelTab.Changes({
+                focus: Option.none(),
+                owner: Option.none(),
+              }),
             }),
           })
         );

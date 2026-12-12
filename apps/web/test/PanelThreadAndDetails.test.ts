@@ -7,6 +7,8 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator, Scene } from "effect/ui/testing";
 
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
+import { FilePreviewPanelNoDeps } from "../src/features/thread/FilePreviewPanel.ts";
+import { historyLoadInit } from "../src/features/thread/HistoryAutoLoad.ts";
 import {
   OpenBeside,
   openBesideRequest,
@@ -35,14 +37,20 @@ import {
   ThreadDetailsNoDeps,
 } from "../src/features/thread/ThreadDetails.ts";
 import {
+  keyMessage,
   keysReachView,
   ThreadViewEvents,
   ThreadViewNoDeps,
+} from "../src/features/thread/ThreadView.ts";
+import type {
+  KeyPayload,
+  ThreadViewModel,
 } from "../src/features/thread/ThreadView.ts";
 import { WorkPanelNoDeps } from "../src/features/thread/WorkPanel.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
 import type { TranscriptWindow } from "../src/queries/TranscriptWire.ts";
+import { init as listInit } from "../src/timeline/list/Model.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,
@@ -166,6 +174,11 @@ const requested = (request: PanelRequest) =>
   SidePanelMessage.GotRequest({ request });
 
 const threadTab = PanelTab.Thread({ threadId: CHILD, title: CHILD_TITLE });
+
+const openedInChild = (shown: PanelTab) =>
+  SideThreadMessage.GotRequest({
+    request: PanelRequest.Open({ tab: shown }),
+  });
 
 describe("opening a subagent beside its parent", () => {
   it.effect(
@@ -358,6 +371,144 @@ describe("the child's view beside its parent", () => {
       })
   );
 
+  const CHILD_REQUESTS = `side-thread-requests:"${CHILD}"`;
+
+  const southBed = {
+    path: "beds/south.ts",
+    line: Option.some(3),
+    column: Option.none(),
+  };
+
+  const settled = () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SideThreadNoDeps, {
+        brainId: BRAIN_A,
+        threadId: CHILD,
+        title: CHILD_TITLE,
+      });
+
+      return s
+        .loaded("detail", detailOf(childLine.thread))
+        .loaded("sidebar", sidebar)
+        .subscription(
+          "side-thread-settings",
+          SideThreadMessage.GotSettings({ settings: DEFAULT_SETTINGS })
+        );
+    });
+
+  it.effect(
+    "hands the panel that shows it a file, the changes or a thread its view opens, as the child's",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* settled();
+
+        s.subscription(
+          CHILD_REQUESTS,
+          openedInChild(
+            PanelTab.File({ target: southBed, owner: Option.none() })
+          )
+        )
+          .emitted(
+            SideThreadEvents.Requested({
+              request: PanelRequest.Open({
+                tab: PanelTab.File({
+                  target: southBed,
+                  owner: Option.some(CHILD),
+                }),
+              }),
+            })
+          )
+          .subscription(
+            CHILD_REQUESTS,
+            openedInChild(
+              PanelTab.Changes({ focus: Option.none(), owner: Option.none() })
+            )
+          )
+          .emitted(
+            SideThreadEvents.Requested({
+              request: PanelRequest.Open({
+                tab: PanelTab.Changes({
+                  focus: Option.none(),
+                  owner: Option.some(CHILD),
+                }),
+              }),
+            })
+          )
+          .subscription(CHILD_REQUESTS, openedInChild(threadTab))
+          .emitted(
+            SideThreadEvents.Requested({
+              request: PanelRequest.Open({ tab: threadTab }),
+            })
+          )
+          .subscription(
+            CHILD_REQUESTS,
+            SideThreadMessage.GotRequest({
+              request: PanelRequest.Toggle({ tab: PanelTab.Work() }),
+            })
+          );
+      })
+  );
+
+  it.effect(
+    "asks the panel to close its tab when the child is not on this brain",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* settled();
+
+        s.childEmit(
+          ThreadViewNoDeps,
+          `beside:${CHILD}`,
+          ThreadViewEvents.LeftMissingThread()
+        ).emitted(SideThreadEvents.Closed());
+      })
+  );
+
+  it.effect(
+    "opens the child's file as the child's tab beside it, and closes the child's tab when it asks",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SidePanelNoDeps, panelProps);
+        const owned = PanelTab.File({
+          target: southBed,
+          owner: Option.some(CHILD),
+        });
+
+        s.subscription(
+          REQUESTS,
+          requested(PanelRequest.Open({ tab: threadTab }))
+        )
+          .expectMount(PanelResize())
+          .childEmit(
+            SideThread,
+            `${THREAD}:thread:${CHILD}`,
+            SideThreadEvents.Closed()
+          )
+          .expect(tab(CHILD_TITLE))
+          .toBeAbsent()
+          .subscription(
+            REQUESTS,
+            requested(PanelRequest.Open({ tab: threadTab }))
+          )
+          .expectMount(PanelResize())
+          .childEmit(
+            SideThread,
+            `${THREAD}:thread:${CHILD}`,
+            SideThreadEvents.Requested({
+              request: PanelRequest.Open({ tab: owned }),
+            })
+          )
+          .expect(tab("south.ts"))
+          .toHaveAttribute("aria-selected", "true");
+
+        assert.deepStrictEqual(
+          placedProps(s.root, FilePreviewPanelNoDeps).map((props) =>
+            Predicate.hasProperty(props, "threadId") ? props.threadId : null
+          ),
+          [CHILD]
+        );
+      })
+  );
+
   const focusTree = () => {
     const parent = document.createElement("div");
     const child = document.createElement("div");
@@ -388,6 +539,76 @@ describe("the child's view beside its parent", () => {
     expect(keysReachView(besideView, null)).toBeFalsy();
     expect(keysReachView(pageView, parentField)).toBeTruthy();
     expect(keysReachView(besideView, parentField)).toBeFalsy();
+  });
+
+  const KEY_MODEL: ThreadViewModel = {
+    list: listInit("transcript-keys"),
+    confirmingRefresh: false,
+    rewinding: Option.none(),
+    error: Option.none(),
+    nowMs: 0,
+    recalled: false,
+    pendingPlace: Option.none(),
+    expandedTurns: [],
+    expandedGroups: [],
+    expandedItems: [],
+    expandedMessages: [],
+    wrapped: [],
+    copied: Option.none(),
+    lightbox: Option.none(),
+    htmlRender: Option.none(),
+    findOpen: false,
+    findQuery: "",
+    findIndex: 0,
+    findFocus: 0,
+    outbox: [],
+    menuOpen: false,
+    confirmingArchive: false,
+    confirmingDelete: false,
+    renaming: Option.none(),
+    findJump: Option.none(),
+    history: historyLoadInit,
+    panelShown: "none",
+    panelMaximised: false,
+    lastVisitMs: Option.none(),
+  };
+
+  const find: KeyPayload = {
+    key: "f",
+    ctrl: true,
+    meta: false,
+    alt: false,
+    composing: false,
+    editable: false,
+    defaultPrevented: false,
+    modal: false,
+  };
+
+  const answered = (
+    props: typeof pageView | typeof besideView,
+    focused: Element | null
+  ) =>
+    keyMessage({
+      model: KEY_MODEL,
+      props,
+      apple: false,
+      focused: () => focused,
+    })(find)?._tag;
+
+  it("answers a key in only the view that holds the focus", () => {
+    const { childField, parentField } = focusTree();
+
+    expect({
+      pageWithParent: answered(pageView, parentField),
+      besideWithParent: answered(besideView, parentField),
+      pageWithChild: answered(pageView, childField),
+      besideWithChild: answered(besideView, childField),
+    }).toStrictEqual({
+      pageWithParent: "OpenedFind",
+      besideWithParent: undefined,
+      pageWithChild: undefined,
+      besideWithChild: "OpenedFind",
+    });
   });
 
   it("hands the keys to the child beside while its view holds the focus", () => {

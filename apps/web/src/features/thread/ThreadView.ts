@@ -2158,7 +2158,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       $.run(
         RequestPanel.make({
           threadId: $.props.threadId,
-          request: PanelRequest.Open({ tab: PanelTab.File({ target }) }),
+          request: PanelRequest.Open({
+            tab: PanelTab.File({ target, owner: Option.none() }),
+          }),
         })
       ),
     OpenedBeside: ($, { threadId, title }) =>

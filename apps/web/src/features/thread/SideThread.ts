@@ -16,6 +16,7 @@ import { Icon } from "../../kit/Icons.ts";
 import type { BrainHttp } from "../../queries/BrainHttp.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import type { BrainServices } from "../../queries/CairnUi.ts";
+import { PanelRequest, PanelRequests, PanelTab } from "./PanelRequests.ts";
 import { threadOf } from "./ThreadDetailResult.ts";
 import { ThreadViewNoDeps } from "./ThreadView.ts";
 
@@ -35,6 +36,8 @@ export const SideThreadMessage = UiSchema.TaggedEnum({
   GotSettings: { settings: Settings },
   ClickedOpenMain: {},
   OpenedThread: { threadId: ThreadId },
+  GotRequest: { request: PanelRequest },
+  LeftMissingThread: {},
   Ignored: {},
 });
 
@@ -42,6 +45,8 @@ export type SideThreadMessage = typeof SideThreadMessage.Type;
 
 export const SideThreadEvents = UiSchema.TaggedEnum({
   OpenedThread: { threadId: ThreadId },
+  Requested: { request: PanelRequest },
+  Closed: {},
 });
 
 export type SideThreadEvent = typeof SideThreadEvents.Type;
@@ -66,6 +71,55 @@ export const sideThreadSettings = Subscription.make(
     })
   ).pipe(Stream.map((settings) => SideThreadMessage.GotSettings({ settings })))
 );
+
+const ownedTab = (tab: PanelTab, threadId: ThreadId): Option.Option<PanelTab> =>
+  PanelTab.match(tab, {
+    Work: () => Option.none(),
+    Goal: () => Option.none(),
+    Details: () => Option.none(),
+    File: ({ owner, target }) =>
+      Option.some(
+        PanelTab.File({
+          target,
+          owner: Option.orElse(owner, () => Option.some(threadId)),
+        })
+      ),
+    Changes: ({ focus, owner }) =>
+      Option.some(
+        PanelTab.Changes({
+          focus,
+          owner: Option.orElse(owner, () => Option.some(threadId)),
+        })
+      ),
+    Attachment: () => Option.some(tab),
+    Thread: () => Option.some(tab),
+  });
+
+export const forwardedRequest = (
+  request: PanelRequest,
+  threadId: ThreadId
+): Option.Option<PanelRequest> =>
+  PanelRequest.match(request, {
+    Open: ({ tab }) =>
+      Option.map(ownedTab(tab, threadId), (owned) =>
+        PanelRequest.Open({ tab: owned })
+      ),
+    Toggle: ({ tab }) =>
+      Option.map(ownedTab(tab, threadId), (owned) =>
+        PanelRequest.Toggle({ tab: owned })
+      ),
+  });
+
+const childRequests = (threadId: ThreadId) =>
+  Subscription.make("side-thread-requests", threadId, (held) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const requests = yield* PanelRequests;
+
+        return requests.requests(ThreadId.make(held));
+      })
+    ).pipe(Stream.map((request) => SideThreadMessage.GotRequest({ request })))
+  );
 
 const projectRootOf = (
   sidebar: Option.Option<ShellSidebar>,
@@ -109,9 +163,16 @@ export const SideThreadNoDeps = SideThreadDef.make({
       $.emit(SideThreadEvents.OpenedThread({ threadId: $.props.threadId })),
     OpenedThread: ($, { threadId }) =>
       $.emit(SideThreadEvents.OpenedThread({ threadId })),
+    GotRequest: ($, { request }) =>
+      Option.match(forwardedRequest(request, $.props.threadId), {
+        onNone: () => $.model,
+        onSome: (forwarded) =>
+          $.emit(SideThreadEvents.Requested({ request: forwarded })),
+      }),
+    LeftMissingThread: ($) => $.emit(SideThreadEvents.Closed()),
     Ignored: ($) => $.model,
   },
-  subscriptions: () => [sideThreadSettings],
+  subscriptions: ($) => [sideThreadSettings, childRequests($.props.threadId)],
   view: (h, model) => {
     const { props } = h;
     const sidebar = AsyncResult.isSuccess(h.queries.sidebar)
@@ -167,7 +228,7 @@ export const SideThreadNoDeps = SideThreadDef.make({
               onEmit: {
                 OpenedThread: ({ threadId }) =>
                   SideThreadMessage.OpenedThread({ threadId }),
-                LeftMissingThread: () => SideThreadMessage.Ignored(),
+                LeftMissingThread: () => SideThreadMessage.LeftMissingThread(),
                 ToggledPanel: () => SideThreadMessage.Ignored(),
                 Replaced: ({ threadId }) =>
                   SideThreadMessage.OpenedThread({ threadId }),

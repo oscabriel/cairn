@@ -75,7 +75,10 @@ const panelProps: SidePanelProps = {
 };
 
 const fileAt = (path: string, line: Option.Option<number> = Option.none()) =>
-  PanelTab.File({ target: { path, line, column: Option.none() } });
+  PanelTab.File({
+    target: { path, line, column: Option.none() },
+    owner: Option.none(),
+  });
 
 const opened = (tab: PanelTab) =>
   SidePanelMessage.GotRequest({ request: PanelRequest.Open({ tab }) });

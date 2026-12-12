@@ -524,7 +524,10 @@ export const ChangesToggle = Html.component({
         RequestPanel.make({
           threadId: $.props.threadId,
           request: PanelRequest.Toggle({
-            tab: PanelTab.Changes({ focus: Option.none() }),
+            tab: PanelTab.Changes({
+              focus: Option.none(),
+              owner: Option.none(),
+            }),
           }),
         })
       ),

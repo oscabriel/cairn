@@ -16,9 +16,12 @@ export type ChangesFocus = typeof ChangesFocus.Type;
 export const PanelTab = UiSchema.TaggedEnum({
   Work: {},
   Goal: {},
-  File: { target: FileTarget },
+  File: { target: FileTarget, owner: Schema.Option(ThreadId) },
   Attachment: { attachment: AttachmentRef },
-  Changes: { focus: Schema.Option(ChangesFocus) },
+  Changes: {
+    focus: Schema.Option(ChangesFocus),
+    owner: Schema.Option(ThreadId),
+  },
   Thread: { threadId: ThreadId, title: Schema.String },
   Details: {},
 });

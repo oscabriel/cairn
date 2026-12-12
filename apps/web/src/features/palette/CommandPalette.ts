@@ -418,6 +418,7 @@ const handlePicked = CommandPaletteDef.update("Picked", ($, { target }) => {
                 request: PanelRequest.Open({
                   tab: PanelTab.File({
                     target: { path, line, column: Option.none() },
+                    owner: Option.none(),
                   }),
                 }),
               })

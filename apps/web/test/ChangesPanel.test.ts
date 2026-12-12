@@ -580,7 +580,7 @@ describe("opening the changes panel", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         threadId: THREAD,
         request: PanelRequest.Toggle({
-          tab: PanelTab.Changes({ focus: Option.none() }),
+          tab: PanelTab.Changes({ focus: Option.none(), owner: Option.none() }),
         }),
       });
 
@@ -601,7 +601,7 @@ describe("opening the changes panel", () => {
       });
       const toggle = SidePanelMessage.GotRequest({
         request: PanelRequest.Toggle({
-          tab: PanelTab.Changes({ focus: Option.none() }),
+          tab: PanelTab.Changes({ focus: Option.none(), owner: Option.none() }),
         }),
       });
       const requests = `panel-requests:"${THREAD}"`;

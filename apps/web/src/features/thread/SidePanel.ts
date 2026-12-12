@@ -88,13 +88,23 @@ export const CLOSED_TABS_KEPT = 20;
 
 export const MIN_TRANSCRIPT_WIDTH = 480;
 
+const ownerKeyOf = (owner: Option.Option<ThreadId>): string =>
+  Option.match(owner, {
+    onNone: () => "",
+    onSome: (threadId) => `${threadId}:`,
+  });
+
 export const tabKeyOf = (tab: PanelTab): string =>
   PanelTab.match(tab, {
     Work: () => "work",
     Goal: () => "goal",
-    File: ({ target }) => `file:${target.path}`,
+    File: ({ owner, target }) => `file:${ownerKeyOf(owner)}${target.path}`,
     Attachment: ({ attachment }) => `attachment:${attachment.id}`,
-    Changes: () => "changes",
+    Changes: ({ owner }) =>
+      Option.match(owner, {
+        onNone: () => "changes",
+        onSome: (threadId) => `changes:${threadId}`,
+      }),
     Thread: ({ threadId }) => `thread:${threadId}`,
     Details: () => "details",
   });
@@ -216,7 +226,11 @@ const followedFile = (
   key: string,
   target: FileTarget
 ): SidePanelModel => {
-  const next = PanelTab.File({ target });
+  const owner = Option.flatMap(
+    Option.fromUndefinedOr(model.tabs.find(sameTab(key))),
+    (tab) => (PanelTab.is("File")(tab) ? tab.owner : Option.none())
+  );
+  const next = PanelTab.File({ target, owner });
   const nextKey = tabKeyOf(next);
 
   if (nextKey !== key && model.tabs.some(sameTab(nextKey))) {
@@ -582,7 +596,7 @@ const tabBody = (
           props: { threadId: props.threadId },
         })
       ),
-    File: ({ target }) =>
+    File: ({ owner, target }) =>
       Option.match(props.root, {
         onNone: () =>
           h.p
@@ -591,10 +605,10 @@ const tabBody = (
             .children("This thread has no folder to open files from."),
         onSome: (root) =>
           FilePreviewPanelNoDeps(h, {
-            key: `${props.threadId}:${target.path}`,
+            key: `${Option.getOrElse(owner, () => props.threadId)}:${target.path}`,
             props: {
               brainId: props.brainId,
-              threadId: props.threadId,
+              threadId: Option.getOrElse(owner, () => props.threadId),
               root,
               target,
             },
@@ -619,12 +633,12 @@ const tabBody = (
             SidePanelMessage.OpenedImage({ url, alt }),
         },
       }),
-    Changes: ({ focus }) =>
+    Changes: ({ focus, owner }) =>
       ChangesPanelNoDeps(h, {
-        key: props.threadId,
+        key: Option.getOrElse(owner, () => props.threadId),
         props: {
           brainId: props.brainId,
-          threadId: props.threadId,
+          threadId: Option.getOrElse(owner, () => props.threadId),
           focus,
           hasComposer: props.hasComposer,
         },
@@ -636,6 +650,9 @@ const tabBody = (
         onEmit: {
           OpenedThread: ({ threadId: opened }) =>
             SidePanelMessage.OpenedThread({ threadId: opened }),
+          Requested: ({ request }) => SidePanelMessage.GotRequest({ request }),
+          Closed: () =>
+            SidePanelMessage.ClickedCloseTab({ key: tabKeyOf(tab) }),
         },
         fallback: (result) =>
           h.p

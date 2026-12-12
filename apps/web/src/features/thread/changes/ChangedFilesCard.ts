@@ -309,6 +309,7 @@ export const ChangedFilesCardNoDeps = Html.component({
           request: PanelRequest.Open({
             tab: PanelTab.Changes({
               focus: Option.some({ scope, path, request }),
+              owner: Option.none(),
             }),
           }),
         })

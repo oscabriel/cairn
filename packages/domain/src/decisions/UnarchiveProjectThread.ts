@@ -1,6 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import { Effect, Option } from "effect";
 
+import type { ActiveProject } from "../aggregates/Project.ts";
 import {
   activeProject,
   clearsProjectThread,
@@ -10,6 +11,7 @@ import {
   ProjectThreadBound,
   ProjectThreadConflict,
 } from "../aggregates/Project.ts";
+import type { ThreadRecord } from "../aggregates/Thread.ts";
 import {
   existingThread,
   Thread,
@@ -36,9 +38,20 @@ export class UnarchiveProjectThread extends Domain.Command(
   },
   {
     description:
-      "Unarchive a folder project's top-level thread and mark it as the project thread again, in one commit. Refused while another thread is the project thread.",
+      "Unarchive a folder project's top-level thread and mark it as the project thread again, in one commit, or unarchive a subagent of the project's current project thread, which leaves the mark alone. Refused while another thread is the project thread, and for any other thread with a parent.",
   }
 ) {}
+
+const isSubagentOfProjectThread = (
+  project: ActiveProject,
+  thread: ThreadRecord
+): boolean =>
+  Option.exists(
+    thread.lineage,
+    (lineage) =>
+      lineage.relation === "subagent" &&
+      clearsProjectThread(project, lineage.rootThreadId)
+  );
 
 interface UnarchiveProjectThreadReads {
   readonly project: Domain.Decision.Read<typeof Project>;
@@ -69,6 +82,16 @@ export class UnarchiveProjectThreadDecision extends Domain.Decision(
 
       if (present._tag !== "Thread") {
         return yield* present;
+      }
+
+      if (
+        !active.isScratch &&
+        present.projectId === command.projectId &&
+        isSubagentOfProjectThread(active, present)
+      ) {
+        return present.archived
+          ? [thread.record(new ThreadUnarchived({}))]
+          : [];
       }
 
       if (

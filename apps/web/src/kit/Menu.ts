@@ -1,6 +1,8 @@
 import { Function, Option } from "effect";
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { Menu as KitMenu } from "effect/ui/kit";
+import { ContextMenu, Menu as KitMenu } from "effect/ui/kit";
+import type { ContextMenuParts } from "effect/ui/kit";
 
 import { buttonClass } from "./Button.ts";
 import type { ButtonSize, ButtonVariant } from "./Button.ts";
@@ -107,26 +109,78 @@ export const ActionMenu = <Msg>(
               .popup(h.div)
               .attr("data-slot", "menu")
               .class(MENU_POPUP_CLASS)
-              .children(
-                config.actions.map((action) =>
-                  menu
-                    .item({ element: h.div, value: action.value })
-                    .attr(
-                      "data-variant",
-                      action.isDestructive ? "destructive" : undefined
-                    )
-                    .class(menuItemClass(action.isDestructive))
-                    .children(
-                      Option.match(action.icon, {
-                        onNone: () => null,
-                        onSome: (name) => Icon(h, name),
-                      }),
-                      h.span
-                        .class("min-w-0 flex-1 truncate")
-                        .children(action.label)
-                    )
-                )
-              )
+              .children(menuItems(h, menu.item, config.actions))
+          )
+      ),
+  });
+
+type MenuItemPart = ContextMenuParts["item"];
+
+const menuItems = <Msg>(
+  h: Html.H<Msg>,
+  item: MenuItemPart,
+  actions: ReadonlyArray<MenuAction>
+) =>
+  actions.map((action) =>
+    item({ element: h.div, value: action.value })
+      .attr("data-variant", action.isDestructive ? "destructive" : undefined)
+      .class(menuItemClass(action.isDestructive))
+      .children(
+        Option.match(action.icon, {
+          onNone: () => null,
+          onSome: (name) => Icon(h, name),
+        }),
+        h.span.class("min-w-0 flex-1 truncate").children(action.label)
+      )
+  );
+
+export type MenuAreaTrigger = ContextMenuParts["trigger"];
+
+export interface PlacedMenuConfig<Msg, R> {
+  readonly key: string;
+  readonly label: string;
+  readonly open: boolean;
+  readonly actions: ReadonlyArray<MenuAction>;
+  readonly onOpen: (triggerId: Option.Option<string>) => Msg;
+  readonly onClose: Msg;
+  readonly onPick: (value: string) => Msg;
+  readonly view: (trigger: MenuAreaTrigger) => View.Content<Msg, R>;
+}
+
+export const PlacedActionMenu = <Msg, R = never>(
+  h: Html.H<Msg>,
+  config: PlacedMenuConfig<Msg, R>
+) =>
+  ContextMenu(h, {
+    key: config.key,
+    props: {
+      open: config.open,
+      items: config.actions.map((action) => ({
+        value: action.value,
+        label: action.label,
+        disabled: action.isDisabled,
+      })),
+    },
+    onEmit: {
+      RequestedOpen: ({ triggerId }) =>
+        config.onOpen(Option.fromNullishOr(triggerId)),
+      RequestedClose: () => config.onClose,
+      Picked: ({ value }) => config.onPick(value),
+      Highlighted: Function.constUndefined,
+      Settled: Function.constUndefined,
+    },
+    view: (menu) =>
+      h.div.class("contents").children(
+        config.view(menu.trigger),
+        menu
+          .positioner(h.div)
+          .class(MENU_POSITIONER_CLASS)
+          .children(
+            menu
+              .popup(h.div)
+              .attrs({ "data-slot": "menu", "aria-label": config.label })
+              .class(MENU_POPUP_CLASS)
+              .children(menuItems(h, menu.item, config.actions))
           )
       ),
   });

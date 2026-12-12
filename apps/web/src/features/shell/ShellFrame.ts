@@ -31,6 +31,7 @@ import {
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import { SCRIM_CLASS, Sheet } from "../../kit/Sheet.ts";
+import { toastRegion } from "../../kit/Toast.ts";
 import { ScheduledPageNoDeps } from "../../pages/ScheduledPage.ts";
 import { SettingsPageNoDeps } from "../../pages/SettingsPage.ts";
 import { UsagePageNoDeps } from "../../pages/UsagePage.ts";
@@ -72,6 +73,7 @@ import {
   CachedShells,
   ShellCacheKeeper,
 } from "./CachedShells.ts";
+import { FocusRegion } from "./FocusRegions.ts";
 import { PageSignals } from "./PageSignals.ts";
 import { ProjectThreadsNoDeps, unreadMark } from "./ProjectThreads.ts";
 import {
@@ -81,6 +83,7 @@ import {
   RailFaviconNoDeps,
 } from "./RailFavicon.ts";
 import type { RailFaviconPlace } from "./RailFavicon.ts";
+import { ArchivedRow, ArchiveUndoNoDeps } from "./RowActions.ts";
 import {
   savedSidebarWidth,
   SHELL_WINDOW_SLOT,
@@ -141,6 +144,9 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   SavedThreadList: {},
   FailedThreadListSave: {},
   OpenedWorkflowRun: { threadId: ThreadId },
+  CycledRegion: { step: Schema.Finite },
+  ArchivedThread: ArchivedRow.fields,
+  ClosedArchiveUndo: { threadId: ThreadId },
 });
 
 export type ShellFrameMessage = typeof ShellFrameMessage.Type;
@@ -176,6 +182,7 @@ export const ShellFrameModel = Schema.Struct({
   heroLaunch: Schema.Option(ProjectId),
   error: Schema.Option(Schema.String),
   threadListError: Schema.Option(Schema.String),
+  archiveUndo: Schema.Option(ArchivedRow),
 });
 
 export type ShellFrameModel = typeof ShellFrameModel.Type;
@@ -689,6 +696,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
     heroLaunch: Option.none(),
     error: Option.none(),
     threadListError: Option.none(),
+    archiveUndo: Option.none(),
   }),
   update: {
     Navigated: ($, { path }) =>
@@ -784,6 +792,13 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       $.evolve({ drawerOpen: false })
         .emit(ShellFrameEvents.ChangedPanel({ panel: "work" }))
         .emit(navigate(threadPath($.props.brainId, threadId))),
+    CycledRegion: ($, { step }) => $.run(FocusRegion.make({ step })),
+    ArchivedThread: ($, { projectId, threadId, title }) =>
+      $.evolve({ archiveUndo: Option.some({ projectId, threadId, title }) }),
+    ClosedArchiveUndo: ($, { threadId }) =>
+      Option.exists($.model.archiveUndo, (shown) => shown.threadId === threadId)
+        ? $.evolve({ archiveUndo: Option.none() })
+        : $.model,
   },
   subscriptions: () => [
     threadKeys<"shell", ShellFrameMessage>("shell", {
@@ -791,6 +806,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       "next-thread": () => ShellFrameMessage.SteppedThread({ step: 1 }),
       "numbered-thread": (index) => ShellFrameMessage.JumpedToRow({ index }),
       "thread-list": () => ShellFrameMessage.ToggledThreadList(),
+      "next-region": () => ShellFrameMessage.CycledRegion({ step: 1 }),
+      "previous-region": () => ShellFrameMessage.CycledRegion({ step: -1 }),
     }),
     HtmlSubscription.onMediaQuery(WIDE_VIEWPORT, (wide) =>
       ShellFrameMessage.ChangedViewport({ wide })
@@ -918,6 +935,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 path: threadPath(props.brainId, threadId),
               }),
             Removed: () => ShellFrameMessage.RemovedProject(),
+            Archived: ({ projectId, threadId, title }) =>
+              ShellFrameMessage.ArchivedThread({ projectId, threadId, title }),
           },
         }),
     });
@@ -976,6 +995,24 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         h.div
           .class("mt-auto flex flex-col gap-0.5 border-t border-stroke-1 pt-2")
           .children(
+            toastRegion(
+              h,
+              "Thread notices",
+              Option.match(model.archiveUndo, {
+                onNone: () => false,
+                onSome: (archived) =>
+                  ArchiveUndoNoDeps(h, {
+                    key: `archive-undo:${archived.threadId}`,
+                    props: archived,
+                    onEmit: {
+                      Closed: () =>
+                        ShellFrameMessage.ClosedArchiveUndo({
+                          threadId: archived.threadId,
+                        }),
+                    },
+                  }),
+              })
+            ),
             footerLink(
               h,
               "Scratch",

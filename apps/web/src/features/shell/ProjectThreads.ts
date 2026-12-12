@@ -3,10 +3,10 @@ import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { ProjectRow } from "@cairn/domain/views/ShellSidebarView";
-import { Clock, Effect, Option, Schedule, Schema, Stream } from "effect";
+import { Clock, Effect, Match, Option, Schedule, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { Tooltip } from "effect/ui/kit";
 
 import {
@@ -26,10 +26,12 @@ import {
 } from "../../kit/Classes.ts";
 import { fieldDefaults, TextField } from "../../kit/Field.ts";
 import { Icon, ProviderMark, StatusGlyph } from "../../kit/Icons.ts";
-import { MENU_POSITIONER_CLASS } from "../../kit/Menu.ts";
+import { MENU_POSITIONER_CLASS, PlacedActionMenu } from "../../kit/Menu.ts";
 import type { Tone } from "../../kit/Tone.ts";
 import { TONE_TEXT } from "../../kit/Tone.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
+import { CopyText } from "../../queries/ClientCommands.ts";
+import type { CommandFailure } from "../Describe.ts";
 import {
   commandFailureText,
   describeThreadRow,
@@ -38,7 +40,32 @@ import {
 } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { threadDragData } from "../thread/ComposerTrigger.ts";
+import {
+  deleteConfirmText,
+  deleteThreadCommand,
+} from "../thread/ThreadDelete.ts";
 import { DeletePreviousNoDeps } from "./DeletePrevious.ts";
+import type { RowPlace } from "./RowActions.ts";
+import {
+  ArchivedRow,
+  archivedRowOf,
+  archiveRowText,
+  canArchiveRow,
+  canDeleteRow,
+  canRenameRow,
+  movedRowOf,
+  pickedRowAction,
+  ReadThreadLink,
+  rowActionsOf,
+  RowConfirmKind,
+  rowConfirm,
+  RowMove,
+  rowMoveOfKey,
+  rowRenameForm,
+  rowTriggerId,
+  tabStopOf,
+  threadOfTrigger,
+} from "./RowActions.ts";
 import {
   HOVER_CARD_CLASS,
   HOVER_CARD_DELAY_MS,
@@ -70,6 +97,20 @@ export const ProjectThreadsMessage = UiSchema.TaggedEnum({
   ToggledResting: {},
   ToggledPrevious: {},
   ClickedLoadMore: {},
+  OpenedRowMenu: { triggerId: Schema.Option(Schema.String) },
+  ClosedRowMenu: {},
+  PickedRowAction: { value: Schema.String },
+  MovedRowFocus: { threadId: ThreadId, move: RowMove },
+  FocusedRow: { threadId: ThreadId },
+  StartedRowRename: { threadId: ThreadId },
+  ChangedRowRename: { text: Schema.String },
+  SubmittedRowRename: {},
+  CancelledRowRename: {},
+  CancelledRowConfirm: {},
+  ConfirmedRow: {},
+  ArchivedRow: ArchivedRow.fields,
+  DeletedRow: { threadId: ThreadId },
+  ReadRowLink: { link: Schema.Option(Schema.String) },
   Done: {},
   Removed: {},
   Failed: { reason: Schema.String },
@@ -80,6 +121,7 @@ export type ProjectThreadsMessage = typeof ProjectThreadsMessage.Type;
 export const ProjectThreadsEvents = UiSchema.TaggedEnum({
   OpenedThread: { threadId: ThreadId },
   Removed: { projectId: ProjectId },
+  Archived: ArchivedRow.fields,
 });
 
 export const ProjectThreadsProps = Schema.Struct({
@@ -97,6 +139,15 @@ export const ProjectThreadsModel = Schema.Struct({
   prefetched: Schema.Array(ThreadId),
   hoverCard: Schema.Option(ThreadId),
   nowMs: Schema.Finite,
+  menuOpen: Schema.Boolean,
+  menuRow: Schema.Option(ThreadId),
+  focusedRow: Schema.Option(ThreadId),
+  rowRename: Schema.Option(
+    Schema.Struct({ threadId: ThreadId, draft: Schema.String })
+  ),
+  rowConfirm: Schema.Option(
+    Schema.Struct({ threadId: ThreadId, kind: RowConfirmKind })
+  ),
   error: Schema.Option(Schema.String),
 });
 
@@ -303,6 +354,311 @@ export const orderedManaged = (
   };
 };
 
+interface PlacedRow {
+  readonly row: ThreadRow;
+  readonly place: RowPlace;
+}
+
+const placedRowOf = (
+  project: ProjectRow,
+  threadId: ThreadId
+): Option.Option<PlacedRow> =>
+  Option.orElse(
+    Option.map(
+      Option.filter(project.projectThread, (row) => row.threadId === threadId),
+      (row) => ({ row, place: { isProjectThread: true } })
+    ),
+    () =>
+      Option.map(
+        Option.fromUndefinedOr(
+          project.managed.find((row) => row.threadId === threadId)
+        ),
+        (row) => ({ row, place: { isProjectThread: false } })
+      )
+  );
+
+export const rowWalkOf = (
+  project: ProjectRow,
+  restingOpen: boolean
+): ReadonlyArray<ThreadId> => {
+  const { awake, resting } = orderedManaged(project.managed);
+
+  return [
+    ...Option.toArray(Option.map(project.projectThread, (row) => row.threadId)),
+    ...awake.map((row) => row.threadId),
+    ...(restingOpen ? resting.map((row) => row.threadId) : []),
+  ];
+};
+
+const FocusedRowButton = Html.ref("ProjectThreads.focusedRow", "button");
+
+const focusRow = HtmlCommand.focus(FocusedRowButton, () =>
+  ProjectThreadsMessage.Done()
+);
+
+const failedWith = (reason: string) => ProjectThreadsMessage.Failed({ reason });
+
+const COPY_FAILED = "This browser could not copy to the clipboard.";
+
+const copied = (text: string) =>
+  CopyText.make({ text }).pipe(
+    Command.match({
+      onSuccess: () => ProjectThreadsMessage.Done(),
+      onFailure: () => failedWith(COPY_FAILED),
+    })
+  );
+
+const doneOrFailed = Command.match({
+  onSuccess: () => ProjectThreadsMessage.Done(),
+  onFailure: (failure: CommandFailure) =>
+    failedWith(commandFailureText(failure)),
+});
+
+const handlePickedRowAction = ProjectThreadsDef.update(
+  "PickedRowAction",
+  ($, { value }) => {
+    const closed = $.evolve({ menuOpen: false, error: Option.none() });
+    const picked = Option.flatMap($.model.menuRow, (threadId) =>
+      placedRowOf($.props.row, threadId)
+    );
+
+    if (Option.isNone(picked)) {
+      return closed;
+    }
+
+    const { row, place } = picked.value;
+    const { threadId } = row;
+
+    const confirm = (kind: RowConfirmKind) =>
+      closed.evolve({
+        rowConfirm: Option.some({ threadId, kind }),
+        rowRename: Option.none(),
+      });
+
+    return Option.match(pickedRowAction(value), {
+      onNone: () => closed,
+      onSome: (action) =>
+        Match.value(action).pipe(
+          Match.when("rename", () =>
+            canRenameRow(place)
+              ? closed.evolve({
+                  rowRename: Option.some({
+                    threadId,
+                    draft: Option.getOrElse(row.title, () => ""),
+                  }),
+                  rowConfirm: Option.none(),
+                })
+              : closed
+          ),
+          Match.when("regenerate-title", () =>
+            closed.run(
+              CairnUi.RegenerateTitle.make({ input: { threadId } }).pipe(
+                doneOrFailed
+              )
+            )
+          ),
+          Match.when("mark-unread", () =>
+            closed.run(
+              CairnUi.MarkThreadUnread.make({ input: { threadId } }).pipe(
+                doneOrFailed
+              )
+            )
+          ),
+          Match.when("copy-id", () => closed.run(copied(threadId))),
+          Match.when("copy-link", () =>
+            closed.run(
+              ReadThreadLink.make({ threadId }).pipe(
+                Command.map((link) =>
+                  ProjectThreadsMessage.ReadRowLink({ link })
+                )
+              )
+            )
+          ),
+          Match.when("copy-branch", () =>
+            Option.match(row.branch, {
+              onNone: () => closed,
+              onSome: (branch) => closed.run(copied(branch)),
+            })
+          ),
+          Match.when("archive", () =>
+            canArchiveRow(row, place) && !isLive(row)
+              ? confirm("archive")
+              : closed
+          ),
+          Match.when("delete", () =>
+            canDeleteRow(row, place) ? confirm("delete") : closed
+          ),
+          Match.exhaustive
+        ),
+    });
+  }
+);
+
+const handleConfirmedRow = ProjectThreadsDef.update("ConfirmedRow", ($) => {
+  const confirming = Option.flatMap($.model.rowConfirm, (confirm) =>
+    Option.map(placedRowOf($.props.row, confirm.threadId), (placed) => ({
+      ...placed,
+      kind: confirm.kind,
+    }))
+  );
+
+  if (Option.isNone(confirming)) {
+    return $.evolve({ rowConfirm: Option.none() });
+  }
+
+  const { row, kind } = confirming.value;
+  const { projectId } = $.props.row;
+  const cleared = $.evolve({ error: Option.none() });
+
+  if (kind === "delete") {
+    return cleared.run(
+      deleteThreadCommand<ProjectThreadsMessage>(
+        { projectId, threadId: row.threadId },
+        ProjectThreadsMessage.DeletedRow({ threadId: row.threadId }),
+        failedWith
+      )
+    );
+  }
+
+  return cleared.run(
+    CairnUi.ArchiveProjectThread.make({
+      input: { projectId, threadId: row.threadId },
+    }).pipe(
+      Command.match({
+        onSuccess: () =>
+          ProjectThreadsMessage.ArchivedRow(archivedRowOf(projectId, row)),
+        onFailure: (failure) => failedWith(commandFailureText(failure)),
+      })
+    )
+  );
+});
+
+const handleDeletedRow = ProjectThreadsDef.update(
+  "DeletedRow",
+  ($, { threadId }) => {
+    const cleared = $.evolve({ rowConfirm: Option.none() });
+    const leaving = Option.exists(
+      $.props.activeThreadId,
+      (id) => id === threadId
+    );
+
+    return Option.match(
+      Option.filter($.props.row.projectThread, () => leaving),
+      {
+        onNone: () => cleared,
+        onSome: (projectThread) =>
+          cleared.emit(
+            ProjectThreadsEvents.OpenedThread({
+              threadId: projectThread.threadId,
+            })
+          ),
+      }
+    );
+  }
+);
+
+const decodeTitle = Schema.decodeUnknownOption(Title);
+
+const handleSubmittedRowRename = ProjectThreadsDef.update(
+  "SubmittedRowRename",
+  ($) =>
+    Option.match($.model.rowRename, {
+      onNone: () => $.model,
+      onSome: ({ threadId, draft }) =>
+        Option.match(decodeTitle(draft.trim()), {
+          onNone: () =>
+            $.evolve({
+              error: Option.some("A title needs 1 to 200 characters."),
+            }),
+          onSome: (title) =>
+            $.evolve({
+              rowRename: Option.none(),
+              focusedRow: Option.some(threadId),
+              error: Option.none(),
+            }).run(
+              CairnUi.RenameThread.make({ input: { threadId, title } }).pipe(
+                doneOrFailed
+              ),
+              focusRow
+            ),
+        }),
+    })
+);
+
+const handleStartedRowRename = ProjectThreadsDef.update(
+  "StartedRowRename",
+  ($, { threadId }) =>
+    Option.match(placedRowOf($.props.row, threadId), {
+      onNone: () => $.model,
+      onSome: ({ row, place }) =>
+        canRenameRow(place)
+          ? $.evolve({
+              rowRename: Option.some({
+                threadId,
+                draft: Option.getOrElse(row.title, () => ""),
+              }),
+              rowConfirm: Option.none(),
+              hoverCard: Option.none(),
+            })
+          : $.model,
+    })
+);
+
+const handleMovedRowFocus = ProjectThreadsDef.update(
+  "MovedRowFocus",
+  ($, { threadId, move }) =>
+    Option.match(
+      movedRowOf(rowWalkOf($.props.row, $.model.restingOpen), threadId, move),
+      {
+        onNone: () => $.model,
+        onSome: (next) =>
+          $.evolve({
+            focusedRow: Option.some(next),
+            hoverCard: Option.none(),
+          }).run(focusRow),
+      }
+    )
+);
+
+const rowKeyOf =
+  (threadId: ThreadId, place: RowPlace) =>
+  (key: Html.KeyPayload): ProjectThreadsMessage | undefined => {
+    if (key.composing || key.editable || key.alt || key.ctrl || key.meta) {
+      return undefined;
+    }
+
+    if (key.key === "F2" && !key.shift) {
+      return canRenameRow(place)
+        ? ProjectThreadsMessage.StartedRowRename({ threadId })
+        : undefined;
+    }
+
+    return key.shift
+      ? undefined
+      : Option.getOrUndefined(
+          Option.map(rowMoveOfKey(key.key), (move) =>
+            ProjectThreadsMessage.MovedRowFocus({ threadId, move })
+          )
+        );
+  };
+
+interface RowNav {
+  readonly tabStop: boolean;
+  readonly focused: boolean;
+}
+
+const withRowNav = (
+  trigger: RowButton,
+  threadId: ThreadId,
+  nav: RowNav
+): RowButton => {
+  const stopped = trigger
+    .attr("tabindex", nav.tabStop ? "0" : "-1")
+    .on("focus", ProjectThreadsMessage.FocusedRow({ threadId }));
+
+  return nav.focused ? stopped.ref(FocusedRowButton) : stopped;
+};
+
 const stateOf = describeThreadRow;
 
 const toneOf = (row: ThreadRow): Tone => stateOf(row).tone;
@@ -368,7 +724,8 @@ const projectThreadCard = (
   active: boolean,
   card: RowCard,
   awakeCount: number,
-  restingCount: number
+  restingCount: number,
+  nav: RowNav
 ) => {
   const tone = toneOf(thread);
   const parsedModel = Option.map(thread.model, parseModelSpec);
@@ -385,7 +742,11 @@ const projectThreadCard = (
       : [word, ...Option.toArray(counts)].join(" · ");
 
   return withHoverCard(h, thread, card, "Project thread", (trigger) =>
-    asDragAndDrop(trigger, thread.threadId, projectTitle)
+    withRowNav(
+      asDragAndDrop(trigger, thread.threadId, projectTitle),
+      thread.threadId,
+      nav
+    )
       .attrs({
         type: "button",
         "data-slot": "thread-row",
@@ -478,7 +839,8 @@ const managedThreadButton = (
   h: Html.H<ProjectThreadsMessage>,
   row: ThreadRow,
   active: boolean,
-  card: RowCard
+  card: RowCard,
+  nav: RowNav
 ) => {
   const tone = toneOf(row);
   const parsedModel = Option.map(row.model, parseModelSpec);
@@ -496,7 +858,15 @@ const managedThreadButton = (
     : classNames("text-ink-1", WEIGHT_MEDIUM);
 
   return withHoverCard(h, row, card, "Untitled thread", (trigger) =>
-    asDragAndDrop(trigger, row.threadId, titleOr(row.title, "Untitled thread"))
+    withRowNav(
+      asDragAndDrop(
+        trigger,
+        row.threadId,
+        titleOr(row.title, "Untitled thread")
+      ),
+      row.threadId,
+      nav
+    )
       .attrs({
         type: "button",
         "data-slot": "thread-row",
@@ -637,6 +1007,11 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
     prefetched: [],
     hoverCard: Option.none(),
     nowMs: 0,
+    menuOpen: false,
+    menuRow: Option.none(),
+    focusedRow: Option.none(),
+    rowRename: Option.none(),
+    rowConfirm: Option.none(),
     error: Option.none(),
   }),
   update: {
@@ -669,6 +1044,54 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
     ToggledResting: ($) => $.evolve({ restingOpen: (open) => !open }),
     ToggledPrevious: ($) => $.evolve({ previousOpen: (open) => !open }),
     ClickedLoadMore: ($) => $.loadMore("earlier"),
+    OpenedRowMenu: ($, { triggerId }) =>
+      Option.match(threadOfTrigger(triggerId), {
+        onNone: () => $.model,
+        onSome: (threadId) =>
+          $.evolve({
+            menuOpen: true,
+            menuRow: Option.some(threadId),
+            hoverCard: Option.none(),
+          }),
+      }),
+    ClosedRowMenu: ($) => $.evolve({ menuOpen: false }),
+    PickedRowAction: handlePickedRowAction,
+    MovedRowFocus: handleMovedRowFocus,
+    FocusedRow: ($, { threadId }) =>
+      Option.exists($.model.focusedRow, (id) => id === threadId)
+        ? $.model
+        : $.evolve({ focusedRow: Option.some(threadId) }),
+    StartedRowRename: handleStartedRowRename,
+    ChangedRowRename: ($, { text }) =>
+      $.evolve({
+        rowRename: Option.map($.model.rowRename, (rename) => ({
+          ...rename,
+          draft: text,
+        })),
+      }),
+    SubmittedRowRename: handleSubmittedRowRename,
+    CancelledRowRename: ($) =>
+      Option.match($.model.rowRename, {
+        onNone: () => $.model,
+        onSome: ({ threadId }) =>
+          $.evolve({
+            rowRename: Option.none(),
+            focusedRow: Option.some(threadId),
+            error: Option.none(),
+          }).run(focusRow),
+      }),
+    CancelledRowConfirm: ($) => $.evolve({ rowConfirm: Option.none() }),
+    ConfirmedRow: handleConfirmedRow,
+    ArchivedRow: ($, { projectId, threadId, title }) =>
+      $.evolve({ rowConfirm: Option.none() }).emit(
+        ProjectThreadsEvents.Archived({ projectId, threadId, title })
+      ),
+    DeletedRow: handleDeletedRow,
+    ReadRowLink: ($, { link }) =>
+      Option.match(link, {
+        onNone: () => $.evolve({ error: Option.some(COPY_FAILED) }),
+        onSome: (text) => $.run(copied(text)),
+      }),
     Done: ($) => $.model,
     Removed: ($) =>
       $.emit(
@@ -856,102 +1279,185 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
         }),
     ];
 
-    return h.div
-      .attrs({ "data-slot": "project-threads", "data-project": row.projectId })
-      .class("flex flex-col gap-(--space-2-5,0.625rem)")
-      .children(
-        header,
-        removeConfirm,
-        Option.match(row.projectThread, {
-          onNone: () =>
-            h.p
-              .class("px-2 text-ink-3", TYPE.small)
-              .children("Send a first message to start this project thread."),
-          onSome: (thread) =>
-            h.div
-              .key(`project:${thread.threadId}`)
-              .attr("data-slot", "project-thread")
-              .children(
-                projectThreadCard(
-                  h,
-                  thread,
-                  row.title,
-                  Option.exists(activeThreadId, (id) => id === thread.threadId),
-                  cardOf(thread),
-                  awake.length,
-                  resting.length
-                )
-              ),
-        }),
-        awake.length > 0 &&
-          h.div.class("flex flex-col gap-1").children(
-            h.div
-              .class(
-                "flex items-center justify-between px-2 text-ink-3",
-                TYPE.micro,
-                WEIGHT_MEDIUM
-              )
-              .children(
-                h.span("Orchestrated"),
-                h.span.class("tabular-nums").children(String(awake.length))
-              ),
-            h.ul
-              .attr("aria-label", `${row.title} threads`)
-              .class(
-                "ml-2.5 flex flex-col gap-0.5 border-l border-stroke-1 pl-2.5"
-              )
-              .children(
-                awake.map((thread) =>
-                  h.li.key(thread.threadId).children(
+    const walk = rowWalkOf(row, model.restingOpen);
+    const tabStop = tabStopOf(walk, model.focusedRow, activeThreadId);
+    const navOf = (threadId: ThreadId): RowNav => ({
+      tabStop: Option.exists(tabStop, (id) => id === threadId),
+      focused: Option.exists(model.focusedRow, (id) => id === threadId),
+    });
+    const isActive = (threadId: ThreadId): boolean =>
+      Option.exists(activeThreadId, (id) => id === threadId);
+    const menuActions = Option.match(
+      Option.flatMap(model.menuRow, (threadId) => placedRowOf(row, threadId)),
+      {
+        onNone: () => [],
+        onSome: (placed) => rowActionsOf(placed.row, placed.place),
+      }
+    );
+
+    return PlacedActionMenu(h, {
+      key: "row-menu",
+      label: "Thread actions",
+      open: model.menuOpen,
+      actions: menuActions,
+      onOpen: (triggerId) => ProjectThreadsMessage.OpenedRowMenu({ triggerId }),
+      onClose: ProjectThreadsMessage.ClosedRowMenu(),
+      onPick: (value) => ProjectThreadsMessage.PickedRowAction({ value }),
+      view: (menuArea) => {
+        const managedItems = (thread: ThreadRow) => {
+          const place: RowPlace = { isProjectThread: false };
+          const renaming = Option.filter(
+            model.rowRename,
+            (rename) => rename.threadId === thread.threadId
+          );
+          const confirming = Option.filter(
+            model.rowConfirm,
+            (confirm) => confirm.threadId === thread.threadId
+          );
+
+          return [
+            h.li.key(thread.threadId).children(
+              menuArea(
+                h.div
+                  .attrs({
+                    id: rowTriggerId(thread.threadId),
+                    tabindex: "-1",
+                  })
+                  .on("keydown", rowKeyOf(thread.threadId, place), {
+                    preventDefault: true,
+                  })
+              ).children(
+                Option.match(renaming, {
+                  onNone: () =>
                     managedThreadButton(
                       h,
                       thread,
-                      Option.exists(
-                        activeThreadId,
-                        (id) => id === thread.threadId
-                      ),
-                      cardOf(thread)
-                    )
-                  )
-                )
+                      isActive(thread.threadId),
+                      cardOf(thread),
+                      navOf(thread.threadId)
+                    ),
+                  onSome: ({ draft }) =>
+                    rowRenameForm(h, {
+                      draft,
+                      busy: h.isRunning(CairnUi.RenameThread),
+                      onChange: (text) =>
+                        ProjectThreadsMessage.ChangedRowRename({ text }),
+                      onSubmit: ProjectThreadsMessage.SubmittedRowRename(),
+                      onCancel: ProjectThreadsMessage.CancelledRowRename(),
+                    }),
+                })
               )
-          ),
-        resting.length > 0 &&
-          h.div.class("flex flex-col gap-1").children(
-            foldButton(
-              h,
-              `Resting (${String(resting.length)})`,
-              model.restingOpen,
-              ProjectThreadsMessage.ToggledResting()
             ),
-            model.restingOpen &&
-              h.ul
-                .attr("aria-label", "Resting threads")
-                .class(
-                  "ml-2.5 flex flex-col gap-0.5 border-l border-stroke-1 pl-2.5"
-                )
-                .children(
-                  resting.map((thread) =>
-                    h.li.key(thread.threadId).children(
-                      managedThreadButton(
-                        h,
-                        thread,
-                        Option.exists(
-                          activeThreadId,
-                          (id) => id === thread.threadId
-                        ),
-                        cardOf(thread)
-                      )
+            Option.isSome(confirming) &&
+              h.li.key(`confirm:${thread.threadId}`).children(
+                rowConfirm(h, {
+                  kind: confirming.value.kind,
+                  text:
+                    confirming.value.kind === "archive"
+                      ? archiveRowText
+                      : deleteConfirmText(isLive(thread)),
+                  busy:
+                    h.isRunning(CairnUi.ArchiveProjectThread) ||
+                    h.isRunning(CairnUi.DeleteThread),
+                  onCancel: ProjectThreadsMessage.CancelledRowConfirm(),
+                  onConfirm: ProjectThreadsMessage.ConfirmedRow(),
+                })
+              ),
+          ];
+        };
+
+        return h.div
+          .attrs({
+            "data-slot": "project-threads",
+            "data-project": row.projectId,
+          })
+          .class("flex flex-col gap-(--space-2-5,0.625rem)")
+          .children(
+            header,
+            removeConfirm,
+            Option.match(row.projectThread, {
+              onNone: () =>
+                h.p
+                  .class("px-2 text-ink-3", TYPE.small)
+                  .children(
+                    "Send a first message to start this project thread."
+                  ),
+              onSome: (thread) =>
+                menuArea(
+                  h.div
+                    .key(`project:${thread.threadId}`)
+                    .attrs({
+                      "data-slot": "project-thread",
+                      id: rowTriggerId(thread.threadId),
+                      tabindex: "-1",
+                    })
+                    .on(
+                      "keydown",
+                      rowKeyOf(thread.threadId, { isProjectThread: true }),
+                      { preventDefault: true }
                     )
+                ).children(
+                  projectThreadCard(
+                    h,
+                    thread,
+                    row.title,
+                    isActive(thread.threadId),
+                    cardOf(thread),
+                    awake.length,
+                    resting.length,
+                    navOf(thread.threadId)
                   )
-                )
-          ),
-        previous,
-        Option.isSome(model.error) &&
-          h.p
-            .attr("role", "alert")
-            .class("px-2 text-tone-failed", TYPE.small)
-            .children(model.error.value)
-      );
+                ),
+            }),
+            awake.length > 0 &&
+              h.div
+                .class("flex flex-col gap-1")
+                .children(
+                  h.div
+                    .class(
+                      "flex items-center justify-between px-2 text-ink-3",
+                      TYPE.micro,
+                      WEIGHT_MEDIUM
+                    )
+                    .children(
+                      h.span("Orchestrated"),
+                      h.span
+                        .class("tabular-nums")
+                        .children(String(awake.length))
+                    ),
+                  h.ul
+                    .attr("aria-label", `${row.title} threads`)
+                    .class(
+                      "ml-2.5 flex flex-col gap-0.5 border-l border-stroke-1 pl-2.5"
+                    )
+                    .children(awake.flatMap(managedItems))
+                ),
+            resting.length > 0 &&
+              h.div
+                .class("flex flex-col gap-1")
+                .children(
+                  foldButton(
+                    h,
+                    `Resting (${String(resting.length)})`,
+                    model.restingOpen,
+                    ProjectThreadsMessage.ToggledResting()
+                  ),
+                  model.restingOpen &&
+                    h.ul
+                      .attr("aria-label", "Resting threads")
+                      .class(
+                        "ml-2.5 flex flex-col gap-0.5 border-l border-stroke-1 pl-2.5"
+                      )
+                      .children(resting.flatMap(managedItems))
+                ),
+            previous,
+            Option.isSome(model.error) &&
+              h.p
+                .attr("role", "alert")
+                .class("px-2 text-tone-failed", TYPE.small)
+                .children(model.error.value)
+          );
+      },
+    });
   },
 });

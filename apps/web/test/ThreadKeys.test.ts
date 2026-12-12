@@ -517,13 +517,15 @@ describe("the Keyboard section", () => {
         .toHaveText(
           /Send the oldest queued message now, or resume a held queue.*Ctrl\+Shift\+Enter/u
         )
+        .expect(section)
+        .toHaveText(/Move focus to the previous area.*Shift\+F6/u)
         .expect(
           Locator.inside(
             Locator.attr("data-slot", "key-list"),
             Locator.tag("dt")
           )
         )
-        .toHaveCount(14);
+        .toHaveCount(16);
     })
   );
 });

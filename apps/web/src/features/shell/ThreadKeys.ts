@@ -39,6 +39,14 @@ const modChord = (
   shift: boolean
 ): KeyChord => ({ mod: true, shift, code, keys, label });
 
+const plainChord = (key: string, shift: boolean): KeyChord => ({
+  mod: false,
+  shift,
+  code: key,
+  keys: [key],
+  label: key,
+});
+
 const letter = (upper: string, shift: boolean): KeyChord =>
   modChord(`Key${upper}`, [upper.toLowerCase(), upper], upper, shift);
 
@@ -65,6 +73,21 @@ export const THREAD_KEYS = [
       modChord(`Digit${digit}`, [digit], digit, false)
     ),
     label: "Open the thread in that row of the list",
+    scope: "shell",
+    whileModal: false,
+  },
+  {
+    id: "next-region",
+    chords: [plainChord("F6", false)],
+    label:
+      "Move focus to the next area: thread list, transcript, composer, side panel",
+    scope: "shell",
+    whileModal: false,
+  },
+  {
+    id: "previous-region",
+    chords: [plainChord("F6", true)],
+    label: "Move focus to the previous area",
     scope: "shell",
     whileModal: false,
   },

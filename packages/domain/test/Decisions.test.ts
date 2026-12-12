@@ -763,6 +763,67 @@ describe(UnarchiveProjectThread, () => {
   );
 
   it.effect(
+    "unarchives an archived subagent of the current project thread and leaves the mark alone",
+    () =>
+      story(
+        asDevice,
+        Story.given(p1, p1Added, boundTo(T1, Option.none())),
+        Story.given(t1, ...launchedHistory(launchT1)),
+        Story.given(
+          child,
+          ...launchedHistory(
+            requestLaunch(
+              CHILD,
+              P1,
+              launchSpec({ workspace: worktree }),
+              Option.some(subagentOf(T1))
+            )
+          ),
+          new ThreadArchived({})
+        ),
+        Story.when(
+          new UnarchiveProjectThread({ projectId: P1, threadId: CHILD })
+        ),
+        committed(child, new ThreadUnarchived({})),
+        committed(p1),
+        Story.when(
+          new UnarchiveProjectThread({ projectId: P1, threadId: CHILD })
+        ),
+        committed(child),
+        committed(p1)
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect("refuses a workflow node of the current project thread", () =>
+    story(
+      asDevice,
+      Story.given(p1, p1Added, boundTo(T1, Option.none())),
+      Story.given(t1, ...launchedHistory(launchT1)),
+      Story.given(
+        child,
+        ...launchedHistory(
+          requestLaunch(
+            CHILD,
+            P1,
+            launchSpec({ workspace: worktree }),
+            Option.some({
+              parentThreadId: T1,
+              rootThreadId: T1,
+              relation: "workflow_node",
+            })
+          )
+        ),
+        new ThreadArchived({})
+      ),
+      Story.when(
+        new UnarchiveProjectThread({ projectId: P1, threadId: CHILD })
+      ),
+      Story.rejected(conflict("not_project_thread", Option.some(T1))),
+      committed(child)
+    ).pipe(withFrozenClock)
+  );
+
+  it.effect(
     "refuses while another thread holds the mark, and refuses a subagent or a scratch project",
     () => {
       const childOfT1 = requestLaunch(

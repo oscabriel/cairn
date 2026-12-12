@@ -794,6 +794,21 @@ export const SubagentOperationsLive = Layer.effect(
       });
     });
 
+    const alreadySent = Effect.fn("SubagentOperations.alreadySent")(function* (
+      request: SendToSubagentRequest
+    ) {
+      if (request.mode !== "restart" && !request.freshContext) {
+        return false;
+      }
+
+      const pi = yield* harnessAccess.harness;
+
+      return yield* pi.admittedRequest(
+        request.childThreadId,
+        request.requestId
+      );
+    });
+
     const sendChecked = Effect.fn("SubagentOperations.sendChecked")(function* (
       request: SendToSubagentRequest
     ) {
@@ -806,11 +821,23 @@ export const SubagentOperationsLive = Layer.effect(
         return yield* new SubagentArchived({ threadId: request.childThreadId });
       }
 
+      const sent = (delivery: SubagentSendDetails["delivery"]) =>
+        ({
+          childThreadId: request.childThreadId,
+          title: child.title,
+          delivery,
+          model: request.model,
+          freshContext: request.freshContext,
+        }) satisfies SubagentSendDetails;
+      const restarting = request.mode === "restart";
+
+      if (yield* alreadySent(request)) {
+        return sent(restarting ? "restarted" : "started");
+      }
+
       if (Option.isSome(request.model)) {
         yield* sendModelChecked(request.model.value);
       }
-
-      const restarting = request.mode === "restart";
 
       if (!restarting) {
         const question = yield* questionWaiting(request.childThreadId);
@@ -844,15 +871,6 @@ export const SubagentOperationsLive = Layer.effect(
           return yield* new SubagentBusy({ threadId: request.childThreadId });
         }
       }
-
-      const sent = (delivery: SubagentSendDetails["delivery"]) =>
-        ({
-          childThreadId: request.childThreadId,
-          title: child.title,
-          delivery,
-          model: request.model,
-          freshContext: request.freshContext,
-        }) satisfies SubagentSendDetails;
 
       if (request.mode === "steer" && !request.freshContext) {
         const steered = yield* pi.steerAsBrain({

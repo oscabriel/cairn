@@ -159,7 +159,7 @@ export const compactOncePerRequest = Effect.fnUntraced(function* (
   conversation: Conversation,
   requestId: string,
   instructions: Option.Option<string>
-): Effect.fn.Return<boolean, PiDurableError> {
+): Effect.fn.Return<Option.Option<TaskId<CompactionResult>>, PiDurableError> {
   const admitted = yield* durable(
     "compaction-request-admitted",
     async (context) => {
@@ -174,10 +174,10 @@ export const compactOncePerRequest = Effect.fnUntraced(function* (
   );
 
   if (admitted) {
-    return false;
+    return Option.none();
   }
 
-  yield* startCompaction(conversation, instructions);
+  const taskId = yield* startCompaction(conversation, instructions);
   yield* durable("compaction-request-record", async (context) => {
     await conversation.commit(async (tx) => {
       const requests = await tx.doc(CompactionRequestsDoc, conversation.id);
@@ -190,7 +190,7 @@ export const compactOncePerRequest = Effect.fnUntraced(function* (
     }, context);
   });
 
-  return true;
+  return Option.some(taskId);
 });
 
 export const compactIdleConversation = Effect.fnUntraced(function* (

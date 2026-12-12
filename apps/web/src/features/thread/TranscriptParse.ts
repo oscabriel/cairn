@@ -29,7 +29,7 @@ import type {
   SubagentStatusDetails,
   SubagentStopDetails,
 } from "@cairn/domain/SubagentTools";
-import { AttachmentRef } from "@cairn/domain/Types";
+import { AttachmentRef, ThinkingLevel } from "@cairn/domain/Types";
 import { Option, Predicate, Schema } from "effect";
 
 import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
@@ -49,6 +49,13 @@ export interface UsageSummary {
   readonly totalTokens: number;
   readonly costTotal: number;
 }
+
+export interface CompactionTokens {
+  readonly before: number;
+  readonly after: number;
+}
+
+export type DividerKind = "compaction" | "reset" | "model";
 
 export type DelegationDetails =
   | { readonly _tag: "Models"; readonly details: ModelsDetails }
@@ -133,6 +140,7 @@ export type ParsedEntry =
       readonly key: string;
       readonly entryId: number;
       readonly requestId: Option.Option<string>;
+      readonly steered: boolean;
       readonly text: string;
       readonly images: ReadonlyArray<ImageRef>;
       readonly attachments: ReadonlyArray<AttachmentRef>;
@@ -152,7 +160,9 @@ export type ParsedEntry =
       readonly parts: ReadonlyArray<AssistantPart>;
       readonly timestampMs: Option.Option<number>;
       readonly durationMs: Option.Option<number>;
+      readonly provider: Option.Option<string>;
       readonly model: Option.Option<string>;
+      readonly thinkingLevel: Option.Option<ThinkingLevel>;
       readonly usage: Option.Option<UsageSummary>;
       readonly stopReason: Option.Option<string>;
       readonly errorMessage: Option.Option<string>;
@@ -193,8 +203,10 @@ export type ParsedEntry =
       readonly _tag: "Divider";
       readonly key: string;
       readonly entryId: number;
-      readonly kind: "compaction" | "reset";
+      readonly kind: DividerKind;
       readonly text: string;
+      readonly tokens: Option.Option<CompactionTokens>;
+      readonly failure: Option.Option<string>;
     }
   | {
       readonly _tag: "Other";
@@ -252,7 +264,9 @@ const PiMessage = Schema.Struct({
   ),
   timestamp: Schema.optionalKey(Schema.Finite),
   durationMs: Schema.optionalKey(Schema.Finite),
+  provider: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
+  thinkingLevel: Schema.optionalKey(Schema.String),
   usage: Schema.optionalKey(Usage),
   stopReason: Schema.optionalKey(Schema.String),
   errorMessage: Schema.optionalKey(Schema.String),
@@ -274,6 +288,10 @@ const TextData = Schema.Struct({ text: Schema.String });
 const TypedData = Schema.Struct({ typed: Schema.String });
 
 const RequestData = Schema.Struct({ requestId: Schema.String });
+
+const SteeredData = Schema.Struct({ steered: Schema.Literal(true) });
+
+const FailureData = Schema.Struct({ error: Schema.String });
 
 const AttachedData = Schema.Struct({
   attachments: Schema.Array(Schema.Unknown),
@@ -307,6 +325,12 @@ const decodeTypedData = Schema.decodeUnknownOption(TypedData);
 const decodeRequestData = Schema.decodeUnknownOption(RequestData);
 
 const decodeHarnessNote = Schema.decodeUnknownOption(HarnessNote);
+
+const decodeSteeredData = Schema.decodeUnknownOption(SteeredData);
+
+const decodeFailureData = Schema.decodeUnknownOption(FailureData);
+
+const decodeThinkingLevel = Schema.decodeUnknownOption(ThinkingLevel);
 
 const messagesOf = (content: Schema.Json): ReadonlyArray<PiMessage> => {
   if (Predicate.isString(content)) {
@@ -472,6 +496,7 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
         decodeRequestData(item.data),
         (data) => data.requestId
       ),
+      steered: Option.isSome(decodeSteeredData(item.data)),
       text: Option.match(typed, {
         onNone: () => text,
         onSome: (shown) => shown.typed,
@@ -502,7 +527,12 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
       ),
       timestampMs,
       durationMs: firstDefined(messages, (message) => message.durationMs),
+      provider: firstDefined(messages, (message) => message.provider),
       model: firstDefined(messages, (message) => message.model),
+      thinkingLevel: Option.flatMap(
+        firstDefined(messages, (message) => message.thinkingLevel),
+        decodeThinkingLevel
+      ),
       usage: last === undefined ? Option.none() : usageOf(last),
       stopReason: firstDefined(messages, (message) => message.stopReason),
       errorMessage: firstDefined(messages, (message) => message.errorMessage),
@@ -573,6 +603,11 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
       entryId: item.entryId,
       kind: item.role,
       text,
+      tokens: Option.none(),
+      failure:
+        item.role === "compaction"
+          ? Option.map(decodeFailureData(item.data), (data) => data.error)
+          : Option.none(),
     };
   }
   return { _tag: "Other", key, entryId: item.entryId, text };

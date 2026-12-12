@@ -10,6 +10,8 @@ export const NOTICE_ENTRY_KIND = "cairn.notice";
 
 export const NOTE_ENTRY_KIND = "cairn.note";
 
+export const COMPACTION_FAILURE_ENTRY_KIND = "cairn.compaction-failure";
+
 export const BRAIN_INPUT_ENTRY_KIND = "pi.user";
 
 export const CLAUDE_STAMP = "cairn.claude";
@@ -88,6 +90,7 @@ const ROLES: Readonly<Record<string, TranscriptRole>> = {
   "pi.assistant": "assistant",
   "pi.tool-result": "tool_result",
   "pi.compaction": "compaction",
+  [COMPACTION_FAILURE_ENTRY_KIND]: "compaction",
   "pi.reset": "reset",
 };
 

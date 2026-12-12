@@ -36,9 +36,16 @@ import type {
   ToolKind,
   TraceSegment,
 } from "./ToolPresentation.ts";
+import {
+  leadingSwitchOf,
+  withCompactionTokens,
+  withModelSwitches,
+} from "./TranscriptDividers.ts";
 import { parseTranscriptItems } from "./TranscriptParse.ts";
 import type {
   AssistantPart,
+  CompactionTokens,
+  DividerKind,
   ImageRef,
   ParsedEntry,
   UsageSummary,
@@ -125,6 +132,7 @@ export type TimelineRow =
   | (RowBase & {
       readonly _tag: "User";
       readonly entryId: number;
+      readonly steered: boolean;
       readonly text: string;
       readonly images: ReadonlyArray<ImageRef>;
       readonly files: ReadonlyArray<AttachmentRef>;
@@ -202,8 +210,10 @@ export type TimelineRow =
     })
   | (RowBase & {
       readonly _tag: "Divider";
-      readonly kind: "compaction" | "reset";
+      readonly kind: DividerKind;
       readonly text: string;
+      readonly tokens: Option.Option<CompactionTokens>;
+      readonly failure: Option.Option<string>;
     })
   | (RowBase & {
       readonly _tag: "Notice";
@@ -723,10 +733,16 @@ const dividerRow = (
   unit: Extract<Unit, { readonly _tag: "Divider" }>,
   turnKey: Option.Option<string>
 ): TimelineRow => ({
-  ...base(unit.entry.key, unit.entry.text, turnKey),
+  ...base(
+    unit.entry.key,
+    [unit.entry.text, ...Option.toArray(unit.entry.failure)].join("\n"),
+    turnKey
+  ),
   _tag: "Divider",
   kind: unit.entry.kind,
   text: unit.entry.text,
+  tokens: unit.entry.tokens,
+  failure: unit.entry.failure,
 });
 
 const answerOnlyRows = (
@@ -993,6 +1009,7 @@ const openerRows = (
               ...base(opener.key, opener.text),
               _tag: "User",
               entryId: opener.entryId,
+              steered: opener.steered,
               text: opener.text,
               images: opener.images,
               files: opener.attachments.filter(
@@ -1205,6 +1222,18 @@ interface TurnPlacements {
   readonly answered: ReadonlyArray<TimelineRow>;
 }
 
+const withoutLeading = (
+  turn: Turn,
+  switchedAt: Option.Option<ParsedEntry>
+): Turn =>
+  Option.match(switchedAt, {
+    onNone: () => turn,
+    onSome: (leading) => ({
+      ...turn,
+      entries: turn.entries.filter((entry) => entry !== leading),
+    }),
+  });
+
 const turnRows = (
   turn: Turn,
   isLast: boolean,
@@ -1214,7 +1243,8 @@ const turnRows = (
   const { children, answered } = placements;
   const active = isLast && isWorking(context.phase);
   const stoppedNow = isLast && context.phase === "stopped";
-  const units = unitsOf(turn, {
+  const switchedAt = leadingSwitchOf(turn.entries);
+  const units = unitsOf(withoutLeading(turn, switchedAt), {
     active,
     stopped: stoppedNow,
     live: context.live,
@@ -1227,7 +1257,13 @@ const turnRows = (
   const shownItems = items.filter((item) => visible(item, context.visibility));
   const terminal = active ? Option.none() : terminalOf(units);
   const terminalKey = Option.map(terminal, (unit) => unit.key);
-  const head = openerRows(turn, context.children);
+  const head = [
+    ...Option.match(switchedAt, {
+      onNone: (): ReadonlyArray<TimelineRow> => [],
+      onSome: (entry) => [dividerRow({ _tag: "Divider", entry }, NO_KEY)],
+    }),
+    ...openerRows(turn, context.children),
+  ];
   const tail = Option.match(terminal, {
     onNone: (): ReadonlyArray<TimelineRow> => [],
     onSome: (unit) => [assistantRow(unit, true, NO_KEY)],
@@ -1578,7 +1614,7 @@ export const deriveTimelineRows = (
   entries: ReadonlyArray<ParsedEntry>,
   context: DeriveContext
 ): ReadonlyArray<TimelineRow> => {
-  const turns = turnsOf(entries);
+  const turns = turnsOf(withModelSwitches(withCompactionTokens(entries)));
   const lastTurn = turns.at(-1);
   const placed = childrenByTurn(turns, context.children);
   const answered = answeredByTurn(turns, context.approvals);

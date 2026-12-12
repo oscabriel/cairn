@@ -182,6 +182,7 @@ const userRow = (
   groupKey: Option.none(),
   searchText: text,
   entryId: 1,
+  steered: false,
   text,
   images: Array.from({ length: images }, (_, index) => ({
     entryId: 1,

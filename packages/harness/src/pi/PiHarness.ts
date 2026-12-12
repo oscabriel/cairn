@@ -129,6 +129,7 @@ import { queuedRowsOf } from "../transcript/TranscriptQueue.ts";
 import type { QueuedRow } from "../transcript/TranscriptQueue.ts";
 import { TranscriptSource } from "../transcript/TranscriptSource.ts";
 import type { LiveJoin } from "../transcript/TranscriptSource.ts";
+import { recordCompactionFailure } from "./CompactionFailure.ts";
 import { observeContext } from "./ContextUsage.ts";
 import { durable, durableRunner } from "./Durable.ts";
 import type { PiDurableError } from "./Durable.ts";
@@ -2169,18 +2170,54 @@ export class PiHarness extends Context.Service<
         return tasks;
       });
 
+      const watchCompaction = (
+        threadId: ThreadId,
+        handle: Conversation,
+        taskId: TaskId<CompactionResult>
+      ) =>
+        recordCompactionFailure(harness, handle, taskId).pipe(
+          Effect.tap((failed) =>
+            failed
+              ? Effect.logInfo("compaction failed").pipe(
+                  Effect.annotateLogs({
+                    threadId,
+                    conversationId: handle.id,
+                    taskId,
+                    outcome: "failure_written",
+                  })
+                )
+              : Effect.void
+          ),
+          Effect.catchTag("PiDurableError", (failure) =>
+            Effect.logWarning("compaction failure not written", failure).pipe(
+              Effect.annotateLogs({ threadId }),
+              Effect.as(false)
+            )
+          )
+        );
+
       const requestCompaction = Effect.fn("PiHarness.requestCompaction")(
         function* (
           threadId: ThreadId,
           instructions: Option.Option<string>,
           requestId: RequestId
         ) {
-          return yield* compactOncePerRequest(
+          const handle = yield* handleOf(threadId);
+          const started = yield* compactOncePerRequest(
             harness,
-            yield* handleOf(threadId),
+            handle,
             requestId,
             instructions
           );
+
+          if (Option.isSome(started)) {
+            yield* FiberSet.run(
+              idleNotices,
+              watchCompaction(threadId, handle, started.value)
+            );
+          }
+
+          return Option.isSome(started);
         }
       );
 
@@ -2221,6 +2258,10 @@ export class PiHarness extends Context.Service<
         );
 
         if (outcome._tag === "Started") {
+          yield* FiberSet.run(
+            idleNotices,
+            watchCompaction(threadId, handle, outcome.taskId)
+          );
           yield* FiberSet.run(
             idleNotices,
             noteIdleCompaction(harness, handle, outcome.taskId).pipe(

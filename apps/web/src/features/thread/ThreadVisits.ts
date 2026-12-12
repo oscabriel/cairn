@@ -1,6 +1,8 @@
 import {
   hasSettledResult,
   hasUnseenResult,
+  rewoundVisit,
+  UNREAD_REWIND,
 } from "@cairn/domain/aggregates/ThreadVisit";
 import { BRAIN_KEY, RunId, ThreadId } from "@cairn/domain/Ids";
 import type {
@@ -89,6 +91,29 @@ export const unseenRunOf = (thread: ShownThread): Option.Option<RunId> =>
     ? thread.run.runId
     : Option.none();
 
+const markedUnread = (thread: ShownThread): boolean =>
+  Option.exists(
+    Option.all({
+      visitedAt: thread.lastVisitedAt,
+      endedAt: thread.run.endedAt,
+    }),
+    ({ endedAt, visitedAt }) =>
+      DateTime.Equivalence(visitedAt, rewoundVisit(endedAt))
+  );
+
+export const visitLineOf = (thread: ShownThread): Option.Option<number> =>
+  Option.map(
+    markedUnread(thread)
+      ? Option.orElse(
+          Option.map(thread.run.startedAt, (startedAt) =>
+            DateTime.subtractDuration(startedAt, UNREAD_REWIND)
+          ),
+          () => thread.lastVisitedAt
+        )
+      : thread.lastVisitedAt,
+    DateTime.toEpochMillis
+  );
+
 export type VisitStep =
   | { readonly _tag: "Wait"; readonly model: ThreadVisitsModel }
   | {
@@ -128,7 +153,7 @@ export const visitStep = (
   const line =
     watched.lineShown || watched.watchedLive
       ? Option.none()
-      : Option.map(shown.lastVisitedAt, DateTime.toEpochMillis);
+      : visitLineOf(shown);
 
   return {
     _tag: "Visit",

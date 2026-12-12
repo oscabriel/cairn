@@ -28,7 +28,7 @@ import {
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon, StatusGlyph } from "../../kit/Icons.ts";
-import type { StatusMark } from "../../kit/Icons.ts";
+import type { IconName, StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import type { AnsweredOutcome } from "./AnsweredRequest.ts";
@@ -394,6 +394,10 @@ const rewindButton = <Msg>(
     .on("click", message)
     .children(Icon(h, glyph, "small"));
 
+export const STEER_MARK_TEXT = "Steer";
+
+export const STEER_MARK_TITLE = "Steered the running turn";
+
 const userRow = <Msg, R>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "User" }>,
@@ -415,6 +419,17 @@ const userRow = <Msg, R>(
       TYPE.body
     )
     .children(
+      row.steered &&
+        h.span
+          .attrs({
+            "data-slot": "steer-mark",
+            title: STEER_MARK_TITLE,
+          })
+          .class(
+            "me-1 inline-flex items-center gap-(--space-1) text-ink-3",
+            TYPE.micro
+          )
+          .children(Icon(h, "CornerUpRight", "small"), STEER_MARK_TEXT),
       imageStrip(h, context, slots, row.images, "end"),
       attachmentChips(h, context, row.files),
       row.text !== "" &&
@@ -1394,24 +1409,81 @@ const subagentsRow = <Msg>(
   );
 };
 
-const dividerRow = <Msg>(
-  h: Html.H<Msg>,
-  row: Extract<TimelineRow, { readonly _tag: "Divider" }>
-) =>
-  h.div
-    .attrs({ "data-slot": "transcript-divider", role: "separator" })
+type DividerLine = Extract<TimelineRow, { readonly _tag: "Divider" }>;
+
+export const COMPACTION_FAILED_TEXT = "Context compaction failed";
+
+export const dividerText = (row: DividerLine): string => {
+  if (row.kind === "model") {
+    return row.text;
+  }
+
+  if (row.kind === "reset") {
+    return "Reset";
+  }
+
+  if (Option.isSome(row.failure)) {
+    return COMPACTION_FAILED_TEXT;
+  }
+
+  return Option.match(row.tokens, {
+    onNone: () => "Context compacted",
+    onSome: ({ after, before }) =>
+      `Context compacted ${tokensLabel(before)} → ${tokensLabel(after)} tokens`,
+  });
+};
+
+const DIVIDER_GLYPHS: Readonly<
+  Record<DividerLine["kind"], Option.Option<IconName>>
+> = {
+  compaction: Option.some("Minimize2"),
+  reset: Option.none(),
+  model: Option.none(),
+};
+
+const dividerRow = <Msg>(h: Html.H<Msg>, row: DividerLine) => {
+  const failed = Option.isSome(row.failure);
+  const glyph = failed
+    ? Option.some<IconName>("CircleAlert")
+    : DIVIDER_GLYPHS[row.kind];
+
+  return h.div
+    .attrs({
+      "data-slot": "transcript-divider",
+      "data-kind": row.kind,
+      "data-failed": failed ? "true" : undefined,
+      role: "separator",
+    })
     .class(
-      "flex items-center gap-(--space-3) py-(--space-2) text-ink-3",
+      "flex items-center gap-(--space-3) py-(--space-2)",
+      failed ? "text-tone-failed" : "text-ink-3",
       ROW_GAP,
       TYPE.micro
     )
     .children(
       h.span.class("h-px flex-1 bg-stroke-1"),
       h.span
-        .class("shrink-0")
-        .children(row.kind === "compaction" ? "Context compacted" : "Reset"),
+        .class(
+          "flex min-w-0 max-w-[80%] items-center gap-(--space-1) tabular-nums"
+        )
+        .children(
+          Option.match(glyph, {
+            onNone: () => null,
+            onSome: (name) => Icon(h, name, "small"),
+          }),
+          h.span.class("shrink-0").children(dividerText(row)),
+          Option.match(row.failure, {
+            onNone: () => null,
+            onSome: (failure) =>
+              h.span
+                .attrs({ "data-slot": "divider-detail", title: failure })
+                .class("min-w-0 truncate opacity-80")
+                .children(`· ${failure}`),
+          })
+        ),
       h.span.class("h-px flex-1 bg-stroke-1")
     );
+};
 
 export const VISIT_LINE_TEXT = "New since your last visit";
 
@@ -1881,6 +1953,10 @@ const liveRevision = (row: TimelineRow): string => {
 
   if (row._tag === "Outbox") {
     return `o:${row.label}`;
+  }
+
+  if (row._tag === "Divider") {
+    return `d:${dividerText(row)}:${Option.getOrElse(row.failure, () => "")}`;
   }
 
   if (row._tag === "ChangedFiles") {

@@ -59,7 +59,11 @@ import {
   SaveClientSettings,
 } from "./queries/ClientCommands.ts";
 import { ConnectionSupervisor } from "./queries/ConnectionSupervisor.ts";
-import { FilePreviewQuery, PathSearchQuery } from "./queries/FileQueries.ts";
+import {
+  ContentSearchQuery,
+  FilePreviewQuery,
+  PathSearchQuery,
+} from "./queries/FileQueries.ts";
 import { ProjectFavicons } from "./queries/ProjectFavicons.ts";
 import {
   CommitsQuery,
@@ -106,6 +110,7 @@ export const appCommands = Layer.mergeAll(
   SlashCommandsQuery.layer,
   FilePreviewQuery.layer,
   PathSearchQuery.layer,
+  ContentSearchQuery.layer,
   ChangesQuery.layer,
   FilePatchQuery.layer,
   ReviewQuery.layer,

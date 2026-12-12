@@ -180,6 +180,7 @@ const OPERATION_WORD: Readonly<Record<BrainOperation, string>> = {
   readFile: "Reading a file",
   listDirectory: "Listing a folder",
   searchPaths: "Searching files",
+  searchContents: "Searching file contents",
   provideSecret: "Handing over a secret",
   fetchChanges: "Loading changes",
   fetchFilePatch: "Loading a diff",

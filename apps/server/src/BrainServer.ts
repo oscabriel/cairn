@@ -100,6 +100,7 @@ import { WorkflowProposerLive } from "./rim/WorkflowProposerLive.ts";
 import { DOMAIN_PATH } from "./routes/DomainRoutes.ts";
 import { makeRouter } from "./routes/Router.ts";
 import { TerminalSessions } from "./terminal/TerminalSessions.ts";
+import { ContentSearch } from "./workspace/ContentSearch.ts";
 import { FolderFiles } from "./workspace/FolderFiles.ts";
 import { PathSearch } from "./workspace/PathSearch.ts";
 import { ThreadFolders } from "./workspace/ThreadFolders.ts";
@@ -353,6 +354,7 @@ const httpLayer = Layer.unwrap(
     Layer.mergeAll(
       FolderFiles.layer,
       PathSearch.layer,
+      ContentSearch.layer,
       TerminalSessions.layer
     ).pipe(Layer.provideMerge(ThreadFolders.layer))
   )

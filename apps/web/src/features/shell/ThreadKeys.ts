@@ -8,7 +8,13 @@ import type { Html } from "effect/ui/html";
 import { TYPE } from "../../kit/Classes.ts";
 import { orderedManaged } from "./ProjectThreads.ts";
 
-export type KeyScope = "app" | "shell" | "composer" | "panel" | "queue";
+export type KeyScope =
+  | "app"
+  | "palette"
+  | "shell"
+  | "composer"
+  | "panel"
+  | "queue";
 
 export interface KeyChord {
   readonly mod: boolean;
@@ -81,6 +87,20 @@ export const THREAD_KEYS = [
     chords: [letter("K", false)],
     label: "Search threads and actions",
     scope: "app",
+    whileModal: true,
+  },
+  {
+    id: "file-picker",
+    chords: [letter("P", false)],
+    label: "Go to a file in the thread's folder",
+    scope: "palette",
+    whileModal: true,
+  },
+  {
+    id: "content-search",
+    chords: [letter("F", true)],
+    label: "Search the contents of the thread's folder",
+    scope: "palette",
     whileModal: true,
   },
   {
@@ -179,7 +199,8 @@ export type ScopeHandlers<S extends KeyScope, Msg> = {
 
 export const threadKeys = <S extends KeyScope, Msg>(
   scope: S,
-  handlers: ScopeHandlers<S, Msg>
+  handlers: ScopeHandlers<S, Msg>,
+  capture = false
 ): Subscription.Subscription<Msg> => {
   const table: Readonly<
     Partial<Record<ThreadKeyId, (index: number, modal: boolean) => Msg>>
@@ -195,7 +216,7 @@ export const threadKeys = <S extends KeyScope, Msg>(
           )
         )
       ),
-    { preventDefault: true }
+    { preventDefault: true, capture }
   );
 };
 

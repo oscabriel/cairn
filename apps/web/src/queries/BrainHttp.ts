@@ -68,6 +68,11 @@ import type { CommandScope } from "./BrainWire.ts";
 import { ChangesSummary, changesPath, FilePatch } from "./ChangesWire.ts";
 import type { ChangesRange } from "./ChangesWire.ts";
 import {
+  contentSearchQuery,
+  ContentSearchResult,
+} from "./ContentSearchWire.ts";
+import type { ContentSearchRequest } from "./ContentSearchWire.ts";
+import {
   CommitList,
   commitsPath,
   ReviewSummary,
@@ -111,6 +116,7 @@ export const BrainOperation = Schema.Literals([
   "readFile",
   "listDirectory",
   "searchPaths",
+  "searchContents",
   "provideSecret",
   "fetchChanges",
   "fetchFilePatch",
@@ -328,6 +334,12 @@ export const pathSearchPath = (
   return `${base}?q=${encodeURIComponent(query)}&limit=${String(limit)}`;
 };
 
+export const contentSearchPath = (
+  threadId: ThreadId,
+  request: ContentSearchRequest
+): string =>
+  `${threadPath(threadId, "files/contents")}?${contentSearchQuery(request)}`;
+
 const authorized = (
   request: HttpClientRequest.HttpClientRequest,
   target: BrainTarget
@@ -492,6 +504,11 @@ export class BrainHttp extends Context.Service<
       query: string,
       limit: number
     ): Effect.Effect<PathSearchResult, BrainRequestFailed>;
+    searchContents(
+      target: BrainTarget,
+      threadId: ThreadId,
+      request: ContentSearchRequest
+    ): Effect.Effect<ContentSearchResult, BrainRequestFailed>;
     fetchTranscriptImage(
       target: BrainTarget,
       threadId: ThreadId,
@@ -975,6 +992,15 @@ export class BrainHttp extends Context.Service<
               target,
               pathSearchPath(scope, query, limit),
               PathSearchResult
+            )
+        ),
+        searchContents: Effect.fn("BrainHttp.searchContents")(
+          (target, threadId, request) =>
+            get(
+              "searchContents",
+              target,
+              contentSearchPath(threadId, request),
+              ContentSearchResult
             )
         ),
         provideSecret: Effect.fn("BrainHttp.provideSecret")(

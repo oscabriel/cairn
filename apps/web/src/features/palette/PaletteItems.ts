@@ -6,7 +6,7 @@ import type {
   ShellSidebar,
   ThreadRow,
 } from "@cairn/domain/views/ShellSidebarView";
-import { Option } from "effect";
+import { Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 
 import type { Theme } from "../../domain/ClientSettings.ts";
@@ -32,6 +32,9 @@ export const PaletteTarget = UiSchema.TaggedEnum({
   ToggleTheme: {},
   FindInThread: {},
   CopyThreadLink: { threadId: ThreadId },
+  ShowFiles: {},
+  SearchContents: {},
+  OpenFile: { path: Schema.String, line: Schema.Option(Schema.Int) },
   SwitchBrain: { brainId: BrainId },
 });
 
@@ -226,6 +229,22 @@ export const actionItemsOf = (
           "Copy",
           ["url", "address", "share"],
           PaletteTarget.CopyThreadLink({ threadId })
+        ),
+        action(
+          "files",
+          "Go to file",
+          "File",
+          ["open file", "file picker", "find file"],
+          PaletteTarget.ShowFiles(),
+          Option.some(keyTextOf("file-picker", source.apple))
+        ),
+        action(
+          "contents",
+          "Search file contents",
+          "Search",
+          ["find in files", "grep", "text search", "search project"],
+          PaletteTarget.SearchContents(),
+          Option.some(keyTextOf("content-search", source.apple))
         ),
       ],
     }),

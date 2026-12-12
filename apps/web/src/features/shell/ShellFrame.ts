@@ -1357,6 +1357,8 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
                 pageOrigin: pageOriginOf(),
               },
               onEmit: {
+                Opened: () =>
+                  ShellFrameMessage.ChangedOverlay({ overlay: "palette" }),
                 Closed: () =>
                   ShellFrameMessage.ChangedOverlay({ overlay: "none" }),
                 Navigate: ({ path }) => ShellFrameMessage.Navigated({ path }),

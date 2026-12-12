@@ -13,6 +13,10 @@ import {
   PathEntry,
   TextFileKind,
 } from "./BrainWire.ts";
+import {
+  ContentSearchOptions,
+  ContentSearchResult,
+} from "./ContentSearchWire.ts";
 
 export const FilePreview = UiSchema.TaggedEnum({
   Text: {
@@ -143,6 +147,34 @@ export class PathSearchQuery extends Query.Service<PathSearchQuery>()(
             http.searchPaths(target, scope, query, limit),
             (found): PathSearch => ({ query, ...found })
           )
+        );
+    })
+  );
+}
+
+export class ContentSearchQuery extends Query.Service<ContentSearchQuery>()(
+  "cairn/web/ContentSearchQuery",
+  {
+    args: {
+      brainId: BrainId,
+      threadId: ThreadId,
+      text: Schema.String,
+      options: ContentSearchOptions,
+      limit: Schema.Finite,
+    },
+    success: ContentSearchResult,
+    error: BrainCallFailed,
+    staleTime: "10 seconds",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, threadId, text, options, limit }) =>
+        Effect.flatMap(access.targetOf(brainId), (target) =>
+          http.searchContents(target, threadId, { text, options, limit })
         );
     })
   );

@@ -5,6 +5,12 @@ import { AuthGate } from "../auth/AuthGate.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { ProjectRoots } from "../ports/ProjectRoots.ts";
 import {
+  clampContentLimit,
+  ContentSearch,
+  ContentSearchResult,
+} from "../workspace/ContentSearch.ts";
+import type { ContentSearchRefused } from "../workspace/ContentSearch.ts";
+import {
   DirectoryListing,
   FileRead,
   FolderFiles,
@@ -26,7 +32,7 @@ import { guardThreadWith } from "./ThreadAccess.ts";
 import { decodePathSegment } from "./TranscriptRoutes.ts";
 
 export const THREAD_FILES_ROUTE =
-  /^\/api\/threads\/(?<threadId>[^/]+)\/files\/(?<action>read|list|search)$/u;
+  /^\/api\/threads\/(?<threadId>[^/]+)\/files\/(?<action>read|list|search|contents)$/u;
 
 export const PROJECT_FILES_ROUTE =
   /^\/api\/projects\/(?<projectId>[^/]+)\/files\/search$/u;
@@ -52,6 +58,11 @@ const encodeListing = Schema.encodeSync(DirectoryListing);
 
 const encodeSearch = Schema.encodeSync(PathSearchResult);
 
+const encodeContents = Schema.encodeSync(ContentSearchResult);
+
+const contentRefusal = (failure: ContentSearchRefused): Response =>
+  refuse(400, failure.reason, failure.message);
+
 export const fileRefusal = (failure: FolderFileRefused): Response =>
   refuse(REFUSAL_STATUS[failure.reason], failure.reason, failure.message);
 
@@ -62,14 +73,18 @@ export const noFolder = (): Response =>
     "This thread has no folder yet. Wait for it to launch, then open the file again."
   );
 
-const limitOf = (request: Request): number =>
-  clampLimit(
-    Option.flatMap(queryOf(request, "limit"), (raw) => {
-      const value = Number(raw);
+const requestedLimit = (request: Request): Option.Option<number> =>
+  Option.flatMap(queryOf(request, "limit"), (raw) => {
+    const value = Number(raw);
 
-      return Number.isFinite(value) ? Option.some(value) : Option.none();
-    })
-  );
+    return Number.isFinite(value) ? Option.some(value) : Option.none();
+  });
+
+const limitOf = (request: Request): number =>
+  clampLimit(requestedLimit(request));
+
+const flagOf = (request: Request, name: string): boolean =>
+  Option.contains(queryOf(request, name), "1");
 
 const segmentOf = <A>(
   raw: string | undefined,
@@ -86,6 +101,7 @@ export const makeFileRoutes = Effect.gen(function* () {
   const roots = yield* ProjectRoots;
   const files = yield* FolderFiles;
   const search = yield* PathSearch;
+  const contents = yield* ContentSearch;
   const folders = yield* ThreadFolders;
   const guardThread = guardThreadWith(access);
 
@@ -160,6 +176,24 @@ export const makeFileRoutes = Effect.gen(function* () {
   const searchThread = (request: Request, threadId: ThreadId): RouteEffect =>
     inFolder(request, threadId, (root) => searchIn(request, root));
 
+  const searchContents = (request: Request, threadId: ThreadId): RouteEffect =>
+    inFolder(request, threadId, (root) =>
+      contents
+        .search(root, {
+          text: Option.getOrElse(queryOf(request, "q"), () => ""),
+          caseSensitive: flagOf(request, "case"),
+          wholeWord: flagOf(request, "word"),
+          regex: flagOf(request, "regex"),
+          limit: clampContentLimit(requestedLimit(request)),
+        })
+        .pipe(
+          Effect.map((found) => json(encodeContents(found))),
+          Effect.catchTag("ContentSearchRefused", (failure) =>
+            Effect.succeed(contentRefusal(failure))
+          )
+        )
+    );
+
   const searchProject = (request: Request, projectId: ProjectId): RouteEffect =>
     Effect.gen(function* () {
       const actor = yield* actorOf(gate, request, "device");
@@ -191,6 +225,10 @@ export const makeFileRoutes = Effect.gen(function* () {
 
       if (threadMatch.action === "read") {
         return Option.some(read(request, threadId.value));
+      }
+
+      if (threadMatch.action === "contents") {
+        return Option.some(searchContents(request, threadId.value));
       }
 
       return Option.some(

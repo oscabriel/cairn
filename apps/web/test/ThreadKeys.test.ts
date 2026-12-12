@@ -506,6 +506,12 @@ describe("the Keyboard section", () => {
         .expect(section)
         .toHaveText(/Search threads and actions.*Ctrl\+K/u)
         .expect(section)
+        .toHaveText(/Go to a file in the thread's folder.*Ctrl\+P/u)
+        .expect(section)
+        .toHaveText(
+          /Search the contents of the thread's folder.*Ctrl\+Shift\+F/u
+        )
+        .expect(section)
         .toHaveText(/Reopen the side panel's last closed tab.*Ctrl\+Shift\+T/u)
         .expect(section)
         .toHaveText(
@@ -517,7 +523,7 @@ describe("the Keyboard section", () => {
             Locator.tag("dt")
           )
         )
-        .toHaveCount(12);
+        .toHaveCount(14);
     })
   );
 });

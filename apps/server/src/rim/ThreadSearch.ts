@@ -80,6 +80,7 @@ export type ThreadSearchResult = typeof ThreadSearchResult.Type;
 export interface ThreadSearchRequest {
   readonly query: string;
   readonly limit: number;
+  readonly project: Option.Option<ProjectId>;
 }
 
 export interface SearchBounds {
@@ -248,7 +249,7 @@ export class ThreadSearch extends Context.Service<
       const access = yield* DomainAccess;
       const pi = yield* PiHarness;
 
-      const candidatesFor = (actor: Actor) =>
+      const candidatesFor = (actor: Actor, onlyIn: Option.Option<ProjectId>) =>
         access
           .run(
             Effect.gen(function* () {
@@ -285,7 +286,11 @@ export class ThreadSearch extends Context.Service<
                   Option.flatMap(state, (found): Option.Option<Candidate> =>
                     found._tag === "Thread" &&
                     !found.deleted &&
-                    mayCommandThreadFrom(actor, found.origin)
+                    mayCommandThreadFrom(actor, found.origin) &&
+                    Option.match(onlyIn, {
+                      onNone: () => true,
+                      onSome: (projectId) => found.projectId === projectId,
+                    })
                       ? Option.some({
                           threadId,
                           record: found,
@@ -342,7 +347,7 @@ export class ThreadSearch extends Context.Service<
       ) {
         const bounds = yield* ThreadSearchBounds;
         const needle = needleOf(request.query);
-        const candidates = yield* candidatesFor(actor);
+        const candidates = yield* candidatesFor(actor, request.project);
         const startedAt = yield* Clock.currentTimeMillis;
         const deadline = startedAt + Duration.toMillis(bounds.budget);
         const scanned = new Map<ThreadId, Option.Option<MessageHit>>();

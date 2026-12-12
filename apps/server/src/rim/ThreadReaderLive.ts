@@ -29,7 +29,7 @@ import { Context, DateTime, Effect, Layer, Option, Order } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { HarnessAccess } from "./HarnessAccess.ts";
-import { THREAD_SEARCH_MAX_LIMIT, ThreadSearch } from "./ThreadSearch.ts";
+import { ThreadSearch } from "./ThreadSearch.ts";
 
 type ThreadEntries = Effect.Success<
   ReturnType<PiHarness["Service"]["readEntries"]>
@@ -335,14 +335,12 @@ export const ThreadReaderLive = Layer.effect(
       const search = yield* searcher;
       const result = yield* search.search(caller.actor, {
         query: request.query,
-        limit: THREAD_SEARCH_MAX_LIMIT,
+        limit: request.limit + 1,
+        project: Option.some(caller.projectId),
       });
-      const ours = result.hits.filter(
-        (hit) => hit.projectId === caller.projectId
-      );
 
       return {
-        hits: ours.slice(0, request.limit).map((hit): FoundThread => ({
+        hits: result.hits.slice(0, request.limit).map((hit): FoundThread => ({
           threadId: hit.threadId,
           title: hit.title,
           titleMatch: hit.titleMatch,
@@ -353,7 +351,7 @@ export const ThreadReaderLive = Layer.effect(
             matchingMessages: message.matchingMessages,
           })),
         })),
-        more: ours.length > request.limit,
+        more: result.hits.length > request.limit,
         partial: result.partial,
       };
     });

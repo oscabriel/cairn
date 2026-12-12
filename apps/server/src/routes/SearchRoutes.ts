@@ -55,7 +55,11 @@ export const makeSearchRoutes = Effect.gen(function* () {
       }
 
       return yield* threads
-        .search(actor.success, { query: query.value, limit: limitOf(request) })
+        .search(actor.success, {
+          query: query.value,
+          limit: limitOf(request),
+          project: Option.none(),
+        })
         .pipe(
           Effect.map((found) => json(encodeResult(found))),
           Effect.catchTag("ThreadSearchFailed", (failure) =>

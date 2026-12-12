@@ -47,6 +47,7 @@ export interface PageItem {
 export interface ThreadPage {
   readonly view: ThreadReadView;
   readonly total: number;
+  readonly oneItem: boolean;
   readonly items: ReadonlyArray<PageItem>;
   readonly earlier: Option.Option<number>;
   readonly later: Option.Option<number>;
@@ -316,6 +317,7 @@ export const pageOf = (
   const base = {
     view: request.view,
     total: all.length,
+    oneItem: Option.isSome(request.item),
     earlier: Option.none<number>(),
     later: Option.none<number>(),
     missingItem: Option.none<number>(),
@@ -347,19 +349,24 @@ export const pageOf = (
     request.budget,
     newestFirst
   );
-  const first = Arr.head(items);
-  const last = Arr.last(items);
+  const lowest = Option.getOrElse(
+    Option.map(Arr.head(items), (item) => item.position),
+    () => after + 1
+  );
+  const highest = Option.match(Arr.last(items), {
+    onNone: () => before - 1,
+    onSome: (item) => item.position,
+  });
 
   return {
     ...base,
     items,
-    earlier: Option.filter(
-      Option.map(first, (item) => item.position),
-      (position) => all.some((item) => item.position < position)
-    ),
-    later: Option.filter(
-      Option.map(last, (item) => item.position),
-      (position) => all.some((item) => item.position > position)
-    ),
+    earlier: all.some((item) => item.position < lowest)
+      ? Option.some(lowest)
+      : Option.none(),
+    later:
+      Number.isFinite(highest) && all.some((item) => item.position > highest)
+        ? Option.some(highest)
+        : Option.none(),
   };
 };

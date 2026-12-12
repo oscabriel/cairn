@@ -171,7 +171,7 @@ const readOf = (
 
 describe("reading the brain's threads from a thread", () => {
   it.live(
-    "lists the earlier project thread after a refresh, pages a child's activity with stable positions and its tool calls, and searches this project's threads with an accented query within its bound",
+    "lists the earlier project thread after a refresh, pages a child's activity with its tool calls, keeps a page's positions after new entries are appended, and searches this project's threads with an accented query within its bound",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-thread-reader-");
@@ -294,10 +294,6 @@ describe("reading the brain's threads from a thread", () => {
           limit: 2,
           before: Option.some(newest.page.items[0]?.position ?? 0),
         });
-        const again = yield* readOf(reader, CHILD, {
-          view: "activity",
-          limit: 2,
-        });
         const wholeActivity = yield* readOf(reader, CHILD, {
           view: "activity",
           limit: 100,
@@ -328,6 +324,25 @@ describe("reading the brain's threads from a thread", () => {
           cursor: 0,
           limit: 10,
         });
+        const firstRead = yield* readOf(reader, CURRENT, { limit: 1 });
+        const firstOldest = firstRead.page.items[0]?.position ?? 0;
+        const olderThen = yield* readOf(reader, CURRENT, {
+          before: Option.some(firstOldest),
+        });
+
+        yield* harnessIdle(brain, CURRENT);
+        yield* respond(brain, [textTurn("Nothing else came before.")]);
+        yield* sendTo(CURRENT, "Anything else?");
+        yield* answered(brain, CURRENT, 3);
+
+        const olderNow = yield* readOf(reader, CURRENT, {
+          before: Option.some(firstOldest),
+        });
+        const firstNow = yield* readOf(reader, CURRENT, {
+          limit: 1,
+          after: Option.some(firstOldest - 1),
+        });
+        const newestNow = yield* readOf(reader, CURRENT, { limit: 1 });
 
         yield* brain.stop;
 
@@ -348,7 +363,6 @@ describe("reading the brain's threads from a thread", () => {
           child: {
             place: newest.thread.place,
             parent: newest.thread.parentThreadId,
-            stable: again.page.items.map((item) => item.position),
             olderBefore: older.page.items.every(
               (item) => item.position < (newest.page.items[0]?.position ?? 0)
             ),
@@ -365,6 +379,12 @@ describe("reading the brain's threads from a thread", () => {
                 item.text.includes("hello from the garden")
             ),
             messages: messagesOnly.page.items.map((item) => item.label),
+          },
+          afterAppend: {
+            older: olderNow.page.items,
+            olderShown: olderThen.page.items.length > 0,
+            first: firstNow.page.items,
+            newest: newestNow.page.items.map((item) => item.text),
           },
           refused: [otherProject, missing].map((error) =>
             error._tag === "ThreadReadRefused" ? error.reason : error._tag
@@ -395,13 +415,18 @@ describe("reading the brain's threads from a thread", () => {
           child: {
             place: "subagent",
             parent: Option.some(EARLIER),
-            stable: newest.page.items.map((item) => item.position),
             olderBefore: true,
             olderCount: 2,
             newestLast: "The README says hello from the garden.",
             toolCall: true,
             toolResult: true,
             messages: ["brain input", "assistant"],
+          },
+          afterAppend: {
+            older: olderThen.page.items,
+            olderShown: true,
+            first: firstRead.page.items,
+            newest: ["Nothing else came before."],
           },
           refused: ["other_project", "not_found"],
           search: {

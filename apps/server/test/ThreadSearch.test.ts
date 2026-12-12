@@ -114,7 +114,7 @@ const addProject = (
 
 describe("searching every thread's messages", () => {
   it.live(
-    "ranks a title match first, then a message match with its snippet and offset, within its limit and budget, and shows a peer only its own threads",
+    "ranks a title match first, then a message match with its snippet and offset, within its limit and budget, keeps to one project when asked, and shows a peer only its own threads",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-thread-search-");
@@ -238,24 +238,34 @@ describe("searching every thread's messages", () => {
         const tooShort = yield* send(searchUrl(" f "), {
           headers: bearer(device.token),
         });
-        const search = Effect.gen(function* () {
-          const threads = yield* ThreadSearch;
+        const searchIn = (project: Option.Option<ProjectId>, limit: number) =>
+          Effect.gen(function* () {
+            const threads = yield* ThreadSearch;
 
-          return yield* threads.search(
-            { _tag: "Device", deviceId: DeviceId.make(device.deviceId) },
-            { query: "flaky login", limit: 20 }
-          );
-        }).pipe(
-          Effect.provide(
-            ThreadSearch.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  Layer.succeed(DomainAccess, brain.access),
-                  Layer.succeed(PiHarness, brain.pi)
+            return yield* threads.search(
+              { _tag: "Device", deviceId: DeviceId.make(device.deviceId) },
+              { query: "flaky login", limit, project }
+            );
+          }).pipe(
+            Effect.provide(
+              ThreadSearch.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.succeed(DomainAccess, brain.access),
+                    Layer.succeed(PiHarness, brain.pi)
+                  )
                 )
               )
             )
-          )
+          );
+        const search = searchIn(Option.none(), 20);
+        const gardenOnly = yield* searchIn(
+          Option.some(ProjectId.make("p-search-garden")),
+          1
+        );
+        const workshopOnly = yield* searchIn(
+          Option.some(ProjectId.make("p-search-workshop")),
+          20
         );
         const outOfTime = yield* search.pipe(
           Effect.provideService(ThreadSearchBounds, {
@@ -300,6 +310,8 @@ describe("searching every thread's messages", () => {
             partial: outOfTime.partial,
           },
           newestOnly: newestOnly.partial,
+          gardenOnly: gardenOnly.hits.map((hit) => hit.threadId),
+          workshopOnly: workshopOnly.hits.map((hit) => hit.threadId),
         }).toStrictEqual({
           order: [
             [NOTES, true],
@@ -324,6 +336,8 @@ describe("searching every thread's messages", () => {
             partial: true,
           },
           newestOnly: true,
+          gardenOnly: [PROBE],
+          workshopOnly: [NOTES],
         });
       }).pipe(Effect.scoped),
     SEARCH_LIMIT

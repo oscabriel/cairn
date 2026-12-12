@@ -21,16 +21,19 @@ import type {
   JsonObject,
 } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
+import { Context, DateTime, Effect, Layer, Option, Ref, Schema } from "effect";
 
 import { hiddenToolsOf } from "../src/pi/PiHarness.ts";
 import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
 import {
+  pageRequestOf,
+  readingText,
   THREAD_LIST_TOOL,
   THREAD_READ_REFUSED_TEXT,
   THREAD_READ_TOOL,
   THREAD_READ_TOOLS,
   THREAD_SEARCH_TOOL,
+  ThreadReadArgs,
   ThreadReader,
   ThreadReadTools,
 } from "../src/tools/ThreadReadTools.ts";
@@ -45,7 +48,7 @@ import {
   THREAD_READ_BUDGET,
   THREAD_READ_MAX_ITEM_CHARS,
 } from "../src/transcript/ThreadPages.ts";
-import type { PageRequest } from "../src/transcript/ThreadPages.ts";
+import type { PageRequest, ThreadPage } from "../src/transcript/ThreadPages.ts";
 import {
   runTurn,
   specOf,
@@ -130,6 +133,7 @@ const rig = Effect.gen(function* () {
             page: {
               view: readRequest.page.view,
               total: 3,
+              oneItem: false,
               items: [
                 {
                   position: 7,
@@ -353,11 +357,11 @@ describe("the thread reading tools", () => {
         );
         assert.include(
           seen.text,
-          `[cut at 500 of 1200 characters: read on with thread_id ${EARLIER}, item_position 7, text_offset 500]`
+          `[cut at 500 of 1200 characters: read on with thread_id ${EARLIER}, view activity, item_position 7, text_offset 500]`
         );
         assert.include(
           seen.text,
-          `Earlier items: thread_id ${EARLIER}, before_position 7.`
+          `Earlier items: thread_id ${EARLIER}, view activity, before_position 7.`
         );
       }).pipe(Effect.scoped)
   );
@@ -416,6 +420,22 @@ describe("the thread reading tools", () => {
   );
 });
 
+const textOf = (page: ThreadPage): string =>
+  readingText({ thread: earlierThread, page });
+
+const decodeReadArgs = Schema.decodeUnknownEffect(ThreadReadArgs);
+
+const followed = (hint: string) =>
+  decodeReadArgs(
+    Object.fromEntries(
+      hint.split(", ").map((pair) => {
+        const [key = "", value = ""] = pair.split(" ");
+
+        return [key, /^-?\d+$/u.test(value) ? Number(value) : value];
+      })
+    )
+  ).pipe(Effect.map(pageRequestOf));
+
 describe("paging a thread's transcript", () => {
   it.effect(
     "pages newest first with stable positions, reads from the start, shows tool calls only in the activity view and reads a cut item on",
@@ -434,13 +454,32 @@ describe("paging a thread's transcript", () => {
           textTurn("Third answer."),
         ]);
         yield* runTurn(pi, threadId, "req_1", "First question?");
-        yield* runTurn(pi, threadId, "req_2", "Second question?");
 
+        const before = yield* runTurn(
+          pi,
+          threadId,
+          "req_2",
+          "Second question?"
+        );
+        const firstRead = pageOf(before, request({ limit: 2 }));
+        const firstOldest = firstRead.items[0]?.position ?? 0;
+        const olderThen = pageOf(
+          before,
+          request({ before: Option.some(firstOldest) })
+        );
         const entries = yield* runTurn(
           pi,
           threadId,
           "req_3",
           "Third question?"
+        );
+        const olderNow = pageOf(
+          entries,
+          request({ before: Option.some(firstOldest) })
+        );
+        const firstNow = pageOf(
+          entries,
+          request({ limit: 2, after: Option.some(firstOldest - 1) })
         );
         const newest = pageOf(entries, request({ limit: 2 }));
         const older = pageOf(
@@ -450,7 +489,6 @@ describe("paging a thread's transcript", () => {
             before: Option.some(newest.items[0]?.position ?? 0),
           })
         );
-        const again = pageOf(entries, request({ limit: 2 }));
         const fromStart = pageOf(
           entries,
           request({ limit: 2, after: Option.some(-1) })
@@ -472,9 +510,12 @@ describe("paging a thread's transcript", () => {
             ["assistant", "Third answer."],
           ]
         );
+        assert.deepStrictEqual(olderNow.items, olderThen.items);
+        assert.isNotEmpty(olderNow.items);
+        assert.deepStrictEqual(firstNow.items, firstRead.items);
         assert.deepStrictEqual(
-          again.items.map((item) => item.position),
-          newest.items.map((item) => item.position)
+          firstRead.items.map((item) => item.text),
+          ["Second question?", "Second answer."]
         );
         assert.deepStrictEqual(
           older.items.map((item) => item.text),
@@ -516,6 +557,100 @@ describe("paging a thread's transcript", () => {
             item.text.includes("→ read")
           )
         );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "a cut tool result's note, followed as written, reads the rest of that tool result in the activity view",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_cut_result");
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses([
+          toolTurn([["read_file", { path: "garden/beans.md" }]]),
+          textTurn("Read it."),
+        ]);
+
+        const entries = yield* runTurn(pi, threadId, "req_1", "Read beans.");
+        const page = pageOf(
+          entries,
+          request({ view: "activity", maxCharsPerItem: 12 })
+        );
+        const result = page.items.find((item) =>
+          item.label.startsWith("tool result: read_file")
+        );
+        const note = /read on with (?<hint>[^\]]+)\]/u.exec(
+          textOf(page).split(`[#${String(result?.position ?? -1)} `)[1] ?? ""
+        );
+        const rest = pageOf(entries, yield* followed(note?.groups?.hint ?? ""));
+        const restText = textOf(rest);
+
+        assert.isDefined(result);
+        assert.isNotNull(note);
+        assert.deepStrictEqual(
+          rest.items.map((item) => [item.position, item.label, item.start]),
+          [[result?.position, result?.label, result?.end]]
+        );
+        assert.notInclude(restText, "Nothing comes before");
+        assert.notInclude(restText, "Nothing comes after");
+        assert.notInclude(restText, "before_position");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "an empty range says where the thread's items are and which position to read from",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_empty_range");
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses([textTurn("One."), textTurn("Two.")]);
+        yield* runTurn(pi, threadId, "req_1", "First?");
+
+        const entries = yield* runTurn(pi, threadId, "req_2", "Second?");
+        const whole = pageOf(entries, request());
+        const newest = whole.items.at(-1)?.position ?? 0;
+        const oldest = whole.items[0]?.position ?? 0;
+        const pastNewest = pageOf(
+          entries,
+          request({ after: Option.some(newest) })
+        );
+        const beforeOldest = pageOf(
+          entries,
+          request({ before: Option.some(oldest) })
+        );
+        const back = pageOf(
+          entries,
+          request({
+            before: Option.some(Option.getOrElse(pastNewest.earlier, () => -1)),
+          })
+        );
+        const forward = pageOf(
+          entries,
+          request({
+            after: Option.some(
+              Option.getOrElse(beforeOldest.later, () => newest)
+            ),
+          })
+        );
+
+        assert.isEmpty(pastNewest.items);
+        assert.notInclude(textOf(pastNewest), "Nothing comes before");
+        assert.include(
+          textOf(pastNewest),
+          `Earlier items: thread_id ${EARLIER}, before_position ${String(newest + 1)}.`
+        );
+        assert.isTrue(Option.isNone(pastNewest.later));
+        assert.deepStrictEqual(back.items, whole.items);
+        assert.isEmpty(beforeOldest.items);
+        assert.notInclude(textOf(beforeOldest), "Nothing comes after");
+        assert.isTrue(Option.isNone(beforeOldest.earlier));
+        assert.deepStrictEqual(forward.items, whole.items);
       }).pipe(Effect.scoped)
   );
 

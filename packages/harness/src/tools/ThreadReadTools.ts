@@ -413,22 +413,32 @@ export const listText = (listing: ThreadListing): string => {
 const itemHeader = (item: PageItem): string =>
   `[#${String(item.position)} ${item.label}]`;
 
+const readOn = (threadId: ThreadId, page: ThreadPage): string =>
+  page.view === "messages"
+    ? `thread_id ${threadId}`
+    : `thread_id ${threadId}, view ${page.view}`;
+
 const itemCutNote = (
   threadId: ThreadId,
+  page: ThreadPage,
   item: PageItem
 ): Option.Option<string> =>
   item.end < item.length
     ? Option.some(
-        `[cut at ${String(item.end)} of ${String(item.length)} characters: read on with thread_id ${threadId}, item_position ${String(item.position)}, text_offset ${String(item.end)}]`
+        `[cut at ${String(item.end)} of ${String(item.length)} characters: read on with ${readOn(threadId, page)}, item_position ${String(item.position)}, text_offset ${String(item.end)}]`
       )
     : Option.none();
 
-const itemText = (threadId: ThreadId, item: PageItem): string =>
+const itemText = (
+  threadId: ThreadId,
+  page: ThreadPage,
+  item: PageItem
+): string =>
   [
     itemHeader(item),
     ...(item.start > 0 ? [`[from character ${String(item.start)}]`] : []),
     item.text === "" ? "(no text)" : item.text,
-    ...Option.toArray(itemCutNote(threadId, item)),
+    ...Option.toArray(itemCutNote(threadId, page, item)),
   ].join("\n");
 
 const threadHeading = (thread: ListedThread): string => {
@@ -448,6 +458,10 @@ const pageSpan = (page: ThreadPage): string => {
     return `None of its ${plural(page.total, "item")} in the ${page.view} view fall in that range.`;
   }
 
+  if (page.oneItem) {
+    return `The item at position ${String(first.position)}, one of ${plural(page.total, "item")} in the ${page.view} view.`;
+  }
+
   return `Items at positions ${String(first.position)} to ${String(last.position)}, oldest first, ${plural(page.items.length, "item")} of ${String(page.total)} in the ${page.view} view.`;
 };
 
@@ -458,12 +472,12 @@ const pageMoves = (
   Option.match(page.earlier, {
     onNone: () => "Nothing comes before this page.",
     onSome: (position) =>
-      `Earlier items: thread_id ${threadId}, before_position ${String(position)}.`,
+      `Earlier items: ${readOn(threadId, page)}, before_position ${String(position)}.`,
   }),
   Option.match(page.later, {
     onNone: () => "Nothing comes after this page.",
     onSome: (position) =>
-      `Later items: thread_id ${threadId}, after_position ${String(position)}.`,
+      `Later items: ${readOn(threadId, page)}, after_position ${String(position)}.`,
   }),
 ];
 
@@ -488,9 +502,8 @@ export const readingText = (reading: ThreadReading): string => {
     threadHeading(thread),
     pageSpan(page),
     "",
-    ...page.items.map((item) => itemText(thread.threadId, item)),
-    "",
-    ...pageMoves(thread.threadId, page),
+    ...page.items.map((item) => itemText(thread.threadId, page, item)),
+    ...(page.oneItem ? [] : ["", ...pageMoves(thread.threadId, page)]),
   ].join("\n");
 };
 

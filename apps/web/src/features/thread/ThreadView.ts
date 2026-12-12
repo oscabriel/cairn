@@ -141,8 +141,15 @@ import {
   queuesSends,
   transcriptOutbox,
 } from "./QueuePanel.ts";
+import {
+  ReadAloudBarNoDeps,
+  ReadRowAloud,
+  speechAvailable,
+} from "./ReadAloud.ts";
 import { ReadOnlyBarNoDeps } from "./ReadOnlyBar.ts";
+import { RunAnnouncerNoDeps } from "./RunAnnouncer.ts";
 import { RunBannerNoDeps } from "./RunBanner.ts";
+import { markdownCopies } from "./SelectionMarkdown.ts";
 import { SelectionToolbarNoDeps } from "./SelectionToolbar.ts";
 import { SidePanelNoDeps } from "./SidePanel.ts";
 import type { PanelKeys } from "./SidePanel.ts";
@@ -271,6 +278,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ToggledWrap: { key: Schema.String },
   ClickedCopy: { key: Schema.String, text: Schema.String },
   ClickedReply: { text: Schema.String },
+  ClickedReadAloud: { key: Schema.String },
   RanInTerminal: { command: Schema.String },
   Copied: { key: Schema.String },
   ClearedCopy: { key: Schema.String },
@@ -1690,6 +1698,9 @@ const rowContext = (
     folder,
     () => (command: string) => ThreadViewMessage.RanInTerminal({ command })
   ),
+  onReadAloud: speechAvailable()
+    ? Option.some((key: string) => ThreadViewMessage.ClickedReadAloud({ key }))
+    : Option.none(),
 });
 
 const currentTurn = (
@@ -2247,6 +2258,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           insert: quoteInsert(replyQuote(text)),
         })
       ),
+    ClickedReadAloud: ($, { key }) =>
+      $.run(ReadRowAloud.make({ threadId: $.props.threadId, rowKey: key })),
     RanInTerminal: ($, { command }) =>
       $.run(
         RequestTerminal.make({
@@ -2413,6 +2426,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           ThreadViewMessage.RequestedFind({ request })
         ),
       clockTicks(brainId, working ? TICK_WORKING : TICK_IDLE),
+      Subscription.make("markdown-copies", $.model.list.id, (listId) =>
+        markdownCopies(`#${CSS.escape(listId)}`)
+      ),
       HtmlSubscription.onDocument(
         "keydown",
         keyMessage({
@@ -2592,6 +2608,15 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                     .children(model.error.value)
               ),
             h.div
+              .key("thread-read-aloud")
+              .class("contents")
+              .children(
+                ReadAloudBarNoDeps(h, {
+                  key: props.threadId,
+                  props: { threadId: props.threadId },
+                })
+              ),
+            h.div
               .key("thread-queue")
               .class("contents")
               .children(queuePanelOf(h, props, model, transcriptState, detail)),
@@ -2614,6 +2639,15 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                       keys: panelKeysOf(props),
                     },
                   })
+              ),
+            h.div
+              .key("thread-announcer")
+              .class("contents")
+              .children(
+                RunAnnouncerNoDeps(h, {
+                  key: props.threadId,
+                  props: { brainId: props.brainId, threadId: props.threadId },
+                })
               ),
             h.div
               .key("thread-selection")

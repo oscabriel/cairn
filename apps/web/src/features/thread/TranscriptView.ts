@@ -46,6 +46,8 @@ import { attachmentMetaOf } from "./FilePreviewPanel.ts";
 import { openBesideLabel } from "./OpenBeside.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { todoTally } from "./PlanArtifacts.ts";
+import { READ_ALOUD_LABEL, READ_KEY } from "./ReadAloud.ts";
+import { COPY_SKIP } from "./SelectionMarkdown.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
 import {
   formatElapsed,
@@ -103,6 +105,7 @@ export interface RowContext<Msg> {
   readonly onOpenHtmlRender: (render: HtmlRenderRef) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
   readonly onRunInTerminal: Option.Option<(command: string) => Msg>;
+  readonly onReadAloud: Option.Option<(key: string) => Msg>;
 }
 
 export interface RewindActions<Msg> {
@@ -249,6 +252,7 @@ const timestampView = <Msg>(
         .attrs({
           "data-slot": "message-time",
           title: formatFullTimestamp(ms),
+          [COPY_SKIP]: "",
         })
         .class("text-ink-3 tabular-nums", TYPE.micro)
         .children(
@@ -503,6 +507,15 @@ const rewindButton = <Msg>(
     .on("click", message)
     .children(Icon(h, glyph, "small"));
 
+export const authorHeading = <Msg>(h: Html.H<Msg>, author: string) =>
+  h.h3
+    .attrs({
+      "data-slot": "author-heading",
+      "aria-label": author,
+      [COPY_SKIP]: "",
+    })
+    .class("sr-only");
+
 export const STEER_MARK_TEXT = "Steer";
 
 export const STEER_MARK_TITLE = "Steered the running turn";
@@ -528,11 +541,13 @@ const userRow = <Msg, R>(
       TYPE.body
     )
     .children(
+      authorHeading(h, "You"),
       row.steered &&
         h.span
           .attrs({
             "data-slot": "steer-mark",
             title: STEER_MARK_TITLE,
+            [COPY_SKIP]: "",
           })
           .class(
             "me-1 inline-flex items-center gap-(--space-1) text-ink-3",
@@ -559,6 +574,7 @@ const userRow = <Msg, R>(
             )
           ),
       h.div
+        .attr(COPY_SKIP, "")
         .class(
           "flex items-center gap-(--space-1) opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 pointer-coarse:opacity-100",
           tall && "opacity-100"
@@ -598,6 +614,7 @@ const outboxRow = <Msg, R>(
     })
     .class("flex flex-col items-end gap-(--space-1)", ROW_GAP, TYPE.body)
     .children(
+      authorHeading(h, "You"),
       row.attachments.some((attachment) => attachment.kind === "image") &&
         h.div
           .class("flex flex-wrap justify-end gap-(--space-2)")
@@ -620,7 +637,7 @@ const outboxRow = <Msg, R>(
           )
           .children(row.text),
       h.span
-        .attrs({ "data-slot": "outbox-state", role: "status" })
+        .attrs({ "data-slot": "outbox-state", role: "status", [COPY_SKIP]: "" })
         .class(
           "inline-flex items-center gap-(--space-1) text-ink-3",
           TYPE.micro
@@ -644,12 +661,14 @@ const brainInputRow = <Msg>(
     })
     .class(ROW_GAP, TYPE.small)
     .children(
+      authorHeading(h, "Brain"),
       h.div
         .class(
           "flex flex-col gap-(--space-1) rounded-(--radius-medium) bg-select-1 px-3 py-2 text-ink-2"
         )
         .children(
           h.div
+            .attr(COPY_SKIP, "")
             .class("flex items-center gap-(--space-1) text-ink-3", TYPE.micro)
             .children(
               Icon(h, "Brain", "small"),
@@ -686,7 +705,7 @@ const assistantMeta = <Msg>(
   context: RowContext<Msg>
 ) =>
   h.div
-    .attr("data-slot", "assistant-meta")
+    .attrs({ "data-slot": "assistant-meta", [COPY_SKIP]: "" })
     .class(
       "flex flex-wrap items-center gap-x-(--space-2) gap-y-1 text-ink-3 opacity-70 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100",
       TYPE.micro
@@ -717,6 +736,21 @@ const assistantMeta = <Msg>(
               .children(Icon(h, "CornerUpLeft", "small")),
         }),
       copyButton(h, context, `copy:${row.key}`, row.text, "Copy response"),
+      row.text.trim() !== "" &&
+        Option.match(context.onReadAloud, {
+          onNone: () => null,
+          onSome: (onReadAloud) =>
+            h.button
+              .attrs({
+                type: "button",
+                "aria-label": READ_ALOUD_LABEL,
+                title: READ_ALOUD_LABEL,
+                "data-slot": "read-aloud",
+              })
+              .class(QUIET_BUTTON, TYPE.micro)
+              .on("click", onReadAloud(row.key))
+              .children(Icon(h, "Play", "small")),
+        }),
       Option.match(context.rewind, {
         onNone: () => null,
         onSome: (rewind) =>
@@ -747,7 +781,7 @@ const stopBadge = <Msg>(h: Html.H<Msg>, stopReason: Option.Option<string>) =>
     onNone: () => null,
     onSome: (text) =>
       h.span
-        .attrs({ "data-slot": "stop-reason", role: "note" })
+        .attrs({ "data-slot": "stop-reason", role: "note", [COPY_SKIP]: "" })
         .class(
           "inline-flex w-fit items-center gap-1 rounded-full bg-tone-waiting-wash px-2 py-0.5 text-tone-waiting",
           TYPE.micro
@@ -766,6 +800,7 @@ const assistantRow = <Msg, R>(
       "data-slot": "transcript-row",
       "data-role": "assistant",
       "aria-label": "Assistant",
+      [READ_KEY]: row.key,
     })
     .class(
       "group/message flex min-w-0 flex-col gap-(--space-1) px-0.5",
@@ -773,6 +808,7 @@ const assistantRow = <Msg, R>(
       TYPE.body
     )
     .children(
+      authorHeading(h, "Assistant"),
       row.text !== "" &&
         chatMarkdown(
           h,
@@ -797,6 +833,7 @@ const assistantRow = <Msg, R>(
       stopBadge(h, row.stopReason),
       row.truncated &&
         h.span
+          .attr(COPY_SKIP, "")
           .class("text-ink-3", TYPE.micro)
           .children("Shortened for the screen."),
       row.isTerminal && assistantMeta(h, row, context)
@@ -1366,7 +1403,7 @@ const liveWorkRow = <Msg>(
   );
 
   return h.div
-    .attrs({ "data-slot": "live-work", "aria-live": "polite" })
+    .attr("data-slot", "live-work")
     .class("flex flex-col gap-(--space-1)", ROW_GAP)
     .children(
       row.thinking !== "" &&
@@ -1424,11 +1461,11 @@ const liveAssistantRow = <Msg, R>(
   h.article
     .attrs({
       "data-slot": "live-row",
-      "aria-live": "polite",
       "aria-label": "Assistant is writing",
     })
     .class("flex min-w-0 flex-col px-0.5 text-ink-1", ROW_GAP, TYPE.body)
     .children(
+      authorHeading(h, "Assistant"),
       chatMarkdown(
         h,
         row.text,
@@ -1672,6 +1709,7 @@ const subagentNoteRow = <Msg>(
     })
     .class(ROW_GAP, TYPE.small)
     .children(
+      authorHeading(h, `Subagent ${note.title}`),
       h.div
         .class("flex items-start gap-(--space-2) px-3 py-1 text-ink-3")
         .children(

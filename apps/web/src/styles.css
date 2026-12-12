@@ -324,6 +324,16 @@ html[data-chat-width="wide"] {
   color: inherit;
 }
 
+::highlight(read-aloud-block) {
+  background-color: var(--select-2);
+  color: inherit;
+}
+
+::highlight(read-aloud-word) {
+  background-color: var(--find-match);
+  color: inherit;
+}
+
 @layer components {
   .chat-markdown {
     display: flex;

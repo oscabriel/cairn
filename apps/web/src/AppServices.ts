@@ -20,6 +20,12 @@ import {
   RequestPanel,
 } from "./features/thread/PanelRequests.ts";
 import { StashDraft, UnstashDraft } from "./features/thread/PromptStash.ts";
+import {
+  ControlReading,
+  ReadAloud,
+  ReadRowAloud,
+  SetReadingSpeed,
+} from "./features/thread/ReadAloud.ts";
 import { TerminalLayouts } from "./features/thread/terminal/TerminalLayouts.ts";
 import {
   RequestTerminal,
@@ -146,7 +152,10 @@ export const appCommands = Layer.mergeAll(
   AddImageToChat.layer,
   ChangeReviewComments.layer,
   RequestTerminal.layer,
-  TypeInTerminal.layer
+  TypeInTerminal.layer,
+  ReadRowAloud.layer,
+  ControlReading.layer,
+  SetReadingSpeed.layer
 ).pipe(
   Layer.provideMerge(TranscriptQuery.layer),
   Layer.provideMerge(AttachmentQueue.layerNoDeps),
@@ -154,7 +163,8 @@ export const appCommands = Layer.mergeAll(
   Layer.provideMerge(FindRequests.layer),
   Layer.provideMerge(TerminalRequests.layer),
   Layer.provideMerge(ReviewComments.layer),
-  Layer.provideMerge(ComposerInbox.layer)
+  Layer.provideMerge(ComposerInbox.layer),
+  Layer.provideMerge(ReadAloud.layer)
 );
 
 export const appServices = Layer.mergeAll(

@@ -1,6 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { Effect, Function, Option, Schema, Stream } from "effect";
-import { Command, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 
 import {
@@ -26,6 +26,7 @@ import {
 } from "./FilePreviewPanel.ts";
 import { GoalPanelNoDeps } from "./GoalPanel.ts";
 import { PanelRequest, PanelRequests, PanelTab } from "./PanelRequests.ts";
+import { ThreadDetailsNoDeps } from "./ThreadDetails.ts";
 import { WorkPanelNoDeps } from "./WorkPanel.ts";
 
 export const ShownPanel = Schema.Literals(["none", "work", "goal"]);
@@ -94,7 +95,17 @@ export const tabKeyOf = (tab: PanelTab): string =>
     File: ({ target }) => `file:${target.path}`,
     Attachment: ({ attachment }) => `attachment:${attachment.id}`,
     Changes: () => "changes",
+    Thread: ({ threadId }) => `thread:${threadId}`,
+    Details: () => "details",
   });
+
+const loadSideThread = async () => {
+  const { SideThreadMount } = await import("./SideThread.ts");
+
+  return SideThreadMount;
+};
+
+export const SideThread = Component.lazy("SideThread", loadSideThread);
 
 const sameTab =
   (key: string) =>
@@ -116,6 +127,8 @@ export const shownPanelOf = (model: SidePanelModel): ShownPanel =>
         File: (): ShownPanel => "none",
         Attachment: (): ShownPanel => "none",
         Changes: (): ShownPanel => "none",
+        Thread: (): ShownPanel => "none",
+        Details: (): ShownPanel => "none",
       }),
   });
 
@@ -334,6 +347,8 @@ const nameOf = (tab: PanelTab, root: Option.Option<string>): string =>
       ),
     Attachment: ({ attachment }) => attachment.name,
     Changes: () => "Changes",
+    Thread: ({ title }) => title,
+    Details: () => "Details",
   });
 
 const folderOf = (
@@ -346,6 +361,8 @@ const folderOf = (
     File: ({ target }) => Option.fromUndefinedOr(suffixes.get(target.path)),
     Attachment: () => Option.none(),
     Changes: () => Option.none(),
+    Thread: () => Option.none(),
+    Details: () => Option.none(),
   });
 
 const labelOf = (
@@ -366,6 +383,8 @@ const iconOf = (tab: PanelTab): IconName =>
       target.path === "" ? "FolderOpen" : "File",
     Attachment: (): IconName => "Paperclip",
     Changes: (): IconName => "FileDiff",
+    Thread: (): IconName => "Bot",
+    Details: (): IconName => "Info",
   });
 
 const panelNameOf = (tab: PanelTab): string =>
@@ -375,6 +394,8 @@ const panelNameOf = (tab: PanelTab): string =>
     File: () => "file",
     Attachment: () => "attachment",
     Changes: () => "changes",
+    Thread: () => "thread",
+    Details: () => "details",
   });
 
 const titleOf = (tab: PanelTab): string =>
@@ -384,6 +405,8 @@ const titleOf = (tab: PanelTab): string =>
     File: ({ target }) => (target.path === "" ? "." : target.path),
     Attachment: ({ attachment }) => attachment.name,
     Changes: () => "Changes",
+    Thread: ({ title }) => title,
+    Details: () => "Thread details",
   });
 
 const SidePanelDef = Html.component({
@@ -604,6 +627,41 @@ const tabBody = (
           threadId: props.threadId,
           focus,
           hasComposer: props.hasComposer,
+        },
+      }),
+    Thread: ({ threadId, title }) =>
+      SideThread(h, {
+        key: `${props.threadId}:thread:${threadId}`,
+        props: { brainId: props.brainId, threadId, title },
+        onEmit: {
+          OpenedThread: ({ threadId: opened }) =>
+            SidePanelMessage.OpenedThread({ threadId: opened }),
+        },
+        fallback: (result) =>
+          h.p
+            .attr("role", result._tag === "Failure" ? "alert" : "status")
+            .class(
+              "p-(--space-4)",
+              TYPE.ui,
+              result._tag === "Failure" ? "text-tone-failed" : "text-ink-3"
+            )
+            .children(
+              result._tag === "Failure"
+                ? "This thread could not be opened here. Reload the page to try again."
+                : "Opening the thread"
+            ),
+      }),
+    Details: () =>
+      ThreadDetailsNoDeps(h, {
+        key: `${props.threadId}:details`,
+        props: {
+          brainId: props.brainId,
+          threadId: props.threadId,
+          root: props.root,
+        },
+        onEmit: {
+          OpenedThread: ({ threadId }) =>
+            SidePanelMessage.OpenedThread({ threadId }),
         },
       }),
   });

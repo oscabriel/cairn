@@ -32,6 +32,7 @@ import {
   tokensOf,
 } from "../Describe.ts";
 import { BackgroundCommandsPanelNoDeps } from "./BackgroundCommandsPanel.ts";
+import { OpenBeside } from "./OpenBeside.ts";
 import { canDeleteChild, deleteThreadCommand } from "./ThreadDelete.ts";
 import { TodoStepsPanelNoDeps } from "./TodoStepsPanel.ts";
 
@@ -442,6 +443,7 @@ const deleteControl = (
 const childRow = (
   h: Html.H<WorkPanelMessage>,
   model: WorkPanelModel,
+  parentId: ThreadId,
   child: ChildLine,
   busy: boolean
 ) => {
@@ -458,6 +460,10 @@ const childRow = (
           : runStatus(child.threadId, child.thread)
       ),
       threadLink(h, child.threadId, title),
+      OpenBeside(h, {
+        key: `open-beside:${child.threadId}`,
+        props: { threadId: parentId, child: child.threadId, title },
+      }),
       (canArchiveChild(child) || canDeleteChild(child.thread)) &&
         h.span
           .class("ms-auto inline-flex flex-wrap items-center gap-(--space-1)")
@@ -829,7 +835,9 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
                 .attr("aria-label", "Subagents")
                 .class("flex flex-col gap-(--space-1)")
                 .children(
-                  children.map((child) => childRow(h, model, child, busy))
+                  children.map((child) =>
+                    childRow(h, model, h.props.threadId, child, busy)
+                  )
                 ),
         ];
       },

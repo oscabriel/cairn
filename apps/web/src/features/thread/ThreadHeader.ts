@@ -25,10 +25,10 @@ import { SaveClientSettings } from "../../queries/ClientCommands.ts";
 import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
-import { contextMeter } from "./ContextMeter.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { TerminalToggle } from "./terminal/TerminalDrawer.ts";
 import { canDeleteThread, DeleteConfirmNoDeps } from "./ThreadDelete.ts";
+import { detailsToggle } from "./ThreadDetails.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
 import { runStatus } from "./WorkPanel.ts";
 
@@ -81,6 +81,7 @@ export interface HeaderInput<Msg> {
   readonly onMenuOpen: (open: boolean) => Msg;
   readonly onMenuPick: (value: string) => Msg;
   readonly onFind: Msg;
+  readonly onDetails: Msg;
   readonly terminal: boolean;
 }
 
@@ -583,7 +584,7 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
           Option.isSome(input.renaming) && "max-sm:hidden"
         )
         .children(
-          contextMeter(h, input.context),
+          detailsToggle(h, input.context, input.onDetails),
           Option.match(input.thread, {
             onNone: () => null,
             onSome: (shown) => metaChips(h, shown, Option.isSome(parentId)),

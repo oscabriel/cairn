@@ -129,6 +129,7 @@ import {
 } from "./ImageLightbox.ts";
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { anchorSend, framedList } from "./NewTurnAnchor.ts";
+import { openBesideRequest } from "./OpenBeside.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { planImplement } from "./PlanImplement.ts";
 import {
@@ -252,6 +253,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   FailedRefresh: { reason: Schema.String },
   ClickedPanel: { panel: ThreadPanel },
   OpenedFile: { target: FileTarget },
+  OpenedBeside: { threadId: ThreadId, title: Schema.String },
+  ClickedDetails: {},
   ChangedSidePanel: { panel: ThreadPanel, maximised: Schema.Boolean },
   FailedSidePanel: { reason: Schema.String },
   OpenedThread: { threadId: ThreadId },
@@ -318,7 +321,7 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   Replaced: { threadId: ThreadId },
 });
 
-export const KeyboardScope = Schema.Literals(["page", "overlay"]);
+export const KeyboardScope = Schema.Literals(["page", "overlay", "panel"]);
 
 export type KeyboardScope = typeof KeyboardScope.Type;
 
@@ -1494,6 +1497,25 @@ const escapes = (model: ThreadViewModel): boolean =>
   model.confirmingArchive ||
   model.confirmingDelete;
 
+const focusedThreadOf = (focused: Element | null): Option.Option<string> =>
+  Option.fromNullishOr(
+    focused?.closest<HTMLElement>('[data-slot="thread-view"]')?.dataset.thread
+  );
+
+export const keysReachView = (
+  props: ThreadViewProps,
+  focused: Element | null
+): boolean => {
+  const owner = focusedThreadOf(focused);
+
+  return props.keyboardScope === "panel"
+    ? Option.contains(owner, props.threadId)
+    : Option.match(owner, {
+        onNone: () => true,
+        onSome: (threadId) => threadId === props.threadId,
+      });
+};
+
 export const keyMessage =
   (context: KeyContext) =>
   (payload: KeyPayload): ThreadViewMessage | undefined => {
@@ -1503,7 +1525,8 @@ export const keyMessage =
     if (
       payload.composing ||
       payload.defaultPrevented ||
-      (!overlay && (payload.modal || props.overlayActive))
+      (!overlay && (payload.modal || props.overlayActive)) ||
+      !keysReachView(props, context.focused())
     ) {
       return undefined;
     }
@@ -1551,6 +1574,10 @@ export const threadFolderOf = (
 const panelKeysOf = (props: ThreadViewProps): PanelKeys => {
   if (props.keyboardScope === "overlay") {
     return "overlay";
+  }
+
+  if (props.keyboardScope === "panel") {
+    return "off";
   }
 
   return props.overlayActive ? "off" : "page";
@@ -1615,6 +1642,12 @@ const rowContext = (
   onOpenUrlImage: (url, alt) => ThreadViewMessage.OpenedUrlImage({ url, alt }),
   onOpenThread: (threadId) =>
     ThreadViewMessage.OpenedThread({ threadId: ThreadId.make(threadId) }),
+  onOpenBeside:
+    props.keyboardScope === "panel"
+      ? Option.none()
+      : Option.some((threadId: ThreadId, title: string) =>
+          ThreadViewMessage.OpenedBeside({ threadId, title })
+        ),
   resolveThread: (threadId) => threadLinkTargetOf(sidebar, threadId),
   onOpenAttachment: (attachmentId) =>
     ThreadViewMessage.ClickedAttachment({ attachmentId }),
@@ -2128,6 +2161,20 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           request: PanelRequest.Open({ tab: PanelTab.File({ target }) }),
         })
       ),
+    OpenedBeside: ($, { threadId, title }) =>
+      $.run(
+        RequestPanel.make({
+          threadId: $.props.threadId,
+          request: openBesideRequest(threadId, title),
+        })
+      ),
+    ClickedDetails: ($) =>
+      $.run(
+        RequestPanel.make({
+          threadId: $.props.threadId,
+          request: PanelRequest.Toggle({ tab: PanelTab.Details() }),
+        })
+      ),
     ChangedSidePanel: ($, { maximised, panel }) => {
       const next = $.evolve({ panelShown: panel, panelMaximised: maximised });
 
@@ -2302,7 +2349,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     const working = isWorking(thread);
     const { brainId, threadId } = $.props;
     const inFront =
-      $.props.keyboardScope === "overlay" || !$.props.overlayActive;
+      $.props.keyboardScope === "overlay" ||
+      ($.props.keyboardScope === "page" && !$.props.overlayActive);
 
     return [
       $.model.recalled
@@ -2402,6 +2450,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       onMenuOpen: (open) => ThreadViewMessage.ChangedMenu({ open }),
       onMenuPick: (value) => ThreadViewMessage.PickedMenu({ value }),
       onFind: ThreadViewMessage.OpenedFind(),
+      onDetails: ThreadViewMessage.ClickedDetails(),
       terminal: opensTerminal(thread, folder),
     });
 
@@ -2444,6 +2493,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         ),
     });
 
+    const beside = props.keyboardScope === "panel";
+
     return h.div
       .attrs({ "data-slot": "thread-view", "data-thread": props.threadId })
       .class("flex min-h-0 min-w-0 flex-1")
@@ -2456,7 +2507,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
             model.panelMaximised && "lg:hidden"
           )
           .children(
-            h.div.key("thread-header").class("contents").children(header),
+            h.div
+              .key("thread-header")
+              .class("contents")
+              .children(!beside && header),
             h.div
               .key("thread-visits")
               .class("contents")
@@ -2518,56 +2572,59 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .key("thread-terminal")
               .class("contents")
               .children(
-                TerminalDrawerNoDeps(h, {
-                  key: props.threadId,
-                  props: {
-                    brainId: props.brainId,
-                    threadId: props.threadId,
-                    available: opensTerminal(thread, folder),
-                    hasComposer: hasComposer(thread),
-                    keys: panelKeysOf(props),
-                  },
-                })
+                !beside &&
+                  TerminalDrawerNoDeps(h, {
+                    key: props.threadId,
+                    props: {
+                      brainId: props.brainId,
+                      threadId: props.threadId,
+                      available: opensTerminal(thread, folder),
+                      hasComposer: hasComposer(thread),
+                      keys: panelKeysOf(props),
+                    },
+                  })
               ),
             h.div
               .key("thread-selection")
               .class("contents")
               .children(
-                SelectionToolbarNoDeps(h, {
-                  key: props.threadId,
-                  props: {
-                    threadId: props.threadId,
-                    quotable: hasComposer(thread),
-                  },
-                })
+                !beside &&
+                  SelectionToolbarNoDeps(h, {
+                    key: props.threadId,
+                    props: {
+                      threadId: props.threadId,
+                      quotable: hasComposer(thread),
+                    },
+                  })
               )
           ),
         h.div
           .key("thread-panel")
           .class("contents")
           .children(
-            SidePanelNoDeps(h, {
-              key: props.threadId,
-              props: {
-                brainId: props.brainId,
-                threadId: props.threadId,
-                root: folder,
-                initial: props.panel,
-                keys: panelKeysOf(props),
-                escapeHeld: escapes(model),
-                hasComposer: hasComposer(thread),
-              },
-              onEmit: {
-                Changed: ({ maximised, panel }) =>
-                  ThreadViewMessage.ChangedSidePanel({ panel, maximised }),
-                OpenedThread: ({ threadId }) =>
-                  ThreadViewMessage.OpenedThread({ threadId }),
-                OpenedImage: ({ alt, url }) =>
-                  ThreadViewMessage.OpenedUrlImage({ url, alt }),
-                Failed: ({ reason }) =>
-                  ThreadViewMessage.FailedSidePanel({ reason }),
-              },
-            })
+            !beside &&
+              SidePanelNoDeps(h, {
+                key: props.threadId,
+                props: {
+                  brainId: props.brainId,
+                  threadId: props.threadId,
+                  root: folder,
+                  initial: props.panel,
+                  keys: panelKeysOf(props),
+                  escapeHeld: escapes(model),
+                  hasComposer: hasComposer(thread),
+                },
+                onEmit: {
+                  Changed: ({ maximised, panel }) =>
+                    ThreadViewMessage.ChangedSidePanel({ panel, maximised }),
+                  OpenedThread: ({ threadId }) =>
+                    ThreadViewMessage.OpenedThread({ threadId }),
+                  OpenedImage: ({ alt, url }) =>
+                    ThreadViewMessage.OpenedUrlImage({ url, alt }),
+                  Failed: ({ reason }) =>
+                    ThreadViewMessage.FailedSidePanel({ reason }),
+                },
+              })
           ),
         h.div
           .key("thread-rewind")

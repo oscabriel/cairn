@@ -19,6 +19,8 @@ export const PanelTab = UiSchema.TaggedEnum({
   File: { target: FileTarget },
   Attachment: { attachment: AttachmentRef },
   Changes: { focus: Schema.Option(ChangesFocus) },
+  Thread: { threadId: ThreadId, title: Schema.String },
+  Details: {},
 });
 
 export type PanelTab = typeof PanelTab.Type;

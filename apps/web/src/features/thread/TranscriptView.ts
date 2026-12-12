@@ -43,6 +43,7 @@ import type {
   MarkdownActions,
 } from "./ChatMarkdown.ts";
 import { attachmentMetaOf } from "./FilePreviewPanel.ts";
+import { openBesideLabel } from "./OpenBeside.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "./PanelRequests.ts";
 import { todoTally } from "./PlanArtifacts.ts";
 import type { ThreadLinkTarget } from "./ThreadLinks.ts";
@@ -92,6 +93,9 @@ export interface RowContext<Msg> {
   ) => Msg;
   readonly onOpenUrlImage: (url: string, alt: string) => Msg;
   readonly onOpenThread: (threadId: string) => Msg;
+  readonly onOpenBeside: Option.Option<
+    (threadId: ThreadId, title: string) => Msg
+  >;
   readonly resolveThread: (
     threadId: ThreadId
   ) => Option.Option<ThreadLinkTarget>;
@@ -1438,30 +1442,53 @@ const subagentLine = <Msg>(
   child: SubagentChild,
   context: RowContext<Msg>
 ) =>
-  h.button
+  h.div
     .key(child.threadId)
-    .attrs({
-      type: "button",
-      "data-slot": "subagent-row",
-      "data-tone": child.tone,
-      "data-findable": "true",
-    })
-    .class(
-      classNames(
-        "flex w-full min-w-0 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-2 py-1 text-start text-ink-2 hover:bg-select-1 hover:text-ink-1",
-        FOCUS_RING
-      ),
-      TYPE.small
-    )
-    .on("click", context.onOpenThread(child.threadId))
+    .class("flex w-full min-w-0 items-center gap-0.5")
     .children(
-      StatusGlyph(h, markOfTone(child.tone), "small"),
-      h.span.class("min-w-0 flex-1 truncate").children(child.title),
-      h.span
-        .attr("data-slot", "subagent-state")
-        .class("shrink-0", TONE_TEXT[child.tone], TYPE.micro)
-        .children(child.word),
-      Icon(h, "ChevronRight", "small")
+      h.button
+        .attrs({
+          type: "button",
+          "data-slot": "subagent-row",
+          "data-tone": child.tone,
+          "data-findable": "true",
+        })
+        .class(
+          classNames(
+            "flex min-w-0 flex-1 cursor-pointer items-center gap-(--space-2) rounded-(--radius-small) px-2 py-1 text-start text-ink-2 hover:bg-select-1 hover:text-ink-1",
+            FOCUS_RING
+          ),
+          TYPE.small
+        )
+        .on("click", context.onOpenThread(child.threadId))
+        .children(
+          StatusGlyph(h, markOfTone(child.tone), "small"),
+          h.span.class("min-w-0 flex-1 truncate").children(child.title),
+          h.span
+            .attr("data-slot", "subagent-state")
+            .class("shrink-0", TONE_TEXT[child.tone], TYPE.micro)
+            .children(child.word),
+          Icon(h, "ChevronRight", "small")
+        ),
+      Option.match(context.onOpenBeside, {
+        onNone: () => null,
+        onSome: (onOpen) =>
+          h.button
+            .attrs({
+              type: "button",
+              "aria-label": openBesideLabel(child.title),
+              title: openBesideLabel(child.title),
+              "data-slot": "subagent-beside",
+            })
+            .class(
+              classNames(
+                "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-small) text-ink-3 hover:bg-select-1 hover:text-ink-1",
+                FOCUS_RING
+              )
+            )
+            .on("click", onOpen(ThreadId.make(child.threadId), child.title))
+            .children(Icon(h, "PanelRight", "small")),
+      })
     );
 
 const subagentsRow = <Msg>(

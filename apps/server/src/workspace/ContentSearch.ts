@@ -177,14 +177,16 @@ const clippedAt = (text: string): number => {
   return splitsPair ? CONTENT_LINE_LIMIT - 1 : CONTENT_LINE_LIMIT;
 };
 
+const shownOf = (text: string): string =>
+  text.length > CONTENT_LINE_LIMIT ? text.slice(0, clippedAt(text)) : text;
+
 export const contentMatchOf = (
   file: string,
   line: number,
   text: string,
   ranges: ReadonlyArray<ContentRange>
 ): ContentMatch => {
-  const shown =
-    text.length > CONTENT_LINE_LIMIT ? text.slice(0, clippedAt(text)) : text;
+  const shown = shownOf(text);
 
   return {
     path: file,
@@ -254,19 +256,36 @@ const decoder = new TextDecoder();
 const unitsBefore = (bytes: Uint8Array, offset: number): number =>
   decoder.decode(bytes.subarray(0, offset)).length;
 
+const shownRanges = (
+  shown: string,
+  submatches: ReadonlyArray<{ readonly start: number; readonly end: number }>
+): ReadonlyArray<ContentRange> => {
+  const bytes = encoder.encode(shown);
+  const ranges: Array<ContentRange> = [];
+
+  for (const hit of submatches) {
+    if (hit.end > bytes.length) {
+      break;
+    }
+
+    ranges.push({
+      start: unitsBefore(bytes, hit.start),
+      end: unitsBefore(bytes, hit.end),
+    });
+  }
+
+  return ranges;
+};
+
 export const rgMatchOf = (line: string): Option.Option<ContentMatch> =>
   Option.map(decodeRgLine(line), ({ data }) => {
     const text = data.lines.text.replace(LINE_END, "");
-    const bytes = encoder.encode(text);
 
     return contentMatchOf(
       data.path.text.replace(/^\.\//u, ""),
       data.line_number,
       text,
-      data.submatches.map((hit) => ({
-        start: unitsBefore(bytes, hit.start),
-        end: unitsBefore(bytes, hit.end),
-      }))
+      shownRanges(shownOf(text), data.submatches)
     );
   });
 
@@ -426,15 +445,28 @@ export class ContentSearch extends Context.Service<
         root: string,
         query: ContentQuery
       ) {
-        const pattern = yield* patternOf(query);
-        const useRipgrep = yield* SearchWithRipgrep;
-        const fromRipgrep = useRipgrep
-          ? yield* ripgrepped(root, query)
+        yield* patternOf(query);
+
+        const literally = { ...query, regex: false };
+        const literal = yield* patternOf(literally);
+
+        if (!(yield* SearchWithRipgrep)) {
+          return yield* scanned(root, literally, literal);
+        }
+
+        const fromRipgrep = yield* ripgrepped(root, query);
+
+        if (Option.isSome(fromRipgrep)) {
+          return fromRipgrep.value;
+        }
+
+        const asText = query.regex
+          ? yield* ripgrepped(root, literally)
           : Option.none<ContentSearchResult>();
 
-        return Option.isSome(fromRipgrep)
-          ? fromRipgrep.value
-          : yield* scanned(root, query, pattern);
+        return Option.isSome(asText)
+          ? asText.value
+          : yield* scanned(root, literally, literal);
       });
 
       return ContentSearch.of({ search });

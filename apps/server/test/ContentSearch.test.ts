@@ -169,10 +169,39 @@ describe("content search", () => {
 
           assert.deepStrictEqual(cased.matches, []);
           assert.deepStrictEqual(pathsAndLines(whole.matches), []);
-          assert.deepStrictEqual(pathsAndLines(pattern.matches), [
-            "src/beds.ts:1",
-          ]);
+          assert.deepStrictEqual(
+            pathsAndLines(pattern.matches),
+            engine.ripgrep ? ["src/beds.ts:1"] : []
+          );
         }).pipe(Effect.provide(SearchLayer))
+    );
+
+    it.live(
+      "searches a pattern ripgrep cannot run as plain text, and never backtracks on the brain's thread",
+      () =>
+        Effect.gen(function* () {
+          const root = yield* garden;
+
+          writeFileSync(
+            path.join(root, "src", "edge.ts"),
+            `const look = "beds(?=3)";\nconst slow = "${"a".repeat(40)}b";\n`
+          );
+
+          const lookahead = yield* searched(root, {
+            ...plain("beds(?=3)"),
+            regex: true,
+          });
+          const backtracking = yield* searched(root, {
+            ...plain("(a+)+c"),
+            regex: true,
+          });
+
+          assert.deepStrictEqual(pathsAndLines(lookahead.matches), [
+            "src/edge.ts:1",
+          ]);
+          assert.deepStrictEqual(backtracking.matches, []);
+        }).pipe(Effect.provide(SearchLayer)),
+      testLimit(10_000)
     );
   });
 
@@ -214,6 +243,42 @@ describe("content search", () => {
     );
     assert.isTrue(Option.isNone(rgMatchOf('{"type":"begin","data":{}}')));
   });
+
+  it(
+    "reads a long line with many hits without converting the hits it cuts",
+    () => {
+      const line = "e".repeat(1024 * 1024);
+      const hits = Array.from({ length: line.length / 8 }, (_, index) => ({
+        match: { text: "e" },
+        start: index * 8,
+        end: index * 8 + 1,
+      }));
+      const json = JSON.stringify({
+        type: "match",
+        data: {
+          path: { text: "./dist/app.min.js" },
+          lines: { text: `${line}\n` },
+          line_number: 1,
+          absolute_offset: 0,
+          submatches: hits,
+        },
+      });
+
+      assert.deepStrictEqual(
+        Option.map(rgMatchOf(json), (match) => ({
+          length: match.text.length,
+          ranges: match.ranges.length,
+          last: match.ranges.at(-1),
+        })),
+        Option.some({
+          length: CONTENT_LINE_LIMIT,
+          ranges: CONTENT_LINE_LIMIT / 8,
+          last: { start: CONTENT_LINE_LIMIT - 8, end: CONTENT_LINE_LIMIT - 7 },
+        })
+      );
+    },
+    testLimit(5_000)
+  );
 });
 
 const fieldOf = (body: unknown, field: string): unknown =>

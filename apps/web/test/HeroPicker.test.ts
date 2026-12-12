@@ -245,7 +245,7 @@ describe("the hero's project picker", () => {
         .expect(popover)
         .toHaveAttribute(
           "class",
-          /(^| )font-\(--weight-regular\) tracking-normal( |$)/u
+          /(?:^|\s)font-\(--weight-regular\) tracking-normal(?:\s|$)/u
         );
     })
   );

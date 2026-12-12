@@ -167,6 +167,7 @@ export const SideThreadNoDeps = SideThreadDef.make({
               onEmit: {
                 OpenedThread: ({ threadId }) =>
                   SideThreadMessage.OpenedThread({ threadId }),
+                LeftMissingThread: () => SideThreadMessage.Ignored(),
                 ToggledPanel: () => SideThreadMessage.Ignored(),
                 Replaced: ({ threadId }) =>
                   SideThreadMessage.OpenedThread({ threadId }),

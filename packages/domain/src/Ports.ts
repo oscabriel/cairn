@@ -1,4 +1,5 @@
 import { Context, Effect, Option, Schema } from "effect";
+import type { DateTime } from "effect";
 
 import { CancelReason } from "./aggregates/Approval.ts";
 import {
@@ -109,6 +110,7 @@ export const HarnessOperation = Schema.Literals([
   "permissions",
   "fork",
   "interaction",
+  "compact",
 ]);
 
 export class HarnessFailed extends Schema.TaggedError<HarnessFailed>()(
@@ -344,6 +346,10 @@ export class PiHarnessPort extends Context.Service<
       threadId: ThreadId,
       runId: RunId
     ): Effect.Effect<RunOutcomeSummary>;
+    idleCompactionAt(
+      threadId: ThreadId
+    ): Effect.Effect<Option.Option<DateTime.Utc>>;
+    compactIdle(threadId: ThreadId): Effect.Effect<void, HarnessFailed>;
   }
 >()("cairn/domain/Ports/PiHarnessPort") {}
 

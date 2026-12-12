@@ -39,6 +39,11 @@ export type ComposerMenu =
 
 export const CLOSED_MENU: ComposerMenu = { _tag: "Closed" };
 
+const COMPACT_REQUEST = /^\/compact(?:\s[\s\S]*)?$/iu;
+
+export const asksCompaction = (text: string, attachments: number): boolean =>
+  attachments === 0 && COMPACT_REQUEST.test(text.trim());
+
 export const commandLabel = (command: SlashCommand): string =>
   command.kind === "skill" ? `/skill:${command.name}` : `/${command.name}`;
 
@@ -256,7 +261,11 @@ const commandRow = <Msg>(
   const label = commandLabelFor(kind, command);
   const row = h.button
     .key(label)
-    .attrs({ ...optionAttrs(config.id, index, active), "data-command": label })
+    .attrs({
+      ...optionAttrs(config.id, index, active),
+      "data-command": label,
+      "data-command-kind": command.kind,
+    })
     .class(
       classNames(ROW_CLASS, "items-baseline gap-3", active && "bg-select-2")
     )

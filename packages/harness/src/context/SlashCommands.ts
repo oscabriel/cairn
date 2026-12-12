@@ -175,7 +175,11 @@ export const mayHoldCommand = (text: string): boolean =>
 export const skillBlock = (skill: CatalogSkill, body: string): string =>
   `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
 
-export const SlashCommandKind = Schema.Literals(["template", "skill"]);
+export const SlashCommandKind = Schema.Literals([
+  "builtin",
+  "template",
+  "skill",
+]);
 
 export const SlashCommand = Schema.Struct({
   kind: SlashCommandKind,
@@ -191,6 +195,45 @@ export const SlashCommandList = Schema.Struct({
 });
 
 export type SlashCommandList = typeof SlashCommandList.Type;
+
+export const COMPACT_COMMAND_NAME = "compact";
+
+export const COMPACT_COMMAND: SlashCommand = {
+  kind: "builtin",
+  name: COMPACT_COMMAND_NAME,
+  description: "Summarize the conversation so far to free its context",
+  argumentHint: Option.some("[instructions]"),
+};
+
+export const BUILTIN_COMMANDS: ReadonlyArray<SlashCommand> = [COMPACT_COMMAND];
+
+const COMPACT_REQUEST = /^\/compact(?:\s+(?<instructions>[\s\S]*))?$/iu;
+
+export const compactRequestOf = (
+  text: string
+): Option.Option<Option.Option<string>> => {
+  const match = COMPACT_REQUEST.exec(text.trim());
+
+  return match === null
+    ? Option.none()
+    : Option.some(
+        Option.filter(
+          Option.fromNullishOr(match.groups?.instructions?.trim()),
+          (instructions) => instructions.length > 0
+        )
+      );
+};
+
+export const withBuiltins = (
+  listed: ReadonlyArray<SlashCommand>
+): ReadonlyArray<SlashCommand> => [
+  ...BUILTIN_COMMANDS,
+  ...listed.filter(
+    (command) =>
+      command.kind === "skill" ||
+      !BUILTIN_COMMANDS.some((builtin) => builtin.name === command.name)
+  ),
+];
 
 const byName = Order.mapInput(
   Order.String,

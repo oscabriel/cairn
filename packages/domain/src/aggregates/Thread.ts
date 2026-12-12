@@ -262,6 +262,10 @@ export class ThreadArchived extends Domain.Event("ThreadArchived", {}) {}
 
 export class ThreadUnarchived extends Domain.Event("ThreadUnarchived", {}) {}
 
+export class IdleCompactionDue extends Domain.Event("IdleCompactionDue", {
+  afterRunId: RunId,
+}) {}
+
 export class AutoWakeCounted extends Domain.Event("AutoWakeCounted", {
   window: AutoWakeWindow,
 }) {}
@@ -479,6 +483,11 @@ export class UnarchiveThread extends Domain.Command("UnarchiveThread", {
   input: { threadId: ThreadId },
   events: [ThreadUnarchived],
   rejects: [ThreadNotFound],
+}) {}
+
+export class CompactWhenIdle extends Domain.Command("CompactWhenIdle", {
+  input: { threadId: ThreadId, afterRunId: RunId },
+  events: [IdleCompactionDue],
 }) {}
 
 export class CountAutoWake extends Domain.Command("CountAutoWake", {
@@ -790,6 +799,12 @@ const settledRun = (thread: ThreadRecord, event: RunSettled): ThreadRecord => {
   });
 };
 
+export const stillIdleAfter = (state: ThreadState, runId: RunId): boolean =>
+  state._tag === "Thread" &&
+  !state.archived &&
+  state.run.activity === "idle" &&
+  isSameRun(state.run, runId);
+
 const runEvents = (
   thread: ThreadRecord,
   runId: RunId,
@@ -855,6 +870,7 @@ export class Thread extends Domain.Aggregate(
       RequestSubagentStop,
       ArchiveThread,
       UnarchiveThread,
+      CompactWhenIdle,
       CountAutoWake,
     ],
     keyOf: (command) => command.threadId,
@@ -1081,6 +1097,10 @@ export class Thread extends Domain.Aggregate(
 
         return present.archived ? [new ThreadUnarchived({})] : [];
       },
+      CompactWhenIdle: (thread, command) =>
+        stillIdleAfter(thread, command.afterRunId)
+          ? [new IdleCompactionDue({ afterRunId: command.afterRunId })]
+          : [],
       CountAutoWake: (thread, command) => {
         const present = presentThread(thread, command.threadId);
 
@@ -1191,6 +1211,7 @@ export class Thread extends Domain.Aggregate(
         thread._tag === "Thread" ? { ...thread, archived: true } : thread,
       ThreadUnarchived: (thread) =>
         thread._tag === "Thread" ? { ...thread, archived: false } : thread,
+      IdleCompactionDue: (thread) => thread,
       AutoWakeCounted: (thread, event) =>
         thread._tag === "Thread"
           ? { ...thread, autoWakes: Option.some(event.window) }

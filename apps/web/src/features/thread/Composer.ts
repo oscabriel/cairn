@@ -157,6 +157,7 @@ import {
 } from "./ComposerFooter.ts";
 import {
   appliedPick,
+  asksCompaction,
   CLOSED_MENU,
   ComposerMenuView,
   matchingCommands,
@@ -591,7 +592,8 @@ const outboxOf = (
   requestId: string,
   state: OutboxState
 ): ReadonlyArray<typeof ComposerEvents.Type> =>
-  props.target._tag === "Thread"
+  props.target._tag === "Thread" &&
+  !asksCompaction(model.draft, model.attachments.length)
     ? [
         ComposerEvents.Outbox({
           requestId,

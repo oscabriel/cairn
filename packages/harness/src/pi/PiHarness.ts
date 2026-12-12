@@ -100,7 +100,11 @@ import {
   tasksOfWorkflow,
 } from "../codemode/Codemode.ts";
 import type { CodemodeGuardReport } from "../codemode/Codemode.ts";
-import { mayHoldCommand, SlashCommands } from "../context/SlashCommands.ts";
+import {
+  mayHoldCommand,
+  SlashCommands,
+  withBuiltins,
+} from "../context/SlashCommands.ts";
 import type { SlashCommand } from "../context/SlashCommands.ts";
 import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
 import {
@@ -133,6 +137,16 @@ import {
   modelRefOfSpec,
   thinkingLevelOfSpec,
 } from "./HarnessModels.ts";
+import {
+  compactIdleConversation,
+  IDLE_COMPACTION_MIN_TOKENS,
+  idleCompactionWindowOf,
+  startCompaction,
+} from "./IdleCompaction.ts";
+import type {
+  IdleCompactionOutcome,
+  IdleCompactionWindow,
+} from "./IdleCompaction.ts";
 import {
   editQueuedInput,
   holdsQueue,
@@ -1172,6 +1186,20 @@ export class PiHarness extends Context.Service<
       SettledTask<CompactionResult>,
       ThreadNotOpen | PiDurableError
     >;
+    requestCompaction(
+      threadId: ThreadId,
+      instructions: Option.Option<string>
+    ): Effect.Effect<TaskId<CompactionResult>, ThreadNotOpen | PiDurableError>;
+    idleCompactionWindow(
+      threadId: ThreadId
+    ): Effect.Effect<
+      Option.Option<IdleCompactionWindow>,
+      ThreadNotOpen | PiDurableError
+    >;
+    compactIdle(
+      threadId: ThreadId,
+      minTokens: number
+    ): Effect.Effect<IdleCompactionOutcome, ThreadNotOpen | PiDurableError>;
     fork(
       threadId: ThreadId,
       at: EntryId,
@@ -1498,7 +1526,9 @@ export class PiHarness extends Context.Service<
       const listCommands = Effect.fn("PiHarness.listCommands")(function* (
         threadId: ThreadId
       ) {
-        return yield* slash.list(yield* folderOf(yield* handleOf(threadId)));
+        return withBuiltins(
+          yield* slash.list(yield* folderOf(yield* handleOf(threadId)))
+        );
       });
 
       const expanded = Effect.fnUntraced(function* (
@@ -2091,20 +2121,48 @@ export class PiHarness extends Context.Service<
         return tasks;
       });
 
+      const requestCompaction = Effect.fn("PiHarness.requestCompaction")(
+        function* (threadId: ThreadId, instructions: Option.Option<string>) {
+          return yield* startCompaction(
+            yield* handleOf(threadId),
+            instructions
+          );
+        }
+      );
+
       const compact = Effect.fn("PiHarness.compact")(function* (
         threadId: ThreadId,
         instructions: Option.Option<string>
       ) {
+        const taskId = yield* requestCompaction(threadId, instructions);
+
+        return yield* durable(
+          "wait-compaction",
+          async (context) => await harness.waitForTask(taskId, context)
+        );
+      });
+
+      const idleCompactionWindow = Effect.fn("PiHarness.idleCompactionWindow")(
+        function* (threadId: ThreadId) {
+          return idleCompactionWindowOf(
+            yield* readEntries(threadId),
+            IDLE_COMPACTION_MIN_TOKENS
+          );
+        }
+      );
+
+      const compactIdle = Effect.fn("PiHarness.compactIdle")(function* (
+        threadId: ThreadId,
+        minTokens: number
+      ) {
         const handle = yield* handleOf(threadId);
 
-        return yield* durable("compact", async (context) => {
-          const taskId = await handle.compact(
-            Option.getOrUndefined(instructions),
-            context
-          );
-
-          return await harness.waitForTask(taskId, context);
-        });
+        return yield* compactIdleConversation(
+          harness,
+          handle,
+          yield* activeEntries(handle.id),
+          minTokens
+        );
       });
 
       const fork = Effect.fn("PiHarness.fork")(
@@ -2338,6 +2396,9 @@ export class PiHarness extends Context.Service<
         moveQueued,
         abortWorkflow,
         compact,
+        requestCompaction,
+        idleCompactionWindow,
+        compactIdle,
         fork,
         inspect,
         readEntries,
@@ -2443,6 +2504,33 @@ export class PiHarness extends Context.Service<
                 )
               )
             ),
+        idleCompactionAt: (threadId) =>
+          pi.idleCompactionWindow(threadId).pipe(
+            Effect.map(Option.map((window) => window.startsAt)),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "could not read an idle thread's prompt cache",
+                cause
+              ).pipe(
+                Effect.annotateLogs({ threadId }),
+                Effect.as(Option.none())
+              )
+            )
+          ),
+        compactIdle: (threadId) =>
+          pi.compactIdle(threadId, IDLE_COMPACTION_MIN_TOKENS).pipe(
+            Effect.tap((outcome) =>
+              Effect.logInfo("idle compaction").pipe(
+                Effect.annotateLogs({
+                  threadId,
+                  outcome:
+                    outcome._tag === "Started" ? "started" : outcome.reason,
+                })
+              )
+            ),
+            Effect.asVoid,
+            Effect.mapError(failedWith(threadId, "compact"))
+          ),
       });
     })
   );

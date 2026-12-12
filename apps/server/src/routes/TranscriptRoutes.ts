@@ -12,7 +12,10 @@ import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { MESSAGE_TEXT_MAX_LENGTH } from "@cairn/domain/Types";
 import type { PreparedAttachment } from "@cairn/domain/Types";
-import { SlashCommandList } from "@cairn/harness/context/SlashCommands";
+import {
+  compactRequestOf,
+  SlashCommandList,
+} from "@cairn/harness/context/SlashCommands";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import type {
   PiHarnessError,
@@ -738,8 +741,17 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         body.value.requestId ??
         RequestId.make(`msg-${hexOf(yield* random.randomBytes(12))}`);
 
-      const submit = (attachments: ReadonlyArray<PreparedAttachment>) =>
-        mode === "steer"
+      const compaction =
+        attachmentIds.length === 0 ? compactRequestOf(text) : Option.none();
+
+      const submit = (attachments: ReadonlyArray<PreparedAttachment>) => {
+        if (Option.isSome(compaction)) {
+          return Effect.asVoid(
+            pi.requestCompaction(threadId, compaction.value)
+          );
+        }
+
+        return mode === "steer"
           ? Effect.asVoid(pi.steer({ threadId, requestId, text, attachments }))
           : Effect.asVoid(
               pi.submitTurn({
@@ -751,6 +763,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
                 attachments,
               })
             );
+      };
 
       return yield* guardThread(actor.success, threadId, () =>
         Effect.gen(function* () {

@@ -1,7 +1,25 @@
 import { Cairn, CairnHandlers } from "@cairn/domain/Cairn";
-import { Context, Deferred, Effect, Layer } from "effect";
+import { IdleCompactionEnabled } from "@cairn/domain/policies/IdleCompaction";
+import { Config, Context, Deferred, Effect, Layer } from "effect";
 
-export const DomainModel = Cairn.layer(CairnHandlers);
+export const IDLE_COMPACTION_SETTING = "CAIRN_IDLE_COMPACTION";
+
+const idleCompactionSetting = Layer.effect(
+  IdleCompactionEnabled,
+  Config.Boolean(IDLE_COMPACTION_SETTING).pipe(
+    Config.withDefault(false),
+    Effect.catchTag("ConfigError", (failure) =>
+      Effect.logWarning(
+        `${IDLE_COMPACTION_SETTING} is not true or false, so idle compaction stays off`,
+        failure
+      ).pipe(Effect.as(false))
+    )
+  )
+);
+
+export const DomainModel = Cairn.layer(
+  CairnHandlers.pipe(Layer.provide(idleCompactionSetting))
+);
 
 export type DomainServices = Layer.Success<typeof DomainModel>;
 

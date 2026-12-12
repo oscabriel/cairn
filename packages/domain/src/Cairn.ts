@@ -73,6 +73,12 @@ import {
   GenerateThreadTitleLive,
 } from "./policies/GenerateThreadTitle.ts";
 import {
+  RunIdleCompaction,
+  RunIdleCompactionLive,
+  ScheduleIdleCompaction,
+  ScheduleIdleCompactionLive,
+} from "./policies/IdleCompaction.ts";
+import {
   LaunchRunWatcher,
   LaunchRunWatcherLive,
 } from "./policies/LaunchRunWatcher.ts";
@@ -217,6 +223,8 @@ export class Cairn extends Domain.Model("Cairn", {
     SendScheduledPrompt,
     CaptureCheckpoint,
     GenerateThreadTitle,
+    ScheduleIdleCompaction,
+    RunIdleCompaction,
   ],
   sagas: [LaunchThread, StartSubagent, SettleSubagent],
 }) {}
@@ -246,6 +254,8 @@ export const CairnHandlers = Layer.mergeAll(
   SendScheduledPromptLive,
   CaptureCheckpointLive,
   GenerateThreadTitleLive,
+  ScheduleIdleCompactionLive,
+  RunIdleCompactionLive,
   ThreadDetailViewLive,
   GoalPanelViewLive,
   WorkflowStepsViewLive,

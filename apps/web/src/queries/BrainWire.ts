@@ -202,7 +202,7 @@ export const FolderListing = Schema.Struct({
 export type FolderListing = typeof FolderListing.Type;
 
 export const SlashCommand = Schema.Struct({
-  kind: Schema.Literals(["template", "skill"]),
+  kind: Schema.Literals(["builtin", "template", "skill"]),
   name: Schema.String,
   description: Schema.String,
   argumentHint: Schema.OptionFromNullOr(Schema.String),

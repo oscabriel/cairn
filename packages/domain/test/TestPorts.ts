@@ -1,5 +1,14 @@
 import { Story } from "@alchemy.run/domain/Story";
-import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
+import {
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
+import type { Duration } from "effect";
 import { Headers } from "effect/http";
 
 import {
@@ -111,7 +120,9 @@ export type PortCall =
   | { readonly _tag: "ModelCheck"; readonly spec: ModelSpec }
   | { readonly _tag: "RemoveAttachment"; readonly attachmentId: AttachmentId }
   | { readonly _tag: "Checkpoint"; readonly request: CheckpointRequest }
-  | { readonly _tag: "Title"; readonly request: TitleRequest };
+  | { readonly _tag: "Title"; readonly request: TitleRequest }
+  | { readonly _tag: "IdleCompactionAt"; readonly threadId: ThreadId }
+  | { readonly _tag: "CompactIdle"; readonly threadId: ThreadId };
 
 export type PortCallTag = PortCall["_tag"];
 
@@ -134,6 +145,9 @@ export interface PortScript {
   readonly failingCheckpoints: ReadonlyArray<ThreadId>;
   readonly checkpointFiles: ReadonlyArray<ChangedFile>;
   readonly titles: ReadonlyArray<readonly [ThreadId, Title]>;
+  readonly idleCompactions: ReadonlyArray<
+    readonly [ThreadId, Duration.Duration]
+  >;
 }
 
 export const calmPorts: PortScript = {
@@ -150,6 +164,7 @@ export const calmPorts: PortScript = {
   failingCheckpoints: [],
   checkpointFiles: [],
   titles: [],
+  idleCompactions: [],
 };
 
 export interface TestPorts {
@@ -323,6 +338,19 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
                 )
               )
             ),
+          idleCompactionAt: (threadId) =>
+            record({ _tag: "IdleCompactionAt", threadId }).pipe(
+              Effect.andThen(
+                Option.match(lookup(script.idleCompactions, threadId), {
+                  onNone: () => Effect.succeed(Option.none<DateTime.Utc>()),
+                  onSome: (after) =>
+                    Effect.map(DateTime.now, (now) =>
+                      Option.some(DateTime.addDuration(now, after))
+                    ),
+                })
+              )
+            ),
+          compactIdle: (threadId) => record({ _tag: "CompactIdle", threadId }),
         })
       ),
       Context.add(

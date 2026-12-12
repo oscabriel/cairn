@@ -69,7 +69,17 @@ export const IDLE_DICTATION: DictationState = {
   note: Option.none(),
 };
 
-export const DICTATION_KEYS = "Ctrl+Shift+D or Cmd+Shift+D";
+const hinted = (text: string, keyText: Option.Option<string>): string =>
+  Option.match(keyText, {
+    onNone: () => text,
+    onSome: (key) => `${text} (${key})`,
+  });
+
+export const dictateTitle = (keyText: Option.Option<string>): string =>
+  hinted("Dictate", keyText);
+
+export const finishTitle = (keyText: Option.Option<string>): string =>
+  hinted("Finish dictation", keyText);
 
 export const DISCLOSURE_TEXT =
   "Dictation uses the browser's own speech service, which sends the audio to its maker: Google for Chrome and Edge, Apple for Safari.";
@@ -476,16 +486,17 @@ const ICON_BUTTON = classNames(
 export const dictateButton = <Msg>(
   h: Html.H<Msg>,
   state: DictationState,
-  onPress: Msg
+  onPress: Msg,
+  keyText: Option.Option<string>
 ) =>
   state.supported &&
   h.button
     .attrs({
       type: "button",
       "data-slot": "dictate",
-      "aria-label": `Dictate (${DICTATION_KEYS})`,
+      "aria-label": dictateTitle(keyText),
       "aria-pressed": isListening(state) ? "true" : "false",
-      title: `Dictate (${DICTATION_KEYS})`,
+      title: dictateTitle(keyText),
     })
     .class(
       ICON_BUTTON,
@@ -497,6 +508,7 @@ export const dictateButton = <Msg>(
 export interface DictationPillInput<Msg> {
   readonly onFinish: Msg;
   readonly onCancel: Msg;
+  readonly keyText: Option.Option<string>;
 }
 
 const pillOf = <Msg>(
@@ -537,8 +549,8 @@ const pillOf = <Msg>(
       h.button
         .attrs({
           type: "button",
-          "aria-label": `Finish dictation (${DICTATION_KEYS})`,
-          title: `Finish dictation (${DICTATION_KEYS})`,
+          "aria-label": finishTitle(input.keyText),
+          title: finishTitle(input.keyText),
           "aria-disabled": session.finishing ? "true" : "false",
         })
         .class(ICON_BUTTON, DISABLED)

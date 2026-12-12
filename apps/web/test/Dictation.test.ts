@@ -15,8 +15,10 @@ import {
 import {
   browserDictation,
   dictatedInto,
+  dictateTitle,
   DictationEvent,
   FINISH_GRACE,
+  finishTitle,
   FinishDictation,
   PROBLEM_TEXT,
   recognizerOf,
@@ -313,6 +315,25 @@ describe("placing dictated words", () => {
         { text: "Water the peas", caret: 14 },
         { text: "Water the peas today", caret: 14 },
         { text: "Water", caret: 5 },
+      ]
+    );
+  });
+});
+
+describe("naming dictation's shortcut", () => {
+  it("names the shortcut as it is bound, and leaves out an unassigned one", () => {
+    assert.deepStrictEqual(
+      [
+        dictateTitle(Option.some("Ctrl+Alt+V")),
+        dictateTitle(Option.none()),
+        finishTitle(Option.some("Ctrl+Alt+V")),
+        finishTitle(Option.none()),
+      ],
+      [
+        "Dictate (Ctrl+Alt+V)",
+        "Dictate",
+        "Finish dictation (Ctrl+Alt+V)",
+        "Finish dictation",
       ]
     );
   });

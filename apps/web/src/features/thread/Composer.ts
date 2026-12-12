@@ -1476,6 +1476,9 @@ const handleStashed = ComposerDef.update("StashedDraft", ($, { entry }) =>
       }).run(...released($.model.attachments))
 );
 
+const dictationKeyText = (): Option.Option<string> =>
+  keyTextOf("dictation", isApplePlatform(globalThis.navigator.userAgent));
+
 const stashKeyText = (): Option.Option<string> =>
   keyTextOf("stash-prompt", isApplePlatform(globalThis.navigator.userAgent));
 
@@ -3123,6 +3126,7 @@ export const ComposerNoDeps = ComposerDef.make({
         dictationPill(h, model.dictation, {
           onFinish: ComposerMessage.PressedDictate(),
           onCancel: ComposerMessage.CancelledDictation(),
+          keyText: dictationKeyText(),
         }),
         h.div
           .attrs({
@@ -3136,7 +3140,8 @@ export const ComposerNoDeps = ComposerDef.make({
               dictateButton(
                 h,
                 model.dictation,
-                ComposerMessage.PressedDictate()
+                ComposerMessage.PressedDictate(),
+                dictationKeyText()
               ),
               ModelPickerNoDeps(h, {
                 key: `model:${scope}`,

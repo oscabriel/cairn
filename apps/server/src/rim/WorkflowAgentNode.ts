@@ -32,7 +32,6 @@ import type {
   Workspace,
 } from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
-import { WorkflowIndexView } from "@cairn/domain/views/WorkflowIndexView";
 import type { NodeCall, NodeOutcome } from "@cairn/harness/codemode/Codemode";
 import type { PiHarness } from "@cairn/harness/pi/PiHarness";
 import {
@@ -95,6 +94,11 @@ const failed = (reason: string): NodeOutcome => ({
   status: "failed",
   value: null,
   reason,
+});
+
+const nodeFailed = (plan: AgentPlan, reason: string): NodeOutcome => ({
+  ...failed(reason),
+  node: plan.nodeId,
 });
 
 export interface ResumedNode {
@@ -295,20 +299,20 @@ export const makeAgentNode = Effect.gen(function* () {
   const read = (call: NodeCall) =>
     access.run(
       Effect.gen(function* () {
-        const workflows = yield* WorkflowIndexView;
+        const workflows = yield* Workflow;
         const threads = yield* ThreadIndexView;
-        const workflow = yield* workflows.get(Workflow.ref(call.workflowId));
+        const workflow = yield* workflows.get(call.workflowId);
 
-        if (Option.isNone(workflow) || workflow.value._tag !== "Workflow") {
+        if (workflow._tag !== "Workflow") {
           return Option.none<readonly [WorkflowRecord, ThreadRecord]>();
         }
 
-        const parent = yield* threads.get(Thread.ref(workflow.value.threadId));
+        const parent = yield* threads.get(Thread.ref(workflow.threadId));
 
         return Option.isSome(parent) &&
           parent.value._tag === "Thread" &&
           !parent.value.deleted
-          ? Option.some([workflow.value, parent.value] as const)
+          ? Option.some([workflow, parent.value] as const)
           : Option.none<readonly [WorkflowRecord, ThreadRecord]>();
       })
     );
@@ -532,7 +536,7 @@ export const makeAgentNode = Effect.gen(function* () {
       if (stopped) {
         yield* settle(plan, "stopped");
 
-        return failed("The node's thread was stopped.");
+        return nodeFailed(plan, "The node's thread was stopped.");
       }
 
       const answer = answerOf(plan, entries, answered);
@@ -540,7 +544,7 @@ export const makeAgentNode = Effect.gen(function* () {
       if (Result.isFailure(answer)) {
         yield* settle(plan, "failed");
 
-        return failed(answer.failure);
+        return nodeFailed(plan, answer.failure);
       }
 
       yield* settle(plan, "done");
@@ -569,7 +573,10 @@ export const makeAgentNode = Effect.gen(function* () {
       if (Option.isSome(plan.resume) && Option.isNone(forkFrom)) {
         yield* settle(plan, "failed");
 
-        return failed("The node to resume has no conversation to continue.");
+        return nodeFailed(
+          plan,
+          "The node to resume has no conversation to continue."
+        );
       }
 
       yield* launch(plan, forkFrom);
@@ -580,13 +587,13 @@ export const makeAgentNode = Effect.gen(function* () {
       if (Option.isNone(child) || !child.value.launched) {
         yield* settle(plan, "failed");
 
-        return failed("The node's thread did not open.");
+        return nodeFailed(plan, "The node's thread did not open.");
       }
 
       if (child.value.stopRequested) {
         yield* settle(plan, "stopped");
 
-        return failed("The node's thread was stopped.");
+        return nodeFailed(plan, "The node's thread was stopped.");
       }
 
       const answered = yield* converse(plan);

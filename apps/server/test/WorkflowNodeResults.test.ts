@@ -69,6 +69,11 @@ const first = await agent.try(${JSON.stringify(REMEMBER)}, { label: "Remember" }
 const second = first.node === null ? null : await agent(${JSON.stringify(RECALL)}, { label: "Recall", resume: first.node });
 return { first: first.value, second };`;
 
+const failedResumeScript = `export const meta = { name: "retry" };
+const first = await agent.try(${JSON.stringify(REMEMBER)}, { label: "Remember", returns: ${JSON.stringify(COUNTED_SCHEMA)} });
+const second = first.node === null ? null : await agent(${JSON.stringify(RECALL)}, { label: "Recall", resume: first.node });
+return { first: first.status, second };`;
+
 type SeenRole = "project" | "node" | "other";
 
 interface Seen {
@@ -513,6 +518,27 @@ describe("a resumed workflow node", () => {
           secondSpent: (used[1] ?? 0) - (used[0] ?? 0),
         });
         expect(second?.spent.tokens ?? 0).toBeGreaterThan(0);
+      }).pipe(Effect.scoped),
+    RESULTS_LIMIT
+  );
+
+  it.live(
+    "continues a node that failed, named by the id agent.try() gave for it",
+    () =>
+      Effect.gen(function* () {
+        const run = yield* runWorkflow(
+          "resume-failed",
+          failedResumeScript,
+          recallingNode
+        );
+
+        expect({
+          returned: run.returned,
+          statuses: statusesOf(run.nodes),
+        }).toStrictEqual({
+          returned: Option.some({ first: "failed", second: "heron" }),
+          statuses: ["failed", "done"],
+        });
       }).pipe(Effect.scoped),
     RESULTS_LIMIT
   );

@@ -247,6 +247,65 @@ export const replaceQueuedWake = async (
   return "replaced";
 };
 
+const inOrder = async <A>(
+  items: ReadonlyArray<A>,
+  step: (item: A) => Promise<void>
+): Promise<void> => {
+  const [first, ...rest] = items;
+
+  if (first === undefined) {
+    return;
+  }
+
+  await step(first);
+  await inOrder(rest, step);
+};
+
+const queueAsRider = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  wake: QueuedInput,
+  now: number
+): Promise<void> => {
+  if (
+    wake.entry?.kind !== NOTE_ENTRY_KIND ||
+    !Predicate.isString(wake.content)
+  ) {
+    return;
+  }
+
+  const record = await tx.createSubmission({
+    conversationId,
+    requestId: `rides:${String(wake.id)}`,
+    type: "write",
+    status: "queued",
+  });
+  const inbox = await tx.doc(InboxDoc, conversationId);
+
+  tx.settleSubmission(wake.id, MOVED);
+  removeItem(inbox.items, wake.id);
+  inbox.items.push({
+    id: record.id,
+    mode: "write",
+    entry: noteEntryJson({
+      data: wake.entry.data ?? null,
+      text: wake.content,
+      now,
+    }),
+  });
+};
+
+export const queueAsRiders = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  wakes: ReadonlyArray<QueuedInput>,
+  now: number
+): Promise<void> => {
+  await inOrder(wakes, async (wake) => {
+    await queueAsRider(tx, conversationId, wake, now);
+  });
+};
+
 const wakeNoteOf = (
   item: QueuedInput,
   sentence: string,
@@ -359,20 +418,6 @@ const applyStopStep = async (
   if (step._tag === "Withdraw") {
     tx.settleSubmission(step.id, WITHDRAWN);
   }
-};
-
-const inOrder = async <A>(
-  items: ReadonlyArray<A>,
-  step: (item: A) => Promise<void>
-): Promise<void> => {
-  const [first, ...rest] = items;
-
-  if (first === undefined) {
-    return;
-  }
-
-  await step(first);
-  await inOrder(rest, step);
 };
 
 const countOf = (

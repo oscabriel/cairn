@@ -393,9 +393,9 @@ describe("a stopped thread's queue", () => {
         assert.deepStrictEqual(
           { settled, notesWhileLive, queued },
           {
-            settled: { kept: 1, withdrawn: 0, notes: 0 },
+            settled: { kept: 2, withdrawn: 0, notes: 0 },
             notesWhileLive: [],
-            queued: ["note"],
+            queued: ["note", "note"],
           }
         );
       }).pipe(Effect.scoped),
@@ -481,6 +481,79 @@ describe("a stopped thread's queue", () => {
               { kidA: true, kidB: false, saysStopped: true },
               { kidA: false, kidB: true, saysStopped: false },
             ],
+          }
+        );
+      }).pipe(Effect.scoped),
+    STOP_LIMIT
+  );
+
+  it.effect(
+    "wakes the thread once for two settlements queued behind a held queue, after Resume answers the held follow-up",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_stop_held_wakes");
+        const children = [thread("thr_kid_e"), thread("thr_kid_f")];
+        const model = heldModel(textTurn("First answer."));
+
+        yield* pi.createConversation(specOf(threadId, kit.dir));
+        kit.faux.setResponses(model.steps);
+        yield* send(pi, threadId, "req_hw_first", "first");
+        yield* send(pi, threadId, "req_hw_a", "follow-up a");
+        yield* stop(pi, model, threadId, true);
+        yield* Effect.forEach(children, (child) =>
+          pi.deliverNote({
+            threadId,
+            requestId: request(`settle:${child}:run_1`),
+            note: settlement(child, "run_1"),
+            wake: true,
+          })
+        );
+
+        const held = (yield* pi.listQueued(threadId)).map((row) => row.from);
+
+        yield* pi.submitTurn({
+          threadId,
+          requestId: request("req_hw_resume"),
+          kind: "follow_up",
+          inputKind: "user",
+          text: Option.none(),
+          attachments: [],
+        });
+        yield* settle(
+          Effect.sync(() => model.requests.length),
+          (requests) => requests >= 3
+        );
+        yield* pi.waitForIdle(threadId);
+
+        const seen = model.requests.map((messages) =>
+          children.filter((child) => contextText(messages).includes(child))
+        );
+
+        assert.deepStrictEqual(
+          {
+            held,
+            requests: model.requests.length,
+            resumedFollowUp: contextText(model.requests[1] ?? []).includes(
+              "follow-up a"
+            ),
+            seen,
+            wakeCopies: children.map(
+              (child) =>
+                (model.requests[2] ?? []).filter((message) =>
+                  textOf(message).includes(child)
+                ).length
+            ),
+            queued: yield* pi.listQueued(threadId),
+          },
+          {
+            held: ["user", "note", "note"],
+            requests: 3,
+            resumedFollowUp: true,
+            seen: [[], [], children],
+            wakeCopies: [1, 1],
+            queued: [],
           }
         );
       }).pipe(Effect.scoped),

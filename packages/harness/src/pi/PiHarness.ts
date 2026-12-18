@@ -189,6 +189,9 @@ import {
   admitNote,
   queuedWakeFor,
   READ_BEFORE_WAKE_TEXT,
+  rideBeforeSubmission,
+  rideQueuedWakes,
+  wakeRidingExtension,
 } from "./WakeBatching.ts";
 
 export type ThreadIndexState = JsonObject & {
@@ -689,15 +692,22 @@ const failedWith =
       retryable: error._tag === "PiDurableError",
     });
 
-const submitTo = (
+const submitTo = Effect.fnUntraced(function* (
   handle: Conversation,
   draft: Parameters<Conversation["submit"]>[0]
-) =>
-  durable("submit", async (context) => {
+) {
+  const now = yield* Clock.currentTimeMillis;
+
+  return yield* durable("submit", async (context) => {
+    await handle.commit(async (tx) => {
+      await rideBeforeSubmission(tx, handle.id, draft, now);
+    }, context);
+
     const submission = await handle.submit(draft, context);
 
     return submission.id;
   });
+});
 
 const isBusy = (error: PiDurableError): boolean =>
   error.cause instanceof ConversationBusy;
@@ -1362,6 +1372,8 @@ export class PiHarness extends Context.Service<
       const runner = yield* durableRunner;
       const opening = yield* Semaphore.make(1);
       const registry = createRegistry();
+
+      registry.install(wakeRidingExtension);
 
       for (const extension of orderExtensions(extensions)) {
         registry.install(extension);
@@ -2135,11 +2147,11 @@ export class PiHarness extends Context.Service<
           const stopped = yield* durable(
             "settle-stopped-queue",
             async (context) =>
-              await handle.commit(
-                async (tx) =>
-                  await settleStoppedQueue(tx, handle.id, keepQueue, now),
-                context
-              )
+              await handle.commit(async (tx) => {
+                await rideQueuedWakes(tx, handle.id, now);
+
+                return await settleStoppedQueue(tx, handle.id, keepQueue, now);
+              }, context)
           );
 
           const commands = yield* endBackgroundCommands(harness, handle.id);

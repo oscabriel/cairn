@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -30,7 +30,7 @@ import {
   processStartTicks,
 } from "../src/tools/BackgroundCommands.ts";
 import type { BackgroundCommandRecord } from "../src/tools/BackgroundCommands.ts";
-import { BASH } from "../src/tools/CodingTools.ts";
+import { BASH, READ_FILE } from "../src/tools/CodingTools.ts";
 import {
   SUBAGENT_TOOLS_EXTENSION,
   SubagentTools,
@@ -104,6 +104,33 @@ const textOf = (message: Message): string => {
 
 const contextText = (messages: ReadonlyArray<Message>): string =>
   messages.map(textOf).join("\n");
+
+const ENDINGS = ["finished: exit code 0", "failed: exit code 1"];
+
+const messagesNaming = (
+  messages: ReadonlyArray<Message>,
+  marker: string
+): number =>
+  messages.filter((message) => textOf(message).includes(marker)).length;
+
+const endingsSeen = (
+  requests: ReadonlyArray<ReadonlyArray<Message>>
+): ReadonlyArray<ReadonlyArray<string>> =>
+  requests.map((messages) =>
+    ENDINGS.filter((ending) => contextText(messages).includes(ending))
+  );
+
+const exitedCount = Effect.fnUntraced(function* (
+  pi: PiHarness["Service"],
+  threadId: ThreadId,
+  count: number
+) {
+  yield* settle(
+    commandsOf(pi, threadId),
+    (records) =>
+      records.filter((record) => record.status === "exited").length === count
+  );
+});
 
 interface CommandNote {
   readonly note: CommandEndedNote;
@@ -599,6 +626,166 @@ describe("background commands", () => {
   );
 
   it.effect(
+    "that end during a user's turn stay out of its every request when it reaches a tool round after they end, and join one wake after it",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_bg_round");
+        const model = heldModel(
+          [
+            toolTurn([
+              background(waitingCommand(kit.dir, "gate_a", 0)),
+              background(waitingCommand(kit.dir, "gate_b", 1)),
+            ]),
+          ],
+          toolTurn([[READ_FILE, { path: "evidence.txt" }]]),
+          [textTurn("Turn answered."), textTurn("Read both.")]
+        );
+
+        yield* Effect.sync(() => {
+          writeFileSync(path.join(kit.dir, "evidence.txt"), "read-evidence");
+        });
+        yield* open(pi, threadId, kit.dir);
+        kit.faux.setResponses(model.steps);
+        yield* pi.submitTurn({
+          threadId,
+          requestId: request("req_round"),
+          kind: "follow_up",
+          inputKind: "user",
+          text: Option.some("start both"),
+          attachments: [],
+        });
+        yield* startedPids(pi, threadId, 2);
+        yield* settle(
+          Effect.sync(() => model.requests.length),
+          (count) => count >= 2
+        );
+        yield* release(kit.dir, "gate_a");
+        yield* exitedCount(pi, threadId, 1);
+        yield* release(kit.dir, "gate_b");
+        yield* exitedCount(pi, threadId, 2);
+        model.release();
+        yield* settle(pi.readEntries(threadId), (found) =>
+          answersOf(found).includes("Read both.")
+        );
+        yield* pi.waitForIdle(threadId);
+
+        const entries = yield* pi.readEntries(threadId);
+
+        assert.deepStrictEqual(
+          {
+            readResult: toolResultTexts(entries).some((text) =>
+              text.includes("read-evidence")
+            ),
+            continuationRead: contextText(model.requests[2] ?? []).includes(
+              "read-evidence"
+            ),
+            requests: model.requests.length,
+            answers: answersOf(entries),
+            notes: commandNotes(entries).length,
+            endingsSeen: endingsSeen(model.requests),
+            wakeCopies: ENDINGS.map((ending) =>
+              messagesNaming(model.requests[3] ?? [], ending)
+            ),
+          },
+          {
+            readResult: true,
+            continuationRead: true,
+            requests: 4,
+            answers: ["Turn answered.", "Read both."],
+            notes: 2,
+            endingsSeen: [[], [], [], ENDINGS],
+            wakeCopies: [1, 1],
+          }
+        );
+      }).pipe(Effect.scoped),
+    LIMIT
+  );
+
+  it.effect(
+    "that end during a user's turn's tool call stay out of its every request, and join one wake after it",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_bg_tool");
+        const started = path.join(kit.dir, "tool-started");
+        const model = heldModel(
+          [
+            toolTurn([
+              background(waitingCommand(kit.dir, "gate_a", 0)),
+              background(waitingCommand(kit.dir, "gate_b", 1)),
+            ]),
+            toolTurn([
+              [
+                BASH,
+                {
+                  command: `touch ${JSON.stringify(started)}; ${waitingCommand(kit.dir, "gate_t", 0)}`,
+                },
+              ],
+            ]),
+            textTurn("Turn answered."),
+          ],
+          textTurn("Read both."),
+          []
+        );
+
+        yield* open(pi, threadId, kit.dir);
+        kit.faux.setResponses(model.steps);
+        model.release();
+        yield* pi.submitTurn({
+          threadId,
+          requestId: request("req_tool"),
+          kind: "follow_up",
+          inputKind: "user",
+          text: Option.some("start both"),
+          attachments: [],
+        });
+        yield* startedPids(pi, threadId, 2);
+        yield* settle(
+          Effect.sync(() => existsSync(started)),
+          (found) => found
+        );
+        yield* release(kit.dir, "gate_a");
+        yield* exitedCount(pi, threadId, 1);
+        yield* release(kit.dir, "gate_b");
+        yield* exitedCount(pi, threadId, 2);
+        yield* release(kit.dir, "gate_t");
+        yield* settle(pi.readEntries(threadId), (found) =>
+          answersOf(found).includes("Read both.")
+        );
+        yield* pi.waitForIdle(threadId);
+
+        const entries = yield* pi.readEntries(threadId);
+
+        assert.deepStrictEqual(
+          {
+            toolRan: toolResultTexts(entries).some((text) =>
+              text.includes("line-two")
+            ),
+            requests: model.requests.length,
+            answers: answersOf(entries),
+            notes: commandNotes(entries).length,
+            endingsSeen: endingsSeen(model.requests),
+            wakeCopies: ENDINGS.map((ending) =>
+              messagesNaming(model.requests[3] ?? [], ending)
+            ),
+          },
+          {
+            toolRan: true,
+            requests: 4,
+            answers: ["Turn answered.", "Read both."],
+            notes: 2,
+            endingsSeen: [[], [], [], ENDINGS],
+            wakeCopies: [1, 1],
+          }
+        );
+      }).pipe(Effect.scoped),
+    LIMIT
+  );
+
+  it.effect(
     "end with a Stop that keeps the queue held: the command is killed, its note lands without a run, and another background task survives",
     () =>
       Effect.gen(function* () {
@@ -776,6 +963,105 @@ describe("background commands", () => {
             notes: [{ ending: "cut_off", saysRestart: true }],
             answers: ["Started it.", "It was cut off; I will run it again."],
             records: ["cut_off"],
+          }
+        );
+      }).pipe(Effect.scoped),
+    LIMIT
+  );
+
+  it.effect(
+    "that a restart cuts off during a user's turn stay out of its every request, and join one wake after it",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit({
+          settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 0 } },
+        });
+        const { pi } = yield* kit.current;
+        const threadId = thread("thr_bg_restart_turn");
+        const gate = Promise.withResolvers<undefined>();
+        const requests: Array<ReadonlyArray<Message>> = [];
+        const step =
+          (answer: AssistantMessage, held: boolean): FauxResponseStep =>
+          async (context, options) => {
+            requests.push([...context.messages]);
+
+            if (held) {
+              await Promise.race([gate.promise, abortOf(options?.signal)]);
+            }
+
+            return answer;
+          };
+        const CUT_OFF = "cut off when the brain restarted";
+
+        yield* Effect.sync(() => {
+          writeFileSync(path.join(kit.dir, "evidence.txt"), "read-evidence");
+        });
+        yield* open(pi, threadId, kit.dir);
+        kit.faux.setResponses([
+          step(
+            toolTurn([
+              background(waitingCommand(kit.dir, "never_a", 0)),
+              background(waitingCommand(kit.dir, "never_b", 0)),
+            ]),
+            false
+          ),
+          step(textTurn("Started both."), false),
+          step(textTurn("Cut off."), true),
+          step(toolTurn([[READ_FILE, { path: "evidence.txt" }]]), true),
+          step(textTurn("Checked."), false),
+          step(textTurn("Both were cut off."), false),
+          ...Array.from({ length: SPARE_TURNS }, () =>
+            step(textTurn("spare"), false)
+          ),
+        ]);
+        yield* runTurn(pi, threadId, "req_restart_start", "start both");
+        yield* startedPids(pi, threadId, 2);
+        yield* pi.submitTurn({
+          threadId,
+          requestId: request("req_restart_check"),
+          kind: "follow_up",
+          inputKind: "user",
+          text: Option.some("check on them"),
+          attachments: [],
+        });
+        yield* settle(
+          Effect.sync(() => requests.length),
+          (count) => count >= 3
+        );
+
+        const reopened = yield* kit.crashAndReopen;
+
+        yield* settle(
+          commandsOf(reopened.pi, threadId),
+          (records) =>
+            records.filter((record) => record.status === "cut_off").length === 2
+        );
+        gate.resolve(undefined);
+        yield* settle(reopened.pi.readEntries(threadId), (found) =>
+          answersOf(found).includes("Both were cut off.")
+        );
+        yield* reopened.pi.waitForIdle(threadId);
+
+        const entries = yield* reopened.pi.readEntries(threadId);
+
+        assert.deepStrictEqual(
+          {
+            requests: requests.length,
+            answers: answersOf(entries),
+            notes: commandNotes(entries).map(({ note }) => note.ending),
+            continuationRead: contextText(requests[4] ?? []).includes(
+              "read-evidence"
+            ),
+            cutOffSeen: requests.map((messages) =>
+              messagesNaming(messages, CUT_OFF)
+            ),
+          },
+          {
+            requests: 6,
+            answers: ["Started both.", "Checked.", "Both were cut off."],
+            notes: ["cut_off", "cut_off"],
+            continuationRead: true,
+            cutOffSeen: [0, 0, 0, 0, 0, 2],
           }
         );
       }).pipe(Effect.scoped),

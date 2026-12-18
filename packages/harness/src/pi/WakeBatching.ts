@@ -1,12 +1,21 @@
 import type { RunId, ThreadId } from "@cairn/domain/Ids";
 import { HarnessNote } from "@cairn/domain/Ports";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import {
+  defineExtension,
+  defineTask,
+  GenerationTask,
+  hook,
+  hookTask,
+  InboxDoc,
+  LiveDoc,
+} from "@earendil-works/pi-durable";
 import type {
   ConversationHandle,
   ConversationId,
   InboxItem,
-  LiveState,
+  JsonObject,
+  LiveRun,
   SubmissionDraft,
   SubmissionId,
   Tx,
@@ -14,7 +23,14 @@ import type {
 import { Array as Arr, Option, Schema } from "effect";
 
 import { NOTE_ENTRY_KIND } from "../transcript/TranscriptProjection.ts";
-import { holdsQueue, placeNoteWrite, queueBehindHold } from "./InboxQueue.ts";
+import { isQueuedInput } from "../transcript/TranscriptQueue.ts";
+import type { QueuedInput } from "../transcript/TranscriptQueue.ts";
+import {
+  holdsQueue,
+  placeNoteWrite,
+  queueAsRiders,
+  queueBehindHold,
+} from "./InboxQueue.ts";
 
 export type SettlementNote = Extract<
   HarnessNote,
@@ -75,13 +91,12 @@ const joiningNoteOf = (
     ? Option.filter(decodeNote(data), joinsWakes)
     : Option.none();
 
+const joinsAsWake = (item: QueuedInput): boolean =>
+  item.entry !== undefined &&
+  Option.isSome(joiningNoteOf(item.entry.kind, item.entry.data));
+
 const holdsJoiningWake = (items: ReadonlyArray<InboxItem>): boolean =>
-  items.some(
-    (item) =>
-      item.mode !== "write" &&
-      item.entry !== undefined &&
-      Option.isSome(joiningNoteOf(item.entry.kind, item.entry.data))
-  );
+  items.filter(isQueuedInput).some(joinsAsWake);
 
 export const queuedSettlementWakes = (
   items: ReadonlyArray<InboxItem>
@@ -120,15 +135,11 @@ const isJoiningInput = async (tx: Tx, id: SubmissionId): Promise<boolean> => {
   );
 };
 
-const unansweredWakeRun = async (tx: Tx, live: LiveState): Promise<boolean> => {
-  const { run } = live;
+const answered = (run: LiveRun): boolean =>
+  run.afterRun !== undefined || run.yield !== undefined;
 
-  if (
-    run === undefined ||
-    run.inputs.length === 0 ||
-    run.afterRun !== undefined ||
-    run.yield !== undefined
-  ) {
+const startedByWakes = async (tx: Tx, run: LiveRun): Promise<boolean> => {
+  if (run.inputs.length === 0) {
     return false;
   }
 
@@ -137,6 +148,38 @@ const unansweredWakeRun = async (tx: Tx, live: LiveState): Promise<boolean> => {
   );
 
   return inputs.every(Boolean);
+};
+
+const unansweredWakeRun = async (
+  tx: Tx,
+  run: LiveRun | undefined
+): Promise<boolean> =>
+  run !== undefined && !answered(run) && (await startedByWakes(tx, run));
+
+const leadingWake = (
+  items: ReadonlyArray<InboxItem>
+): Option.Option<ReadonlyArray<QueuedInput>> => {
+  const [first, ...rest] = items
+    .filter(isQueuedInput)
+    .filter((item) => item.mode === "followUp");
+
+  return first !== undefined && joinsAsWake(first)
+    ? Option.some(rest.filter(joinsAsWake))
+    : Option.none();
+};
+
+const ridesAtOnce = async (
+  tx: Tx,
+  run: LiveRun | undefined,
+  items: ReadonlyArray<InboxItem>
+): Promise<boolean> => {
+  if (run === undefined) {
+    return false;
+  }
+
+  return answered(run)
+    ? Option.isSome(leadingWake(items))
+    : holdsJoiningWake(items) && (await startedByWakes(tx, run));
 };
 
 type AdmittedPlacement = Exclude<NotePlacement, "already_admitted" | "held">;
@@ -155,14 +198,13 @@ const placementOf = async (
   }
 
   const inbox = await tx.doc(InboxDoc, conversationId);
+  const { run } = await tx.doc(LiveDoc, conversationId);
 
-  if (holdsJoiningWake(inbox.items)) {
+  if (await ridesAtOnce(tx, run, inbox.items)) {
     return "rides";
   }
 
-  return (await unansweredWakeRun(tx, await tx.doc(LiveDoc, conversationId)))
-    ? "steers"
-    : "follows";
+  return (await unansweredWakeRun(tx, run)) ? "steers" : "follows";
 };
 
 export const passiveNoteDraft = (
@@ -248,3 +290,96 @@ export const admitNote = async (
 
   return { id, placement };
 };
+
+export const rideQueuedWakes = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  now: number
+): Promise<void> => {
+  const { run } = await tx.doc(LiveDoc, conversationId);
+
+  if (run !== undefined && !answered(run)) {
+    return;
+  }
+
+  const inbox = await tx.doc(InboxDoc, conversationId);
+  const riders = Option.getOrElse(leadingWake(inbox.items), () => []);
+
+  await queueAsRiders(tx, conversationId, riders, now);
+};
+
+const releasesHeldQueue = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  draft: SubmissionDraft
+): Promise<boolean> => {
+  const { run } = await tx.doc(LiveDoc, conversationId);
+
+  if (run !== undefined || draft.whenIdle === "reject") {
+    return false;
+  }
+
+  const known =
+    draft.requestId === undefined
+      ? undefined
+      : await tx.submissionByRequest(conversationId, draft.requestId);
+
+  return known === undefined;
+};
+
+export const rideBeforeSubmission = async (
+  tx: Tx,
+  conversationId: ConversationId,
+  draft: SubmissionDraft,
+  now: number
+): Promise<void> => {
+  if (await releasesHeldQueue(tx, conversationId, draft)) {
+    await rideQueuedWakes(tx, conversationId, now);
+  }
+};
+
+interface RideCheckpoint {
+  readonly phase: "ride";
+}
+
+const RideQueuedWakes = defineTask<JsonObject, RideCheckpoint, null>({
+  name: "cairn.ride-queued-wakes",
+  version: 1,
+  initial: () => ({ phase: "ride" }),
+  phases: {
+    ride: async (_task, runtime, context) => {
+      const now = runtime.now();
+
+      await runtime.commit(async (tx) => {
+        await rideQueuedWakes(tx, runtime.conversationId, now);
+
+        return {
+          status: "terminal",
+          outcome: { status: "completed", result: null },
+        };
+      }, context);
+    },
+  },
+  abort: async (_task, runtime, context) => {
+    await runtime.commit(
+      () => ({ status: "terminal", outcome: { status: "aborted" } }),
+      context
+    );
+  },
+});
+
+export const wakeRidingExtension = defineExtension({
+  name: "cairn.wake-riding",
+  tasks: [RideQueuedWakes],
+  hooks: [
+    hook(GenerationTask, {
+      onYield: async (_answer, api, context) => {
+        const inbox = await api.snapshot(InboxDoc, api.conversationId, context);
+
+        return Option.isSome(leadingWake(inbox?.items ?? []))
+          ? { kind: "tasks" as const, tasks: [hookTask(RideQueuedWakes, {})] }
+          : undefined;
+      },
+    }),
+  ],
+});

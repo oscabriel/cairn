@@ -315,13 +315,20 @@ describe("queued inputs", () => {
           note: settlement(thread("thr_kid_a")),
           wake: true,
         });
-        const rider = yield* pi.deliverNote({
+        const later = yield* pi.deliverNote({
           threadId,
           requestId: request("settle:kid_b:run_1"),
           note: settlement(thread("thr_kid_b")),
           wake: true,
         });
-        const riderWithdrawn = yield* pi.withdrawQueued(threadId, rider);
+        const passive = yield* pi.deliverNote({
+          threadId,
+          requestId: request("settle:kid_c:run_1"),
+          note: settlement(thread("thr_kid_c")),
+          wake: false,
+        });
+        const laterWithdrawn = yield* pi.withdrawQueued(threadId, later);
+        const passiveWithdrawn = yield* pi.withdrawQueued(threadId, passive);
         const wakeWithdrawn = yield* pi.withdrawQueued(threadId, wake);
         const queued = yield* pi.listQueued(threadId);
 
@@ -330,24 +337,28 @@ describe("queued inputs", () => {
 
         assert.deepStrictEqual(
           {
-            riderWithdrawn,
+            laterWithdrawn,
+            passiveWithdrawn,
             wakeWithdrawn,
             queued,
             requests: model.requests.length,
             notes: noteTexts(yield* pi.readEntries(threadId)).map((text) => ({
               kidA: text.includes("thr_kid_a"),
               kidB: text.includes("thr_kid_b"),
+              kidC: text.includes("thr_kid_c"),
               saysWithdrawn: text.includes(WITHDRAWN_WAKE_TEXT),
             })),
           },
           {
-            riderWithdrawn: "not_found",
+            laterWithdrawn: "aborted",
+            passiveWithdrawn: "not_found",
             wakeWithdrawn: "aborted",
             queued: [],
             requests: 1,
             notes: [
-              { kidA: false, kidB: true, saysWithdrawn: false },
-              { kidA: true, kidB: false, saysWithdrawn: true },
+              { kidA: false, kidB: false, kidC: true, saysWithdrawn: false },
+              { kidA: false, kidB: true, kidC: false, saysWithdrawn: true },
+              { kidA: true, kidB: false, kidC: false, saysWithdrawn: true },
             ],
           }
         );
